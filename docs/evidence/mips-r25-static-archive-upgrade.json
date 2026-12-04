@@ -1,0 +1,1139 @@
+{
+  "subject": "Source-backed whole-ELF updates using archives retained from the r25 fork",
+  "fork": {
+    "original": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+    "update": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "source_validation": "https://github.com/NeverSight/NeverD/actions/runs/47088712292"
+  },
+  "macos_artifacts_sha256": {
+    "cli": "ceac5022de8e03bcfccb20d8198a4ac84e9317ca5108d4c6fde3f216a523c3b4",
+    "library": "2b29190ee61384cba3b15885aa4594705bea439c066414db437c1aee831b938c",
+    "prior_compiler": "827466320d54657235b6354268def8cf9e928fd297b8d7a7c2e3a770036323d4",
+    "compiler": "0de9e65a01da2e9ecebe1bafb7a4ab74f20d1a24ba8dd397dd001a2d7f93e284",
+    "prior_linker": "26f0332fc7dc16c34e158252b94be2d8c82dccb598089f39ef2257bb9683a60e",
+    "linker": "a78af0ce9d98b5d2bd90295337a2e8dbe80d7f1addc1d316f2263f941ca88a76"
+  },
+  "target_runtime": {
+    "kind": "QEMU Linux user emulation",
+    "image": "sha256:bfb7e3f976258fbdfe3cbb8aa73f6e211349f8e327306e490f2c8a6c0c1d8a6c",
+    "exit_codes": {
+      "original": 41,
+      "section": 73,
+      "inplace": 73
+    }
+  },
+  "floating_archive": {
+    "fixture": "scripts/check_mips_relink_float_archive.py",
+    "build_arguments": [
+      "--mixed-members",
+      "--mips16",
+      "--original-tools",
+      "<r25 bin>",
+      "--tools",
+      "<candidate bin>"
+    ],
+    "classic_profiles": 54,
+    "mips16_o32_r1_r2_profiles": 108,
+    "member_encodings": [
+      "native",
+      "Full LTO",
+      "ThinLTO"
+    ],
+    "independent_links": 324,
+    "successful_updates": 324,
+    "expected_abi_refusals": 324,
+    "executions": 486,
+    "runtime_sha256": "edcf0303c09ebd6079eebddbc5f6276f187e07d4132de02ca583d171f5616f2b",
+    "same_version_default_control": {
+      "classic_profiles": 18,
+      "identical_original_and_updated_ELFs_against_previous_fixture": 54,
+      "expected_abi_refusals_per_fixture_revision": 36,
+      "record_sha256": "c4e00c720031f521ec03dd2aba815d3f624fe6e1ceadf9876bb69c80978572f9"
+    },
+    "candidate_sdk_replay": {
+      "consumer": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+      "sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+      "cli_sha256": "8fff964e07daab43bd7a2db10123e44453ffbe9acd033ad53c4368483c9ea2c4",
+      "library_sha256": "d9dce50078ad7f1bb10450f4e901baad7a1bfb465b8742c924e00c9387b56c35",
+      "target_executions": 486,
+      "runtime_sha256": "edcf0303c09ebd6079eebddbc5f6276f187e07d4132de02ca583d171f5616f2b"
+    }
+  },
+  "glibc": {
+    "distribution_version": "Ubuntu 2.39-0ubuntu8cross2",
+    "positive": "Existing archive selection preserves a non-executable stack in the original and both updates.",
+    "negative": "A replacement that first calls ffs selects ffs.o. Its executable-stack request conflicts with the existing layout. The candidate LLD rejects the direct link. The CLI reports the same conflict and preserves the existing output bytes and mode.",
+    "independent_links": 36,
+    "expected_refusals": 36,
+    "executions": 54,
+    "runtime_sha256": "154cb047ff333b6af5a75d8d41d294dcbe4e3d8bdd9137c3da1241c9cfaa92fa"
+  },
+  "musl": {
+    "version": "1.2.5",
+    "source": {
+      "source": "https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5.orig.tar.gz",
+      "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+      "dsc": "https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5-3.1~deb13u1.dsc",
+      "dsc_sha256": "972970614ed9159b04343b7f85bdf16f565b4a903f05d97e57dc730c7b0b8066",
+      "size": 1080786
+    },
+    "calls": "Every original and both updates call ffs from the selected PIC archive member. Each checks ffs(8) == 4 and ffs(calc()) == 1 before returning calc().",
+    "independent_links": 36,
+    "executions": 54,
+    "runtime_sha256": "9a3c5225601b387b07a531c03f8e98b789d6f4c88433a1710a92dccf9640d733",
+    "successive_member_selection": {
+      "profiles": 18,
+      "archive_encodings": [
+        "native",
+        "Full LTO",
+        "ThinLTO"
+      ],
+      "patched_outputs_equal_to_independent_link": 126,
+      "rejected_updates_preserving_contents_and_permissions": 54,
+      "linux_user_executions": 144,
+      "startup_source": "extern int abs(int), calc(void);\nextern __attribute__((noreturn)) void finish(int);\nvolatile int pick_second, negative = -41;\n__attribute__((noreturn,section(\".text.start\"))) void _start(void) {\n  if (abs(negative) != 41) finish(119);\n  finish(calc());\n}\n",
+      "function_source": "extern int regular_path(int), EXTRA(int);\n__attribute__((noinline,section(\".text.calc\"))) int calc(void) {\n  return regular_path(WHICH) + EXTRA(ARG);\n}\n",
+      "definitions": {
+        "original": [
+          "abs",
+          0,
+          -1
+        ],
+        "firstabs": [
+          "abs",
+          1,
+          -3
+        ],
+        "firstffs": [
+          "ffs",
+          1,
+          8
+        ],
+        "nextabs": [
+          "abs",
+          1,
+          -4
+        ],
+        "nextffs": [
+          "ffs",
+          1,
+          16
+        ]
+      },
+      "compile": "Compile the startup and original with r25. Use the candidate for both replacement rounds. Compile with the fixture target flags and -fno-builtin.",
+      "link_order": [
+        "start.o",
+        "finish.o",
+        "retained.a",
+        "selected function object",
+        "libc.a"
+      ],
+      "layouts": {
+        "original": "ENTRY(_start)",
+        "first_section": "ENTRY(_start)\nSECTIONS { .calc.one ALIGN(0x1000) : { *(.text.calc) } } INSERT AFTER .text;",
+        "second_section": "ENTRY(_start)\nSECTIONS { .calc.two ALIGN(0x4000) : { *(.text.calc) } } INSERT AFTER .text;"
+      },
+      "stages": {
+        "original": {
+          "exit": 42,
+          "ffs_selected": false
+        },
+        "S": {
+          "exit": 77,
+          "ffs_selected": true
+        },
+        "I": {
+          "exit": 76,
+          "ffs_selected": false
+        },
+        "SS_keep": {
+          "exit": 78,
+          "ffs_selected": true
+        },
+        "SS_drop": {
+          "exit": 77,
+          "ffs_selected": false
+        },
+        "SI_keep": {
+          "exit": 78,
+          "ffs_selected": true
+        },
+        "IS_add": {
+          "exit": 78,
+          "ffs_selected": true
+        },
+        "II_keep": {
+          "exit": 77,
+          "ffs_selected": false
+        }
+      },
+      "stage_key": "S places the update in a separate section. I keeps the original function range. Suffixes describe the selection of ffs in the updated link.",
+      "refusals": [
+        {
+          "stage": "II_add",
+          "reason": "relink changed the entry or load layout",
+          "profiles": 18
+        },
+        {
+          "stage": "I_add",
+          "reason": "relink changed the entry or load layout",
+          "profiles": 18
+        },
+        {
+          "stage": "SI_drop",
+          "reason": "relink changed other loaded bytes",
+          "profiles": 18
+        }
+      ],
+      "refusal_invariant": "The independent links kept the address, size and section of calc. They changed the load layout or loaded bytes outside calc.",
+      "products_sha256": "1725e88bb5e8b3ebc917847fc87c0e0d0fe7242fe00b84e0cd3ecd655640f3a1",
+      "runtime_sha256": "b01d6943ce103b19a171c7550480b8522fa933c0f7b193b156ca4d05db8e15a3",
+      "case_manifest_sha256": "18bca4c3442ba2b2bb2bb711f06546c41d142b6ade4a9f811ea6b56d747f117f",
+      "linux_full_system": {
+        "machine": "QEMU Malta",
+        "kernel_page_kib": {
+          "6.12.40": [
+            4,
+            64
+          ],
+          "4.19.249": [
+            4,
+            16,
+            64
+          ]
+        },
+        "boots": 10,
+        "process_exits": 720,
+        "programs": 144,
+        "reports": {
+          "6.12.40-4k": {
+            "kernel": {
+              "be": "6d664277bb858a98749f2b1186ae2d0cf641135ae998b05440ef4e9c7e50f286",
+              "le": "e80d1efca047f98ea7633186526b25f06ea67e12d15f01b294f7a59ac8822b72"
+            },
+            "serial_log_sha256": {
+              "be": "90e2271beab53231e422f11309c1f4c8e1083f1d1cf8a93bb60392deebc5a83b",
+              "le": "385330b8209c08fc4d229b12091542a1f41f3c2c77fbc7f067075f9f24506d10"
+            },
+            "exits": 144
+          },
+          "6.12.40-64k": {
+            "kernel": {
+              "be": "37669c08e87c74fcb529f7defc2565633422b7e5b3be1953137b92433acc832f",
+              "le": "75d9fdc71277533d37604de5cd9e6be1d6c36426acd6e1e1989276ff17aa08dc"
+            },
+            "serial_log_sha256": {
+              "be": "e3f198ae97aa6253463858200e769b1fc1f5496c9bb5a6682e09817e95aa3e21",
+              "le": "01690edfec6999301ce2702b99c423ccfa4e598ffd790db14d17624334873657"
+            },
+            "exits": 144
+          },
+          "4.19.249-16k": {
+            "kernel": {
+              "be": "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b",
+              "le": "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382"
+            },
+            "serial_log_sha256": {
+              "be": "dfcb4fa94194bb0781c4279ad33112a159c66e782958ea9589fd4facac94280c",
+              "le": "d00dd8396c1b3571ae95a6884dc7db1e6f8a49425d2a019819785422b5bf09a0"
+            },
+            "exits": 144
+          },
+          "4.19.249-4k": {
+            "kernel": {
+              "be": "3b557be44333e771888027c2ba78429ef23b941884b03793679407ada305ddf4",
+              "le": "050177af79a19e4b064b34b793ba8e66bd0b34d6b740d57fb548700facee3914"
+            },
+            "serial_log_sha256": {
+              "be": "89ab9d0ad65549b89776e6e222cf8eb1cb9eb61883bff3b86440deee10df026d",
+              "le": "aea5d2ca76f43b52de005bfd6f274024f69eb7370e4880154cddcf48f328bc07"
+            },
+            "exits": 144
+          },
+          "4.19.249-64k": {
+            "kernel": {
+              "be": "0948f4950962b7c2b0feade8cd5c4cff16913d8e0a7c9860d049a242f5c5d9d1",
+              "le": "9b7015457fe8c52fbb77358096d974e83d587b3286f12bb33d3fa5b07a98d1fe"
+            },
+            "serial_log_sha256": {
+              "be": "b405630bf0272f0f4b8bf78ec38e1812716437af294bd98de2d10fda88171ba6",
+              "le": "8ef24478f72514b7436d33c7fb61168e126090feed9dc7f0146fbc4197f44607"
+            },
+            "exits": 144
+          }
+        }
+      }
+    }
+  },
+  "packages": {
+    "n32-be": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mipsn32-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "fd98ba4971e665321a280eb6796314957509f05c0e93be27cfe45f6af6a36749",
+        "archive_sha256": "58fd0ceb7f7a481103797114498070d2a2f04afdb060825593f79c319638d695",
+        "bytes": 5272656,
+        "members": 1994
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips64-linux-muslabin32",
+          "-march=mips64r2",
+          "-mabi=n32",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "cd3a78e1b008029fdfcc025ad10257a384340af09fb0fe55b13a5f6bb473a96c",
+        "bytes": 3007676,
+        "members": 1410,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "4abb9116b5c6841b4be79ac37522684318acafba82e4f9b0379188b0205497db"
+      }
+    },
+    "n32-le": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mipsn32el-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "228763476687e77fdb2573173e4eb41ea67e7af5eda62dc3e0d0613fc8b6ec6a",
+        "archive_sha256": "9baa021c7dbeaf13fe64f46faec4604d145c265a4d90307f5d786c974526840e",
+        "bytes": 5274932,
+        "members": 1994
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips64el-linux-muslabin32",
+          "-march=mips64r2",
+          "-mabi=n32",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "260fdf84dadaf30c8119304e688343c1d065985cac77c1f7b7f769aab0f2a258",
+        "bytes": 3009268,
+        "members": 1410,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "a3fd3e90bc084fe2191cb931ec5e86e8b35f42fb49c8cbfec5dd80bc189a937e"
+      }
+    },
+    "n64-be": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mips64-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "19fe192fe95299d2a9f6116f04ee4bd3f927786c5aa2e314f7ed4e22dab3a546",
+        "archive_sha256": "29332c46924651d182c74dca4ae9e01f977253b5f03e7f1b8aeccec6e3b4f059",
+        "bytes": 6660170,
+        "members": 1994
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips64-linux-muslabi64",
+          "-march=mips64r2",
+          "-mabi=64",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "ad154bf03d4918f0c76b381b5a1cd262e4d7538fe9a0076d3c329cbf8ae23dd6",
+        "bytes": 3767790,
+        "members": 1346,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "824253169e16059cd993f0caad3d6734ad52b3cd5eb94ebd51283fb9cb9a242f"
+      }
+    },
+    "n64-le": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mips64el-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "fc339bb4434a349e44871181b29290c888c4e29f129f90adf6f3fabb443d2607",
+        "archive_sha256": "c28ac9c5c65d12bd2b47ad27f679e50a9c7f14f659688d8bf0401135ed206d9b",
+        "bytes": 6663346,
+        "members": 1994
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips64el-linux-muslabi64",
+          "-march=mips64r2",
+          "-mabi=64",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "684bebf61edc2193d1978a37f8ce210ad7043683eb90f73e50e084e3dc1ba519",
+        "bytes": 3769398,
+        "members": 1346,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "f8f1f552ea6c5c2e1cc25f2f019adf39b997fc65f96325bfb72a2c21c52d020c"
+      }
+    },
+    "o32-be": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mips-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "71ecabdde0c3fd17fd3394df36692b0f46e78532437edcc790362131f8c78093",
+        "archive_sha256": "4b1960c202fb1fc1c9bd45bcd5ced0762bb8ebf5ebaeee5909722f6ee5d2357b",
+        "bytes": 4882978,
+        "members": 1988
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips-linux-musl",
+          "-march=mips32r2",
+          "-mabi=32",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "e6294880311d9ce6b6a082441fd2ef5007fcac02841dcfd057858d9504cf7da2",
+        "bytes": 2815174,
+        "members": 1410,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "01b907cf1eb392e0d4f0aac0ab3e97ce6355e7f4c514a6c135160dcd2308544e"
+      }
+    },
+    "o32-le": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mipsel-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "8ecc06ee54a05945b990107ae9f319aaed6495c00397de4394a27f997f770ec1",
+        "archive_sha256": "8f39c158356b4bd1434653a524e1c6525c10128aa3d26fe93c5f943e42884c02",
+        "bytes": 4887258,
+        "members": 1988
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mipsel-linux-musl",
+          "-march=mips32r2",
+          "-mabi=32",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "b15ba7f479d46bc200a889eb494b38db00f49ddca57637326d48cdf92722226c",
+        "bytes": 2816882,
+        "members": 1410,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "267d3830380a3c559bfbf7f30bace27ab12447e980ca361152b2385ad8a99fae"
+      }
+    }
+  },
+  "macos_private_input_read_experiment": {
+    "method": "Only the private staged input reader changes. Same Release flags, CLI link and library. Rotate executable paths, alternate command order within each phase and verify every output against an independent link. CPU includes both linkers. Deltas are variant minus existing stream per complete command.",
+    "small_mappable": {
+      "commands": 1728,
+      "warmups": 144,
+      "phase_pairs": 24,
+      "paired_median_delta_ms": {
+        "section/cpu": {
+          "estimate": -0.069,
+          "bootstrap_95_percent": [
+            -0.288,
+            0.216
+          ]
+        },
+        "section/wall": {
+          "estimate": 0.025,
+          "bootstrap_95_percent": [
+            -2.051,
+            2.247
+          ]
+        },
+        "inplace/cpu": {
+          "estimate": 0.015,
+          "bootstrap_95_percent": [
+            -0.326,
+            0.388
+          ]
+        },
+        "inplace/wall": {
+          "estimate": 1.433,
+          "bootstrap_95_percent": [
+            -2.03,
+            2.879
+          ]
+        }
+      },
+      "raw_sha256": "e5b2dd5c32bb259b49fcd46fbbaf18922b49af420dff7a2fb77c7b75f4c853d0"
+    },
+    "large_mappable": {
+      "commands": 1728,
+      "warmups": 144,
+      "phase_pairs": 24,
+      "paired_median_delta_ms": {
+        "section/cpu": {
+          "estimate": -1.899,
+          "bootstrap_95_percent": [
+            -2.25,
+            -1.437
+          ]
+        },
+        "section/wall": {
+          "estimate": 6.324,
+          "bootstrap_95_percent": [
+            2.88,
+            8.286
+          ]
+        },
+        "inplace/cpu": {
+          "estimate": -2.039,
+          "bootstrap_95_percent": [
+            -2.751,
+            -1.502
+          ]
+        },
+        "inplace/wall": {
+          "estimate": 5.267,
+          "bootstrap_95_percent": [
+            3.791,
+            6.254
+          ]
+        }
+      },
+      "raw_sha256": "7323cf642fcbdf6b990c7252414e159edfc11af78b8660aed24d9571290c5322"
+    },
+    "small_eager": {
+      "commands": 1728,
+      "warmups": 144,
+      "phase_pairs": 24,
+      "paired_median_delta_ms": {
+        "section/cpu": {
+          "estimate": -0.012,
+          "bootstrap_95_percent": [
+            -0.329,
+            0.402
+          ]
+        },
+        "section/wall": {
+          "estimate": 0.401,
+          "bootstrap_95_percent": [
+            -1.417,
+            1.544
+          ]
+        },
+        "inplace/cpu": {
+          "estimate": -0.136,
+          "bootstrap_95_percent": [
+            -0.541,
+            0.134
+          ]
+        },
+        "inplace/wall": {
+          "estimate": -0.589,
+          "bootstrap_95_percent": [
+            -1.689,
+            0.29
+          ]
+        }
+      },
+      "raw_sha256": "b717632b5b29431fe79216927d5c5a4789127ae1d2da0b9f597e87057fb946b8"
+    },
+    "large_eager": {
+      "commands": 1728,
+      "warmups": 144,
+      "phase_pairs": 24,
+      "paired_median_delta_ms": {
+        "section/cpu": {
+          "estimate": -3.092,
+          "bootstrap_95_percent": [
+            -3.548,
+            -2.283
+          ]
+        },
+        "section/wall": {
+          "estimate": -3.203,
+          "bootstrap_95_percent": [
+            -6.432,
+            -1.025
+          ]
+        },
+        "inplace/cpu": {
+          "estimate": -2.148,
+          "bootstrap_95_percent": [
+            -2.773,
+            -1.546
+          ]
+        },
+        "inplace/wall": {
+          "estimate": -3.052,
+          "bootstrap_95_percent": [
+            -4.794,
+            -1.481
+          ]
+        }
+      },
+      "raw_sha256": "dd9a21639ae7ad0a7fd73be8f12b512ededd3f33c6f1263af5195d0198114411"
+    }
+  },
+  "release_sdk_consumers": {
+    "consumer_commit": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+    "linux_run": "https://github.com/NeverSight/NeverD/actions/runs/47171334217/job/144485206879",
+    "matching_producer_method": "https://github.com/NeverSight/NeverD/tree/1228f6ab107eb2f234e15ac23da5bd0bc2f65591/.github/scripts/mips-r25-command-cost",
+    "commands_per_host_and_experiment": 6912,
+    "excluded_warmups": 1152,
+    "balanced_phases": 24,
+    "verified_loader_bindings": 16,
+    "program_executions_per_report": 432,
+    "comparison": "Updated CLI with sized reads of private inputs and the r26 SDK and linker versus the stock r25 release. Each tuple gives the median and the lower and upper limits of the paired 95% bootstrap interval in milliseconds. CPU is first and elapsed time second. A positive difference means the update took longer.",
+    "inputs": "All six ABI and byte-order combinations with native, Full LTO and ThinLTO archives. Retained rows use r25 objects for each release. Matching-producer rows use each release's own inputs.",
+    "linux_sdk": {
+      "unchanged_archives": 119,
+      "total_archives": 124,
+      "stock_cli_sha256": "0c24c406076d862a625f3c47aa7a038b7507efca446232d9abd38b93b40f354a",
+      "old_library_sha256": "7e5b67b7125df116ce71746a7b45fe317723da45613194bb280915c07a0d9257",
+      "new_library_sha256": "23537a2c739ab5ea52ad73dd5517036828bba73aa29649cb7e68a8433e1f3240"
+    },
+    "results": {
+      "macos_retained": {
+        "timings_sha256": "c5f1f80cb7bbd2219a86792d681a6a0bab57ff5e8f26e6b3c2d67290bda9bcd0",
+        "execution_sha256": "42aa04e2b94fc0e6fc7d0f0a00c73475766a35eaa8106ae3e7a12a996ff590ce",
+        "delta_ms": {
+          "small_section": [
+            [
+              -0.213,
+              -0.592,
+              0.465
+            ],
+            [
+              -0.157,
+              -1.574,
+              1.922
+            ]
+          ],
+          "small_inplace": [
+            [
+              -0.041,
+              -0.313,
+              0.517
+            ],
+            [
+              -0.355,
+              -1.729,
+              1.337
+            ]
+          ],
+          "large_section": [
+            [
+              -2.256,
+              -2.746,
+              -1.474
+            ],
+            [
+              -4.732,
+              -7.156,
+              -2.617
+            ]
+          ],
+          "large_inplace": [
+            [
+              -1.901,
+              -2.467,
+              -1.438
+            ],
+            [
+              -3.117,
+              -4.169,
+              -2.134
+            ]
+          ]
+        }
+      },
+      "macos_matching_producers": {
+        "timings_sha256": "b92d2ca1c8ccbcd473deb9a4d555ecbf565f60d5e52594d5cde502674b005121",
+        "execution_sha256": "b12f9bfa5b1cc6bf84f69d3822aa234287da995527e80985d1318025e000549a",
+        "delta_ms": {
+          "small_section": [
+            [
+              -0.114,
+              -0.332,
+              0.182
+            ],
+            [
+              -0.463,
+              -1.174,
+              0.363
+            ]
+          ],
+          "small_inplace": [
+            [
+              -0.247,
+              -0.694,
+              -0.001
+            ],
+            [
+              -0.952,
+              -2.345,
+              0.199
+            ]
+          ],
+          "large_section": [
+            [
+              -2.64,
+              -2.905,
+              -2.264
+            ],
+            [
+              -3.451,
+              -4.621,
+              -2.06
+            ]
+          ],
+          "large_inplace": [
+            [
+              -2.485,
+              -3.147,
+              -1.979
+            ],
+            [
+              -3.386,
+              -5.53,
+              -2.098
+            ]
+          ]
+        }
+      },
+      "linux_retained": {
+        "timings_sha256": "7a452e43b02fb8105317bd3fd1643a5ffbd712d25d668bdcf4703bfa04da874c",
+        "execution_sha256": "42aa04e2b94fc0e6fc7d0f0a00c73475766a35eaa8106ae3e7a12a996ff590ce",
+        "delta_ms": {
+          "small_section": [
+            [
+              0.537,
+              0.216,
+              0.607
+            ],
+            [
+              0.491,
+              0.265,
+              0.672
+            ]
+          ],
+          "small_inplace": [
+            [
+              0.688,
+              0.328,
+              0.792
+            ],
+            [
+              0.674,
+              0.28,
+              0.797
+            ]
+          ],
+          "large_section": [
+            [
+              -2.833,
+              -3.064,
+              -2.473
+            ],
+            [
+              -3.214,
+              -3.405,
+              -2.838
+            ]
+          ],
+          "large_inplace": [
+            [
+              -3.017,
+              -3.134,
+              -2.688
+            ],
+            [
+              -3.348,
+              -3.612,
+              -2.944
+            ]
+          ]
+        }
+      },
+      "linux_retained_replication": {
+        "timings_sha256": "678fb0b5f0807f561ce95270e00538da0ed2f6f77cccb33340d41da0f339e2d7",
+        "execution_sha256": "b12f9bfa5b1cc6bf84f69d3822aa234287da995527e80985d1318025e000549a",
+        "delta_ms": {
+          "small_section": [
+            [
+              -0.231,
+              -0.421,
+              -0.048
+            ],
+            [
+              -0.235,
+              -0.412,
+              -0.002
+            ]
+          ],
+          "small_inplace": [
+            [
+              -0.185,
+              -0.236,
+              -0.031
+            ],
+            [
+              -0.12,
+              -0.224,
+              -0.011
+            ]
+          ],
+          "large_section": [
+            [
+              -2.854,
+              -3.176,
+              -2.706
+            ],
+            [
+              -3.141,
+              -3.489,
+              -2.975
+            ]
+          ],
+          "large_inplace": [
+            [
+              -3.055,
+              -3.155,
+              -2.876
+            ],
+            [
+              -3.446,
+              -3.664,
+              -3.286
+            ]
+          ]
+        }
+      },
+      "linux_matching_producers": {
+        "timings_sha256": "678fb0b5f0807f561ce95270e00538da0ed2f6f77cccb33340d41da0f339e2d7",
+        "execution_sha256": "b12f9bfa5b1cc6bf84f69d3822aa234287da995527e80985d1318025e000549a",
+        "delta_ms": {
+          "small_section": [
+            [
+              -0.494,
+              -0.64,
+              -0.337
+            ],
+            [
+              -0.528,
+              -0.6,
+              -0.281
+            ]
+          ],
+          "small_inplace": [
+            [
+              -0.574,
+              -0.69,
+              -0.142
+            ],
+            [
+              -0.472,
+              -0.605,
+              -0.067
+            ]
+          ],
+          "large_section": [
+            [
+              -3.299,
+              -3.573,
+              -3.218
+            ],
+            [
+              -3.315,
+              -3.682,
+              -3.085
+            ]
+          ],
+          "large_inplace": [
+            [
+              -3.382,
+              -3.694,
+              -3.116
+            ],
+            [
+              -3.507,
+              -3.713,
+              -3.23
+            ]
+          ]
+        }
+      }
+    },
+    "independent_runs": {
+      "linux": {
+        "sdk-comparison": {
+          "url": "https://github.com/NeverSight/NeverD/actions/runs/47171334217/job/144485206879",
+          "artifact_sha256": "ebfc0ac445f72fd9ab288611ad94c888d80538987ccd4a454f2674151a437768",
+          "timed": 6912,
+          "elf": "42aa04e2b94fc0e6fc7d0f0a00c73475766a35eaa8106ae3e7a12a996ff590ce"
+        },
+        "matched-sdk-comparison": {
+          "url": "https://github.com/NeverSight/NeverD/actions/runs/47189145095/job/144549442056",
+          "artifact_sha256": "407da2a9fbaeefa62c32746b4258c29e0097b23e7041db3d1eb39a945bccf71a",
+          "timed": 6912,
+          "elf": "b12f9bfa5b1cc6bf84f69d3822aa234287da995527e80985d1318025e000549a"
+        }
+      }
+    },
+    "linux_replication": "The two Linux VMs ran identical CLI, shared-library and LLD binaries. When retaining r25 inputs, the two small-archive contrasts changed sign in both modes. Each 95% interval describes paired phases on its own VM. The experiments used different frequencies for the executable variants; their absolute effect on these timings has not been isolated.",
+    "equal_frequency": {
+      "method": "https://github.com/NeverSight/NeverD/blob/c60df697f2ae130858ebc82bb67ac55e7482cc19/.github/scripts/mips-r25-command-cost/balanced_release.py",
+      "consumer": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+      "fork": {
+        "old": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+        "new": "57b005c9e6d71aaa757007f17d2c079dae269838"
+      },
+      "retained_inputs_sha256": "0393ed873dd4599850018f1136992cfff01490c0235bdd357482baafa5fbecca",
+      "matching_inputs_sha256": "676cee14a6c0bbd92cc879db59babd9ad24ffb8c480a3797f63c95dd36baf405",
+      "commands_per_host": 6912,
+      "excluded_warmups_per_host": 2304,
+      "startup_controls_per_host": 384,
+      "target_executions_per_host": 864,
+      "design": "Two independent installations of each release rotate through four executable paths with equal invocation counts. Each phase covers six ABI and byte-order combinations and three archive types. Each cell reports [median, lower 95%, upper 95%] for the candidate minus r25 in milliseconds, first process-tree CPU and then elapsed time. Intervals resample the 12 paired phases within each host.",
+      "hosts": {
+        "linux-1": {
+          "host": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+          "job": "https://github.com/NeverSight/NeverD/actions/runs/47197748407/job/144580488985",
+          "artifact_sha256": "13cf5de6b1b4fb2e632b64f9a035218032fe50982ec1d7a9c42e467399c03a54",
+          "timings_sha256": "63031f4b4df6698608aaec1faf65b0e4e9dc18947e88cdef2f15f692848d8d21",
+          "startup_sha256": "9fb3d60482406e9b66c0c380262fc56441343a384072002ed56ba7461dcbfa49",
+          "target_execution_sha256": "8bf23cef978939b6169fde82ce3e516ef581dc0aed5d1cc6397c1e9541430ec8",
+          "delta_ms": {
+            "retained/small/section": [
+              [0.078, 0.047, 0.254],
+              [0.195, -0.331, 0.354]
+            ],
+            "retained/small/inplace": [
+              [0.146, -0.065, 0.254],
+              [0.255, 0.174, 0.529]
+            ],
+            "retained/large/section": [
+              [-1.646, -1.76, -1.489],
+              [-2.064, -2.443, -1.454]
+            ],
+            "retained/large/inplace": [
+              [-1.726, -1.914, -1.571],
+              [-1.801, -2.108, -1.604]
+            ],
+            "matching/small/section": [
+              [-0.034, -0.337, 0.264],
+              [-0.165, -0.509, 0.174]
+            ],
+            "matching/small/inplace": [
+              [-0.055, -0.223, -0.018],
+              [-0.215, -0.755, 0.021]
+            ],
+            "matching/large/section": [
+              [-1.98, -2.181, -1.627],
+              [-2.163, -2.519, -1.681]
+            ],
+            "matching/large/inplace": [
+              [-1.381, -1.925, -1.159],
+              [-1.216, -2.036, -0.969]
+            ]
+          }
+        },
+        "linux-2": {
+          "host": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+          "job": "https://github.com/NeverSight/NeverD/actions/runs/47197748407/job/144580488966",
+          "artifact_sha256": "13fdf021c5342d6418c1acbf2ae7b29cfce9d69c5ac62c9ca60e3cf5f8e66fe8",
+          "timings_sha256": "8159f22b0fefde2206d4334058abdc99b5490fe1681f72e92c09bb04ff9cc5da",
+          "startup_sha256": "9498f5cd7860d58c705c7b82fba7ba93ab1e6e3e9d1595f0fc609aa004d19cda",
+          "target_execution_sha256": "8bf23cef978939b6169fde82ce3e516ef581dc0aed5d1cc6397c1e9541430ec8",
+          "delta_ms": {
+            "retained/small/section": [
+              [0.175, -0.002, 0.225],
+              [0.072, -0.156, 0.174]
+            ],
+            "retained/small/inplace": [
+              [0.213, 0.125, 0.283],
+              [0.231, 0.111, 0.645]
+            ],
+            "retained/large/section": [
+              [-3.16, -3.497, -2.896],
+              [-3.396, -3.798, -2.883]
+            ],
+            "retained/large/inplace": [
+              [-3.141, -3.316, -2.965],
+              [-3.495, -3.559, -3.392]
+            ],
+            "matching/small/section": [
+              [0.117, 0.065, 0.277],
+              [0.106, -0.002, 0.357]
+            ],
+            "matching/small/inplace": [
+              [0.184, 0.085, 0.257],
+              [0.181, -0.113, 0.264]
+            ],
+            "matching/large/section": [
+              [-3.266, -3.34, -3.235],
+              [-3.339, -3.51, -3.235]
+            ],
+            "matching/large/inplace": [
+              [-3.322, -3.478, -3.025],
+              [-3.319, -3.499, -3.117]
+            ]
+          }
+        },
+        "macos": {
+          "host": "macOS-15.6.1-arm64-arm-64bit-Mach-O",
+          "timings_sha256": "cf43e75934c68d98d6862368618f8cb995cfd5f460e548597960ab7b31128884",
+          "startup_sha256": "ba1638d82661582191793004e93023e71aad860c15b5f9e88dd195e0f18c05ea",
+          "target_execution_sha256": "8bf23cef978939b6169fde82ce3e516ef581dc0aed5d1cc6397c1e9541430ec8",
+          "delta_ms": {
+            "retained/small/section": [
+              [0.029, -0.098, 0.581],
+              [0.612, -0.633, 0.898]
+            ],
+            "retained/small/inplace": [
+              [-0.388, -0.711, -0.06],
+              [0.105, -1.432, 0.71]
+            ],
+            "retained/large/section": [
+              [-2.373, -2.923, -1.468],
+              [-3.225, -4.983, -2.206]
+            ],
+            "retained/large/inplace": [
+              [-2.352, -3.065, -1.835],
+              [-3.581, -6.19, -2.27]
+            ],
+            "matching/small/section": [
+              [-0.588, -1.036, -0.122],
+              [-0.694, -2.142, 0.293]
+            ],
+            "matching/small/inplace": [
+              [-0.616, -0.853, 0.129],
+              [-0.527, -1.131, -0.072]
+            ],
+            "matching/large/section": [
+              [-2.654, -3.056, -2.428],
+              [-3.689, -5.316, -2.851]
+            ],
+            "matching/large/inplace": [
+              [-2.927, -3.222, -2.248],
+              [-2.589, -4.683, -1.464]
+            ]
+          }
+        },
+        "windows": {
+          "host": "Windows-2025Server-10.0.26100-SP0",
+          "job": "https://github.com/NeverSight/NeverD/actions/runs/47200957899/job/144635301981",
+          "artifact_sha256": "8bcde74e91012458a9779a95948b05e2708b03cf382c560b59707596f7ff91ea",
+          "timings_sha256": "91862f1dccbd8590e6a846adb0af48e4837eaf43387cbdf22cc984d5104570d8",
+          "startup_sha256": "b7bc0477cd649f17b6c4fc44c1679620197267bd02c5df501c9d8bbad801f7e8",
+          "target_execution_sha256": "f47dab9db0ee35221de815a5d3f4033c75c2a98d8168e100ea58d7903daa1ed9",
+          "target_artifact_sha256": "c836bf412004e417b40a5bcdcdf52f57aac20cf95ba465b9845c15c113ac3325",
+          "target_execution_encoding": "Sorted keys, compact JSON for the balanced report in execution.json.",
+          "matched_macos_elf_and_exit": 864,
+          "delta_ms": {
+            "retained/small/section": [
+              [1.085, -0.217, 5.208],
+              [1.174, 0.149, 2.131]
+            ],
+            "retained/small/inplace": [
+              [-3.038, -7.595, -0.868],
+              [0.212, -1.541, 1.412]
+            ],
+            "retained/large/section": [
+              [-8.03, -10.634, -3.472],
+              [-8.535, -9.058, -6.092]
+            ],
+            "retained/large/inplace": [
+              [-8.247, -11.502, -6.727],
+              [-6.755, -8.927, -5.499]
+            ],
+            "matching/small/section": [
+              [3.472, 1.085, 7.812],
+              [-0.232, -0.916, 0.443]
+            ],
+            "matching/small/inplace": [
+              [-2.387, -5.642, 0.868],
+              [0.454, -0.385, 1.773]
+            ],
+            "matching/large/section": [
+              [-1.302, -11.285, 0.868],
+              [-7.301, -7.949, -4.782]
+            ],
+            "matching/large/inplace": [
+              [-7.812, -11.285, -4.34],
+              [-5.895, -7.37, -4.293]
+            ]
+          }
+        }
+      }
+    }
+  },
+  "emitted_static_relocations": {
+    "fixture": "scripts/check_mips_relink_lto.py",
+    "fixture_sha256": "c40391ac32076b8a916191737240b9d922fe92b53995fdb18177830a3839725c",
+    "source_sha256": "3d13601bf247010957e6f4428797c47e2e4a62c414443ad6b8f647c872331e51",
+    "macos_release_cli_sha256": "cd214aaf8a0bf6d9eeac6bc0ecb756f4dc4d75cf7a57a701d859eb55adbccf2d",
+    "macos_sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+    "target_runtime_image": "sha256:bfb7e3f976258fbdfe3cbb8aa73f6e211349f8e327306e490f2c8a6c0c1d8a6c",
+    "original_without_manifest_support": {
+      "product": "b9c996fbcf17a976f0d298af81f6b07a5354b08a",
+      "expected_byte_reproduction_refusals": 12
+    },
+    "malformed_option_refusals": 8,
+    "cohorts": {
+      "retained": {
+        "independent_links": 48,
+        "expected_refusals": 48,
+        "executions": 72,
+        "checked_calls": 216,
+        "inventory": "f4cadd832630fee242f78ba56877fd0bef445ec89c262291f549bdd504260a11",
+        "runtime": "94582f0c615560451aed4aee2ffbee5b1b9fb936cf81905bb48cfc6046ea521c",
+        "relocations": "fdcf7b41225acbc15b2185fa489ee4ef7f901a1c0afe7b870b02f23e6d2785d1"
+      },
+      "matching": {
+        "independent_links": 48,
+        "expected_refusals": 48,
+        "executions": 72,
+        "checked_calls": 216,
+        "inventory": "df06c09814becfee4d954d1bebaf1742c2531433fe6c18fc2f44ecdd1d22f255",
+        "runtime": "6ec11e5db44b31922f5562d3e52b0639b4dcd7dfaaf9503304bbe55bb9d70ecc",
+        "relocations": "fdcf7b41225acbc15b2185fa489ee4ef7f901a1c0afe7b870b02f23e6d2785d1"
+      },
+      "retained-gc": {
+        "independent_links": 48,
+        "expected_refusals": 96,
+        "executions": 72,
+        "checked_calls": 216,
+        "inventory": "f058ba6b3bda2037bbdfc374753f073f09bbda67ad2f215f93a179a4e1dba68e",
+        "runtime": "c5c0b3ca31aeb9ca084f3f245efdf955a9054faa0525d5d73b1c92407626a5ac",
+        "relocations": "961c2d269fab28f7d945c20d10ba6f02e8108e686022e86f6f3cbad8a43f3f40"
+      },
+      "default": {
+        "independent_links": 48,
+        "expected_refusals": 0,
+        "executions": 72,
+        "checked_calls": 0,
+        "inventory": "83e9f2570c0c16634cf0f6df50e55b91bbbd95ed99fbdf9ac5e9d544b2d4398e",
+        "runtime": "e9a39fbe3005d43ec0d924ef6a29e5ba0be2022b0590ab78a067e0a0c90d5982",
+        "relocations": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+      }
+    },
+    "kernel_execution": {
+      "machine": "Malta",
+      "unique_elf_files": 240,
+      "test_cases": 288,
+      "boots": 6,
+      "processes": 720,
+      "kernels": {
+        "6.12.40-4k": {
+          "be": {
+            "kernel": "6d664277bb858a98749f2b1186ae2d0cf641135ae998b05440ef4e9c7e50f286",
+            "page": 4096,
+            "serial": "8ade4388c1bb8c769d9b84d8a05dc7353f602beea0a88c81435ba1e09c278a0a"
+          },
+          "le": {
+            "kernel": "e80d1efca047f98ea7633186526b25f06ea67e12d15f01b294f7a59ac8822b72",
+            "page": 4096,
+            "serial": "ff62e0d8356551e727714f52d5f52a12e58a4cb8348af604be7b5f794e9f0dd3"
+          }
+        },
+        "4.19.249-16k": {
+          "be": {
+            "kernel": "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b",
+            "page": 16384,
+            "serial": "c4c051551d9b832c4786cd21ffd4ea7d4ed49faca5ffa85dbc8c2c40c66752c9"
+          },
+          "le": {
+            "kernel": "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382",
+            "page": 16384,
+            "serial": "1d35957ed9195912645d18c8742d748e8efb7967c5fffd2993a28ed8b794e011"
+          }
+        },
+        "6.12.40-64k": {
+          "be": {
+            "kernel": "37669c08e87c74fcb529f7defc2565633422b7e5b3be1953137b92433acc832f",
+            "page": 65536,
+            "serial": "7da2c745f9c8ba3ca68002b877f35240fc7a8b9a969c8e16a98f17a4ede95162"
+          },
+          "le": {
+            "kernel": "75d9fdc71277533d37604de5cd9e6be1d6c36426acd6e1e1989276ff17aa08dc",
+            "page": 65536,
+            "serial": "cecfe4785b0ed02590cf0ca077643cf0d6761e2b81e01e39a8550a435cada916"
+          }
+        }
+      }
+    }
+  }
+}

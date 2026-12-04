@@ -281,6 +281,8 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
     Arguments.erase(It);
   }
   const auto &Operation = Selected.Operation;
+  if (Operation == "decompile" && member(Arguments, "representation") == "fast")
+    Arguments["function_only"] = true;
   if (Operation == "strings" && !Arguments.contains("text_limit"))
     Arguments["text_limit"] = DefaultStringTextLimit;
   else if (Operation == "call_paths") {
@@ -292,10 +294,11 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
       Arguments.erase(Key);
     Arguments["waypoints"] = std::move(Waypoints);
   } else if (Operation == "call_tree") {
-    Arguments["root"] = Arguments["function"];
+    const char *Root = Arguments.contains("address") ? "address" : "function";
+    Arguments["root"] = Arguments.at(Root);
     Arguments["direction"] =
         truthy(member(Arguments, "callers")) ? "callers" : "callees";
-    Arguments.erase("function");
+    Arguments.erase(Root);
     Arguments.erase("callers");
   } else if (Operation == "search" && !Arguments.contains("limit"))
     Arguments["limit"] = DefaultSearchLimit;
@@ -306,8 +309,10 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
           *Refused);
     const bool Prelude = truthy(member(Arguments, "prelude"));
     const bool Exact = truthy(member(Arguments, "exact"));
+    const bool JSONCode = member(Arguments, "format") == "json";
     Arguments.erase("prelude");
     Arguments.erase("exact");
+    Arguments.erase("format");
     auto Response = Operation == "search"
                         ? search(Arguments)
                         : Session.query(Operation, Arguments, Revision);
@@ -336,6 +341,8 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
     if (Function && member(Response, "payload").is_object())
       Response["payload"]["function_text"] = std::move(*Function);
     Arguments["exact"] = Exact;
+    if (JSONCode)
+      Arguments["format"] = "json";
     auto [Text, IsError] = compactResult(Operation, Arguments, Response);
     return textResult(std::move(Text), IsError, Response);
   } catch (const std::exception &Failure) {
@@ -347,6 +354,8 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
 namespace {
 /// Whether \p Payload is a page of C.
 bool cPage(const Json &Payload) {
+  if (member(Payload, "representation") == "fast")
+    return false;
   const auto &Dialect = member(Payload, "dialect");
   return (truthy(Dialect) ? Dialect : member(Payload, "representation")) == "c";
 }

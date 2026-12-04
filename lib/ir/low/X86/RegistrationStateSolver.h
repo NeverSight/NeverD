@@ -526,7 +526,7 @@ private:
   const bool KnownCxx;
   const bool EH4;
   const bool CheckCalls;
-  const bool TrackRuntimeArguments;
+  bool TrackRuntimeArguments;
   const bool CheckRuntimeObjects;
   const bool CheckCleanups;
   RegistrationStateAnalysis Result;

@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from check_docs_i18n import LOCALES
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-GUI = REPOSITORY / "tools" / "neverd-gui"
+GUI = REPOSITORY / "tools" / "neverd-qt"
 PLACEHOLDER = re.compile(r"%L?(?:[1-9][0-9]*|n)")
 MENU = r'NEVERD_MENU\((\w+),\s*(\w+),\s*QT_TRANSLATE_NOOP\("Menus",\s*"([^"]*)"\)\)'
 MENU_ITEM = r"NEVERD_MENU_ITEM\((\w+),\s*(\w+)\)"

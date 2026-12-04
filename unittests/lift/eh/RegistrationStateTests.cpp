@@ -1102,7 +1102,6 @@ TEST(RegistrationState, DirectCallUsesTheCurrentPrivateArgumentWord) {
         Stacks[0].PreservesImportBindingsWithCallerWord = true;
         Runtime.ImportSlots.insert(Slot);
       }
-      Runtime.Sleep = [](const LowOp &, size_t &) { return false; };
       registration_state::RegistrationStateSolver Solver(
           F, 0, 0, nullptr, nullptr, &Stacks, nullptr, nullptr, nullptr,
           nullptr, &Runtime);

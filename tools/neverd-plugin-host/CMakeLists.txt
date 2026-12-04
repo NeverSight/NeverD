@@ -14,6 +14,7 @@ target_link_libraries(neverd-plugin-host PRIVATE neverd_tools)
 if(MSVC)
   target_compile_options(neverd-plugin-host PRIVATE /utf-8)
 endif()
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(TARGETS neverd-plugin-host RUNTIME DESTINATION bin)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../LICENSES/nlohmann-json/LICENSE.MIT"
   DESTINATION share/neverd/licenses/nlohmann-json)

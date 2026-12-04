@@ -54,6 +54,7 @@ field in a run of pointers to known strings or function entries. Loader-backed
 pointers retain kind `offset`. These candidates are used for navigation.
 Wherever a tool takes an `address`, a name the workbench
 shows, an import's name or a label also works; it is resolved first.
+`list_call_tree` takes its root in either `address` or `function`.
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)
 it left out; `prelude: true` returns them too. C and LLVM-C read in a lossless
@@ -66,6 +67,17 @@ typed accesses into byte-array globals named by address (`g_8A180`), each
 listed with its type in the header's `legend`; `exact: true` returns the
 engine's spelling. A matching x87 export, call and refresh read as one line
 marked with the synchronized handle. Use `exact: true` for the original calls.
+
+For fast pseudocode of one function, pass `"representation":"fast"`. Its
+analysis uses the image's known entry boundaries and names and reads the
+selected body. The same view is available from `neverd fast-decompile --func`
+with a name or address. Whole-image fast decompilation can infer additional
+facts from other functions.
+
+`read_disassembly` and `read_decompilation` accept `"format":"json"` for
+programmatic readers. The returned text parses as one JSON object containing
+the page metadata and a `text` string, including its original line breaks.
+The default format keeps the JSON header and code on separate lines.
 
 Tool results are shaped for a model's context. They omit the worker's transport
 envelope and the presentation data the workbench maps code with (line anchors,
@@ -167,7 +179,7 @@ instructions or automatically fed to a model.
 ```sh
 cmake --build build --target neverd-mcp-tests neverd-mcp-process-tests
 ctest --test-dir build -L '^mcp$' --output-on-failure
-cmake -S tools/neverd-gui/mcp/tests -B build-mcp-tests -DCMAKE_PREFIX_PATH=/path/to/Qt
+cmake -S tools/neverd-qt/mcp/tests -B build-mcp-tests -DCMAKE_PREFIX_PATH=/path/to/Qt
 cmake --build build-mcp-tests
 ctest --test-dir build-mcp-tests --output-on-failure
 ```

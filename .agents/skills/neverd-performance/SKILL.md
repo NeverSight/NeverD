@@ -242,7 +242,7 @@ Primitive benchmarks are opt-in (`EXCLUDE_FROM_ALL`) targets:
 - `neverd-signature-bench`, `neverd-med-bench`, `neverd-cpu-bench` and
   `neverd-solver-bench` in `tools/neverd-bench`.
 - `neverd-viewport-bench` and `pseudocode_latency_bench.py` in
-  `tools/neverd-gui/benchmarks`.
+  `tools/neverd-qt/benchmarks`.
 
 `tools/neverd-bench/decoder-comparison` is a standalone experiment outside the
 product build: Capstone, Zydis, XED and iced through their public APIs, with

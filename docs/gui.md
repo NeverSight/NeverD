@@ -21,13 +21,13 @@ only when `NEVERD_BUILD_GUI=ON`. To add the workbench to an engine build, use:
 
 ```sh
 cmake -S . -B build -DNEVERD_BUILD_GUI=ON -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform
-python3 scripts/build.py build --target neverd neverd-gui
+python3 scripts/build.py build --target neverd neverd-qt
 ```
 
 For fast desktop development, build against a matching existing shared engine:
 
 ```sh
-cmake -S tools/neverd-gui -B build-gui -G Ninja \
+cmake -S tools/neverd-qt -B build-gui -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform \
   -DNEVERD_ENGINE_LIBRARY=/path/to/libneverd.so
@@ -35,19 +35,29 @@ python3 scripts/build.py build-gui
 ctest --test-dir build-gui --output-on-failure
 ```
 
-`neverd` is the command-line analyzer and `neverd-gui` opens the graphical
-workbench. On Windows these executables are `neverd.exe` and `neverd-gui.exe`.
-On macOS, open `bin/neverd-gui.app` in Finder. To pass a file or options in
-Terminal, run `build-gui/bin/neverd-gui.app/Contents/MacOS/neverd-gui FILE`.
+| Use | Command line | Qt application |
+| --- | --- | --- |
+| Analyze a binary | `neverd` | `neverd-qt` |
+| Work with Agent projects | `neverd-agent` | `neverd-agent-qt` |
+
+Windows adds `.exe` to each name. The two CLI programs can be invoked from a
+terminal, script or another process.
+On macOS, open `bin/neverd-qt.app` or `bin/neverd-agent-qt.app`
+in the build directory. To pass a file from Terminal, run
+`open build-gui/bin/neverd-qt.app --args FILE`.
+The two public command-line programs are `bin/neverd` and `bin/neverd-agent`.
 The development bundle uses the matching `bin/neverd-worker`. Finder shows
 one application each for Workbench and Agent, both with the NeverD icon.
-After `cmake --install`, the prefix's `bin/neverd-gui` launches the installed
-bundle with its own Qt plugins.
+Open the packaged `NeverD.app` or `NeverD Agent.app` at the root of the
+distribution. The two CLI commands are in its `bin/` directory.
 The portable macOS app carries its worker inside the bundle.
 
+Windows ships a ZIP and Linux a tar.xz archive. Extract the whole directory
+and open the Qt program from its `bin/` directory. Debian and Ubuntu also
+support an optional `.deb`, and Arch Linux a native `.pkg.tar.zst`.
 On Windows, Explorer reads the icon embedded in each GUI executable. On Linux,
-run `build-gui/bin/neverd-gui FILE` or use the installed desktop entry. The
-install registers icons for the `neverd-gui` and `neverd-agent` filenames in
+run `build-gui/bin/neverd-qt FILE` or use the installed desktop entry. The
+install registers icons for the `neverd-qt` and `neverd-agent-qt` filenames in
 the shared MIME database and icon theme. For a private prefix, its `bin` must
 be on `PATH` for menu launches and its `share` on `XDG_DATA_DIRS` for desktop
 integration. GNOME Files can also show the icon on a local build when its
@@ -58,7 +68,7 @@ Requires C++20, CMake 3.24+, Qt 6.12+ Core, Gui, Widgets, Network, Svg, Sql
 WidgetsPrivate headers for the pinned KDDockWidgets frontend (Qt Test for
 tests), and Python 3.10+ for tests and the MCP adapter. The first configure
 downloads nlohmann/json 3.11.3 and KDDockWidgets 2.4.1 using pinned SHA-256
-digests. Desktop CI pins Qt 6.12.0. See the [packaging guide](../tools/neverd-gui/PACKAGING.md#qt-baseline)
+digests. Desktop CI pins Qt 6.12.0. See the [packaging guide](../tools/neverd-qt/PACKAGING.md#qt-baseline)
 for the required security patches and matching license catalog before distribution.
 Ship the exact Qt build used to compile its private headers. On Windows
 set `NEVERD_ENGINE_LIBRARY` to the runtime DLL and `NEVERD_ENGINE_IMPLIB` to its
@@ -88,13 +98,16 @@ With a program open, **File → Open**, a recent file in the File menu and a dro
 file go to a workbench of their own, as IDA's do under its default
 `OPEN_IDB_IN_NEW_WINDOW`, and this one stays as it is, unsaved edits included. For
 **File → Open** and a drop the new workbench asks how to load the file, and closes
-if that is declined (`neverd-gui --ask-loader FILE`). A file another workbench has
+if that is declined (`neverd-qt --ask-loader FILE`). A file another workbench has
 open brings that workbench to the front instead of starting one that could not
 have it, and the program this workbench has reopens here. **File → Quick start**
 over the workbench replaces the program here, asking first about unsaved changes,
 as IDA's does. **Open other files in a new instance** in **Options → General** turns
 this off, and these then replace the program here too.
 
+When a PE capture omits its trailing TLS or certificate data, the loader
+reports the unavailable metadata. The original header bytes remain available
+in the hex view. TLS uses an image RVA and the certificate uses a file offset.
 PE browsing tolerates complete legacy relocation layouts and reports unusable
 entry/import metadata in **Output**. An unknown entry opens at a mapped code
 region for browsing; this does not reconstruct the program's OEP. Invalid import
@@ -895,16 +908,16 @@ Table links clear a filter hiding their destination and select the row even
 when its page has not been loaded yet, preserving the current sort order.
 
 Each workbench answers other programs, as IDA 9.4's IPC server answers hcli.
-`neverd-gui --list-instances` lists the running workbenches and their
-programs, and `neverd-gui neverd://…` (or `--link URL`) sends the link to the
+`neverd-qt --list-instances` lists the running workbenches and their
+programs, and `neverd-qt neverd://…` (or `--link URL`) sends the link to the
 workbench that has its program, matching the SHA-256 when supplied, otherwise
 the input's name, or the only workbench with a program open when neither is
 supplied. A mismatched hash does not fall back to a matching name. The selected
 workbench comes to the front, leaving minimization if necessary while keeping
 its size and maximized/full-screen state.
 When none has it, a recently opened file the link names opens in a new
-workbench at the link, `neverd-gui FILE LINK` names the file, and
-`--no-launch` only sends. `neverd-gui --register-link-handler` makes a
+workbench at the link, `neverd-qt FILE LINK` names the file, and
+`--no-launch` only sends. `neverd-qt --register-link-handler` makes a
 `neverd://` link clicked anywhere open this way (a desktop entry and
 `xdg-mime` on Linux, the user's registry on Windows; the macOS application
 declares the scheme), and `--unregister-link-handler` undoes it. The servers
@@ -993,7 +1006,7 @@ Return; **Reset** always takes a click.
 
 A command IDA also has takes IDA's default key: the legacy scheme of IDA's
 `cfg/idagui.cfg`, and the decompiler's F5, Tab and Ctrl+F5.
-`tools/neverd-gui/app/IdaActions.def` pairs each command with IDA's, and the
+`tools/neverd-qt/app/IdaActions.def` pairs each command with IDA's, and the
 workbench unit tests fail when a default drifts from IDA's or when a command of
 the workbench's own takes a key IDA gives another command. **File → Open**
 therefore has no key: IDA's Ctrl+O makes an operand an offset into the current
@@ -1931,9 +1944,9 @@ be included in a distributable package. macOS can create an ad-hoc signed
 development bundle with:
 
 ```sh
-python3 tools/neverd-gui/package_macos.py --build-dir build-gui \
+python3 tools/neverd-qt/package_macos.py --build-dir build-gui \
   --engine /absolute/path/to/libneverd.dylib \
-  --qt-dir /path/to/Qt/6.12.0/macos --output dist/neverd-gui.app
+  --qt-dir /path/to/Qt/6.12.0/macos --output dist/NeverD.app
 ```
 
 This produces an ad-hoc signed development application, not a notarized
@@ -1944,9 +1957,9 @@ and accessibility ownership require separate checks; a Cocoa plugin fix does
 not repair QtGui's color-space lifetime. The packaging guide records the
 corresponding upstream fixes and probe commands. `--startup-benchmark` writes startup
 milestones from main entry to the first painted listing of the opened file; see
-the [benchmark harness](../tools/neverd-gui/benchmarks/README.md).
+the [benchmark harness](../tools/neverd-qt/benchmarks/README.md).
 
-See the [packaging guide](../tools/neverd-gui/PACKAGING.md) for dependency and
+See the [packaging guide](../tools/neverd-qt/PACKAGING.md) for dependency and
 license inputs, and the [qualification record](gui-qualification.md) for
 measured evidence and remaining release criteria.
 

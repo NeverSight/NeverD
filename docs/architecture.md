@@ -2371,6 +2371,12 @@ unobserved initializer cannot retain an otherwise dead image address. Unknown
 reads, escaping frame addresses and unvalidated calls still prevent that
 cleanup; image relocation validation remains independent.
 
+For a slow MedIR-to-HighIR conversion, the `m2h` diagnostic reports the
+elapsed time in all dead-statement elimination calls as `dce`, including
+calls made during late goto reduction. `dce_runs` counts those calls.
+`finish` measures the rest of the final phase. Setting
+`NEVERD_HIGHIR_DETAIL=1` also prints these timings for shorter conversions.
+
 Narrow integer
 register parameters and AArch64 narrow results retain the ABI's 32-bit
 sign/zero-extension guarantee separately from their source width. LLVM source
@@ -9631,6 +9637,11 @@ units can parse disjoint unit groups in parallel using independent LLVM object
 and DWARF contexts, then merge facts in source order. Only immutable input bytes
 are shared. Small and compressed inputs stay serial to avoid setup costs and
 per-worker decompression memory; `NEVERD_THREADS=1` selects the serial path.
+A function only debug information lists joins a run's functions where the
+image holds code at its address (`Pipeline::detectFunctions`): DWARF keeps
+the subprogram of a function the linker dropped (`--gc-sections`) at a low_pc
+of zero, as the Rust probes' memchr `detect` and `find_sse2`, and the run
+noted each such entry as a function it could not decompile.
 
 A DWARF declaration's type is its own `DW_AT_type`. A DIE without one takes
 the type that the declarations its `DW_AT_specification` and
@@ -11591,7 +11602,7 @@ See the [assessment profile](web-package-assessment-profile.md).
 `SessionPackageReviewRestore` owns only bounded journal decoding and the locked
 serialize-before-publish transaction. `Disposition` validates the entire supplied
 chain and exact prior prefix before charging a suffix; clients never reimplement
-the hash recipe or finding membership. `tools/neverd-gui/web/PackageSession`
+the hash recipe or finding membership. `tools/neverd-qt/web/PackageSession`
 coordinates one private configured worker and complete revision/head-bound pages.
 `FindingModel`/`PackageReviewDialog` present fixed evidence and caller assertions;
 `ReviewJournal` owns bounded local canonical JSON and atomic file replacement.
@@ -12864,6 +12875,10 @@ convergence remain charged to the candidate account. A guard's register-identity
 checks share one index-predecessor inventory, and local span checks visit only
 the relevant instructions. Enumerating unrelated branches consumes inventory
 work rather than the separate guard-expression allowance.
+Looking for an operand's producer among the operations already collected in
+a guard block also uses the candidate inventory allowance. A structural index
+identity needs no producer search. Expression nodes and their queries still
+consume the shared guard-expression allowance.
 Its recognizers are const; each new
 recognizer invocation starts a fresh scope before any proposal is published.
 Exact ordered query fields, proof limits, output shape, function context and

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the workbench's commands, shortcuts and menus with IDA's.
 
-tools/neverd-gui/app/IdaActions.def pairs each workbench command with the IDA
+tools/neverd-qt/app/IdaActions.def pairs each workbench command with the IDA
 command that does the same, under IDA's default shortcut.  This script reads
 that table with Actions.def and, given an IDA installation, IDA's own
 configuration (cfg/idagui.cfg: the default "legacy" shortcut scheme and the
@@ -19,7 +19,7 @@ import re
 import sys
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-APP = REPOSITORY / "tools" / "neverd-gui" / "app"
+APP = REPOSITORY / "tools" / "neverd-qt" / "app"
 STRING = re.compile(r'"([^"]*)"')
 SHARED = re.compile(r'NEVERD_IDA_ACTION\(\s*"([^"]+)",\s*"([^"]*)",\s*(\w+)\)')
 PLANNED = re.compile(r'NEVERD_IDA_PLANNED\(\s*"([^"]+)",\s*"([^"]*)",\s*"([^"]+)"\)')

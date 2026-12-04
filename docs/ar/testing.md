@@ -2224,19 +2224,19 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 يتحقق `NeverDGuiPatchKeys` من جميع المفاتيح الثانية عبر اختصارات `QWindow`، بما فيها القوائم أثناء التحميل والإلغاء والكتابة في المحرر. ويتحقق `NeverDGuiNativePatchKeys` من بايتات SDK الحقيقي وHex والنوافذ العائمة والتراجع والإعادة والاستعادة. ويغطي تشغيل البرنامج نفسه ضمن X11 مسار القوائم المنبثقة الأصلية.
 
 ```sh
-cmake --build build-gui --target neverd-gui-patch-tests
+cmake --build build-gui --target neverd-qt-patch-tests
 ctest --test-dir build-gui -R 'NeverDGui(Native)?PatchKeys$' --output-on-failure
 NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  python3 tools/neverd-gui/tests/run_wayland_docking.py \
-  build-gui/bin/neverd-gui-patch-tests
+  python3 tools/neverd-qt/tests/run_wayland_docking.py \
+  build-gui/bin/neverd-qt-patch-tests
 ctest --test-dir build-release/unittests/patch --output-on-failure
 ctest --test-dir build-gui -R 'NeverDWorker(Patch|NativePatch|SourceBytePatch)$' --output-on-failure
 PYTHONPATH=pluginsdk/python NEVERD_TEST_LIBNEVERD="$PWD/build-release/bin/libneverd.so" \
   NEVERD_TEST_CLI="$PWD/build-release/bin/neverd" \
   python3 -m unittest discover -s pluginsdk/python/tests -p test_byte_patch_integration.py -v
-QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-gui-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
+QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-qt-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
 QT_QPA_PLATFORM=offscreen NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  build-gui/bin/neverd-gui-tests nativePatchValueAndLargePreview
+  build-gui/bin/neverd-qt-tests nativePatchValueAndLargePreview
 ```
 
 يفحص `NeverDSourceCallABITests` حوامل Windows ARM64 الثابتة والمتغيرة والعروض ونفاد السجلات وإزاحات المكدس. ينفذ `NeverDWorkerCallSiteTypes` مساري C مع دوال مستقلة عند O0/O2، بما يشمل float مسمى وdouble في السجلات والمكدس والأعداد الصحيحة والنتيجة العائمة. تُرفض المعاملات غير المرقاة والكتابات الجزئية دون تغيير لقطة التحليل. لا يثبت ذلك التنفيذ الأصلي على Windows ARM64.

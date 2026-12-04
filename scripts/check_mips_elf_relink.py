@@ -865,6 +865,36 @@ def qualify_cross_release_second_updates(old, new, neverd, root):
                                         profiles=results, objects={}))
 
 
+def qualify_publication_retry(build, original, expected, patch):
+    with tempfile.TemporaryDirectory(dir=build) as scratch:
+        directory = Path(scratch)
+        output = directory / "current.elf"
+        for mode in MODES:
+            # A normal Windows reader denies delete sharing. POSIX permits renaming
+            # an open file, so use a nonempty destination directory to reach the
+            # same failure after the linker and product checks have succeeded.
+            if os.name == "nt":
+                previous = output
+            else:
+                output.mkdir()
+                previous = output / "previous.elf"
+            shutil.copyfile(original, previous)
+            with previous.open("rb") as held:
+                patch(mode, output, error=f"cannot atomically replace output {output} with ")
+                if (hashlib.sha256(held.read()).hexdigest() != expected["original"]
+                        or digest(previous) != expected["original"]):
+                    raise ValueError(f"{mode}: a refused publication changed the previous ELF")
+            if set(directory.iterdir()) != {output}:
+                raise ValueError(f"{mode}: a refused publication left a temporary output")
+            if previous != output:
+                previous.unlink()
+                output.rmdir()
+            patch(mode, output)
+            if digest(output) != expected[mode] or set(directory.iterdir()) != {output}:
+                raise ValueError(f"{mode}: retry did not publish the expected ELF cleanly")
+            output.unlink()
+
+
 def qualify_republished_input(neverd, lld, directory, out, expected):
     # Publish the next build at the original name after the CLI has opened it.
     wrapper = directory / "publish-next-build"
@@ -980,6 +1010,26 @@ def qualify_named_inputs(args, build, out, profile, expected):
             qualify_republished_input(neverd, lld, directory, out, expected)
         if input_state() != before:
             raise ValueError(f"{profile.name}: relink changed a read-only build input")
+
+
+def check_linux_page_updates(command, manifest_path, manifest, target, expected):
+    # The smallest page bounds the program header table. Larger pages can
+    # merge load segments that occupy separate pages on a 4 KiB kernel.
+    for page_size in (4096, 8192, 16384, 32768, 65536):
+        encode(manifest_path, {**manifest, "linuxPageSize": page_size})
+        target.unlink(missing_ok=True)
+        run(command, cwd=manifest_path.parent)
+        if digest(target) != expected:
+            raise ValueError(f"{target} differs from its direct link for a {page_size}-byte page")
+    for option in ("gcSections", "emitRelocs"):
+        if not manifest.get(option):
+            continue
+        permissions = target.stat().st_mode
+        encode(manifest_path, {k: v for k, v in manifest.items() if k != option})
+        run(command, cwd=manifest_path.parent, error="original objects and layout do not reproduce the input ELF")
+        if digest(target) != expected or target.stat().st_mode != permissions:
+            raise ValueError(f"{target} changed after omitting {option}")
+        encode(manifest_path, {**manifest, "linuxPageSize": page_size})
 
 
 def check_linux_page_size(args, build, original, profile, manifest, patch, expected_inplace):
@@ -1227,6 +1277,8 @@ def qualify(args):
                     if digest(reference) != digest(out / f"{mode}.elf"):
                         raise ValueError(f"{name}: {mode} output differs from the direct link")
             results[name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
+            if profile == Profile(profile.abi, profile.little):
+                qualify_publication_retry(build, original, results[name], patch)
             if version >= 25 and profile.linkage == "entry-stack":
                 check_linux_entry_headers(build, profile, manifest, patch, results[name])
             if version >= 25 and profile.linkage == "callback-table":
@@ -1387,14 +1439,8 @@ def verify_linux_load_pages(image, path):
         previous_end = end_page
 
 
-def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False,
-                version=PRODUCT_VERSION, calc_isa=None):
-    verify_elf_profile(image, profile, file_type)
-    if bool(image["e_entry"] & 1) != profile.compressed_entry:
-        raise ValueError(f"{profile.name}: incorrect program entry ISA at {image['e_entry']:#x}")
-
-    symtab = image.get_section_by_name(".symtab")
-    (index, symbol), = ((i, s) for i, s in enumerate(symtab.iter_symbols()) if s.name == "calc")
+def checked_mips_symbol(image, symtab, name, expected_isa):
+    (index, symbol), = ((i, s) for i, s in enumerate(symtab.iter_symbols()) if s.name == name)
     # MIPS16 uses the whole high nibble. Other functions can carry STO_MIPS_PIC
     # alongside their encoding, for example after a relocatable link.
     other_offset = 5 if image.elfclass == 64 else 13
@@ -1406,17 +1452,29 @@ def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False
         isa = "micromips"
     else:
         isa = "classic"
-    if isa != (profile.isa if calc_isa is None else calc_isa):
-        raise ValueError(f"{profile.name}: incorrect calc ISA marker {other:#x}")
+    if isa != expected_isa:
+        raise ValueError(f"{name} has ISA marker {other:#x}, expected {expected_isa}")
+    return symbol, other
+
+
+def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False,
+                version=PRODUCT_VERSION, calc_isa=None):
+    verify_elf_profile(image, profile, file_type)
+    if bool(image["e_entry"] & 1) != profile.compressed_entry:
+        raise ValueError(f"{profile.name}: incorrect program entry ISA at {image['e_entry']:#x}")
+
+    symtab = image.get_section_by_name(".symtab")
+    expected_isa = profile.isa if calc_isa is None else calc_isa
+    symbol, other = checked_mips_symbol(image, symtab, "calc", expected_isa)
     if require_pic_marker and not other & 0x20:
         raise ValueError(f"{profile.name}: missing STO_MIPS_PIC on the partially linked calc")
     section = image.get_section(symbol["st_shndx"])
     va, size = symbol["st_value"], symbol["st_size"]
     if profile.entry_alias:
-        (index, alias), = ((i, s) for i, s in enumerate(symtab.iter_symbols()) if s.name == "_start")
+        alias, alias_other = checked_mips_symbol(image, symtab, "_start", expected_isa)
         if (alias["st_info"]["bind"] != "STB_GLOBAL" or alias["st_info"]["type"] != "STT_FUNC"
                 or any(alias[key] != symbol[key] for key in ("st_value", "st_size", "st_shndx"))
-                or table[index * symtab["sh_entsize"] + other_offset] != other
+                or alias_other != other
                 or image["e_entry"] & ~1 != va):
             raise ValueError(f"{profile.name}: ELF entry and _start must both designate calc")
     if (symbol["st_info"]["type"] != "STT_FUNC" or not section["sh_flags"] & 4 or size <= 0

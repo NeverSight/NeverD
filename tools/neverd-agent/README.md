@@ -1,11 +1,15 @@
 # NeverD Agent
 
-`neverd-agent` is a standalone C++20 / Qt Quick desktop application. The Windows
-product is `neverd-agent.exe`; macOS uses an application bundle and Linux an
-executable. On macOS, double-click `bin/neverd-agent.app` in the build
-directory. The app bundle, Windows executable and installed Linux desktop
-entry use the NeverD logo. All application implementation is private to this
-directory.
+`neverd-agent` is the command-line Agent. Run `neverd-agent --help` for
+its commands. Both the Qt window and the workbench chat plugin start this
+same executable to access projects and conversations.
+
+[`neverd-agent-qt`](../neverd-agent-qt) opens the Qt Quick desktop workspace.
+On macOS, double-click `bin/neverd-agent-qt.app` in the build tree or the
+packaged `NeverD Agent.app` in Finder. Windows builds
+`neverd-agent-qt.exe` and Linux installs a `neverd-agent-qt` desktop entry.
+All three use the NeverD logo. To open the built Mac window with a project,
+run `open build-agent/bin/neverd-agent-qt.app --args --project /path/to/project`.
 
 The desktop workspace connects to model APIs, delegates project questions to
 independent object analysts, and runs a model/tool loop through NPH and ND's
@@ -19,13 +23,20 @@ The normal desktop distribution installs Agent with ND GUI, CLI and analysis
 helpers in the same product directory. On Windows/Linux, the executables share
 `<prefix>/bin` and one Qt runtime. On macOS, the two applications are separate
 `.app` bundles under the same installation prefix; Agent discovers the adjacent
-ND bundle's helpers. Source separation under `tools/neverd-agent` does not
-require a separate installed product.
+workbench bundle's helpers. The CLI and the Qt frontend share the installation.
 
 With the GUI enabled, build `neverd-desktop` and install that build once. See the
-[desktop packaging recipe](../neverd-gui/PACKAGING.md). This builds the enabled
+[desktop packaging recipe](../neverd-qt/PACKAGING.md). This builds the enabled
 applications, worker, MCP and plugin-host CLI together. The standalone build
-below remains available for work that only changes Agent.
+below builds the Agent window and CLI together. To build only the CLI, use
+the commands below with a Qt kit that supplies Core, Concurrent, Network and
+LinguistTools.
+
+```sh
+cmake -S tools/neverd-agent -B build-agent-cli -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+python scripts/build.py build-agent-cli --target neverd-agent
+```
 
 Requires Qt 6.12+ Core, Gui, Quick, QuickControls2, Svg, Concurrent and Network, a C++20
 compiler, and CMake 3.24+. Tests additionally require Qt Test. The application
@@ -33,9 +44,9 @@ can be built independently of LLVM and the engine. Use a developer shell on
 Windows and set `CMAKE_PREFIX_PATH` to the desired Qt installation.
 
 ```sh
-cmake -S tools/neverd-agent -B build-agent -G Ninja \
+cmake -S tools/neverd-agent-qt -B build-agent -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-python scripts/build.py build-agent --target neverd-agent NeverDAgentTests NeverDAgentModelTests NeverDAgentMarkdownTests NeverDAgentInteractionTests NeverDAgentMemoryTests --parallel 4
+python scripts/build.py build-agent --target neverd-agent-qt NeverDAgentTests NeverDAgentModelTests NeverDAgentMarkdownTests NeverDAgentOfflineTests NeverDAgentChangeReviewTests NeverDAgentInteractionTests NeverDAgentMemoryTests --parallel 4
 ctest --test-dir build-agent -R '^NeverDAgent\.' --output-on-failure
 cmake --install build-agent --prefix agent-release
 ```
@@ -48,8 +59,8 @@ OpenSSL Crypto development files (`libssl-dev`, used by NPH). Its desktop sessio
 must provide an unlocked Secret Service, such as GNOME Keyring or a compatible
 KDE service. macOS uses the SDK's Security and CoreFoundation frameworks.
 
-The repository's build entry point refreshes its dependency snapshots even for
-this standalone target; no engine library is linked into this milestone.
+The repository's build entry point refreshes its dependency snapshots for both
+standalone targets.
 `NEVERD_BUILD_AGENT` defaults to `AUTO` for desktop builds: the Agent is built
 with the workbench when its dependencies are present, and configuration names
 the missing one otherwise (on Linux, the libsecret development files). `ON`
@@ -60,7 +71,7 @@ installation prefix.
 Qt deployment is part of the install step. Distribute the installed directory,
 including Qt libraries, plugins and QML imports, rather than copying the exe
 alone. The application uses the existing NeverD logo and its own consistently
-stroked, monochrome Qt Quick vector action glyphs (`ui/Icon.qml`). No external
+stroked, monochrome Qt Quick vector action glyphs (`../neverd-agent-qt/ui/Icon.qml`). No external
 agent source code or runtime is embedded.
 
 The Agent shows the workbench's interface language and theme. It reads the
@@ -75,7 +86,7 @@ progress and errors in the same language. Model instructions stay English and
 ask for replies in the language of the user's latest message.
 
 The Agent keeps the workbench's colors, window frame and window controls, and
-takes its shapes from a conversation application. Every color in `ui/Theme.qml`
+takes its shapes from a conversation application. Every color in `../neverd-agent-qt/ui/Theme.qml`
 is a role of the workbench's `ChromeColors.def` (Visual Studio Code Dark+,
 Light+ and the high contrast themes), read through
 `AgentAppearance::chromeColor`. There are no color literals, gradients, blur
@@ -124,8 +135,8 @@ logical window size without changing saved user settings. Captures wait for text
 layout and effect textures to settle; this delay does not affect normal startup.
 
 ```sh
-neverd-agent --data-dir /path/to/agent-data
-neverd-agent --project /path/to/research
+neverd-agent-qt --data-dir /path/to/agent-data
+neverd-agent-qt --project /path/to/research
 ```
 
 `--data-dir` overrides the default `<user home>/.nd_agent` and supports portable
@@ -162,7 +173,7 @@ inserts a new line. **Attach current selection** adds
 the captured function, address and selection to the input. The plugin uses the
 model settings and system credentials configured in the standalone Agent.
 Use **Settings** in the panel to open that configuration. Opening the panel
-starts `neverd-agent-cli serve --stdio` to read saved messages. Saved
+starts `neverd-agent serve --stdio` to read saved messages. Saved
 execution records and evidence are available in this read-only view. Sending a
 message loads the model settings and connects the analysis tools to the current
 workbench session through `neverd-mcp --attach`. Clicking an address evidence
@@ -183,7 +194,7 @@ for engineering changes.
 
 ## Agent CLI
 
-`neverd-agent-cli` owns the Agent runtime, project locks, model settings,
+`neverd-agent` owns the Agent runtime, project locks, model settings,
 credentials and conversation persistence. Both desktop frontends start it as a
 child process and use its versioned JSON protocol over standard streams. The
 standalone window requests a project workspace, and the workbench plugin binds
@@ -194,7 +205,7 @@ Run a question in an existing Agent project using the configured model profile.
 An optional `--object ID` restricts the analysis scope.
 
 ```sh
-neverd-agent-cli run --project /path/to/research --prompt "Summarize the entry points"
+neverd-agent run --project /path/to/research --prompt "Summarize the entry points"
 ```
 
 `serve --stdio` reads and writes newline-delimited UTF-8 JSON objects. A client
@@ -687,7 +698,7 @@ index. Private conversations are not shared between projects.
   and memory exchange. It has no QML or model-provider dependency.
   `GoalState.*` owns persisted objective validation and interrupted-run recovery.
 - `platform/AppPaths.*` resolves user directories and executables.
-  `AgentWindowFrame.*` adapts Qt Quick input to the same QWindow-only platform
+  `../neverd-agent-qt/platform/AgentWindowFrame.*` adapts Qt Quick input to the same QWindow-only platform
   frame sources used by the ND workbench. Caption metrics and chrome colors
   also come from the workbench's definitions; no GUI widgets or analysis
   services are linked. No platform shell commands or developer-specific paths
@@ -711,7 +722,7 @@ index. Private conversations are not shared between projects.
   `SideChat.*` and `AgentSideChatController.*` own forked conversations;
   `AgentGoalController.*` owns goal transitions and round scheduling. Both reuse
   the same runtime, provider support and NPH tools.
-- `ui/` contains the project sidebar, conversation and optional tool views.
+- `../neverd-agent-qt/ui/` contains the project sidebar, conversation and optional tool views.
   It paints its own caption, minimize/maximize/close controls, frame and shadow.
   The window manager still performs native movement, resizing and window-state
   transitions. Edge dragging from a maximized window restores it for resizing,
@@ -745,11 +756,11 @@ default as styled text when the text looks like markup, and fetch the image it
 names; so every `Label` and `Text` states `textFormat: Text.PlainText`
 (`scripts/check_agent_qml_text.py`), an `Image` takes a literal path in the
 application's resources, and the window's QML engine answers any request with
-an error instead of a connection (`platform/OfflineQml.h`). The window reaches
-no machine; model requests are made by `neverd-agent-cli`.
+an error instead of a connection (`../neverd-agent-qt/platform/OfflineQml.h`). The window reaches
+no machine; model requests are made by `neverd-agent`.
 
 A right click or the menu key in a text input offers Undo, Redo, Cut, Copy,
-Paste and Select all in the Agent's own menu (`ui/EditMenu.qml`). From Qt 6.9
+Paste and Select all in the Agent's own menu (`../neverd-agent-qt/ui/EditMenu.qml`). From Qt 6.9
 Qt Quick Controls gives every text input a context menu of its own, in the
 style's look and with Qt's words; each input names the Agent's menu as its
 `ContextMenu.menu` instead, which the same check requires.

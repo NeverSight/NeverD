@@ -61,14 +61,14 @@ through the repository's supported entry point:
 
 ```powershell
 $guiBuildDir = 'build-release'
-python scripts/build.py $guiBuildDir --config Release --target neverd-gui neverd-gui-appearance-tests neverd-gui-unit-tests --parallel 4
+python scripts/build.py $guiBuildDir --config Release --target neverd-qt neverd-qt-appearance-tests neverd-qt-unit-tests --parallel 4
 $env:QT_QPA_PLATFORM = 'windows'
 $env:QT_SCALE_FACTOR = '1'
-& "$guiBuildDir/bin/neverd-gui-appearance-tests.exe" windowShadowCompositesWithDesktop dialogsUseOwnedChrome
+& "$guiBuildDir/bin/neverd-qt-appearance-tests.exe" windowShadowCompositesWithDesktop dialogsUseOwnedChrome
 $env:QT_SCALE_FACTOR = '1.5'
-& "$guiBuildDir/bin/neverd-gui-appearance-tests.exe" windowShadowCompositesWithDesktop dialogsUseOwnedChrome
+& "$guiBuildDir/bin/neverd-qt-appearance-tests.exe" windowShadowCompositesWithDesktop dialogsUseOwnedChrome
 $env:QT_SCALE_FACTOR = '1'
-& "$guiBuildDir/bin/neverd-gui-unit-tests.exe" nativeFrameKeepsTheTitleBarOnScreen
+& "$guiBuildDir/bin/neverd-qt-unit-tests.exe" nativeFrameKeepsTheTitleBarOnScreen
 ctest --test-dir $guiBuildDir --build-config Release -R '^NeverDGuiSmoke$' --output-on-failure
 ```
 
@@ -79,11 +79,11 @@ is unavailable, state that native composition has not been verified.
 
 ## Owning code and evidence
 
-- [WindowFrame.cpp](../../../../tools/neverd-gui/app/WindowFrame.cpp): shared
+- [WindowFrame.cpp](../../../../tools/neverd-qt/app/WindowFrame.cpp): shared
   frame attachment and alpha-format setup.
-- [WindowFrameWindows.cpp](../../../../tools/neverd-gui/app/platform/WindowFrameWindows.cpp):
+- [WindowFrameWindows.cpp](../../../../tools/neverd-qt/app/platform/WindowFrameWindows.cpp):
   Windows native frame integration.
-- [AppearanceTests.cpp at the merged revision](https://github.com/NeverSight/NeverD/blob/0578bf048ac71730cdf3f44026478f9064fc5420/tools/neverd-gui/tests/AppearanceTests.cpp):
+- [AppearanceTests.cpp at the merged revision](https://github.com/NeverSight/NeverD/blob/0578bf048ac71730cdf3f44026478f9064fc5420/tools/neverd-qt/tests/AppearanceTests.cpp):
   `windowShadowCompositesWithDesktop` and `dialogsUseOwnedChrome`.
 - [GUI testing guide](../../../../docs/testing.md#gui-function-lists-and-navigation):
   native capture requirements and focused GUI checks.

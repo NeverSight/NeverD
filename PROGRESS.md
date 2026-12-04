@@ -228,7 +228,7 @@ Inventoried 269 commits / 773 paths; reviewed bounded x86 system contracts and c
 Reviewed all nine file patches of the current head, then traced:
 - Native name lookup and synchronization in [NeverDCAPI.cpp](lib/sdk/capi/NeverDCAPI.cpp), name-index ownership/revision declarations in [SessionImpl.h](lib/sdk/capi/SessionImpl.h), public lookup declarations, [SymbolDecoration.h](include/neverd/loader/SymbolDecoration.h) and its definition table, native disassembly lookup in [NeverDCAPIDisasm.cpp](lib/sdk/capi/NeverDCAPIDisasm.cpp), and selected rename/rollback paths in NeverDCAPIPersist.cpp.
 - Exact listed names precede exact exports; Mach-O adds exactly one ABI underscore only after those fail. Native disassembly retains original-symbol fallback after renames. Index rebuild guards and inspected rename paths advance the function-list revision. The new Mach-O/ELF fixture patches cover exact precedence, aliases, one-underscore behavior and rename invalidation; they were not executed.
-- [FlowLayout.cpp](tools/neverd-gui/app/FlowLayout.cpp) and the odd/even-height fixture patch. Placement uses the inclusive rectangle's integer center while retaining row wrapping, margins and item dimensions. This source trace is not native GUI verification.
+- [FlowLayout.cpp](tools/neverd-qt/app/FlowLayout.cpp) and the odd/even-height fixture patch. Placement uses the inclusive rectangle's integer center while retaining row wrapping, margins and item dimensions. This source trace is not native GUI verification.
 - Selected HighCFuncWriter.cpp type-collection and function-reset paths plus the new saved out-pointer test patch. FieldForwardTypes is still cleared per function; the second type-discovery pass does not itself replace saved values. Complete alias/SSA and generated-C correctness were not proved.
 - Rotated into worker test-fixture linkage after reading the failed Windows GUI job. Read the helper namespace, its two API consumers, relevant NeverDCAPIQuery.h declarations, and worker CMake target registration.
 
@@ -483,7 +483,7 @@ Full-file inspection: `include/neverd/support/ProjectFiles.h`, `ProjectFiles.def
 
 Selected caller/configuration/regression inspection:
 - `lib/sdk/capi/NeverDCAPIPersist.cpp`: annotation/rename save paths and shared writer-lock error handling (initial approximately 450 lines).
-- `tools/neverd-gui/app/ProjectDatabase.cpp`: project migration/preparation and writeProjectFile, lines 251–310.
+- `tools/neverd-qt/app/ProjectDatabase.cpp`: project migration/preparation and writeProjectFile, lines 251–310.
 - `tools/neverd-worker/CMakeLists.txt`: worker and test target wiring; `tests/git_collaboration_test.py`: first 10,000 characters of existing collaboration acceptance source.
 - `unittests/SessionCAPITests.cpp`: includes, existing SessionCAPITest fixture setup/cleanup and the appended regression.
 - Relevant workbench/shared-state architecture and testing instructions. No claim to have audited the full architecture document.
@@ -860,7 +860,7 @@ Read complete current files:
 - include/neverd/debug/SymbolStore.h and SymbolStore.def; lib/debug/SymbolStore.cpp
 - lib/debug/DebugInfoDiscovery.cpp
 - tools/neverd/NeverDSymbolDownload.h, NeverDSymbolDownload.cpp, NeverDSymbolTransportCurl.cpp, NeverDSymbolTransportWinHTTP.cpp and SymbolDownloadABI.def
-- tools/neverd-gui/app/SymbolDownload.cpp and MicrosoftSymbols.cpp
+- tools/neverd-qt/app/SymbolDownload.cpp and MicrosoftSymbols.cpp
 - unittests/debug/SymbolStoreTests.cpp
 
 Also read the CLI download introduction's registration/build/caller patches and current neverd.cpp lines 125–190. Traced explicit download opt-in, no-debug/manual-PDB gating, unique CodeView identity admission, portable basename handling, GUID/age key construction, URL segment escaping, ordered local candidates and strict post-download engine identity checking. The engine remains separate from frontend transport.

@@ -933,19 +933,34 @@ renderDivPrecondition(Arch TheArch, const HighExpr &Call,
   const std::string FullTy = typeToC(NdType::makeInt(FullBytes, false));
   const std::string HalfTy = typeToC(NdType::makeInt(HalfBytes, false));
 
-  auto Operand = [&](const HighExpr *Expr, uint16_t Width,
-                     const std::string &Ty) {
-    const std::string Text = ExprFn(*Expr);
+  auto Operand = [&](const HighExpr *Expr, const std::string &Text,
+                     uint16_t Width, const std::string &Ty) {
     if (SameWidthUnsigned && SameWidthUnsigned(*Expr, Width))
       return Text;
     return "(" + Ty + ")(" + Text + ")";
   };
+  const std::string DividendText = ExprFn(*Dividend);
+  const std::string DivisorText = ExprFn(*Divisor);
+  const std::string Wide = Operand(Dividend, DividendText, FullBytes, FullTy);
+  const std::string Narrow = Operand(Divisor, DivisorText, HalfBytes, HalfTy);
+  const auto Plain = [](const HighExpr &E, llvm::StringRef Spelling) {
+    return (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
+           (E.Var.Kind == MedVar::Temp || E.Var.Kind == MedVar::Reg ||
+            E.Var.Kind == MedVar::Param) &&
+           !Spelling.empty() && llvm::all_of(Spelling, [](char C) {
+             return llvm::isAlnum(C) || C == '_';
+           });
+  };
+  // An unsigned double-width quotient fits exactly when high < divisor.
+  // Zero also fails this comparison. Two local reads have no evaluations
+  // to sequence; forwarded calls or memory reads take the ordered path.
+  if (Kind->ConstVal == static_cast<uint64_t>(X86DivKind::Unsigned) &&
+      Plain(*Dividend, DividendText) && Plain(*Divisor, DivisorText))
+    return "if (((" + Wide + ") >> " + std::to_string(HalfBits) +
+           ") >= " + Narrow + ") __builtin_trap();\n";
   std::string Result = "do {\n";
-  Result += "    " + FullTy +
-            " neverd_dividend = " + Operand(Dividend, FullBytes, FullTy) +
-            ";\n";
-  Result += "    " + HalfTy +
-            " neverd_divisor = " + Operand(Divisor, HalfBytes, HalfTy) + ";\n";
+  Result += "    " + FullTy + " neverd_dividend = " + Wide + ";\n";
+  Result += "    " + HalfTy + " neverd_divisor = " + Narrow + ";\n";
 
   // Decide quotient representability without executing C division: the
   // exceptional divisor-zero and signed-min/-1 cases would otherwise be UB.

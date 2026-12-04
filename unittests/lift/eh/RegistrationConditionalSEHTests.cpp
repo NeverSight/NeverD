@@ -176,6 +176,163 @@ TEST(RegistrationConditionalSEH, PlainImageReadsRequireAnEffectOwner) {
     }
 }
 
+TEST(RegistrationConditionalSEH, CallerWordMustAgreeOnEveryNormalExit) {
+  for (uint8_t Replacement : {2, 3})
+    for (std::optional<uint32_t> Branch :
+         {std::optional<uint32_t>{0}, std::optional<uint32_t>{1},
+          std::optional<uint32_t>{}}) {
+      SCOPED_TRACE(::testing::Message() << unsigned(Replacement) << ' '
+                                        << ::testing::PrintToString(Branch));
+      // *arg = 2; if (condition) *arg = replacement; return 37;
+      ScalarSEHFixture F(0x400000,
+                         {0x8b, 0x45, 8,  0xc7, 0,    2, 0,    0, 0,
+                          0x83, 0x7d, 12, 0,    0x74, 6, 0xc7, 0, Replacement,
+                          0,    0,    0,  0xb8, 37,   0, 0,    0});
+      F.Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+          FrameValue::frame(-200);
+      F.Parent.store(-200, 4, FrameValue::frame(-28));
+      F.Parent.store(-196, 4,
+                     Branch ? FrameValue::constant(*Branch) : FrameValue{});
+      F.Parent.store(-28, 4, FrameValue::constant(0));
+      for (int32_t Offset : {-200, -196, -28})
+        for (int32_t Byte = Offset; Byte < Offset + 4; ++Byte)
+          F.Initialized.insert(Byte);
+      size_t Work = 0;
+      const auto Effect = proveBoundSEHCallee(F.Image, F.Call, F.Parent, Work,
+                                              nullptr, &F.Initialized);
+      ASSERT_TRUE(Effect);
+      ASSERT_EQ(Effect->Writes.size(), 1u);
+      EXPECT_EQ(Effect->Writes.front().Begin, -28);
+      EXPECT_EQ(Effect->Writes.front().End, -24);
+      if (!Branch && Replacement != 2) {
+        EXPECT_TRUE(Effect->NormalReturnWords.empty());
+      } else {
+        const std::map<int32_t, uint32_t> Expected = {
+            {-28, Branch == 0 ? 2u : uint32_t(Replacement)}};
+        EXPECT_EQ(Effect->NormalReturnWords, Expected);
+      }
+    }
+}
+
+TEST(RegistrationConditionalSEH, CompactBorrowFollowsTheCallersArgumentArea) {
+  for (bool Wide : {false, true})
+    for (uint32_t Cleanup : {0u, 4u, 8u, 16u, 20u, 6u, 252u})
+      for (bool Fixup : {false, true}) {
+        SCOPED_TRACE(::testing::Message()
+                     << Wide << ' ' << Cleanup << ' ' << Fixup);
+        // Load the borrowed pointer from the second physical argument.
+        ScalarSEHFixture F(0x400000, {0x8b, 0x45, 12, 0xc7, 0, 2, 0, 0, 0});
+        auto &Text = F.Image.Segments.front().Data;
+        Text[0x305] = Wide ? 0x81 : 0x83;
+        Text[0x306] = 0xc4;
+        if (Wide)
+          writeLE<uint32_t>(Text.data() + 0x307, Cleanup);
+        else
+          Text[0x307] = uint8_t(Cleanup);
+        if (Fixup)
+          F.Image.BaseRelocations.push_back({0x401307, 3});
+        F.Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+            FrameValue::frame(-44);
+        F.Parent.store(-44, 4, FrameValue::constant(0));
+        F.Parent.store(-40, 4, FrameValue::frame(-28));
+        F.Parent.store(-28, 4, FrameValue::constant(0));
+        for (int32_t Offset : {-44, -40, -28})
+          for (int32_t Byte = Offset; Byte < Offset + 4; ++Byte)
+            F.Initialized.insert(Byte);
+        size_t Work = 0;
+        const auto Effect = proveBoundSEHCallee(F.Image, F.Call, F.Parent, Work,
+                                                nullptr, &F.Initialized);
+        ASSERT_EQ(bool(Effect), !Fixup && (Cleanup == 8 || Cleanup == 16));
+        if (Effect) {
+          EXPECT_FALSE(Effect->NativeCall);
+          ASSERT_EQ(Effect->SourceOnlyArguments.size(), 2u);
+          EXPECT_EQ(Effect->SourceOnlyArguments[1].ArgumentKind,
+                    RegistrationSEHBoundArgument::Kind::Object);
+          EXPECT_EQ(Effect->SourceOnlyArguments[1].Offset, -28);
+          const std::map<int32_t, uint32_t> Expected{{-28, 2}};
+          EXPECT_EQ(Effect->NormalReturnWords, Expected);
+        }
+      }
+}
+
+TEST(RegistrationConditionalSEH, UnrelatedFaultDoesNotRepeatTheCalleeProof) {
+  size_t Work[2] = {};
+  for (unsigned Cleanup = 0; Cleanup != 2; ++Cleanup) {
+    // The first argument is null. Its load fails before the second argument
+    // (a nearby caller object) participates in the invocation.
+    ScalarSEHFixture F(0x400000, {0x8b, 0x45, 8, 0x8b, 0, 0x8b, 0x45, 12});
+    if (Cleanup) {
+      auto &Text = F.Image.Segments.front().Data;
+      Text[0x305] = 0x83;
+      Text[0x306] = 0xc4;
+      Text[0x307] = 8;
+    }
+    F.Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+        FrameValue::frame(-44);
+    F.Parent.store(-44, 4, FrameValue::constant(0));
+    F.Parent.store(-40, 4, FrameValue::frame(-28));
+    F.Parent.store(-28, 4, FrameValue::constant(0));
+    EXPECT_FALSE(proveBoundSEHCallee(F.Image, F.Call, F.Parent, Work[Cleanup]));
+  }
+  EXPECT_GT(Work[0], 0u);
+  EXPECT_EQ(Work[0], Work[1]);
+}
+
+TEST(RegistrationConditionalSEH, AnUnusedNearbyPointerKeepsTheNativeProof) {
+  ScalarSEHFixture F(0x400000, {0x8b, 0x45, 20}); // Return the fourth word.
+  auto &Text = F.Image.Segments.front().Data;
+  Text[0x305] = 0x83;
+  Text[0x306] = 0xc4;
+  Text[0x307] = 8;
+  F.Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+      FrameValue::frame(-44);
+  F.Parent.store(-44, 4, FrameValue::frame(-28));
+  F.Parent.store(-32, 4, FrameValue::constant(37));
+  F.Parent.store(-28, 4, FrameValue::constant(0));
+  size_t Work = 0;
+  const auto Effect = proveBoundSEHCallee(F.Image, F.Call, F.Parent, Work);
+  ASSERT_TRUE(Effect);
+  ASSERT_TRUE(Effect->NativeCall);
+  EXPECT_TRUE(Effect->SourceOnlyArguments.empty());
+  EXPECT_EQ(Effect->ReturnValue, FrameValue::constant(37));
+}
+
+TEST(RegistrationConditionalSEH, OnlyAUsedDeferredArgumentNeedsCallerCleanup) {
+  for (uint8_t Argument : {0, 8, 12}) {
+    SCOPED_TRACE(unsigned(Argument));
+    size_t Work[2] = {};
+    for (unsigned Cleanup = 0; Cleanup != 2; ++Cleanup) {
+      // Return 37, or return the word addressed by the specified argument.
+      ScalarSEHFixture F(
+          0x400000,
+          Argument
+              ? std::initializer_list<uint8_t>{0x8b, 0x45, Argument, 0x8b, 0x00}
+              : std::initializer_list<uint8_t>{0xb8, 37, 0, 0, 0});
+      if (Cleanup) {
+        auto &Text = F.Image.Segments.front().Data;
+        Text[0x305] = 0x83;
+        Text[0x306] = 0xc4;
+        Text[0x307] = 4;
+      }
+      // The only incoming word points to an unaligned caller local. The
+      // local's value cannot also appear as an aligned scalar argument.
+      F.Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+          FrameValue::frame(-44);
+      F.Parent.store(-44, 4, FrameValue::frame(-29));
+      F.Parent.store(-29, 4, FrameValue::constant(37));
+      const auto Effect =
+          proveBoundSEHCallee(F.Image, F.Call, F.Parent, Work[Cleanup]);
+      EXPECT_EQ(bool(Effect), Argument == 0 || (Cleanup && Argument == 8));
+      if (Effect) {
+        EXPECT_EQ(Effect->NativeCall.has_value(), Argument == 0);
+        EXPECT_EQ(Effect->ReturnValue, FrameValue::constant(37));
+      }
+    }
+    if (Argument != 8)
+      EXPECT_EQ(Work[0], Work[1]);
+  }
+}
+
 TEST(RegistrationConditionalSEH, NestedCleanupUsesTheCurrentScalarInput) {
   for (uint32_t Base : {0x400000u, 0x18000000u})
     for (unsigned Mode = 0; Mode != 3; ++Mode) {

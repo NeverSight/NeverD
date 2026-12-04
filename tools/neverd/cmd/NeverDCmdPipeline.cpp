@@ -12,6 +12,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../common/reading/Reading.h"
 #include "../NeverDCLI.h"
 #include "../ResourceLimits.h"
 #include "NeverDSanitizerPublicationCLI.h"
@@ -1456,6 +1457,12 @@ int runDecompile(neverd_session_t Sess) {
     neverd_free_string(Source);
     return 1;
   }
+  const StringRef Text(Source);
+  const auto Compact =
+      Language == NEVERD_OUTPUT_C && !Precall && !DecompileExact
+          ? reading::compactX87Calls(Text)
+          : std::nullopt;
+  const StringRef Printed = Compact ? StringRef(*Compact) : Text;
   if (!OutputFile.empty()) {
     std::error_code EC;
     raw_fd_ostream OS(OutputFile, EC);
@@ -1464,11 +1471,11 @@ int runDecompile(neverd_session_t Sess) {
       neverd_free_string(Source);
       return 1;
     }
-    OS << Source;
+    OS << Printed;
     outs() << outputLanguageDisplayName(Language) << " source written to "
            << OutputFile.getValue() << "\n";
   } else {
-    outs() << Source;
+    outs() << Printed;
   }
   neverd_free_string(Source);
   return 0;

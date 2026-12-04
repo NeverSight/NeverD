@@ -2738,8 +2738,8 @@ Unavailable baseline tools skip; any later fixture or consumer failure fails.
 This check loads metadata and executes no arm64e fixture instructions.
 
 Enable `NEVERD_BUILD_GUI` for the worker and GUI consumers. Build
-`neverd-worker-test-server`, `neverd-gui-unwind-tests`,
-`neverd-gui-query-tests` and `neverd-gui`, then run `NeverDWorkerUnwindQuery`,
+`neverd-worker-test-server`, `neverd-qt-unwind-tests`,
+`neverd-qt-query-tests` and `neverd-qt`, then run `NeverDWorkerUnwindQuery`,
 `NeverDWorkerTransport`, `NeverDGuiUnwindInfo` and `NeverDGuiQueries`.
 The worker tests preserve exact high addresses and all source statuses through
 the protocol. GUI tests use the real query dispatcher with a controlled sender,
@@ -6184,7 +6184,7 @@ complete mapped ranges against file bytes before accepting timing observations.
 `scripts/tests/test_radare2_cli_compare.py` covers incomplete/wrong results,
 input changes, command failure, timeout cleanup and warmup exclusion.
 The GUI startup runner requires schema 4 listing evidence; its
-`tools/neverd-gui/benchmarks/tests/test_startup_bench.py` checks high addresses,
+`tools/neverd-qt/benchmarks/tests/test_startup_bench.py` checks high addresses,
 stale or empty content, pending navigation and mismatched inputs.
 `WorkbenchTests::listingFirstContentPaintWaitsForCurrentRows` paints retained
 rows while refreshing or navigating, then checks that the first-content signal
@@ -6548,12 +6548,12 @@ publication, verifying target preservation, cleanup and distinct I/O errors.
 `NeverDWorkerComparison` also successfully restores a 64 MiB padded report through
 both restore and start-with-restore paths, beyond the smaller IPC reply allowance.
 Python `test_lineage_integration` uses `NEVERD_TEST_LIBNEVERD` for real C ABI
-coverage. Build `neverd-gui-lineage-tests`; set `NEVERD_LINEAGE_SCREENSHOTS` and
+coverage. Build `neverd-qt-lineage-tests`; set `NEVERD_LINEAGE_SCREENSHOTS` and
 run it separately at `QT_SCALE_FACTOR=1` and `1.5` to inspect both themes,
 ordinary/narrow geometry and large fonts. The desktop checks include 203
 snapshots across pages, preserving the selected snapshot when editing metadata,
 graph-to-table navigation and original evidence copy. Run the same binary with
-`XDG_CURRENT_DESKTOP=GNOME python3 tools/neverd-gui/tests/run_wayland_docking.py
+`XDG_CURRENT_DESKTOP=GNOME python3 tools/neverd-qt/tests/run_wayland_docking.py
 --scale 1.5 <binary>` for real corner dragging and geometry restoration inside
 the disposable compositor. The native gesture case explicitly skips with the
 offscreen platform. These tests do not qualify fresh native authentication or
@@ -6717,9 +6717,9 @@ release chronology, arbitrary large application corpora or competitive rankings.
 
 Build `NeverDBinaryDiffTests`, `NeverDBinaryDiffFlowPipelineTests`,
 `NeverDBinaryDiffSDKTests`, `neverd`,
-`neverd-worker` and, with Qt enabled, `neverd-gui-comparison-tests`.
+`neverd-worker` and, with Qt enabled, `neverd-qt-comparison-tests`.
 For saved projects also build `NeverDProjectDatabaseTests` and
-`neverd-gui-unit-tests`. `ProjectDatabaseTest.*` checks streaming, integrity,
+`neverd-qt-unit-tests`. `ProjectDatabaseTest.*` checks streaming, integrity,
 concurrent WAL saves, budgets, path admission and cancellation with independent
 SQLite/zlib fixtures. `NeverDBinaryDiffProjectInputs` covers SDK/CLI/worker
 workspace lifetime, failed/cancelled replacement, saved names/types/settings,
@@ -6749,7 +6749,7 @@ time. Inspect final core/CLI imports and exports: no dynamic zlib import or
 public zlib symbols. Qt can retain its own dynamic zlib dependency.
 
 Desktop relocation and dependency-audit checks are described in
-[`tools/neverd-gui/PACKAGING.md`](../tools/neverd-gui/PACKAGING.md).
+[`tools/neverd-qt/PACKAGING.md`](../tools/neverd-qt/PACKAGING.md).
 
 The core tests check matching, ambiguity, deltas, deterministic correspondence,
 including a helper whose tail caller's complete prelude survives in a combined
@@ -7259,7 +7259,7 @@ ctest --test-dir build -R '^(NeverDWorkerGraph|NeverDWorkerTransport|NeverDWorke
 
 The GUI fixture uses the actual worker and isolated settings. It exercises
 pair selection, paged evidence, undo/redo, cancellation and resizable views.
-For visual review, run `neverd-gui-comparison-tests` with
+For visual review, run `neverd-qt-comparison-tests` with
 `QT_QPA_PLATFORM=offscreen`, `NEVERD_DIFF_SCREENSHOTS` naming a disposable output
 directory and `QT_SCALE_FACTOR=1` or `1.5`; inspect the resulting light/dark
 captures. These checks do not qualify other architectures/formats, large-game
@@ -7326,7 +7326,7 @@ and reuse after closing a pane. `generationFromFloatingSourceKeepsItsFunctionAnd
 checks that source refresh and MedIR generation use the detached pane's own
 function and preserve its language. `generatedViewsStayClosedAfterReopening`
 saves multiple generated panes and checks their restoration and retirement when
-reopening or changing projects. Run these in `neverd-gui-tests`; native Cocoa
+reopening or changing projects. Run these in `neverd-qt-tests`; native Cocoa
 runs also exercise focus delivery and floating-window ownership.
 
 `automaticLayoutsPreserveMainWindow` restores a maximized desktop into both a
@@ -7349,12 +7349,12 @@ Display P3 and custom-gamma color spaces, the resulting `CGImage` must keep a
 valid color space and the exact pixel bytes after the source `QImage` is
 destroyed. This reproduces Qt 6.11.1's QTBUG-147602 without loading an engine
 or binary. CTest runs the image rows offscreen; the cursor row skips there.
-Run `QT_QPA_PLATFORM=cocoa build-gui/bin/neverd-gui-mac-image-tests` with the
+Run `QT_QPA_PLATFORM=cocoa build-gui/bin/neverd-qt-mac-image-tests` with the
 actual deployed frameworks and platform plugin to exercise toolbar and custom
 bitmap cursor conversion. The native cursor row also skips if the desktop
 cannot expose its window. This probe is separate from the accessibility
 selection/model-removal check described in the
-[packaging guide](../tools/neverd-gui/PACKAGING.md).
+[packaging guide](../tools/neverd-qt/PACKAGING.md).
 
 `NeverDGuiAppearance` checks application-painted dialogs in both themes,
 including file, font, color, message, input and Quick Start windows with the
@@ -7405,7 +7405,7 @@ desktop and skips other platform plugins, including offscreen. Run it directly:
 
 ```powershell
 $env:QT_QPA_PLATFORM = 'windows'
-& '<build>/bin/neverd-gui-appearance-tests.exe' windowShadowCompositesWithDesktop
+& '<build>/bin/neverd-qt-appearance-tests.exe' windowShadowCompositesWithDesktop
 ```
 
 `NEVERD_APPEARANCE_CAPTURES` also saves the composited desktop captures for
@@ -7598,12 +7598,12 @@ xvfb-run -a -s '-screen 0 1920x1080x24' sh -c '
   openbox >/tmp/neverd-test-openbox.log 2>&1 &
   manager=$!
   trap "kill $manager 2>/dev/null || true" EXIT
-  QT_QPA_PLATFORM=xcb build-gui/bin/neverd-gui-docking-tests
+  QT_QPA_PLATFORM=xcb build-gui/bin/neverd-qt-docking-tests
 '
-python tools/neverd-gui/tests/run_wayland_docking.py \
-  build-gui/bin/neverd-gui-docking-tests
-python tools/neverd-gui/tests/run_wayland_docking.py --scale 1.5 \
-  build-gui/bin/neverd-gui-docking-tests
+python tools/neverd-qt/tests/run_wayland_docking.py \
+  build-gui/bin/neverd-qt-docking-tests
+python tools/neverd-qt/tests/run_wayland_docking.py --scale 1.5 \
+  build-gui/bin/neverd-qt-docking-tests
 ```
 
 The Wayland runner requires GNOME Shell and creates a private headless desktop
@@ -7853,7 +7853,7 @@ explicitly unavailable.
 `repeatedFunctionLinksReuseOnlyTheCurrentListingRevision` checks that repeated
 links retain the current listing without a reload and that an edit invalidates
 that reuse before the refreshed rows arrive.
-See the [deep-link benchmark](../tools/neverd-gui/benchmarks/README.md#deep-link-forwarding)
+See the [deep-link benchmark](../tools/neverd-qt/benchmarks/README.md#deep-link-forwarding)
 for a paired comparison with actual IDA instances; acknowledgements do not measure
 painted frames or decompilation throughput.
 
@@ -8866,7 +8866,7 @@ checks that a late function lookup cannot overwrite a newer in-graph jump or
 move the hidden listing to the stale destination.
 
 ```sh
-cmake --build build-gui --target neverd-gui-tests neverd-gui-query-tests
+cmake --build build-gui --target neverd-qt-tests neverd-qt-query-tests
 ctest --test-dir build-gui -R '^NeverDGui' --output-on-failure
 ```
 
@@ -8883,7 +8883,7 @@ The same variables enable `native-source` and `native-llvmc` rows of
 `acceptance.exe`/PDB fixture (`sample(int value)`). These rows copy the inputs
 to a disposable project, edit the real output through native widgets, and
 verify persistence. `NEVERD_CODE_NAV_CAPTURE_DIR` saves window captures.
-Run `neverd-gui-tests` directly with the native Qt platform to exercise native
+Run `neverd-qt-tests` directly with the native Qt platform to exercise native
 widgets; CTest sets the controller's platform to `offscreen`.
 On Windows, point `QT_QPA_FONTDIR` at `%WINDIR%/Fonts` for offscreen runs,
 as desktop CI does. That plugin uses FreeType and needs an explicit font
@@ -9989,6 +9989,9 @@ memory and leaves RSI a leftover on one of its ways, the other call, which
 sets RDI, RSI and RDX on its only way, passes RDI alone too; a second import
 whose calls both load zero into AL keeps the three arguments of its wider
 call.
+`SysVCallContract.AFunctionDebugInformationPlacesOutsideTheCodeIsNone`
+runs a whole image whose debug information lists a function at address zero
+beside one in its code: the run takes the second and no entry at zero.
 `SysVCallContract.ACallThroughAFunctionPointerTakesWhatItsRoutineTakes`
 calls through a pointer variable that starts at a routine taking one double,
 after a join where one way converts a parameter into XMM1 and the other calls
@@ -11460,13 +11463,13 @@ executes an imported program. Build these targets with the normal
 `NEVERD_ENGINE_LIBRARY` to select the matching shared engine.
 
 ```sh
-python3 scripts/build.py build-gui --target neverd-gui-x87-tests neverd-worker-test-server --parallel 4
+python3 scripts/build.py build-gui --target neverd-qt-x87-tests neverd-worker-test-server --parallel 4
 ctest --test-dir build-gui -R '^NeverD(Worker|Gui)X87Capabilities$' --output-on-failure
 ```
 
 For visual review, set `QT_QPA_PLATFORM=offscreen` and
 `NEVERD_X87_GUI_CAPTURES` to an artifact directory when running
-`neverd-gui-x87-tests realWorkerReportAndCaptures`. Repeat with
+`neverd-qt-x87-tests realWorkerReportAndCaptures`. Repeat with
 `QT_SCALE_FACTOR=1` and `1.5`; the test captures light/dark, reduced-size, RTL
 and unavailable states with isolated preferences.
 
@@ -12639,8 +12642,8 @@ calls are retained and never executed. Unsupported native exception rewriting
 does not become supported by recognizing a library operation. Missing linkers
 omit these tests and must be reported as skipped profile coverage.
 
-The optional GUI targets `neverd-gui-library-view-tests` and
-`neverd-gui-text-position-tests` cover fold/unfold, original text copying,
+The optional GUI targets `neverd-qt-library-view-tests` and
+`neverd-qt-text-position-tests` cover fold/unfold, original text copying,
 disjoint regions, page completeness, Unicode positions and revision changes.
 Run the broader `check-neverd` target before review because the source observers
 cross both C backends. Pack schema/probe tests in `signatures/scripts/tests`
@@ -20530,7 +20533,7 @@ Documentation translation checks stay in `LLVM Style`, which also sees
 Markdown-only pushes. The EVM audit tests stay in `EVM Upstream Audit`, apart from
 its macOS sandbox case. `Capstone fork contract` runs the pinned decoder's own
 suite only when the pin changes. Commits limited to `.agents/` or
-`tools/neverd-gui/` skip `CI`, which does not build the GUI; `Desktop GUI` owns
+`tools/neverd-qt/` skip `CI`, which does not build the GUI; `Desktop GUI` owns
 those paths.
 
 `Mobile Decompilation` runs when mobile frontends, the `neverd mobile` command or
@@ -25812,19 +25815,19 @@ counts and ordered-table gaps cannot reuse the committed order proof.
 `NeverDGuiPatchKeys` routes all second keys through `QWindow` shortcut dispatch, including pending menus, cancellation and editor typing. `NeverDGuiNativePatchKeys` checks real SDK bytes, Hex and floating windows, undo/redo and restoration. Run the same executable under X11 to exercise native popup routing.
 
 ```sh
-cmake --build build-gui --target neverd-gui-patch-tests
+cmake --build build-gui --target neverd-qt-patch-tests
 ctest --test-dir build-gui -R 'NeverDGui(Native)?PatchKeys$' --output-on-failure
 NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  python3 tools/neverd-gui/tests/run_wayland_docking.py \
-  build-gui/bin/neverd-gui-patch-tests
+  python3 tools/neverd-qt/tests/run_wayland_docking.py \
+  build-gui/bin/neverd-qt-patch-tests
 ctest --test-dir build-release/unittests/patch --output-on-failure
 ctest --test-dir build-gui -R 'NeverDWorker(Patch|NativePatch|SourceBytePatch)$' --output-on-failure
 PYTHONPATH=pluginsdk/python NEVERD_TEST_LIBNEVERD="$PWD/build-release/bin/libneverd.so" \
   NEVERD_TEST_CLI="$PWD/build-release/bin/neverd" \
   python3 -m unittest discover -s pluginsdk/python/tests -p test_byte_patch_integration.py -v
-QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-gui-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
+QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-qt-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
 QT_QPA_PLATFORM=offscreen NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  build-gui/bin/neverd-gui-tests nativePatchValueAndLargePreview
+  build-gui/bin/neverd-qt-tests nativePatchValueAndLargePreview
 ```
 
 `AndroidMessageQueueTest.*` checks FIFO removal, exact Runnable identity and

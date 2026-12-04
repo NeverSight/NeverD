@@ -1294,7 +1294,7 @@ status bar, and an empty state set at the left edge. On 2026-11-15 the user
 found that window not good-looking and asked for the design of OpenAI's Codex
 desktop application, in NeverD's colors. The workbench's shapes belong to a
 dense tool window; a window that holds a conversation takes these instead
-(`tools/neverd-agent/ui/Theme.qml`).
+(`tools/neverd-agent-qt/ui/Theme.qml`).
 
 - Take geometry, type and spacing from the reference and every color from a
   role of `ChromeColors.def`. Codex's desktop stylesheet (version 26.928, the
@@ -1398,7 +1398,7 @@ dense tool window; a window that holds a conversation takes these instead
   `ContextMenu.menu`: Undo, Redo, Cut, Copy, Paste and Select all in the
   themed menu and the Agent's catalogs, with Cut and Copy off for a field
   that hides what is typed. The check for the window's text requires it.
-- Check the window with `neverd-agent --capture`, which needs no display, on
+- Check the window with `neverd-agent-qt --capture`, which needs no display, on
   illustrative data in a private home: an empty workspace, a conversation, an
   empty project, a paused goal with queued inputs, each right panel and the
   settings sheet; in the four themes; in Chinese, German and Arabic; and at
@@ -1461,7 +1461,7 @@ diff does not establish the appearance of a Qt widget.
    native desktop checks in the [Windows desktop notes](windows.md).
 7. Review without touching the user's desktop in a private headless GNOME
    Shell (`gnome-shell --headless --unsafe-mode --wayland` on its own D-Bus
-   session, as `tools/neverd-gui/tests/run_wayland_docking.py` starts it),
+   session, as `tools/neverd-qt/tests/run_wayland_docking.py` starts it),
    capturing through `org.gnome.Shell.Screenshot` and sending input through
    Clutter virtual devices from `org.gnome.Shell.Eval`. Measure a suspected
    shift in pixels, such as the first column of a hovered row's text against
@@ -1481,7 +1481,7 @@ diff does not establish the appearance of a Qt widget.
    `QMessageBox` (its width limit is the screen's width less 480 pixels);
    judge message boxes in the real session.
 9. Survey languages with a throwaway replacement for
-   `tests/WidgetsProbe.cpp`, linked into a private copy of `neverd-gui` and
+   `tests/WidgetsProbe.cpp`, linked into a private copy of `neverd-qt` and
    started with `--widgets-test` offscreen on a full-size screen
    (`QT_QPA_PLATFORM=offscreen:configfile=<json>` with a `screens` entry of
    1920 by 1080). For each language, call `applyLanguage`, trigger every
@@ -1623,11 +1623,11 @@ then jump wider with each longer status text and never come back.
   `screens` array).
 - [CSS Color 4: OKLab and OKLCH](https://www.w3.org/TR/css-color-4/#ok-lab)
   — a perceptual space for related categorical colors.
-- Local examples: [QuickStartDialog.cpp](../../../../tools/neverd-gui/app/QuickStartDialog.cpp),
-  [ChromeColors.def](../../../../tools/neverd-gui/app/ChromeColors.def),
-  [ThemeColors.def](../../../../tools/neverd-gui/app/ThemeColors.def),
-  [theme.qss](../../../../tools/neverd-gui/resources/theme.qss),
-  [IconSet.def](../../../../tools/neverd-gui/app/IconSet.def),
-  [Docking.cpp](../../../../tools/neverd-gui/app/Docking.cpp),
-  [WorkbenchStyle.cpp](../../../../tools/neverd-gui/app/WorkbenchStyle.cpp), and
+- Local examples: [QuickStartDialog.cpp](../../../../tools/neverd-qt/app/QuickStartDialog.cpp),
+  [ChromeColors.def](../../../../tools/neverd-qt/app/ChromeColors.def),
+  [ThemeColors.def](../../../../tools/neverd-qt/app/ThemeColors.def),
+  [theme.qss](../../../../tools/neverd-qt/resources/theme.qss),
+  [IconSet.def](../../../../tools/neverd-qt/app/IconSet.def),
+  [Docking.cpp](../../../../tools/neverd-qt/app/Docking.cpp),
+  [WorkbenchStyle.cpp](../../../../tools/neverd-qt/app/WorkbenchStyle.cpp), and
   [GUI testing guidance](../../../../docs/testing.md#gui-function-lists-and-navigation).

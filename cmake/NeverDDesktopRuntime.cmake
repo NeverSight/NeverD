@@ -1,3 +1,5 @@
+# CPack executes install scripts outside the source project's policy scope.
+cmake_minimum_required(VERSION 3.24)
 # Runs after Qt's deployment script, in the install tree, never on build inputs.
 if(NOT NEVERD_DEPLOY_SYSTEM MATCHES "^(Linux|Windows)$")
   message(FATAL_ERROR "Desktop runtime collector supports Linux and Windows")
@@ -57,9 +59,9 @@ endfunction()
 
 neverd_require_package_path("${_prefix}/bin")
 set(_executables)
-set(_desktop_programs neverd-gui neverd-worker neverd-mcp neverd)
+set(_desktop_programs neverd-qt neverd-worker neverd-mcp neverd)
 if(NEVERD_DEPLOY_AGENT)
-  list(APPEND _desktop_programs neverd-agent neverd-agent-cli)
+  list(APPEND _desktop_programs neverd-agent-qt neverd-agent)
 endif()
 foreach(_name IN LISTS _desktop_programs)
   set(_path "${_prefix}/bin/${_name}${NEVERD_DEPLOY_EXECUTABLE_SUFFIX}")

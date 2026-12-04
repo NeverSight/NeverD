@@ -1637,7 +1637,7 @@ Observed native caller/callee reachability is available as review context;
 parameter/return/alias propagation remains separate unfinished work.
 
 Focused targets are `NeverDBinaryDiffTests`, `NeverDBinaryDiffSDKTests`,
-`neverd-worker`, `neverd`, and `neverd-gui-comparison-tests`. The
+`neverd-worker`, `neverd`, and `neverd-qt-comparison-tests`. The
 `NeverDBinaryDiff` CTest label includes CLI, real worker and GUI integration
 checks. SDK/core suites have their respective test labels. Shared traversal
 changes also require the session discovery and worker/CLI instruction-flow tests.

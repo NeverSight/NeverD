@@ -244,6 +244,52 @@ a build replaces the input pathname while the linker runs.
 ```
 
 Paths are relative to the manifest. Supply self-contained linker scripts.
+If the original link used LLD's `--emit-relocs`, set `"emitRelocs": true`
+so both links retain the static relocation records. The default is `false`.
+This option works with `gcSections`. For fixed-address executables and
+static PIEs, the tests check three calls to the updated function against
+both their relocation records and their encoded branch destinations. The
+calls use `.rel.text` on o32 and `.rela.text` on n32 and n64. Originals
+and both updates ran on big- and little-endian Malta Linux at page sizes
+of 4, 16 and 64 KiB. [Build and execution results](evidence/mips-r25-static-archive-upgrade.json).
+
+Interpreted executables and versioned TLS libraries can retain their static
+relocations alongside the dynamic relocations used by glibc. In a microMIPS
+n64 library, LLD can record the high and low halves of `_gp - (function + addend)`
+as two packed relocations. NeverD checks each linked immediate against the
+tagged function address, the GP value and the instruction at the relocation
+site. The R2 and R6 instruction encodings differ. Both store the immediate in
+the second target-endian halfword. [Dynamic link and execution results](evidence/mips-elf-relink-glibc-gc.json).
+
+If the original link used LLD's `--gc-sections`, add `"gcSections": true`
+to the manifest. Both links then discard unreferenced input sections and
+honor `KEEP()` in the corresponding layout. The default is `false`.
+The fixed-address and static PIE tests cover both modes, all six ABI and
+byte-order combinations, and archives containing native, Full LTO and ThinLTO
+members. They check the bytes retained by `KEEP()` and the absence of the
+discarded section in each original and update.
+Interpreted fixed-address programs, dynamic PIEs and versioned shared
+libraries also support this option. The glibc tests exercise both update
+modes with lazy and immediate binding, including loading and reloading the
+updated library with live thread-local data. When moving the only live
+function out of `.text`, choose a linker-script anchor that survives garbage
+collection. The TLS library fixture inserts its code after `.rel.dyn` and
+aligns the function inside its output section, leaving LLD to place the
+executable segment on a separate page.
+
+With garbage collection enabled, the same Release-built files ran on Malta
+Linux 6.1.128 at 4, 16 and 64 KiB. Each page size covered all 26 target
+configurations and 944 process runs. Big-endian Octeon III covered classic
+R2 o32, n32 and n64 at 8 and 32 KiB with 108 runs per page size. Across
+the 20 kernel boots, all 3,048 exit statuses and output streams matched
+their controls, including 672 same-process library reloads. The three-host
+relink workflow builds and runs the dynamic matrix with garbage collection
+both enabled and disabled for R2 and R6. Two QEMU instruction counters
+also compared 160 fixed-address and PIE executables with their GC controls.
+Across 640 paired runs, the selected function and the entire process
+executed the same instruction counts for both link layouts.
+[Kernel, toolchain and ELF identities](evidence/mips-elf-relink-glibc-gc.json).
+
 List each ordinary static library in `objects` at its original position,
 for example `["crt.o", "app.o", "calc.o", "libc.a"]`. Both LLD invocations
 use the same archive and select its members as needed. Thin archives refer to
@@ -272,6 +318,44 @@ For o32 MIPS32 R1 and R2, the floating-point archive test also compiles the
 caller, callee or both in MIPS16 mode. It compares both words of two different
 doubles and checks each function's ISA marker. A freestanding double-return
 helper built for the selected ISA keeps an R1 input at R1 through the link.
+The archive fixture accepts `--original-tools` to reproduce an existing ELF
+with the fork that built it. Retained r25 inputs covered 54 classic profiles
+and 108 o32 MIPS16 profiles. Both modes matched 324 independent links and
+preserved the existing output for 324 incompatible updates. The 486 Linux
+executions checked the original and both updated functions.
+
+Whole C library archives were also tested in all six ABI and byte-order
+combinations with native, Full LTO and ThinLTO inputs. In the Ubuntu glibc
+archives, selecting `ffs.o` introduced an executable-stack requirement and
+both modes rejected the update. Each retained musl archive was built from
+source with r25. Its selected `ffs.lo` ran with a non-executable stack in
+every original and update.
+
+A second run started with only `abs` selected from each musl archive.
+A section update could introduce `ffs`, then either mode could update the
+function while keeping `ffs`. A subsequent section update could also remove
+it. Inplace updates that introduced or removed the member were rejected
+even when the function kept its address, size and section. The independent
+links changed the load layout or bytes outside the function. All four
+two-update mode orders ran on Linux. The same 144 executables returned their expected
+values on 10 emulated Malta boots. Linux 4.19.249 used 4, 16 and 64 KiB
+pages. Linux 6.12.40 used 4 and 64 KiB pages. Each configuration ran in
+both byte orders.
+[Archive identities and execution records](evidence/mips-r25-static-archive-upgrade.json).
+
+In a release comparison with equal invocation counts, both Linux x86-64 hosts
+measured a small-archive cost when updating retained r25 objects `inplace`.
+Median elapsed time increased by 0.255 ms (paired 95% interval 0.174–0.529 ms)
+and 0.231 ms (0.111–0.645 ms). Both hosts were faster with the large archives
+in both modes. On macOS arm64 the small retained `inplace` elapsed-time
+interval included zero. On Windows x64 a small retained `section` update
+took 1.174 ms longer (0.149–2.131 ms). Large retained updates took 8.54 ms
+less in `section` and 6.76 ms less in `inplace` on that host. Each host
+timed 6,912 complete CLI commands and executed 864 MIPS programs. All 864
+Windows-produced ELF hashes and exit statuses matched macOS. The candidate
+r26 CLI reads each private staged input into a size-matched buffer before
+running the linker. [Measurements by host, input age, archive size and mode](evidence/mips-r25-static-archive-upgrade.json).
+
 The integer fixture also replaces a MIPS16 function in both byte orders of
 o32 on the QEMU 4KEmR1. It executes both patch modes with a classic entry
 and with a MIPS16 entry. The hard-float archive fixture runs on the 74Kf.
@@ -281,6 +365,22 @@ function object and mixed archive. The old linker reproduces that ELF, then
 the corrected fork links the rebuilt function in each patch mode. This
 covers a native function and a function compiled through `ld.lld -r` with
 Full LTO or ThinLTO.
+
+An incremental build can retain r25 archive members while replacing one
+with r26 `llvm-ar`. The macOS Release test rebuilt one of two bitcode
+callees with r26, alternating which callee used Full LTO and ThinLTO.
+The native caller and the other members kept their bytes and archive order.
+Across all six ABI and byte-order combinations, indexed GNU, unindexed GNU,
+BSD and Darwin archives produced 96 fixed-address or static PIE originals.
+All 192 updates matched independent LLD links. Under MIPS Linux user-mode
+emulation the originals returned 25 and both updates returned 37. The four
+archive formats yielded 72 distinct ELFs. Those files also ran 360 times
+across ten full-system Linux boots with 4, 16 and 64 KiB pages. The reported
+entry PC matched the linked entry for fixed executables and a page-aligned
+positive load bias for static PIEs. Reusing an ELF built before the archive
+edit failed the original-link check in all 192 attempts and preserved the
+existing output bytes and permissions.
+
 For n32, the linker must recognize the 32-bit ELF class of MIPS64 bitcode.
 The r23 and r24 compilers produce n32 bitcode that the corrected linker can
 consume in either byte order. Their own linkers reject that bitcode when
@@ -350,6 +450,44 @@ for o32, n32 and n64 in both byte orders on MIPS Releases 2 and 6. It uses
 the appropriate target interpreter for each ABI, checks both patch modes
 against independent LLD output and runs the program with lazy and immediate
 binding.
+The qualifier relinks each executable and shared library with 4, 8, 16, 32
+and 64 KiB `linuxPageSize` manifests. Each result must match its direct LLD
+link byte for byte.
+The default matrix also calls a MIPS16 o32 function on Release 2 and a
+microMIPS o32 function on Release 6 from classic MIPS code. The CI build
+uses `--all-micromips` to include microMIPS o32, n32 and n64 on both releases
+in both byte orders. It checks the ISA marker of the updated function in each
+executable and shared library. To run all 26 profiles, pass
+`--micro-qemu-dir` to the qualifier's `execute` command and supply the
+six Linux-user interpreters built by
+`scripts/fixtures/mips_relink/build_micro_qemu_user.py`. The builder verifies
+the Ubuntu source archive and the CPU model and decoder from the recorded
+Unicorn revision.
+
+On microMIPS32 Release 2, changing the fixture's addition from +5 to +6
+keeps the function at six bytes. Changing it to +9 requires eight bytes.
+Both byte orders ran the fitting update in place and ran the larger update
+in its own section. An attempted in-place update with the eight-byte
+function preserved the previous output. Across the 26 profiles, 810 updates
+matched a direct LLD link and 140 invalid requests produced the expected
+diagnostic. Linux-user ran 736 processes. Four additional Linux 6.1.128
+Malta boots ran 344 microMIPS cases and 336 classic controls using the
+supplemental software CPU models.
+
+A macOS Release build of NeverD linked against the candidate fork SDK repeated
+all 950 CLI commands. Its 654 files matched the independently built inputs
+and outputs byte for byte. The resulting programs passed 736 Linux-user
+executions and another 736 executions across six emulated Linux kernel boots.
+
+Retained r25 objects and linker scripts reproduced 28 original fixed-address
+and PIE executables across 14 compressed configurations. All four sequences
+of two updates ran with lazy and immediate binding. The 88 section outputs
+and 88 inplace outputs matched independent links byte for byte. On microMIPS
+R2 o32, section mode moved a six-byte function into an eight-byte extent.
+Inplace mode then replaced the eight-byte function at the same address in both
+byte orders.
+The same replacement exceeded the original six-byte extent in all four
+fixed-address and PIE controls. [Command and execution results](evidence/mips-micromips-interpreted-2026-12-03.json).
 
 The same qualifier updates a versioned library in both modes and runs the
 same consumer against each result. The consumer starts a second glibc thread
@@ -358,7 +496,115 @@ Its library uses both general-dynamic and initial-exec TLS from another
 versioned library. An alternate library provides the
 function under a different version. The relink command preserves the
 previous output on that error, and glibc reports the missing version when
-given the alternate library directly.
+given the alternate library directly. A second consumer starts a thread before
+opening the library with `dlopen`. Both threads call the versioned function
+and check their own TLS state with lazy and immediate binding. The same
+consumer checks a missing version through `dlvsym`.
+
+A third consumer keeps both threads and the TLS provider alive while it
+renames the updated library over the original pathname. Each thread calls
+the old handle twice after publication. On reopening the library, each
+thread checks the new function, freshly initialized library TLS and the
+provider counters it accumulated before the reload. All 26 profiles passed
+with lazy and immediate binding. The 208 Linux-user runs included 52 each
+for section updates, inplace updates, identical replacements and incompatible
+symbol versions. Six Malta Linux 6.1.128 boots repeated all 208 checks and
+matched the output streams and exit status for every process. The current
+reader also ran the original 736 cases from the earlier artifact archive. [Same-process results](evidence/mips-micromips-interpreted-2026-12-03.json).
+
+The macOS SDK client also updated the active library directly while the
+two Linux-user threads held its original handle. All 104 publications
+across both modes matched independent links. Another 104 requests were
+refused while the original pathname and open descriptor still referred
+to the same file. Both threads completed their old-handle and reopen
+checks in all 208 processes. [Live CLI results](evidence/mips-micromips-interpreted-2026-12-03.json).
+
+For versioned microMIPS libraries produced by r25, both update modes also
+worked in all four two-update sequences. The 12 configurations covered
+Release 2 and Release 6 across o32, n32 and n64 in both byte orders. All 72
+updates matched an independent link byte for byte. The original consumers
+started with each library and loaded it after creating a thread, for 336
+Linux executions with lazy and immediate binding. [Library results](evidence/mips-micromips-interpreted-2026-12-03.json).
+
+For r25 shared libraries with retained instruction relocations, the
+two-update test covers 26 profiles. Classic MIPS and microMIPS each cover
+R2 and R6 across o32, n32 and n64 in both byte orders. MIPS16 covers o32
+R2 in both byte orders. Pass `--upgrade-isas classic micromips mips16` to
+both `build` and `execute --library-upgrades`. The build uses
+`--original-tools` for r25 Clang and LLD and `--tools` for the r26 updates.
+Both commands use `--emit-relocs` and optionally `--gc-releases 2 6`.
+Execution uses `--micro-qemu-dir` for the supplemental microMIPS interpreters.
+
+The CLI products matched independent r26 links in 1,580 byte comparisons
+across five Linux page sizes and both garbage collection settings. The
+original r25 callers then made 2,496 Linux-user runs, including 832
+same-process reloads. Startup and late loading returned 38, 42 and 50 for
+three successive classic MIPS or MIPS16 libraries, and 42, 46 and 50 for
+microMIPS. In all four MIPS16 update sequences, the library kept initial-exec
+TLS until the first `section` update. The new helper then used local-dynamic
+and general-dynamic accesses alongside its explicit initial-exec import.
+The MIPS16 check decodes each retained TLS instruction at its recorded
+address in `observe_tls`. For an initial-exec or dynamic GOT reference, the
+decoded displacement must reach the loader relocation for the named TLS
+object. Local-dynamic high and low parts must encode the object’s offset
+from the dynamic thread pointer. Both byte orders rejected swapped symbols,
+duplicate relocation sites, and incorrect GOT slots in the linked libraries.
+
+All 26 profiles also ran on emulated Malta machines with Linux 6.1.128
+at 4, 16 and 64 KiB. Octeon III covered 8 and 32 KiB for big-endian classic
+R2 on all three ABIs. Across 64 boots, all 8,064 exits and output streams
+matched the reference, including 2,688 same-process reloads.
+[Retained relocation and runtime results](evidence/mips-elf-relink-glibc-gc.json).
+
+The current reload consumer opens both files with the same SONAME before
+renaming the update over the original. Two existing threads alternate calls
+through the two handles and check their independent library TLS and shared
+provider counters. Closing both handles and reopening the published library
+resets its TLS in both threads. In six Linux-user configurations, 1,664
+reloads covered both binding modes and included 312 incompatible-version
+controls. Across these configurations, 4,820 CLI products matched direct
+LLD links, and all 6,272 target processes returned the expected results.
+The r25 reader also ran on the same Malta and Octeon III kernel configurations
+listed above. All 64 boots matched the expected exit statuses and output
+streams across 8,064 executions, including 2,688 overlapping reloads.
+[Shared library qualification](evidence/mips-elf-relink-glibc-gc.json).
+
+The reload consumer also creates fresh threads at four points in the update,
+from the first open through the final reopen. Each thread checks the initial
+TLS values and addresses against its creator, then calls each available
+library twice. With both handles live, the libraries have separate TLS and
+share the provider counter within that thread. The six Linux-user runs
+created 6,656 threads across 1,664 reload processes and all 26 target profiles.
+Rebuilding through the public CLI matched 4,820 direct links and passed
+6,272 target runs, including those 1,664 reloads. In a separate check, all
+104 unmodified runs passed and all 416 runs with a stale TLS value or an
+aliased handle failed at the expected point.
+[New-thread results](evidence/mips-elf-relink-glibc-gc.json).
+
+The full-system Linux 6.1.128 tests ran the earlier 16-configuration matrix
+at 4, 16 and 64 KiB on Malta in both byte orders. Each page size covered
+504 process runs, including 56 with original r25 consumers. Two Octeon III boots covered
+8 and 32 KiB on big-endian Release 2 for o32, n32 and n64, with 84 runs per
+page size. All 1,680 exits and output streams matched the reference results.
+The o32 and n32 glibc thread tests on the 64-bit Octeon kernel required
+`CONFIG_COMPAT_32BIT_TIME=y`. With it disabled, 28 invocations on the 8 KiB
+kernel aborted in glibc, including the original programs.
+[Kernel and process results](evidence/mips-interpreted-linux-pages-2026-12-03.json).
+
+Changing a MIPS16 library from initial-exec to dynamic TLS can move a
+function even when its machine-code size stays the same. In a tested o32
+library, the 34-byte entry moved by 108 bytes in both byte orders. The
+`section` update ran with the original consumer. `inplace` reported the
+range change and preserved the previous output. Keeping the original TLS
+model allowed an `inplace` update of the same entry.
+
+The published r25 LLD can link an initial-exec MIPS16 object produced by the
+r26 candidate compiler in either mode. The library's general-dynamic and
+local-dynamic TLS accesses use four relocations that r25 LLD reports as
+unknown (106–109). Both modes
+preserve the previous file when this link fails. To update an r25 original
+with these objects, use r25 for `--original-linker-path` and the r26 fork
+linker for `--linker-path`. [MIPS16 TLS relocation support](https://github.com/NeverSight/llvm-project/pull/40).
 
 ```sh
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section
@@ -542,6 +788,10 @@ runner receives those executables after comparison with independent LLD
 links and a stale retry that checks their bytes and host file permissions.
 Both steps also check that a second hard link still names the original
 executable with its original permissions.
+The same six programs exercise a failed final rename in each mode. The host
+test holds the previous output open on Windows and uses a nonempty output
+directory on POSIX. It checks the previous ELF and temporary-file cleanup,
+then removes the obstruction and repeats the command with identical inputs.
 
 On Linux, `qualify --live-programs` starts the original ELF under QEMU
 user mode and waits for its ready byte. While that process waits on stdin,

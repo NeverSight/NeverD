@@ -311,6 +311,15 @@ typed call argument printed.
   Oracle: tmp scripts compared each call's count with the amalgamation's
   prototypes (not in the repo); calls cut outside sqlite (pcre2, zlib,
   lzma, gmp/mpfr, tputs) keep at least their callees' arity.
+- ARMv7 stripped PIE C++ probes (clang and GCC, 4 images): about 27
+  functions are refused because no evidence gives their ARM/Thumb mode.
+  The linker merges adjacent `.ARM.exidx` entries with identical unwind
+  data, so one entry covers several functions; those nothing reaches from
+  code of a known mode stop decoding at the next function's `push {r11,
+  lr}` (`sub_2B44` at 0x2B80) or are refused outright (`sub_2EDC`). Relocated
+  code pointers (`R_ARM_RELATIVE` words in `.data.rel.ro`, whose bit 0 says
+  Thumb) would be evidence: a vtable word holds 0x16A4, an ARM entry. Taking
+  a neighbour's mode within a merged range would be a guess.
 - Go's reflect call trampolines (`runtime.call16777216` to
   `runtime.call1073741824`, 19 per Go image) convert: a function whose
   stack pointer moves by `kMaxFrameSize` or more by a constant, up to

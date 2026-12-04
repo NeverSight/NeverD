@@ -146,6 +146,24 @@ struct SplitAddressELF : mips_test::ELFBytes {
     put(SectionHeaders + 4 * (Is64 ? 64 : 40) + (Is64 ? 32 : 20),
         Count * RelocationSize, Is64 ? 8 : 4);
   }
+
+  va_t installN64GOT() {
+    using namespace llvm::ELF;
+    const va_t GOT = Base + 0x8300, GP = GOT + 0x7ff0;
+    globalPointer(GP);
+    const size_t SH = SectionHeaders + 6 * 64;
+    put(60, 7, 2);
+    const char Name[] = ".got";
+    std::copy(std::begin(Name), std::end(Name), Bytes.begin() + 0x8a00 + 43);
+    put(SH - 64 + 32, 43 + sizeof(Name), 8);
+    put(SH, 43, 4);
+    put(SH + 4, SHT_PROGBITS, 4);
+    put(SH + 8, SHF_ALLOC | SHF_WRITE, 8);
+    put(SH + 16, GOT, 8);
+    put(SH + 24, 0x8300, 8);
+    put(SH + 32, 16, 8);
+    return GP;
+  }
 };
 
 class MIPSInstructionRelocations : public ::testing::TestWithParam<Arch> {};
@@ -293,20 +311,7 @@ TEST(MIPSSplitAddressFields, RetainedN64GPDisplacementUsesBothSymbols) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << Addend);
       SplitAddressELF File(A, true, Addend, true);
       File.put(48, EF_MIPS_ARCH_64R2 | EF_MIPS_CPIC | EF_MIPS_MICROMIPS, 4);
-      const va_t GOT = File.Base + 0x8300, GP = GOT + 0x7ff0;
-      File.globalPointer(GP);
-      const size_t SH = File.SectionHeaders + 6 * 64;
-      File.put(60, 7, 2);
-      const char Name[] = ".got";
-      std::copy(std::begin(Name), std::end(Name),
-                File.Bytes.begin() + 0x8a00 + 43);
-      File.put(SH - 64 + 32, 43 + sizeof(Name), 8);
-      File.put(SH, 43, 4);
-      File.put(SH + 4, SHT_PROGBITS, 4);
-      File.put(SH + 8, SHF_ALLOC | SHF_WRITE, 8);
-      File.put(SH + 16, GOT, 8);
-      File.put(SH + 24, 0x8300, 8);
-      File.put(SH + 32, 16, 8);
+      const va_t GP = File.installN64GOT();
       const uint64_t Disp = GP - (File.Target + 1 + uint64_t(Addend));
       File.put(0x100, 0x24020000u | uint16_t(Disp), 4);
       File.put(0x104, 0x3c010000u | uint16_t((Disp + 0x8000) >> 16), 4);
@@ -328,6 +333,60 @@ TEST(MIPSSplitAddressFields, RetainedN64GPDisplacementUsesBothSymbols) {
       File.put(0x104, 0x3c010003u, 4);
       checkSource(File, false, false);
       File.Bytes[File.Relocations + 12] = 1; // RSS_GP changes the subtraction.
+      auto Unknown = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_FALSE(bool(Unknown));
+      EXPECT_NE(llvm::toString(Unknown.takeError()).find("packed MIPS64"),
+                std::string::npos);
+    }
+}
+
+TEST(MIPSSplitAddressFields, MicroN64GPDisplacementUsesBothSymbols) {
+  using namespace llvm::ELF;
+  for (Arch A : {Arch::MIPS64, Arch::MIPS64EL})
+    for (bool R6 : {false, true}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << " R6=" << R6);
+      constexpr int64_t Addend = -8;
+      SplitAddressELF File(A, true, Addend, true);
+      File.put(48,
+               (R6 ? EF_MIPS_ARCH_64R6 : EF_MIPS_ARCH_64R2) | EF_MIPS_CPIC |
+                   EF_MIPS_MICROMIPS,
+               4);
+      File.put(24, File.Base + 0x101, 8);
+      File.Bytes[0x8500 + 24 + 5] = STO_MIPS_MICROMIPS; // pointer_bits
+      const va_t Disp = File.installN64GOT() - (File.Target + 1 + Addend);
+      const uint16_t Hi = uint16_t((Disp + 0x8000) >> 16), Lo = uint16_t(Disp);
+      // Both four-byte fields start on a halfword boundary. The linker
+      // retains the low halfword second in fetch order on both endiannesses.
+      File.put(0x100, 0x0c43, 2);               // move v0,v1
+      File.put(0x102, R6 ? 0x1020 : 0x41a1, 2); // lui at,hi
+      File.put(0x104, Hi, 2);
+      File.put(0x106, 0x5c41, 2); // daddiu v0,at,lo
+      File.put(0x108, Lo, 2);
+      File.put(0x10a, R6 ? 0x47e3 : 0x45bf, 2); // jrc ra
+      File.put(0x8100, R6 ? 0x47e3 : 0x45bf, 2);
+      for (unsigned I : {0u, 1u}) {
+        File.relocation(I, I ? 0x106 : 0x102, R_MICROMIPS_GPREL16, Addend);
+        const auto R = File.Relocations + I * File.RelocationSize;
+        File.Bytes[R + 14] = R_MICROMIPS_SUB;
+        File.Bytes[R + 13] = I ? R_MICROMIPS_LO16 : R_MICROMIPS_HI16;
+      }
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      const auto &Fields = Image->MIPS->InstructionRelocations;
+      ASSERT_EQ(Fields.size(), 2u);
+      ASSERT_TRUE(Fields[0].Value);
+      ASSERT_TRUE(Fields[1].Value);
+      EXPECT_EQ(Fields[0].Value->Instruction, 0x3c010000u | Hi);
+      EXPECT_EQ(Fields[1].Value->Instruction, 0x64220000u | Lo);
+      for (const auto &F : Fields) {
+        EXPECT_EQ(F.Value->SymbolValue, File.Target + 1);
+        EXPECT_EQ(F.Value->Addend, Addend);
+        EXPECT_TRUE(F.Value->GPDisplacement);
+      }
+      checkSource(File, true);
+      File.put(0x108, Lo ^ 1, 2);
+      checkSource(File, false, false);
+      File.Bytes[File.Relocations + 12] = 1;
       auto Unknown = ELFLoader().loadBuffer(File.buffer());
       ASSERT_FALSE(bool(Unknown));
       EXPECT_NE(llvm::toString(Unknown.takeError()).find("packed MIPS64"),

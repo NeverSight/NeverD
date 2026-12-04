@@ -560,6 +560,7 @@ public:
   UnicornStepper CPU;
   explicit UnicornAArch64Machine(MemoryProjection &Memory, bool UserMode)
       : CPU(Memory, UserMode) {}
+  UnicornAArch64Machine(const UnicornAArch64Machine &) = delete;
   llvm::Error step(AArch64MachineState &State,
                    MachineRunControl Control) override {
     Control = Control.forNativeStep();
@@ -623,24 +624,23 @@ public:
         return E;
     if (auto E = CPU.run(State.reg(AArch64Register::PC), 1, &Control, true))
       return E;
-    // The engine may write only a narrow register or fail after a prefix.
-    // Zero the private packet and publish nothing until every read succeeds.
-    AArch64MachineState Captured;
-    uint64_t Mode = 0;
-    if (auto E = AArch64RegisterPacket(Captured).read(
-            CPU.Engine, CPU.UserMode ? &Mode : nullptr))
+    // The previous capture was invalidated before guest entry. A failed or
+    // narrow register read can only affect the zeroed private packet.
+    LastCapture = {};
+    CapturedMode = 0;
+    if (auto E = CapturePacket.read(CPU.Engine,
+                                    CPU.UserMode ? &CapturedMode : nullptr))
       return E;
-    auto Next = Captured;
+    auto Next = LastCapture;
     Next.UserMode = State.UserMode;
     normalizeAArch64State(Next);
     if (Control.interrupted())
       return diagnostic::interrupted(diagnostic::UnicornRun, Control);
     if (CPU.UserMode &&
-        (Mode & aarch64::PStateModeMask) == aarch64::PStateEL0t) {
+        (CapturedMode & aarch64::PStateModeMask) == aarch64::PStateEL0t) {
       UserSpace = CPU.Memory.addressSpace();
       UserGeneration = CPU.Memory.mappingGeneration();
       UserTransportBase = CPU.Memory.transportPhysical(0);
-      LastCapture = Captured;
     }
     State = Next;
     return llvm::Error::success();
@@ -648,6 +648,8 @@ public:
 
 private:
   AArch64MachineState LastCapture;
+  uint64_t CapturedMode = 0;
+  AArch64RegisterPacket CapturePacket{LastCapture};
   std::weak_ptr<AddressSpace> UserSpace;
   uint64_t UserGeneration = 0, UserTransportBase = 0;
 };

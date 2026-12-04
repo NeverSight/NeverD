@@ -261,7 +261,7 @@ int run(const QString &home, const QString &project, const QString &object,
 
 int main(int argc, char **argv) {
   QCoreApplication app(argc, argv);
-  QCoreApplication::setApplicationName("neverd-agent-cli");
+  QCoreApplication::setApplicationName("neverd-agent");
   QCoreApplication::setApplicationVersion("0.1.0");
   QCoreApplication::setOrganizationName("NeverSight");
   QCommandLineParser parser;

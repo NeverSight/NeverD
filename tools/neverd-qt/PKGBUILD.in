@@ -1,0 +1,14 @@
+pkgname=neverd
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Native binary analysis CLI and Qt workbench'
+arch=(@ARCH@)
+url='https://github.com/NeverSight/NeverD'
+license=('AGPL-3.0-only')
+depends=(@GLIBC@ 'libglvnd' 'vulkan-icd-loader')
+# Keep the binary contents covered by the portable runtime's dependency audit.
+options=('!strip' '!debug')
+
+package() {
+    cp -a "$startdir/root/." "$pkgdir/"
+}

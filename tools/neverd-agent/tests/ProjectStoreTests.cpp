@@ -16,6 +16,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -58,6 +59,89 @@ private slots:
          {"notes/.nd-agent/x", ".nd-agent-notes/x", "reports/a.md", "", "."})
       QVERIFY2(!isAgentStatePath(QString::fromLatin1(other)), other);
   }
+
+  void discoversInstalledDesktopProgramsFromTheCliDirectory() {
+    const auto workbench = qEnvironmentVariable("NEVERD_TEST_QT_WORKBENCH");
+    if (workbench.isEmpty())
+      QSKIP("Requires the joint desktop build.");
+    QCOMPARE(QFileInfo(findDesktopExecutable({})), QFileInfo(workbench));
+    QCOMPARE(QFileInfo(findAgentQtExecutable()),
+             QFileInfo(qEnvironmentVariable("NEVERD_TEST_QT_AGENT")));
+    QCOMPARE(QFileInfo(findAgentCliExecutable()),
+             QFileInfo(qEnvironmentVariable("NEVERD_TEST_AGENT_CLI")));
+  }
+
+  void savedWorkbenchPathFollowsTheRenameInItsOwnInstallation() {
+    QTemporaryDir installation;
+    QVERIFY(installation.isValid());
+#ifdef Q_OS_WIN
+    const QString suffix = ".exe";
+#else
+    const QString suffix;
+#endif
+    const QString old = installation.filePath("neverd-gui" + suffix);
+    const QString current = installation.filePath("neverd-qt" + suffix);
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), current));
+    QCOMPARE(findDesktopExecutable(old), current);
+    QCOMPARE(findDesktopExecutable(installation.path()), current);
+    QVERIFY(findDesktopExecutable(installation.filePath("custom" + suffix))
+                .isEmpty());
+#ifdef Q_OS_MACOS
+    const QString entry = "Contents/MacOS/neverd-qt";
+    const QString bundle = installation.filePath("neverd-qt.app");
+    const QString program = QDir(bundle).filePath(entry);
+    QVERIFY(QDir().mkpath(QFileInfo(program).absolutePath()));
+    QVERIFY(QFile::rename(current, program));
+    const QString oldBundle = installation.filePath("neverd-gui.app");
+    QCOMPARE(findDesktopExecutable(QUrl::fromLocalFile(oldBundle).toString()),
+             program);
+    QCOMPARE(findDesktopExecutable(
+                 QDir(oldBundle).filePath("Contents/MacOS/neverd-gui")),
+             program);
+    const QString mcp = QDir(bundle).filePath("Contents/MacOS/neverd-mcp");
+    QVERIFY(QFile::copy(program, mcp));
+    QCOMPARE(findMcpExecutable(oldBundle, {}), mcp);
+#endif
+  }
+
+#ifdef Q_OS_MACOS
+  void finderProductAndCommandLineUseSeparateFiles() {
+    QTemporaryDir installation;
+    const QString bin = installation.filePath("bin");
+    const QString bundle = installation.filePath("Applications/NeverD.app");
+    const QString contents = QDir(bundle).filePath("Contents");
+    const QString macos = QDir(contents).filePath("MacOS");
+    QVERIFY(QDir().mkpath(bin));
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(),
+                        QDir(bin).filePath("neverd")));
+    QVERIFY(findDesktopExecutable(bin).isEmpty());
+
+    QVERIFY(QDir().mkpath(macos));
+    const QString gui = QDir(macos).filePath("NeverD");
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), gui));
+    QFile info(QDir(contents).filePath("Info.plist"));
+    QVERIFY(info.open(QIODevice::WriteOnly));
+    info.write("<plist version=\"1.0\"><dict><key>CFBundleExecutable</key>"
+               "<string>NeverD</string></dict></plist>");
+    info.close();
+    QCOMPARE(findDesktopExecutable(bin), gui);
+    QCOMPARE(findDesktopExecutable(bundle), gui);
+    for (const auto *old : {"neverd-gui.app", "neverd-qt.app", "neverd-qt"})
+      QCOMPARE(findDesktopExecutable(QDir(bin).filePath(QLatin1String(old))),
+               gui);
+    const QString current =
+        QDir(bin).filePath("neverd-qt.app/Contents/MacOS/neverd-qt");
+    QVERIFY(QDir().mkpath(QFileInfo(current).absolutePath()));
+    QVERIFY(QFile::copy(gui, current));
+    QCOMPARE(findDesktopExecutable(bin), current);
+    QCOMPARE(findDesktopExecutable(bundle), gui);
+    QVERIFY(QDir(bundle).removeRecursively());
+    QCOMPARE(findDesktopExecutable(bundle), current);
+    QCOMPARE(findDesktopExecutable(gui), current);
+    QVERIFY(findDesktopExecutable(installation.filePath("custom/NeverD.app"))
+                .isEmpty());
+  }
+#endif
 
   void helpersFollowTheConfiguredBundleAndInstallation() {
     QTemporaryDir workspace;

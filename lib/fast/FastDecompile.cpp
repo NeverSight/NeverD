@@ -45,7 +45,6 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
-#include "llvm/ADT/StringSet.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1745,7 +1744,8 @@ namespace {
 llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
-                FastDecompileOutput *Apart);
+                FastDecompileOutput *Apart,
+                std::optional<va_t> Only = std::nullopt);
 
 } // namespace
 
@@ -1764,6 +1764,14 @@ llvm::Error neverd::fast::fastDecompileFunctions(
   return run(Image, Functions, nullptr, Stats, /*Walk=*/false, &Output);
 }
 
+llvm::Error neverd::fast::fastDecompileFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry,
+    FastDecompileOutput &Output, FastDecompileStats *Stats) {
+  Output = FastDecompileOutput();
+  return run(Image, Functions, nullptr, Stats, false, &Output, Entry);
+}
+
 llvm::Error
 neverd::fast::fastWalk(const BinaryImage &Image,
                        llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
@@ -1776,7 +1784,7 @@ namespace {
 llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
-                FastDecompileOutput *Apart) {
+                FastDecompileOutput *Apart, std::optional<va_t> Only) {
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                    Why->c_str());
@@ -1785,18 +1793,27 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<size_t> Order(Functions.size());
   for (size_t I = 0; I < Order.size(); ++I)
     Order[I] = I;
-  std::stable_sort(Order.begin(), Order.end(), [&](size_t A, size_t B) {
+  const auto ByEntry = [&](size_t A, size_t B) {
     return Functions[A].first < Functions[B].first;
-  });
+  };
+  if (!std::is_sorted(Order.begin(), Order.end(), ByEntry))
+    std::stable_sort(Order.begin(), Order.end(), ByEntry);
   Order.erase(std::unique(Order.begin(), Order.end(),
                           [&](size_t A, size_t B) {
                             return Functions[A].first == Functions[B].first;
                           }),
               Order.end());
-  std::vector<va_t> Entries;
-  Entries.reserve(Order.size());
+  std::vector<va_t> Listed;
+  Listed.reserve(Order.size());
   for (size_t I : Order)
-    Entries.push_back(Functions[I].first);
+    Listed.push_back(Functions[I].first);
+  llvm::ArrayRef<va_t> Entries(Listed);
+  if (Only) {
+    if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
+      return llvm::createStringError(
+          "no listed function starts at this address");
+    Entries = llvm::ArrayRef<va_t>(*Only);
+  }
   const size_t Count = Entries.size();
   llvm::DenseMap<va_t, size_t> IndexOf;
   for (size_t I = 0; I < Count; ++I)
@@ -1815,14 +1832,20 @@ llvm::Error run(const BinaryImage &Image,
   // would read as a number: it is written with an underscore before it,
   // and with its address after it where another function has that name.
   {
-    llvm::StringSet<> Given;
-    for (size_t I : Order)
-      Given.insert(Functions[I].second);
+    Names.Functions.reserve(Order.size());
+    llvm::DenseSet<llvm::StringRef> Given;
     for (size_t I : Order) {
       const std::string &Name = Functions[I].second;
       if (Name.empty() || Name[0] < '0' || Name[0] > '9') {
         Names.Functions.try_emplace(Functions[I].first, Name);
         continue;
+      }
+      // Only a leading digit needs a collision check. Include names at
+      // later entries and borrow their spelling from the input listing.
+      if (Given.empty()) {
+        Given.reserve(Order.size());
+        for (size_t ListedIndex : Order)
+          Given.insert(Functions[ListedIndex].second);
       }
       std::string Spelled = "_" + Name;
       if (Given.count(Spelled))
@@ -1983,7 +2006,7 @@ llvm::Error run(const BinaryImage &Image,
     parallelForEachWeighted(
         TodoWeight,
         [&](auto Claim, size_t Total) {
-          Worker W(Image, Entries, Owners, NoReturn, Registers, Names,
+          Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
                    NeverReturns);
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
             const size_t I = Todo[Slot];
@@ -2512,8 +2535,9 @@ llvm::Error run(const BinaryImage &Image,
   // result cells, and some way out of it leaves the integer one with
   // nothing it wrote there to return. Only a function the image calls,
   // does not export, and whose address nothing in code or data holds is
-  // known to have no other callers.
-  if (Count != 0) {
+  // known to have no other callers. A single-body reading cannot exclude
+  // result uses in the other listed functions, even for a recursive call.
+  if (!Only && Count != 0) {
     llvm::DenseSet<va_t> Read, SlotRead, Called, Taken, Exported;
     for (const Summary &S : Summaries) {
       Read.insert(S.ResultReads.begin(), S.ResultReads.end());
@@ -2688,7 +2712,7 @@ llvm::Error run(const BinaryImage &Image,
     parallelForEachWeighted(
         TodoWeight,
         [&](auto Claim, size_t Total) {
-          Worker W(Image, Entries, Owners, NoReturn, Registers, Names,
+          Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
                    NeverReturns);
           size_t Left = 0;
           uint64_t Insns = 0, Ops = 0, Seen = 0;

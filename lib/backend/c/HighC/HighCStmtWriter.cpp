@@ -49,7 +49,7 @@ namespace {
 
 /// A goto label, named after the address of the block it labels.  The
 /// workbench reads this spelling back to take a click on a label to its
-/// block (labelDefinition in tools/neverd-gui/app/CodeView.cpp).
+/// block (labelDefinition in tools/neverd-qt/app/CodeView.cpp).
 std::string blockLabel(va_t Addr) { return "L_" + llvm::utohexstr(Addr); }
 
 // MSVC `HandlerType` adjectives from CRT `ehdata.h`.

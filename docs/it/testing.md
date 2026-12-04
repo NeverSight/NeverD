@@ -2294,19 +2294,19 @@ L’analisi del tipo restituito segue le copie degli indirizzi di importazione e
 `NeverDGuiPatchKeys` verifica tutti i secondi tasti tramite le scorciatoie di `QWindow`, inclusi i menu in caricamento, l’annullamento e l’input nell’editor. `NeverDGuiNativePatchKeys` verifica i byte dell’SDK reale, Hex, le finestre flottanti e le operazioni di annullamento, ripetizione e ripristino. Lo stesso eseguibile sotto X11 verifica anche i menu nativi.
 
 ```sh
-cmake --build build-gui --target neverd-gui-patch-tests
+cmake --build build-gui --target neverd-qt-patch-tests
 ctest --test-dir build-gui -R 'NeverDGui(Native)?PatchKeys$' --output-on-failure
 NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  python3 tools/neverd-gui/tests/run_wayland_docking.py \
-  build-gui/bin/neverd-gui-patch-tests
+  python3 tools/neverd-qt/tests/run_wayland_docking.py \
+  build-gui/bin/neverd-qt-patch-tests
 ctest --test-dir build-release/unittests/patch --output-on-failure
 ctest --test-dir build-gui -R 'NeverDWorker(Patch|NativePatch|SourceBytePatch)$' --output-on-failure
 PYTHONPATH=pluginsdk/python NEVERD_TEST_LIBNEVERD="$PWD/build-release/bin/libneverd.so" \
   NEVERD_TEST_CLI="$PWD/build-release/bin/neverd" \
   python3 -m unittest discover -s pluginsdk/python/tests -p test_byte_patch_integration.py -v
-QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-gui-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
+QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-qt-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
 QT_QPA_PLATFORM=offscreen NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  build-gui/bin/neverd-gui-tests nativePatchValueAndLargePreview
+  build-gui/bin/neverd-qt-tests nativePatchValueAndLargePreview
 ```
 
 `NeverDSourceCallABITests` verifica portatori fissi e variadici Windows ARM64, larghezze, registri esauriti e offset di stack. `NeverDWorkerCallSiteTypes` esegue entrambi i percorsi C con funzioni indipendenti a O0/O2, coprendo float con nome, double nei registri e nello stack, interi e risultato floating. Argomenti non promossi e scritture parziali vengono rifiutati senza modificare lo snapshot. Non valida esecuzione nativa Windows ARM64.

@@ -52,6 +52,8 @@ struct LinkManifest {
   std::string Original, Replacement, Function, Layout, SectionLayout, Section;
   std::optional<uint64_t> LinuxPageSize;
   bool Shared = false;
+  bool GCSections = false;
+  bool EmitRelocs = false;
 };
 
 Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
@@ -125,6 +127,8 @@ Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
       !Fields.map("replacement", M.Replacement) ||
       !Fields.map("function", M.Function) || !Fields.map("layout", M.Layout) ||
       !Fields.mapOptional("shared", M.Shared) ||
+      !Fields.mapOptional("gcSections", M.GCSections) ||
+      !Fields.mapOptional("emitRelocs", M.EmitRelocs) ||
       (!Inplace && (!Fields.map("sectionLayout", M.SectionLayout) ||
                     !Fields.map("section", M.Section))))
     return createFileError(Path, Root.getError());
@@ -826,9 +830,13 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
 
 Expected<size_t> checkedLinkInputSize(StringRef Path, StringRef Function,
                                       bool AllowShared = false) {
-  auto Buffer = readFile(Path);
+  // The staging copy is complete and private until this check returns. Read
+  // it into a sized buffer so large archives do not grow a streaming buffer.
+  auto Buffer = MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                      /*RequiresNullTerminator=*/true,
+                                      /*IsVolatile=*/true);
   if (!Buffer)
-    return Buffer.takeError();
+    return createFileError(Path, Buffer.getError());
   if (identify_magic((*Buffer)->getBuffer()) == file_magic::archive) {
     if (!Function.empty())
       return createFileError(
@@ -876,11 +884,16 @@ Expected<std::string> resolveLinker(const cl::opt<std::string> &Option) {
 
 Error linkImage(StringRef Driver, StringRef Layout, StringRef Output,
                 const std::vector<std::string> &Objects, StringRef Directory,
-                size_t WorkBytes, const LoadLayout &Original) {
+                size_t WorkBytes, const LoadLayout &Original,
+                const LinkManifest &Manifest) {
   SmallVector<StringRef> Args{Driver};
   if (!Original.Runtime)
     Args.push_back("-static");
   Args.append({"-T", Layout, "-o", Output});
+  if (Manifest.GCSections)
+    Args.push_back("--gc-sections");
+  if (Manifest.EmitRelocs)
+    Args.push_back("--emit-relocs");
   if (Original.PIE)
     Args.push_back("-pie");
   SmallVector<std::string> RuntimeOptions;
@@ -1051,7 +1064,7 @@ Error relink(StringRef Output) {
     const size_t WorkBytes = std::max(Input.getBufferSize(),
                                       SaturatingAdd(OtherBytes, SelectedBytes));
     return linkImage(Linker, Layout, Candidate, Objects, pathToUTF8(Directory),
-                     WorkBytes, Old->Layout);
+                     WorkBytes, Old->Layout, *M);
   };
   if (Error E = Link(OriginalDriver ? *OriginalDriver : *Driver, OriginalBytes))
     return E;

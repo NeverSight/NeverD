@@ -1763,7 +1763,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>The NeverD workbench was not found. Choose its executable in application settings.</source>
-        <translation>未找到 NeverD 工作台。请在设置中选择 neverd-gui 可执行文件。</translation>
+        <translation>未找到 NeverD 工作台。请在设置中选择 neverd-qt 可执行文件。</translation>
     </message>
     <message>
         <source>The original file was moved or no longer exists: %1</source>
