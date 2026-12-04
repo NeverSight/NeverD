@@ -2933,6 +2933,7 @@ private slots:
     const auto choice = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
     theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    theme.apply();
     QTemporaryDir directory;
     Workbench bench;
     LoadDialogAcceptor loads;
