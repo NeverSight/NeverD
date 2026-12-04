@@ -6236,6 +6236,74 @@ TEST(Win64CallContract, AGuardedBsrCalleeReadsNoDestinationRegister) {
   EXPECT_EQ(Reads.at(Callee)[family(x86reg::R8)], 0u);
 }
 
+TEST(Win64CallContract, DirectByteReaderUsesTheWrittenPartOfTheRegister) {
+  constexpr va_t Reader = Text + 0x40;
+  const auto Random = throughSlot(Text + 4, Iat);
+  std::vector<uint8_t> Prefix = Random;
+  Prefix.insert(Prefix.end(), {0xb1, 0xa5, 0xe8}); // mov cl,0xa5; call reader
+  const auto Relative = rel32(Text + 4 + Prefix.size() + 4, Reader);
+  Prefix.insert(Prefix.end(), Relative.begin(), Relative.end());
+  enum class Read { UnsignedByte, SignedByte, Whole };
+  for (auto Mode : {Read::UnsignedByte, Read::SignedByte, Read::Whole}) {
+    const bool Whole = Mode == Read::Whole;
+    std::vector<uint8_t> Code(0x48, 0xcc);
+    put(Code, Text, framed({Prefix}));
+    if (Whole)
+      put(Code, Reader, {0x48, 0x89, 0xc8, 0xc3}); // mov rax,rcx; ret
+    else if (Mode == Read::SignedByte)
+      put(Code, Reader, {0x0f, 0xbe, 0xc1, 0xc3}); // movsx eax,cl; ret
+    else
+      put(Code, Reader, {0x0f, 0xb6, 0xc1, 0xc3}); // movzx eax,cl; ret
+    const auto Image =
+        makeImage(Code, {{Text, "caller"}, {Reader, "reader"}}, {"rand"});
+    for (bool Selected : {false, true})
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(testing::Message() << static_cast<int>(Mode) << ':'
+                                        << Selected << ':' << LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.EmitDumpOutput = false;
+        Options.SourceProjection = true;
+        Options.LiftMode = LLVM;
+        Options.OnlyFunctionEntries = {Text};
+        if (Selected)
+          Options.OnlyFunctionEntries.insert(Reader);
+        auto Result = Pipeline().run(Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        if (Selected && !LLVM && !Whole) {
+          const auto It =
+              llvm::find_if(Result.HighFuncs, [](const HighFunc &F) {
+                return F.Name == "reader";
+              });
+          ASSERT_NE(It, Result.HighFuncs.end());
+          ASSERT_EQ(It->Params.size(), 1u);
+          ASSERT_TRUE(It->Params.front().Type);
+          EXPECT_EQ(It->Params.front().Type->Size, 1u);
+          EXPECT_FALSE(It->Params.front().Type->IsSigned);
+        }
+        std::string Source;
+        llvm::raw_string_ostream Output(Source);
+        CEmitterOptions COptions;
+        COptions.TheArch = Image.Arch;
+        COptions.Format = Image.Format;
+        COptions.Image = &Image;
+        ASSERT_TRUE(
+            LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions)
+                 : HighCEmitter().emit(Result.HighFuncs, Output, COptions));
+        EXPECT_EQ(Source.find("__builtin_trap()") != std::string::npos, Whole)
+            << Source;
+        if (Selected && !Whole) {
+          const std::string Expected =
+              Mode == Read::SignedByte ? "0xffffffa5u" : "0xa5u";
+          source_call_execution_test::compileAndRun(
+              Source + "\nint main(void) { return (uint32_t)reader(0xa5) != " +
+                  Expected + "; }\n",
+              {"-O2"});
+        }
+      }
+  }
+}
+
 TEST(Win64CallContract, SelectedAndPreparedSummariesReadTheCompleteChain) {
   // caller -> f1 -> ... -> fN, each passing its argument registers on, and
   // fN reads R9. A selected run must reach that read without prior warming,
