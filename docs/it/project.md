@@ -64,9 +64,9 @@ Gli altri target hanno ciascuno una propria guida:
 
 | Target | Ambito | Guida |
 |--------|--------|-------|
-| **MIPS** ELF | Disassemblaggio, recupero del CFG, output C e LLVM. Le funzioni ammesse si ricompilano in ELF rilocabile, e `neverd patch --relink` ricostruisce eseguibili a indirizzo fisso, PIE e librerie condivise. | [MIPS (inglese)](../mips.md) |
-| **RISC-V** ELF | Sperimentale. RV32 (ILP32, ILP32D) e RV64 (LP64, LP64D) little-endian con le estensioni M, A, C e alcune funzionalità Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm e Zicsr. | [RISC-V e PowerPC (inglese)](../riscv-powerpc.md) |
-| **PowerPC** ELF | Sperimentale. PPC32 System V e PPC64 ELFv1 / ELFv2, big-endian e little-endian: un sottoinsieme di istruzioni intere scalari, le istruzioni con prefisso di POWER10 e parte di VMX. | [RISC-V e PowerPC (inglese)](../riscv-powerpc.md) |
+| **MIPS** ELF | Disassemblaggio, recupero del CFG, output C e LLVM. Le funzioni ammesse si ricompilano in ELF rilocabile, e `neverd patch --relink` ricostruisce eseguibili a indirizzo fisso, PIE e librerie condivise. | [MIPS](mips.md) |
+| **RISC-V** ELF | Sperimentale. RV32 (ILP32, ILP32D) e RV64 (LP64, LP64D) little-endian con le estensioni M, A, C e alcune funzionalità Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm e Zicsr. | [RISC-V e PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | Sperimentale. PPC32 System V e PPC64 ELFv1 / ELFv2, big-endian e little-endian: un sottoinsieme di istruzioni intere scalari, le istruzioni con prefisso di POWER10 e parte di VMX. | [RISC-V e PowerPC](riscv-powerpc.md) |
 | **EVM** | Tutti i 150 opcode assegnati fino a Fusaka → LLVM `i256`, C23 `_BitInt(256)` e Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programmi ELF v0–v4 → LLVM, C11 portabile e Rust sicuro. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` sperimentale: APK, DEX e smali → Java; IPA, `.app` e Mach-O → C, Objective-C e Swift; report JSON. | [Panoramica](mobile.md), [Android](android.md), [iOS](ios.md) |

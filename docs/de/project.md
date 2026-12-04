@@ -64,9 +64,9 @@ Die übrigen Ziele haben jeweils eine eigene Anleitung:
 
 | Ziel | Umfang | Anleitung |
 |------|--------|-----------|
-| **MIPS** ELF | Disassemblierung, CFG-Rekonstruktion, C- und LLVM-Ausgabe. Zugelassene Funktionen lassen sich zu verschiebbarem ELF neu kompilieren, und `neverd patch --relink` baut ausführbare Dateien mit fester Adresse, PIEs und Shared Libraries neu auf. | [MIPS (Englisch)](../mips.md) |
-| **RISC-V** ELF | Experimentell. Little-Endian-RV32 (ILP32, ILP32D) und -RV64 (LP64, LP64D) mit den Erweiterungen M, A, C und ausgewählten Zba-, Zbb-, Zbs-, Zbkb-, Zcb-, Zicond-, Zicntr-, Zihpm- und Zicsr-Funktionen. | [RISC-V und PowerPC (Englisch)](../riscv-powerpc.md) |
-| **PowerPC** ELF | Experimentell. PPC32 System V und PPC64 ELFv1 / ELFv2, Big- und Little-Endian: eine skalare Ganzzahl-Teilmenge, POWER10-Präfixinstruktionen und ein Teil von VMX. | [RISC-V und PowerPC (Englisch)](../riscv-powerpc.md) |
+| **MIPS** ELF | Disassemblierung, CFG-Rekonstruktion, C- und LLVM-Ausgabe. Zugelassene Funktionen lassen sich zu verschiebbarem ELF neu kompilieren, und `neverd patch --relink` baut ausführbare Dateien mit fester Adresse, PIEs und Shared Libraries neu auf. | [MIPS](mips.md) |
+| **RISC-V** ELF | Experimentell. Little-Endian-RV32 (ILP32, ILP32D) und -RV64 (LP64, LP64D) mit den Erweiterungen M, A, C und ausgewählten Zba-, Zbb-, Zbs-, Zbkb-, Zcb-, Zicond-, Zicntr-, Zihpm- und Zicsr-Funktionen. | [RISC-V und PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | Experimentell. PPC32 System V und PPC64 ELFv1 / ELFv2, Big- und Little-Endian: eine skalare Ganzzahl-Teilmenge, POWER10-Präfixinstruktionen und ein Teil von VMX. | [RISC-V und PowerPC](riscv-powerpc.md) |
 | **EVM** | Alle 150 bis Fusaka vergebenen Opcodes → LLVM `i256`, C23 `_BitInt(256)` und Solidity. | [EVM](evm.md) |
 | **Solana SBF** | ELF-Programme v0–v4 → LLVM, portables C11 und sicheres Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | Experimentelles `neverd mobile`: APK, DEX und smali → Java; IPA, `.app` und Mach-O → C, Objective-C und Swift; JSON-Berichte. | [Überblick](mobile.md), [Android](android.md), [iOS](ios.md) |

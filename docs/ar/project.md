@@ -64,9 +64,9 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 
 | الهدف | النطاق | الدليل |
 |-------|--------|--------|
-| **MIPS** ELF | التفكيك واستعادة CFG ومخرجات C وLLVM. تُعاد ترجمة الدوال المقبولة إلى ELF قابل لإعادة التموضع، ويعيد `neverd patch --relink` بناء الملفات التنفيذية ذات العنوان الثابت وملفات PIE والمكتبات المشتركة. | [MIPS (بالإنجليزية)](../mips.md) |
-| **RISC-V** ELF | تجريبي. RV32 (ILP32 وILP32D) وRV64 (LP64 وLP64D) صغيرتا النهاية، مع امتدادات M وA وC وميزات مختارة هي Zba وZbb وZbs وZbkb وZcb وZicond وZicntr وZihpm وZicsr. | [RISC-V وPowerPC (بالإنجليزية)](../riscv-powerpc.md) |
-| **PowerPC** ELF | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والتعليمات ذات البادئة في POWER10، وجزء من VMX. | [RISC-V وPowerPC (بالإنجليزية)](../riscv-powerpc.md) |
+| **MIPS** ELF | التفكيك واستعادة CFG ومخرجات C وLLVM. تُعاد ترجمة الدوال المقبولة إلى ELF قابل لإعادة التموضع، ويعيد `neverd patch --relink` بناء الملفات التنفيذية ذات العنوان الثابت وملفات PIE والمكتبات المشتركة. | [MIPS](mips.md) |
+| **RISC-V** ELF | تجريبي. RV32 (ILP32 وILP32D) وRV64 (LP64 وLP64D) صغيرتا النهاية، مع امتدادات M وA وC وميزات مختارة هي Zba وZbb وZbs وZbkb وZcb وZicond وZicntr وZihpm وZicsr. | [RISC-V وPowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والتعليمات ذات البادئة في POWER10، وجزء من VMX. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **EVM** | كل رموز العمليات (opcodes) المخصصة وعددها 150 حتى Fusaka → LLVM `i256` وC23 `_BitInt(256)` وSolidity. | [EVM](evm.md) |
 | **Solana SBF** | برامج ELF بالإصدارات v0–v4 → LLVM وC11 المحمول وRust الآمن. | [Solana SBF](sbf.md) |
 | **Android / iOS** | الأمر التجريبي `neverd mobile`: من APK وDEX وsmali إلى Java؛ ومن IPA و`.app` وMach-O إلى C وObjective-C وSwift؛ مع تقارير JSON. | [نظرة عامة](mobile.md) و[Android](android.md) و[iOS](ios.md) |

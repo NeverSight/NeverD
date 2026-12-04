@@ -64,9 +64,9 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 
 | ターゲット | 対象範囲 | ガイド |
 |------------|----------|--------|
-| **MIPS** ELF | 逆アセンブル、CFG の復元、C と LLVM の出力に対応します。受け入れ基準を満たした関数は再配置可能 ELF に再コンパイルでき、`neverd patch --relink` で固定アドレスの実行ファイル、PIE、共有ライブラリを再構築できます。 | [MIPS（英語）](../mips.md) |
-| **RISC-V** ELF | 実験的。リトルエンディアンの RV32（ILP32、ILP32D）と RV64（LP64、LP64D）に対応し、M、A、C 拡張と、Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm、Zicsr の一部の機能を扱います。 | [RISC-V と PowerPC（英語）](../riscv-powerpc.md) |
-| **PowerPC** ELF | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、POWER10 のプレフィックス付き命令、VMX の一部に対応します。 | [RISC-V と PowerPC（英語）](../riscv-powerpc.md) |
+| **MIPS** ELF | 逆アセンブル、CFG の復元、C と LLVM の出力に対応します。受け入れ基準を満たした関数は再配置可能 ELF に再コンパイルでき、`neverd patch --relink` で固定アドレスの実行ファイル、PIE、共有ライブラリを再構築できます。 | [MIPS](mips.md) |
+| **RISC-V** ELF | 実験的。リトルエンディアンの RV32（ILP32、ILP32D）と RV64（LP64、LP64D）に対応し、M、A、C 拡張と、Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm、Zicsr の一部の機能を扱います。 | [RISC-V と PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、POWER10 のプレフィックス付き命令、VMX の一部に対応します。 | [RISC-V と PowerPC](riscv-powerpc.md) |
 | **EVM** | Fusaka までに割り当てられた全 150 オペコード → LLVM `i256`、C23 `_BitInt(256)`、Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0〜v4 の ELF プログラム → LLVM、ポータブルな C11、安全な Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 実験的な `neverd mobile`。APK・DEX・smali → Java、IPA・`.app`・Mach-O → C・Objective-C・Swift、JSON レポート。 | [概要](mobile.md)、[Android](android.md)、[iOS](ios.md) |

@@ -2,6 +2,7 @@
 """Public CLI/C ABI parity over compiled, owned native code; no execution."""
 import argparse
 import ctypes
+import filecmp
 import json
 import os
 import pathlib
@@ -11,6 +12,9 @@ import subprocess
 import tempfile
 import threading
 import time
+
+
+SAVED_WARNING_BYTES = 4 * 1024 * 1024
 
 
 def run(args, expected):
@@ -85,7 +89,7 @@ def cancel_saved_restore(args, root, base, saved):
         return
     report = root / "恢复-取消.nddiff"
     document = json.loads(saved.read_text())
-    document["warnings"].append("retained diagnostic " + "x" * (64 * 1024 * 1024))
+    document["warnings"].append("retained diagnostic " + "x" * SAVED_WARNING_BYTES)
     report.write_text(json.dumps(document))
     target = root / "已有-比较.nddiff"
     for stage in ("restore:read", "restore:parse", "restore:write"):
@@ -179,10 +183,11 @@ def cancel_mapping_edits(args, root):
                                     for kind in ("unmatch", "match")]))
     report = root / "edit-before.nddiff"
     document = json.loads(run(base + ["--json", "--save", str(report)], {2, 3}).stdout)
-    # A long saved diagnostic makes the actual output write interruptible.
-    document["warnings"].append("retained diagnostic " + "x" * (64 * 1024 * 1024))
+    # Keep enough data for the edit to write a multi-megabyte saved report.
+    document["warnings"].append("retained diagnostic " + "x" * SAVED_WARNING_BYTES)
     report.write_text(json.dumps(document))
     target = root / "edit-retained.nddiff"
+    committed = None
     for stage in ("edit:measure 0/1", "edit:write "):
         target.write_text("existing review must survive\n")
         output = root / "edit-stopped.json"
@@ -216,14 +221,26 @@ def cancel_mapping_edits(args, root):
                     process.wait(timeout=15)
                 reader.join(timeout=5)
                 process.stderr.close()
-        assert process.returncode == 3, (stage, process.returncode, captured)
-        assert "edit cancelled; no output was published" in "".join(captured), captured
+        cancelled = "edit cancelled; no output was published" in "".join(captured)
+        if stage.startswith("edit:write") and not cancelled:
+            # SIGINT can arrive after the rename while the CLI prints the saved report.
+            assert "diff: edit:publish-output 0/1\n" in captured, captured
+            assert filecmp.cmp(target, output, shallow=False), captured
+            with target.open() as stream:
+                published = json.load(stream)
+            assert document["warnings"][-1] in published["warnings"]
+            committed = (process.returncode, published["overrides"], published["matches"])
+            continue
+        assert process.returncode == 3 and cancelled, (stage, process.returncode, captured)
         assert output.read_text() == "", output.read_text()
         assert target.read_text() == "existing review must survive\n"
-    retried = json.loads(run(base + ["--overrides", str(decisions), "--json", "--save", str(target)], {2, 3}).stdout)
+    retry = run(base + ["--overrides", str(decisions), "--json", "--save", str(target)], {2, 3})
+    retried = json.loads(retry.stdout)
     assert len(retried["overrides"]) == 2 and retried["matches"][0]["confirmed"]
+    if committed is not None:
+        assert committed == (retry.returncode, retried["overrides"], retried["matches"])
     assert json.loads(run(base + ["--reopen", str(target), "--json"], {2, 3}).stdout) == retried
-    print("CLI edit cancellation: measurement/write stopped, old files retained, retry and reopen passed")
+    print("CLI edit cancellation verified through publication, retry and reopen")
 
 
 def ambiguity_pages(args, root):

@@ -25,7 +25,7 @@
 | [ASAR 擷取設定（英文）](../web-asar-profile.md) | 封裝內外擷取關聯、完整性狀態、成員使用者及原生 Unicode 相依項 |
 | [Electron 證據設定（英文）](../web-electron-profile.md) | 擷取的進入路徑、清單與原始碼範圍、視窗和橋接證據及 IPC 通道候選 |
 | [HTML 原始碼設定（英文）](../web-html-profile.md) | 有界 C++ 指令碼清單、擷取的本機參照與原始行內原始碼錨點 |
-| [MIPS 分析（英文）](../mips.md) | MIPS32/64 ELF 設定、延遲槽、整數 ABI、驗證與 TP-Link 韌體範例 |
+| [MIPS 分析](mips.md) | MIPS32/64 ELF 設定、延遲槽、整數 ABI、驗證與 TP-Link 韌體範例 |
 | [測試](testing.md) | 測試套件、產生的 fixture、Unicorn 往返與增量命令 |
 | [桌面工作台 (英文)](../gui.md) | 經典反組譯器版面、獨立工作行程、專案資料庫、在地化與 MCP 連線 |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | 專案對話、模型協定、委派分析、可攜式記憶與 GUI 聊天外掛 |

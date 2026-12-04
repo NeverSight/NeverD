@@ -64,9 +64,9 @@ NeverD — движок анализа и декомпиляции нативн
 
 | Цель | Охват | Руководство |
 |------|-------|-------------|
-| **MIPS** ELF | Дизассемблирование, восстановление CFG, вывод в C и LLVM. Допущенные функции перекомпилируются в перемещаемый ELF, а `neverd patch --relink` пересобирает исполняемые файлы с фиксированным адресом, PIE и разделяемые библиотеки. | [MIPS (на английском)](../mips.md) |
-| **RISC-V** ELF | Экспериментально. Little-endian RV32 (ILP32, ILP32D) и RV64 (LP64, LP64D) с расширениями M, A, C и отдельными возможностями Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm и Zicsr. | [RISC-V и PowerPC (на английском)](../riscv-powerpc.md) |
-| **PowerPC** ELF | Экспериментально. PPC32 System V и PPC64 ELFv1 / ELFv2, big-endian и little-endian: подмножество скалярных целочисленных инструкций, префиксные инструкции POWER10 и часть VMX. | [RISC-V и PowerPC (на английском)](../riscv-powerpc.md) |
+| **MIPS** ELF | Дизассемблирование, восстановление CFG, вывод в C и LLVM. Допущенные функции перекомпилируются в перемещаемый ELF, а `neverd patch --relink` пересобирает исполняемые файлы с фиксированным адресом, PIE и разделяемые библиотеки. | [MIPS](mips.md) |
+| **RISC-V** ELF | Экспериментально. Little-endian RV32 (ILP32, ILP32D) и RV64 (LP64, LP64D) с расширениями M, A, C и отдельными возможностями Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm и Zicsr. | [RISC-V и PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | Экспериментально. PPC32 System V и PPC64 ELFv1 / ELFv2, big-endian и little-endian: подмножество скалярных целочисленных инструкций, префиксные инструкции POWER10 и часть VMX. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **EVM** | Все 150 назначенных опкодов вплоть до Fusaka → LLVM `i256`, C23 `_BitInt(256)` и Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Программы ELF v0–v4 → LLVM, переносимый C11 и безопасный Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | Экспериментальная команда `neverd mobile`: APK, DEX и smali → Java; IPA, `.app` и Mach-O → C, Objective-C и Swift; отчёты JSON. | [Обзор](mobile.md), [Android](android.md), [iOS](ios.md) |

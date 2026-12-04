@@ -341,6 +341,122 @@ class EmulationOverviewTests(unittest.TestCase):
         self.assertTrue(any("language selector" in error for error in errors), errors)
 
 
+class InstructionSetGuideTests(unittest.TestCase):
+    def check(self, overrides: dict[Path, str]) -> list[str]:
+        errors: list[str] = []
+        i18n.validate_isa_guides(errors, _OverlayView(overrides))
+        return errors
+
+    @staticmethod
+    def read(path: Path) -> str:
+        return path.read_text(encoding="utf-8")
+
+    def test_every_translation_keeps_the_reviewed_commands_and_navigation(self) -> None:
+        self.assertEqual(self.check({}), [])
+
+    def test_guides_belong_to_the_document_matrix_in_every_language(self) -> None:
+        for stem in i18n.ISA_GUIDE_STEMS:
+            paths = (Path(f"docs/{stem}.md"),
+                     *(Path(f"docs/{locale}/{stem}.md") for locale in i18n.LOCALES))
+            for path in paths:
+                with self.subTest(path=path.as_posix()):
+                    self.assertIn(path, i18n.MARKDOWN_DOCS)
+
+    def test_missing_translation_is_rejected_by_the_document_matrix(self) -> None:
+        path = Path("docs/ru/riscv-powerpc.md")
+        view = i18n.RepositoryView(use_index=False)
+        exists = view.exists
+        errors: list[str] = []
+        with patch.object(view, "exists", side_effect=lambda p: p != path and exists(p)):
+            i18n.validate_matrix(errors, view)
+        self.assertTrue(any("missing localized documentation file" in error
+                            and path.as_posix() in error for error in errors), errors)
+
+    def test_english_guide_must_offer_every_language(self) -> None:
+        path = Path("docs/mips.md")
+        changed = self.read(path).replace(" | [العربية](ar/mips.md)", "")
+        errors = self.check({path: changed})
+        self.assertTrue(any("language selector" in error and path.as_posix() in error
+                            for error in errors), errors)
+
+    def test_translation_selector_must_offer_every_language(self) -> None:
+        path = Path("docs/ko/riscv-powerpc.md")
+        changed = self.read(path).replace(" | [Français](../fr/riscv-powerpc.md)", "")
+        errors = self.check({path: changed})
+        self.assertTrue(any("language selector" in error and path.as_posix() in error
+                            for error in errors), errors)
+
+    def test_translation_must_link_the_english_ledger_in_its_opening_note(self) -> None:
+        path = Path("docs/fr/mips.md")
+        text = self.read(path)
+        note = next(line for line in text.splitlines() if line.startswith(">"))
+        changed = text.replace(note, note.replace("](../mips.md)", "](mips.md)"))
+        errors = self.check({path: changed})
+        self.assertTrue(any("opening note must link the English ledger" in error
+                            and path.as_posix() in error for error in errors), errors)
+
+    def test_a_required_identifier_cannot_disappear(self) -> None:
+        path = Path("docs/de/riscv-powerpc.md")
+        changed = self.read(path).replace("`R_PPC64_TOCSAVE`", "R_PPC64_TOCSAVE")
+        errors = self.check({path: changed})
+        self.assertTrue(any("missing required code token" in error
+                            and "R_PPC64_TOCSAVE" in error for error in errors), errors)
+
+    def test_a_command_cannot_drift_from_the_english_ledger(self) -> None:
+        path = Path("docs/ja/mips.md")
+        changed = self.read(path).replace(
+            "--mode=inplace -o app.inplace", "--mode=inplace -o app.patched")
+        errors = self.check({path: changed})
+        self.assertTrue(any("executable example differs" in error
+                            and path.as_posix() in error for error in errors), errors)
+
+    def test_a_translation_cannot_invent_an_identifier(self) -> None:
+        path = Path("docs/es/mips.md")
+        changed = self.read(path).replace("`EF_MIPS_ABI2`", "`EF_MIPS_ABI3`")
+        errors = self.check({path: changed})
+        self.assertTrue(any("code span is not in docs/mips.md" in error
+                            and "EF_MIPS_ABI3" in error for error in errors), errors)
+
+    def test_a_renamed_english_identifier_requires_every_translation_review(self) -> None:
+        path = Path("docs/riscv-powerpc.md")
+        changed = self.read(path).replace("R_RISCV_JUMP_SLOT", "R_RISCV_JMP_SLOT")
+        errors = self.check({path: changed})
+        stale = [error for error in errors
+                 if "code span is not in docs/riscv-powerpc.md" in error]
+        self.assertEqual(len(stale), len(i18n.LOCALES), errors)
+
+    def test_one_translation_cannot_drop_a_section(self) -> None:
+        path = Path("docs/it/mips.md")
+        text = self.read(path)
+        heading = next(line for line in text.splitlines() if line.startswith("### "))
+        changed = text.replace(heading + "\n", "", 1)
+        errors = self.check({path: changed})
+        self.assertTrue(any(error.startswith(path.as_posix()) and "headings" in error
+                            and "differ from the other translations" in error
+                            for error in errors), errors)
+
+    def test_one_translation_cannot_drop_a_table_row(self) -> None:
+        path = Path("docs/zh-TW/riscv-powerpc.md")
+        changed = re.sub(r"^\| `wide_shifts\.py` \|.*\n", "", self.read(path),
+                         flags=re.MULTILINE)
+        errors = self.check({path: changed})
+        self.assertTrue(any(error.startswith(path.as_posix()) and "tables" in error
+                            and "differ from the other translations" in error
+                            for error in errors), errors)
+
+    def test_overview_links_cannot_fall_back_to_the_english_guides(self) -> None:
+        cases = (("zh-CN", "project.md", "mips"),
+                 ("de", "project.md", "riscv-powerpc"),
+                 ("ar", "README.md", "mips"))
+        for locale, filename, stem in cases:
+            with self.subTest(locale=locale, filename=filename, stem=stem):
+                path = Path(f"docs/{locale}/{filename}")
+                changed = self.read(path).replace(f"]({stem}.md)", f"](../{stem}.md)")
+                errors = self.check({path: changed})
+                self.assertTrue(any(f"missing local {stem} guide link" in error
+                                    and path.as_posix() in error for error in errors), errors)
+
+
 class LocalizedDocumentationMatrixTests(unittest.TestCase):
     def test_macos_guides_have_reviewed_examples_and_local_navigation(self) -> None:
         errors: list[str] = []

@@ -1,3 +1,5 @@
+**Languages**: [English](riscv-powerpc.md) | [简体中文](zh-CN/riscv-powerpc.md) | [繁體中文](zh-TW/riscv-powerpc.md) | [日本語](ja/riscv-powerpc.md) | [한국어](ko/riscv-powerpc.md) | [Français](fr/riscv-powerpc.md) | [Deutsch](de/riscv-powerpc.md) | [Español](es/riscv-powerpc.md) | [Italiano](it/riscv-powerpc.md) | [Русский](ru/riscv-powerpc.md) | [العربية](ar/riscv-powerpc.md)
+
 # RISC-V and PowerPC ELF analysis
 
 ## Experimental ELF profiles
