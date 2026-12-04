@@ -151,6 +151,29 @@ TEST(PEBrowseCompatibility, PE32AndPE32PlusPublishCompleteOrdinalImports) {
   }
 }
 
+TEST(PEBrowseCompatibility, OmittedTailDirectoriesKeepOriginalHeaderBytes) {
+  for (const bool Wide : {false, true}) {
+    Fixture F(Wide);
+    F.directory(TLS_TABLE, 0x7000, Wide ? 40 : 24);
+    F.directory(CERTIFICATE_TABLE, 0x9000, 128);
+    auto Image = load(F);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    EXPECT_EQ(Image->Raw, F.Bytes);
+    ASSERT_EQ(Image->Imports.size(), 1u);
+    for (const char *Code :
+         {"pe.tls_directory_missing", "pe.certificate_missing"})
+      EXPECT_TRUE(llvm::any_of(Image->LoadDiagnostics, [Code](const auto &D) {
+        return D.Code == Code;
+      }));
+
+    F.directory(TLS_TABLE, 0x7000, 1);
+    auto Malformed = load(F);
+    EXPECT_FALSE(static_cast<bool>(Malformed));
+    if (!Malformed)
+      llvm::consumeError(Malformed.takeError());
+  }
+}
+
 TEST(PEBrowseCompatibility, NamesComeFromLookupEvenWhenIATIsAlreadyBound) {
   for (const bool Wide : {false, true}) {
     Fixture F(Wide);

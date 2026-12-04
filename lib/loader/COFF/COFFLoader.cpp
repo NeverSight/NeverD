@@ -127,7 +127,7 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   Img.ReadsStaticSymbols = ReadsStaticSymbols;
 
   Progress.report("parse", 0, 1, "PE/COFF tables");
-  auto ObjOrErr = coff_loader::COFFObjectView::create(Buffer);
+  auto ObjOrErr = coff_loader::COFFObjectView::create(Buffer, &Img);
   if (!ObjOrErr)
     return ObjOrErr.takeError();
   const auto &Obj = ObjOrErr->object();
