@@ -140,3 +140,79 @@ jobs:
           '
         if-no-files-found: error
         retention-days: 14
+  native-counter:
+    name: MSVC x86 selected and resumed filter effects
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x86
+      - name: Verify the return from a selected or resumed filter
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $directory = Join-Path $env:GITHUB_WORKSPACE 'evidence'
+          New-Item -ItemType Directory -Force $directory | Out-Null
+          Set-Location $directory
+          @'
+          __declspec(dllimport) void __stdcall RaiseException(unsigned, unsigned, unsigned, const unsigned *);
+          __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(unsigned);
+          #define EXPORTED __declspec(dllexport) __declspec(noinline)
+          
+          EXPORTED unsigned child_local(volatile unsigned *word, int active) {
+            __try {
+              __try {
+                if (active) RaiseException(0xe0424101u, 0, 0, 0);
+              } __finally {
+                *word += 0;
+              }
+            } __except ((++*word, (ENTRY_CASE & 2) ? -1 : 1)) {
+              if (ENTRY_CASE & 2) *word = 0;
+              return *word;
+            }
+            return *word;
+          }
+          
+          EXPORTED unsigned parent_local(int active) {
+            volatile struct { unsigned before[12]; unsigned word; unsigned after[14]; } frame;
+            frame.before[0] = 0;
+            frame.after[0] = 0;
+            frame.word = 0;
+            unsigned value = child_local(&frame.word, active);
+            return 16 * frame.word + value;
+          }
+          
+          void mainCRTStartup(void) { ExitProcess(parent_local(ENTRY_CASE & 1)); }
+          '@ | Set-Content -Encoding ascii 'counter.c'
+          $results = @()
+          $expected = @(0,17,0,17)
+          foreach ($optimization in @('Od','O2')) {
+            for ($case = 0; $case -lt 4; $case++) {
+              $stem = "$optimization-$case"
+              & cl.exe /nologo /TC "/$optimization" /GS- /MD /Zo- "/DENTRY_CASE=$case" "/Fo$stem.obj" "/Fe$stem.exe" counter.c /link /incremental:no /subsystem:console /entry:mainCRTStartup kernel32.lib vcruntime.lib
+              if ($LASTEXITCODE -ne 0) { throw "cl/link failed for $stem" }
+              $binary = Join-Path $directory "$stem.exe"
+              $observations = @()
+              for ($repeat = 0; $repeat -lt 3; $repeat++) {
+                $process = Start-Process -FilePath $binary -PassThru -NoNewWindow
+                if (-not $process.WaitForExit(15000)) { $process.Kill(); throw "original timed out for $stem" }
+                $observations += $process.ExitCode
+                if ($process.ExitCode -ne $expected[$case]) { throw "$stem returned $($process.ExitCode), expected $($expected[$case])" }
+              }
+              $results += [pscustomobject]@{profile=$stem; expected=$expected[$case]; observed=$observations; sha256=(Get-FileHash $binary -Algorithm SHA256).Hash}
+            }
+          }
+          $results | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 'observations.json'
+          $results | Format-Table
+          exit 0
+      - name: Preserve original code and process observations
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: x86-selected-resumed-filter
+          path: |
+            evidence/counter.c
+            evidence/*.exe
+            evidence/observations.json
+          if-no-files-found: error
