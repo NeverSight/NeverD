@@ -292,10 +292,11 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
       Arguments.erase(Key);
     Arguments["waypoints"] = std::move(Waypoints);
   } else if (Operation == "call_tree") {
-    Arguments["root"] = Arguments["function"];
+    const char *Root = Arguments.contains("address") ? "address" : "function";
+    Arguments["root"] = Arguments.at(Root);
     Arguments["direction"] =
         truthy(member(Arguments, "callers")) ? "callers" : "callees";
-    Arguments.erase("function");
+    Arguments.erase(Root);
     Arguments.erase("callers");
   } else if (Operation == "search" && !Arguments.contains("limit"))
     Arguments["limit"] = DefaultSearchLimit;

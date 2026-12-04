@@ -33,7 +33,8 @@ Json integer(std::int64_t Minimum, std::int64_t Maximum) {
 
 Tool tool(const char *Name, const char *Operation, const char *Description,
           Json Properties = Json::object(),
-          std::vector<std::string> Required = {}) {
+          std::vector<std::string> Required = {},
+          std::vector<std::string> OneOf = {}) {
   // A revision guards the continuation of a page against analysis that
   // publishes a newer one meanwhile.
   if (Properties.contains("offset"))
@@ -43,6 +44,8 @@ Tool tool(const char *Name, const char *Operation, const char *Description,
               {"additionalProperties", false}};
   if (!Required.empty())
     Schema["required"] = std::move(Required);
+  for (const auto &Key : OneOf)
+    Schema["oneOf"].push_back({{"required", Json::array({Key})}});
   Json Listed{{"name", Name},
               {"description", Description},
               {"inputSchema", std::move(Schema)},
@@ -171,13 +174,15 @@ std::vector<Tool> catalog() {
            {"from", "to"}),
       tool("list_call_tree", "call_tree",
            "What a function (name or 0x address) calls, or with callers what "
-           "calls it, to max_depth levels (default 1).",
+           "calls it, to max_depth levels (default 1). Give the root as "
+           "address or function.",
            {{"function", Node},
+            {"address", Node},
             {"callers", Flag},
             {"max_depth", Depth},
             {"data_refs", Flag},
             {"exclude", nodes()}},
-           {"function"}),
+           {}, {"address", "function"}),
       tool(
           "search", "search",
           "Find hex bytes (\"48 89 e5\"), text or an immediate operand "
@@ -720,11 +725,26 @@ void validate(const Json &Arguments, const Json &Schema) {
   const auto &Properties = Schema.at("properties");
   for (const auto &Item : Arguments.items())
     if (!Properties.contains(Item.key()))
-      throw RpcError{-32602, "Unknown or missing tool argument"};
+      throw RpcError{-32602, "Unknown tool argument: " + Item.key()};
   if (const auto Required = Schema.find("required"); Required != Schema.end())
     for (const auto &Name : *Required)
       if (!Arguments.contains(Name.get_ref<const std::string &>()))
-        throw RpcError{-32602, "Unknown or missing tool argument"};
+        throw RpcError{-32602, "Missing required tool argument: " +
+                                   Name.get<std::string>()};
+  if (const auto Alts = Schema.find("oneOf"); Alts != Schema.end()) {
+    size_t Present = 0;
+    std::string Names;
+    for (const auto &Alt : *Alts) {
+      const auto &Name =
+          Alt.at("required").at(0).get_ref<const std::string &>();
+      Present += Arguments.contains(Name);
+      if (!Names.empty())
+        Names += ", ";
+      Names += Name;
+    }
+    if (Present != 1)
+      throw RpcError{-32602, "Give exactly one tool argument from: " + Names};
+  }
   for (const auto &Item : Arguments.items())
     if (!fits(Item.value(), Properties.at(Item.key())))
       throw RpcError{-32602, "Invalid argument: " + Item.key()};
