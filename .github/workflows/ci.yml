@@ -1,4 +1,4 @@
-name: CI
+name: Full project CI with r26 candidate SDKs
 
 on:
   workflow_dispatch:
@@ -76,6 +76,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: f63561555d8e5d3c74804e347d05e4ebc98b9679
           persist-credentials: false
 
       - name: Set up Python
@@ -173,6 +174,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: f63561555d8e5d3c74804e347d05e4ebc98b9679
           # check_source_provenance.py reads the most recent 16 commits.
           fetch-depth: 32
           persist-credentials: false
@@ -186,6 +188,9 @@ jobs:
         run: python3 scripts/check_source_provenance.py --history-commits 16
 
   build-and-test:
+    permissions:
+      contents: read
+      actions: read
     name: Build and test (${{ matrix.name }})
     needs: repository-checks
     if: ${{ github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only }}
@@ -203,6 +208,9 @@ jobs:
       matrix:
         include:
           - name: Linux x64
+            sdk: neverd-llvm-linux-x86_64
+            archive: neverd-llvm-linux-x86_64.tar.xz
+            sdk_sha256: 'b6effb3867abf27f68c682f6c89dee83cac955f79485fcc601c9a09df20e8054'
             runner: ubuntu-24.04
             cc: clang-18
             cxx: clang++-18
@@ -212,6 +220,9 @@ jobs:
             python: python3
             python_version: '3.12'
           - name: macOS arm64
+            sdk: neverd-llvm-macos-arm64
+            archive: neverd-llvm-macos-arm64.tar.xz
+            sdk_sha256: '000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2'
             runner: macos-15
             cc: clang
             cxx: clang++
@@ -221,6 +232,9 @@ jobs:
             python: python3
             python_version: '3.12'
           - name: Windows x64
+            sdk: neverd-llvm-windows-x64
+            archive: neverd-llvm-windows-x64.zip
+            sdk_sha256: 'ba2d2421b015c8c6714f31cee3ff9a563cf27fc391814e7e188eed9cec3fda8d'
             runner: windows-latest
             cc: cl
             cxx: cl
@@ -234,8 +248,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: f63561555d8e5d3c74804e347d05e4ebc98b9679
           fetch-depth: 32
           submodules: recursive
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -456,11 +472,21 @@ jobs:
         env:
           PYTHON: ${{ matrix.python }}
 
+      - name: Download the candidate fork package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47088730230
+          name: ${{ matrix.sdk }}
+          path: ${{ runner.temp }}/neverd-r26-sdk
       - name: Configure Release build
         shell: bash
         run: |
           PYTHON_EXECUTABLE="$("$PYTHON" -c 'import sys; print(sys.executable)')"
-          fixture_compiler_args=()
+          mirror="$("$PYTHON" -c 'import os; from pathlib import Path; print((Path(os.environ["RUNNER_TEMP"]) / "neverd-r26-sdk").as_uri())')"
+          fixture_compiler_args=("-DNEVERD_LLVM_PREBUILT_BASE_URL=$mirror"
+                                 "-DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26"
+                                 "-DNEVERD_LLVM_PREBUILT_SHA256=${{ matrix.sdk_sha256 }}")
           if [ "$RUNNER_OS" = "macOS" ]; then
             # Apple Clang's Darwin probe-stack method is not admitted by the
             # LLVM IR replacement backend. Select its supported frontend profile
@@ -496,6 +522,36 @@ jobs:
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
+          PYTHON: ${{ matrix.python }}
+
+      - name: Verify the configured LLVM package and source
+        shell: bash
+        run: |
+          "$PYTHON" - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          def sha(p):
+              with p.open("rb") as f:
+                  return hashlib.file_digest(f,"sha256").hexdigest()
+          cache=Path("build-ci/CMakeCache.txt").read_text(encoding="utf-8")
+          def value(name):
+              entries=re.findall(r"^"+name+r":[^=\n]+=(.*)$",cache,re.M)
+              assert len(entries)==1,(name,entries)
+              return entries[0]
+          assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()=="f63561555d8e5d3c74804e347d05e4ebc98b9679"
+          archive=Path(os.environ["RUNNER_TEMP"])/"neverd-r26-sdk"/"${{ matrix.archive }}"
+          assert sha(archive)=="${{ matrix.sdk_sha256 }}" and value("NEVERD_LLVM_PREBUILT_SHA256")=="${{ matrix.sdk_sha256 }}"
+          assert value("NEVERD_LLVM_PREBUILT")=="ON" and value("NEVERD_LLVM_PREBUILT_TAG")=="neverd-llvm-v23.0.0-r26"
+          info=Path(value("LLVM_DIR")).parents[2]/"BUILDINFO.txt"
+          fields=dict(x.split(": ",1) for x in info.read_text(encoding="utf-8").splitlines() if ": " in x)
+          assert fields["name"]=="${{ matrix.sdk }}" and fields["llvm_commit"]=="57b005c9e6d71aaa757007f17d2c079dae269838" and "Mips" in fields["targets"].split(";")
+          assert fields["built_by"]=="https://github.com/NeverSight/NeverD/actions/runs/47088730230"
+          receipt=dict(source="f63561555d8e5d3c74804e347d05e4ebc98b9679",sdk_sha256="${{ matrix.sdk_sha256 }}",llvm_dir=value("LLVM_DIR"),buildinfo_sha256=sha(info),buildinfo=fields)
+          Path("build-ci/neverd-r26-sdk-verification.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf-8")
+          print(json.dumps(receipt))
+          archive.unlink()
+          PY
+        env:
           PYTHON: ${{ matrix.python }}
 
       - name: Report macOS disk capacity before build
