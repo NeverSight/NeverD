@@ -220,7 +220,7 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
 
 
 def execute_reload(qemu, cpu, root, consumer, original, updated, binding,
-                   original_delta, next_delta, expected_hash):
+                   original_delta, next_delta, expected_hash, *, reject_update=False):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         active, pending, provider = work / original.name, work / "next.so", work / TLS_PROVIDER
@@ -231,11 +231,18 @@ def execute_reload(qemu, cpu, root, consumer, original, updated, binding,
                                  active, pending, provider, binding, str(original_delta),
                                  "missing" if next_delta is None else str(next_delta)],
                                 capture_output=True, timeout=60)
-        code, output = ((72, b"MIPS reload version unavailable\n") if next_delta is None
-                        else (0, b"MIPS reloaded TLS\n"))
+        if reject_update:
+            code, output = 93, b""
+        elif next_delta is None:
+            code, output = 72, b"MIPS reload version unavailable\n"
+        else:
+            code, output = 0, b"MIPS reloaded TLS\n"
         if (result.returncode, result.stdout, result.stderr) != (code, output, b""):
             raise ValueError(f"{updated}/reload/{binding}: {result.returncode}, {result.stdout!r}, {result.stderr!r}")
-        if pending.exists() or digest(active) != expected_hash:
+        if reject_update:
+            if digest(active) != digest(original) or digest(pending) != expected_hash:
+                raise ValueError(f"{updated}/reload/{binding} altered a library after rejecting it")
+        elif pending.exists() or digest(active) != expected_hash:
             raise ValueError(f"{updated}/reload/{binding} did not install the expected image")
         return result.returncode
 
@@ -457,4 +464,7 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
             results[f"rollback/{mode}/{binding}"] = execute_reload(
                 qemu, cpu, root, reload_consumer, directory / mode / soname, path, binding,
                 updated_delta, original_delta, hashes["original"])
+        results[f"rollback-mismatch/{mode}/now"] = execute_reload(
+            qemu, cpu, root, reload_consumer, directory / mode / soname, path, "now",
+            updated_delta, updated_delta, hashes["original"], reject_update=True)
     return results

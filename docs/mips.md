@@ -542,6 +542,10 @@ object. A `section` rollback moves the function back to `.weight.base`. An
 entire r25 library byte for byte. The unchanged glibc consumer holds both
 generations open, calls each one, and checks thread-local values before and
 after reopening the restored library under lazy and immediate binding.
+For each mode, the consumer also tests the restored function against the
+newer generation's expected return value. That mismatch must exit with
+status 93 and leave both files intact. The consumer joins its worker before
+the stack storage for the thread barrier goes out of scope.
 
 The CLI products matched independent r26 links in 1,580 byte comparisons
 across five Linux page sizes and both garbage collection settings. The
