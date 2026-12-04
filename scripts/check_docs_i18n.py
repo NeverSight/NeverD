@@ -68,7 +68,7 @@ CONDENSED_GUIDE_STEMS = (
     "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
     "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "analysis-sections",
     "library-recognition", "web-source-rewrite-profile", "web-asar-profile",
-    "web-electron-profile", "web-html-profile",
+    "web-electron-profile", "web-html-profile", "web-bun-profile", "web-analysis",
 )
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
@@ -755,6 +755,8 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "web-asar-profile": ("README.md",),
     "web-electron-profile": ("README.md",),
     "web-html-profile": ("README.md",),
+    "web-bun-profile": ("README.md",),
+    "web-analysis": ("README.md",),
 }
 CONDENSED_GUIDE_CODE_TOKENS = {
     "mips": (
@@ -968,6 +970,43 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "runtime_base_verified: false", "admitted-relative-file-v1", "metadata-only-v1",
         "source_modules_analyze", "source_module_records", "neverd web html ./captured-app 2",
         "neverd web asar-html-modules ./app.asar 0 - 1 0",
+    ),
+    "web-bun-profile": (
+        "bun-1.4.2-serialized-source-map-v1", "bun-71d0d439-prelinked-linux-x64-elf-v1",
+        "bun-71d0d439-prelinked-<target>-v1", "bun-1.4.2-linux-x64-elf-v1",
+        "bun-1.4.2-linux-arm64-elf-v1", "bun-1.4.2-macos-x64-macho-v1",
+        "bun-1.4.2-macos-arm64-macho-v1", "bun-1.4.2-windows-x64-pe-v1",
+        "bun-1.4.2-windows-arm64-pe-v1", "neverd_web_bun_extract_json",
+        "neverd_web_bun_records_json", "web_bun_extract", "web_bun_records",
+        "neverd_web_bun_export_json(session, revision, extraction_id, output_directory)",
+        "producer_version_verified:false", "bun_unsupported_graph_flags",
+        "bun_source_map_zstd_unavailable",
+        "mapping_scope: anchor_only_intervening_boundaries_unknown", "provenance_verified:false",
+        "verified_same_parser_tree", "neverd web bun FILE",
+        "neverd web bun-export FILE NEW_DIRECTORY", "neverd web bun-map FILE MODULE_INDEX",
+        "--gtest_filter='WebBun.*'", "--gtest_filter='WebSDK.Bun*'",
+        "--gtest_filter='WebBunSourceMap.*'",
+    ),
+    "web-analysis": (
+        "neverd web inspect ./input-directory", "neverd web source ./bundle.js script",
+        "neverd web rewrite ./bundle.js script boolean_branches",
+        "neverd web bundles ./webpack-bundle.js script",
+        "neverd web anchor ./bundle.js script 0 16", "neverd web map ./bundle.js.map",
+        "ctest --test-dir build-release/unittests/web --output-on-failure", "metadata-only-v1",
+        "bun-export", "rewrite-export", "bun-rewrite-export", "NeverDCAPIWeb.h",
+        "neverd_web_session_t", "neverd_free_string()", "neverd_web_capabilities_json()",
+        "schema_version: 1", "source_analyze", "source_map_analyze", "javascript-source-view-v1",
+        "locally_reviewed: true", "reviewed_ranges", "untrusted_target_source",
+        "javascript-source-navigation-v1", "runtime_target: not_proven",
+        "runtime_call_graph: not_analyzed", "byte_identity", "unicode_boundary_conversion",
+        "containing_compressed_frame", "encoded_member_not_located", "native_open",
+        "neverd_session_destroy", "windows-ntfs-handle-v1", "javascript-primitive-values-v1",
+        "javascript-conservative-effects-v1", "authorizes_source_rewrites: false",
+        "javascript-module-evidence-v1", "admitted-relative-file-v1",
+        "exact_admitted_file_candidate", "runtime_target_verified: false",
+        "html-inline-module-file-candidates-v2", "webpack5-basic-loader-v1", "source_map_lookup",
+        "caller_assertion", "provenance_verified: false", "NEVERD_ENABLE_WEB_ANALYSIS",
+        "NEVERD_ENABLE_WEB_JAVASCRIPT", "NEVERD_ENABLE_WEB_ASAR",
     ),
 }
 ENGLISH_DOCS = (
@@ -3390,17 +3429,28 @@ def condensed_guide_signature(text: str) -> tuple[object, ...]:
     )
 
 
+def is_contiguous_excerpt(sample: str, original: str) -> bool:
+    """Whether a sample is the original, or an unaltered run of its adjacent lines."""
+    lines = sample.strip().splitlines()
+    source = original.strip().splitlines()
+    return bool(lines) and any(
+        source[start : start + len(lines)] == lines
+        for start in range(len(source) - len(lines) + 1)
+    )
+
+
 def validate_condensed_guides(errors: list[str], view: RepositoryView) -> None:
     """Keep each condensed guide reachable, exact and consistent.
 
-    A translation condenses its English guide. It may not invent a command or
+    A translation condenses its English guide. It may show a contiguous excerpt
+    of an English example, but it may not alter one, invent a command or
     identifier, drop a required one, or differ in shape from its siblings.
     """
     for stem in CONDENSED_GUIDE_STEMS:
         source = Path(f"docs/{stem}.md")
         english = view.read_text(source)
         english_words = set(english.split())
-        english_blocks = {(info, body.strip()) for info, body in markdown_fenced_blocks(english)}
+        english_blocks = markdown_fenced_blocks(english)
         validate_language_selector(source, stem, None, errors, view)
         signatures: dict[Path, tuple[object, ...]] = {}
         for locale in LOCALES:
@@ -3416,9 +3466,10 @@ def validate_condensed_guides(errors: list[str], view: RepositoryView) -> None:
                 if token not in spans and token not in blocks:
                     report(errors, f"{path}: missing required code token {token!r}")
             for info, body in markdown_fenced_blocks(text):
-                if (info, body.strip()) not in english_blocks:
+                if not any(info == original_info and is_contiguous_excerpt(body, original)
+                           for original_info, original in english_blocks):
                     report(errors, f"{path}: executable example differs from {source}: "
-                           f"{body.strip().splitlines()[0]!r}")
+                           f"{(body.strip().splitlines() or [''])[0]!r}")
             for span in sorted(spans):
                 if span not in english and not all(
                         word in english_words for word in span.split()):

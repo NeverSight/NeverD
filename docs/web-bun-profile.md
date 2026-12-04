@@ -1,3 +1,5 @@
+**Languages**: [English](web-bun-profile.md) | [简体中文](zh-CN/web-bun-profile.md) | [繁體中文](zh-TW/web-bun-profile.md) | [日本語](ja/web-bun-profile.md) | [한국어](ko/web-bun-profile.md) | [Français](fr/web-bun-profile.md) | [Deutsch](de/web-bun-profile.md) | [Español](es/web-bun-profile.md) | [Italiano](it/web-bun-profile.md) | [Русский](ru/web-bun-profile.md) | [العربية](ar/web-bun-profile.md)
+
 # Bun standalone extraction profiles
 
 The C++ offline reader supports these Bun 1.4.2 container contracts. Invoke

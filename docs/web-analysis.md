@@ -1,3 +1,5 @@
+**Languages**: [English](web-analysis.md) | [简体中文](zh-CN/web-analysis.md) | [繁體中文](zh-TW/web-analysis.md) | [日本語](ja/web-analysis.md) | [한국어](ko/web-analysis.md) | [Français](fr/web-analysis.md) | [Deutsch](de/web-analysis.md) | [Español](es/web-analysis.md) | [Italiano](it/web-analysis.md) | [Русский](ru/web-analysis.md) | [العربية](ar/web-analysis.md)
+
 # Offline web analysis
 
 Explicitly selected SSE, JSONL, JSON-RPC/MCP-shape and diagnostic-log inputs
