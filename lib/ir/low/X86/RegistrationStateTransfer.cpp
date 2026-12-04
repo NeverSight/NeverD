@@ -168,10 +168,18 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       Value.MayBeFrame |= Value.PreviousChain;
       checkConditionalNativeFrame(After.Frame, Op, Transfer, *Conditional);
     }
-    if (Memory.Address && Memory.StoredValue &&
-        Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-      invalidateJumpRuntimeBindings(After, Transfer.read(*Memory.Address),
-                                    Memory.AccessSize);
+    if (Memory.Address && Memory.StoredValue) {
+      const auto Address = Transfer.read(*Memory.Address);
+      if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+        invalidateJumpRuntimeBindings(After, Address, Memory.AccessSize);
+      else if (!isSEHChainWordAccess(Op, Address, Memory)) {
+        // A segment displacement supplies no linear image or frame address.
+        // Record a possible callback write before revoking its live bindings.
+        const auto Unknown = FrameValue::taint(true);
+        invalidateJumpCaptures(After, Unknown, Memory.AccessSize);
+        invalidateJumpRuntimeBindings(After, Unknown, Memory.AccessSize);
+      }
+    }
     if (Conditional &&
         (!checkConditionalMemory(After.Frame, Op, Transfer,
                                  &After.InitializedFrameBytes) ||

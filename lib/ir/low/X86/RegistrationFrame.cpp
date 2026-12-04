@@ -26,6 +26,15 @@ bool hasX86ScalarCallOutput(const LowOp &Op) {
           (Op.Output.isReg() && Op.Output.Offset == x86reg::RAX));
 }
 
+bool isSEHChainWordAccess(const LowOp &Op, const FrameValue &Address,
+                          const LowMemoryOperandView &Memory) {
+  using Thread = RegistrationSEHThreadAccess;
+  return Op.MemoryAddressSpace == NdMemoryAddressSpace::X86FS &&
+         Address.Constant == uint32_t{0} && Memory.Complete && Memory.Address &&
+         Thread::isAddressWidth(Memory.Address->Size) &&
+         Memory.AccessSize == Thread::WordBytes;
+}
+
 bool isX86VolatileFrameRegister(unsigned Index) {
   return Index == x86reg::RAX / x86reg::GeneralRegStride ||
          Index == x86reg::RCX / x86reg::GeneralRegStride ||
@@ -261,8 +270,7 @@ void FrameTransfer::invalidateImportBindings(
   if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default) {
     // Only the exact PE32 exception-chain word is known to be outside the
     // image. Other segment-relative stores have no proved IAT alias bound.
-    if (Op.MemoryAddressSpace != NdMemoryAddressSpace::X86FS ||
-        Address.Constant != uint32_t{0} || Memory.AccessSize != 4)
+    if (!isSEHChainWordAccess(Op, Address, Memory))
       State.ImportBindingsIntact = false;
     return;
   }

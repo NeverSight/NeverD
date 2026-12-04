@@ -31,10 +31,18 @@ LowFunc makeJumpFrame(unsigned Mutation) {
          {NdVar::reg(x86reg::RBP, 4), NdVar::cst(uint32_t(-24), 4)});
   emitOp(Setup, 0x1083, NdOp::STORE, {},
          {NdVar::tmp(0, 4), NdVar::reg(x86reg::RSP, 4)});
+  if (Mutation == 10) {
+    // Revoke the runtime binding before this frame has a jump capture.
+    emitOp(Setup, 0x1083, NdOp::STORE, {},
+           {NdVar::cst(8, 4), NdVar::cst(0, 1)});
+    Setup.Ops.back().MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  }
   emitOp(Setup, 0x1086, NdOp::INT_SUB, NdVar::reg(x86reg::RSP, 4),
          {NdVar::reg(x86reg::RSP, 4), NdVar::cst(16, 4)});
   Setup.InstructionBoundaries = {
-      {0x1080, 3, 0, 1}, {0x1083, 3, 1, 2}, {0x1086, 2, 3, 1}};
+      {0x1080, 3, 0, 1},
+      {0x1083, 3, 1, uint32_t(Setup.Ops.size() - 2)},
+      {0x1086, 2, uint32_t(Setup.Ops.size() - 1), 1}};
   auto &Capture = F.Blocks[2];
   Capture.StartAddr = 0x1100;
   Capture.EndAddr = 0x1105;
@@ -61,6 +69,14 @@ LowFunc makeJumpFrame(unsigned Mutation) {
   if (Mutation == 6)
     emitOp(Resume, 0x1105, NdOp::STORE, {},
            {NdVar::cst(0x4101, 4), NdVar::cst(0, 1)});
+  if (Mutation >= 7 && Mutation <= 9) {
+    // An unbound segment base or a partial FS:[0] write can retire a capture.
+    emitOp(Resume, 0x1105, NdOp::STORE, {},
+           {NdVar::cst(Mutation == 9 ? 0 : 8, 4), NdVar::cst(0, 1)});
+    Resume.Ops.back().MemoryAddressSpace = Mutation == 7
+                                               ? NdMemoryAddressSpace::X86GS
+                                               : NdMemoryAddressSpace::X86FS;
+  }
   emitOp(Resume, 0x1108, NdOp::INT_ADD, NdVar::reg(x86reg::RSP, 4),
          {NdVar::reg(x86reg::RSP, 4), NdVar::cst(16, 4)});
   emitOp(Resume, 0x110b, NdOp::COND_BR, {},

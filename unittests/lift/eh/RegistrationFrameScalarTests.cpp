@@ -449,23 +449,37 @@ TEST(RegistrationFrameScalar, ImportPreservationDoesNotRestoreLostFacts) {
 }
 
 TEST(RegistrationFrameScalar, SegmentedWritesNeedAnImageDisjointnessProof) {
-  for (unsigned Mutation = 0; Mutation != 5; ++Mutation) {
+  using Space = NdMemoryAddressSpace;
+  struct Case {
+    Space Segment;
+    NdVar Address;
+    uint16_t StoreWidth;
+    bool PreservesBinding;
+  };
+  const Case Cases[] = {
+      {Space::X86FS, NdVar::cst(0, 4), 4, true},
+      {Space::X86FS, NdVar::cst(0x18, 4), 4, false},
+      {Space::X86FS, NdVar::cst(0, 4), 2, false},
+      {Space::X86GS, NdVar::cst(0, 4), 4, false},
+      {Space::X86FS, NdVar::reg(x86reg::RCX, 4), 4, false},
+      {Space::X86FS, NdVar::cst(0, 2), 4, false},
+      {Space::X86FS, NdVar::cst(0, 8), 4, true},
+  };
+  for (const auto &C : Cases) {
     FrameState State;
     FrameTransfer Transfer(State, -16);
     LowOp Store;
     Store.Opcode = NdOp::STORE;
-    Store.MemoryAddressSpace = Mutation == 3 ? NdMemoryAddressSpace::X86GS
-                                             : NdMemoryAddressSpace::X86FS;
-    Store.addInput(Mutation == 4 ? NdVar::reg(x86reg::RCX, 4)
-                                 : NdVar::cst(Mutation == 1 ? 0x18 : 0, 4));
-    Store.addInput(NdVar::cst(0, Mutation == 2 ? 2 : 4));
+    Store.MemoryAddressSpace = C.Segment;
+    Store.addInput(C.Address);
+    Store.addInput(NdVar::cst(0, C.StoreWidth));
     Transfer.invalidateImportBindings(Store, {0x403000});
     LowOp Load;
     Load.Opcode = NdOp::LOAD;
     Load.Output = NdVar::tmp(0, 4);
     Load.addInput(NdVar::cst(0x403000, 4));
     EXPECT_EQ(bool(Transfer.evaluate(Load, false, 0x403000).ImportTarget),
-              Mutation == 0);
+              C.PreservesBinding);
   }
 }
 

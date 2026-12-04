@@ -20,6 +20,7 @@
 #include <utility>
 
 namespace neverd {
+struct LowMemoryOperandView;
 struct LowOp;
 struct NdVar;
 struct RegistrationRealignedFrame;
@@ -267,6 +268,10 @@ void discardFrameCellsBelow(FrameCells &Cells, int32_t Boundary);
 /// A checked PE32 scalar call defines either its instruction-local result or
 /// the complete physical EAX. Other register outputs carry no return authority.
 bool hasX86ScalarCallOutput(const LowOp &Op);
+
+/// Only the PE32 exception-list word has a known location for a segment store.
+bool isSEHChainWordAccess(const LowOp &Op, const FrameValue &Address,
+                          const LowMemoryOperandView &Memory);
 
 /// Complete PE32 GPR indices that a bound invocation may refine. Saved
 /// nonvolatile identities and physical frame registers retain entry ownership.

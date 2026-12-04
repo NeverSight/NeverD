@@ -18,7 +18,7 @@ using namespace neverd::registration_state;
 using namespace neverd::registration_test;
 
 TEST(RegistrationJumpState, CaptureSurvivesOnlyCheckedStorageAndCalls) {
-  for (unsigned Mutation = 0; Mutation != 7; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 11; ++Mutation) {
     SCOPED_TRACE(Mutation);
     const auto F = makeJumpFrame(Mutation);
     SEHJumpRuntime Runtime;
