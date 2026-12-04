@@ -58,8 +58,10 @@ COFFObjectView::create(llvm::MemoryBufferRef Input, BinaryImage *BrowseImage) {
       TLS->RelativeVirtualAddress >=
           llvm::alignTo(LastSectionEnd,
                         std::max(1u, getPESectionAlignment(Headers))) &&
-      TLS->Size == (Headers.Is64 ? sizeof(llvm::object::coff_tls_directory64)
-                                 : sizeof(llvm::object::coff_tls_directory32));
+      TLS->Size == (Headers.Is64
+                        ? sizeof(llvm::object::coff_tls_directory64)
+                        : sizeof(llvm::object::coff_tls_directory32)) &&
+      TLS->RelativeVirtualAddress <= UINT32_MAX - (TLS->Size - 1);
   const bool MissingCertificate =
       BrowseImage && Headers.NumSections && Certificate && Certificate->Size &&
       Certificate->RelativeVirtualAddress >= Bytes.size();

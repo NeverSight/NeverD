@@ -171,6 +171,14 @@ TEST(PEBrowseCompatibility, OmittedTailDirectoriesKeepOriginalHeaderBytes) {
     EXPECT_FALSE(static_cast<bool>(Malformed));
     if (!Malformed)
       llvm::consumeError(Malformed.takeError());
+
+    // Even if the capture ended early, a TLS directory cannot extend past
+    // the last representable RVA in either PE32 or PE32+.
+    F.directory(TLS_TABLE, UINT32_MAX - 7, Wide ? 40 : 24);
+    auto Wrapped = load(F);
+    EXPECT_FALSE(static_cast<bool>(Wrapped));
+    if (!Wrapped)
+      llvm::consumeError(Wrapped.takeError());
   }
 }
 
