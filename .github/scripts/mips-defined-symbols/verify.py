@@ -34,9 +34,16 @@ def run(args, directory):
     subprocess.run(args, cwd=directory, check=True, timeout=180)
 
 
-def build(args):
+def locally_bound(visibility, policy, strong, symbol):
+    return (visibility != "default" or policy == "symbolic" or
+            (policy == "functions" and symbol == "function") or
+            (policy == "non-weak" and symbol == strong) or
+            (policy == "non-weak-functions" and symbol == strong == "function"))
+
+
+def build(args, reference, case):
     old, new = args.old_tools, args.new_tools
-    for directory, revision in zip((old, new), REFERENCE["forks"]):
+    for directory, revision in zip((old, new), reference["forks"]):
         for name in ("clang", "ld.lld"):
             banner = subprocess.check_output([tool(directory, name), "--version"], text=True)
             assert revision in banner and "NeverSight/llvm-project" in banner
@@ -49,7 +56,8 @@ def build(args):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             for name in ("bindings.c", "calc.c", "consumer.c"):
-                shutil.copyfile(FIXTURES / name, work / name)
+                fixture_name = "policy-" + name if case and name != "calc.c" else name
+                shutil.copyfile(FIXTURES / fixture_name, work / name)
             for name in ("libc.so.6", loader):
                 shutil.copyfile(sysroot / "dynamic" / name, work / name)
 
@@ -67,8 +75,19 @@ def build(args):
                             function="calc", layout="base.ld", sectionLayout="moved.ld", section=".calc.update", linuxPageSize=4096)
             (work / "build.json").write_text(json.dumps(manifest))
             link = ["-shared", "--soname", LIBRARY]
+            defines = []
+            if case:
+                policy = case["policy"]
+                strong = case["strong"]
+                defines = [f"-DSTRONG_DATA={int(strong == 'data')}", f"-DSTRONG_FUNCTION={int(strong == 'function')}"]
+                if policy == "symbolic":
+                    link.append("-Bsymbolic")
+                elif policy != "default":
+                    link.append("-Bsymbolic-" + policy)
+                    manifest["symbolicBinding"] = policy
+                (work / "build.json").write_text(json.dumps(manifest))
             for visibility in VISIBILITIES:
-                compile_object(old, "bindings.c", "bindings.o", '-DVIS="' + visibility + '"')
+                compile_object(old, "bindings.c", "bindings.o", *defines, '-DVIS="' + visibility + '"')
                 run([tool(old, "ld.lld"), *link, "-T", "base.ld", "-o", LIBRARY, "bindings.o", "calc.o"], work)
                 for flavor, data, fn in CONSUMERS:
                     compile_object(old, "consumer.c", "consumer.o", f"-DDATA={data}", f"-DFUNCTION={fn}")
@@ -77,7 +96,7 @@ def build(args):
                          f"$ORIGIN/../{libdir}", "--export-dynamic-symbol=shared_bias", "--export-dynamic-symbol=shared_apply",
                          "-e", "__start", "-o", app, "start.o", "entry.o", "consumer.o", LIBRARY, "libc.so.6", loader], work)
                     key = "/".join((tag, visibility, flavor))
-                    assert digest(app) == REFERENCE["consumers"][key], key
+                    assert digest(app) == reference["consumers"][key], key
                 for mode in MODES:
                     path = dest / f"{visibility}-{mode}.so"
                     if mode == "original":
@@ -92,12 +111,12 @@ def build(args):
                         assert path.read_bytes() == ref.read_bytes(), (tag, visibility, mode)
                     key = "/".join((tag, visibility, mode))
                     receipts[key] = digest(path)
-                    assert receipts[key] == REFERENCE["images"][key], key
-    assert receipts == REFERENCE["images"] and len(receipts) == 54
+                    assert receipts[key] == reference["images"][key], key
+    assert receipts == reference["images"] and len(receipts) == 54
     (args.root / "links.json").write_text(json.dumps(receipts, sort_keys=True, indent=2) + "\n")
 
 
-def check_fields(path, visibility):
+def check_fields(path, visibility, case):
     from elftools.elf.elffile import ELFFile
     with path.open("rb") as stream:
         image = ELFFile(stream)
@@ -118,17 +137,21 @@ def check_fields(path, visibility):
             at = slot["st_value"] - section["sh_addr"]
             stored = int.from_bytes(section.data()[at:at+width], order)
             index = rel["r_info_sym"]
-            if visibility == "default":
+            kind = "data" if field == "selected_data" else "function"
+            policy = case["policy"] if case else "default"
+            strong = case["strong"] if case else None
+            offset = 4 if case and kind == "data" else 0
+            if not locally_bound(visibility, policy, strong, kind):
                 assert dynamic["DT_MIPS_GOTSYM"] <= index < dynamic["DT_MIPS_SYMTABNO"]
                 sym = dynsym.get_symbol(index)
-                assert sym.name == target and sym["st_shndx"] != "SHN_UNDEF" and stored == 0
+                assert sym.name == target and sym["st_shndx"] != "SHN_UNDEF" and stored == offset
             else:
-                assert index == 0 and stored == local["st_value"]
+                assert index == 0 and stored == local["st_value"] + offset
 
 
-def execute(args):
+def execute(args, reference, case):
     rows = {}
-    assert json.loads((args.root / "links.json").read_bytes()) == REFERENCE["images"]
+    assert json.loads((args.root / "links.json").read_bytes()) == reference["images"]
     with tempfile.TemporaryDirectory() as tmp:
         for tag, profile in PROFILES.items():
             libdir, loader = glibc_loader(profile)
@@ -143,15 +166,21 @@ def execute(args):
             cpu = "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
             for visibility, mode in itertools.product(VISIBILITIES, MODES):
                 product = src / f"{visibility}-{mode}.so"
-                assert digest(product) == REFERENCE["images"]["/".join((tag, visibility, mode))]
-                check_fields(product, visibility)
+                assert digest(product) == reference["images"]["/".join((tag, visibility, mode))]
+                check_fields(product, visibility, case)
                 shutil.copyfile(product, runtime / libdir / LIBRARY)
                 for flavor, data, fn in CONSUMERS:
                     app = runtime / "bin" / "consumer"
                     shutil.copyfile(src / f"{visibility}-{flavor}.elf", app)
-                    assert digest(app) == REFERENCE["consumers"]["/".join((tag, visibility, flavor))]
+                    assert digest(app) == reference["consumers"]["/".join((tag, visibility, flavor))]
                     app.chmod(0o755)
-                    expected = 15 + (8 * data + 12 * fn if visibility == "default" else 0)
+                    policy = case["policy"] if case else "default"
+                    strong = case["strong"] if case else None
+                    expected = 15
+                    if data and not locally_bound(visibility, policy, strong, "data"):
+                        expected += 8
+                    if fn and not locally_bound(visibility, policy, strong, "function"):
+                        expected += 12
                     for policy, options in (("lazy", ["-U", "LD_BIND_NOW"]), ("now", ["-E", "LD_BIND_NOW=1"])):
                         p = subprocess.run([profile.qemu, "-cpu", cpu, "-L", runtime, *options, app],
                                            capture_output=True, timeout=60)
@@ -173,5 +202,15 @@ if __name__ == "__main__":
     executor = verbs.add_parser("execute")
     for name in ("root","runtimes"):
         executor.add_argument("--"+name, type=Path, required=True)
+    for command in (builder, executor):
+        command.add_argument("--binding-policies", action="store_true")
     args = parser.parse_args()
-    (build if args.action == "build" else execute)(args)
+    action = build if args.action == "build" else execute
+    if args.binding_policies:
+        root = args.root
+        cases = json.loads((FIXTURES / "binding-policies.json").read_bytes())
+        for name, case in cases.items():
+            args.root = root / name
+            action(args, case, case)
+    else:
+        action(args, REFERENCE, None)
