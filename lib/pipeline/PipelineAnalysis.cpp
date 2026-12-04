@@ -29,11 +29,12 @@ bool enabled(const BinaryImage &Image, const PipelineOptions &Options) {
 }
 } // namespace
 
-std::set<va_t> analysisCallbackEntries(const BinaryImage &Image,
-                                       const PipelineOptions &Options) {
-  std::set<va_t> Entries;
+AnalysisRegistrationSelection
+analysisRegistrationSelection(const BinaryImage &Image,
+                              const PipelineOptions &Options) {
+  AnalysisRegistrationSelection Result;
   if (!enabled(Image, Options))
-    return Entries;
+    return Result;
   const auto Add = [&](const ExceptionFunction &Owner) {
     if (!Owner.Registration || !Owner.Cxx)
       return;
@@ -41,10 +42,13 @@ std::set<va_t> analysisCallbackEntries(const BinaryImage &Image,
         coff_loader::getCheckedX86CxxCallbackPointerSources(Image, Owner);
     if (!Sources)
       return;
+    if (!Options.OnlyFunctionEntries.empty() && Owner.Cxx->IsSynchronous &&
+        !Owner.Cxx->TryBlocks.empty())
+      Result.SelectedCxxTries.insert(Owner.CodeRange.Begin);
     const auto AddTarget = [&](va_t Target) {
       if (!Owner.ownsCode(Target) && Image.isFunctionEntryCandidateAt(Target) &&
           readImmutableCodeBytes(Image, Target, 1))
-        Entries.insert(Target);
+        Result.Callbacks.insert(Target);
     };
     for (const auto &[Slot, Target] : *Sources) {
       (void)Slot;
@@ -66,7 +70,7 @@ std::set<va_t> analysisCallbackEntries(const BinaryImage &Image,
           Owner && Owner->CodeRange.Begin == Entry && Seen.insert(Owner).second)
         Add(*Owner);
   }
-  return Entries;
+  return Result;
 }
 
 std::set<va_t> analysisFinallyInteriors(const BinaryImage &Image,
