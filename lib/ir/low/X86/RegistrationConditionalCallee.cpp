@@ -380,23 +380,35 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
     Effect.ReturnValue =
         Effect.ReturnValue ? join(*Effect.ReturnValue, Projected) : Projected;
   }
-  for (const auto &[Identity, Resume] : Inputs.JumpResumes)
-    Effect.JumpResumes.push_back(Resume);
   for (const auto &[Begin, End] : Inputs.Reads)
     Effect.Reads.push_back({int32_t(Base + Begin), int32_t(Base + End)});
-  for (const auto &[Begin, End] : Inputs.Writes) {
+  for (const auto &[Begin, End] : Inputs.Writes)
     Effect.Writes.push_back({int32_t(Base + Begin), int32_t(Base + End)});
-    // A full borrowed word must have a checked write and a common normal
-    // result. A nonlocal resumption carries its own frame state.
-    if (End - Begin == 4 && Inputs.JumpResumes.empty() &&
-        !Inputs.NormalReturnWords.empty()) {
-      if (!registration_abi::chargeCalleeWork(Inputs.Work,
-                                              Inputs.NormalReturnWords.size()))
-        return std::nullopt;
-      if (auto It = Inputs.NormalReturnWords.find(Begin);
-          It != Inputs.NormalReturnWords.end())
-        Effect.NormalReturnWords.emplace(int32_t(Base + Begin), It->second);
+
+  const auto ProjectWords = [&](const std::map<int32_t, uint32_t> &Words,
+                                std::map<int32_t, uint32_t> &CallerWords) {
+    if (Words.empty())
+      return true;
+    for (const auto &[Begin, End] : Inputs.Writes) {
+      if (End - Begin != 4)
+        continue;
+      if (!registration_abi::chargeCalleeWork(Inputs.Work, Words.size()))
+        return false;
+      if (auto It = Words.find(Begin); It != Words.end())
+        CallerWords.emplace(int32_t(Base + Begin), It->second);
     }
+    return true;
+  };
+  if (!ProjectWords(Inputs.NormalReturnWords, Effect.NormalReturnWords))
+    return std::nullopt;
+  for (const auto &[Identity, Resume] : Inputs.JumpResumes) {
+    BorrowedJumpResume Bound{
+        Resume.Address, Resume.Seq, Resume.CaptureCall, Resume.Value, {}};
+    for (const auto &[Invocation, Words] : Resume.ObjectWords)
+      if (!registration_abi::chargeCalleeWork(Inputs.Work, 1) ||
+          !ProjectWords(Words, Bound.ObjectWords[Invocation]))
+        return std::nullopt;
+    Effect.JumpResumes.push_back(std::move(Bound));
   }
   if (Inputs.NativeFramePrivate) {
     auto &Native = Effect.NativeCall.emplace();
