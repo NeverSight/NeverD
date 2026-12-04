@@ -68,6 +68,24 @@ public:
   std::vector<FunctionSym> allFunctions() const override { return {}; }
   bool hasInfo() const override { return false; }
 };
+/// Debug information that lists Functions and nothing else.
+class ListedFunctions final : public DebugContext {
+public:
+  std::vector<FunctionSym> Functions;
+  std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+    for (const FunctionSym &Function : Functions)
+      if (Function.Addr == Address)
+        return Function;
+    return {};
+  }
+  std::optional<VariableSym> resolveVariable(va_t, int64_t) const override {
+    return {};
+  }
+  std::optional<TypeSym> resolveType(uint64_t) const override { return {}; }
+  std::optional<SourceLoc> sourceLocation(va_t) const override { return {}; }
+  std::vector<FunctionSym> allFunctions() const override { return Functions; }
+  bool hasInfo() const override { return true; }
+};
 constexpr va_t IsDoc = Text;
 constexpr va_t Save = Text + 0x40;
 constexpr va_t Helper = Text + 0x80;
@@ -6565,6 +6583,36 @@ TEST(SysVCallContract, ACallThroughAFunctionPointerTakesWhatItsRoutineTakes) {
   EXPECT_EQ(Body.find("_known ?"), std::string::npos) << Source;
   EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
   EXPECT_EQ(castCallArguments(Body), 1) << Source;
+}
+
+TEST(SysVCallContract, AFunctionDebugInformationPlacesOutsideTheCodeIsNone) {
+  // DWARF keeps the subprogram of a function the linker dropped
+  // (--gc-sections) at a low_pc of zero, as the Rust probes' memchr `detect`
+  // and `find_sse2`: debug information alone places it where the image holds
+  // no code, so the run takes no function there and notes none it could not
+  // decompile.  The function it lists in the code is the run's.
+  std::vector<uint8_t> Code(0x10, 0xCC);
+  put(Code, Text, {0x31, 0xC0, 0xC3}); // xor eax, eax; ret
+  const BinaryImage Img = makeImportImage(Code, {{Text, "real"}}, {});
+  ListedFunctions Debug;
+  FunctionSym Dropped, Real;
+  Dropped.Name = "dropped";
+  Dropped.Size = 0x10;
+  Real.Name = "real";
+  Real.Addr = Text;
+  Real.Size = 3;
+  Debug.Functions = {Dropped, Real};
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  const PipelineResult Result = Pipeline().run(Img, Ctx, Opts, &Debug);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  bool SawReal = false;
+  for (const PipelineFunctionAudit &Audit : Result.FunctionAudits) {
+    EXPECT_NE(Audit.Entry, 0u) << Audit.Name;
+    SawReal |= Audit.Entry == Text;
+  }
+  EXPECT_TRUE(SawReal);
 }
 
 TEST(SysVCallContract, EveryCallOfAFixedArityCalleeTakesWhatOneShows) {

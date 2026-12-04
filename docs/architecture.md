@@ -9637,6 +9637,11 @@ units can parse disjoint unit groups in parallel using independent LLVM object
 and DWARF contexts, then merge facts in source order. Only immutable input bytes
 are shared. Small and compressed inputs stay serial to avoid setup costs and
 per-worker decompression memory; `NEVERD_THREADS=1` selects the serial path.
+A function only debug information lists joins a run's functions where the
+image holds code at its address (`Pipeline::detectFunctions`): DWARF keeps
+the subprogram of a function the linker dropped (`--gc-sections`) at a low_pc
+of zero, as the Rust probes' memchr `detect` and `find_sse2`, and the run
+noted each such entry as a function it could not decompile.
 
 A DWARF declaration's type is its own `DW_AT_type`. A DIE without one takes
 the type that the declarations its `DW_AT_specification` and

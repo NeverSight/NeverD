@@ -288,7 +288,18 @@ Pipeline::detectFunctions(const BinaryImage &Img, Decoder &Dec,
     }
   }
   if (Dbg && Dbg->hasInfo() && Opts.OnlyFunctionEntries.empty()) {
+    const size_t Detected = FuncEntries.size();
     mergeDebugSymbols(FuncEntries, *Dbg);
+    // DWARF keeps the subprogram of a function the linker dropped
+    // (--gc-sections) at a low_pc of zero: one only debug information places
+    // where the image holds no code is no function of the image.
+    FuncEntries.erase(
+        std::remove_if(FuncEntries.begin() + static_cast<ptrdiff_t>(Detected),
+                       FuncEntries.end(),
+                       [&](const std::pair<va_t, std::string> &Entry) {
+                         return !Img.isCodeAddress(Entry.first);
+                       }),
+        FuncEntries.end());
     std::vector<std::pair<va_t, va_t>> DebugRanges;
     std::set<va_t> DebugStarts;
     for (const auto &DF : Dbg->allFunctions()) {

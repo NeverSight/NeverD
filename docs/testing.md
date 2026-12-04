@@ -9989,6 +9989,9 @@ memory and leaves RSI a leftover on one of its ways, the other call, which
 sets RDI, RSI and RDX on its only way, passes RDI alone too; a second import
 whose calls both load zero into AL keeps the three arguments of its wider
 call.
+`SysVCallContract.AFunctionDebugInformationPlacesOutsideTheCodeIsNone`
+runs a whole image whose debug information lists a function at address zero
+beside one in its code: the run takes the second and no entry at zero.
 `SysVCallContract.ACallThroughAFunctionPointerTakesWhatItsRoutineTakes`
 calls through a pointer variable that starts at a routine taking one double,
 after a join where one way converts a parameter into XMM1 and the other calls
