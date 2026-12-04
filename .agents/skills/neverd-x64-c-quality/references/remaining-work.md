@@ -1,5 +1,11 @@
 # Remaining x64 C-quality work
 
+HighC now retains an available low byte or word across a scalar copy when the
+upper register bits are missing. Reads of wider slices still require the
+corresponding bytes. An indirect call with an unresolved target and prototype
+can therefore show the known low assignment and still require the full call
+operand. Its argument count and types need independent target or type evidence.
+
 Paged return-stack entries report each original instruction’s input domain.
 Aligned SSE, MXCSR, task priority, controls, descriptors and serialized locked
 RAM share the paged executor. Clock/MSR results and a hidden-RTM XBEGIN need

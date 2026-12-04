@@ -145,6 +145,76 @@ TEST(HighCValueAvailability, AllReachingComparisonsDischargeTheUnknownArm) {
   }
 }
 
+TEST(HighCValueAvailability, PartialCopiesKeepJustTheBytesEachPathDefines) {
+  HighFunc F;
+  F.Name = "observed";
+  F.ReturnType = NdType::makeInt(8, false);
+  F.Params = {{"arg0", NdType::makeInt(1, false)},
+              {"arg1", NdType::makeInt(1, false)}};
+  const auto Input = param(0), Width = param(1);
+  const auto Word = local(100, 8), Copy = local(101, 8);
+  const auto Truth = local(102, 1);
+  Truth->Type = NdType::makeInt(1, false);
+  Truth->Type->SourceName = "_Bool";
+  auto Partial = HighExpr::makeBinop(NdOp::CONCAT, HighExpr::makeUndef(7),
+                                     HighExpr::makeConst(0xa5, 1));
+  Partial->Type = Word->Type;
+  auto Low =
+      HighExpr::makeBinop(NdOp::SUBBYTES, Copy, HighExpr::makeConst(0, 4));
+  Low->Type = NdType::makeInt(1, false);
+  auto Next =
+      HighExpr::makeBinop(NdOp::SUBBYTES, Copy, HighExpr::makeConst(1, 4));
+  Next->Type = Low->Type;
+  auto Half = HighExpr::makeBinop(NdOp::CONCAT, HighExpr::makeUndef(6),
+                                  HighExpr::makeConst(0xc3a5, 2));
+  Half->Type = Word->Type;
+  auto ZeroLow = HighExpr::makeBinop(NdOp::CONCAT, HighExpr::makeUndef(7),
+                                     HighExpr::makeConst(0, 1));
+  ZeroLow->Type = Word->Type;
+  const auto On = [&](unsigned N) {
+    return HighExpr::makeBinop(NdOp::INT_EQUAL, Input,
+                               HighExpr::makeConst(N, 1));
+  };
+  F.Body = {
+      assign(Word, HighExpr::makeUndef(8), 0x1000),
+      condition(On(1), {assign(Word, Partial, 0x1010)}),
+      condition(On(2), {assign(Word, HighExpr::makeConst(0x12b6, 8), 0x1020)}),
+      condition(On(3), {assign(Word, Half, 0x1024)}),
+      condition(On(4), {assign(Word, HighExpr::makeConst(0x100, 8), 0x1028)}),
+      condition(On(5), {assign(Word, ZeroLow, 0x102c)}),
+      assign(Copy, Word, 0x1030),
+      condition(HighExpr::makeBinop(NdOp::INT_EQUAL, Width,
+                                    HighExpr::makeConst(3, 1)),
+                {assign(Truth, Copy, 0x1031), result(Truth, 0x1032)}),
+      condition(HighExpr::makeBinop(NdOp::INT_EQUAL, Width,
+                                    HighExpr::makeConst(2, 1)),
+                {result(Next, 0x1034)}),
+      condition(Width, {result(Low, 0x1040)}),
+      result(Copy, 0x1050)};
+  const std::string Source = emit(F);
+  EXPECT_NE(Source.find("_known_bytes"), std::string::npos) << Source;
+  const std::string Program =
+      "static int faults;\n#define __builtin_trap() (++faults)\n" + Source +
+      R"c(
+int main(void) {
+  if (observed(1, 1) != 0xa5 || observed(2, 1) != 0xb6 ||
+      observed(2, 0) != 0x12b6 || observed(2, 2) != 0x12 ||
+      observed(3, 1) != 0xa5 || observed(3, 2) != 0xc3 ||
+      observed(4, 1) != 0 || observed(4, 3) != 1 || observed(5, 1) || faults) return 1;
+  observed(1, 0);
+  if (faults != 1) return 2;
+  observed(0, 1);
+  if (faults != 2) return 3;
+  observed(1, 2);
+  if (faults != 3) return 4;
+  observed(5, 3);
+  return faults != 4;
+}
+)c";
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Program, {Level});
+}
+
 TEST(HighCValueAvailability, WholeWidthZeroTestsPreserveEquality) {
   for (const uint16_t Bytes : {1, 4, 8})
     for (const NdOp Op : {NdOp::INT_SUB, NdOp::INT_XOR})
