@@ -1382,7 +1382,13 @@ remains the default for r19 and r20 inputs.
   pointer-width field in the ELF, including an unaligned field. n64 encodes
   this operation as `R_MIPS_REL32` followed by `R_MIPS_64`. The same
   relocation initializes secondary GOT entries when a program needs multiple
-  GOTs. For an imported function, a zero-addend strong binding identifies
+  GOTs. A shared library can also define the symbol named by the relocation.
+  For a default-visible global or weak definition, the primary GOT holds the
+  library's fallback address. The executable can supply its own definition
+  of either the object or the function. The loader preserves this lookup
+  when reading a pointer initializer. Hidden and protected definitions in
+  the library keep their local targets.
+  For an imported function, a zero-addend strong binding identifies
   the initial routine. Stores to a function-pointer variable can change its
   subsequent call target. Whole-file relinking supports these pointers in
   both layouts. The multi-GOT executable tests used 17,408 imported data

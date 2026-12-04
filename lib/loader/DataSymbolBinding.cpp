@@ -51,11 +51,11 @@ collectDataSymbolBindings(const BinaryImage &Image) {
   if (!Image.isELF())
     return Bindings;
   if (Image.MIPS)
-    for (const auto &Import : Image.MIPS->GOTDataImports) {
-      auto &Binding = Bindings[Import.Slot];
-      Binding.Name = Import.Name;
-      Binding.Weak = Import.Weak;
-      Binding.Immutable = immutableSlot(Image, Import.Slot);
+    for (const auto &Object : Image.MIPS->GOTDataBindings) {
+      auto &Binding = Bindings[Object.Slot];
+      Binding.Name = Object.Name;
+      Binding.Weak = Object.Weak;
+      Binding.Immutable = immutableSlot(Image, Object.Slot);
     }
   for (const auto &Relocation : Image.Relocations) {
     if (!Relocation.ELF || !Relocation.ELF->Symbol)
@@ -73,9 +73,12 @@ collectDataSymbolBindings(const BinaryImage &Image) {
       continue;
     DataSymbolBinding Binding;
     Binding.Name = *Symbol.Name;
-    Binding.Weak = Symbol.Binding == llvm::ELF::STB_WEAK;
+    Binding.Weak = Symbol.Binding == llvm::ELF::STB_WEAK &&
+                   (!MIPSRelative || !Symbol.isDefined());
     Binding.Immutable = immutableSlot(Image, Relocation.Address);
-    if (Symbol.isDefined()) {
+    // A MIPS symbolic REL32 uses the primary GOT's runtime lookup, including
+    // when the same DSO supplies a fallback definition.
+    if (Symbol.isDefined() && !MIPSRelative) {
       if (Symbol.SectionIndex >= llvm::ELF::SHN_LORESERVE ||
           !Image.readVA(Symbol.Value, 1) || Image.isCodeAddress(Symbol.Value))
         continue;
