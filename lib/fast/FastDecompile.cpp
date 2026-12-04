@@ -45,7 +45,6 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
-#include "llvm/ADT/StringSet.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1794,9 +1793,11 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<size_t> Order(Functions.size());
   for (size_t I = 0; I < Order.size(); ++I)
     Order[I] = I;
-  std::stable_sort(Order.begin(), Order.end(), [&](size_t A, size_t B) {
+  const auto ByEntry = [&](size_t A, size_t B) {
     return Functions[A].first < Functions[B].first;
-  });
+  };
+  if (!std::is_sorted(Order.begin(), Order.end(), ByEntry))
+    std::stable_sort(Order.begin(), Order.end(), ByEntry);
   Order.erase(std::unique(Order.begin(), Order.end(),
                           [&](size_t A, size_t B) {
                             return Functions[A].first == Functions[B].first;
@@ -1831,14 +1832,20 @@ llvm::Error run(const BinaryImage &Image,
   // would read as a number: it is written with an underscore before it,
   // and with its address after it where another function has that name.
   {
-    llvm::StringSet<> Given;
-    for (size_t I : Order)
-      Given.insert(Functions[I].second);
+    Names.Functions.reserve(Order.size());
+    llvm::DenseSet<llvm::StringRef> Given;
     for (size_t I : Order) {
       const std::string &Name = Functions[I].second;
       if (Name.empty() || Name[0] < '0' || Name[0] > '9') {
         Names.Functions.try_emplace(Functions[I].first, Name);
         continue;
+      }
+      // Only a leading digit needs a collision check. Include names at
+      // later entries and borrow their spelling from the input listing.
+      if (Given.empty()) {
+        Given.reserve(Order.size());
+        for (size_t ListedIndex : Order)
+          Given.insert(Functions[ListedIndex].second);
       }
       std::string Spelled = "_" + Name;
       if (Given.count(Spelled))

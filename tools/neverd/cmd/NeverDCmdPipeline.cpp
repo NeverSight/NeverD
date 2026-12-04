@@ -1457,11 +1457,12 @@ int runDecompile(neverd_session_t Sess) {
     neverd_free_string(Source);
     return 1;
   }
+  const StringRef Text(Source);
   const auto Compact =
       Language == NEVERD_OUTPUT_C && !Precall && !DecompileExact
-          ? reading::compactX87Calls(Source)
+          ? reading::compactX87Calls(Text)
           : std::nullopt;
-  const StringRef Printed = Compact ? StringRef(*Compact) : StringRef(Source);
+  const StringRef Printed = Compact ? StringRef(*Compact) : Text;
   if (!OutputFile.empty()) {
     std::error_code EC;
     raw_fd_ostream OS(OutputFile, EC);

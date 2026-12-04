@@ -20,6 +20,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace neverd::reading {
@@ -78,24 +79,37 @@ std::size_t literalAt(std::string_view Text, std::size_t At) {
   return 0;
 }
 
+/// Visit code between literals and comments with its offset in the source.
+template <typename VisitT> void visitCode(std::string_view Text, VisitT Visit) {
+  std::size_t Last = 0;
+  for (auto It = Text.begin(); It != Text.end();) {
+    It = std::find_if(It, Text.end(),
+                      [](char C) { return C == '/' || C == '\'' || C == '"'; });
+    if (It == Text.end())
+      break;
+    const auto At = static_cast<std::size_t>(It - Text.begin());
+    if (const auto Length = literalAt(Text, At)) {
+      Visit(Last, Text.substr(Last, At - Last));
+      It += Length;
+      Last = At + Length;
+    } else {
+      ++It;
+    }
+  }
+  Visit(Last, Text.substr(Last));
+}
+
 /// \p Text with \p Rewrite applied to the code between literals and comments.
-std::string
-outsideLiterals(std::string_view Text,
-                const std::function<std::string(std::string_view)> &Rewrite) {
+template <typename RewriteT>
+std::string outsideLiterals(std::string_view Text, RewriteT Rewrite) {
   std::string Out;
   Out.reserve(Text.size());
   std::size_t Last = 0;
-  for (std::size_t I = 0; I < Text.size();) {
-    if (const auto Length = literalAt(Text, I)) {
-      Out += Rewrite(Text.substr(Last, I - Last));
-      Out.append(Text.substr(I, Length));
-      I += Length;
-      Last = I;
-    } else {
-      ++I;
-    }
-  }
-  Out += Rewrite(Text.substr(Last));
+  visitCode(Text, [&](std::size_t At, std::string_view Code) {
+    Out.append(Text.substr(Last, At - Last));
+    Out += Rewrite(Code);
+    Last = At + Code.size();
+  });
   return Out;
 }
 
@@ -117,12 +131,14 @@ void identifiers(std::string_view Code, VisitT Visit) {
   }
 }
 
-std::set<std::string> identifierSet(std::string_view Text) {
-  std::set<std::string> Found;
-  (void)outsideLiterals(Text, [&](std::string_view Code) {
-    identifiers(
-        Code, [&](std::size_t, std::string_view Name) { Found.emplace(Name); });
-    return std::string(Code);
+std::set<std::string, std::less<>> identifierSet(std::string_view Text) {
+  std::set<std::string, std::less<>> Found;
+  visitCode(Text, [&](std::size_t, std::string_view Code) {
+    identifiers(Code, [&](std::size_t, std::string_view Name) {
+      const auto It = Found.lower_bound(Name);
+      if (It == Found.end() || *It != Name)
+        Found.emplace_hint(It, Name);
+    });
   });
   return Found;
 }
@@ -556,7 +572,7 @@ temporaryNumbers(std::string_view Function) {
   const auto Taken = identifierSet(Function);
   std::map<std::string, std::string, std::less<>> Numbers;
   unsigned Next = 1;
-  (void)outsideLiterals(Function, [&](std::string_view Code) {
+  visitCode(Function, [&](std::size_t, std::string_view Code) {
     identifiers(Code, [&](std::size_t, std::string_view Name) {
       if (!temporaryName(Name) || Numbers.count(Name))
         return;
@@ -566,27 +582,34 @@ temporaryNumbers(std::string_view Function) {
       while (Taken.count(Short));
       Numbers.emplace(std::string(Name), std::move(Short));
     });
-    return std::string(Code);
   });
   return Numbers;
 }
 
+constexpr std::string_view X87Export = "neverd_x87_export_context((uint64_t)(";
+constexpr std::string_view X87Refresh =
+    "neverd_x87_refresh_context((uint64_t)(";
+
 // An export, one call and a refresh of the same handle read as one line.
 // Work between literals and comments. A partial page keeps any unpaired line.
-std::string foldX87Transport(std::string_view Code, bool &Folded,
-                             std::string_view Macro = {}) {
-  constexpr std::string_view Before = "neverd_x87_export_context((uint64_t)(";
-  constexpr std::string_view After = "neverd_x87_refresh_context((uint64_t)(";
+std::optional<std::string> foldX87Transport(std::string_view Code,
+                                            std::string_view Macro = {}) {
   constexpr std::string_view End = "));";
   std::string Out;
+  std::size_t Copied = 0;
   for (std::size_t Start = 0; Start < Code.size();) {
-    const auto NL = Code.find('\n', Start);
+    const auto Export = Code.find(X87Export, Start);
+    if (Export == Code.npos)
+      break;
+    const auto Previous = Code.rfind('\n', Export);
+    Start = Previous == Code.npos ? 0 : Previous + 1;
+    const auto NL = Code.find('\n', Export);
     const auto Line = Code.substr(Start, NL - Start);
     const auto At = Line.find_first_not_of(" \t");
     const auto Body = At == Line.npos ? std::string_view{} : Line.substr(At);
-    if (NL != Code.npos && Body.starts_with(Before) && Body.ends_with(End)) {
-      const auto Handle =
-          Body.substr(Before.size(), Body.size() - Before.size() - End.size());
+    if (NL != Code.npos && Body.starts_with(X87Export) && Body.ends_with(End)) {
+      const auto Handle = Body.substr(
+          X87Export.size(), Body.size() - X87Export.size() - End.size());
       const auto Next = Code.find('\n', NL + 1);
       if (!Handle.empty() && identifierStart(Handle.front()) &&
           std::all_of(Handle.begin(), Handle.end(), wordByte) &&
@@ -597,8 +620,9 @@ std::string foldX87Transport(std::string_view Code, bool &Folded,
             Code.substr(Next + 1, Last == Code.npos ? Last : Last - Next - 1);
         const std::string Indent(Line.substr(0, At));
         if (Call.starts_with(Indent) && Call.ends_with(");") &&
-            Refresh == Indent + std::string(After) + std::string(Handle) +
+            Refresh == Indent + std::string(X87Refresh) + std::string(Handle) +
                            std::string(End)) {
+          Out.append(Code.substr(Copied, Start - Copied));
           if (Macro.empty()) {
             Out.append(Call)
                 .append(" /* x87 sync ")
@@ -611,7 +635,7 @@ std::string foldX87Transport(std::string_view Code, bool &Folded,
                 Call.substr(Indent.size(), Call.size() - Indent.size() - 1));
             Out.append(");");
           }
-          Folded = true;
+          Copied = Last == Code.npos ? Code.size() : Last + 1;
           if (Last == Code.npos)
             break;
           Out += '\n';
@@ -620,52 +644,83 @@ std::string foldX87Transport(std::string_view Code, bool &Folded,
         }
       }
     }
-    Out.append(Line);
     if (NL == Code.npos)
       break;
-    Out += '\n';
     Start = NL + 1;
   }
+  if (!Copied)
+    return std::nullopt;
+  Out.append(Code.substr(Copied));
   return Out;
 }
 
 } // namespace
 
 std::optional<std::string> compactX87Calls(std::string_view Source) {
-  if (Source.find("neverd_x87_export_context((uint64_t)(") == Source.npos)
+  const auto Export = Source.find(X87Export);
+  if (Export == Source.npos ||
+      Source.find(X87Refresh, Export + X87Export.size()) == Source.npos)
     return std::nullopt;
   std::string Macro = "NEVERD_X87_CALL";
-  while (Source.find(Macro) != Source.npos)
-    Macro += '_';
-  bool Folded = false;
-  std::string Body = outsideLiterals(Source, [&](std::string_view Code) {
-    return foldX87Transport(Code, Folded, Macro);
-  });
-  if (!Folded)
-    return std::nullopt;
+  // One more underscore than the longest occurrence makes the same fresh
+  // name even when a source identifier has a long run of underscores.
+  std::size_t Suffix = 0;
+  for (auto At = Source.find(Macro); At != Source.npos;) {
+    const auto Begin = At + Macro.size();
+    auto End = Begin;
+    while (End < Source.size() && Source[End] == '_')
+      ++End;
+    Suffix = std::max(Suffix, End - Begin + 1);
+    At = Source.find(Macro, End);
+  }
+  Macro.append(Suffix, '_');
   // Keep each statement in its original scope and evaluate the handle at
   // each boundary, including when the intervening call changes its value.
-  return "#define " + Macro +
-         "(h, ...) neverd_x87_export_context((uint64_t)(h)); __VA_ARGS__; "
-         "neverd_x87_refresh_context((uint64_t)(h))\n" +
-         Body + "\n#undef " + Macro + "\n";
+  std::string Out;
+  std::size_t Copied = 0;
+  visitCode(Source, [&](std::size_t At, std::string_view Code) {
+    auto Folded = foldX87Transport(Code, Macro);
+    if (!Folded)
+      return;
+    if (!Copied) {
+      Out.reserve(Source.size());
+      Out.append("#define ")
+          .append(Macro)
+          .append(
+              "(h, ...) neverd_x87_export_context((uint64_t)(h)); __VA_ARGS__; "
+              "neverd_x87_refresh_context((uint64_t)(h))\n");
+    }
+    Out.append(Source.substr(Copied, At - Copied)).append(*Folded);
+    Copied = At + Code.size();
+  });
+  if (!Copied)
+    return std::nullopt;
+  Out.append(Source.substr(Copied))
+      .append("\n#undef ")
+      .append(Macro)
+      .append("\n");
+  return Out;
 }
 
 ReadingView readingView(std::string_view Text, std::string_view Function) {
   const auto Taken = identifierSet(Text);
   std::map<std::string_view, std::string_view, std::less<>> Short;
   for (const auto &Type : TypeNames)
-    if (!Taken.count(std::string(Type.Short)))
+    if (!Taken.count(Type.Short))
       Short.emplace(Type.Long, Type.Short);
 
   // A frame member's bare name must not also name something else.
-  const auto Elsewhere = identifierSet(replaceFrameMembers(
-      replaceFrames(Text, [](const FrameBlock &) { return std::string(); }),
-      [](std::string_view) { return std::string(); }));
-  bool FrameNamesFree = true;
-  for (const auto &Name : Elsewhere)
-    if (Name.starts_with("var_m") || Name.starts_with("gap"))
-      FrameNamesFree = false;
+  const bool FrameNamesFree = [&] {
+    if (Text.find("stack_storage") == Text.npos)
+      return false;
+    const auto Elsewhere = identifierSet(replaceFrameMembers(
+        replaceFrames(Text, [](const FrameBlock &) { return std::string(); }),
+        [](std::string_view) { return std::string(); }));
+    return std::none_of(
+        Elsewhere.begin(), Elsewhere.end(), [](const auto &Name) {
+          return Name.starts_with("var_m") || Name.starts_with("gap");
+        });
+  }();
   // Slots are spelled sN where nothing else is.
   const bool SlotNamesFree =
       std::none_of(Taken.begin(), Taken.end(),
@@ -674,7 +729,7 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
   // Each address used in a byte-array global, with the types it is read
   // and written as, in order of first use, and how often.
   std::map<std::uint64_t, std::vector<std::pair<std::string, unsigned>>> Uses;
-  (void)outsideLiterals(Text, [&](std::string_view Code) {
+  visitCode(Text, [&](std::size_t, std::string_view Code) {
     accesses(Code, [&](std::size_t, const Access &Found) {
       auto &Types = Uses[Found.Address];
       if (Found.Type.empty())
@@ -688,7 +743,6 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
       else
         ++It->second;
     });
-    return std::string(Code);
   });
   // A name is declared with the type most of its accesses have, the first
   // of those tied; an address only ever taken is a byte array.
@@ -744,8 +798,10 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
     if (FrameNamesFree && SlotNamesFree)
       Bare = shortSlotNames(Bare, &UsedSlots);
     Bare = replaceIdentifiers(Bare, Temporaries, &UsedTemporaries);
-    if (Bare.find("neverd_x87_export_context(") != std::string::npos)
-      Bare = foldX87Transport(Bare, FoldedX87);
+    if (auto Folded = foldX87Transport(Bare)) {
+      Bare = std::move(*Folded);
+      FoldedX87 = true;
+    }
     return replaceIdentifiers(Bare, Short, &UsedTypes);
   });
 
