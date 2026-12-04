@@ -68,6 +68,7 @@ CONDENSED_GUIDE_STEMS = (
     "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
     "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "analysis-sections",
     "library-recognition", "web-source-rewrite-profile", "web-asar-profile",
+    "web-electron-profile", "web-html-profile",
 )
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
@@ -752,6 +753,8 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "library-recognition": ("README.md",),
     "web-source-rewrite-profile": ("README.md",),
     "web-asar-profile": ("README.md",),
+    "web-electron-profile": ("README.md",),
+    "web-html-profile": ("README.md",),
 }
 CONDENSED_GUIDE_CODE_TOKENS = {
     "mips": (
@@ -937,6 +940,34 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "neverd_web_asar_records_json", "web_asar_extract", "web_asar_records",
         "NEVERD_ENABLE_WEB_ASAR=ON", "neverd web asar ./app.asar",
         "neverd web asar-native ./app.asar 0 - 2",
+    ),
+    "web-electron-profile": (
+        "electron-40-package-entry-candidates-v1", "electron-static-boundaries-v1",
+        "javascript-module-origin-candidates-v2", "electron-scoped-channel-candidates-v1",
+        "electron-captured-entry-candidates-v1",
+        "javascript-captured-portable-path-candidates-v1",
+        "framework_evidence: caller_selected_profile",
+        "neverd_web_electron_manifest_analyze_json", "neverd_web_electron_source_analyze_json",
+        "neverd_web_electron_source_records_json", "neverd_web_electron_ipc_analyze_json",
+        "neverd_web_electron_ipc_records_json", "neverd_web_electron_entries_analyze_json",
+        "neverd_web_electron_entry_records_json", "web_electron_ipc_analyze",
+        "web_electron_ipc_records", "web_electron_entries_analyze", "web_electron_entry_records",
+        "metadata-only-v1", "analysis_status: partial", "runtime_targets_verified: false",
+        "caller_selected_manifest_and_sources", "html_analysis: not_analyzed",
+        "neverd web electron-manifest ./captured-app 2",
+        "neverd web asar-entries ./app.asar 0 - 1 0:commonjs 2:commonjs",
+    ),
+    "web-html-profile": (
+        "html-utf8-script-candidates-v1", "html-inline-module-file-candidates-v2",
+        "import-map-url-evidence-v1",
+        "neverd_web_html_analyze_json(session, revision, artifact_id)",
+        "neverd_web_html_records_json(session, revision, html_id, kind, offset, limit)",
+        "web_html_analyze", "web_html_records", "html_import_map_timing_unverified",
+        "html_import_map_origin_unverified", "module_url_candidate_id",
+        "module_url_identity: capture_context_url_candidate", "link_status: partial",
+        "runtime_base_verified: false", "admitted-relative-file-v1", "metadata-only-v1",
+        "source_modules_analyze", "source_module_records", "neverd web html ./captured-app 2",
+        "neverd web asar-html-modules ./app.asar 0 - 1 0",
     ),
 }
 ENGLISH_DOCS = (

@@ -23,8 +23,8 @@
 | [JavaScript 기본 재작성](web-source-rewrite-profile.md) | 명시적 패스, 지역 치환 검사, 정확한 역변환 및 검증 기록에 연결된 로컬 내보내기 |
 | [Bun 독립 실행 파일 프로필 (영문)](../web-bun-profile.md) | x64/ARM64 ELF, 단일 아키텍처 Mach-O 및 PE의 한정된 추출 범위, 원본 범위와 고정 테스트 자료의 출처 |
 | [ASAR 추출 프로필](web-asar-profile.md) | 내부·외부 파일 캡처 연결, 무결성 상태, 멤버 소비자 및 네이티브 Unicode 의존성 |
-| [Electron 증거 프로필 (영문)](../web-electron-profile.md) | 캡처한 진입 경로, 매니페스트·소스 범위, 창·브리지 증거 및 IPC 채널 후보 |
-| [HTML 소스 프로필 (영문)](../web-html-profile.md) | 유한 범위의 C++ 스크립트 목록, 캡처한 로컬 참조 및 원본 인라인 소스 앵커 |
+| [Electron 증거 프로필](web-electron-profile.md) | 캡처한 진입 경로, 매니페스트·소스 범위, 창·브리지 증거 및 IPC 채널 후보 |
+| [HTML 소스 프로필](web-html-profile.md) | 유한 범위의 C++ 스크립트 목록, 캡처한 로컬 참조 및 원본 인라인 소스 앵커 |
 | [MIPS 분석](mips.md) | MIPS32/64 ELF 프로필, 지연 슬롯, 정수 ABI, 검증 및 TP-Link 펌웨어 예제 |
 | [테스트](testing.md) | 테스트 스위트, 생성 fixture, Unicorn 왕복, 증분 명령 |
 | [데스크톱 워크벤치 (영문)](../gui.md) | 고전적인 디스어셈블러 레이아웃, 별도 작업 프로세스, 프로젝트 데이터베이스, 현지화와 MCP 연결 |

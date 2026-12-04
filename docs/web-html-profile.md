@@ -1,3 +1,5 @@
+**Languages**: [English](web-html-profile.md) | [简体中文](zh-CN/web-html-profile.md) | [繁體中文](zh-TW/web-html-profile.md) | [日本語](ja/web-html-profile.md) | [한국어](ko/web-html-profile.md) | [Français](fr/web-html-profile.md) | [Deutsch](de/web-html-profile.md) | [Español](es/web-html-profile.md) | [Italiano](it/web-html-profile.md) | [Русский](ru/web-html-profile.md) | [العربية](ar/web-html-profile.md)
+
 # Captured HTML script candidates
 
 `html-utf8-script-candidates-v1` is a bounded C++ source scanner for explicitly
