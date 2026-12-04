@@ -29,7 +29,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 0bc2b670fb45273d8f4b1e75c2451f46bdd5918a
+          ref: 1de5c74d6599a0f41f4d56e028d3b79a3d57831c
+          persist-credentials: false
+      - name: Check out the verified shared definition fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: 9cefceaf76b1f89837ab09e01818615db1bbe7ab
+          path: definition-qualification
+          sparse-checkout: .github/scripts/mips-defined-symbols
           persist-credentials: false
       - name: Fetch the exact previously qualified input sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,11 +50,11 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = '0bc2b670fb45273d8f4b1e75c2451f46bdd5918a'
+          test "$(git rev-parse HEAD)" = '1de5c74d6599a0f41f4d56e028d3b79a3d57831c'
       - id: source
         name: Identify the NeverSight LLVM fork revision
         run: |
-          test "$(git rev-parse HEAD)" = "0bc2b670fb45273d8f4b1e75c2451f46bdd5918a"
+          test "$(git rev-parse HEAD)" = "1de5c74d6599a0f41f4d56e028d3b79a3d57831c"
           test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
           echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -235,6 +243,15 @@ jobs:
             --upgrade-isas classic micromips mips16 --root "$root-shared-relocs" "${args[@]}"
           python retained-inputs/scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \
             --upgrade-isas classic micromips mips16 --root "$root-shared-gc-relocs" "${args[@]}"
+      - name: Check shared definitions under both source-backed relink layouts
+        run: |
+          suffix=
+          old_tools=build-tools/bin
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          if [[ "$RUNNER_OS" == macOS ]]; then old_tools=r25-tools/bin; fi
+          python definition-qualification/.github/scripts/mips-defined-symbols/verify.py build \
+            --old-tools "$old_tools" --new-tools current-tools/bin --neverd "build-check/bin/neverd$suffix" \
+            --sysroots unwind-inputs --root products/defined-library-symbols
       - name: Relink programs with external stdout and fflush initializers
         run: |
           python - <<'PY'
@@ -338,7 +355,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 0bc2b670fb45273d8f4b1e75c2451f46bdd5918a
+          ref: 1de5c74d6599a0f41f4d56e028d3b79a3d57831c
+          persist-credentials: false
+      - name: Check out the verified shared definition fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: 9cefceaf76b1f89837ab09e01818615db1bbe7ab
+          path: definition-qualification
+          sparse-checkout: .github/scripts/mips-defined-symbols
           persist-credentials: false
       - name: Fetch the exact previously qualified input sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -351,7 +376,7 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = '0bc2b670fb45273d8f4b1e75c2451f46bdd5918a'
+          test "$(git rev-parse HEAD)" = '1de5c74d6599a0f41f4d56e028d3b79a3d57831c'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: relink-*
@@ -445,6 +470,13 @@ jobs:
           Path('products/supporting-original.json').write_text(json.dumps(receipts,sort_keys=True))
           print('672 additional target processes passed with r26 as both linkers.')
           PY
+      - name: Execute the shared definitions and the 72 original consumers from each native host
+        run: |
+          for host in Linux macOS Windows; do
+            dir="products/relink-$host"
+            /usr/bin/python3 definition-qualification/.github/scripts/mips-defined-symbols/verify.py execute \
+              --root "$dir/defined-library-symbols" --runtimes "$dir/interpreted"
+          done
       - name: Run each host's external object initializers and verify the ELF fields and function layouts
         run: |
           /usr/bin/python3 - <<'PY'
@@ -522,5 +554,7 @@ jobs:
             products/*/interpreted*/execution.json
             products/*/from-r25-shared-*/execution.json
             products/*/object-got-execution.json
+            products/*/defined-library-symbols/execution.json
+            products/*/defined-library-symbols/links.json
             products/supporting-original.json
           if-no-files-found: error
