@@ -1,4 +1,4 @@
-name: Validate MIPS rollback and rejected generations on three host toolchains
+name: Validate MIPS rollback under lazy and immediate binding on three hosts
 
 on:
   workflow_dispatch:
@@ -29,12 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: d7f1f3b1fab59bbdea309615f2713c449c1a59bd
+          ref: 77fbe754b827ed4db98bff1f19c1d40cf54c38db
           persist-credentials: false
       - id: source
         name: Identify the NeverSight LLVM fork revision
         run: |
-          test "$(git rev-parse HEAD)" = "d7f1f3b1fab59bbdea309615f2713c449c1a59bd"
+          test "$(git rev-parse HEAD)" = "77fbe754b827ed4db98bff1f19c1d40cf54c38db"
           test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
           echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -237,7 +237,7 @@ jobs:
                   json.loads(data)
                   data = data.replace(b"\r\n", b"\n")
               return hashlib.sha256(data).hexdigest()
-          assert checksum(Path('scripts/mips_relink_shared_library.py')) == '922f7e2f77afccfbbe6e5b009bf27cb46a5e400e25d6030cd1dee2cfa4ba04aa'
+          assert checksum(Path('scripts/mips_relink_shared_library.py')) == 'aa5ae88c2de9caf3c2366a70c4155cd614f604b13c737846ffccdab7379c839a'
           assert checksum(Path('scripts/fixtures/mips_relink/dynamic/reload.c')) == 'a3b4b855962ecf70dbcec39cebeb4a2bc8d70b22d41675b0f7807ba603c570ed'
           expected = {'r25/gc/r2-o32-be-mips16': 'eee01cebff6b715f6e46865816500b877d57d797139525751baa71e3b02258b1', 'r25/gc/r2-o32-le-mips16': 'babe1b2e807dedef6df5cceb2653c96811cde2e5122ab4b74218a721d965f4ed', 'r25/keep/r2-o32-be-mips16': 'fe130612ae90a527b14c738cf5ef84cdb3d6f1d2f02d27b0c5a7101986f686e7', 'r25/keep/r2-o32-le-mips16': 'ff81b37e9045ae31568b941f75b5214330b9b27ce3fda881e376468989c5eb1c', 'r26/gc/r2-o32-be-mips16': 'd83db2c67ffb962fc7882abd3d8508aa7d59959c6b4a3573969e90727081280a', 'r26/gc/r2-o32-le-mips16': '7001cd04d7cabc5d45adaf7140eef4b59106472caef7e82d9ffad4a66ab8eb87', 'r26/keep/r2-o32-be-mips16': 'ebf67c19bab3b57fe1a4f93c09c0c6992a77d6c34dc1cf130f0f1c1374b5c09e', 'r26/keep/r2-o32-le-mips16': '958f9ccacfc69d81e9fed56cdf0e1741ce23949ecd06c4d8a70453966b8d5133'}
           cli = Path('build-check/bin', 'neverd.exe' if os.name == 'nt' else 'neverd').resolve()
@@ -307,7 +307,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: d7f1f3b1fab59bbdea309615f2713c449c1a59bd
+          ref: 77fbe754b827ed4db98bff1f19c1d40cf54c38db
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -350,25 +350,40 @@ jobs:
           for path in files[1:]:
               assert json.loads(path.read_bytes()) == first, path
           print("All twelve native cohorts matched across 11,328 target executions.")
+          from elftools.elf.elffile import ELFFile
+          def check_binding_policy(path):
+              with path.open("rb") as stream:
+                  dynamic = ELFFile(stream).get_section_by_name(".dynamic")
+                  assert dynamic is not None, path
+                  for tag in dynamic.iter_tags():
+                      assert tag.entry.d_tag != "DT_BIND_NOW", path
+                      if tag.entry.d_tag == "DT_FLAGS":
+                          assert not tag.entry.d_val & 8, path  # DF_BIND_NOW
+                      if tag.entry.d_tag == "DT_FLAGS_1":
+                          assert not tag.entry.d_val & 1, path  # DF_1_NOW
           from itertools import product
           cross = sorted(Path("products").glob("relink-*/from-r25-shared-*/execution.json"))
           hosts = {"relink-Linux", "relink-macOS", "relink-Windows"}
           flags = {"from-r25-shared-relocs", "from-r25-shared-gc-relocs"}
           assert {(p.parent.parent.name, p.parent.name) for p in cross} == set(product(hosts, flags))
           first = json.loads(cross[0].read_bytes())
-          assert len(first) == 26 and sum(map(len, first.values())) == 1404
+          assert len(first) == 26 and sum(map(len, first.values())) == 1456
           assert sum(k.startswith("reload/") for r in first.values() for k in r) == 416
           for p in cross:
               assert json.loads(p.read_bytes()) == first, p
+              for tag in first:
+                  library = p.parent / tag / "library"
+                  for name in ("reload-consumer", "original/libstate.so.1", "section/libarithmetic.so.1",
+                               "inplace/libarithmetic.so.1", "restored-section.so", "restored-inplace.so"):
+                      check_binding_policy(library / name)
           for row in first.values():
               for a, b, binding in product(("section", "inplace"), ("section", "inplace"), ("lazy", "now")):
                   assert row[f"library/{a}-{b}/{binding}"] == row[f"dlopen/{a}-{b}/{binding}"] == 50
                   assert row[f"reload/{a}-{b}/{binding}"] == 0
               for mode, binding in product(("section", "inplace"), ("lazy", "now")):
                   assert row[f"rollback/{mode}/{binding}"] == 0
-              for mode in ("section", "inplace"):
-                  assert row[f"rollback-mismatch/{mode}/now"] == 93
-          print("All six r25 upgrade and rollback cohorts matched across 8,424 target executions.")
+                  assert row[f"rollback-mismatch/{mode}/{binding}"] == 93
+          print("All six r25 upgrade and rollback cohorts matched across 8,736 target executions.")
           import sys
           sys.path.insert(0,'scripts')
           from check_mips_relink_dynamic import dynamic_profiles,execute
@@ -381,11 +396,11 @@ jobs:
                       folder = Path('products',host,'compatible-original',flags,tag)
                       observed = execute(profile,folder.resolve(),gc_sections=gc,emit_relocs=True,library_upgrades=True)
                       reference = Path('products',host,'from-r25-shared-'+('gc-' if gc else '')+'relocs','execution.json')
-                      assert observed == json.loads(reference.read_bytes())[tag] and len(observed) == 54
+                      assert observed == json.loads(reference.read_bytes())[tag] and len(observed) == 56
                       receipts['/'.join((host,flags,tag))] = observed
           assert len(receipts) == 12
           Path('products/supporting-original.json').write_text(json.dumps(receipts,sort_keys=True))
-          print('648 additional target processes passed with r26 as both linkers.')
+          print('672 additional target processes passed with r26 as both linkers.')
           PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
