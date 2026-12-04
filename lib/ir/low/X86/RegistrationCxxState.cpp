@@ -201,8 +201,11 @@ void proveScalarCxxDispatch(
             It->second = getCheckedX86RegistrationLeafCalleeABI(
                 Image, Effect.Target, &Used, RegistrationLeafResult::Discarded);
           const auto &Leaf = It->second;
+          // A checked member call can borrow either the parent frame or a
+          // live CRT exception object. Both bind all declared ECX extents.
           return Leaf && matchesCxxDispatchLeaf(*Leaf, Contract, Used) &&
-                 (Leaf->PreservesDispatchBindings || Effect.ECXFrameOffset);
+                 (Leaf->PreservesDispatchBindings || Effect.ECXFrameOffset ||
+                  Effect.ECXRuntimeObject);
         }
         if (!Contract.isThrow() || !Effect.DoesNotReturn)
           return false;
