@@ -793,18 +793,28 @@ bool NdOpEmulator::executeRISCVMachineCSR(const LowOp &Op) {
   const auto &CSR = Op.Inputs[1];
   if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) || !RISCVMachineCSRReader)
     return false;
-  if constexpr (Read != Intrinsic::RISCVMachineIDRead)
-    if (CSRAccess != MachineCSRAccess::All &&
-        (CSRAccess != MachineCSRAccess::IDsAndMISA ||
-         CSR.Offset != riscv::MISARegister))
+  // Configuring misa grants an ID-only reader access to this one extra CSR.
+  // Resolve its fixed selector and width before invoking the hart callback.
+  bool IsWord;
+  if (Read == Intrinsic::RISCVMachineCSRRead &&
+      CSR.Offset == riscv::MISARegister) {
+    const auto *MISA = riscv::machineCSR<Read>(riscv::MISARegister, Img.Arch);
+    if (CSRAccess == MachineCSRAccess::IDs || !MISA)
       return false;
-  const auto *Info = riscv::machineCSR<Read>(CSR.Offset, Img.Arch);
-  if (!Info)
-    return false;
+    IsWord = MISA->IsWord;
+  } else {
+    if constexpr (Read != Intrinsic::RISCVMachineIDRead)
+      if (CSRAccess != MachineCSRAccess::All)
+        return false;
+    const auto *Info = riscv::machineCSR<Read>(CSR.Offset, Img.Arch);
+    if (!Info)
+      return false;
+    IsWord = Info->IsWord;
+  }
   const auto Value = RISCVMachineCSRReader(static_cast<unsigned>(CSR.Offset));
   if (!Value)
     return false;
-  writeOutput(Op.Output, Info->IsWord ? uint32_t(*Value) : *Value);
+  writeOutput(Op.Output, IsWord ? uint32_t(*Value) : *Value);
   return true;
 }
 
