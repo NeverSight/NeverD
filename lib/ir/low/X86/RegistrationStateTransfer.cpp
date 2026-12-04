@@ -624,7 +624,12 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
           NoReturnEnd = Call->EndAddress;
       }
     if (!CallSP)
-      CallSP = transferControlFP(Before, After, Op, Facts, CallException);
+      if (auto ControlSP =
+              transferControlFP(Before, After, Op, Facts, CallException)) {
+        CallSP = *ControlSP;
+        // The checked call writes only its optional private output word.
+        CallPreservesImportBindings = true;
+      }
     if (!CallSP)
       if (auto StartupSP =
               transferStartupInfo(Before, After, Op, Facts, CallException)) {
