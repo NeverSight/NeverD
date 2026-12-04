@@ -1,9 +1,9 @@
 name: Compare complete MIPS patch commands across three authenticated fork revisions
 on:
   push:
-    branches: [codex/mips-vbr-release-commands]
+    branches: [codex/mips-fixed-kinds-release-cost]
     paths:
-      - .github/scripts/mips-vbr-command-cost/**
+      - .github/scripts/mips-fixed-kind-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
 permissions:
   contents: read
@@ -23,12 +23,12 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/mips-r25-command-cost
-            .github/scripts/mips-vbr-command-cost
+            .github/scripts/mips-fixed-kind-command-cost
             scripts
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/llvm-project
-          ref: 48409817a51ed2f7db2fb059054a8e7cb1c50364
+          ref: 69e6f27483eb01cf4abd99e8ae70bb13fa1fe217
           fetch-depth: 3
           path: toolchain-src
           persist-credentials: false
@@ -52,13 +52,13 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 47252993494
       - name: Build and unit-test the three exact source revisions
-        run: python3 -B .github/scripts/mips-vbr-command-cost/build.py
+        run: python3 -B .github/scripts/mips-fixed-kind-command-cost/build.py
       - name: Measure both patch modes and execute their ELF files
-        run: /usr/bin/python3 -B .github/scripts/mips-vbr-command-cost/measure.py
+        run: /usr/bin/python3 -B .github/scripts/mips-fixed-kind-command-cost/measure.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: mips-vbr-retained-command-results
+          name: mips-fixed-kind-command-results
           path: |
             results/
-            readers/*/bitstream-tests.xml
+            readers/*/ir-tests.xml
           if-no-files-found: error

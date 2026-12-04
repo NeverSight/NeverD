@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 
 ROOT = Path.cwd().resolve()
 FORK = ROOT / "toolchain-src"
@@ -12,7 +13,7 @@ BUILD = ROOT / "build-tools"
 REVISIONS = {
     "r25": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
     "r26": "57b005c9e6d71aaa757007f17d2c079dae269838",
-    "trial": "48409817a51ed2f7db2fb059054a8e7cb1c50364",
+    "trial": "69e6f27483eb01cf4abd99e8ae70bb13fa1fe217",
 }
 
 
@@ -46,19 +47,28 @@ def main():
         run("git", "checkout", "--quiet", "--detach", rev, cwd=FORK)
         assert not output("git", "status", "--porcelain", "--untracked-files=no", cwd=FORK)
         run("cmake", "-S", FORK / "llvm", "-B", BUILD, *opts)
-        run("cmake", "--build", BUILD, "--parallel", "4", "--target", "lld", "BitstreamTests")
+        run("cmake", "--build", BUILD, "--parallel", "4", "--target", "lld", "IRTests")
         folder = ROOT / "readers" / label
         folder.mkdir(parents=True)
-        unit = folder / "bitstream-tests.xml"
-        run(BUILD / "unittests/Bitstream/BitstreamTests", "--gtest_output=xml:" + str(unit))
+        unit = folder / "ir-tests.xml"
+        run(BUILD / "unittests/IR/IRTests", "--gtest_output=xml:" + str(unit))
+        report = ET.parse(unit).getroot()
+        assert int(report.attrib["tests"]) > 100 and int(report.attrib["failures"]) == 0
+        assert int(report.attrib["errors"]) == 0
+        added = [case for case in report.iter("testcase")
+                 if case.get("classname") == "MetadataKindTest" and case.get("name") == "FixedNamesAndContextLocalIDs"]
+        if label == "trial":
+            assert len(added) == 1 and added[0].get("result") == "completed"
+        else:
+            assert not added
         exe = folder / "ld.lld"
         shutil.copy2(BUILD / "bin/lld", exe)
         banner = output(exe, "--version")
         assert rev in banner and rev in (BUILD / "include/llvm/Support/VCSRevision.h").read_text()
         libs = {p.name: checksum(p) for p in (BUILD / "lib").glob("*.a")
-                if p.name in {"libLLVMBitReader.a", "libLLVMBitstreamReader.a", "libLLVMObject.a",
+                if p.name in {"libLLVMCore.a", "libLLVMBitReader.a", "libLLVMBitstreamReader.a", "libLLVMObject.a",
                               "libLLVMMipsCodeGen.a", "libLLVMLTO.a", "liblldELF.a"}}
-        assert len(libs) == 6
+        assert len(libs) == 7
         records[label] = dict(revision=rev, banner=banner, binary=checksum(exe), unit=checksum(unit), libs=libs)
         print(label, banner, flush=True)
     (ROOT / "readers/build.json").write_text(json.dumps(dict(options=opts, variants=records), indent=2) + "\n")
