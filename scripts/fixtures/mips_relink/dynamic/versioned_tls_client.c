@@ -1,10 +1,13 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdint.h>
 
 extern int calc(int);
 extern __thread int counter, old_counter;
 __asm__(".symver old_counter,counter@MIPS_1");
+extern __thread unsigned char scratch[65], old_scratch[17];
+__asm__(".symver old_scratch,scratch@MIPS_1");
 
 struct thread_check {
   void *library;
@@ -22,14 +25,32 @@ static int check_tls(void *library) {
          *old == 11 && *current == 19;
 }
 
+static int initialize_scratch(void *library, unsigned char value) {
+  unsigned char *old = dlvsym(library, "scratch", "MIPS_1");
+  unsigned char *current = dlvsym(library, "scratch", "MIPS_2");
+  if (!old || !current || old != old_scratch || current != scratch ||
+      old == current || dlsym(library, "scratch") != current ||
+      (uintptr_t)current % 64 || old[0] != 7 ||
+      old[sizeof old_scratch - 1] != 11)
+    return 0;
+  for (unsigned i = 0; i < sizeof scratch; ++i)
+    if (current[i])
+      return 0;
+  current[0] = value;
+  current[sizeof scratch - 1] = value + 1;
+  return 1;
+}
+
 static void *check_worker(void *arg) {
   struct thread_check *check = arg;
   if (check_tls(check->library) && &old_counter != check->main_old &&
-      &counter != check->main_current) {
+      &counter != check->main_current &&
+      initialize_scratch(check->library, 53)) {
     old_counter = 41;
     counter = 53;
     int *selected = dlsym(check->library, "counter");
-    check->passed = selected && *selected == 53 && old_counter == 41;
+    check->passed = selected && *selected == 53 && old_counter == 41 &&
+                    scratch[0] == 53 && scratch[sizeof scratch - 1] == 54;
   }
   return 0;
 }
@@ -40,7 +61,8 @@ int main(int argc, char **argv, char **environment) {
   if (argc != 1 || !argv || !environment)
     return 80;
   check.library = dlopen("libdual.so.1", RTLD_LAZY | RTLD_LOCAL);
-  if (!check.library || !check_tls(check.library))
+  if (!check.library || !check_tls(check.library) ||
+      !initialize_scratch(check.library, 71))
     return 81;
   check.main_old = &old_counter;
   check.main_current = &counter;
@@ -49,7 +71,8 @@ int main(int argc, char **argv, char **environment) {
   if (pthread_create(&worker, 0, check_worker, &check) ||
       pthread_join(worker, 0) || !check.passed)
     return 82;
-  if (old_counter != 71 || counter != 83 || dlclose(check.library))
+  if (old_counter != 71 || counter != 83 || scratch[0] != 71 ||
+      scratch[sizeof scratch - 1] != 72 || dlclose(check.library))
     return 83;
   return calc(1);
 }

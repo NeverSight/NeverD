@@ -460,7 +460,10 @@ On classic MIPS Release 2, the qualifier runs a glibc consumer linked against
 the original library for all six ABI and byte-order combinations. Its main
 thread and a worker compare direct TLS references with `dlsym` and `dlvsym`,
 write distinct values and check that each thread retains its own values
-after both relink modes, with lazy and immediate binding.
+after both relink modes, with lazy and immediate binding. The same consumer
+checks an initialized historical TLS array and a 64-byte-aligned default
+version in `.tbss`. Each thread checks all 65 zero-filled bytes before
+writing the first and last bytes.
 
 The interpreted-program qualifier links against glibc and a shared library
 that uses thread-local storage. It checks fixed-address executables and PIEs

@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 from check_mips_elf_relink import MODES, c_target_flags, digest, run, tools_in
@@ -86,6 +87,25 @@ def run_version_consumer(profile, library, expected, work):
             expected=expected, cwd=work)
 
 
+def check_versioned_tls_storage(readobj, library):
+    output = subprocess.check_output([readobj, "--elf-output-style=JSON", "--dyn-symbols",
+                                      "--program-headers", library], text=True, timeout=60)
+    elf, = json.loads(output)
+    symbols = (row["Symbol"] for row in elf["DynamicSymbols"])
+    exports = {s["Name"]["Name"]: s for s in symbols}
+    old, default = (exports.get(name) for name in ("scratch@MIPS_1", "scratch@@MIPS_2"))
+    for symbol, section, size in ((old, ".tdata", 17), (default, ".tbss", 65)):
+        if (symbol is None or symbol["Type"]["Name"] != "TLS" or
+                symbol["Section"]["Name"] != section or symbol["Size"] != size):
+            raise ValueError(f"{library} lacks the expected {size}-byte TLS export in {section}")
+    tls, = (row["ProgramHeader"] for row in elf["ProgramHeaders"]
+            if row["ProgramHeader"]["Type"]["Name"] == "PT_TLS")
+    if (old["Value"] + old["Size"] > tls["FileSize"] or tls["FileSize"] > default["Value"] or
+            default["Value"] + default["Size"] > tls["MemSize"] or
+            tls["Alignment"] < 64 or (tls["VirtualAddress"] + default["Value"]) % 64):
+        raise ValueError(f"{library} does not place the aligned default export in zero-filled TLS")
+
+
 def check_default_versions(profile, old, new, cli, work, sysroots=None):
     # Each alternative keeps the public names and both version definitions.
     for obj, tools, flags in (("base.o", old, ["-DDELTA=5"]), ("update.o", new, ["-DDELTA=9"]),
@@ -95,11 +115,12 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
                               ("tls-size.o", new, ["-DDELTA=9", "-DGROW_TLS"])):
         run([tools.clang, *c_target_flags(profile), "-ffunction-sections", *flags,
              "-c", SOURCES / "versioned.c", "-o", obj], cwd=work)
-    versions = "VERSION { MIPS_1 { }; MIPS_2 { global: hook; bias; counter; calc; local: *; } MIPS_1; }\n"
+    versions = "VERSION { MIPS_1 { }; MIPS_2 { global: hook; bias; counter; scratch; calc; local: *; } MIPS_1; }\n"
     for name, placement in (("base.ld", ".calc.base"), ("moved.ld", ".calc.update ALIGN(4096) + 16384")):
         (work / name).write_text(versions + f"SECTIONS {{ {placement} : {{ *(.text.calc) }} }} INSERT AFTER .text;\n")
     options = ["-shared", "--soname=libdual.so.1"]
     run([old.lld, *options, "-T", "base.ld", "-o", "original.so", "base.o"], cwd=work)
+    check_versioned_tls_storage(old.readobj, work / "original.so")
     if sysroots:
         build_version_consumer(profile, old, sysroots, work)
         run_version_consumer(profile, work / "original.so", 6, work)
@@ -116,6 +137,7 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
             run([*patch, "--mode=" + mode], cwd=work, error=error)
             if target.read_bytes() != (work / "reference.so").read_bytes():
                 raise ValueError(f"{profile.name} {mode} {obj} did not retain the version-compatible output")
+        check_versioned_tls_storage(new.readobj, target)
         if sysroots:
             run_version_consumer(profile, target, 10, work)
 
