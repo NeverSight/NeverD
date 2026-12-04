@@ -16,6 +16,7 @@
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
@@ -30,6 +31,19 @@ namespace {
 /// when the surrounding width is 8.
 bool takesBitCounts(llvm::StringRef F) {
   return F == "zext" || F == "sext" || F == "trunc" || F == "extract";
+}
+
+// Convert eight lexer-validated ASCII digits. In each byte, bit 6 is set
+// for A-F and a-f, whose low four bits are nine below the digit value.
+uint32_t readEightHexDigits(const char *Digits) {
+  const uint64_t Bytes = llvm::support::endian::read64be(Digits);
+  const uint64_t Letters = (Bytes >> 6) & UINT64_C(0x0101010101010101);
+  const uint64_t Nibbles = (Bytes & UINT64_C(0x0f0f0f0f0f0f0f0f)) + 9 * Letters;
+  // Pack pairs of nibbles, then pairs of bytes and finally two halfwords.
+  const uint64_t Pairs =
+      (Nibbles | (Nibbles >> 4)) & UINT64_C(0x00ff00ff00ff00ff);
+  const uint64_t Quads = (Pairs | (Pairs >> 8)) & UINT64_C(0x0000ffff0000ffff);
+  return static_cast<uint32_t>(Quads | (Quads >> 16));
 }
 
 SymRef literalValue(SymContext &Ctx, const Token &N, uint32_t W) {
@@ -71,8 +85,13 @@ SymRef literalValue(SymContext &Ctx, const Token &N, uint32_t W) {
   auto TakeWord = [&]() {
     const auto Tail = Digits.take_back(PerWord);
     uint64_t Word = 0;
-    for (char D : Tail)
-      Word = (Word << DigitBits) | llvm::hexDigitValue(D);
+    if (DigitBits == 4 && Tail.size() == 16) {
+      Word = (uint64_t(readEightHexDigits(Tail.data())) << 32) |
+             readEightHexDigits(Tail.data() + 8);
+    } else {
+      for (char D : Tail)
+        Word = (Word << DigitBits) | llvm::hexDigitValue(D);
+    }
     Digits = Digits.drop_back(Tail.size());
     return Word;
   };
