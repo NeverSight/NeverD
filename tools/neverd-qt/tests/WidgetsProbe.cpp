@@ -135,6 +135,31 @@ private:
            return session_.loaded() && disassembly()->currentItem() &&
                   functions() && functions()->model().total() > 0;
          }});
+    if (!captureDirectory_.isEmpty()) {
+      stages_.push_back({"selected-function",
+                         [this] {
+                           auto *view = functions()->table();
+                           view->setCurrentIndex(view->model()->index(0, 0));
+                         },
+                         [this] {
+                           return capture("selected-function",
+                                          functions()->table());
+                         }});
+      stages_.push_back({"selected-command",
+                         [this] {
+                           focusListing();
+                           action(ActionId::OptionsPalette)->trigger();
+                         },
+                         [this] {
+                           auto *dialog =
+                               window_.findChild<QDialog *>("commandPalette");
+                           if (!dialog || !dialog->isVisible())
+                             return false;
+                           capture("selected-command", dialog);
+                           dialog->reject();
+                           return true;
+                         }});
+    }
     stages_.push_back(
         {"functions",
          [this] {

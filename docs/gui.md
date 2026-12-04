@@ -1870,7 +1870,9 @@ desktop's light or dark mode and switches to the high contrast theme of the
 same brightness while Windows runs a High Contrast theme or macOS has Increase
 Contrast on, as Visual Studio Code's `window.autoDetectColorScheme` and
 `window.autoDetectHighContrast` do. The high contrast themes outline the
-selected or hovered item where the others fill it.
+selected or hovered item where the others fill it. In the standard light and
+dark themes, selected commands and function rows, checked buttons and primary
+actions use sRGB `#307E9F` with white text.
 
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
 functions and strings queries. **Import queries…** adds query definitions from

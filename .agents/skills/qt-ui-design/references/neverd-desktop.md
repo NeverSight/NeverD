@@ -42,15 +42,16 @@ states").
 | `Text`, `SecondaryText`, `DisabledText` | `#CCCCCC`, `#9D9D9D`, `#6E6E6E` | `#3B3B3B`, `#717171`, `#A0A0A0` | Text that acts, text that describes, text that cannot act |
 | `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state; a selected tab's top line (`TabActiveBorder`) repeats it |
 | `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames and a focused field's outline |
-| `ListSelection`, `MenuSelection` | `#04395E` | `#0060C0` | Selected rows and highlighted menu items, under white text |
-| `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window; a checked box (`CheckboxChecked`) has the same blue |
+| `Highlight`, `ListSelection`, `MenuSelection` | `#307E9F` | `#307E9F` | Selected rows and highlighted menu items, under white text |
+| `ButtonPrimary`, hover `ButtonPrimaryHover` | `#307E9F`, `#296E8C` | `#307E9F`, `#296E8C` | The one main button of a window; a checked box (`CheckboxChecked`) has the same blue |
 | `Button`, hover `ButtonHover` | `#3A3D41`, `#45494E` | `#E7E7E7`, `#CCCCCC` | Every other push button |
-| `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
+| `ToolBarHover`, `ToolButtonPressed` | `#3C3C3C`, `#45494E` | `#E1E1E1`, `#D4D4D4` | A tool button under the pointer or holding a menu open |
+| `ToolButtonChecked`, `ToolButtonCheckedText` | `#307E9F`, white | `#307E9F`, white | A selected mode or toggle |
 | `Input`, `InputBorder` | `#3C3C3C`, `#3C3C3C` | `#FFFFFF`, `#CECECE` | Fields |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Controls that cannot act ("Control states") |
 
-The accent, the main button, keyboard focus and selection are four roles;
-keep them apart. A new color is a new role with values for all four themes,
+The accent, main button, keyboard focus and selection have separate roles.
+The standard themes share a fill for main actions and selections. A new color is a new role with values for all four themes,
 read by the style sheet as `${Role}` and by paint code by its name, never as a
 literal.
 
@@ -474,18 +475,13 @@ rules below do, not from taste.
   behind gray text read as an enabled button that had broken.
 - A checked tool button that cannot act keeps that plate in place of its
   fill; a toggle whose glyph shows its state keeps neither.
-- A tool button that is on, pressed or holding its menu open fills with a
-  neutral gray a step beyond the hover gray (`ToolButtonChecked`: `#45494E`
-  under white in Dark+, 1.69:1 on the window beside the hover gray's 1.39:1,
-  label 9.1:1; `#D4D4D4` under `#3B3B3B` in Light+, 1.34:1 beside 1.18:1,
-  label 7.6:1). On 2026-12-02 the user found the selection blue it had
-  (`#04395E`, `#0060C0`, under white) too ugly behind the pseudocode window's
-  Fast toggle and under the open Optimization menu, and asked for the best.
-  Candidates rendered in the window in both themes: the hover gray itself is
-  the selector's gray, so an active Fast read as a second drop-down; a 20%
-  accent tint was still blue; `#C8C8C8` in Light+ looked dull. The high
-  contrast themes keep Visual Studio Code's `actionBar.toggledBackground`.
-  `AppearanceTests::aToolButtonThatIsOnTakesAQuietGray` holds the rule.
+- A selected tool or push button uses the same sRGB fill as a selected
+  command or function row, `#307E9F` under white in the standard themes.
+  White text has 4.55:1 contrast. Keep a selected row’s shortcut and metadata
+  at full opacity. A momentary press or open menu uses `ToolButtonPressed`;
+  a glyph-only toggle continues to show its state in its icon. High contrast
+  themes use their own colors and outlines. Check the selected fill on
+  rendered controls after the pointer moves away.
 - Do not show commands that cannot apply yet as a block of disabled buttons.
   Hide by mode, disable by selection, as the Windows guidelines put it:
   Binary comparison's eleven commands on a pair appear with the first

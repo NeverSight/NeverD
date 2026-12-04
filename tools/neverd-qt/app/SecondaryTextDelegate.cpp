@@ -48,7 +48,8 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   QColor color = item.palette.color(item.state & QStyle::State_Selected
                                         ? QPalette::HighlightedText
                                         : QPalette::Text);
-  color.setAlphaF(SecondaryOpacity);
+  if (!(item.state & QStyle::State_Selected))
+    color.setAlphaF(SecondaryOpacity);
   painter->save();
   painter->setFont(font);
   painter->setPen(color);
