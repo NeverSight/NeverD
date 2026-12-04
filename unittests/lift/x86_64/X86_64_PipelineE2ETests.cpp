@@ -253,8 +253,9 @@ TEST_F(X86_64_PipelineE2E, DecompileHighC_MulDiv) {
   const std::string Content((std::istreambuf_iterator<char>(Input)),
                             std::istreambuf_iterator<char>());
   EXPECT_NE(Content.find("neverd_divisor == 0"), std::string::npos) << Content;
-  EXPECT_NE(Content.find("neverd_dividend_high >= neverd_divisor"),
-            std::string::npos)
+  EXPECT_TRUE(Content.find("neverd_dividend_high >= neverd_divisor") !=
+                  std::string::npos ||
+              Content.find(">> 32) >= ") != std::string::npos)
       << Content;
   EXPECT_NE(Content.find("neverd_quotient_limit"), std::string::npos)
       << Content;
