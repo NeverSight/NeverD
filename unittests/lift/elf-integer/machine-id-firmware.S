@@ -15,6 +15,14 @@
 #define SZREG 4
 #endif
 
+// Distinct halves make a selector mix-up observable in the rebuilt leaves.
+.macro seed_counter csr,value
+  li t0, \value
+  csrw \csr, t0
+  csrr t1, \csr
+  bne t0, t1, fail
+.endm
+
 .section .text.boot,"ax"
 .globl _start
 _start:
@@ -23,6 +31,17 @@ _start:
   li sp, 0x80400000
   la t0, trap
   csrw mtvec, t0
+  // Freeze both counters so the hardware oracle and each leaf see one value.
+  csrsi mcountinhibit, 5
+#if __riscv_xlen == 64
+  seed_counter mcycle, 0xfedcba9880000071
+  seed_counter minstret, 0x8123456723456789
+#else
+  seed_counter mcycleh, 0xfedcba98
+  seed_counter minstreth, 0x81234567
+  seed_counter mcycle, 0x80000071
+  seed_counter minstret, 0x23456789
+#endif
   .irp csr, MACHINE_CSRS
   csrr s0, \csr
   .irp form, csrrs,csrrc,csrrsi,csrrci
@@ -35,6 +54,9 @@ _start:
   csrw pmpaddr0, t0
   li t0, 0x0f
   csrw pmpcfg0, t0
+  // Permit the user counter shadows. The machine selectors must still trap.
+  csrsi mcounteren, 5
+  csrsi scounteren, 5
   la t0, user_checks
   csrw mepc, t0
   li t0, 0x1800
@@ -44,6 +66,12 @@ _start:
   mret
 
 user_checks:
+  csrr t0, cycle
+  csrr t0, instret
+#if __riscv_xlen == 32
+  csrr t0, cycleh
+  csrr t0, instreth
+#endif
   .irp csr, MACHINE_CSRS
   .irp form, csrrs,csrrc,csrrsi,csrrci
   call discard_\csr\()_\form

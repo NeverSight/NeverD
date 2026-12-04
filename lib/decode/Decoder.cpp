@@ -394,15 +394,16 @@ LLVM_ATTRIBUTE_NOINLINE bool historicalMIPSWordAvailable(const uint8_t *Bytes,
 } // namespace
 
 LLVM_ATTRIBUTE_ALWAYS_INLINE bool
-Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
-  if (isRISCV(TargetArch)) {
+Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr,
+                             Arch A) {
+  if (isRISCV(A)) {
     const unsigned Alignment = RISCV.hasCompressed() ? 2 : 4;
     if ((Addr & (Alignment - 1)) || Len < 2 ||
         (!RISCV.hasCompressed() && (Bytes[0] & 3) != 3) ||
-        (isRISCV32(TargetArch) && Addr > UINT32_MAX))
+        (isRISCV32(A) && Addr > UINT32_MAX))
       return false;
-  } else if (isPowerPC(TargetArch) &&
-             ((Addr & 3) || (!isPowerPC64(TargetArch) && Addr > UINT32_MAX))) {
+  } else if (isPowerPC(A) &&
+             ((Addr & 3) || (!isPowerPC64(A) && Addr > UINT32_MAX))) {
     return false;
   }
   InsnBuf->illegal = false;
@@ -412,9 +413,8 @@ Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
   const bool Decoded =
       X86 && Text ? X86_disasmIterText(Handle, &Code, &Remaining, &PC, InsnBuf)
                   : cs_disasm_iter(Handle, &Code, &Remaining, &PC, InsnBuf);
-  if (Decoded && InsnBuf->size == ppc::prefix::InstructionBytes &&
-      isPowerPC(TargetArch))
-    return isPowerPC64(TargetArch) && ppc::prefix::fitsFetchBlock(Addr);
+  if (Decoded && InsnBuf->size == ppc::prefix::InstructionBytes && isPowerPC(A))
+    return isPowerPC64(A) && ppc::prefix::fitsFetchBlock(Addr);
   return Decoded || (X86 && (decodePrefixedX86Fence(Bytes, Len, Addr) ||
                              decodeX86MpxFallback(Bytes, Len, Addr)));
 }
@@ -501,10 +501,23 @@ int Decoder::decodeOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                        DecodedInsn &Out) {
   if (MIPS)
     return decodeMIPSOne(Bytes, Len, Addr, Out);
-  if (!beginDecode(Out) || !Handle || !InsnBuf)
+  return decodePhysicalOne<false>(Bytes, Len, Addr, Out);
+}
+
+// An x64 lift has already selected its target. Use that target for physical
+// decoding and retry the faulting instruction only after a failed decode.
+template <bool X64Lift>
+int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
+                               DecodedInsn &Out) {
+  const Arch A = X64Lift ? Arch::X64 : TargetArch;
+  if (!beginDecode(Out) || !Handle || !InsnBuf ||
+      !decodeOtherPhysical(Bytes, Len, Addr, A)) {
+    if constexpr (X64Lift) {
+      if (Bytes && InsnBuf)
+        return decodeX64LockedUD0ForLift(Bytes, Len, Addr, Out);
+    }
     return 0;
-  if (!decodeOtherPhysical(Bytes, Len, Addr))
-    return 0;
+  }
 
   fixupDecodedInsn(InsnBuf);
 
@@ -512,9 +525,9 @@ int Decoder::decodeOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   Out.Size = static_cast<uint16_t>(InsnBuf->size);
   Out.Id = InsnBuf->id;
   Out.Raw = InsnBuf;
-  if (TargetArch == Arch::X64 && Out.Id == X86_INS_UD0)
+  if (A == Arch::X64 && Out.Id == X86_INS_UD0)
     recordX64UD0Tail(Bytes, Len, Out);
-  if (AArch64)
+  if (!X64Lift && AArch64)
     recordAArch64Decode(Bytes, Len, Out, Detail && Text, true);
   // The lift path and CFG classification read the mnemonic (when they need it
   // at all, e.g. x86 push/pop/VCMP width, ARM push/pop, NEON lane) directly
@@ -530,11 +543,9 @@ int Decoder::decodeOneForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
     return decodeMIPSOne(Bytes, Len, Addr, Out);
   if (AArch64)
     return decodeAArch64ForLift(Bytes, Len, Addr, Out);
-  const int Size = decodeOne(Bytes, Len, Addr, Out);
-  if (Size || TargetArch != Arch::X64 || !Bytes || !InsnBuf)
-    return Size;
-
-  return decodeX64LockedUD0ForLift(Bytes, Len, Addr, Out);
+  if (TargetArch == Arch::X64)
+    return decodePhysicalOne<true>(Bytes, Len, Addr, Out);
+  return decodePhysicalOne<false>(Bytes, Len, Addr, Out);
 }
 
 int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
@@ -543,7 +554,7 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
     return decodeMIPSOne(Bytes, Len, Addr, Out);
   if (!beginDecode(Out) || !Handle || !InsnBuf)
     return 0;
-  if (!decodeOtherPhysical(Bytes, Len, Addr))
+  if (!decodeOtherPhysical(Bytes, Len, Addr, TargetArch))
     return 0;
 
   if (X86)

@@ -1418,8 +1418,10 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
       }
       for (const auto &ID : cycle_fixture::MachineCSRs)
         for (uint32_t Form : cycle_fixture::ReadFormBits) {
-          Check(ID.Word | Form, C.Zicsr || C.Zicntr || C.Zihpm);
-          Check(ID.Discard | Form, C.Zicsr || C.Zicntr || C.Zihpm);
+          const bool Available = (C.Zicsr || C.Zicntr || C.Zihpm) &&
+                                 (!ID.RV32Only || isRISCV32(A));
+          Check(ID.Word | Form, Available);
+          Check(ID.Discard | Form, Available);
         }
       for (const auto &Update : cycle_fixture::MISAUpdates)
         Check(Update.Word, C.Zicsr || C.Zicntr || C.Zihpm);
