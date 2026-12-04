@@ -42,6 +42,7 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -395,10 +396,13 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
     Result = B < sizeof(A) * 8 ? A >> B : 0;
     break;
   case NdOp::INT_ASHR: {
-    const unsigned Width =
-        Op.Inputs[0].Size ? unsigned(Op.Inputs[0].Size) * 8 : 64;
-    Result = shiftInteger(Op.Opcode, llvm::APInt(Width, A), llvm::APInt(64, B))
-                 .getZExtValue();
+    const unsigned Width = LHS.Size ? LHS.Size * kBitsPerByte
+                                    : std::numeric_limits<uint64_t>::digits;
+    const unsigned Amount =
+        static_cast<unsigned>(std::min<uint64_t>(B, Width - 1));
+    // A wider output receives the zero-extended input-width bit pattern.
+    Result = static_cast<uint64_t>(llvm::SignExtend64(A, Width) >> Amount) &
+             llvm::maskTrailingOnes<uint64_t>(Width);
     break;
   }
   case NdOp::INT_DIV:

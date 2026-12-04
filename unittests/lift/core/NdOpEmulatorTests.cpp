@@ -129,34 +129,43 @@ TEST_F(NdOpEmulatorTest, PureScalarOpsCheckAddressSpaceBeforeWriting) {
   }
 }
 
-TEST_F(NdOpEmulatorTest, LogicalShiftsUseInputWidthBeforeOutputWidth) {
+TEST_F(NdOpEmulatorTest, IntegerShiftsUseInputWidthBeforeOutputWidth) {
   constexpr uint64_t Input = UINT64_C(0x9badf00dcafeba93);
   NdOpEmulator Emu(Img);
   Emu.setStrictMode(true);
-  Emu.setRegister(0x70, Input);
-  for (uint16_t SourceBytes = 0; SourceBytes <= sizeof(Input); ++SourceBytes) {
-    const unsigned Bits = SourceBytes ? SourceBytes * 8 : 64;
-    const llvm::APInt Value(Bits, Input);
-    const std::array<uint64_t, 9> Counts = {
-        0, 1, Bits - 1, Bits, Bits + 1, 63, 64, 65, UINT64_MAX};
-    for (uint16_t DestBytes = 1; DestBytes <= sizeof(Input); ++DestBytes)
-      for (const uint64_t Count : Counts)
-        for (NdOp Opcode : {NdOp::INT_LEFT, NdOp::INT_RIGHT}) {
-          SCOPED_TRACE(::testing::Message()
-                       << unsigned(Opcode) << "/" << SourceBytes << "/"
-                       << DestBytes << "/" << Count);
-          LowOp Op;
-          Op.Opcode = Opcode;
-          Op.Output = NdVar::tmp(0x80, DestBytes);
-          Op.addInput(NdVar::reg(0x70, SourceBytes));
-          Op.addInput(NdVar::scalar(Count, sizeof(Count)));
-          ASSERT_TRUE(Emu.step(Op));
-          const unsigned Amount = std::min<uint64_t>(Count, Bits);
-          const auto Expected =
-              Opcode == NdOp::INT_LEFT ? Value.shl(Amount) : Value.lshr(Amount);
-          EXPECT_EQ(Emu.getRegister(Op.Output.Offset),
-                    Expected.zextOrTrunc(DestBytes * 8).getZExtValue());
-        }
+  for (const uint64_t Word : {Input, ~Input}) {
+    Emu.setRegister(0x70, Word);
+    for (uint16_t SourceBytes = 0; SourceBytes <= sizeof(Input);
+         ++SourceBytes) {
+      const unsigned Bits = SourceBytes ? SourceBytes * 8 : 64;
+      const llvm::APInt Value(Bits, Word);
+      const std::array<uint64_t, 9> Counts = {
+          0, 1, Bits - 1, Bits, Bits + 1, 63, 64, 65, UINT64_MAX};
+      for (uint16_t DestBytes = 1; DestBytes <= sizeof(Input); ++DestBytes)
+        for (const uint64_t Count : Counts)
+          for (NdOp Opcode :
+               {NdOp::INT_LEFT, NdOp::INT_RIGHT, NdOp::INT_ASHR}) {
+            SCOPED_TRACE(::testing::Message()
+                         << unsigned(Opcode) << "/" << SourceBytes << "/"
+                         << DestBytes << "/" << Count);
+            LowOp Op;
+            Op.Opcode = Opcode;
+            Op.Output = NdVar::tmp(0x80, DestBytes);
+            Op.addInput(NdVar::reg(0x70, SourceBytes));
+            Op.addInput(NdVar::scalar(Count, sizeof(Count)));
+            ASSERT_TRUE(Emu.step(Op));
+            const unsigned Amount = std::min<uint64_t>(Count, Bits);
+            llvm::APInt Expected = Value;
+            if (Opcode == NdOp::INT_LEFT)
+              Expected <<= Amount;
+            else if (Opcode == NdOp::INT_RIGHT)
+              Expected.lshrInPlace(Amount);
+            else
+              Expected.ashrInPlace(Amount);
+            EXPECT_EQ(Emu.getRegister(Op.Output.Offset),
+                      Expected.zextOrTrunc(DestBytes * 8).getZExtValue());
+          }
+    }
   }
 }
 
