@@ -555,6 +555,16 @@ MCP_TEST(GraphToolsTakeNamesAndWaypoints) {
               Session.Calls.back().Payload ==
                   Json{{"root", "connect"}, {"direction", "callers"}},
           "a tree of callers");
+  call(Service, "list_call_tree", {{"address", "0x10"}});
+  require(Session.Calls.back().Payload ==
+              Json{{"root", "0x10"}, {"direction", "callees"}},
+          "address selects the same tree root");
+  for (const auto &Args :
+       {Json::object(), Json{{"address", "0x10"}, {"function", "other"}}})
+    require(rpcError(Service, request("tools/call", {{"name", "list_call_tree"},
+                                                     {"arguments", Args}})) ==
+                -32602,
+            "the call tree takes exactly one root");
   for (const auto &Arguments :
        {Json{{"from", "main"}, {"to", ""}},
         Json{{"from", "main"}, {"to", "x"}, {"via", "y"}},

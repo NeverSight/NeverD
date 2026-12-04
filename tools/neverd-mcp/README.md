@@ -54,6 +54,7 @@ field in a run of pointers to known strings or function entries. Loader-backed
 pointers retain kind `offset`. These candidates are used for navigation.
 Wherever a tool takes an `address`, a name the workbench
 shows, an import's name or a label also works; it is resolved first.
+`list_call_tree` takes its root in either `address` or `function`.
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)
 it left out; `prelude: true` returns them too. C and LLVM-C read in a lossless
