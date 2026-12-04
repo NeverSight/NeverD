@@ -64,9 +64,9 @@ Les autres cibles ont chacune leur propre guide :
 
 | Cible | Périmètre | Guide |
 |-------|-----------|-------|
-| **MIPS** ELF | Désassemblage, reconstruction du CFG, sortie C et LLVM. Les fonctions admises se recompilent en ELF relogeable, et `neverd patch --relink` reconstruit des exécutables à adresse fixe, des PIE et des bibliothèques partagées. | [MIPS (anglais)](../mips.md) |
-| **RISC-V** ELF | Expérimental. RV32 (ILP32, ILP32D) et RV64 (LP64, LP64D) little-endian avec les extensions M, A, C et certaines fonctions Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm et Zicsr. | [RISC-V et PowerPC (anglais)](../riscv-powerpc.md) |
-| **PowerPC** ELF | Expérimental. PPC32 System V et PPC64 ELFv1 / ELFv2, big-endian et little-endian : un sous-ensemble d’instructions entières scalaires, les instructions préfixées POWER10 et une partie de VMX. | [RISC-V et PowerPC (anglais)](../riscv-powerpc.md) |
+| **MIPS** ELF | Désassemblage, reconstruction du CFG, sortie C et LLVM. Les fonctions admises se recompilent en ELF relogeable, et `neverd patch --relink` reconstruit des exécutables à adresse fixe, des PIE et des bibliothèques partagées. | [MIPS](mips.md) |
+| **RISC-V** ELF | Expérimental. RV32 (ILP32, ILP32D) et RV64 (LP64, LP64D) little-endian avec les extensions M, A, C et certaines fonctions Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm et Zicsr. | [RISC-V et PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | Expérimental. PPC32 System V et PPC64 ELFv1 / ELFv2, big-endian et little-endian : un sous-ensemble d’instructions entières scalaires, les instructions préfixées POWER10 et une partie de VMX. | [RISC-V et PowerPC](riscv-powerpc.md) |
 | **EVM** | Les 150 opcodes attribués jusqu’à Fusaka → LLVM `i256`, C23 `_BitInt(256)` et Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programmes ELF v0–v4 → LLVM, C11 portable et Rust sûr. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` expérimental : APK, DEX et smali → Java ; IPA, `.app` et Mach-O → C, Objective-C et Swift ; rapports JSON. | [Présentation](mobile.md), [Android](android.md), [iOS](ios.md) |

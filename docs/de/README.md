@@ -25,7 +25,7 @@ Englische Anleitungen liegen direkt unter `docs/`. Übersetzungen sind in `ar/`,
 | [ASAR-Extraktionsprofil (Englisch)](../web-asar-profile.md) | Zuordnung interner und externer Erfassungen, Integritätszustände, Nutzer der Archiveinträge und native Unicode-Abhängigkeit |
 | [Electron-Evidenzprofil (Englisch)](../web-electron-profile.md) | Erfasste Einstiegspfade, Manifest- und Quellumfang, Fenster- und Bridge-Evidenz sowie mögliche IPC-Kanäle |
 | [HTML-Quellprofil (Englisch)](../web-html-profile.md) | Begrenztes C++-Skriptinventar, erfasste lokale Referenzen und ursprüngliche Inline-Quellanker |
-| [MIPS-Analyse (Englisch)](../mips.md) | MIPS32/64-ELF-Profile, Delay-Slots, Ganzzahl-ABI, Validierung und TP-Link-Firmware-Beispiel |
+| [MIPS-Analyse](mips.md) | MIPS32/64-ELF-Profile, Delay-Slots, Ganzzahl-ABI, Validierung und TP-Link-Firmware-Beispiel |
 | [Tests](testing.md) | Testsuiten, generierte Fixtures, Unicorn-Roundtrips und inkrementelle Befehle |
 | [Desktop-Arbeitsplatz (Englisch)](../gui.md) | Klassische Disassembler-Aufteilung, separater Worker, Projektdatenbanken, Lokalisierung und MCP-Verbindungen |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | Projektgespräche, Modellprotokolle, delegierte Analyse, portable Erinnerungen und GUI-Chat-Plugin |

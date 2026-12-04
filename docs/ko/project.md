@@ -64,9 +64,9 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 
 | 타깃 | 범위 | 가이드 |
 |------|------|--------|
-| **MIPS** ELF | 디스어셈블, CFG 복원, C 및 LLVM 출력을 지원합니다. 허용 기준을 통과한 함수는 재배치 가능 ELF로 다시 컴파일되며, `neverd patch --relink` 명령으로 고정 주소 실행 파일, PIE, 공유 라이브러리를 다시 빌드할 수 있습니다. | [MIPS(영문)](../mips.md) |
-| **RISC-V** ELF | 실험적. 리틀 엔디언 RV32(ILP32, ILP32D)와 RV64(LP64, LP64D)를 지원하며, M, A, C 확장과 Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm, Zicsr 기능 중 일부를 다룹니다. | [RISC-V와 PowerPC(영문)](../riscv-powerpc.md) |
-| **PowerPC** ELF | 실험적. PPC32 System V와 PPC64 ELFv1 / ELFv2를 빅 엔디언과 리틀 엔디언 모두 지원합니다. 스칼라 정수 하위 집합, POWER10 접두 명령어, VMX 일부를 다룹니다. | [RISC-V와 PowerPC(영문)](../riscv-powerpc.md) |
+| **MIPS** ELF | 디스어셈블, CFG 복원, C 및 LLVM 출력을 지원합니다. 허용 기준을 통과한 함수는 재배치 가능 ELF로 다시 컴파일되며, `neverd patch --relink` 명령으로 고정 주소 실행 파일, PIE, 공유 라이브러리를 다시 빌드할 수 있습니다. | [MIPS](mips.md) |
+| **RISC-V** ELF | 실험적. 리틀 엔디언 RV32(ILP32, ILP32D)와 RV64(LP64, LP64D)를 지원하며, M, A, C 확장과 Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm, Zicsr 기능 중 일부를 다룹니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | 실험적. PPC32 System V와 PPC64 ELFv1 / ELFv2를 빅 엔디언과 리틀 엔디언 모두 지원합니다. 스칼라 정수 하위 집합, POWER10 접두 명령어, VMX 일부를 다룹니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
 | **EVM** | Fusaka까지 할당된 150개 옵코드 전체 → LLVM `i256`, C23 `_BitInt(256)`, Solidity. | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 프로그램 → LLVM, 이식 가능한 C11, 안전한 Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | 실험적인 `neverd mobile`: APK·DEX·smali → Java, IPA·`.app`·Mach-O → C·Objective-C·Swift, JSON 보고서. | [개요](mobile.md), [Android](android.md), [iOS](ios.md) |

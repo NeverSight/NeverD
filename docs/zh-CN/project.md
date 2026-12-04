@@ -64,9 +64,9 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 
 | 目标 | 范围 | 指南 |
 |------|------|------|
-| **MIPS** ELF | 反汇编、CFG 恢复，输出 C 和 LLVM。通过准入检查的函数可重新编译为可重定位 ELF，`neverd patch --relink` 可重建固定地址可执行文件、PIE 和共享库。 | [MIPS（英文）](../mips.md) |
-| **RISC-V** ELF | 实验性。小端 RV32（ILP32、ILP32D）与 RV64（LP64、LP64D），支持 M、A、C 扩展及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 和 Zicsr 特性。 | [RISC-V 与 PowerPC（英文）](../riscv-powerpc.md) |
-| **PowerPC** ELF | 实验性。PPC32 System V 与 PPC64 ELFv1 / ELFv2，大小端均支持：标量整数子集、POWER10 前缀指令以及部分 VMX。 | [RISC-V 与 PowerPC（英文）](../riscv-powerpc.md) |
+| **MIPS** ELF | 反汇编、CFG 恢复，输出 C 和 LLVM。通过准入检查的函数可重新编译为可重定位 ELF，`neverd patch --relink` 可重建固定地址可执行文件、PIE 和共享库。 | [MIPS](mips.md) |
+| **RISC-V** ELF | 实验性。小端 RV32（ILP32、ILP32D）与 RV64（LP64、LP64D），支持 M、A、C 扩展及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 和 Zicsr 特性。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | 实验性。PPC32 System V 与 PPC64 ELFv1 / ELFv2，大小端均支持：标量整数子集、POWER10 前缀指令以及部分 VMX。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
 | **EVM** | 截至 Fusaka 的全部 150 个已分配操作码 → LLVM `i256`、C23 `_BitInt(256)` 和 Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 程序 → LLVM、可移植 C11 和安全的 Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 实验性的 `neverd mobile`：APK、DEX 和 smali → Java；IPA、`.app` 和 Mach-O → C、Objective-C 和 Swift；JSON 报告。 | [概览](mobile.md)、[Android](android.md)、[iOS](ios.md) |
