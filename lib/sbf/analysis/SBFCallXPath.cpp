@@ -10,12 +10,35 @@
 #include "neverd/sbf/runtime/SBFSemantics.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <algorithm>
+#include <array>
 
 namespace neverd::sbf {
+namespace {
 
-llvm::Expected<std::optional<size_t>>
-proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots) {
-  RegisterState State{};
+llvm::Expected<std::optional<size_t>> replayPath(const SBFProgram &Program,
+                                                 llvm::ArrayRef<unsigned> Slots,
+                                                 MachineState &State,
+                                                 bool AcrossCalls) {
+  struct Caller {
+    size_t ReturnSlot;
+    std::array<RegisterValue, kCalleeSavedRegisterCount + 1> Saved;
+  };
+  llvm::SmallVector<Caller, 4> Callers;
+  auto ForgetFrame = [&] {
+    const uint64_t Size = Program.Config.StackFrameSize;
+    const auto Base = memoryAddress(State[kFramePointerRegister],
+                                    -static_cast<int64_t>(Size));
+    if (!Base || versionHasFeature(Program.Low.TheVersion,
+                                   VersionFeature::ManualStackFrames)) {
+      State.Scratch.clear();
+      return;
+    }
+    State.Scratch.Memory.clear();
+    State.Scratch.Values.invalidate(*Base, Size);
+  };
   for (size_t Step = 0; Step < Slots.size(); ++Step) {
     const size_t Slot = Slots[Step];
     const auto &Instructions = Program.Med.Instructions;
@@ -37,14 +60,64 @@ proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots) {
       return rawCallXTargetSlot(Value.Value, Program.Low.TextAddress,
                                 Program.Low.Instructions.size());
     }
-    // A path consists of consecutive instructions in this frame. It cannot
-    // omit another guest's execution or assume a host call returns.
-    if (It->Call != CallKind::None || It->Op == Operation::Exit)
+    if (!AcrossCalls &&
+        (It->Call != CallKind::None || It->Op == Operation::Exit))
       return llvm::createStringError("intermediate call or return at slot %zu",
                                      Slot);
 
     const size_t Next = Slots[Step + 1];
     const size_t Fallthrough = Slot + It->SlotWidth;
+    if (It->Op == Operation::Exit) {
+      if (Callers.empty() || Callers.back().ReturnSlot != Next)
+        return llvm::createStringError("unmatched return at slot %zu", Slot);
+      ForgetFrame();
+      llvm::copy(Callers.back().Saved,
+                 State.Registers.begin() + kFirstCalleeSavedRegister);
+      Callers.pop_back();
+      continue;
+    }
+    if (It->Call != CallKind::None) {
+      std::optional<size_t> Target = It->CallTarget;
+      if (It->Op == Operation::CallX) {
+        const auto &Callee = State[It->CallRegister];
+        Target = Callee.ValueKind == RegisterValue::Kind::Constant
+                     ? rawCallXTargetSlot(Callee.Value, Program.Low.TextAddress,
+                                          Program.Low.Instructions.size())
+                     : std::nullopt;
+      }
+      if (Next == Fallthrough) {
+        if (Target == Fallthrough)
+          return llvm::createStringError("ambiguous call edge at slot %zu",
+                                         Slot);
+        if (It->Call != CallKind::Internal && It->Call != CallKind::Indirect &&
+            It->Call != CallKind::Syscall)
+          return llvm::createStringError("unresolved call at slot %zu", Slot);
+        // The contract supplies a normal return. The shared transfer applies
+        // the appropriate clobbers and retains only certified scratch facts.
+        applyTransfer(*It, State, Program.ExecutableImage,
+                      ScratchLoadPolicy::ProvenValues);
+      } else {
+        if (!Target || Next != *Target ||
+            (It->Call != CallKind::Internal && It->Call != CallKind::Indirect))
+          return llvm::createStringError("unproven call edge at slot %zu",
+                                         Slot);
+        if (Callers.size() + 1 >= Program.Config.MaxCallDepth)
+          return llvm::createStringError(
+              "route exceeds the VM call depth at slot %zu", Slot);
+        Caller &Frame = Callers.emplace_back();
+        Frame.ReturnSlot = Fallthrough;
+        std::copy(State.Registers.begin() + kFirstCalleeSavedRegister,
+                  State.Registers.end(), Frame.Saved.begin());
+        // Legacy dispatch may perform a host operation before guest entry.
+        if (It->Dispatch == CallDispatchPolicy::LegacyRuntimeThenFunction &&
+            Program.isSyscallRegistered(static_cast<uint32_t>(It->Immediate)))
+          State = {};
+        State.Registers[kReturnRegister] = {};
+        pushAbstractFrame(State.Registers, Program);
+        ForgetFrame();
+      }
+      continue;
+    }
     bool Allowed = Next == Fallthrough;
     if (It->Op == Operation::Jump) {
       Allowed = It->BranchTarget == Next;
@@ -56,8 +129,10 @@ proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots) {
               : RegisterValue{
                     RegisterValue::Kind::Constant,
                     normalizeImmediate(It->Immediate, It->Semantics.Immediate)};
-      if (Left.ValueKind == RegisterValue::Kind::Constant &&
-          Right.ValueKind == RegisterValue::Kind::Constant)
+      if (auto Reflexive = It->reflexiveComparisonResult())
+        Allowed = *Reflexive ? It->BranchTarget == Next : Next == Fallthrough;
+      else if (Left.ValueKind == RegisterValue::Kind::Constant &&
+               Right.ValueKind == RegisterValue::Kind::Constant)
         Allowed =
             evaluateBranchCondition(It->Op, It->Width, Left.Value, Right.Value)
                 ? It->BranchTarget == Next
@@ -68,8 +143,35 @@ proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots) {
     if (!Allowed)
       return llvm::createStringError(
           "inconsistent path successor after slot %zu", Slot);
-    applyRegisterTransfer(*It, State, Program.ExecutableImage);
+    if (AcrossCalls)
+      applyTransfer(*It, State, Program.ExecutableImage,
+                    ScratchLoadPolicy::ProvenValues);
+    else
+      applyRegisterTransfer(*It, State.Registers, Program.ExecutableImage);
   }
   return llvm::createStringError("empty CALLX path");
+}
+} // namespace
+
+llvm::Expected<std::optional<size_t>>
+proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots) {
+  MachineState State;
+  return replayPath(Program, Slots, State, false);
+}
+
+llvm::Expected<std::optional<size_t>>
+proveCallXRoute(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
+                const MachineState *Initial) {
+  MachineState State;
+  if (Initial)
+    State = *Initial;
+  const auto Limit =
+      frameTranslationLimit(Program.Low.TheVersion, Program.Config);
+  State.Scratch.Values.setFrameTranslationLimit(Limit);
+  if (Limit &&
+      State[kFramePointerRegister].ValueKind == RegisterValue::Kind::Unknown)
+    State.Registers[kFramePointerRegister] =
+        programEntryRegisterFacts(Program)[kFramePointerRegister];
+  return replayPath(Program, Slots, State, true);
 }
 } // namespace neverd::sbf

@@ -49,16 +49,26 @@ llvm::cl::opt<std::string> Input(llvm::cl::Positional, llvm::cl::Required,
                                  llvm::cl::desc("input SBF ELF"));
 llvm::cl::opt<std::string>
     Kind("kind", llvm::cl::Required,
-         llvm::cl::desc("analysis, llvm, c, rust, callx-contexts, "
-                        "callx-entry-closure, callx-path or callx-trace"));
+         llvm::cl::desc(
+             "analysis, llvm, c, rust, callx-contexts, "
+             "callx-entry-closure, callx-path, callx-route or callx-trace"));
 llvm::cl::list<unsigned> PathSlots(
     "path-slots", llvm::cl::CommaSeparated,
-    llvm::cl::desc("Consecutive instruction slots ending at a CALLX"));
+    llvm::cl::desc("Instruction slots on the selected path ending at a CALLX"));
 llvm::cl::opt<std::string> Registers("trace-registers",
                                      llvm::cl::desc("LiteSVM .regs file"));
 llvm::cl::opt<std::string>
     TraceProgram("trace-program-id",
                  llvm::cl::desc("Expected trace program ID"));
+llvm::cl::opt<unsigned>
+    OriginStep("origin-step",
+               llvm::cl::desc("Trace row at the first route slot"));
+llvm::cl::opt<unsigned>
+    OriginRegister("origin-register",
+                   llvm::cl::desc("Observed register to project at that row"));
+llvm::cl::list<uint64_t> OriginWords(
+    "origin-words", llvm::cl::CommaSeparated,
+    llvm::cl::desc("Addresses of previously observed scratch words to retain"));
 llvm::cl::opt<std::string> Owner("loader", llvm::cl::Required);
 llvm::cl::opt<std::string> Chain("cluster", llvm::cl::Required);
 llvm::cl::opt<std::string> Stop("stop-after", llvm::cl::init("solana"));
@@ -110,7 +120,8 @@ int fail(llvm::StringRef Stage, llvm::Error Error) {
 
 int run() {
   const bool Trace = Kind == "callx-trace";
-  const bool Path = Kind == "callx-path";
+  const bool Route = Kind == "callx-route";
+  const bool Path = Kind == "callx-path" || Route;
   if (Kind != "analysis" && Kind != "llvm" && Kind != "c" && Kind != "rust" &&
       Kind != "callx-contexts" && Kind != "callx-entry-closure" && !Trace &&
       !Path) {
@@ -125,17 +136,22 @@ int run() {
   }
   if (Path == PathSlots.empty()) {
     llvm::errs()
-        << "--path-slots and --kind=callx-path must be used together\n";
+        << "--path-slots requires callx-path or callx-route and vice versa\n";
     return 1;
   }
-  if (Trace && (Registers.empty() || TraceProgram.empty())) {
-    llvm::errs()
-        << "callx-trace requires --trace-registers and --trace-program-id\n";
+  const bool WithOrigin = OriginStep.getNumOccurrences();
+  if ((WithOrigin && !Route) ||
+      (WithOrigin != bool(OriginRegister.getNumOccurrences())) ||
+      (!WithOrigin && OriginWords.getNumOccurrences())) {
+    llvm::errs() << "trace origins require callx-route, --origin-step and "
+                    "--origin-register\n";
     return 1;
   }
-  if (!Trace &&
-      (Registers.getNumOccurrences() || TraceProgram.getNumOccurrences())) {
-    llvm::errs() << "trace arguments require --kind=callx-trace\n";
+  if ((Trace || WithOrigin) != bool(Registers.getNumOccurrences()) ||
+      (Trace || WithOrigin) != bool(TraceProgram.getNumOccurrences()) ||
+      ((Trace || WithOrigin) && (Registers.empty() || TraceProgram.empty()))) {
+    llvm::errs() << "supply --trace-registers and --trace-program-id for a "
+                    "trace or trace origin\n";
     return 1;
   }
   const auto LoaderID = parseLoader(Owner);
@@ -227,7 +243,35 @@ int run() {
           .str();
     }
     if (Path) {
-      auto Bound = proveCallXPath(*Program, PathSlots);
+      std::optional<RegisterTraceOrigin> Origin;
+      llvm::json::Object Provenance;
+      if (WithOrigin) {
+        Origin.emplace(RegisterTraceOrigin{OriginStep, PathSlots.front(),
+                                           OriginRegister, OriginWords});
+        auto Checked = checkRegisterTrace(
+            *Program, Image->Raw, std::filesystem::u8path(Registers.getValue()),
+            TraceProgram.getValue(), MaxInput, &*Origin);
+        if (!Checked)
+          return Checked.takeError();
+        Provenance["program_id"] = TraceProgram.getValue();
+        Provenance["registers_sha256"] =
+            Checked->getString("registers_sha256")->str();
+        Provenance["step"] = static_cast<int64_t>(Origin->Step);
+        Provenance["register"] = Origin->Register;
+        llvm::json::Array Words;
+        for (uint64_t Address : OriginWords)
+          if (Origin->Facts.Scratch.Values
+                  .loadValues(
+                      RegisterValue{RegisterValue::Kind::Constant, Address, 0},
+                      sizeof(uint64_t))
+                  .singleton()
+                  .ValueKind == RegisterValue::Kind::Constant)
+            Words.push_back(Address);
+        Provenance["observed_word_addresses"] = std::move(Words);
+      }
+      auto Bound = Route ? proveCallXRoute(*Program, PathSlots,
+                                           Origin ? &Origin->Facts : nullptr)
+                         : proveCallXPath(*Program, PathSlots);
       if (!Bound)
         return Bound.takeError();
       llvm::json::Array Sequence;
@@ -235,10 +279,15 @@ int run() {
         Sequence.push_back(static_cast<int64_t>(Slot));
       llvm::json::Object JSON{
           {"schema", 1},
-          {"scope", "conditional_on_instruction_path"},
+          {"scope", Route ? "conditional_on_call_route"
+                          : "conditional_on_instruction_path"},
           {"path_slots", std::move(Sequence)},
           {"callx_slot",
            static_cast<int64_t>(PathSlots[PathSlots.size() - 1])}};
+      if (Origin) {
+        JSON["scope"] = "conditional_on_projected_trace_origin_and_call_route";
+        JSON["origin"] = std::move(Provenance);
+      }
       if (*Bound)
         JSON["target_slot"] = static_cast<int64_t>(**Bound);
       return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();

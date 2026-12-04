@@ -15,6 +15,7 @@
 
 namespace neverd::sbf {
 struct SBFProgram;
+struct MachineState;
 
 /// Bound a CALLX if execution follows these consecutive instruction slots in a
 /// single frame. Start with unknown registers and use only immutable image
@@ -22,6 +23,17 @@ struct SBFProgram;
 /// not establish that execution can reach the first slot or take this path.
 llvm::Expected<std::optional<size_t>>
 proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots);
+
+/// Bound a target on a route that may descend into a proven guest callee or
+/// resume after a normal return. An explicit exit must match a listed call.
+/// A suffix beginning
+/// inside a guest has unknown register and memory inputs, except for an
+/// automatic frame coordinate. Initial, if supplied, contains only facts
+/// separately established at the first slot. The result is conditional on
+/// those facts and on the listed control transfers.
+llvm::Expected<std::optional<size_t>>
+proveCallXRoute(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
+                const MachineState *Initial = nullptr);
 } // namespace neverd::sbf
 
 #endif // NEVERD_SBF_ANALYSIS_SBFCALLXPATH_H
