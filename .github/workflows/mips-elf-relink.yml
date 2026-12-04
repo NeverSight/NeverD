@@ -1,4 +1,4 @@
-name: MIPS library rollback on Linux, macOS and Windows
+name: Validate MIPS rollback and rejected generations on three host toolchains
 
 on:
   workflow_dispatch:
@@ -29,12 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: beee50fea70ea00b1a85b322be286635b709c6b2
+          ref: d7f1f3b1fab59bbdea309615f2713c449c1a59bd
           persist-credentials: false
       - id: source
         name: Identify the NeverSight LLVM fork revision
         run: |
-          test "$(git rev-parse HEAD)" = "beee50fea70ea00b1a85b322be286635b709c6b2"
+          test "$(git rev-parse HEAD)" = "d7f1f3b1fab59bbdea309615f2713c449c1a59bd"
           test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
           echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -237,8 +237,9 @@ jobs:
                   json.loads(data)
                   data = data.replace(b"\r\n", b"\n")
               return hashlib.sha256(data).hexdigest()
-          assert checksum(Path('scripts/mips_relink_shared_library.py')) == '60def1f965c07c6541e0614ef905736f391e35d24ad4a73f49455f8a10aa1386'
-          expected = {'r25/gc/r2-o32-be-mips16': 'e096a816ae74cee84a21508943d0d79204c4834809dc3a86b622eae5b830d3cc', 'r25/gc/r2-o32-le-mips16': '065e7954fd5163642f26cf0d58454d159c7f87c9cc3be621110fcd31969673a0', 'r25/keep/r2-o32-be-mips16': '93fa3abaad89baed8530aabe93a7685ac48bac63d852ba81a2c8c9cd21d18191', 'r25/keep/r2-o32-le-mips16': 'ec174d6180e80a2b236eeb650e6ac0fe2682a468bb174ae0cfada32712aa749b', 'r26/gc/r2-o32-be-mips16': 'f2c295e8993c79928a5c526221bc69c812571177800d2881b9982a12a90534ed', 'r26/gc/r2-o32-le-mips16': '842b2dd8014756448220074a2b500d25ab6460aef6029dd2d8a096eb903a49c8', 'r26/keep/r2-o32-be-mips16': '1e7dccf64d9b83ce789931c75bb3bdc5eac691cf749f622619d41e699d8f4960', 'r26/keep/r2-o32-le-mips16': '71664abc998899c4000c14629c26dd3ee19e040bd6353104b2be93ce6f291a5d'}
+          assert checksum(Path('scripts/mips_relink_shared_library.py')) == '922f7e2f77afccfbbe6e5b009bf27cb46a5e400e25d6030cd1dee2cfa4ba04aa'
+          assert checksum(Path('scripts/fixtures/mips_relink/dynamic/reload.c')) == 'a3b4b855962ecf70dbcec39cebeb4a2bc8d70b22d41675b0f7807ba603c570ed'
+          expected = {'r25/gc/r2-o32-be-mips16': 'eee01cebff6b715f6e46865816500b877d57d797139525751baa71e3b02258b1', 'r25/gc/r2-o32-le-mips16': 'babe1b2e807dedef6df5cceb2653c96811cde2e5122ab4b74218a721d965f4ed', 'r25/keep/r2-o32-be-mips16': 'fe130612ae90a527b14c738cf5ef84cdb3d6f1d2f02d27b0c5a7101986f686e7', 'r25/keep/r2-o32-le-mips16': 'ff81b37e9045ae31568b941f75b5214330b9b27ce3fda881e376468989c5eb1c', 'r26/gc/r2-o32-be-mips16': 'd83db2c67ffb962fc7882abd3d8508aa7d59959c6b4a3573969e90727081280a', 'r26/gc/r2-o32-le-mips16': '7001cd04d7cabc5d45adaf7140eef4b59106472caef7e82d9ffad4a66ab8eb87', 'r26/keep/r2-o32-be-mips16': 'ebf67c19bab3b57fe1a4f93c09c0c6992a77d6c34dc1cf130f0f1c1374b5c09e', 'r26/keep/r2-o32-le-mips16': '958f9ccacfc69d81e9fed56cdf0e1741ce23949ecd06c4d8a70453966b8d5133'}
           cli = Path('build-check/bin', 'neverd.exe' if os.name == 'nt' else 'neverd').resolve()
           tools = tools_in(Path('current-tools/bin').resolve())
           roots = Path('unwind-inputs').resolve()
@@ -262,7 +263,7 @@ jobs:
           assert set(observed) == set(expected)
           small = Path('original-linker-evidence'); small.mkdir()
           (small/'files.json').write_text(json.dumps(observed,sort_keys=True))
-          expected_cohorts = {'interpreted': 'd240edcdb69b0a5c6034df2b2350a9954489c79b37c34fd2b565bf319e6ac5f2', 'interpreted-gc': 'a7b22db59dd5446d4f6630bd9a46d2b228746e653c83f0f115ad59db4b132a59', 'interpreted-relocs': 'cbeb3657bc094eec6dd91c61e21137de0712b0cbfb7cfa569f0b2dfcbefaec9f', 'interpreted-gc-relocs': 'afdda52b4212e56a74048f933559dd270da188ba892f453b806e7a0f4c4eccf7', 'from-r25-shared-relocs': 'fe1a5477cb81096f8b1471c08dffc4e9176b59c0143e7e577b7a40bc045ec235', 'from-r25-shared-gc-relocs': 'cd1573ad55b510a2bf124b0e962460d1752c550041e61219f29c813ef63e5f1a'}
+          expected_cohorts = {'interpreted': 'cdd4517028e25554994fe91fd675327cc39add0b7eb1e71c17da0204d4f2bfe0', 'interpreted-gc': '17b14233fbb575ee4ad4867af5f45cb1552c78c327bde1d7e10d19c3c101503a', 'interpreted-relocs': '59bc82790e5ddfe921be89d8a10c13b4209fc99c700230559e2253e7156d158f', 'interpreted-gc-relocs': '2616a807af55de65394ea1930f168f8b5e235a1d7bc069ca22cd3c7950f41219', 'from-r25-shared-relocs': '99b1d116ec8bec41cd82673bd819d1b131a43c5923effe563e4c32f28370370f', 'from-r25-shared-gc-relocs': 'c350f0725e75b8367124544eec43537d815bbc502f71b1bd4eb8e7a62d12e7a5'}
           checked = {}
           for name, target in expected_cohorts.items():
               folder = Path("products", name)
@@ -283,7 +284,7 @@ jobs:
           python - <<'PY'
           import hashlib, json
           from pathlib import Path
-          expected = {'interpreted': 'd68298ca25a05f3bfc53cee51f5e0a7038b7d1f9d6472204481d0d391cddd3e8', 'interpreted-gc': 'd68298ca25a05f3bfc53cee51f5e0a7038b7d1f9d6472204481d0d391cddd3e8', 'interpreted-relocs': 'd68298ca25a05f3bfc53cee51f5e0a7038b7d1f9d6472204481d0d391cddd3e8', 'interpreted-gc-relocs': 'd68298ca25a05f3bfc53cee51f5e0a7038b7d1f9d6472204481d0d391cddd3e8', 'from-r25-shared-relocs': '421dc239b4fb03ff98dcdf72a7aaf61f8c12e0e8eca244a7eb670798ce7a9860', 'from-r25-shared-gc-relocs': '421dc239b4fb03ff98dcdf72a7aaf61f8c12e0e8eca244a7eb670798ce7a9860'}
+          expected = {'interpreted': '75c63519956ec704234fb2b8fc07f0e76eb85080ff8a916cb5ea3610a5905cb4', 'interpreted-gc': '75c63519956ec704234fb2b8fc07f0e76eb85080ff8a916cb5ea3610a5905cb4', 'interpreted-relocs': '75c63519956ec704234fb2b8fc07f0e76eb85080ff8a916cb5ea3610a5905cb4', 'interpreted-gc-relocs': '75c63519956ec704234fb2b8fc07f0e76eb85080ff8a916cb5ea3610a5905cb4', 'from-r25-shared-relocs': '4f865aa47811460ae7264baba26ff40a29111d4e8cebeb7d54310d8c40074269', 'from-r25-shared-gc-relocs': '4f865aa47811460ae7264baba26ff40a29111d4e8cebeb7d54310d8c40074269'}
           observed = {}
           for folder, checksum in expected.items():
               paths = sorted(Path("products", folder).glob("*/library/reload-consumer"))
@@ -306,7 +307,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: beee50fea70ea00b1a85b322be286635b709c6b2
+          ref: d7f1f3b1fab59bbdea309615f2713c449c1a59bd
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -355,7 +356,7 @@ jobs:
           flags = {"from-r25-shared-relocs", "from-r25-shared-gc-relocs"}
           assert {(p.parent.parent.name, p.parent.name) for p in cross} == set(product(hosts, flags))
           first = json.loads(cross[0].read_bytes())
-          assert len(first) == 26 and sum(map(len, first.values())) == 1352
+          assert len(first) == 26 and sum(map(len, first.values())) == 1404
           assert sum(k.startswith("reload/") for r in first.values() for k in r) == 416
           for p in cross:
               assert json.loads(p.read_bytes()) == first, p
@@ -365,7 +366,9 @@ jobs:
                   assert row[f"reload/{a}-{b}/{binding}"] == 0
               for mode, binding in product(("section", "inplace"), ("lazy", "now")):
                   assert row[f"rollback/{mode}/{binding}"] == 0
-          print("All six r25 upgrade and rollback cohorts matched across 8,112 target executions.")
+              for mode in ("section", "inplace"):
+                  assert row[f"rollback-mismatch/{mode}/now"] == 93
+          print("All six r25 upgrade and rollback cohorts matched across 8,424 target executions.")
           import sys
           sys.path.insert(0,'scripts')
           from check_mips_relink_dynamic import dynamic_profiles,execute
@@ -378,11 +381,11 @@ jobs:
                       folder = Path('products',host,'compatible-original',flags,tag)
                       observed = execute(profile,folder.resolve(),gc_sections=gc,emit_relocs=True,library_upgrades=True)
                       reference = Path('products',host,'from-r25-shared-'+('gc-' if gc else '')+'relocs','execution.json')
-                      assert observed == json.loads(reference.read_bytes())[tag] and len(observed) == 52
+                      assert observed == json.loads(reference.read_bytes())[tag] and len(observed) == 54
                       receipts['/'.join((host,flags,tag))] = observed
           assert len(receipts) == 12
           Path('products/supporting-original.json').write_text(json.dumps(receipts,sort_keys=True))
-          print('624 additional target processes passed with r26 as both linkers.')
+          print('648 additional target processes passed with r26 as both linkers.')
           PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
