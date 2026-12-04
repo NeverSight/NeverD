@@ -964,6 +964,12 @@ full overwrite, bound native unread evidence, or the current source callee's
 prefix proof. Exceptional observers and ambiguous transports keep the full
 carrier. Dependency waves start without optimistic facts, share a per-function
 work budget, and analyze independent bodies in weighted parallel batches.
+A callee's inferred parameter width is also a candidate when it is smaller
+than the caller's register carrier. It goes through the same use and
+physical-register proof. For a recovered Win64 integer register parameter,
+HighIR represents a one- or two-byte entry read at that width. Signedness
+comes from the consuming operation or a declared source type. The displayed
+parameter width alone cannot discharge an unknown suffix at a call site.
 The bounded omitted-callee reader admits additional partial-register candidates
 for source queries; its memo identity includes that request mode. This does not
 change the native entry-read summary. Exact scalar COPY/CONCAT/SUBBYTES/ZEXT

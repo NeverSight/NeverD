@@ -924,6 +924,39 @@ TEST(SourceStackSpills, RegisterSuffixesNeedCurrentSourceCalleeProofs) {
   }
 }
 
+TEST(SourceStackSpills, NarrowParametersProveTheirOwnReadWidth) {
+  for (uint16_t Bytes : {1, 2, 4}) {
+    MedVar Low = reg(4, x86reg::RCX, 0);
+    Low.Size = Bytes;
+    MedFunc Func;
+    Func.Entry = 0x1000;
+    Func.CC = CallingConv::Win64;
+    Func.Params = {Low};
+    MedBlock Block;
+    Block.Id = 0;
+    Block.StartAddr = Func.Entry;
+    Block.Ops = {op(NdOp::COPY, rcx(0), {rcx(0)}), op(NdOp::COPY, Low, {Low}),
+                 op(NdOp::RETURN, none(), {Low})};
+    Func.Blocks.push_back(std::move(Block));
+    auto reads = [&] {
+      size_t Budget = 4096;
+      return sourceRegisterParameterReads(Func, {}, Budget);
+    };
+    EXPECT_EQ(reads(), (SourceRegisterParameterReads{{0, Bytes}}));
+    auto &Ops = Func.Blocks.front().Ops;
+    Ops.back().Inputs[0] = rcx(0);
+    EXPECT_TRUE(reads().empty());
+    Ops.back().Inputs[0] = Low;
+    Ops.insert(Ops.end() - 1,
+               op(NdOp::INDIR_CALL, temp(10), {reg(5, x86reg::RDX, 0)}));
+    EXPECT_TRUE(reads().empty());
+    Ops.erase(Ops.end() - 2);
+    Func.ExceptionMetadata.emplace();
+    Func.ExceptionMetadata->ParseStatus = ExceptionParseStatus::Partial;
+    EXPECT_TRUE(reads().empty());
+  }
+}
+
 TEST(SourceStackSpills, GSInputDestructionKeepsExceptionalFrameObservers) {
   for (unsigned Case = 0; Case != 25; ++Case) {
     SCOPED_TRACE(Case);

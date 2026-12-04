@@ -3239,11 +3239,14 @@ SourceRegisterParameterReads sourceRegisterParameterReads(
   for (unsigned P = 0; P < Func.Params.size() && P < Layout.Registers.size();
        ++P) {
     const uint64_t Register = Layout.Registers[P];
-    if (Func.Params[P].RegOff != Register ||
+    if (Func.Params[P].RegOff != Register || !Func.Params[P].Size ||
         Func.Params[P].Size > TRI.PointerSize)
       continue;
     for (uint16_t Prefix : {0, 1, 2, 4}) {
-      if (Prefix >= Func.Params[P].Size)
+      // The caller can pass a full register even when the callee's recovered
+      // parameter is already a byte or a word. Prove that width too: the
+      // physical-register walk below still checks implicit call observers.
+      if (Prefix > Func.Params[P].Size)
         break;
       std::set<ValueKey> Aliases;
       std::vector<ValueKey> Pending;
