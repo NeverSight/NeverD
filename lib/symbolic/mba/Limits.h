@@ -22,9 +22,11 @@ namespace neverd::symbolic::detail::limits {
 // cross-checks, including the shared immutable native prefix.
 inline constexpr uint64_t kVerificationSampleSeed = 0x9E3779B97F4A7C15ull;
 // A fixed 64 KiB prefix covers the measured 14–20-input native checks at
-// both 64 and 256 samples. Larger requests keep the original seeded engine;
-// this changes neither the sample count nor the assignment sequence.
+// both 64 and 256 samples. Longer native checks use the seeded engine.
 inline constexpr std::size_t kVerificationCachedWords = 8192;
+/// A shared verification prefix can cover four 65,536-bit inputs for the
+/// default 64 samples. Longer streams use the seeded engine directly.
+inline constexpr std::size_t kWideVerificationWords = 4 * 1024 * 64;
 
 /// Residual recovery reuses the small exact Boolean recipes without building
 /// the four-input exhaustive table.
