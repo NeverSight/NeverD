@@ -667,8 +667,7 @@ private:
   /// call.
   /// Late goto reduction on the finished statement tree (tail duplication,
   /// splices, if/else joins, loop recovery), bounded by statement count.
-  void reduceLateGotos(HighFunc &Func,
-                       detail::HighSemanticSimplifier &Semantics);
+  void reduceLateGotos(HighFunc &Func, llvm::function_ref<void()> RunDCE);
   /// The start of each CurMed block that the exception dispatcher enters:
   /// a landing pad, a handler or a cleanup.  No jump in the body names one.
   std::set<va_t> dispatcherEntries() const;
