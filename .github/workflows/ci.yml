@@ -42,8 +42,8 @@ jobs:
           path = pathlib.Path('original/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe').resolve()
           digest = hashlib.sha256(path.read_bytes()).hexdigest()
           assert digest == '57edc0c2dff4ea80b4a2f0a85acbd31be23238d03219d3448fec5470915a4ada'
-          import urllib.request, zipfile
-          package = json.loads(pathlib.Path('scripts/MicrosoftUCRTInputs.json').read_text())['import_packages']['x86']
+          import zipfile
+          package = {'file':'microsoft.windows.sdk.cpp.10.0.26100.6584.nupkg', 'url':'https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/10.0.26100.6584/microsoft.windows.sdk.cpp.10.0.26100.6584.nupkg', 'sha256':'5d31b38205bdd9ac761b4cb39fbbc6b7209b01c11194324afc674d7d119483a0'}
           archive = pathlib.Path(os.environ['RUNNER_TEMP']) / package['file']
           subprocess.run(['curl','--fail','--silent','--show-error','--location','--retry','3','-o',str(archive),package['url']], check=True)
           with archive.open('rb') as stream:
