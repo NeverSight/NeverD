@@ -221,6 +221,26 @@ MCP_TEST(ValidationRejectsPathChangesAndUnboundedPages) {
   require(Session.Calls.empty(), "no rejected call reaches the worker");
 }
 
+MCP_TEST(DisassemblyJSONRetainsTheTextPage) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"payload",
+       {{"complete", true},
+        {"items", Json::array({{{"address", "0x10"}, {"mnemonic", "ret"}}})}}}};
+  const auto [Header, Body] =
+      code(call(Service, "read_disassembly", {{"address", "0x10"}}));
+  auto Page = Json::parse(text(call(
+      Service, "read_disassembly", {{"address", "0x10"}, {"format", "json"}})));
+  require(Page.at("text") == Body && Body.find("ret") != std::string::npos,
+          "both formats carry the instruction");
+  Page.erase("text");
+  require(Page == Header && !Session.Calls.back().Payload.contains("format"),
+          "identical pagination and engine request");
+}
+
 MCP_TEST(GuiResourcesAndNavigationRequireAttachment) {
   FakeBackend Session;
   Server Service(Session);
@@ -357,6 +377,13 @@ MCP_TEST(ToolsReturnWhatAnAgentReads) {
                          {"complete", true}},
           "the header: " + Header.dump());
   require(Code == "int main(void) {\n    return 0;\n}\n", "the code");
+  Result = call(Service, "read_decompilation",
+                {{"address", "0x401000"}, {"format", "json"}});
+  auto Object = Json::parse(text(Result));
+  require(Object.at("text") == Code, "JSON retains the complete code");
+  Object.erase("text");
+  require(Object == Header && !Session.Calls.back().Payload.contains("format"),
+          "the JSON page has the same metadata and format stays in MCP");
   // exact=true asks for the engine's spelling, which is the same here.
   Result = call(Service, "read_decompilation",
                 {{"address", "0x401000"}, {"exact", true}});
