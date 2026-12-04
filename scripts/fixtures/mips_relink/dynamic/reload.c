@@ -50,6 +50,16 @@ static void *worker(void *arg) {
   }
 }
 
+// The worker can be entering its next wait when a version check fails.
+// Keep the barrier in main's stack frame live until the worker returns.
+static int finish_worker(struct Round *round, pthread_t thread, int status) {
+  round->active = NULL;
+  pthread_barrier_wait(&round->gate);
+  if (pthread_join(thread, NULL))
+    _Exit(99);
+  return pthread_barrier_destroy(&round->gate) == 0 ? status : 99;
+}
+
 static int run_round(struct Round *round, const struct Generation *active,
                      int local_calls) {
   round->active = active;
@@ -120,8 +130,11 @@ static int born_after_load(void *provider, const struct Generation *first,
         return 0;
     }
   pthread_t thread;
-  return pthread_create(&thread, NULL, check_new_thread, &probe) == 0 &&
-         pthread_join(thread, NULL) == 0 && probe.ok;
+  if (pthread_create(&thread, NULL, check_new_thread, &probe))
+    return 0;
+  if (pthread_join(thread, NULL))
+    _Exit(99);
+  return probe.ok;
 }
 
 static int open_generation(struct Generation *gen, const char *path, int flags,
@@ -152,44 +165,42 @@ int main(int argc, char **argv, char **environment) {
   struct Generation original = {0}, updated = {0};
   if (!round.provider || !open_generation(&original, argv[1], flags, argv[5]) ||
       !original.weight || !run_round(&round, &original, 0))
-    return 92;
+    return finish_worker(&round, thread, 92);
 
   if (!born_after_load(round.provider, &original, NULL))
-    return 101;
+    return finish_worker(&round, thread, 101);
 
   // Both files have the same SONAME. Keep both handles live over the rename
   // and alternate calls to distinguish library-local TLS from provider TLS.
   if (!open_generation(&updated, argv[2], flags, argv[6]) ||
       original.handle == updated.handle ||
       (updated.weight && !run_round(&round, &updated, 0)))
-    return 93;
+    return finish_worker(&round, thread, 93);
   const struct Generation *next = updated.weight ? &updated : NULL;
   if (!born_after_load(round.provider, &original, next))
-    return 102;
+    return finish_worker(&round, thread, 102);
   if (rename(argv[2], argv[1]) ||
       !born_after_load(round.provider, &original, next) ||
       !run_round(&round, &original, 1) ||
       (updated.weight && !run_round(&round, &updated, 1)) ||
       !run_round(&round, &original, 2))
-    return 94;
+    return finish_worker(&round, thread, 94);
   if (dlclose(original.handle) || dlclose(updated.handle))
-    return 95;
+    return finish_worker(&round, thread, 95);
 
   // The provider stays resident. Both threads see fresh TLS in the reopened
   // library and the provider counter left by the interleaved calls above.
   if (!open_generation(&updated, argv[1], flags, argv[6]))
-    return 96;
+    return finish_worker(&round, thread, 96);
   if (updated.weight &&
       (!run_round(&round, &updated, 0) || !run_round(&round, &updated, 1)))
-    return 98;
+    return finish_worker(&round, thread, 98);
 
   if (!born_after_load(round.provider, updated.weight ? &updated : NULL, NULL))
-    return 103;
+    return finish_worker(&round, thread, 103);
   const int missing_version = updated.weight == NULL;
-  round.active = NULL;
-  pthread_barrier_wait(&round.gate);
-  if (pthread_join(thread, NULL) || pthread_barrier_destroy(&round.gate) ||
-      dlclose(updated.handle) || dlclose(round.provider))
+  if (finish_worker(&round, thread, 0) || dlclose(updated.handle) ||
+      dlclose(round.provider))
     return 99;
   puts(missing_version ? "MIPS reload version unavailable"
                        : "MIPS reloaded TLS");
