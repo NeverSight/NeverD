@@ -24,7 +24,7 @@ SHA = {
     "r26": "5705a0a551ef26c114e26db16a96353a21e3a793497706eb9797fe58d5c5d35a",
 }
 REVS = {"r25": "a18ac53d7f062522d6667c2f6afc2236764e8c29", "r26": "57b005c9e6d71aaa757007f17d2c079dae269838"}
-CLIENTS = {"base": "f90f6890d08e11effb2fbf132ba2127d432d2d69", "current": "3450a52cf75d444ecbbd6d2ff2634210e465e614"}
+CLIENTS = {"base": "eb07df92f3a1d38197cb3c25961d7f44a2d66bcd", "current": "baecddd5636a93495877f9dd58c32b21ec09cf81"}
 MODES = ("section", "inplace")
 OUT = ROOT / "results"
 
@@ -77,7 +77,7 @@ def measure(tmp):
     assert all((p / "revision").read_text().strip() == CLIENTS[k] for k, p in paths.items())
     clock = Clock()
     calibration = clock.check(tmp)
-    tasks, verified, refusals = {}, {}, {}
+    tasks, verified = {}, {}
     with ZipFile(pack) as source:
         cases = json.loads(source.read("cases.json"))
         assert len(cases) == 12
@@ -112,29 +112,19 @@ def measure(tmp):
                     os.environ["LD_LIBRARY_PATH"] = str(client)
                     command = [client / "neverd", *args]
                     row = key + "/" + mode + "/" + label
-                    if label == "base" and family == "object-got":
-                        target.write_bytes(b"previous complete output")
-                        target.chmod(0o751)
-                        p = subprocess.run(command, cwd=work, capture_output=True, timeout=60)
-                        assert p.returncode and b"unsupported imported data or TLS binding" in p.stderr
-                        assert target.read_bytes() == b"previous complete output" and target.stat().st_mode & 0o777 == 0o751
-                        refusals[row] = p.stderr.decode()
-                    else:
-                        subprocess.run(command, cwd=work, capture_output=True, check=True, timeout=60)
-                        assert sha(target) == case["reference"][mode]
-                        verified[row] = execute(target, case, mode)
+                    subprocess.run(command, cwd=work, capture_output=True, check=True, timeout=60)
+                    assert sha(target) == case["reference"][mode]
+                    verified[row] = execute(target, case, mode)
                 tasks[(key, mode)] = (work, args, target, case["reference"][mode])
-    assert len(refusals) == 12 and len(verified) == 72
+    assert len(verified) == 84
     timings = []
+    positions = {pair: i for i, pair in enumerate(sorted(tasks))}
     for phase in range(-2, 24):
         order = list(sorted(tasks))
         random.Random(728960 + phase).shuffle(order)
-        for i, (key, mode) in enumerate(order):
+        for key, mode in order:
             work, args, dest, expected = tasks[(key, mode)]
-            if key.endswith("/object-got"):
-                clients = ("current", "current")
-            else:
-                clients = ("base", "current", "current", "base") if (phase + i) % 2 == 0 else ("current", "base", "base", "current")
+            clients = ("base", "current", "current", "base") if (phase + positions[key, mode]) % 2 == 0 else ("current", "base", "base", "current")
             samples = []
             for name in clients:
                 os.environ["LD_LIBRARY_PATH"] = str(paths[name])
@@ -151,15 +141,14 @@ def measure(tmp):
                     assert len(rows) == 6
                     def mean(row, name):
                         return statistics.mean(s[metric] / 1e6 for who, s in zip(row["clients"], row["samples"]) if who == name)
-                    values.append(statistics.mean(mean(r, "current") - (mean(r, "base") if family == "function-got" else 0) for r in rows))
+                    values.append(statistics.mean(mean(r, "current") - mean(r, "base") for r in rows))
                 effects["/".join((family, mode, metric))] = interval(values)
-    assert sum(len(r["samples"]) for r in timings if r["phase"] >= 0) == 1728
+    assert sum(len(r["samples"]) for r in timings if r["phase"] >= 0) == 2304
     save(OUT / "raw.json", timings)
     save(OUT / "runtime.json", verified)
-    save(OUT / "baseline-refusals.json", refusals)
     save(OUT / "measurement.json", dict(inputs=SHA, linkers=REVS, sources=CLIENTS, libraries=libraries,
-         commands=1728, warmups=144, target_processes=144, refusals=12, calibration=calibration, effects=effects,
-         raw=sha(OUT / "raw.json"), runtime=sha(OUT / "runtime.json"), reference_scope="function-got measures candidate minus baseline; object-got reports absolute successful command CPU and elapsed time."))
+         commands=2304, warmups=192, target_processes=168, calibration=calibration, effects=effects,
+         raw=sha(OUT / "raw.json"), runtime=sha(OUT / "runtime.json"), reference_scope="Both families compare full successful current and base commands on identical files."))
     print(effects, flush=True)
 
 if __name__ == "__main__":
