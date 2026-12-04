@@ -361,8 +361,8 @@ ARM64 Mach-O에서 Objective-C 메서드로 노출된 Swift CGFloat, Double 또�
 
 추가 인자 없는 void 브리지는 고유한 `yyFTo` 진입점과 `v16@0:8` 인코딩이 일치하고, LowIR이 `self`를 libobjc의 강한 retain까지 추적하며, 변경 불가능한 `mov x20, x19; blr x8` 바이트가 마스킹된 isa 테이블 로드와 일치할 때만 유지된 `self`의 가상 호출을 바인딩합니다. 생성된 Swift 호출은 이 객체를 `swift_context`로만 받습니다.
 
-## Swift scalar instruction completion
+## Swift 스칼라 명령 완성
 
 복원된 x86_64 Swift는 스칼라 레지스터 ADD/SUB/MUL/DIV와 Float32, signed32, signed64 레지스터에서 Double로의 변환을 지원하며 수치 비트와 전체 입력 및 출력 MXCSR을 보존합니다. 다른 변환, 메모리, 패킹 연산, SQRT/MIN/MAX, FMA, 반올림 및 근사 연산은 지원하지 않습니다. 확인된 Swift 스택 인수와 혼합 함수 복원 실패를 수정하지만 전체 macOS/iOS 런타임과 프레임워크 환경은 아직 미완성입니다.
 
-The unchanged scripts/test_mobile_swift_backend.py workflow must pass arm64/x86_64 × classic/default, preserving25 native method bodies, nine compiler projections and all34 callable identities. Each original and independently compiled recovered program must pass858 independent oracle checks. Scalar arithmetic and the three Double conversions address stackFloats/stackMixed and compiler-dependent mixed-function refusals without changing the corpus or weakening acceptance. A failed startup remains failed evidence even if the same retained original succeeds in a separate diagnostic; no deadline expansion is used. Results are limited to this macOS corpus. Translated x86_64 execution does not qualify physical Intel traps, physical iOS applications, full dyld/Mach IPC or Objective-C/Swift and Foundation/UIKit framework execution.
+변경하지 않은 `scripts/test_mobile_swift_backend.py` 워크플로는 arm64/x86_64 × classic/default에서 통과해야 하며, 네이티브 메서드 본문 25개, 컴파일러 투영 아홉 개, 호출 가능한 식별자 34개 전부를 보존합니다. 원본 프로그램과 독립적으로 컴파일한 복구 프로그램은 각각 독립된 오라클 검사 858개를 통과해야 합니다. 스칼라 산술과 세 가지 `Double` 변환은 `stackFloats`/`stackMixed` 및 컴파일러에 따라 달라지는 혼합 함수 거부를 다루며, 코퍼스를 바꾸거나 합격 기준을 낮추지 않습니다. 결과는 이 macOS 코퍼스로 한정되며, 변환된 x86_64 실행은 실제 Intel 트랩, 실제 iOS 앱, 전체 dyld/Mach IPC, Objective-C/Swift와 Foundation/UIKit 프레임워크 실행을 보증하지 않습니다.

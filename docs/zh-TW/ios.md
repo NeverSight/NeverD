@@ -361,8 +361,8 @@ Objective-C 選擇器樁呼叫也僅在重新驗證準確的接收者宣告與�
 
 另一種無參數 void 橋接僅在唯一的 `yyFTo` 入口與 `v16@0:8` 編碼一致、LowIR 將 `self` 追溯到來自 libobjc 的強式 retain，且不可變的 `mov x20, x19; blr x8` 位元組與經遮罩 isa 的表項載入一致時，才繫結保留的 `self` 上的虛擬呼叫。產生的 Swift 呼叫僅透過 `swift_context` 接收該物件。
 
-## Swift scalar instruction completion
+## Swift 純量指令補全
 
 恢復的 x86_64 Swift 支援純量暫存器 ADD/SUB/MUL/DIV，以及 Float32、signed32、signed64 暫存器到 Double 的轉換，保留數值位元及完整的輸入、輸出 MXCSR。其他轉換、記憶體、封裝算術、SQRT/MIN/MAX、FMA、捨入及近似運算仍不支援。這些修復解決已觀察到的 Swift 堆疊參數與混合函式恢復失敗；完整 macOS/iOS 執行階段及框架環境仍未完成。
 
-The unchanged scripts/test_mobile_swift_backend.py workflow must pass arm64/x86_64 × classic/default, preserving25 native method bodies, nine compiler projections and all34 callable identities. Each original and independently compiled recovered program must pass858 independent oracle checks. Scalar arithmetic and the three Double conversions address stackFloats/stackMixed and compiler-dependent mixed-function refusals without changing the corpus or weakening acceptance. A failed startup remains failed evidence even if the same retained original succeeds in a separate diagnostic; no deadline expansion is used. Results are limited to this macOS corpus. Translated x86_64 execution does not qualify physical Intel traps, physical iOS applications, full dyld/Mach IPC or Objective-C/Swift and Foundation/UIKit framework execution.
+未改動的 `scripts/test_mobile_swift_backend.py` 工作流必須在 arm64/x86_64 × classic/default 上通過，保留 25 個原生方法體、九個編譯器投影和全部 34 個可呼叫識別碼；每個原始程式和獨立編譯的恢復程式都必須通過 858 項獨立的預言檢查。純量算術和三種 `Double` 轉換處理 `stackFloats`/`stackMixed` 以及依賴編譯器的混合函式拒絕，不改變語料，也不放寬驗收。結果僅限這個 macOS 語料：翻譯後的 x86_64 執行不能證明實體 Intel 陷阱、實體 iOS 應用、完整的 dyld/Mach IPC，也不能證明 Objective-C/Swift 以及 Foundation/UIKit 框架的執行。

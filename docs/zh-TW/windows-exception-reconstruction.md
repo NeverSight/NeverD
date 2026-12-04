@@ -115,7 +115,7 @@ C backend 為可規約 single-clause SEH 區域發射 MSVC SEH 語法。HighC �
 因此 C++ catch 與 cleanup state 以確定性 C 相容註解輸出，不聲稱產生可編譯 C++。
 out-of-line 原生 funclet 保留精確地址。
 
-## LLVM metadata schema
+## LLVM 中繼資料結構描述
 
 每個與已發射函式關聯的已解析例外函式都會取得無損 LLVM metadata，即使不能使用原生
 WinEH lowering：

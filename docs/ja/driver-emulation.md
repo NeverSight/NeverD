@@ -721,7 +721,7 @@ PASSIVE_LEVEL で長さが 4 未満なら結果に触れず `STATUS_INFO_LENGTH_
 
 名前とパスは表示可能 ASCII で、大文字小文字を区別しない識別、明示的な親ディレクトリ、ボリュームごとに一意の 64 ビット ID を使います。別名、ストリーム、リンク、再解析点、Unicode は未対応です。種類、属性、割当量、4 個の非負 signed64 時刻はゼロでも必須です。ファイルの `data` は空文字列を含む正確な16進バイト列で EOF を決めます。ディレクトリには data がなく割当量はゼロです。セクターは 512–4096 の2の累乗、割当量はセクター整列で EOF 以上、マスクはセクター未満の 2^n−1 です。`full_access` は ACL 拒否だけを除外します。
 
-`DriverFileSystemLimits.def`: 8 volumes / 512 nodes / 1024 path bytes / 64 KiB names / 64 KiB per file / 512 KiB content / 64 MiB allocation / 4 MiB filesystem report contribution. JSON input: 2 MiB.
+`DriverFileSystemLimits.def`: ボリューム 8 / ノード 512 / パス 1024 バイト / 名前 64 KiB / ファイルあたり 64 KiB / 内容 512 KiB / 割り当て 64 MiB / ファイルシステムレポートへの寄与 4 MiB。JSON 入力: 2 MiB。
 
 ```json
 {

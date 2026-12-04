@@ -981,7 +981,7 @@ Das optionale `filesystem` deklariert Sitzungsvolumes vor DriverEntry. Ohne das 
 
 Namen und Pfade verwenden druckbares ASCII ohne Beachtung der Großschreibung, explizite Elternverzeichnisse und eindeutige 64-Bit-IDs je Volume. Aliase, Streams, Links, Reparse-Punkte und Unicode sind ausgeschlossen. Typ, Attribute, Zuweisung und vier nichtnegative signed64-Zeitstempel sind auch bei Null erforderlich. Dateien benötigen exakte Hexbytes in `data`; EOF ist deren Anzahl. Verzeichnisse haben kein data und Zuweisung null. Sektoren: Zweierpotenzen 512–4096; Zuweisung sektorausgerichtet und mindestens EOF; Maske 2^n−1 kleiner als der Sektor. `full_access` schließt nur ACL-Verweigerungen aus.
 
-`DriverFileSystemLimits.def`: 8 volumes / 512 nodes / 1024 path bytes / 64 KiB names / 64 KiB per file / 512 KiB content / 64 MiB allocation / 4 MiB filesystem report contribution. JSON input: 2 MiB.
+`DriverFileSystemLimits.def`: 8 Volumes / 512 Knoten / 1024 Pfadbytes / 64 KiB Namen / 64 KiB je Datei / 512 KiB Inhalt / 64 MiB Allokation / 4 MiB Beitrag zum Dateisystembericht. JSON-Eingabe: 2 MiB.
 
 ```json
 {
