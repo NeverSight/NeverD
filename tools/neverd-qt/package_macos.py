@@ -284,6 +284,16 @@ def copy_notices(bundle: Path, source: Path, origins: set[Path], qt_version: str
 ENGINE_HOSTS = ("neverd-worker", "neverd-mcp")
 
 
+def workbench_input(build: Path) -> Path:
+    """Find the GUI in current and earlier desktop builds."""
+    for relative in ("Applications/NeverD.app/Contents/MacOS/NeverD",
+                     "bin/neverd-qt.app/Contents/MacOS/neverd-qt", "bin/neverd-qt"):
+        program = build / relative
+        if program.is_file():
+            return program
+    raise FileNotFoundError(f"No Qt workbench executable in {build}")
+
+
 def agent_inputs(build: Path, bundle: Path) -> list[tuple[str, Path, Path]]:
     """Resolve the Agent artifacts from an enabled desktop build."""
     cache = build / "CMakeCache.txt"
@@ -352,12 +362,9 @@ def main() -> None:
     agent = agent_inputs(args.build_dir, bundle)
     for directory in (macos, frameworks, resources):
         directory.mkdir(parents=True)
-    executables = {name: args.build_dir / "bin" / name
-                   for name in ("neverd-qt", *ENGINE_HOSTS)}
-    gui_bundle_binary = args.build_dir / "bin/neverd-qt.app/Contents/MacOS/neverd-qt"
-    if gui_bundle_binary.is_file():
-        executables["neverd-qt"] = gui_bundle_binary
-    inputs = [(name, origin, macos / name) for name, origin in executables.items()]
+    inputs = [("neverd-qt", workbench_input(args.build_dir), macos / "NeverD")]
+    inputs.extend((name, args.build_dir / "bin" / name, macos / name)
+                  for name in ENGINE_HOSTS)
     inputs.append(("libneverd.dylib", args.engine, frameworks / "libneverd.dylib"))
     inputs.extend(agent)
     for name, origin, copied in inputs:
@@ -372,7 +379,7 @@ def main() -> None:
             relative = Path(framework_relative(dependency))
             copy_dependency(Path(dependency), relative, frameworks, origins)
             run("install_name_tool", "-change", dependency, "@rpath/" + str(relative), frameworks / "libneverd.dylib")
-    plist = {"CFBundleName": "neverd-qt", "CFBundleDisplayName": "neverd-qt", "CFBundleExecutable": "neverd-qt",
+    plist = {"CFBundleName": "NeverD", "CFBundleDisplayName": "NeverD", "CFBundleExecutable": "NeverD",
              "CFBundleIdentifier": "dev.neversight.neverd", "CFBundlePackageType": "APPL",
              "CFBundleShortVersionString": "3389.0.1", "CFBundleVersion": "3389.0.1", "NSHighResolutionCapable": True,
              # neverd:// links clicked anywhere open in the workbench, which LaunchServices hands them.

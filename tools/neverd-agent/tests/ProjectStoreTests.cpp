@@ -104,6 +104,34 @@ private slots:
 #endif
   }
 
+#ifdef Q_OS_MACOS
+  void finderProductAndCommandLineUseSeparateFiles() {
+    QTemporaryDir installation;
+    const QString bin = installation.filePath("bin");
+    const QString bundle = installation.filePath("Applications/NeverD.app");
+    const QString contents = QDir(bundle).filePath("Contents");
+    const QString macos = QDir(contents).filePath("MacOS");
+    QVERIFY(QDir().mkpath(bin));
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(),
+                        QDir(bin).filePath("neverd")));
+    QVERIFY(findDesktopExecutable(bin).isEmpty());
+
+    QVERIFY(QDir().mkpath(macos));
+    const QString gui = QDir(macos).filePath("NeverD");
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), gui));
+    QFile info(QDir(contents).filePath("Info.plist"));
+    QVERIFY(info.open(QIODevice::WriteOnly));
+    info.write("<plist version=\"1.0\"><dict><key>CFBundleExecutable</key>"
+               "<string>NeverD</string></dict></plist>");
+    info.close();
+    QCOMPARE(findDesktopExecutable(bin), gui);
+    QCOMPARE(findDesktopExecutable(bundle), gui);
+    for (const auto *old : {"neverd-gui.app", "neverd-qt.app", "neverd-qt"})
+      QCOMPARE(findDesktopExecutable(QDir(bin).filePath(QLatin1String(old))),
+               gui);
+  }
+#endif
+
   void helpersFollowTheConfiguredBundleAndInstallation() {
     QTemporaryDir workspace;
     const QString bundle = workspace.filePath("NeverD with spaces.app");

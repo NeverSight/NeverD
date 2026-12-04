@@ -12,6 +12,9 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#ifdef Q_OS_MACOS
+#include <QSettings>
+#endif
 #include <QStandardPaths>
 #include <QStringList>
 #include <QUrl>
@@ -85,50 +88,86 @@ QString executableFile(const QString &path) {
   return info.isFile() && info.isExecutable() ? info.absoluteFilePath()
                                               : QString{};
 }
+QString programInDirectory(const QString &directory, const QString &command) {
+  const QDir dir(directory);
+#ifdef Q_OS_MACOS
+  if (directory.endsWith(QStringLiteral(".app/Contents/MacOS")) &&
+      (command == "neverd-qt" || command == "neverd-agent-qt")) {
+    // Only the bundle declares a product-named GUI entry. In a flat bin
+    // directory a case-insensitive lookup for "NeverD" would launch the CLI.
+    const QString product = command == "neverd-qt"
+                                ? QStringLiteral("NeverD")
+                                : QStringLiteral("NeverD Agent");
+    const QString candidate = executableFile(dir.filePath(product));
+    if (!candidate.isEmpty()) {
+      const QSettings info(QDir::cleanPath(dir.filePath("../Info.plist")),
+                           QSettings::NativeFormat);
+      if (info.value("CFBundleExecutable").toString() == product)
+        return candidate;
+    }
+  }
+#endif
+  return executableFile(dir.filePath(executableName(command)));
+}
 QString configuredExecutable(const QString &location, const QString &name) {
   const QString path = localPath(location);
-  if (QFileInfo(path).isDir())
-    return executableFile(
-        QDir(ndProgramDirectory(path))
-            .filePath(path.endsWith(".app", Qt::CaseInsensitive)
-                          ? name
-                          : executableName(name)));
-  return executableFile(path);
+  if (!QFileInfo(path).isDir())
+    return executableFile(path);
+  const QString directory = ndProgramDirectory(path);
+#ifdef Q_OS_WIN
+  if (path.endsWith(".app", Qt::CaseInsensitive))
+    return executableFile(QDir(directory).filePath(name));
+#endif
+  return programInDirectory(directory, name);
 }
-QStringList installationDirectories() {
-  const QString app = QCoreApplication::applicationDirPath();
+QStringList installationDirectories(const QString &app) {
   QStringList directories{app};
 #ifdef Q_OS_MACOS
-  QDir siblings(app);
-  if (app.endsWith(QStringLiteral(".app/Contents/MacOS"))) {
-    siblings = QDir(QDir::cleanPath(siblings.filePath("../../..")));
-    directories.append(siblings.absolutePath());
-    directories.append(siblings.filePath("bin"));
+  QDir peers(app);
+  if (app.endsWith(QStringLiteral(".app/Contents/MacOS")))
+    peers.setPath(QDir::cleanPath(peers.filePath("../../..")));
+  directories.append(peers.absolutePath());
+
+  // A build has Applications[/config] and bin[/config]. A deployed prefix
+  // places the bundles at its root and the commands in bin.
+  const auto layoutDirectory = [](const QDir &dir) {
+    return dir.dirName() == "bin" || dir.dirName() == "Applications";
+  };
+  QDir group(peers);
+  const QDir parent(QDir::cleanPath(peers.filePath("..")));
+  QString config;
+  if (!layoutDirectory(peers) && layoutDirectory(parent)) {
+    config = "/" + peers.dirName();
+    group = parent;
   }
-  // Build trees place bundles beside the CLI. Prefix installs place them
-  // one level above bin. A portable workbench can also carry its own CLI.
-  QStringList roots{siblings.absolutePath()};
-  if (siblings.dirName() == QStringLiteral("bin"))
-    roots.append(QDir::cleanPath(siblings.filePath("..")));
-  for (const auto &root : roots) {
+  const QDir prefix(layoutDirectory(group)
+                        ? QDir::cleanPath(group.filePath(".."))
+                        : group.absolutePath());
+  directories.append(prefix.filePath("bin" + config));
+  for (const QString &root : {prefix.filePath("Applications" + config),
+                              peers.absolutePath(), prefix.absolutePath()}) {
     for (const auto *entry :
-         {"neverd-qt.app/Contents/MacOS", "neverd-agent-qt.app/Contents/MacOS",
-          "NeverD.app/Contents/MacOS"})
+         {"NeverD.app/Contents/MacOS", "NeverD Agent.app/Contents/MacOS",
+          "neverd-qt.app/Contents/MacOS", "neverd-agent-qt.app/Contents/MacOS"})
       directories.append(QDir(root).filePath(QLatin1String(entry)));
   }
 #endif
+  directories.removeDuplicates();
   return directories;
 }
-QString findProgram(const QString &name, QStringList directories) {
-  directories.append(installationDirectories());
-  directories.removeDuplicates();
+QString installedProgram(const QString &name, const QStringList &directories) {
   for (const auto &directory : directories) {
-    const auto path =
-        executableFile(QDir(directory).filePath(executableName(name)));
-    if (!path.isEmpty())
+    if (const auto path = programInDirectory(directory, name); !path.isEmpty())
       return path;
   }
-  return QStandardPaths::findExecutable(executableName(name));
+  return {};
+}
+QString findProgram(const QString &name, QStringList directories) {
+  directories.append(
+      installationDirectories(QCoreApplication::applicationDirPath()));
+  const QString path = installedProgram(name, directories);
+  return path.isEmpty() ? QStandardPaths::findExecutable(executableName(name))
+                        : path;
 }
 } // namespace
 
@@ -148,17 +187,29 @@ QString findDesktopExecutable(const QString &configuredPath) {
   if (const auto selected = configuredExecutable(saved.filePath(), "neverd-qt");
       !selected.isEmpty())
     return selected;
-  // An explicitly selected older installation can still be used.
-  if (saved.isDir())
-    return configuredExecutable(saved.filePath(), "neverd-gui");
+  // Honor explicitly selected older installations.
+  if (saved.isDir()) {
+    const auto legacy = configuredExecutable(saved.filePath(), "neverd-gui");
 #ifdef Q_OS_MACOS
-  const QString oldEntry = QStringLiteral("/Contents/MacOS/neverd-gui");
+    if (legacy.isEmpty() &&
+        !saved.fileName().endsWith(".app", Qt::CaseInsensitive))
+      return installedProgram(
+          "neverd-qt", installationDirectories(saved.absoluteFilePath()));
+#endif
+    return legacy;
+  }
+#ifdef Q_OS_MACOS
   const QString path = saved.filePath();
-  const QFileInfo bundle(path.endsWith(oldEntry) ? path.chopped(oldEntry.size())
-                                                 : path);
-  if (bundle.fileName() == QStringLiteral("neverd-gui.app"))
-    return configuredExecutable(bundle.dir().filePath("neverd-qt.app"),
-                                "neverd-qt");
+  for (const auto *oldName : {"neverd-gui", "neverd-qt"}) {
+    const QString oldEntry =
+        QStringLiteral("/Contents/MacOS/") + QLatin1String(oldName);
+    const QFileInfo bundle(
+        path.endsWith(oldEntry) ? path.chopped(oldEntry.size()) : path);
+    if (bundle.fileName() == QLatin1String(oldName) + ".app" ||
+        saved.fileName() == oldName)
+      return installedProgram("neverd-qt",
+                              installationDirectories(bundle.absolutePath()));
+  }
 #endif
   // A stored path follows the rename only within the selected installation.
   if (saved.fileName() == executableName("neverd-gui"))

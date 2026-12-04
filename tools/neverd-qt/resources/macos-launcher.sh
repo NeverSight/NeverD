@@ -1,2 +1,2 @@
 #!/bin/sh
-exec "$(dirname "$0")/../neverd-qt.app/Contents/MacOS/neverd-qt" "$@"
+exec "$(dirname "$0")/../NeverD.app/Contents/MacOS/NeverD" "$@"

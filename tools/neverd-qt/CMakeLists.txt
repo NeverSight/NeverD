@@ -125,7 +125,11 @@ qt_add_resources(neverd_gui_app "brand_assets" PREFIX /neverd
         "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/assets/neverd-logo-light.svg")
 
 qt_add_executable(neverd-qt WIN32 MACOSX_BUNDLE main.cpp)
-set_target_properties(neverd-qt PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER "dev.neversight.neverd")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set_target_properties(neverd-qt PROPERTIES OUTPUT_NAME "NeverD"
+    MACOSX_BUNDLE_BUNDLE_NAME "NeverD" MACOSX_BUNDLE_GUI_IDENTIFIER "dev.neversight.neverd"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Applications")
+endif()
 target_link_libraries(neverd-qt PRIVATE neverd_gui_app)
 add_custom_command(TARGET neverd-qt POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:neverd-qt>/licenses/sqlite"
@@ -141,7 +145,7 @@ add_custom_command(TARGET neverd-qt POST_BUILD
     "$<TARGET_FILE_DIR:neverd-qt>/licenses/fonts")
 if(APPLE)
   install(FILES ${NEVERD_GUI_FONT_NOTICES}
-    DESTINATION "neverd-qt.app/Contents/Resources/licenses/fonts")
+    DESTINATION "$<TARGET_BUNDLE_DIR_NAME:neverd-qt>/Contents/Resources/licenses/fonts")
 else()
   install(FILES ${NEVERD_GUI_FONT_NOTICES} DESTINATION share/neverd/licenses/fonts)
 endif()
@@ -160,7 +164,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   # The development bundle starts the matching worker built beside the app.
   add_custom_command(TARGET neverd-qt POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E create_symlink
-      "../../../$<TARGET_FILE_NAME:neverd-worker>"
+      "$<PATH:RELATIVE_PATH,$<TARGET_FILE:neverd-worker>,$<TARGET_FILE_DIR:neverd-qt>>"
       "$<TARGET_FILE_DIR:neverd-qt>/$<TARGET_FILE_NAME:neverd-worker>"
     VERBATIM)
 endif()
@@ -189,7 +193,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   install(CODE [[
     set(prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
     file(CREATE_LINK "../../../bin/neverd-worker"
-      "${prefix}/neverd-qt.app/Contents/MacOS/neverd-worker" SYMBOLIC)
+      "${prefix}/NeverD.app/Contents/MacOS/neverd-worker" SYMBOLIC)
     if(IS_SYMLINK "${prefix}/bin/neverd-qt")
       file(REMOVE "${prefix}/bin/neverd-qt")
     endif()
