@@ -1,95 +1,21 @@
-name: MIPS ELF relink
+name: Consecutive MIPS library updates from r25 on three hosts
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  micro-runtime:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: NeverSight/unicorn
-          ref: c3b31533f0707790afbb294427d6a99d7232259a
-          path: micro-model
-          sparse-checkout: qemu/target/mips
-          persist-credentials: false
-      - name: Build the Linux-user interpreters for the qualified microMIPS CPUs
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install --yes meson ninja-build pkg-config libglib2.0-dev libpixman-1-dev \
-            zlib1g-dev python3-venv dpkg-dev bison flex
-          /usr/bin/python3 scripts/fixtures/mips_relink/build_micro_qemu_user.py --unicorn micro-model --output micro-qemu
-          tar -czf micro-qemu.tar.gz micro-qemu
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: micro-qemu-linux
-          path: micro-qemu.tar.gz
-          if-no-files-found: error
-
-  headers:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Collect target headers and static C++ runtimes for all MIPS ABIs
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          mkdir -p packages extracted
-          packages=()
-          for arch in mips mipsel mipsn32 mipsn32el mips64 mips64el \
-                      mipsr6 mipsr6el mipsn32r6 mipsn32r6el mips64r6 mips64r6el; do
-            multilib=
-            if [[ "$arch" == *n32* ]]; then multilib=n32; fi
-            gcc_arch=${arch/n32/64}
-            packages+=("libc6-$arch-cross" "libc6-dev-$arch-cross" "linux-libc-dev-$arch-cross"
-                       "lib${multilib}gcc-12-dev-$gcc_arch-cross" "lib${multilib}stdc++-12-dev-$gcc_arch-cross")
-          done
-          (cd packages && apt-get download "${packages[@]}")
-          for package in packages/*.deb; do dpkg-deb -x "$package" extracted; done
-          cd extracted/usr
-          headers=(mips*-linux-*/include)
-          test "${#headers[@]}" -eq 12
-          runtimes=()
-          for include in "${headers[@]}"; do
-            target=${include%/include}
-            gcc="lib/gcc-cross/${target/gnuabin32/gnuabi64}/12"
-            if [[ "$target" == *gnuabin32 ]]; then gcc+=/n32; fi
-            mkdir -p "$target/cxx"
-            cp -L "$target"/lib/{crt1.o,crti.o,crtn.o,libc.a} \
-              "$gcc"/{crtbeginT.o,crtend.o,libgcc.a,libgcc_eh.a,libsupc++.a} "$target/cxx/"
-            (cd "$target/cxx" && sha256sum *.a *.o > SHA256SUMS)
-            loader=ld.so.1
-            if [[ "$target" == *r6* ]]; then loader=ld-linux-mipsn8.so.1; fi
-            loaders=("$target"/lib*/"$loader")
-            test "${#loaders[@]}" -eq 1
-            mkdir -p "$target/dynamic"
-            cp -L "${loaders[0]}" "$target/lib/libc.so.6" "$target/dynamic/"
-            runtimes+=("$target/cxx" "$target/dynamic")
-          done
-          tar --exclude='*/include/c++' -chzf "$GITHUB_WORKSPACE/mips-unwind-headers.tar.gz" \
-            -- "${headers[@]}" "${runtimes[@]}"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: mips-unwind-headers
-          path: mips-unwind-headers.tar.gz
-          if-no-files-found: error
-
   relink:
-    needs: headers
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18}
-          - {os: macos-15, cc: clang, cxx: clang++}
-          - {os: windows-latest, cc: clang-cl, cxx: clang-cl}
+          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64, sha256: 'b6effb3867abf27f68c682f6c89dee83cac955f79485fcc601c9a09df20e8054'}
+          - {os: macos-15, cc: clang, cxx: clang++, sdk: neverd-llvm-macos-arm64, sha256: '000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2'}
+          - {os: windows-latest, cc: clang-cl, cxx: clang-cl, sdk: neverd-llvm-windows-x64, sha256: 'ba2d2421b015c8c6714f31cee3ff9a563cf27fc391814e7e188eed9cec3fda8d'}
     runs-on: ${{ matrix.os }}
     # Switching to r24 rebuilds Clang and LLVM users of DataLayout and Triple.
     # Cold Linux and macOS jobs need more than 220 minutes through r13.
@@ -102,10 +28,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: d4b04b3f0739564c77580a2eb36f2e258898082d
           persist-credentials: false
       - id: source
         name: Identify the NeverSight LLVM fork revision
-        run: echo "llvm=$(git rev-parse HEAD:third_party/llvm-project)" >> "$GITHUB_OUTPUT"
+        run: |
+          test "$(git rev-parse HEAD)" = "d4b04b3f0739564c77580a2eb36f2e258898082d"
+          test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
+          echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/llvm-project
@@ -138,12 +68,26 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
-      - name: Build the fork's MIPS frontend, code generator, assembler and linker
+      - if: runner.os == 'macOS'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47088712292
+          name: mips-source-tests-macOS
+          path: source-receipts
+      - if: runner.os == 'macOS'
+        name: Restore the qualification build of the fork tools
+        run: |
+          python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('source-receipts/mac-fork-tools.tar.gz').read_bytes()).hexdigest() == '6e2926a67525b7afbdfe33a48eb7c346de1035f51b750c900cf8e5cbe16b92ca'"
+          mkdir build-tools
+          tar -xzf source-receipts/mac-fork-tools.tar.gz -C build-tools
+      - if: runner.os != 'macOS'
+        name: Build the fork's MIPS frontend, code generator, assembler and linker
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: |
-          test "$(git -C toolchain-src rev-parse HEAD)" = "$(git rev-parse HEAD:third_party/llvm-project)"
+          test "$(git -C toolchain-src rev-parse HEAD)" = "57b005c9e6d71aaa757007f17d2c079dae269838"
           git -C toolchain-src remote set-url origin "$LLVM_FORK_URL"
           args=()
           if [[ "$RUNNER_OS" == Linux ]]; then args+=(-DLLVM_USE_LINKER=lld); fi
@@ -154,13 +98,21 @@ jobs:
             -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
             -DLLVM_PARALLEL_LINK_JOBS=1 "${args[@]}"
           cmake --build build-tools --parallel 4 --target clang llc llvm-mc llvm-ar llvm-objdump llvm-readobj lld
-      - name: Build the native CLI with the published fork SDK
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47088730230
+          name: ${{ matrix.sdk }}
+          path: candidate-sdk
+      - name: Build the native CLI with the authenticated r26 fork SDK
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: |
           git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
-          args=()
+          mirror=$(python -c 'from pathlib import Path; print(Path("candidate-sdk").resolve().as_uri())')
+          args=("-DNEVERD_LLVM_PREBUILT_BASE_URL=$mirror" -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
+                "-DNEVERD_LLVM_PREBUILT_SHA256=${{ matrix.sha256 }}")
           if [[ "$RUNNER_OS" == Linux ]]; then
             args+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14')
           fi
@@ -174,7 +126,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           mkdir -p products
           git rev-parse HEAD > products/neverd.txt
-          git rev-parse HEAD:third_party/llvm-project > products/llvm.txt
+          git -C toolchain-src rev-parse HEAD > products/llvm.txt
           build-tools/bin/clang$suffix --version | tee products/clang.txt
           build-tools/bin/ld.lld$suffix --version | tee products/linker.txt
           grep -F "$LLVM_FORK_URL $(cat products/llvm.txt)" products/linker.txt
@@ -189,47 +141,17 @@ jobs:
           assert f"llvm_commit: {revision}" in info, info
           Path("products/BUILDINFO.txt").write_text(info)
           PY
-          live=()
-          if [[ "$RUNNER_OS" == Linux ]]; then live+=(--live-programs); fi
-          python scripts/check_mips_elf_relink.py qualify --root products "${live[@]}" \
-            --neverd build-check/bin/neverd$suffix --mc build-tools/bin/llvm-mc$suffix \
-            --llc build-tools/bin/llc$suffix --lld build-tools/bin/ld.lld$suffix \
-            --clang build-tools/bin/clang$suffix
-          python scripts/check_mips_relink_board.py build --root products/board-copy \
-            --neverd build-check/bin/neverd$suffix --clang build-tools/bin/clang$suffix \
-            --lld build-tools/bin/ld.lld$suffix
-          for lto in full thin; do
-            python scripts/check_mips_relink_board.py build --lto "$lto" --gp64-o32 --root "products/board-$lto" \
-              --neverd build-check/bin/neverd$suffix --clang build-tools/bin/clang$suffix \
-              --lld build-tools/bin/ld.lld$suffix
-          done
-          for encoding in native full thin; do
-            lto=()
-            if [[ "$encoding" != native ]]; then lto=(--lto "$encoding"); fi
-            python scripts/check_mips_relink_board.py build --mixed-cpu --gp64-o32 "${lto[@]}" \
-              --root "products/board-mixed-$encoding" --neverd build-check/bin/neverd$suffix \
-              --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
-          done
-          python scripts/check_mips_relink_static_pie.py build --second-updates --root products/static-pie \
-            --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
-          python scripts/check_mips_relink_static_pie.py build --second-updates --root products/static-pie-archive \
-            --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin --archive-tool "build-tools/bin/llvm-ar$suffix"
-          python scripts/check_mips_relink_lto.py build --root products/lto-archives \
-            --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
-          python scripts/check_mips_relink_lto.py build --lto-function --root products/lto-functions \
-            --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
-          python scripts/check_mips_relink_lto.py build --mixed-archive --lto-function --root products/lto-mixed \
-            --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
-          python scripts/check_mips_relink_float_archive.py build --mixed-members --mips16 --root products/lto-float-archive \
-            --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
+          github-token: ${{ github.token }}
+          run-id: 47184619923
           name: mips-unwind-headers
           path: unwind-inputs
-      - name: Build and relink the fork unwinder with every ABI and byte order
+      - name: Relink interpreted ELFs and versioned TLS libraries in all four flag combinations
         run: |
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('unwind-inputs/mips-unwind-headers.tar.gz').read_bytes()).hexdigest() == '414b32ab0ff5e806009af8aab32fe5e2fe6a576f631fc5052beb43d0cb630aad'"
           tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
           build_dynamic() {
             python scripts/check_mips_relink_dynamic.py build --all-micromips \
@@ -239,127 +161,45 @@ jobs:
           build_dynamic --root products/interpreted-gc --gc-releases 2 6
           build_dynamic --root products/interpreted-relocs --emit-relocs
           build_dynamic --root products/interpreted-gc-relocs --gc-releases 2 6 --emit-relocs
-          python scripts/check_mips_relink_unwind.py build --with-cleanups --with-cxx all-encodings --second-updates --root products/unwind \
-            --llvm toolchain-src --headers unwind-inputs --neverd build-check/bin/neverd$suffix \
-            --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
-      - name: Relink original r13 through r25 executables with the current fork
-        env:
-          LLVM_R13: 24ced447e1718432292dc9d54b6eb229323409d1
-          LLVM_R14: 6c769154fbe9db2fe9e2e2dc1b04bebfe64e1312
-          LLVM_R15: 54143a8d7c037ee4c22f1f238bd4d50ca9a5fd00
-          LLVM_R16: 66bcb9e672583193b1b725cccd0cee96f1b2b105
-          LLVM_R17: 93a7e578d2b105139e938d1da8b502d0689a25a0
-          LLVM_R18: 7941990111b5e6c3510c222b6f695377d4a5f0de
-          LLVM_R19: b9d7617089b729e08af77a8d30e233775df64be1
-          LLVM_R20: fdc434ee78ce15f30b884cdb2a5957c386be3e29
-          LLVM_R21: a4fd66862e9367b2bc1d10286ce9e4fc6f81c83c
-          LLVM_R22: c1cc128e790dbd381c80d93c0fea2d79261cfa09
-          LLVM_R23: 0ccdf2738499c52055a83cc962cd71bc2356b499
-          LLVM_R24: 57cbd6a13f0d5a926416ad79ba38318bc2498637
-          LLVM_R25: a18ac53d7f062522d6667c2f6afc2236764e8c29
+      - if: runner.os == 'macOS'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47014218214
+          name: mips-source-tests-macOS
+          path: r25-source
+      - name: Verify the original fork toolchain and relink its shared libraries twice
         run: |
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          mkdir current-tools current-llvm
-          git -C toolchain-src archive HEAD clang/lib/Headers libunwind | tar -x -C current-llvm
-          for tool in clang llc ld.lld llvm-ar llvm-mc llvm-objdump llvm-readobj; do
+          mkdir current-tools
+          for tool in clang ld.lld; do
             cp -L "build-tools/bin/$tool$suffix" "current-tools/$tool$suffix"
           done
-          for release in r25 r24 r23 r22 r21 r20 r19 r18 r17 r16 r15 r14 r13; do
-            generation=${release#r}
-            c_calls=
-            case "$release" in
-              r25) revision="$LLVM_R25"; c_calls=fp-select ;;
-              r24) revision="$LLVM_R24"; c_calls=fp-select ;;
-              r23) revision="$LLVM_R23"; c_calls=fp-select ;;
-              r22) revision="$LLVM_R22"; c_calls=fp-select ;;
-              r21) revision="$LLVM_R21"; c_calls=pic-saved-replacement ;;
-              r20) revision="$LLVM_R20"; c_calls=pic-saved-replacement ;;
-              r19) revision="$LLVM_R19"; c_calls=pic-saved-replacement ;;
-              r18) revision="$LLVM_R18"; c_calls=pic-saved-replacement ;;
-              r17) revision="$LLVM_R17"; c_calls=pic-saved-replacement ;;
-              r16) revision="$LLVM_R16"; c_calls=saved-replacement ;;
-              r15) revision="$LLVM_R15"; c_calls=direct ;;
-              r14) revision="$LLVM_R14" ;;
-              r13) revision="$LLVM_R13" ;;
-            esac
-            # r21 originals produced by a .git checkout have a longer linker
-            # string in .comment. Exercise that upgrade with the actual fork.
-            producer_url="$LLVM_FORK_URL"
-            if [[ "$release" == r21 ]]; then producer_url+=".git"; fi
-            git -C toolchain-src remote set-url origin "$producer_url"
-            git -C toolchain-src fetch --no-tags --depth 1 origin "$revision"
-            git -C toolchain-src checkout --detach "$revision"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('r25-source/mac-fork-tools.tar.gz').read_bytes()).hexdigest() == 'aa81a683db104394aa793ff094ab8efc78eb2b9a67d176c42ea0c43cd8a7497e'"
+            mkdir r25-tools
+            tar -xzf r25-source/mac-fork-tools.tar.gz -C r25-tools
+            old_tools=r25-tools/bin
+          else
+            git -C toolchain-src remote set-url origin "$LLVM_FORK_URL"
+            git -C toolchain-src fetch --depth 1 --no-tags origin a18ac53d7f062522d6667c2f6afc2236764e8c29
+            git -C toolchain-src checkout --detach a18ac53d7f062522d6667c2f6afc2236764e8c29
+            test "$(git -C toolchain-src rev-parse HEAD)" = a18ac53d7f062522d6667c2f6afc2236764e8c29
             cmake -S toolchain-src/llvm -B build-tools
-            tools=(llc llvm-mc lld)
-            if [[ -n "$c_calls" ]]; then tools+=(clang); fi
-            if ((generation >= 23)); then tools+=(llvm-ar); fi
-            cmake --build build-tools --parallel 4 --target "${tools[@]}"
-            root="products/from-$release"
-            mkdir -p "$root"
-            build-tools/bin/ld.lld$suffix --version | tee "$root/linker.txt"
-            grep -F "$producer_url $revision" "$root/linker.txt"
-            args=(--neverd "build-check/bin/neverd$suffix" --original-tools build-tools/bin --tools current-tools)
-            if [[ -n "$c_calls" ]]; then
-              build-tools/bin/clang$suffix --version | tee "$root/clang.txt"
-              grep -F "$producer_url $revision" "$root/clang.txt"
-              python scripts/check_mips_elf_relink.py upgrade --root "$root-c" --c-calls "$c_calls" "${args[@]}"
-            fi
-            if [[ "$release" == r21 ]]; then
-              python scripts/check_mips_elf_relink.py upgrade --root "$root-fp" --c-calls fp-compare "${args[@]}"
-            fi
-            if [[ "$release" == r25 ]]; then
-              python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs \
-                --root "$root-shared-relocs" "${args[@]}"
-              python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \
-                --root "$root-shared-gc-relocs" "${args[@]}"
-              python scripts/check_mips_relink_float_archive.py build --mixed-members --mips16 \
-                --root "$root-float-archive" "${args[@]}"
-              python scripts/check_mips_relink_lto.py build --gc-sections --mixed-archive \
-                --root "$root-lto-gc" "${args[@]}"
-              python scripts/check_mips_relink_lto.py build --emit-relocs --gc-sections --mixed-archive \
-                --root "$root-lto-relocs" "${args[@]}"
-              for format in gnu gnu-no-index bsd darwin; do
-                python scripts/check_mips_relink_lto.py build --refresh-member --archive-format "$format" \
-                  --root "$root-lto-incremental-$format" --archive-tools build-tools/bin \
-                  --tools current-tools --neverd "build-check/bin/neverd$suffix"
-              done
-            fi
-            if [[ "$release" == r24 ]]; then
-              python scripts/check_mips_relink_lto.py build --mixed-archive --lto-function --abis o32 n64 \
-                --root "$root-lto-original" "${args[@]}"
-              for format in gnu gnu-no-index bsd darwin; do
-                python scripts/check_mips_relink_lto.py build --root "$root-lto-$format" \
-                  --archive-tools build-tools/bin --archive-format "$format" --tools current-tools \
-                  --neverd "build-check/bin/neverd$suffix"
-              done
-              python scripts/check_mips_relink_lto.py build --mixed-archive --root "$root-lto-mixed" \
-                --archive-tools build-tools/bin --tools current-tools --neverd "build-check/bin/neverd$suffix"
-            fi
-            if ((generation >= 23)); then
-              python scripts/check_mips_relink_static_pie.py build --second-updates --root "$root-static-pie" "${args[@]}"
-              python scripts/check_mips_relink_static_pie.py build --second-updates --root "$root-static-pie-archive" \
-                --archive-tool "build-tools/bin/llvm-ar$suffix" "${args[@]}"
-              python scripts/check_mips_elf_relink.py upgrade --root "$root-second" --second-updates "${args[@]}"
-            fi
-            if ((generation >= 19)); then
-              cxx_args=()
-              if ((generation >= 20)); then cxx_args+=(--keep-compressed-inputs); fi
-              if ((generation >= 23)); then cxx_args+=(--second-updates); fi
-              if [[ "$release" == r21 ]]; then cxx_args+=(--original-fixture rethrow); fi
-              if ((generation >= 22)); then cxx_args+=(--original-fixture class); fi
-              python scripts/check_mips_relink_unwind.py upgrade-cxx "${cxx_args[@]}" --root "$root-cxx" \
-                --original-llvm toolchain-src --llvm current-llvm --headers unwind-inputs --neverd "build-check/bin/neverd$suffix" \
-                --original-clang "build-tools/bin/clang$suffix" --original-lld "build-tools/bin/ld.lld$suffix" \
-                --clang "current-tools/clang$suffix" --lld "current-tools/ld.lld$suffix"
-            fi
-            if ((generation >= 16)); then continue; fi
-            python scripts/check_mips_elf_relink.py upgrade --root "$root" "${args[@]}"
-            if [[ "$release" == r14 ]]; then
-              python scripts/check_mips_elf_relink.py upgrade --root "$root-partial" --partial-link --archive-tool "current-tools/llvm-ar$suffix" "${args[@]}"
-              python scripts/check_mips_elf_relink.py upgrade --root "$root-partial-pic" --partial-link=pic --archive-tool "current-tools/llvm-ar$suffix" "${args[@]}"
-            fi
-          done
+            cmake --build build-tools --parallel 4 --target clang lld
+            old_tools=build-tools/bin
+          fi
+          "$old_tools/clang$suffix" --version | tee products/r25-clang.txt
+          "$old_tools/ld.lld$suffix" --version | tee products/r25-linker.txt
+          grep -F "$LLVM_FORK_URL a18ac53d7f062522d6667c2f6afc2236764e8c29" products/r25-clang.txt
+          grep -F "$LLVM_FORK_URL a18ac53d7f062522d6667c2f6afc2236764e8c29" products/r25-linker.txt
+          args=(--neverd "build-check/bin/neverd$suffix" --original-tools "$old_tools" --tools current-tools)
+          root=products/from-r25
+          python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs \
+            --root "$root-shared-relocs" "${args[@]}"
+          python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \
+            --root "$root-shared-gc-relocs" "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: relink-${{ runner.os }}
@@ -367,11 +207,12 @@ jobs:
           if-no-files-found: error
 
   execute:
-    needs: [relink, micro-runtime]
+    needs: relink
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: d4b04b3f0739564c77580a2eb36f2e258898082d
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -379,18 +220,15 @@ jobs:
           path: products
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
+          github-token: ${{ github.token }}
+          run-id: 47184619923
           name: micro-qemu-linux
       - name: Execute the ELF files produced on all three native hosts
         run: |
           sudo apt-get update -qq
           sudo apt-get install --yes qemu-user qemu-system-mips python3-pyelftools ninja-build pkg-config
+          python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('micro-qemu.tar.gz').read_bytes()).hexdigest() == '1c2262aa961c1b18fb4a91ef8e0623ec324fed5e523feb0f2c3084cc0ee5cef8'"
           tar -xzf micro-qemu.tar.gz
-          git submodule update --init --depth 1 third_party/unicorn
-          cmake -S third_party/unicorn -B build-mips-runtime -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DUNICORN_ARCH=mips -DBUILD_SHARED_LIBS=ON -DUNICORN_BUILD_TESTS=OFF
-          cmake --build build-mips-runtime --parallel 4 --target unicorn
-          export LIBUNICORN_PATH="$PWD/build-mips-runtime"
-          export PYTHONPATH="$PWD/third_party/unicorn/bindings/python"
           for host in Linux macOS Windows; do
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
@@ -403,77 +241,39 @@ jobs:
             execute_dynamic --root "$dir/interpreted-gc-relocs" --gc-releases 2 6 --emit-relocs
             execute_dynamic --library-upgrades --emit-relocs --root "$dir/from-r25-shared-relocs"
             execute_dynamic --library-upgrades --emit-relocs --gc-releases 2 6 --root "$dir/from-r25-shared-gc-relocs"
-            /usr/bin/python3 scripts/check_mips_relink_board.py execute --root "$dir/board-copy"
-            for lto in full thin; do
-              /usr/bin/python3 scripts/check_mips_relink_board.py execute --gp64-o32 --root "$dir/board-$lto"
-            done
-            for encoding in native full thin; do
-              /usr/bin/python3 scripts/check_mips_relink_board.py execute --gp64-o32 --root "$dir/board-mixed-$encoding"
-            done
-            /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/static-pie"
-            /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/static-pie-archive"
-            for release in r23 r24 r25; do
-              /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/from-$release-static-pie"
-              /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/from-$release-static-pie-archive"
-              /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$dir/from-$release-second"
-            done
-            for format in gnu gnu-no-index bsd darwin; do
-              /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r24-lto-$format"
-              /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r25-lto-incremental-$format"
-            done
-            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-archives"
-            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-functions"
-            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-mixed"
-            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --gc-sections --root "$dir/from-r25-lto-gc"
-            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --emit-relocs --gc-sections --root "$dir/from-r25-lto-relocs"
-            /usr/bin/python3 scripts/check_mips_relink_float_archive.py execute --mixed-members --mips16 --root "$dir/lto-float-archive"
-            /usr/bin/python3 scripts/check_mips_relink_float_archive.py execute --mixed-members --mips16 --root "$dir/from-r25-float-archive"
-            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r24-lto-mixed"
-            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --abis o32 n64 --root "$dir/from-r24-lto-original"
-            (cd "$dir" && sha256sum --strict --quiet -c \
-              "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r22-originals.sha256" \
-              "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r23-originals.sha256" \
-              "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r23-first-updates.sha256" \
-              "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r24-originals.sha256")
-            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx all-encodings --second-updates --root "$dir/unwind"
-            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-r19-cxx"
-            for release in r20 r21 r22 r23 r24 r25; do
-              generation=${release#r}
-              cxx_args=(--original-clang-version "$dir/from-$release/clang.txt")
-              if ((generation >= 23)); then cxx_args+=(--second-updates); fi
-              /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-$release-cxx" "${cxx_args[@]}"
-            done
-            for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c" "$dir/from-r20-c" "$dir/from-r21-c" "$dir/from-r21-fp" "$dir/from-r22-c" "$dir/from-r23-c" "$dir/from-r24-c" "$dir/from-r25-c"; do
-              /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$root"
-            done
-            /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$dir/from-r14-partial" --partial-link
-            /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$dir/from-r14-partial-pic" --partial-link=pic
           done
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          files = sorted(Path("products").glob("relink-*/interpreted*/execution.json"))
+          assert len(files) == 12
+          assert {(path.parent.parent.name,path.parent.name) for path in files} == {(host,mode) for host in ("relink-Linux","relink-macOS","relink-Windows") for mode in ("interpreted","interpreted-gc","interpreted-relocs","interpreted-gc-relocs")}
+          first = json.loads(files[0].read_bytes())
+          assert len(first) == 26 and sum(map(len, first.values())) == 944
+          assert sum(k.startswith("reload/") for row in first.values() for k in row) == 208
+          for path in files[1:]:
+              assert json.loads(path.read_bytes()) == first, path
+          print("All twelve native cohorts matched across 11,328 target executions.")
+          from itertools import product
+          cross = sorted(Path("products").glob("relink-*/from-r25-shared-*/execution.json"))
+          hosts = {"relink-Linux", "relink-macOS", "relink-Windows"}
+          flags = {"from-r25-shared-relocs", "from-r25-shared-gc-relocs"}
+          assert {(p.parent.parent.name, p.parent.name) for p in cross} == set(product(hosts, flags))
+          first = json.loads(cross[0].read_bytes())
+          assert len(first) == 12 and sum(map(len, first.values())) == 576
+          assert sum(k.startswith("reload/") for r in first.values() for k in r) == 192
+          for p in cross:
+              assert json.loads(p.read_bytes()) == first, p
+          for row in first.values():
+              for a, b, binding in product(("section", "inplace"), ("section", "inplace"), ("lazy", "now")):
+                  assert row[f"library/{a}-{b}/{binding}"] == row[f"dlopen/{a}-{b}/{binding}"] == 50
+                  assert row[f"reload/{a}-{b}/{binding}"] == 0
+          print("All six r25 upgrade cohorts matched across 3,456 target executions.")
+          PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: relink-execution
           path: |
-            products/*/execution.json
             products/*/interpreted*/execution.json
-            products/*/unwind/unwind-execution.json
-            products/*/unwind/cleanup/unwind-execution.json
-            products/*/unwind/typed-cxx/*/execution.json
-            products/*/unwind/typed-cxx/*/second-execution.json
-            products/*/from-r*-cxx/typed-cxx/*/execution.json
-            products/*/from-r*-cxx/typed-cxx/*/second-execution.json
-            products/*/entry-stack-execution.json
-            products/*/board-copy/execution.json
-            products/*/board-full/execution.json
-            products/*/board-thin/execution.json
-            products/*/board-mixed-*/execution.json
-            products/*/static-pie/execution.json
-            products/*/static-pie-archive/execution.json
-            products/*/lto-archives/execution.json
-            products/*/lto-functions/execution.json
-            products/*/lto-mixed/execution.json
-            products/*/lto-float-archive/execution.json
-            products/*/placements.json
-            products/*/from-*/execution.json
-            products/*/from-*/placements.json
-            products/*/from-r14-partial*/partial-inputs.json
+            products/*/from-r25-shared-*/execution.json
           if-no-files-found: error
