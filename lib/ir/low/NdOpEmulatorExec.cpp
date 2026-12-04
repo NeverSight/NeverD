@@ -837,8 +837,8 @@ namespace {
 bool NdOpEmulator::executeMachineCounterUpdate(const LowOp &Op, Intrinsic Id) {
   const unsigned XLen = Img.getPointerSize();
   const bool ReadOld = Id != Intrinsic::RISCVWriteMachineCounter;
-  if (!RISCVMachineCounterUpdater || Op.NumInputs != 3 ||
-      Op.Inputs[0].Offset != unsigned(Id) ||
+  auto *Counters = counterCSRReader().target<WritableCounters>();
+  if (!Counters || Op.NumInputs != 3 || Op.Inputs[0].Offset != unsigned(Id) ||
       Op.Inputs[0].Size != sizeof(Intrinsic) ||
       Op.MemoryOrdering != NdMemoryOrdering::None ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
@@ -865,8 +865,7 @@ bool NdOpEmulator::executeMachineCounterUpdate(const LowOp &Op, Intrinsic Id) {
   const uint64_t Mask = (Modify ? Operand : Field) << Shift;
   const uint64_t Bits =
       Id == Intrinsic::RISCVClearMachineCounter ? 0 : Operand << Shift;
-  const auto Old =
-      RISCVMachineCounterUpdater({Counter->Kind, Mask, Bits, ReadOld});
+  const auto Old = Counters->Update({Counter->Kind, Mask, Bits, ReadOld});
   if (!Old)
     return false;
   if (ReadOld)

@@ -162,6 +162,38 @@ NdOpEmulator::ConfiguredMISA::operator()(unsigned CSR) const {
   return Fallback ? Fallback(CSR) : std::nullopt;
 }
 
+NdOpEmulator::MachineCSRReader &NdOpEmulator::counterCSRReader() {
+  if (auto *MISA = RISCVMachineCSRReader.target<ConfiguredMISA>())
+    return MISA->Fallback;
+  return RISCVMachineCSRReader;
+}
+
+void NdOpEmulator::replaceMachineCSRReader(MachineCSRReader Read,
+                                           MachineCSRAccess Access) {
+  forgetRISCVMISA();
+  CSRAccess = Access;
+  if (auto *Counters = RISCVMachineCSRReader.target<WritableCounters>())
+    Counters->Read = std::move(Read);
+  else
+    RISCVMachineCSRReader = std::move(Read);
+}
+
+void NdOpEmulator::setRISCVMachineCounterUpdater(MachineCounterUpdater Update) {
+  auto &Reader = counterCSRReader();
+  if (auto *Counters = Reader.target<WritableCounters>()) {
+    if (Update) {
+      Counters->Update = std::move(Update);
+    } else {
+      auto Prior = std::move(Counters->Read);
+      Reader.swap(Prior);
+    }
+  } else if (Update) {
+    MachineCSRReader Next = WritableCounters{{}, std::move(Update)};
+    Next.target<WritableCounters>()->Read.swap(Reader);
+    Reader.swap(Next);
+  }
+}
+
 void NdOpEmulator::setRISCVMISA(riscv::MISAValue Initial,
                                 MISALegalizer Legalize) {
   if (isRISCV32(Img.Arch))
