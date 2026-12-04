@@ -78,24 +78,32 @@ std::size_t literalAt(std::string_view Text, std::size_t At) {
   return 0;
 }
 
-/// \p Text with \p Rewrite applied to the code between literals and comments.
-std::string
-outsideLiterals(std::string_view Text,
-                const std::function<std::string(std::string_view)> &Rewrite) {
-  std::string Out;
-  Out.reserve(Text.size());
+/// Visit code between literals and comments with its offset in the source.
+template <typename VisitT> void visitCode(std::string_view Text, VisitT Visit) {
   std::size_t Last = 0;
   for (std::size_t I = 0; I < Text.size();) {
     if (const auto Length = literalAt(Text, I)) {
-      Out += Rewrite(Text.substr(Last, I - Last));
-      Out.append(Text.substr(I, Length));
+      Visit(Last, Text.substr(Last, I - Last));
       I += Length;
       Last = I;
     } else {
       ++I;
     }
   }
-  Out += Rewrite(Text.substr(Last));
+  Visit(Last, Text.substr(Last));
+}
+
+/// \p Text with \p Rewrite applied to the code between literals and comments.
+template <typename RewriteT>
+std::string outsideLiterals(std::string_view Text, RewriteT Rewrite) {
+  std::string Out;
+  Out.reserve(Text.size());
+  std::size_t Last = 0;
+  visitCode(Text, [&](std::size_t At, std::string_view Code) {
+    Out.append(Text.substr(Last, At - Last));
+    Out += Rewrite(Code);
+    Last = At + Code.size();
+  });
   return Out;
 }
 
@@ -117,12 +125,14 @@ void identifiers(std::string_view Code, VisitT Visit) {
   }
 }
 
-std::set<std::string> identifierSet(std::string_view Text) {
-  std::set<std::string> Found;
-  (void)outsideLiterals(Text, [&](std::string_view Code) {
-    identifiers(
-        Code, [&](std::size_t, std::string_view Name) { Found.emplace(Name); });
-    return std::string(Code);
+std::set<std::string, std::less<>> identifierSet(std::string_view Text) {
+  std::set<std::string, std::less<>> Found;
+  visitCode(Text, [&](std::size_t, std::string_view Code) {
+    identifiers(Code, [&](std::size_t, std::string_view Name) {
+      const auto It = Found.lower_bound(Name);
+      if (It == Found.end() || *It != Name)
+        Found.emplace_hint(It, Name);
+    });
   });
   return Found;
 }
@@ -556,7 +566,7 @@ temporaryNumbers(std::string_view Function) {
   const auto Taken = identifierSet(Function);
   std::map<std::string, std::string, std::less<>> Numbers;
   unsigned Next = 1;
-  (void)outsideLiterals(Function, [&](std::string_view Code) {
+  visitCode(Function, [&](std::size_t, std::string_view Code) {
     identifiers(Code, [&](std::size_t, std::string_view Name) {
       if (!temporaryName(Name) || Numbers.count(Name))
         return;
@@ -566,7 +576,6 @@ temporaryNumbers(std::string_view Function) {
       while (Taken.count(Short));
       Numbers.emplace(std::string(Name), std::move(Short));
     });
-    return std::string(Code);
   });
   return Numbers;
 }
@@ -669,17 +678,21 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
   const auto Taken = identifierSet(Text);
   std::map<std::string_view, std::string_view, std::less<>> Short;
   for (const auto &Type : TypeNames)
-    if (!Taken.count(std::string(Type.Short)))
+    if (!Taken.count(Type.Short))
       Short.emplace(Type.Long, Type.Short);
 
   // A frame member's bare name must not also name something else.
-  const auto Elsewhere = identifierSet(replaceFrameMembers(
-      replaceFrames(Text, [](const FrameBlock &) { return std::string(); }),
-      [](std::string_view) { return std::string(); }));
-  bool FrameNamesFree = true;
-  for (const auto &Name : Elsewhere)
-    if (Name.starts_with("var_m") || Name.starts_with("gap"))
-      FrameNamesFree = false;
+  const bool FrameNamesFree = [&] {
+    if (Text.find("stack_storage") == Text.npos)
+      return false;
+    const auto Elsewhere = identifierSet(replaceFrameMembers(
+        replaceFrames(Text, [](const FrameBlock &) { return std::string(); }),
+        [](std::string_view) { return std::string(); }));
+    return std::none_of(
+        Elsewhere.begin(), Elsewhere.end(), [](const auto &Name) {
+          return Name.starts_with("var_m") || Name.starts_with("gap");
+        });
+  }();
   // Slots are spelled sN where nothing else is.
   const bool SlotNamesFree =
       std::none_of(Taken.begin(), Taken.end(),
@@ -688,7 +701,7 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
   // Each address used in a byte-array global, with the types it is read
   // and written as, in order of first use, and how often.
   std::map<std::uint64_t, std::vector<std::pair<std::string, unsigned>>> Uses;
-  (void)outsideLiterals(Text, [&](std::string_view Code) {
+  visitCode(Text, [&](std::size_t, std::string_view Code) {
     accesses(Code, [&](std::size_t, const Access &Found) {
       auto &Types = Uses[Found.Address];
       if (Found.Type.empty())
@@ -702,7 +715,6 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
       else
         ++It->second;
     });
-    return std::string(Code);
   });
   // A name is declared with the type most of its accesses have, the first
   // of those tied; an address only ever taken is a byte array.
