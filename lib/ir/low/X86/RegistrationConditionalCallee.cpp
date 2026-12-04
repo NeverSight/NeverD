@@ -203,11 +203,10 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
     Inputs.Objects.push_back({int32_t(Offset), int32_t(Offset + 4)});
     Inputs.ObjectCells.emplace(int32_t(Offset), *Object);
   }
-  if (Inputs.Arguments.empty()) {
-    if (NeedsCompactBorrow)
-      *NeedsCompactBorrow = !DeferredArguments.empty();
+  // With only deferred pointers, the ordinary body can still ignore them or
+  // refuse a different input. Retry only for the word its transfer requests.
+  if (Inputs.Arguments.empty() && DeferredArguments.empty())
     return std::nullopt;
-  }
   if (OriginalImage) {
     Inputs.EvaluateOriginalImage =
         [&](const LowOp &Op, const FrameTransfer &Transfer, size_t &Used,
