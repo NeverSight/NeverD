@@ -19,10 +19,6 @@
 class QWindow;
 
 namespace neverd::gui::platform {
-#ifdef Q_OS_MACOS
-/// Tag Qt window pixels as sRGB before Cocoa creates their backing stores.
-void useSRgbWindowSurfaces();
-#endif
 /// Disable platform decoration after creating or moving a native window.
 void configureFrame(QWindow &window);
 /// Leave native maximization before restoring the frame for an edge drag.

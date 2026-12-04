@@ -10,7 +10,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "Config.h"
-#include "WindowFramePlatform.h"
 #include "app/MarkdownDocument.h"
 #include "client/WorkspaceClient.h"
 #include "platform/AgentAppearance.h"
@@ -77,9 +76,6 @@ void activateFrom(QWindow &window, const QByteArray &request) {
 } // namespace
 
 int main(int argc, char **argv) {
-#ifdef Q_OS_MACOS
-  neverd::gui::platform::useSRgbWindowSurfaces();
-#endif
   QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
   QQuickWindow::setDefaultAlphaBuffer(true);
   QQuickStyle::setStyle("Basic");

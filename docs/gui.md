@@ -878,7 +878,8 @@ source reload, source-pane close or project close retires it.
 The output window's command line evaluates expressions in hexadecimal by
 default (`#10` is decimal) and runs `g`, `x`, `n`, `c`, `d`, `f`, `graph`,
 `hex`, `strref`, `analyze` and `save`; `help` lists them. **Options → Show command palette**
-(Ctrl+Shift+P) searches every command.
+(Ctrl+Shift+P) searches every command. Its current result uses sRGB
+`#307E9F` in the standard light and dark themes.
 
 ## Links
 
@@ -1870,9 +1871,7 @@ desktop's light or dark mode and switches to the high contrast theme of the
 same brightness while Windows runs a High Contrast theme or macOS has Increase
 Contrast on, as Visual Studio Code's `window.autoDetectColorScheme` and
 `window.autoDetectHighContrast` do. The high contrast themes outline the
-selected or hovered item where the others fill it. In the standard light and
-dark themes, selected commands and function rows, checked buttons and primary
-actions use sRGB `#307E9F` with white text.
+selected or hovered item where the others fill it.
 
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
 functions and strings queries. **Import queries…** adds query definitions from

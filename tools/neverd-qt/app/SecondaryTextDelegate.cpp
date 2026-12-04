@@ -14,8 +14,10 @@ constexpr qreal SecondaryOpacity = 0.6;
 } // namespace
 
 SecondaryTextDelegate::SecondaryTextDelegate(std::optional<QFont> font,
-                                             QObject *parent)
-    : QStyledItemDelegate(parent), font_(std::move(font)) {}
+                                             QObject *parent,
+                                             SelectedHint selectedHint)
+    : QStyledItemDelegate(parent), font_(std::move(font)),
+      selectedHint_(selectedHint) {}
 
 void SecondaryTextDelegate::paint(QPainter *painter,
                                   const QStyleOptionViewItem &option,
@@ -48,7 +50,8 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   QColor color = item.palette.color(item.state & QStyle::State_Selected
                                         ? QPalette::HighlightedText
                                         : QPalette::Text);
-  if (!(item.state & QStyle::State_Selected))
+  if (!(item.state & QStyle::State_Selected) ||
+      selectedHint_ == SelectedHint::Dimmed)
     color.setAlphaF(SecondaryOpacity);
   painter->save();
   painter->setFont(font);

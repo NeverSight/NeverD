@@ -121,9 +121,6 @@ actual event modifiers before adding platform-specific key swaps.
   window or an offscreen controller.
 - Run focused tests with `QT_QPA_PLATFORM=cocoa` as well as offscreen. Use
   isolated `QSettings`, and exercise both themes and fractional scaling.
-- Request sRGB window surfaces before constructing the application so Cocoa
-  interprets theme colors in their authored color space. For a screen capture,
-  convert its embedded display profile to sRGB before sampling a selected fill.
 - A captured image stores physical pixels. Convert widget-local logical
   points to image coordinates with the capture's `devicePixelRatio()` before
   sampling colors; otherwise a Retina check can sample the neighboring pane

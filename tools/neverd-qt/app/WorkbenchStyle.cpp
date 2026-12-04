@@ -377,11 +377,6 @@ DeviceBox pushButtonFace(const QPushButton &button) {
   const bool hover = enabled && (option.state & QStyle::State_MouseOver);
   DeviceBox face;
   face.radius = ::neverd::limits::gui_config::kWorkbenchStyleControlRadius;
-  if (enabled && button.isChecked()) {
-    face.fill = chrome("ToolButtonChecked");
-    face.border = chrome("ButtonPrimaryBorder");
-    return face;
-  }
   if ((option.features & QStyleOptionButton::DefaultButton) ||
       button.property("mainAction").toBool()) {
     if (!enabled) {
@@ -404,9 +399,9 @@ DeviceBox pushButtonFace(const QPushButton &button) {
 }
 
 /// A tool button's face, flat until the pointer is over it: the hover gray
-/// then, a neutral press or a selected fill while it is on, and an outline of
-/// the focus color while it has focus.  A toggle whose glyph shows its state,
-/// as a disclosure's chevron points, takes no fill for it; one that is on but
+/// then, the selection color while it is pressed or on, and an outline of the
+/// focus color while it has focus.  A toggle whose glyph shows its state, as
+/// a disclosure's chevron points, takes no fill for it; one that is on but
 /// cannot act keeps the faint plate of a control that cannot act
 /// (disabledFace) in place of its fill.  A tab bar's scroll arrows are square
 /// and fill with the bar.
@@ -419,9 +414,9 @@ DeviceBox toolButtonFace(const QToolButton &button) {
   const bool on = option.state & QStyle::State_On;
   DeviceBox face;
   if (inside<QTabBar>(button)) {
-    face.fill = chrome(pressed ? "ToolButtonPressed"
-                       : hover ? "ToolBarHover"
-                               : "TabBar");
+    face.fill = chrome(hover             ? "ToolBarHover"
+                       : (pressed || on) ? "ToolButtonChecked"
+                                         : "TabBar");
     // Inside the button; the style sheet gives these arrows no border.
     if (hover)
       face.border = chrome("ToolBarHoverBorder");
@@ -432,7 +427,7 @@ DeviceBox toolButtonFace(const QToolButton &button) {
   if (glyph && hover)
     face.fill = chrome("ToolBarHover");
   else if (!glyph && (pressed || on) && enabled)
-    face.fill = chrome(on ? "ToolButtonChecked" : "ToolButtonPressed");
+    face.fill = chrome("ToolButtonChecked");
   else if (!glyph && hover)
     face.fill = chrome("ToolBarHover");
   if (on && !enabled) {

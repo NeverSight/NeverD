@@ -46,7 +46,6 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -73,7 +72,6 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
-#include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWindow>
 #include <algorithm>
@@ -727,72 +725,31 @@ private slots:
              Theme::Choice::Dark);
   }
 
-  void selectionsAndActiveButtonsShareTheWorkbenchColor_data() {
+  void aToolButtonThatIsOnTakesAQuietGray_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;
     QTest::newRow("light") << false;
   }
 
-  void selectionsAndActiveButtonsShareTheWorkbenchColor() {
+  void aToolButtonThatIsOnTakesAQuietGray() {
+    // A toggle that is on, and a button whose menu is open, fill with a
+    // neutral gray a step beyond the hover gray, under a label at 7:1: the
+    // selection blue was too loud there.
     QFETCH(bool, dark);
     Theme &theme = Theme::instance();
     const auto restore = qScopeGuard([&] { theme.setMode(Theme::Mode::Dark); });
     theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
-    theme.apply();
-    const QColor selected(48, 126, 159);
-    QCOMPARE(qApp->palette().color(QPalette::Highlight), selected);
-    QVERIFY(contrast(theme.chrome("ListSelectionText"), selected) >= 4.5);
-    QWidget window;
-    QVBoxLayout layout(&window);
-    QListWidget commands;
-    commands.addItems({"Patch", "Assemble…"});
-    commands.setCurrentRow(0);
-    QStandardItemModel model(1, 1);
-    model.setHorizontalHeaderLabels({"Function name"});
-    model.setItem(0, 0, new QStandardItem("add_three"));
-    QTreeView functions;
-    functions.setRootIsDecorated(false);
-    functions.setModel(&model);
-    functions.setCurrentIndex(model.index(0, 0));
-    QPushButton primary("Apply"), toggle("Filter");
-    QToolButton tool;
-    tool.setText("Fast");
-    showAsMainAction(primary);
-    toggle.setCheckable(true);
-    toggle.setChecked(true);
-    tool.setCheckable(true);
-    tool.setChecked(true);
-    for (QWidget *widget :
-         QList<QWidget *>{&commands, &functions, &primary, &toggle, &tool}) {
-      widget->setAttribute(Qt::WA_TransparentForMouseEvents);
-      layout.addWidget(widget);
-    }
-    window.resize(300, 220);
-    window.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&window));
-    const auto painted = [](QWidget *widget, QPoint position) {
-      const QImage image = widget->grab().toImage();
-      return image.pixelColor(position * image.devicePixelRatio());
-    };
-    for (QAbstractItemView *view :
-         QList<QAbstractItemView *>{&commands, &functions}) {
-      const QRect row = view->visualRect(view->currentIndex());
-      QCOMPARE(painted(view->viewport(), {row.right() - 12, row.center().y()}),
-               selected);
-    }
-    for (QAbstractButton *button :
-         QList<QAbstractButton *>{&primary, &toggle, &tool})
-      QCOMPARE(painted(button, {6, button->height() / 2}), selected);
-    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
-    if (!captures.isEmpty()) {
-      QDir().mkpath(captures);
-      QVERIFY(window.grab().save(captures + "/selection-" +
-                                 QTest::currentDataTag() + ".png"));
-    }
-    tool.setChecked(false);
-    tool.setDown(true);
-    QCOMPARE(painted(&tool, {6, tool.height() / 2}),
-             theme.chrome("ToolButtonPressed"));
+    const QColor fill = theme.chrome(QStringLiteral("ToolButtonChecked"));
+    const QColor hover = theme.chrome(QStringLiteral("ToolBarHover"));
+    const QColor window = theme.chrome(QStringLiteral("Window"));
+    const int spread = std::max({fill.red(), fill.green(), fill.blue()}) -
+                       std::min({fill.red(), fill.green(), fill.blue()});
+    QVERIFY2(spread <= 12, qPrintable(fill.name()));
+    QVERIFY2(contrast(fill, window) > contrast(hover, window),
+             qPrintable(QStringLiteral("%1 against %2 on %3")
+                            .arg(fill.name(), hover.name(), window.name())));
+    QVERIFY(contrast(theme.chrome(QStringLiteral("ToolButtonCheckedText")),
+                     fill) >= 7.0);
   }
 
   void highContrastThemesReadClearly_data() {

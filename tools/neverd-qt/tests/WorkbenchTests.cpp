@@ -67,6 +67,8 @@
 #include <QBackingStore>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QColorSpace>
+#include <QColorTransform>
 #include <QComboBox>
 #include <QCompleter>
 #include <QContextMenuEvent>
@@ -2917,6 +2919,49 @@ private slots:
         QVERIFY(!visibleDialog("jumpDialog"));
       }
     }
+  }
+
+  void commandPaletteSelectionIsLocal_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("dark") << true;
+    QTest::newRow("light") << false;
+  }
+
+  void commandPaletteSelectionIsLocal() {
+    QFETCH(bool, dark);
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "command-palette.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.action(ActionId::OptionsPalette)->trigger();
+    QPointer<QDialog> dialog = visibleDialog("commandPalette");
+    QVERIFY(dialog);
+    auto *commands = dialog->findChild<QListWidget *>();
+    QVERIFY(commands && commands->currentIndex().isValid());
+    const auto row = commands->visualRect(commands->currentIndex());
+    const auto image = commands->viewport()->grab().toImage();
+    const QPoint point(row.left() + 3 * row.width() / 4, row.center().y());
+    QColor fill = image.pixelColor(point * image.devicePixelRatio());
+#ifdef Q_OS_MACOS
+    const auto space = dialog->windowHandle()->format().colorSpace();
+    if (space.isValid())
+      fill = space.transformationToColorSpace(QColorSpace::SRgb).map(fill);
+#endif
+    // Reversing an 8-bit display conversion can round a channel by one.
+    QVERIFY2(std::abs(fill.red() - 48) <= 1 &&
+                 std::abs(fill.green() - 126) <= 1 &&
+                 std::abs(fill.blue() - 159) <= 1,
+             qPrintable(fill.name()));
+    QCOMPARE(qApp->palette().color(QPalette::Highlight),
+             QColor(dark ? "#04395E" : "#0060C0"));
+    QCOMPARE(theme.chrome("QuickStartSelection"),
+             QColor(dark ? "#2A4461" : "#E6EEF5"));
+    dialog->reject();
   }
 
   void commandPaletteDropsFromTheCommandCenter() {

@@ -466,16 +466,20 @@ public:
         ::neverd::limits::gui_config::kQuickStartDialogBadgeSize,
         ::neverd::limits::gui_config::kQuickStartDialogBadgeSize);
     const QColor badgeColor =
-        selected ? chrome("RecentBadgeSelectedText")
-                 : Theme::instance().chrome(index.data(BadgeRole).toString());
+        selected && !missing
+            ? chrome("RecentBadgeSelectedText")
+            : Theme::instance().chrome(index.data(BadgeRole).toString());
     drawFileBadge(*painter, badge, index.data(LabelRole).toString(), badgeColor,
                   option.font);
 
-    const QColor name = selected  ? chrome("QuickStartSelectionText")
-                        : missing ? chrome("DisabledText")
-                                  : chrome("QuickStartTitle");
-    const QColor secondary =
-        selected || missing ? name : chrome("QuickStartSecondaryText");
+    const QColor name = missing    ? chrome("DisabledText")
+                        : selected ? chrome("QuickStartSelectionText")
+                                   : chrome("QuickStartTitle");
+    const QColor secondary = missing ? chrome("DisabledText")
+                             : selected
+                                 ? blend(chrome("QuickStartSelection"),
+                                         chrome("QuickStartSelectionText"), 0.7)
+                                 : chrome("QuickStartSecondaryText");
     const int left = badge.right() + 1 + 12;
     const int width = content.right() + 1 - left;
     const QFont nameFont = sized(option.font, NamePixels, QFont::Medium);

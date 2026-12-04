@@ -10,18 +10,10 @@
 #include "WindowFramePlatform.h"
 
 #import <AppKit/AppKit.h>
-#include <QColorSpace>
 #include <QGuiApplication>
-#include <QSurfaceFormat>
 #include <QWindow>
 
 namespace neverd::gui::platform {
-void useSRgbWindowSurfaces() {
-  auto format = QSurfaceFormat::defaultFormat();
-  format.setColorSpace(QColorSpace::SRgb);
-  QSurfaceFormat::setDefaultFormat(format);
-}
-
 std::unique_ptr<QAbstractNativeEventFilter>
 createResizeFilter(QWindow &, std::function<Qt::Edges(QPoint)>,
                    std::function<void()>) {

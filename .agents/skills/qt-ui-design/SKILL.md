@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.26"
+  version: "1.25"
   qt-version: "6.x"
   category: conceptual
-  changelog: "The NeverD desktop profile sets standard selected rows and active buttons to sRGB #307E9F, with neutral feedback for momentary presses and native color-managed captures on macOS."
+  changelog: "Section 1.7: a status line's action keeps the face every command has, text only, trimmed to the line's height and inset from its end (a flat button with a colored glyph was jarring); a row's end inset is a trailing space; a tab page that opens with controls keeps them a step below the tabs. Section 1.8: measure touching controls in every window's widget dump"
 ---
 # Qt UI Design
 
@@ -270,7 +270,7 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - A page of tabs that opens with controls keeps them a layout step below the tabs. A tab bar is a divider too: a combo box standing on it reads as part of the bar. A page that opens with a list or a text needs no such step, since those are surfaces.
 - Keep a status line's action (Cancel, Retry) a command with the face every other command has, text only, trimmed to the line's height and inset from the line's end. At a push button's full height the face stood in the corner and made the line taller, so the list jumped each time the action came and went. Made flat with a colored glyph instead, it was the only colored mark in a quiet gray line and read as an alarm, and the user found it jarring; the face trimmed to the line kept the look they liked and lost both faults.
 - Give an inset at a row's end as a trailing space, not as a margin on one side. A layout's left and right margins stay where they are right to left while its items mirror, so a right margin left the mirrored button flush against the left edge.
-- Give a mode that is switched on a persistent selected fill and readable text. NeverD's standard themes use the same sRGB fill for a selected mode, command or function row. Keep a momentary press or a button holding a menu open neutral. Give keyboard focus its own outline.
+- Fill a tool button that is on, pressed, or holding its menu open with a neutral gray a step beyond the hover gray, under its label at full strength, and keep the selection color for what is selected in lists and menus. A solid selection blue behind a toggle in a row of quiet controls reads as one more selected item and outshouts the content; the step beyond hover still tells on from merely pointed at. Do not take the gray of a neighboring field: a toggle that is on would read as a second drop-down.
 - Give every list the same first column: each row's icon before its text, the icon of what the row is (a function, a library function, an import, data, a string, a segment, an export, an entry, a library) or, where the rows have none of their own (references, search results, bookmarks), the list's own icon on each row. When one list has it and its neighbors do not, the bare lists read as unfinished; asked for icons on three lists, the user went on to name each remaining one.
 - Keep icon accents out of violet and lavender. In a desktop tool styled after Visual Studio Code, a violet group (and a periwinkle tint beside indigo) reads as another product's style, as the generic look of AI products, rather than as the editor's; carry views and settings in the editor's blue.
 - Let everything that folds fold back where it opened. A text whose blocks show a triangle in the gutter gives the same triangle to every other region that folds (a header of declarations, a trailer of metadata), on the region's first line, folded or open. A summary that opens on a click but leaves no marker behind traps the person in the open state, with only a key or a menu to know about.
@@ -525,7 +525,7 @@ Apply section 4 constraints first if the target is embedded.
 - [ ] Foreign text: is every label that shows a name, a path, a symbol or generated text in the plain format, is that checked in CI, and does a window that needs no network have an engine without one?
 - [ ] List icons: does every list show each row's icon in its first column, the icon of what the row is or else the list's own, and does a first column of addresses still fit its text beside the icon?
 - [ ] Icon palette: is every icon accent and tint outside violet and lavender, with no two groups in nearly the same hue?
-- [ ] Tool button states: does a selected toggle use the selection fill and legible text, with a distinct neutral press for a momentary command or open menu?
+- [ ] Tool button states: does a toggle that is on, or a button whose menu is open, take a neutral gray a step beyond the hover gray, unlike any neighboring field's gray, with its label at 7:1, and is the selection color left to selected items?
 - [ ] Folds: does every region that folds, not only the code's own blocks, show the gutter's triangle on its first line in both states, so a click folds back what a click opened?
 - [ ] Modes: is a mode that makes a view another way a toggle beside the view's selector, one for every window of that kind, off at start where its result is less exact; does the status line say what made the content and why an item fell back; is the toggle disabled with its reason where the input cannot have the mode; does every edit carry the kind of text it was taken from; and does a padlock or other control that holds the view stand at the row's end, apart from the toggles?
 - [ ] AI features: are latency patterns, uncertainty, and consent handled per section 3?

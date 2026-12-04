@@ -19,7 +19,6 @@
 #include "app/StartupMetrics.h"
 #include "app/Theme.h"
 #include "app/WindowFrame.h"
-#include "app/WindowFramePlatform.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
 
@@ -223,9 +222,6 @@ int main(int argc, char **argv) {
   } else {
     gnome::prepareModalDialogs();
     WindowFrame::prepareNativeWindows();
-#ifdef Q_OS_MACOS
-    platform::useSRgbWindowSurfaces();
-#endif
     application = std::make_unique<QApplication>(argc, argv);
     QApplication::setDesktopFileName(QStringLiteral("neverd-qt"));
   }

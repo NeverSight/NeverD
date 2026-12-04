@@ -20,9 +20,6 @@
 #error "Define NEVERD_CHROME_COLOR before including ChromeColors.def"
 #endif
 
-// Standard themes share the selected fill across widgets and the Agent shell.
-#define NEVERD_SELECTION_FILL "#307E9F"
-
 // QPalette roles.
 NEVERD_CHROME_COLOR(Window, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(WindowText, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
@@ -31,8 +28,7 @@ NEVERD_CHROME_COLOR(AlternateBase, "#F7F7F7", "#232324", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(Text, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(Button, "#E7E7E7", "#3A3D41", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(ButtonText, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(Highlight, NEVERD_SELECTION_FILL, NEVERD_SELECTION_FILL,
-                    "#0F4A85", "#008000")
+NEVERD_CHROME_COLOR(Highlight, "#0060C0", "#04395E", "#0F4A85", "#008000")
 NEVERD_CHROME_COLOR(HighlightedText, "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF")
 NEVERD_CHROME_COLOR(ToolTipBase, "#F3F3F3", "#252526", "#FFFFFF", "#0C141F")
 NEVERD_CHROME_COLOR(ToolTipText, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
@@ -62,8 +58,8 @@ NEVERD_CHROME_COLOR(MenuBarSelectionBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
 NEVERD_CHROME_COLOR(Menu, "#FFFFFF", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(MenuText, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(MenuSelection, NEVERD_SELECTION_FILL, NEVERD_SELECTION_FILL,
-                    "#1A0F4A85", "#00000000")
+NEVERD_CHROME_COLOR(MenuSelection, "#0060C0", "#04395E", "#1A0F4A85",
+                    "#00000000")
 // A high contrast theme keeps a highlighted item's text in the menu's color.
 NEVERD_CHROME_COLOR(MenuSelectionText, "#FFFFFF", "#FFFFFF", "#292929",
                     "#FFFFFF")
@@ -75,14 +71,15 @@ NEVERD_CHROME_COLOR(ToolBarHover, "#E1E1E1", "#3C3C3C", "#00000000",
                     "#00000000")
 NEVERD_CHROME_COLOR(ToolBarHoverBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
-// A committed choice stays selected when the pointer moves. A momentary press
-// or an open menu keeps its own feedback without selecting a mode.
-NEVERD_CHROME_COLOR(ToolButtonChecked, NEVERD_SELECTION_FILL,
-                    NEVERD_SELECTION_FILL, "#DDDDDD", "#383A49")
-NEVERD_CHROME_COLOR(ToolButtonCheckedText, "#FFFFFF", "#FFFFFF", "#292929",
-                    "#FFFFFF")
-NEVERD_CHROME_COLOR(ToolButtonPressed, "#D4D4D4", "#45494E", "#DDDDDD",
+// A pressed or checked tool button, and one whose menu is open: a neutral
+// gray a step beyond the hover gray, under a label at full strength. The
+// selection blue it had was too loud on a toggle and on an open menu's
+// button. The high contrast themes take Visual Studio Code's
+// actionBar.toggledBackground.
+NEVERD_CHROME_COLOR(ToolButtonChecked, "#D4D4D4", "#45494E", "#DDDDDD",
                     "#383A49")
+NEVERD_CHROME_COLOR(ToolButtonCheckedText, "#3B3B3B", "#FFFFFF", "#292929",
+                    "#FFFFFF")
 // The status bar shares the windows' surface with a hairline above it, as in
 // Visual Studio Code's Modern themes; the accent marks states, not chrome.
 NEVERD_CHROME_COLOR(StatusBar, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
@@ -134,8 +131,10 @@ NEVERD_CHROME_COLOR(FloatingWindowBorder, "#D4D4D4", "#454545", "#0F4A85",
 NEVERD_CHROME_COLOR(Hover, "#E8E8E8", "#2A2D2E", "#1A0F4A85", "#1AFFFFFF")
 // A list's selected rows: filled in the accent, or in a high contrast theme
 // tinted at most and outlined (ListSelectionBorder) with the text kept.
-NEVERD_CHROME_COLOR(ListSelection, NEVERD_SELECTION_FILL, NEVERD_SELECTION_FILL,
-                    "#1A0F4A85", "#00000000")
+NEVERD_CHROME_COLOR(ListSelection, "#0060C0", "#04395E", "#1A0F4A85",
+                    "#00000000")
+NEVERD_CHROME_COLOR(CommandPaletteSelection, "#307E9F", "#307E9F", "#1A0F4A85",
+                    "#00000000")
 NEVERD_CHROME_COLOR(ListSelectionText, "#FFFFFF", "#FFFFFF", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(ListSelectionBorder, "#00000000", "#00000000", "#006BBD",
@@ -159,10 +158,9 @@ NEVERD_CHROME_COLOR(ControlDisabledBorder, "#0A000000", "#00000000", "#7F7F7F",
 NEVERD_CHROME_COLOR(CheckboxBackground, "#FFFFFF", "#3C3C3C", "#FFFFFF",
                     "#000000")
 NEVERD_CHROME_COLOR(CheckboxBorder, "#919191", "#6B6B6B", "#0F4A85", "#6FC3DF")
-NEVERD_CHROME_COLOR(CheckboxChecked, NEVERD_SELECTION_FILL,
-                    NEVERD_SELECTION_FILL, "#0F4A85", "#000000")
-NEVERD_CHROME_COLOR(CheckboxCheckedBorder, NEVERD_SELECTION_FILL,
-                    NEVERD_SELECTION_FILL, "#0F4A85", "#6FC3DF")
+NEVERD_CHROME_COLOR(CheckboxChecked, "#007ACC", "#0E639C", "#0F4A85", "#000000")
+NEVERD_CHROME_COLOR(CheckboxCheckedBorder, "#007ACC", "#0E639C", "#0F4A85",
+                    "#6FC3DF")
 // A menu toggle that is on boxes its icon, as Visual Studio Code marks an
 // active input option: inputOption.activeBorder over activeBackground, the
 // focus color at 20% and 40% (#AARRGGBB).
@@ -185,20 +183,19 @@ NEVERD_CHROME_COLOR(Separator, "#E5E5E5", "#3C3C3C", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(ButtonHover, "#CCCCCC", "#45494E", "#00000000", "#00000000")
 NEVERD_CHROME_COLOR(ButtonHoverBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
-NEVERD_CHROME_COLOR(ButtonPrimary, NEVERD_SELECTION_FILL, NEVERD_SELECTION_FILL,
-                    "#0F4A85", "#000000")
-NEVERD_CHROME_COLOR(ButtonPrimaryHover, "#296E8C", "#296E8C", "#0F4A85",
+NEVERD_CHROME_COLOR(ButtonPrimary, "#007ACC", "#0E639C", "#0F4A85", "#000000")
+NEVERD_CHROME_COLOR(ButtonPrimaryHover, "#0062A3", "#1177BB", "#0F4A85",
                     "#000000")
 NEVERD_CHROME_COLOR(ButtonPrimaryText, "#FFFFFF", "#FFFFFF", "#FFFFFF",
                     "#FFFFFF")
-NEVERD_CHROME_COLOR(ButtonPrimaryBorder, NEVERD_SELECTION_FILL,
-                    NEVERD_SELECTION_FILL, "#0F4A85", "#6FC3DF")
+NEVERD_CHROME_COLOR(ButtonPrimaryBorder, "#007ACC", "#0E639C", "#0F4A85",
+                    "#6FC3DF")
 // A primary button that cannot act keeps a faint accent behind a dimmed
 // label (#AARRGGBB).  The dark theme draws the button at 40% opacity, as
 // Visual Studio Code draws a disabled one.  In the light theme white at 40%
 // all but vanished into the pale fill (1.3:1), so there the fill is the accent
 // at 18% and the label the window text at 55%.
-NEVERD_CHROME_COLOR(ButtonPrimaryDisabled, "#2E307E9F", "#66307E9F",
+NEVERD_CHROME_COLOR(ButtonPrimaryDisabled, "#2E007ACC", "#660E639C",
                     "#00000000", "#00000000")
 NEVERD_CHROME_COLOR(ButtonPrimaryDisabledText, "#8C3B3B3B", "#66FFFFFF",
                     "#7F7F7F", "#A5A5A5")
@@ -209,7 +206,7 @@ NEVERD_CHROME_COLOR(ButtonPrimaryDisabledBorder, "#00000000", "#00000000",
 // darker than their color, so the dark theme draws them in Visual Studio
 // Code's icon blue, lighter than its link blue.
 NEVERD_CHROME_COLOR(RecentBadgeText, "#246CC5", "#75BEFF", "#0F4A85", "#21A6FF")
-NEVERD_CHROME_COLOR(RecentBadgeSelectedText, "#FFFFFF", "#FFFFFF", "#FFFFFF",
+NEVERD_CHROME_COLOR(RecentBadgeSelectedText, "#185CAD", "#91CEFF", "#FFFFFF",
                     "#FFFFFF")
 // Quick start: the side pane, action rows and line glyphs, shortcut hints,
 // and the recent file the list selected.
@@ -233,10 +230,9 @@ NEVERD_CHROME_COLOR(QuickStartKeyBorder, "#CED5DB", "#424A52", "#0F4A85",
                     "#6FC3DF")
 NEVERD_CHROME_COLOR(QuickStartKeyText, "#65727E", "#A8B4C0", "#292929",
                     "#FFFFFF")
-NEVERD_CHROME_COLOR(QuickStartSelection, NEVERD_SELECTION_FILL,
-                    NEVERD_SELECTION_FILL, "#0F4A85", "#008000")
-NEVERD_CHROME_COLOR(QuickStartSelectionText, "#FFFFFF", "#FFFFFF", "#FFFFFF",
+NEVERD_CHROME_COLOR(QuickStartSelection, "#E6EEF5", "#2A4461", "#0F4A85",
+                    "#008000")
+NEVERD_CHROME_COLOR(QuickStartSelectionText, "#202B33", "#F0F4F8", "#FFFFFF",
                     "#FFFFFF")
 
-#undef NEVERD_SELECTION_FILL
 #undef NEVERD_CHROME_COLOR

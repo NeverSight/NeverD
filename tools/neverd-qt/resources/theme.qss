@@ -33,8 +33,7 @@ QToolBar::handle:vertical { image: url(:/neverd/icons/grip_horizontal-${Mode}.sv
 /* The style fills a tool button under the pointer, while pressed or on, and
    frames it while it has focus, which it takes only from the keyboard. */
 QToolButton { background: transparent; color: ${WindowText}; border: 1px solid transparent; padding: 2px; }
-QToolButton:pressed { color: ${ButtonText}; }
-QToolButton:checked { color: ${ToolButtonCheckedText}; }
+QToolButton:pressed, QToolButton:checked { color: ${ToolButtonCheckedText}; }
 QToolButton::menu-indicator { image: none; width: 0; }
 /* A button with a list beside its command, as Back lists its stops, opens the
    list from a narrow chevron, flat as the button; a disabled one shows none. */
@@ -119,7 +118,6 @@ QComboBox QAbstractItemView::item:disabled { color: ${DisabledText}; }
    in the accent keeps a faint accent, on which its label stays legible. */
 QPushButton { background: transparent; color: ${ButtonText}; border: 1px solid transparent; padding: 4px 14px; }
 QPushButton:default, QPushButton[mainAction="true"] { color: ${ButtonPrimaryText}; }
-QPushButton:enabled:checked { color: ${ToolButtonCheckedText}; }
 QPushButton:disabled { color: ${DisabledText}; }
 QPushButton:default:disabled, QPushButton[mainAction="true"]:disabled { color: ${ButtonPrimaryDisabledText}; }
 /* A list's Cancel or Retry keeps its face at the status line's height: a
