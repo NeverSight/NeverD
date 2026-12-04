@@ -1,0 +1,163 @@
+name: Measure versioned MIPS inplace latency on a dedicated macOS runner
+
+on:
+  push:
+    branches: [codex/mips-export-permission-latency]
+    paths:
+      - .github/workflows/mips-r25-native-command-cost.yml
+      - .github/scripts/mips-write-permission-cost/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  paired:
+    name: Compare both MIPS relink modes on the same macOS arm64 runner
+    runs-on: macos-15
+    timeout-minutes: 240
+    env:
+      SCCACHE_GHA_ENABLED: 'true'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/mips-write-permission-cost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: 75136283a0e6bc2d876afcca1682fdc0e1f6501c
+          path: timing
+          sparse-checkout: .github/scripts/mips-r25-command-cost
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: 46d43caadf5809d9d6ea50643035f5f37055f0fb
+          path: product
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.1
+        with:
+          python-version: '3.12'
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
+      - name: Install Ninja
+        run: command -v ninja || brew install ninja
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47014218214
+          name: mips-source-tests-macOS
+          path: r25-source
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47088712292
+          name: mips-source-tests-macOS
+          path: r26-source
+      - name: Restore the exact compilers and linkers used for the desktop measurement
+        run: |
+          echo "aa81a683db104394aa793ff094ab8efc78eb2b9a67d176c42ea0c43cd8a7497e  r25-source/mac-fork-tools.tar.gz" | shasum -a 256 --check
+          echo "6e2926a67525b7afbdfe33a48eb7c346de1035f51b750c900cf8e5cbe16b92ca  r26-source/mac-fork-tools.tar.gz" | shasum -a 256 --check
+          for tag in r25 r26; do
+            mkdir "$tag"
+            tar -xzf "$tag-source/mac-fork-tools.tar.gz" -C "$tag"
+          done
+      - name: Build both public clients against the same published r25 SDK
+        working-directory: product
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin 08703c6132a459f43e369a2bf21a52cddf82b36f
+          for variant in base current; do
+            revision=46d43caadf5809d9d6ea50643035f5f37055f0fb
+            if [[ "$variant" == current ]]; then revision=08703c6132a459f43e369a2bf21a52cddf82b36f; fi
+            git checkout --detach "$revision"
+            git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
+            cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+              -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25 \
+              -DNEVERD_LLVM_PREBUILT_SHA256=c8c2af5f7cbf64854a89c6d217db259d47305f0e0aa79ec726fc81cb771b07b7 \
+              -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+              -DNEVERD_BUILD_SHARED=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF \
+              -DNEVERD_ENABLE_Z3=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF
+            python3 -B scripts/build.py build-check --config Release --parallel 3 --target neverd
+            dest="../clients/$variant"
+            mkdir -p "$dest"
+            cp -L build-check/bin/neverd build-check/bin/libneverd.dylib build-check/neverd-build-receipt.json "$dest/"
+            git rev-parse HEAD > "$dest/revision"
+            git submodule status -- third_party/capstone signatures third_party/unicorn > "$dest/submodules"
+            python3 -c 'from pathlib import Path; c=Path("build-check/CMakeCache.txt").read_text().splitlines(); d=next(l.split("=",1)[1] for l in c if l.startswith("LLVM_DIR:PATH=")); assert "a18ac53d7f062522d6667c2f6afc2236764e8c29" in (Path(d).parents[2]/"BUILDINFO.txt").read_text()'
+          done
+          cmp ../clients/base/submodules ../clients/current/submodules
+          cmp ../clients/base/libneverd.dylib ../clients/current/libneverd.dylib
+          test "$(git rev-parse HEAD)" = '08703c6132a459f43e369a2bf21a52cddf82b36f'
+          test "$(git rev-parse HEAD:third_party/llvm-project)" = a18ac53d7f062522d6667c2f6afc2236764e8c29
+      - name: Restore the original MIPS glibc loaders and libraries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          test "$(gh api repos/NeverSight/NeverD/actions/artifacts/15857081561 --jq .name)" = relink-macOS
+          gh api repos/NeverSight/NeverD/actions/artifacts/15857081561/zip > "$RUNNER_TEMP/cohort.zip"
+          echo "5803ef23914f5a8fbd159c64437d951961fa464fc3127a04fd7a4833f05c0ad8  $RUNNER_TEMP/cohort.zip" | shasum -a 256 --check
+          unzip -q "$RUNNER_TEMP/cohort.zip" 'interpreted/*/lib*/libc.so.6' 'interpreted/*/lib*/ld.so.1' -d prior
+          rm "$RUNNER_TEMP/cohort.zip"
+      - name: Time both modes and verify every ELF against the desktop comparison
+        run: |
+          python3 -Bu .github/scripts/mips-write-permission-cost/measure.py \
+            --old r25/bin --new r26/bin --runtimes prior/interpreted \
+            --base clients/base --current clients/current --out results
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: paired-permissions-macOS
+          path: |
+            results
+            clients/*/revision
+            clients/*/submodules
+            clients/*/neverd-build-receipt.json
+          if-no-files-found: error
+
+  execute:
+    name: Execute the 36 measured MIPS libraries with their original consumers
+    runs-on: ubuntu-24.04
+    needs: paired
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/mips-write-permission-cost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: 08703c6132a459f43e369a2bf21a52cddf82b36f
+          path: product
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: paired-permissions-macOS
+          path: measured
+      - name: Restore the original MIPS glibc loaders and libraries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          test "$(gh api repos/NeverSight/NeverD/actions/artifacts/15857081561 --jq .name)" = relink-macOS
+          gh api repos/NeverSight/NeverD/actions/artifacts/15857081561/zip > "$RUNNER_TEMP/cohort.zip"
+          echo "5803ef23914f5a8fbd159c64437d951961fa464fc3127a04fd7a4833f05c0ad8  $RUNNER_TEMP/cohort.zip" | shasum -a 256 --check
+          unzip -q "$RUNNER_TEMP/cohort.zip" 'interpreted/*/lib*/libc.so.6' 'interpreted/*/lib*/ld.so.1' -d prior
+          rm "$RUNNER_TEMP/cohort.zip"
+      - name: Check the original consumers under lazy and immediate binding
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes qemu-user
+          /usr/bin/python3 -B .github/scripts/mips-write-permission-cost/replay.py \
+            --images measured/results --runtimes prior/interpreted --scripts product/scripts
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: permissions-runtime
+          path: measured/results/execution.json
+          if-no-files-found: error

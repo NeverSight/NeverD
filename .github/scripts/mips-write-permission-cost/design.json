@@ -1,0 +1,37 @@
+{
+  "primary": "versioned/inplace/wall/release",
+  "secondary": "All CPU, section wall time, mixed-data comparisons, same-binary and process-startup controls.",
+  "unit": "Milliseconds for complete NeverD patch commands including both linker processes.",
+  "epochs": 16,
+  "cycles": 4,
+  "targets": 6,
+  "modes": [
+    "section",
+    "inplace"
+  ],
+  "classes": [
+    "versioned",
+    "table-mixed"
+  ],
+  "per_slot": "Two baseline and two candidate copies rotate between four paths. Both use the same shared library and LLVM binaries.",
+  "interval": "Resample complete epochs within each slot rotation. Report the percentile 95% interval for the primary comparison.",
+  "timed": 6144,
+  "warmups": 1536,
+  "startups": 512,
+  "replayed": 72,
+  "workload": "301050315746b0ef4126154439a02b8c41ec67cf20ba4677602e201f35f6e5fb",
+  "desktop": "b5615f5611b3b5ad4439f606781e2c4169388fd05f27506caa08efffc84a658e",
+  "source": [
+    "46d43caadf5809d9d6ea50643035f5f37055f0fb",
+    "08703c6132a459f43e369a2bf21a52cddf82b36f"
+  ],
+  "candidate_delta": [
+    "docs/mips.md",
+    "scripts/check_mips_relink_symbolic.py",
+    "scripts/fixtures/mips_relink/dynamic/export_pages.c",
+    "scripts/fixtures/mips_relink/dynamic/export_pages.ld.in",
+    "scripts/fixtures/mips_relink/dynamic/versioned.c",
+    "scripts/fixtures/mips_relink/dynamic/versioned_tls_client.c",
+    "tools/neverd/cmd/NeverDCmdRelink.cpp"
+  ]
+}
