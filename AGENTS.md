@@ -3,10 +3,18 @@
 NeverD is a semantics-first binary analysis and decompilation project built on
 C++20 and LLVM, with a Qt workbench and C/Python interfaces.
 
+For implementation work, identify what the user should observe at the affected
+entry point and carry the change through verification. Make reversible choices
+using repository conventions. If the alternatives would materially change the
+requested outcome or a step needs additional authority, ask the user and
+continue any independent work. For diagnosis or review alone, report findings
+with the code or test evidence that supports them.
+
 ## Task index
 
-Read the guidance matching the task. For large guides, search headings and
-relevant symbols with `rg -n`, then read the surrounding section.
+Check for directory-local `AGENTS.md` files along the paths you edit. Read the
+guidance matching the task. For large guides, search headings and relevant
+symbols with `rg -n`, then read the surrounding section.
 
 | Task | Read first |
 | --- | --- |
@@ -20,7 +28,8 @@ relevant symbols with `rg -n`, then read the surrounding section.
 | Change or review Windows SEH, `_local_unwind`, Control Flow Guard, or a rewrite of a PE with exception tables | [Windows SEH skill](.agents/skills/neverd-windows-seh/SKILL.md) |
 | Change a GitHub workflow, action pin, or workflow trigger | [Workflow trust skill](.agents/skills/neverd-workflow-trust/SKILL.md) |
 | Change CLI behavior or usage | [CLI usage](README.md#cli) |
-| Change GUI, SDK/plugins, or another subsystem | The matching guide in the [documentation index](docs/README.md) |
+| Change the Qt workbench | Match the surrounding view's theme and action names. See the [workbench layout](docs/gui.md#layout) and [keyboard shortcuts](docs/gui.md#keyboard). |
+| Change SDK/plugins or another subsystem | The matching guide in the [documentation index](docs/README.md) |
 | Prepare a PR, reuse external code, or update documentation | [Contributing](CONTRIBUTING.md) and [attribution](ATTRIBUTION.md) |
 | Prioritize or scope planned product work | [Roadmap](docs/roadmap.md); not required for ordinary fixes |
 
@@ -37,12 +46,15 @@ relevant symbols with `rg -n`, then read the surrounding section.
 
 - Fail clearly on malformed input and unsupported instructions. Never guess
   semantics or substitute a `NOP`. Keep each semantic decision in one owning
-  layer and reuse it across architectures, formats, and adapters.
+  layer and reuse it across architectures, formats, and adapters. Before
+  changing shared logic, check its callers and preserve the results and errors
+  they rely on outside the requested change.
 - Validate at the owning boundary; trust established internal guarantees.
   Avoid speculative defensive machinery and premature abstractions. Follow the
   [implementation principles](docs/development-principles.md) for detailed rules.
 - Preserve unrelated changes and diagnostic artifacts. Avoid unrelated
-  formatting and submodule revision changes.
+  formatting and submodule revision changes. Use a separate worktree when
+  switching to the requested branch would disturb ongoing work.
 - Make changes to LLVM itself in the [NeverSight LLVM fork](https://github.com/NeverSight/llvm-project).
   Commit, push and merge them there before updating NeverD's LLVM submodule.
   Do not add LLVM patch files or build-directory source overlays to NeverD.
@@ -63,9 +75,13 @@ ctest --test-dir build-release --build-config Release \
 git diff --check
 ```
 
-Choose the actual target/filter from the testing guide. Run the smallest check
-that can disprove the change, fix failures caused by the work, and rerun affected
-checks. Broaden coverage for shared semantics, ISA/format changes, or PR review.
+Choose the target and filter from the testing guide. Run the smallest check
+that would catch an incorrect result. For a carry-flag fix, use an instruction
+fixture that checks the flag for the failing operands. Add a regression case
+if the suite misses the behavior. Fix failures caused by the change and rerun
+affected checks. Broaden coverage for shared semantics, ISA/format changes,
+or PR review.
+
 Local builds and fixtures are disposable and have no production access.
 Before the next attempt and after each successful, failed or abandoned attempt,
 remove unused generated binaries, duplicate model installations and other
@@ -74,10 +90,10 @@ build, current baseline inputs and necessary diagnostics. Cold-archive supersede
 reports with a recovery index and verified decompressed hashes before removing
 originals; record cleanup in the task checkpoint.
 
-For implementation requests, continue through verification without asking after
-each step. Stop when the user requested diagnosis/review only, or when completion
-needs a product decision or authority not already granted. Report the changes,
-checks, and unavailable/skipped coverage; update affected documentation.
+Update affected documentation. Write the final report for someone seeing the
+work for the first time. Lead with the outcome, give the verification commands
+and results, and identify material assumptions and any relevant coverage gaps.
 
-Keep this entry point short. Put detailed rules in the linked owning document;
-add directory-local `AGENTS.md` files only for distinct local requirements.
+Keep this entry point short. Put run-specific evidence in the task checkpoint
+and detailed rules in the linked owning document. Add directory-local
+`AGENTS.md` files only for distinct local requirements.
