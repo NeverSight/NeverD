@@ -79,6 +79,7 @@ const Json Node{{"type", "string"},
                 {"minLength", 1},
                 {"maxLength", ::neverd::limits::mcp::kToolsNodeMaxLength}};
 const Json Flag{{"type", "boolean"}};
+const Json CodeFormat{{"type", "string"}, {"enum", {"text", "json"}}};
 
 Json nodes() {
   return {{"type", "array"},
@@ -96,8 +97,11 @@ std::vector<Tool> catalog() {
            "Read a bounded function page; preserve revision across pages.",
            page({{"filter", Filter}})),
       tool("read_disassembly", "disasm",
-           "Read an instruction window at an address (0x... or a name).",
+           "Read an instruction window at an address (0x... or a name). "
+           "Returns a JSON header followed by assembly. With format=json "
+           "the instructions are in the text field of one JSON object.",
            {{"address", address()},
+            {"format", CodeFormat},
             {"limit",
              integer(1, ::neverd::limits::mcp::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
@@ -108,12 +112,14 @@ std::vector<Tool> catalog() {
           "C, Rust, Go) or IR. Starts at the definition; prelude=true adds "
           "the includes and declarations that make it compile. C is "
           "abbreviated as the header's legend says; exact=true gives the "
-          "engine's spelling.",
+          "engine's spelling. Returns a JSON header followed by code. With "
+          "format=json the code is in the text field of one JSON object.",
           page({{"limit",
                  integer(
                      1, ::neverd::limits::mcp::
                             kToolsCatalogReadDecompilationLimitIntegerMaximum)},
                 {"address", address()},
+                {"format", CodeFormat},
                 {"prelude", Flag},
                 {"exact", Flag},
                 {"representation",
@@ -352,7 +358,11 @@ void copy(const Json &Payload, Ordered &Out,
       Out[Key] = Ordered(Payload[Key]);
 }
 
-std::string code(const Ordered &Header, const std::string &Text) {
+std::string code(Ordered Header, const std::string &Text, bool AsJSON = false) {
+  if (AsJSON) {
+    Header["text"] = Text;
+    return encode(Header);
+  }
   return encode(Header) + "\n" + Text;
 }
 
@@ -478,7 +488,7 @@ Ordered stringReferences(const Json &Payload, Ordered Out) {
                });
 }
 
-std::string disassembly(const Json &Payload, Ordered Out) {
+std::string disassembly(const Json &Payload, Ordered Out, bool AsJSON) {
   std::vector<std::string> Lines;
   if (const auto &Items = member(Payload, "items"); Items.is_array())
     for (const auto &Item : Items) {
@@ -490,10 +500,11 @@ std::string disassembly(const Json &Payload, Ordered Out) {
       Lines.push_back(std::move(Line));
     }
   copy(Payload, Out, {"address", "next_address", "complete"});
-  return code(Out, join(Lines));
+  return code(std::move(Out), join(Lines), AsJSON);
 }
 
-std::string decompilation(const Json &Payload, Ordered Out, bool Exact) {
+std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
+                          bool AsJSON) {
   Out["address"] = Ordered(member(Payload, "address"));
   const auto &Dialect = member(Payload, "dialect");
   Out["representation"] =
@@ -520,7 +531,7 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact) {
     if (!View.Legend.empty())
       Out["legend"] = View.Legend;
   }
-  return code(Out, Text);
+  return code(std::move(Out), Text, AsJSON);
 }
 
 Ordered cfg(const Json &Payload, Ordered Out) {
@@ -776,10 +787,13 @@ std::pair<std::string, bool> compactResult(const std::string &Operation,
   if (Operation == "cfg")
     return {encode(cfg(Payload, std::move(Out))), false};
   if (Operation == "disasm")
-    return {disassembly(Payload, std::move(Out)), false};
+    return {disassembly(Payload, std::move(Out),
+                        member(Arguments, "format") == "json"),
+            false};
   if (Operation == "decompile")
     return {decompilation(Payload, std::move(Out),
-                          truthy(member(Arguments, "exact"))),
+                          truthy(member(Arguments, "exact")),
+                          member(Arguments, "format") == "json"),
             false};
   if (Operation == "call_paths")
     return {callPaths(Payload, std::move(Out)), false};

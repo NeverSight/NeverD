@@ -67,6 +67,11 @@ listed with its type in the header's `legend`; `exact: true` returns the
 engine's spelling. A matching x87 export, call and refresh read as one line
 marked with the synchronized handle. Use `exact: true` for the original calls.
 
+`read_disassembly` and `read_decompilation` accept `"format":"json"` for
+programmatic readers. The returned text parses as one JSON object containing
+the page metadata and a `text` string, including its original line breaks.
+The default format keeps the JSON header and code on separate lines.
+
 Tool results are shaped for a model's context. They omit the worker's transport
 envelope and the presentation data the workbench maps code with (line anchors,
 variable and call-site tables, name spans): a page of pseudocode is about a

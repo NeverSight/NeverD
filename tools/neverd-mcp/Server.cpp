@@ -306,8 +306,10 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
           *Refused);
     const bool Prelude = truthy(member(Arguments, "prelude"));
     const bool Exact = truthy(member(Arguments, "exact"));
+    const bool JSONCode = member(Arguments, "format") == "json";
     Arguments.erase("prelude");
     Arguments.erase("exact");
+    Arguments.erase("format");
     auto Response = Operation == "search"
                         ? search(Arguments)
                         : Session.query(Operation, Arguments, Revision);
@@ -336,6 +338,8 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
     if (Function && member(Response, "payload").is_object())
       Response["payload"]["function_text"] = std::move(*Function);
     Arguments["exact"] = Exact;
+    if (JSONCode)
+      Arguments["format"] = "json";
     auto [Text, IsError] = compactResult(Operation, Arguments, Response);
     return textResult(std::move(Text), IsError, Response);
   } catch (const std::exception &Failure) {
