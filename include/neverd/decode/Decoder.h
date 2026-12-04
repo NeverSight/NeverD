@@ -425,6 +425,8 @@ private:
 
   static void recordX64UD0Tail(const uint8_t *Bytes, size_t Len,
                                DecodedInsn &Out);
+  int decodeX64ForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
+                       DecodedInsn &Out);
   int decodeX64LockedUD0ForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
                                 DecodedInsn &Out);
 

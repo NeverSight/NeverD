@@ -530,11 +530,9 @@ int Decoder::decodeOneForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
     return decodeMIPSOne(Bytes, Len, Addr, Out);
   if (AArch64)
     return decodeAArch64ForLift(Bytes, Len, Addr, Out);
-  const int Size = decodeOne(Bytes, Len, Addr, Out);
-  if (Size || TargetArch != Arch::X64 || !Bytes || !InsnBuf)
-    return Size;
-
-  return decodeX64LockedUD0ForLift(Bytes, Len, Addr, Out);
+  if (TargetArch == Arch::X64)
+    return decodeX64ForLift(Bytes, Len, Addr, Out);
+  return decodeOne(Bytes, Len, Addr, Out);
 }
 
 int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
