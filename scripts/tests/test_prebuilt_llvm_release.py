@@ -22,6 +22,7 @@ RELEASE_WORKFLOW = (
 CONSUMER = ROOT / "cmake" / "NeverDLLVMPrebuilt.cmake"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 README = ROOT / "README.md"
+PREBUILT_GUIDE = ROOT / "docs" / "prebuilt-llvm.md"
 TESTING_DOC = ROOT / "docs" / "testing.md"
 LOCALIZED_PROJECT_DOCS = tuple(sorted((ROOT / "docs").glob("*/project.md")))
 
@@ -728,19 +729,16 @@ message(STATUS "PIN=[${{resolved}}]")
 
 
 class PrebuiltLlvmDocumentationTests(unittest.TestCase):
-    def test_localized_readmes_use_revisioned_release_workflow(self):
+    def test_readmes_link_the_prebuilt_guide_without_stale_workflows(self):
+        # The release workflow lives only in the English-only prebuilt LLVM
+        # guide. Each README links it instead of carrying a copy that could
+        # drift or revive the legacy overwrite flow.
         self.assertEqual(len(LOCALIZED_PROJECT_DOCS), 10)
+        self.assertIn("docs/prebuilt-llvm.md", README.read_text(encoding="utf-8"))
         for readme in LOCALIZED_PROJECT_DOCS:
             source = readme.read_text(encoding="utf-8")
             with self.subTest(readme=readme.name):
-                self.assertIn(
-                    "-f release_tag=neverd-llvm-v23.0.0-r26", source
-                )
-                self.assertIn(
-                    "-DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25", source
-                )
-                self.assertIn("NEVERD_LLVM_PREBUILT_SHA256", source)
-                self.assertIn("-f overwrite_existing_assets=false", source)
+                self.assertIn("prebuilt-llvm.md", source)
                 self.assertNotIn(
                     "-f release_tag=neverd-llvm-v23.0.0 \\", source
                 )
@@ -755,8 +753,8 @@ class PrebuiltLlvmDocumentationTests(unittest.TestCase):
         self.assertNotIn("-E 'SBFIntegration'", source)
         self.assertNotIn("prebuilt package also omits", source)
 
-    def test_readme_documents_hosts_rebuilds_and_caches(self):
-        source = README.read_text(encoding="utf-8")
+    def test_prebuilt_guide_documents_hosts_rebuilds_and_caches(self):
+        source = PREBUILT_GUIDE.read_text(encoding="utf-8")
 
         for expected in (
             "macOS arm64",
@@ -773,6 +771,8 @@ class PrebuiltLlvmDocumentationTests(unittest.TestCase):
             ".cache/neverd-llvm/neverd-llvm-v23.0.0-r25",
             "use_prebuilt_llvm",
             "builds the LLVM submodule from source by default",
+            "NEVERD_LLVM_PREBUILT_SHA256",
+            "-f overwrite_existing_assets=false",
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, source)
@@ -784,6 +784,8 @@ class PrebuiltLlvmDocumentationTests(unittest.TestCase):
         self.assertNotIn(
             "-DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0\n", source
         )
+        self.assertNotIn("-f release_tag=neverd-llvm-v23.0.0 \\", source)
+        self.assertNotIn("-f overwrite_existing_assets=true", source)
 
 
 if __name__ == "__main__":
