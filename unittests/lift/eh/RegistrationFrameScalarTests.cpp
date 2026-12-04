@@ -464,6 +464,7 @@ TEST(RegistrationFrameScalar, SegmentedWritesNeedAnImageDisjointnessProof) {
       {Space::X86FS, NdVar::reg(x86reg::RCX, 4), 4, false},
       {Space::X86FS, NdVar::cst(0, 2), 4, false},
       {Space::X86FS, NdVar::cst(0, 8), 4, true},
+      {Space::X86FS, NdVar::cst(uint64_t{1} << 32, 8), 4, false},
   };
   for (const auto &C : Cases) {
     FrameState State;
@@ -480,6 +481,31 @@ TEST(RegistrationFrameScalar, SegmentedWritesNeedAnImageDisjointnessProof) {
     Load.addInput(NdVar::cst(0x403000, 4));
     EXPECT_EQ(bool(Transfer.evaluate(Load, false, 0x403000).ImportTarget),
               C.PreservesBinding);
+  }
+
+  for (uint32_t Left : {0u, UINT32_MAX}) {
+    FrameState State;
+    FrameTransfer Transfer(State, -16);
+    State.Registers[x86reg::RAX / x86reg::GeneralRegStride] =
+        FrameValue::constant(Left);
+    LowOp Extend;
+    Extend.Opcode = NdOp::INT_ZEXT;
+    Extend.Output = NdVar::tmp(0, 8);
+    Extend.addInput(NdVar::reg(x86reg::RAX, 4));
+    Transfer.write(Extend, Transfer.evaluate(Extend, false));
+    LowOp Add;
+    Add.Opcode = NdOp::INT_ADD;
+    Add.Output = NdVar::tmp(0, 8);
+    Add.addInput(Extend.Output);
+    Add.addInput(NdVar::cst(Left != 0, 8));
+    Transfer.write(Add, Transfer.evaluate(Add, false));
+    // Both sums have a zero low word. Only the first full address is FS:[0].
+    LowOp Load;
+    Load.Opcode = NdOp::LOAD;
+    Load.Output = NdVar::tmp(1, 4);
+    Load.MemoryAddressSpace = Space::X86FS;
+    Load.addInput(Add.Output);
+    EXPECT_EQ(Transfer.evaluate(Load, false).PreviousChain, Left == 0);
   }
 }
 

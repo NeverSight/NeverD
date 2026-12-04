@@ -269,10 +269,6 @@ void discardFrameCellsBelow(FrameCells &Cells, int32_t Boundary);
 /// the complete physical EAX. Other register outputs carry no return authority.
 bool hasX86ScalarCallOutput(const LowOp &Op);
 
-/// Only the PE32 exception-list word has a known location for a segment store.
-bool isSEHChainWordAccess(const LowOp &Op, const FrameValue &Address,
-                          const LowMemoryOperandView &Memory);
-
 /// Complete PE32 GPR indices that a bound invocation may refine. Saved
 /// nonvolatile identities and physical frame registers retain entry ownership.
 bool isX86VolatileFrameRegister(unsigned Index);
@@ -358,6 +354,12 @@ public:
 
   FrameValue read(const NdVar &Value) const;
 
+  /// Match the complete PE32 NT_TIB word, including the upper bits when the
+  /// lifter carries its zero-extended offset in a VA-sized temporary.
+  bool isSEHThreadWordAccess(const LowOp &Op,
+                             const LowMemoryOperandView &Memory,
+                             uint32_t Offset) const;
+
   FrameValue evaluate(const LowOp &Op, bool Installed,
                       std::optional<va_t> ImportLoad = std::nullopt) const;
 
@@ -374,6 +376,7 @@ public:
              bool PreserveImportBindings = false);
 
 private:
+  std::optional<uint64_t> exactScalarBits(const NdVar &Value) const;
   std::optional<FrameValue> evaluateRelativeScalar(const LowOp &Op) const;
   std::optional<FrameValue> evaluateRealignment(const LowOp &Op) const;
 
@@ -384,6 +387,7 @@ private:
   struct Temporary {
     uint16_t Width;
     FrameValue Value;
+    std::optional<uint64_t> WideConstant;
   };
   std::map<uint64_t, Temporary> Temps;
   va_t Instruction = InvalidVA;

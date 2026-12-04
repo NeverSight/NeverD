@@ -23,6 +23,7 @@ enum class Change {
   None,
   Spill,
   WrongSelf,
+  HighSelf,
   NarrowSelf,
   WrongField,
   NarrowField,
@@ -53,6 +54,8 @@ LowFunc threadFrame(Change Mutation, uint16_t AddressWidth = 4) {
       NdVar::reg(x86reg::RAX, Mutation == Change::NarrowSelf ? 2 : 4),
       {NdVar::cst(Mutation == Change::WrongSelf ? 0x1c : 0x18, AddressWidth)},
       NdMemoryAddressSpace::X86FS);
+  if (Mutation == Change::HighSelf)
+    B.Ops.back().Inputs[0] = NdVar::cst((uint64_t{1} << 32) + 0x18, 8);
   if (Mutation == Change::AtomicSelf)
     B.Ops.back().MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
   if (Mutation == Change::Spill || Mutation == Change::PartialSpill) {

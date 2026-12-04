@@ -18,7 +18,7 @@ using namespace neverd::registration_state;
 using namespace neverd::registration_test;
 
 TEST(RegistrationJumpState, CaptureSurvivesOnlyCheckedStorageAndCalls) {
-  for (unsigned Mutation = 0; Mutation != 11; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 14; ++Mutation) {
     SCOPED_TRACE(Mutation);
     const auto F = makeJumpFrame(Mutation);
     SEHJumpRuntime Runtime;
@@ -75,6 +75,10 @@ TEST(RegistrationJumpState, CaptureSurvivesOnlyCheckedStorageAndCalls) {
       // Capture reserves 16 bytes; its successor releases those arguments,
       // then longjmp reserves eight bytes and writes its value at ESP + 4.
       EXPECT_EQ(Resume.ValueOffset, -192 + 16 - 8 + 4);
+    } else if (Mutation >= 11) {
+      EXPECT_FALSE(Result.Complete);
+      EXPECT_FALSE(Result.ChainOperationsComplete);
+      EXPECT_TRUE(Result.ChainAccesses.empty());
     } else {
       EXPECT_FALSE(Result.SEHJumpCapturesComplete);
       EXPECT_TRUE(Result.SEHJumpCaptures.empty());

@@ -15,6 +15,14 @@
 namespace neverd::registration_test {
 LowFunc makeJumpFrame(unsigned Mutation) {
   auto F = makeBranchingFrame();
+  if (Mutation >= 11 && Mutation <= 13) {
+    const auto Changed = Mutation == 13 ? NdOp::STORE : NdOp::LOAD;
+    for (auto &Op : F.Blocks.front().Ops)
+      if (Op.Opcode == Changed &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::X86FS)
+        Op.Inputs[0] = Mutation == 11 ? NdVar::cst(0, 2)
+                                      : NdVar::cst(uint64_t{1} << 32, 8);
+  }
   F.Blocks.resize(7);
   F.Blocks[0].Succs = {1};
   for (unsigned I = 1; I != F.Blocks.size(); ++I) {

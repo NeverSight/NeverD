@@ -169,10 +169,10 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       checkConditionalNativeFrame(After.Frame, Op, Transfer, *Conditional);
     }
     if (Memory.Address && Memory.StoredValue) {
-      const auto Address = Transfer.read(*Memory.Address);
       if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-        invalidateJumpRuntimeBindings(After, Address, Memory.AccessSize);
-      else if (!isSEHChainWordAccess(Op, Address, Memory)) {
+        invalidateJumpRuntimeBindings(After, Transfer.read(*Memory.Address),
+                                      Memory.AccessSize);
+      else if (!Transfer.isSEHThreadWordAccess(Op, Memory, 0)) {
         // A segment displacement supplies no linear image or frame address.
         // Record a possible callback write before revoking its live bindings.
         const auto Unknown = FrameValue::taint(true);
@@ -416,7 +416,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       const FrameValue Address = Transfer.read(Op.Inputs[0]);
       if (!Address.Constant ||
           overlaps(int32_t(*Address.Constant), Op.Output.Size, 0, 4)) {
-        if (Address.Constant == uint32_t{0} && Op.Output.Size == 4 &&
+        if (Transfer.isSEHThreadWordAccess(Op, Memory, 0) &&
             After.Installed != After.Uninstalled)
           recordChainAccess(
               Op, Block,
@@ -442,10 +442,11 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
                          [&](const LowInstructionBoundary &Instruction) {
                            return Instruction.Address == Op.Addr;
                          });
-        const bool AtEnd = Boundary != Block.InstructionBoundaries.end() &&
-                           Boundary->Address + Boundary->Size == Block.EndAddr;
-        if (Address.Constant == uint32_t{0} && Width == 4 && AtEnd &&
-            Op.Addr == Chain.ChainInstallVA &&
+        const bool ChainWordAtEnd =
+            Boundary != Block.InstructionBoundaries.end() &&
+            Boundary->Address + Boundary->Size == Block.EndAddr &&
+            Transfer.isSEHThreadWordAccess(Op, Memory, 0);
+        if (ChainWordAtEnd && Op.Addr == Chain.ChainInstallVA &&
             Stored.Offset == Chain.RegistrationOffset && After.Uninstalled &&
             !After.Installed && registrationInstallationReady(After.Frame)) {
           After.Levels = {*Chain.SeededTryLevel};
@@ -460,15 +461,14 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
           if (CxxCookies && !cxxCookiesReady(After))
             CompleteCookies = false;
           recordChainAccess(Op, Block, RegistrationChainAccess::Kind::Install);
-        } else if (Address.Constant == uint32_t{0} && Width == 4 && AtEnd &&
+        } else if (ChainWordAtEnd &&
                    Stored.Offset == Chain.RegistrationOffset &&
                    canReconnectSEHParentChain(After)) {
           // Republish the same live node after abandoning a CRT callback.
           // Keep its current TryLevel and buffer bindings, unlike first entry.
           After.AbandonedSEHGuard = false;
           recordChainAccess(Op, Block, RegistrationChainAccess::Kind::Install);
-        } else if (Address.Constant == uint32_t{0} && Width == 4 && AtEnd &&
-                   Stored.PreviousChain && After.Installed &&
+        } else if (ChainWordAtEnd && Stored.PreviousChain && After.Installed &&
                    !After.Uninstalled) {
           After.Levels.clear();
           After.Unknown = false;
