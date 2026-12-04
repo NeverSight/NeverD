@@ -165,6 +165,8 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     if update_tools:
         # The first update is now the input ELF. Replay its object and layout
         # with the current linker before installing the third function body.
+        retained = work / "weight-original.o"
+        shutil.copyfile(work / manifest["original"], retained)
         for first in MODES:
             previous = "weight-new-ie.o" if migrate_tls and first == "inplace" else "weight-new.o"
             shutil.copyfile(work / previous, work / "weight.o")
@@ -172,6 +174,17 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                 current, moved, section = "separate.ld", "library.ld", ".weight.base"
             else:
                 current, moved, section = "library.ld", "separate.ld", ".weight.update"
+            # Restore the retained object with the linker that produced it.
+            # The currently installed library must first reproduce with the newer linker.
+            restored = directory / f"restored-{first}.so"
+            shutil.copyfile(directory / first / soname, restored)
+            encode(path, {**manifest, "layout": current, "sectionLayout": manifest["layout"],
+                          "section": ".weight.base", "replacement": retained.name})
+            run([cli, "patch", restored, f"--relink={path}", f"--mode={first}",
+                 f"--original-linker-path={update_tools.lld}", f"--linker-path={linker}", "-o", restored], cwd=work)
+            hashes[restored.name] = digest(restored)
+            if hashes[restored.name] != hashes["original"]:
+                raise ValueError(f"{first} failed to restore the original library byte for byte")
             for second in MODES:
                 replacement = "weight-next-ie.o" if migrate_tls and first == second == "inplace" else "weight-next.o"
                 next_manifest = {**manifest, "layout": current, "sectionLayout": moved,
@@ -353,7 +366,15 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
               ("section", ".weight.update", updated_delta, "original"),
               ("inplace", ".weight.base", updated_delta, "original"),
               ("incompatible", ".weight.update", updated_delta, "original")]
+    rollbacks = {}
     if second_updates:
+        restored = {mode: directory / f"restored-{mode}.so" for mode in MODES}
+        # Older inventories contain only the forward updates.
+        if any(path.name in hashes or path.exists() for path in restored.values()):
+            for path in restored.values():
+                if hashes.get(path.name) != hashes["original"] or digest(path) != hashes["original"]:
+                    raise ValueError(f"{path} does not match the original library")
+            rollbacks = restored
         for first in MODES:
             for second in MODES:
                 # Section updates alternate between the two non-overlapping locations.
@@ -431,4 +452,9 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
                 results[f"reload/{mode}/{binding}"] = execute_reload(
                     qemu, cpu, root, reload_consumer, directory / previous / soname, library, binding,
                     original_delta if previous == "original" else updated_delta, next_delta, hashes[mode])
+    for mode, path in rollbacks.items():
+        for binding in ("lazy", "now"):
+            results[f"rollback/{mode}/{binding}"] = execute_reload(
+                qemu, cpu, root, reload_consumer, directory / mode / soname, path, binding,
+                updated_delta, original_delta, hashes["original"])
     return results
