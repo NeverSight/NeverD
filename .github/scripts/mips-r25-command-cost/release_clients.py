@@ -36,7 +36,7 @@ TERMS = {
 
 
 def capture(client, build, tag, revision, package_hash):
-    name = "neverd.dll" if EXE else "libneverd.so"
+    name = "neverd.dll" if EXE else "libneverd.dylib" if sys.platform == "darwin" else "libneverd.so"
     cache = (build / "CMakeCache.txt").read_text().splitlines()
     llvm_dir = Path(
         next(x.partition("=")[2] for x in cache if x.startswith("LLVM_DIR:PATH="))
@@ -57,7 +57,7 @@ def capture(client, build, tag, revision, package_hash):
         assert path.resolve() in inputs, (tag, path)
         linked[lib] = digest(path)
     paths = build / "bin"
-    runtime = list(paths.glob("*.dll" if EXE else "*.so*"))
+    runtime = list(paths.glob("*.dll" if EXE else "*.dylib" if sys.platform == "darwin" else "*.so*"))
     assert paths / name in runtime
     artifact = Path("release-clients", tag).resolve()
     artifact.mkdir(parents=True)

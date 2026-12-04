@@ -12,6 +12,9 @@ OLD = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
 NEW = "57b005c9e6d71aaa757007f17d2c079dae269838"
 CLIENT = "3d8b0efb91897ec916f716fc30c46d49f570991f"
 PACKAGES = {
+    "Darwin": ("neverd-llvm-macos-arm64.tar.xz",
+               "c8c2af5f7cbf64854a89c6d217db259d47305f0e0aa79ec726fc81cb771b07b7",
+               "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2"),
     "Linux": ("neverd-llvm-linux-x86_64.tar.xz",
               "d0766b00396697ea82b2535be2916b5b8be97256592339fd00fa8b7b6dc6b9cb",
               "b6effb3867abf27f68c682f6c89dee83cac955f79485fcc601c9a09df20e8054"),

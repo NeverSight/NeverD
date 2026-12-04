@@ -1,7 +1,7 @@
-name: MIPS balanced comparison of release SDKs
+name: Measure selected object staging on native MIPS relink hosts
 on:
   push:
-    branches: [codex/mips-release-client-timing]
+    branches: [codex/mips-source-staging-host-cost]
     paths:
       - .github/scripts/mips-r25-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
@@ -11,14 +11,14 @@ permissions:
 env:
   SCCACHE_GHA_ENABLED: 'true'
 jobs:
-  measure:
-    name: Compare equally frequent release consumers (${{ matrix.replica }})
+  build:
+    name: Build the two source variants and the prior release (${{ matrix.replica }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - {replica: linux-1, os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64}
-          - {replica: linux-2, os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64}
+          - {replica: macos-1, os: macos-15, cc: clang, cxx: clang++, sdk: neverd-llvm-macos-arm64}
           - {replica: windows-1, os: windows-latest, cc: clang-cl, cxx: clang-cl, sdk: neverd-llvm-windows-x64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
@@ -40,6 +40,13 @@ jobs:
           ref: 3d8b0efb91897ec916f716fc30c46d49f570991f
           path: consumer
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: c191260b047ebbf0355631931b4af25714125895
+          fetch-depth: 2
+          path: product
+      - if: runner.os != 'macOS'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/llvm-project
           ref: 57b005c9e6d71aaa757007f17d2c079dae269838
@@ -65,6 +72,24 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y ninja-build clang-18 lld-18 g++-14
+      - if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: command -v ninja || brew install ninja
+      - if: runner.os == 'macOS'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47014218214
+          name: mips-source-tests-macOS
+          path: driver-source/r25
+      - if: runner.os == 'macOS'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47088712292
+          name: mips-source-tests-macOS
+          path: driver-source/candidate
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
@@ -90,20 +115,52 @@ jobs:
             -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache "${args[@]}"
           python scripts/build.py build-check --config Release --parallel 4 --target neverd
-      - name: Build both stock LLDs using their own SDKs
+      - if: runner.os != 'macOS'
+        name: Build both stock LLDs using their own SDKs
         run: python -B .github/scripts/mips-r25-command-cost/stock_lld.py
-      - name: Build with the verified candidate SDK and measure both complete consumers
-        run: python -B .github/scripts/mips-r25-command-cost/balanced_release.py
+      - name: Identify the SDK and compile both current clients
+        run: python -B .github/scripts/mips-r25-command-cost/selected_staging.py --build
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: balanced-${{ matrix.replica }}
-          path: products/
+          name: tools-stage-${{ runner.os }}
+          path: native-tools.tar.gz
+          if-no-files-found: error
+  measure:
+    name: Compare staging (${{ matrix.os }}, ${{ matrix.study }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-latest]
+        study: [isolate, release]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 165
+    env:
+      BALANCED_REPLICA: ${{ matrix.os }}-${{ matrix.study }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/mips-r25-command-cost
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: tools-stage-${{ runner.os }}
+      - name: Compare CPU, wall time and independent link outputs
+        shell: bash
+        run: python -B .github/scripts/mips-r25-command-cost/selected_staging.py --measure ${{ matrix.study }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: stage-${{ runner.os }}-${{ matrix.study }}
+          path: results/
           if-no-files-found: error
   execute:
     name: Execute the actual ELF files from every release consumer
     needs: measure
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,14 +170,14 @@ jobs:
             scripts
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: balanced-*
+          pattern: 'stage-*'
           path: artifacts
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y qemu-user python3-pyelftools
-          /usr/bin/python3 -B .github/scripts/mips-r25-command-cost/balanced_release.py --execute artifacts
+          /usr/bin/python3 -B .github/scripts/mips-r25-command-cost/selected_staging.py --execute artifacts
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: original-and-updated-runtime
+          name: selected-object-runtime
           path: artifacts/execution.json
           if-no-files-found: error
