@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -126,6 +127,40 @@ include("@MODULE@")
         self.check_installed_entries(stage)
         self.assertEqual(subprocess.check_output(["pacman", "-Qp", path], text=True).strip(),
                          "neverd 1.2.3-1")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "requires macOS application bundles")
+class MacBundleDistribution(unittest.TestCase):
+    def test_installed_bundle_uses_product_name_and_private_qt_paths(self):
+        with tempfile.TemporaryDirectory(prefix="neverd bundle ") as directory:
+            source = Path(directory)
+            (source / "main.c").write_text("int main(void) { return 0; }\n")
+            helper = MODULE.with_name("NeverDMacProduct.cmake")
+            (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.24)
+project(MacBundle LANGUAGES C)
+add_executable(neverd-agent-qt MACOSX_BUNDLE main.c)
+include("{helper.as_posix()}")
+neverd_install_mac_product(neverd-agent-qt "NeverD Agent")
+''')
+            build = source / "build"
+            stage = source / "installed"
+            subprocess.run(["cmake", "-S", source, "-B", build], check=True, stdout=subprocess.PIPE)
+            subprocess.run(["cmake", "--build", build], check=True, stdout=subprocess.PIPE)
+            dev = build / "neverd-agent-qt.app/Contents"
+            (dev / "Info.plist").chmod(0o444)
+            (dev / "Resources").mkdir(exist_ok=True)
+            (dev / "Resources/qt.conf").write_text(f"[Paths]\nQmlImports = {build}\n")
+            subprocess.run(["cmake", "--install", build, "--prefix", stage], check=True, stdout=subprocess.PIPE)
+            app, = stage.glob("*.app")
+            self.assertEqual(app.name, "NeverD Agent.app")
+            info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+            self.assertEqual(info["CFBundleName"], "NeverD Agent")
+            self.assertEqual(info["CFBundleExecutable"], "NeverD Agent")
+            entry, = (app / "Contents/MacOS").iterdir()
+            self.assertEqual(entry.name, info["CFBundleExecutable"])
+            config = (app / "Contents/Resources/qt.conf").read_text()
+            self.assertIn("QmlImports = Resources/qml", config)
+            self.assertNotIn(str(build), config)
 
 
 if __name__ == "__main__":

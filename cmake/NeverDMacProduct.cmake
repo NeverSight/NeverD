@@ -3,8 +3,12 @@
 function(neverd_install_mac_product target product)
   set(contents "${product}.app/Contents")
   install(DIRECTORY "$<TARGET_BUNDLE_DIR:${target}>/" DESTINATION "${product}.app"
-    USE_SOURCE_PERMISSIONS REGEX "/MacOS/${target}$" EXCLUDE)
+    USE_SOURCE_PERMISSIONS REGEX "/MacOS/${target}$" EXCLUDE
+    REGEX "/Resources/qt[.]conf$" EXCLUDE)
   install(PROGRAMS "$<TARGET_FILE:${target}>" DESTINATION "${contents}/MacOS" RENAME "${product}")
+  # Qt adds absolute import paths to the development bundle's qt.conf.
+  install(FILES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/neverd-qt/resources/macos-qt.conf"
+    DESTINATION "${contents}/Resources" RENAME qt.conf)
   install(CODE "
     set(plist \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${contents}/Info.plist\")
     file(CHMOD \"\${plist}\" PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)

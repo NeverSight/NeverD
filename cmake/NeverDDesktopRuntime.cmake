@@ -1,3 +1,5 @@
+# CPack executes install scripts outside the source project's policy scope.
+cmake_minimum_required(VERSION 3.24)
 # Runs after Qt's deployment script, in the install tree, never on build inputs.
 if(NOT NEVERD_DEPLOY_SYSTEM MATCHES "^(Linux|Windows)$")
   message(FATAL_ERROR "Desktop runtime collector supports Linux and Windows")

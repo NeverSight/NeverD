@@ -414,9 +414,7 @@ def main() -> None:
         qt_catalog = qt_translations / ("qtbase_" + catalog.stem.removeprefix("neverd_") + ".qm")
         if qt_catalog.is_file():
             shutil.copy2(qt_catalog, translations / qt_catalog.name)
-    (resources / "qt.conf").write_text(
-        "[Paths]\nLibraries = Frameworks\nPlugins = PlugIns\nQmlImports = Resources/qml\n"
-        "Translations = Resources/translations\n", encoding="utf-8")
+    shutil.copy2(source / "resources/macos-qt.conf", resources / "qt.conf")
     if args.qt_platform_plugin:
         destination = bundle / "Contents/PlugIns/platforms/libqcocoa.dylib"
         if not destination.is_file() or destination.is_symlink():
