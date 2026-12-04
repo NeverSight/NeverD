@@ -211,13 +211,13 @@ def main():
     builder = sub.add_parser("build")
     builder.add_argument("--tools", required=True, type=Path)
     builder.add_argument("--original-tools", type=Path,
-                         help="build libraries and consumers with this older fork, then update twice with --tools")
+                         help="build with this fork, use --tools for updates, and restore the original library")
     builder.add_argument("--neverd", required=True, type=Path)
     builder.add_argument("--sysroots", required=True, type=Path)
     builder.add_argument("--all-micromips", action="store_true", help="include microMIPS on all three ABIs")
     runner = sub.add_parser("execute")
     runner.add_argument("--library-upgrades", action="store_true",
-                        help="execute all four update sequences produced with --original-tools")
+                        help="execute the update and rollback sequences produced with --original-tools")
     runner.add_argument("--micro-qemu-dir", type=Path,
                         help="run all microMIPS profiles with the supplemental Linux-user interpreters")
     for cmd in (builder, runner):

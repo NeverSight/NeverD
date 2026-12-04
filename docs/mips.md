@@ -535,6 +535,14 @@ both `build` and `execute --library-upgrades`. The build uses
 Both commands use `--emit-relocs` and optionally `--gc-releases 2 6`.
 Execution uses `--micro-qemu-dir` for the supplemental microMIPS interpreters.
 
+The same test restores the original object after each first update. It uses
+r26 LLD to reproduce the installed library and r25 LLD to link the retained
+object. A `section` rollback moves the function back to `.weight.base`. An
+`inplace` rollback restores it at the same address. Both must reproduce the
+entire r25 library byte for byte. The unchanged glibc consumer holds both
+generations open, calls each one, and checks thread-local values before and
+after reopening the restored library under lazy and immediate binding.
+
 The CLI products matched independent r26 links in 1,580 byte comparisons
 across five Linux page sizes and both garbage collection settings. The
 original r25 callers then made 2,496 Linux-user runs, including 832
