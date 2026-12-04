@@ -79,7 +79,7 @@ jobs:
         \ \\\n  \"${compiler_args[@]}\"\n"
     - name: Build native, ARM32 and registration tests
       id: build_owners
-      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDRegistrationEHTests NeverDSEHRuntimeMemoryTests NeverDWindowsRegistrationNativeTests
+      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDRegistrationStateTests NeverDRegistrationEHTests NeverDSEHRuntimeMemoryTests NeverDWindowsRegistrationNativeTests
         NeverDLiftTests NeverDWindowsEHCorpusTests neverd
     - name: Verify 24 physical prologues and all registration tests
       if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
@@ -88,6 +88,8 @@ jobs:
       run: "python scripts/check_windows_registration_prologue.py \\\n  --test-binary build-windows-eh/bin/NeverDRegistrationEHTests\
         \ \\\n  --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \\\n  --output build-windows-eh/evidence/physical-prologues\n\
         build-windows-eh/bin/NeverDRegistrationEHTests --gtest_output=xml:build-windows-eh/evidence/registration.xml"
+    - name: Verify PE32 temporary widths and registration states
+      run: build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:build-windows-eh/evidence/state.xml
     - name: Verify PE32 runtime-memory closure
       if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
       run: build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:build-windows-eh/evidence/runtime-memory.xml

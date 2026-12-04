@@ -41,6 +41,43 @@ FrameValue evaluate(FrameValue Left, FrameValue Right, const LowOp &Op) {
   return FrameTransfer(Frame, -16).evaluate(Op, true);
 }
 
+TEST(RegistrationFrameScalar, ATemporaryReadRequiresItsDefiningWidth) {
+  FrameState Frame;
+  FrameTransfer Transfer(Frame, -16);
+  Transfer.beginInstruction(0x1000);
+  const auto Word = NdVar::tmp(7, 4);
+  const auto Byte = NdVar::tmp(7, 1);
+  LowOp Definition;
+  Definition.Opcode = NdOp::COPY;
+  Definition.Output = Word;
+  Transfer.write(Definition, FrameValue::frame(-32));
+  EXPECT_EQ(Transfer.read(Word), FrameValue::frame(-32));
+  EXPECT_TRUE(Transfer.read(Byte).MayBeFrame);
+  EXPECT_FALSE(Transfer.read(Byte).Offset);
+
+  Definition.Output = Byte;
+  Transfer.write(Definition, FrameValue::constant(17));
+  EXPECT_EQ(Transfer.read(Byte), FrameValue::constant(17));
+  LowOp Copy;
+  Copy.Opcode = NdOp::COPY;
+  Copy.Output = NdVar::reg(x86reg::RAX, 4);
+  Copy.addInput(Word);
+  const auto Wider = Transfer.evaluate(Copy, true);
+  EXPECT_FALSE(Wider.Constant);
+  EXPECT_FALSE(Wider.Offset);
+  EXPECT_TRUE(Wider.MayBeFrame);
+
+  Copy.Opcode = NdOp::INT_ZEXT;
+  Copy.Inputs[0] = Byte;
+  EXPECT_EQ(Transfer.evaluate(Copy, true), FrameValue::constant(17));
+  Definition.Output = NdVar::tmp(7, 0);
+  Transfer.write(Definition, FrameValue::constant(17));
+  EXPECT_FALSE(Transfer.read(Definition.Output).Constant);
+
+  Transfer.beginInstruction(0x1001);
+  EXPECT_EQ(Transfer.read(Byte), FrameValue{});
+}
+
 TEST(RegistrationFrameScalar, ByteReturnLeavesTheUpperEAXBytesUnknown) {
   FrameState Frame;
   auto &EAX = Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride];

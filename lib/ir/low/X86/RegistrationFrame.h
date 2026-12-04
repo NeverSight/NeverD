@@ -376,7 +376,11 @@ private:
   int32_t RegistrationOffset;
   va_t SecurityCookieVA;
   const RegistrationRealignedFrame *Realigned;
-  std::map<uint64_t, FrameValue> Temps;
+  struct Temporary {
+    uint16_t Width;
+    FrameValue Value;
+  };
+  std::map<uint64_t, Temporary> Temps;
   va_t Instruction = InvalidVA;
 };
 

@@ -236,10 +236,15 @@ FrameValue FrameTransfer::read(const NdVar &Value) const {
   if (Value.isTemp()) {
     auto It = Temps.find(Value.Offset);
     if (It != Temps.end()) {
-      if ((It->second.SEHException || It->second.ThreadAddress) &&
+      const auto &Temp = It->second;
+      // A temporary has a defining width. Keep a mismatched read opaque,
+      // including possible frame provenance in its unknown bits.
+      if (!Value.Size || Temp.Width != Value.Size)
+        return FrameValue::taint(true);
+      if ((Temp.Value.SEHException || Temp.Value.ThreadAddress) &&
           Value.Size < 4)
-        return FrameValue::taint(It->second.MayBeFrame);
-      return It->second;
+        return FrameValue::taint(Temp.Value.MayBeFrame);
+      return Temp.Value;
     }
   }
   return {};
@@ -518,8 +523,8 @@ void FrameTransfer::write(const LowOp &Op, FrameValue Value, va_t CookieCheckVA,
     if (!PreserveImportedTargets) {
       for (auto &Register : State.Registers)
         Register.ImportTarget.reset();
-      for (auto &[Offset, Temporary] : Temps)
-        Temporary.ImportTarget.reset();
+      for (auto &[Offset, Temp] : Temps)
+        Temp.Value.ImportTarget.reset();
     }
     State.Registers[x86reg::RAX / x86reg::GeneralRegStride] = {
         {}, {}, false, true, true};
@@ -541,9 +546,9 @@ void FrameTransfer::write(const LowOp &Op, FrameValue Value, va_t CookieCheckVA,
       for (auto &Register : State.Registers)
         if (Register.ImportTarget)
           Register = {};
-      for (auto &[Offset, Temporary] : Temps)
-        if (Temporary.ImportTarget)
-          Temporary = {};
+      for (auto &[Offset, Temp] : Temps)
+        if (Temp.Value.ImportTarget)
+          Temp.Value = {};
     } else if (Op.Inputs[0].Offset == uint64_t(Intrinsic::X87Fnclex)) {
       // A later FNSTSW reads the new status. Its condition codes are
       // undefined, and the old exception flags no longer reach that read.
@@ -552,7 +557,7 @@ void FrameTransfer::write(const LowOp &Op, FrameValue Value, va_t CookieCheckVA,
     }
   }
   if (Op.Output.isTemp())
-    Temps[Op.Output.Offset] = Value;
+    Temps.insert_or_assign(Op.Output.Offset, Temporary{Op.Output.Size, Value});
   else if (Op.Output.isReg() &&
            Op.Output.Offset < 8 * x86reg::GeneralRegStride) {
     FrameValue &Register =
