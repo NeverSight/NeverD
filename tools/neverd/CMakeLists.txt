@@ -115,6 +115,7 @@ add_neverd_tool(neverd
   neverd_shared
   NeverDMobile
   neverd_tool_json
+  neverd_source_reading
 )
 neverd_stage_json_notice(neverd)
 

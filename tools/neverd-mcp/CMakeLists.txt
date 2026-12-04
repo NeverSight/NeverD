@@ -8,17 +8,20 @@ if(NOT TARGET neverd_worker_engine)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-worker" worker)
 endif()
 find_package(Threads REQUIRED)
+if(NOT TARGET neverd_source_reading)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../common/reading" reading)
+endif()
 
 # The protocol, tools and result shapes; tests run them without an engine.
 # This directory is on the include path, so no header here may share a
 # standard header's name: case-insensitive file systems (macOS, Windows)
 # would resolve <stdio.h> to a Stdio.h.
-add_library(neverd_mcp_protocol STATIC Backend.cpp Reading.cpp Server.cpp StdioTransport.cpp Tools.cpp)
+add_library(neverd_mcp_protocol STATIC Backend.cpp Server.cpp StdioTransport.cpp Tools.cpp)
 target_compile_features(neverd_mcp_protocol PUBLIC cxx_std_20)
 target_include_directories(neverd_mcp_protocol PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
-target_link_libraries(neverd_mcp_protocol PUBLIC neverd_tool_json Threads::Threads)
+target_link_libraries(neverd_mcp_protocol PUBLIC neverd_tool_json Threads::Threads neverd_source_reading)
 add_executable(neverd-mcp Main.cpp EngineBackend.cpp)
 target_link_libraries(neverd-mcp PRIVATE neverd_mcp_protocol neverd_worker_engine)
 if(MINGW)
