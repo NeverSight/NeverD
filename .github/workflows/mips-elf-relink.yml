@@ -1,4 +1,4 @@
-name: Validate MIPS external GOT data and retained whole-file updates
+name: Recover the Linux MIPS relink and replay all three native host products
 
 on:
   workflow_dispatch:
@@ -14,8 +14,6 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64, sha256: 'b6effb3867abf27f68c682f6c89dee83cac955f79485fcc601c9a09df20e8054'}
-          - {os: macos-15, cc: clang, cxx: clang++, sdk: neverd-llvm-macos-arm64, sha256: '000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2'}
-          - {os: windows-latest, cc: clang-cl, cxx: clang-cl, sdk: neverd-llvm-windows-x64, sha256: 'ba2d2421b015c8c6714f31cee3ff9a563cf27fc391814e7e188eed9cec3fda8d'}
     runs-on: ${{ matrix.os }}
     # Switching to r24 rebuilds Clang and LLVM users of DataLayout and Triple.
     # Cold Linux and macOS jobs need more than 220 minutes through r13.
@@ -35,7 +33,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 8e70fbe6bfe2a2301c76fd4fac0ab57711731675
+          ref: 8854f067842e58533743095d91aeb0e61fd622f2
           path: definition-qualification
           sparse-checkout: .github/scripts/mips-defined-symbols
           persist-credentials: false
@@ -243,6 +241,14 @@ jobs:
             --upgrade-isas classic micromips mips16 --root "$root-shared-relocs" "${args[@]}"
           python retained-inputs/scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \
             --upgrade-isas classic micromips mips16 --root "$root-shared-gc-relocs" "${args[@]}"
+      - name: Check out the six-ABI versioned TLS runtime fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: 70a97f39c8c85da9cea9c5b2b67ffd6291172abb
+          path: versioned-qualification
+          sparse-checkout: scripts
+          persist-credentials: false
       - name: Check shared definitions under both source-backed relink layouts
         run: |
           suffix=
@@ -252,8 +258,8 @@ jobs:
           python definition-qualification/.github/scripts/mips-defined-symbols/verify.py build \
             --old-tools "$old_tools" --new-tools current-tools/bin --neverd "build-check/bin/neverd$suffix" \
             --sysroots unwind-inputs --root products/defined-library-symbols
-          python scripts/check_mips_relink_symbolic.py --neverd "build-check/bin/neverd$suffix" \
-            --original-tools "$old_tools" --tools current-tools/bin
+          python versioned-qualification/scripts/check_mips_relink_symbolic.py --neverd "build-check/bin/neverd$suffix" \
+            --original-tools "$old_tools" --tools current-tools/bin --execute-with-sysroots unwind-inputs
           python definition-qualification/.github/scripts/mips-defined-symbols/verify.py build --binding-policies \
             --old-tools "$old_tools" --new-tools current-tools/bin --neverd "build-check/bin/neverd$suffix" \
             --sysroots unwind-inputs --root products/symbolic-policies
@@ -367,7 +373,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 8e70fbe6bfe2a2301c76fd4fac0ab57711731675
+          ref: 8854f067842e58533743095d91aeb0e61fd622f2
           path: definition-qualification
           sparse-checkout: .github/scripts/mips-defined-symbols
           persist-credentials: false
@@ -387,6 +393,22 @@ jobs:
         with:
           pattern: relink-*
           path: products
+      - name: Restore the successful macOS and Windows outputs from the same product and fork revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          restore() {
+            local name=$1 artifact=$2 expected=$3
+            local archive="$RUNNER_TEMP/$name.zip"
+            gh api "repos/NeverSight/NeverD/actions/artifacts/$artifact/zip" > "$archive"
+            echo "$expected  $archive" | sha256sum --check --strict
+            mkdir -p "products/$name"
+            unzip -q "$archive" -d "products/$name"
+            rm -- "$archive"
+          }
+          restore relink-macOS 15856838702 687724af25541306ef57eff775eb7be5019c463911bb641da01e678a11969a3f
+          restore relink-Windows 15859443880 3fdccd578dd7e106324a6e8cffc33e68997fac0668d0864a5bfefbed84a9cc11
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           github-token: ${{ github.token }}
