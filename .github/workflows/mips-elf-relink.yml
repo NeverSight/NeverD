@@ -1,4 +1,4 @@
-name: Validate MIPS external GOT data and retained whole-file updates
+name: Validate MIPS versioned TLS alignment and retained whole-file updates
 
 on:
   workflow_dispatch:
@@ -29,7 +29,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 257cffba4c2ad823a6d293c00ad66589cb41cc05
+          ref: 65c72dfe4ba1ca68eb96b161122caba5bd9ac016
+          persist-credentials: false
+      - name: Check out this repository's pinned qualification driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: ${{ github.sha }}
+          path: alignment-qualification
+          sparse-checkout: .github/scripts/mips-export-alignment
           persist-credentials: false
       - name: Check out the verified shared definition fixtures
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,11 +58,11 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = '257cffba4c2ad823a6d293c00ad66589cb41cc05'
+          test "$(git rev-parse HEAD)" = '65c72dfe4ba1ca68eb96b161122caba5bd9ac016'
       - id: source
         name: Identify the NeverSight LLVM fork revision
         run: |
-          test "$(git rev-parse HEAD)" = "257cffba4c2ad823a6d293c00ad66589cb41cc05"
+          test "$(git rev-parse HEAD)" = "65c72dfe4ba1ca68eb96b161122caba5bd9ac016"
           test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
           echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -210,7 +218,7 @@ jobs:
           target = prefix / "bin"
           target.mkdir(parents=True)
           suffix = ".exe" if os.name == "nt" else ""
-          for name in ("clang", "ld.lld"):
+          for name in ("clang", "ld.lld", "llvm-readobj"):
               shutil.copy2(source / (name + suffix), target / (name + suffix))
           driver = "clang" + suffix
           original = resources(source / driver) / "include"
@@ -252,8 +260,9 @@ jobs:
           python definition-qualification/.github/scripts/mips-defined-symbols/verify.py build \
             --old-tools "$old_tools" --new-tools current-tools/bin --neverd "build-check/bin/neverd$suffix" \
             --sysroots unwind-inputs --root products/defined-library-symbols
-          python scripts/check_mips_relink_symbolic.py --neverd "build-check/bin/neverd$suffix" \
-            --original-tools "$old_tools" --tools current-tools/bin
+          python alignment-qualification/.github/scripts/mips-export-alignment/qualify.py build \
+            --neverd "build-check/bin/neverd$suffix" --host "$RUNNER_OS" --old-tools "$old_tools" \
+            --new-tools current-tools/bin --sysroots unwind-inputs --output products/versioned-alignment
           python definition-qualification/.github/scripts/mips-defined-symbols/verify.py build --binding-policies \
             --old-tools "$old_tools" --new-tools current-tools/bin --neverd "build-check/bin/neverd$suffix" \
             --sysroots unwind-inputs --root products/symbolic-policies
@@ -361,7 +370,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 257cffba4c2ad823a6d293c00ad66589cb41cc05
+          ref: 65c72dfe4ba1ca68eb96b161122caba5bd9ac016
+          persist-credentials: false
+      - name: Check out this repository's pinned qualification driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: ${{ github.sha }}
+          path: alignment-qualification
+          sparse-checkout: .github/scripts/mips-export-alignment
           persist-credentials: false
       - name: Check out the verified shared definition fixtures
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -382,7 +399,7 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = '257cffba4c2ad823a6d293c00ad66589cb41cc05'
+          test "$(git rev-parse HEAD)" = '65c72dfe4ba1ca68eb96b161122caba5bd9ac016'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: relink-*
@@ -555,6 +572,8 @@ jobs:
               (products / "object-got-execution.json").write_text(json.dumps(groups, sort_keys=True))
           print("Verified 216 whole files and 432 target process results across three native hosts.")
           PY
+      - name: Run both binding modes on all native hosts' versioned TLS products
+        run: /usr/bin/python3 alignment-qualification/.github/scripts/mips-export-alignment/qualify.py execute --output products
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: relink-execution
@@ -567,4 +586,6 @@ jobs:
             products/*/symbolic-policies/*/execution.json
             products/*/symbolic-policies/*/links.json
             products/supporting-original.json
+            products/versioned-alignment-execution.json
+            products/*/versioned-alignment/inventory.json
           if-no-files-found: error
