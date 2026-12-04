@@ -24,7 +24,7 @@ SHA = {
     "r26": "5705a0a551ef26c114e26db16a96353a21e3a793497706eb9797fe58d5c5d35a",
 }
 REVS = {"r25": "a18ac53d7f062522d6667c2f6afc2236764e8c29", "r26": "57b005c9e6d71aaa757007f17d2c079dae269838"}
-CLIENTS = {"base": "8c9e72762743d5cea5e91fcd72c78da27d71adf7", "current": "1de5c74d6599a0f41f4d56e028d3b79a3d57831c"}
+CLIENTS = {"base": "1de5c74d6599a0f41f4d56e028d3b79a3d57831c", "current": "257cffba4c2ad823a6d293c00ad66589cb41cc05"}
 MODES = ("section", "inplace")
 OUT = ROOT / "results"
 
@@ -73,7 +73,8 @@ def measure(tmp):
                               for key, value in receipt["snapshot"]["sources"].items()}
     assert dependencies["base"] == dependencies["current"]
     libraries = {k: bind(p) for k, p in paths.items()}
-    assert len(set(libraries.values())) == 2
+    executables = {k: sha(p / "neverd") for k, p in paths.items()}
+    assert len(set(executables.values())) == 2
     assert all((p / "revision").read_text().strip() == CLIENTS[k] for k, p in paths.items())
     clock = Clock()
     calibration = clock.check(tmp)
@@ -146,7 +147,7 @@ def measure(tmp):
     assert sum(len(r["samples"]) for r in timings if r["phase"] >= 0) == 2304
     save(OUT / "raw.json", timings)
     save(OUT / "runtime.json", verified)
-    save(OUT / "measurement.json", dict(inputs=SHA, linkers=REVS, sources=CLIENTS, libraries=libraries,
+    save(OUT / "measurement.json", dict(inputs=SHA, linkers=REVS, sources=CLIENTS, libraries=libraries, executables=executables,
          commands=2304, warmups=192, target_processes=168, calibration=calibration, effects=effects,
          raw=sha(OUT / "raw.json"), runtime=sha(OUT / "runtime.json"), reference_scope="Both families compare full successful current and base commands on identical files."))
     print(effects, flush=True)
