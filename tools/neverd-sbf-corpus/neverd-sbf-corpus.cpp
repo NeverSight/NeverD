@@ -18,6 +18,7 @@
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
 #include "neverd/sbf/analysis/SBFCallXContexts.h"
 #include "neverd/sbf/analysis/SBFCallXEntryClosure.h"
+#include "neverd/sbf/analysis/SBFCallXPath.h"
 #include "neverd/sbf/analysis/SBFStructuredCFG.h"
 #include "neverd/sbf/emit/SBFCEmitter.h"
 #include "neverd/sbf/emit/SBFLLVMEmitter.h"
@@ -49,7 +50,10 @@ llvm::cl::opt<std::string> Input(llvm::cl::Positional, llvm::cl::Required,
 llvm::cl::opt<std::string>
     Kind("kind", llvm::cl::Required,
          llvm::cl::desc("analysis, llvm, c, rust, callx-contexts, "
-                        "callx-entry-closure or callx-trace"));
+                        "callx-entry-closure, callx-path or callx-trace"));
+llvm::cl::list<unsigned> PathSlots(
+    "path-slots", llvm::cl::CommaSeparated,
+    llvm::cl::desc("Consecutive instruction slots ending at a CALLX"));
 llvm::cl::opt<std::string> Registers("trace-registers",
                                      llvm::cl::desc("LiteSVM .regs file"));
 llvm::cl::opt<std::string>
@@ -106,8 +110,10 @@ int fail(llvm::StringRef Stage, llvm::Error Error) {
 
 int run() {
   const bool Trace = Kind == "callx-trace";
+  const bool Path = Kind == "callx-path";
   if (Kind != "analysis" && Kind != "llvm" && Kind != "c" && Kind != "rust" &&
-      Kind != "callx-contexts" && Kind != "callx-entry-closure" && !Trace) {
+      Kind != "callx-contexts" && Kind != "callx-entry-closure" && !Trace &&
+      !Path) {
     llvm::errs() << "unknown output kind\n";
     return 1;
   }
@@ -115,6 +121,11 @@ int run() {
       (NeverReturningSyscalls && Kind != "callx-contexts" &&
        Kind != "callx-entry-closure")) {
     llvm::errs() << "unsupported CALLX contract for this request kind\n";
+    return 1;
+  }
+  if (Path == PathSlots.empty()) {
+    llvm::errs()
+        << "--path-slots and --kind=callx-path must be used together\n";
     return 1;
   }
   if (Trace && (Registers.empty() || TraceProgram.empty())) {
@@ -131,7 +142,8 @@ int run() {
   const auto ClusterID = parseCluster(Chain);
   const auto LastStage = parseAnalysisStage(Stop);
   const auto RequiredStage =
-      Trace ? AnalysisStage::Verification : AnalysisStage::Solana;
+      Trace ? AnalysisStage::Verification
+            : (Path ? AnalysisStage::MedIR : AnalysisStage::Solana);
   if (!LoaderID || !ClusterID || !LastStage ||
       (Kind != "analysis" && Stop.getNumOccurrences() &&
        *LastStage != RequiredStage)) {
@@ -213,6 +225,23 @@ int run() {
         return Witness.takeError();
       return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(*Witness)))
           .str();
+    }
+    if (Path) {
+      auto Bound = proveCallXPath(*Program, PathSlots);
+      if (!Bound)
+        return Bound.takeError();
+      llvm::json::Array Sequence;
+      for (unsigned Slot : PathSlots)
+        Sequence.push_back(static_cast<int64_t>(Slot));
+      llvm::json::Object JSON{
+          {"schema", 1},
+          {"scope", "conditional_on_instruction_path"},
+          {"path_slots", std::move(Sequence)},
+          {"callx_slot",
+           static_cast<int64_t>(PathSlots[PathSlots.size() - 1])}};
+      if (*Bound)
+        JSON["target_slot"] = static_cast<int64_t>(**Bound);
+      return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();
     }
     if (Kind == "callx-entry-closure") {
       auto Proof = proveCallXEntryClosure(*Program, NeverReturningSyscalls);

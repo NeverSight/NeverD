@@ -11,6 +11,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
+#include "neverd/sbf/analysis/SBFCallXPath.h"
 #include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -41,11 +42,12 @@ protected:
   }
   void TearDown() override { std::filesystem::remove_all(Directory); }
 
-  void load(Version V) {
-    // All three encoded register fields differ. The trace supplies the address
-    // only in the register selected by the ISA.
-    std::vector<uint8_t> Text{0x8d, 0x43, 0, 0, 5,    0, 0, 0, 0x95, 0, 0, 0,
-                              0,    0,    0, 0, 0x95, 0, 0, 0, 0,    0, 0, 0};
+  void load(Version V, std::vector<uint8_t> Text = {
+                           // All three encoded fields differ. Only the
+                           // ISA-selected register holds
+                           // the address in captures made with this fixture.
+                           0x8d, 0x43, 0, 0, 5,    0, 0, 0, 0x95, 0, 0, 0,
+                           0,    0,    0, 0, 0x95, 0, 0, 0, 0,    0, 0, 0}) {
     if (V == Version::V0) {
       test::LegacyELFOptions Opt;
       Opt.Text = Text;
@@ -59,7 +61,7 @@ protected:
     auto Image = llvm::cantFail(Loader.loadBuffer(
         llvm::MemoryBufferRef(llvm::toStringRef(ELF), "trace.so")));
     AnalyzeOptions Opt;
-    Opt.StopAfter = AnalysisStage::Verification;
+    Opt.StopAfter = AnalysisStage::MedIR;
     Program = llvm::cantFail(analyze(Image, Opt));
   }
 
@@ -105,6 +107,77 @@ TEST_F(SBFRegisterTraceTest, ConfirmsVersionedRegisterAndSuccessor) {
     EXPECT_EQ(Edges[0].getAsObject()->getInteger("register"), Reg);
     EXPECT_EQ(Edges[0].getAsObject()->getInteger("target_slot"), 2);
     EXPECT_EQ(Edges[0].getAsObject()->getInteger("occurrences"), 1);
+  }
+}
+
+TEST_F(SBFRegisterTraceTest, ChecksBranchOperandsWideFallthroughAndReturns) {
+  load(Version::V0, {0x18, 0, 0, 0, 2, 0, 0, 0, // 0: lddw r0, 2
+                     0x00, 0, 0, 0, 0, 0, 0, 0,
+                     0x15, 1, 1, 0, 2, 0, 0, 0,   // 2: jeq r1, 2, +1
+                     0x05, 0, 2, 0, 0, 0, 0, 0,   // 3: ja +2
+                     0x8d, 0, 0, 0, 5, 0, 0, 0,   // 4: callx r5
+                     0x95, 0, 0, 0, 0, 0, 0, 0,   // 5: exit
+                     0x95, 0, 0, 0, 0, 0, 0, 0}); // 6: exit
+  capture({0, 2, 4}, 1, 2);
+  EXPECT_EQ(llvm::cantFail(check()).getInteger("checked_pc_transitions"), 2);
+  capture({0, 2, 3, 6}, 1, 3);
+  EXPECT_EQ(llvm::cantFail(check()).getInteger("checked_pc_transitions"), 3);
+  auto Reject = [&](llvm::ArrayRef<size_t> PCs, uint64_t Value,
+                    llvm::StringRef Reason) {
+    capture(PCs, 1, Value);
+    auto Result = check();
+    ASSERT_FALSE(Result);
+    EXPECT_TRUE(
+        llvm::StringRef(llvm::toString(Result.takeError())).contains(Reason));
+  };
+  Reject({0, 4}, 2, "expects slot 2");
+  Reject({0, 2, 4}, 3, "expects slot 3");
+  Reject({0, 2, 3, 4}, 3, "expects slot 6");
+  Reject({0, 2, 3, 6, 4}, 3, "after the entry returned");
+}
+
+TEST_F(SBFRegisterTraceTest, RequiresMatchingNestedGuestCallsAndReturns) {
+  load(Version::V3, {0x85, 0x10, 0, 0, 2, 0, 0, 0,   // 0: call 3
+                     0x95, 0,    0, 0, 0, 0, 0, 0,   // 1: entry exit
+                     0x95, 0,    0, 0, 0, 0, 0, 0,   // 2: indirect callee exit
+                     0x8d, 3,    0, 0, 0, 0, 0, 0,   // 3: callx r3
+                     0x95, 0,    0, 0, 0, 0, 0, 0}); // 4: direct callee exit
+  const uint64_t Target = Program.Low.TextAddress + 2 * kInstructionSize;
+  capture({0, 3, 2, 4, 1}, 3, Target);
+  EXPECT_EQ(llvm::cantFail(check()).getInteger("checked_pc_transitions"), 4);
+  for (const std::vector<size_t> &PCs :
+       {std::vector<size_t>{0, 1}, {0, 3, 2, 1}, {0, 3, 2, 4, 2}}) {
+    capture(PCs, 3, Target);
+    auto Result = check();
+    ASSERT_FALSE(Result);
+    EXPECT_TRUE(llvm::StringRef(llvm::toString(Result.takeError()))
+                    .contains("expects slot"));
+  }
+}
+
+TEST_F(SBFRegisterTraceTest, ConditionalPathStartsWithUnknownRegisters) {
+  // Read the actual fixture text address so the embedded constant uses the
+  // same loader layout as the target ELF.
+  std::vector<uint8_t> Code{0x15, 1, 2, 0, 0, 0, 0, 0, // 0: jeq r1, 0, +2
+                            0x18, 5, 0, 0, 0, 0, 0, 0, // 1: lddw r5, target
+                            0,    0, 0, 0, 0, 0, 0, 0,
+                            0x8d, 0, 0, 0, 5, 0, 0, 0,  // 3: callx r5
+                            0x95, 0, 0, 0, 0, 0, 0, 0}; // 4: exit
+  load(Version::V0, Code);
+  const uint64_t Address = Program.Low.TextAddress + 4 * kInstructionSize;
+  llvm::support::endian::write32le(Code.data() + 12,
+                                   static_cast<uint32_t>(Address));
+  llvm::support::endian::write32le(Code.data() + 20,
+                                   static_cast<uint32_t>(Address >> 32));
+  load(Version::V0, Code);
+  EXPECT_EQ(llvm::cantFail(proveCallXPath(Program, {0, 1, 3})), 4U);
+  EXPECT_FALSE(llvm::cantFail(proveCallXPath(Program, {0, 3})));
+  EXPECT_FALSE(llvm::cantFail(proveCallXPath(Program, {3})));
+  for (const std::vector<unsigned> &Path :
+       {std::vector<unsigned>{}, {0, 2, 3}, {2, 3}, {0, 1}, {3, 4, 3}}) {
+    auto Result = proveCallXPath(Program, Path);
+    ASSERT_FALSE(Result);
+    llvm::consumeError(Result.takeError());
   }
 }
 
