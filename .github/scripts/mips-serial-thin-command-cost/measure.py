@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from build import REVISIONS, checksum
+from contracts import check as check_contracts
 
 ROOT = Path.cwd().resolve()
 FIXTURES = Path(__file__).resolve().parent.parent / "mips-r25-command-cost"
@@ -127,6 +128,9 @@ def qualify(tmp, output):
         assert checksum(driver) == identity["binary"] and identity["revision"] == REVISIONS[v]
         assert REVISIONS[v] in subprocess.check_output([driver, "--version"], text=True)
     jobs = prepare(tmp, output, original_linker, drivers)
+    select_directory(client)
+    assert bind(client) == CLIENT["libneverd.so"]
+    contracts = check_contracts(jobs, drivers, original_linker, client, output)
     keys = sorted({(age, case, mode) for age, case, _ in jobs for mode in MODES})
     assert len(keys) == 36
     slots = [tmp / ("slot-" + str(i)) for i in range(3)]
@@ -190,7 +194,7 @@ def qualify(tmp, output):
     write(output / "measurement.json", dict(controller=os.environ["GITHUB_SHA"], linux=platform.platform(),
           revisions=REVISIONS, cpus=sorted(os.sched_getaffinity(0)), command_count=len(rows)*3, warmups=warmups,
           startups=len(startup)*3, executions=len(runtime)*3, inputs=INPUTS, original_linker=OLD_LLD, client=CLIENT,
-          calibration=calibration, bindings=bindings, plan=PLAN, effects=effects(rows),
+          calibration=calibration, bindings=bindings, contracts=contracts, plan=PLAN, effects=effects(rows),
           records={name: checksum(output / (name + ".json")) for name in ("builds", "timings", "runtime", "startup")}))
 
 

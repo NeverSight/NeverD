@@ -13,7 +13,7 @@ BUILD = ROOT / "build-tools"
 REVISIONS = {
     "r25": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
     "r26": "57b005c9e6d71aaa757007f17d2c079dae269838",
-    "trial": "7ec77018e028173810fae350c37d4d40a23aa03f",
+    "trial": "48fa79491a74626935fa970f8446da87b7f9a952",
 }
 
 
@@ -36,6 +36,8 @@ def main():
     assert output("git", "rev-parse", "HEAD", cwd=FORK) == REVISIONS["trial"]
     assert output("git", "rev-parse", "HEAD^", cwd=FORK) == REVISIONS["r26"]
     assert output("git", "rev-parse", "HEAD^^", cwd=FORK) == REVISIONS["r25"]
+    changed = output("git", "diff", "--name-only", REVISIONS["r26"], "HEAD", cwd=FORK)
+    assert set(changed.splitlines()) == {"llvm/lib/LTO/LTO.cpp", "lld/test/ELF/lto/thinlto-time-trace.ll"}
     opts = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DLLVM_USE_LINKER=lld",
             "-DLLVM_TARGETS_TO_BUILD=Mips", "-DLLVM_ENABLE_PROJECTS=lld",
             "-DLLVM_INCLUDE_TESTS=ON", "-DLLVM_INCLUDE_EXAMPLES=OFF", "-DLLVM_INCLUDE_BENCHMARKS=OFF",
@@ -56,12 +58,7 @@ def main():
         report = ET.parse(unit).getroot()
         assert int(report.attrib["tests"]) >= 15 and int(report.attrib["failures"]) == 0
         assert int(report.attrib["errors"]) == 0
-        added = [case for case in report.iter("testcase")
-                 if case.get("classname") == "BitstreamReaderTest" and case.get("name") == "ConsecutiveVBR6Operands"]
-        if label == "trial":
-            assert len(added) == 1 and added[0].get("result") == "completed"
-        else:
-            assert not added
+        assert int(report.attrib.get("disabled", 0)) == 0
         extra_tools = {}
         for name in ("llvm-bcanalyzer", "llvm-ar", "llvm-nm"):
             shutil.copy2(BUILD / "bin" / name, folder / name)

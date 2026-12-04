@@ -1,9 +1,9 @@
-name: Resolve retained r25 LTO command costs on an independent Linux host
+name: Measure explicit single-worker ThinLTO on retained MIPS patch commands
 on:
   push:
-    branches: [codex/mips-retained-lto-precision]
+    branches: [codex/mips-serial-thin-command-cost]
     paths:
-      - .github/scripts/mips-buffered-pair-command-cost/**
+      - .github/scripts/mips-serial-thin-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
 permissions:
   contents: read
@@ -23,12 +23,12 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/mips-r25-command-cost
-            .github/scripts/mips-buffered-pair-command-cost
+            .github/scripts/mips-serial-thin-command-cost
             scripts
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/llvm-project
-          ref: 7ec77018e028173810fae350c37d4d40a23aa03f
+          ref: 48fa79491a74626935fa970f8446da87b7f9a952
           fetch-depth: 3
           path: toolchain-src
           persist-credentials: false
@@ -44,7 +44,7 @@ jobs:
       - name: Install native build and MIPS guest tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y ninja-build clang-18 lld-18 qemu-user python3-pyelftools
+          sudo apt-get install -y ninja-build clang-18 lld-18 qemu-user python3-pyelftools strace
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: tools-stage-Linux
@@ -52,14 +52,14 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 47252993494
       - name: Build and unit-test the three exact source revisions
-        run: python3 -B .github/scripts/mips-buffered-pair-command-cost/build.py
+        run: python3 -B .github/scripts/mips-serial-thin-command-cost/build.py
       - name: Compare every retained bitcode record and symbol table
-        run: python3 -B .github/scripts/mips-buffered-pair-command-cost/compare.py
-      - name: Measure both patch modes and execute their ELF files
-        run: /usr/bin/python3 -B .github/scripts/mips-buffered-pair-command-cost/measure.py
+        run: python3 -B .github/scripts/mips-serial-thin-command-cost/compare.py
+      - name: Trace the real patch subprocesses, time both modes and execute their ELF files
+        run: /usr/bin/python3 -B .github/scripts/mips-serial-thin-command-cost/measure.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: mips-retained-lto-precision-results
+          name: mips-serial-thin-command-results
           path: |
             results/
             readers/decoded-records.json
