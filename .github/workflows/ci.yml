@@ -6,7 +6,7 @@ permissions:
 jobs:
   native-counter:
     name: MSVC x86 original filter and finally counter
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 12
     steps:
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
@@ -76,7 +76,7 @@ jobs:
           foreach ($optimization in @('Od','O2')) {
             for ($case = 0; $case -lt 4; $case++) {
               $stem = "$optimization-$case"
-              & cl.exe /nologo /TC "/$optimization" /GS- /MD /Zo- "/DENTRY_CASE=$case" "/Fo$stem.obj" "/Fe$stem.exe" counter.c /link /incremental:no /subsystem:console /entry:mainCRTStartup kernel32.lib
+              & cl.exe /nologo /TC "/$optimization" /GS- /MD /Zo- "/DENTRY_CASE=$case" "/Fo$stem.obj" "/Fe$stem.exe" counter.c /link /incremental:no /subsystem:console /entry:mainCRTStartup kernel32.lib vcruntime.lib
               if ($LASTEXITCODE -ne 0) { throw "cl/link failed for $stem" }
               $binary = Join-Path $directory "$stem.exe"
               $observations = @()
