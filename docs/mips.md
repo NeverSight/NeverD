@@ -438,7 +438,12 @@ libraries available when running the resulting executable.
 For a shared library, set `"shared": true` in the manifest. Supply its
 original link layout, ordered link inputs and rebuilt function object. LLD
 reproduces the original library with `-shared` and its recorded SONAME
-before creating the update. Keep the GNU version definitions in the layout
+before creating the update. A library linked with `-Bsymbolic` records
+`DF_SYMBOLIC`, so NeverD restores that option for both links. For a selective
+LLD policy, record the original option in the manifest as
+`"symbolicBinding": "functions"`, `"non-weak"` or `"non-weak-functions"`.
+These correspond to the three `-Bsymbolic-…` options. LLD leaves the policy
+out of the dynamic flags. Keep the GNU version definitions in the layout
 used by each mode. NeverD compares the public dynamic symbols, their versions,
 bindings and data sizes, and the version definitions and their parents.
 This check requires the loadable dynamic symbol and version tables to have

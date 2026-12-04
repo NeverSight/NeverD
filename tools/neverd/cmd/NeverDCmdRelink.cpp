@@ -50,6 +50,7 @@ namespace fs = std::filesystem;
 struct LinkManifest {
   std::vector<std::string> Objects;
   std::string Original, Replacement, Function, Layout, SectionLayout, Section;
+  std::string SymbolicBindingOption;
   std::optional<uint64_t> LinuxPageSize;
   bool Shared = false;
   bool GCSections = false;
@@ -141,6 +142,17 @@ Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
           Path,
           createStringError(
               "linuxPageSize must be 4096, 8192, 16384, 32768 or 65536 bytes"));
+  }
+  if (const auto *Binding = Value->getAsObject()->get("symbolicBinding")) {
+    const auto Kind = Binding->getAsString();
+    if (!M.Shared || !Kind ||
+        (*Kind != "functions" && *Kind != "non-weak" &&
+         *Kind != "non-weak-functions"))
+      return createFileError(
+          Path,
+          createStringError("symbolicBinding requires a shared library "
+                            "and functions, non-weak or non-weak-functions"));
+    M.SymbolicBindingOption = ("-Bsymbolic-" + *Kind).str();
   }
   const auto ValidName = [](StringRef S) {
     return !S.empty() && !S.contains('\0');
@@ -241,7 +253,8 @@ struct DynamicLink {
   bool BindNow = false;
   bool operator==(const DynamicLink &) const = default;
 
-  SmallVector<std::string> linkerOptions() const {
+  SmallVector<std::string>
+  linkerOptions(StringRef SymbolicBindingOption) const {
     SmallVector<std::string> Args;
     if (Interpreter.empty())
       Args.push_back("-shared");
@@ -259,6 +272,11 @@ struct DynamicLink {
       Args.append({"-z", "now"});
     if ((Flags & ELF::DF_ORIGIN) || (Flags1 & ELF::DF_1_ORIGIN))
       Args.append({"-z", "origin"});
+    // LLD records -Bsymbolic in DT_FLAGS. Selective policies have no ELF tag.
+    if (!SymbolicBindingOption.empty())
+      Args.push_back(SymbolicBindingOption.str());
+    else if (Flags & ELF::DF_SYMBOLIC)
+      Args.push_back("-Bsymbolic");
     return Args;
   }
 };
@@ -898,7 +916,8 @@ Error linkImage(StringRef Driver, StringRef Layout, StringRef Output,
     Args.push_back("-pie");
   SmallVector<std::string> RuntimeOptions;
   if (Original.Runtime) {
-    RuntimeOptions = Original.Runtime->linkerOptions();
+    RuntimeOptions =
+        Original.Runtime->linkerOptions(Manifest.SymbolicBindingOption);
     llvm::append_range(Args, RuntimeOptions);
   } else if (Original.PIE)
     Args.push_back("--no-dynamic-linker");
