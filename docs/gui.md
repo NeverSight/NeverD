@@ -102,6 +102,9 @@ over the workbench replaces the program here, asking first about unsaved changes
 as IDA's does. **Open other files in a new instance** in **Options → General** turns
 this off, and these then replace the program here too.
 
+When a PE capture omits its trailing TLS or certificate data, the loader
+reports the unavailable metadata. The original header bytes remain available
+in the hex view. TLS uses an image RVA and the certificate uses a file offset.
 PE browsing tolerates complete legacy relocation layouts and reports unusable
 entry/import metadata in **Output**. An unknown entry opens at a mapped code
 region for browsing; this does not reconstruct the program's OEP. Invalid import

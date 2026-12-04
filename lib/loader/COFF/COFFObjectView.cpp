@@ -5,10 +5,12 @@
 //===----------------------------------------------------------------------===//
 #include "COFFObjectView.h"
 
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/object/PELayout.h"
 
 #include "llvm/ADT/STLExtras.h"
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -27,7 +29,7 @@ bool disjoint(std::vector<Range> &Ranges) {
 } // namespace
 
 llvm::Expected<COFFObjectView>
-COFFObjectView::create(llvm::MemoryBufferRef Input) {
+COFFObjectView::create(llvm::MemoryBufferRef Input, BinaryImage *BrowseImage) {
   COFFObjectView View;
   const auto Bytes = llvm::arrayRefFromStringRef(Input.getBuffer());
   // Only DOS images have linked PE section sizes. Relocatable objects may
@@ -38,10 +40,32 @@ COFFObjectView::create(llvm::MemoryBufferRef Input) {
           ? locatePEHeaders(const_cast<uint8_t *>(Bytes.data()), Bytes.size())
           : PEHeaderPtrs{};
   bool NeedsProjection = false;
+  uint64_t LastSectionEnd = getPESizeOfHeaders(Headers);
   forEachPESection(Headers, [&](const PESectionFields &S, uint16_t) {
     NeedsProjection |= !S.VirtualSize && S.SizeOfRawData;
+    LastSectionEnd =
+        std::max(LastSectionEnd, uint64_t(S.VirtualAddress) +
+                                     std::max(S.VirtualSize, S.SizeOfRawData));
   });
-  if (NeedsProjection) {
+  // A memory capture can omit trailing sections and the file-only signature.
+  // Keep partially present and malformed directories with the strict reader.
+  const auto *TLS = getPEDataDirectory(Headers, llvm::COFF::TLS_TABLE);
+  const auto *Certificate =
+      getPEDataDirectory(Headers, llvm::COFF::CERTIFICATE_TABLE);
+  const bool MissingTLS =
+      BrowseImage && Headers.NumSections && TLS &&
+      TLS->RelativeVirtualAddress &&
+      TLS->RelativeVirtualAddress >=
+          llvm::alignTo(LastSectionEnd,
+                        std::max(1u, getPESectionAlignment(Headers))) &&
+      TLS->Size == (Headers.Is64
+                        ? sizeof(llvm::object::coff_tls_directory64)
+                        : sizeof(llvm::object::coff_tls_directory32)) &&
+      TLS->RelativeVirtualAddress <= UINT32_MAX - (TLS->Size - 1);
+  const bool MissingCertificate =
+      BrowseImage && Headers.NumSections && Certificate && Certificate->Size &&
+      Certificate->RelativeVirtualAddress >= Bytes.size();
+  if (NeedsProjection || MissingTLS || MissingCertificate) {
     const uint64_t HeaderSize = getPESizeOfHeaders(Headers);
     const uint64_t ImageSize = getPESizeOfImage(Headers);
     const uint64_t TableEnd =
@@ -80,11 +104,24 @@ COFFObjectView::create(llvm::MemoryBufferRef Input) {
     for (unsigned I = 0; I < Projected.NumSections; ++I)
       Sections[I].VirtualSize = getPESectionContentSize(
           Sections[I].VirtualSize, Sections[I].SizeOfRawData);
+    if (MissingTLS)
+      setPEDataDirectory(Projected, llvm::COFF::TLS_TABLE, 0, 0);
+    if (MissingCertificate)
+      setPEDataDirectory(Projected, llvm::COFF::CERTIFICATE_TABLE, 0, 0);
     Input = View.Storage->getMemBufferRef();
   }
   auto Object = llvm::object::COFFObjectFile::create(Input);
   if (!Object)
     return Object.takeError();
+  if (MissingTLS)
+    BrowseImage->addLoadDiagnostic("pe.tls_directory_missing",
+                                   "TLS directory lies beyond the captured "
+                                   "sections. TLS callbacks are unknown.");
+  if (MissingCertificate)
+    BrowseImage->addLoadDiagnostic(
+        "pe.certificate_missing",
+        "Certificate directory lies beyond the captured file. Signature data "
+        "is unavailable.");
   View.Object = std::move(*Object);
   return View;
 }
