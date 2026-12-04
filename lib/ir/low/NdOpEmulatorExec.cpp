@@ -351,8 +351,7 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
   // A scalar lookup proves presence and returns the value in one traversal.
   // An exact byte view or a partially known register also needs a width and
   // defined-bits check before strict arithmetic may consume it.
-  const bool ScalarState = WideRegisters.empty() && UnknownBits.empty();
-  if (StrictMode && !ScalarState &&
+  if (StrictMode && (!WideRegisters.empty() || !UnknownBits.empty()) &&
       (!knownOperandBytes(LHS, 0, LHS.Size) ||
        !knownOperandBytes(RHS, 0, RHS.Size)))
     return false;
@@ -462,10 +461,7 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
     return false;
   }
 
-  if (ScalarState)
-    writeScalarOutput(Op.Output, Result);
-  else
-    writeOutput(Op.Output, Result);
+  writeOutput(Op.Output, Result);
   return true;
 }
 
@@ -951,7 +947,7 @@ bool NdOpEmulator::executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form) {
   default:
     llvm_unreachable("invalid VMX lane width");
   }
-  writeOutputSpan<ppc::VectorBytes>(Op.Output, Result);
+  writeFullWidthOutput<ppc::VectorBytes>(Op.Output, Result);
   return true;
 }
 

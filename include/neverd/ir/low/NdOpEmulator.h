@@ -455,9 +455,10 @@ private:
   void writeOutputWithState(const NdVar &Output, uint64_t Value,
                             uint64_t Unknown);
   void writeOutputBytes(const NdVar &Output, llvm::ArrayRef<uint8_t> Value);
+  /// Write a full-width vector, preserving bytes beyond a register view.
   template <size_t Extent>
-  void writeOutputSpan(const NdVar &Output,
-                       std::span<const uint8_t, Extent> Value);
+  void writeFullWidthOutput(const NdVar &Output,
+                            std::span<const uint8_t, Extent> Value);
   std::optional<std::vector<uint8_t>>
   loadMemoryBytes(uint64_t Addr, uint16_t Size, bool Wrap32 = false) const;
   std::optional<uint64_t> loadMemory(uint64_t Addr, uint16_t Size,
