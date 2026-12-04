@@ -1,97 +1,162 @@
-name: Measure MIPS retained symbolic binding on two native Release clients
+name: Measure complete shared-library updates on a dedicated macOS runner
+
 on:
   push:
-    branches: [codex/mips-symbolic-command-cost]
+    branches: [codex/mips-shared-visibility-cost]
     paths:
-      - .github/scripts/mips-object-got-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
+      - .github/scripts/mips-shared-visibility-cost/**
+
 permissions:
   contents: read
   actions: read
+
 jobs:
   paired:
-    name: Compare section and inplace on identical Linux hardware and original link inputs
-    runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    name: Compare both MIPS relink modes on the same macOS arm64 runner
+    runs-on: macos-15
+    timeout-minutes: 240
     env:
-      CC: clang-18
-      CXX: clang++-18
       SCCACHE_GHA_ENABLED: 'true'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
-            .github/scripts/mips-object-got-cost
+            .github/scripts/mips-shared-visibility-cost
             .github/scripts/mips-r25-command-cost
             scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: 8854f067842e58533743095d91aeb0e61fd622f2
+          path: fixtures
+          sparse-checkout: .github/scripts/mips-defined-symbols
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
           ref: 1de5c74d6599a0f41f4d56e028d3b79a3d57831c
           path: product
           persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.1
+        with:
+          python-version: '3.12'
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: v0.16.0
-      - name: Install native build tools and MIPS interpreters
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install --yes ninja-build clang-18 lld-18 g++-14 qemu-user python3-pyelftools
+      - name: Install Ninja
+        run: command -v ninja || brew install ninja
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           github-token: ${{ github.token }}
-          run-id: 47252993494
-          name: tools-stage-Linux
-          path: kit
+          run-id: 47014218214
+          name: mips-source-tests-macOS
+          path: r25-source
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           github-token: ${{ github.token }}
-          run-id: 47184619923
-          name: mips-unwind-headers
-          path: headers
-      - name: Extract the source-built r25 and r26 linkers and the target runtimes
+          run-id: 47088712292
+          name: mips-source-tests-macOS
+          path: r26-source
+      - name: Restore the exact compilers and linkers used for the desktop measurement
         run: |
-          tar -xzf kit/native-tools.tar.gz -C kit drivers
-          echo "414b32ab0ff5e806009af8aab32fe5e2fe6a576f631fc5052beb43d0cb630aad  headers/mips-unwind-headers.tar.gz" | sha256sum --check
-          tar -xzf headers/mips-unwind-headers.tar.gz -C headers --wildcards '*/dynamic/*'
-      - name: Build both complete clients with the same compiler, r25 SDK and dependency revisions
+          echo "aa81a683db104394aa793ff094ab8efc78eb2b9a67d176c42ea0c43cd8a7497e  r25-source/mac-fork-tools.tar.gz" | shasum -a 256 --check
+          echo "6e2926a67525b7afbdfe33a48eb7c346de1035f51b750c900cf8e5cbe16b92ca  r26-source/mac-fork-tools.tar.gz" | shasum -a 256 --check
+          for tag in r25 r26; do
+            mkdir "$tag"
+            tar -xzf "$tag-source/mac-fork-tools.tar.gz" -C "$tag"
+          done
+      - name: Build both public clients against the same published r25 SDK
         working-directory: product
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 1de5c74d6599a0f41f4d56e028d3b79a3d57831c
-          git fetch --no-tags --depth=2 origin 257cffba4c2ad823a6d293c00ad66589cb41cc05
-          test "$(git rev-parse 257cffba4c2ad823a6d293c00ad66589cb41cc05^)" = "$(git rev-parse HEAD)"
-          test "$(git diff --numstat HEAD 257cffba4c2ad823a6d293c00ad66589cb41cc05 | wc -l)" -eq 5
-          git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
+          git fetch --depth=1 --no-tags origin 257cffba4c2ad823a6d293c00ad66589cb41cc05
           for variant in base current; do
-            if [[ "$variant" = current ]]; then git checkout --detach 257cffba4c2ad823a6d293c00ad66589cb41cc05; fi
-            test "$(git rev-parse HEAD:third_party/llvm-project)" = a18ac53d7f062522d6667c2f6afc2236764e8c29
-            cmake -S . -B build-check -GNinja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            revision=1de5c74d6599a0f41f4d56e028d3b79a3d57831c
+            if [[ "$variant" == current ]]; then revision=257cffba4c2ad823a6d293c00ad66589cb41cc05; fi
+            git checkout --detach "$revision"
+            git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
+            cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
               -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25 \
-              -DNEVERD_LLVM_PREBUILT_SHA256=d0766b00396697ea82b2535be2916b5b8be97256592339fd00fa8b7b6dc6b9cb \
-              -DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14 \
+              -DNEVERD_LLVM_PREBUILT_SHA256=c8c2af5f7cbf64854a89c6d217db259d47305f0e0aa79ec726fc81cb771b07b7 \
               -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
               -DNEVERD_BUILD_SHARED=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF \
               -DNEVERD_ENABLE_Z3=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF
-            python3 -B scripts/build.py build-check --config Release --parallel 4 --target neverd
+            python3 -B scripts/build.py build-check --config Release --parallel 3 --target neverd
             dest="../clients/$variant"
             mkdir -p "$dest"
-            cp -L build-check/bin/neverd build-check/bin/libneverd.so "$dest/"
-            cp build-check/neverd-build-receipt.json "$dest/"
+            cp -L build-check/bin/neverd build-check/bin/libneverd.dylib build-check/neverd-build-receipt.json "$dest/"
             git rev-parse HEAD > "$dest/revision"
             git submodule status -- third_party/capstone signatures third_party/unicorn > "$dest/submodules"
-            python3 -c 'from pathlib import Path; import re; c=Path("build-check/CMakeCache.txt").read_text(); v=re.search(r"^LLVM_DIR:PATH=(.*)$", c, re.M).group(1); assert "a18ac53d7f062522d6667c2f6afc2236764e8c29" in (Path(v).parents[2]/"BUILDINFO.txt").read_text()'
+            python3 -c 'from pathlib import Path; c=Path("build-check/CMakeCache.txt").read_text().splitlines(); d=next(l.split("=",1)[1] for l in c if l.startswith("LLVM_DIR:PATH=")); assert "a18ac53d7f062522d6667c2f6afc2236764e8c29" in (Path(d).parents[2]/"BUILDINFO.txt").read_text()'
           done
           cmp ../clients/base/submodules ../clients/current/submodules
-      - name: Measure complete commands and run the independently linked ELF files
-        run: /usr/bin/python3 -B .github/scripts/mips-object-got-cost/measure.py
+      - name: Measure both modes, verify input and output identity on each invocation
+        run: |
+          python3 -Bu .github/scripts/mips-shared-visibility-cost/measure.py \
+            --old r25/bin --new r26/bin --fixtures fixtures/.github/scripts/mips-defined-symbols \
+            --base clients/base --current clients/current --out results
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: paired-mips-symbolic-command-results
+          name: paired-visibility-macOS
           path: |
             results
             clients/*/revision
             clients/*/submodules
             clients/*/neverd-build-receipt.json
+          if-no-files-found: error
+
+  execute:
+    name: Run the 54 measured libraries with their original MIPS consumers
+    runs-on: ubuntu-24.04
+    needs: paired
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: 257cffba4c2ad823a6d293c00ad66589cb41cc05
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: 8854f067842e58533743095d91aeb0e61fd622f2
+          path: fixtures
+          sparse-checkout: .github/scripts/mips-defined-symbols
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: paired-visibility-macOS
+          path: measured
+      - name: Restore the authenticated consumers and glibc runtimes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/NeverSight/NeverD/actions/artifacts/15856838702/zip > "$RUNNER_TEMP/cohort.zip"
+          echo "687724af25541306ef57eff775eb7be5019c463911bb641da01e678a11969a3f  $RUNNER_TEMP/cohort.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/cohort.zip" 'defined-library-symbols/*' 'interpreted/*/lib*/libc.so.6' 'interpreted/*/lib*/ld.so.1' -d prior
+          rm "$RUNNER_TEMP/cohort.zip"
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          outputs = sorted(Path("measured/results/images").glob("*/*.so"))
+          assert len(outputs) == 54
+          for output in outputs:
+              dest = Path("prior/defined-library-symbols") / output.parent.name / output.name
+              assert output.read_bytes() == dest.read_bytes()
+              shutil.copyfile(output,dest)
+          PY
+      - name: Check both bindings and all four consumer interposition cases
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes qemu-user python3-pyelftools
+          /usr/bin/python3 -B fixtures/.github/scripts/mips-defined-symbols/verify.py execute \
+            --root prior/defined-library-symbols --runtimes prior/interpreted
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: visibility-runtime
+          path: prior/defined-library-symbols/execution.json
           if-no-files-found: error
