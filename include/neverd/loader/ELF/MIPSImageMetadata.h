@@ -77,14 +77,14 @@ struct MIPSImageMetadata {
   /// Cells are recorded in table order.
   std::vector<va_t> UnmappedGOTPageSlots;
 
-  struct GOTDataImport {
+  struct GOTDataBinding {
     va_t Slot;
     std::string Name;
     bool Weak;
   };
-  /// Undefined objects bound by dynamic-symbol order in the primary GOT.
-  /// These cells have no individual relocation record.
-  std::vector<GOTDataImport> GOTDataImports;
+  /// Objects looked up by name in the primary GOT, including interposable
+  /// definitions in shared libraries. Only an undefined weak can be absent.
+  std::vector<GOTDataBinding> GOTDataBindings;
 
   struct ImportVersion {
     std::string Library;

@@ -30,11 +30,23 @@ static bool usesPrimarySymbolValue(unsigned Type) {
   return Type == llvm::ELF::STT_OBJECT || Type == llvm::ELF::STT_FUNC;
 }
 
+static bool interposableDefinition(unsigned Section, unsigned Binding,
+                                   unsigned Visibility) {
+  using namespace llvm::ELF;
+  return Section != SHN_UNDEF && Section < SHN_LORESERVE &&
+         (Binding == STB_GLOBAL || Binding == STB_WEAK) &&
+         Visibility == STV_DEFAULT;
+}
+
 bool isMIPSRuntimeSymbolPointer(const RelocationEntry &R, unsigned Width) {
-  return R.Type == relativePointerType(Width) && !R.HasExplicitAddend &&
-         R.ELF && R.ELF->Source == ELFRelocationSource::ProgramDynamicTable &&
-         R.ELF->Symbol && !R.ELF->Symbol->isDefined() &&
-         usesPrimarySymbolValue(R.ELF->Symbol->Type);
+  if (R.Type != relativePointerType(Width) || R.HasExplicitAddend || !R.ELF ||
+      R.ELF->Source != ELFRelocationSource::ProgramDynamicTable ||
+      !R.ELF->Symbol)
+    return false;
+  const auto &Sym = *R.ELF->Symbol;
+  return usesPrimarySymbolValue(Sym.Type) &&
+         (!Sym.isDefined() ||
+          interposableDefinition(Sym.SectionIndex, Sym.Binding, Sym.Other & 3));
 }
 } // namespace neverd::elf_loader
 
@@ -216,6 +228,24 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   // --emit-relocs records: those describe bytes already fixed in an ET_EXEC.
   std::vector<AbsolutePointerRelocation> LinkedPointers;
   llvm::SmallVector<va_t, 0> TLSSlots;
+  auto Dynamic = readELFProgramDynamicTable(Img);
+  if (!Dynamic)
+    return Dynamic.takeError();
+  std::map<int64_t, uint64_t> Tags;
+  for (const auto &Entry : *Dynamic)
+    Tags[Entry.Tag] = Entry.Value;
+  const auto HasFlag = [&](int64_t Tag, uint64_t Mask) {
+    const auto It = Tags.find(Tag);
+    return It != Tags.end() && (It->second & Mask);
+  };
+  const bool CanPreempt =
+      ELF.getHeader().e_type == ET_DYN && !Tags.contains(DT_SYMBOLIC) &&
+      !HasFlag(DT_FLAGS, DF_SYMBOLIC) && !HasFlag(DT_FLAGS_1, DF_1_PIE);
+  const auto BindsByName = [&](const auto &Sym) {
+    return Sym.st_shndx == SHN_UNDEF ||
+           (CanPreempt && interposableDefinition(Sym.st_shndx, Sym.getBinding(),
+                                                 Sym.getVisibility()));
+  };
   bool HasSymbolPointers = false;
   for (const auto &Section : Sections) {
     const bool Runtime = Section.sh_flags & SHF_ALLOC;
@@ -259,7 +289,7 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
         if (Runtime && Section.sh_type == SHT_REL && Type == Relative &&
             Index && Index < Symbols.size() &&
             Sections[Section.sh_link].sh_type == SHT_DYNSYM &&
-            Symbols[Index].st_shndx == SHN_UNDEF &&
+            BindsByName(Symbols[Index]) &&
             usesPrimarySymbolValue(Symbols[Index].getType())) {
           HasSymbolPointers = true;
           continue;
@@ -352,14 +382,8 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
     } else if (auto Error = Check(ELF.relas(Section)))
       return Error;
   }
-  auto Dynamic = readELFProgramDynamicTable(Img);
-  if (!Dynamic)
-    return Dynamic.takeError();
   if (Dynamic->empty() && Img.MIPS && Img.MIPS->PICGP)
     collectStaticGOTPointers<ELFT>(Img, LinkedPointers);
-  std::map<int64_t, uint64_t> Tags;
-  for (const auto &Entry : *Dynamic)
-    Tags[Entry.Tag] = Entry.Value;
   const auto Fail = [](const char *Reason) {
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "elf: MIPS GOT %s", Reason);
@@ -473,8 +497,15 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
       if (Symbol.getType() == STT_TLS || Symbol.getType() == STT_GNU_IFUNC ||
           uint64_t(Value) != Expected)
         return Fail("requires unsupported runtime symbol resolution");
-      recordAbsolutePointerRelocation(Img, Slot, Value);
-      continue;
+      if (!usesPrimarySymbolValue(Symbol.getType()) || !BindsByName(Symbol)) {
+        recordAbsolutePointerRelocation(Img, Slot, Value);
+        continue;
+      }
+      // The file holds this definition as a fallback. The dynamic linker can
+      // select the executable's definition instead, even for a strong symbol.
+      // A defined function is neither an import nor a fixed local call target.
+      if (Symbol.getType() == STT_FUNC)
+        continue;
     }
     if (Symbol.getType() != STT_FUNC && Symbol.getType() != STT_NOTYPE &&
         Symbol.getType() != STT_OBJECT)
@@ -493,8 +524,9 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
           Img.DataPtrRelocSlots.contains(Slot) ||
           Img.CodePtrRelocSlots.contains(Slot))
         return Fail("has a conflicting object cell");
-      Img.MIPS->GOTDataImports.push_back(
-          {Slot, Name->str(), Binding == STB_WEAK});
+      Img.MIPS->GOTDataBindings.push_back(
+          {Slot, Name->str(),
+           Binding == STB_WEAK && Symbol.st_shndx == SHN_UNDEF});
       continue;
     }
     if (Name->empty())
