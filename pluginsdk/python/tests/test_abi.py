@@ -16,6 +16,19 @@ from scripts.check_python_plugin_sdk import (
 
 
 class ABIInventoryTests(unittest.TestCase):
+    def test_fast_decompile_text_keeps_its_owned_pointer(self) -> None:
+        from neverd_plugin import abi
+
+        for name, args in (
+            ("neverd_fast_decompile", (ctypes.c_void_p,)),
+            ("neverd_fast_decompile_function", (ctypes.c_void_p, ctypes.c_uint64)),
+        ):
+            with self.subTest(name=name):
+                spec = abi.FUNCTION_SPECS[name]
+                self.assertEqual(spec.argtypes, args)
+                self.assertIs(spec.restype, ctypes.c_void_p)
+                self.assertIs(spec.ownership, abi.Ownership.OWNED_STRING)
+
     def test_continuation_source_preserves_both_owned_addresses(self) -> None:
         from neverd_plugin import abi
 

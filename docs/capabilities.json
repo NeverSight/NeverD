@@ -26235,6 +26235,17 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.SelectedEntryReadsOnlyItsOwnInstructions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
           "filter": "FastDecompile.TakesWhatALaterFunctionIsPassedOnlyWhereItTakesIt",
           "platforms": [
             "darwin",
