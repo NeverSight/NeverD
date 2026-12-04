@@ -18,6 +18,7 @@
 #include "llvm/Support/FormatVariadic.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace neverd::emulation::linux_model {
 namespace {
@@ -494,8 +495,15 @@ LinuxFiles::transferSocket(OpenSocket &Socket, bool Send, uint64_t Address,
     std::vector<uint8_t> Actual(Transfer);
     if (auto E = CPU.read(Address, Actual))
       return std::move(E);
-    const auto Difference =
-        std::mismatch(Actual.begin(), Actual.end(), Expected.begin());
+    // Skip equal words without reading past either buffer. The byte scan
+    // then stops in the first differing word or in the final partial word.
+    size_t Prefix = 0;
+    while (Actual.size() - Prefix >= sizeof(uint64_t) &&
+           std::memcmp(Actual.data() + Prefix, Expected.data() + Prefix,
+                       sizeof(uint64_t)) == 0)
+      Prefix += sizeof(uint64_t);
+    const auto Difference = std::mismatch(Actual.begin() + Prefix, Actual.end(),
+                                          Expected.begin() + Prefix);
     if (Difference.first != Actual.end()) {
       const auto Offset = Difference.first - Actual.begin();
       const auto Reason =

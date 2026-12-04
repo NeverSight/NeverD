@@ -276,6 +276,34 @@ TEST_P(LinuxNetwork, MismatchOffsetsUseSharedCursorWithoutConsumingPrefix) {
     EXPECT_EQ(call(ServiceKind::Close, Alias), 0u);
   }
 }
+TEST_P(LinuxNetwork, CrossPageSendReportsFirstMismatchWithoutConsumingBytes) {
+  constexpr size_t Size = 4097;
+  constexpr size_t FirstMismatch = Size / 2 - 1;
+  auto &Stream = Options.LinuxNetwork->Connections.front();
+  Stream.ExpectedSend.assign(Size + 1, 0x5a);
+  Stream.MaxSend = Size;
+  const auto FD = open();
+  ASSERT_EQ(call(ServiceKind::Connect, FD, Base, 16), 0u);
+  std::vector<uint8_t> Bytes(Size, 0x5a);
+  Bytes[FirstMismatch] = 0x6b;
+  Bytes.back() = 0xa5;
+  llvm::cantFail(cpu().write(Base, Bytes));
+  ASSERT_EQ(call(ServiceKind::SendTo, FD, Base, 1), 1u);
+  EXPECT_FALSE(call(ServiceKind::SendTo, FD, Base, Size));
+  EXPECT_EQ(Report.Diagnostic,
+            "outgoing TCP bytes differ from the offline contract at stream "
+            "offset 2048 (buffer offset 2047): expected 0x5a, actual 0x6b "
+            "(connection index 0)");
+  const auto CorrectByte = llvm::ArrayRef(Stream.ExpectedSend).take_front(1);
+  llvm::cantFail(cpu().write(Base + FirstMismatch, CorrectByte));
+  EXPECT_FALSE(call(ServiceKind::SendTo, FD, Base, Size));
+  EXPECT_EQ(Report.Diagnostic,
+            "outgoing TCP bytes differ from the offline contract at stream "
+            "offset 4097 (buffer offset 4096): expected 0x5a, actual 0xa5 "
+            "(connection index 0)");
+  llvm::cantFail(cpu().write(Base + Size - 1, CorrectByte));
+  EXPECT_EQ(call(ServiceKind::Write, FD, Base, Size), Size);
+}
 TEST_P(LinuxNetwork, MismatchConnectionIdentitySurvivesAliasesAndFDReuse) {
   auto Failure = Options.LinuxNetwork->Connections.front();
   Failure.ConnectErrno = 111;
