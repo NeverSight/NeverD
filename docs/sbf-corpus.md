@@ -95,6 +95,27 @@ When the target register resolves to an in-range raw PC, the result includes
 can enter the final block through another predecessor with a different target.
 Entry reachability and observed execution require their own evidence.
 
+Use `--kind=callx-route` for a sequence that crosses a call boundary. The next
+slot can be the resolved guest entry, or the caller fallthrough after a normal
+return. These two interpretations must have distinct slots when both targets
+are known. Each guest descent checks the destination and advances the frame
+using the selected VM configuration. An explicit guest exit must return to its
+matching caller. A summarized normal return applies the call's
+register and memory effects. The route can recover a word initialized in
+scratch memory when every byte needed by the load survives. A result has scope
+`conditional_on_call_route`. Unknown guards remain conditions of the result.
+A measured target still requires a register trace.
+
+For an origin taken from a verified LiteSVM invocation, supply
+`--trace-registers`, `--trace-program-id`, `--origin-step` and
+`--origin-register` with the route. The register value comes from that row,
+whose PC must equal the first route slot. The optional comma-separated
+`--origin-words` selects scratch addresses. A word requires an earlier complete
+store or load and survives until an overlapping write, a host call or a frame
+lifetime boundary invalidates it. The report identifies the trace digest, row,
+register and observed word addresses. Only these projected facts carry into
+the route. Its subsequent conditions can differ from the recorded execution.
+
 ### Repeated runs and artifact ownership
 
 On POSIX, opt into an owned workspace for repeated qualification:
