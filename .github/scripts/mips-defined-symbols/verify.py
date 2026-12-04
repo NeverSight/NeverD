@@ -27,7 +27,8 @@ def digest(path):
 
 
 def tool(directory, name):
-    return (directory / (name + (".exe" if os.name == "nt" else ""))).resolve()
+    # LLD selects its driver from the invoked filename, including when ld.lld is a symlink.
+    return directory.resolve() / (name + (".exe" if os.name == "nt" else ""))
 
 
 def run(args, directory):
