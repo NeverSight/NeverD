@@ -135,8 +135,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api repos/NeverSight/NeverD/actions/artifacts/15856838702/zip > "$RUNNER_TEMP/cohort.zip"
-          echo "687724af25541306ef57eff775eb7be5019c463911bb641da01e678a11969a3f  $RUNNER_TEMP/cohort.zip" | sha256sum --check
+          test "$(gh api repos/NeverSight/NeverD/actions/artifacts/15857081561 --jq .name)" = relink-macOS
+          gh api repos/NeverSight/NeverD/actions/artifacts/15857081561/zip > "$RUNNER_TEMP/cohort.zip"
+          echo "5803ef23914f5a8fbd159c64437d951961fa464fc3127a04fd7a4833f05c0ad8  $RUNNER_TEMP/cohort.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/cohort.zip" 'defined-library-symbols/*' 'interpreted/*/lib*/libc.so.6' 'interpreted/*/lib*/ld.so.1' -d prior
           rm "$RUNNER_TEMP/cohort.zip"
           python3 - <<'PY'
