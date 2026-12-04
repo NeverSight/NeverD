@@ -250,8 +250,8 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `funcs` | 検出された関数 |
 | `disasm` | `--func` で名前またはアドレスを指定して関数を逆アセンブル。`--instruction` と 16 進アドレスを加えると、復元された LowIR を確認できる |
 | `sym-explore` | 範囲を制限したネイティブ LowIR のパス探索（`--func`、JSON 出力） |
-| `scan --gguf` | [ローカルモデルの検査、テンソルの比較、別途再構築した GGUF の検証（英語）](../model-scan.md) |
-| `scan` | [オブジェクトの生存期間、初期化、境界、書式文字列の検査（JSON、英語）](../memory-safety-scan.md) |
+| `scan --gguf` | [ローカルモデルの検査、テンソルの比較、別途再構築した GGUF の検証](model-scan.md) |
+| `scan` | [オブジェクトの生存期間、初期化、境界、書式文字列の検査（JSON）](memory-safety-scan.md) |
 | `hex` | 指定アドレスの 16 進ダンプ |
 | `cfg` / `callgraph` | CFG / コールグラフ（JSON、DOT または SVG も可） |
 | `xrefs` | 相互参照 |

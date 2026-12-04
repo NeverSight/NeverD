@@ -18,7 +18,7 @@ Las guías en inglés se encuentran directamente en `docs/`. Las traducciones se
 | [Contribución](CONTRIBUTING.md) | Entorno, perfiles de compilación, flujo, estilo y requisitos de PR |
 | [Arquitectura](architecture.md) | Rutas IR, límites de componentes, lifting estricto, profundidad de soporte y puntos de edición |
 | [Parches de código fuente y objetos nativos](source-patching.md) | Compiladores, objetos nativos, enlaces, excepciones, transacciones y perfiles verificados |
-| [Análisis de seguridad de modelos sin conexión (inglés)](../model-scan.md) | GGUF, fragmentos de Safetensors, plantillas adjuntas, estructura ONNX y referencias locales |
+| [Análisis de seguridad de modelos sin conexión](model-scan.md) | GGUF, fragmentos de Safetensors, plantillas adjuntas, estructura ONNX y referencias locales |
 | [Análisis web sin conexión (inglés)](../web-analysis.md) | Inspección C++ de artefactos, fuentes, enlaces y mapas, política de metadatos, SDK y validación actual |
 | [Reescrituras primitivas de JavaScript (inglés)](../web-source-rewrite-profile.md) | Pasadas explícitas, comprobaciones de sustitución local, inversa exacta y exportación local vinculada al comprobante |
 | [Perfil de Bun autónomo (inglés)](../web-bun-profile.md) | Extracción delimitada de ELF, Mach-O de una arquitectura y PE para x64/ARM64, rangos originales y procedencia de muestras fijadas |

@@ -250,8 +250,8 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `funcs` | 발견된 함수 |
 | `disasm` | `--func`로 이름이나 주소를 지정해 함수를 디스어셈블합니다. `--instruction`과 16진 주소를 추가하면 복원된 LowIR을 확인할 수 있습니다 |
 | `sym-explore` | 범위가 제한된 네이티브 LowIR 경로 탐색(`--func`, JSON 출력) |
-| `scan --gguf` | [로컬 모델 검사, 텐서 비교, 별도로 재구성한 GGUF 검증(영문)](../model-scan.md) |
-| `scan` | [객체 수명, 초기화, 경계, 형식 문자열 검사(JSON, 영문)](../memory-safety-scan.md) |
+| `scan --gguf` | [로컬 모델 검사, 텐서 비교, 별도로 재구성한 GGUF 검증](model-scan.md) |
+| `scan` | [객체 수명, 초기화, 경계, 형식 문자열 검사(JSON)](memory-safety-scan.md) |
 | `hex` | 지정한 주소의 16진 덤프 |
 | `cfg` / `callgraph` | CFG / 호출 그래프(JSON, DOT 또는 SVG 선택) |
 | `xrefs` | 교차 참조 |

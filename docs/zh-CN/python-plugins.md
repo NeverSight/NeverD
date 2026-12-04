@@ -125,7 +125,7 @@ for flip in report.flips:
 
 ### 内存安全扫描
 
-`session.scan()` 运行两项分析，并在一份报告中返回发现和覆盖情况。[统一扫描指南（英文）](../memory-safety-scan.md)。
+`session.scan()` 运行两项分析，并在一份报告中返回发现和覆盖情况。[统一扫描指南](memory-safety-scan.md)。
 
 ```python
 report = session.scan(max_paths=64, max_steps=1 << 16)

@@ -250,8 +250,8 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `funcs` | الدوال المكتشفة |
 | `disasm` | تفكيك دالة بالاسم أو العنوان عبر `--func`؛ أضف `--instruction` وعنوانًا سداسيًا عشريًا لفحص LowIR المستعاد |
 | `sym-explore` | استكشاف محدود لمسارات LowIR الأصلية (`--func`؛ مخرجات JSON) |
-| `scan --gguf` | [فحص النماذج المحلية ومقارنة الموترات والتحقق من إعادة بناء GGUF منفصلة (بالإنجليزية)](../model-scan.md) |
-| `scan` | [فحص عمر الكائنات والتهيئة والحدود وسلاسل التنسيق (JSON، بالإنجليزية)](../memory-safety-scan.md) |
+| `scan --gguf` | [فحص النماذج المحلية ومقارنة الموترات والتحقق من إعادة بناء GGUF منفصلة](model-scan.md) |
+| `scan` | [فحص عمر الكائنات والتهيئة والحدود وسلاسل التنسيق (JSON)](memory-safety-scan.md) |
 | `hex` | تفريغ سداسي عشري عند عنوان |
 | `cfg` / `callgraph` | CFG / مخطط الاستدعاءات (JSON؛ مع DOT أو SVG اختياريًا) |
 | `xrefs` | المراجع المتقاطعة |

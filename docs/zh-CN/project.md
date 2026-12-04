@@ -250,8 +250,8 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `funcs` | 已发现的函数 |
 | `disasm` | 用 `--func` 按名称或地址反汇编函数；加上 `--instruction` 和十六进制地址可查看其恢复出的 LowIR |
 | `sym-explore` | 有界的原生 LowIR 路径探索（`--func`；输出 JSON） |
-| `scan --gguf` | [检查本地模型、比较张量并验证单独重建的 GGUF（英文）](../model-scan.md) |
-| `scan` | [检查对象生命周期、初始化、边界和格式化字符串（JSON，英文）](../memory-safety-scan.md) |
+| `scan --gguf` | [检查本地模型、比较张量并验证单独重建的 GGUF](model-scan.md) |
+| `scan` | [检查对象生命周期、初始化、边界和格式化字符串（JSON）](memory-safety-scan.md) |
 | `hex` | 在指定地址输出十六进制转储 |
 | `cfg` / `callgraph` | CFG / 调用图（JSON；可选 DOT 或 SVG） |
 | `xrefs` | 交叉引用 |

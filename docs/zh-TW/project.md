@@ -250,8 +250,8 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `funcs` | 已探索的函式 |
 | `disasm` | 以 `--func` 依名稱或位址反組譯函式；加上 `--instruction` 與十六進位位址可檢視其還原出的 LowIR |
 | `sym-explore` | 有界的原生 LowIR 路徑探索（`--func`；輸出 JSON） |
-| `scan --gguf` | [檢查本機模型、比較張量，並驗證另行重建的 GGUF（英文）](../model-scan.md) |
-| `scan` | [檢查物件生命週期、初始化、邊界與格式字串（JSON，英文）](../memory-safety-scan.md) |
+| `scan --gguf` | [檢查本機模型、比較張量，並驗證另行重建的 GGUF](model-scan.md) |
+| `scan` | [檢查物件生命週期、初始化、邊界與格式字串（JSON）](memory-safety-scan.md) |
 | `hex` | 在指定位址輸出十六進位傾印 |
 | `cfg` / `callgraph` | CFG / 呼叫圖（JSON；可選 DOT 或 SVG） |
 | `xrefs` | 交叉參照 |

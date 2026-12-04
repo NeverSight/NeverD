@@ -250,8 +250,8 @@ Une déclaration en conflit avec les métadonnées vérifiées du binaire fait �
 | `funcs` | Fonctions découvertes |
 | `disasm` | Désassemble une fonction par nom ou adresse avec `--func` ; ajoutez `--instruction` et une adresse hexadécimale pour inspecter son LowIR reconstruit |
 | `sym-explore` | Exploration bornée de chemins LowIR natifs (`--func` ; sortie JSON) |
-| `scan --gguf` | [Inspecter des modèles locaux, comparer des tenseurs et vérifier une reconstruction GGUF distincte (anglais)](../model-scan.md) |
-| `scan` | [Vérifier la durée de vie des objets, l’initialisation, les bornes et les chaînes de format (JSON, anglais)](../memory-safety-scan.md) |
+| `scan --gguf` | [Inspecter des modèles locaux, comparer des tenseurs et vérifier une reconstruction GGUF distincte](model-scan.md) |
+| `scan` | [Vérifier la durée de vie des objets, l’initialisation, les bornes et les chaînes de format (JSON)](memory-safety-scan.md) |
 | `hex` | Dump hexadécimal à une adresse |
 | `cfg` / `callgraph` | CFG / graphe d’appels (JSON ; DOT ou SVG en option) |
 | `xrefs` | Références croisées |

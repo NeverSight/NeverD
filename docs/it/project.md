@@ -250,8 +250,8 @@ Una dichiarazione in conflitto con i metadati verificati del binario fa fallire 
 | `funcs` | Funzioni individuate |
 | `disasm` | Disassembla una funzione per nome o indirizzo con `--func`; aggiungi `--instruction` e un indirizzo esadecimale per ispezionarne il LowIR recuperato |
 | `sym-explore` | Esplorazione limitata dei percorsi del LowIR nativo (`--func`; output JSON) |
-| `scan --gguf` | [Ispezionare modelli locali, confrontare tensori e verificare una ricostruzione GGUF separata (inglese)](../model-scan.md) |
-| `scan` | [Controllare la durata degli oggetti, l’inizializzazione, i limiti e le stringhe di formato (JSON, inglese)](../memory-safety-scan.md) |
+| `scan --gguf` | [Ispezionare modelli locali, confrontare tensori e verificare una ricostruzione GGUF separata](model-scan.md) |
+| `scan` | [Controllare la durata degli oggetti, l’inizializzazione, i limiti e le stringhe di formato (JSON)](memory-safety-scan.md) |
 | `hex` | Dump esadecimale a partire da un indirizzo |
 | `cfg` / `callgraph` | CFG / grafo delle chiamate (JSON; DOT o SVG opzionali) |
 | `xrefs` | Riferimenti incrociati |

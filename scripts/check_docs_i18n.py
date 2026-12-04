@@ -65,7 +65,7 @@ GUIDE_STEMS = ("evm", "sbf", "android", "ios")
 MACOS_GUIDE_STEMS = ("macos-hvf", "darwin-emulation")
 CONDENSED_GUIDE_STEMS = (
     "mips", "riscv-powerpc", "jvm-recovery", "prebuilt-llvm", "signature-selection",
-    "process-plugin-sdk", "lua-recovery", "python-recovery",
+    "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
 )
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
@@ -740,6 +740,8 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "process-plugin-sdk": ("README.md",),
     "lua-recovery": ("project.md",),
     "python-recovery": ("README.md", "project.md"),
+    "model-scan": ("README.md", "project.md"),
+    "memory-safety-scan": ("project.md",),
 }
 CONDENSED_GUIDE_CODE_TOKENS = {
     "mips": (
@@ -837,6 +839,31 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "python unittests/python/qualify.py --neverd /path/to/neverd", "--check-producer",
         "--bundles", "python unittests/python/qualify311.py", "fixtures/releases.json",
         "python3 unittests/python/qualify_releases.py /path/to/python EXACT_VERSION --cli /path/to/neverd",
+    ),
+    "model-scan": (
+        "neverd scan --gguf", "neverd.model-scan.v1", "--model-text", "--model-offset=32",
+        "--model-limit=32", "--scale-bytes=1048576", "--compare-bytes=67108864",
+        "--baseline ./trusted-local-copy", "--rebuild-gguf=NEWFILE", "template_policy", "keep",
+        "remove", "replace", "tokenizer.chat_template", "template_key", "template_text",
+        "--gap-bytes", "--onnx-external-data", "snapshot_id", "graph_scope", "graph_offset",
+        "coverage_gaps", "tensor_payload_bytes_read", "present-unverified",
+        "neverd_model_scan_json_v1", "neverd_model_rebuild_gguf_json_v1", "neverd_free_string",
+        "model_scan", "model_rebuild_gguf",
+    ),
+    "memory-safety-scan": (
+        "neverd scan program -o scan.json", "--analyzer=audit", "--analyzer=hunt",
+        "--max-paths=32", "libneverd.dylib", "neverd scan binary --data-ptr",
+        "neverd.data-ptr-scan", "-o file", "code_references", "incomplete_functions",
+        "data_pointers", "functions_scanned", "neverd_session_data_ptr_scan_json",
+        "Session.scan_data_pointers()", "neverd.memory-safety-scan", "schema_version",
+        "findings[].observations", "completed", "disabled", "canceled", "unsupported",
+        "budget_exhausted", "failed", "coverage_complete", "UNSAFE", "UNKNOWN", "SAFE",
+        "analyzers.audit.direct_read_initialization", "outside_or_unresolved",
+        "analyzers.audit.indexed_read_output", "unresolved-memory-translation",
+        "python3 unittests/safety/fixtures/elf-profiles/build.py --clang clang --lld ld.lld --ppc64-ld powerpc64le-linux-gnu-ld",
+        "malloc", "neverd_session_scan_json(session, NULL)", "neverd_scan_options", "struct_size",
+        "NEVERD_SCAN_AUDIT", "NEVERD_SCAN_HUNT", "neverd_safety_options", "neverd_free_string",
+        'Session.scan(analyzer="both")',
     ),
 }
 ENGLISH_DOCS = (

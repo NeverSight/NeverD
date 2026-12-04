@@ -250,8 +250,8 @@ Eine Angabe, die den verifizierten Metadaten der Binärdatei widerspricht, läss
 | `funcs` | Gefundene Funktionen |
 | `disasm` | Disassembliert eine Funktion per Name oder Adresse mit `--func`; mit `--instruction` und einer Hexadezimaladresse lässt sich ihre rekonstruierte LowIR untersuchen |
 | `sym-explore` | Begrenzte Pfadexploration der nativen LowIR (`--func`; JSON-Ausgabe) |
-| `scan --gguf` | [Lokale Modelle prüfen, Tensoren vergleichen und einen separaten GGUF-Neuaufbau verifizieren (Englisch)](../model-scan.md) |
-| `scan` | [Objektlebensdauer, Initialisierung, Grenzen und Formatstrings prüfen (JSON, Englisch)](../memory-safety-scan.md) |
+| `scan --gguf` | [Lokale Modelle prüfen, Tensoren vergleichen und einen separaten GGUF-Neuaufbau verifizieren](model-scan.md) |
+| `scan` | [Objektlebensdauer, Initialisierung, Grenzen und Formatstrings prüfen (JSON)](memory-safety-scan.md) |
 | `hex` | Hexdump an einer Adresse |
 | `cfg` / `callgraph` | CFG / Aufrufgraph (JSON; optional DOT oder SVG) |
 | `xrefs` | Querverweise |

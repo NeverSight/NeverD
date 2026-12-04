@@ -250,8 +250,8 @@ Una declaración que contradiga los metadatos verificados del binario hace que l
 | `funcs` | Funciones descubiertas |
 | `disasm` | Desensambla una función por nombre o dirección con `--func`; añade `--instruction` y una dirección hexadecimal para inspeccionar su LowIR recuperado |
 | `sym-explore` | Exploración acotada de rutas del LowIR nativo (`--func`; salida JSON) |
-| `scan --gguf` | [Inspeccionar modelos locales, comparar tensores y verificar una reconstrucción GGUF independiente (inglés)](../model-scan.md) |
-| `scan` | [Comprobar la vida útil de los objetos, la inicialización, los límites y las cadenas de formato (JSON, inglés)](../memory-safety-scan.md) |
+| `scan --gguf` | [Inspeccionar modelos locales, comparar tensores y verificar una reconstrucción GGUF independiente](model-scan.md) |
+| `scan` | [Comprobar la vida útil de los objetos, la inicialización, los límites y las cadenas de formato (JSON)](memory-safety-scan.md) |
 | `hex` | Volcado hexadecimal a partir de una dirección |
 | `cfg` / `callgraph` | CFG / grafo de llamadas (JSON; DOT o SVG opcionales) |
 | `xrefs` | Referencias cruzadas |
