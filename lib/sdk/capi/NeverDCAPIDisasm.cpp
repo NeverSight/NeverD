@@ -40,6 +40,11 @@
 #include <map>
 #include <optional>
 
+// The Windows SDK spells its historical const qualifier with this macro.
+#ifdef CONST
+#undef CONST
+#endif
+
 using namespace neverd;
 using namespace neverd::sdk;
 
