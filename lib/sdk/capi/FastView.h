@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,6 +36,7 @@ struct Session;
 /// The fast route's text of every function a session lists, read in one
 /// run: the route reads the whole image before it writes any function.
 struct FastFunctionsView {
+  std::optional<va_t> Only;
   /// Session::FunctionListRevision it was last found current at. The
   /// revision also moves where nothing the route reads changes, such as a
   /// function's extent: the functions it was read for are then compared.
@@ -53,7 +55,7 @@ struct FastFunctionsView {
 /// \p Offset, at most \p Limit lines, as neverd_ir_view_json() returns it;
 /// null with the session's error.
 const char *fastViewPage(Session &S, neverd_session_t Handle, va_t Entry,
-                         size_t Offset, size_t Limit);
+                         size_t Offset, size_t Limit, bool Local);
 
 } // namespace sdk
 } // namespace neverd

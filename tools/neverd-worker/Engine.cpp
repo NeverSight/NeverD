@@ -8579,8 +8579,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                     error().empty() ? "Source transformation failed" : error());
       prepareFunction(entry, representation);
       if (const auto view = irViewFunction()) {
-        auto result = backendJson(
-            view(session_, entry, representation.c_str(), offset, limit), true);
+        const bool fastLocal =
+            representation == "fast" && p.value("function_only", false);
+        auto result =
+            backendJson(view(session_, entry,
+                             fastLocal ? "fast-local" : representation.c_str(),
+                             offset, limit),
+                        true);
         mappingStatus =
             result.value("mapping_status", std::string("unavailable"));
         if (result.contains("reason") && result["reason"].is_string())

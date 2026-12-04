@@ -97,6 +97,14 @@ fastDecompileFunctions(const BinaryImage &Image,
                        FastDecompileOutput &Output,
                        FastDecompileStats *Stats = nullptr);
 
+/// Read one listed function with the image's full entry and name inventory.
+/// Cross-function facts inferred by reading other bodies are unavailable.
+llvm::Error
+fastDecompileFunction(const BinaryImage &Image,
+                      llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                      va_t Entry, FastDecompileOutput &Output,
+                      FastDecompileStats *Stats = nullptr);
+
 } // namespace fast
 } // namespace neverd
 

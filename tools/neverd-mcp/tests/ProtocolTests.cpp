@@ -373,6 +373,26 @@ MCP_TEST(ToolsReturnWhatAnAgentReads) {
           "a resource keeps the rows");
 }
 
+MCP_TEST(FastCodePageRetainsItsRouteAndRequestsOnlyOneFunction) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {{"status", "ok"},
+                      {"payload",
+                       {{"representation", "fast"},
+                        {"dialect", "c"},
+                        {"complete", false},
+                        {"text", "uint64_t f();\n"}}}};
+  const auto [Header, Body] =
+      code(call(Service, "read_decompilation",
+                {{"address", "0x10"}, {"representation", "fast"}}));
+  require(Header.at("representation") == "fast" && Body == "uint64_t f();\n",
+          "the page identifies the fast route and keeps its spelling");
+  require(Session.Calls.size() == 1 &&
+              Session.Calls.front().Payload.at("function_only") == true,
+          "one page reads the selected body");
+}
+
 MCP_TEST(TablesAreColumnsAndRows) {
   FakeBackend Session;
   Server Service(Session);

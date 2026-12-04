@@ -29,6 +29,12 @@ extern "C" {
 /// with the session's error.
 NEVERD_API const char *neverd_fast_decompile(neverd_session_t Sess);
 
+/// Fast pseudocode of one listed entry. Uses the image's entry boundaries
+/// and names and reads only this body. Unknown callee facts stay unknown.
+/// Returns an owned string, or null with the session's error.
+NEVERD_API const char *neverd_fast_decompile_function(neverd_session_t Sess,
+                                                      neverd_va_t Entry);
+
 #ifdef __cplusplus
 }
 #endif

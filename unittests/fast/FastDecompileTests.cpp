@@ -202,6 +202,24 @@ TEST(FastDecompile, WritesALoopWithoutGotos) {
   EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
 }
 
+TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
+  const auto Image = fixtureImage();
+  const auto Listed = fixtureFunctions();
+  fast::FastDecompileOutput Output;
+  fast::FastDecompileStats Stats;
+  auto Error =
+      fast::fastDecompileFunction(Image, Listed, AddOne, Output, &Stats);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Output.Functions.size(), 1u);
+  EXPECT_EQ(Output.Functions.front().Entry, AddOne);
+  EXPECT_EQ(Stats.Functions, 1u);
+  EXPECT_EQ(Stats.Instructions, 2u);
+  EXPECT_NE(Output.Functions.front().Text.find("add_one("), std::string::npos);
+  Error = fast::fastDecompileFunction(Image, Listed, AddOne + 1, Output);
+  EXPECT_NE(llvm::toString(std::move(Error)).find("no listed function"),
+            std::string::npos);
+}
+
 TEST(FastDecompile, ReadsAJumpTableAsFarAsItsGuardAllows) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "classify");

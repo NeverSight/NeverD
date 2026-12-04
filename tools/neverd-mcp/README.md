@@ -67,6 +67,12 @@ listed with its type in the header's `legend`; `exact: true` returns the
 engine's spelling. A matching x87 export, call and refresh read as one line
 marked with the synchronized handle. Use `exact: true` for the original calls.
 
+For fast pseudocode of one function, pass `"representation":"fast"`. Its
+analysis uses the image's known entry boundaries and names and reads the
+selected body. The same view is available from `neverd fast-decompile --func`
+with a name or address. Whole-image fast decompilation can infer additional
+facts from other functions.
+
 Tool results are shaped for a model's context. They omit the worker's transport
 envelope and the presentation data the workbench maps code with (line anchors,
 variable and call-site tables, name spans): a page of pseudocode is about a
