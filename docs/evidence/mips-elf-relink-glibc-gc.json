@@ -324,7 +324,7 @@
       "uboot_sha256": "7e519b2e52ba44b27bfafd16738c8f485e9eda5438b4899cf6a70520a6d34396",
       "processes_per_page": 108,
       "reloads_per_page": 24,
-      "kernel_build": "The control and GC runs on a given page size used identical Linux configs; the built-in initramfs held each run\u2019s own input files.",
+      "kernel_build": "The control and GC runs on a given page size used identical Linux configs; the built-in initramfs held each run’s own input files.",
       "page_cohort_results": {
         "8192/baseline": {
           "kernel": "3441382381f86fe2f87221eedde90f9add77f2a835b6be4713305f948f27eca4",
@@ -513,5 +513,89 @@
     },
     "local_pipeline_tests": 302,
     "unchanged_mac_release_lifter_object_sha256": "28ed58f3844bf9afa6dc1ffcda1b9b4b294dc63f7d9205efc9c399d1df4a7d3e"
+  },
+  "retained_r25_shared_library_updates": {
+    "original_fork": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+    "update_fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+    "neverd_sha256": "cd214aaf8a0bf6d9eeac6bc0ecb756f4dc4d75cf7a57a701d859eb55adbccf2d",
+    "libneverd_sha256": "972c015a351884da8938940a5d9cb1d0366af75ba2b829cabbdcd4a05c36eb4e",
+    "native_host": "macOS arm64",
+    "native_tools": {
+      "r25": {
+        "clang": "827466320d54657235b6354268def8cf9e928fd297b8d7a7c2e3a770036323d4",
+        "ld.lld": "26f0332fc7dc16c34e158252b94be2d8c82dccb598089f39ef2257bb9683a60e"
+      },
+      "r26": {
+        "clang": "0de9e65a01da2e9ecebe1bafb7a4ab74f20d1a24ba8dd397dd001a2d7f93e284",
+        "ld.lld": "a78af0ce9d98b5d2bd90295337a2e8dbe80d7f1addc1d316f2263f941ca88a76"
+      }
+    },
+    "target": "glibc on Linux-user microMIPS R2/R6; o32, n32 and n64, big- and little-endian",
+    "interpreter_archive_sha256": "33ada52febfa8cfbdced35b42b74cd87b0bcb131b248a49439a5802c15d303a7",
+    "runner_image": "sha256:bfb7e3f976258fbdfe3cbb8aa73f6e211349f8e327306e490f2c8a6c0c1d8a6c",
+    "profiles": 12,
+    "linux_page_sizes": [
+      4096,
+      8192,
+      16384,
+      32768,
+      65536
+    ],
+    "second_update_sequences": [
+      "section-section",
+      "section-inplace",
+      "inplace-section",
+      "inplace-inplace"
+    ],
+    "successful_startup_and_dlopen_exit_codes": [
+      42,
+      46,
+      50
+    ],
+    "binding": [
+      "lazy",
+      "immediate"
+    ],
+    "build_sha256": "81089cbcd9eeab2e07777725ecc1106bc5bb865501ac941b63ef7a0f00737d51",
+    "shared_library_fixture_sha256": "4b24f73c0bdeb6ff802e7650f558d594e5b33a07d411ad89a50ab7417c50fd4e",
+    "configurations": {
+      "--emit-relocs": {
+        "direct_link_comparisons": 360,
+        "option_omission_controls": 72,
+        "incompatible_version_refusals": 12,
+        "target_executions": 576,
+        "same_process_reloads": 192,
+        "products_sha256": "7bad4d3b43569d4517804d4bfcbd07504377660eb2ab53411d83f09c85a98651",
+        "placements_sha256": "67c1701998f7eace108ed4ebd85fef685221eb7c1b18c4ace48a8eeed707724e",
+        "execution_sha256": "ad18070d550ad27032d2c475eb5fe9b37b5b2488859a5b625e01d0ee9356446b"
+      },
+      "--emit-relocs and --gc-sections": {
+        "direct_link_comparisons": 360,
+        "option_omission_controls": 144,
+        "incompatible_version_refusals": 12,
+        "target_executions": 576,
+        "same_process_reloads": 192,
+        "products_sha256": "cc082fca61e30bb126403b092f5ee26ff09e607ad132e71804f51394a8779479",
+        "placements_sha256": "2634afb011f1a60dcdaab1140e6265aa573d363fa89b090aa86ea973fff6da4b",
+        "execution_sha256": "ad18070d550ad27032d2c475eb5fe9b37b5b2488859a5b625e01d0ee9356446b"
+      }
+    },
+    "full_system": {
+      "kernel": "Linux 6.1.128",
+      "model": "QEMU Malta with the supplemental microMIPS64R2 and microMIPS64R6 CPUs",
+      "kernel_source_sha256": "874d67d3181570e69ac6b33853f0448f05fc90d4cf3e4baaadc4a9cede7c50f3",
+      "source_builds": 12,
+      "page_sizes_bytes": [
+        4096,
+        16384,
+        65536
+      ],
+      "boots": 24,
+      "target_executions": 3456,
+      "same_process_reloads": 1152,
+      "stdout_stderr_status_sha256": "855c08e578662b0cc4cf4f4ee4f8ea63fa4bcef2d24a26a44c0561be497eb922",
+      "kernel_and_run_inventory_sha256": "06136d626b126cc252cd0db8422541065e65df7498b5c7c4b898d5125cc7b2c9"
+    }
   }
 }

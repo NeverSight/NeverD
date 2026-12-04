@@ -526,9 +526,23 @@ updates matched an independent link byte for byte. The original consumers
 started with each library and loaded it after creating a thread, for 336
 Linux executions with lazy and immediate binding. [Library results](evidence/mips-micromips-interpreted-2026-12-03.json).
 
-Linux 6.1.128 ran these files at 4, 16 and 64 KiB on Malta in both byte
-orders. Each page size covered all 16 configurations and 504 process runs,
-including 56 runs with original r25 consumers. Two Octeon III boots covered
+The same 12 configurations cover r25 libraries that retain instruction
+relocations, with section garbage collection both enabled and disabled.
+The `--original-tools` directory supplies r25 Clang and LLD for the
+original library and its consumers. `--tools` supplies r26 for the updates.
+Both build and execute use `--emit-relocs` and optionally `--gc-releases 2 6`.
+Each update matched an independent r26 link at all five supported Linux page
+sizes, for 720 byte comparisons. `execute --library-upgrades` used the
+supplemental interpreters from `--micro-qemu-dir` for 1,152 executions,
+including 384 same-process reloads. The startup and `dlopen` consumers
+returned 42, 46 and 50 for the three successive library versions. Under
+full-system emulation the same files ran on Linux 6.1.128 at 4, 16 and
+64 KiB. All 3,456 exit statuses and output streams matched the expected
+results, including 1,152 same-process reloads. [Retained relocation and runtime results](evidence/mips-elf-relink-glibc-gc.json).
+
+The full-system Linux 6.1.128 tests ran the earlier 16-configuration matrix
+at 4, 16 and 64 KiB on Malta in both byte orders. Each page size covered
+504 process runs, including 56 with original r25 consumers. Two Octeon III boots covered
 8 and 32 KiB on big-endian Release 2 for o32, n32 and n64, with 84 runs per
 page size. All 1,680 exits and output streams matched the reference results.
 The o32 and n32 glibc thread tests on the 64-bit Octeon kernel required

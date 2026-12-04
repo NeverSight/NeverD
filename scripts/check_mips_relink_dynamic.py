@@ -30,7 +30,7 @@ def calc_update_deltas(profile):
     return 9, None
 
 
-def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_relocs=False):
+def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_relocs=False, update_tools=None):
     libdir, loader = glibc_loader(profile)
     interp = f"/{libdir}/{loader}"
     runtime = directory / libdir
@@ -46,12 +46,22 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_r
             shutil.copyfile(source, runtime / name)
         if gc_sections:
             run([*compiler, SOURCES / "unused.S", "-o", "unused.o"], cwd=work)
-        for source, target in (("start.S", "start.o"), ("entry.c", "entry.o"),
-                               ("app.c", "app.o"), ("library.c", "library.o")):
+        for source, target in (("start.S", "start.o"), ("entry.c", "entry.o")):
+            run([*compiler, SOURCES / source, "-o", target], cwd=work)
+        # The retained r25 caller uses classic code when invoking the microMIPS DSO.
+        consumer_compiler = compiler if update_tools else function_compiler
+        run([*consumer_compiler, "-DDELTA=5", SOURCES / "calc.c", "-o", "calc.o"], cwd=work)
+        build_shared_library(compiler, tools.lld, cli, work, directory / "library",
+                             SOURCES / "library.c", SHARED, libdir, loader,
+                             weight_compiler=function_compiler, isa=profile.isa,
+                             gc_sections=gc_sections, emit_relocs=emit_relocs,
+                             include_dir=sysroots / profile.linux_sysroot / "include", update_tools=update_tools)
+        if update_tools:
+            return
+        for source, target in (("app.c", "app.o"), ("library.c", "library.o")):
             run([*compiler, SOURCES / source, "-o", target], cwd=work)
         fitting, larger = calc_update_deltas(profile)
-        for target, value in (("calc.o", 5), ("updated.o", fitting)):
-            run([*function_compiler, f"-DDELTA={value}", SOURCES / "calc.c", "-o", target], cwd=work)
+        run([*function_compiler, f"-DDELTA={fitting}", SOURCES / "calc.c", "-o", "updated.o"], cwd=work)
         if larger is not None:
             run([*function_compiler, f"-DDELTA={larger}", SOURCES / "calc.c", "-o", "larger.o"], cwd=work)
         run([tools.lld, "-shared", "--soname", SHARED, "-o", SHARED, "library.o",
@@ -106,14 +116,9 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_r
                 if digest(target) != hashes[name]:
                     raise ValueError(f"{profile.name}/{kind}/{mode} lost its previous output")
             encode(dest / "hashes.json", hashes)
-        build_shared_library(compiler, tools.lld, cli, work, directory / "library",
-                             SOURCES / "library.c", SHARED, libdir, loader,
-                             weight_compiler=function_compiler, isa=profile.isa,
-                             gc_sections=gc_sections, emit_relocs=emit_relocs,
-                             include_dir=sysroots / profile.linux_sysroot / "include")
 
 
-def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False, emit_relocs=False):
+def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False, emit_relocs=False, library_upgrades=False):
     from elftools.elf.elffile import ELFFile
 
     libdir, loader = glibc_loader(profile)
@@ -131,13 +136,16 @@ def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False, emit_
         cpu = "74Kf"
     else:
         cpu = "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
-    results = {}
+    interpreter_path = directory / libdir / loader
+    interpreter_path.chmod(interpreter_path.stat().st_mode | 0o111)
+    results = execute_shared_library(qemu, cpu, directory, SHARED, loader, isa=profile.isa,
+                                     gc_sections=gc_sections, emit_relocs=emit_relocs, second_updates=library_upgrades)
+    if library_upgrades:
+        return results
     fitting, larger = calc_update_deltas(profile)
     deltas = {"original": 5, **dict.fromkeys(MODES, fitting)}
     if larger is not None:
         deltas["larger-section"] = larger
-    interpreter_path = directory / libdir / loader
-    interpreter_path.chmod(interpreter_path.stat().st_mode | 0o111)
     for kind in ("fixed", "pie"):
         hashes = json.loads((directory / kind / "hashes.json").read_text(encoding="utf-8"))
         for mode, delta in deltas.items():
@@ -181,8 +189,6 @@ def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False, emit_
                     raise ValueError(f"{path}/{binding} returned {result.returncode}, "
                                      f"stdout={result.stdout!r}, stderr={result.stderr!r}")
                 results[f"{kind}/{mode}/{binding}"] = result.returncode
-    results.update(execute_shared_library(qemu, cpu, directory, SHARED, loader,
-                                          isa=profile.isa, gc_sections=gc_sections, emit_relocs=emit_relocs))
     return results
 
 
@@ -204,10 +210,14 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     builder = sub.add_parser("build")
     builder.add_argument("--tools", required=True, type=Path)
+    builder.add_argument("--original-tools", type=Path,
+                         help="build microMIPS libraries and consumers with this older fork, then update twice with --tools")
     builder.add_argument("--neverd", required=True, type=Path)
     builder.add_argument("--sysroots", required=True, type=Path)
     builder.add_argument("--all-micromips", action="store_true", help="include microMIPS on all three ABIs")
     runner = sub.add_parser("execute")
+    runner.add_argument("--library-upgrades", action="store_true",
+                        help="execute all four update sequences produced with --original-tools")
     runner.add_argument("--micro-qemu-dir", type=Path,
                         help="run all microMIPS profiles with the supplemental Linux-user interpreters")
     for cmd in (builder, runner):
@@ -219,17 +229,25 @@ def main():
     args = parser.parse_args()
     root = args.root.resolve()
     results = {}
-    tools = tools_in(args.tools.resolve()) if args.action == "build" else None
-    all_micromips = args.all_micromips if args.action == "build" else args.micro_qemu_dir is not None
-    for name, profile in dynamic_profiles(args.releases, all_micromips):
+    if args.action == "build":
+        tools = tools_in(args.tools.resolve())
+        original = tools_in(args.original_tools.resolve()) if args.original_tools else None
+        library_upgrades = original is not None
+        all_micromips = args.all_micromips
+    else:
+        library_upgrades = args.library_upgrades
+        all_micromips = args.micro_qemu_dir is not None
+    for name, profile in dynamic_profiles(args.releases, library_upgrades or all_micromips):
+        if library_upgrades and profile.isa != "micromips":
+            continue
         directory = root / name
         gc_sections = profile.release in args.gc_releases
         if args.action == "build":
-            build(profile, tools, args.neverd.resolve(), directory, args.sysroots.resolve(),
-                  gc_sections=gc_sections, emit_relocs=args.emit_relocs)
+            build(profile, original or tools, args.neverd.resolve(), directory, args.sysroots.resolve(),
+                  gc_sections=gc_sections, emit_relocs=args.emit_relocs, update_tools=tools if original else None)
         else:
             results[name] = execute(profile, directory, args.micro_qemu_dir,
-                                    gc_sections=gc_sections, emit_relocs=args.emit_relocs)
+                                    gc_sections=gc_sections, emit_relocs=args.emit_relocs, library_upgrades=library_upgrades)
     if args.action == "execute":
         encode(root / "execution.json", results)
 

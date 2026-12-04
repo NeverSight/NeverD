@@ -309,6 +309,10 @@ jobs:
               python scripts/check_mips_elf_relink.py upgrade --root "$root-fp" --c-calls fp-compare "${args[@]}"
             fi
             if [[ "$release" == r25 ]]; then
+              python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs \
+                --root "$root-shared-relocs" "${args[@]}"
+              python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \
+                --root "$root-shared-gc-relocs" "${args[@]}"
               python scripts/check_mips_relink_float_archive.py build --mixed-members --mips16 \
                 --root "$root-float-archive" "${args[@]}"
               python scripts/check_mips_relink_lto.py build --gc-sections --mixed-archive \
@@ -397,6 +401,8 @@ jobs:
             execute_dynamic --root "$dir/interpreted-gc" --gc-releases 2 6
             execute_dynamic --root "$dir/interpreted-relocs" --emit-relocs
             execute_dynamic --root "$dir/interpreted-gc-relocs" --gc-releases 2 6 --emit-relocs
+            execute_dynamic --library-upgrades --emit-relocs --root "$dir/from-r25-shared-relocs"
+            execute_dynamic --library-upgrades --emit-relocs --gc-releases 2 6 --root "$dir/from-r25-shared-gc-relocs"
             /usr/bin/python3 scripts/check_mips_relink_board.py execute --root "$dir/board-copy"
             for lto in full thin; do
               /usr/bin/python3 scripts/check_mips_relink_board.py execute --gp64-o32 --root "$dir/board-$lto"

@@ -10,6 +10,7 @@ from check_mips_elf_relink import MODES, check_linux_page_updates, checked_mips_
 
 
 TLS_PROVIDER = "libstate.so.1"
+SECOND_WEIGHT_DELTA = 17
 
 
 def weight_deltas(isa):
@@ -18,7 +19,8 @@ def weight_deltas(isa):
 
 
 def build_shared_library(compiler, linker, cli, work, directory, source, soname, libdir, loader,
-                         *, weight_compiler, isa, include_dir, gc_sections=False, emit_relocs=False):
+                         *, weight_compiler, isa, include_dir, gc_sections=False, emit_relocs=False,
+                         update_tools=None):
     directory.mkdir(parents=True, exist_ok=True)
     run([*compiler, source.with_name("tls_state.c"), "-o", "state.o"], cwd=work)
     (work / "state.ld").write_text("VERSION { STATE_1.0 { global: other_counter; other_fixed; local: *; }; }\n",
@@ -26,8 +28,13 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     run([linker, "-shared", "--soname", TLS_PROVIDER, "-T", "state.ld",
          "-o", TLS_PROVIDER, "state.o"], cwd=work)
     run([*compiler, "-DWITH_IMPORTED_TLS", source.with_name("app.c"), "-o", "threaded.o"], cwd=work)
-    for name, delta in zip(("weight.o", "weight-new.o"), weight_deltas(isa)):
-        run([*weight_compiler, "-ffunction-sections", "-DWITH_IMPORTED_TLS", f"-DWEIGHT_DELTA={delta}",
+    original_delta, updated_delta = weight_deltas(isa)
+    updated_compiler = [update_tools.clang, *weight_compiler[1:]] if update_tools else weight_compiler
+    weights = [("weight.o", original_delta, weight_compiler), ("weight-new.o", updated_delta, updated_compiler)]
+    if update_tools:
+        weights.append(("weight-next.o", SECOND_WEIGHT_DELTA, updated_compiler))
+    for name, delta, compile_args in weights:
+        run([*compile_args, "-ffunction-sections", "-DWITH_IMPORTED_TLS", f"-DWEIGHT_DELTA={delta}",
              source, "-o", name], cwd=work)
     # Garbage collection can remove .text once its only function moves. The TLS
     # relocations end the read-only load before the DSO's executable segment.
@@ -60,6 +67,8 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     path = work / "library.json"
     original = work / soname
     run([*link, "-T", "library.ld", "-o", original, "weight.o", *deps], cwd=work)
+    update_link = [update_tools.lld, *link[1:]] if update_tools else link
+    original_driver = [f"--original-linker-path={linker}"] if update_tools else []
     (work / "consumer.ld").write_text("ENTRY(__start)\n", encoding="utf-8")
     consumer = work / "consumer"
     run([linker, "-pie", "--dynamic-linker", f"/{libdir}/{loader}", "-rpath", f"$ORIGIN:$ORIGIN/../../{libdir}",
@@ -82,7 +91,7 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
         else:
             layout = {"section": "separate.ld", "inplace": "library.ld", "incompatible": "incompatible.ld"}[case]
             direct = work / "reference.so"
-            run([*link, "-T", layout, "-o", direct, "weight-new.o", *deps], cwd=work)
+            run([*update_link, "-T", layout, "-o", direct, "weight-new.o", *deps], cwd=work)
             if case == "incompatible":
                 # This DSO has the expected function name and SONAME, but glibc
                 # cannot satisfy the consumer's version requirement with it.
@@ -90,15 +99,39 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                 previous = directory / "section" / soname
                 encode(path, {**manifest, "sectionLayout": layout})
                 run([cli, "patch", original, f"--relink={path}", "--mode=section",
-                     f"--linker-path={linker}", "-o", previous], cwd=work,
+                     *original_driver, f"--linker-path={update_link[0]}", "-o", previous], cwd=work,
                     error="shared library exports or symbol versions")
                 if digest(previous) != hashes["section"]:
                     raise ValueError("an incompatible version replaced the published library")
             else:
                 patch = [cli, "patch", original, f"--relink={path}", f"--mode={case}",
-                         f"--linker-path={linker}", "-o", target]
+                         *original_driver, f"--linker-path={update_link[0]}", "-o", target]
                 check_linux_page_updates(patch, path, manifest, target, digest(direct))
         hashes[case] = digest(target)
+    if update_tools:
+        # The first update is now the input ELF. Replay its object and layout
+        # with the current linker before installing the third function body.
+        shutil.copyfile(work / "weight-new.o", work / "weight.o")
+        for first in MODES:
+            if first == "section":
+                current, moved, section = "separate.ld", "library.ld", ".weight.base"
+            else:
+                current, moved, section = "library.ld", "separate.ld", ".weight.update"
+            next_manifest = {**manifest, "layout": current, "sectionLayout": moved,
+                             "section": section, "replacement": "weight-next.o"}
+            for second in MODES:
+                stage = f"{first}-{second}"
+                dest = directory / stage
+                dest.mkdir(exist_ok=True)
+                for name in ("consumer", TLS_PROVIDER):
+                    shutil.copyfile(directory / first / name, dest / name)
+                direct = work / "reference.so"
+                run([*update_link, "-T", moved if second == "section" else current, "-o", direct,
+                     "weight-next.o", *deps], cwd=work)
+                patch = [cli, "patch", directory / first / soname, f"--relink={path}", f"--mode={second}",
+                         f"--linker-path={update_tools.lld}", "-o", dest / soname]
+                hashes[stage] = digest(direct)
+                check_linux_page_updates(patch, path, next_manifest, dest / soname, hashes[stage])
     if isa == "mips16":
         # Moving the library's accesses from initial-exec to dynamic TLS changes
         # both the generated instructions and the GOT needed by the loader.
@@ -174,7 +207,8 @@ def check_micro_gp_displacement(image, table, function):
         raise ValueError(f"missing retained GP displacement in {function.name}")
 
 
-def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc_sections=False, emit_relocs=False):
+def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc_sections=False, emit_relocs=False,
+                           second_updates=False):
     from elftools.elf.elffile import ELFFile
     from elftools.elf.enums import ENUM_RELOC_TYPE_MIPS
 
@@ -187,6 +221,8 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
     has_reload = reload_consumer.name in hashes
     if reload_consumer.exists() != has_reload:
         raise ValueError(f"{reload_consumer} does not match the build inventory")
+    if second_updates and not has_reload:
+        raise ValueError(f"{directory} needs a reload consumer to verify consecutive updates")
     for executable in ([late_consumer, reload_consumer] if has_reload else [late_consumer]):
         if digest(executable) != hashes[executable.name]:
             raise ValueError(f"{executable} differs from the build host")
@@ -198,7 +234,18 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
             if [tag.needed for tag in dynamic.iter_tags("DT_NEEDED")] != ["libc.so.6", loader] or stack["p_flags"] & 1:
                 raise ValueError(f"{executable} must start with only glibc and its interpreter")
     original_delta, updated_delta = weight_deltas(isa)
-    for mode in ("original", *MODES, "incompatible"):
+    stages = [("original", ".weight.base", original_delta, "original"),
+              ("section", ".weight.update", updated_delta, "original"),
+              ("inplace", ".weight.base", updated_delta, "original"),
+              ("incompatible", ".weight.update", updated_delta, "original")]
+    if second_updates:
+        for first in MODES:
+            for second in MODES:
+                # Section updates alternate between the two non-overlapping locations.
+                moved = (first == "section") != (second == "section")
+                stages.append((f"{first}-{second}", ".weight.update" if moved else ".weight.base",
+                               SECOND_WEIGHT_DELTA, first))
+    for mode, section, delta, previous in stages:
         case = directory / mode
         library, consumer = case / soname, case / "consumer"
         if (digest(library) != hashes[mode] or digest(consumer) != hashes["consumer"]
@@ -229,7 +276,6 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
             definitions = image.get_section_by_name(".gnu.version_d")
             versions = {a.name for _, aux in definitions.iter_versions() for a in aux}
             expected_version = "ARITH_2.0" if mode == "incompatible" else "ARITH_1.0"
-            section = ".weight.update" if mode in ("section", "incompatible") else ".weight.base"
             if emit_relocs:
                 table = retained_code_relocations(image, section)
                 if isa == "micromips" and image.elfclass == 64:
@@ -241,7 +287,6 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
                     or tls["st_info"]["type"] != "STT_TLS" or tls["st_size"] != 4 or not expected_tls <= relocs
                     or expected_version not in versions or image.get_section(exported["st_shndx"]).name != section):
                 raise ValueError(f"{library} has an unexpected runtime interface")
-        delta = original_delta if mode == "original" else updated_delta
         expected = 33 + delta
         for binding, policy in (("lazy", ["-U", "LD_BIND_NOW"]), ("now", ["-E", "LD_BIND_NOW=1"])):
             result = subprocess.run([qemu, "-cpu", cpu, "-L", root, *policy, consumer, "MIPS"],
@@ -264,6 +309,6 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
             if has_reload:
                 next_delta = None if mode == "incompatible" else delta
                 results[f"reload/{mode}/{binding}"] = execute_reload(
-                    qemu, cpu, root, reload_consumer, directory / "original" / soname,
-                    library, binding, original_delta, next_delta, hashes[mode])
+                    qemu, cpu, root, reload_consumer, directory / previous / soname, library, binding,
+                    original_delta if previous == "original" else updated_delta, next_delta, hashes[mode])
     return results
