@@ -141,7 +141,7 @@ cmake --build build
 
 **요구 사항:** CMake ≥ 3.20 · Ninja · C++20 컴파일러 · Git 서브모듈(LLVM 포크와 Capstone 포함)
 
-처음 구성할 때 LLVM 포크를 로컬에서 빌드하며, 보통 30–60분이 걸립니다. 이후 빌드는 증분 빌드입니다. `CMakePresets.json`의 프리셋은 `release`, `relwithdebinfo`, `debug`입니다. LLVM 빌드를 건너뛰려면 [사전 빌드된 LLVM 패키지(영문)](../prebuilt-llvm.md)를 `-DNEVERD_LLVM_PREBUILT=ON`과 함께 사용하세요.
+처음 구성할 때 LLVM 포크를 로컬에서 빌드하며, 보통 30–60분이 걸립니다. 이후 빌드는 증분 빌드입니다. `CMakePresets.json`의 프리셋은 `release`, `relwithdebinfo`, `debug`입니다. LLVM 빌드를 건너뛰려면 [사전 빌드된 LLVM 패키지](prebuilt-llvm.md)를 `-DNEVERD_LLVM_PREBUILT=ON`과 함께 사용하세요.
 
 | 산출물 | 설명 |
 |--------|------|
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | LLVM IR과 옵티마이저 경유 |
 | `decompile --devirtualize` | `.c` + 선택적 JSON | 실험적 x64 인터프리터 복원. `--func` 필요. [규약과 예제](interpreter-recovery.md) 참고 |
 | `fast-decompile` | `.c` | 읽기용 빠른 의사 코드. 다시 컴파일할 수 없음 |
-| `java` | Java / JVM IR / 바이트코드 / JSON | [클래스 파일과 멀티 릴리스 JAR(영문)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / 네이티브 구성 요소 | [CPython 및 PyInstaller 산출물 복원(영문)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT, Luau 소스 복원(영문)](../lua-recovery.md) |
+| `java` | Java / JVM IR / 바이트코드 / JSON | [클래스 파일과 멀티 릴리스 JAR](jvm-recovery.md) |
+| `python` | `.py` / JSON / 네이티브 구성 요소 | [CPython 및 PyInstaller 산출물 복원](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT, Luau 소스 복원](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 실험적: [Android](android.md), [iOS](ios.md) |
 | `patch` | 바이너리 | 기계어 재작성 |
 
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 결과 내보내기 |
 | `plugins` | 플러그인 목록 보기 또는 실행 |
 
-대부분의 분석 명령은 `--json`을 지원합니다. `sigs --auto`는 형식, 아키텍처, 비트 수에 맞는 번들 시그니처 세트를 선택합니다([시그니처 선택(영문)](../signature-selection.md) 참고). 파싱한 대형 라이브러리는 사용자 캐시 디렉터리에 저장됩니다. `NEVERD_SIGNATURE_CACHE`로 다른 디렉터리를 지정하거나 `off`로 캐시를 끌 수 있습니다.
+대부분의 분석 명령은 `--json`을 지원합니다. `sigs --auto`는 형식, 아키텍처, 비트 수에 맞는 번들 시그니처 세트를 선택합니다([시그니처 선택](signature-selection.md) 참고). 파싱한 대형 라이브러리는 사용자 캐시 디렉터리에 저장됩니다. `NEVERD_SIGNATURE_CACHE`로 다른 디렉터리를 지정하거나 `off`로 캐시를 끌 수 있습니다.
 
 <!-- i18n-section: sdk-and-plugins -->
 

@@ -1,3 +1,5 @@
+**Languages**: [English](process-plugin-sdk.md) | [简体中文](zh-CN/process-plugin-sdk.md) | [繁體中文](zh-TW/process-plugin-sdk.md) | [日本語](ja/process-plugin-sdk.md) | [한국어](ko/process-plugin-sdk.md) | [Français](fr/process-plugin-sdk.md) | [Deutsch](de/process-plugin-sdk.md) | [Español](es/process-plugin-sdk.md) | [Italiano](it/process-plugin-sdk.md) | [Русский](ru/process-plugin-sdk.md) | [العربية](ar/process-plugin-sdk.md)
+
 # External process-plugin SDK
 
 External providers are standalone programs. The Python helper in

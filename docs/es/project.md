@@ -141,7 +141,7 @@ cmake --build build
 
 **Requisitos:** CMake ≥ 3.20 · Ninja · un compilador de C++20 · submódulos de Git (incluidos el fork de LLVM y Capstone)
 
-La primera configuración compila el fork de LLVM en local, lo que suele tardar entre 30 y 60 minutos; las compilaciones posteriores son incrementales. Los presets de `CMakePresets.json` son `release`, `relwithdebinfo` y `debug`. Para omitir la compilación de LLVM, usa un [paquete de LLVM precompilado (inglés)](../prebuilt-llvm.md) con `-DNEVERD_LLVM_PREBUILT=ON`.
+La primera configuración compila el fork de LLVM en local, lo que suele tardar entre 30 y 60 minutos; las compilaciones posteriores son incrementales. Los presets de `CMakePresets.json` son `release`, `relwithdebinfo` y `debug`. Para omitir la compilación de LLVM, usa un [paquete de LLVM precompilado](prebuilt-llvm.md) con `-DNEVERD_LLVM_PREBUILT=ON`.
 
 | Salida | Descripción |
 |--------|-------------|
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | A través de LLVM IR y el optimizador |
 | `decompile --devirtualize` | `.c` + JSON opcional | Recuperación experimental de intérpretes x64; requiere `--func`; consulta el [contrato y los ejemplos](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Pseudocódigo rápido para leer; no es recompilable |
-| `java` | Java / IR de JVM / bytecode / JSON | [Archivos class y JAR multi-release (inglés)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / componentes nativos | [Recuperación de artefactos de CPython y PyInstaller (inglés)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Recuperación de código fuente de Lua, LuaJIT y Luau (inglés)](../lua-recovery.md) |
+| `java` | Java / IR de JVM / bytecode / JSON | [Archivos class y JAR multi-release](jvm-recovery.md) |
+| `python` | `.py` / JSON / componentes nativos | [Recuperación de artefactos de CPython y PyInstaller](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Recuperación de código fuente de Lua, LuaJIT y Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Experimental: [Android](android.md), [iOS](ios.md) |
 | `patch` | binario | Reescribir el código máquina |
 
@@ -265,7 +265,7 @@ Una declaración que contradiga los metadatos verificados del binario hace que l
 | `export` | Exportar resultados |
 | `plugins` | Listar o ejecutar plugins |
 
-La mayoría de los comandos de análisis aceptan `--json`. `sigs --auto` elige el conjunto de firmas incluido que coincide con el formato, la arquitectura y el ancho en bits (consulta la [selección de firmas (inglés)](../signature-selection.md)). Las bibliotecas grandes ya analizadas se almacenan en el directorio de caché del usuario; `NEVERD_SIGNATURE_CACHE` indica otro directorio y `off` desactiva la caché.
+La mayoría de los comandos de análisis aceptan `--json`. `sigs --auto` elige el conjunto de firmas incluido que coincide con el formato, la arquitectura y el ancho en bits (consulta la [selección de firmas](signature-selection.md)). Las bibliotecas grandes ya analizadas se almacenan en el directorio de caché del usuario; `NEVERD_SIGNATURE_CACHE` indica otro directorio y `off` desactiva la caché.
 
 <!-- i18n-section: sdk-and-plugins -->
 

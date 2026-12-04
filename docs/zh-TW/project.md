@@ -141,7 +141,7 @@ cmake --build build
 
 **環境需求：** CMake ≥ 3.20 · Ninja · 支援 C++20 的編譯器 · Git 子模組（包含 LLVM fork 與 Capstone）
 
-首次設定時會在本機建置 LLVM fork，通常耗時 30–60 分鐘，後續建置為增量建置。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 與 `debug` 三種預設組態。若要略過 LLVM 建置，請使用[預編譯 LLVM 套件（英文）](../prebuilt-llvm.md)，並加上 `-DNEVERD_LLVM_PREBUILT=ON`。
+首次設定時會在本機建置 LLVM fork，通常耗時 30–60 分鐘，後續建置為增量建置。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 與 `debug` 三種預設組態。若要略過 LLVM 建置，請使用[預編譯 LLVM 套件](prebuilt-llvm.md)，並加上 `-DNEVERD_LLVM_PREBUILT=ON`。
 
 | 產出 | 說明 |
 |------|------|
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | 經由 LLVM IR 與最佳化器 |
 | `decompile --devirtualize` | `.c` + 選用 JSON | 實驗性的 x64 直譯器還原；需要 `--func`；詳見[約定與範例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供閱讀的快速虛擬碼；無法重新編譯 |
-| `java` | Java / JVM IR / 位元組碼 / JSON | [Class 檔與多版本 JAR（英文）](../jvm-recovery.md) |
-| `python` | `.py` / JSON / 原生元件 | [CPython 與 PyInstaller 產物還原（英文）](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 與 Luau 原始碼還原（英文）](../lua-recovery.md) |
+| `java` | Java / JVM IR / 位元組碼 / JSON | [Class 檔與多版本 JAR](jvm-recovery.md) |
+| `python` | `.py` / JSON / 原生元件 | [CPython 與 PyInstaller 產物還原](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 與 Luau 原始碼還原](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 實驗性：[Android](android.md)、[iOS](ios.md) |
 | `patch` | 二進位檔 | 重寫機器碼 |
 
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 匯出結果 |
 | `plugins` | 列出或執行外掛 |
 
-多數分析命令都支援 `--json`。`sigs --auto` 會選用與格式、架構及位元數相符的內建簽章集（見[簽章選擇（英文）](../signature-selection.md)）。解析後的大型程式庫會快取在使用者快取目錄下；`NEVERD_SIGNATURE_CACHE` 可指定其他目錄，設為 `off` 則停用快取。
+多數分析命令都支援 `--json`。`sigs --auto` 會選用與格式、架構及位元數相符的內建簽章集（見[簽章選擇](signature-selection.md)）。解析後的大型程式庫會快取在使用者快取目錄下；`NEVERD_SIGNATURE_CACHE` 可指定其他目錄，設為 `off` 則停用快取。
 
 <!-- i18n-section: sdk-and-plugins -->
 

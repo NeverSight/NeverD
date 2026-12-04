@@ -141,7 +141,7 @@ cmake --build build
 
 **المتطلبات:** CMake ≥ 3.20 · Ninja · مترجم يدعم C++20 · وحدات Git الفرعية (بما فيها fork LLVM وCapstone)
 
-يبني أول تكوين fork LLVM محليًا، وغالبًا ما يستغرق ذلك 30–60 دقيقة؛ أما عمليات البناء اللاحقة فتزايدية. الإعدادات المسبقة في `CMakePresets.json` هي `release` و`relwithdebinfo` و`debug`. لتخطي بناء LLVM، استخدم [حزمة LLVM مبنية مسبقًا (بالإنجليزية)](../prebuilt-llvm.md) مع `-DNEVERD_LLVM_PREBUILT=ON`.
+يبني أول تكوين fork LLVM محليًا، وغالبًا ما يستغرق ذلك 30–60 دقيقة؛ أما عمليات البناء اللاحقة فتزايدية. الإعدادات المسبقة في `CMakePresets.json` هي `release` و`relwithdebinfo` و`debug`. لتخطي بناء LLVM، استخدم [حزمة LLVM مبنية مسبقًا](prebuilt-llvm.md) مع `-DNEVERD_LLVM_PREBUILT=ON`.
 
 | المخرج | الوصف |
 |--------|-------|
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | عبر LLVM IR والمحسِّن |
 | `decompile --devirtualize` | `.c` + JSON اختياري | استعادة تجريبية لمفسّرات x64؛ تتطلب `--func`؛ راجع [المواصفة والأمثلة](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | شيفرة زائفة سريعة للقراءة؛ غير قابلة لإعادة الترجمة |
-| `java` | Java / IR لـJVM / بايت كود / JSON | [ملفات class وأرشيفات JAR متعددة الإصدارات (بالإنجليزية)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / مكوّنات أصلية | [استعادة مخرجات CPython وPyInstaller (بالإنجليزية)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [استعادة مصدر Lua وLuaJIT وLuau (بالإنجليزية)](../lua-recovery.md) |
+| `java` | Java / IR لـJVM / بايت كود / JSON | [ملفات class وأرشيفات JAR متعددة الإصدارات](jvm-recovery.md) |
+| `python` | `.py` / JSON / مكوّنات أصلية | [استعادة مخرجات CPython وPyInstaller](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [استعادة مصدر Lua وLuaJIT وLuau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | تجريبي: [Android](android.md) و[iOS](ios.md) |
 | `patch` | ثنائي | إعادة كتابة شيفرة الآلة |
 
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | تصدير النتائج |
 | `plugins` | عرض الإضافات أو تشغيلها |
 
-تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع (بالإنجليزية)](../signature-selection.md)). تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.
+تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع](signature-selection.md)). تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.
 
 <!-- i18n-section: sdk-and-plugins -->
 

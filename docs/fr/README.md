@@ -42,13 +42,13 @@ Les guides anglais se trouvent directement dans `docs/`. Les traductions sont re
 | [macOS HVF](macos-hvf.md) | Exécution matérielle avec l’ISA de l’hôte, droits de signature, packaging et validation |
 | [Émulation des pilotes Windows](driver-emulation.md) | Cycle WDM/KMDF x64 borné, requêtes, scénarios matériels, SEH, sous-ensembles PnP, choix du moteur et limites |
 | [Analyse de sûreté mémoire](memory-safety.md) | Analyse de durée de vie du tas et de débordement de copie : contrat d’identité par format, catalogue puits/sources, verdicts, budgets et schéma JSON |
-| [SDK de plugins de processus (anglais)](../process-plugin-sdk.md) | Assistant Python autonome, protocole et exemples indépendants |
+| [SDK de plugins de processus](process-plugin-sdk.md) | Assistant Python autonome, protocole et exemples indépendants |
 | [Couche Tools (anglais)](../tools-layer.md) | Appels exacts, étapes figées des consommateurs et registres des opérations |
 | [Plugins de processus GUI (anglais)](../gui-plugins.md) | Gestionnaire, menus, résultats et protocole des fournisseurs |
 | [Hôte NPH de plugins de processus (anglais)](../plugin-host.md) | Propriétaires partagés, admission des tâches, protocole et durée de vie des processus |
 | [Plugins natifs](plugins.md) | ABI de descripteur en C pur, callbacks et événements, procédure de compilation/liaison, découverte et règles de compatibilité |
-| [Récupération des artefacts Java](../jvm-recovery.md) | Versions des fichiers de classe, sélection dans les JAR, IR typée et reconstruction des méthodes Java |
-| [Récupération des artefacts Python](../python-recovery.md) | Versions de CPython, composants PyInstaller, analyse native et validation du code source |
+| [Récupération des artefacts Java](jvm-recovery.md) | Versions des fichiers de classe, sélection dans les JAR, IR typée et reconstruction des méthodes Java |
+| [Récupération des artefacts Python](python-recovery.md) | Versions de CPython, composants PyInstaller, analyse native et validation du code source |
 | [Plugins Python](python-plugins.md) | Création, API de session et d’événements, isolation, tests et publication |
 | [Vue d’ensemble mobile](mobile.md) | CLI expérimentale Android/iOS, entrées, sorties, rapports et limites |
 | [Reconstruction Java pour Android](android.md) | APK (y compris multidex), DEX, fichiers/répertoires smali → Java ; CLI, rapport JSON, dépannage, limites et vérification |

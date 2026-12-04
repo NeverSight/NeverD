@@ -42,13 +42,13 @@ Las guías en inglés se encuentran directamente en `docs/`. Las traducciones se
 | [macOS HVF](macos-hvf.md) | Ejecución por hardware con la ISA del host, permisos de firma, empaquetado y validación |
 | [Emulación de controladores de Windows](driver-emulation.md) | Ciclo WDM/KMDF x64 acotado, solicitudes, escenarios de hardware, SEH, subconjuntos PnP, selección del motor y límites |
 | [Análisis de seguridad de memoria](memory-safety.md) | Análisis de vida del montón y desbordamiento de copia: contrato de identidad por formato, catálogo de sumideros/fuentes, veredictos, presupuestos y esquema JSON |
-| [SDK de plugins de proceso (inglés)](../process-plugin-sdk.md) | Ayudante Python autónomo, protocolo y ejemplos independientes |
+| [SDK de plugins de proceso](process-plugin-sdk.md) | Ayudante Python autónomo, protocolo y ejemplos independientes |
 | [Capa Tools (inglés)](../tools-layer.md) | Llamadas exactas, pasos congelados del consumidor y registros de operaciones |
 | [Plugins de proceso GUI (inglés)](../gui-plugins.md) | Administrador, ubicación de menús, resultados y protocolo de proveedores |
 | [Host NPH de plugins de proceso (inglés)](../plugin-host.md) | Propietarios compartidos, admisión de tareas, protocolo y duración de procesos |
 | [Plugins nativos](plugins.md) | ABI de descriptor en C puro, callbacks y eventos, flujo de compilación/enlace, descubrimiento y reglas de compatibilidad |
-| [Recuperación de artefactos Java](../jvm-recovery.md) | Versiones de los archivos de clase, selección de JAR, IR tipada y reconstrucción de métodos Java |
-| [Recuperación de artefactos de Python](../python-recovery.md) | Versiones de CPython, componentes de PyInstaller, análisis nativo y validación del código fuente |
+| [Recuperación de artefactos Java](jvm-recovery.md) | Versiones de los archivos de clase, selección de JAR, IR tipada y reconstrucción de métodos Java |
+| [Recuperación de artefactos de Python](python-recovery.md) | Versiones de CPython, componentes de PyInstaller, análisis nativo y validación del código fuente |
 | [Plugins de Python](python-plugins.md) | Autoría, API de sesión y eventos, aislamiento, pruebas y publicación |
 | [Resumen de mobile](mobile.md) | CLI experimental de Android/iOS, entradas, salidas, informes y límites |
 | [Recuperación de Java para Android](android.md) | APK (incluido multidex), DEX, archivos/directorios smali → Java; motor nativo integrado en C++20, CLI, informes JSON, límites y verificación |

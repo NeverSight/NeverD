@@ -141,7 +141,7 @@ cmake --build build
 
 **Voraussetzungen:** CMake ≥ 3.20 · Ninja · ein C++20-Compiler · Git-Submodule (einschließlich LLVM-Fork und Capstone)
 
-Die erste Konfiguration baut den LLVM-Fork lokal, was oft 30–60 Minuten dauert; spätere Builds sind inkrementell. Die Presets in `CMakePresets.json` heißen `release`, `relwithdebinfo` und `debug`. Um den LLVM-Build zu überspringen, verwenden Sie ein [vorkompiliertes LLVM-Paket (Englisch)](../prebuilt-llvm.md) mit `-DNEVERD_LLVM_PREBUILT=ON`.
+Die erste Konfiguration baut den LLVM-Fork lokal, was oft 30–60 Minuten dauert; spätere Builds sind inkrementell. Die Presets in `CMakePresets.json` heißen `release`, `relwithdebinfo` und `debug`. Um den LLVM-Build zu überspringen, verwenden Sie ein [vorkompiliertes LLVM-Paket](prebuilt-llvm.md) mit `-DNEVERD_LLVM_PREBUILT=ON`.
 
 | Ausgabe | Beschreibung |
 |---------|--------------|
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | Über LLVM IR und den Optimierer |
 | `decompile --devirtualize` | `.c` + optionales JSON | Experimentelle x64-Interpreter-Rekonstruktion; erfordert `--func`; siehe [Vertrag und Beispiele](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Schneller Pseudocode zum Lesen; nicht rekompilierbar |
-| `java` | Java / JVM-IR / Bytecode / JSON | [Class-Dateien und Multi-Release-JARs (Englisch)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / native Komponenten | [Rekonstruktion von CPython- und PyInstaller-Artefakten (Englisch)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Quelltextrekonstruktion für Lua, LuaJIT und Luau (Englisch)](../lua-recovery.md) |
+| `java` | Java / JVM-IR / Bytecode / JSON | [Class-Dateien und Multi-Release-JARs](jvm-recovery.md) |
+| `python` | `.py` / JSON / native Komponenten | [Rekonstruktion von CPython- und PyInstaller-Artefakten](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Quelltextrekonstruktion für Lua, LuaJIT und Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Experimentell: [Android](android.md), [iOS](ios.md) |
 | `patch` | Binärdatei | Maschinencode umschreiben |
 
@@ -265,7 +265,7 @@ Eine Angabe, die den verifizierten Metadaten der Binärdatei widerspricht, läss
 | `export` | Ergebnisse exportieren |
 | `plugins` | Plugins auflisten oder ausführen |
 
-Die meisten Analysebefehle akzeptieren `--json`. `sigs --auto` wählt den mitgelieferten Signatursatz, der zu Format, Architektur und Bitbreite passt (siehe [Signaturauswahl (Englisch)](../signature-selection.md)). Große geparste Bibliotheken werden im Cache-Verzeichnis des Benutzers zwischengespeichert; `NEVERD_SIGNATURE_CACHE` benennt ein anderes Verzeichnis, und `off` deaktiviert den Cache.
+Die meisten Analysebefehle akzeptieren `--json`. `sigs --auto` wählt den mitgelieferten Signatursatz, der zu Format, Architektur und Bitbreite passt (siehe [Signaturauswahl](signature-selection.md)). Große geparste Bibliotheken werden im Cache-Verzeichnis des Benutzers zwischengespeichert; `NEVERD_SIGNATURE_CACHE` benennt ein anderes Verzeichnis, und `off` deaktiviert den Cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 

@@ -63,7 +63,10 @@ ARCHITECTURE_CAPABILITY_TOKENS = {
 }
 GUIDE_STEMS = ("evm", "sbf", "android", "ios")
 MACOS_GUIDE_STEMS = ("macos-hvf", "darwin-emulation")
-ISA_GUIDE_STEMS = ("mips", "riscv-powerpc")
+CONDENSED_GUIDE_STEMS = (
+    "mips", "riscv-powerpc", "jvm-recovery", "prebuilt-llvm", "signature-selection",
+    "process-plugin-sdk", "lua-recovery", "python-recovery",
+)
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
     r'NEVERD_EMULATION_DOC_GUIDE\(\s*"([^\"]+)"\s*\)',
@@ -723,14 +726,22 @@ UNPACK_REQUIRED_TOKENS = (
     "windows-pe64-v1",
     "NeverDUnpackExecutionTests",
 )
-# The instruction-set guides are condensed translations of long English
-# evidence ledgers, so they are checked against that ledger instead of an
-# i18n-source revision: commands and identifiers must come from it unchanged.
-ISA_GUIDE_INDEX_FILES = {
+# Condensed guides translate long English reference guides and evidence
+# ledgers. They are checked against that English page instead of an i18n-source
+# revision: commands and identifiers must come from it unchanged, and the
+# translations must agree with each other. The index files below must link the
+# local page.
+CONDENSED_GUIDE_INDEX_FILES = {
     "mips": ("README.md", "project.md"),
     "riscv-powerpc": ("project.md",),
+    "jvm-recovery": ("README.md", "project.md"),
+    "prebuilt-llvm": ("project.md",),
+    "signature-selection": ("project.md",),
+    "process-plugin-sdk": ("README.md",),
+    "lua-recovery": ("project.md",),
+    "python-recovery": ("README.md", "project.md"),
 }
-ISA_GUIDE_CODE_TOKENS = {
+CONDENSED_GUIDE_CODE_TOKENS = {
     "mips": (
         "neverd patch --relink", "EF_MIPS_ABI2", ".MIPS.abiflags", "R_MIPS16_PC16_S1",
         "-save-temps=obj", "addPassesToEmitBinaryRewrite", '"emitRelocs": true',
@@ -773,6 +784,59 @@ ISA_GUIDE_CODE_TOKENS = {
         "ppc64_elfv1.py", "ppc64_elfv1_plt.py", "ppc32_plt.py", "ppc64_elfv2.py",
         "--qemu-dir /usr/bin", "--builtins", "--machine-csrs", "--misa-writes",
         "--spike /path/to/spike", "--elfv1-ld /path/to/powerpc64-linux-gnu-ld",
+    ),
+    "jvm-recovery": (
+        "neverd java", "language-recovery-v1", "--enable-preview", "--dependency",
+        "Multi-Release", "META-INF/versions/11/", "reconstructed_source",
+        "extracted_source", "disassembly_only", "partial_reconstruction",
+        "budget_exceeded", "neverd_jvm_recover_json_v1(path, options_json, stop, context)",
+        "neverd_free_string", "jvm_recover", "max_member_bytes", "max_expanded_bytes",
+        "max_method_work",
+        "max_job_items", "unittests/jvm/fixtures", "qualify.py", "qualify_behavior.py",
+    ),
+    "prebuilt-llvm": (
+        "-DNEVERD_LLVM_PREBUILT=ON", "neverd-llvm-v23.0.0-r25",
+        "cmake/NeverDLLVMPrebuilt.cmake", "NEVERD_LLVM_PREBUILT_CACHE_DIR",
+        "NEVERD_LLVM_PREBUILT_SHA256", "BUILDINFO.txt", ".sha256", "use_prebuilt_llvm",
+        "overwrite_existing_assets", "scripts/audit_prebuilt_llvm_release.py",
+        "neverd-llvm-macos-arm64.tar.xz", "neverd-llvm-linux-x86_64.tar.xz",
+        "neverd-llvm-windows-x64.zip", "gh workflow run neverd-release.yml",
+        "-f release_tag=neverd-llvm-v23.0.0-r26",
+    ),
+    "signature-selection": (
+        "neverd sigs INPUT --auto --sig-base signatures", "SignatureDB", "--sig-file",
+        "--sig-dir", ".pat", ".npat", "loader/ImageProfile", "sigs/SignatureScopes.def",
+        "vs<year>", "libc.so.6", "vermagic", "MH_KEXT_BUNDLE", "neverd info INPUT --json",
+        "target_profile", "signature_selection", "NeverDSignatureTests", "PT_INTERP",
+        "NeverDSessionSignatureProfileTests",
+    ),
+    "process-plugin-sdk": (
+        "pluginsdk/gui/neverd_gui_plugin.py", "neverd.gui-plugin.v1", "hello", "start", "result",
+        "run(handler)", "Task", "PYTHONPATH", "NeverDProcessPluginSDK",
+        "pluginsdk/gui/examples/workbench-explorer", "pluginsdk/common/examples/host-observer",
+        "pluginsdk/common/examples/tool-roundtrip",
+        "python -m unittest discover -s pluginsdk/gui/tests -v",
+    ),
+    "lua-recovery": (
+        "neverd lua", "luau-0.659", "luajit-1.0", "luajit-1.1", "language-recovery-v1",
+        "extracted_source", "reconstructed_source", "partial_reconstruction", "--json", "size_t",
+        "lua_Number", "-O0", "-t1", "unittests/lua/fixtures",
+        "unittests/lua/LuaRecoveryTests.cpp", "tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp",
+        "python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH",
+        "python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4",
+        "ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure",
+        "python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd",
+    ),
+    "python-recovery": (
+        "neverd python", "language-recovery-v1", "--profile=cpython-3.10", "missing_member",
+        "PyInit_", "renpy", ".marshal", ".pyc", ".rpyc", "components", "functions",
+        "stored_offset", "stored_file_offset", "data_file_offset", "original_line", "source_line",
+        "opcode_pc", "cache_units", "exception_regions", "reconstructed_source",
+        "extracted_source", "disassembly_only", "available", "metadata_only", "source_base64",
+        "unittests/python/fixtures",
+        "python unittests/python/qualify.py --neverd /path/to/neverd", "--check-producer",
+        "--bundles", "python unittests/python/qualify311.py", "fixtures/releases.json",
+        "python3 unittests/python/qualify_releases.py /path/to/python EXACT_VERSION --cli /path/to/neverd",
     ),
 }
 ENGLISH_DOCS = (
@@ -836,9 +900,9 @@ MARKDOWN_DOCS = ENGLISH_DOCS + LOCALIZED_DOCS + (
     Path("docs/source-patching-details.md"),
     Path("docs/driver-scheduling.md"),
     *(Path(f"docs/{locale}/driver-scheduling.md") for locale in LOCALES),
-    *(Path(f"docs/{stem}.md") for stem in ISA_GUIDE_STEMS),
+    *(Path(f"docs/{stem}.md") for stem in CONDENSED_GUIDE_STEMS),
     *(Path(f"docs/{locale}/{stem}.md")
-      for locale in LOCALES for stem in ISA_GUIDE_STEMS),
+      for locale in LOCALES for stem in CONDENSED_GUIDE_STEMS),
     *(Path(f"docs/{stem}.md") for stem in EMULATION_GUIDE_STEMS),
     *(Path(f"docs/{locale}/{stem}.md")
       for locale in LOCALES for stem in EMULATION_GUIDE_STEMS),
@@ -3172,20 +3236,20 @@ def validate_macos_guides(errors: list[str], view: RepositoryView) -> None:
                 report(errors, f"{index}: missing local Mac guide link: {stem}.md")
 
 
-def isa_guide_code(text: str) -> tuple[Counter[str], str]:
+def condensed_guide_code(text: str) -> tuple[Counter[str], str]:
     """Return a guide's inline code spans and the text of its fenced blocks."""
     spans = Counter(re.findall(r"`([^`\n]+)`", without_markdown_fences(text)))
     blocks = "\n".join(body for _, body in markdown_fenced_blocks(text))
     return spans, blocks
 
 
-ISA_GUIDE_SIGNATURE_PARTS = ("headings", "anchors", "tables", "examples", "code spans")
+CONDENSED_GUIDE_SIGNATURE_PARTS = ("headings", "anchors", "tables", "examples", "code spans")
 
 
-def isa_guide_signature(text: str) -> tuple[object, ...]:
+def condensed_guide_signature(text: str) -> tuple[object, ...]:
     """Describe a guide's shape, commands and identifiers without its prose."""
     visible = without_markdown_fences(text)
-    spans, _ = isa_guide_code(text)
+    spans, _ = condensed_guide_code(text)
     return (
         tuple(len(level) for level in re.findall(r"^(#{1,6})\s", visible, re.MULTILINE)),
         tuple(EXPLICIT_ANCHOR_RE.findall(visible)),
@@ -3195,13 +3259,13 @@ def isa_guide_signature(text: str) -> tuple[object, ...]:
     )
 
 
-def validate_isa_guides(errors: list[str], view: RepositoryView) -> None:
-    """Keep each instruction-set guide reachable, exact and consistent.
+def validate_condensed_guides(errors: list[str], view: RepositoryView) -> None:
+    """Keep each condensed guide reachable, exact and consistent.
 
-    A translation condenses its English ledger. It may not invent a command or
+    A translation condenses its English guide. It may not invent a command or
     identifier, drop a required one, or differ in shape from its siblings.
     """
-    for stem in ISA_GUIDE_STEMS:
+    for stem in CONDENSED_GUIDE_STEMS:
         source = Path(f"docs/{stem}.md")
         english = view.read_text(source)
         english_words = set(english.split())
@@ -3214,10 +3278,10 @@ def validate_isa_guides(errors: list[str], view: RepositoryView) -> None:
             validate_language_selector(path, stem, locale, errors, view)
             note = "\n".join(line for line in text.splitlines() if line.startswith(">"))
             if f"../{stem}.md" not in LINK_RE.findall(note):
-                report(errors, f"{path}: the opening note must link the English ledger "
+                report(errors, f"{path}: the opening note must link the English guide "
                        f"../{stem}.md")
-            spans, blocks = isa_guide_code(text)
-            for token in ISA_GUIDE_CODE_TOKENS[stem]:
+            spans, blocks = condensed_guide_code(text)
+            for token in CONDENSED_GUIDE_CODE_TOKENS[stem]:
                 if token not in spans and token not in blocks:
                     report(errors, f"{path}: missing required code token {token!r}")
             for info, body in markdown_fenced_blocks(text):
@@ -3228,15 +3292,15 @@ def validate_isa_guides(errors: list[str], view: RepositoryView) -> None:
                 if span not in english and not all(
                         word in english_words for word in span.split()):
                     report(errors, f"{path}: code span is not in {source}: {span!r}")
-            signatures[path] = isa_guide_signature(text)
-            for filename in ISA_GUIDE_INDEX_FILES[stem]:
+            signatures[path] = condensed_guide_signature(text)
+            for filename in CONDENSED_GUIDE_INDEX_FILES[stem]:
                 index = Path(f"docs/{locale}/{filename}")
                 if f"{stem}.md" not in readme_urls(view.read_text(index)):
                     report(errors, f"{index}: missing local {stem} guide link")
         reference = Counter(signatures.values()).most_common(1)[0][0]
         for path, signature in signatures.items():
             differing = [name for name, actual, expected
-                         in zip(ISA_GUIDE_SIGNATURE_PARTS, signature, reference)
+                         in zip(CONDENSED_GUIDE_SIGNATURE_PARTS, signature, reference)
                          if actual != expected]
             if differing:
                 report(errors, f"{path}: {', '.join(differing)} differ from the other "
@@ -3332,7 +3396,7 @@ def validate_matrix(errors: list[str], view: RepositoryView) -> None:
     validate_synced_guide_examples(errors, view)
     validate_source_patch_guides(errors, view)
     validate_macos_guides(errors, view)
-    validate_isa_guides(errors, view)
+    validate_condensed_guides(errors, view)
     validate_driver_documents(errors, view)
     validate_architecture_semantics(errors, view)
     validate_sbf_evidence(errors, view)

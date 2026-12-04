@@ -141,7 +141,7 @@ cmake --build build
 
 **Требования:** CMake ≥ 3.20 · Ninja · компилятор C++20 · подмодули Git (включая форк LLVM и Capstone)
 
-При первой конфигурации форк LLVM собирается локально, что часто занимает 30–60 минут; последующие сборки инкрементальные. В `CMakePresets.json` есть пресеты `release`, `relwithdebinfo` и `debug`. Чтобы пропустить сборку LLVM, используйте [предсобранный пакет LLVM (на английском)](../prebuilt-llvm.md) с параметром `-DNEVERD_LLVM_PREBUILT=ON`.
+При первой конфигурации форк LLVM собирается локально, что часто занимает 30–60 минут; последующие сборки инкрементальные. В `CMakePresets.json` есть пресеты `release`, `relwithdebinfo` и `debug`. Чтобы пропустить сборку LLVM, используйте [предсобранный пакет LLVM](prebuilt-llvm.md) с параметром `-DNEVERD_LLVM_PREBUILT=ON`.
 
 | Результат | Описание |
 |-----------|----------|
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | Через LLVM IR и оптимизатор |
 | `decompile --devirtualize` | `.c` + необязательный JSON | Экспериментальное восстановление интерпретаторов x64; требует `--func`; см. [контракт и примеры](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Быстрый псевдокод для чтения; не перекомпилируется |
-| `java` | Java / IR JVM / байткод / JSON | [Файлы class и multi-release JAR (на английском)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / нативные компоненты | [Восстановление артефактов CPython и PyInstaller (на английском)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Восстановление исходного кода Lua, LuaJIT и Luau (на английском)](../lua-recovery.md) |
+| `java` | Java / IR JVM / байткод / JSON | [Файлы class и multi-release JAR](jvm-recovery.md) |
+| `python` | `.py` / JSON / нативные компоненты | [Восстановление артефактов CPython и PyInstaller](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Восстановление исходного кода Lua, LuaJIT и Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Экспериментально: [Android](android.md), [iOS](ios.md) |
 | `patch` | бинарный файл | Перезапись машинного кода |
 
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | Экспорт результатов |
 | `plugins` | Список или запуск плагинов |
 
-Большинство команд анализа принимают `--json`. `sigs --auto` выбирает входящий в комплект набор сигнатур, подходящий по формату, архитектуре и разрядности (см. [выбор сигнатур (на английском)](../signature-selection.md)). Крупные разобранные библиотеки кэшируются в пользовательском каталоге кэша; `NEVERD_SIGNATURE_CACHE` задаёт другой каталог, а значение `off` отключает кэш.
+Большинство команд анализа принимают `--json`. `sigs --auto` выбирает входящий в комплект набор сигнатур, подходящий по формату, архитектуре и разрядности (см. [выбор сигнатур](signature-selection.md)). Крупные разобранные библиотеки кэшируются в пользовательском каталоге кэша; `NEVERD_SIGNATURE_CACHE` задаёт другой каталог, а значение `off` отключает кэш.
 
 <!-- i18n-section: sdk-and-plugins -->
 

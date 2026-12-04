@@ -141,7 +141,7 @@ cmake --build build
 
 **环境要求：** CMake ≥ 3.20 · Ninja · 支持 C++20 的编译器 · Git 子模块（包括 LLVM fork 和 Capstone）
 
-首次配置时会在本地构建 LLVM fork，通常耗时 30–60 分钟，后续构建为增量构建。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 和 `debug` 三个预设。若要跳过 LLVM 构建，请使用[预编译 LLVM 包（英文）](../prebuilt-llvm.md)并加上 `-DNEVERD_LLVM_PREBUILT=ON`。
+首次配置时会在本地构建 LLVM fork，通常耗时 30–60 分钟，后续构建为增量构建。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 和 `debug` 三个预设。若要跳过 LLVM 构建，请使用[预编译 LLVM 包](prebuilt-llvm.md)并加上 `-DNEVERD_LLVM_PREBUILT=ON`。
 
 | 产物 | 说明 |
 |------|------|
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | 经由 LLVM IR 和优化器 |
 | `decompile --devirtualize` | `.c` + 可选 JSON | 实验性的 x64 解释器恢复；需要 `--func`；见[约定与示例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供阅读的快速伪代码；不可重新编译 |
-| `java` | Java / JVM IR / 字节码 / JSON | [Class 文件与多版本 JAR（英文）](../jvm-recovery.md) |
-| `python` | `.py` / JSON / 原生组件 | [CPython 与 PyInstaller 产物恢复（英文）](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 与 Luau 源码恢复（英文）](../lua-recovery.md) |
+| `java` | Java / JVM IR / 字节码 / JSON | [Class 文件与多版本 JAR](jvm-recovery.md) |
+| `python` | `.py` / JSON / 原生组件 | [CPython 与 PyInstaller 产物恢复](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 与 Luau 源码恢复](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 实验性：[Android](android.md)、[iOS](ios.md) |
 | `patch` | 二进制文件 | 重写机器码 |
 
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 导出结果 |
 | `plugins` | 列出或运行插件 |
 
-大多数分析命令都支持 `--json`。`sigs --auto` 会选择与格式、架构和位数相匹配的自带签名集（见[签名选择（英文）](../signature-selection.md)）。解析后的大型库会缓存在用户缓存目录下；`NEVERD_SIGNATURE_CACHE` 可指定其他目录，设为 `off` 则禁用缓存。
+大多数分析命令都支持 `--json`。`sigs --auto` 会选择与格式、架构和位数相匹配的自带签名集（见[签名选择](signature-selection.md)）。解析后的大型库会缓存在用户缓存目录下；`NEVERD_SIGNATURE_CACHE` 可指定其他目录，设为 `off` 则禁用缓存。
 
 <!-- i18n-section: sdk-and-plugins -->
 

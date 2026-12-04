@@ -141,7 +141,7 @@ cmake --build build
 
 **必要なもの：** CMake ≥ 3.20 · Ninja · C++20 コンパイラ · Git サブモジュール（LLVM フォークと Capstone を含む）
 
-最初の configure ではローカルで LLVM フォークをビルドするため、30〜60 分かかることがよくあります。以降のビルドは増分ビルドです。`CMakePresets.json` のプリセットは `release`、`relwithdebinfo`、`debug` です。LLVM のビルドを省くには、[ビルド済み LLVM パッケージ（英語）](../prebuilt-llvm.md)を `-DNEVERD_LLVM_PREBUILT=ON` と組み合わせて使います。
+最初の configure ではローカルで LLVM フォークをビルドするため、30〜60 分かかることがよくあります。以降のビルドは増分ビルドです。`CMakePresets.json` のプリセットは `release`、`relwithdebinfo`、`debug` です。LLVM のビルドを省くには、[ビルド済み LLVM パッケージ](prebuilt-llvm.md)を `-DNEVERD_LLVM_PREBUILT=ON` と組み合わせて使います。
 
 | 成果物 | 説明 |
 |--------|------|
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | LLVM IR とオプティマイザー経由 |
 | `decompile --devirtualize` | `.c` + 任意の JSON | 実験的な x64 インタープリター復元。`--func` が必要。[仕様と例](interpreter-recovery.md)を参照 |
 | `fast-decompile` | `.c` | 読解用の高速な擬似コード。再コンパイル不可 |
-| `java` | Java / JVM IR / バイトコード / JSON | [クラスファイルとマルチリリース JAR（英語）](../jvm-recovery.md) |
-| `python` | `.py` / JSON / ネイティブコンポーネント | [CPython と PyInstaller 成果物の復元（英語）](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT、Luau のソース復元（英語）](../lua-recovery.md) |
+| `java` | Java / JVM IR / バイトコード / JSON | [クラスファイルとマルチリリース JAR](jvm-recovery.md) |
+| `python` | `.py` / JSON / ネイティブコンポーネント | [CPython と PyInstaller 成果物の復元](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT、Luau のソース復元](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 実験的：[Android](android.md)、[iOS](ios.md) |
 | `patch` | バイナリ | 機械語を書き換え |
 
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 結果のエクスポート |
 | `plugins` | プラグインの一覧表示と実行 |
 
-ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択（英語）](../signature-selection.md)を参照）。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。
+ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択](signature-selection.md)を参照）。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。
 
 <!-- i18n-section: sdk-and-plugins -->
 
