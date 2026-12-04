@@ -6417,8 +6417,7 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
   std::vector<uint8_t> Code(0x120, 0xCC);
   // The join: movabs rdx, C; cmp rbx, rdx; je call; xor eax, eax; pop rbx;
   // ret; call: call the import; xor eax, eax; pop rbx; ret.
-  const auto Join = [&](std::vector<uint8_t> &Body, va_t Start,
-                        va_t Import = KeepStub) {
+  const auto Join = [&](std::vector<uint8_t> &Body, va_t Start, va_t Import) {
     Body.insert(Body.end(), {0x48, 0xBA, 0x03, 0x00, 0x00,
                              0x00, 0x00, 0x00, 0x00, 0x80, // movabs rdx, C
                              0x48, 0x39, 0xD3,             // cmp rbx, rdx
@@ -6443,12 +6442,12 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
                              0x48, 0x8D, 0x7B, 0x08,  // lea rdi, [rbx+8]
                              0xEB, 0x04,              // jmp join
                              0x48, 0x8D, 0x7B, 0x10}; // second: lea rdi, ...
-  Join(B2, Both);
+  Join(B2, Both, KeepStub);
   put(Code, Both, B2);
   std::vector<uint8_t> F = {0x53, 0x48, 0x89, 0xF3,
                             0x85, 0xF6, 0x74, 0x04,  // je join
                             0x48, 0x8D, 0x7B, 0x08}; // lea rdi, [rbx+8]
-  Join(F, Forward);
+  Join(F, Forward, KeepStub);
   put(Code, Forward, F);
   std::vector<uint8_t> C = {0x53, 0x48, 0x89, 0xF3, 0x85,
                             0xFF, 0x74, 0x0E,             // je other
@@ -6461,7 +6460,7 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
     C.push_back(B);
   C.insert(C.end(), {0x31, 0xC0,                     // xor eax, eax
                      0xBF, 0x02, 0x00, 0x00, 0x00}); // mov edi, 2
-  Join(C, Cross);
+  Join(C, Cross, KeepStub);
   put(Code, Cross, C);
   const BinaryImage Img = makeImportImage(
       std::move(Code),
@@ -6737,8 +6736,7 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
       Body.push_back(B);
   };
   // mov rdi, rbx; call the import; xor eax, eax; pop rbx; ret.
-  const auto Finish = [&](std::vector<uint8_t> &Body, va_t Start,
-                          va_t Import = KeepStub) {
+  const auto Finish = [&](std::vector<uint8_t> &Body, va_t Start, va_t Import) {
     Body.insert(Body.end(), {0x48, 0x89, 0xDF});
     Call(Body, Start, Import);
     Body.insert(Body.end(), {0x31, 0xC0, 0x5B, 0xC3});
@@ -6756,7 +6754,7 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
                      0xEB, 0x07});
   Call(C, Cross, OtherStub);
   C.insert(C.end(), {0x31, 0xC0});
-  Finish(C, Cross);
+  Finish(C, Cross, KeepStub);
   put(Code, Cross, C);
   // mov esi, 7; mov eax, 1; jmp join; other: call other.
   std::vector<uint8_t> M = Prologue(0x0C);
@@ -6773,14 +6771,14 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
                      0x74, 0x11, 0x31, 0xC0, 0x5B, 0xC3});
   Call(Z, Zero, OtherStub);
   Z.insert(Z.end(), {0x85, 0xC0, 0x74, 0x04, 0x31, 0xC0, 0x5B, 0xC3});
-  Finish(Z, Zero);
+  Finish(Z, Zero, KeepStub);
   put(Code, Zero, Z);
   // mov esi, 7; jmp join; other: call other; xor eax, eax.
   std::vector<uint8_t> E = Prologue(0x07);
   E.insert(E.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0xEB, 0x07});
   Call(E, Entry, OtherStub);
   E.insert(E.end(), {0x31, 0xC0});
-  Finish(E, Entry);
+  Finish(E, Entry, KeepStub);
   put(Code, Entry, E);
   const BinaryImage Img = makeImportImage(std::move(Code),
                                           {{Fixed, "fixed"},
