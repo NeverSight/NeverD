@@ -802,13 +802,13 @@ TEST_P(MIPSLoader, Packed64RelocationsAreRejectedExplicitly) {
             std::string::npos);
 }
 
-void encodeObjectPointer(ELFBytes &File, unsigned Binding) {
+void encodeSymbolPointer(ELFBytes &File, unsigned Binding,
+                         unsigned Type = llvm::ELF::STT_OBJECT) {
   using namespace llvm::ELF;
   File.runtimeRelocation(R_MIPS_REL32, false);
   if (File.Is64)
     File.Bytes[0x3ae] = R_MIPS_64;
-  File.Bytes[0x300 + (File.Is64 ? 24 + 4 : 16 + 12)] =
-      (Binding << 4) | STT_OBJECT;
+  File.Bytes[0x300 + (File.Is64 ? 24 + 4 : 16 + 12)] = (Binding << 4) | Type;
 }
 
 TEST_P(MIPSLoader, RuntimeObjectPointerRetainsItsOriginalSignedAddend) {
@@ -819,7 +819,7 @@ TEST_P(MIPSLoader, RuntimeObjectPointerRetainsItsOriginalSignedAddend) {
       ELFBytes File(GetParam());
       if (File.Is64 && N32)
         continue;
-      encodeObjectPointer(File, Binding);
+      encodeSymbolPointer(File, Binding);
       if (N32)
         File.put(36, 0x80000020, 4);
       const unsigned Width = File.Is64 ? 8 : 4;
@@ -856,10 +856,72 @@ TEST_P(MIPSLoader, RuntimeObjectPointerRetainsItsOriginalSignedAddend) {
   }
 }
 
+TEST_P(MIPSLoader, RuntimeFunctionPointerUsesTheOriginalBindingAndAddend) {
+  using namespace llvm::ELF;
+  constexpr va_t Field = 0x103c0;
+  ELFLoader Loader;
+  for (bool N32 : {false, true}) {
+    for (auto Binding : {STB_GLOBAL, STB_WEAK}) {
+      ELFBytes File(GetParam());
+      if (File.Is64 && N32)
+        continue;
+      encodeSymbolPointer(File, Binding, STT_FUNC);
+      if (N32)
+        File.put(36, 0x80000020, 4);
+      const unsigned Width = File.Is64 ? 8 : 4;
+      for (int Addend : {0, 4, -4}) {
+        SCOPED_TRACE(::testing::Message()
+                     << N32 << ' ' << Binding << ' ' << Addend);
+        File.put(0x3c0, uint64_t(Addend), Width);
+        ASSERT_EQ(llvm::toString(Loader.validateBuffer(File.buffer())), "");
+        auto Image = Loader.loadBuffer(File.buffer());
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        ASSERT_NE(Image->findImportAt(0x10380 + 2 * Width), nullptr);
+        EXPECT_EQ(Image->findImportAt(Field), nullptr);
+        EXPECT_FALSE(Image->ImportStorageSlots.contains(Field));
+        EXPECT_FALSE(Image->CodePtrRelocSlots.contains(Field));
+        EXPECT_FALSE(collectDataSymbolBindings(*Image).contains(Field));
+        const std::array<uint8_t, 8> NewContents = {uint8_t(Addend == 0)};
+        ASSERT_TRUE(Image->writeVA(Field, NewContents.data(), Width));
+        const auto Pointers = collectExternalFunctionPointers(*Image);
+        if (Binding == STB_GLOBAL && Addend == 0) {
+          ASSERT_TRUE(Pointers.contains(Field));
+          EXPECT_EQ(Pointers.at(Field), "fixture_import");
+          const auto Callees = collectPointerVariableCallees(*Image);
+          ASSERT_TRUE(Callees.contains(Field));
+          EXPECT_EQ(Callees.at(Field).ImportName, "fixture_import");
+        } else {
+          EXPECT_FALSE(Pointers.contains(Field));
+        }
+      }
+    }
+  }
+}
+
+TEST_P(MIPSLoader, RuntimeFunctionPointerRequiresAnExternalBinding) {
+  using namespace llvm::ELF;
+  ELFLoader Loader;
+  ELFBytes File(GetParam());
+  const size_t Symbol = 0x300 + (File.Is64 ? 24 : 16);
+  const auto Reject = [&] {
+    EXPECT_NE(llvm::toString(Loader.validateBuffer(File.buffer()))
+                  .find("invalid MIPS external function pointer binding"),
+              std::string::npos);
+  };
+  encodeSymbolPointer(File, STB_LOCAL, STT_FUNC);
+  Reject();
+  encodeSymbolPointer(File, STB_GLOBAL, STT_FUNC);
+  File.Bytes[Symbol + (File.Is64 ? 5 : 13)] = STV_HIDDEN;
+  Reject();
+  File.Bytes[Symbol + (File.Is64 ? 5 : 13)] = STV_DEFAULT;
+  File.put(Symbol, 0, 4);
+  Reject();
+}
+
 TEST_P(MIPSLoader, RuntimeObjectPointerRequiresItsOwnStorageAndPrimaryBinding) {
   using namespace llvm::ELF;
   ELFBytes File(GetParam());
-  encodeObjectPointer(File, STB_GLOBAL);
+  encodeSymbolPointer(File, STB_GLOBAL);
   const unsigned Width = File.Is64 ? 8 : 4;
   ELFLoader Loader;
   const auto Reject = [&](llvm::StringRef Reason) {
@@ -873,7 +935,7 @@ TEST_P(MIPSLoader, RuntimeObjectPointerRequiresItsOwnStorageAndPrimaryBinding) {
   File.put(0x180 + 15 * Width, 1, Width);
   for (va_t Slot : {0x10100, 0x103ff}) {
     File.put(0x3a0, Slot, Width);
-    Reject("object pointer storage");
+    Reject("symbol pointer storage");
   }
   File.put(0x3a0, 0x10380 - 1, Width);
   Reject("overlaps the primary GOT");
@@ -884,7 +946,7 @@ TEST_P(MIPSLoader, RuntimeObjectPointerRequiresItsOwnStorageAndPrimaryBinding) {
   std::copy_n(File.Bytes.begin() + 0x3a0, 2 * Width,
               File.Bytes.begin() + 0x3a0 + 2 * Width);
   File.put(0x3a0 + 2 * Width, 0x103c1, Width);
-  Reject("overlapping MIPS runtime object pointer writes");
+  Reject("overlapping MIPS runtime symbol pointer writes");
 }
 
 TEST_P(MIPSLoader, RuntimeRelocationsCannotSilentlyKeepUnresolvedAddends) {
