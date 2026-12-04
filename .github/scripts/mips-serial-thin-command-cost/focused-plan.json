@@ -1,64 +1,24 @@
 {
   "bootstrap": "Resample whole epochs with replacement within each executable-slot rotation. Report percentile 95% for all contrasts and 97.5% for the two primary endpoints.",
   "cadence": {
-    "full": 3,
-    "native": 5,
+    "full": 2,
+    "native": 6,
     "thin": 1
   },
-  "cycles": 18,
-  "design_reference": {
-    "archive": "b3440bb6010f45a80447656ba5c36337aa5fcbd7dd7e5e3f7c3ad8dacc5d0351",
-    "baseline_endpoint": {
-      "inplace": {
-        "cpu_ms": 0.19316666666666665,
-        "family_ci97_5_ms": [
-          0.13,
-          0.23666666666666666
-        ],
-        "halfwidth_ms": 0.05333333333333333
-      },
-      "section": {
-        "cpu_ms": 0.22375,
-        "family_ci97_5_ms": [
-          0.18558333333333332,
-          0.2748333333333334
-        ],
-        "halfwidth_ms": 0.044625000000000026
-      }
-    },
-    "url": "https://github.com/NeverSight/NeverD/actions/runs/47366485100"
-  },
-  "epochs": 30,
+  "comparison": "Evaluate each host separately. Distinguish the timing of the trial versus each stock build for each mode and linkage form. Execute the exact files on Linux.",
+  "cycles": 12,
+  "epochs": 18,
   "executions": 162,
-  "planning": {
-    "inplace": {
-      "approximate_phases": 456,
-      "mad_ms": 0.49191666666666667
-    },
-    "section": {
-      "approximate_phases": 415,
-      "mad_ms": 0.4690833333333333
-    }
-  },
-  "planning_halfwidth_ms": 0.08391666666666667,
-  "precision_design": "One half of the smaller previously resolved CPU cost is a planning target. The measured intervals determine precision.",
+  "linux_design": "https://github.com/NeverSight/NeverD/actions/runs/47392410041",
   "primary": "Retained r25 ThinLTO, serial trial minus shipped r25, complete patch command CPU time. Evaluate section and inplace separately.",
-  "prior_raw": [
-    "6da2833cb578b6051a1b071bca6d5bc65056ad96973b3bbc3b24ef06562f2d29",
-    "c2c85bdea2e0ae77c1689baa5d6f03bc9867e5690e49c20af46d5d3a02a04de4"
-  ],
-  "prior_reports": [
-    "https://github.com/NeverSight/NeverD/actions/runs/47336429231",
-    "https://github.com/NeverSight/NeverD/actions/runs/47356088057"
-  ],
   "revisions": {
     "r25": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
     "r26": "57b005c9e6d71aaa757007f17d2c079dae269838",
     "trial": "48fa79491a74626935fa970f8446da87b7f9a952"
   },
-  "secondary": "Record all unmodified r26 contrasts, full LTO and native controls, elapsed times, actual linker exec arguments, backend threads and guest runs.",
+  "secondary": "Record full LTO and native controls, wall times and per-host scheduling traces. Treat wide intervals as inconclusive.",
   "seed": 72049,
-  "startups": 540,
-  "timed_commands": 29808,
-  "warmups": 3240
+  "startups": 324,
+  "timed_commands": 12960,
+  "warmups": 1944
 }

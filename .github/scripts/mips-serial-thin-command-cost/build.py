@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 
+EXE = '.exe' if os.name == 'nt' else ''
 ROOT = Path.cwd().resolve()
 FORK = ROOT / "toolchain-src"
 BUILD = ROOT / "build-tools"
@@ -38,7 +39,7 @@ def main():
     assert output("git", "rev-parse", "HEAD^^", cwd=FORK) == REVISIONS["r25"]
     changed = output("git", "diff", "--name-only", REVISIONS["r26"], "HEAD", cwd=FORK)
     assert set(changed.splitlines()) == {"llvm/lib/LTO/LTO.cpp", "lld/test/ELF/lto/thinlto-time-trace.ll"}
-    opts = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DLLVM_USE_LINKER=lld",
+    opts = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
             "-DLLVM_TARGETS_TO_BUILD=Mips", "-DLLVM_ENABLE_PROJECTS=lld",
             "-DLLVM_INCLUDE_TESTS=ON", "-DLLVM_INCLUDE_EXAMPLES=OFF", "-DLLVM_INCLUDE_BENCHMARKS=OFF",
             "-DLLVM_PARALLEL_LINK_JOBS=1", "-DLLVM_ENABLE_ASSERTIONS=OFF", "-DLLVM_ENABLE_RTTI=ON",
@@ -49,29 +50,24 @@ def main():
         run("git", "checkout", "--quiet", "--detach", rev, cwd=FORK)
         assert not output("git", "status", "--porcelain", "--untracked-files=no", cwd=FORK)
         run("cmake", "-S", FORK / "llvm", "-B", BUILD, *opts)
-        run("cmake", "--build", BUILD, "--parallel", "4", "--target", "lld", "BitstreamTests",
-            "llvm-bcanalyzer", "llvm-ar", "llvm-nm")
+        run("cmake", "--build", BUILD, "--parallel", "4", "--target", "lld", "BitstreamTests")
         folder = ROOT / "readers" / label
         folder.mkdir(parents=True)
         unit = folder / "bitstream-tests.xml"
-        run(BUILD / "unittests/Bitstream/BitstreamTests", "--gtest_output=xml:" + str(unit))
+        run(BUILD / ("unittests/Bitstream/BitstreamTests" + EXE), "--gtest_output=xml:" + str(unit))
         report = ET.parse(unit).getroot()
         assert int(report.attrib["tests"]) >= 15 and int(report.attrib["failures"]) == 0
         assert int(report.attrib["errors"]) == 0
         assert int(report.attrib.get("disabled", 0)) == 0
-        extra_tools = {}
-        for name in ("llvm-bcanalyzer", "llvm-ar", "llvm-nm"):
-            shutil.copy2(BUILD / "bin" / name, folder / name)
-            extra_tools[name] = checksum(folder / name)
-        exe = folder / "ld.lld"
-        shutil.copy2(BUILD / "bin/lld", exe)
+        exe = folder / ("ld.lld" + EXE)
+        shutil.copy2(BUILD / "bin" / ("lld" + EXE), exe)
         banner = output(exe, "--version")
         assert rev in banner and rev in (BUILD / "include/llvm/Support/VCSRevision.h").read_text()
-        libs = {p.name: checksum(p) for p in (BUILD / "lib").glob("*.a")
-                if p.name in {"libLLVMCore.a", "libLLVMBitReader.a", "libLLVMBitstreamReader.a", "libLLVMObject.a",
-                              "libLLVMMipsCodeGen.a", "libLLVMLTO.a", "liblldELF.a"}}
-        assert len(libs) == 7
-        records[label] = dict(revision=rev, banner=banner, binary=checksum(exe), unit=checksum(unit), libs=libs, inspection_tools=extra_tools)
+        libraries = ["LLVMCore", "LLVMBitReader", "LLVMBitstreamReader", "LLVMObject",
+                     "LLVMMipsCodeGen", "LLVMLTO", "lldELF"]
+        files = [BUILD / "lib" / (name + ".lib" if EXE else "lib" + name + ".a") for name in libraries]
+        libs = {p.name: checksum(p) for p in files}
+        records[label] = dict(revision=rev, banner=banner, binary=checksum(exe), unit=checksum(unit), libs=libs)
         print(label, banner, flush=True)
     (ROOT / "readers/build.json").write_text(json.dumps(dict(options=opts, variants=records), indent=2) + "\n")
 

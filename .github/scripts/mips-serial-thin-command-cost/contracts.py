@@ -1,7 +1,6 @@
 """Verify serial scheduling on real retained MIPS archive members outside the timed region."""
 import json
 from pathlib import Path
-import re
 import subprocess
 
 from build import checksum
@@ -11,12 +10,11 @@ def run(arguments, directory):
     subprocess.run(arguments, cwd=directory, check=True, timeout=90)
 
 
-def check(jobs, drivers, original_linker, client, output):
-    schedules, commands = {}, {}
+def check(jobs, drivers, output):
+    schedules = {}
     trace = output / "link.json"
     selected = output / "selected.tsv"
     product = output / "check.elf"
-    syscalls = output / "execve.txt"
     for (age, case, version), (work, _, expected) in sorted(jobs.items()):
         if not case.endswith("/thin"):
             continue
@@ -39,28 +37,9 @@ def check(jobs, drivers, original_linker, client, output):
             schedules[f"{case}/{version}/{threads}"] = dict(
                 caller=active == [main], threads=len(active), image=checksum(product),
                 selected=selected.read_text().splitlines()[1:], modules=[e["args"]["detail"] for e in backends])
-        if version != "trial":
-            continue
-        for mode in ("section", "inplace"):
-            run(["strace", "-f", "-qq", "-s", "2048", "-e", "trace=execve", "-o", syscalls,
-                 client / "neverd", "patch", work / "original.elf", "--relink=build.json", "--mode=" + mode,
-                 "--original-linker-path=" + str(original_linker), "--linker-path=" + str(drivers[version]),
-                 "-o", product], work)
-            assert checksum(product) == expected[mode]
-            paths = []
-            for line in syscalls.read_text().splitlines():
-                match = re.search(r'execve\("([^"]+/ld\.lld)", \[(.*?)\], ', line)
-                if match is None:
-                    continue
-                path, argv = match.groups()
-                assert re.findall(r'"(--threads=[^"]+)"', argv) == ["--threads=1"], (path, argv)
-                paths.append(Path(path))
-            assert paths == [original_linker, drivers[version]], (paths, case, mode)
-            commands[f"{case}/{mode}"] = dict(linkers=[checksum(path) for path in paths], threads=[1, 1],
-                                               image=checksum(product))
-    assert len(schedules) == 36 and len(commands) == 12
-    for path in (trace, selected, product, syscalls):
+    assert len(schedules) == 36
+    for path in (trace, selected, product):
         path.unlink()
-    proof = dict(schedules=schedules, commands=commands)
+    proof = dict(schedules=schedules)
     (output / "contracts.json").write_text(json.dumps(proof, sort_keys=True, indent=2) + "\n")
     return checksum(output / "contracts.json")

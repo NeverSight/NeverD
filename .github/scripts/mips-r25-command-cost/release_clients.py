@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -175,32 +176,31 @@ def bind(directory):
         ]
     elif os.name == "nt":
         library = directory / "neverd.dll"
-        # Wait for actual CLI output before inspecting its loaded DLLs. A cold
-        # installation can still be starting when the process handle appears.
+        # Keep a real request waiting for input while Windows reports the DLL mapped by this process.
+        ir = b"define i32 @loader_probe() { ret i32 7 }\n"
         with subprocess.Popen(
-            [program, "--help-hidden"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0
+            [program, "optimize-ir", "--json", "-"], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         ) as child:
             try:
-                first = child.stdout.read(1)
                 script = (
-                    "Get-Process -Id "
-                    + str(child.pid)
-                    + " -ErrorAction Stop | ForEach-Object { $_.Modules } "
-                    "| Where-Object ModuleName -eq 'neverd.dll' | ForEach-Object FileName"
+                    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+                    f"for ($i = 0; $i -lt 80; $i++) {{ $p = Get-Process -Id {child.pid} -ErrorAction Stop; "
+                    "$dll = @($p.Modules | Where-Object ModuleName -eq 'neverd.dll'); "
+                    "if ($dll.Count -eq 1) { $dll[0].FileName; exit 0 }; Start-Sleep -Milliseconds 50 }; exit 1"
                 )
-                found = output(
-                    "powershell.exe",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    script,
+                observation = subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                    capture_output=True, encoding="utf-8", timeout=30,
                 )
-                paths = [Path(s) for s in found.splitlines() if s.strip()]
             finally:
-                helptext = first + child.communicate(timeout=45)[0]
-            assert child.returncode == 0 and b"SUBCOMMANDS:" in helptext, (
-                child.returncode, helptext[:300]
-            )
+                result, errors = child.communicate(ir, timeout=45)
+            if child.returncode or observation.returncode:
+                raise RuntimeError((program, child.returncode, errors[-1000:],
+                                    observation.returncode, observation.stderr[-1000:]))
+            report = json.loads(result)
+            assert report["ok"] and "@loader_probe" in report["outputIR"] and "ret i32 7" in report["outputIR"]
+            paths = [Path(s) for s in observation.stdout.splitlines() if s.strip()]
     else:
         library = directory / "libneverd.so"
         os.environ["LD_LIBRARY_PATH"] = str(directory)
