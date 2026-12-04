@@ -124,7 +124,7 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
         (work / name).write_text(versions + f"SECTIONS {{ {placement} : {{ *(.text.calc) }} }} INSERT AFTER .text;\n")
     options = ["-shared", "--soname=libdual.so.1"]
     run([old.lld, *options, "-T", "base.ld", "-o", "original.so", "base.o"], cwd=work)
-    check_versioned_tls_storage(old.readobj, work / "original.so")
+    check_versioned_tls_storage(new.readobj, work / "original.so")
     if sysroots:
         build_version_consumer(profile, old, sysroots, work)
         run_version_consumer(profile, work / "original.so", 6, work)
