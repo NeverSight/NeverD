@@ -351,7 +351,8 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
   // A scalar lookup proves presence and returns the value in one traversal.
   // An exact byte view or a partially known register also needs a width and
   // defined-bits check before strict arithmetic may consume it.
-  if (StrictMode && (!WideRegisters.empty() || !UnknownBits.empty()) &&
+  const bool ScalarState = WideRegisters.empty() && UnknownBits.empty();
+  if (StrictMode && !ScalarState &&
       (!knownOperandBytes(LHS, 0, LHS.Size) ||
        !knownOperandBytes(RHS, 0, RHS.Size)))
     return false;
@@ -461,7 +462,10 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
     return false;
   }
 
-  writeOutput(Op.Output, Result);
+  if (ScalarState)
+    writeScalarOutput(Op.Output, Result);
+  else
+    writeOutput(Op.Output, Result);
   return true;
 }
 
