@@ -18,6 +18,7 @@
 #include "llvm/BinaryFormat/Magic.h"
 #include "llvm/Object/Archive.h"
 #include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Support/Alignment.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MathExtras.h"
@@ -37,6 +38,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <vector>
 
 using namespace llvm;
@@ -281,6 +283,15 @@ struct DynamicLink {
   }
 };
 
+struct ExportTLSAlignment {
+  Align Section, Startup, Dynamic;
+
+  bool preservedBy(const ExportTLSAlignment &Next) const {
+    return std::min(Section, Startup) <= Next.Startup &&
+           std::min(Section, Dynamic) <= Next.Dynamic;
+  }
+};
+
 struct SharedSymbol {
   StringRef Name;
   std::string Version;
@@ -288,7 +299,12 @@ struct SharedSymbol {
   std::optional<uint64_t> AbsoluteValue;
   uint8_t Binding, Type, Other;
   bool DefaultVersion;
-  std::strong_ordering operator<=>(const SharedSymbol &) const = default;
+  ExportTLSAlignment TLS;
+
+  auto identity() const {
+    return std::tie(Name, Version, DataSize, AbsoluteValue, Binding, Type,
+                    Other, DefaultVersion);
+  }
 };
 
 struct SharedVersion {
@@ -301,7 +317,25 @@ struct SharedVersion {
 struct SharedInterface {
   std::vector<SharedSymbol> Symbols;
   std::vector<SharedVersion> Versions;
-  bool operator==(const SharedInterface &) const = default;
+  Error checkReplacement(const SharedInterface &Next) const {
+    auto ExportsChanged = [] {
+      return createStringError(
+          "relink changed shared library exports or symbol versions");
+    };
+    if (Versions != Next.Versions || Symbols.size() != Next.Symbols.size())
+      return ExportsChanged();
+    for (const auto &[Old, New] : llvm::zip_equal(Symbols, Next.Symbols)) {
+      if (Old.identity() != New.identity())
+        return ExportsChanged();
+      if (Old.Type == ELF::STT_TLS && !Old.TLS.preservedBy(New.TLS))
+        return createStringError(
+            "relink reduced TLS alignment for " + Old.Name +
+            (Old.Version.empty()
+                 ? Twine()
+                 : (Old.DefaultVersion ? "@@" : "@") + Twine(Old.Version)));
+    }
+    return Error::success();
+  }
 };
 
 struct LoadLayout {
@@ -315,10 +349,9 @@ struct LoadLayout {
 // ld.so follows PT_DYNAMIC. Require the sections used by LLVM's symbol and
 // version readers to describe those same bytes before comparing public ABIs.
 template <typename ELFT>
-Expected<SharedInterface>
-readSharedInterface(const ELFObjectFile<ELFT> &Obj,
-                    const typename ELFT::Phdr &Dynamic,
-                    ArrayRef<LoadSegment> Loads) {
+Expected<SharedInterface> readSharedInterface(
+    const ELFObjectFile<ELFT> &Obj, const typename ELFT::Phdr &Dynamic,
+    ArrayRef<LoadSegment> Loads, const typename ELFT::Phdr *TLS) {
   const auto &File = Obj.getELFFile();
   auto Sections = File.sections();
   if (!Sections)
@@ -432,6 +465,33 @@ readSharedInterface(const ELFObjectFile<ELFT> &Obj,
         Versions->empty() ? VersionEntry{"", false} : std::move((*Versions)[I]);
     const uint8_t Type = S.getELFType();
     const bool Code = Type == ELF::STT_FUNC || Type == ELF::STT_GNU_IFUNC;
+    ExportTLSAlignment Alignment;
+    if (Type == ELF::STT_TLS) {
+      auto Section = S.getSection();
+      if (!Section)
+        return Section.takeError();
+      if (!TLS || *Section == Obj.section_end())
+        return createStringError("exported TLS symbol lacks TLS storage");
+      const auto &H = *Obj.getSection((*Section)->getRawDataRefImpl());
+      auto Value = S.getValue();
+      if (!Value)
+        return Value.takeError();
+      const uint64_t SA = std::max<uint64_t>(1, H.sh_addralign);
+      if (!(H.sh_flags & ELF::SHF_TLS) || !isPowerOf2_64(SA) ||
+          H.sh_addr < TLS->p_vaddr)
+        return createStringError("invalid exported TLS section");
+      const uint64_t Start = H.sh_addr - TLS->p_vaddr;
+      if (!rangeInBounds(Start, H.sh_size, TLS->p_memsz) || *Value < Start ||
+          !rangeInBounds(*Value - Start, S.getSize(), H.sh_size))
+        return createStringError(
+            "exported TLS symbol lies outside its storage");
+      const Align Segment(std::max<uint64_t>(1, TLS->p_align));
+      // Startup TLS can retain the template address residue. A dynamically
+      // allocated block can start at the segment alignment instead.
+      Alignment = {commonAlignment(Align(SA), *Value - Start),
+                   commonAlignment(Segment, uint64_t(TLS->p_vaddr) + *Value),
+                   commonAlignment(Segment, *Value)};
+    }
     std::optional<uint64_t> Absolute;
     if (*Flags & SymbolRef::SF_Absolute) {
       auto Value = S.getValue();
@@ -441,9 +501,11 @@ readSharedInterface(const ELFObjectFile<ELFT> &Obj,
     }
     Public.Symbols.push_back({*Name, std::move(V.Name), Code ? 0 : S.getSize(),
                               Absolute, S.getBinding(), Type, S.getOther(),
-                              V.IsVerDef});
+                              V.IsVerDef, Alignment});
   }
-  llvm::sort(Public.Symbols);
+  llvm::sort(Public.Symbols, [](const SharedSymbol &A, const SharedSymbol &B) {
+    return A.identity() < B.identity();
+  });
   return Public;
 }
 
@@ -576,6 +638,7 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
   LoadLayout Layout;
   Layout.PIE = Header.e_type == ELF::ET_DYN && !M.Shared;
   const typename ELFT::Phdr *Dynamic = nullptr;
+  const typename ELFT::Phdr *TLS = nullptr;
   StringRef Interpreter;
   for (const auto &P : *Headers) {
     if (P.p_type == ELF::PT_INTERP) {
@@ -593,6 +656,14 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
       if (Dynamic)
         return createStringError("multiple ELF dynamic segments");
       Dynamic = &P;
+      continue;
+    }
+    if (M.Shared && P.p_type == ELF::PT_TLS) {
+      if (TLS || P.p_filesz > P.p_memsz ||
+          !rangeInBounds(P.p_offset, P.p_filesz, Obj.getData().size()) ||
+          (P.p_align && !isPowerOf2_64(P.p_align)))
+        return createStringError("invalid or duplicate ELF TLS segment");
+      TLS = &P;
       continue;
     }
     if (P.p_type != ELF::PT_LOAD)
@@ -624,7 +695,7 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
     if (M.Shared && (Link->Flags1 & ELF::DF_1_PIE))
       return createStringError("shared relink cannot use a PIE executable");
     if (M.Shared) {
-      auto Public = readSharedInterface(Obj, *Dynamic, Layout.Segments);
+      auto Public = readSharedInterface(Obj, *Dynamic, Layout.Segments, TLS);
       if (!Public)
         return Public.takeError();
       Layout.Exports = std::make_unique<SharedInterface>(std::move(*Public));
@@ -795,9 +866,9 @@ Error verifyProduct(const LinkedImage &Old, const LinkedImage &New,
   if (Old.Layout.Runtime && *Old.Layout.Runtime != *New.Layout.Runtime)
     return createStringError("relink changed the dynamic interpreter, "
                              "libraries, search path or binding flags");
-  if (M.Shared && *Old.Layout.Exports != *New.Layout.Exports)
-    return createStringError(
-        "relink changed shared library exports or symbol versions");
+  if (M.Shared)
+    if (Error E = Old.Layout.Exports->checkReplacement(*New.Layout.Exports))
+      return E;
   if (Old.Layout.MapsLinuxProgramHeaders && !New.Layout.MapsLinuxProgramHeaders)
     return createStringError(
         "relink removed the readable Linux AT_PHDR mapping");

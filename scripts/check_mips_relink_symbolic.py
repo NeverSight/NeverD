@@ -87,7 +87,7 @@ def run_version_consumer(profile, library, expected, work):
             expected=expected, cwd=work)
 
 
-def check_versioned_tls_storage(readobj, library):
+def check_versioned_tls_storage(readobj, library, alignment=64):
     output = subprocess.check_output([readobj, "--elf-output-style=JSON", "--dyn-symbols",
                                       "--program-headers", library], text=True, timeout=60)
     elf, = json.loads(output)
@@ -102,7 +102,8 @@ def check_versioned_tls_storage(readobj, library):
             if row["ProgramHeader"]["Type"]["Name"] == "PT_TLS")
     if (old["Value"] + old["Size"] > tls["FileSize"] or tls["FileSize"] > default["Value"] or
             default["Value"] + default["Size"] > tls["MemSize"] or
-            tls["Alignment"] < 64 or (tls["VirtualAddress"] + default["Value"]) % 64):
+            tls["Alignment"] < alignment or default["Value"] % alignment or
+            (tls["VirtualAddress"] + default["Value"]) % alignment):
         raise ValueError(f"{library} does not place the aligned default export in zero-filled TLS")
 
 
@@ -112,7 +113,10 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
                               ("function.o", new, ["-DDELTA=9", "-DSWAP_FUNCTION"]),
                               ("data.o", new, ["-DDELTA=9", "-DSWAP_DATA"]),
                               ("tls.o", new, ["-DDELTA=9", "-DSWAP_TLS"]),
-                              ("tls-size.o", new, ["-DDELTA=9", "-DGROW_TLS"])):
+                              ("tls-size.o", new, ["-DDELTA=9", "-DGROW_TLS"]),
+                              ("tls-align.o", new, ["-DDELTA=9", "-DSCRATCH_ALIGNMENT=1"]),
+                              ("tls-offset.o", new, ["-DDELTA=9", "-DSCRATCH_ALIGNMENT=1", "-DSHIFT_SCRATCH"]),
+                              ("tls-strong.o", new, ["-DDELTA=9", "-DSCRATCH_ALIGNMENT=128"])):
         run([tools.clang, *c_target_flags(profile), "-ffunction-sections", *flags,
              "-c", SOURCES / "versioned.c", "-o", obj], cwd=work)
     versions = "VERSION { MIPS_1 { }; MIPS_2 { global: hook; bias; counter; scratch; calc; local: *; } MIPS_1; }\n"
@@ -131,15 +135,38 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
     for mode in MODES:
         layout = "moved.ld" if mode == "section" else "base.ld"
         run([new.lld, *options, "-T", layout, "-o", "reference.so", "update.o"], cwd=work)
-        for obj in ("update.o", "function.o", "data.o", "tls.o", "tls-size.o"):
+        for obj in ("update.o", "function.o", "data.o", "tls.o", "tls-size.o", "tls-align.o", "tls-offset.o"):
             (work / "build.json").write_text(json.dumps({**manifest, "replacement": obj}))
-            error = None if obj == "update.o" else "relink changed shared library exports or symbol versions"
+            if obj == "update.o":
+                error = None
+            elif obj in ("tls-align.o", "tls-offset.o"):
+                error = "relink reduced TLS alignment for scratch@@MIPS_2"
+            else:
+                error = "relink changed shared library exports or symbol versions"
             run([*patch, "--mode=" + mode], cwd=work, error=error)
             if target.read_bytes() != (work / "reference.so").read_bytes():
                 raise ValueError(f"{profile.name} {mode} {obj} did not retain the version-compatible output")
         check_versioned_tls_storage(new.readobj, target)
         if sysroots:
             run_version_consumer(profile, target, 10, work)
+    (work / "build.json").write_text(json.dumps({**manifest, "replacement": "tls-strong.o"}))
+    reference = work / "strong.so"
+    run([new.lld, *options, "-T", "moved.ld", "-o", reference, "tls-strong.o"], cwd=work)
+    run([*patch, "--mode=section"], cwd=work)
+    if target.read_bytes() != reference.read_bytes():
+        raise ValueError(f"{profile.name} stronger TLS alignment differs from the independent link")
+    check_versioned_tls_storage(new.readobj, target, 128)
+    if sysroots:
+        run_version_consumer(profile, target, 10, work)
+
+    # A skewed template can preserve the address alignment at startup while
+    # changing the symbol offset used by a consumer that first opens the DSO.
+    (work / "skew.ld").write_text((work / "moved.ld").read_text() +
+                                  "OVERWRITE_SECTIONS { .tdata ALIGN(65536) + 4 : { *(.tdata*) } }\n")
+    (work / "build.json").write_text(json.dumps({**manifest, "replacement": "update.o", "sectionLayout": "skew.ld"}))
+    run([*patch, "--mode=section"], cwd=work, error="relink reduced TLS alignment for scratch@@MIPS_2")
+    if target.read_bytes() != reference.read_bytes():
+        raise ValueError(f"{profile.name} skewed TLS update replaced the previous library")
 
 
 def main():

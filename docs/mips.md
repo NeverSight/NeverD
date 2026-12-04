@@ -449,6 +449,13 @@ bindings and data sizes, and the version definitions and their parents.
 This check requires the loadable dynamic symbol and version tables to have
 matching ELF section headers.
 
+For an exported TLS symbol, NeverD checks the alignment that its original
+section and TLS segment guarantee at startup and on dynamic allocation.
+A replacement can provide stronger alignment. Lowering the segment alignment
+or moving the symbol to a less aligned offset can break an existing consumer
+even if the symbol keeps its name, version and size. Both modes reject that
+change before publishing the library.
+
 A shared library can export two versions of the same function or object.
 For example, `hook@MIPS_1` and `hook@@MIPS_2` are both available to
 `dlvsym`. The `@@` version is the one returned by `dlsym`. Both relink

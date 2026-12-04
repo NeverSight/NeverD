@@ -6,7 +6,13 @@ int old_data = 11;
 int new_data = 19;
 __thread int old_tls = 11;
 __thread unsigned char old_scratch[17] = {[0] = 7, [16] = 11};
-_Alignas(64) __thread unsigned char new_scratch[65];
+#ifdef SHIFT_SCRATCH
+_Alignas(64) __thread unsigned char private_padding;
+#endif
+#ifndef SCRATCH_ALIGNMENT
+#define SCRATCH_ALIGNMENT 64
+#endif
+_Alignas(SCRATCH_ALIGNMENT) __thread unsigned char new_scratch[65];
 __asm__(".symver old_scratch,scratch@MIPS_1\n.symver new_scratch,scratch@@MIPS_2");
 #ifdef GROW_TLS
 __thread int new_tls[2] = {19, 29};
