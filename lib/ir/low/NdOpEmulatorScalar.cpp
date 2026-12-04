@@ -42,8 +42,11 @@ insertScalarRegister(ScalarRegisterMap &Registers,
   Registers.emplace_hint(Position, Offset, Value);
 }
 
-void storeScalarRegister(ScalarRegisterMap &Registers, const NdVar &Output,
-                         uint64_t Value) {
+LLVM_ATTRIBUTE_ALWAYS_INLINE void
+storeScalarRegister(ScalarRegisterMap &Registers, const NdVar &Output,
+                    uint64_t Value) {
+  if (!Output.isReg() && !Output.isTemp())
+    return;
   // Repeated scalar writes use the existing register slot. A first write can
   // insert at the position established by the same tree search.
   auto Position = Registers.lower_bound(Output.Offset);
@@ -68,8 +71,7 @@ void NdOpEmulator::writeOutput(const NdVar &Output, uint64_t Value,
 }
 
 void NdOpEmulator::writeScalarOutput(const NdVar &Output, uint64_t Value) {
-  if (Output.isReg() || Output.isTemp())
-    storeScalarRegister(Registers, Output, Value);
+  storeScalarRegister(Registers, Output, Value);
 }
 
 LLVM_ATTRIBUTE_NOINLINE void
@@ -106,7 +108,7 @@ bool NdOpEmulator::executeCopy(const LowOp &Op) {
       Op.Output.Size <= sizeof(uint64_t) && WideRegisters.empty() &&
       UnknownBits.empty()) {
     if (auto Value = findScalarOperand(Op.Inputs[0])) {
-      writeScalarOutput(Op.Output, *Value);
+      storeScalarRegister(Registers, Op.Output, *Value);
       return true;
     }
   }
@@ -124,7 +126,7 @@ bool NdOpEmulator::executeSubBytes(const LowOp &Op) {
     auto Value = findScalarOperand(Source);
     if (!Value)
       return false;
-    writeScalarOutput(Op.Output, *Value);
+    storeScalarRegister(Registers, Op.Output, *Value);
     return true;
   }
   if (!knownOperandBytes(Offset, 0, Offset.Size))
@@ -157,7 +159,8 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
   // A scalar lookup proves presence and returns the value in one traversal.
   // An exact byte view or a partially known register also needs a width and
   // defined-bits check before strict arithmetic may consume it.
-  if (StrictMode && (!WideRegisters.empty() || !UnknownBits.empty()) &&
+  const bool ScalarState = WideRegisters.empty() && UnknownBits.empty();
+  if (StrictMode && !ScalarState &&
       (!knownOperandBytes(LHS, 0, LHS.Size) ||
        !knownOperandBytes(RHS, 0, RHS.Size)))
     return false;
@@ -270,6 +273,9 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
     return false;
   }
 
-  writeOutput(Op.Output, Result);
+  if (ScalarState)
+    storeScalarRegister(Registers, Op.Output, Result);
+  else
+    writeOutput(Op.Output, Result);
   return true;
 }
