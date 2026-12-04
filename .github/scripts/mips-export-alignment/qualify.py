@@ -8,11 +8,12 @@ import subprocess
 import sys
 import tempfile
 
-PRODUCT = "08703c6132a459f43e369a2bf21a52cddf82b36f"
+PRODUCT = "81e95ab8b8b9fc8d6663aa7823fdeb088188ffc0"
 R25 = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
 R26 = "57b005c9e6d71aaa757007f17d2c079dae269838"
 PAIRS = ("r25-r25", "r25-r26", "r26-r26")
 MODES = ("original", "section", "inplace", "strong-section")
+DATA_MODES = ("original", "section", "inplace")
 
 
 def sha(path):
@@ -22,6 +23,23 @@ def sha(path):
 
 def save(path, value):
     path.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n")
+
+
+def collect_data_client(q, args, profile, source, update, work, dest):
+    dest.mkdir()
+    q.build_version_consumer(profile, source, args.sysroots, work, source="export_pages_client.c", libraries=())
+    shutil.copy2(work / "consumer", dest / "consumer")
+    shutil.copy2(work / "original.so", dest / "original.so")
+    original = "writable-base.o"
+    for mode, layout, obj in (("section", "moved.ld", "middle.o"),
+                              ("inplace", "base.ld", "writable-update.o")):
+        save(work / "build.json", dict(shared=True, objects=[original], original=original, replacement=obj,
+             function="calc", layout="base.ld", sectionLayout="moved.ld", section=".calc.update", linuxPageSize=4096))
+        q.run([update.lld, "-shared", "--soname=libdual.so.1", "-T", layout, "-o", "direct.so", obj], cwd=work)
+        q.run([*q.patch_command(args.neverd, work, source, update), "--mode=" + mode], cwd=work)
+        if sha(work / "updated.so") != sha(work / "direct.so"):
+            raise ValueError(f"{profile.name} exported-data {mode} differs from the fork's direct link")
+        shutil.copy2(work / "updated.so", dest / (mode + ".so"))
 
 
 def build(args, q, profiles):
@@ -43,6 +61,7 @@ def build(args, q, profiles):
                 q.check(profile, source, update, args.neverd, work)
                 q.check_default_versions(profile, source, update, args.neverd, work)
                 q.check_export_write_pages(profile, source, update, args.neverd, work / "write-pages")
+                collect_data_client(q, args, profile, source, update, work / "write-pages", dest / "data")
                 q.build_version_consumer(profile, source, args.sysroots, work)
                 shutil.copy2(work / "consumer", dest / "consumer")
                 shutil.copytree(work / "guest", dest / "guest")
@@ -71,8 +90,35 @@ def build(args, q, profiles):
     print(f"{args.host} produced {len(records) * len(MODES)} libraries from retained source inputs")
 
 
+def execute_data_client(q, profile, work, libdir, loader):
+    results = {}
+    with tempfile.TemporaryDirectory(prefix="mips-data-client-") as tmp:
+        guest = Path(tmp)
+        libs = guest / "guest" / libdir
+        libs.mkdir(parents=True)
+        for name in ("libc.so.6", loader):
+            shutil.copy2(work / "guest" / libdir / name, libs / name)
+        app = guest / "consumer"
+        shutil.copy2(work / "data" / "consumer", app)
+        app.chmod(app.stat().st_mode | 0o111)
+        page = int(subprocess.check_output([profile.qemu, "-cpu", q.glibc_cpu(profile), "-L", guest / "guest",
+                                            app], text=True, cwd=guest, timeout=60))
+        if page not in (4096, 8192, 16384, 32768, 65536):
+            raise ValueError(f"{profile.name} unexpected guest page size {page}")
+        for mode in DATA_MODES:
+            library = work / "data" / (mode + ".so")
+            expected = 6 if mode == "original" else 10
+            if mode == "section" and page == 16384:
+                expected = 81
+            q.run_export_consumer(profile, library, expected, page, guest)
+            results[mode] = dict(exit=expected, page=page, image=sha(library), consumer=sha(app),
+                                 bindings=["lazy", "now"], bytes=[0, 64])
+    return results
+
+
 def execute(args, q, profiles):
     report = {}
+    data_report = {}
     hosts = set()
     for inventory in sorted(args.output.glob("relink-*/versioned-alignment/inventory.json")):
         data = json.loads(inventory.read_bytes())
@@ -89,7 +135,8 @@ def execute(args, q, profiles):
             work = inventory.parent / key
             libdir, loader = q.glibc_loader(profile)
             required = {"consumer", "guest/" + libdir + "/libc.so.6", "guest/" + libdir + "/" + loader,
-                        *(mode + ".so" for mode in MODES)}
+                        *(mode + ".so" for mode in MODES), "data/consumer",
+                        *("data/" + mode + ".so" for mode in DATA_MODES)}
             if set(signatures) != required or any(sha(work / name) != digest for name, digest in signatures.items()):
                 raise ValueError(f"{host} {key} execution inputs differ from the native build")
             for path in (work / "consumer", work / "guest" / libdir / loader):
@@ -99,10 +146,16 @@ def execute(args, q, profiles):
                 q.run_version_consumer(profile, work / (mode + ".so"), code, work)
                 report["/".join((host, key, mode))] = dict(exit=code, bindings=["lazy", "now"],
                                                           image=signatures[mode + ".so"], consumer=signatures["consumer"])
+            for mode, observation in execute_data_client(q, profile, work, libdir, loader).items():
+                data_report["/".join((host, key, mode))] = observation
     if hosts != {"Linux", "macOS", "Windows"} or 2 * len(report) != 432:
         raise ValueError("incomplete native host or Linux target coverage")
     save(args.output / "versioned-alignment-execution.json", dict(source=PRODUCT, executions=432, results=report))
+    if len(data_report) != 162:
+        raise ValueError("incomplete exported-data execution coverage")
+    save(args.output / "export-data-execution.json", dict(source=PRODUCT, executions=648, results=data_report))
     print("All 432 executions of the three hosts' versioned TLS products passed")
+    print("All 648 exported-data executions of the three hosts' ELFs passed")
 
 
 def main():
