@@ -59,4 +59,4 @@ Le guide inglesi sono direttamente in `docs/`. Le traduzioni sono raggruppate in
 | Documentazione tradotta | I collegamenti linguistici in alto aprono l’indice e la panoramica di ogni lingua |
 | [Spacchettamento degli eseguibili compressi](unpack.md) | Recupero di immagini PE32+ compresse osservando un processo ospite limitato: regole di ingresso, immagine ricostruita, identificazione e limiti |
 
-- [Moduli espliciti ed esecuzione persistente (inglese)](../runtime-modules.md)
+- [Moduli espliciti ed esecuzione persistente](runtime-modules.md)

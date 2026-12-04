@@ -59,4 +59,4 @@ Les guides anglais se trouvent directement dans `docs/`. Les traductions sont re
 | Documentation traduite | Les liens de langue ci-dessus ouvrent l’index et la présentation de chaque langue |
 | [Dépaquetage des exécutables compressés](unpack.md) | Récupération d'images PE32+ compressées par observation d'un processus invité borné : règles d'entrée, image reconstruite, identification et limites |
 
-- [Modules explicites et exécution persistante (anglais)](../runtime-modules.md)
+- [Modules explicites et exécution persistante](runtime-modules.md)

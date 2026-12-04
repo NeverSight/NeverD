@@ -59,4 +59,4 @@ Englische Anleitungen liegen direkt unter `docs/`. Übersetzungen sind in `ar/`,
 | Übersetzte Dokumentation | Die Sprachlinks oben öffnen den jeweiligen Index und die Projektübersicht |
 | [Entpacken gepackter ausführbarer Dateien](unpack.md) | Wiederherstellung gepackter PE32+-Abbilder durch Beobachtung eines begrenzten Gastprozesses: Einstiegsregeln, neu aufgebautes Abbild, Identifikation und Grenzen |
 
-- [Explizite Laufzeitmodule und persistente Ausführung (Englisch)](../runtime-modules.md)
+- [Explizite Laufzeitmodule und persistente Ausführung](runtime-modules.md)

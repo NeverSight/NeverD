@@ -69,6 +69,7 @@ CONDENSED_GUIDE_STEMS = (
     "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "analysis-sections",
     "library-recognition", "web-source-rewrite-profile", "web-asar-profile",
     "web-electron-profile", "web-html-profile", "web-bun-profile", "web-analysis",
+    "runtime-modules",
 )
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
@@ -757,6 +758,7 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "web-html-profile": ("README.md",),
     "web-bun-profile": ("README.md",),
     "web-analysis": ("README.md",),
+    "runtime-modules": ("README.md",),
 }
 CONDENSED_GUIDE_CODE_TOKENS = {
     "mips": (
@@ -1007,6 +1009,33 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "html-inline-module-file-candidates-v2", "webpack5-basic-loader-v1", "source_map_lookup",
         "caller_assertion", "provenance_verified: false", "NEVERD_ENABLE_WEB_ANALYSIS",
         "NEVERD_ENABLE_WEB_JAVASCRIPT", "NEVERD_ENABLE_WEB_ASAR",
+    ),
+    "runtime-modules": (
+        "neverd modules inspect /path/to/modules.json",
+        "neverd modules validate /path/to/modules.json",
+        "neverd modules lookup /path/to/modules.json --module=kernel --symbol=KdDebuggerDataBlock",
+        "neverd execution E:\\lab\\execution.json --modules=E:\\lab\\modules.json",
+        "NeverDCAPIModules.h", "NeverDCAPIExecution.h", "neverd_module_set_t",
+        "neverd_module_set_create_v1", "neverd_module_set_from_file", "neverd_module_set_",
+        "neverd_free_string", "neverd_execution_options_v1", "neverd_execution_command_json",
+        "neverd_execution_", "prepareEager()", "lookupSymbol(id, name)",
+        "reviseUnprepared(id, image, optionalDebug)", "moduleOptionsFromFile(path)",
+        "attachDebug(id, input)", "materialize(batch, builder)", "adopt(batch, validator)",
+        "supply(token, batch, builder)", "supply(token, bindings)", "debug_loaded",
+        "debug_identity_verified", "UnmappedCandidate", "BackendHooks::ResourcePause",
+        "ExecutionExitKind::ResourcePause", "ExecutionSession::acknowledgeResourcePause()",
+        "ExecutionEnvironment::prepareExecution", "ExecutionEnvironment::prepareCPUEntry",
+        "AddressSpace::prepareMappings", "ModuleExport::Forwarded", "ExecutionBudget::create()",
+        "createWithTimePolicy(..., ExecutionTimePolicy::ActiveWork)",
+        "ExecutionRun::invoke(GuestInvocationRequest)", "executionRunOptionsFromJSON",
+        "executionSupplyFromJSON", "guestInvocationFromJSON", "NEVERD_ENABLE_CPU_EMULATION=ON",
+        "NEVERD_ENABLE_DRIVER_EMULATION=OFF", "NeverDModuleTests", "NeverDModuleCAPITests",
+        "NeverDExecutionRunTests", "NeverDExecutionRunJSONTests", "NeverDExecutionCAPITests",
+        "NeverDExecutionCAPIDisabledTests", "NeverDExecutionSDKDisabledTests",
+        "schema_version: 1", "ok: true", "ok: false", "active_work", "absolute_deadline", "win64",
+        "sysv_amd64", "aapcs64", "awaiting_resource", "result.state", "--modules", "r/w/x/u",
+        "bytes_hex", '{"id":"quit-1","op":"quit"}', '"kind": "buffer"',
+        '"time_policy": "active_work"',
     ),
 }
 ENGLISH_DOCS = (

@@ -59,4 +59,4 @@ Las guías en inglés se encuentran directamente en `docs/`. Las traducciones se
 | Documentación traducida | Los enlaces de idioma anteriores abren el índice y la presentación de cada idioma |
 | [Desempaquetado de ejecutables empaquetados](unpack.md) | Recuperación de imágenes PE32+ empaquetadas mediante la observación de un proceso invitado acotado: reglas de entrada, imagen reconstruida, identificación y límites |
 
-- [Módulos explícitos y ejecución persistente (inglés)](../runtime-modules.md)
+- [Módulos explícitos y ejecución persistente](runtime-modules.md)
