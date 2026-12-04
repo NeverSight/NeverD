@@ -1380,9 +1380,16 @@ remains the default for r19 and r20 inputs.
   external object's address. A missing weak definition can resolve to zero.
   A symbolic `R_MIPS_REL32` initializer adds that binding to the signed
   pointer-width field in the ELF, including an unaligned field. n64 encodes
-  this operation as `R_MIPS_REL32` followed by `R_MIPS_64`. Whole-file
-  relinking supports these pointers in both layouts. TLS symbols in the
-  primary GOT and unsupported symbolic or packed operations fail explicitly.
+  this operation as `R_MIPS_REL32` followed by `R_MIPS_64`. The same
+  relocation initializes secondary GOT entries when a program needs multiple
+  GOTs. For an imported function, a zero-addend strong binding identifies
+  the initial routine. Stores to a function-pointer variable can change its
+  subsequent call target. Whole-file relinking supports these pointers in
+  both layouts. The multi-GOT executable tests used 17,408 imported data
+  objects on o32 and n32 and 9,216 on n64. Each program also called a
+  function in the provider through a secondary GOT entry. Both provider
+  versions returned the expected sums in both byte orders. TLS symbols in
+  the primary GOT and unsupported symbolic or packed operations fail explicitly.
   Admitted scalar COPY objects
   remain external
   dependencies in generated C; their file bytes are not runtime initializers.
