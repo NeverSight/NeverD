@@ -218,7 +218,7 @@ Unicorn verificato usa `MachineRunControl`: un unico margine copre manutenzione 
 
 `hvf` · Hypervisor.framework · Apple Silicon → ARM64 · Intel Mac → x86-64.
 
-[Setup, signing and native hardware validation (English)](../macos-hvf.md)
+[Configurazione, firma e validazione hardware](macos-hvf.md)
 
 ARM64 checked supporta `LDXR/STXR` a 8/16/32/64 bit, coppie `LDXP/STXP` a 32/64 bit, varianti acquire/release e `CLREX`. KVM, WHP e Unicorn checked condividono un monitor ISA con prenotazioni fisiche di 16 byte; le uscite per passo singolo non bloccano i cicli. Le scritture confermate invalidano le prenotazioni anche senza cambiare i byte, inclusi alias e viste conservate. Gli arresti preservano lo stato non pubblicato; gli snapshot non annullano le scritture intermedie. Gli esclusivi checked seguono FEAT_LSE2: ammettono operandi non allineati entro un blocco allineato di 16 byte; attraversarlo produce `alignment`. Gli store della stessa larghezza corrispondono al granulo fisico prenotato. Allineamento e permessi sono verificati prima del risultato della scrittura condizionale, anche con prenotazione scaduta. Le istruzioni esclusive richiedono ancora RAM ordinaria. Unicorn ARM64 usa questo monitor anche nel contratto `Software`, inclusi CPU software e checked che condividono la RAM fisica. Il contratto `Software` di Unicorn mantiene l’allineamento naturale del motore.
 

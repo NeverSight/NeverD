@@ -267,4 +267,4 @@ Mach-O の修正は、ARM/Thumb 混在というイメージ全体の情報とは
 
 `lib/patch` はバイト変更の検証、LLVM MC による符号化、不変の入力スナップショット、正規化した変更記録、排他的な出力を担当します。SDK は実際の C 出力、正規の LowIR 発生箇所、デコード済みオペランドから編集対象を証明し、移動用アンカーだけでは変更を許可しません。worker は省略可能な `patches.json` を元に戻す・やり直しに統合し、編集後に解析を無効化します。シグネチャ名は元のバイトを参照し、変更済み関数では識別結果に由来するライブラリ効果を使いません。GUI、CLI、Python は同じ API を使用します。関数全体の置換は引き続き `neverd_patch_source` を使用し、バイト変更がある場合は先に出力して開き直します。
 
-[GUI](../gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`
+[GUI](gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`

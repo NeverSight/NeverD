@@ -2599,6 +2599,42 @@ def validate_links(
                 )
 
 
+def validate_localized_sibling_links(
+    paths: tuple[Path, ...], errors: list[str], view: RepositoryView
+) -> None:
+    """Keep a translation on translated pages whenever a translated page exists.
+
+    A link without a fragment from docs/<locale>/ to an English page must point
+    at docs/<locale>/ once that page has been localized. Links with a fragment
+    keep naming the English page, whose headings they address, and so do links
+    to the page's own English counterpart.
+    """
+    for relative_path in paths:
+        parts = relative_path.parts
+        if len(parts) != 3 or parts[0] != "docs" or parts[1] not in LOCALES:
+            continue
+        locale = parts[1]
+        for raw_target in LINK_RE.findall(view.read_text(relative_path)):
+            target = link_target(raw_target)
+            path_text, separator, _ = target.partition("#")
+            if separator or not path_text.endswith(".md") or "://" in path_text:
+                continue
+            resolved = Path(
+                posixpath.normpath(
+                    posixpath.join(relative_path.parent.as_posix(), unquote(path_text))
+                )
+            )
+            if resolved.parent != Path("docs") or resolved.name == relative_path.name:
+                continue
+            sibling = Path("docs") / locale / resolved.name
+            if view.exists(sibling):
+                report(
+                    errors,
+                    f"{display_path(relative_path)}: link {target} leaves the "
+                    f"translation although {display_path(sibling)} exists",
+                )
+
+
 def validate_markdown_structure(
     paths: tuple[Path, ...], errors: list[str], view: RepositoryView
 ) -> None:
@@ -3941,6 +3977,7 @@ def main() -> int:
     validate_matrix(errors, view)
     existing_docs = tuple(path for path in MARKDOWN_DOCS if view.exists(path))
     validate_links(existing_docs, errors, view)
+    validate_localized_sibling_links(existing_docs, errors, view)
     validate_markdown_structure(existing_docs, errors, view)
 
     if errors:

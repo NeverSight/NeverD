@@ -341,10 +341,10 @@ class EmulationOverviewTests(unittest.TestCase):
         self.assertTrue(any("language selector" in error for error in errors), errors)
 
 
-class InstructionSetGuideTests(unittest.TestCase):
+class CondensedGuideTests(unittest.TestCase):
     def check(self, overrides: dict[Path, str]) -> list[str]:
         errors: list[str] = []
-        i18n.validate_isa_guides(errors, _OverlayView(overrides))
+        i18n.validate_condensed_guides(errors, _OverlayView(overrides))
         return errors
 
     @staticmethod
@@ -355,7 +355,7 @@ class InstructionSetGuideTests(unittest.TestCase):
         self.assertEqual(self.check({}), [])
 
     def test_guides_belong_to_the_document_matrix_in_every_language(self) -> None:
-        for stem in i18n.ISA_GUIDE_STEMS:
+        for stem in i18n.CONDENSED_GUIDE_STEMS:
             paths = (Path(f"docs/{stem}.md"),
                      *(Path(f"docs/{locale}/{stem}.md") for locale in i18n.LOCALES))
             for path in paths:
@@ -386,13 +386,13 @@ class InstructionSetGuideTests(unittest.TestCase):
         self.assertTrue(any("language selector" in error and path.as_posix() in error
                             for error in errors), errors)
 
-    def test_translation_must_link_the_english_ledger_in_its_opening_note(self) -> None:
+    def test_translation_must_link_the_english_guide_in_its_opening_note(self) -> None:
         path = Path("docs/fr/mips.md")
         text = self.read(path)
         note = next(line for line in text.splitlines() if line.startswith(">"))
         changed = text.replace(note, note.replace("](../mips.md)", "](mips.md)"))
         errors = self.check({path: changed})
-        self.assertTrue(any("opening note must link the English ledger" in error
+        self.assertTrue(any("opening note must link the English guide" in error
                             and path.as_posix() in error for error in errors), errors)
 
     def test_a_required_identifier_cannot_disappear(self) -> None:
@@ -402,7 +402,7 @@ class InstructionSetGuideTests(unittest.TestCase):
         self.assertTrue(any("missing required code token" in error
                             and "R_PPC64_TOCSAVE" in error for error in errors), errors)
 
-    def test_a_command_cannot_drift_from_the_english_ledger(self) -> None:
+    def test_a_command_cannot_drift_from_the_english_guide(self) -> None:
         path = Path("docs/ja/mips.md")
         changed = self.read(path).replace(
             "--mode=inplace -o app.inplace", "--mode=inplace -o app.patched")
@@ -447,7 +447,9 @@ class InstructionSetGuideTests(unittest.TestCase):
     def test_overview_links_cannot_fall_back_to_the_english_guides(self) -> None:
         cases = (("zh-CN", "project.md", "mips"),
                  ("de", "project.md", "riscv-powerpc"),
-                 ("ar", "README.md", "mips"))
+                 ("ar", "README.md", "mips"),
+                 ("de", "README.md", "gui"),
+                 ("ja", "project.md", "gui"))
         for locale, filename, stem in cases:
             with self.subTest(locale=locale, filename=filename, stem=stem):
                 path = Path(f"docs/{locale}/{filename}")
@@ -455,6 +457,67 @@ class InstructionSetGuideTests(unittest.TestCase):
                 errors = self.check({path: changed})
                 self.assertTrue(any(f"missing local {stem} guide link" in error
                                     and path.as_posix() in error for error in errors), errors)
+
+    def test_a_translation_may_show_an_unaltered_excerpt_of_an_english_example(self) -> None:
+        original = "one\ntwo\nthree\nfour\n"
+        for sample in (original, "two\nthree\n", "four"):
+            with self.subTest(sample=sample):
+                self.assertTrue(i18n.is_contiguous_excerpt(sample, original))
+
+    def test_an_excerpt_cannot_reorder_skip_or_edit_lines(self) -> None:
+        original = "one\ntwo\nthree\nfour\n"
+        for sample in ("two\none\n", "one\nthree\n", "two\nthreee\n", "five\n", ""):
+            with self.subTest(sample=sample):
+                self.assertFalse(i18n.is_contiguous_excerpt(sample, original))
+
+    def test_an_edited_example_line_is_rejected_in_every_translation(self) -> None:
+        for locale in i18n.LOCALES:
+            with self.subTest(locale=locale):
+                path = Path(f"docs/{locale}/gui.md")
+                changed = self.read(path).replace("--kind nop --apply", "--kind nop --force")
+                errors = self.check({path: changed})
+                self.assertTrue(any("executable example differs" in error
+                                    and path.as_posix() in error for error in errors), errors)
+
+
+class LocalizedSiblingLinkTests(unittest.TestCase):
+    @staticmethod
+    def check(overrides: dict[Path, str], hidden: tuple[Path, ...] = ()) -> list[str]:
+        view = _OverlayView(overrides)
+        exists = view.exists
+        errors: list[str] = []
+        with patch.object(view, "exists", side_effect=lambda p: p not in hidden and exists(p)):
+            documents = tuple(path for path in i18n.MARKDOWN_DOCS if view.exists(path))
+            i18n.validate_localized_sibling_links(documents, errors, view)
+        return errors
+
+    @staticmethod
+    def read(path: Path) -> str:
+        return path.read_text(encoding="utf-8")
+
+    def test_every_translation_links_the_translated_sibling_pages(self) -> None:
+        self.assertEqual(self.check({}), [])
+
+    def test_a_link_to_an_english_page_with_a_translation_is_rejected(self) -> None:
+        path = Path("docs/ja/source-patching.md")
+        changed = self.read(path).replace("](gui.md)", "](../gui.md)")
+        self.assertNotEqual(changed, self.read(path))
+        errors = self.check({path: changed})
+        self.assertTrue(any(error.startswith(path.as_posix()) and "../gui.md" in error
+                            and "docs/ja/gui.md" in error for error in errors), errors)
+
+    def test_deep_links_and_the_english_counterpart_stay_on_the_english_page(self) -> None:
+        path = Path("docs/de/testing.md")
+        text = self.read(path)
+        self.assertIn("](../darwin-emulation.md#", text)
+        self.assertIn("](../testing.md)", text)
+        self.assertEqual(self.check({}), [])
+
+    def test_an_english_link_is_accepted_while_the_page_is_untranslated(self) -> None:
+        path = Path("docs/de/README.md")
+        changed = self.read(path).replace("](gui.md)", "](../gui.md)")
+        self.assertNotEqual(changed, self.read(path))
+        self.assertEqual(self.check({path: changed}, hidden=(Path("docs/de/gui.md"),)), [])
 
 
 class LocalizedDocumentationMatrixTests(unittest.TestCase):
