@@ -54,7 +54,7 @@ function(neverd_desktop_icons target display_name)
     if(Python3_Interpreter_FOUND)
       add_test(NAME ${target}-file-icon COMMAND "${Python3_EXECUTABLE}"
         "${assets}/../tests/desktop_file_icon.py" "$<TARGET_FILE:${target}>"
-        "${CMAKE_CURRENT_BINARY_DIR}" "${assets}/NeverD.icns")
+        "${CMAKE_CURRENT_BINARY_DIR}" "${assets}/NeverD.icns" "${target}")
       set_tests_properties(${target}-file-icon PROPERTIES SKIP_RETURN_CODE 77)
     endif()
   endif()

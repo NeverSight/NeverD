@@ -2371,6 +2371,12 @@ unobserved initializer cannot retain an otherwise dead image address. Unknown
 reads, escaping frame addresses and unvalidated calls still prevent that
 cleanup; image relocation validation remains independent.
 
+For a slow MedIR-to-HighIR conversion, the `m2h` diagnostic reports the
+elapsed time in all dead-statement elimination calls as `dce`, including
+calls made during late goto reduction. `dce_runs` counts those calls.
+`finish` measures the rest of the final phase. Setting
+`NEVERD_HIGHIR_DETAIL=1` also prints these timings for shorter conversions.
+
 Narrow integer
 register parameters and AArch64 narrow results retain the ABI's 32-bit
 sign/zero-extension guarantee separately from their source width. LLVM source
@@ -12864,6 +12870,10 @@ convergence remain charged to the candidate account. A guard's register-identity
 checks share one index-predecessor inventory, and local span checks visit only
 the relevant instructions. Enumerating unrelated branches consumes inventory
 work rather than the separate guard-expression allowance.
+Looking for an operand's producer among the operations already collected in
+a guard block also uses the candidate inventory allowance. A structural index
+identity needs no producer search. Expression nodes and their queries still
+consume the shared guard-expression allowance.
 Its recognizers are const; each new
 recognizer invocation starts a fresh scope before any proposal is published.
 Exact ordered query fields, proof limits, output shape, function context and

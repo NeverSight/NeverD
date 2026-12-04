@@ -3699,11 +3699,33 @@ alias_done:
       if (UseDefinedAlternativesAsRoots)
         ProofQueries.back().UseDefinedAlternativesAsOccurrenceRoots = true;
 
+      auto adoptStructuralIndex = [&]() {
+        Node->StructuralIndex = true;
+        Node->ContainsStructuralIndex = true;
+        if (!ProofQueries.empty() &&
+            Node->IndexQuery + 1 == ProofQueries.size()) {
+          ProofQueries.pop_back();
+          Node->IndexQuery = std::numeric_limits<size_t>::max();
+        }
+      };
+      // The compared register is the index when it is that register, its
+      // zero-extend, or a later AND that keeps every bit of the lane. The
+      // check does not require the index register to be the compared one:
+      // `and xIndex, xLane, #0xffffffff` writes a different register. A
+      // miss on a live-in stays a leaf. A miss on a local producer still
+      // unfolds, so a copy the identity does not cover keeps its proof.
+      if (V.isReg() && Info.IndexValueAtUse.isReg() &&
+          structuralRegisterIndex(V, UseAddr, UseSeq, BranchAddr)) {
+        adoptStructuralIndex();
+        return Finish(Node);
+      }
       int DefIndex = -1;
       const TargetRegInfo &TRI = getTargetRegInfo(CurrentImg->Arch);
       for (int I = std::min(Before, static_cast<int>(Ops.size()) - 1); I >= 0;
            --I) {
-        if (!consumeGuardBuildWork())
+        // This scans already admitted operations, without retaining a syntax
+        // node.
+        if (!consumeCandidateEvidence())
           return Finish({});
         const NdVar &Output = Ops[I].Output;
         const bool Exact = Output.Space == V.Space &&
@@ -3724,26 +3746,6 @@ alias_done:
           DefIndex = I;
           break;
         }
-      }
-      auto adoptStructuralIndex = [&]() {
-        Node->StructuralIndex = true;
-        Node->ContainsStructuralIndex = true;
-        if (!ProofQueries.empty() &&
-            Node->IndexQuery + 1 == ProofQueries.size()) {
-          ProofQueries.pop_back();
-          Node->IndexQuery = std::numeric_limits<size_t>::max();
-        }
-      };
-      // The compared register is the index when it is that register, its
-      // zero-extend, or a later AND that keeps every bit of the lane. The
-      // check does not require the index register to be the compared one:
-      // `and xIndex, xLane, #0xffffffff` writes a different register. A
-      // miss on a live-in stays a leaf. A miss on a local producer still
-      // unfolds, so a copy the identity does not cover keeps its proof.
-      if (V.isReg() && Info.IndexValueAtUse.isReg() &&
-          structuralRegisterIndex(V, UseAddr, UseSeq, BranchAddr)) {
-        adoptStructuralIndex();
-        return Finish(Node);
       }
       if (DefIndex < 0)
         return Finish(Node);

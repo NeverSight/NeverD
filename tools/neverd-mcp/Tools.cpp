@@ -11,7 +11,7 @@
 
 #include "Tools.h"
 
-#include "Reading.h"
+#include "../common/reading/Reading.h"
 #include "ResourceLimits.h"
 
 #include <algorithm>
@@ -532,9 +532,9 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
       !Text.empty()) {
     // The same C in fewer tokens; the legend lists every abbreviation.
     const auto &Function = member(Payload, "function_text");
-    auto View = readingView(Text, Function.is_string()
-                                      ? Function.get_ref<const std::string &>()
-                                      : std::string_view());
+    auto View = reading::readingView(
+        Text, Function.is_string() ? Function.get_ref<const std::string &>()
+                                   : std::string_view());
     Text = std::move(View.Text);
     if (!View.Legend.empty())
       Out["legend"] = View.Legend;

@@ -2175,6 +2175,31 @@ TEST(HighControlFlowSemantics, TruncatedWideArithmeticDropsUnreadUpperHalves) {
   EXPECT_TRUE(HasUndef(Observed.Body[0].RetVal));
 }
 
+TEST(HighControlFlowSemantics, AnUnknownByteSliceTravelsAsAnUnknownValue) {
+  for (bool Bound : {false, true}) {
+    auto Word = HighExpr::makeUndef(8);
+    if (Bound) {
+      Word->Var = MedVar::makeUnspecified(8, Arch::X64);
+      Word->Var.SSAVer = 1;
+      Word->Var.AddressOwnerVA = 0x1010;
+      Word->Var.StackOff = 0x20;
+    }
+    auto Slice =
+        HighExpr::makeBinop(NdOp::SUBBYTES, Word, HighExpr::makeConst(1, 4));
+    Slice->Type = NdType::makeInt(7, false);
+    HighFunc F;
+    F.Body = {result(0x1020, Slice)};
+    simplifyAllExprs(F.Body);
+    const auto &Value = F.Body.front().RetVal;
+    EXPECT_EQ(Value->Kind, Bound ? ExprKind::BinOp : ExprKind::Undef);
+    EXPECT_EQ(Value->Type->Size, 7u);
+    if (Bound) {
+      ASSERT_FALSE(Value->Operands.empty());
+      EXPECT_EQ(Value->Operands[0]->Var.AddressOwnerVA, 0x1010u);
+    }
+  }
+}
+
 TEST(HighControlFlowSemantics, RejectedInliningIsNotProgressButCanBecomeSafe) {
   HighFunc F;
   HighStmt Copy = assign(0x1004, 1, 0);

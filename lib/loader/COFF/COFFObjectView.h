@@ -11,6 +11,10 @@
 
 #include <memory>
 
+namespace neverd {
+struct BinaryImage;
+}
+
 namespace neverd::coff_loader {
 
 /// LLVM's COFF reader requires nonzero VirtualSize for RVA lookup, including
@@ -22,7 +26,8 @@ class COFFObjectView {
   std::unique_ptr<llvm::object::COFFObjectFile> Object;
 
 public:
-  static llvm::Expected<COFFObjectView> create(llvm::MemoryBufferRef Input);
+  static llvm::Expected<COFFObjectView>
+  create(llvm::MemoryBufferRef Input, BinaryImage *BrowseImage = nullptr);
   const llvm::object::COFFObjectFile &object() const { return *Object; }
 };
 

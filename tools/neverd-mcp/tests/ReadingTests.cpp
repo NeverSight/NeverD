@@ -9,11 +9,12 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "Reading.h"
+#include "../../common/reading/Reading.h"
 #include "Testing.h"
 
 using namespace neverd::binmcp;
 using neverd::binmcp::test::require;
+using neverd::reading::readingView;
 
 namespace {
 constexpr const char *Function = R"(int32_t f(int64_t arg0) {
@@ -145,6 +146,19 @@ MCP_TEST(X87CallTransportFoldsOnlyMatchingCompletePairs) {
   const std::string After =
       "    neverd_x87_refresh_context((uint64_t)(ctx));\n";
   const auto View = readingView(Before + Call + After);
+  const auto Macro = neverd::reading::compactX87Calls(Before + Call + After);
+  require(Macro &&
+              contains(*Macro, "NEVERD_X87_CALL(ctx, value = get_value());") &&
+              contains(*Macro,
+                       "neverd_x87_export_context((uint64_t)(h)); __VA_ARGS__; "
+                       "neverd_x87_refresh_context((uint64_t)(h))"),
+          "the CLI spelling preserves both boundary operations");
+  require(!neverd::reading::compactX87Calls(Before + Call),
+          "incomplete synchronization stays expanded");
+  const auto Collision = neverd::reading::compactX87Calls(
+      "int NEVERD_X87_CALL;\n" + Before + Call + After);
+  require(Collision && contains(*Collision, "#define NEVERD_X87_CALL_("),
+          "a source identifier keeps its name");
   require(contains(View.Text, "get_value(); /* x87 sync ctx */"), View.Text);
   require(!contains(View.Text, "neverd_x87_") &&
               contains(View.Legend, "export"),

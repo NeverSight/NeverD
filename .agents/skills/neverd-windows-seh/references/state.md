@@ -41,6 +41,13 @@ An inline filter that selects between exception actions tests the recovered
 condition width. `SEHFilterSelectReadsOnlyItsConditionByte` checks a low-byte
 predicate on a wider argument at compile time.
 
+On x86, a direct-call contract that requires a readable caller word enables
+initialization tracking even in images without synchronization imports.
+`OnlyAUsedDeferredArgumentNeedsCallerCleanup` covers a pointer to an unaligned
+caller local. Reading the pointer requires a verified caller cleanup. An
+independent constant return keeps its native proof, and a load from a different
+missing argument still fails.
+
 ## Open
 
 - In the original vs2019 PE32 `xcpt4`, the `FWAIT` at `0x401679` can

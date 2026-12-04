@@ -8,6 +8,10 @@ It does not close the issue's portable execution or qualification gates.
 
 ## Query and ownership
 
+In CLI C output, `NEVERD_X87_CALL(handle, statement)` expands to the
+original export, statement and refresh in that order. Unpaired operations
+stay explicit. `neverd decompile --exact` shows every operation separately.
+
 `neverd x87-capabilities`, `neverd_x87_capabilities_json(session)` and Python
 `Session.x87_capabilities()` return the same versioned JSON. They accept an
 unloaded session, do not execute input code or probe a CPU, and work without

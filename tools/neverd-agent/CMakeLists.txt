@@ -53,7 +53,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set_property(TARGET neverd-agent PROPERTY INSTALL_RPATH_USE_LINK_PATH TRUE)
 elseif(APPLE)
   set_property(TARGET neverd-agent PROPERTY INSTALL_RPATH
-    "@loader_path/../neverd-agent-qt.app/Contents/Frameworks")
+    "@loader_path/../NeverD Agent.app/Contents/Frameworks")
 endif()
 if(MSVC)
   target_compile_options(neverd-agent PRIVATE /utf-8 /W4)

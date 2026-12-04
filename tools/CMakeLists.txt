@@ -1,5 +1,6 @@
 add_subdirectory(neverd-bench)
 add_subdirectory(common/transport)
+add_subdirectory(common/reading)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../lib/plugin" plugin-host)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../lib/tools" tools-layer)
 add_subdirectory(neverd-plugin-host)

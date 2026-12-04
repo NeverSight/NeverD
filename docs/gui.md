@@ -42,8 +42,10 @@ ctest --test-dir build-gui --output-on-failure
 
 Windows adds `.exe` to each name. The two CLI programs can be invoked from a
 terminal, script or another process.
-On macOS, open `bin/neverd-qt.app` in Finder. To pass a file or options in
-Terminal, run `build-gui/bin/neverd-qt.app/Contents/MacOS/neverd-qt FILE`.
+On macOS, open `Applications/NeverD.app` or `Applications/NeverD Agent.app`
+in the build directory. To pass a file from Terminal, run
+`build-gui/Applications/NeverD.app/Contents/MacOS/NeverD FILE`.
+The two public command-line programs are `bin/neverd` and `bin/neverd-agent`.
 The development bundle uses the matching `bin/neverd-worker`. Finder shows
 one application each for Workbench and Agent, both with the NeverD icon.
 After `cmake --install`, the prefix's `bin/neverd-qt` launches the installed
@@ -100,6 +102,9 @@ over the workbench replaces the program here, asking first about unsaved changes
 as IDA's does. **Open other files in a new instance** in **Options → General** turns
 this off, and these then replace the program here too.
 
+When a PE capture omits its trailing TLS or certificate data, the loader
+reports the unavailable metadata. The original header bytes remain available
+in the hex view. TLS uses an image RVA and the certificate uses a file offset.
 PE browsing tolerates complete legacy relocation layouts and reports unusable
 entry/import metadata in **Output**. An unknown entry opens at a mapped code
 region for browsing; this does not reconstruct the program's OEP. Invalid import
@@ -1938,7 +1943,7 @@ development bundle with:
 ```sh
 python3 tools/neverd-qt/package_macos.py --build-dir build-gui \
   --engine /absolute/path/to/libneverd.dylib \
-  --qt-dir /path/to/Qt/6.12.0/macos --output dist/neverd-qt.app
+  --qt-dir /path/to/Qt/6.12.0/macos --output dist/NeverD.app
 ```
 
 This produces an ad-hoc signed development application, not a notarized
