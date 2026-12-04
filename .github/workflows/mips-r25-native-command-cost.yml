@@ -1,7 +1,7 @@
-name: Compare complete MIPS patch commands across three authenticated fork revisions
+name: Resolve retained r25 LTO command costs on an independent Linux host
 on:
   push:
-    branches: [codex/mips-buffered-pair-command-cost]
+    branches: [codex/mips-retained-lto-precision]
     paths:
       - .github/scripts/mips-buffered-pair-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
@@ -10,7 +10,7 @@ permissions:
   actions: read
 jobs:
   retained:
-    name: Build all three LLDs and run complete patch commands on retained MIPS objects
+    name: Measure the retained ThinLTO contrast and native and full-LTO controls
     runs-on: ubuntu-24.04
     timeout-minutes: 290
     env:
@@ -59,7 +59,7 @@ jobs:
         run: /usr/bin/python3 -B .github/scripts/mips-buffered-pair-command-cost/measure.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: mips-buffered-pair-command-results
+          name: mips-retained-lto-precision-results
           path: |
             results/
             readers/decoded-records.json

@@ -19,7 +19,7 @@ from build import REVISIONS, checksum
 ROOT = Path.cwd().resolve()
 FIXTURES = Path(__file__).resolve().parent.parent / "mips-r25-command-cost"
 sys.path.insert(0, str(FIXTURES))
-from balanced_release import interval, select_directory
+from balanced_release import select_directory
 from command_time import Clock
 from release_clients import bind
 from retained_age import INPUTS, REVS
@@ -35,6 +35,9 @@ OLD_LLD = "eef0b2ffbe28c423c9b76209fbb13da5386a097a2d5488ab06199e416efb4858"
 MODES = ("section", "inplace")
 VERSIONS = tuple(REVISIONS)
 ORDERS = tuple(itertools.permutations(VERSIONS))
+PLAN = json.loads(Path(__file__).with_name("focused-plan.json").read_bytes())
+EPOCHS, CYCLES = PLAN["epochs"], PLAN["cycles"]
+CADENCE = PLAN["cadence"]
 
 
 def read(path):
@@ -48,6 +51,8 @@ def write(path, data):
 def prepare(tmp, output, original_linker, drivers):
     jobs = {}
     for age, (filename, sha) in INPUTS.items():
+        if age != "r25":
+            continue
         pack = FIXTURES / filename
         assert checksum(pack) == sha
         with ZipFile(pack) as archive:
@@ -77,15 +82,31 @@ def prepare(tmp, output, original_linker, drivers):
 
 
 def effects(rows):
+    grouped = {}
+    for row in rows:
+        group = row["mode"], row["case"].split("/")[-1], row["phase"]
+        grouped.setdefault(group, []).append(row)
     groups = {}
-    for age, mode, member, metric in itertools.product(REVS, MODES, ("all", "native", "full", "thin"), ("cpu", "wall")):
-        selected = [r for r in rows if r["age"] == age and r["mode"] == mode and
-                    (member == "all" or r["case"].endswith("/" + member))]
-        assert len(selected) == 24 * (18 if member == "all" else 6)
+    gen = random.Random(PLAN["seed"])
+    by_rotation = [list(range(i, EPOCHS, 3)) for i in range(3)]
+    draws = [[index for stratum in by_rotation for index in gen.choices(stratum, k=len(stratum))]
+             for _ in range(4096)]
+    for mode, member, metric in itertools.product(MODES, CADENCE, ("cpu", "wall")):
+        phases = range(0, EPOCHS * CYCLES, CADENCE[member])
         for left, right in (("r26", "r25"), ("trial", "r25"), ("trial", "r26")):
-            pairs = [statistics.mean((r["times"][left][metric] - r["times"][right][metric]) / 1e6
-                                     for r in selected if r["phase"] == phase) for phase in range(24)]
-            groups["/".join((age, mode, member, metric, left + "-" + right))] = interval(pairs)
+            epoch_means = [[] for _ in range(EPOCHS)]
+            for phase in phases:
+                six = grouped[mode, member, phase]
+                assert len(six) == len({row["case"] for row in six}) == 6
+                delta = statistics.mean((row["times"][left][metric] - row["times"][right][metric]) / 1e6
+                                        for row in six)
+                epoch_means[phase // CYCLES].append(delta)
+            estimates = sorted(statistics.median(v for epoch in draw for v in epoch_means[epoch]) for draw in draws)
+            summary = dict(ms=statistics.median(itertools.chain.from_iterable(epoch_means)),
+                           ci95_ms=[estimates[102], estimates[-103]], phases=len(phases))
+            if member == "thin" and metric == "cpu" and (left, right) == ("trial", "r25"):
+                summary["family_ci97_5_ms"] = [estimates[51], estimates[-52]]
+            groups["/".join(("r25", mode, member, metric, left + "-" + right))] = summary
     return groups
 
 
@@ -107,7 +128,7 @@ def qualify(tmp, output):
         assert REVISIONS[v] in subprocess.check_output([driver, "--version"], text=True)
     jobs = prepare(tmp, output, original_linker, drivers)
     keys = sorted({(age, case, mode) for age, case, _ in jobs for mode in MODES})
-    assert len(keys) == 72
+    assert len(keys) == 36
     slots = [tmp / ("slot-" + str(i)) for i in range(3)]
     for slot in slots:
         slot.mkdir()
@@ -115,11 +136,12 @@ def qualify(tmp, output):
             shutil.copy2(client / name, slot / name)
     clock = Clock()
     calibration = clock.check(tmp)
-    rng = random.Random(379716)
+    rng = random.Random(872191)
     rows, startup, bindings = [], [], []
     warmups = 0
-    for epoch in range(3):
-        rotation = VERSIONS[epoch:] + VERSIONS[:epoch]
+    for epoch in range(EPOCHS):
+        slot_shift = epoch % len(VERSIONS)
+        rotation = VERSIONS[slot_shift:] + VERSIONS[:slot_shift]
         installed = dict(zip(rotation, slots))
         for v, slot in installed.items():
             shutil.copy2(drivers[v], slot / "ld.lld")
@@ -128,11 +150,14 @@ def qualify(tmp, output):
             assert library == CLIENT["libneverd.so"]
             assert checksum(slot / "ld.lld") == builds["variants"][v]["binary"]
             bindings.append(dict(epoch=epoch, revision=REVISIONS[v], slot=slot.name, library=library))
-        for cycle in range(-2, 8):
-            phase = epoch * 8 + cycle
+        for cycle in range(-1, CYCLES):
+            phase = epoch * CYCLES + cycle
             for age, case, mode in rng.sample(keys, len(keys)):
+                cadence = CADENCE[case.split("/")[-1]]
+                if cycle >= 0 and phase % cadence:
+                    continue
                 times = {}
-                order = ORDERS[(keys.index((age, case, mode)) + phase) % len(ORDERS)]
+                order = ORDERS[(keys.index((age, case, mode)) + phase // cadence) % len(ORDERS)]
                 for v in order:
                     folder, dest, expected = jobs[age, case, v]
                     slot = installed[v]
@@ -143,29 +168,29 @@ def qualify(tmp, output):
                                                "--original-linker-path=" + str(original_linker),
                                                "--linker-path=" + str(slot / "ld.lld"), "-o", target], folder)
                     assert checksum(target) == expected[mode]
-                    if epoch == 0 and cycle == -2:
+                    if epoch == 0 and cycle == -1:
                         shutil.copy2(target, dest / (mode + ".elf"))
                 if cycle < 0:
                     warmups += len(order)
                 else:
                     rows.append(dict(phase=phase, case=case, mode=mode, age=age, order=order, times=times))
-        for cycle in range(24):
+        for cycle in range(len(ORDERS)):
             ordered = ORDERS[cycle % len(ORDERS)]
             startup.append({v: clock.measure([installed[v] / "ld.lld", "--version"], installed[v]) for v in ordered})
         print("Completed rotation", rotation, flush=True)
-    assert len(rows) * 3 == 5184 and warmups == 1296 and len(startup) * 3 == 216
+    assert len(rows) * 3 == PLAN["timed_commands"] and warmups == PLAN["warmups"] and len(startup) * 3 == PLAN["startups"]
     runtime = {}
     for (age, case, v), (folder, dest, expected) in sorted(jobs.items()):
         abi, endian = case.split("/")[0].split("-")
         runtime["/".join((age, case, v))] = run_fixture(Profile(abi, endian == "le"), dest,
             dict(original=checksum(folder / "original.elf"), **expected))
-    assert len(runtime) * 3 == 324
+    assert len(runtime) * 3 == PLAN["executions"]
     for name, data in (("builds", builds), ("timings", rows), ("runtime", runtime), ("startup", startup)):
         write(output / (name + ".json"), data)
     write(output / "measurement.json", dict(controller=os.environ["GITHUB_SHA"], linux=platform.platform(),
           revisions=REVISIONS, cpus=sorted(os.sched_getaffinity(0)), command_count=len(rows)*3, warmups=warmups,
           startups=len(startup)*3, executions=len(runtime)*3, inputs=INPUTS, original_linker=OLD_LLD, client=CLIENT,
-          calibration=calibration, bindings=bindings, effects=effects(rows),
+          calibration=calibration, bindings=bindings, plan=PLAN, effects=effects(rows),
           records={name: checksum(output / (name + ".json")) for name in ("builds", "timings", "runtime", "startup")}))
 
 
