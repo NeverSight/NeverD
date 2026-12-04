@@ -819,5 +819,112 @@
         "board_results_sha256": "262df2969c5e6c8d397c96bc207679576b95c7f2d0c59ed576538184da699b58"
       }
     }
+  },
+  "threads_created_after_dlopen": {
+    "linked_library_source": "65ac1e4bda8d4a3fcf91d44263be90274cbcb980",
+    "reader_source": "scripts/fixtures/mips_relink/dynamic/reload.c",
+    "reader_sha256": "0dea2df54cce14783bea3cf070c2f04e2deb1319a9b9a87863a75f8a63ee412b",
+    "runtime": "QEMU Linux-user and target glibc",
+    "profiles": 26,
+    "layouts": [
+      "section",
+      "inplace"
+    ],
+    "binding": [
+      "lazy",
+      "immediate"
+    ],
+    "thread_creation_points": [
+      "original opened",
+      "both file handles opened",
+      "after rename",
+      "updated library reopened"
+    ],
+    "target_processes": 1664,
+    "new_threads": 6656,
+    "incompatible_versions": 312,
+    "cohorts": {
+      "cross-emit": {
+        "compiler": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+        "updated_by": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "target_processes": 416,
+        "incompatible_versions": 52,
+        "elf_inventory_sha256": "6474bc6b62c051d76020738d4d23fb27c7178a4b1fcb67ac3be16e864a9e625a",
+        "results_sha256": "316b600f958a35b537610401dc94a72eb528195178a1d234a5a6b338250588d3",
+        "rebuilt_inventory_sha256": "324e89bad078922c33a30081fb8edcbdd27f1c7f6a04a6d7fc2ca5b0b6b34466",
+        "rebuilt_execution_sha256": "8c723d98d8258544e084e515ce3eb8207d7ab283f35aee7a9d0e74d32813d0f5"
+      },
+      "cross-gc-emit": {
+        "compiler": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+        "updated_by": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "target_processes": 416,
+        "incompatible_versions": 52,
+        "elf_inventory_sha256": "66645635cf6522414249e75a55ae31af153bc5ba111447050e18f70a30ee330c",
+        "results_sha256": "316b600f958a35b537610401dc94a72eb528195178a1d234a5a6b338250588d3",
+        "rebuilt_inventory_sha256": "0dbbda89288ff1f90c65b6027da650053db1cd83ead5e8ed277c93c5bcbd15da",
+        "rebuilt_execution_sha256": "8c723d98d8258544e084e515ce3eb8207d7ab283f35aee7a9d0e74d32813d0f5"
+      },
+      "normal": {
+        "compiler": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "updated_by": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "target_processes": 208,
+        "incompatible_versions": 52,
+        "elf_inventory_sha256": "2d4e71a262615f1bae59a7ebe4534966946d1e50c3064533912ac267afbc8f8c",
+        "results_sha256": "a4a2d83e4b949511ae4d080001510cffedb9bffcaa3cc42b1f42da9a53deb9bf",
+        "rebuilt_inventory_sha256": "c211cabbd5d76aa4caf258d3209b9df665f2581719086477baa1b48a35974b77",
+        "rebuilt_execution_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      },
+      "normal-gc": {
+        "compiler": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "updated_by": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "target_processes": 208,
+        "incompatible_versions": 52,
+        "elf_inventory_sha256": "b518282d846337240b77b54a0d994056c3f48571bcc58804cf5bd59eda3358ff",
+        "results_sha256": "a4a2d83e4b949511ae4d080001510cffedb9bffcaa3cc42b1f42da9a53deb9bf",
+        "rebuilt_inventory_sha256": "29de4bfe2ed88b167c0b4d794388d498708a19a110ed3834afd67740be2e7e6e",
+        "rebuilt_execution_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      },
+      "normal-emit": {
+        "compiler": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "updated_by": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "target_processes": 208,
+        "incompatible_versions": 52,
+        "elf_inventory_sha256": "67137fbce0db5c4b224b6f1ec923f858e6e1b5f294760b32b596067172235c98",
+        "results_sha256": "a4a2d83e4b949511ae4d080001510cffedb9bffcaa3cc42b1f42da9a53deb9bf",
+        "rebuilt_inventory_sha256": "5ea794f28a833692adde7fb80d11de268ba1909ef3e5a5e4c47c2a839e2ca60f",
+        "rebuilt_execution_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      },
+      "normal-gc-emit": {
+        "compiler": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "updated_by": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "target_processes": 208,
+        "incompatible_versions": 52,
+        "elf_inventory_sha256": "e42d07f283de3f96c649059f6481a9a5f52df6788a72e2d4ea1390cbafa8b29c",
+        "results_sha256": "a4a2d83e4b949511ae4d080001510cffedb9bffcaa3cc42b1f42da9a53deb9bf",
+        "rebuilt_inventory_sha256": "86a79317482bc8892a90f42e3383f7066ca0db887063f20ffcb48ed8f0a28716",
+        "rebuilt_execution_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      }
+    },
+    "public_relink_check": {
+      "script": "scripts/check_mips_relink_dynamic.py",
+      "direct_link_comparisons": 4820,
+      "target_processes": 6272,
+      "including_live_reloads": 1664
+    },
+    "sensitivity_controls": {
+      "input_cohort": "cross-emit",
+      "profiles": 26,
+      "passes_for_unmodified_reader": 104,
+      "detected_perturbations": 416,
+      "executions_per_variant": 104,
+      "expected_process_exit": {
+        "normal": 0,
+        "stale-initial": 101,
+        "alias-before-rename": 102,
+        "alias-after-rename": 94,
+        "alias-reopened": 103
+      },
+      "results_sha256": "5a079ee302bbc36fed1af38f8a19059d7d91ae1d738790cf59a750447c7e9e97"
+    }
   }
 }

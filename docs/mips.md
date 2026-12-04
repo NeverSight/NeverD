@@ -569,6 +569,18 @@ listed above. All 64 boots matched the expected exit statuses and output
 streams across 8,064 executions, including 2,688 overlapping reloads.
 [Shared library qualification](evidence/mips-elf-relink-glibc-gc.json).
 
+The reload consumer also creates fresh threads at four points in the update,
+from the first open through the final reopen. Each thread checks the initial
+TLS values and addresses against its creator, then calls each available
+library twice. With both handles live, the libraries have separate TLS and
+share the provider counter within that thread. The six Linux-user runs
+created 6,656 threads across 1,664 reload processes and all 26 target profiles.
+Rebuilding through the public CLI matched 4,820 direct links and passed
+6,272 target runs, including those 1,664 reloads. In a separate check, all
+104 unmodified runs passed and all 416 runs with a stale TLS value or an
+aliased handle failed at the expected point.
+[New-thread results](evidence/mips-elf-relink-glibc-gc.json).
+
 The full-system Linux 6.1.128 tests ran the earlier 16-configuration matrix
 at 4, 16 and 64 KiB on Malta in both byte orders. Each page size covered
 504 process runs, including 56 with original r25 consumers. Two Octeon III boots covered

@@ -61,6 +61,69 @@ static int run_round(struct Round *round, const struct Generation *active,
   return ok && round->worker_ok;
 }
 
+struct BornAfterLoad {
+  void *provider;
+  const struct Generation *versions[2];
+  const int *creator_private[2];
+  const int *creator_counter;
+  const int *creator_fixed;
+  int ok;
+};
+
+static void *check_new_thread(void *arg) {
+  struct BornAfterLoad *probe = arg;
+  struct Round state = {.provider = probe->provider};
+  const int *counter = dlvsym(state.provider, "other_counter", "STATE_1.0");
+  const int *fixed = dlvsym(state.provider, "other_fixed", "STATE_1.0");
+  if (!counter || !fixed || counter == probe->creator_counter ||
+      fixed == probe->creator_fixed || *counter != 4 || *fixed != 6)
+    return NULL;
+  const int *local[2] = {NULL, NULL};
+  for (int i = 0; i < 2; ++i) {
+    const struct Generation *g = probe->versions[i];
+    if (!g)
+      continue;
+    local[i] = dlvsym(g->handle, "published", "ARITH_1.0");
+    if (!local[i] || local[i] == probe->creator_private[i] || *local[i] != 0)
+      return NULL;
+  }
+  if (local[0] && local[0] == local[1])
+    return NULL;
+  for (int round = 0; round < 2; ++round) {
+    for (int i = 0; i < 2; ++i) {
+      state.active = probe->versions[i];
+      if (!state.active)
+        continue;
+      state.local_calls = round;
+      if (!check_thread(&state, 9 + i))
+        return NULL;
+      ++state.total_calls;
+    }
+  }
+  probe->ok = 1;
+  return NULL;
+}
+
+static int born_after_load(void *provider, const struct Generation *first,
+                           const struct Generation *second) {
+  struct BornAfterLoad probe = {.provider = provider,
+                                .versions = {first, second}};
+  probe.creator_counter = dlvsym(provider, "other_counter", "STATE_1.0");
+  probe.creator_fixed = dlvsym(provider, "other_fixed", "STATE_1.0");
+  if (!probe.creator_counter || !probe.creator_fixed)
+    return 0;
+  for (int i = 0; i < 2; ++i)
+    if (probe.versions[i]) {
+      probe.creator_private[i] =
+          dlvsym(probe.versions[i]->handle, "published", "ARITH_1.0");
+      if (!probe.creator_private[i])
+        return 0;
+    }
+  pthread_t thread;
+  return pthread_create(&thread, NULL, check_new_thread, &probe) == 0 &&
+         pthread_join(thread, NULL) == 0 && probe.ok;
+}
+
 static int open_generation(struct Generation *gen, const char *path, int flags,
                            const char *delta) {
   gen->handle = dlopen(path, flags);
@@ -91,13 +154,21 @@ int main(int argc, char **argv, char **environment) {
       !original.weight || !run_round(&round, &original, 0))
     return 92;
 
+  if (!born_after_load(round.provider, &original, NULL))
+    return 101;
+
   // Both files have the same SONAME. Keep both handles live over the rename
   // and alternate calls to distinguish library-local TLS from provider TLS.
   if (!open_generation(&updated, argv[2], flags, argv[6]) ||
       original.handle == updated.handle ||
       (updated.weight && !run_round(&round, &updated, 0)))
     return 93;
-  if (rename(argv[2], argv[1]) || !run_round(&round, &original, 1) ||
+  const struct Generation *next = updated.weight ? &updated : NULL;
+  if (!born_after_load(round.provider, &original, next))
+    return 102;
+  if (rename(argv[2], argv[1]) ||
+      !born_after_load(round.provider, &original, next) ||
+      !run_round(&round, &original, 1) ||
       (updated.weight && !run_round(&round, &updated, 1)) ||
       !run_round(&round, &original, 2))
     return 94;
@@ -112,6 +183,8 @@ int main(int argc, char **argv, char **environment) {
       (!run_round(&round, &updated, 0) || !run_round(&round, &updated, 1)))
     return 98;
 
+  if (!born_after_load(round.provider, updated.weight ? &updated : NULL, NULL))
+    return 103;
   const int missing_version = updated.weight == NULL;
   round.active = NULL;
   pthread_barrier_wait(&round.gate);
