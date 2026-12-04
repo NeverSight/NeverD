@@ -176,10 +176,29 @@ jobs:
         run: |
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          mkdir current-tools
-          for tool in clang ld.lld; do
-            cp -L "build-tools/bin/$tool$suffix" "current-tools/$tool$suffix"
-          done
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          import shutil
+          import subprocess
+
+          def resources(clang):
+              return Path(subprocess.check_output([str(clang), "-print-resource-dir"], text=True).strip())
+
+          source = Path("build-tools/bin").resolve()
+          prefix = Path("current-tools").resolve()
+          target = prefix / "bin"
+          target.mkdir(parents=True)
+          suffix = ".exe" if os.name == "nt" else ""
+          for name in ("clang", "ld.lld"):
+              shutil.copy2(source / (name + suffix), target / (name + suffix))
+          driver = "clang" + suffix
+          original = resources(source / driver) / "include"
+          copied = resources(target / driver) / "include"
+          assert copied.is_relative_to(prefix) and copied != original, copied
+          shutil.copytree(original, copied)
+          assert (copied / "stddef.h").is_file()
+          PY
           if [[ "$RUNNER_OS" == macOS ]]; then
             python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('r25-source/mac-fork-tools.tar.gz').read_bytes()).hexdigest() == 'aa81a683db104394aa793ff094ab8efc78eb2b9a67d176c42ea0c43cd8a7497e'"
             mkdir r25-tools
@@ -198,7 +217,7 @@ jobs:
           "$old_tools/ld.lld$suffix" --version | tee products/r25-linker.txt
           grep -F "$LLVM_FORK_URL a18ac53d7f062522d6667c2f6afc2236764e8c29" products/r25-clang.txt
           grep -F "$LLVM_FORK_URL a18ac53d7f062522d6667c2f6afc2236764e8c29" products/r25-linker.txt
-          args=(--neverd "build-check/bin/neverd$suffix" --original-tools "$old_tools" --tools current-tools)
+          args=(--neverd "build-check/bin/neverd$suffix" --original-tools "$old_tools" --tools current-tools/bin)
           root=products/from-r25
           python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs \
             --upgrade-isas classic micromips mips16 --root "$root-shared-relocs" "${args[@]}"
@@ -212,11 +231,16 @@ jobs:
           sys.path.insert(0, 'scripts')
           from check_mips_relink_dynamic import build, dynamic_profiles
           from check_mips_elf_relink import tools_in
-          def checksum(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          def checksum(p):
+              data = p.read_bytes()
+              if p.suffix == ".json":
+                  json.loads(data)
+                  data = data.replace(b"\r\n", b"\n")
+              return hashlib.sha256(data).hexdigest()
           assert checksum(Path('scripts/mips_relink_shared_library.py')) == '4512fe5d91592a8983fdd349e2551a59948947358e323ad9765a985eac63cf58'
           expected = {'r25/gc/r2-o32-be-mips16': 'b04da761ab96c7c33d36d4155d339c61d9d1832466b3b1e5be7db1e5bf55489d', 'r25/gc/r2-o32-le-mips16': '63ae1c90e0ef5e6b8b755b8aecb725701a5fcc50cf56ca82e4ee28702f5e8fc1', 'r25/keep/r2-o32-be-mips16': 'a0c1d22b80bd856e084ed15da9f7014fca56e5e19f35d66897882dfa8a91e71d', 'r25/keep/r2-o32-le-mips16': '567a09518cdd8fff61fee9cd24ec94898073b40f31550fd2816f38d605897004', 'r26/gc/r2-o32-be-mips16': 'bbeb58d49f9104cbd962e3f4d1c2a8af912ef2b8e6093963f1dfe4bffc131399', 'r26/gc/r2-o32-le-mips16': '0e7eaae128a3e4c037df5652a1453f12e01333f5425b55a445d8f8ecdc534c60', 'r26/keep/r2-o32-be-mips16': 'a699a8aeb68febe19c39ec0de52f60ba3881933c2787dbc2d7ad382a65bf589b', 'r26/keep/r2-o32-le-mips16': '2b63ea368cfe280f8f3e6bb679e74e6e64111e8a63b96519c1645e8ea001d9a8'}
           cli = Path('build-check/bin', 'neverd.exe' if os.name == 'nt' else 'neverd').resolve()
-          tools = tools_in(Path('current-tools').resolve())
+          tools = tools_in(Path('current-tools/bin').resolve())
           roots = Path('unwind-inputs').resolve()
           observed = {}
           for gc, flags in ((False, 'keep'), (True, 'gc')):
