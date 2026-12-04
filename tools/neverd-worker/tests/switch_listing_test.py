@@ -386,6 +386,49 @@ def reachable_breakpoint(worker):
             assert "switch (" in view["text"] and "case " in view["text"], view["text"]
 
 
+def multiple_guard_expressions(worker):
+    """Unrelated definitions searched by six guards do not grow their syntax."""
+    code = bytearray.fromhex("89c8")  # mov eax, ecx: the switch selector
+    defaults = []
+    for immediate in range(1, 7):
+        code += bytes.fromhex("4189d2")          # mov r10d, edx
+        code += bytes.fromhex("478d540a01") * 6  # lea r10d, [r10+r9+1]
+        code += bytes.fromhex("4183fa") + bytes([immediate]) + bytes.fromhex("0f84")
+        defaults.append(len(code))
+        code += bytes(4)
+    code += bytes.fromhex("4883f8060f87")       # cmp rax, 6; ja default
+    defaults.append(len(code))
+    code += bytes(4)
+    code += bytes.fromhex("4c8d05")             # lea r8, [rip+__ImageBase]
+    code += struct.pack("<i", -(0x1000 + len(code) + 4))
+    code += bytes.fromhex("418b8480")           # mov eax, [r8+rax*4+table]
+    displacement = len(code)
+    code += bytes(4) + bytes.fromhex("4c01c0ffe0")
+    cases = []
+    for value in range(7):
+        cases.append(0x1000 + len(code))
+        code += b"\xb8" + struct.pack("<I", 71 + value) + b"\xc3"
+    for at in defaults:
+        struct.pack_into("<i", code, at, len(code) - at - 4)
+    code += bytes.fromhex("31c0c3")
+    code += b"\x90" * (-len(code) % 4)
+    struct.pack_into("<I", code, displacement, 0x1000 + len(code))
+    code += struct.pack("<7I", *cases)
+    data = bytearray(fixture()[0])
+    assert len(code) <= 0x200
+    data[0x200:0x400] = code.ljust(0x200, b"\xcc")
+    struct.pack_into("<I", data, 0x98 + 112 + 3 * 8 + 4, 12)
+    struct.pack_into("<III", data, 0x600, 0x1000, 0x1000 + len(code), 0x3060)
+    with tempfile.TemporaryDirectory(prefix="neverd-guard-syntax-") as directory:
+        path = Path(directory) / "dispatch.dll"
+        path.write_bytes(data)
+        with Client(worker) as client:
+            ok(client, "open", {"path": str(path), "analysis": False})
+            page = ok(client, "decompile", {"address": hex(SWITCH), "representation": "c", "limit": 512})
+            assert "switch (" in page["text"] and "case 6:" in page["text"], page["text"]
+
+
 if __name__ == "__main__":
     run(sys.argv[1])
     reachable_breakpoint(sys.argv[1])
+    multiple_guard_expressions(sys.argv[1])

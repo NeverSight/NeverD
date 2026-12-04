@@ -12864,6 +12864,10 @@ convergence remain charged to the candidate account. A guard's register-identity
 checks share one index-predecessor inventory, and local span checks visit only
 the relevant instructions. Enumerating unrelated branches consumes inventory
 work rather than the separate guard-expression allowance.
+Looking for an operand's producer among the operations already collected in
+a guard block also uses the candidate inventory allowance. A structural index
+identity needs no producer search. Expression nodes and their queries still
+consume the shared guard-expression allowance.
 Its recognizers are const; each new
 recognizer invocation starts a fresh scope before any proposal is published.
 Exact ordered query fields, proof limits, output shape, function context and
