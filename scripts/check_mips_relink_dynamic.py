@@ -119,24 +119,26 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_r
             encode(dest / "hashes.json", hashes)
 
 
+def glibc_cpu(profile):
+    if profile.isa == "micromips":
+        if profile.abi == "o32":
+            return "microMIPS32R2-generic" if profile.release == 2 else "mips32r6-generic"
+        return f"microMIPS64R{profile.release}-linux-test"
+    if profile.release == 6:
+        return "mips32r6-generic" if profile.abi == "o32" else "I6400"
+    if profile.isa == "mips16":
+        return "74Kf"
+    return "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
+
+
 def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False, emit_relocs=False, library_upgrades=False):
     from elftools.elf.elffile import ELFFile
 
     libdir, loader = glibc_loader(profile)
     qemu = profile.qemu
-    if profile.isa == "micromips":
-        if micro_qemu_dir is not None:
-            qemu = micro_qemu_dir / qemu
-        if profile.abi == "o32":
-            cpu = "microMIPS32R2-generic" if profile.release == 2 else "mips32r6-generic"
-        else:
-            cpu = f"microMIPS64R{profile.release}-linux-test"
-    elif profile.release == 6:
-        cpu = "mips32r6-generic" if profile.abi == "o32" else "I6400"
-    elif profile.isa == "mips16":
-        cpu = "74Kf"
-    else:
-        cpu = "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
+    if profile.isa == "micromips" and micro_qemu_dir is not None:
+        qemu = micro_qemu_dir / qemu
+    cpu = glibc_cpu(profile)
     interpreter_path = directory / libdir / loader
     interpreter_path.chmod(interpreter_path.stat().st_mode | 0o111)
     results = execute_shared_library(qemu, cpu, directory, SHARED, loader, isa=profile.isa,

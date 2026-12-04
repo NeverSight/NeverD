@@ -191,7 +191,6 @@ jobs:
           PY
           live=()
           if [[ "$RUNNER_OS" == Linux ]]; then live+=(--live-programs); fi
-          python scripts/check_mips_relink_symbolic.py --tools build-tools/bin --neverd build-check/bin/neverd$suffix
           python scripts/check_mips_elf_relink.py qualify --root products "${live[@]}" \
             --neverd build-check/bin/neverd$suffix --mc build-tools/bin/llvm-mc$suffix \
             --llc build-tools/bin/llc$suffix --lld build-tools/bin/ld.lld$suffix \
@@ -232,6 +231,9 @@ jobs:
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
+          versioned_runtime=()
+          if [[ "$RUNNER_OS" == Linux ]]; then versioned_runtime+=(--execute-with-sysroots unwind-inputs); fi
+          python scripts/check_mips_relink_symbolic.py --tools build-tools/bin --neverd "build-check/bin/neverd$suffix" "${versioned_runtime[@]}"
           build_dynamic() {
             python scripts/check_mips_relink_dynamic.py build --all-micromips \
               --sysroots unwind-inputs --tools build-tools/bin --neverd "build-check/bin/neverd$suffix" "$@"

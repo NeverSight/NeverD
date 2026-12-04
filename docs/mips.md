@@ -452,8 +452,15 @@ matching ELF section headers.
 A shared library can export two versions of the same function or object.
 For example, `hook@MIPS_1` and `hook@@MIPS_2` are both available to
 `dlvsym`. The `@@` version is the one returned by `dlsym`. Both relink
-modes preserve that choice. Changing the default version of a function or
-data symbol fails the public-interface check and preserves the prior output.
+modes preserve that choice for functions, ordinary data and thread-local
+objects. Changing an export's default version or the size of an exported
+data or thread-local object fails the public-interface check and preserves
+the prior output.
+On classic MIPS Release 2, the qualifier runs a glibc consumer linked against
+the original library for all six ABI and byte-order combinations. Its main
+thread and a worker compare direct TLS references with `dlsym` and `dlvsym`,
+write distinct values and check that each thread retains its own values
+after both relink modes, with lazy and immediate binding.
 
 The interpreted-program qualifier links against glibc and a shared library
 that uses thread-local storage. It checks fixed-address executables and PIEs

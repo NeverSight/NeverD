@@ -2,10 +2,11 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 import tempfile
 
 from check_mips_elf_relink import MODES, c_target_flags, digest, run, tools_in
-from check_mips_relink_dynamic import SOURCES, dynamic_profiles
+from check_mips_relink_dynamic import SOURCES, dynamic_profiles, glibc_cpu, glibc_loader
 
 
 def patch_command(cli, work, old, new):
@@ -59,18 +60,49 @@ def check(profile, original_tools, update_tools, cli, work):
                 raise ValueError(f"{profile.name} failed {mode} relink replaced the previous output")
 
 
-def check_default_versions(profile, old, new, cli, work):
-    # Each alternative keeps both symbol names and both version definitions.
+def build_version_consumer(profile, old, sysroots, work):
+    libdir, loader = glibc_loader(profile)
+    sysroot = sysroots.resolve() / profile.linux_sysroot
+    runtime = work / "guest" / libdir
+    runtime.mkdir(parents=True)
+    for name in ("libc.so.6", loader):
+        shutil.copy2(sysroot / "dynamic" / name, runtime / name)
+    interpreter = runtime / loader
+    interpreter.chmod(interpreter.stat().st_mode | 0o111)
+    for source, obj in (("start.S", "start.o"), ("entry.c", "entry.o"), ("versioned_tls_client.c", "client.o")):
+        run([old.clang, *c_target_flags(profile), "-isystem", sysroot / "include", "-c", SOURCES / source,
+             "-o", obj], cwd=work)
+    run([old.lld, "-pie", "--dynamic-linker", f"/{libdir}/{loader}", "-rpath", f"/{libdir}",
+         "-e", "__start", "-o", "consumer", "start.o", "entry.o", "client.o", "original.so",
+         runtime / "libc.so.6", interpreter], cwd=work)
+
+
+def run_version_consumer(profile, library, expected, work):
+    libdir, _ = glibc_loader(profile)
+    root = work / "guest"
+    shutil.copyfile(library, root / libdir / "libdual.so.1")
+    for binding in (["-U", "LD_BIND_NOW"], ["-E", "LD_BIND_NOW=1"]):
+        run([profile.qemu, "-cpu", glibc_cpu(profile), "-L", root, *binding, work / "consumer"],
+            expected=expected, cwd=work)
+
+
+def check_default_versions(profile, old, new, cli, work, sysroots=None):
+    # Each alternative keeps the public names and both version definitions.
     for obj, tools, flags in (("base.o", old, ["-DDELTA=5"]), ("update.o", new, ["-DDELTA=9"]),
                               ("function.o", new, ["-DDELTA=9", "-DSWAP_FUNCTION"]),
-                              ("data.o", new, ["-DDELTA=9", "-DSWAP_DATA"])):
+                              ("data.o", new, ["-DDELTA=9", "-DSWAP_DATA"]),
+                              ("tls.o", new, ["-DDELTA=9", "-DSWAP_TLS"]),
+                              ("tls-size.o", new, ["-DDELTA=9", "-DGROW_TLS"])):
         run([tools.clang, *c_target_flags(profile), "-ffunction-sections", *flags,
              "-c", SOURCES / "versioned.c", "-o", obj], cwd=work)
-    versions = "VERSION { MIPS_1 { }; MIPS_2 { global: hook; bias; calc; local: *; } MIPS_1; }\n"
+    versions = "VERSION { MIPS_1 { }; MIPS_2 { global: hook; bias; counter; calc; local: *; } MIPS_1; }\n"
     for name, placement in (("base.ld", ".calc.base"), ("moved.ld", ".calc.update ALIGN(4096) + 16384")):
         (work / name).write_text(versions + f"SECTIONS {{ {placement} : {{ *(.text.calc) }} }} INSERT AFTER .text;\n")
     options = ["-shared", "--soname=libdual.so.1"]
     run([old.lld, *options, "-T", "base.ld", "-o", "original.so", "base.o"], cwd=work)
+    if sysroots:
+        build_version_consumer(profile, old, sysroots, work)
+        run_version_consumer(profile, work / "original.so", 6, work)
     manifest = dict(shared=True, objects=["base.o"], original="base.o", function="calc",
                     layout="base.ld", sectionLayout="moved.ld", section=".calc.update")
     patch = patch_command(cli, work, old, new)
@@ -78,12 +110,14 @@ def check_default_versions(profile, old, new, cli, work):
     for mode in MODES:
         layout = "moved.ld" if mode == "section" else "base.ld"
         run([new.lld, *options, "-T", layout, "-o", "reference.so", "update.o"], cwd=work)
-        for obj in ("update.o", "function.o", "data.o"):
+        for obj in ("update.o", "function.o", "data.o", "tls.o", "tls-size.o"):
             (work / "build.json").write_text(json.dumps({**manifest, "replacement": obj}))
             error = None if obj == "update.o" else "relink changed shared library exports or symbol versions"
             run([*patch, "--mode=" + mode], cwd=work, error=error)
             if target.read_bytes() != (work / "reference.so").read_bytes():
                 raise ValueError(f"{profile.name} {mode} {obj} did not retain the version-compatible output")
+        if sysroots:
+            run_version_consumer(profile, target, 10, work)
 
 
 def main():
@@ -91,6 +125,8 @@ def main():
     parser.add_argument("--neverd", required=True, type=Path)
     parser.add_argument("--tools", required=True, type=Path)
     parser.add_argument("--original-tools", type=Path)
+    parser.add_argument("--execute-with-sysroots", type=Path, metavar="DIR",
+                        help="run the versioned TLS consumer under Linux-user QEMU with these glibc sysroots")
     args = parser.parse_args()
     old = tools_in((args.original_tools or args.tools).resolve())
     new = tools_in(args.tools.resolve())
@@ -98,8 +134,8 @@ def main():
         if profile.isa == "classic":
             with tempfile.TemporaryDirectory(prefix=name + "-binding-") as temp:
                 check(profile, old, new, args.neverd.resolve(), Path(temp))
-                check_default_versions(profile, old, new, args.neverd.resolve(), Path(temp))
-            print(f"{name}: five shared-library binding policies passed, including both default-version controls")
+                check_default_versions(profile, old, new, args.neverd.resolve(), Path(temp), args.execute_with_sysroots)
+            print(f"{name}: shared-library binding, default-version and TLS size checks passed")
 
 
 if __name__ == "__main__":
