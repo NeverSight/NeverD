@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -17,6 +18,45 @@ SECOND_WEIGHT_DELTA = 17
 def weight_deltas(isa):
     # The microMIPS instruction for +5 is shorter than the one for +9.
     return (9, 13) if isa == "micromips" else (5, 9)
+
+
+def check_original_mips16_linker(cli, work, original, manifest, link):
+    """Try the newer compiler's TLS objects with the linker that built the original DSO."""
+    path = work / "original-linker.json"
+    reference = work / "original-linker-reference.so"
+    target = work / "original-linker-update.so"
+    deps = manifest["objects"][1:]
+    patch = [cli, "patch", original, f"--relink={path}", f"--linker-path={link[0]}", "-o", target]
+
+    encode(path, {**manifest, "replacement": "weight-new-ie.o"})
+    for mode in MODES:
+        layout = manifest["sectionLayout" if mode == "section" else "layout"]
+        run([*link, "-T", layout, "-o", reference, "weight-new-ie.o", *deps], cwd=work)
+        run([*patch, f"--mode={mode}"], cwd=work)
+        if digest(target) != digest(reference):
+            raise ValueError(f"{mode} initial-exec update differs from the original linker")
+
+    encode(path, manifest)
+    probe = subprocess.run([*link, "-T", manifest["sectionLayout"], "-o", reference,
+                            manifest["replacement"], *deps], cwd=work, capture_output=True, text=True, timeout=60)
+    if probe.returncode == 0:
+        run([*patch, "--mode=section"], cwd=work)
+        if digest(target) != digest(reference):
+            raise ValueError("dynamic TLS update differs from the original linker")
+        return
+
+    # MIPS16 TLS GD, LDM, DTPREL_HI16 and DTPREL_LO16 in the same valid object.
+    missing = {"106", "107", "108", "109"}
+    diagnostic = r"unknown relocation \((\d+)\)"
+    if set(re.findall(diagnostic, probe.stderr)) != missing:
+        raise ValueError(f"unexpected original linker error: {probe.stderr}")
+    previous = digest(target)
+    for mode in MODES:
+        result = subprocess.run([*patch, f"--mode={mode}"], cwd=work, capture_output=True, text=True, timeout=60)
+        if result.returncode == 0 or set(re.findall(diagnostic, result.stderr)) != missing:
+            raise ValueError(f"{mode} did not report the original linker's missing TLS relocations: {result.stderr}")
+        if digest(target) != previous:
+            raise ValueError(f"{mode} replaced the previous initial-exec library after the linker failed")
 
 
 def build_shared_library(compiler, linker, cli, work, directory, source, soname, libdir, loader,
@@ -120,6 +160,8 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                          *original_driver, f"--linker-path={update_link[0]}", "-o", target]
                 check_linux_page_updates(patch, path, {**manifest, "replacement": replacement}, target, digest(direct))
         hashes[case] = digest(target)
+    if migrate_tls:
+        check_original_mips16_linker(cli, work, original, manifest, link)
     if update_tools:
         # The first update is now the input ELF. Replay its object and layout
         # with the current linker before installing the third function body.

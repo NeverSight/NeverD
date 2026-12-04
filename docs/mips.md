@@ -598,6 +598,14 @@ library, the 34-byte entry moved by 108 bytes in both byte orders. The
 range change and preserved the previous output. Keeping the original TLS
 model allowed an `inplace` update of the same entry.
 
+The published r25 LLD can link an initial-exec MIPS16 object produced by the
+r26 candidate compiler in either mode. The library's general-dynamic and
+local-dynamic TLS accesses use four relocations that r25 LLD reports as
+unknown (106–109). Both modes
+preserve the previous file when this link fails. To update an r25 original
+with these objects, use r25 for `--original-linker-path` and the r26 fork
+linker for `--linker-path`. [MIPS16 TLS relocation support](https://github.com/NeverSight/llvm-project/pull/40).
+
 ```sh
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=inplace -o app.inplace
