@@ -1,0 +1,165 @@
+{
+  "suite": "Write permissions of a versioned data export after source-backed section and inplace relinks",
+  "production": {
+    "revision": "08703c6132a459f43e369a2bf21a52cddf82b36f",
+    "release_cli_sha256": "65b3da9ef800e47573e46a288ae3e49df74e92cd188288ca663d6a4ab71b4444",
+    "release_library_sha256": "eb7a4e356eca96a81965d2a442d3266fe495de3bf10229d10f03fdf55778cdf2"
+  },
+  "toolchains": {
+    "r25": {
+      "revision": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+      "clang_sha256": "827466320d54657235b6354268def8cf9e928fd297b8d7a7c2e3a770036323d4",
+      "ld_lld_sha256": "26f0332fc7dc16c34e158252b94be2d8c82dccb598089f39ef2257bb9683a60e"
+    },
+    "r26": {
+      "revision": "57b005c9e6d71aaa757007f17d2c079dae269838",
+      "clang_sha256": "0de9e65a01da2e9ecebe1bafb7a4ab74f20d1a24ba8dd397dd001a2d7f93e284",
+      "ld_lld_sha256": "a78af0ce9d98b5d2bd90295337a2e8dbe80d7f1addc1d316f2263f941ca88a76"
+    }
+  },
+  "fixture_sha256": {
+    "scripts/check_mips_relink_symbolic.py": "1e61ed264e392459d2a4f7b314cee4ea480373d60fea7ab1a0ab1f9ec9e47229",
+    "scripts/fixtures/mips_relink/dynamic/export_pages.c": "cd9f9bd0d89c31479810e12b6396d3f46248923acb904986f3d982e7224729d2",
+    "scripts/fixtures/mips_relink/dynamic/export_pages.ld.in": "24518b89a6467af5fc056c33e2852ee8be38ae5f4e6ab878a3951e98a5bf4c68",
+    "scripts/fixtures/mips_relink/dynamic/export_pages_client.c": "b17bee680e953ced03d8a860f0ba3c190bef7626d2413b6f6e69c6715dda9b47"
+  },
+  "profiles": [
+    "r2-n32-be",
+    "r2-n32-le",
+    "r2-n64-be",
+    "r2-n64-le",
+    "r2-o32-be",
+    "r2-o32-le"
+  ],
+  "public_qualifier": {
+    "original_to_update": [
+      "r25-r25",
+      "r25-r26",
+      "r26-r26",
+      "r26-r25"
+    ],
+    "target_page_bytes": 4096,
+    "per_tool_pair": {
+      "exported_data_executions": 72,
+      "tls_executions": 48,
+      "guest_page_queries": 6
+    },
+    "modes": [
+      "original",
+      "section",
+      "inplace"
+    ],
+    "bindings": [
+      "lazy",
+      "immediate"
+    ],
+    "first_and_last_byte": [
+      0,
+      64
+    ]
+  },
+  "page_decisions": {
+    "original_to_update": [
+      "r25-r25",
+      "r25-r26",
+      "r26-r26"
+    ],
+    "cli_calls": 396,
+    "same_elf_layout_decisions": 180,
+    "same_elf_section_write_losses": 18,
+    "target_page_bytes": [
+      4096,
+      8192,
+      16384,
+      32768,
+      65536
+    ],
+    "regression": "On all six targets the earlier CLI published the incompatible section update for 16 KiB. The fixed CLI preserved the original. Both CLIs published the fitting inplace update."
+  },
+  "full_system": {
+    "linux": "6.1.128",
+    "original_to_update": "r25-r26",
+    "image_identity": "Each ABI and byte order used the same original, section and inplace ELF and the original toolchain's consumer at each supported guest page size.",
+    "bindings": [
+      "lazy",
+      "immediate"
+    ],
+    "guest_processes": 288,
+    "exit_counts": {
+      "6": 96,
+      "10": 168,
+      "81": 24
+    },
+    "exit_meanings": {
+      "6": "Original value and both endpoint initializers verified, one endpoint write read back",
+      "10": "Updated function result and both endpoint initializers verified, one endpoint write read back",
+      "81": "SIGSEGV with SEGV_ACCERR at precisely the selected endpoint of the incompatible section update"
+    },
+    "boots": [
+      {
+        "machine": "malta",
+        "page_bytes": 16384,
+        "byte_order": "be",
+        "kernel_sha256": "2f345600f552825bbb760946a897db54455114e22bd4d70788f8cbbcd475fe83",
+        "console_sha256": "6a7021dccc04c61df153ac9a378848ba268b49e4716a075a3c21a912abf1f63b",
+        "processes": 36
+      },
+      {
+        "machine": "malta",
+        "page_bytes": 16384,
+        "byte_order": "le",
+        "kernel_sha256": "42c4b152c0fc3c2b2c36c557d7cc8dcbf411682c09f303a6936c13dc0f3f392e",
+        "console_sha256": "0ee334fe7ab1ebb15a5b87849ca4a53bbf9f0ff3684f5e87615a3ce39462f5e1",
+        "processes": 36
+      },
+      {
+        "machine": "malta",
+        "page_bytes": 4096,
+        "byte_order": "be",
+        "kernel_sha256": "5f72a7ba0ab53e8e3667eba456f90ac29de8fd8920937008264ec3f6899e8c15",
+        "console_sha256": "e70a3b58b20e1fa2d17c1f2f08d532d2972915a76b4ef776c538c6aaff572a27",
+        "processes": 36
+      },
+      {
+        "machine": "malta",
+        "page_bytes": 4096,
+        "byte_order": "le",
+        "kernel_sha256": "98413412a2a9476ad2645b49b3ea79bc906c32d066f488fb0196c923a33d4b4c",
+        "console_sha256": "c36c0cadee66ba1ffb873704226f7c0c628a3ffa9ef9ed7ec5f7fa91625775bd",
+        "processes": 36
+      },
+      {
+        "machine": "malta",
+        "page_bytes": 65536,
+        "byte_order": "be",
+        "kernel_sha256": "2547c9143a9925db3a277246a592bf7dcba6927de45cbfdba382980fe03d35f5",
+        "console_sha256": "dac31051e5622d753b08bd8672289a88c01070455d22fd07cf2b34093d22d680",
+        "processes": 36
+      },
+      {
+        "machine": "malta",
+        "page_bytes": 65536,
+        "byte_order": "le",
+        "kernel_sha256": "8fc860f58a9e86fe334b52cf62087187ba84ec1680b33d85c25fe3adc5202087",
+        "console_sha256": "c432c34efd7f9a306088863e3be8ce6ae8db2072f819a064ddd4358cd617ce75",
+        "processes": 36
+      },
+      {
+        "machine": "octeon",
+        "page_bytes": 32768,
+        "byte_order": "be",
+        "kernel_sha256": "241904dcf3d7ef2e4d351be7c82c714dc59166490e4e8a5d8ebd912ea6f0da1d",
+        "console_sha256": "8441995657b1c263e02d80fdab9377d478b2f453fb2ba0b2faecb0191c57139a",
+        "processes": 36
+      },
+      {
+        "machine": "octeon",
+        "page_bytes": 8192,
+        "byte_order": "be",
+        "kernel_sha256": "a062a19e69e2bc095264e20dcecc98acb91dc2588559384ffb9c41b9fb48e419",
+        "console_sha256": "af4f1d1838e956aba64d228fc79b776137a453138a429cd5a034dd5a8b665cd4",
+        "processes": 36
+      }
+    ]
+  }
+}

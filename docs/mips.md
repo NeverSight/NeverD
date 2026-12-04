@@ -462,6 +462,12 @@ when the object moves, including zero-filled storage. Moving them into a
 read-only load segment or the declared GNU RELRO range rejects the update.
 With `linuxPageSize`, the check also accounts for the pages that glibc protects
 after relocation at startup or at the first `dlopen`.
+With `--execute-with-sysroots`, the symbolic qualifier reads the guest's
+`AT_PAGESZ` and writes the first and last bytes of a versioned export with
+both lazy and immediate binding. On a 16 KiB guest it also opens the
+independently linked, incompatible library and checks that Linux reports
+`SEGV_ACCERR` at the requested byte. The [RELRO page qualification](evidence/mips-export-relro-pages.json)
+records the toolchain pairs, kernel builds, and observed exits.
 
 For an exported TLS symbol, NeverD checks the alignment that its original
 section and TLS segment guarantee at startup and on dynamic allocation.

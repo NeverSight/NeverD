@@ -61,7 +61,7 @@ def check(profile, original_tools, update_tools, cli, work):
                 raise ValueError(f"{profile.name} failed {mode} relink replaced the previous output")
 
 
-def build_version_consumer(profile, old, sysroots, work):
+def build_version_consumer(profile, old, sysroots, work, *, source="versioned_tls_client.c", libraries=("original.so",)):
     libdir, loader = glibc_loader(profile)
     sysroot = sysroots.resolve() / profile.linux_sysroot
     runtime = work / "guest" / libdir
@@ -70,21 +70,26 @@ def build_version_consumer(profile, old, sysroots, work):
         shutil.copy2(sysroot / "dynamic" / name, runtime / name)
     interpreter = runtime / loader
     interpreter.chmod(interpreter.stat().st_mode | 0o111)
-    for source, obj in (("start.S", "start.o"), ("entry.c", "entry.o"), ("versioned_tls_client.c", "client.o")):
-        run([old.clang, *c_target_flags(profile), "-isystem", sysroot / "include", "-c", SOURCES / source,
+    for src, obj in (("start.S", "start.o"), ("entry.c", "entry.o"), (source, "client.o")):
+        run([old.clang, *c_target_flags(profile), "-isystem", sysroot / "include", "-c", SOURCES / src,
              "-o", obj], cwd=work)
     run([old.lld, "-pie", "--dynamic-linker", f"/{libdir}/{loader}", "-rpath", f"/{libdir}",
-         "-e", "__start", "-o", "consumer", "start.o", "entry.o", "client.o", "original.so",
+         "-e", "__start", "-o", "consumer", "start.o", "entry.o", "client.o", *libraries,
          runtime / "libc.so.6", interpreter], cwd=work)
 
 
-def run_version_consumer(profile, library, expected, work):
+def run_version_consumer(profile, library, expected, work, *args):
     libdir, _ = glibc_loader(profile)
     root = work / "guest"
     shutil.copyfile(library, root / libdir / "libdual.so.1")
     for binding in (["-U", "LD_BIND_NOW"], ["-E", "LD_BIND_NOW=1"]):
-        run([profile.qemu, "-cpu", glibc_cpu(profile), "-L", root, *binding, work / "consumer"],
+        run([profile.qemu, "-cpu", glibc_cpu(profile), "-L", root, *binding, work / "consumer", *args],
             expected=expected, cwd=work)
+
+
+def run_export_consumer(profile, library, expected, page, work):
+    for byte in ("first", "last"):
+        run_version_consumer(profile, library, expected, work, "libdual.so.1", byte, str(page))
 
 
 def check_versioned_tls_storage(readobj, library, alignment=64):
@@ -198,7 +203,7 @@ def protected_payload_bytes(reader, library, page_size=4096):
     return max(0, min(end, last) - max(value, first))
 
 
-def check_export_write_pages(profile, old, new, cli, work):
+def check_export_write_pages(profile, old, new, cli, work, sysroots=None):
     work.mkdir()
     layout = (SOURCES / "export_pages.ld.in").read_text()
     for name, section in (("base.ld", ".calc.base"), ("moved.ld", ".calc.update ALIGN(4096) + 16384")):
@@ -244,13 +249,22 @@ def check_export_write_pages(profile, old, new, cli, work):
     run([old.lld, *options, "base.ld", "-o", "original.so", original], cwd=work)
     if protected_payload_bytes(new.readobj, work / "original.so", 16384) != 0:
         raise ValueError(f"{profile.name} original payload is not writable on a 16 KiB page")
+    pages = (4096, 8192, 16384, 32768, 65536)
+    runtime_page = None
+    if sysroots:
+        build_version_consumer(profile, old, sysroots, work, source="export_pages_client.c", libraries=())
+        runtime_page = int(subprocess.check_output([profile.qemu, "-cpu", glibc_cpu(profile), "-L", work / "guest",
+                                                    work / "consumer"], text=True, cwd=work, timeout=60))
+        if runtime_page not in pages:
+            raise ValueError(f"{profile.name} unexpected guest page size {runtime_page}")
+        run_export_consumer(profile, work / "original.so", 6, runtime_page, work)
     for mode, script, obj in (("section", "moved.ld", "middle.o"),
                               ("inplace", "base.ld", "writable-update.o")):
         run([new.lld, *options, script, "-o", reference, obj], cwd=work)
         if protected_payload_bytes(new.readobj, reference, 16384) != (65 if mode == "section" else 0):
             raise ValueError(f"{profile.name} unexpected 16 KiB RELRO coverage for {mode}")
         linked = reference.read_bytes()
-        for page in (4096, 8192, 16384, 32768, 65536):
+        for page in pages:
             (work / "build.json").write_text(json.dumps({**manifest, "objects": [original], "original": original,
                                                          "replacement": obj, "linuxPageSize": page}))
             loses_writes = mode == "section" and page == 16384
@@ -261,6 +275,10 @@ def check_export_write_pages(profile, old, new, cli, work):
             run([*patch_command(cli, work, old, new), "--mode=" + mode], cwd=work, error=error)
             if output.read_bytes() != expected:
                 raise ValueError(f"{profile.name} {mode} produced the wrong file for page size {page}")
+            if page == runtime_page:
+                run_export_consumer(profile, output, 6 if loses_writes else 10, page, work)
+                if loses_writes:
+                    run_export_consumer(profile, reference, 81, page, work)
 
 
 def main():
@@ -269,7 +287,7 @@ def main():
     parser.add_argument("--tools", required=True, type=Path)
     parser.add_argument("--original-tools", type=Path)
     parser.add_argument("--execute-with-sysroots", type=Path, metavar="DIR",
-                        help="run the versioned TLS consumer under Linux-user QEMU with these glibc sysroots")
+                        help="run the versioned TLS and exported-data consumers under Linux-user QEMU with these glibc sysroots")
     args = parser.parse_args()
     old = tools_in((args.original_tools or args.tools).resolve())
     new = tools_in(args.tools.resolve())
@@ -278,7 +296,8 @@ def main():
             with tempfile.TemporaryDirectory(prefix=name + "-binding-") as temp:
                 check(profile, old, new, args.neverd.resolve(), Path(temp))
                 check_default_versions(profile, old, new, args.neverd.resolve(), Path(temp), args.execute_with_sysroots)
-                check_export_write_pages(profile, old, new, args.neverd.resolve(), Path(temp) / "write-pages")
+                check_export_write_pages(profile, old, new, args.neverd.resolve(), Path(temp) / "write-pages",
+                                         args.execute_with_sysroots)
             print(f"{name}: shared-library binding, versions, data write permissions and TLS checks passed")
 
 
