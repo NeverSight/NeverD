@@ -2895,12 +2895,13 @@ private slots:
         QVERIFY(activateTestWindow(palette));
         QTRY_COMPARE(QGuiApplication::focusWindow(), palette->windowHandle());
       }
-      auto *input = palette->findChild<QLineEdit *>();
+      QPointer<QLineEdit> input = palette->findChild<QLineEdit *>();
       QVERIFY(input);
-      QTRY_VERIFY(input->hasFocus());
+      QTRY_VERIFY(input && input->hasFocus());
       QVERIFY(QGuiApplication::focusWindow());
       QTest::keyClick(QGuiApplication::focusWindow(), 'a');
-      QTRY_COMPARE(input->text(), QStringLiteral("a"));
+      QTRY_VERIFY2(input && input->text() == QStringLiteral("a"),
+                   "The command palette must stay open and receive the key");
       input->setText(bench.action(ActionId::JumpAnywhere)->text().remove('&'));
       QSignalSpy operand(bench.action(ActionId::JumpOperand),
                          &QAction::triggered);
