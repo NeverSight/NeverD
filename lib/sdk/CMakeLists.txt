@@ -208,7 +208,6 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     target_link_libraries(neverd_shared PRIVATE ${_neverd_python_host})
     target_compile_definitions(neverd_shared PRIVATE
         NEVERD_ENABLE_PYTHON_PLUGINS=1
-        NEVERD_PYTHON_SDK_SOURCE_DIR="${CMAKE_SOURCE_DIR}/pluginsdk/python"
         NEVERD_PYTHON_SDK_VERSION="${PROJECT_VERSION}")
 endif()
 
@@ -550,7 +549,7 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/external_bytecode.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/minimal.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/semantic_optimizer.py")
-  add_custom_command(TARGET neverd_shared POST_BUILD
+  add_custom_target(neverd-python-plugin-sdk
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${NEVERD_STAGED_SDK_DIRECTORY}/python"
     COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -567,4 +566,5 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
         ${NEVERD_PYTHON_SDK_EXAMPLE_FILES}
         "${NEVERD_STAGED_SDK_DIRECTORY}/python/examples"
     COMMENT "Copying Python plugin SDK next to libneverd")
+  add_dependencies(neverd_shared neverd-python-plugin-sdk)
 endif()

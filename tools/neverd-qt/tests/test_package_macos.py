@@ -189,9 +189,28 @@ class AgentBundleInputsTests(unittest.TestCase):
             cache.write_text("CMAKE_PROJECT_NAME:STATIC=NeverD\nNEVERD_AGENT_ENABLED:INTERNAL=ON\n",
                              encoding="utf-8")
             self.assertEqual(PACKAGE.agent_inputs(build, bundle)[1][1], joint_manifest)
+            bundled = build / "bin/neverd-qt.app/Contents/PlugIns/neverd-agent-ui/plugin.json"
+            bundled.parent.mkdir(parents=True)
+            bundled.write_bytes(joint_manifest.read_bytes())
+            self.assertEqual(PACKAGE.agent_inputs(build, bundle)[1][1], bundled)
 
 
 class FrameworkDeploymentTests(unittest.TestCase):
+    def test_public_command_and_gui_resolve_from_their_own_executable_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory).resolve()
+            app = prefix / "NeverD Agent.app"
+            framework = app / "Contents/Frameworks/libtest.dylib"
+            framework.parent.mkdir(parents=True)
+            framework.touch()
+            public = prefix / "bin/neverd-agent"
+            public.parent.mkdir()
+            gui = app / "Contents/MacOS/NeverD Agent"
+            gui.parent.mkdir()
+            self.assertEqual(PACKAGE.resolve_embedded(
+                "@executable_path/../NeverD Agent.app/Contents/Frameworks/libtest.dylib", public, app), framework)
+            self.assertEqual(PACKAGE.resolve_embedded("@executable_path/../Frameworks/libtest.dylib", gui, app), framework)
+
     def test_version_only_framework_gets_relative_bundle_links(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root).resolve()
