@@ -56,7 +56,7 @@ RegistrationStateSolver::RegistrationStateSolver(
                             (JumpRuntime->Interlocked || JumpRuntime->Sleep)),
       CheckRuntimeObjects(KnownCxx && CheckCalls),
       CheckCleanups(KnownCxx && Cleanups != nullptr),
-      InvalidBlocks(Function.Blocks.size()), States(Function.Blocks.size()),
+      BlockValidations(Function.Blocks.size()), States(Function.Blocks.size()),
       CompleteCalls(CheckCalls), CompleteCleanups(CheckCleanups),
       CompleteCatchObjects(CheckRuntimeObjects),
       CompleteRuntimeObjects(CheckRuntimeObjects) {}
@@ -91,13 +91,17 @@ RegistrationStateAnalysis RegistrationStateSolver::run(size_t InitialWork) {
   seedEntries();
   if (stopRefusedConditional())
     return std::move(Result);
-  while ((!Work.empty() || !PendingSEHFrames.empty()) && !Exhausted) {
-    if (Work.empty()) {
+  while (
+      (!Work.empty() || !PendingSEHFrames.empty() || UnknownSEHFramePending) &&
+      !Exhausted) {
+    // A changed unknown origin reaches every SEH root. Let pending callbacks
+    // see its joined parent frame before they traverse their shared tails.
+    if (Work.empty() || UnknownSEHFramePending) {
       flushSEHScopes();
       continue;
     }
-    const auto [Priority, I, Activation] = *Work.begin();
-    Work.erase(Work.begin());
+    auto Item = Work.extract(Work.begin());
+    const auto &[Priority, I, Activation] = Item.value();
     auto &State = States[I].at(Activation);
     // Transfers can merge back into this node. Keep the input snapshot stable
     // while ordinary and exceptional successors update their own activations.
@@ -266,7 +270,7 @@ bool RegistrationStateSolver::initialize() {
     if (!ValidImmediate || Store.EndVA != Block.EndAddr ||
         Boundary == Block.InstructionBoundaries.end() ||
         !Stores.emplace(Store.StoreVA, Store).second)
-      InvalidBlocks[I] = true;
+      BlockValidations[I].Invalid = true;
   }
   bool HasInstallBoundary = false;
   for (const LowBlock &Block : Function.Blocks)

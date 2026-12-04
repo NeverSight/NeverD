@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Batches equal source snapshots at ordinary fixed-point boundaries.
+/// Schedules exceptional roots as their reaching frame facts change.
 
 #include "RegistrationStateSolver.h"
 
@@ -53,8 +53,8 @@ void RegistrationStateSolver::queueSEHScopes(const Domain &Before,
                    DispatchedSEHFrames[*UnknownSEHFrameWithoutCaptures].Source,
                    Snapshot))
       return;
-    if (charge(1 + 2 * std::bit_width(PendingSEHFrames.size() + 1)))
-      PendingSEHFrames.insert(*UnknownSEHFrameWithoutCaptures);
+    if (charge(1))
+      UnknownSEHFramePending = true;
     return;
   }
   if (!charge(Snapshot.snapshotWork() + 1 +
@@ -99,9 +99,14 @@ void RegistrationStateSolver::queueSEHScopes(const Domain &Before,
 }
 
 void RegistrationStateSolver::flushSEHScopes() {
-  // Ordinary propagation is quiescent. Collecting its complete contributions
-  // before creating exceptional roots avoids repeatedly copying one frame
-  // for every enclosing level. Those new roots resume the same fixed point.
+  if (UnknownSEHFramePending) {
+    if (!charge(1))
+      return;
+    UnknownSEHFramePending = false;
+    const auto &Memo = DispatchedSEHFrames[*UnknownSEHFrameWithoutCaptures];
+    dispatchSEHScopes(Memo.Source, Memo.Invalid, AllLevels);
+  }
+  // Exact origins share their pending levels until the next dispatch.
   while (!PendingSEHFrames.empty() && !Exhausted) {
     if (!charge(1))
       return;

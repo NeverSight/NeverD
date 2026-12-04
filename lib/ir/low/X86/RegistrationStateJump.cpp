@@ -18,7 +18,8 @@ namespace neverd::registration_state {
 
 void RegistrationStateSolver::invalidateJumpRuntimeBindings(
     Domain &State, const FrameValue &Address, uint64_t Width) {
-  if ((!JumpRuntime && LocalUnwindImportSlots.empty()) || Address.Offset ||
+  if ((!State.JumpBindingsIntact && State.JumpCaptures.empty()) ||
+      (!JumpRuntime && LocalUnwindImportSlots.empty()) || Address.Offset ||
       Address.EntryOffset || Address.CallbackAddress)
     return;
   if (!charge((JumpRuntime ? JumpRuntime->ImportSlots.size() : 0) +
@@ -42,7 +43,7 @@ void RegistrationStateSolver::invalidateJumpRuntimeBindings(
 void RegistrationStateSolver::invalidateJumpCaptures(Domain &State,
                                                      const FrameValue &Address,
                                                      uint16_t Width) {
-  if (!charge(State.JumpCaptures.size() + 1))
+  if (State.JumpCaptures.empty() || !charge(State.JumpCaptures.size() + 1))
     return;
   if (!Address.Offset) {
     if (Address.MayBeFrame && !Address.CallbackAddress &&
