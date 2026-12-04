@@ -1376,9 +1376,13 @@ remains the default for r19 and r20 inputs.
   and its addend. Source conversion preserves both the GOT and function
   identities. Other packed operations and packed runtime relocations are
   refused. Runtime relocation tables are read from
-  `PT_DYNAMIC`, including when a section table is present. Unimplemented
-  relocations (including REL32/32/64 runtime fixups) and imported data/TLS GOT
-  bindings fail explicitly. Admitted scalar COPY objects remain external
+  `PT_DYNAMIC`, including when a section table is present. A primary GOT cell
+  for an undefined, default-visible global or weak `STT_OBJECT` binds the
+  external object's address. A missing weak definition can resolve to zero.
+  Whole-file relinking supports these imports in both layouts. TLS symbols
+  in the primary GOT and unimplemented relocations (including symbolic
+  REL32/32/64 runtime fixups) fail explicitly. Admitted scalar COPY objects
+  remain external
   dependencies in generated C; their file bytes are not runtime initializers.
   Known libc objects retain their external header declarations. HighC rejects
   partial/overlapping access or indexed byte backings for other COPY objects

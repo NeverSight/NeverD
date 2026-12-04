@@ -16,7 +16,7 @@ namespace neverd {
 struct BinaryImage;
 struct Import;
 
-/// A dynamic relocation binds this pointer slot to a symbol's address.
+/// The loader binds this pointer slot to a symbol's address.
 /// Unknown (STT_NOTYPE) symbols remain untyped; TLS and callable resolvers
 /// cannot be treated as ordinary object addresses.
 struct DataSymbolBinding {
@@ -28,9 +28,8 @@ struct DataSymbolBinding {
   bool operator==(const DataSymbolBinding &) const = default;
 };
 
-/// Builds a snapshot from exact relocation symbol records, independent of
-/// section names and symbol-name searches: a linked ELF image's data slot
-/// relocations, or the GOT cells ObjectExterns gives a relocatable object's
+/// Builds a snapshot from linked ELF data relocations, implicit MIPS GOT
+/// bindings, or the GOT cells ObjectExterns gives a relocatable object's
 /// undefined data symbols. Conflicting bindings fail clearly.
 std::map<va_t, DataSymbolBinding>
 collectDataSymbolBindings(const BinaryImage &Image);

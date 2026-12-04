@@ -50,6 +50,13 @@ collectDataSymbolBindings(const BinaryImage &Image) {
   }
   if (!Image.isELF())
     return Bindings;
+  if (Image.MIPS)
+    for (const auto &Import : Image.MIPS->GOTDataImports) {
+      auto &Binding = Bindings[Import.Slot];
+      Binding.Name = Import.Name;
+      Binding.Weak = Import.Weak;
+      Binding.Immutable = immutableSlot(Image, Import.Slot);
+    }
   for (const auto &Relocation : Image.Relocations) {
     if (!isDataSlot(Image.Arch, Relocation.Type) || !Relocation.ELF ||
         !Relocation.ELF->Symbol)
