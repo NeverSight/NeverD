@@ -58,8 +58,12 @@ collectDataSymbolBindings(const BinaryImage &Image) {
       Binding.Immutable = immutableSlot(Image, Import.Slot);
     }
   for (const auto &Relocation : Image.Relocations) {
-    if (!isDataSlot(Image.Arch, Relocation.Type) || !Relocation.ELF ||
-        !Relocation.ELF->Symbol)
+    if (!Relocation.ELF || !Relocation.ELF->Symbol)
+      continue;
+    const bool MIPSObject =
+        Image.MIPS && elf_loader::isMIPSRuntimeObjectPointer(
+                          Relocation, Image.getPointerSize());
+    if (!MIPSObject && !isDataSlot(Image.Arch, Relocation.Type))
       continue;
     const auto &Symbol = *Relocation.ELF->Symbol;
     if (!Symbol.Name || Symbol.Name->empty() ||
@@ -79,11 +83,13 @@ collectDataSymbolBindings(const BinaryImage &Image) {
     }
     // GLOB_DAT ignores the encoded slot for REL on x86 and ARM. AArch64
     // uses an explicit RELA addend; never borrow already relocated bytes.
-    const auto UsesAddend =
-        elf_loader::symbolRelocationValue(Image.Arch, Relocation.Type, 0, 1);
-    if (!UsesAddend)
+    if (MIPSObject)
+      Binding.Addend = Relocation.Addend;
+    else if (const auto UsesAddend = elf_loader::symbolRelocationValue(
+                 Image.Arch, Relocation.Type, 0, 1);
+             !UsesAddend)
       throw std::invalid_argument("data relocation has no symbol-value policy");
-    if (*UsesAddend != 0) {
+    else if (*UsesAddend != 0) {
       if (!Relocation.HasExplicitAddend)
         continue;
       Binding.Addend = Relocation.Addend;

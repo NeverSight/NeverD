@@ -3,6 +3,8 @@
 extern int calc(int);
 extern int shared_weight(int);
 
+static FILE **volatile output_stream = &stdout;
+
 #ifdef WITH_IMPORTED_TLS
 // glibc pthread_t is unsigned long on all three MIPS ABIs.
 extern int pthread_create(unsigned long *, const void *, void *(*)(void *),
@@ -24,7 +26,8 @@ static void *check_thread(void *arg) {
 int main(int argc, char **argv, char **environment) {
   if (argc != 2 || argv[1][0] != 'M' || !environment)
     return 98;
-  if (puts("MIPS dynamic runtime") < 0 || fflush(stdout) != 0)
+  if (puts("MIPS dynamic runtime") < 0 || *output_stream != stdout ||
+      fflush(stdout) != 0)
     return 99;
   int value = calc(argc);
   int first = shared_weight(value);
