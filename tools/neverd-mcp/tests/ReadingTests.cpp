@@ -159,6 +159,11 @@ MCP_TEST(X87CallTransportFoldsOnlyMatchingCompletePairs) {
       "int NEVERD_X87_CALL;\n" + Before + Call + After);
   require(Collision && contains(*Collision, "#define NEVERD_X87_CALL_("),
           "a source identifier keeps its name");
+  const auto Suffixes = neverd::reading::compactX87Calls(
+      "int NEVERD_X87_CALL__, NEVERD_X87_CALL;\n" + Before + Call + After +
+      "// NEVERD_X87_CALL____");
+  require(Suffixes && contains(*Suffixes, "#define NEVERD_X87_CALL_____("),
+          "the longest existing suffix also counts at the end of the source");
   require(contains(View.Text, "get_value(); /* x87 sync ctx */"), View.Text);
   require(!contains(View.Text, "neverd_x87_") &&
               contains(View.Legend, "export"),

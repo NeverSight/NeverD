@@ -571,12 +571,14 @@ temporaryNumbers(std::string_view Function) {
   return Numbers;
 }
 
+constexpr std::string_view X87Export = "neverd_x87_export_context((uint64_t)(";
+constexpr std::string_view X87Refresh =
+    "neverd_x87_refresh_context((uint64_t)(";
+
 // An export, one call and a refresh of the same handle read as one line.
 // Work between literals and comments. A partial page keeps any unpaired line.
 std::string foldX87Transport(std::string_view Code, bool &Folded,
                              std::string_view Macro = {}) {
-  constexpr std::string_view Before = "neverd_x87_export_context((uint64_t)(";
-  constexpr std::string_view After = "neverd_x87_refresh_context((uint64_t)(";
   constexpr std::string_view End = "));";
   std::string Out;
   for (std::size_t Start = 0; Start < Code.size();) {
@@ -584,9 +586,9 @@ std::string foldX87Transport(std::string_view Code, bool &Folded,
     const auto Line = Code.substr(Start, NL - Start);
     const auto At = Line.find_first_not_of(" \t");
     const auto Body = At == Line.npos ? std::string_view{} : Line.substr(At);
-    if (NL != Code.npos && Body.starts_with(Before) && Body.ends_with(End)) {
-      const auto Handle =
-          Body.substr(Before.size(), Body.size() - Before.size() - End.size());
+    if (NL != Code.npos && Body.starts_with(X87Export) && Body.ends_with(End)) {
+      const auto Handle = Body.substr(
+          X87Export.size(), Body.size() - X87Export.size() - End.size());
       const auto Next = Code.find('\n', NL + 1);
       if (!Handle.empty() && identifierStart(Handle.front()) &&
           std::all_of(Handle.begin(), Handle.end(), wordByte) &&
@@ -597,7 +599,7 @@ std::string foldX87Transport(std::string_view Code, bool &Folded,
             Code.substr(Next + 1, Last == Code.npos ? Last : Last - Next - 1);
         const std::string Indent(Line.substr(0, At));
         if (Call.starts_with(Indent) && Call.ends_with(");") &&
-            Refresh == Indent + std::string(After) + std::string(Handle) +
+            Refresh == Indent + std::string(X87Refresh) + std::string(Handle) +
                            std::string(End)) {
           if (Macro.empty()) {
             Out.append(Call)
@@ -632,11 +634,23 @@ std::string foldX87Transport(std::string_view Code, bool &Folded,
 } // namespace
 
 std::optional<std::string> compactX87Calls(std::string_view Source) {
-  if (Source.find("neverd_x87_export_context((uint64_t)(") == Source.npos)
+  const auto Export = Source.find(X87Export);
+  if (Export == Source.npos ||
+      Source.find(X87Refresh, Export + X87Export.size()) == Source.npos)
     return std::nullopt;
   std::string Macro = "NEVERD_X87_CALL";
-  while (Source.find(Macro) != Source.npos)
-    Macro += '_';
+  // One more underscore than the longest occurrence makes the same fresh
+  // name even when a source identifier has a long run of underscores.
+  std::size_t Suffix = 0;
+  for (auto At = Source.find(Macro); At != Source.npos;) {
+    const auto Begin = At + Macro.size();
+    auto End = Begin;
+    while (End < Source.size() && Source[End] == '_')
+      ++End;
+    Suffix = std::max(Suffix, End - Begin + 1);
+    At = Source.find(Macro, End);
+  }
+  Macro.append(Suffix, '_');
   bool Folded = false;
   std::string Body = outsideLiterals(Source, [&](std::string_view Code) {
     return foldX87Transport(Code, Folded, Macro);
