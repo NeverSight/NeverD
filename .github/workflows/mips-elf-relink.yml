@@ -37,15 +37,9 @@ jobs:
           repository: NeverSight/NeverD
           ref: ${{ github.sha }}
           path: alignment-qualification
-          sparse-checkout: .github/scripts/mips-export-alignment
-          persist-credentials: false
-      - name: Check out the verified shared definition fixtures
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: NeverSight/NeverD
-          ref: 8e70fbe6bfe2a2301c76fd4fac0ab57711731675
-          path: definition-qualification
-          sparse-checkout: .github/scripts/mips-defined-symbols
+          sparse-checkout: |
+            .github/scripts/mips-export-alignment
+            .github/scripts/mips-defined-symbols
           persist-credentials: false
       - name: Fetch the exact previously qualified input sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -257,13 +251,13 @@ jobs:
           old_tools=build-tools/bin
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           if [[ "$RUNNER_OS" == macOS ]]; then old_tools=r25-tools/bin; fi
-          python definition-qualification/.github/scripts/mips-defined-symbols/verify.py build \
+          python alignment-qualification/.github/scripts/mips-defined-symbols/verify.py build \
             --old-tools "$old_tools" --new-tools current-tools/bin --neverd "build-check/bin/neverd$suffix" \
             --sysroots unwind-inputs --root products/defined-library-symbols
           python alignment-qualification/.github/scripts/mips-export-alignment/qualify.py build \
             --neverd "build-check/bin/neverd$suffix" --host "$RUNNER_OS" --old-tools "$old_tools" \
             --new-tools current-tools/bin --sysroots unwind-inputs --output products/versioned-alignment
-          python definition-qualification/.github/scripts/mips-defined-symbols/verify.py build --binding-policies \
+          python alignment-qualification/.github/scripts/mips-defined-symbols/verify.py build --binding-policies \
             --old-tools "$old_tools" --new-tools current-tools/bin --neverd "build-check/bin/neverd$suffix" \
             --sysroots unwind-inputs --root products/symbolic-policies
       - name: Relink programs with external stdout and fflush initializers
@@ -378,15 +372,9 @@ jobs:
           repository: NeverSight/NeverD
           ref: ${{ github.sha }}
           path: alignment-qualification
-          sparse-checkout: .github/scripts/mips-export-alignment
-          persist-credentials: false
-      - name: Check out the verified shared definition fixtures
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: NeverSight/NeverD
-          ref: 8e70fbe6bfe2a2301c76fd4fac0ab57711731675
-          path: definition-qualification
-          sparse-checkout: .github/scripts/mips-defined-symbols
+          sparse-checkout: |
+            .github/scripts/mips-export-alignment
+            .github/scripts/mips-defined-symbols
           persist-credentials: false
       - name: Fetch the exact previously qualified input sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -497,9 +485,9 @@ jobs:
         run: |
           for host in Linux macOS Windows; do
             dir="products/relink-$host"
-            /usr/bin/python3 definition-qualification/.github/scripts/mips-defined-symbols/verify.py execute \
+            /usr/bin/python3 alignment-qualification/.github/scripts/mips-defined-symbols/verify.py execute \
               --root "$dir/defined-library-symbols" --runtimes "$dir/interpreted"
-            /usr/bin/python3 definition-qualification/.github/scripts/mips-defined-symbols/verify.py execute --binding-policies \
+            /usr/bin/python3 alignment-qualification/.github/scripts/mips-defined-symbols/verify.py execute --binding-policies \
               --root "$dir/symbolic-policies" --runtimes "$dir/interpreted"
           done
       - name: Run each host's external object initializers and verify the ELF fields and function layouts
