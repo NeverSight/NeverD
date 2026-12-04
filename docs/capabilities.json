@@ -668,6 +668,7 @@
           "neverd decompile --dwarf",
           "neverd decompile --evm-hardfork",
           "neverd decompile --evm-relaxed",
+          "neverd decompile --exact",
           "neverd decompile --func",
           "neverd decompile --hello",
           "neverd decompile --json",
@@ -26234,6 +26235,17 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.SelectedEntryReadsOnlyItsOwnInstructions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
           "filter": "FastDecompile.TakesWhatALaterFunctionIsPassedOnlyWhereItTakesIt",
           "platforms": [
             "darwin",
@@ -26420,11 +26432,13 @@
       ],
       "public_surfaces": {
         "c": [
-          "neverd_fast_decompile"
+          "neverd_fast_decompile",
+          "neverd_fast_decompile_function"
         ],
         "python": [],
         "cli": [
           "neverd fast-decompile",
+          "neverd fast-decompile --func",
           "neverd fast-decompile --o"
         ],
         "json": []
