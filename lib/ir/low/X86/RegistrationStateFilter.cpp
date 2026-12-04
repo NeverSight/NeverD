@@ -119,15 +119,21 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
 bool RegistrationStateSolver::applySEHContinueFilters(size_t I, Domain &State,
                                                       const LowOp &Raise,
                                                       const BlockFacts &Facts) {
-  const auto SP = State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride]
-                      .CallbackAddress;
-  if (!SP || State.Frame.loadCallback(SP->Offset + 4, 4).Constant != 0 ||
-      State.Levels.empty())
+  const auto &SP =
+      State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride];
+  const bool ParentRaise = SP.Offset.has_value();
+  FrameValue Flags;
+  if (ParentRaise && *SP.Offset <= INT32_MAX - 4)
+    Flags = State.Frame.load(*SP.Offset + 4, 4);
+  else if (SP.CallbackAddress && SP.CallbackAddress->Offset <= INT32_MAX - 4)
+    Flags = State.Frame.loadCallback(SP.CallbackAddress->Offset + 4, 4);
+  if (Flags.Constant != 0 || State.Levels.empty())
     return false;
 
   SEHFrameOutcomes Continued;
   SEHHandlerOutcomes Selected;
   SEHUnwindJump Jump{State.JumpCaptures, {}};
+  std::vector<RegistrationObjectExtent> Writes;
   for (int32_t Level : State.Levels) {
     if (!validLevel(Level) ||
         !charge(State.Frame.cellCount() +
@@ -136,10 +142,16 @@ bool RegistrationStateSolver::applySEHContinueFilters(size_t I, Domain &State,
     FrameState Frame = State.Frame;
     Frame.store(*Chain.TryLevelOffset, 4,
                 FrameValue::constant(uint32_t(Level)));
-    if (!runSEHFilterSearch(Raise, Frame, nullptr, Continued,
-                            /*RequireResume=*/false, &Selected, &Jump))
+    if (!runSEHFilterSearch(
+            Raise, Frame,
+            ParentRaise && !State.JumpCaptures.empty() ? &Writes : nullptr,
+            Continued, /*RequireResume=*/false, &Selected,
+            ParentRaise ? nullptr : &Jump))
       return false;
   }
+  for (const auto &Write : Writes)
+    invalidateJumpCaptures(State, FrameValue::frame(Write.Begin),
+                           uint16_t(Write.End - Write.Begin));
 
   // A selected filter can activate a new cleanup before handler entry. Seed
   // its exceptional roots with that actual frame even though the suspended
@@ -165,7 +177,14 @@ bool RegistrationStateSolver::applySEHContinueFilters(size_t I, Domain &State,
   // Its exceptional roots need the actual returned frame, before joining
   // different filter-written levels for subsequent ordinary instructions.
   std::optional<FrameState> Joined;
-  State.Levels.clear();
+  if (ParentRaise) {
+    // A prior handler may resume the parent before this registration is
+    // searched. Its returning path joins the checked local filter effects.
+    if (!charge(State.snapshotWork()))
+      return false;
+    Joined = State.Frame;
+  } else
+    State.Levels.clear();
   for (const auto &[Level, Frame] : Continued) {
     if (!charge(Frame.cellCount() + Frame.OtherRegisterBytes.size() +
                 State.catchCellCount() + State.sehCallerCellCount() + 10))
