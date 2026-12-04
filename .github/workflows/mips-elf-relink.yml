@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 65c72dfe4ba1ca68eb96b161122caba5bd9ac016
+          ref: 01ca3ae14b82cfcabfa6e53b843b9c9ec0a4c7d0
           persist-credentials: false
       - name: Check out this repository's pinned qualification driver
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,11 +58,11 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = '65c72dfe4ba1ca68eb96b161122caba5bd9ac016'
+          test "$(git rev-parse HEAD)" = '01ca3ae14b82cfcabfa6e53b843b9c9ec0a4c7d0'
       - id: source
         name: Identify the NeverSight LLVM fork revision
         run: |
-          test "$(git rev-parse HEAD)" = "65c72dfe4ba1ca68eb96b161122caba5bd9ac016"
+          test "$(git rev-parse HEAD)" = "01ca3ae14b82cfcabfa6e53b843b9c9ec0a4c7d0"
           test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
           echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -370,7 +370,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 65c72dfe4ba1ca68eb96b161122caba5bd9ac016
+          ref: 01ca3ae14b82cfcabfa6e53b843b9c9ec0a4c7d0
           persist-credentials: false
       - name: Check out this repository's pinned qualification driver
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -399,7 +399,7 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = '65c72dfe4ba1ca68eb96b161122caba5bd9ac016'
+          test "$(git rev-parse HEAD)" = '01ca3ae14b82cfcabfa6e53b843b9c9ec0a4c7d0'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: relink-*

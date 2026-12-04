@@ -1,4 +1,4 @@
-"""Build the versioned MIPS TLS libraries on native hosts and execute those same files under Linux."""
+"""Build the versioned MIPS shared libraries on native hosts and execute those same files under Linux."""
 import argparse
 import hashlib
 import json
@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-PRODUCT = "65c72dfe4ba1ca68eb96b161122caba5bd9ac016"
+PRODUCT = "01ca3ae14b82cfcabfa6e53b843b9c9ec0a4c7d0"
 R25 = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
 R26 = "57b005c9e6d71aaa757007f17d2c079dae269838"
 PAIRS = ("r25-r25", "r25-r26", "r26-r26")
