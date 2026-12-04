@@ -2371,6 +2371,12 @@ unobserved initializer cannot retain an otherwise dead image address. Unknown
 reads, escaping frame addresses and unvalidated calls still prevent that
 cleanup; image relocation validation remains independent.
 
+For a slow MedIR-to-HighIR conversion, the `m2h` diagnostic reports the
+elapsed time in all dead-statement elimination calls as `dce`, including
+calls made during late goto reduction. `dce_runs` counts those calls.
+`finish` measures the rest of the final phase. Setting
+`NEVERD_HIGHIR_DETAIL=1` also prints these timings for shorter conversions.
+
 Narrow integer
 register parameters and AArch64 narrow results retain the ABI's 32-bit
 sign/zero-extension guarantee separately from their source width. LLVM source

@@ -1788,8 +1788,8 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
   }
 }
 
-void MedToHighConverter::reduceLateGotos(
-    HighFunc &Func, detail::HighSemanticSimplifier &Semantics) {
+void MedToHighConverter::reduceLateGotos(HighFunc &Func,
+                                         llvm::function_ref<void()> RunDCE) {
   if (Func.Body.size() > limits::kMaxLateGotoReductionStmts)
     return;
   // The join-default sink models Win64 register joins (structureIfElse).
@@ -1814,7 +1814,7 @@ void MedToHighConverter::reduceLateGotos(
     // Dead copies left by earlier rewrites can sit between a jump and
     // its label; clear them before the next phase looks.
     if (Phase != 0 && Dirty) {
-      eliminateDeadStmts(Func, Semantics);
+      RunDCE();
       Dirty = false;
     }
     if (Phase >= 2) {
@@ -1862,7 +1862,7 @@ void MedToHighConverter::reduceLateGotos(
     }
   }
   if (Dirty)
-    eliminateDeadStmts(Func, Semantics);
+    RunDCE();
 }
 
 void MedToHighConverter::validateCallContracts(const MedFunc &Med) {
@@ -1973,6 +1973,35 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
                          ? sourceABIParameters(*Med.SourceTypeHint)
                          : std::vector<SourceABIParameter>{};
   HighFunc Func;
+  std::chrono::steady_clock::duration DCETime{};
+  unsigned DCERuns = 0;
+  const auto RunDCE = [&] {
+    const auto Begin = std::chrono::steady_clock::now();
+    eliminateDeadStmts(Func, Semantics);
+    DCETime += std::chrono::steady_clock::now() - Begin;
+    ++DCERuns;
+  };
+  const auto Milliseconds = [](auto Duration) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Duration)
+        .count();
+  };
+  const auto ReportTiming = [&](std::chrono::steady_clock::time_point End,
+                                std::chrono::steady_clock::time_point Finish,
+                                llvm::function_ref<void(SyncDiag &)> Phases) {
+    const auto TotalMs = Milliseconds(End - TStart);
+    const char *Detail = std::getenv("NEVERD_HIGHIR_DETAIL");
+    const bool WantDetail = Detail && Detail[0] == '1' && Detail[1] == '\0';
+    if (WantDetail || TotalMs > limits::ir::kSlowMedToHighReportMilliseconds) {
+      auto Message = syncWarning();
+      Message << "m2h: " << Med.Name << " took " << TotalMs << "ms ("
+              << Med.Blocks.size() << " blocks, " << Func.Body.size()
+              << " stmts) [";
+      Phases(Message);
+      Message << "dce=" << Milliseconds(DCETime) << "ms dce_runs=" << DCERuns
+              << " finish=" << Milliseconds(End - Finish - DCETime) << "ms]\n";
+    }
+    return WantDetail;
+  };
   AArch64AuthenticatedCalls.clear();
   AArch64CallAuthentications.clear();
   if (TheArch == Arch::AArch64)
@@ -2247,11 +2276,16 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       simplifyAllExprs(Func.Body);
       eliminateUnusedValues(Func);
     }
-    reduceLateGotos(Func, Semantics);
+    const auto Finish = std::chrono::steady_clock::now();
+    reduceLateGotos(Func, RunDCE);
     nameRepeatedValues(Func);
     anchorDispatcherEntries(Func);
     finishRegistrationDisplay(Func, Med, TheArch);
     Trace.high(Func, "after-exceptions");
+    ReportTiming(std::chrono::steady_clock::now(), Finish,
+                 [&](SyncDiag &Message) {
+                   Message << "flat=" << Milliseconds(Finish - TStart) << "ms ";
+                 });
     return Func;
   }
 
@@ -2290,7 +2324,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     structureExceptionRegions(Func, Med);
   attachSEHHandlerEntryCopies(Func, Med);
   auto TEh = std::chrono::steady_clock::now();
-  eliminateDeadStmts(Func, Semantics);
+  RunDCE();
   auto TDead = std::chrono::steady_clock::now();
   invertSkipGotos(Func);
   Trace.high(Func, "after-dce");
@@ -2298,7 +2332,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   foldStructuredContinuations(Func, &Med);
   coalesceBranchEntryStatements(Func);
   eliminateHighDeadPhiCopies(Func);
-  reduceLateGotos(Func, Semantics);
+  reduceLateGotos(Func, RunDCE);
   // The last skip-goto inversion runs here rather than in the C emitter, so
   // that the flow check below sees the body that is printed.
   invertSkipGotos(Func);
@@ -2335,35 +2369,18 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Trace.high(Func, "after-exceptions");
   auto TEnd = std::chrono::steady_clock::now();
 
-  {
-    auto TotalMs =
-        std::chrono::duration_cast<std::chrono::milliseconds>(TEnd - TStart)
-            .count();
-    const char *Detail = std::getenv("NEVERD_HIGHIR_DETAIL");
-    const bool WantDetail = Detail && Detail[0] == '1' && Detail[1] == '\0';
-    if (TotalMs > ::neverd::limits::ir::kSlowMedToHighReportMilliseconds ||
-        WantDetail) {
-      auto ElapsedMs = [](auto Start, auto End) {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(End -
-                                                                     Start)
-            .count();
-      };
-      syncWarning() << "m2h: " << Med.Name << " took " << TotalMs << "ms ("
-                    << Med.Blocks.size() << " blocks, " << Func.Body.size()
-                    << " stmts) [expr=" << ElapsedMs(TExpr, TStruct)
-                    << "ms struct=" << ElapsedMs(TStruct, TSimp)
-                    << "ms simp=" << ElapsedMs(TSimp, TTypes)
-                    << "ms types=" << ElapsedMs(TTypes, TPost)
-                    << "ms post=" << ElapsedMs(TPost, TDceStart)
-                    << "ms dce=" << ElapsedMs(TDceStart, TEnd) << "ms]\n";
-      if (WantDetail)
-        syncWarning() << "m2h-dce: " << Med.Name
-                      << " [eh=" << ElapsedMs(TDceStart, TEh)
-                      << "ms dead=" << ElapsedMs(TEh, TDead)
-                      << "ms invert=" << ElapsedMs(TDead, TInvert)
-                      << "ms fold=" << ElapsedMs(TInvert, TEnd) << "ms]\n";
-    }
-  }
+  if (ReportTiming(TEnd, TDceStart, [&](SyncDiag &Message) {
+        Message << "expr=" << Milliseconds(TStruct - TExpr)
+                << "ms struct=" << Milliseconds(TSimp - TStruct)
+                << "ms simp=" << Milliseconds(TTypes - TSimp)
+                << "ms types=" << Milliseconds(TPost - TTypes)
+                << "ms post=" << Milliseconds(TDceStart - TPost) << "ms ";
+      }))
+    syncWarning() << "m2h-dce: " << Med.Name
+                  << " [eh=" << Milliseconds(TEh - TDceStart)
+                  << "ms dead=" << Milliseconds(TDead - TEh)
+                  << "ms invert=" << Milliseconds(TInvert - TDead)
+                  << "ms fold=" << Milliseconds(TEnd - TInvert) << "ms]\n";
 
   LLVM_DEBUG(llvm::dbgs() << "MedIR -> HighIR: " << Func.Body.size()
                           << " statements for " << Func.Name << "\n");
