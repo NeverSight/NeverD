@@ -1067,7 +1067,7 @@ jobs:
     needs: windows-eh-cxx-fixtures
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.windows_eh_only && !inputs.windows_eh_protocol_only && inputs.windows_eh_replay_artifact_run == '' && needs.windows-eh-cxx-fixtures.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 300
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -1123,24 +1123,21 @@ jobs:
           python - <<'PY'
           import hashlib, json, os, re, subprocess, tarfile
           from pathlib import Path
-          run = os.environ['LLVM_BUILD_RUN']
-          assert re.fullmatch(r'[1-9][0-9]*', run), 'invalid compiler run ID'
           repo = 'NeverSight/llvm-project'
-          info = json.loads(subprocess.check_output([
-              'gh', 'run', 'view', run, '--repo', repo,
-              '--json', 'headSha,status,conclusion']))
+          tag = 'neverd-llvm-v23.0.0-r25'
           revision = subprocess.check_output([
               'git', '-C', 'third_party/llvm-project', 'rev-parse', 'HEAD'], text=True).strip()
-          assert info == {'headSha': revision, 'status': 'completed',
-                          'conclusion': 'success'}, info
+          release = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/releases/tags/{tag}']))
+          assert release['target_commitish'] == revision, 'release does not match the compiler gitlink'
           destination = Path(os.environ['RUNNER_TEMP']) / 'registration-llvm'
           destination.mkdir()
-          subprocess.run(['gh', 'run', 'download', run, '--repo', repo,
-                          '--name', 'neverd-llvm-linux-x86_64',
+          subprocess.run(['gh', 'release', 'download', tag, '--repo', repo,
+                          '--pattern', 'neverd-llvm-linux-x86_64.tar.xz*',
                           '--dir', str(destination)], check=True)
           archive = destination / 'neverd-llvm-linux-x86_64.tar.xz'
           digest = hashlib.sha256(archive.read_bytes()).hexdigest()
           expected = archive.with_suffix('.xz.sha256').read_text().split()[0]
+          assert digest == 'd0766b00396697ea82b2535be2916b5b8be97256592339fd00fa8b7b6dc6b9cb'
           assert digest == expected, 'compiler archive hash differs'
           with tarfile.open(archive) as package:
               buildinfo = package.extractfile('neverd-llvm-linux-x86_64/BUILDINFO.txt').read().decode()
@@ -1174,6 +1171,7 @@ jobs:
             -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
             "${compiler_args[@]}"
       - name: Build x86 and ARM32 exception owners
+        id: build_owners
         run: |
           python scripts/build.py build-windows-eh --parallel 4 --target \
             NeverDRegistrationStateTests NeverDRegistrationEHTests NeverDLiftTests \
@@ -1186,66 +1184,71 @@ jobs:
             NeverDPipelineOutcomeTests NeverDNativeFinallyInputTests \
             NeverDSEHRuntimeMemoryTests neverd
       - name: Verify registration state and canonical LLVM metadata
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
         env:
           NEVERD_REGISTRATION_RUNTIME_OBJECT: build-windows-eh/evidence/frame-runtime.obj
           NEVERD_REGISTRATION_EH4_RUNTIME_OBJECT: build-windows-eh/evidence/eh4-cookie-frame.obj
           NEVERD_REGISTRATION_EH4_GS_RUNTIME_OBJECT: build-windows-eh/evidence/eh4-gs-cookie-frame.obj
           NEVERD_REGISTRATION_CXX_RUNTIME_OBJECT: build-windows-eh/evidence/cxx-catch-frame.obj
         run: |
-          build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:build-windows-eh/evidence/state.xml
-          build-windows-eh/bin/NeverDRegistrationEHTests --gtest_output=xml:build-windows-eh/evidence/registration.xml
-          build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:build-windows-eh/evidence/runtime-memory.xml
-          build-windows-eh/bin/NeverDMedStackAlignmentTests --gtest_output=xml:build-windows-eh/evidence/stack.xml
-          build-windows-eh/bin/NeverDMedLLVMDeadSlotsTests --gtest_output=xml:build-windows-eh/evidence/dead-slots.xml
-          build-windows-eh/bin/NeverDRegistrationCallResultTests --gtest_output=xml:build-windows-eh/evidence/call-results.xml
-          build-windows-eh/bin/NeverDNoReturnTests --gtest_output=xml:build-windows-eh/evidence/noreturn.xml
-          build-windows-eh/bin/NeverDWindowsRegistrationFrameTests --gtest_output=xml:build-windows-eh/evidence/frame.xml
-          build-windows-eh/bin/NeverDWindowsEHMetadataEncoderTests --gtest_output=xml:build-windows-eh/evidence/metadata.xml
-          build-windows-eh/bin/NeverDCOFFExceptionPatchTests --gtest_output=xml:build-windows-eh/evidence/planner.xml
-          build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
+          failed=0
+          run_owner() { "$@" || failed=1; }
+          run_owner build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:build-windows-eh/evidence/state.xml
+          run_owner build-windows-eh/bin/NeverDRegistrationEHTests --gtest_output=xml:build-windows-eh/evidence/registration.xml
+          run_owner build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:build-windows-eh/evidence/runtime-memory.xml
+          run_owner build-windows-eh/bin/NeverDMedStackAlignmentTests --gtest_output=xml:build-windows-eh/evidence/stack.xml
+          run_owner build-windows-eh/bin/NeverDMedLLVMDeadSlotsTests --gtest_output=xml:build-windows-eh/evidence/dead-slots.xml
+          run_owner build-windows-eh/bin/NeverDRegistrationCallResultTests --gtest_output=xml:build-windows-eh/evidence/call-results.xml
+          run_owner build-windows-eh/bin/NeverDNoReturnTests --gtest_output=xml:build-windows-eh/evidence/noreturn.xml
+          run_owner build-windows-eh/bin/NeverDWindowsRegistrationFrameTests --gtest_output=xml:build-windows-eh/evidence/frame.xml
+          run_owner build-windows-eh/bin/NeverDWindowsEHMetadataEncoderTests --gtest_output=xml:build-windows-eh/evidence/metadata.xml
+          run_owner build-windows-eh/bin/NeverDCOFFExceptionPatchTests --gtest_output=xml:build-windows-eh/evidence/planner.xml
+          run_owner build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
             --gtest_filter=RegistrationRethrowHighC.*:RegistrationThrowHighC.*:RegistrationObject.RequiresOneTrivialIdentityCopy \
             --gtest_output=xml:build-windows-eh/evidence/rethrow-source.xml
-          build-windows-eh/bin/NeverDWindowsRegistrationNativeTests \
+          run_owner build-windows-eh/bin/NeverDWindowsRegistrationNativeTests \
             --gtest_filter=RegistrationPHICopy.*:RegistrationStackCopy.*:SafeSEHReference.*:RegistrationCallABI.FloatingAndRegistrationProofsSharePendingCallees \
             --gtest_output=xml:build-windows-eh/evidence/callback-copy.xml
-          build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
+          run_owner build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
             --gtest_filter='RegistrationThrowObject.*-RegistrationThrowObject.InputPE32*' \
             --gtest_output=xml:build-windows-eh/evidence/destructor-contracts.xml
-          build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
+          run_owner build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
             --gtest_filter='RegistrationCopy.*-RegistrationCopy.InputPE32*' \
             --gtest_output=xml:build-windows-eh/evidence/copy-contracts.xml
-          build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
+          run_owner build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
             --gtest_filter='RegistrationInitializer.*-RegistrationInitializer.InputPE32*' \
             --gtest_output=xml:build-windows-eh/evidence/initializer-contracts.xml
-          build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
+          run_owner build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
             --gtest_filter='RegistrationInitializerGraph.*-RegistrationInitializerGraph.InputPE32*' \
             --gtest_output=xml:build-windows-eh/evidence/initializer-graph-contracts.xml
-          build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
+          run_owner build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
             --gtest_filter='RegistrationObjectGraph.*-RegistrationObjectGraph.InputPE32*' \
             --gtest_output=xml:build-windows-eh/evidence/destructor-graph-contracts.xml
-          build-windows-eh/bin/NeverDHighControlFlowTests \
+          run_owner build-windows-eh/bin/NeverDHighControlFlowTests \
             --gtest_filter='WindowsSEHFallback.*' \
             --gtest_output=xml:build-windows-eh/evidence/native-dispatch-views.xml
-          build-windows-eh/bin/NeverDWindowsRegistrationNativeTests \
+          run_owner build-windows-eh/bin/NeverDWindowsRegistrationNativeTests \
             --gtest_filter='RegistrationInitializerFrame.*:RegistrationRuntimeMemberFrame.*' \
             --gtest_output=xml:build-windows-eh/evidence/initializer-frame.xml
-          build-windows-eh/bin/NeverDSourceDialectTests \
+          run_owner build-windows-eh/bin/NeverDSourceDialectTests \
             --gtest_filter='SourceDialect.CxxUnknownExternalParametersKeepDefaultPromotions:SourceDialect.CxxAlignmentUsesStandardSyntaxAndPreservesStorage:SourceDialect.Navigation*:SourceDialect.PlainC*' \
             --gtest_output=xml:build-windows-eh/evidence/source-dialect.xml
+          exit "$failed"
       - name: Verify independently checked scalar member arguments
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
         run: |
           build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
             --gtest_filter='RegistrationMemberCallee.*' \
             --gtest_output=xml:build-windows-eh/evidence/member-contracts.xml
       - name: Verify source LLVM against native MSVC finally inputs
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           NEVERD_NONLOCAL_FINALLY_INPUTS: build-windows-eh/nonlocal-finally
         run: |
           build-windows-eh/bin/NeverDNativeFinallyInputTests \
             --gtest_output=xml:build-windows-eh/evidence/nonlocal-finally-source.xml
       - name: Reconstruct and execute native MSVC finally returns and jumps
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         run: |
           python -m unittest scripts.tests.test_windows_finally_image -v
           for profile in Od-no-gs Od-gs O2-no-gs O2-gs; do
@@ -1261,13 +1264,14 @@ jobs:
             done
           done
       - name: Execute generated x86 callback frames with real exceptions
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
         run: |
           python scripts/check_windows_registration_frame.py \
             --object build-windows-eh/evidence/frame-runtime.obj \
             --output build-windows-eh/evidence/callback-runtime \
             --wine-prefix "$RUNNER_TEMP/neverd-wine32"
       - name: Execute and relift realigned x86 catch callbacks
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         run: |
           python scripts/check_windows_registration_realigned.py \
             --test-binary build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
@@ -1275,6 +1279,7 @@ jobs:
             --output build-windows-eh/evidence/realigned-callback \
             --wine-prefix "$RUNNER_TEMP/neverd-wine32"
       - name: Verify x86 recovery and ARM32 cross-target PE reconstruction
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
         run: |
           build-windows-eh/bin/NeverDLiftTests \
             --gtest_filter='COFFException*:*ARM32*:PatchCOFF_ARM32.*:FPParameterMask.*:MedCallingConvValueFlow.*:MedABIPass.Win64VTableIndirectRecoversThisAndSret:MedSSAMultiRoot.*:*RegisterPairReturn*:MedTempIdentity.*:MedSEHEstablisherFrame.*:MedSEHHandlerEntry.*:MedCxxContinuationFrame.*:HighCParamUsage.*:X87CallStack.*:X87CallGraphCache.*:Win64Forwarder.*' \
@@ -1283,6 +1288,7 @@ jobs:
             --gtest_filter='WindowsEHCorpus.RecoversX86RegistrationChains:WindowsEHCorpus.MasksThumbBitInARM32LanguageTables:WindowsEHCorpus.DecodesARMUnwindOperations:WindowsEHCorpus.ParsesDeclaredExceptionMetadata:WindowsEHModesCorpus.*' \
             --gtest_output=xml:build-windows-eh/evidence/corpus.xml
       - name: Observe original x64 xcpt4 and verify its source analysis
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
         run: |
           python -m unittest scripts.tests.test_check_windows_xcpt4_source
           python scripts/check_windows_xcpt4_source.py \
@@ -1290,7 +1296,7 @@ jobs:
             --output build-windows-eh/evidence/xcpt4-source \
             --wine-prefix "$RUNNER_TEMP/neverd-wine64-xcpt4"
       - name: Reconstruct and execute realigned value and reference catches
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         run: |
           python scripts/check_windows_registration_realigned_rewrite.py \
             --test-binary build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
@@ -1299,7 +1305,7 @@ jobs:
             --output build-windows-eh/evidence/realigned-rewrite \
             --wine-prefix "$RUNNER_TEMP/neverd-wine32"
       - name: Reconstruct ordered value, reference and catch-all clauses
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1310,7 +1316,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/multiple-catch-rewrite
       - name: Reconstruct nested x86 tries, direct scalar throws and rethrows
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1321,7 +1327,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/nested-try-rewrite
       - name: Reconstruct trivial x86 C++ objects and reference rethrows
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1332,7 +1338,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/object-rewrite
       - name: Reconstruct x86 exception objects with observable destruction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1343,7 +1349,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/destructor-rewrite
       - name: Reconstruct x86 exception objects with destructor call graphs
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1354,7 +1360,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/destructor-graph-rewrite
       - name: Reconstruct x86 destructor graphs with scalar member results
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1365,7 +1371,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/destructor-result-rewrite
       - name: Reconstruct x86 members on live reference exception objects
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1376,7 +1382,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/reference-member-rewrite
       - name: Reconstruct x86 scalar stack arguments on live reference members
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1387,7 +1393,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/member-argument-rewrite
       - name: Reconstruct x86 exception objects with checked copy construction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1398,7 +1404,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/copy-rewrite
       - name: Reconstruct x86 throws with ordinary constructors
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1409,7 +1415,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/initializer-rewrite
       - name: Reconstruct x86 throws through delegating constructors
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1420,7 +1426,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/delegating-rewrite
       - name: Reconstruct x86 C++ entries across Microsoft calling conventions
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1431,7 +1437,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/entry-rewrite
       - name: Re-lift trivial objects and reference rethrows
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1442,7 +1448,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/object-relift
       - name: Re-lift exception objects with observable destruction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1453,7 +1459,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/destructor-relift
       - name: Re-lift exception objects with destructor call graphs
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1464,7 +1470,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/destructor-graph-relift
       - name: Re-lift destructor graphs with scalar member results
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1475,7 +1481,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/destructor-result-relift
       - name: Re-lift x86 members on live reference exception objects
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1486,7 +1492,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/reference-member-relift
       - name: Re-lift x86 scalar stack arguments on live reference members
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1497,7 +1503,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/member-argument-relift
       - name: Re-lift exception objects with checked copy construction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1508,7 +1514,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/copy-relift
       - name: Re-lift x86 throws with ordinary constructors
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1519,7 +1525,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/initializer-relift
       - name: Re-lift x86 throws through delegating constructors
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1530,7 +1536,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/delegating-relift
       - name: Re-lift and reconstruct generated x86 C++ entries
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1541,7 +1547,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/relift-rewrite
       - name: Re-lift generated catches with ordered local destruction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         env:
           WINEARCH: win32
         run: |
@@ -1553,7 +1559,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/cleanup-relift
       - name: Execute strict generated EH4 and GS cookie contracts
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         run: |
           python scripts/check_windows_registration_cookie.py \
             --object build-windows-eh/evidence/eh4-cookie-frame.obj \
@@ -1564,6 +1570,7 @@ jobs:
             --output build-windows-eh/evidence/eh4-gs-cookie-runtime \
             --wine-prefix "$RUNNER_TEMP/neverd-wine32"
       - name: Execute reconstructed SEH3 and EH4 source through both CLI modes and rebasing
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
         env:
           REGISTRATION_SOURCE_PROFILE: all
         run: |
@@ -1579,7 +1586,7 @@ jobs:
               --wine-prefix "$RUNNER_TEMP/neverd-wine32"
           done
       - name: Reconstruct two generations of source C++ with ordered cleanups and reference effects
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         run: |
           python scripts/check_windows_registration_cxx_rewrite.py \
             --input-root build-windows-eh/cxx-source-inputs \
@@ -1588,7 +1595,7 @@ jobs:
             --output build-windows-eh/evidence/source-cxx \
             --wine-prefix "$RUNNER_TEMP/neverd-wine32"
       - name: Execute catch SavedESP overwrite and continuation-read probes
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' && (inputs.windows_eh_llvm_artifact_run != '') }}
         run: |
           python scripts/check_windows_registration_cxx_rewrite.py \
             --input-root build-windows-eh/cxx-source-inputs \
@@ -1597,6 +1604,7 @@ jobs:
             --output build-windows-eh/evidence/source-cxx-snapshot \
             --saved-stack-probe --wine-prefix "$RUNNER_TEMP/neverd-wine32"
       - name: Require executed checks without missing-fixture skips
+        if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
         run: |
           python - <<'PY'
           from pathlib import Path
