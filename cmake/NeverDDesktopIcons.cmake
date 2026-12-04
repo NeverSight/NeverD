@@ -1,7 +1,7 @@
 include_guard(GLOBAL)
 
 function(neverd_desktop_icons target display_name)
-  set(assets "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/neverd-gui/resources")
+  set(assets "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/neverd-qt/resources")
   if(WIN32)
     set(resource "${CMAKE_CURRENT_BINARY_DIR}/${target}-icon.rc")
     file(CONFIGURE OUTPUT "${resource}" CONTENT "1 ICON \"@assets@/NeverD.ico\"\n" @ONLY)

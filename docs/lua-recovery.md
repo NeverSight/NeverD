@@ -100,11 +100,11 @@ The additional release manifest records the compiler, flags, input hash and inde
 
 The [reader tests](../unittests/lua/LuaRecoveryTests.cpp) include damaged
 operands, missing auxiliary words, every truncated prefix of representative
-chunks and cancellation. The [workbench test](../tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp)
+chunks and cancellation. The [workbench test](../tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp)
 compares real CLI and desktop exports.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

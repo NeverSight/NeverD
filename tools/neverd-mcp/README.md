@@ -167,7 +167,7 @@ instructions or automatically fed to a model.
 ```sh
 cmake --build build --target neverd-mcp-tests neverd-mcp-process-tests
 ctest --test-dir build -L '^mcp$' --output-on-failure
-cmake -S tools/neverd-gui/mcp/tests -B build-mcp-tests -DCMAKE_PREFIX_PATH=/path/to/Qt
+cmake -S tools/neverd-qt/mcp/tests -B build-mcp-tests -DCMAKE_PREFIX_PATH=/path/to/Qt
 cmake --build build-mcp-tests
 ctest --test-dir build-mcp-tests --output-on-failure
 ```

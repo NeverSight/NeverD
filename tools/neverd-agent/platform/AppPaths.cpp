@@ -101,10 +101,11 @@ QStringList installationDirectories() {
 #ifdef Q_OS_MACOS
   for (const auto &relative :
        {"../../../NeverD.app/Contents/MacOS",
-        "../../../neverd-gui.app/Contents/MacOS",
-        "../../../neverd-agent.app/Contents/MacOS", "../../..", "../../../bin",
-        "../NeverD.app/Contents/MacOS", "../neverd-gui.app/Contents/MacOS",
-        "../neverd-agent.app/Contents/MacOS"})
+        "../../../neverd-qt.app/Contents/MacOS",
+        "../../../neverd-agent-qt.app/Contents/MacOS", "../../..",
+        "../../../bin", "../NeverD.app/Contents/MacOS",
+        "../neverd-qt.app/Contents/MacOS",
+        "../neverd-agent-qt.app/Contents/MacOS"})
     directories.append(QDir(app).absoluteFilePath(relative));
 #endif
   return directories;
@@ -131,23 +132,47 @@ QString ndProgramDirectory(const QString &location) {
 }
 
 QString findDesktopExecutable(const QString &configuredPath) {
-  if (!configuredPath.isEmpty())
-    return configuredExecutable(configuredPath, "neverd-gui");
-  return findProgram("neverd-gui", {});
+  if (configuredPath.isEmpty())
+    return findProgram("neverd-qt", {});
+
+  const QFileInfo saved(localPath(configuredPath));
+  if (const auto selected = configuredExecutable(saved.filePath(), "neverd-qt");
+      !selected.isEmpty())
+    return selected;
+  // An explicitly selected older installation can still be used.
+  if (saved.isDir())
+    return configuredExecutable(saved.filePath(), "neverd-gui");
+#ifdef Q_OS_MACOS
+  const QString oldEntry = QStringLiteral("/Contents/MacOS/neverd-gui");
+  const QString path = saved.filePath();
+  const QFileInfo bundle(path.endsWith(oldEntry) ? path.chopped(oldEntry.size())
+                                                 : path);
+  if (bundle.fileName() == QStringLiteral("neverd-gui.app"))
+    return configuredExecutable(bundle.dir().filePath("neverd-qt.app"),
+                                "neverd-qt");
+#endif
+  // A stored path follows the rename only within the selected installation.
+  if (saved.fileName() == executableName("neverd-gui"))
+    return executableFile(saved.dir().filePath(executableName("neverd-qt")));
+  return {};
 }
 
-QString findAgentExecutable() { return findProgram("neverd-agent", {}); }
+QString findAgentQtExecutable() { return findProgram("neverd-agent-qt", {}); }
 
-QString findAgentCliExecutable() { return findProgram("neverd-agent-cli", {}); }
+QString findAgentCliExecutable() { return findProgram("neverd-agent", {}); }
+
+namespace {
+QStringList workbenchDirectories(const QString &configuredPath) {
+  const QString executable = findDesktopExecutable(configuredPath);
+  const QString &path = executable.isEmpty() ? configuredPath : executable;
+  return path.isEmpty() ? QStringList{} : QStringList{ndProgramDirectory(path)};
+}
+} // namespace
 
 QString findMcpExecutable(const QString &guiPath, const QString &mcpPath) {
   if (!mcpPath.isEmpty())
     return configuredExecutable(mcpPath, "neverd-mcp");
-  QStringList directories;
-  const auto gui = guiPath.isEmpty() ? findDesktopExecutable({}) : guiPath;
-  if (!gui.isEmpty())
-    directories.append(ndProgramDirectory(gui));
-  return findProgram("neverd-mcp", directories);
+  return findProgram("neverd-mcp", workbenchDirectories(guiPath));
 }
 
 QString findWorkerExecutable(const QString &guiPath, const QString &mcpPath) {
@@ -158,10 +183,6 @@ QString findWorkerExecutable(const QString &guiPath, const QString &mcpPath) {
                               .filePath(executableName("neverd-worker")));
   if (!mcpPath.isEmpty())
     return {};
-  QStringList directories;
-  const auto gui = guiPath.isEmpty() ? findDesktopExecutable({}) : guiPath;
-  if (!gui.isEmpty())
-    directories.append(ndProgramDirectory(gui));
-  return findProgram("neverd-worker", directories);
+  return findProgram("neverd-worker", workbenchDirectories(guiPath));
 }
 } // namespace neverd::agent

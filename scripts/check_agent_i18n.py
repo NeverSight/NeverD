@@ -20,6 +20,7 @@ from check_gui_i18n import PLACEHOLDER, messages
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 AGENT = REPOSITORY / "tools" / "neverd-agent"
+AGENT_QT = REPOSITORY / "tools" / "neverd-agent-qt"
 PLUGIN = REPOSITORY / "plugins" / "neverd-agent-ui"
 
 
@@ -27,7 +28,8 @@ def agent_sources():
     """The Agent's QML and C++: the window, its client and the CLI runtime."""
     patterns = ("*.cpp", "ui/*.qml", "app/*.cpp", "bridge/*.cpp", "client/*.cpp",
                 "models/*.cpp", "platform/*.cpp", "project/*.cpp", "runtime/*.cpp")
-    return [str(path) for pattern in patterns for path in sorted(AGENT.glob(pattern))]
+    return [str(path) for root in (AGENT, AGENT_QT)
+            for pattern in patterns for path in sorted(root.glob(pattern))]
 
 
 def plugin_sources():

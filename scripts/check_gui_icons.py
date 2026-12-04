@@ -26,7 +26,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-GUI = REPOSITORY / "tools" / "neverd-gui"
+GUI = REPOSITORY / "tools" / "neverd-qt"
 ICONS = GUI / "resources" / "icons"
 RECORD = GUI / "app" / "IconSet.def"
 SOFT_LINE = re.compile(r'NEVERD_ICON_SOFT_LINE\(\s*"([^"]+)"')

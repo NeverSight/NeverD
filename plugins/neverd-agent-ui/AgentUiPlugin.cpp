@@ -1178,7 +1178,7 @@ private:
         new GlyphButton(GlyphButton::Glyph::Settings, Appearance, title);
     SettingsButton->setObjectName("NeverDAgentSettings");
     connect(SettingsButton, &QToolButton::clicked, this, [this] {
-      const auto program = agent::findAgentExecutable();
+      const auto program = agent::findAgentQtExecutable();
       if (program.isEmpty() ||
           !QProcess::startDetached(program, {"--show-settings"}))
         setStatus(tr("The standalone NeverD Agent is not available."));

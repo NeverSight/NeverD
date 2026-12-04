@@ -16,6 +16,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -57,6 +58,39 @@ private slots:
     for (const auto *other :
          {"notes/.nd-agent/x", ".nd-agent-notes/x", "reports/a.md", "", "."})
       QVERIFY2(!isAgentStatePath(QString::fromLatin1(other)), other);
+  }
+
+  void savedWorkbenchPathFollowsTheRenameInItsOwnInstallation() {
+    QTemporaryDir installation;
+    QVERIFY(installation.isValid());
+#ifdef Q_OS_WIN
+    const QString suffix = ".exe";
+#else
+    const QString suffix;
+#endif
+    const QString old = installation.filePath("neverd-gui" + suffix);
+    const QString current = installation.filePath("neverd-qt" + suffix);
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), current));
+    QCOMPARE(findDesktopExecutable(old), current);
+    QCOMPARE(findDesktopExecutable(installation.path()), current);
+    QVERIFY(findDesktopExecutable(installation.filePath("custom" + suffix))
+                .isEmpty());
+#ifdef Q_OS_MACOS
+    const QString entry = "Contents/MacOS/neverd-qt";
+    const QString bundle = installation.filePath("neverd-qt.app");
+    const QString program = QDir(bundle).filePath(entry);
+    QVERIFY(QDir().mkpath(QFileInfo(program).absolutePath()));
+    QVERIFY(QFile::rename(current, program));
+    const QString oldBundle = installation.filePath("neverd-gui.app");
+    QCOMPARE(findDesktopExecutable(QUrl::fromLocalFile(oldBundle).toString()),
+             program);
+    QCOMPARE(findDesktopExecutable(
+                 QDir(oldBundle).filePath("Contents/MacOS/neverd-gui")),
+             program);
+    const QString mcp = QDir(bundle).filePath("Contents/MacOS/neverd-mcp");
+    QVERIFY(QFile::copy(program, mcp));
+    QCOMPARE(findMcpExecutable(oldBundle, {}), mcp);
+#endif
   }
 
   void helpersFollowTheConfiguredBundleAndInstallation() {

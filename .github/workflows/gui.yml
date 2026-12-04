@@ -77,13 +77,13 @@ jobs:
       - name: Build test-only C ABI fixture
         shell: bash
         run: |
-          cmake -S tools/neverd-gui/tests/mock-sdk -B build-fixture -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S tools/neverd-qt/tests/mock-sdk -B build-fixture -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-fixture --parallel 3
       - name: Build workbench with fixture SDK
         id: build_workbench
         shell: bash
         run: |
-          cmake -S tools/neverd-gui -B build-gui -G Ninja \
+          cmake -S tools/neverd-qt -B build-gui -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
             -DNEVERD_ENGINE_LIBRARY="$GITHUB_WORKSPACE/build-fixture/bin/${{ matrix.library }}" \
@@ -100,28 +100,28 @@ jobs:
           mkdir -p build-gui/ci-diagnostics
           set +e
           NEVERD_APPEARANCE_CAPTURES=build-gui/ci-diagnostics/appearance \
-            build-gui/bin/neverd-gui-appearance-tests \
+            build-gui/bin/neverd-qt-appearance-tests \
             -o build-gui/ci-diagnostics/native-appearance.txt,txt
           appearance_status=$?
           QT_SCALE_FACTOR=1.5 \
             NEVERD_APPEARANCE_CAPTURES=build-gui/ci-diagnostics/appearance-150 \
-            build-gui/bin/neverd-gui-appearance-tests \
+            build-gui/bin/neverd-qt-appearance-tests \
             -o build-gui/ci-diagnostics/native-appearance-150.txt,txt
           scaled_appearance_status=$?
-          build-gui/bin/neverd-gui-unit-tests nativeFrameKeepsTheTitleBarOnScreen \
+          build-gui/bin/neverd-qt-unit-tests nativeFrameKeepsTheTitleBarOnScreen \
             toolbarButtonsKeepKeysInTooltips \
             modelessBrowsersDetachBeforeTheirNativeOwnerChanges \
             -o build-gui/ci-diagnostics/native-frame.txt,txt
           frame_status=$?
           if [ "$frame_status" -ne 0 ]; then
             QT_LOGGING_RULES='qt.qpa.window=true' \
-              build-gui/bin/neverd-gui-unit-tests nativeFrameKeepsTheTitleBarOnScreen \
+              build-gui/bin/neverd-qt-unit-tests nativeFrameKeepsTheTitleBarOnScreen \
               -o build-gui/ci-diagnostics/native-frame-trace.txt,txt
           fi
           # Check representative drops before the full state/drag sequence too,
           # so a failed native transition cannot hide an independent drag bug.
           NEVERD_SHORTCUT_CAPTURES=build-gui/ci-diagnostics/docking-samples \
-            build-gui/bin/neverd-gui-docking-tests \
+            build-gui/bin/neverd-qt-docking-tests \
             dragIntoWorkbench:light-caption-4-separate \
             dragIntoWorkbench:dark-tab-8-overlap \
             -o build-gui/ci-diagnostics/native-docking-samples.txt,txt
@@ -161,7 +161,7 @@ jobs:
           python scripts/check_agent_qml_text.py
           python -m unittest scripts.tests.test_check_agent_qml_text -v
           python scripts/check_gui_icons.py
-          python -m unittest discover -s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py -v
+          python -m unittest discover -s tools/neverd-qt/benchmarks/tests -p test_startup_bench.py -v
           if [ '${{ runner.os }}' != Linux ]; then
             mkdir -p build-gui/ci-diagnostics
             set +e
@@ -186,13 +186,13 @@ jobs:
               openbox > build-gui/ci-diagnostics/window-manager.txt 2>&1 &
               manager=$!
               trap "kill $manager 2>/dev/null || true" EXIT
-              python tools/neverd-gui/tests/wait_x11_window_manager.py "$manager" || exit $?
-              QT_QPA_PLATFORM=xcb build-gui/bin/neverd-gui-docking-tests \
+              python tools/neverd-qt/tests/wait_x11_window_manager.py "$manager" || exit $?
+              QT_QPA_PLATFORM=xcb build-gui/bin/neverd-qt-docking-tests \
                 -o build-gui/ci-diagnostics/native-docking.txt,txt
             '
           else
             NEVERD_SHORTCUT_CAPTURES=build-gui/ci-diagnostics/docking \
-              build-gui/bin/neverd-gui-docking-tests \
+              build-gui/bin/neverd-qt-docking-tests \
               -o build-gui/ci-diagnostics/native-docking.txt,txt
           fi
           docking_status=$?
@@ -219,7 +219,7 @@ jobs:
           # the log file back on every platform.
           mkdir -p build-gui/ci-diagnostics
           set +e
-          build-gui/bin/neverd-gui-tests \
+          build-gui/bin/neverd-qt-tests \
             floatingDocksReturnToWorkbench \
             closingWorkbenchClosesDetachedWindows \
             codeOpensBesideFloatingDisassembly \
@@ -261,7 +261,7 @@ jobs:
         run: |
           status=0
           for sample in 1 2 3 4 5; do
-            build-gui/bin/neverd-gui-tests focusModeGroupsViewsAndRestoresLayout \
+            build-gui/bin/neverd-qt-tests focusModeGroupsViewsAndRestoresLayout \
               -o "build-gui/ci-diagnostics/native-hover-$sample.txt,txt" \
               -o "build-gui/ci-diagnostics/native-hover-$sample.xml,xml" || status=1
             cat "build-gui/ci-diagnostics/native-hover-$sample.txt"
@@ -280,7 +280,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p build-gui/ci-diagnostics
-          command=(build-gui/bin/neverd-gui-tests
+          command=(build-gui/bin/neverd-qt-tests
             quickStartMinimizesAndReopens
             quickStartReusesItsWindowAndClosesWithTheWorkbench
             startupQuickStartDoesNotWaitForExposureOrWorker
@@ -297,7 +297,7 @@ jobs:
               openbox > build-gui/ci-diagnostics/quick-start-window-manager.txt 2>&1 &
               manager=$!
               trap "kill $manager 2>/dev/null || true" EXIT
-              python tools/neverd-gui/tests/wait_x11_window_manager.py "$manager" || exit $?
+              python tools/neverd-qt/tests/wait_x11_window_manager.py "$manager" || exit $?
               QT_QPA_PLATFORM=xcb "$@"
             ' bash "${command[@]}"
           else

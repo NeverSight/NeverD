@@ -11591,7 +11591,7 @@ See the [assessment profile](web-package-assessment-profile.md).
 `SessionPackageReviewRestore` owns only bounded journal decoding and the locked
 serialize-before-publish transaction. `Disposition` validates the entire supplied
 chain and exact prior prefix before charging a suffix; clients never reimplement
-the hash recipe or finding membership. `tools/neverd-gui/web/PackageSession`
+the hash recipe or finding membership. `tools/neverd-qt/web/PackageSession`
 coordinates one private configured worker and complete revision/head-bound pages.
 `FindingModel`/`PackageReviewDialog` present fixed evidence and caller assertions;
 `ReviewJournal` owns bounded local canonical JSON and atomic file replacement.

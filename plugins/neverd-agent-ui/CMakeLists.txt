@@ -33,10 +33,10 @@ endif()
 file(GENERATE OUTPUT "$<TARGET_FILE_DIR:neverd-agent-ui>/plugin.json"
   INPUT "${CMAKE_CURRENT_SOURCE_DIR}/plugin.json.in")
 set(agent_ui_package_dir plugins/neverd-agent-ui)
-if(APPLE AND TARGET neverd-gui)
+if(APPLE AND TARGET neverd-qt)
   set(agent_ui_package_dir PlugIns/neverd-agent-ui)
   set(agent_ui_install_dir
-    "$<TARGET_BUNDLE_DIR_NAME:neverd-gui>/Contents/${agent_ui_package_dir}")
+    "$<TARGET_BUNDLE_DIR_NAME:neverd-qt>/Contents/${agent_ui_package_dir}")
   set(agent_ui_package_dir "../${agent_ui_package_dir}")
 else()
   set(agent_ui_install_dir "bin/${agent_ui_package_dir}")

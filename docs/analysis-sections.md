@@ -232,7 +232,7 @@ views across PE32/PE64/ELF x64/AArch64. With the optional worker target it also
 checks shared persistence in both directions and cross-process writer conflicts.
 
 ```sh
-python scripts/build.py build --target neverd-worker neverd-gui-analysis-section-tests
+python scripts/build.py build --target neverd-worker neverd-qt-analysis-section-tests
 ctest --test-dir build -R 'NeverD(WorkerAnalysisSections|GuiAnalysisSections|GuiUnits|GuiQueries)$' --output-on-failure
 
 python scripts/build.py build --target neverd neverd-worker

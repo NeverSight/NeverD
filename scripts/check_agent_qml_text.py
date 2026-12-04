@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that the NeverD Agent's window shows text as text.
 
-The window (tools/neverd-agent/ui) shows names from project files, paths, and
+The window (tools/neverd-agent-qt/ui) shows names from project files, paths, and
 text a model wrote about a binary. Qt Quick reads a label whose format is left
 to it as styled text when the text looks like markup, and styled text names
 images that Qt then fetches. So every Label and Text element states
@@ -20,7 +20,7 @@ import re
 import sys
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-UI = REPOSITORY / "tools" / "neverd-agent" / "ui"
+UI = REPOSITORY / "tools" / "neverd-agent-qt" / "ui"
 
 # Controls whose style draws `text` (or a Dialog's `title`) in a label of its
 # own, in Qt's default format.

@@ -3392,7 +3392,7 @@ reader and test unchanged. The 64-step shared rebuild and integrated native
 targets pass. The complete owning Web run remains **755 passes / 28 skips out
 of 783 distinct cases** (90.24 seconds). Five native-projection cases, the
 immutable native-buffer boundary and four transports all pass (4.05 seconds).
-The correct `neverd-gui-web-tests` owner and Qt app rebuild successfully; the
+The correct `neverd-qt-web-tests` owner and Qt app rebuild successfully; the
 offline package review test passes (4.27 seconds). The earlier GUI build request
 used a nonexistent target name and is not evidence. Provenance again scans
 7,504 files, capabilities validate all 23 declarations, and both Web/JS options
