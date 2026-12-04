@@ -374,11 +374,27 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
       recordAbsolutePointerRelocation(Img, Slot, Value);
       continue;
     }
-    if (Symbol.getType() != STT_FUNC && Symbol.getType() != STT_NOTYPE)
-      return Fail("requires unsupported imported data or TLS binding");
+    if (Symbol.getType() != STT_FUNC && Symbol.getType() != STT_NOTYPE &&
+        Symbol.getType() != STT_OBJECT)
+      return Fail("requires an unsupported imported symbol type");
     auto Name = Symbol.getName(Strings);
     if (!Name)
       return Name.takeError();
+    if (Symbol.getType() == STT_OBJECT) {
+      const auto Binding = Symbol.getBinding();
+      if ((Binding != STB_GLOBAL && Binding != STB_WEAK) ||
+          Symbol.getVisibility() != STV_DEFAULT ||
+          !Img.isValidImportStorageSlot(Slot, *Name))
+        return Fail("has an invalid external object binding");
+      if (Img.ImportStorageSlots.contains(Slot) ||
+          Img.ConflictingImportStorageSlots.contains(Slot) ||
+          Img.DataPtrRelocSlots.contains(Slot) ||
+          Img.CodePtrRelocSlots.contains(Slot))
+        return Fail("has a conflicting object cell");
+      Img.MIPS->GOTDataImports.push_back(
+          {Slot, Name->str(), Binding == STB_WEAK});
+      continue;
+    }
     if (Name->empty())
       continue;
     if (!Img.recordImportStorageSlot(Slot, *Name, 0,
