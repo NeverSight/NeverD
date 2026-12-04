@@ -47,7 +47,13 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
   auto &Node = It->second;
   if (New)
     Node.Facts.Invalid = InvalidBlocks[Target];
-  Domain &Dest = Node.Incoming;
+  if (mergeIncoming(Node.Incoming, Source) &&
+      charge(1 + 2 * std::bit_width(Work.size() + 1)))
+    Work.emplace(Order[Target], Target, std::move(Key));
+}
+
+bool RegistrationStateSolver::mergeIncoming(Domain &Dest,
+                                            const Domain &Source) {
   if (!charge(Source.Levels.size() + Source.Frame.cellCount() +
               Source.Frame.OtherRegisterBytes.size() + Dest.Frame.cellCount() +
               Dest.Frame.OtherRegisterBytes.size() + Source.catchCellCount() +
@@ -59,7 +65,7 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
               Dest.InitializedFrameBytes.size() +
               Source.JumpCaptures.size() * 14 + Dest.JumpCaptures.size() * 14 +
               Source.sehCallerCellCount() + Dest.sehCallerCellCount() + 10))
-    return;
+    return false;
   bool Changed = !Dest.Reached;
   if (!Dest.Reached) {
     Dest = Source;
@@ -131,7 +137,7 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
     MergeFlag(Dest.OtherCallback, Source.OtherCallback);
     for (const auto &Stack : Source.CxxCatchStacks) {
       if (!charge(Stack.size() + 1))
-        return;
+        return false;
       Changed |= Dest.CxxCatchStacks.insert(Stack).second;
     }
     MergeFlag(Dest.Uninstalled, Source.Uninstalled);
@@ -143,8 +149,7 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
       MergeFlag(Dest.AbandonedSEHGuard, Source.AbandonedSEHGuard);
     MergeFlag(Dest.CanDispatch, Source.CanDispatch);
   }
-  if (Changed && charge(1 + 2 * std::bit_width(Work.size() + 1)))
-    Work.emplace(Order[Target], Target, std::move(Key));
+  return Changed;
 }
 
 Domain dispatchSource(const Domain &Source) {

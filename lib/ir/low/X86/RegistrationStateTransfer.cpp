@@ -241,14 +241,14 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       break;
     const bool ProveCxxDispatch =
         KnownCxx && CxxCalls && bool(CxxCalls->ProveDispatchCall);
-    if (!StackImportSlots.empty()) {
+    // Only a store can revoke a live IAT binding. A checked exception
+    // allocation is disjoint from the image.
+    if (After.Frame.ImportBindingsIntact && Memory.Address &&
+        Memory.StoredValue && !StackImportSlots.empty() &&
+        !(ProveCxxDispatch && RuntimeMemory)) {
       if (!charge(StackImportSlots.size() + 1))
         break;
-      // A checked live exception allocation is disjoint from every IAT slot.
-      // This preserves only existing bindings; unknown object accesses keep
-      // the ordinary conservative invalidation below.
-      if (!(ProveCxxDispatch && RuntimeMemory))
-        Transfer.invalidateImportBindings(Op, StackImportSlots);
+      Transfer.invalidateImportBindings(Op, StackImportSlots);
     }
     if (ProveCxxDispatch && Op.Opcode != NdOp::CALL &&
         Op.Opcode != NdOp::INDIR_CALL) {

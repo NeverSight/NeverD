@@ -494,6 +494,7 @@ private:
   void initializeCxxCookies();
   void recordChainAccess(const LowOp &Op, const LowBlock &Block,
                          RegistrationChainAccess::Kind Kind);
+  bool mergeIncoming(Domain &Dest, const Domain &Source);
   void merge(size_t Target, const Domain &Source);
   void
   dispatch(va_t Address, std::set<int32_t> Levels, const Domain &Source,
@@ -554,6 +555,7 @@ private:
     std::set<int32_t> Pending;
   };
   std::vector<SEHDispatchMemo> DispatchedSEHFrames;
+  std::optional<size_t> UnknownSEHFrameWithoutCaptures;
   std::map<size_t, std::vector<size_t>> SEHFrameBuckets;
   std::set<size_t> PendingSEHFrames;
   std::vector<size_t> Order;
