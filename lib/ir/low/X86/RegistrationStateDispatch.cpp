@@ -46,7 +46,7 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
   auto [It, New] = States[Target].try_emplace(Key);
   auto &Node = It->second;
   if (New)
-    Node.Facts.Invalid = InvalidBlocks[Target];
+    Node.Facts.Invalid = BlockValidations[Target].Invalid;
   if (mergeIncoming(Node.Incoming, Source) &&
       charge(1 + 2 * std::bit_width(Work.size() + 1)))
     Work.emplace(Order[Target], Target, std::move(Key));

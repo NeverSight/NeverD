@@ -209,7 +209,10 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
     // Different activations can execute the same source occurrence. Remember
     // scalar/unknown observations too: a frame value in only one invocation
     // cannot authorize an exact frame projection for the shared instruction.
-    if (Op.Seq >= 0 && Op.Output.Size != 0) {
+    // An unproved physical exit permanently withdraws these projections in
+    // finish(). Continue solving the frame and reporting other diagnostics.
+    if (Result.SEHInvocationExitsComplete && Op.Seq >= 0 &&
+        Op.Output.Size != 0) {
       if (!charge(1))
         break;
       auto [It, New] =
