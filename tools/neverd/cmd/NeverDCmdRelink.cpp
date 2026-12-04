@@ -828,15 +828,43 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
   return Error::success();
 }
 
-Expected<size_t> checkedLinkInputSize(StringRef Path, StringRef Function,
-                                      bool AllowShared = false) {
-  // The staging copy is complete and private until this check returns. Read
-  // it into a sized buffer so large archives do not grow a streaming buffer.
-  auto Buffer = MemoryBuffer::getFile(Path, /*IsText=*/false,
-                                      /*RequiresNullTerminator=*/true,
-                                      /*IsVolatile=*/true);
+Expected<std::unique_ptr<MemoryBuffer>> stageInputBytes(const fs::path &Source,
+                                                        const fs::path &Dest,
+                                                        bool Selected) {
+  const std::string Path = pathToUTF8(Dest);
+  if (!Selected) {
+    if (Error E = copyInput(Source, Dest))
+      return std::move(E);
+    auto Buffer = MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                        /*RequiresNullTerminator=*/true,
+                                        /*IsVolatile=*/true);
+    if (!Buffer)
+      return createFileError(Path, Buffer.getError());
+    return std::move(*Buffer);
+  }
+  auto Buffer = readFile(pathToUTF8(Source));
   if (!Buffer)
-    return createFileError(Path, Buffer.getError());
+    return Buffer.takeError();
+  std::error_code EC;
+  raw_fd_ostream Output(Path, EC);
+  if (EC)
+    return createFileError(Path, EC);
+  Output << (*Buffer)->getBuffer();
+  Output.close();
+  if (Output.has_error()) {
+    EC = Output.error();
+    Output.clear_error();
+    return createFileError(Path, EC);
+  }
+  return std::move(*Buffer);
+}
+
+Expected<size_t> stageLinkInput(const fs::path &Source, const fs::path &Dest,
+                                StringRef Function, bool AllowShared = false) {
+  const std::string Path = pathToUTF8(Dest);
+  auto Buffer = stageInputBytes(Source, Dest, !Function.empty());
+  if (!Buffer)
+    return Buffer.takeError();
   if (identify_magic((*Buffer)->getBuffer()) == file_magic::archive) {
     if (!Function.empty())
       return createFileError(
@@ -1044,13 +1072,11 @@ Error relink(StringRef Output) {
       if (EC)
         return createFileError(pathToUTF8(Staged.parent_path()), EC);
     }
-    if (Error E = copyInput(Source(Name), Staged))
-      return E;
     Objects.push_back(std::move(Argument));
     const bool IsSelected = Name == M->Original;
     auto Size =
-        checkedLinkInputSize(pathToUTF8(Staged), IsSelected ? M->Function : "",
-                             !IsSelected && Old->Layout.Runtime);
+        stageLinkInput(Source(Name), Staged, IsSelected ? M->Function : "",
+                       !IsSelected && Old->Layout.Runtime);
     if (!Size)
       return Size.takeError();
     if (IsSelected) {
@@ -1074,10 +1100,8 @@ Error relink(StringRef Output) {
   if (auto EC = sys::fs::remove(Candidate))
     return createFileError(Candidate, EC);
 
-  if (Error E = copyInput(Source(M->Replacement), Selected))
-    return E;
   auto ReplacementBytes =
-      checkedLinkInputSize(pathToUTF8(Selected), M->Function);
+      stageLinkInput(Source(M->Replacement), Selected, M->Function);
   if (!ReplacementBytes)
     return ReplacementBytes.takeError();
   if (!Inplace)
