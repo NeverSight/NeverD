@@ -3522,10 +3522,11 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "json": ["neverd_ir_view_json"],
             },
             "analysis.fast-pseudocode": {
-                "c": ["neverd_fast_decompile"],
+                "c": ["neverd_fast_decompile", "neverd_fast_decompile_function"],
                 "python": [],
                 "cli": [
                     "neverd fast-decompile",
+                    "neverd fast-decompile --func",
                     "neverd fast-decompile --o",
                 ],
                 "json": [],
