@@ -22,6 +22,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/high/HighIntegerProjection.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/med/X86/Win64CallStackInput.h"
 
 #include "llvm/ADT/SmallVector.h"
 
@@ -1696,6 +1697,19 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   // sub-register writes (an EAX write zero-extends into RAX, then the low
   // half is re-read); leaving them in place would block store-forwarding and
   // the RDTSC hi/lo collapse.
+  if (E->Op == NdOp::SUBBYTES && E->Operands[0]->Kind == ExprKind::Undef &&
+      !Win64CallStackInput::from(E->Operands[0]->Var) &&
+      E->Operands[1]->Kind == ExprKind::Const && E->Type && E->Type->Size &&
+      E->Operands[0]->Type && E->Type->Size <= E->Operands[0]->Type->Size &&
+      E->Operands[1]->ConstVal <=
+          unsigned(E->Operands[0]->Type->Size - E->Type->Size)) {
+    // Taking bytes of an unknown word transports an unknown slice. It is
+    // not yet an observation: a later join may select a known definition.
+    auto Slice = HighExpr::makeUndef(E->Type->Size);
+    Slice->Type = E->Type;
+    Replace(std::move(Slice));
+    return;
+  }
   if (E->Op == NdOp::SUBBYTES && E->Operands[1]->Kind == ExprKind::Const &&
       E->Operands[1]->ConstVal == 0 && E->Type) {
     if (ExprPtr Demanded = demandLowBytes(E->Operands[0], E->Type->Size);
