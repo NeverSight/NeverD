@@ -1,0 +1,14 @@
+# CMake names a build bundle after its executable. Install the same executable
+# and resources under the product name before Qt deploys and signs the bundle.
+function(neverd_install_mac_product target product)
+  set(contents "${product}.app/Contents")
+  install(DIRECTORY "$<TARGET_BUNDLE_DIR:${target}>/" DESTINATION "${product}.app"
+    USE_SOURCE_PERMISSIONS REGEX "/MacOS/${target}$" EXCLUDE)
+  install(PROGRAMS "$<TARGET_FILE:${target}>" DESTINATION "${contents}/MacOS" RENAME "${product}")
+  install(CODE "
+    set(plist \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${contents}/Info.plist\")
+    file(CHMOD \"\${plist}\" PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+    execute_process(COMMAND /usr/bin/plutil -replace CFBundleExecutable -string \"${product}\" \"\${plist}\" COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND /usr/bin/plutil -replace CFBundleName -string \"${product}\" \"\${plist}\" COMMAND_ERROR_IS_FATAL ANY)
+  ")
+endfunction()

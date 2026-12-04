@@ -5,10 +5,11 @@ its commands. Both the Qt window and the workbench chat plugin start this
 same executable to access projects and conversations.
 
 [`neverd-agent-qt`](../neverd-agent-qt) opens the Qt Quick desktop workspace.
-On macOS, double-click `Applications/NeverD Agent.app` in Finder. Windows builds
+On macOS, double-click `bin/neverd-agent-qt.app` in the build tree or the
+packaged `NeverD Agent.app` in Finder. Windows builds
 `neverd-agent-qt.exe` and Linux installs a `neverd-agent-qt` desktop entry.
 All three use the NeverD logo. To open the built Mac window with a project,
-run `open "build-agent/Applications/NeverD Agent.app" --args --project /path/to/project`.
+run `open build-agent/bin/neverd-agent-qt.app --args --project /path/to/project`.
 
 The desktop workspace connects to model APIs, delegates project questions to
 independent object analysts, and runs a model/tool loop through NPH and ND's

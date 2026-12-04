@@ -31,6 +31,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDWorkerAllocator.cmake")
 neverd_worker_allocator(neverd-mcp)
 set_target_properties(neverd-mcp PROPERTIES
   INSTALL_RPATH "$ORIGIN/../lib;@loader_path/../lib")
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(TARGETS neverd-mcp RUNTIME DESTINATION bin)
 neverd_stage_json_notice(neverd-mcp)
 

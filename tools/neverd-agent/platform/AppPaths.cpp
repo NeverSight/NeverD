@@ -128,8 +128,8 @@ QStringList installationDirectories(const QString &app) {
     peers.setPath(QDir::cleanPath(peers.filePath("../../..")));
   directories.append(peers.absolutePath());
 
-  // A build has Applications[/config] and bin[/config]. A deployed prefix
-  // places the bundles at its root and the commands in bin.
+  // Current builds keep the Qt bundles beside the CLI. Prior builds used
+  // Applications[/config]. Installed product bundles live at the prefix root.
   const auto layoutDirectory = [](const QDir &dir) {
     return dir.dirName() == "bin" || dir.dirName() == "Applications";
   };
@@ -144,11 +144,12 @@ QStringList installationDirectories(const QString &app) {
                         ? QDir::cleanPath(group.filePath(".."))
                         : group.absolutePath());
   directories.append(prefix.filePath("bin" + config));
-  for (const QString &root : {prefix.filePath("Applications" + config),
-                              peers.absolutePath(), prefix.absolutePath()}) {
+  for (const QString &root :
+       {peers.absolutePath(), prefix.filePath("bin" + config),
+        prefix.absolutePath(), prefix.filePath("Applications" + config)}) {
     for (const auto *entry :
-         {"NeverD.app/Contents/MacOS", "NeverD Agent.app/Contents/MacOS",
-          "neverd-qt.app/Contents/MacOS", "neverd-agent-qt.app/Contents/MacOS"})
+         {"neverd-qt.app/Contents/MacOS", "neverd-agent-qt.app/Contents/MacOS",
+          "NeverD.app/Contents/MacOS", "NeverD Agent.app/Contents/MacOS"})
       directories.append(QDir(root).filePath(QLatin1String(entry)));
   }
 #endif
@@ -200,6 +201,19 @@ QString findDesktopExecutable(const QString &configuredPath) {
   }
 #ifdef Q_OS_MACOS
   const QString path = saved.filePath();
+  // The previous build layout stored the product bundle in
+  // Applications[/config].
+  const QString productEntry = QStringLiteral("/Contents/MacOS/NeverD");
+  const QFileInfo productBundle(
+      path.endsWith(productEntry) ? path.chopped(productEntry.size()) : path);
+  if (productBundle.fileName() == QStringLiteral("NeverD.app")) {
+    const QDir group = productBundle.dir();
+    if (group.dirName() == QStringLiteral("Applications") ||
+        QFileInfo(group.absolutePath()).dir().dirName() ==
+            QStringLiteral("Applications"))
+      return installedProgram("neverd-qt",
+                              installationDirectories(group.absolutePath()));
+  }
   for (const auto *oldName : {"neverd-gui", "neverd-qt"}) {
     const QString oldEntry =
         QStringLiteral("/Contents/MacOS/") + QLatin1String(oldName);

@@ -286,8 +286,8 @@ ENGINE_HOSTS = ("neverd-worker", "neverd-mcp")
 
 def workbench_input(build: Path) -> Path:
     """Find the GUI in current and earlier desktop builds."""
-    for relative in ("Applications/NeverD.app/Contents/MacOS/NeverD",
-                     "bin/neverd-qt.app/Contents/MacOS/neverd-qt", "bin/neverd-qt"):
+    for relative in ("bin/neverd-qt.app/Contents/MacOS/neverd-qt", "bin/neverd-qt",
+                     "Applications/NeverD.app/Contents/MacOS/NeverD"):
         program = build / relative
         if program.is_file():
             return program

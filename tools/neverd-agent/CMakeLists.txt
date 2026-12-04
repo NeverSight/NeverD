@@ -63,6 +63,7 @@ endif()
 if(MSVC)
   target_compile_options(neverd-agent PRIVATE /utf-8 /W4)
 endif()
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(TARGETS neverd-agent RUNTIME DESTINATION bin)
 
 # The CLI and desktop clients use one catalog for each language.

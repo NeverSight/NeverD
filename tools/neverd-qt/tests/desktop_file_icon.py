@@ -15,13 +15,13 @@ def main():
     name = executable.stem
     if sys.platform == "darwin":
         bundle = executable.parents[2]
-        product = {"neverd-qt": "NeverD", "neverd-agent-qt": "NeverD Agent"}[sys.argv[4]]
-        assert bundle.name == product + ".app" and name == product, bundle
-        assert "Applications" in (bundle.parent.name, bundle.parent.parent.name), bundle
+        target = sys.argv[4]
+        assert bundle.name == target + ".app" and name == target, bundle
+        assert "bin" in (bundle.parent.name, bundle.parent.parent.name), bundle
         assert not os.path.lexists(bundle.parent / name), "duplicate Finder entry"
         with (bundle / "Contents/Info.plist").open("rb") as stream:
             info = plistlib.load(stream)
-        assert info["CFBundleName"] == product and info["CFBundleExecutable"] == name
+        assert info["CFBundleName"] == target and info["CFBundleExecutable"] == name
         icon = info["CFBundleIconFile"]
         assert (bundle / "Contents/Resources" / icon).read_bytes() == artwork.read_bytes()
     elif sys.platform == "win32":
