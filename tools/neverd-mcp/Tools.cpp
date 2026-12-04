@@ -33,7 +33,8 @@ Json integer(std::int64_t Minimum, std::int64_t Maximum) {
 
 Tool tool(const char *Name, const char *Operation, const char *Description,
           Json Properties = Json::object(),
-          std::vector<std::string> Required = {}) {
+          std::vector<std::string> Required = {},
+          std::vector<std::string> OneOf = {}) {
   // A revision guards the continuation of a page against analysis that
   // publishes a newer one meanwhile.
   if (Properties.contains("offset"))
@@ -43,6 +44,8 @@ Tool tool(const char *Name, const char *Operation, const char *Description,
               {"additionalProperties", false}};
   if (!Required.empty())
     Schema["required"] = std::move(Required);
+  for (const auto &Key : OneOf)
+    Schema["oneOf"].push_back({{"required", Json::array({Key})}});
   Json Listed{{"name", Name},
               {"description", Description},
               {"inputSchema", std::move(Schema)},
@@ -79,6 +82,7 @@ const Json Node{{"type", "string"},
                 {"minLength", 1},
                 {"maxLength", ::neverd::limits::mcp::kToolsNodeMaxLength}};
 const Json Flag{{"type", "boolean"}};
+const Json CodeFormat{{"type", "string"}, {"enum", {"text", "json"}}};
 
 Json nodes() {
   return {{"type", "array"},
@@ -96,8 +100,11 @@ std::vector<Tool> catalog() {
            "Read a bounded function page; preserve revision across pages.",
            page({{"filter", Filter}})),
       tool("read_disassembly", "disasm",
-           "Read an instruction window at an address (0x... or a name).",
+           "Read an instruction window at an address (0x... or a name). "
+           "Returns a JSON header followed by assembly. With format=json "
+           "the instructions are in the text field of one JSON object.",
            {{"address", address()},
+            {"format", CodeFormat},
             {"limit",
              integer(1, ::neverd::limits::mcp::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
@@ -108,12 +115,14 @@ std::vector<Tool> catalog() {
           "C, Rust, Go) or IR. Starts at the definition; prelude=true adds "
           "the includes and declarations that make it compile. C is "
           "abbreviated as the header's legend says; exact=true gives the "
-          "engine's spelling.",
+          "engine's spelling. Returns a JSON header followed by code. With "
+          "format=json the code is in the text field of one JSON object.",
           page({{"limit",
                  integer(
                      1, ::neverd::limits::mcp::
                             kToolsCatalogReadDecompilationLimitIntegerMaximum)},
                 {"address", address()},
+                {"format", CodeFormat},
                 {"prelude", Flag},
                 {"exact", Flag},
                 {"representation",
@@ -171,13 +180,15 @@ std::vector<Tool> catalog() {
            {"from", "to"}),
       tool("list_call_tree", "call_tree",
            "What a function (name or 0x address) calls, or with callers what "
-           "calls it, to max_depth levels (default 1).",
+           "calls it, to max_depth levels (default 1). Give the root as "
+           "address or function.",
            {{"function", Node},
+            {"address", Node},
             {"callers", Flag},
             {"max_depth", Depth},
             {"data_refs", Flag},
             {"exclude", nodes()}},
-           {"function"}),
+           {}, {"address", "function"}),
       tool(
           "search", "search",
           "Find hex bytes (\"48 89 e5\"), text or an immediate operand "
@@ -352,7 +363,11 @@ void copy(const Json &Payload, Ordered &Out,
       Out[Key] = Ordered(Payload[Key]);
 }
 
-std::string code(const Ordered &Header, const std::string &Text) {
+std::string code(Ordered Header, const std::string &Text, bool AsJSON = false) {
+  if (AsJSON) {
+    Header["text"] = Text;
+    return encode(Header);
+  }
   return encode(Header) + "\n" + Text;
 }
 
@@ -478,7 +493,7 @@ Ordered stringReferences(const Json &Payload, Ordered Out) {
                });
 }
 
-std::string disassembly(const Json &Payload, Ordered Out) {
+std::string disassembly(const Json &Payload, Ordered Out, bool AsJSON) {
   std::vector<std::string> Lines;
   if (const auto &Items = member(Payload, "items"); Items.is_array())
     for (const auto &Item : Items) {
@@ -490,10 +505,11 @@ std::string disassembly(const Json &Payload, Ordered Out) {
       Lines.push_back(std::move(Line));
     }
   copy(Payload, Out, {"address", "next_address", "complete"});
-  return code(Out, join(Lines));
+  return code(std::move(Out), join(Lines), AsJSON);
 }
 
-std::string decompilation(const Json &Payload, Ordered Out, bool Exact) {
+std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
+                          bool AsJSON) {
   Out["address"] = Ordered(member(Payload, "address"));
   const auto &Dialect = member(Payload, "dialect");
   const auto &Representation = member(Payload, "representation");
@@ -523,7 +539,7 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact) {
     if (!View.Legend.empty())
       Out["legend"] = View.Legend;
   }
-  return code(Out, Text);
+  return code(std::move(Out), Text, AsJSON);
 }
 
 Ordered cfg(const Json &Payload, Ordered Out) {
@@ -723,11 +739,26 @@ void validate(const Json &Arguments, const Json &Schema) {
   const auto &Properties = Schema.at("properties");
   for (const auto &Item : Arguments.items())
     if (!Properties.contains(Item.key()))
-      throw RpcError{-32602, "Unknown or missing tool argument"};
+      throw RpcError{-32602, "Unknown tool argument: " + Item.key()};
   if (const auto Required = Schema.find("required"); Required != Schema.end())
     for (const auto &Name : *Required)
       if (!Arguments.contains(Name.get_ref<const std::string &>()))
-        throw RpcError{-32602, "Unknown or missing tool argument"};
+        throw RpcError{-32602, "Missing required tool argument: " +
+                                   Name.get<std::string>()};
+  if (const auto Alts = Schema.find("oneOf"); Alts != Schema.end()) {
+    size_t Present = 0;
+    std::string Names;
+    for (const auto &Alt : *Alts) {
+      const auto &Name =
+          Alt.at("required").at(0).get_ref<const std::string &>();
+      Present += Arguments.contains(Name);
+      if (!Names.empty())
+        Names += ", ";
+      Names += Name;
+    }
+    if (Present != 1)
+      throw RpcError{-32602, "Give exactly one tool argument from: " + Names};
+  }
   for (const auto &Item : Arguments.items())
     if (!fits(Item.value(), Properties.at(Item.key())))
       throw RpcError{-32602, "Invalid argument: " + Item.key()};
@@ -779,10 +810,13 @@ std::pair<std::string, bool> compactResult(const std::string &Operation,
   if (Operation == "cfg")
     return {encode(cfg(Payload, std::move(Out))), false};
   if (Operation == "disasm")
-    return {disassembly(Payload, std::move(Out)), false};
+    return {disassembly(Payload, std::move(Out),
+                        member(Arguments, "format") == "json"),
+            false};
   if (Operation == "decompile")
     return {decompilation(Payload, std::move(Out),
-                          truthy(member(Arguments, "exact"))),
+                          truthy(member(Arguments, "exact")),
+                          member(Arguments, "format") == "json"),
             false};
   if (Operation == "call_paths")
     return {callPaths(Payload, std::move(Out)), false};

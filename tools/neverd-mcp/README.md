@@ -54,6 +54,7 @@ field in a run of pointers to known strings or function entries. Loader-backed
 pointers retain kind `offset`. These candidates are used for navigation.
 Wherever a tool takes an `address`, a name the workbench
 shows, an import's name or a label also works; it is resolved first.
+`list_call_tree` takes its root in either `address` or `function`.
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)
 it left out; `prelude: true` returns them too. C and LLVM-C read in a lossless
@@ -72,6 +73,11 @@ analysis uses the image's known entry boundaries and names and reads the
 selected body. The same view is available from `neverd fast-decompile --func`
 with a name or address. Whole-image fast decompilation can infer additional
 facts from other functions.
+
+`read_disassembly` and `read_decompilation` accept `"format":"json"` for
+programmatic readers. The returned text parses as one JSON object containing
+the page metadata and a `text` string, including its original line breaks.
+The default format keeps the JSON header and code on separate lines.
 
 Tool results are shaped for a model's context. They omit the worker's transport
 envelope and the presentation data the workbench maps code with (line anchors,
