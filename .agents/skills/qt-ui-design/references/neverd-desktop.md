@@ -43,6 +43,7 @@ states").
 | `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state; a selected tab's top line (`TabActiveBorder`) repeats it |
 | `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames and a focused field's outline |
 | `ListSelection`, `MenuSelection` | `#04395E` | `#0060C0` | Selected rows and highlighted menu items, under white text |
+| `FunctionsSelection` | `#285B78` | `#0060C0` | Selected rows in Functions and its focus-mode sidebar |
 | `CommandPaletteSelection` | `#307E9F` | `#307E9F` | Current command in the command palette, with its shortcut in white |
 | `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window; a checked box (`CheckboxChecked`) has the same blue |
 | `Button`, hover `ButtonHover` | `#3A3D41`, `#45494E` | `#E7E7E7`, `#CCCCCC` | Every other push button |
