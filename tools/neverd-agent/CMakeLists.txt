@@ -135,6 +135,8 @@ set_target_properties(neverd-agent PROPERTIES
   MACOSX_BUNDLE_BUNDLE_NAME "NeverD Agent"
   MACOSX_BUNDLE_GUI_IDENTIFIER "org.neversight.neverd-agent")
 install(TARGETS neverd-agent BUNDLE DESTINATION . RUNTIME DESTINATION bin)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDDesktopIcons.cmake")
+neverd_desktop_icons(neverd-agent "NeverD Agent")
 set(_agent_deploy_options)
 if(APPLE)
   list(APPEND _agent_deploy_options DEPLOY_TOOL_OPTIONS

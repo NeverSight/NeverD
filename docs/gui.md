@@ -33,16 +33,25 @@ cmake -S tools/neverd-gui -B build-gui -G Ninja \
   -DNEVERD_ENGINE_LIBRARY=/path/to/libneverd.so
 python3 scripts/build.py build-gui
 ctest --test-dir build-gui --output-on-failure
-build-gui/bin/neverd-gui /absolute/path/to/binary
 ```
 
 `neverd` is the command-line analyzer and `neverd-gui` opens the graphical
 workbench. On Windows these executables are `neverd.exe` and `neverd-gui.exe`.
-On macOS, open `bin/neverd-gui.app` in Finder or run `bin/neverd-gui FILE`
-from Terminal. The development app links to the matching `bin/neverd-worker`.
+On macOS, open `bin/neverd-gui.app` in Finder. To pass a file or options in
+Terminal, run `build-gui/bin/neverd-gui.app/Contents/MacOS/neverd-gui FILE`.
+The development bundle uses the matching `bin/neverd-worker`. Finder shows
+one application each for Workbench and Agent, both with the NeverD icon.
 After `cmake --install`, the prefix's `bin/neverd-gui` launches the installed
 bundle with its own Qt plugins.
 The portable macOS app carries its worker inside the bundle.
+
+On Windows, Explorer reads the icon embedded in each GUI executable. On Linux,
+run `build-gui/bin/neverd-gui FILE` or use the installed desktop entry. The
+install registers icons for the `neverd-gui` and `neverd-agent` filenames in
+the shared MIME database and icon theme. For a private prefix, its `bin` must
+be on `PATH` for menu launches and its `share` on `XDG_DATA_DIRS` for desktop
+integration. GNOME Files can also show the icon on a local build when its
+per-user file metadata service is available.
 
 Requires C++20, CMake 3.24+, Qt 6.12+ Core, Gui, Widgets, Network, Svg, Sql
 (with its SQLite driver), Concurrent and LinguistTools, the GuiPrivate and
