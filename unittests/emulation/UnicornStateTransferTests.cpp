@@ -16,6 +16,7 @@
 #include "llvm/Support/Endian.h"
 
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include <unicorn/unicorn.h>
 #include <vector>
@@ -152,7 +153,9 @@ protected:
     CancellationStop = false;
     ExpireCapture = false;
   }
-  llvm::Error step(MachineRunControl Control = {}) {
+  static constexpr auto NoDeadline =
+      std::chrono::steady_clock::time_point::max();
+  llvm::Error step(MachineRunControl Control = {NoDeadline}) {
     if (auto E = Memory->beginRun())
       return E;
     auto Release = llvm::scope_exit([&] { Memory->endRun(); });
@@ -304,7 +307,7 @@ TEST_P(UnicornStateTransfer, StopDuringCaptureCannotPublishAndAllowsRetry) {
     State = Before;
     CancellationRegister = Register;
     CancellationStop = false;
-    EXPECT_EQ(llvm::toString(step({{}, &CancellationStop})),
+    EXPECT_EQ(llvm::toString(step({NoDeadline, &CancellationStop})),
               diagnostic::UnicornRun);
     ASSERT_EQ(CancellationRegister.load(), UC_ARM64_REG_INVALID);
     EXPECT_EQ(State.UserMode, Before.UserMode);
@@ -319,7 +322,8 @@ TEST_P(UnicornStateTransfer, ExpiredCaptureCannotPublishAndAllowsRetry) {
   const auto Before = State;
   CancellationRegister = std::end(VectorIDs)[-1];
   ExpireCapture = true;
-  EXPECT_EQ(llvm::toString(step()), diagnostic::UnicornRun);
+  // The default control leaves this capture only the native step allowance.
+  EXPECT_EQ(llvm::toString(step(MachineRunControl{})), diagnostic::UnicornRun);
   ASSERT_EQ(CancellationRegister.load(), UC_ARM64_REG_INVALID);
   EXPECT_FALSE(CancellationStop);
   ASSERT_EQ(State.Registers, Before.Registers);
