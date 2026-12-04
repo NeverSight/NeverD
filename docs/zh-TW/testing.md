@@ -2144,19 +2144,19 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 `NeverDGuiPatchKeys` 透過 `QWindow` 快捷鍵分派驗證全部第二按鍵、載入中的選單、取消及編輯器輸入。`NeverDGuiNativePatchKeys` 驗證真實 SDK 位元組、Hex、浮動視窗、復原重做與還原；在 X11 下執行同一程式可涵蓋原生彈出選單路徑。
 
 ```sh
-cmake --build build-gui --target neverd-gui-patch-tests
+cmake --build build-gui --target neverd-qt-patch-tests
 ctest --test-dir build-gui -R 'NeverDGui(Native)?PatchKeys$' --output-on-failure
 NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  python3 tools/neverd-gui/tests/run_wayland_docking.py \
-  build-gui/bin/neverd-gui-patch-tests
+  python3 tools/neverd-qt/tests/run_wayland_docking.py \
+  build-gui/bin/neverd-qt-patch-tests
 ctest --test-dir build-release/unittests/patch --output-on-failure
 ctest --test-dir build-gui -R 'NeverDWorker(Patch|NativePatch|SourceBytePatch)$' --output-on-failure
 PYTHONPATH=pluginsdk/python NEVERD_TEST_LIBNEVERD="$PWD/build-release/bin/libneverd.so" \
   NEVERD_TEST_CLI="$PWD/build-release/bin/neverd" \
   python3 -m unittest discover -s pluginsdk/python/tests -p test_byte_patch_integration.py -v
-QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-gui-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
+QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-qt-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
 QT_QPA_PLATFORM=offscreen NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  build-gui/bin/neverd-gui-tests nativePatchValueAndLargePreview
+  build-gui/bin/neverd-qt-tests nativePatchValueAndLargePreview
 ```
 
 `NeverDSourceCallABITests` 檢查 Windows ARM64 固定與變參載體、位寬、暫存器耗盡及堆疊偏移。`NeverDWorkerCallSiteTypes` 在 O0/O2 下將兩條 C 路徑與獨立被呼叫函式執行對照，涵蓋具名 float、暫存器及堆疊上的 double、整數與浮點傳回值；未提升的變參或不完整堆疊寫入會被拒絕，分析快照不變。這不是 Windows ARM64 原生執行驗證。

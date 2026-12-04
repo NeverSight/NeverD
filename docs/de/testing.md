@@ -2314,19 +2314,19 @@ Die Rückgabetypanalyse verfolgt kopierte Importadressen und geladene Aufrufziel
 `NeverDGuiPatchKeys` prüft alle zweiten Tasten über die Tastenkürzel-Verarbeitung von `QWindow`, einschließlich ladender Menüs, Abbruch und Editoreingabe. `NeverDGuiNativePatchKeys` prüft echte SDK-Bytes, Hex, schwebende Fenster sowie Rückgängig, Wiederholen und Wiederherstellen. Derselbe Test unter X11 prüft auch die native Menüverarbeitung.
 
 ```sh
-cmake --build build-gui --target neverd-gui-patch-tests
+cmake --build build-gui --target neverd-qt-patch-tests
 ctest --test-dir build-gui -R 'NeverDGui(Native)?PatchKeys$' --output-on-failure
 NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  python3 tools/neverd-gui/tests/run_wayland_docking.py \
-  build-gui/bin/neverd-gui-patch-tests
+  python3 tools/neverd-qt/tests/run_wayland_docking.py \
+  build-gui/bin/neverd-qt-patch-tests
 ctest --test-dir build-release/unittests/patch --output-on-failure
 ctest --test-dir build-gui -R 'NeverDWorker(Patch|NativePatch|SourceBytePatch)$' --output-on-failure
 PYTHONPATH=pluginsdk/python NEVERD_TEST_LIBNEVERD="$PWD/build-release/bin/libneverd.so" \
   NEVERD_TEST_CLI="$PWD/build-release/bin/neverd" \
   python3 -m unittest discover -s pluginsdk/python/tests -p test_byte_patch_integration.py -v
-QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-gui-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
+QT_QPA_PLATFORM=offscreen build-gui/bin/neverd-qt-unit-tests patchShortcutsDoNotTakeHexRaysKeys patchMenuUsesEngineChoicesAndFixedKeys cancelledPatchMenuDiscardsItsPendingKey
 QT_QPA_PLATFORM=offscreen NEVERD_PATCH_NATIVE_WORKER="$PWD/build-gui/bin/neverd-worker" \
-  build-gui/bin/neverd-gui-tests nativePatchValueAndLargePreview
+  build-gui/bin/neverd-qt-tests nativePatchValueAndLargePreview
 ```
 
 `NeverDSourceCallABITests` prüft feste und variadische Windows-ARM64-Träger, Breiten, Registerüberlauf und Stapeloffsets. `NeverDWorkerCallSiteTypes` führt beide C-Ausgaben mit separaten C-Funktionen bei O0/O2 aus: benanntes float, double in Registern und auf dem Stapel, Ganzzahlen und Gleitkommaergebnis. Nicht promovierte Varargs und unvollständige Stapelwerte werden ohne Änderung des Analysezustands abgewiesen. Dies validiert keine native Windows-ARM64-Ausführung.

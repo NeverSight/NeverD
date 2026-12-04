@@ -124,9 +124,9 @@ tests/lift/**/*.o
 tests/build/
 
 # Qt GUI build artifacts
-tools/neverd-gui/build/
+tools/neverd-qt/build/
 # Machine-local benchmark reports and diagnostic evidence
-/tools/neverd-gui/benchmarks/results/
+/tools/neverd-qt/benchmarks/results/
 # Qt Creator user files
 *.pro.user
 *.pro.user.*

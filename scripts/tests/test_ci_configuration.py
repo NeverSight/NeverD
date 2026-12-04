@@ -614,7 +614,7 @@ find() { return 0; }
         # The GUI workflow owns the GUI's Python test and its checks.
         gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
         self.assert_manually_dispatched(gui)
-        self.assertIn("-s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py", gui)
+        self.assertIn("-s tools/neverd-qt/benchmarks/tests -p test_startup_bench.py", gui)
         self.assertNotIn("test_startup_bench", WORKFLOW.read_text(encoding="utf-8"))
 
     def test_mobile_requires_manual_dispatch(self):

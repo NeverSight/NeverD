@@ -58,5 +58,5 @@ python3 -m unittest discover -s scripts/tests -p test_radare2_cli_compare.py -v
 ```
 
 For actual workbench observations, use the separate
-[GUI startup harness](../neverd-gui/benchmarks/README.md#production-gui-startup).
+[GUI startup harness](../neverd-qt/benchmarks/README.md#production-gui-startup).
 Worker IPC timings are not GUI rendering measurements.

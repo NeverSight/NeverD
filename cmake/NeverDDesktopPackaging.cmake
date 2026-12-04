@@ -44,7 +44,7 @@ if(NEVERD_DESKTOP_PYTHON_RUNTIME)
     DESTINATION share/neverd/licenses/CPython)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  set_property(TARGET neverd-gui PROPERTY INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+  set_property(TARGET neverd-qt PROPERTY INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
 endif()
 get_filename_component(_neverd_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 install(FILES "${_neverd_root}/LICENSE" "${_neverd_root}/NOTICE"
@@ -57,7 +57,7 @@ install(DIRECTORY "${neverd_docking_SOURCE_DIR}/LICENSES/"
 install(FILES "${neverd_docking_SOURCE_DIR}/LICENSE.txt"
   "${neverd_docking_SOURCE_DIR}/3RDPARTY.md"
   DESTINATION share/neverd/licenses/KDDockWidgets)
-set(_qt_notices "${_neverd_root}/tools/neverd-gui/licenses/Qt-${Qt6_VERSION}")
+set(_qt_notices "${_neverd_root}/tools/neverd-qt/licenses/Qt-${Qt6_VERSION}")
 if(NOT IS_DIRECTORY "${_qt_notices}")
   set(_qt_notices "")
 endif()
@@ -89,11 +89,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 set(NEVERD_DESKTOP_RUNTIME_LIBRARIES "${_runtime_libraries}" CACHE STRING
   "Additional libraries opened at runtime, including their dependencies")
-set(_source_files "$<TARGET_FILE:neverd-gui>;$<TARGET_FILE:neverd-worker>;$<TARGET_FILE:neverd-mcp>;$<TARGET_FILE:neverd_shared>")
+set(_source_files "$<TARGET_FILE:neverd-qt>;$<TARGET_FILE:neverd-worker>;$<TARGET_FILE:neverd-mcp>;$<TARGET_FILE:neverd_shared>")
 set(_neverd_deploy_agent OFF)
-if(TARGET neverd-agent)
+if(TARGET neverd-agent-qt)
   set(_neverd_deploy_agent ON)
-  list(APPEND _source_files "$<TARGET_FILE:neverd-agent>" "$<TARGET_FILE:neverd-agent-cli>")
+  list(APPEND _source_files "$<TARGET_FILE:neverd-agent-qt>" "$<TARGET_FILE:neverd-agent>")
 endif()
 set(_neverd_deploy_agent_ui "")
 if(TARGET neverd-agent-ui)
@@ -106,7 +106,7 @@ if(TARGET neverd)
 elseif(NEVERD_DESKTOP_CLI)
   list(APPEND _source_files "${NEVERD_DESKTOP_CLI}")
 endif()
-qt6_generate_deploy_script(TARGET neverd-gui OUTPUT_SCRIPT _neverd_runtime_script
+qt6_generate_deploy_script(TARGET neverd-qt OUTPUT_SCRIPT _neverd_runtime_script
   CONTENT "
 set(NEVERD_DEPLOY_SYSTEM \"${CMAKE_SYSTEM_NAME}\")
 set(NEVERD_DEPLOY_CONFIG \"$<CONFIG>\")

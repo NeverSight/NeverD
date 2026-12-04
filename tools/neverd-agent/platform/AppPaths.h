@@ -15,7 +15,7 @@
 namespace neverd::agent {
 QString agentHome(const QString &overridePath);
 QString findDesktopExecutable(const QString &configuredPath);
-QString findAgentExecutable();
+QString findAgentQtExecutable();
 QString findAgentCliExecutable();
 QString ndProgramDirectory(const QString &location);
 QString findMcpExecutable(const QString &guiPath, const QString &mcpPath);

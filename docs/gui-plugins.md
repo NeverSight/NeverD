@@ -39,7 +39,7 @@ The [GUI SDK header](../pluginsdk/gui/GuiPluginUi.h) declares
 `MODULE` library against the same Qt, C++ toolchain, architecture and build
 configuration as the workbench. Use `Q_PLUGIN_METADATA` with
 `NEVERD_GUI_PLUGIN_UI_IID` and `Q_INTERFACES` for the SDK's `Module`. The
-[selection inspector](../tools/neverd-gui/tests/NativeSelectionUi.cpp) shows
+[selection inspector](../tools/neverd-qt/tests/NativeSelectionUi.cpp) shows
 how to implement a view with just Qt Widgets and this header.
 
 ```json
@@ -294,7 +294,7 @@ defaults through optional `icon` fields on the plugin and individual actions:
 ```
 
 This excerpt belongs inside a complete manifest. `builtin:name` selects a
-workbench icon from `tools/neverd-gui/resources/icons/` without the `.svg`
+workbench icon from `tools/neverd-qt/resources/icons/` without the `.svg`
 suffix. Local PNG, ICO and SVG files can be absolute paths or relative to the
 manifest. SVGs use the workbench's DPI-aware renderer and do not require a Qt
 SVG icon-engine plugin. Files are limited to 1 MiB; raster images to 1024×1024.
@@ -461,7 +461,7 @@ produces a real six-byte x64 function returning a chosen integer. Select a free
 VA in its parameter dialog, import it and verify the result with F5. The separate
 [TVM provider](../tools/neverd-devirt/gui-plugin/README.md) adapts an existing
 recovery executable using the same contract. Prepare it independently; it is not
-an ND build target. `neverd-gui --plugin /path/plugin.json binary` loads a
+an ND build target. `neverd-qt --plugin /path/plugin.json binary` loads a
 manifest at startup; `--plugin` is repeatable and startup reports invalid
 manifests immediately.
 
@@ -486,7 +486,7 @@ Provider helper and runnable source:
 
 ```sh
 python -m unittest discover -s pluginsdk/gui/tests -v
-python scripts/build.py build-gui --target neverd-gui-plugin-tests --parallel 4
+python scripts/build.py build-gui --target neverd-qt-plugin-tests --parallel 4
 ctest --test-dir build-gui -R '^NeverDGuiPlugins$' --output-on-failure
 ```
 
