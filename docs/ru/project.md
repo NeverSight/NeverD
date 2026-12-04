@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7da3d8ab6a75b738b0ded89c27171bac91b401973f742ded4f772f6bf4cbbab7 -->
+<!-- i18n-source: 2475d8d2c394946ac20b98f03b1d2ef7333466114ddfb37363bc53ab5c988fc6 -->
 
 <div align="center">
 
