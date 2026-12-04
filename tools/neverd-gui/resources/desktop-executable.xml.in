@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-@target@">
+    <comment>@display_name@ executable</comment>
+    <sub-class-of type="application/x-executable"/>
+    <glob pattern="@target@" case-sensitive="true"/>
+    <icon name="@target@"/>
+  </mime-type>
+</mime-info>

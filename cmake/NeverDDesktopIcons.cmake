@@ -1,0 +1,61 @@
+include_guard(GLOBAL)
+
+function(neverd_desktop_icons target display_name)
+  set(assets "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/neverd-gui/resources")
+  if(WIN32)
+    set(resource "${CMAKE_CURRENT_BINARY_DIR}/${target}-icon.rc")
+    file(CONFIGURE OUTPUT "${resource}" CONTENT "1 ICON \"@assets@/NeverD.ico\"\n" @ONLY)
+    target_sources(${target} PRIVATE "${resource}")
+    set_source_files_properties("${resource}" PROPERTIES OBJECT_DEPENDS "${assets}/NeverD.ico")
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(icon "${assets}/NeverD.icns")
+    set_source_files_properties("${icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(${target} PRIVATE "${icon}")
+    set_target_properties(${target} PROPERTIES MACOSX_BUNDLE_ICON_FILE NeverD.icns)
+
+    set(refresh "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NeverDRefreshMacBundle.cmake")
+    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${refresh}" "${icon}")
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" "-Dbundle=$<TARGET_BUNDLE_DIR:${target}>" -P "${refresh}"
+      VERBATIM)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include(GNUInstallDirs)
+    set(logo "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../docs/assets/neverd-logo-dark.svg")
+    configure_file("${assets}/desktop-entry.in" "${target}.desktop" @ONLY)
+    configure_file("${assets}/desktop-executable.xml.in" "${target}-mime.xml" @ONLY)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${target}.desktop" DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+    install(FILES "${logo}" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps" RENAME ${target}.svg)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${target}-mime.xml"
+      DESTINATION "${CMAKE_INSTALL_DATADIR}/mime/packages" RENAME ${target}.xml)
+    if(NOT CMAKE_CROSSCOMPILING)
+      # A staging root is registered by the distribution when it is installed.
+      install(CODE "set(mime_dir \"${CMAKE_INSTALL_DATADIR}/mime\")")
+      install(CODE [[
+        if("$ENV{DESTDIR}" STREQUAL "")
+          find_program(mime_update update-mime-database)
+          if(mime_update)
+            cmake_path(ABSOLUTE_PATH mime_dir BASE_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
+            execute_process(COMMAND "${mime_update}" "${mime_dir}" COMMAND_ERROR_IS_FATAL ANY)
+          endif()
+        endif()
+      ]])
+      find_program(_neverd_icon_python python3)
+      if(_neverd_icon_python)
+        add_custom_command(TARGET ${target} POST_BUILD
+          COMMAND "${_neverd_icon_python}" "${assets}/linux-file-icon.py" "$<TARGET_FILE:${target}>" "${logo}"
+          VERBATIM)
+      endif()
+    endif()
+  else()
+    return()
+  endif()
+  if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME ${target}-file-icon COMMAND "${Python3_EXECUTABLE}"
+        "${assets}/../tests/desktop_file_icon.py" "$<TARGET_FILE:${target}>"
+        "${CMAKE_CURRENT_BINARY_DIR}" "${assets}/NeverD.icns")
+      set_tests_properties(${target}-file-icon PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+  endif()
+endfunction()

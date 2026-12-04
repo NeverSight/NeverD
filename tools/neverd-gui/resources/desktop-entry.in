@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=@display_name@
+Exec=@target@
+Icon=@target@
+Terminal=false
+Categories=Development;

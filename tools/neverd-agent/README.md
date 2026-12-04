@@ -2,7 +2,10 @@
 
 `neverd-agent` is a standalone C++20 / Qt Quick desktop application. The Windows
 product is `neverd-agent.exe`; macOS uses an application bundle and Linux an
-executable. All application implementation is private to this directory.
+executable. On macOS, double-click `bin/neverd-agent.app` in the build
+directory. The app bundle, Windows executable and installed Linux desktop
+entry use the NeverD logo. All application implementation is private to this
+directory.
 
 The desktop workspace connects to model APIs, delegates project questions to
 independent object analysts, and runs a model/tool loop through NPH and ND's

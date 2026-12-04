@@ -156,18 +156,16 @@ endif()
 # The MCP server ships beside the workbench, whose sessions it can attach to.
 add_dependencies(neverd-gui neverd-worker neverd-mcp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-  # The workbench always starts its sibling worker. In a build tree the
-  # worker lives beside the bundle, and both entry points share that worker.
+  # The development bundle starts the matching worker built beside the app.
   add_custom_command(TARGET neverd-gui POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E create_symlink
       "../../../$<TARGET_FILE_NAME:neverd-worker>"
       "$<TARGET_FILE_DIR:neverd-gui>/$<TARGET_FILE_NAME:neverd-worker>"
-    COMMAND ${CMAKE_COMMAND} -E create_symlink
-      "neverd-gui.app/Contents/MacOS/neverd-gui"
-      "$<TARGET_FILE_DIR:neverd-worker>/neverd-gui"
     VERBATIM)
 endif()
 install(TARGETS neverd-gui RUNTIME DESTINATION bin BUNDLE DESTINATION .)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDDesktopIcons.cmake")
+neverd_desktop_icons(neverd-gui "NeverD Workbench")
 install(FILES ../../pluginsdk/gui/GuiPluginUi.h DESTINATION include/neverd/gui)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NEVERD_AGENT_ENABLED)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-agent"
