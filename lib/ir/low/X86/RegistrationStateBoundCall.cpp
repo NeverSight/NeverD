@@ -59,12 +59,14 @@ bool RegistrationStateSolver::transferBoundSEHCallee(
           if (!llvm::all_of(Effect->Reads, PrivateExtent) ||
               !llvm::all_of(Effect->Writes, PrivateExtent))
             return true;
-          if (Effect->NativeCall)
-            for (const auto &Argument : Effect->NativeCall->Arguments)
-              if (Argument.ArgumentKind ==
-                      RegistrationSEHBoundArgument::Kind::Object &&
-                  !PrivateObject(Argument.Offset, int64_t(Argument.Offset) + 4))
-                return true;
+          const auto &Arguments = Effect->NativeCall
+                                      ? Effect->NativeCall->Arguments
+                                      : Effect->SourceOnlyArguments;
+          for (const auto &Argument : Arguments)
+            if (Argument.ArgumentKind ==
+                    RegistrationSEHBoundArgument::Kind::Object &&
+                !PrivateObject(Argument.Offset, int64_t(Argument.Offset) + 4))
+              return true;
           Result.HasBoundSEHCallees = true;
           if (Effect->NativeCall) {
             const auto [It, New] = BoundCalls.emplace(
@@ -102,6 +104,12 @@ bool RegistrationStateSolver::transferBoundSEHCallee(
             CallException->Frame.store(Write.Begin, Width, {});
             invalidateJumpCaptures(*CallException,
                                    FrameValue::frame(Write.Begin), Width);
+          }
+          for (const auto &[Offset, Value] : Effect->NormalReturnWords) {
+            if (!charge(After.Frame.memoryAccessWork(FrameValue::frame(Offset),
+                                                     4, true)))
+              return false;
+            After.Frame.store(Offset, 4, FrameValue::constant(Value));
           }
           for (const auto &Resume : Effect->JumpResumes) {
             const auto Capture =

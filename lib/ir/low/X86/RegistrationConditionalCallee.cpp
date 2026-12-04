@@ -13,6 +13,7 @@
 #include "RegistrationSEHPrivateCall.h"
 #include "RegistrationStateSolver.h"
 
+#include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/RegistrationSharedCall.h"
@@ -21,6 +22,7 @@
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 
@@ -81,12 +83,40 @@ SEHCookieInputs getSEHCookieInputs(const BinaryImage &Image,
       Inputs.CheckVA = *Check;
   return Inputs;
 }
+
+// At this particular return PC, ADD ESP, n bounds the argument prefix we
+// supply to the source proof. Every access still has to pass its frame check.
+// Authenticate the whole CALL and cleanup, including PE fixup overlaps.
+uint32_t checkedCallerRelease(const BinaryImage &Image, va_t Call,
+                              size_t &Work) {
+  auto Bytes = readImmutablePE32CodeBytes(Image, Call, 8, {}, Work,
+                                          limits::kMaxRegistrationEHStateWork);
+  if (!Bytes || (*Bytes)[6] != 0xc4)
+    return 0;
+  uint32_t Size = 0;
+  if ((*Bytes)[5] == 0x83 && (*Bytes)[7] < 0x80)
+    Size = (*Bytes)[7];
+  else if ((*Bytes)[5] == 0x81) {
+    Bytes = readImmutablePE32CodeBytes(Image, Call, 11, {}, Work,
+                                       limits::kMaxRegistrationEHStateWork);
+    if (Bytes)
+      Size = readLE<uint32_t>(Bytes->data() + 7);
+  }
+  if (Size % 4 ||
+      Size >
+          limits::ir::kRegistrationConditionalCalleeProveBoundSEHCalleeArgLimit)
+    return 0;
+  return Size;
+}
+
 std::optional<BoundCalleeEffect>
 proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
                         const LowOp &Op, const FrameState &Parent, size_t &Work,
                         const std::map<int32_t, SEHJumpCapture> *Captures,
                         const std::set<int32_t> *Initialized,
-                        OriginalImageFrameProof *OriginalImage) {
+                        OriginalImageFrameProof *OriginalImage,
+                        std::optional<uint32_t> CallerRelease = std::nullopt,
+                        bool *NeedsCompactBorrow = nullptr) {
   if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 || !Op.Inputs[0].isConst() ||
       Op.Inputs[0].Size != 4 || Op.Seq < 0 ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
@@ -108,7 +138,9 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
     return std::nullopt;
   const auto SP =
       Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride].Offset;
-  if (!SP || *SP < INT32_MIN + 8 || *SP > INT32_MAX - 128)
+  constexpr int32_t MaxArg =
+      limits::ir::kRegistrationConditionalCalleeProveBoundSEHCalleeArgLimit;
+  if (!SP || *SP < INT32_MIN + 8 || *SP > INT32_MAX - MaxArg)
     return std::nullopt;
   const int64_t Base = int64_t(*SP) - 8;
   ConditionalFrame Inputs;
@@ -117,12 +149,11 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
   Inputs.StopOnRefusal = true;
   Inputs.Work = Work;
   auto AccountWork = llvm::scope_exit([&] { Work = Inputs.Work; });
-  for (int32_t Arg = 8;
-       Arg <= ::neverd::limits::ir::
-                  kRegistrationConditionalCalleeProveBoundSEHCalleeArgLimit;
-       Arg += 4) {
+  llvm::SmallVector<int32_t, 2> DeferredArguments;
+  const int32_t LastArg = CallerRelease ? int32_t(*CallerRelease) + 4 : MaxArg;
+  for (int32_t Arg = 8; Arg <= LastArg; Arg += 4) {
     const auto Cell = registration_abi::readCallerFrameWord(
-        Parent, *SP + Arg - 8, Initialized, Inputs.Work);
+        Parent, *SP + (Arg - 8), Initialized, Inputs.Work);
     if (!Cell)
       continue;
     const auto &Value = *Cell;
@@ -157,16 +188,26 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
                  Begin < int64_t(*Value.Offset) + 4;
         }))
       continue;
-    if (!Object || Object->MayBeFrame || *Value.Offset < *SP + 128 ||
-        Offset > INT32_MAX - 4 || Offset < 136 || *Value.Offset >= -24 ||
-        int64_t(*Value.Offset) + 4 > -24)
+    if (!Object || Object->MayBeFrame || *Value.Offset < *SP ||
+        Offset > INT32_MAX - 4 || int64_t(*Value.Offset) + 4 > -24)
       continue;
+    if (Offset < 8 + CallerRelease.value_or(MaxArg)) {
+      if (NeedsCompactBorrow && Offset >= Arg + 4)
+        DeferredArguments.push_back(Arg);
+      continue;
+    }
+    // A closer borrow uses the original caller's physical argument layout.
+    if (Offset < 8 + MaxArg)
+      Inputs.NativeFramePrivate = false;
     Inputs.Arguments.emplace(Arg, FrameValue::frame(int32_t(Offset)));
     Inputs.Objects.push_back({int32_t(Offset), int32_t(Offset + 4)});
     Inputs.ObjectCells.emplace(int32_t(Offset), *Object);
   }
-  if (Inputs.Arguments.empty())
+  if (Inputs.Arguments.empty()) {
+    if (NeedsCompactBorrow)
+      *NeedsCompactBorrow = !DeferredArguments.empty();
     return std::nullopt;
+  }
   if (OriginalImage) {
     Inputs.EvaluateOriginalImage =
         [&](const LowOp &Op, const FrameTransfer &Transfer, size_t &Used,
@@ -291,6 +332,10 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
   const auto States = Solver.run();
   if (!registration_abi::chargeCalleeWork(Inputs.Work, Solver.workUsed()))
     return std::nullopt;
+  if (NeedsCompactBorrow && Inputs.MissingInputWord &&
+      registration_abi::chargeCalleeWork(Inputs.Work, DeferredArguments.size()))
+    *NeedsCompactBorrow =
+        llvm::is_contained(DeferredArguments, *Inputs.MissingInputWord);
   if (!States.Complete || !States.CallbackStatesComplete ||
       !States.RegistrationLifetimeComplete || !States.ChainOperationsComplete ||
       !Inputs.Complete ||
@@ -340,10 +385,22 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
     Effect.JumpResumes.push_back(Resume);
   for (const auto &[Begin, End] : Inputs.Reads)
     Effect.Reads.push_back({int32_t(Base + Begin), int32_t(Base + End)});
-  for (const auto &[Begin, End] : Inputs.Writes)
+  for (const auto &[Begin, End] : Inputs.Writes) {
     Effect.Writes.push_back({int32_t(Base + Begin), int32_t(Base + End)});
+    // A full borrowed word must have a checked write and a common normal
+    // result. A nonlocal resumption carries its own frame state.
+    if (End - Begin == 4 && Inputs.JumpResumes.empty() &&
+        !Inputs.NormalReturnWords.empty()) {
+      if (!registration_abi::chargeCalleeWork(Inputs.Work,
+                                              Inputs.NormalReturnWords.size()))
+        return std::nullopt;
+      if (auto It = Inputs.NormalReturnWords.find(Begin);
+          It != Inputs.NormalReturnWords.end())
+        Effect.NormalReturnWords.emplace(int32_t(Base + Begin), It->second);
+    }
+  }
   if (Inputs.NativeFramePrivate) {
-    RegistrationSEHBoundCall Native;
+    auto &Native = Effect.NativeCall.emplace();
     Native.Address = Op.Addr;
     Native.OpSeq = Op.Seq;
     Native.TargetVA = Target;
@@ -353,24 +410,25 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
         *Effect.ReturnValue ==
             FrameValue::constant(*Effect.ReturnValue->Constant))
       Native.ConstantReturn = Effect.ReturnValue->Constant;
-    if (!Inputs.UsedArguments.empty())
-      Native.Arguments.resize((*Inputs.UsedArguments.rbegin() - 8) / 4 + 1);
-    for (const auto Offset : Inputs.UsedArguments) {
-      const auto &Value = Inputs.Arguments.at(Offset);
-      auto &Argument = Native.Arguments[(Offset - 8) / 4];
-      using Kind = RegistrationSEHBoundArgument::Kind;
-      if (Value.JumpCapture) {
-        Argument.ArgumentKind = Kind::JumpBuffer;
-        Argument.Capture = *Value.JumpCapture;
-      } else if (Value.Offset) {
-        Argument.ArgumentKind = Kind::Object;
-        Argument.Offset = int32_t(Base + *Value.Offset);
-      } else {
-        Argument.ArgumentKind = Kind::Scalar;
-        Argument.Offset = *SP + Offset - 8;
-      }
+  }
+  auto &Arguments = Effect.NativeCall ? Effect.NativeCall->Arguments
+                                      : Effect.SourceOnlyArguments;
+  if (!Inputs.UsedArguments.empty())
+    Arguments.resize((*Inputs.UsedArguments.rbegin() - 8) / 4 + 1);
+  for (const auto Offset : Inputs.UsedArguments) {
+    const auto &Value = Inputs.Arguments.at(Offset);
+    auto &Argument = Arguments[(Offset - 8) / 4];
+    using Kind = RegistrationSEHBoundArgument::Kind;
+    if (Value.JumpCapture) {
+      Argument.ArgumentKind = Kind::JumpBuffer;
+      Argument.Capture = *Value.JumpCapture;
+    } else if (Value.Offset) {
+      Argument.ArgumentKind = Kind::Object;
+      Argument.Offset = int32_t(Base + *Value.Offset);
+    } else {
+      Argument.ArgumentKind = Kind::Scalar;
+      Argument.Offset = *SP + (Offset - 8);
     }
-    Effect.NativeCall = std::move(Native);
   }
   return Effect;
 }
@@ -381,8 +439,19 @@ proveBoundSEHCallee(const BinaryImage &Image, const LowOp &Op,
                     const FrameState &Parent, size_t &Work,
                     const std::map<int32_t, SEHJumpCapture> *Captures,
                     const std::set<int32_t> *Initialized) {
+  bool NeedsCompactBorrow = false;
+  auto Effect = proveBoundSEHCalleeImpl(Image, Image, Op, Parent, Work,
+                                        Captures, Initialized, nullptr,
+                                        std::nullopt, &NeedsCompactBorrow);
+  if (Effect || !NeedsCompactBorrow)
+    return Effect;
+  // Retry only when the ordinary frame is missing a particular borrow that
+  // the caller's cleanup can bound. Unrelated refusals remain conclusive.
+  const auto Release = checkedCallerRelease(Image, Op.Addr, Work);
+  if (!Release)
+    return std::nullopt;
   return proveBoundSEHCalleeImpl(Image, Image, Op, Parent, Work, Captures,
-                                 Initialized, nullptr);
+                                 Initialized, nullptr, Release);
 }
 
 namespace {

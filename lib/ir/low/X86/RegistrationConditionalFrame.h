@@ -166,9 +166,13 @@ struct ConditionalFrame {
   std::set<std::pair<int32_t, int32_t>> Reads;
   std::set<std::pair<int32_t, int32_t>> Writes;
   std::set<int32_t> UsedArguments;
+  /// Missing incoming word at the first refused read of an SEH invocation.
+  std::optional<int32_t> MissingInputWord;
   /// Physical EAX at each ordinary return. Joins retain possible alias taint;
   /// callback returns belong to another invocation and are excluded.
   std::map<std::pair<va_t, int>, FrameValue> ReturnValues;
+  /// Exact caller-owned scalar words common to all ordinary SEH returns.
+  std::map<int32_t, uint32_t> NormalReturnWords;
   std::map<std::pair<va_t, int>, std::set<int32_t>> ReturnInitializedBytes;
   bool NativeFramePrivate = true;
   bool Complete = true;
@@ -188,6 +192,10 @@ struct BoundCalleeEffect {
   std::optional<FrameValue> ReturnValue;
   std::vector<BorrowedJumpResume> JumpResumes;
   std::optional<RegistrationSEHBoundCall> NativeCall;
+  /// The caller checks the same object extents for source-only invocations.
+  std::vector<RegistrationSEHBoundArgument> SourceOnlyArguments;
+  /// Written words in caller coordinates, valid only on the normal edge.
+  std::map<int32_t, uint32_t> NormalReturnWords;
 };
 
 /// Record native frame observations without weakening the source state proof.

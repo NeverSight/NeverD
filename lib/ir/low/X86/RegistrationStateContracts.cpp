@@ -100,6 +100,10 @@ bool RegistrationStateSolver::initializeContracts() {
            Stack.PreservesImportBindings ||
            Stack.PreservesImportBindingsWithCallerWord))
         return false;
+      if (!KnownCxx && !Conditional &&
+          (Stack.StackPopRequiresCallerWord ||
+           Stack.PreservesImportBindingsWithCallerWord))
+        TrackRuntimeArguments = true;
       if (Stack.Indirect) {
         if (!Stack.RequiredImports.empty())
           return false;
