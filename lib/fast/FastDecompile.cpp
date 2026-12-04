@@ -2528,8 +2528,9 @@ llvm::Error run(const BinaryImage &Image,
   // result cells, and some way out of it leaves the integer one with
   // nothing it wrote there to return. Only a function the image calls,
   // does not export, and whose address nothing in code or data holds is
-  // known to have no other callers.
-  if (Count != 0) {
+  // known to have no other callers. A single-body reading cannot exclude
+  // result uses in the other listed functions, even for a recursive call.
+  if (!Only && Count != 0) {
     llvm::DenseSet<va_t> Read, SlotRead, Called, Taken, Exported;
     for (const Summary &S : Summaries) {
       Read.insert(S.ResultReads.begin(), S.ResultReads.end());

@@ -1004,6 +1004,34 @@ bool returnsAValue(const std::string &Function) {
   return false;
 }
 
+TEST(FastDecompile, ASelectedRecursiveFunctionCannotExcludeUnseenCallers) {
+  // caller uses the result. The recursive call inside selected discards it.
+  const uint8_t Code[] = {0xe8, 0x0b, 0,    0,    0,    0x83, 0xc0, 1,
+                          0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+                          0x85, 0xff, 0x74, 9,    0xff, 0xcf, 0xe8, 0xf5,
+                          0xff, 0xff, 0xff, 0x31, 0xc0, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const va_t Selected = Image.Entry + 16;
+  const std::vector<std::pair<va_t, std::string>> Listed = {
+      {Image.Entry, "caller"}, {Selected, "selected"}};
+  EXPECT_TRUE(returnsAValue(
+      functionText(fasttest::decompile(Image, Listed), "selected")));
+  fast::FastDecompileOutput Output;
+  auto Error = fast::fastDecompileFunction(Image, Listed, Selected, Output);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Output.Functions.size(), 1u);
+  EXPECT_TRUE(returnsAValue(Output.Functions.front().Text))
+      << Output.Functions.front().Text;
+}
+
 // A function no caller reads the result of, that leaves the result register
 // as its caller had it, returns nothing; a zeroing of the register after
 // the call reads nothing. A function that only jumps to one that returns
