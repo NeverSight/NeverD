@@ -664,11 +664,13 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   // These register-only executors validate their operands and memory tags.
   if (Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-    if (const auto *Read = riscv::counterRead(Id))
-      return executeRISCVCounter(Op, *Read);
-    if (Id == Intrinsic::RISCVHPMRead)
-      return executeRISCVHPMCounter(Op);
     switch (Id) {
+    case Intrinsic::RISCVHPMRead:
+      return executeRISCVHPMCounter(Op);
+#define NEVERD_RISCV_COUNTER(Name, ...)                                        \
+  case Intrinsic::Name:                                                        \
+    return executeRISCVCounter(Op, *riscv::counterRead(Intrinsic::Name));
+#include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
 #define NEVERD_RISCV_MACHINE_READ(Name, Value, Text)                           \
   case Intrinsic::Name:                                                        \
     return executeRISCVMachineCSR<Intrinsic::Name>(Op);
@@ -676,11 +678,13 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   case Intrinsic::Name:                                                        \
     return executeMachineCounterUpdate(Op, Id);
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+#define NEVERD_PPC_VMX(Name, ...)                                              \
+  case Intrinsic::Name:                                                        \
+    return executePowerPCVMX(Op, *ppc::vmxBinaryForm(Intrinsic::Name));
+#include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
     default:
       break;
     }
-    if (const auto Form = ppc::vmxBinaryForm(Id))
-      return executePowerPCVMX(Op, *Form);
   }
   if (isLowRawAnalysisOperation(Op) || isLowArchitecturalValue(Op))
     return false;
