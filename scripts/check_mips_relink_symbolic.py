@@ -1,4 +1,4 @@
-"""Reproduce each MIPS shared-symbol binding policy from its original link inputs."""
+"""Verify MIPS shared-library symbol binding and version defaults from retained link inputs."""
 import argparse
 import json
 from pathlib import Path
@@ -6,6 +6,11 @@ import tempfile
 
 from check_mips_elf_relink import MODES, c_target_flags, digest, run, tools_in
 from check_mips_relink_dynamic import SOURCES, dynamic_profiles
+
+
+def patch_command(cli, work, old, new):
+    return [cli, "patch", work / "original.so", "--relink=build.json",
+            f"--original-linker-path={old.lld}", f"--linker-path={new.lld}", "-o", work / "updated.so"]
 
 
 def check(profile, original_tools, update_tools, cli, work):
@@ -20,8 +25,7 @@ def check(profile, original_tools, update_tools, cli, work):
                     function="calc", layout="base.ld", sectionLayout="moved.ld", section=".calc.update")
     original, target = work / "original.so", work / "updated.so"
     manifest_path = work / "build.json"
-    patch = [cli, "patch", original, "--relink=build.json", f"--original-linker-path={original_tools.lld}",
-             f"--linker-path={update_tools.lld}", "-o", target]
+    patch = patch_command(cli, work, original_tools, update_tools)
     hashes = set()
     for policy in ("default", "all", "functions", "non-weak", "non-weak-functions"):
         options = ["-shared", "--soname=libfixture.so"]
@@ -55,6 +59,33 @@ def check(profile, original_tools, update_tools, cli, work):
                 raise ValueError(f"{profile.name} failed {mode} relink replaced the previous output")
 
 
+def check_default_versions(profile, old, new, cli, work):
+    # Each alternative keeps both symbol names and both version definitions.
+    for obj, tools, flags in (("base.o", old, ["-DDELTA=5"]), ("update.o", new, ["-DDELTA=9"]),
+                              ("function.o", new, ["-DDELTA=9", "-DSWAP_FUNCTION"]),
+                              ("data.o", new, ["-DDELTA=9", "-DSWAP_DATA"])):
+        run([tools.clang, *c_target_flags(profile), "-ffunction-sections", *flags,
+             "-c", SOURCES / "versioned.c", "-o", obj], cwd=work)
+    versions = "VERSION { MIPS_1 { }; MIPS_2 { global: hook; bias; calc; local: *; } MIPS_1; }\n"
+    for name, placement in (("base.ld", ".calc.base"), ("moved.ld", ".calc.update ALIGN(4096) + 16384")):
+        (work / name).write_text(versions + f"SECTIONS {{ {placement} : {{ *(.text.calc) }} }} INSERT AFTER .text;\n")
+    options = ["-shared", "--soname=libdual.so.1"]
+    run([old.lld, *options, "-T", "base.ld", "-o", "original.so", "base.o"], cwd=work)
+    manifest = dict(shared=True, objects=["base.o"], original="base.o", function="calc",
+                    layout="base.ld", sectionLayout="moved.ld", section=".calc.update")
+    patch = patch_command(cli, work, old, new)
+    target = work / "updated.so"
+    for mode in MODES:
+        layout = "moved.ld" if mode == "section" else "base.ld"
+        run([new.lld, *options, "-T", layout, "-o", "reference.so", "update.o"], cwd=work)
+        for obj in ("update.o", "function.o", "data.o"):
+            (work / "build.json").write_text(json.dumps({**manifest, "replacement": obj}))
+            error = None if obj == "update.o" else "relink changed shared library exports or symbol versions"
+            run([*patch, "--mode=" + mode], cwd=work, error=error)
+            if target.read_bytes() != (work / "reference.so").read_bytes():
+                raise ValueError(f"{profile.name} {mode} {obj} did not retain the version-compatible output")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", required=True, type=Path)
@@ -67,7 +98,8 @@ def main():
         if profile.isa == "classic":
             with tempfile.TemporaryDirectory(prefix=name + "-binding-") as temp:
                 check(profile, old, new, args.neverd.resolve(), Path(temp))
-            print(f"{name}: five shared-library binding policies passed")
+                check_default_versions(profile, old, new, args.neverd.resolve(), Path(temp))
+            print(f"{name}: five shared-library binding policies passed, including both default-version controls")
 
 
 if __name__ == "__main__":

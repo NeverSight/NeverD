@@ -449,6 +449,12 @@ bindings and data sizes, and the version definitions and their parents.
 This check requires the loadable dynamic symbol and version tables to have
 matching ELF section headers.
 
+A shared library can export two versions of the same function or object.
+For example, `hook@MIPS_1` and `hook@@MIPS_2` are both available to
+`dlvsym`. The `@@` version is the one returned by `dlsym`. Both relink
+modes preserve that choice. Changing the default version of a function or
+data symbol fails the public-interface check and preserves the prior output.
+
 The interpreted-program qualifier links against glibc and a shared library
 that uses thread-local storage. It checks fixed-address executables and PIEs
 for o32, n32 and n64 in both byte orders on MIPS Releases 2 and 6. It uses
