@@ -126,9 +126,8 @@ qt_add_resources(neverd_gui_app "brand_assets" PREFIX /neverd
 
 qt_add_executable(neverd-qt WIN32 MACOSX_BUNDLE main.cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-  set_target_properties(neverd-qt PROPERTIES OUTPUT_NAME "NeverD"
-    MACOSX_BUNDLE_BUNDLE_NAME "NeverD" MACOSX_BUNDLE_GUI_IDENTIFIER "dev.neversight.neverd"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Applications")
+  set_target_properties(neverd-qt PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "neverd-qt"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "dev.neversight.neverd")
 endif()
 target_link_libraries(neverd-qt PRIVATE neverd_gui_app)
 add_custom_command(TARGET neverd-qt POST_BUILD
@@ -136,6 +135,7 @@ add_custom_command(TARGET neverd-qt POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "${CMAKE_CURRENT_SOURCE_DIR}/../../LICENSES/sqlite/SOURCE.md"
     "$<TARGET_FILE_DIR:neverd-qt>/licenses/sqlite")
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 file(GLOB NEVERD_GUI_FONT_NOTICES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/*-OFL.txt"
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/README.md")
@@ -143,7 +143,9 @@ add_custom_command(TARGET neverd-qt POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:neverd-qt>/licenses/fonts"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NEVERD_GUI_FONT_NOTICES}
     "$<TARGET_FILE_DIR:neverd-qt>/licenses/fonts")
-if(APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  install(FILES ${NEVERD_GUI_FONT_NOTICES} DESTINATION "NeverD.app/Contents/Resources/licenses/fonts")
+elseif(APPLE)
   install(FILES ${NEVERD_GUI_FONT_NOTICES}
     DESTINATION "$<TARGET_BUNDLE_DIR_NAME:neverd-qt>/Contents/Resources/licenses/fonts")
 else()
@@ -168,7 +170,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
       "$<TARGET_FILE_DIR:neverd-qt>/$<TARGET_FILE_NAME:neverd-worker>"
     VERBATIM)
 endif()
-install(TARGETS neverd-qt RUNTIME DESTINATION bin BUNDLE DESTINATION .)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDMacProduct.cmake")
+  neverd_install_mac_product(neverd-qt "NeverD")
+else()
+  install(TARGETS neverd-qt RUNTIME DESTINATION bin BUNDLE DESTINATION .)
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDDesktopIcons.cmake")
 neverd_desktop_icons(neverd-qt "NeverD Workbench")
 install(FILES ../../pluginsdk/gui/GuiPluginUi.h DESTINATION include/neverd/gui)
@@ -185,22 +192,19 @@ if(NEVERD_AGENT_ENABLED)
     NEVERD_BUNDLED_AGENT_BUILD_DIR="$<TARGET_FILE_DIR:neverd-agent-ui>"
     NEVERD_BUNDLED_AGENT_PACKAGE_DIR="$<TARGET_PROPERTY:neverd-agent-ui,NEVERD_PLUGIN_PACKAGE_DIR>")
 endif()
-qt_generate_deploy_app_script(TARGET neverd-qt OUTPUT_SCRIPT deploy_script
-  NO_UNSUPPORTED_PLATFORM_ERROR)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  qt_generate_deploy_script(TARGET neverd-qt OUTPUT_SCRIPT deploy_script
+    CONTENT [[qt6_deploy_runtime_dependencies(EXECUTABLE "NeverD.app")]])
   # A prefix install places its worker in bin. The portable packaging helper
   # instead embeds a private copy in Contents/MacOS.
   install(CODE [[
     set(prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
     file(CREATE_LINK "../../../bin/neverd-worker"
       "${prefix}/NeverD.app/Contents/MacOS/neverd-worker" SYMBOLIC)
-    if(IS_SYMLINK "${prefix}/bin/neverd-qt")
-      file(REMOVE "${prefix}/bin/neverd-qt")
-    endif()
   ]])
-  # Starting through a symlink outside the installed bundle loses its Cocoa
-  # plugin search path. Exec the real bundle entry and forward all arguments.
-  install(PROGRAMS resources/macos-launcher.sh DESTINATION bin RENAME neverd-qt)
+else()
+  qt_generate_deploy_app_script(TARGET neverd-qt OUTPUT_SCRIPT deploy_script
+    NO_UNSUPPORTED_PLATFORM_ERROR)
 endif()
 install(SCRIPT ${deploy_script})
 # Applications remain independent executables, with one build/install entry
@@ -307,6 +311,8 @@ if(BUILD_TESTING)
     set_target_properties(neverd-qt-web-tests PROPERTIES WIN32_EXECUTABLE FALSE)
   endif()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME NeverDDesktopArchives COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_desktop_archives.py")
   add_test(NAME NeverDGuiPluginSdk COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}/../../pluginsdk/gui/tests" -v)
   add_test(NAME NeverDGuiPluginLaunch COMMAND "${Python3_EXECUTABLE}"

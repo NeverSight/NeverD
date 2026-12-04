@@ -69,25 +69,42 @@ set(_agent_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/resources/fonts")
 qt_add_resources(neverd-agent-qt agent_fonts PREFIX "/agent/fonts" BASE "${_agent_font_dir}"
   FILES "${_agent_font_dir}/NotoSans.ttf" "${_agent_font_dir}/NotoSansCJK.ttc"
         "${_agent_font_dir}/JetBrainsMonoNL-Regular.ttf")
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(FILES "${_agent_font_dir}/NotoSans-OFL.txt" "${_agent_font_dir}/NotoSansCJK-OFL.txt"
   "${_agent_font_dir}/JetBrainsMonoNL-OFL.txt" DESTINATION share/neverd-agent-qt/licenses/fonts)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-  set_target_properties(neverd-agent-qt PROPERTIES OUTPUT_NAME "NeverD Agent"
-    MACOSX_BUNDLE_BUNDLE_NAME "NeverD Agent" MACOSX_BUNDLE_GUI_IDENTIFIER "org.neversight.neverd-agent"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Applications")
+  set_target_properties(neverd-agent-qt PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "neverd-agent-qt"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "org.neversight.neverd-agent")
+  # A split Qt kit can expose its QML modules through relative symlinks.
+  # Scan the original modules so Qt installs their descriptors and plugins as files.
+  set(qt_quick_qmldir "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}/QtQuick/qmldir")
+  set(qt_qml_root "")
+  if(IS_SYMLINK "${qt_quick_qmldir}")
+    file(REAL_PATH "${qt_quick_qmldir}" qt_quick_qmldir)
+    cmake_path(GET qt_quick_qmldir PARENT_PATH qt_quick_dir)
+    cmake_path(GET qt_quick_dir PARENT_PATH qt_qml_root)
+    set_property(TARGET neverd-agent-qt APPEND PROPERTY QT_QML_IMPORT_PATH "${qt_qml_root}")
+  endif()
+  # Qt 6.12 omits the scanner's response file from its build dependencies.
+  if(NOT "${NEVERD_AGENT_QML_SCAN_ROOT}" STREQUAL "${qt_qml_root}")
+    file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/.qt/qml_imports/neverd-agent-qt_build.cmake")
+    set(NEVERD_AGENT_QML_SCAN_ROOT "${qt_qml_root}" CACHE INTERNAL "Qt module root used by the Agent QML scanner")
+  endif()
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDMacProduct.cmake")
+  neverd_install_mac_product(neverd-agent-qt "NeverD Agent")
+else()
+  install(TARGETS neverd-agent-qt BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 endif()
-install(TARGETS neverd-agent-qt BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDDesktopIcons.cmake")
 neverd_desktop_icons(neverd-agent-qt "NeverD Agent")
-set(_agent_deploy_options)
-if(APPLE)
-  list(APPEND _agent_deploy_options DEPLOY_TOOL_OPTIONS
-    "-executable=\${QT_DEPLOY_PREFIX}/bin/$<TARGET_FILE_NAME:neverd-agent>")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  qt_generate_deploy_script(TARGET neverd-agent-qt OUTPUT_SCRIPT _agent_deploy_script
+    CONTENT "include(\"${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDMacAgentDeploy.cmake\")")
+else()
+  qt_generate_deploy_qml_app_script(TARGET neverd-agent-qt OUTPUT_SCRIPT _agent_deploy_script
+    NO_UNSUPPORTED_PLATFORM_ERROR)
 endif()
-qt_generate_deploy_qml_app_script(TARGET neverd-agent-qt
-  OUTPUT_SCRIPT _agent_deploy_script NO_UNSUPPORTED_PLATFORM_ERROR
-  ${_agent_deploy_options})
 install(SCRIPT ${_agent_deploy_script})
 
 if(BUILD_TESTING)

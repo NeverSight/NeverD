@@ -142,15 +142,15 @@ class SqlDriverDeploymentTests(unittest.TestCase):
 
 
 class WorkbenchInputTests(unittest.TestCase):
-    def test_product_bundle_precedes_older_gui_layouts_and_excludes_cli(self):
+    def test_bin_bundle_precedes_older_gui_layouts_and_excludes_cli(self):
         with tempfile.TemporaryDirectory() as folder:
             build = Path(folder)
             (build / "bin").mkdir()
             (build / "bin/neverd").touch()
             with self.assertRaises(FileNotFoundError):
                 PACKAGE.workbench_input(build)
-            for relative in ("bin/neverd-qt", "bin/neverd-qt.app/Contents/MacOS/neverd-qt",
-                             "Applications/NeverD.app/Contents/MacOS/NeverD"):
+            for relative in ("Applications/NeverD.app/Contents/MacOS/NeverD", "bin/neverd-qt",
+                             "bin/neverd-qt.app/Contents/MacOS/neverd-qt"):
                 executable = build / relative
                 executable.parent.mkdir(parents=True, exist_ok=True)
                 executable.touch()

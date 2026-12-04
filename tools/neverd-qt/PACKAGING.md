@@ -73,9 +73,27 @@ cmake -S tools/neverd-qt -B build-gui -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/Qt/kit \
   -DNEVERD_ENGINE_LIBRARY=/path/to/core/bin/libneverd.so \
   -DNEVERD_DESKTOP_CLI=/path/to/core/bin/neverd
-python3 scripts/build.py build-gui --target neverd-desktop --parallel 4
-cmake --install build-gui --prefix "$PWD/build-gui/dist/NeverD"
+python3 scripts/build.py build-gui --target neverd-desktop-archive --parallel 4
 ```
+
+The archive target writes `dist/neverd-<version>-windows-<arch>.zip` on Windows
+and `dist/neverd-<version>-linux-<arch>.tar.xz` on Linux. Extract the whole
+directory. Run `bin/neverd` or `bin/neverd-agent` in a terminal, or open
+`bin/neverd-qt` or `bin/neverd-agent-qt` for the corresponding window.
+Windows executables have the `.exe` extension. Agent entries are included when
+Agent is enabled. The archive includes the deployed runtime, file icons and
+the dependency audit. To inspect just that payload before compression, run
+`cmake --install build-gui --component NeverDDesktop --prefix /path/to/stage`.
+
+Debian and Ubuntu can also build a `.deb` with `neverd-desktop-deb`. Arch
+Linux can build a `.pkg.tar.zst` with `neverd-desktop-arch`. Use the same
+build command above with the desired target on the target distribution, with
+`dpkg-deb` or Arch's `base-devel` installed. Run the Arch target as a regular
+user. Both targets reuse the tar.xz payload and write the native package to
+`dist/`. They place the private runtime in `/opt/neverd`, expose commands in
+`/usr/bin` and register the Qt entries through `/usr/share`. Build on the
+oldest supported distribution for each architecture. The native package declares
+that build host's glibc baseline.
 
 Use the platform's engine/CLI filenames on Windows. Multi-config generators
 also require `--config Release` for both build and installation. Build the
@@ -149,13 +167,23 @@ the platform's signing and release qualification process.
 
 ## macOS development bundle
 
-The macOS build puts its two Finder applications in `Applications/` and its
-command-line programs and helpers in `bin/`. The workbench target is
-`neverd-qt` and the Agent window target is `neverd-agent-qt`.
+The macOS build puts `neverd-qt.app` and `neverd-agent-qt.app` in `bin/`
+beside the command-line programs and helpers. Each build application has
+its own Finder icon. To create a joint distribution under `build-gui/dist/NeverD`,
+build `neverd-desktop` and run
+`cmake --install build-gui --component NeverDDesktop --prefix "$PWD/build-gui/dist/NeverD"`.
+For an SDK build, set `NEVERD_DESKTOP_CLI` to the matching engine CLI.
 
 A joint CMake install with Agent enabled places `NeverD Agent.app` and
 `NeverD.app` under the same prefix, with helpers in `bin` and the chat
-plugin inside the workbench bundle. The helper below produces the separate
+plugin inside the workbench bundle. The public `bin/neverd-agent` loads Qt
+from `NeverD Agent.app/Contents/Frameworks`. The engine CLI, worker and MCP
+load the same `bin/libneverd.dylib`. Move the whole directory together.
+From the new prefix, run
+`bin/neverd-agent --help` and `codesign --verify --deep --strict "NeverD Agent.app"`
+to check the CLI and its bundled runtime.
+
+The helper below produces the separate
 `NeverD.app` bundle. For an Agent-enabled build it includes the chat plugin and
 Agent CLI in the bundle. Place the separately deployed `NeverD Agent.app`
 beside `NeverD.app` to open model settings from the chat panel. Each application

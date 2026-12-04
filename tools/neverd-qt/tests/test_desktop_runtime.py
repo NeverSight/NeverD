@@ -43,8 +43,7 @@ class DesktopRuntimeTests(unittest.TestCase):
 
     def collect(self, runtime_library=None, search_directories=True, source_file=None):
         script = self.root / "deploy.cmake"
-        script.write_text(f'''cmake_minimum_required(VERSION 3.24)
-set(QT_DEPLOY_PREFIX "{self.prefix}")
+        script.write_text(f'''set(QT_DEPLOY_PREFIX "{self.prefix}")
 set(QT_DEPLOY_LIB_DIR lib)
 set(QT_DEPLOY_PLUGINS_DIR plugins)
 set(NEVERD_DEPLOY_SYSTEM Linux)

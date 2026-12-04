@@ -129,6 +129,17 @@ private slots:
     for (const auto *old : {"neverd-gui.app", "neverd-qt.app", "neverd-qt"})
       QCOMPARE(findDesktopExecutable(QDir(bin).filePath(QLatin1String(old))),
                gui);
+    const QString current =
+        QDir(bin).filePath("neverd-qt.app/Contents/MacOS/neverd-qt");
+    QVERIFY(QDir().mkpath(QFileInfo(current).absolutePath()));
+    QVERIFY(QFile::copy(gui, current));
+    QCOMPARE(findDesktopExecutable(bin), current);
+    QCOMPARE(findDesktopExecutable(bundle), gui);
+    QVERIFY(QDir(bundle).removeRecursively());
+    QCOMPARE(findDesktopExecutable(bundle), current);
+    QCOMPARE(findDesktopExecutable(gui), current);
+    QVERIFY(findDesktopExecutable(installation.filePath("custom/NeverD.app"))
+                .isEmpty());
   }
 #endif
 

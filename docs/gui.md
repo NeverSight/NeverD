@@ -42,16 +42,19 @@ ctest --test-dir build-gui --output-on-failure
 
 Windows adds `.exe` to each name. The two CLI programs can be invoked from a
 terminal, script or another process.
-On macOS, open `Applications/NeverD.app` or `Applications/NeverD Agent.app`
+On macOS, open `bin/neverd-qt.app` or `bin/neverd-agent-qt.app`
 in the build directory. To pass a file from Terminal, run
-`build-gui/Applications/NeverD.app/Contents/MacOS/NeverD FILE`.
+`open build-gui/bin/neverd-qt.app --args FILE`.
 The two public command-line programs are `bin/neverd` and `bin/neverd-agent`.
 The development bundle uses the matching `bin/neverd-worker`. Finder shows
 one application each for Workbench and Agent, both with the NeverD icon.
-After `cmake --install`, the prefix's `bin/neverd-qt` launches the installed
-bundle with its own Qt plugins.
+Open the packaged `NeverD.app` or `NeverD Agent.app` at the root of the
+distribution. The two CLI commands are in its `bin/` directory.
 The portable macOS app carries its worker inside the bundle.
 
+Windows ships a ZIP and Linux a tar.xz archive. Extract the whole directory
+and open the Qt program from its `bin/` directory. Debian and Ubuntu also
+support an optional `.deb`, and Arch Linux a native `.pkg.tar.zst`.
 On Windows, Explorer reads the icon embedded in each GUI executable. On Linux,
 run `build-gui/bin/neverd-qt FILE` or use the installed desktop entry. The
 install registers icons for the `neverd-qt` and `neverd-agent-qt` filenames in

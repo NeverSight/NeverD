@@ -286,8 +286,8 @@ ENGINE_HOSTS = ("neverd-worker", "neverd-mcp")
 
 def workbench_input(build: Path) -> Path:
     """Find the GUI in current and earlier desktop builds."""
-    for relative in ("Applications/NeverD.app/Contents/MacOS/NeverD",
-                     "bin/neverd-qt.app/Contents/MacOS/neverd-qt", "bin/neverd-qt"):
+    for relative in ("bin/neverd-qt.app/Contents/MacOS/neverd-qt", "bin/neverd-qt",
+                     "Applications/NeverD.app/Contents/MacOS/NeverD"):
         program = build / relative
         if program.is_file():
             return program
@@ -414,9 +414,7 @@ def main() -> None:
         qt_catalog = qt_translations / ("qtbase_" + catalog.stem.removeprefix("neverd_") + ".qm")
         if qt_catalog.is_file():
             shutil.copy2(qt_catalog, translations / qt_catalog.name)
-    (resources / "qt.conf").write_text(
-        "[Paths]\nLibraries = Frameworks\nPlugins = PlugIns\nQmlImports = Resources/qml\n"
-        "Translations = Resources/translations\n", encoding="utf-8")
+    shutil.copy2(source / "resources/macos-qt.conf", resources / "qt.conf")
     if args.qt_platform_plugin:
         destination = bundle / "Contents/PlugIns/platforms/libqcocoa.dylib"
         if not destination.is_file() or destination.is_symlink():
