@@ -20655,12 +20655,25 @@ consecutive limbs together and combines pairs of masks into parity and carry
 rows. Only the nonempty signed powers of two appear in the result. At a tight
 work limit, a single surviving AND can spend the remaining search on its
 carrier and retain a fully derived improvement under the same mask.
-For a wide balanced result, the checker can read both emitted expressions and
-prove equality over every bit of the carrier, including masks applied after a
-constant left shift. If this independent proof exhausts its allowance, the
-requested verification assignments still run. For many equal-magnitude weights,
-the independent checker compares separate unsigned membership counts on the
-two sides and checks every observable bit of those counts.
+For different scalar weights on one carrier, a common scale can expose a
+single signed field. The surviving scale may be the greatest common divisor
+of coefficients even when none has that magnitude. Each binary digit of a
+weight enters its own count plane. A coefficient close to a power of two can
+use that power minus its missing units when this visits fewer rows. The low
+plane determines mask membership. The higher planes check whether every
+column has coefficient zero or the same signed unit, modulo the remaining
+observable width at that position. This includes high mask bits annihilated
+by an even scale.
+For a wide balanced result, the checker can read both expressions and prove
+equality over every bit of the carrier, including masks applied after a
+constant left shift. For equal magnitudes and for mixed weights with a
+bounded unsigned count, it independently adds the mask memberships on each
+side and compares every observable count bit. If this proof exhausts its
+allowance, the requested verification assignments still run.
+Wide verification assignments reuse a bounded prefix of the seeded random
+stream. The first request for a longer prefix fills the additional words.
+Concurrent readers keep a stable view of the published words. Requests beyond
+the shared capacity draw the same sequence from a local generator.
 For opposed masks of the same logically shifted word, disjoint fields merge
 and doubling an identical live field removes one shift bit. If the union covers
 every live bit, the unmasked shifted word supplies one copy and the intersection

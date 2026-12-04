@@ -19,6 +19,7 @@
 #include <bit>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <tuple>
 #include <vector>
 
@@ -216,9 +217,8 @@ checkBitwiseView(const SymContext &Ctx, SymRef R, SymRef Carrier,
   return std::pair(std::move(Zero), std::move(One));
 }
 
-// Representatives with one absolute weight can be checked by comparing separate
-// unsigned sums of mask memberships on the two sides. Carry each input mask
-// through binary count planes, independently of the full-adder reconstruction.
+// Carry mask memberships through independent unsigned counts on the two
+// sides of the equality, including any weight on the emitted expression.
 std::optional<bool> equalMaskMultiplicities(llvm::ArrayRef<MaskTerm> Terms,
                                             unsigned Width,
                                             MaskResources &Resources) {
@@ -229,33 +229,63 @@ std::optional<bool> equalMaskMultiplicities(llvm::ArrayRef<MaskTerm> Terms,
     return std::nullopt;
   const auto &Weight = Terms.front().Coefficient;
   const auto Opposite = -Weight;
-  const unsigned Live = Width - Weight.countr_zero();
-  if (!Live || llvm::any_of(Terms, [&](const MaskTerm &T) {
-        return T.Coefficient != Weight && T.Coefficient != Opposite;
-      }))
-    return std::nullopt;
-
-  const size_t Depth = std::bit_width(Terms.size());
-  const size_t Words = llvm::APInt::getNumWords(Live);
   struct Input {
     const uint64_t *Mask;
+    unsigned Shift;
     bool Negative;
   };
+  llvm::SmallVector<Input, 16> Inputs;
+  unsigned Trailing = Weight.countr_zero();
+  size_t Depth = std::bit_width(Terms.size());
+  if (llvm::all_of(Terms, [&](const MaskTerm &T) {
+        return T.Coefficient == Weight || T.Coefficient == Opposite;
+      })) {
+    if (!Resources.array(Terms.size(), sizeof(Input)))
+      return std::nullopt;
+    for (const auto &T : Terms)
+      Inputs.push_back({T.Mask.getRawData(), 0, T.Coefficient != Weight});
+  } else {
+    // Compare unsigned counts on the two sides of the actual emitted
+    // equality. A common power of two lowers the observable precision;
+    // the remaining signed coefficients need not share an odd factor.
+    if (!Resources.product(StorageWords, Terms.size()))
+      return std::nullopt;
+    for (const auto &T : Terms)
+      Trailing = std::min(Trailing, T.Coefficient.countr_zero());
+    uint64_t MaxCount = 0;
+    for (const auto &T : Terms) {
+      const auto Scale = T.Coefficient.abs();
+      if (Scale.isZero())
+        continue;
+      if (Scale.getActiveBits() - Trailing > 64)
+        return std::nullopt;
+      const auto Units = Scale.extractBitsAsZExtValue(
+          std::min(64u, Width - Trailing), Trailing);
+      if (Units > UINT64_MAX - MaxCount ||
+          !Resources.array(std::popcount(Units), sizeof(Input)))
+        return std::nullopt;
+      MaxCount += Units;
+      for (auto Bits = Units; Bits; Bits &= Bits - 1)
+        Inputs.push_back({T.Mask.getRawData(), unsigned(std::countr_zero(Bits)),
+                          T.Coefficient.isNegative()});
+    }
+    Depth = std::bit_width(MaxCount);
+  }
+  const unsigned Live = Width - Trailing;
+  if (!Live)
+    return true;
+  const size_t Words = llvm::APInt::getNumWords(Live);
   using Counts = std::array<uint64_t, 2>;
   if (!Resources.product(Words,
-                         llvm::SaturatingMultiply(Terms.size(), Depth + 2)) ||
-      !Resources.array(Terms.size(), sizeof(Input)) ||
+                         llvm::SaturatingMultiply(Inputs.size(), Depth + 2)) ||
       !Resources.array(Depth, sizeof(Counts)))
     return std::nullopt;
-  llvm::SmallVector<Input, 16> Inputs;
-  for (const auto &T : Terms)
-    Inputs.push_back({T.Mask.getRawData(), T.Coefficient != Weight});
   llvm::SmallVector<Counts, 8> Planes(Depth);
   for (size_t I = 0; I != Words; ++I) {
     llvm::fill(Planes, Counts{});
     for (const auto &Field : Inputs) {
       uint64_t Carry = Field.Mask[I];
-      for (size_t J = 0; Carry; ++J) {
+      for (size_t J = Field.Shift; Carry; ++J) {
         auto &Plane = Planes[J][Field.Negative];
         const uint64_t Next = Plane & Carry;
         Plane ^= Carry;
@@ -534,10 +564,10 @@ using MaskCountPair = std::array<uint64_t, 2>;
 
 // A full adder consumes two masks and the low parity accumulated so far.
 // Each emitted carry contributes twice as much as the input row.
-template <typename Read>
-MaskCountPair reduceMaskPairs(size_t Count, Read ReadMask,
-                              llvm::MutableArrayRef<MaskCountPair> Carries) {
-  MaskCountPair Parity = Count % 2 ? ReadMask(Count - 1) : MaskCountPair{};
+template <typename Read, typename CarryTable>
+auto reduceMaskPlane(size_t Count, Read ReadMask, CarryTable &Carries) {
+  using Block = typename CarryTable::value_type;
+  Block Parity = Count % 2 ? ReadMask(Count - 1) : Block{};
   for (size_t T = 0; T != Count / 2; ++T) {
     const auto A = ReadMask(2 * T), B = ReadMask(2 * T + 1);
     for (size_t Lane = 0; Lane != Parity.size(); ++Lane) {
@@ -549,22 +579,207 @@ MaskCountPair reduceMaskPairs(size_t Count, Read ReadMask,
   return Parity;
 }
 
+struct CountedField {
+  const uint64_t *Mask;
+  SymRef Scale;
+  int8_t Flip = 0;
+};
+
+// At each input bit the sum has a scalar coefficient. For multiples of K,
+// insert each field at each occupied binary plane of its weight. Complementing
+// the negative fields adds a fixed offset N. A single signed field is exact iff
+// every column has count N or N +/- 1, modulo the bits observable above that
+// input position.
+SymRef foldMixedMaskField(SymContext &Ctx, SymRef E, SymRef Carrier,
+                          llvm::MutableArrayRef<CountedField> Fields,
+                          MaskResources &Resources, SymRef *ProvedCarrier) {
+  const unsigned Width = Ctx.width(E);
+  // The normalized mask can be short while the scalar and its absolute
+  // value still occupy the full word width.
+  if (!Resources.charge(0,
+                        4 * sizeof(uint64_t) * llvm::APInt::getNumWords(Width)))
+    return E;
+  auto value = [&](SymRef S) {
+    return S ? Ctx.constValue(S) : llvm::APInt(Width, 1);
+  };
+  llvm::sort(Fields,
+             [](const auto &A, const auto &B) { return A.Scale < B.Scale; });
+  llvm::APInt K = llvm::APInt::getAllOnes(Width);
+  unsigned Zeros = Width;
+  uint64_t CommonOdd = 0;
+  bool SmallOddParts = true;
+  for (size_t I = 0; I != Fields.size(); ++I) {
+    if (I && Fields[I].Scale == Fields[I - 1].Scale)
+      continue;
+    auto Magnitude = value(Fields[I].Scale).abs();
+    const unsigned T = Magnitude.countr_zero();
+    Zeros = std::min(Zeros, T);
+    if (Magnitude.getActiveBits() - T > 64)
+      SmallOddParts = false;
+    else if (SmallOddParts)
+      CommonOdd = std::gcd(CommonOdd, Magnitude.extractBitsAsZExtValue(
+                                          std::min(64u, Width - T), T));
+    if (Magnitude.ult(K))
+      K = std::move(Magnitude);
+  }
+  // The surviving unit need not occur in the input: oppositely signed
+  // coefficients such as 3 and 2 can hide it. Keep full-width dyadic
+  // multiples when their common odd part exceeds one native word.
+  if (SmallOddParts)
+    K = llvm::APInt(Width, CommonOdd).shl(Zeros);
+  else
+    Zeros = K.countr_zero();
+  const unsigned Live = Width - Zeros;
+  const size_t Words = llvm::APInt::getNumWords(Live);
+  using Block = std::array<uint64_t, 4>;
+  constexpr size_t Lanes = std::tuple_size_v<Block>;
+  struct Row {
+    const uint64_t *Mask;
+    unsigned Shift;
+    int8_t Flip;
+  };
+  llvm::SmallVector<Row, 16> Rows;
+  uint64_t Total = 0, Offset = 0, Units = 0;
+  int8_t Flip = 0;
+  for (size_t I = 0; I < Fields.size(); ++I) {
+    const auto &F = Fields[I];
+    if (!I || F.Scale != Fields[I - 1].Scale) {
+      const auto Coeff = value(F.Scale);
+      const auto Magnitude = Coeff.abs();
+      const unsigned Trailing = Magnitude.countr_zero();
+      if (Trailing < Zeros)
+        return E;
+      const unsigned Shift = Trailing - Zeros;
+      if (Shift >= std::numeric_limits<int64_t>::digits)
+        return E;
+      uint64_t Odd = 1;
+      if (SmallOddParts) {
+        const auto Part = Magnitude.extractBitsAsZExtValue(
+            std::min(64u, Width - Trailing), Trailing);
+        Odd = Part / CommonOdd;
+        if (Odd > (uint64_t(INT64_MAX) >> Shift))
+          return E;
+      } else if (K.shl(Shift) != Magnitude) {
+        return E;
+      }
+      Units = Odd << Shift;
+      Flip = Coeff.isNegative() ? -1 : 0;
+    }
+    const uint64_t Room = uint64_t(INT64_MAX) - Total;
+    if (Units > Room)
+      return E;
+    uint64_t Same = Units, Opposed = 0;
+    // A nearly full binary coefficient can use fewer rows as a power of
+    // two minus its missing units (for example, 7 = 8 - 1). The offset
+    // counts these actual rows, including the one with the reversed sign.
+    const uint64_t Upper = UINT64_C(1) << std::bit_width(Units);
+    const uint64_t Missing = Upper - Units;
+    if (1 + std::popcount(Missing) < std::popcount(Units) && Upper <= Room &&
+        Missing <= Room - Upper) {
+      Same = Upper;
+      Opposed = Missing;
+    }
+    if (!Resources.array(std::popcount(Same) + std::popcount(Opposed),
+                         sizeof(Row) + sizeof(Block)))
+      return E;
+    Total += Same + Opposed;
+    Offset += Flip ? Same : Opposed;
+    auto append = [&](uint64_t Bits, int8_t Sign) {
+      for (; Bits; Bits &= Bits - 1)
+        Rows.push_back(
+            {F.Mask, static_cast<unsigned>(std::countr_zero(Bits)), Sign});
+    };
+    append(Same, Flip);
+    append(Opposed, static_cast<int8_t>(~Flip));
+  }
+  llvm::sort(Rows,
+             [](const auto &A, const auto &B) { return A.Shift < B.Shift; });
+  // The extra plane distinguishes -1 from a positive count even when all
+  // negative fields are absent. Up to the last live bit only its residue
+  // matters.
+  const unsigned Depth = std::bit_width(Total) + 1;
+  if (!Resources.array(Fields.size(), sizeof(CountedField)) ||
+      !Resources.product(llvm::divideCeil(Words, Lanes), Rows.size()) ||
+      !Resources.array(Words, 2 * sizeof(uint64_t)) ||
+      !Resources.array(Depth, sizeof(size_t)))
+    return E;
+  llvm::SmallVector<size_t, 8> End;
+  for (size_t I = 0; End.size() != Depth;) {
+    while (I != Rows.size() && Rows[I].Shift == End.size())
+      ++I;
+    End.push_back(I);
+  }
+  llvm::SmallVector<Block, 8> Carries(Rows.size() / 2);
+  MaskDigit Mask(Words);
+  bool Positive = true, Negative = true;
+  for (size_t I = 0; I < Words; I += Lanes) {
+    std::array<size_t, Lanes> Index;
+    for (size_t Lane = 0; Lane != Lanes; ++Lane)
+      Index[Lane] = std::min(I + Lane, Words - 1);
+    size_t Begin = 0, Incoming = 0;
+    Block Members{};
+    const unsigned Left = Live - unsigned(64 * I);
+    for (unsigned J = 0; J < std::min(Depth, Left); ++J) {
+      const size_t Count = Incoming + End[J] - Begin;
+      const auto Plane = reduceMaskPlane(
+          Count,
+          [&](size_t T) -> Block {
+            if (T < Incoming)
+              return Carries[T];
+            const auto &F = Rows[Begin + (T - Incoming)];
+            Block Values;
+            for (size_t Lane = 0; Lane != Lanes; ++Lane)
+              Values[Lane] = F.Mask[Index[Lane]] ^ uint64_t(F.Flip);
+            return Values;
+          },
+          Carries);
+      Begin = End[J];
+      Incoming = Count / 2;
+      const auto Zero = -((Offset >> J) & 1);
+      for (unsigned Lane = 0; Lane != Lanes && 64 * Lane + J < Left; ++Lane) {
+        const auto LiveBits = llvm::maskTrailingOnes<uint64_t>(
+            std::min(64u, Left - 64 * Lane - J));
+        if (!J) {
+          // Both +1 and -1 have odd parity. This fixes the mask uniquely
+          // on live positions before either orientation is checked.
+          Members[Lane] = (Plane[Lane] ^ Zero) & LiveBits;
+          Mask[I + Lane] = Members[Lane];
+        } else {
+          const auto Base = Zero & ~Members[Lane];
+          const auto Plus = Base | (-(((Offset + 1) >> J) & 1) & Members[Lane]);
+          const auto Minus =
+              Base | (-(((Offset - 1) >> J) & 1) & Members[Lane]);
+          Positive &= ((Plane[Lane] ^ Plus) & LiveBits) == 0;
+          Negative &= ((Plane[Lane] ^ Minus) & LiveBits) == 0;
+        }
+      }
+      if (!Positive && !Negative)
+        return E;
+    }
+  }
+  const llvm::APInt Bits(Width, Mask);
+  const auto Field =
+      Bits.isMask(Live) ? Carrier : Ctx.mkAnd(Ctx.mkConst(Bits), Carrier);
+  const auto Candidate = Ctx.mkMul(Ctx.mkConst(Positive ? K : -K), Field);
+  if (readingScore(Ctx, Candidate) >= readingScore(Ctx, E))
+    return E;
+  if (ProvedCarrier)
+    *ProvedCarrier = Carrier;
+  return Candidate;
+}
+
 SymRef foldMaskCounts(SymContext &Ctx, SymRef E, WorkBudget &Budget,
                       size_t MaxBytes, SymRef *ProvedCarrier) {
   const auto Ops = Ctx.operands(E);
-  struct Field {
-    const uint64_t *Mask;
-    uint64_t Flip;
-  };
   if (!Budget.canConsume(Ops.size()) ||
-      Ops.size() > MaxBytes / (sizeof(Field) + sizeof(MaskCountPair)))
+      Ops.size() > MaxBytes / (sizeof(CountedField) + sizeof(MaskCountPair)))
     return E;
 
   const unsigned Width = Ctx.width(E);
   const size_t Words = llvm::APInt::getNumWords(Width);
-  llvm::SmallVector<Field, 8> Fields;
+  llvm::SmallVector<CountedField, 8> Fields;
   SymRef Carrier, First, OtherScale;
-  bool HasOther = false;
+  bool HasOther = false, MultipleScales = false;
   for (SymRef R : Ops) {
     SymRef Scale;
     if (Ctx.op(R) == SymOp::Mul && Ctx.numOperands(R) == 2 &&
@@ -583,36 +798,40 @@ SymRef foldMaskCounts(SymContext &Ctx, SymRef E, WorkBudget &Budget,
     if (Word != Carrier)
       return E;
     if (Scale != First) {
-      if (HasOther && Scale != OtherScale)
-        return E;
+      MultipleScales |= HasOther && Scale != OtherScale;
       OtherScale = Scale;
       HasOther = true;
     }
-    Fields.push_back({Ctx.constWords(Ctx.operand(R, 0)).data(),
-                      Scale == First ? UINT64_C(0) : UINT64_MAX});
+    Fields.push_back({Ctx.constWords(Ctx.operand(R, 0)).data(), Scale,
+                      static_cast<int8_t>(Scale == First ? 0 : -1)});
   }
   if (!HasOther)
     return E;
   auto value = [&](SymRef Scale) {
     return Scale ? Ctx.constValue(Scale) : llvm::APInt(Width, 1);
   };
+  MaskResources Resources(Budget, MaxBytes);
+  if (MultipleScales)
+    return foldMixedMaskField(Ctx, E, Carrier, Fields, Resources,
+                              ProvedCarrier);
   auto K = value(First);
   if (-K != value(OtherScale))
-    return E;
+    return foldMixedMaskField(Ctx, E, Carrier, Fields, Resources,
+                              ProvedCarrier);
   if (K.isNegative()) {
     K.negate();
     for (auto &F : Fields)
       F.Flip = ~F.Flip;
   }
   const unsigned Negatives =
-      llvm::count_if(Fields, [](const Field &F) { return F.Flip != 0; });
+      llvm::count_if(Fields, [](const CountedField &F) { return F.Flip != 0; });
   const unsigned Live = Width - K.countr_zero();
   const size_t LiveWords = llvm::APInt::getNumWords(Live);
   const unsigned Depth = std::bit_width(static_cast<unsigned>(Fields.size()));
-  MaskResources Resources(Budget, MaxBytes);
   // One field visit supplies both limbs to the same full adder. Charge the
   // scan before reading any mask words and reserve storage for emitted digits.
-  if (!Resources.array(Fields.size(), sizeof(Field) + sizeof(MaskCountPair)) ||
+  if (!Resources.array(Fields.size(),
+                       sizeof(CountedField) + sizeof(MaskCountPair)) ||
       !Resources.product(llvm::divideCeil(LiveWords, size_t(2)),
                          Fields.size()) ||
       !Resources.charge(0, (Depth * 2) * sizeof(MaskDigit)))
@@ -629,7 +848,7 @@ SymRef foldMaskCounts(SymContext &Ctx, SymRef E, WorkBudget &Budget,
       return {F.Mask[I] ^ F.Flip, F.Mask[Next] ^ F.Flip};
     };
     size_t Count = Fields.size();
-    auto Parity = reduceMaskPairs(Count, readField, Carries);
+    auto Parity = reduceMaskPlane(Count, readField, Carries);
     std::array<MaskCountPair, std::numeric_limits<unsigned>::digits> Difference;
     MaskCountPair Sign{};
     for (unsigned J = 0; J != Depth; ++J) {
@@ -643,7 +862,7 @@ SymRef foldMaskCounts(SymContext &Ctx, SymRef E, WorkBudget &Budget,
       }
       Count /= 2;
       if (Count)
-        Parity = reduceMaskPairs(
+        Parity = reduceMaskPlane(
             Count, [&](size_t T) { return Carries[T]; }, Carries);
     }
     auto Carry = Sign;

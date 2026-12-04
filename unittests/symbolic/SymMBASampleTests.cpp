@@ -525,3 +525,13 @@ TEST(SymMBASample, MixedWidthsKeepHighLimbsAcrossTheCachedSequenceBoundary) {
   for (unsigned Sample : {1025u, 1026u, 1027u})
     expectAtSample(C, Sum, Selector, Sample);
 }
+
+TEST(SymMBASample, WidePrefixAndStreamingPreserveTheLastRandomAssignment) {
+  SymContext C;
+  const auto Selector = C.mkVar("selector", 65);
+  const auto X = C.mkVar("x", 65408);
+  // The two active inputs consume 1,024 limbs per random assignment.
+  const unsigned Last = 2 + detail::limits::kWideVerificationWords / 1024;
+  for (const unsigned Sample : {Last - 1, Last, Last + 1})
+    expectAtSample(C, X, Selector, Sample);
+}

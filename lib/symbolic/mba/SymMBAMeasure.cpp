@@ -49,10 +49,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cassert>
 #include <limits>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <vector>
@@ -256,6 +259,26 @@ std::optional<SymRef> conjunctionForm(SymContext &Ctx,
   return Ctx.mkAdd(Terms);
 }
 
+// Readers share an immutable prefix of the original deterministic engine.
+// Storage stays at one address while a writer fills previously unread words.
+llvm::ArrayRef<uint64_t> wideVerificationPrefix(size_t Count) {
+  static const auto Words = std::make_unique_for_overwrite<uint64_t[]>(
+      limits::kWideVerificationWords);
+  static std::atomic<size_t> Ready{0};
+  if (Count > Ready.load(std::memory_order_acquire)) {
+    static std::mutex Mutex;
+    const std::lock_guard Lock(Mutex);
+    const size_t Begin = Ready.load(std::memory_order_relaxed);
+    if (Begin < Count) {
+      static std::mt19937_64 Next(limits::kVerificationSampleSeed);
+      std::generate(Words.get() + Begin, Words.get() + Count,
+                    [&] { return Next(); });
+      Ready.store(Count, std::memory_order_release);
+    }
+  }
+  return {Words.get(), Count};
+}
+
 // Both complete plans and additive residuals use the same original variable
 // union and deterministic assignments. A canceled term can still be the only
 // use of a variable whose random words precede a surviving input's words.
@@ -331,9 +354,7 @@ bool agreeOnAssignments(const SymContext &Ctx,
     return &Assignment[Position(Id)];
   };
 
-  // Keep the little-endian sample sequence across mixed variable widths.
-  llvm::SmallVector<uint64_t, 16> Digits;
-  auto Run = [&](auto &&NextWord) {
+  auto Run = [&](auto AssignRandom) {
     for (unsigned S = 0; S < Samples; ++S) {
       for (auto &V : Assignment) {
         if (!S)
@@ -342,14 +363,8 @@ bool agreeOnAssignments(const SymContext &Ctx,
           V.setAllBits();
         else if (S == 2)
           V = 1;
-        else if (V.getBitWidth() <= 64)
-          V = NextWord();
-        else {
-          Digits.resize_for_overwrite(V.getNumWords());
-          for (auto &Word : Digits)
-            Word = NextWord();
-          V = llvm::APInt(V.getBitWidth(), Digits);
-        }
+        else
+          AssignRandom(V);
       }
       if (!CheckWide(Lookup))
         return false;
@@ -360,12 +375,34 @@ bool agreeOnAssignments(const SymContext &Ctx,
   for (const auto &V : Assignment)
     Words += V.getNumWords();
   const unsigned Rounds = Samples > 3 ? Samples - 3 : 0;
-  if (!Rounds || Words <= kVerificationSampleWords.size() / Rounds) {
-    size_t Next = 0;
-    return Run([&] { return kVerificationSampleWords[Next++]; });
+  if (!Rounds || Words <= limits::kWideVerificationWords / Rounds) {
+    llvm::ArrayRef<uint64_t> Stream;
+    return Run([&](llvm::APInt &V) {
+      if (Stream.empty()) {
+        const size_t Count = Words * Rounds;
+        Stream = Count <= kVerificationSampleWords.size()
+                     ? llvm::ArrayRef<uint64_t>(kVerificationSampleWords)
+                     : wideVerificationPrefix(Count);
+      }
+      const auto N = V.getNumWords();
+      if (N == 1)
+        V = Stream.front();
+      else
+        V = llvm::APInt(V.getBitWidth(), Stream.take_front(N));
+      Stream = Stream.drop_front(N);
+    });
   }
   std::mt19937_64 Rng(limits::kVerificationSampleSeed);
-  return Run(Rng);
+  llvm::SmallVector<uint64_t, 16> Digits;
+  return Run([&](llvm::APInt &V) {
+    if (V.getBitWidth() <= 64) {
+      V = Rng();
+      return;
+    }
+    Digits.resize_for_overwrite(V.getNumWords());
+    std::generate(Digits.begin(), Digits.end(), [&] { return Rng(); });
+    V = llvm::APInt(V.getBitWidth(), Digits);
+  });
 }
 
 bool splitCommonOperands(const SymContext &Ctx, SymRef A, SymRef B,

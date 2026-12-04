@@ -92,6 +92,25 @@ def redistributed_fields_elf():
     return elf(code), "((x ^ y ^ z) & 0x04017930U)"
 
 
+def mixed_weight_fields_elf():
+    # Overlapping fields over x ^ y ^ z, including changes in high positions
+    # annihilated by their scalar in the 32-bit product.
+    terms = (
+        (24, 0xc4090b88), (12, 0xa4e2a86a), (-6, 0x5aec9268),
+        (-12, 0x15ee21e3), (-6, 0x54b3d90c), (-12, 0x320c4d81),
+        (12, 0x13a05400), (24, 0x37180286), (-48, 0xc4080288),
+        (6, 0x2f844524), (6, 0xda5f1a44), (-24, 0x63112946),
+        (24, 0x800c21c9),
+    )
+    code = bytearray.fromhex("89f8 31f0 31d0 31d2")
+    for weight, mask in terms:
+        code += bytes.fromhex("89c1 81e1") + struct.pack("<I", mask)
+        code += bytes.fromhex("6bc9") + struct.pack("b", weight)
+        code += bytes.fromhex("01ca")
+    code += bytes.fromhex("89d0 c3")
+    return elf(code), "(6U * ((x ^ y ^ z) & 0x7b841404U))"
+
+
 def frame_elf():
     # Store all three incoming registers. The unused middle store leaves an
     # empty source block; the two surviving homes feed (z|~x)+z+1+(z&~x).
@@ -947,7 +966,7 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
             assert code.count("*") < int(kind.rsplit("-", 1)[1]) // 2, text
         elif kind.startswith("residue-"):
             assert "*" not in code and "<<" not in code, text
-        elif kind in ("balanced-fields", "redistributed-fields"):
+        elif kind in ("balanced-fields", "redistributed-fields", "mixed-weight-fields"):
             assert code.count("&") <= 1 and code.count("^") <= 2, text
         elif kind == "masked":
             assert code.count("^") <= 2, text
@@ -1005,7 +1024,7 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
                     code = source_operations(ordinary)
                     if kind.startswith(("residue-", "multiple-residual-", "carry-product-", "carry-cofactor-", "power-group-", "high-perturbation-", "mixed-perturbation-", "truncated-perturbation-", "affine-perturbation-", "view-perturbation-", "dynamic-perturbation-", "spliced-perturbation-", "rotated-perturbation-", "shifted-perturbation-", "funnel-perturbation-")) or kind in ("affine-residue-neighbor", "prefix-residue-neighbor", "coarse-residue-neighbor", "distributed-residue-neighbor", "carry-mask-product-313", "sparse-mask-product-389"):
                         assert "*" in code, ordinary
-                    elif kind in ("balanced-fields", "redistributed-fields"):
+                    elif kind in ("balanced-fields", "redistributed-fields", "mixed-weight-fields"):
                         assert code.count("&") >= 3, ordinary
                     elif kind == "masked":
                         assert code.count("^") >= 3, ordinary
@@ -1189,6 +1208,7 @@ if __name__ == "__main__":
             ("masked", masked_elf(), "(37U*((x ^ ~0x39U)&(y ^ 0x6dU))|0x55U)+z"),
             ("balanced-fields", *balanced_fields_elf()),
             ("redistributed-fields", *redistributed_fields_elf()),
+            ("mixed-weight-fields", *mixed_weight_fields_elf()),
             ("frame", frame_elf(), "2U*z-x"),
             ("weighted", weighted_elf(), f"37U*((x^y)&{WEIGHTED_UNION}U)+z"),
             ("bitwise", bitwise_elf(), f"37U*(x^y^{VIEW_KEY}U)+z"),
