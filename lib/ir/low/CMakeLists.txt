@@ -24,6 +24,7 @@ add_neverd_component_library(NeverDIRLowValidation
 
   LINK_COMPONENTS
   Digest
+  TargetRegisters
   X64UnwindFrame
 )
 
