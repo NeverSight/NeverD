@@ -85,19 +85,25 @@ void applyVMXLanes(std::array<uint8_t, ppc::VectorBytes> &Output,
     }
     Output = Result;
   };
-  switch (Operation) {
-  case ppc::VMXOperation::UAddSat: {
+  auto ApplySaturating = [&](auto Combine) {
     bool Saturated = false;
-    Apply([&](T A, T B) {
+    Apply([&](T A, T B) { return Combine(A, B, Saturated); });
+    if (Saturated)
+      VSCRSat = true;
+  };
+  switch (Operation) {
+  case ppc::VMXOperation::UAddSat:
+    return ApplySaturating([](T A, T B, bool &Saturated) {
       bool Overflow;
       const T Sum = llvm::SaturatingAdd(A, B, &Overflow);
       Saturated |= Overflow;
       return Sum;
     });
-    if (Saturated)
-      VSCRSat = true;
-    return;
-  }
+  case ppc::VMXOperation::USubSat:
+    return ApplySaturating([](T A, T B, bool &Saturated) {
+      Saturated |= A < B;
+      return A < B ? T(0) : T(A - B);
+    });
   case ppc::VMXOperation::Add:
     return Apply(std::plus<>{});
   case ppc::VMXOperation::Sub:
@@ -785,10 +791,13 @@ bool NdOpEmulator::executeRISCVMachineCSR(const LowOp &Op) {
   if (Op.NumInputs != 2 || !hasRISCVObservationOutput(Op, Img))
     return false;
   const auto &CSR = Op.Inputs[1];
-  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) ||
-      !RISCVMachineCSRReader ||
-      (Read != Intrinsic::RISCVMachineIDRead && MachineIDsOnly))
+  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) || !RISCVMachineCSRReader)
     return false;
+  if constexpr (Read != Intrinsic::RISCVMachineIDRead)
+    if (CSRAccess != MachineCSRAccess::All &&
+        (CSRAccess != MachineCSRAccess::IDsAndMISA ||
+         CSR.Offset != riscv::MISARegister))
+      return false;
   const auto *Info = riscv::machineCSR<Read>(CSR.Offset, Img.Arch);
   if (!Info)
     return false;

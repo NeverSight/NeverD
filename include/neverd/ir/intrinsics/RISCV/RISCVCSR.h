@@ -1,4 +1,4 @@
-//===- RISCVCSR.h - Machine information CSR reads ---------------*- C++ -*-===//
+//===- RISCVCSR.h - Machine CSR access --------------------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -60,12 +60,16 @@ template <Intrinsic Expected = Intrinsic::None>
 inline const MachineCSRRead *machineCSR(uint64_t CSR, Arch A) {
   if (!isRISCV(A))
     return nullptr;
+  enum class Width { XLen, Word, RV32Only };
   switch (CSR) {
-#define NEVERD_RISCV_MACHINE_CSR(Value, Name, IsWord, Read)                    \
+#define NEVERD_RISCV_MACHINE_CSR(Value, Name, Size, Read)                      \
   case Value: {                                                                \
     if constexpr (Expected != Intrinsic::None && Expected != Intrinsic::Read)  \
       return nullptr;                                                          \
-    static constexpr MachineCSRRead ID{{#Name, IsWord}, Intrinsic::Read};      \
+    if (Width::Size == Width::RV32Only && !isRISCV32(A))                       \
+      return nullptr;                                                          \
+    static constexpr MachineCSRRead ID{{#Name, Width::Size != Width::XLen},    \
+                                       Intrinsic::Read};                       \
     return &ID;                                                                \
   }
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"

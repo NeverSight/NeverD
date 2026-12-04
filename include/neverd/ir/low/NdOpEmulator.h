@@ -123,14 +123,15 @@ public:
   void setRISCVMachineIDReader(
       std::function<std::optional<uint64_t>(unsigned)> Read) {
     RISCVMachineCSRReader = std::move(Read);
-    MachineIDsOnly = true;
+    CSRAccess = MachineCSRAccess::IDs;
   }
   /// Sample a supported machine CSR at the current privilege on each read.
+  /// RV32 high-half selectors request the value of that CSR (bits 63:32).
   /// This replaces the reader installed by either machine CSR setter.
   void setRISCVMachineCSRReader(
       std::function<std::optional<uint64_t>(unsigned)> Read) {
     RISCVMachineCSRReader = std::move(Read);
-    MachineIDsOnly = false;
+    CSRAccess = MachineCSRAccess::All;
   }
   /// Seed an accessible hart's misa. Legalize proposes its WARL configuration
   /// without committing it, or returns nullopt for a denied write. The emulator
@@ -394,7 +395,8 @@ private:
   std::function<std::optional<uint64_t>(unsigned)> RISCVHPMReader;
   std::optional<uint8_t> RISCVFCSR;
   std::optional<bool> PowerPCVSCRSat;
-  bool MachineIDsOnly = true;
+  enum class MachineCSRAccess : uint8_t { IDs, IDsAndMISA, All };
+  MachineCSRAccess CSRAccess = MachineCSRAccess::IDs;
   using MachineCSRReader = std::function<std::optional<uint64_t>(unsigned)>;
   MachineCSRReader RISCVMachineCSRReader;
 
@@ -404,7 +406,6 @@ private:
     riscv::MISAValue Value;
     MISALegalizer Legalize;
     MachineCSRReader Fallback;
-    bool FallbackIDsOnly;
 
     std::optional<uint64_t> operator()(unsigned CSR) const;
   };

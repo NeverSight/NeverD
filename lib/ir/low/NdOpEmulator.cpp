@@ -169,16 +169,17 @@ void NdOpEmulator::setRISCVMISA(riscv::MISAValue Initial,
     State->Legalize = std::move(Legalize);
     return;
   }
-  MachineCSRReader Next =
-      ConfiguredMISA{Initial, std::move(Legalize), {}, MachineIDsOnly};
+  MachineCSRReader Next = ConfiguredMISA{Initial, std::move(Legalize), {}};
   Next.target<ConfiguredMISA>()->Fallback.swap(RISCVMachineCSRReader);
   RISCVMachineCSRReader.swap(Next);
-  MachineIDsOnly = false;
+  if (CSRAccess == MachineCSRAccess::IDs)
+    CSRAccess = MachineCSRAccess::IDsAndMISA;
 }
 
 void NdOpEmulator::forgetRISCVMISA() {
   if (auto *State = RISCVMachineCSRReader.target<ConfiguredMISA>()) {
-    MachineIDsOnly = State->FallbackIDsOnly;
+    if (CSRAccess == MachineCSRAccess::IDsAndMISA)
+      CSRAccess = MachineCSRAccess::IDs;
     auto Prior = std::move(State->Fallback);
     RISCVMachineCSRReader.swap(Prior);
   }
