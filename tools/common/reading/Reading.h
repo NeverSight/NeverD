@@ -38,10 +38,11 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 
-namespace neverd::binmcp {
+namespace neverd::reading {
 
 struct ReadingView {
   std::string Text;
@@ -53,4 +54,8 @@ struct ReadingView {
 /// when that is given.
 ReadingView readingView(std::string_view Text, std::string_view Function = {});
 
-} // namespace neverd::binmcp
+/// Spell matched x87 call boundaries using a macro whose expansion executes
+/// the original three statements. Unpaired operations keep their spelling.
+std::optional<std::string> compactX87Calls(std::string_view Source);
+
+} // namespace neverd::reading

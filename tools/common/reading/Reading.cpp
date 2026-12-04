@@ -22,7 +22,7 @@
 #include <set>
 #include <vector>
 
-namespace neverd::binmcp {
+namespace neverd::reading {
 namespace {
 
 struct TypeName {
@@ -573,7 +573,8 @@ temporaryNumbers(std::string_view Function) {
 
 // An export, one call and a refresh of the same handle read as one line.
 // Work between literals and comments. A partial page keeps any unpaired line.
-std::string foldX87Transport(std::string_view Code, bool &Folded) {
+std::string foldX87Transport(std::string_view Code, bool &Folded,
+                             std::string_view Macro = {}) {
   constexpr std::string_view Before = "neverd_x87_export_context((uint64_t)(";
   constexpr std::string_view After = "neverd_x87_refresh_context((uint64_t)(";
   constexpr std::string_view End = "));";
@@ -598,7 +599,18 @@ std::string foldX87Transport(std::string_view Code, bool &Folded) {
         if (Call.starts_with(Indent) && Call.ends_with(");") &&
             Refresh == Indent + std::string(After) + std::string(Handle) +
                            std::string(End)) {
-          Out.append(Call).append(" /* x87 sync ").append(Handle).append(" */");
+          if (Macro.empty()) {
+            Out.append(Call)
+                .append(" /* x87 sync ")
+                .append(Handle)
+                .append(" */");
+          } else {
+            Out.append(Indent).append(Macro).append("(").append(Handle).append(
+                ", ");
+            Out.append(
+                Call.substr(Indent.size(), Call.size() - Indent.size() - 1));
+            Out.append(");");
+          }
           Folded = true;
           if (Last == Code.npos)
             break;
@@ -618,6 +630,26 @@ std::string foldX87Transport(std::string_view Code, bool &Folded) {
 }
 
 } // namespace
+
+std::optional<std::string> compactX87Calls(std::string_view Source) {
+  if (Source.find("neverd_x87_export_context((uint64_t)(") == Source.npos)
+    return std::nullopt;
+  std::string Macro = "NEVERD_X87_CALL";
+  while (Source.find(Macro) != Source.npos)
+    Macro += '_';
+  bool Folded = false;
+  std::string Body = outsideLiterals(Source, [&](std::string_view Code) {
+    return foldX87Transport(Code, Folded, Macro);
+  });
+  if (!Folded)
+    return std::nullopt;
+  // Keep each statement in its original scope and evaluate the handle at
+  // each boundary, including when the intervening call changes its value.
+  return "#define " + Macro +
+         "(h, ...) neverd_x87_export_context((uint64_t)(h)); __VA_ARGS__; "
+         "neverd_x87_refresh_context((uint64_t)(h))\n" +
+         Body + "\n#undef " + Macro + "\n";
+}
 
 ReadingView readingView(std::string_view Text, std::string_view Function) {
   const auto Taken = identifierSet(Text);
@@ -761,4 +793,4 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
   return {std::move(View), std::move(Legend)};
 }
 
-} // namespace neverd::binmcp
+} // namespace neverd::reading
