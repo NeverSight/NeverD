@@ -4,6 +4,7 @@ extern int calc(int);
 extern int shared_weight(int);
 
 static FILE **volatile output_stream = &stdout;
+static int (*volatile flush_stream)(FILE *) = fflush;
 
 #ifdef WITH_IMPORTED_TLS
 // glibc pthread_t is unsigned long on all three MIPS ABIs.
@@ -27,7 +28,7 @@ int main(int argc, char **argv, char **environment) {
   if (argc != 2 || argv[1][0] != 'M' || !environment)
     return 98;
   if (puts("MIPS dynamic runtime") < 0 || *output_stream != stdout ||
-      fflush(stdout) != 0)
+      flush_stream(stdout) != 0)
     return 99;
   int value = calc(argc);
   int first = shared_weight(value);

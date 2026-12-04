@@ -60,10 +60,10 @@ collectDataSymbolBindings(const BinaryImage &Image) {
   for (const auto &Relocation : Image.Relocations) {
     if (!Relocation.ELF || !Relocation.ELF->Symbol)
       continue;
-    const bool MIPSObject =
-        Image.MIPS && elf_loader::isMIPSRuntimeObjectPointer(
+    const bool MIPSRelative =
+        Image.MIPS && elf_loader::isMIPSRuntimeSymbolPointer(
                           Relocation, Image.getPointerSize());
-    if (!MIPSObject && !isDataSlot(Image.Arch, Relocation.Type))
+    if (!MIPSRelative && !isDataSlot(Image.Arch, Relocation.Type))
       continue;
     const auto &Symbol = *Relocation.ELF->Symbol;
     if (!Symbol.Name || Symbol.Name->empty() ||
@@ -83,7 +83,7 @@ collectDataSymbolBindings(const BinaryImage &Image) {
     }
     // GLOB_DAT ignores the encoded slot for REL on x86 and ARM. AArch64
     // uses an explicit RELA addend; never borrow already relocated bytes.
-    if (MIPSObject)
+    if (MIPSRelative)
       Binding.Addend = Relocation.Addend;
     else if (const auto UsesAddend = elf_loader::symbolRelocationValue(
                  Image.Arch, Relocation.Type, 0, 1);
@@ -126,7 +126,10 @@ collectExternalFunctionPointers(const BinaryImage &Image) {
     return Pointers;
   std::set<va_t> Conflicts;
   for (const auto &Relocation : Image.Relocations) {
-    if (!elf_loader::isAbsoluteSymbolRelocation(Image.Arch, Relocation.Type) ||
+    const bool MIPSRelative =
+        Image.MIPS && elf_loader::isMIPSRuntimeSymbolPointer(Relocation, Width);
+    if ((!MIPSRelative && !elf_loader::isAbsoluteSymbolRelocation(
+                              Image.Arch, Relocation.Type)) ||
         !Relocation.ELF || !Relocation.ELF->Symbol)
       continue;
     // The loader may leave a weak symbol's word null.
@@ -137,9 +140,9 @@ collectExternalFunctionPointers(const BinaryImage &Image) {
     const uint8_t *Bytes = Image.readVA(Relocation.Address, Width);
     if (!Bytes)
       continue;
-    // RELA states the addend; REL keeps it in the word.
+    // The original MIPS REL addend survives later writes to a callback.
     const bool Exact =
-        Relocation.HasExplicitAddend
+        (MIPSRelative || Relocation.HasExplicitAddend)
             ? Relocation.Addend == 0
             : std::all_of(Bytes, Bytes + Width,
                           [](uint8_t Byte) { return Byte == 0; });
