@@ -464,7 +464,7 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
             results[f"rollback/{mode}/{binding}"] = execute_reload(
                 qemu, cpu, root, reload_consumer, directory / mode / soname, path, binding,
                 updated_delta, original_delta, hashes["original"])
-        results[f"rollback-mismatch/{mode}/now"] = execute_reload(
-            qemu, cpu, root, reload_consumer, directory / mode / soname, path, "now",
-            updated_delta, updated_delta, hashes["original"], reject_update=True)
+            results[f"rollback-mismatch/{mode}/{binding}"] = execute_reload(
+                qemu, cpu, root, reload_consumer, directory / mode / soname, path, binding,
+                updated_delta, updated_delta, hashes["original"], reject_update=True)
     return results
