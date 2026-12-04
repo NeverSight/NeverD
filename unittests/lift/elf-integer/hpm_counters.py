@@ -13,7 +13,8 @@ COUNTERS = range(3, 32)
 FORMS = {"csrrs": "zero", "csrrc": "zero", "csrrsi": "0", "csrrci": "0"}
 
 
-MACHINE_CSRS = ("misa", "mvendorid", "marchid", "mimpid", "mhartid", "mconfigptr")
+MACHINE_CSRS = ("misa", "mvendorid", "marchid", "mimpid", "mhartid", "mconfigptr",
+                "mcycle", "minstret")
 
 
 def function(name, body):
@@ -42,11 +43,12 @@ def check_profile(args, work, profile, double_abi=False):
 
 
 def check_machine_csrs(args, work, profile, double_abi=False):
+    csrs = MACHINE_CSRS + (("mcycleh", "minstreth") if profile == "riscv32" else ())
     leaves = [function(f"read_{csr}_{form}", f"{form} a0,{csr},{src}")
-              for csr in MACHINE_CSRS for form, src in FORMS.items()]
+              for csr in csrs for form, src in FORMS.items()]
     leaves.extend(function(f"discard_{csr}_{form}", f"{form} zero,{csr},{src}")
-                  for csr in MACHINE_CSRS for form, src in FORMS.items())
-    (work / "machine-csrs.inc").write_text("#define MACHINE_CSRS " + ",".join(MACHINE_CSRS) + "\n")
+                  for csr in csrs for form, src in FORMS.items())
+    (work / "machine-csrs.inc").write_text("#define MACHINE_CSRS " + ",".join(csrs) + "\n")
     bits = profile[-2:]
     architecture = "0x80001234" if bits == "32" else "0x8000000000001234"
     cpu = f"rv{bits},mvendorid=0x80000231,marchid={architecture},mimpid=0x5678"

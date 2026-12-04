@@ -152,7 +152,8 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     auto *Right = Builder.CreateBitCast(getVar(Op.Inputs[2], Builder), Lanes);
     llvm::Value *Result;
     switch (Form->Operation) {
-    case ppc::VMXOperation::UAddSat: {
+    case ppc::VMXOperation::UAddSat:
+    case ppc::VMXOperation::USubSat: {
       if (PortableBody)
         return refuseUnhandled();
       // A dead vector destination still updates the sticky VSCR[SAT] bit.

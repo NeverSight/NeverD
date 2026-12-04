@@ -2380,6 +2380,11 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (!isPowerPC(Opts.TheArch) || E.Operands.size() != 2)
         throw std::runtime_error("invalid PowerPC VMX binary operation");
       static const std::string Bytes = typeToC(ppc::byteVectorType());
+      // Status-writing instructions take whole vector registers at every lane
+      // width.
+      if (const auto *Native = ppc::vmxStatusAssembly(E.IntrinsicId))
+        return Native->source(Bytes, exprStr(*E.Operands[0]),
+                              exprStr(*E.Operands[1]), &E != StatementCall);
       auto Binary = [&](const std::string &Lanes) {
         auto Render = [&](const char *Prefix, const char *Separator) {
           return std::string(Prefix) + "__builtin_bit_cast(" + Lanes + ", " +
@@ -2389,9 +2394,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         };
         switch (Form->Operation) {
         case ppc::VMXOperation::UAddSat:
-          return ppc::vmxStatusAssembly(E.IntrinsicId)
-              ->source(Lanes, exprStr(*E.Operands[0]), exprStr(*E.Operands[1]),
-                       &E != StatementCall);
+        case ppc::VMXOperation::USubSat:
+          llvm_unreachable("status assembly handled above");
         case ppc::VMXOperation::Add:
           return Render("(", " + ");
         case ppc::VMXOperation::Sub:
@@ -2423,9 +2427,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       const bool Signed = Form->Operation == ppc::VMXOperation::SMin ||
                           Form->Operation == ppc::VMXOperation::SMax ||
                           Form->Operation == ppc::VMXOperation::SAvg;
-      // Native VMX assembly takes whole vector registers at every lane width.
-      if (Form->Operation == ppc::VMXOperation::UAddSat ||
-          (Form->LaneBytes == 1 && !Signed))
+      if (Form->LaneBytes == 1 && !Signed)
         return Binary(Bytes);
       return "__builtin_bit_cast(" + Bytes + ", " +
              Binary(typeToC(ppc::vmxVectorType(Form->LaneBytes, Signed))) + ")";

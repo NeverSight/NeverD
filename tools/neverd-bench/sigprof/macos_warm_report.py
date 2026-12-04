@@ -9,6 +9,8 @@ from pathlib import Path
 import random
 import statistics
 
+import macos_join
+
 
 QUIET_BACKGROUND_MAX = 0.35
 
@@ -166,6 +168,11 @@ def summarize_group(cohorts, marked, draws):
             report["slow_lifetime_tail_minus_typical_ms"] = {
                 key: tail_components(rows, "lifetime_ms") for key, rows in arms.items()
             }
+    if marked and "worker_join" in pairs[0][0]:
+        report["slowest_main_worker_joins"] = {
+            label: macos_join.summarize(tail_and_middle([p[i] for p in pairs], "main_ms")[0])
+            for i, label in enumerate(("before", "after"))
+        }
     return report
 
 
@@ -192,6 +199,10 @@ def summarize(path, draws=2000):
                 raise ValueError("unexpected measurement record")
     if setup is None or not loads:
         raise ValueError("missing setup or completed rounds")
+    traced = "join_probe_sha256" in setup
+    for row in samples.values():
+        if ("worker_join" in row) != (traced and row["kind"] == "marked"):
+            raise ValueError("worker join record disagrees with the launch setup")
     conditions = {condition for _, condition in loads}
     if conditions not in ({"ambient"}, {"quiet", "busy"}):
         raise ValueError("unexpected load conditions")

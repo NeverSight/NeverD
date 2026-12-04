@@ -225,6 +225,24 @@ TEST(SymParse, PowerOfTwoRadicesKeepOnlyDeclaredLimbsAndRoundTripEveryNibble) {
             "0x1ABCDEF01234567890000000000000000FEDCBA9876543210");
 }
 
+TEST(SymParse, WideHexDigitsKeepEveryLaneAndCanonicalCase) {
+  constexpr char Upper[] = "0123456789ABCDEF";
+  constexpr char Mixed[] = "0123456789aBcDeF";
+  SymContext C;
+  for (unsigned Offset = 0; Offset < 16; ++Offset) {
+    SCOPED_TRACE(Offset);
+    std::string Digits = "1", Canonical = "0x1";
+    for (unsigned I = 0; I < 48; ++I) {
+      const unsigned Digit = (I + Offset) % 16;
+      Digits.push_back(Mixed[Digit]);
+      Canonical.push_back(Upper[Digit]);
+    }
+    const auto Value = parse(C, std::string(Offset, ' ') + "0X" + Digits, 199);
+    EXPECT_EQ(C.constValue(Value), llvm::APInt(199, Digits, 16));
+    EXPECT_EQ(C.toString(Value), Canonical);
+  }
+}
+
 TEST(SymParse, WideHexScanStopsAtTheFirstNonDigitInEveryLane) {
   for (unsigned I = 0; I < 32; ++I) {
     const std::string Left = "0x1" + std::string(I, 'A');
