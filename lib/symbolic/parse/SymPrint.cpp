@@ -21,6 +21,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -66,6 +67,20 @@ void appendWrapped(std::string &Out, const Fragment &F, int Need) {
     Out += ')';
 }
 
+// Expand the eight nibbles of a 32-bit value into separate bytes. Adding
+// six sets bit 4 for A-F and selects the uppercase ASCII offset.
+void writeEightHexDigits(char *Dest, uint32_t Value) {
+  const uint64_t Word = Value;
+  const uint64_t Quads = (Word | (Word << 16)) & UINT64_C(0x0000ffff0000ffff);
+  const uint64_t Pairs = (Quads | (Quads << 8)) & UINT64_C(0x00ff00ff00ff00ff);
+  const uint64_t Nibbles =
+      (Pairs | (Pairs << 4)) & UINT64_C(0x0f0f0f0f0f0f0f0f);
+  const uint64_t Letters = ((Nibbles + UINT64_C(0x0606060606060606)) >> 4) &
+                           UINT64_C(0x0101010101010101);
+  const uint64_t Ascii = Nibbles + UINT64_C(0x3030303030303030) + 7 * Letters;
+  llvm::support::endian::write64be(Dest, Ascii);
+}
+
 void appendDigits(std::string &Out, const llvm::APInt &V) {
   // The decimal spelling is bounded to four digits. All larger values use
   // the same limb emitter, including a single native word.
@@ -81,12 +96,20 @@ void appendDigits(std::string &Out, const llvm::APInt &V) {
   const size_t Start = Out.size();
   Out.resize(Start + Count);
   size_t End = Count;
-  for (unsigned I = 0; End; ++I) {
-    uint64_t Word = V.getRawData()[I];
-    const size_t Begin = End - std::min<size_t>(End, 16);
-    while (End > Begin) {
-      Out[Start + --End] = llvm::hexdigit(Word & 15);
-      Word >>= 4;
+  unsigned I = 0;
+  for (; End >= 16; ++I) {
+    const uint64_t Word = V.getRawData()[I];
+    End -= 16;
+    writeEightHexDigits(Out.data() + Start + End,
+                        static_cast<uint32_t>(Word >> 32));
+    writeEightHexDigits(Out.data() + Start + End + 8,
+                        static_cast<uint32_t>(Word));
+  }
+  if (End) {
+    uint64_t High = V.getRawData()[I];
+    while (End) {
+      Out[Start + --End] = llvm::hexdigit(High & 15);
+      High >>= 4;
     }
   }
 }
