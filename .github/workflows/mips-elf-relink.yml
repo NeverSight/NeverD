@@ -285,7 +285,8 @@ jobs:
                   json.loads(data)
                   data = data.replace(b"\r\n", b"\n")
               return hashlib.sha256(data).hexdigest()
-          assert checksum(Path('scripts/mips_relink_shared_library.py')) == 'aa5ae88c2de9caf3c2366a70c4155cd614f604b13c737846ffccdab7379c839a'
+          assert checksum(Path('retained-inputs/scripts/mips_relink_shared_library.py')) == 'aa5ae88c2de9caf3c2366a70c4155cd614f604b13c737846ffccdab7379c839a'
+          assert checksum(Path('scripts/mips_relink_shared_library.py')) == '1a84e7dd854c683fc1f21b2def034a8bef0a52f9989ed025393f874d65d6fc6d'
           assert checksum(Path('scripts/fixtures/mips_relink/dynamic/reload.c')) == 'a3b4b855962ecf70dbcec39cebeb4a2bc8d70b22d41675b0f7807ba603c570ed'
           expected = {'r25/gc/r2-o32-be-mips16': 'eee01cebff6b715f6e46865816500b877d57d797139525751baa71e3b02258b1', 'r25/gc/r2-o32-le-mips16': 'babe1b2e807dedef6df5cceb2653c96811cde2e5122ab4b74218a721d965f4ed', 'r25/keep/r2-o32-be-mips16': 'fe130612ae90a527b14c738cf5ef84cdb3d6f1d2f02d27b0c5a7101986f686e7', 'r25/keep/r2-o32-le-mips16': 'ff81b37e9045ae31568b941f75b5214330b9b27ce3fda881e376468989c5eb1c', 'r26/gc/r2-o32-be-mips16': 'd83db2c67ffb962fc7882abd3d8508aa7d59959c6b4a3573969e90727081280a', 'r26/gc/r2-o32-le-mips16': '7001cd04d7cabc5d45adaf7140eef4b59106472caef7e82d9ffad4a66ab8eb87', 'r26/keep/r2-o32-be-mips16': 'ebf67c19bab3b57fe1a4f93c09c0c6992a77d6c34dc1cf130f0f1c1374b5c09e', 'r26/keep/r2-o32-le-mips16': '958f9ccacfc69d81e9fed56cdf0e1741ce23949ecd06c4d8a70453966b8d5133'}
           cli = Path('build-check/bin', 'neverd.exe' if os.name == 'nt' else 'neverd').resolve()
