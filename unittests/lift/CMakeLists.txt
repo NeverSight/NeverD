@@ -2184,6 +2184,7 @@ add_neverd_unittest(NeverDRegistrationStateTests
 
   LINK_COMPONENTS
   IRRegistrationState
+  IR
 )
 
 add_neverd_unittest(NeverDExceptionEdgeTests
