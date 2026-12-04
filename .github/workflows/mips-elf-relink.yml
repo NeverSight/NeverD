@@ -1,4 +1,4 @@
-name: MIPS concurrent library generations on three native hosts
+name: MIPS shared-library TLS in newly created threads on three hosts
 
 on:
   workflow_dispatch:
@@ -29,12 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 65ac1e4bda8d4a3fcf91d44263be90274cbcb980
+          ref: 072add20c91dd656ed25e8705da6343007154b92
           persist-credentials: false
       - id: source
         name: Identify the NeverSight LLVM fork revision
         run: |
-          test "$(git rev-parse HEAD)" = "65ac1e4bda8d4a3fcf91d44263be90274cbcb980"
+          test "$(git rev-parse HEAD)" = "072add20c91dd656ed25e8705da6343007154b92"
           test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
           echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -209,7 +209,7 @@ jobs:
           python - <<'PY'
           import hashlib, json
           from pathlib import Path
-          expected = {'interpreted': '24dd857f170e03ba007b13b873d9ad45ad7d8d8af0641228c29f26df6089e661', 'interpreted-gc': '24dd857f170e03ba007b13b873d9ad45ad7d8d8af0641228c29f26df6089e661', 'interpreted-relocs': '24dd857f170e03ba007b13b873d9ad45ad7d8d8af0641228c29f26df6089e661', 'interpreted-gc-relocs': '24dd857f170e03ba007b13b873d9ad45ad7d8d8af0641228c29f26df6089e661', 'from-r25-shared-relocs': '93f73b8d9083a5d9f3901318ba8da3b3334dbd85cfd18eda142e60be52ae9c4e', 'from-r25-shared-gc-relocs': '93f73b8d9083a5d9f3901318ba8da3b3334dbd85cfd18eda142e60be52ae9c4e'}
+          expected = {'interpreted': 'd68298ca25a05f3bfc53cee51f5e0a7038b7d1f9d6472204481d0d391cddd3e8', 'interpreted-gc': 'd68298ca25a05f3bfc53cee51f5e0a7038b7d1f9d6472204481d0d391cddd3e8', 'interpreted-relocs': 'd68298ca25a05f3bfc53cee51f5e0a7038b7d1f9d6472204481d0d391cddd3e8', 'interpreted-gc-relocs': 'd68298ca25a05f3bfc53cee51f5e0a7038b7d1f9d6472204481d0d391cddd3e8', 'from-r25-shared-relocs': '421dc239b4fb03ff98dcdf72a7aaf61f8c12e0e8eca244a7eb670798ce7a9860', 'from-r25-shared-gc-relocs': '421dc239b4fb03ff98dcdf72a7aaf61f8c12e0e8eca244a7eb670798ce7a9860'}
           observed = {}
           for folder, checksum in expected.items():
               paths = sorted(Path("products", folder).glob("*/library/reload-consumer"))
@@ -232,7 +232,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 65ac1e4bda8d4a3fcf91d44263be90274cbcb980
+          ref: 072add20c91dd656ed25e8705da6343007154b92
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
