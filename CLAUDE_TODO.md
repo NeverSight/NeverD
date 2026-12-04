@@ -113,7 +113,21 @@ pcre2.
   (`v_known ? v : trap`); sqlite `parse.o` gained 371 such markers when its
   parser was decoded. gimli `FileEntry::clone` now shows the same guard where
   it stores an unused payload from `%r15` and `%r11`.
-- Unknown values that only fill bytes no one reads: Rust copies an enum's
+- Decided (12-04): unknown values that only fill bytes no one reads take an
+  arbitrary instance (0) on the ways that leave them unset, and only where
+  that is proven; every other partially set value keeps its trap. Plan:
+  first, a value whose unset ways hold only what a call left in a register
+  the convention lets the call change (`ValuesLeftByCalls`), never an entry
+  value a missed parameter could explain (lua's `%d`), and whose uses are
+  only stores of it: the original stores an unspecified word there, so zero
+  is one of its behaviours. HighIR must carry each unset arm's origin to the
+  writer, which today names every deferred unknown alike. Later: register
+  pairs passed by value whose callee reads the payload only past a test of
+  the tag (the dual of `proveUnsetRecordFieldsUnread`), and stores proven
+  padding by the variant the path stores (DWARF variant parts). Survey of the
+  Linux x86-64 Rust probes: 1,355 placeholders, 276 at stores, 718 at call
+  arguments, 72 at returns.
+  Original question: Rust copies an enum's
   payload whole after a jump table that loads only the chosen variant's
   bytes (`OnceCell::try_init` clones `Lines`, shifting R9 to R11 into one
   word), so the other variants' bytes come from registers no way set, and
@@ -459,12 +473,6 @@ typed call argument printed.
   AAPCS64 leaves the upper half unspecified. A function returning that
   word now returns 32 bits; the rest carry X0 whole to stores, calls and
   joins that are no returns, where the reader's width decides.
-- Variadic calls with a real double still print the integer zeros before it
-  (`lua_pushfstring(L, "%f", 0, 0, 0, 0, d)`): call recovery pads the
-  integer registers so a vector argument keeps its position in the callee's
-  parameter list, and HighC's C call cannot tell the padding from an
-  argument zero. Record the number of integer registers the call sets, as
-  AL's count is (`HighExpr::VariadicVectorCount`).
 - An unread frame store of an argument register counts as a read unless it
   is at the stack pointer (the alignment-push rule): an unoptimized spill of
   an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps

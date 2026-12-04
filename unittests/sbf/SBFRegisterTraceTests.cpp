@@ -12,6 +12,7 @@
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
 #include "neverd/sbf/analysis/SBFCallXPath.h"
+#include "neverd/sbf/analysis/SBFDataflow.h"
 #include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -179,6 +180,103 @@ TEST_F(SBFRegisterTraceTest, ConditionalPathStartsWithUnknownRegisters) {
     ASSERT_FALSE(Result);
     llvm::consumeError(Result.takeError());
   }
+}
+
+TEST_F(SBFRegisterTraceTest, RouteChecksGuestEntryAndNormalReturn) {
+  std::vector<uint8_t> Code{0x18, 0x01, 0, 0, 0, 0, 0, 0, // 0: lddw r1, target
+                            0,    0,    0, 0, 0, 0, 0, 0,
+                            0xbf, 0x16, 0, 0, 0, 0, 0, 0, // 2: mov r6, r1
+                            0x85, 0x10, 0, 0, 3, 0, 0, 0, // 3: call 7
+                            0x8d, 0x06, 0, 0, 0, 0, 0, 0, // 4: callx r6
+                            0x8d, 0x01, 0, 0, 0, 0, 0, 0, // 5: callx r1
+                            0x95, 0,    0, 0, 0, 0, 0, 0,
+                            0x8d, 0x01, 0, 0, 0, 0, 0, 0, // 7: callx r1
+                            0x95, 0,    0, 0, 0, 0, 0, 0};
+  load(Version::V3, Code);
+  uint64_t Address = Program.Low.TextAddress + 8 * kInstructionSize;
+  llvm::support::endian::write32le(Code.data() + 4,
+                                   static_cast<uint32_t>(Address));
+  llvm::support::endian::write32le(Code.data() + 12,
+                                   static_cast<uint32_t>(Address >> 32));
+  load(Version::V3, Code);
+  EXPECT_EQ(llvm::cantFail(proveCallXRoute(Program, {0, 2, 3, 7})), 8U);
+  EXPECT_EQ(llvm::cantFail(proveCallXRoute(Program, {0, 2, 3, 4})), 8U);
+  EXPECT_FALSE(llvm::cantFail(proveCallXRoute(Program, {0, 2, 3, 4, 5})));
+  auto Invalid = proveCallXRoute(Program, {0, 2, 3, 5});
+  ASSERT_FALSE(Invalid);
+  llvm::consumeError(Invalid.takeError());
+}
+
+TEST_F(SBFRegisterTraceTest, RouteReadsOnlySurvivingInitializedWords) {
+  std::vector<uint8_t> Code{
+      0x18, 0x02, 0,    0,    0, 0, 0, 0, // 0: lddw r2, target
+      0,    0,    0,    0,    0, 0, 0, 0,
+      0x7b, 0x2a, 0xf8, 0xff, 0, 0, 0, 0, // 2: store r2 at [r10-8]
+      0x15, 0x01, 1,    0,    0, 0, 0, 0, // 3: optionally overwrite one byte
+      0x72, 0x0a, 0xff, 0xff, 1, 0, 0, 0,
+      0x79, 0xa3, 0xf8, 0xff, 0, 0, 0, 0, // 5: load [r10-8]
+      0x8d, 0,    0,    0,    3, 0, 0, 0, // 6: callx r3
+      0x95, 0,    0,    0,    0, 0, 0, 0};
+  load(Version::V0, Code);
+  uint64_t Address = Program.Low.TextAddress + 7 * kInstructionSize;
+  llvm::support::endian::write32le(Code.data() + 4,
+                                   static_cast<uint32_t>(Address));
+  llvm::support::endian::write32le(Code.data() + 12,
+                                   static_cast<uint32_t>(Address >> 32));
+  load(Version::V0, Code);
+  EXPECT_EQ(llvm::cantFail(proveCallXRoute(Program, {0, 2, 3, 5, 6})), 7U);
+  EXPECT_FALSE(llvm::cantFail(proveCallXRoute(Program, {0, 2, 3, 4, 5, 6})));
+  EXPECT_FALSE(llvm::cantFail(proveCallXRoute(Program, {3, 5, 6})));
+}
+TEST_F(SBFRegisterTraceTest, RouteExitRestoresOnlyItsMatchingCaller) {
+  load(Version::V3,
+       {0x85, 0x10, 0, 0, 2, 0, 0, 0,                            // 0: call 3
+        0x8d, 6,    0, 0, 0, 0, 0, 0,                            // 1: callx r6
+        0x95, 0,    0, 0, 0, 0, 0, 0, 0xb7, 6, 0, 0, 0, 0, 0, 0, // 3: mov r6, 0
+        0x95, 0,    0, 0, 0, 0, 0, 0});
+  MachineState Initial;
+  Initial.Registers[6] = {RegisterValue::Kind::Constant,
+                          Program.Low.TextAddress + 2 * kInstructionSize, 0};
+  EXPECT_EQ(llvm::cantFail(proveCallXRoute(Program, {0, 3, 4, 1}, &Initial)),
+            2U);
+  EXPECT_FALSE(llvm::cantFail(proveCallXRoute(Program, {0, 3, 4, 1})));
+  for (const std::vector<unsigned> &Path :
+       {std::vector<unsigned>{0, 3, 4, 2, 1}, {4, 1}}) {
+    auto Result = proveCallXRoute(Program, Path, &Initial);
+    ASSERT_FALSE(Result);
+    llvm::consumeError(Result.takeError());
+  }
+}
+
+TEST_F(SBFRegisterTraceTest, ProjectedWordNeedsASurvivingObservation) {
+  load(Version::V0, {0x7a, 4, 0, 0, 23, 0, 0, 0, // 0: [r4] = 23 (u64)
+                     0x72, 4, 6, 0, 0,  0, 0, 0, // 1: [r4 + 6] = 0 (u8)
+                     0x95, 0, 0, 0, 0,  0, 0, 0});
+  capture({0, 1, 2}, 4, kHeapStart);
+  const std::array<uint64_t, 2> Words{kHeapStart, kHeapStart + 8};
+  RegisterTraceOrigin Origin{1, 1, 4, Words};
+  auto Check = [&] {
+    return checkRegisterTrace(Program, ELF, Regs, ProgramID, 4096, &Origin);
+  };
+  (void)llvm::cantFail(Check());
+  EXPECT_EQ(Origin.Facts.Registers[4].Value, kHeapStart);
+  EXPECT_EQ(Origin.Facts.Registers[0].ValueKind, RegisterValue::Kind::Unknown);
+  auto Word = [&](uint64_t Address) {
+    return Origin.Facts.Scratch.Values
+        .loadValues(RegisterValue{RegisterValue::Kind::Constant, Address, 0},
+                    sizeof(uint64_t))
+        .singleton();
+  };
+  EXPECT_EQ(Word(kHeapStart).ValueKind, RegisterValue::Kind::Constant);
+  EXPECT_EQ(Word(kHeapStart).Value, 23U);
+  EXPECT_EQ(Word(kHeapStart + 8).ValueKind, RegisterValue::Kind::Unknown);
+  Origin.Step = Origin.Slot = 2;
+  (void)llvm::cantFail(Check());
+  EXPECT_EQ(Word(kHeapStart).ValueKind, RegisterValue::Kind::Unknown);
+  Origin.Step = 0;
+  auto Invalid = Check();
+  ASSERT_FALSE(Invalid);
+  llvm::consumeError(Invalid.takeError());
 }
 
 TEST_F(SBFRegisterTraceTest, LastCallHasNoObservedTarget) {

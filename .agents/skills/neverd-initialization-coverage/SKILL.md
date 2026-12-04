@@ -112,6 +112,8 @@ When one n32 lookup stands out in a mixed run, repeat the original builds with t
 
 If the original installations and rotated copies give different CPU results, run both original installations and both byte-identical copies on the same ELF in each round. Estimate the version difference within each layout and the interval for the difference between those estimates. To separate CLI and SDK costs, first check that each pairing loads and returns the expected full report and exit code. If the new CLI requires a symbol missing from the old SDK, the old CLI with the new SDK can serve as the common comparison when it passes those checks.
 
+When a macOS SDK load retires more instructions, sample CPU and instruction counts at the add-image callback for the SDK's UUID. dyld delivers this callback after binding and before the SDK's initializers run. Repeat with the allocator used by the CLI. For a linker change, compare the exports and ordered initializer names, then time the stock CLI on the same ELF and the full corpus.
+
 For a mixed corpus, run each linked image the same number of times per build. Report the P95 across all timed scans, the musl ILP32D P95 and both original n32 lookup P95s. Report the median of the per-image P95 changes separately. Keep `--version` outside the corpus as a startup control. Record whether other work occupied the host when interpreting wall time. [macOS launch measurements](../../../tools/neverd-bench/sigprof/README.md)
 
 When a real scan spends time screening internal callees for returns, count range decodes per callee. Replay the observed call order with a fresh proof index and compare every answer. Check the full CLI P95 on the same inputs, including a leaf with no internal calls.
