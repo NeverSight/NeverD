@@ -1,0 +1,13 @@
+{
+  "files": {
+    "mimalloc-redirect.dll": "bc3dfdf51fbc80b88cb62cdb6a6784ecc894164bdd4ae7f3885048d870809491",
+    "mimalloc.dll": "685d952352ffa6e4863e353f726b00eb049907cfda13d93ddbe56788caf1e481",
+    "neverd.dll": "578857a7191d7de35942c5612d0ec5693cad0a35a3b828ad96e4182b6d59e535",
+    "neverd.exe": "c8fc19879b93f97ec16cf78dfb15f0767f6100445cfe2759c8edf64ab51d087b",
+    "python312.dll": "9a0e3435aaa680d868150f87ab3e388ad2eebc22f87e036155c7b4eda8cd2120"
+  },
+  "drivers": {
+    "r25": "06a80c63e6ba03635efab5056f04a8e19e9b23fa26eefb0d11647172591942db",
+    "candidate": "9357119763afbe9d5c3f8bb7d6f030f039d8fa22d349a053cc20ac81fa3d4160"
+  }
+}
