@@ -253,6 +253,14 @@ calls use `.rel.text` on o32 and `.rela.text` on n32 and n64. Originals
 and both updates ran on big- and little-endian Malta Linux at page sizes
 of 4, 16 and 64 KiB. [Build and execution results](evidence/mips-r25-static-archive-upgrade.json).
 
+Interpreted executables and versioned TLS libraries can retain their static
+relocations alongside the dynamic relocations used by glibc. In a microMIPS
+n64 library, LLD can record the high and low halves of `_gp - (function + addend)`
+as two packed relocations. NeverD checks each linked immediate against the
+tagged function address, the GP value and the instruction at the relocation
+site. The R2 and R6 instruction encodings differ. Both store the immediate in
+the second target-endian halfword. [Dynamic link and execution results](evidence/mips-elf-relink-glibc-gc.json).
+
 If the original link used LLD's `--gc-sections`, add `"gcSections": true`
 to the manifest. Both links then discard unreferenced input sections and
 honor `KEEP()` in the corresponding layout. The default is `false`.

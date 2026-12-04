@@ -18,7 +18,7 @@ def weight_deltas(isa):
 
 
 def build_shared_library(compiler, linker, cli, work, directory, source, soname, libdir, loader,
-                         *, weight_compiler, isa, include_dir, gc_sections=False):
+                         *, weight_compiler, isa, include_dir, gc_sections=False, emit_relocs=False):
     directory.mkdir(parents=True, exist_ok=True)
     run([*compiler, source.with_name("tls_state.c"), "-o", "state.o"], cwd=work)
     (work / "state.ld").write_text("VERSION { STATE_1.0 { global: other_counter; other_fixed; local: *; }; }\n",
@@ -54,6 +54,9 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     manifest = dict(shared=True, objects=["weight.o", *deps], original="weight.o",
                     replacement="weight-new.o", function="shared_weight", layout="library.ld",
                     sectionLayout="separate.ld", section=".weight.update", linuxPageSize=4096, gcSections=gc_sections)
+    if emit_relocs:
+        link.append("--emit-relocs")
+        manifest["emitRelocs"] = True
     path = work / "library.json"
     original = work / soname
     run([*link, "-T", "library.ld", "-o", original, "weight.o", *deps], cwd=work)
@@ -134,7 +137,44 @@ def execute_reload(qemu, cpu, root, consumer, original, updated, binding,
         return result.returncode
 
 
-def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc_sections=False):
+def retained_code_relocations(image, section):
+    tables = [s for s in image.iter_sections() if s["sh_type"] in ("SHT_REL", "SHT_RELA")
+              and not s["sh_flags"] & 2 and image.get_section(s["sh_info"]).name == section]
+    if len(tables) != 1 or not tables[0].num_relocations() or not image.get_section_by_name(section)["sh_flags"] & 4:
+        raise ValueError(f"expected retained relocations for executable section {section}")
+    return tables[0]
+
+
+def check_micro_gp_displacement(image, table, function):
+    symbols = image.get_section(table["sh_link"])
+    gp, = symbols.get_symbol_by_name("_gp")
+    code = image.get_section(table["sh_info"])
+    data = code.data()
+    parts = []
+    for reloc in table.iter_relocations():
+        symbol = symbols.get_symbol(reloc["r_info_sym"])
+        if symbol.name != function.name:
+            continue
+        # R_MICROMIPS_GPREL16 / R_MICROMIPS_SUB / R_MICROMIPS_{HI16,LO16}.
+        part = reloc["r_info_type3"]
+        if (reloc["r_info_type"], reloc["r_info_type2"], reloc["r_info_ssym"]) != (136, 150, 0) or part not in (134, 135):
+            raise ValueError(f"unexpected packed relocation on {function.name}")
+        address = reloc["r_offset"]
+        start = function["st_value"] & ~1
+        if not start <= address <= start + function["st_size"] - 4:
+            raise ValueError(f"packed relocation outside {function.name}")
+        displacement = gp["st_value"] - ((start | 1) + reloc["r_addend"])
+        expected = ((displacement + 0x8000) >> 16 if part == 134 else displacement) & 0xffff
+        offset = address - code["sh_addr"] + 2
+        field = int.from_bytes(data[offset:offset+2], "little" if image.little_endian else "big")
+        if field != expected:
+            raise ValueError(f"incorrect linked GP displacement in {function.name} at {address:#x}")
+        parts.append(part)
+    if sorted(parts) != [134, 135]:
+        raise ValueError(f"missing retained GP displacement in {function.name}")
+
+
+def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc_sections=False, emit_relocs=False):
     from elftools.elf.elffile import ELFFile
     from elftools.elf.enums import ENUM_RELOC_TYPE_MIPS
 
@@ -190,6 +230,10 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
             versions = {a.name for _, aux in definitions.iter_versions() for a in aux}
             expected_version = "ARITH_2.0" if mode == "incompatible" else "ARITH_1.0"
             section = ".weight.update" if mode in ("section", "incompatible") else ".weight.base"
+            if emit_relocs:
+                table = retained_code_relocations(image, section)
+                if isa == "micromips" and image.elfclass == 64:
+                    check_micro_gp_displacement(image, table, exported)
             if (image["e_type"] != "ET_DYN" or image["e_entry"] or list(image.iter_segments(type="PT_INTERP"))
                     or next(dynamic.iter_tags("DT_SONAME")).soname != soname
                     or [d.needed for d in dynamic.iter_tags("DT_NEEDED")] != [TLS_PROVIDER, "libc.so.6", loader]

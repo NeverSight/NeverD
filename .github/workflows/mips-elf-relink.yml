@@ -231,10 +231,14 @@ jobs:
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
-          python scripts/check_mips_relink_dynamic.py build --all-micromips --root products/interpreted \
-            --sysroots unwind-inputs --tools build-tools/bin --neverd build-check/bin/neverd$suffix
-          python scripts/check_mips_relink_dynamic.py build --all-micromips --gc-releases 2 6 --root products/interpreted-gc \
-            --sysroots unwind-inputs --tools build-tools/bin --neverd build-check/bin/neverd$suffix
+          build_dynamic() {
+            python scripts/check_mips_relink_dynamic.py build --all-micromips \
+              --sysroots unwind-inputs --tools build-tools/bin --neverd "build-check/bin/neverd$suffix" "$@"
+          }
+          build_dynamic --root products/interpreted
+          build_dynamic --root products/interpreted-gc --gc-releases 2 6
+          build_dynamic --root products/interpreted-relocs --emit-relocs
+          build_dynamic --root products/interpreted-gc-relocs --gc-releases 2 6 --emit-relocs
           python scripts/check_mips_relink_unwind.py build --with-cleanups --with-cxx all-encodings --second-updates --root products/unwind \
             --llvm toolchain-src --headers unwind-inputs --neverd build-check/bin/neverd$suffix \
             --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
@@ -386,8 +390,13 @@ jobs:
           for host in Linux macOS Windows; do
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
-            /usr/bin/python3 scripts/check_mips_relink_dynamic.py execute --micro-qemu-dir "$PWD/micro-qemu" --root "$dir/interpreted"
-            /usr/bin/python3 scripts/check_mips_relink_dynamic.py execute --gc-releases 2 6 --micro-qemu-dir "$PWD/micro-qemu" --root "$dir/interpreted-gc"
+            execute_dynamic() {
+              /usr/bin/python3 scripts/check_mips_relink_dynamic.py execute --micro-qemu-dir "$PWD/micro-qemu" "$@"
+            }
+            execute_dynamic --root "$dir/interpreted"
+            execute_dynamic --root "$dir/interpreted-gc" --gc-releases 2 6
+            execute_dynamic --root "$dir/interpreted-relocs" --emit-relocs
+            execute_dynamic --root "$dir/interpreted-gc-relocs" --gc-releases 2 6 --emit-relocs
             /usr/bin/python3 scripts/check_mips_relink_board.py execute --root "$dir/board-copy"
             for lto in full thin; do
               /usr/bin/python3 scripts/check_mips_relink_board.py execute --gp64-o32 --root "$dir/board-$lto"

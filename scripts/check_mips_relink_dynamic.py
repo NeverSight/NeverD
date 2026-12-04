@@ -10,7 +10,7 @@ import tempfile
 
 from check_mips_elf_relink import (ABIS, FIXTURES, MODES, Profile, c_target_flags, check_linux_page_updates,
                                   checked_mips_symbol, digest, encode, run, tools_in)
-from mips_relink_shared_library import build_shared_library, execute_shared_library
+from mips_relink_shared_library import build_shared_library, execute_shared_library, retained_code_relocations
 
 
 SHARED = "libarithmetic.so.1"
@@ -30,7 +30,7 @@ def calc_update_deltas(profile):
     return 9, None
 
 
-def build(profile, tools, cli, directory, sysroots, *, gc_sections=False):
+def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_relocs=False):
     libdir, loader = glibc_loader(profile)
     interp = f"/{libdir}/{loader}"
     runtime = directory / libdir
@@ -68,6 +68,8 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False):
         manifest = dict(objects=objects, original="calc.o", replacement="updated.o", function="calc",
                         layout="base.ld", sectionLayout="section.ld", section=".calc.update",
                         linuxPageSize=4096, gcSections=gc_sections)
+        if emit_relocs:
+            manifest["emitRelocs"] = True
         path = work / "manifest.json"
         for kind in ("fixed", "pie"):
             dest = directory / kind
@@ -75,6 +77,8 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False):
             flags = ["-pie", "-z", "now"] if kind == "pie" else ["--disable-new-dtags"]
             if gc_sections:
                 flags.append("--gc-sections")
+            if emit_relocs:
+                flags.append("--emit-relocs")
             linker = [tools.lld, *flags, "-z", "origin", "--dynamic-linker", interp, "-rpath", search]
             original = dest / "original.elf"
             run([*linker, "-T", "base.ld", "-o", original, *objects], cwd=work)
@@ -104,11 +108,12 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False):
             encode(dest / "hashes.json", hashes)
         build_shared_library(compiler, tools.lld, cli, work, directory / "library",
                              SOURCES / "library.c", SHARED, libdir, loader,
-                             weight_compiler=function_compiler, isa=profile.isa, gc_sections=gc_sections,
+                             weight_compiler=function_compiler, isa=profile.isa,
+                             gc_sections=gc_sections, emit_relocs=emit_relocs,
                              include_dir=sysroots / profile.linux_sysroot / "include")
 
 
-def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False):
+def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False, emit_relocs=False):
     from elftools.elf.elffile import ELFFile
 
     libdir, loader = glibc_loader(profile)
@@ -144,6 +149,11 @@ def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False):
                 image = ELFFile(f)
                 if gc_sections and image.get_section_by_name(".relink_unused") is not None:
                     raise ValueError(f"{path} retained its unreferenced input section")
+                if emit_relocs:
+                    table = retained_code_relocations(image, ".text")
+                    symbols = image.get_section(table["sh_link"])
+                    if not any(symbols.get_symbol(r["r_info_sym"]).name == "calc" for r in table.iter_relocations()):
+                        raise ValueError(f"{path} lost the retained call to calc")
                 interpreter, = image.iter_segments(type="PT_INTERP")
                 dynamic, = image.iter_segments(type="PT_DYNAMIC")
                 stack, = image.iter_segments(type="PT_GNU_STACK")
@@ -172,7 +182,7 @@ def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False):
                                      f"stdout={result.stdout!r}, stderr={result.stderr!r}")
                 results[f"{kind}/{mode}/{binding}"] = result.returncode
     results.update(execute_shared_library(qemu, cpu, directory, SHARED, loader,
-                                          isa=profile.isa, gc_sections=gc_sections))
+                                          isa=profile.isa, gc_sections=gc_sections, emit_relocs=emit_relocs))
     return results
 
 
@@ -204,6 +214,7 @@ def main():
         cmd.add_argument("--root", required=True, type=Path)
         cmd.add_argument("--gc-releases", nargs="+", type=int, choices=(2, 6), default=(),
                          help="use --gc-sections for these ISA releases")
+        cmd.add_argument("--emit-relocs", action="store_true", help="retain final static relocation records")
         cmd.add_argument("--releases", nargs="+", type=int, choices=(2, 6), default=(2, 6))
     args = parser.parse_args()
     root = args.root.resolve()
@@ -215,9 +226,10 @@ def main():
         gc_sections = profile.release in args.gc_releases
         if args.action == "build":
             build(profile, tools, args.neverd.resolve(), directory, args.sysroots.resolve(),
-                  gc_sections=gc_sections)
+                  gc_sections=gc_sections, emit_relocs=args.emit_relocs)
         else:
-            results[name] = execute(profile, directory, args.micro_qemu_dir, gc_sections=gc_sections)
+            results[name] = execute(profile, directory, args.micro_qemu_dir,
+                                    gc_sections=gc_sections, emit_relocs=args.emit_relocs)
     if args.action == "execute":
         encode(root / "execution.json", results)
 

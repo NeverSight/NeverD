@@ -469,5 +469,49 @@
         "exec": "e9a39fbe3005d43ec0d924ef6a29e5ba0be2022b0590ab78a067e0a0c90d5982"
       }
     }
+  },
+  "retained_instruction_relocations": {
+    "fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+    "cli_sha256": "cd214aaf8a0bf6d9eeac6bc0ecb756f4dc4d75cf7a57a701d859eb55adbccf2d",
+    "library_sha256": "972c015a351884da8938940a5d9cb1d0366af75ba2b829cabbdcd4a05c36eb4e",
+    "baseline_library_sha256": "21b9f1fe249e989b4e610157aab15c7bc818c0519f9a7cfc707a325fe5804af7",
+    "original_refusal": "error: '<inputs>/libarithmetic.so.1': elf: packed MIPS64 relocations are not supported",
+    "reproducing_dso": "ff8fa807a378e16c5632214ed6aa7df9e3e4b94c217a1fb041d799426f183116",
+    "directly_relinked_dso": {
+      "section": "1178fef1b87fb284132c63a00d6fb1396c0fc77d2713fdbc20b8517df3d35e83",
+      "inplace": "5617dd09a4aa9211c799d6a40d818aeabb1929a15a8e663b7f9adc644afc1a07"
+    },
+    "target_profiles": "Classic and microMIPS R2/R6 on o32, n32 and n64 in both byte orders, plus MIPS16 o32 R2",
+    "fixture_configurations": {
+      "emit": {
+        "profiles": 26,
+        "direct_link_comparisons": 810,
+        "expected_refusals": 302,
+        "option_omission_controls": 162,
+        "target_executions": 944,
+        "same_process_reloads": 208,
+        "product_archive_sha256": "93b5372250aba64ecd876bc349fdfaece0b2bcf532a71d5fc96b3756a1b86c71",
+        "products_sha256": "8cb766aca646e76331d18ef13c7e63d7fe3545e2b2b225d0162aca66240745ac",
+        "execution_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11",
+        "n64_micro_gp_fields_checked": 32,
+        "packed_fields_sha256": "2b3a10eb6643563c7bd315fb6adc8a88d22083e83ba11ec8b13793da2ac3405e"
+      },
+      "gc-emit": {
+        "profiles": 26,
+        "direct_link_comparisons": 810,
+        "expected_refusals": 464,
+        "option_omission_controls": 324,
+        "target_executions": 944,
+        "same_process_reloads": 208,
+        "product_archive_sha256": "3878542d82897c207e1dc02d4d888c744bbca8e31c64858c803276feec600cae",
+        "products_sha256": "8ebe75be48e2c78829777b7e64b3649fb3310cd7ee22f4d43aa6fdddb27b161d",
+        "execution_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11",
+        "n64_micro_gp_fields_checked": 32,
+        "packed_fields_sha256": "57b8b8296112a9fc0f1785af2195504d00ede485da1838b0e5e6bc9ca75529da"
+      }
+    },
+    "local_pipeline_tests": 302,
+    "unchanged_mac_release_lifter_object_sha256": "28ed58f3844bf9afa6dc1ffcda1b9b4b294dc63f7d9205efc9c399d1df4a7d3e"
   }
 }
