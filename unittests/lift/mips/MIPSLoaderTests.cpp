@@ -802,6 +802,91 @@ TEST_P(MIPSLoader, Packed64RelocationsAreRejectedExplicitly) {
             std::string::npos);
 }
 
+void encodeObjectPointer(ELFBytes &File, unsigned Binding) {
+  using namespace llvm::ELF;
+  File.runtimeRelocation(R_MIPS_REL32, false);
+  if (File.Is64)
+    File.Bytes[0x3ae] = R_MIPS_64;
+  File.Bytes[0x300 + (File.Is64 ? 24 + 4 : 16 + 12)] =
+      (Binding << 4) | STT_OBJECT;
+}
+
+TEST_P(MIPSLoader, RuntimeObjectPointerRetainsItsOriginalSignedAddend) {
+  using namespace llvm::ELF;
+  ELFLoader Loader;
+  for (bool N32 : {false, true}) {
+    for (auto Binding : {STB_GLOBAL, STB_WEAK}) {
+      ELFBytes File(GetParam());
+      if (File.Is64 && N32)
+        continue;
+      encodeObjectPointer(File, Binding);
+      if (N32)
+        File.put(36, 0x80000020, 4);
+      const unsigned Width = File.Is64 ? 8 : 4;
+      const va_t GOT = 0x10380 + 2 * Width;
+      for (const int64_t Addend : {0, 8, -8}) {
+        // Packed fields can start between naturally aligned words.
+        const va_t Field = Addend < 0 ? 0x103c1 : 0x103c0;
+        File.put(0x3a0, Field, Width);
+        File.put(Field - 0x10000, Addend, Width);
+        ASSERT_EQ(llvm::toString(Loader.validateBuffer(File.buffer())), "");
+        auto Image = Loader.loadBuffer(File.buffer());
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        EXPECT_EQ(isMIPSN32(Image->Arch), N32);
+        // A later store to this writable C variable must not change its
+        // relocation's initializer.
+        const std::array<uint8_t, 8> NewContents = {42};
+        ASSERT_TRUE(Image->writeVA(Field, NewContents.data(), Width));
+        const auto Objects = collectDataSymbolBindings(*Image);
+        ASSERT_EQ(Objects.size(), 2u);
+        ASSERT_TRUE(Objects.contains(GOT));
+        ASSERT_TRUE(Objects.contains(Field));
+        const auto &Pointer = Objects.at(Field);
+        EXPECT_EQ(Objects.at(GOT).Addend, 0);
+        EXPECT_EQ(Pointer.Name, "fixture_import");
+        EXPECT_EQ(Pointer.Addend, Addend);
+        EXPECT_EQ(Pointer.Weak, Binding == STB_WEAK);
+        EXPECT_FALSE(Pointer.Immutable);
+        EXPECT_FALSE(Pointer.Definition);
+        EXPECT_EQ(Image->findImportAt(Field), nullptr);
+        EXPECT_FALSE(Image->DataPtrRelocSlots.contains(Field));
+        EXPECT_FALSE(Image->CodePtrRelocSlots.contains(Field));
+      }
+    }
+  }
+}
+
+TEST_P(MIPSLoader, RuntimeObjectPointerRequiresItsOwnStorageAndPrimaryBinding) {
+  using namespace llvm::ELF;
+  ELFBytes File(GetParam());
+  encodeObjectPointer(File, STB_GLOBAL);
+  const unsigned Width = File.Is64 ? 8 : 4;
+  ELFLoader Loader;
+  const auto Reject = [&](llvm::StringRef Reason) {
+    auto Error = Loader.validateBuffer(File.buffer());
+    ASSERT_TRUE(bool(Error));
+    EXPECT_NE(llvm::toString(std::move(Error)).find(Reason.str()),
+              std::string::npos);
+  };
+  File.put(0x180 + 15 * Width, 2, Width);
+  Reject("no primary GOT binding");
+  File.put(0x180 + 15 * Width, 1, Width);
+  for (va_t Slot : {0x10100, 0x103ff}) {
+    File.put(0x3a0, Slot, Width);
+    Reject("object pointer storage");
+  }
+  File.put(0x3a0, 0x10380 - 1, Width);
+  Reject("overlaps the primary GOT");
+  File.put(0x3a0, 0x103c0, Width);
+  // A second REL record writes an overlapping word even if the referenced
+  // symbol and the operation are identical.
+  File.put(0x180 + 19 * Width, 4 * Width, Width);
+  std::copy_n(File.Bytes.begin() + 0x3a0, 2 * Width,
+              File.Bytes.begin() + 0x3a0 + 2 * Width);
+  File.put(0x3a0 + 2 * Width, 0x103c1, Width);
+  Reject("overlapping MIPS runtime object pointer writes");
+}
+
 TEST_P(MIPSLoader, RuntimeRelocationsCannotSilentlyKeepUnresolvedAddends) {
   for (unsigned Type : {2u, 3u, 18u, 38u, 127u}) {
     for (bool HiddenBySections : {false, true}) {

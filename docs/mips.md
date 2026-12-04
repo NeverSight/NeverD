@@ -1374,14 +1374,16 @@ remains the default for r19 and r20 inputs.
   `R_MIPS_GPREL16`, `R_MIPS_SUB` and `R_MIPS_HI16` or `R_MIPS_LO16`.
   Each instruction field must match the linked GP minus the callable symbol
   and its addend. Source conversion preserves both the GOT and function
-  identities. Other packed operations and packed runtime relocations are
-  refused. Runtime relocation tables are read from
+  identities. The loader reads runtime relocation tables from
   `PT_DYNAMIC`, including when a section table is present. A primary GOT cell
   for an undefined, default-visible global or weak `STT_OBJECT` binds the
   external object's address. A missing weak definition can resolve to zero.
-  Whole-file relinking supports these imports in both layouts. TLS symbols
-  in the primary GOT and unimplemented relocations (including symbolic
-  REL32/32/64 runtime fixups) fail explicitly. Admitted scalar COPY objects
+  A symbolic `R_MIPS_REL32` initializer adds that binding to the signed
+  pointer-width field in the ELF, including an unaligned field. n64 encodes
+  this operation as `R_MIPS_REL32` followed by `R_MIPS_64`. Whole-file
+  relinking supports these pointers in both layouts. TLS symbols in the
+  primary GOT and unsupported symbolic or packed operations fail explicitly.
+  Admitted scalar COPY objects
   remain external
   dependencies in generated C; their file bytes are not runtime initializers.
   Known libc objects retain their external header declarations. HighC rejects

@@ -11,6 +11,7 @@
 #include "ELFLoaderDetail.h"
 #include "ELFMIPSInstructionRelocations.h"
 
+#include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ELF/ELFProgramMetadata.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/PointerRelocation.h"
@@ -18,6 +19,20 @@
 #include <cstring>
 #include <map>
 #include <type_traits>
+
+namespace neverd::elf_loader {
+static constexpr uint32_t relativePointerType(unsigned Width) {
+  using namespace llvm::ELF;
+  return Width == 8 ? R_MIPS_REL32 | (R_MIPS_64 << 8) : R_MIPS_REL32;
+}
+
+bool isMIPSRuntimeObjectPointer(const RelocationEntry &R, unsigned Width) {
+  return R.Type == relativePointerType(Width) && !R.HasExplicitAddend &&
+         R.ELF && R.ELF->Source == ELFRelocationSource::ProgramDynamicTable &&
+         R.ELF->Symbol && !R.ELF->Symbol->isDefined() &&
+         R.ELF->Symbol->Type == llvm::ELF::STT_OBJECT;
+}
+} // namespace neverd::elf_loader
 
 namespace neverd::elf_loader::detail {
 
@@ -122,6 +137,65 @@ static bool readVersionProviders(llvm::ArrayRef<uint8_t> Bytes, uint64_t Count,
   return true;
 }
 
+// A symbolic REL32 adds the resolved primary GOT value to the original
+// word. The glibc loader uses memcpy for this operation, including packed C
+// data fields. One initializer cannot describe two overlapping runtime writes.
+template <typename ELFT>
+static llvm::Error
+bindObjectPointers(BinaryImage &Img, va_t GOT, uint64_t GOTSize,
+                   uint64_t FirstSymbol, uint64_t SymbolCount,
+                   std::vector<AbsolutePointerRelocation> &Linked) {
+  constexpr unsigned Width = sizeof(typename ELFT::Addr);
+  llvm::SmallVector<const RelocationEntry *, 0> Fields;
+  for (auto &R : Img.Relocations) {
+    if (!isMIPSRuntimeObjectPointer(R, Width))
+      continue;
+    if (R.SymbolIndex < FirstSymbol || R.SymbolIndex >= SymbolCount)
+      return llvm::createStringError(
+          "elf: MIPS object pointer has no primary GOT binding");
+    const auto *Storage = Img.getSegmentFor(R.Address);
+    const auto *Bytes = Img.readVA(R.Address, Width);
+    if (!Storage || !Storage->isWritable() || Storage->isExecutable() || !Bytes)
+      return llvm::createStringError(
+          "elf: invalid MIPS object pointer storage");
+    if (R.Address < GOT ? GOT - R.Address < Width : R.Address - GOT < GOTSize)
+      return llvm::createStringError(
+          "elf: MIPS object pointer overlaps the primary GOT");
+    using SignedWord = std::conditional_t<ELFT::Is64Bits, int64_t, int32_t>;
+    R.Addend = llvm::support::endian::read<SignedWord>(Bytes, ELFT::Endianness);
+    Fields.push_back(&R);
+  }
+  llvm::sort(Fields, [](const auto *L, const auto *R) {
+    return L->Address < R->Address;
+  });
+  const auto Overlaps = [&](va_t Start, uint64_t Size,
+                            const RelocationEntry *Self) {
+    auto It = llvm::partition_point(Fields, [=](const auto *Field) {
+      return Field->Address < Start && Start - Field->Address >= Width;
+    });
+    if (It != Fields.end() && *It == Self)
+      ++It;
+    return It != Fields.end() &&
+           ((*It)->Address <= Start || (*It)->Address - Start < Size);
+  };
+  for (const auto &R : Img.Relocations) {
+    if (!R.ELF || R.ELF->Source != ELFRelocationSource::ProgramDynamicTable ||
+        R.Type == llvm::ELF::R_MIPS_NONE)
+      continue;
+    const auto Size =
+        R.Type == llvm::ELF::R_MIPS_COPY ? R.ELF->Symbol->Size : Width;
+    if (Overlaps(R.Address, Size, &R))
+      return llvm::createStringError(
+          "elf: overlapping MIPS runtime object pointer writes");
+  }
+  // --emit-relocs may also retain the static initializer. Its encoded addend
+  // alone cannot establish a local target once the dynamic loader binds it.
+  llvm::erase_if(Linked, [&](const auto &P) {
+    return Overlaps(P.SlotVA, Width, nullptr);
+  });
+  return llvm::Error::success();
+}
+
 template <typename ELFT>
 llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
                                   llvm::ArrayRef<typename ELFT::Shdr> Sections,
@@ -131,6 +205,7 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   // --emit-relocs records: those describe bytes already fixed in an ET_EXEC.
   std::vector<AbsolutePointerRelocation> LinkedPointers;
   llvm::SmallVector<va_t, 0> TLSSlots;
+  bool HasObjectPointers = false;
   for (const auto &Section : Sections) {
     const bool Runtime = Section.sh_flags & SHF_ALLOC;
     if (Runtime &&
@@ -158,7 +233,7 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
         // to the in-place pointer. NeverD maps at the ELF's link addresses.
         // n64 encodes the same operation at pointer width with a second type.
         constexpr unsigned Relative =
-            ELFT::Is64Bits ? R_MIPS_REL32 | (R_MIPS_64 << 8) : R_MIPS_REL32;
+            relativePointerType(sizeof(typename ELFT::Addr));
         if (Runtime && Section.sh_type == SHT_REL && !Index &&
             Type == Relative) {
           typename ELFT::Addr Target;
@@ -168,6 +243,14 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
                 "elf: unmapped MIPS relative relocation");
           std::memcpy(&Target, Bytes, sizeof(Target));
           LinkedPointers.push_back({Entry.r_offset, Target});
+          continue;
+        }
+        if (Runtime && Section.sh_type == SHT_REL && Type == Relative &&
+            Index && Index < Symbols.size() &&
+            Sections[Section.sh_link].sh_type == SHT_DYNSYM &&
+            Symbols[Index].st_shndx == SHN_UNDEF &&
+            Symbols[Index].getType() == STT_OBJECT) {
+          HasObjectPointers = true;
           continue;
         }
         if constexpr (ELFT::Is64Bits)
@@ -263,7 +346,6 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
     return Dynamic.takeError();
   if (Dynamic->empty() && Img.MIPS && Img.MIPS->PICGP)
     collectStaticGOTPointers<ELFT>(Img, LinkedPointers);
-  recordAbsolutePointerRelocations(Img, LinkedPointers);
   std::map<int64_t, uint64_t> Tags;
   for (const auto &Entry : *Dynamic)
     Tags[Entry.Tag] = Entry.Value;
@@ -272,8 +354,12 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
                                    "elf: MIPS GOT %s", Reason);
   };
   const auto GOT = Tags.find(DT_PLTGOT);
-  if (GOT == Tags.end())
+  if (GOT == Tags.end()) {
+    if (HasObjectPointers)
+      return Fail("is missing for an external object pointer");
+    recordAbsolutePointerRelocations(Img, LinkedPointers);
     return llvm::Error::success();
+  }
   const auto Local = Tags.find(DT_MIPS_LOCAL_GOTNO);
   const auto First = Tags.find(DT_MIPS_GOTSYM);
   const auto Total = Tags.find(DT_MIPS_SYMTABNO);
@@ -294,6 +380,11 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   if (!Owner || !rangeInBounds(GOT->second - Owner->VA, Size, Owner->Size) ||
       !Bytes)
     return Fail("is not mapped");
+  if (HasObjectPointers)
+    if (auto E = bindObjectPointers<ELFT>(Img, GOT->second, Size, First->second,
+                                          Total->second, LinkedPointers))
+      return E;
+  recordAbsolutePointerRelocations(Img, LinkedPointers);
   // The primary local and global GOT entries have address or binding
   // semantics. LLD places TLS descriptors after that part of the table.
   for (va_t Slot : TLSSlots)

@@ -30,6 +30,10 @@ namespace elf_loader {
 /// not admission of the relocation's semantics by a native object installer.
 std::optional<size_t> objectRelocationFieldWidth(Arch Target, uint32_t Type);
 
+/// A MIPS runtime REL word initialized from an undefined object's primary
+/// GOT entry. The loader snapshots its signed, pointer-width implicit addend.
+bool isMIPSRuntimeObjectPointer(const RelocationEntry &R, unsigned Width);
+
 /// ABI mapping markers are local, untyped symbols, with an optional suffix.
 inline bool isMappingSymbolName(llvm::StringRef Name) {
   return Name.size() >= 2 && Name[0] == '$' &&
