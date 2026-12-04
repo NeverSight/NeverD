@@ -499,6 +499,114 @@ TEST(SymMBAWeightedMask, IndependentZ3ProvesFullWidthWeightedPartitions) {
   }
 }
 
+TEST(SymMBAWeightedMask, MixedScalesRecoverOnlyWholeWordEqualities) {
+  for (unsigned Width : {8u, 31u, 65u, 255u, 256u, 257u, 513u, 4097u, 65536u}) {
+    SCOPED_TRACE(Width);
+    SymContext C;
+    auto X = C.mkVar("x", Width), Y = C.mkVar("y", Width);
+    std::mt19937_64 Random(147739);
+    const auto Target = randomWord(Width, Random);
+    auto field = [&](SymRef Word, int Weight, const llvm::APInt &Mask) {
+      return C.mkMul(C.mkConst(llvm::APInt(Width, Weight, true)),
+                     C.mkAnd(Word, C.mkConst(Mask)));
+    };
+    for (int Sign : {-1, 1}) {
+      llvm::SmallVector<SymRef, 16> Terms;
+      const auto Ref = field(X, Sign * 2, Target);
+      Terms.push_back(Ref);
+      for (int K : {2, -6, 10}) {
+        auto A = randomWord(Width, Random), B = randomWord(Width, Random);
+        Terms.push_back(field(X, K, A));
+        Terms.push_back(field(X, K, B));
+        Terms.push_back(field(X, -K, A ^ B));
+        auto Intersection = A & B;
+        Intersection.flipBit(Width - 1);
+        Terms.push_back(field(X, -2 * K, Intersection));
+      }
+      const auto Input = C.mkAdd(Terms);
+      detail::WorkBudget Small(8), Enough(10000);
+      EXPECT_EQ(detail::foldBalancedMaskSum(C, Input, Small, 16), Input);
+      auto Output = detail::foldBalancedMaskSum(C, Input, Enough, 1 << 20);
+      EXPECT_LE(C.readabilityCost(Output), C.readabilityCost(Ref));
+      EXPECT_LT(Enough.used(), 10000u);
+      detail::WorkBudget Proof(1 << 22);
+      EXPECT_TRUE(detail::proveMaskedSumIdentity(C, Input, Output, X, Proof));
+      const auto LiveBit = llvm::APInt::getOneBitSet(Width, Width / 2);
+      Terms.push_back(field(X, 4, LiveBit));
+      const auto Changed = C.mkAdd(Terms);
+      detail::WorkBudget Guard(10000);
+      const auto Checked =
+          detail::foldBalancedMaskSum(C, Changed, Guard, 1 << 20);
+      EXPECT_EQ(C.eval(Checked, {LiveBit}), C.eval(Changed, {LiveBit}));
+      EXPECT_NE(C.eval(Checked, {LiveBit}), C.eval(Ref, {LiveBit}));
+      detail::WorkBudget Counterexample(1 << 22);
+      EXPECT_FALSE(
+          detail::proveMaskedSumIdentity(C, Changed, Ref, X, Counterexample));
+      Terms.back() = field(Y, 4, LiveBit);
+      const auto Other = C.mkAdd(Terms);
+      detail::WorkBudget Separate(10000);
+      EXPECT_EQ(detail::foldBalancedMaskSum(C, Other, Separate, 1 << 20),
+                Other);
+      if (Width == 8) {
+        for (unsigned V = 0; V < 256; ++V) {
+          const llvm::APInt Word(Width, V);
+          EXPECT_EQ(C.eval(Output, {Word}), C.eval(Ref, {Word}));
+          EXPECT_EQ(C.eval(Checked, {Word}), C.eval(Changed, {Word}));
+        }
+      } else {
+        for (unsigned T = 0; T < 12; ++T) {
+          const auto Word = randomWord(Width, Random);
+          EXPECT_EQ(C.eval(Output, {Word}), C.eval(Input, {Word}));
+        }
+      }
+    }
+  }
+}
+
+TEST(SymMBAWeightedMask, RecoversACommonScaleAbsentFromEveryTerm) {
+  for (unsigned Width : {8u, 65u, 513u, 65536u}) {
+    SymContext C;
+    const auto X = C.mkVar("x", Width);
+    const llvm::APInt Mask(Width, 0x7b), A(Width, 0x0f), B(Width, 0x55);
+    // Both signs partition the same mask differently. Its net coefficient is
+    // one unit and has fewer significant bits than any input coefficient.
+    const auto Unit = llvm::APInt::getOneBitSet(Width, Width - 8);
+    auto term = [&](int K, const llvm::APInt &Bits) {
+      return C.mkMul(C.mkConst(Unit * llvm::APInt(Width, K, true)),
+                     C.mkAnd(X, C.mkConst(Bits)));
+    };
+    const auto Input = C.mkAdd({term(3, Mask & A), term(3, Mask & ~A),
+                                term(-2, Mask & B), term(-2, Mask & ~B)});
+    detail::WorkBudget Budget(10000);
+    const auto Out = detail::foldBalancedMaskSum(C, Input, Budget, 1 << 20);
+    EXPECT_EQ(Out, term(1, Mask));
+    for (unsigned V = 0; V != 256; ++V)
+      EXPECT_EQ(C.eval(Out, {llvm::APInt(Width, V)}),
+                C.eval(Input, {llvm::APInt(Width, V)}));
+  }
+}
+
+TEST(SymMBAWeightedMask, KeepsTheHighLimbsOfADyadicScale) {
+  constexpr unsigned Width = 257;
+  SymContext C;
+  const auto X = C.mkVar("x", Width);
+  const auto K = llvm::APInt::getOneBitSet(Width, 193) | 5;
+  std::mt19937_64 Random(193257);
+  const auto A = randomWord(Width, Random), B = randomWord(Width, Random);
+  auto Mask = randomWord(Width, Random);
+  Mask.setBit(0);
+  auto field = [&](const llvm::APInt &Scale, const llvm::APInt &Bits) {
+    return C.mkMul(C.mkConst(Scale), C.mkAnd(X, C.mkConst(Bits)));
+  };
+  const auto Ref = field(K, Mask);
+  const auto E = C.mkAdd({Ref, field(K, A), field(K, B), field(-K, A ^ B),
+                          field(-K.shl(1), A & B)});
+  detail::WorkBudget Budget(10000), Proof(1 << 20);
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, E, Budget, 1 << 20), Ref);
+  EXPECT_FALSE(detail::proveMaskedSumIdentity(
+      C, E, field(llvm::APInt(Width, 5), Mask), X, Proof));
+}
+
 } // namespace
 
 TEST(SymMBAWeightedMask, WideDisconnectedMasksShareACoefficientProof) {

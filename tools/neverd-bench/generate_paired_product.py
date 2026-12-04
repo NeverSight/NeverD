@@ -5,15 +5,15 @@ import argparse
 import random
 
 
-def paired_product(width, case, *, reference=False, counted=False, group_log=1):
+def paired_product(width, case, *, reference=False, counted=False, group_log=1, blocks=None):
     if width < 8 or not 0 <= case < 8:
         raise ValueError("expected a width of at least 8 and a case from 0 through 7")
     bits = min(
         (width - 2) // 2,
         (5, 7, 9, 11)[case % 4] if width <= 32 else (9, 17, 37, 65)[case % 4],
     )
-    if not 1 <= group_log <= 8:
-        raise ValueError("expected group_log from 1 through 8")
+    if not 1 <= group_log <= 9:
+        raise ValueError("expected group_log from 1 through 9")
     if group_log >= 5:
         bits = min((width - 2) // 2, max(bits, 2 * group_log + 1))
     shift = bits + (case % 2)
@@ -86,7 +86,10 @@ def paired_product(width, case, *, reference=False, counted=False, group_log=1):
             weighted_terms.append(f"({weight << k})*{ext}({names[axis]},{width})")
         factors.append("(" + str(offset) + "+" + "+".join(weighted_terms) + ")")
         rows.append((offset, terms))
-    blocks = (degree - 1) // group
+    if blocks is None:
+        blocks = (degree - 1) // group
+    elif blocks < 1:
+        raise ValueError("expected at least one complete block")
     counts = [blocks // len(rows) + (j < blocks % len(rows)) for j in range(len(rows))]
     if case % 4 == 2:
         # One block with an even offset leaves a nonzero cofactor at small precisions.
@@ -178,10 +181,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--group-log",
         type=int,
-        choices=range(1, 9),
+        choices=range(1, 10),
         default=1,
         help="log2 of the repeated block size",
     )
+    parser.add_argument("--blocks", type=int, help="number of complete repeated blocks")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
         "--reference",
@@ -202,6 +206,7 @@ if __name__ == "__main__":
                 reference=args.reference,
                 counted=args.counted,
                 group_log=args.group_log,
+                blocks=args.blocks,
             )
         )
     except ValueError as error:
