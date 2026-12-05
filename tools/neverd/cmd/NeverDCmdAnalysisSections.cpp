@@ -47,13 +47,17 @@ Expected<std::filesystem::path> statePath(neverd_session_t Sess,
   if (ForWrite) {
     if (auto Error = neverd::project_files::prepare(Path))
       return createStringError(Error, "cannot prepare project folder");
-  } else if (!std::filesystem::exists(State)) {
+  } else if (!std::filesystem::exists(State, EC)) {
+    if (EC)
+      return createStringError(EC, "cannot inspect analysis section state");
     auto Legacy = Path;
     Legacy += neverd::project_files::describe(
                   neverd::project_files::File::AnalysisSections)
                   .Legacy;
-    if (std::filesystem::exists(Legacy))
+    if (std::filesystem::exists(Legacy, EC))
       return Legacy;
+    if (EC)
+      return createStringError(EC, "cannot inspect analysis section state");
   }
   return State;
 }
@@ -116,6 +120,16 @@ int failed(Error Error) {
   return 1;
 }
 } // namespace
+
+bool hasAnalysisSectionState(neverd_session_t Sess) {
+  auto Path = statePath(Sess);
+  if (!Path) {
+    consumeError(Path.takeError());
+    return true;
+  }
+  std::error_code EC;
+  return std::filesystem::exists(*Path, EC) || EC;
+}
 
 bool loadAnalysisSections(neverd_session_t Sess) {
   auto Path = statePath(Sess);

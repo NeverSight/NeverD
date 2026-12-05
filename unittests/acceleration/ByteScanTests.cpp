@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if NEVERD_TEST_HIGHWAY
@@ -31,6 +32,7 @@
 #endif
 
 using neverd::strings::detail::byteRunMasks;
+using neverd::strings::detail::findByteSequence;
 using neverd::strings::detail::findNulOrControl;
 using neverd::strings::detail::isNonTextUnit;
 using neverd::strings::detail::isNulOrControl;
@@ -201,8 +203,36 @@ TEST(ByteScan, RunMasksMarkEveryByteAndUnit) {
 #endif
 }
 
+TEST(ByteScan, EqualEndpointsStillFindTheFirstCompleteMatch) {
+  const auto Check = [] {
+    constexpr std::string_view Needle("x\0zzx", 5);
+    std::string Bytes(4096, 'x');
+    EXPECT_EQ(findByteSequence(Bytes, Needle), std::string_view::npos);
+    Bytes[64] = '\0'; // A candidate anchor without the other interior bytes.
+    Bytes.replace(4091, Needle.size(), Needle);
+    EXPECT_EQ(findByteSequence(Bytes, Needle), 4091u);
+    Bytes.replace(129, Needle.size(), Needle);
+    EXPECT_EQ(findByteSequence(Bytes, Needle), 129u);
+    EXPECT_EQ(findByteSequence(Bytes, "xxxx"), 0u);
+  };
+#if NEVERD_TEST_HIGHWAY
+  struct Reset {
+    ~Reset() { hwy::SetSupportedTargetsForTest(0); }
+  } Restore;
+  for (const auto Target : hwy::SupportedAndGeneratedTargets()) {
+    SCOPED_TRACE(hwy::TargetName(Target));
+    hwy::SetSupportedTargetsForTest(Target);
+    Check();
+  }
+#else
+  Check();
+#endif
+}
+
 TEST(ByteScan, EmptyAndGuardedTails) {
   EXPECT_EQ(textASCIIPrefix(nullptr, 0), 0u);
+  EXPECT_EQ(findByteSequence({}, {}), 0u);
+  EXPECT_EQ(findByteSequence({}, "x"), std::string_view::npos);
 #ifdef _WIN32
   SYSTEM_INFO Info{};
   GetSystemInfo(&Info);
@@ -231,11 +261,21 @@ TEST(ByteScan, EmptyAndGuardedTails) {
 #endif
     for (size_t Size = 0; Size <= 256; ++Size) {
       const auto *At = Memory + Page - Size;
+      const std::string_view Bytes(reinterpret_cast<const char *>(At), Size);
       EXPECT_EQ(textASCIIPrefix(At, Size), Size);
       EXPECT_EQ(
           neverd::knownValidUTF8({reinterpret_cast<const char *>(At), Size}),
           static_cast<bool>(NEVERD_TEST_SIMDUTF));
       EXPECT_EQ(findNulOrControl(At, Size), Size);
+      // Every candidate has equal endpoint bytes. The interior NUL marks
+      // only the final complete match, ending at the protected page.
+      constexpr std::string_view Needle("x\0x", 3);
+      EXPECT_EQ(findByteSequence(Bytes, Needle), std::string_view::npos);
+      if (Size >= Needle.size()) {
+        Memory[Page - 2] = 0;
+        EXPECT_EQ(findByteSequence(Bytes, Needle), Size - Needle.size());
+        Memory[Page - 2] = 'x';
+      }
       checkByteMasks(At, Size);
       for (const unsigned UnitBytes : {2u, 4u})
         checkUnitMasks(Memory + Page - Size / UnitBytes * UnitBytes,

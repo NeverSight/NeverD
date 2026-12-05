@@ -84,6 +84,16 @@ uint64_t Session::spelledFunction(const FuncInfo &F) {
 }
 
 std::optional<size_t> Session::functionIndexNamed(llvm::StringRef Name) {
+  // One CLI query usually asks for the spelling already in the list. Index
+  // the full inventory on repeated lookups, alias lookup or explicit warmup.
+  if (!Name.empty() && !NameIndex &&
+      !std::exchange(HasQueriedFunctionName, true)) {
+    const auto Found = llvm::find_if(
+        Functions, [&](const FuncInfo &F) { return F.Name == Name; });
+    if (Found != Functions.end())
+      return Found - Functions.begin();
+  }
+
   // The list an image's functions make is read once for every name looked up
   // in it, rather than once for each.  Its names derived again, it may read the
   // same: then the index stands.

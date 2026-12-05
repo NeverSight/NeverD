@@ -157,8 +157,8 @@ bool isTerminalTrap(Arch A, const cs_insn &Insn) {
   case Arch::AArch64:
     return Insn.id == AARCH64_INS_UDF ||
            (Insn.id == AARCH64_INS_BRK && Insn.size == 4 &&
-            !isAArch64DebugBreakCode((readLE<uint32_t>(Insn.bytes) >> 5) &
-                                     0xFFFF));
+            !isAArch64ResumableBreakCode((readLE<uint32_t>(Insn.bytes) >> 5) &
+                                         0xFFFF));
   case Arch::ARM: {
     if (!isARMUndefinedInstruction(Insn.id) || !Insn.detail)
       return false;

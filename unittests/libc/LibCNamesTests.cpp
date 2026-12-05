@@ -1500,6 +1500,14 @@ TEST(IsNoReturnTarget, RestrictedLoadAnswersEachTargetOnDemand) {
   const NoReturnTargetIndex Unnamed(Img);
   EXPECT_TRUE(Unnamed.contains(Img, 0x2000));
   EXPECT_FALSE(Unnamed.contains(Img, 0x3000));
+  const auto All = NoReturnTargetIndex::QueryScope::AllFunctions;
+  const NoReturnTargetIndex Discovery(All, Img);
+  const NoReturnTargetIndex WithResolver(All, Img, Resolve);
+  for (const va_t Address : {0x2000, 0x3000, 0x4000, 0x5000}) {
+    EXPECT_EQ(Discovery.contains(Img, Address), Unnamed.contains(Img, Address));
+    EXPECT_EQ(WithResolver.contains(Img, Address),
+              Index.contains(Img, Address));
+  }
 
   // A whole-image load has walked every symbol; the resolver is not asked.
   Img.LoadOnlyFunctionEntries.clear();

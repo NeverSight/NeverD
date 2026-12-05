@@ -772,6 +772,7 @@ int runImports(neverd_session_t Sess);
 int runExports(neverd_session_t Sess);
 int runSegments(neverd_session_t Sess);
 int runSections(neverd_session_t Sess);
+bool hasAnalysisSectionState(neverd_session_t Sess);
 bool loadAnalysisSections(neverd_session_t Sess);
 int runAnalysisSections(neverd_session_t Sess);
 int runSymbols(neverd_session_t Sess);
@@ -871,7 +872,7 @@ bool configureAnalysisSession(neverd_session_t Sess);
 int runPlugins(const char *Argv0);
 int runLift(neverd_session_t Sess);
 int runDecompile(neverd_session_t Sess);
-int runFastDecompile(neverd_session_t Sess);
+int runFastDecompile(neverd_session_t Sess, const char *OwnedSource);
 std::optional<uint64_t> resolveDecompileEntry(neverd_session_t Sess,
                                               const std::string &Name);
 int runContinuation(neverd_session_t Sess);

@@ -331,15 +331,8 @@ struct ExceptionInfo {
   /// function after the unwind.  An address a primary record begins at stays a
   /// function.
   std::set<va_t> registrationScopeThunks() const {
-    std::set<va_t> Entries;
     std::set<va_t> Thunks;
     for (const ExceptionFunction &F : Functions) {
-      // A frame can begin after its function's first instruction.
-      const va_t Entry =
-          F.FunctionEntry != 0 ? F.FunctionEntry : F.CodeRange.Begin;
-      if (F.Kind == RuntimeFunctionKind::Primary && F.CodeRange.isValid() &&
-          Entry != 0)
-        Entries.insert(Entry);
       if (!F.Registration)
         continue;
       for (const RegistrationScopeRecord &Scope : F.Registration->Scopes)
@@ -347,8 +340,13 @@ struct ExceptionInfo {
           if (Thunk != 0 && Thunk != F.CodeRange.Begin)
             Thunks.insert(Thunk);
     }
-    for (const va_t Entry : Entries)
-      Thunks.erase(Entry);
+    if (Thunks.empty())
+      return Thunks;
+    for (const ExceptionFunction &F : Functions) {
+      // A frame can begin after its function's first instruction.
+      if (F.Kind == RuntimeFunctionKind::Primary && F.CodeRange.isValid())
+        Thunks.erase(F.FunctionEntry ? F.FunctionEntry : F.CodeRange.Begin);
+    }
     return Thunks;
   }
 

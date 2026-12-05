@@ -169,7 +169,7 @@ std::optional<LinkerThunk> thumbLongBranch(const BinaryImage &Img,
 std::optional<LinkerThunk> aarch64LongBranch(const BinaryImage &Img,
                                              uint64_t Address) {
   const std::optional<uint32_t> First = wordAt(Img, Address);
-  if (!First)
+  if (!First || !a64CanStartLongBranch(*First))
     return std::nullopt;
   const uint64_t SecondAddress = Address + A64InstructionBytes;
   const uint64_t ThirdAddress = SecondAddress + A64InstructionBytes;

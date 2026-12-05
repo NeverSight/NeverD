@@ -852,9 +852,10 @@ TEST(COFFExceptionParser, InfersStrippedARM32GSWrapperWithTerminalTrapExit) {
 TEST(COFFExceptionParser, ResumableDebugBreaksKeepAllGSWrapperPaths) {
   for (const auto &[Architecture, Trap] :
        std::vector<std::pair<Arch, std::vector<uint8_t>>>{
-           {Arch::ARM, {0xfe, 0xde}},             // Thumb UDF #254
-           {Arch::ARM, {0xf0, 0xf7, 0xfe, 0xa0}}, // Thumb UDF.W #254
-           {Arch::ARM, {0xab, 0xbe}},             // Thumb BKPT #171
+           {Arch::ARM, {0xfe, 0xde}},                 // Thumb UDF #254
+           {Arch::ARM, {0xf0, 0xf7, 0xfe, 0xa0}},     // Thumb UDF.W #254
+           {Arch::ARM, {0xab, 0xbe}},                 // Thumb BKPT #171
+           {Arch::AArch64, {0x00, 0x00, 0x21, 0xd4}}, // BRK #0x800
            {Arch::AArch64, {0x00, 0x00, 0x3e, 0xd4}}})
     for (bool SamePersonality : {false, true}) {
       SCOPED_TRACE(::testing::Message()

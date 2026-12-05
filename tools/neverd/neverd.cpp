@@ -13,6 +13,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/sdk/capi/FastSessionLoad.h"
 #include "NeverDCLI.h"
 #include "NeverDSymbolDownload.h"
 
@@ -298,6 +299,7 @@ static int realMain(int Argc, char *Argv[]) {
   // same one-function PE path as a known hex address.  The hint is checked
   // against the loaded name table below; normal loading remains authoritative.
   neverd_va_t NameHint = 0;
+  bool TryPEExport = false;
   // Decompiling one body still needs the image's other function boundaries,
   // exception ranges and relocations, just as a worker's single-function
   // query does. Select the body after loading that inventory.
@@ -316,6 +318,8 @@ static int realMain(int Argc, char *Argv[]) {
           Sess, InputFile.getValue().c_str(), ExportFunc.getValue().c_str());
       if (NameHint)
         neverd_session_restrict_function(Sess, NameHint);
+      else if (FastDecompileCmd)
+        TryPEExport = true;
     }
   }
 
@@ -373,7 +377,14 @@ static int realMain(int Argc, char *Argv[]) {
       return 1;
     }
   }
-  bool Loaded = neverd_session_load(Sess, InputFile.getValue().c_str());
+  const char *InputPath = InputFile.getValue().c_str();
+  std::unique_ptr<const char, decltype(&neverd_free_string)> FastSource(
+      TryPEExport
+          ? sdk::tryReadFastPEExport(Sess, InputPath, ExportFunc.c_str(),
+                                     hasAnalysisSectionState)
+          : nullptr,
+      neverd_free_string);
+  bool Loaded = FastSource || neverd_session_load(Sess, InputPath);
   if (!Loaded && NameHint) {
     // A name hint must never change the success or diagnostic of the normal
     // load.  Retry the unrestricted path if an early restriction was rejected.
@@ -405,8 +416,9 @@ static int realMain(int Argc, char *Argv[]) {
     }
   }
   // Analysis sections are database overlays, never implicit input to binary
-  // rewriting or runtime execution. Shared native read commands see them.
-  if (!PatchCmd && !AnnotateCmd && !RenameCmd && !SigsCmd &&
+  // rewriting or runtime execution. A prepared FAST result already checked
+  // that this input has no analysis section state.
+  if (!FastSource && !PatchCmd && !AnnotateCmd && !RenameCmd && !SigsCmd &&
       !loadAnalysisSections(Sess))
     return 1;
   if ((LiftCmd || DecompileCmd || DisasmCmd || CfgCmd || SymbolicCmd ||
@@ -493,7 +505,7 @@ static int realMain(int Argc, char *Argv[]) {
   if (FuncsCmd)
     return runFuncs(Sess);
   if (FastDecompileCmd)
-    return runFastDecompile(Sess);
+    return runFastDecompile(Sess, FastSource.release());
   if (DisasmCmd)
     return runDisasm(Sess);
   if (HexCmd)

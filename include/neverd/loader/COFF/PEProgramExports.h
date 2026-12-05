@@ -7,9 +7,11 @@
 #define NEVERD_LOADER_COFF_PEPROGRAMEXPORTS_H
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,5 +57,12 @@ struct PEProgramExports {
 llvm::Expected<PEProgramExports>
 readPEProgramExports(llvm::ArrayRef<uint8_t> File,
                      const PEExportLimits &Limits = {});
+
+/// Look up the exact loader-visible spelling of a direct ARM64 PE32+ export
+/// backed by executable bytes. Function identity and the loaded image's
+/// placement must still be verified after loading.
+std::optional<uint64_t> findARM64PEExportVA(llvm::ArrayRef<uint8_t> File,
+                                            llvm::StringRef Name,
+                                            const PEExportLimits &Limits = {});
 } // namespace neverd
 #endif

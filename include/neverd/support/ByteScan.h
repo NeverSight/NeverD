@@ -24,6 +24,10 @@ namespace neverd {
 bool knownValidUTF8(std::string_view Text);
 
 namespace strings::detail {
+/// The first exact match in Bytes, or string_view::npos. Both spans may
+/// contain zero bytes, and the scan reads only the supplied bytes.
+size_t findByteSequence(std::string_view Bytes, std::string_view Needle);
+
 inline bool isTextASCII(uint32_t C) {
   return (C >= 0x20 && C < 0x7f) || C == '\t' || C == '\n' || C == '\r';
 }
