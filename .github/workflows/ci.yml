@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: interrupted-jump-captures
-          revision: 823306d8de77b8d99df69847d6c53b41e1e47995
+        - label: scalar-frame-read-extents
+          revision: 695bc783b2756e9be7736531904a5ff576ae7127
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
