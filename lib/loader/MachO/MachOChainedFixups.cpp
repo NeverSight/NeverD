@@ -7,6 +7,7 @@
 #include "MachOArm64eFixups.h"
 #include "MachODyldFixups.h"
 
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/MachO/MachOArm64e.h"
 #include "neverd/loader/MachO/MachOLoaderUtils.h"
@@ -362,6 +363,19 @@ void parseChainedFixupsRebases(const uint8_t *BasePtr, size_t FileSize,
 
   auto ImportRecords = decodeChainedImports(BasePtr, FileSize, Info, Img);
 
+  // Generic rebases change pointer bytes and provenance, not the ownership
+  // metadata used by the index. Keep the single-pointer path allocation-free.
+  // Once a bind can change an import's address, use live lookup for the
+  // remainder rather than rebuilding the index on interleaved bind streams.
+  bool CanIndex = Img.isMachO() && Img.Bits == Bitness::Bits64 && !Img.isArm64e() &&
+                  (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64);
+  bool SawRebase = false;
+  std::optional<ExecutableCodeOwnerIndex> Owners;
+  const auto disableIndex = [&]() {
+    Owners.reset();
+    CanIndex = false;
+  };
+
   size_t NumRecorded = 0;
   for (uint32_t S = 0; S < SegCount; ++S) {
     uint32_t SegInfoOff = readLE<uint32_t>(
@@ -386,6 +400,7 @@ void parseChainedFixupsRebases(const uint8_t *BasePtr, size_t FileSize,
     uint64_t SegEnd = SegAbs + Seg->size;
     uint16_t PtrFormat = Seg->pointer_format;
     if (const auto Format = arm64e::chainFormat(PtrFormat)) {
+      disableIndex();
       if (!parseArm64eSegment(*Seg, *Format, BasePtr + SegAbs, TextVMAddr, S,
                               ImportRecords, Img))
         return;
@@ -453,6 +468,8 @@ void parseChainedFixupsRebases(const uint8_t *BasePtr, size_t FileSize,
                 if (Img.recordDyldBindSlot(
                         ChainVA, Record.Name, EffectiveAddend, Record.Module,
                         Record.WeakImport, Record.LibraryOrdinal)) {
+                  if (Owners)
+                    disableIndex();
                   detail::joinImportSlot(Img, Record.Name, Record.DisplayModule,
                                          ChainVA);
                   ++NumRecorded;
@@ -474,7 +491,19 @@ void parseChainedFixupsRebases(const uint8_t *BasePtr, size_t FileSize,
               break;
             TargetVA += TextVMAddr;
           }
-          if (detail::recordAbsolutePointerSlot(Img, ChainVA, TargetVA))
+          if (CanIndex && SawRebase && !Owners)
+            Owners.emplace(Img);
+          SawRebase = true;
+          const bool Recorded =
+              Owners ? applyAbsolutePointerRelocation(
+                           Img, decideAbsolutePointerRelocation(
+                                    Img, ChainVA, TargetVA, InvalidVA,
+                                    [&](va_t Addr) {
+                                      return classifyPointerRelocationAddress(
+                                          Img, Addr, &*Owners);
+                                    }))
+                     : detail::recordAbsolutePointerSlot(Img, ChainVA, TargetVA);
+          if (Recorded)
             ++NumRecorded;
           // Apply the rebase in-place: the on-disk slot holds the *encoded*
           // chained-pointer bitfield (target/next/bind), but every consumer of
