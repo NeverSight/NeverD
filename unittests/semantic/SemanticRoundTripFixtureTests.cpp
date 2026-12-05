@@ -6,13 +6,17 @@
 //===----------------------------------------------------------------------===//
 
 #include "SemanticRoundTripFixture.h"
+
+#include "../TestProcess.h"
 #include "gtest/gtest-spi.h"
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Program.h"
 
 #include <cstdlib>
+#include <fstream>
 #include <optional>
 #ifdef __APPLE__
 #include <crt_externs.h>
