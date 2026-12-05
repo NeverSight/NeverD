@@ -46,7 +46,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -1615,8 +1617,32 @@ void FuncDetector::scanCallTargets(
       return;
     llvm::sort(Markers);
     Markers.erase(std::unique(Markers.begin(), Markers.end()), Markers.end());
-    auto &Targets = A64Entries.ConditionalTargets;
-    llvm::sort(Targets);
+
+    // A marker only checks the preceding filler words. Index aligned branch
+    // targets in word groups so each proof can find its stopping address
+    // without sorting every target in the image.
+    constexpr va_t WordBytes = branch::A64InstructionBytes;
+    constexpr va_t GroupWords = std::numeric_limits<uint64_t>::digits;
+    llvm::DenseMap<va_t, uint64_t> ConditionalTargets;
+    for (va_t Target : A64Entries.ConditionalTargets) {
+      const va_t Word = Target / WordBytes;
+      ConditionalTargets[Word / GroupWords] |= uint64_t{1}
+                                               << (Word % GroupWords);
+    }
+    const auto LastTarget = [&](va_t Entry) -> va_t {
+      const va_t Word = Entry / WordBytes;
+      const va_t FirstWord =
+          Word - std::min<va_t>(Word, limits::ir::kAArch64EntryFillerWords - 1);
+      va_t Group = Word / GroupWords;
+      const uint64_t ThroughEntry =
+          ~uint64_t{0} >> (GroupWords - 1 - Word % GroupWords);
+      uint64_t Targets = ConditionalTargets.lookup(Group) & ThroughEntry;
+      while (Targets == 0 && Group > FirstWord / GroupWords)
+        Targets = ConditionalTargets.lookup(--Group);
+      return Targets ? (Group * GroupWords + std::bit_width(Targets) - 1) *
+                           WordBytes
+                     : 0;
+    };
     std::vector<uint8_t> Keep(Markers.size());
     parallelForEach(Markers.size(), [&](auto Claim, size_t Count) {
       for (size_t I = Claim(); I < Count; I = Claim()) {
@@ -1627,10 +1653,8 @@ void FuncDetector::scanCallTargets(
         if (A64->Accepted.contains(Entry) ||
             (!Out.contains(Entry) && machOInteriorAddressOwner(Img, Entry)))
           continue;
-        const auto Next = llvm::upper_bound(Targets, Entry);
-        const va_t Last = Next == Targets.begin() ? 0 : *std::prev(Next);
         Keep[I] = func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(
-            Img, Entry, A64->Callees, Last);
+            Img, Entry, A64->Callees, LastTarget(Entry));
       }
     });
     for (size_t I = 0; I < Markers.size(); ++I)

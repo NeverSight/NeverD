@@ -236,6 +236,22 @@ TEST(AArch64FunctionDiscovery, SplitRangesMustEachContainTheWholeCall) {
   }
 }
 
+TEST(AArch64FunctionDiscovery, HonorsBranchTargetsAcrossWordGroups) {
+  constexpr size_t Marker = 65;
+  std::vector<uint32_t> Words(Marker + 3, kNop);
+  Words[1] = kRet;
+  Words[Marker] = kPaciasp;
+  Words[Marker + 1] = kAutiasp;
+  Words[Marker + 2] = kRet;
+  // The earlier branch lands after the return, in the previous word group
+  // from the marker. A target after the marker cannot cut off its proof.
+  for (const auto &[Target, IsEntry] :
+       {std::pair{Marker - 2, false}, std::pair{Marker + 1, true}}) {
+    Words[0] = 0xB4000000u | (static_cast<uint32_t>(Target) << 5); // cbz x0
+    EXPECT_EQ(rawEntries(Words).count(4 * Marker) != 0, IsEntry) << Target;
+  }
+}
+
 TEST(AArch64FunctionDiscovery,
      AMarkerAfterAnAlternativesReplacementsBeginsOne) {
   // A leaf, the replacements an ALTERNATIVE places after it, then a function
