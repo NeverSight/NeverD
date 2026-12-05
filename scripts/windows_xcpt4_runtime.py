@@ -20,6 +20,7 @@ PRINTF = 0x45f0
 PRINTF_RET = 0x462a
 IAT = (0x8000, 0x108)
 RAISE_SLOT = 0x8000
+FORMAT_SLOT = 0x80f8
 # The decoded prologue saves ordinary ESP at EBP-24 after reserving 300 bytes.
 # Include the saved EBP and caller PC in the frame comparison at printf.
 LOCAL_BYTES = 300
@@ -60,7 +61,8 @@ POINTS = (
 # wrappers. Observe the exports before either one establishes a private frame.
 STDIO_POINTS = (
     ("stream_entry", ImportEntry(0x80fc, 0x460e)), ("stream_return", 0x460e),
-    ("format_entry", ImportEntry(0x80f8, 0x45e5)), ("format_return", 0x45e5),
+    ("format_call", 0x45df), ("format_entry", ImportEntry(FORMAT_SLOT, 0x45e5)),
+    ("format_return", 0x45e5),
 )
 
 # Eager import slots from the pinned image. The current target of each one has
@@ -72,7 +74,7 @@ IMPORTS = {
     0x805c: ("vcruntime140.dll", "_seh_longjmp_unwind"),
     0x8060: ("vcruntime140.dll", "_local_unwind2"),
     0x806c: ("vcruntime140.dll", "_except_handler3"),
-    0x80f8: ("ucrtbase.dll", "__stdio_common_vfprintf"),
+    FORMAT_SLOT: ("ucrtbase.dll", "__stdio_common_vfprintf"),
     0x80fc: ("ucrtbase.dll", "__acrt_iob_func"),
 }
 
@@ -195,17 +197,19 @@ class StdioStop:
     stack: tuple[int, ...]
     options: tuple[int, int]
     raise_target: int
+    format_target: int
 
 
 def check_stdio(stops: list[tuple[str, StdioStop]], base: int, targets: dict[int, int],
                 first: Stop, returned: Stop, literal: bytes, stdout: str) -> dict:
     require([name for name, _ in stops] == [name for name, _ in STDIO_POINTS],
             "missing or reordered first printf UCRT call")
-    lookup, stream, output, done = (row for _, row in stops)
+    lookup, stream, call, output, done = (row for _, row in stops)
     for (name, location), (_, row) in zip(STDIO_POINTS, stops):
         target = targets[location.slot] if isinstance(location, ImportEntry) else base + location
         require(row.pc == target and len(row.stack) == 7, "incorrect first printf UCRT entry or stack")
         require(row.raise_target == targets[RAISE_SLOT], f"wrong RaiseException binding at {name}")
+        require(row.format_target == targets[FORMAT_SLOT], f"wrong vfprintf binding at {name}")
         if isinstance(location, ImportEntry):
             require(row.stack[0] == base + location.return_rva, "unbound UCRT return PC")
     # The outer wrapper saves EBP and allocates two DWORDs. The inner
@@ -216,6 +220,9 @@ def check_stdio(stops: list[tuple[str, StdioStop]], base: int, targets: dict[int
     require(output.sp == first.sp - 68 and output.bp == first.sp - 40
             and output.stack[1:] == (*output.options, stream.ax, first.arg0, 0, first.sp + 4),
             "incorrect UCRT format arguments, options, stream or va_list")
+    require(call.format_target == output.pc and call.sp == output.sp + 4 and call.bp == output.bp
+            and call.stack[:6] == output.stack[1:] and call.options == output.options,
+            "formatter CALL and UCRT entry disagree on target, frame or arguments")
     require(done.bp == output.bp and done.sp == output.sp + 4 and done.ax == returned.ax,
             "formatter result or cdecl return stack changed")
     header, nul, rest = literal.partition(b"\0")

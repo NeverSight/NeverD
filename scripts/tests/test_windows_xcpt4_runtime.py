@@ -72,13 +72,16 @@ class XCPT4StdioChecks(unittest.TestCase):
         first = runtime.Stop(base + 0x15b5, bp, sp, 0, sp + 4, 0xffffffff, 0, bp - 16,
                              fmt, 0, 0, 0, raise_target)
         returned = replace(first, pc=base + 0x15ba, ax=24)
+        bindings = (raise_target, targets[runtime.FORMAT_SLOT])
+        arguments = (*options, stream, fmt, 0, sp + 4)
         rows = [
             runtime.StdioStop(targets[0x80fc], sp - 36, sp - 8, 0,
-                              (base + 0x460e, 1, fmt, 0, sp + 4, 0, 0), options, raise_target),
-            runtime.StdioStop(base + 0x460e, sp - 32, sp - 8, stream, (0,) * 7, options, raise_target),
+                              (base + 0x460e, 1, fmt, 0, sp + 4, 0, 0), options, *bindings),
+            runtime.StdioStop(base + 0x460e, sp - 32, sp - 8, stream, (0,) * 7, options, *bindings),
+            runtime.StdioStop(base + 0x45df, sp - 64, sp - 40, 0, (*arguments, 0), options, *bindings),
             runtime.StdioStop(targets[0x80f8], sp - 68, sp - 40, 0,
-                              (base + 0x45e5, *options, stream, fmt, 0, sp + 4), options, raise_target),
-            runtime.StdioStop(base + 0x45e5, sp - 64, sp - 40, 24, (0,) * 7, options, raise_target),
+                              (base + 0x45e5, *arguments), options, *bindings),
+            runtime.StdioStop(base + 0x45e5, sp - 64, sp - 40, 24, (0,) * 7, options, *bindings),
         ]
         names = [name for name, _ in runtime.STDIO_POINTS]
         header = "Start of exception test\n"
@@ -93,25 +96,33 @@ class XCPT4StdioChecks(unittest.TestCase):
                 changed = rows.copy()
                 changed[index] = replace(rows[index], raise_target=targets[0x80f8])
                 verify(changed)
+            with self.subTest(stop=name), self.assertRaisesRegex(ValueError, f"vfprintf binding at {name}"):
+                changed = rows.copy()
+                changed[index] = replace(rows[index], format_target=raise_target)
+                verify(changed)
         for count in (0, len(header) - 1, len(header) + 1, runtime.MASK):
             with self.subTest(count=count), self.assertRaisesRegex(ValueError, "character count"):
-                verify([*rows[:3], replace(rows[3], ax=count)], replace(returned, ax=count))
+                verify([*rows[:-1], replace(rows[-1], ax=count)], replace(returned, ax=count))
         with self.assertRaisesRegex(ValueError, "first printf output"):
             verify(rows, stdout=header[1:])
         with self.assertRaisesRegex(ValueError, "without conversions"):
             verify(rows, literal=b"%s\n\0")
         for index, change in ((0, {"pc": targets[0x80f8]}), (1, {"ax": stream + 4}),
-                              (2, {"options": (0, 0)}), (2, {"bp": sp - 8}),
-                              (3, {"sp": sp - 68}), (3, {"ax": 0})):
+                              (2, {"pc": base + 0x45de}), (2, {"sp": sp - 68}),
+                              (3, {"options": (0, 0)}), (3, {"bp": sp - 8}),
+                              (4, {"sp": sp - 68}), (4, {"ax": 0})):
             with self.subTest(index=index, change=change), self.assertRaises(ValueError):
                 changed = rows.copy()
                 changed[index] = replace(rows[index], **change)
                 verify(changed)
-        for index in range(len(rows[2].stack)):
-            with self.subTest(formatter_word=index), self.assertRaises(ValueError):
-                words = list(rows[2].stack)
-                words[index] += 4
-                verify([*rows[:2], replace(rows[2], stack=tuple(words)), rows[3]])
+        for position, size in ((2, len(arguments)), (3, len(arguments) + 1)):
+            for index in range(size):
+                with self.subTest(stop=names[position], formatter_word=index), self.assertRaises(ValueError):
+                    changed = rows.copy()
+                    words = list(rows[position].stack)
+                    words[index] += 4
+                    changed[position] = replace(rows[position], stack=tuple(words))
+                    verify(changed)
 
 
 class XCPT4DispatchChecks(unittest.TestCase):

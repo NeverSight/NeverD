@@ -78,7 +78,7 @@ class Commands:
         fields = [self.reg("pc"), self.sp, self.bp, self.reg("eax"),
                   *[self.load(self.sp, i * 4) for i in range(7)],
                   self.load(self.base, 0xb558), self.load(self.base, 0xb55c),
-                  self.load(self.base, check.RAISE_SLOT)]
+                  self.load(self.base, check.RAISE_SLOT), self.load(self.base, check.FORMAT_SLOT)]
         for name, location in check.STDIO_POINTS:
             address = self.address(location)
             lines.extend([f"bp /1 {address}" if self.windows else f"thbreak *({address})",
@@ -195,11 +195,11 @@ def read_observations(log: str) -> tuple[list, list, list]:
         elif line.startswith("NDX stdio "):
             fields = line.split()
             check.require(header is None and pending and points and points[-1][0] == "first_call"
-                          and len(fields) == 17,
+                          and len(fields) == 18,
                           "unbound or incomplete first printf UCRT observation")
             numbers = [int(x, 16) for x in fields[3:]]
             stdio.append((fields[2], check.StdioStop(*numbers[:4], tuple(numbers[4:11]),
-                                                     (numbers[11], numbers[12]), numbers[13])))
+                                                     (numbers[11], numbers[12]), *numbers[13:])))
         elif line.startswith("NDX print "):
             check.require(header is None, "missing end of previous printf observation")
             fields = line.split()
