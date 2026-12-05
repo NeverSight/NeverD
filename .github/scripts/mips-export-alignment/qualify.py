@@ -8,12 +8,13 @@ import subprocess
 import sys
 import tempfile
 
-PRODUCT = "6ff86748cc1b99c152c56ff0441382beda0a423d"
+PRODUCT = "0afacc8b5cb249bace51731ef842c86348ce50cc"
 R25 = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
 R26 = "57b005c9e6d71aaa757007f17d2c079dae269838"
 PAIRS = ("r25-r25", "r25-r26", "r26-r26", "r26-r25")
 MODES = ("original", "section", "inplace", "strong-section")
 DATA_MODES = ("original", "section", "inplace")
+READ_MODES = {"reads": DATA_MODES, "relro-reads": (*DATA_MODES, "section-mapped")}
 
 
 def sha(path):
@@ -59,8 +60,8 @@ def collect_half_clients(q, args, source, update, work, dest):
             shutil.copy2(work / "updated.so", dest / f"{side}-{mode}.so")
 
 
-def collect_read_client(q, args, profile, source, update, work, dest):
-    q.check_export_read_access(profile, source, update, args.neverd, work, None)
+def collect_read_client(q, args, profile, source, update, work, dest, original_section):
+    q.check_export_read_access(profile, source, update, args.neverd, work, None, original_section=original_section)
     q.build_version_consumer(profile, source, args.sysroots, work, source="export_read_client.c")
     dest.mkdir()
     shutil.copy2(work / "consumer", dest / "consumer")
@@ -76,6 +77,14 @@ def collect_read_client(q, args, profile, source, update, work, dest):
             shutil.copy2(work / "updated.so", dest / "section.so")
         if sha(dest / (mode + ".so")) != sha(work / "read-direct.so"):
             raise ValueError(f"{profile.name} readable {mode} differs from independent LLD")
+    if original_section == "covered":
+        save(work / "build.json", {**manifest, "replacement": "mapped.o"})
+        q.run([update.lld, "-shared", "--soname=libdual.so.1", "-T", "moved.ld", "mapped.o",
+               "-o", "mapped-direct.so"], cwd=work)
+        q.run([*q.patch_command(args.neverd, work, source, update), "--mode=section"], cwd=work)
+        if sha(work / "updated.so") != sha(work / "mapped-direct.so"):
+            raise ValueError(f"{profile.name} RELRO to readable segment differs from independent LLD")
+        shutil.copy2(work / "updated.so", dest / "section-mapped.so")
 
 
 def build(args, q, profiles):
@@ -99,7 +108,8 @@ def build(args, q, profiles):
                 q.check_export_write_pages(profile, source, update, args.neverd, work / "write-pages")
                 collect_data_client(q, args, profile, source, update, work / "write-pages", dest / "data")
                 collect_half_clients(q, args, source, update, work / "write-pages/export-halves", dest / "halves")
-                collect_read_client(q, args, profile, source, update, work / "read-access", dest / "reads")
+                collect_read_client(q, args, profile, source, update, work / "read-access", dest / "reads", "mapped")
+                collect_read_client(q, args, profile, source, update, work / "relro-read", dest / "relro-reads", "covered")
                 q.build_version_consumer(profile, source, args.sysroots, work)
                 shutil.copy2(work / "consumer", dest / "consumer")
                 shutil.copytree(work / "guest", dest / "guest")
@@ -164,14 +174,16 @@ def execute_data_client(q, profile, work, libdir, loader):
                     q.run_version_consumer(profile, library, status, guest, "libdual.so.1", byte, str(page))
                     offsets[f"{side}/{mode}/{offset}"] = dict(exit=status, byte=offset, page=page, image=sha(library),
                                                               consumer=sha(app), bindings=["lazy", "now"])
-        shutil.copy2(work / "reads" / "consumer", app)
-        app.chmod(app.stat().st_mode | 0o111)
         reads = {}
-        for mode in DATA_MODES:
-            library = work / "reads" / (mode + ".so")
-            expected = 6 if mode == "original" else 10
-            q.run_version_consumer(profile, library, expected, guest)
-            reads[mode] = dict(exit=expected, image=sha(library), consumer=sha(app), bindings=["lazy", "now"])
+        for group, modes in READ_MODES.items():
+            shutil.copy2(work / group / "consumer", app)
+            app.chmod(app.stat().st_mode | 0o111)
+            for mode in modes:
+                library = work / group / (mode + ".so")
+                expected = 6 if mode == "original" else 10
+                q.run_version_consumer(profile, library, expected, guest)
+                reads[f"{group}/{mode}"] = dict(exit=expected, image=sha(library), consumer=sha(app),
+                                                bindings=["lazy", "now"])
     return results, offsets, reads
 
 
@@ -198,7 +210,8 @@ def execute(args, q, profiles):
             required = {"consumer", "guest/" + libdir + "/libc.so.6", "guest/" + libdir + "/" + loader,
                         *(mode + ".so" for mode in MODES), "data/consumer",
                         *("data/" + mode + ".so" for mode in DATA_MODES),
-                        "reads/consumer", *("reads/" + mode + ".so" for mode in DATA_MODES),
+                        *(f"{group}/consumer" for group in READ_MODES),
+                        *(f"{group}/{mode}.so" for group, modes in READ_MODES.items() for mode in modes),
                         *(f"halves/{side}-{mode}.so" for side in ("left", "right") for mode in DATA_MODES)}
             if set(signatures) != required or any(sha(work / name) != digest for name, digest in signatures.items()):
                 raise ValueError(f"{host} {key} execution inputs differ from the native build")
@@ -225,10 +238,10 @@ def execute(args, q, profiles):
     if 2 * len(half_report) != 1728:
         raise ValueError("incomplete split-object execution coverage")
     save(args.output / "export-halves-execution.json", dict(source=PRODUCT, executions=1728, results=half_report))
-    if 2 * len(read_report) != 432:
+    if 2 * len(read_report) != 1008:
         raise ValueError("incomplete read-only export execution coverage")
-    save(args.output / "export-reads-execution.json", dict(source=PRODUCT, executions=432, results=read_report))
-    print("All 432 read-only export executions passed")
+    save(args.output / "export-reads-execution.json", dict(source=PRODUCT, executions=1008, results=read_report))
+    print("All 1,008 read-only export executions passed")
     print("All 576 executions of the three hosts' versioned TLS products passed")
     print("All 864 exported-data and 1,728 split-object executions passed")
 
