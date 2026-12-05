@@ -7268,8 +7268,8 @@ Listing::FunctionWindowStatus
 Listing::functionWindow(const FunctionWindowRequest &request,
                         FunctionWindow &window, const QueryControl &control) {
   auto &d = *impl_;
-  // A catalog the index can hold keeps the cached functionRows() path,
-  // including its disk cache, which is only read before the listing is built.
+  // Before discovery or the first listing, functionRows() can read a saved
+  // table without building the index.
   const auto counted = neverd_func_count(d.session);
   if (!d.built && !d.discovered && counted >= 0 &&
       static_cast<std::size_t>(counted) <=
@@ -7277,13 +7277,18 @@ Listing::functionWindow(const FunctionWindowRequest &request,
     return FunctionWindowStatus::FitsIndex;
   d.build();
   const auto &listed = d.listedFunctions;
-  if (listed.size() <= ::neverd::limits::worker::kEngineMaxFunctionRows)
+  // The resident index already has every entry in address order. Demangle
+  // and publish just the requested rows, even when the full table would fit.
+  const bool addressWindow =
+      request.filter.empty() &&
+      (request.sort.empty() || request.sort == "address");
+  if (!addressWindow &&
+      listed.size() <= ::neverd::limits::worker::kEngineMaxFunctionRows)
     return FunctionWindowStatus::FitsIndex;
-  const bool addressOrder = request.sort.empty() || request.sort == "address";
   if (request.hasSeek && (!request.limit || request.hasFrom))
     throw Error("invalid_request",
                 "Address selection requires a positive limit and no cursor");
-  if (!request.filter.empty() || !addressOrder) {
+  if (!addressWindow) {
     const CatalogQueryKey key{d.generation, std::string(request.filter),
                               std::string(request.sort), request.descending};
     if (d.functionWindowKey != key) {

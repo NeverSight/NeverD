@@ -15,6 +15,7 @@
 #include "neverd/Limits.h"
 #include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/FastDecompile.h"
+#include "neverd/fast/Limits.h"
 
 #include "llvm/Support/Error.h"
 #include "llvm/Support/JSON.h"
@@ -116,7 +117,7 @@ const char *neverd_fast_decompile_function(neverd_session_t Sess,
 
 const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
                                       va_t Entry, size_t Offset, size_t Limit,
-                                      bool Local) {
+                                      bool Local, bool Bounded) {
   llvm::json::Object Result;
   Result["schema_version"] = 1;
   Result["address"] = vaHex(Entry);
@@ -150,26 +151,63 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   }
   if (!S.FastView) {
     auto View = std::make_shared<FastFunctionsView>();
-    const auto Settings = bytecodeOptions(S);
     View->Only = Only;
     View->Revision = S.FunctionListRevision;
     View->Listed = listedFunctions(S);
-    if (llvm::Error Failure =
-            Local ? fast::fastDecompileFunction(S.Img, View->Listed, Entry,
-                                                View->Output, nullptr,
-                                                Settings ? &*Settings : nullptr)
-                  : fast::fastDecompileFunctions(
-                        S.Img, View->Listed, View->Output, nullptr,
-                        Settings ? &*Settings : nullptr)) {
-      S.setError(llvm::toString(std::move(Failure)));
-      return nullptr;
-    }
-    for (size_t I = 0; I < View->Output.Functions.size(); ++I)
-      View->ByEntry.try_emplace(View->Output.Functions[I].Entry, I);
-    View->LineStarts.resize(View->Output.Functions.size());
     S.FastView = std::move(View);
   }
   FastFunctionsView &View = *S.FastView;
+  if (!View.Complete && !View.ByEntry.count(Entry)) {
+    if (!Local && View.Listed.size() > 1 &&
+        (Bounded ||
+         View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
+      auto Single = fast::fastDecompileViewFunction(S.Img, View.Listed, Entry);
+      if (!Single) {
+        S.setError(llvm::toString(Single.takeError()));
+        return nullptr;
+      }
+      if (*Single) {
+        auto &Pages = View.Output.Functions;
+        if (Pages.size() == fast::limits::kMaxIndependentViewFunctions) {
+          const size_t I = View.NextPage;
+          View.NextPage = (I + 1) % Pages.size();
+          View.ByEntry.erase(Pages[I].Entry);
+          View.ByEntry.try_emplace(Entry, I);
+          Pages[I] = std::move(**Single);
+          View.LineStarts[I].clear();
+        } else {
+          View.ByEntry.try_emplace(Entry, Pages.size());
+          Pages.push_back(std::move(**Single));
+          View.LineStarts.emplace_back();
+        }
+      }
+    }
+    if (!View.ByEntry.count(Entry)) {
+      if (Bounded) {
+        Result["mapping_status"] = "needs_full_fast_analysis";
+        return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
+      }
+      const auto Settings = bytecodeOptions(S);
+      fast::FastDecompileOutput Output;
+      if (llvm::Error Failure =
+              Local ? fast::fastDecompileFunction(
+                          S.Img, View.Listed, Entry, Output, nullptr,
+                          Settings ? &*Settings : nullptr)
+                    : fast::fastDecompileFunctions(
+                          S.Img, View.Listed, Output, nullptr,
+                          Settings ? &*Settings : nullptr)) {
+        S.setError(llvm::toString(std::move(Failure)));
+        return nullptr;
+      }
+      View.Output = std::move(Output);
+      View.ByEntry.clear();
+      View.LineStarts.clear();
+      for (size_t I = 0; I < View.Output.Functions.size(); ++I)
+        View.ByEntry.try_emplace(View.Output.Functions[I].Entry, I);
+      View.LineStarts.resize(View.Output.Functions.size());
+      View.Complete = true;
+    }
+  }
   const auto Found = View.ByEntry.find(Entry);
   if (Found == View.ByEntry.end()) {
     S.setError("no listed function starts at this address");

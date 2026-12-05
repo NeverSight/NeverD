@@ -949,9 +949,8 @@ int neverd_prepare_function_view(neverd_session_t Sess, neverd_va_t FuncEntry,
   const llvm::StringRef Stage = Representation ? Representation : "";
   if (Stage == "call_sites")
     return prepareOriginalCalls(Sess, FuncEntry);
-  // The fast view reads every function in one run of its own when a page
-  // of it is first asked for: nothing to prepare.
-  if (Stage == "fast" || Stage == "fast-local")
+  // The fast reader owns its interprocedural facts and page preparation.
+  if (Stage == "fast" || Stage == "fast-local" || Stage == "fast-bounded")
     return 1;
   if (Stage != "cfg" && Stage != "low" && Stage != "med" && Stage != "high" &&
       Stage != "llvm" && Stage != "llvmc" && Stage != "source" &&
@@ -2484,9 +2483,10 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
     Result["representation"] = Stage;
     Result["rows"] = llvm::json::Array();
     // The fast route's text needs no analysis of the function.
-    if (Stage == "fast" || Stage == "fast-local")
+    if (Stage == "fast" || Stage == "fast-local" || Stage == "fast-bounded")
       return fastViewPage(*S, Sess, FuncEntry, static_cast<size_t>(Offset),
-                          Limit, Stage == "fast-local");
+                          Limit, Stage == "fast-local",
+                          Stage == "fast-bounded");
     // A missing prototype can itself prevent either C view from being built.
     // Expose the original occurrence from LowIR so that it can be typed.
     if (Stage == "call_sites") {

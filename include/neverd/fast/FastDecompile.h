@@ -106,6 +106,19 @@ fastDecompileFunction(const BinaryImage &Image,
                       va_t Entry, FastDecompileOutput &Output,
                       FastDecompileStats *Stats = nullptr);
 
+/// Give the whole-image text and instruction map when this body alone proves
+/// them. An empty optional asks the viewer to read the whole program.
+llvm::Expected<std::optional<FastFunctionText>>
+fastDecompileIndependentFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry);
+
+/// Give an exact view page when the requested function and its bounded
+/// callee dependencies suffice. Otherwise the caller needs a whole-image read.
+llvm::Expected<std::optional<FastFunctionText>> fastDecompileViewFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry);
+
 } // namespace fast
 } // namespace neverd
 

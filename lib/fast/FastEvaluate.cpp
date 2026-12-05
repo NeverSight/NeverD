@@ -13,6 +13,7 @@
 #include "FastEvaluate.h"
 
 #include "FastImageBytes.h"
+#include "FastImageNames.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 
 #include "neverd/fast/Limits.h"
@@ -682,7 +683,7 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
   if (TableImage && Space == 0 && Size == TableImage->getPointerSize())
     if (const std::optional<uint64_t> At = Values.asConstant(Address);
         At && *At >= TableBegin && *At - TableBegin <= TableEnd - TableBegin &&
-        TableEnd - *At >= Size && !(ImportSlots && ImportSlots->count(*At)))
+        TableEnd - *At >= Size && !(ImportSlots && ImportSlots->importAt(*At)))
       if (const std::optional<uint64_t> Bits =
               unrelocatedBytes(*TableImage, {}, *At, Size, false,
                                /*Writable=*/true))
@@ -1314,7 +1315,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             const va_t Slot =
                 (*At + Displacement) &
                 llvm::maskTrailingOnes<uint64_t>(Registers.AddressBytes * 8);
-            if (ImportSlots->count(Slot))
+            if (ImportSlots->importAt(Slot))
               Through = Slot;
           }
         }
@@ -1358,7 +1359,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
               Read.Size == Registers.AddressBytes)
             if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
-                Slot && ImportSlots->count(*Slot)) {
+                Slot && ImportSlots->importAt(*Slot)) {
               S.A = NoValue;
               S.Target = *Slot;
               S.ThroughSlot = true;

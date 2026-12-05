@@ -2888,9 +2888,8 @@ void Engine::analyze() {
 }
 void Engine::prepareFunction(std::uint64_t address,
                              std::string_view representation) {
-  // The fast route reads every function in one run of its own when its
-  // view is first asked for: nothing of the function's analysis precedes
-  // it, and the summaries kept waiting for another view keep waiting.
+  // FAST owns its function facts. Preparing the full pipeline here would
+  // make even an independently rendered leaf wait for unrelated analysis.
   if (representation == "fast")
     return;
   // Kept renders do not answer this request.  A graph reads the function's
@@ -8676,8 +8675,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       // A client that applies what changed to the page it keeps asks for
       // that (page_delta).
       const bool deltas = etags && p.value("page_delta", false);
-      // The engine keeps the fast text of every function and pages it from
-      // there: no document of it is kept here.
+      // The SDK caches and pages FAST text.
       if (representation != "fast")
         if (auto named = namedViewPage(entry, representation, offset, limit,
                                        wholeDocumentLimit, options,
@@ -8693,13 +8691,22 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       if (const auto view = irViewFunction()) {
         const bool fastLocal =
             representation == "fast" && p.value("function_only", false);
-        auto result =
-            backendJson(view(session_, entry,
-                             fastLocal ? "fast-local" : representation.c_str(),
-                             offset, limit),
-                        true);
+        const bool boundedFast =
+            representation == "fast" && p.value("bounded_fast", false);
+        const char *stage = boundedFast ? "fast-bounded"
+                            : fastLocal ? "fast-local"
+                                        : representation.c_str();
+        const char *raw = view(session_, entry, stage, offset, limit);
+        if (!raw && boundedFast)
+          throw Error("needs_full_fast_analysis",
+                      "This engine needs its ordinary FAST reader");
+        auto result = backendJson(raw, true);
         mappingStatus =
             result.value("mapping_status", std::string("unavailable"));
+        if (boundedFast && (mappingStatus == "needs_full_fast_analysis" ||
+                            mappingStatus == "unsupported_representation"))
+          throw Error("needs_full_fast_analysis",
+                      "This FAST page needs the full analysis worker");
         if (result.contains("reason") && result["reason"].is_string())
           reason = result["reason"].get<std::string>();
         if (result.contains("text")) {

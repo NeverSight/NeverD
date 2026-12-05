@@ -150,6 +150,12 @@ std::optional<va_t> readImmutablePE32JumpTableTarget(const BinaryImage &Image,
                                                      va_t Address, size_t &Work,
                                                      size_t Limit);
 
+/// Read a PE32+ DIR64 jump-table slot. Both storage and target instructions
+/// must be immutable. A case may lie inside a function, so this read does
+/// not authenticate a callable entry. The caller proves the dispatch bounds.
+std::optional<va_t> readImmutablePE64JumpTableTarget(const BinaryImage &Image,
+                                                     va_t Address);
+
 /// Prove one exact strong, zero-addend import slot has unique immutable
 /// file-backed storage and no competing fixups. This authenticates the slot,
 /// not a runtime object layout, provider export, or permission to copy bytes.

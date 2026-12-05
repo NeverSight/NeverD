@@ -343,7 +343,7 @@ private:
                     std::optional<QJsonObject> options, bool here,
                     bool refresh = false);
   void request(int offset, quint64 serial, bool refresh = false,
-               bool allowWholeSource = true);
+               bool allowWholeSource = true, bool tryBoundedFast = true);
   /// Takes a page of the text being read, at \p offset: the offset of the
   /// page to take next, or none once the text is whole or cannot be.
   std::optional<int> takePage(const QJsonObject &payload, int offset);
@@ -529,6 +529,7 @@ private:
   QJsonObject sourceOptions_, renderedOptions_;
   QJsonObject RecoveryReport, RecoveryOptions;
   quint64 serial_ = 0;
+  quint64 boundedFastRead_ = 0;
   quint64 DocumentVersion = 0;
   bool inComment_ = false, loading_ = false, foldAfterLoad_ = false;
   bool complete_ = false;

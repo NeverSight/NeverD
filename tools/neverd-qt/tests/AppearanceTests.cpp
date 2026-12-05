@@ -1048,7 +1048,7 @@ private slots:
     QVERIFY(at(QPoint(second.left(), middle)) != outline);
   }
 
-  void functionsSelectionUsesItsOwnFill() {
+  void functionsSelectionUsesMenuFill() {
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
@@ -1076,10 +1076,8 @@ private slots:
     const QColor functions = fillOf(QStringLiteral("functionsList"));
     QCOMPARE(fillOf(QStringLiteral("focusFunctionsList")), functions);
     QCOMPARE(ordinary, theme.chrome(QStringLiteral("ListSelection")));
-    QVERIFY(luminance(functions) > luminance(ordinary));
-    QVERIFY(luminance(functions) <
-            luminance(theme.chrome(QStringLiteral("CommandPaletteSelection"))));
-    QVERIFY(contrast(theme.chrome(QStringLiteral("ListSelectionText")),
+    QCOMPARE(functions, theme.chrome(QStringLiteral("MenuSelection")));
+    QVERIFY(contrast(theme.chrome(QStringLiteral("MenuSelectionText")),
                      functions) >= 4.5);
   }
 

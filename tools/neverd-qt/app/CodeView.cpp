@@ -685,6 +685,8 @@ void CodeText::cancel(bool finishRunning) {
   // Cancelling hidden-pane work leaves the displayed document and its exact
   // instruction selection intact. A replacement document clears it below.
   statusNote_.clear();
+  if (boundedFastRead_)
+    session_.queries().unsubscribe(std::exchange(boundedFastRead_, 0));
   session_.cancelAnalysisReads(this, finishRunning);
   if (loading_) {
     sourceOptions_ = renderedOptions_;
@@ -1035,7 +1037,7 @@ void CodeText::makeReadyFor(Address address, const QString &name, int most) {
 }
 
 void CodeText::request(int offset, quint64 serial, bool refresh,
-                       bool allowWholeSource) {
+                       bool allowWholeSource, bool tryBoundedFast) {
   if (!function_)
     return;
   QJsonObject payload{{"address", hexAddress(*function_)},
@@ -1052,23 +1054,37 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
         ::neverd::limits::gui::kCodeViewWholeSourceLines;
   if (refresh)
     payload["refresh"] = true;
-  session_.read(
+  const bool boundedFast = tryBoundedFast && !refresh &&
+                           representation_ == CodeView::fastRepresentation() &&
+                           session_.reportsBoundedFastView();
+  if (boundedFast)
+    payload["bounded_fast"] = true;
+  const auto read = session_.read(
       QStringLiteral("decompile"), payload, this,
-      [this, offset, serial](const QJsonObject &payload) {
+      [this, offset, serial, boundedFast](const QJsonObject &payload) {
         if (serial != serial_)
           return;
+        if (boundedFast)
+          boundedFastRead_ = 0;
         if (const auto next = takePage(payload, offset))
-          request(*next, serial);
+          request(*next, serial, false, true, boundedFast);
       },
-      [this, offset, serial, refresh, wholeSource](const QString &code,
-                                                   const QString &message) {
+      [this, offset, serial, refresh, wholeSource,
+       boundedFast](const QString &code, const QString &message) {
         if (serial != serial_)
           return;
+        if (boundedFast) {
+          boundedFastRead_ = 0;
+          if (code == QLatin1String("needs_full_fast_analysis")) {
+            request(offset, serial, refresh, wholeSource, false);
+            return;
+          }
+        }
         if (code == QLatin1String("budget_exceeded") &&
             (wholeSource ||
              pageLines_ > ::neverd::limits::gui::kCodeViewPageLines)) {
           pageLines_ = ::neverd::limits::gui::kCodeViewPageLines;
-          request(offset, serial, refresh, false);
+          request(offset, serial, refresh, false, boundedFast);
           return;
         }
         // Fast pseudocode that cannot be had gives way to another view of
@@ -1124,7 +1140,11 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
         updateRange();
         updateView();
         emit statusChanged();
-      });
+      },
+      boundedFast ? QueryService::QuerySpec::Visible
+                  : QueryService::QuerySpec::Normal);
+  if (boundedFast)
+    boundedFastRead_ = read;
 }
 
 std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {

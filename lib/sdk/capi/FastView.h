@@ -33,10 +33,12 @@ namespace sdk {
 
 struct Session;
 
-/// The fast route's text of every function a session lists, read in one
-/// run: the route reads the whole image before it writes any function.
+/// Cached pseudocode for the selected route and function inventory.
 struct FastFunctionsView {
+  /// Set for an explicitly local view. Its output can use fewer facts.
   std::optional<va_t> Only;
+  /// Every function in the requested scope has been read.
+  bool Complete = false;
   /// Session::FunctionListRevision it was last found current at. The
   /// revision also moves where nothing the route reads changes, such as a
   /// function's extent: the functions it was read for are then compared.
@@ -44,6 +46,8 @@ struct FastFunctionsView {
   /// The entries and names it was read for.
   std::vector<std::pair<va_t, std::string>> Listed;
   fast::FastDecompileOutput Output;
+  /// Oldest independently prepared page when the foreground cache is full.
+  size_t NextPage = 0;
   /// By entry, the function's place in Output.Functions.
   llvm::DenseMap<va_t, size_t> ByEntry;
   /// By function, where each line of its text starts, made when a page of
@@ -55,7 +59,7 @@ struct FastFunctionsView {
 /// \p Offset, at most \p Limit lines, as neverd_ir_view_json() returns it;
 /// null with the session's error.
 const char *fastViewPage(Session &S, neverd_session_t Handle, va_t Entry,
-                         size_t Offset, size_t Limit, bool Local);
+                         size_t Offset, size_t Limit, bool Local, bool Bounded);
 
 } // namespace sdk
 } // namespace neverd

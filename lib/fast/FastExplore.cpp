@@ -265,6 +265,8 @@ bool FunctionExplorer::neverReturnsFrom(va_t Target, bool BoundModuleImport) {
   // evaluator proves it at this call, the walk must keep the fallthrough.
   if (!BoundModuleImport && descriptorImportTOC(Image, Target))
     return false;
+  if (NoReturnReads)
+    NoReturnReads->insert(Target);
   const auto [Answer, New] = NoReturnTargets.try_emplace(Target, false);
   if (New)
     Answer->second = NoReturn.contains(Image, Target) ||
@@ -425,6 +427,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           return Refuse("paths reach " + hex(Cur) +
                         " in different instruction modes");
         break;
+      }
+      if (InstructionBudget) {
+        if (!*InstructionBudget)
+          return Refuse("the foreground FAST instruction budget was reached");
+        --*InstructionBudget;
       }
       if (Instructions.size() >= limits::kMaxFunctionInstructions)
         return Refuse("more than " +

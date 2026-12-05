@@ -16,8 +16,10 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/Limits.h"
 #include "neverd/support/Parallel.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -186,6 +188,134 @@ std::vector<std::pair<va_t, std::string>> fixtureFunctions() {
 
 std::string decompile() {
   return fasttest::decompile(fixtureImage(), fixtureFunctions());
+}
+
+TEST(FastAArch64, ExactViewFollowsCalleesAndPreservesInstructionMaps) {
+  auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  for (BinaryFormat Format :
+       {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {
+    fasttest::setFormat(Image, Format);
+    fast::FastDecompileOutput Whole;
+    auto Error = fast::fastDecompileFunctions(Image, Listed, Whole);
+    ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+    for (const auto &Function : Whole.Functions) {
+      auto Page =
+          fast::fastDecompileViewFunction(Image, Listed, Function.Entry);
+      ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+      if (Function.Entry == Keeps || Function.Entry == Make ||
+          Function.Entry == AddOne)
+        ASSERT_TRUE(Page->has_value()) << Function.Text;
+      if (*Page) {
+        EXPECT_EQ((**Page).Text, Function.Text);
+        EXPECT_EQ((**Page).Lines, Function.Lines);
+        EXPECT_EQ((**Page).Instructions, Function.Instructions);
+        EXPECT_EQ((**Page).LeftOut, Function.LeftOut);
+      }
+    }
+    std::reverse(Listed.begin(), Listed.end());
+  }
+}
+
+TEST(FastAArch64, ExactViewLeavesCallerInferredVoidToTheWholeImage) {
+  auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  const va_t Callee = 0x405000;
+  // Returns with x0 unchanged. A caller ignores it and returns its own value.
+  const uint8_t Code[] = {0xc0, 0x03, 0x5f, 0xd6, 0xff, 0xff, 0xff, 0x97,
+                          0xe0, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6};
+  fasttest::mapBytes(Image, ".more", Callee,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  Listed.emplace_back(Callee, "ignored");
+  Listed.emplace_back(Callee + 4, "sets_result");
+  auto Page = fast::fastDecompileViewFunction(Image, Listed, Callee);
+  ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+  EXPECT_FALSE(Page->has_value());
+  EXPECT_NE(functionText(fasttest::decompile(Image, Listed), "ignored")
+                .find("return;"),
+            std::string::npos);
+}
+
+TEST(FastAArch64, ExactViewUsesTheTransitiveCalleeArgumentShape) {
+  auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  const va_t Top = 0x405000;
+  // Set an unused third argument, then jump through a wrapper to a function
+  // that reads two arguments. Only the callee establishes what the call takes.
+  const uint8_t Code[] = {0x22, 0x01, 0x80, 0x52, 0x01, 0x00, 0x00,
+                          0x14, 0x01, 0x00, 0x00, 0x14, 0x00, 0x00,
+                          0x01, 0x0b, 0xc0, 0x03, 0x5f, 0xd6};
+  fasttest::mapBytes(Image, ".wrapper", Top,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  Listed.emplace_back(Top, "top");
+  Listed.emplace_back(Top + 8, "middle");
+  Listed.emplace_back(Top + 12, "sum");
+  Image.Entry = Top;
+  auto Page = fast::fastDecompileViewFunction(Image, Listed, Top);
+  ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+  ASSERT_TRUE(Page->has_value());
+  fast::FastDecompileOutput Local, Whole;
+  auto Error = fast::fastDecompileFunction(Image, Listed, Top, Local);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  Error = fast::fastDecompileFunctions(Image, Listed, Whole);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  const auto &Reference = Whole.Functions[Whole.Functions.size() - 3];
+  EXPECT_NE(Reference.Text.find("middle(x0, x1)"), std::string::npos)
+      << Reference.Text;
+  EXPECT_NE(Local.Functions.front().Text, Reference.Text);
+  EXPECT_EQ((**Page).Text, Reference.Text);
+  EXPECT_EQ((**Page).Instructions, Reference.Instructions);
+}
+
+TEST(FastAArch64, TwoThunksThroughOneSlotDoNotDeclareImportArguments) {
+  auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  // adrp x16, 0x403000; ldr x16, [x16, #16]; br x16. Two aliases of
+  // an unknown import cannot supply an argument count for each other.
+  const va_t Top = 0x405000, Slot = 0x403010;
+  const uint8_t Code[] = {
+      0x10, 0x00, 0x80, 0x52, 0xe0, 0x00, 0x80, 0x52, 0x21, 0x01, 0x80, 0x52,
+      0xf0, 0xff, 0xff, 0xd0, 0x10, 0x0a, 0x40, 0xf9, 0x00, 0x02, 0x1f, 0xd6,
+      0xf0, 0xff, 0xff, 0xd0, 0x10, 0x0a, 0x40, 0xf9, 0x00, 0x02, 0x1f, 0xd6,
+      0xf0, 0xff, 0xff, 0xd0, 0x10, 0x0a, 0x40, 0xf9, 0x00, 0x02, 0x1f, 0xd6};
+  fasttest::mapBytes(Image, ".stubs", Top,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::bindImport(Image, "opaque_import", Slot);
+  Image.Entry = Top;
+  Listed.emplace_back(Top, "caller");
+  Listed.emplace_back(Top + 24, "opaque_import");
+  Listed.emplace_back(Top + 36, "alias");
+  const std::string Whole = fasttest::decompile(Image, Listed);
+  EXPECT_NE(functionText(Whole, "caller").find("opaque_import(7, 9)"),
+            std::string::npos)
+      << Whole;
+  auto Page = fast::fastDecompileViewFunction(Image, Listed, Top);
+  ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+  ASSERT_TRUE(Page->has_value());
+  EXPECT_NE(Whole.find((**Page).Text), std::string::npos);
+}
+
+TEST(FastAArch64, DeepTailChainYieldsToWholeProgramAnalysis) {
+  auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  const va_t Top = 0x405000;
+  std::vector<uint8_t> Chain;
+  for (size_t I = 0; I < fast::limits::kMaxViewDependencies; ++I) {
+    Listed.emplace_back(Top + Chain.size(), "tail_" + std::to_string(I));
+    Chain.insert(Chain.end(), {0x01, 0x00, 0x00, 0x14}); // b .+4
+  }
+  Listed.emplace_back(Top + Chain.size(), "last");
+  Chain.insert(Chain.end(), {0xc0, 0x03, 0x5f, 0xd6}); // ret
+  fasttest::mapBytes(Image, ".chain", Top,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Chain.data(), Chain.data() + Chain.size());
+  Image.Entry = Top;
+  auto Page = fast::fastDecompileViewFunction(Image, Listed, Top);
+  ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+  EXPECT_FALSE(Page->has_value());
 }
 
 TEST(FastAArch64, ReturnsThroughTheLinkRegister) {

@@ -1,0 +1,61 @@
+//===- FastImageNames.h - Fast image names --------------------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Names and immutable image metadata shared by the fast route.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_FAST_FASTIMAGENAMES_H
+#define NEVERD_LIB_FAST_FASTIMAGENAMES_H
+
+#include "neverd/Common.h"
+
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace neverd::fast {
+
+/// The names an image gives addresses. Built once, read by every worker.
+struct ImageNames {
+  /// Function entries.
+  llvm::DenseMap<va_t, std::string> Functions;
+  /// Import slots and the stubs that jump through them.
+  llvm::DenseMap<va_t, std::string> Imports;
+  /// A listed body may prove to be an import thunk in the first pass.
+  /// A slice that tests such an address for an import needs that body.
+  llvm::DenseSet<va_t> *ImportReads = nullptr;
+  const std::string *importAt(va_t Address) const {
+    if (ImportReads)
+      ImportReads->insert(Address);
+    const auto Found = Imports.find(Address);
+    return Found == Imports.end() ? nullptr : &Found->second;
+  }
+  /// The stubs of imports, ascending: a jump to one leaves the function
+  /// whether or not the stub is one of the functions written.
+  std::vector<va_t> ImportStubs;
+  /// Whether the route reads a jump table's entries itself, because the
+  /// loader's reads of immutable memory do not take the image's machine;
+  /// and every address the loader writes at when it relocates the image,
+  /// ascending.
+  bool ReadsOwnTables = false;
+  std::vector<va_t> RelocatedAt;
+  /// For an ELF image, whose RelocatedAt is always there: what
+  /// relativeAddresses() gives for it, by which a jump table of addresses
+  /// is read.
+  std::vector<va_t> RelativeAt;
+  /// The address of its module every function starts with in the register
+  /// the convention keeps for it, where the image has one such address.
+  std::optional<va_t> SharedModule;
+};
+
+} // namespace neverd::fast
+
+#endif // NEVERD_LIB_FAST_FASTIMAGENAMES_H

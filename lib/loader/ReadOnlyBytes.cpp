@@ -377,18 +377,23 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
       TouchesOperands(Image.DataAddressRelocOperands) ||
       TouchesOperands(Image.CodeAddressRelocOperands))
     return true;
-  return !visitVectorFixups(
+  bool SawExact = false;
+  const bool Compatible = visitVectorFixups(
       Image,
       [&](const read_only_detail::PE32CodeFixup &Fixup) {
         if (!overlaps(Address, Extent, Fixup.Address, Fixup.Width))
           return true;
-        return Fixup.Type == read_only_detail::PE32CodeFixup::Kind::Base &&
-               ExactPEPointer && Fixup.Address == Address &&
-               Fixup.Width == PointerWidth &&
-               (Fixup.BaseType == llvm::COFF::IMAGE_REL_BASED_HIGHLOW ||
-                Fixup.BaseType == llvm::COFF::IMAGE_REL_BASED_DIR64);
+        if (!ExactPEPointer || SawExact ||
+            Fixup.Type != read_only_detail::PE32CodeFixup::Kind::Base ||
+            Fixup.Address != Address || Fixup.Width != PointerWidth ||
+            (Fixup.BaseType != llvm::COFF::IMAGE_REL_BASED_HIGHLOW &&
+             Fixup.BaseType != llvm::COFF::IMAGE_REL_BASED_DIR64))
+          return false;
+        SawExact = true;
+        return true;
       },
       ExceptionAddressRange{Address, Address + Extent});
+  return !Compatible || (ExactPEPointer && !SawExact);
 }
 
 std::optional<va_t> linkedELFReadOnlyDataOwner(const BinaryImage &Image,
@@ -960,16 +965,6 @@ std::optional<va_t> readImmutablePEPointerStorage(const BinaryImage &Image,
         Code ? Image.CodePtrRelocSlots : Image.DataPtrRelocSlots;
     if ((Width != 4 && Width != 8) || !Slots.count(Address))
       return std::nullopt;
-    const unsigned Type = Width == 8 ? llvm::COFF::IMAGE_REL_BASED_DIR64
-                                     : llvm::COFF::IMAGE_REL_BASED_HIGHLOW;
-    unsigned ExactRelocations = 0;
-    for (const auto &Relocation : Image.BaseRelocations)
-      if (Relocation.Address == Address) {
-        if (Relocation.Type != Type || ++ExactRelocations != 1)
-          return std::nullopt;
-      }
-    if (ExactRelocations != 1)
-      return std::nullopt;
     const auto *Bytes =
         mappedBytes(Image, Address, Width, true, ExecutableSlot);
     const auto Owner = Image.DataPtrRelocTargetOwners.find(Address);
@@ -985,6 +980,17 @@ std::optional<va_t> readImmutablePEPointerStorage(const BinaryImage &Image,
     return Target;
   }
   return std::nullopt;
+}
+
+std::optional<va_t> readPEJumpTableStorage(const BinaryImage &Image,
+                                           va_t Address) {
+  const auto Target = readImmutablePEPointerStorage(
+      Image, Address, true, Image.isCodeAddress(Address));
+  const unsigned InstructionBytes = Image.Arch == Arch::AArch64 ? 4 : 1;
+  if (!Target || *Target % InstructionBytes ||
+      !readImmutableCodeBytes(Image, *Target, InstructionBytes))
+    return std::nullopt;
+  return Target;
 }
 } // namespace
 
@@ -1024,10 +1030,14 @@ std::optional<va_t> readImmutablePE32JumpTableTarget(const BinaryImage &Image,
     }
   // Select the storage role without relaxing either reader's mapping/fixup
   // policy; the additional owner lookup is prepaid above.
-  const auto Target = readImmutablePEPointerStorage(
-      Image, Address, true, Image.isCodeAddress(Address));
-  return Target && readImmutableCodeBytes(Image, *Target, 1) ? Target
-                                                             : std::nullopt;
+  return readPEJumpTableStorage(Image, Address);
+}
+
+std::optional<va_t> readImmutablePE64JumpTableTarget(const BinaryImage &Image,
+                                                     va_t Address) {
+  if (Image.Bits != Bitness::Bits64 || !supportedPEImage(Image))
+    return std::nullopt;
+  return readPEJumpTableStorage(Image, Address);
 }
 
 std::optional<va_t> readImmutableImagePointer(const BinaryImage &Image,

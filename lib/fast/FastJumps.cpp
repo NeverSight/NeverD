@@ -430,7 +430,10 @@ std::optional<uint64_t> Resolver::boundBySources(Value Index) {
   for (uint32_t Call : Calls) {
     if (!Facts)
       return std::nullopt;
-    const auto Known = Facts->ResultBounds.find(Body.Statements[Call].Target);
+    const va_t Target = Body.Statements[Call].Target;
+    if (Facts->Dependencies)
+      Facts->Dependencies->Functions.insert(Target);
+    const auto Known = Facts->ResultBounds.find(Target);
     if (Known == Facts->ResultBounds.end())
       return std::nullopt;
     Largest = std::max(Largest, Known->second);
@@ -663,7 +666,7 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
       return true;
     // A fixed slot: an import's, one the program can change, or one that
     // holds another function's address for good.
-    if (Names.Imports.count(*Slot) ||
+    if (Names.importAt(*Slot) ||
         !Image.readOnlyAfterRelocations(*Slot, Registers.AddressBytes))
       return true;
     const std::optional<va_t> Fixed =
@@ -724,7 +727,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       Jump.Why = "it jumps through a slot with its frame still in place";
       return;
     }
-    if (!Names.Imports.count(S.Target) &&
+    if (!Names.importAt(S.Target) &&
         Image.readOnlyAfterRelocations(S.Target, Registers.AddressBytes)) {
       const std::optional<va_t> Fixed =
           readImmutableImageCodePointer(Image, S.Target);
@@ -761,12 +764,13 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       const va_t At = Shape.Table + I * Shape.EntryBytes;
       std::optional<uint64_t> Target;
       if (Shape.Entries == JumpTableShape::Entry::Address) {
-        // The loader's readers: of an address of a function, and of a case
-        // within one, which only 32-bit PE images give a reader of their
-        // own for.
+        // PE DIR64 entries may name cases inside the current function.
+        // The ordinary code-pointer reader authenticates callable entries.
         size_t Work = 0;
-        if (const std::optional<va_t> Pointer =
-                readImmutableImageCodePointer(Image, At)) {
+        if (Image.Format == BinaryFormat::COFF && Registers.AddressBytes == 8) {
+          Target = readImmutablePE64JumpTableTarget(Image, At);
+        } else if (const std::optional<va_t> Pointer =
+                       readImmutableImageCodePointer(Image, At)) {
           Target = *Pointer;
         } else if (const std::optional<va_t> Case =
                        readImmutablePE32JumpTableTarget(
