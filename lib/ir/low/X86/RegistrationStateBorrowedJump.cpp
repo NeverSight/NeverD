@@ -37,10 +37,18 @@ bool RegistrationStateSolver::transferBorrowedJump(size_t I, Domain &After,
       (After.Callback && !validateSEHInvocationBlock(I)) ||
       !charge(Conditional->JumpResumes.size() + 1))
     return Refuse();
-  BorrowedJumpResume Resume{Op.Addr, Op.Seq, *Buffer.JumpCapture, Value};
-  const auto [It, New] =
-      Conditional->JumpResumes.emplace(std::make_pair(Op.Addr, Op.Seq), Resume);
-  if (!New && It->second != Resume)
+  auto [It, New] = Conditional->JumpResumes.try_emplace(
+      std::make_pair(Op.Addr, Op.Seq),
+      BorrowedJumpResume{Op.Addr, Op.Seq, *Buffer.JumpCapture, Value, {}});
+  auto &Resume = It->second;
+  if ((!New &&
+       (Resume.CaptureCall != *Buffer.JumpCapture || Resume.Value != Value)) ||
+      !charge(Resume.ObjectWords.size() + 1))
+    return Refuse();
+  const auto Invocation = std::make_pair(After.Activation.Entry.value_or(0),
+                                         After.Activation.OrdinaryCall);
+  auto [Words, First] = Resume.ObjectWords.try_emplace(Invocation);
+  if (!intersectBorrowedWords(After.Frame, First, Words->second))
     return Refuse();
   Facts.InvocationAtExit = true;
   return true;

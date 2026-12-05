@@ -20,6 +20,10 @@ bool hasNoReturnCallEffect(const LowFunc &Low, const LowBlock &Block,
                            size_t OpIndex,
                            const LowInstructionBoundary &Boundary);
 
+/// Drop a private ESP seed used only by the physical CALL to another
+/// checked finally, once SSA has bound both returning and nonlocal calls.
+void discardUnusedNestedFinallyStackRoots(MedFunc &Function);
+
 /// Classification and source-proved runtime coordinates for SSA live-ins.
 /// Ordinary module entries retain their independent calling convention.
 class RegistrationRoots {

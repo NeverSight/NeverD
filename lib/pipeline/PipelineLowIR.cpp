@@ -6062,8 +6062,8 @@ void Pipeline::buildLowIR(
     const PipelineOptions &Opts, DebugContext *Dbg, PipelineResult &Result) {
   const size_t Total = Candidates.size();
   std::vector<LowFunc> AllLow(Total);
-  const auto AnalysisCallbacks =
-      pipeline_detail::analysisCallbackEntries(Img, Opts);
+  const auto AnalysisSelection =
+      pipeline_detail::analysisRegistrationSelection(Img, Opts);
   // Detected candidates plus every confirmed function-symbol start. Selecting
   // bodies must not change their boundaries: one unwind range can cover
   // independently callable entries, including address-taken ones. CFGBuilder
@@ -6185,8 +6185,27 @@ void Pipeline::buildLowIR(
     LocalCFG.setX87CallGraphCache(X87Graphs);
     LocalCFG.setX87CallProofThreads(X87ProofThreads);
   };
+  const auto build = [&](CFGBuilder &Builder, Decoder &Dec, size_t I) {
+    const auto &[Entry, Name] = Candidates[I];
+    if (AnalysisSelection.SelectedCxxTries.count(Entry)) {
+      // Resolve selected catches using the same roots and continuation policy
+      // as this pass, with tentative stack and control-flow recovery disabled.
+      Builder.setAnalysisRecoveryEnabled(false);
+      auto Machine = Builder.build(Img, Dec, Entry, Name);
+      Builder.setAnalysisRecoveryEnabled(true);
+      const auto &States = Machine.RegistrationStates;
+      // Runtime object access includes the frame lifetime, catch objects and
+      // callback states. The structurer also needs native call-frame effects.
+      if (!Machine.AnalysisOnly && Machine.hasCompleteLiftCoverage() &&
+          Machine.UnprovenReturnAddresses.empty() && States &&
+          States->RuntimeObjectAccessesComplete &&
+          States->CallFrameEffectsComplete && States->CxxContinuationsComplete)
+        return Machine;
+    }
+    return Builder.build(Img, Dec, Entry, Name);
+  };
   const auto finish = [&](size_t I) {
-    pipeline_detail::prepareAnalysisBody(Img, Opts, AnalysisCallbacks,
+    pipeline_detail::prepareAnalysisBody(Img, Opts, AnalysisSelection.Callbacks,
                                          AllLow[I]);
     trimFuncStorage(AllLow[I]);
   };
@@ -6215,9 +6234,7 @@ void Pipeline::buildLowIR(
         if (Deferred[I])
           continue;
       }
-      AllLow[I] = Cached ? std::move(*Cached)
-                         : LocalCFG.build(Img, LocalDec, Candidates[I].first,
-                                          Candidates[I].second);
+      AllLow[I] = Cached ? std::move(*Cached) : build(LocalCFG, LocalDec, I);
       finish(I);
     }
   });
@@ -6377,10 +6394,9 @@ void Pipeline::buildLowIR(
                 : &Continuations->second);
         LocalCFG.setPreviouslyPublishedJumpTableBranches(
             &EverPublishedJumpTableBranchHistory[I]);
-        AllLow[I] = LocalCFG.build(Img, LocalDec, Candidates[I].first,
-                                   Candidates[I].second);
-        pipeline_detail::prepareAnalysisBody(Img, Opts, AnalysisCallbacks,
-                                             AllLow[I]);
+        AllLow[I] = build(LocalCFG, LocalDec, I);
+        pipeline_detail::prepareAnalysisBody(
+            Img, Opts, AnalysisSelection.Callbacks, AllLow[I]);
         EverPublishedJumpTableBranchHistory[I].insert(
             AllLow[I].EverPublishedJumpTableBranchAddresses.begin(),
             AllLow[I].EverPublishedJumpTableBranchAddresses.end());

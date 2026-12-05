@@ -268,3 +268,108 @@ TEST(RegistrationBoundCallState, BorrowedObjectsCannotExposeAdministration) {
       }
     }
 }
+
+TEST(RegistrationBoundCallState, BorrowsFollowTheirOwnReturnEdge) {
+  for (bool KnownDuringUnwind : {true, false}) {
+    SCOPED_TRACE(KnownDuringUnwind);
+    auto F = makeJumpFrame();
+    F.Blocks.resize(9);
+    auto &Setup = F.Blocks[1];
+    const size_t First = Setup.Ops.size();
+    emitOp(Setup, 0x1088, NdOp::INT_ADD, NdVar::tmp(7, 4),
+           {NdVar::reg(x86reg::RBP, 4), NdVar::cst(uint32_t(-40), 4)});
+    emitOp(Setup, 0x1088, NdOp::STORE, {},
+           {NdVar::tmp(7, 4), NdVar::cst(9, 4)});
+    Setup.InstructionBoundaries.push_back({0x1088, 7, First, 2});
+    Setup.EndAddr = 0x108f;
+
+    // setjmp initially returns zero. A nonzero resumption observes the
+    // borrowed word at 0x1180; an ordinary child return observes it at 0x1190.
+    auto &Branch = F.Blocks[3];
+    Branch.Ops.back().Inputs[0] = NdVar::cst(0x1180, 8);
+    Branch.InstructionBoundaries.back().Immediate = 0x1180;
+    Branch.Succs = {4, 7};
+    const auto MakeCall = [&](unsigned Index, va_t Address, va_t Target,
+                              int Successor) {
+      auto &Block = F.Blocks[Index];
+      Block = {};
+      Block.Id = Index;
+      Block.StartAddr = Address;
+      Block.EndAddr = Address + 5;
+      Block.Succs = {Successor};
+      emitOp(Block, Address, NdOp::CALL, NdVar::reg(x86reg::RAX, 4),
+             {NdVar::cst(Target, 4)});
+      Block.InstructionBoundaries = {{Address, 5, 0, 1}};
+      auto &Call = Block.InstructionBoundaries.front();
+      Call.Control = LowInstructionControl::Call;
+      Call.ControlFlags = LowInstructionControlFlag::Call;
+      Call.Immediate = Target;
+    };
+    MakeCall(4, 0x110f, 0x3200, 8);
+    MakeCall(7, 0x1180, 0x3400, 5);
+    MakeCall(8, 0x1190, 0x3500, 5);
+    SEHJumpRuntime Runtime;
+    Runtime.Capture = [](const LowOp &Op, const FrameState &Frame, bool,
+                         size_t &) -> std::optional<SEHJumpCapture> {
+      if (Op.Addr != 0x1100)
+        return std::nullopt;
+      SEHJumpCapture Capture;
+      Capture.Call = Op.Addr;
+      Capture.ReturnPC = 0x1105;
+      Capture.BufferOffset = -144;
+      Capture.StackOffset = -192;
+      Capture.UnwindTarget = 0x3300;
+      const unsigned Regs[] = {x86reg::RBP, x86reg::RBX, x86reg::RDI,
+                               x86reg::RSI};
+      for (size_t I = 0; I != std::size(Regs); ++I)
+        Capture.Nonvolatile[I] =
+            Frame.Registers[Regs[I] / x86reg::GeneralRegStride];
+      return Capture;
+    };
+    std::set<std::optional<uint32_t>> Ordinary, Resumed;
+    BoundCalleeProver Prove = [&](const LowOp &Op, const FrameState &Frame,
+                                  size_t &,
+                                  const std::map<int32_t, SEHJumpCapture> &)
+        -> std::optional<BoundCalleeEffect> {
+      BoundCalleeEffect Effect;
+      auto &Call = Effect.NativeCall.emplace();
+      Call.Address = Op.Addr;
+      Call.OpSeq = Op.Seq;
+      Call.TargetVA = Op.Inputs[0].Offset;
+      Call.StackOffset =
+          *Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride].Offset;
+      if (Op.Addr == 0x110f) {
+        Call.Arguments = {{RegistrationSEHBoundArgument::Kind::Object, -40}};
+        Effect.Writes = {{-40, -36}};
+        Effect.NormalReturnWords = {{-40, 77}};
+        BorrowedJumpResume Jump{0x3240, 0, 0x1100, FrameValue::constant(1), {}};
+        Jump.ObjectWords[{0x3220, 0x3210}] = {{-40, 9}};
+        auto &Unwind = Jump.ObjectWords[{0x3220, 0}];
+        if (KnownDuringUnwind)
+          Unwind.emplace(-40, 9);
+        Effect.JumpResumes.push_back(std::move(Jump));
+      } else if (Op.Addr == 0x1180 || Op.Addr == 0x1190) {
+        auto &Seen = Op.Addr == 0x1180 ? Resumed : Ordinary;
+        Seen.insert(Frame.load(-40, 4).Constant);
+      } else {
+        return std::nullopt;
+      }
+      return Effect;
+    };
+    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, nullptr, nullptr,
+                                   nullptr, nullptr, &Prove, &Runtime);
+    const auto States = Solver.run();
+    EXPECT_TRUE(States.Complete);
+    ASSERT_EQ(States.SEHJumpResumptions.size(), 1u);
+    const std::set<std::optional<uint32_t>> Returned{77};
+    EXPECT_EQ(Ordinary, Returned);
+    ASSERT_FALSE(Resumed.empty());
+    EXPECT_FALSE(Resumed.contains(77));
+    if (KnownDuringUnwind) {
+      const std::set<std::optional<uint32_t>> BothOrigins{9};
+      EXPECT_EQ(Resumed, BothOrigins);
+    } else {
+      EXPECT_TRUE(Resumed.contains(std::nullopt));
+    }
+  }
+}

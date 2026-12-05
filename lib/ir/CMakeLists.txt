@@ -1,3 +1,13 @@
+add_neverd_component_library(NeverDTargetRegisters
+  TargetRegInfo.cpp
+  TargetRegInfoELFInteger.cpp
+  AArch64/TargetRegInfoAArch64.cpp
+  ARM/TargetRegInfoARM.cpp
+  MIPS/TargetRegInfoMIPS.cpp
+  X86/TargetRegInfoX86.cpp
+  LLVM_COMPONENTS Support
+)
+
 add_subdirectory(intrinsics)
 add_subdirectory(low)
 add_subdirectory(med)
@@ -26,18 +36,13 @@ add_neverd_component_library(NeverDIR
   low/SourceFrameBytes.cpp
   low/SourceImageBytes.cpp
   low/ImportCallee.cpp
-  TargetRegInfo.cpp
-  TargetRegInfoELFInteger.cpp
-  AArch64/TargetRegInfoAArch64.cpp
-  ARM/TargetRegInfoARM.cpp
-  MIPS/TargetRegInfoMIPS.cpp
-  X86/TargetRegInfoX86.cpp
 
   LINK_COMPONENTS
   IRHigh
   IRMed
   IRLow
   IRIntrinsics
+  TargetRegisters
 )
 
 # HighIRPrint calls NdType::str(), which is implemented by the aggregate
