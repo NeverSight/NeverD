@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: startup-preserved-data
-          revision: ecf02d97441d4bffd288f76526c4730cc81f8fdb
+        - label: initializer-table-effects
+          revision: bdd2086e66572bb53060791bc21b23812759301c
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -29,6 +29,55 @@ jobs:
     - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
       with:
         version: v0.16.0
+    - name: Record runner CPU and KVM address-width capabilities
+      run: |
+        mkdir -p evidence
+        uname -r > evidence/kernel.txt
+        lscpu --json > evidence/cpu.json
+        for setting in ept allow_smaller_maxphyaddr; do
+          path="/sys/module/kvm_intel/parameters/$setting"
+          if test -r "$path"; then cat "$path" > "evidence/$setting.txt"; fi
+        done
+        cat > "$RUNNER_TEMP/cpu-widths.c" <<'C'
+        #include <cpuid.h>
+        #include <errno.h>
+        #include <fcntl.h>
+        #include <linux/kvm.h>
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include <string.h>
+        #include <sys/ioctl.h>
+        #include <unistd.h>
+
+        int main(void) {
+          unsigned a, b, c, d;
+          if (__get_cpuid(0x80000008, &a, &b, &c, &d))
+            printf("host_80000008_eax=%08x\n", a);
+          int fd = open("/dev/kvm", O_RDONLY | O_CLOEXEC);
+          if (fd < 0) {
+            printf("open_kvm=%s\n", strerror(errno));
+            return 0;
+          }
+          printf("smaller_maxphyaddr_cap=%d\n",
+                 ioctl(fd, KVM_CHECK_EXTENSION, KVM_CAP_SMALLER_MAXPHYADDR));
+          const unsigned capacity = 512;
+          struct kvm_cpuid2 *table = calloc(1, sizeof(*table) +
+                                                capacity * sizeof(table->entries[0]));
+          if (!table) return 1;
+          table->nent = capacity;
+          if (ioctl(fd, KVM_GET_SUPPORTED_CPUID, table) == 0) {
+            for (unsigned i = 0; i < table->nent; ++i)
+              if (table->entries[i].function == 0x80000008 && table->entries[i].index == 0)
+                printf("supported_80000008_eax=%08x\n", table->entries[i].eax);
+          } else {
+            printf("supported_cpuid=%s\n", strerror(errno));
+          }
+          free(table);
+          close(fd);
+        }
+        C
+        cc -Wall -Wextra -Werror -O2 "$RUNNER_TEMP/cpu-widths.c" -o "$RUNNER_TEMP/cpu-widths"
+        "$RUNNER_TEMP/cpu-widths" | tee evidence/cpu-widths.txt
     - name: Initialize pinned compiler, decoder, signatures and binary corpus
       run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone signatures unittests/corpus
     - name: Fetch the exact compiler build for native registration reconstruction
