@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
+<!-- i18n-source: c07d85f5d1efed9369d15085a87cd1df2d11402f6d9dca8bac2ac9f15d66998b -->
 
 <div align="center">
 
@@ -177,7 +177,9 @@ cmake --build build --target check-neverd
 
 L’[ambiente desktop](gui.md) opzionale segue il layout e le scorciatoie dei classici disassemblatori interattivi, con viste di disassemblaggio, grafo, pseudocodice, IR, esadecimale ed elenchi, un tema in stile Visual Studio Code, 11 lingue dell’interfaccia e database di progetto `.nddb`. L’analisi viene eseguita in un processo worker separato che non dipende da Qt, quindi le build solo CLI restano indipendenti da Qt. Il [registro di validazione](gui-qualification.md) elenca i flussi di lavoro supportati e le verifiche di piattaforma ancora necessarie prima del rilascio.
 
-![Ambiente desktop di NeverD con tema scuro: elenco delle funzioni, disassemblato AArch64, pseudocodice e finestra Output](../assets/neverd-workbench.jpg)
+<p align="center">
+  <img src="../assets/neverd-workbench.jpg" width="720" alt="Ambiente desktop di NeverD con tema scuro: elenco delle funzioni, disassemblato AArch64, pseudocodice e finestra Output">
+</p>
 
 <!-- i18n-section: cli -->
 

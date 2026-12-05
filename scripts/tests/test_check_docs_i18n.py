@@ -674,10 +674,15 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
 
     def test_readme_markdown_image_target_must_exist(self) -> None:
         path = Path("docs/zh-CN/project.md")
-        original = path.read_text(encoding="utf-8")
-        self.assertIn("../assets/neverd-workbench.jpg", original)
-        text = original.replace("../assets/neverd-workbench.jpg", "../assets/missing-workbench.jpg")
+        text = path.read_text(encoding="utf-8") + "\n![Missing](../assets/missing-workbench.jpg)\n"
         self.assert_readme_rejected(path, text, "missing README link target")
+
+    def test_readme_workbench_screenshot_target_must_exist(self) -> None:
+        path = Path("docs/zh-CN/project.md")
+        original = path.read_text(encoding="utf-8")
+        self.assertIn('src="../assets/neverd-workbench.jpg"', original)
+        text = original.replace("../assets/neverd-workbench.jpg", "../assets/missing-workbench.jpg")
+        self.assert_readme_rejected(path, text, "missing README HTML asset")
 
     def test_readme_reference_link_target_must_exist(self) -> None:
         path = Path("docs/zh-CN/project.md")

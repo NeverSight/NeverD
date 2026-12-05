@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
+<!-- i18n-source: c07d85f5d1efed9369d15085a87cd1df2d11402f6d9dca8bac2ac9f15d66998b -->
 
 <div align="center">
 
@@ -177,7 +177,9 @@ cmake --build build --target check-neverd
 
 可选的[桌面工作台](gui.md)沿用经典交互式反汇编器的布局与快捷键，提供反汇编、图形、伪代码、IR、十六进制和列表视图，主题采用 Visual Studio Code 风格，支持 11 种界面语言和 `.nddb` 项目数据库。分析在独立且不依赖 Qt 的工作进程中运行，因此只构建 CLI 时不会引入 Qt 依赖。[验收记录](gui-qualification.md)列出了已支持的工作流，以及发布前仍需完成的平台验证。
 
-![NeverD 桌面工作台（深色主题）：函数列表、AArch64 反汇编、伪代码和输出窗口](../assets/neverd-workbench.jpg)
+<p align="center">
+  <img src="../assets/neverd-workbench.jpg" width="720" alt="NeverD 桌面工作台（深色主题）：函数列表、AArch64 反汇编、伪代码和输出窗口">
+</p>
 
 <!-- i18n-section: cli -->
 
