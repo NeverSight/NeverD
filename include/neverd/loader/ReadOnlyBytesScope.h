@@ -15,8 +15,24 @@
 namespace neverd {
 struct BinaryImage;
 namespace read_only_detail {
+struct VectorFixupRecords;
 struct VectorFixupIndex;
 }
+
+/// Share the fixup records of an unchanged linked image for one analysis.
+/// The first range query builds the sorted records. The image and this
+/// index must outlive every scope that uses it.
+class ReadOnlyBytesIndex {
+public:
+  explicit ReadOnlyBytesIndex(const BinaryImage &Image);
+  ~ReadOnlyBytesIndex();
+  ReadOnlyBytesIndex(const ReadOnlyBytesIndex &) = delete;
+  ReadOnlyBytesIndex &operator=(const ReadOnlyBytesIndex &) = delete;
+
+private:
+  friend class ReadOnlyBytesScope;
+  std::unique_ptr<const read_only_detail::VectorFixupRecords> Records;
+};
 
 /// Optional PE32 storage-query acceleration on the calling thread. The image
 /// and all its metadata must remain unchanged until this scope ends. Scopes
@@ -30,6 +46,7 @@ struct VectorFixupIndex;
 class ReadOnlyBytesScope {
 public:
   explicit ReadOnlyBytesScope(const BinaryImage &Image, bool AnyFormat = false);
+  explicit ReadOnlyBytesScope(const ReadOnlyBytesIndex &Prepared);
   ~ReadOnlyBytesScope();
   ReadOnlyBytesScope(const ReadOnlyBytesScope &) = delete;
   ReadOnlyBytesScope &operator=(const ReadOnlyBytesScope &) = delete;
