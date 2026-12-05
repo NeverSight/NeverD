@@ -410,6 +410,7 @@ add_neverd_unittest(NeverDLiftTemporaryTests
 )
 
 add_neverd_unittest(NeverDLiftTests
+  NeverDLiftFixture.cpp
   format/COFFMinGWStyleTablesTests.cpp
   x86_64/X64MemoryCallTargetTests.cpp
   aarch64/AArch64_ArithTests.cpp

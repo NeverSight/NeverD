@@ -1,5 +1,7 @@
 #include "NeverDLiftFixture.h"
 
+#include <regex>
+
 class X86_64_PipelineE2E : public NeverDLiftTest {};
 
 static fs::path obj(const char *name) { return fs::path(TEST_OBJ_DIR) / name; }

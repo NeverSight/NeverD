@@ -2,6 +2,7 @@
 #include "AArch64HighCBehavior.h"
 #include "CSourceText.h"
 
+#include <regex>
 #include <sstream>
 
 class AArch64_FP : public AArch64HighCBehaviorTest {

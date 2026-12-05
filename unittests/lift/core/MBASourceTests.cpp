@@ -9,6 +9,7 @@
 
 #include "llvm/Support/JSON.h"
 
+#include <regex>
 #include <string_view>
 #include <tuple>
 
