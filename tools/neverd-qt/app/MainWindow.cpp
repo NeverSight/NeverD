@@ -1957,9 +1957,11 @@ void MainWindow::navigateCodeFunction(CodeView *view, Address address,
   // Back returns the code to the place it leaves, at the stop it leaves.
   if (const auto origin = from ? from : disassembly_->currentAddress())
     view->text()->keepPlace(*origin);
-  disassembly_->navigate(address, true, from);
+  // Fetch the visible document before the listing. Both FAST and listing
+  // reads use the owner worker, and a cold listing page may need recovery.
   if (view->text()->function() != function)
     view->showFunction(function);
+  disassembly_->navigate(address, true, from);
   for (auto *dock : std::as_const(docks_))
     if (dock && dock->widget() == view) {
       dock->raise();
