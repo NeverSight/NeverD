@@ -530,6 +530,41 @@ TEST(RegistrationImportABI, StandardStreamGetterPreservesLiveBindings) {
   }
 }
 
+TEST(RegistrationImportABI, StandardStreamReturnSelectsItsNonnullPath) {
+  struct Comparison {
+    std::vector<uint8_t> Bytes;
+    bool TestsNull;
+  };
+  const Comparison Checks[] = {
+      {{0x85, 0xc0}, true},             // TEST EAX,EAX
+      {{0x83, 0xf8, 0}, true},          // CMP EAX,0
+      {{0x84, 0xc0}, false},            // TEST AL,AL
+      {{0x83, 0xf8, 1}, false},         // CMP EAX,1
+      {{0x89, 0xc1, 0x85, 0xc9}, true}, // MOV ECX,EAX; TEST ECX,ECX
+      {{0xb0, 0, 0x85, 0xc0}, false},   // MOV AL,0; TEST EAX,EAX
+  };
+  for (const bool ThroughStub : {false, true})
+    for (const uint8_t Index : {0, 1, 2, 3})
+      for (const auto &Check : Checks) {
+        SCOPED_TRACE(::testing::Message()
+                     << ThroughStub << ' ' << unsigned(Index) << ' '
+                     << ::testing::PrintToString(Check.Bytes));
+        ImportImage F({"__acrt_iob_func", 1}, ThroughStub, true);
+        F.Image.Imports.front().Module = "api-ms-win-crt-stdio-l1-1-0.dll";
+        auto &Code = F.Image.Segments.front().Data;
+        Code[1] = Index;
+        // JNZ ordinary. If both exits are feasible their RET cleanups disagree.
+        const auto Branch =
+            std::copy(Check.Bytes.begin(), Check.Bytes.end(),
+                      Code.begin() + 2 + (ThroughStub ? 5 : 6) + 3);
+        const uint8_t Returns[] = {0x75, 3, 0xc2, 4, 0, 0xc3};
+        std::copy(std::begin(Returns), std::end(Returns), Branch);
+        const auto Pop = getCheckedX86CalleeStackPop(F.Image, F.Image.Entry);
+        EXPECT_EQ(Pop, Index < 3 && Check.TestsNull ? std::optional<uint32_t>{0}
+                                                    : std::nullopt);
+      }
+}
+
 TEST(RegistrationImportABI, ControlFPBindsCurrentRuntimeProvider) {
   for (const char *Module : {"msvcrt.dll", "MSVCR100.DLL"})
     for (unsigned Mutation = 0; Mutation != 10; ++Mutation) {
