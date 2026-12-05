@@ -984,6 +984,48 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows-eh-xcpt4-runtime:
+    name: Original PE32 xcpt4 with the native UCRT
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_eh_only && inputs.windows_eh_replay_artifact_run == '' }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read the source tree's binary corpus revision
+        id: corpus
+        shell: pwsh
+        run: |
+          $revision = git rev-parse HEAD:unittests/corpus
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/testbins
+          ref: ${{ steps.corpus.outputs.revision }}
+          path: xcpt4-corpus
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
+      - name: Test the xcpt4 observation checks
+        run: python -m unittest scripts.tests.test_windows_xcpt4_runtime scripts.tests.test_check_windows_xcpt4_source
+      - name: Run the original and check its live registration frame
+        shell: pwsh
+        run: |
+          $image = 'xcpt4-corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe'
+          python scripts/check_windows_xcpt4_original.py $image --verify-runtime "$env:windir/SysWOW64/ucrtbase.dll" --debug-log xcpt4-cdb.log | Tee-Object -FilePath xcpt4-runtime.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ always() }}
+        with:
+          name: xcpt4-checked-windows
+          path: |
+            xcpt4-runtime.json
+            xcpt4-cdb.log
+          if-no-files-found: error
+          retention-days: 14
+
   windows-eh-cxx-fixtures:
     name: Windows EH (MSVC source runtime fixtures)
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_eh_only && inputs.windows_eh_replay_artifact_run == '' }}
