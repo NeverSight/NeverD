@@ -20,18 +20,23 @@
 namespace neverd::registration_abi {
 using namespace registration_state;
 
+bool hasRegistrationRaiseOperand(const BinaryImage &Image, va_t Address,
+                                 va_t Slot) {
+  if (Address > UINT32_MAX - 6 || !isCheckedRegistrationRaiseSlot(Image, Slot))
+    return false;
+  const auto Bytes =
+      readImmutablePE32CodeBytes(Image, Address, 6, {Address + 2});
+  return Bytes && (*Bytes)[0] == 0xff && (*Bytes)[1] == 0x15 &&
+         readLE<uint32_t>(Bytes->data() + 2) == Slot;
+}
+
 bool hasClosedRegistrationRaise(const BinaryImage &Image, const LowOp &Op,
                                 const FrameState &State) {
   if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs != 1 || Op.Seq < 0 ||
       !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 4 ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-      Op.MemoryOrdering != NdMemoryOrdering::None || Op.Addr > UINT32_MAX - 6 ||
-      !isCheckedRegistrationRaiseSlot(Image, Op.Inputs[0].Offset))
-    return false;
-  const auto Bytes =
-      readImmutablePE32CodeBytes(Image, Op.Addr, 6, {Op.Addr + 2});
-  if (!Bytes || (*Bytes)[0] != 0xff || (*Bytes)[1] != 0x15 ||
-      readLE<uint32_t>(Bytes->data() + 2) != Op.Inputs[0].Offset)
+      Op.MemoryOrdering != NdMemoryOrdering::None ||
+      !hasRegistrationRaiseOperand(Image, Op.Addr, Op.Inputs[0].Offset))
     return false;
   const auto &SP = State.Registers[x86reg::RSP / x86reg::GeneralRegStride];
   std::array<FrameValue, 4> Args;
@@ -145,11 +150,6 @@ bool hasConditionalCallFrame(const BinaryImage &Image, const LowOp &Op,
   CFGBuilder Builder;
   auto Callee =
       Builder.buildIntegerFrameProof(Image, Dec, Target, "bound-seh-call");
-  for (const auto &Block : Callee.Blocks)
-    for (const auto &Insn : Block.InstructionBoundaries)
-      if (!chargeCalleeWork(Work, 1) ||
-          !hasImmutableCalleeInstruction(Image, Insn, Dec))
-        return false;
   registration_abi::ImageFrameEffects Effects;
   std::optional<FrameValue> Returned;
   std::optional<uint32_t> Pop;

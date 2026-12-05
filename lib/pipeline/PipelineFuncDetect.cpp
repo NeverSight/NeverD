@@ -261,7 +261,7 @@ Pipeline::detectFunctions(const BinaryImage &Img, Decoder &Dec,
   // Registration callbacks are not ordinary ABI entries. Analysis may show
   // their checked code independently without proving a replacement frame.
   const auto AnalysisCallbacks =
-      pipeline_detail::analysisCallbackEntries(Img, Opts);
+      pipeline_detail::analysisRegistrationSelection(Img, Opts).Callbacks;
   if (!AnalysisCallbacks.empty()) {
     std::set<va_t> Present;
     for (const auto &Entry : FuncEntries)

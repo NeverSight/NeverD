@@ -41,7 +41,10 @@ struct BorrowedJumpResume {
   int Seq = -1;
   va_t CaptureCall = InvalidVA;
   FrameValue Value;
-  bool operator==(const BorrowedJumpResume &) const = default;
+  /// Borrowed words at each (funclet entry, ordinary CALL). A runtime unwind
+  /// has no ordinary CALL. Repeated visits to one invocation intersect.
+  /// Offsets are callee EBP-relative until the bound call projects them.
+  std::map<std::pair<va_t, va_t>, std::map<int32_t, uint32_t>> ObjectWords;
 };
 
 /// Source-only invocation effects. A returned alias is distinct from capture:

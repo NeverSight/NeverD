@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Visit ordinary predecessors before their successors within each CFG root.
+/// Schedule ordinary predecessors before continuations shared by CFG roots.
 //===----------------------------------------------------------------------===//
 
 #include "RegistrationStateSolver.h"
@@ -16,12 +16,11 @@ bool RegistrationStateSolver::initializeOrder() {
     return false;
   Order.resize(Function.Blocks.size());
   std::vector<bool> Seen(Function.Blocks.size());
-  size_t Next = 0;
+  size_t Next = Function.Blocks.size();
   auto Visit = [&](size_t Root) {
     if (Seen[Root])
       return true;
     std::vector<std::pair<size_t, size_t>> Stack{{Root, 0}};
-    std::vector<size_t> Postorder;
     Seen[Root] = true;
     while (!Stack.empty()) {
       if (!charge(1))
@@ -29,7 +28,9 @@ bool RegistrationStateSolver::initializeOrder() {
       auto &[Block, Successor] = Stack.back();
       const auto &Edges = Function.Blocks[Block].Succs;
       if (Successor == Edges.size()) {
-        Postorder.push_back(Block);
+        // Number on exit across the whole DFS forest. A handler discovered
+        // later can still precede the continuation it shares with the parent.
+        Order[Block] = --Next;
         Stack.pop_back();
         continue;
       }
@@ -41,14 +42,10 @@ bool RegistrationStateSolver::initializeOrder() {
       Seen[Target->second] = true;
       Stack.emplace_back(Target->second, 0);
     }
-    for (auto It = Postorder.rbegin(); It != Postorder.rend(); ++It)
-      Order[*It] = Next++;
     return true;
   };
-  // Keep the parent first. Independent callbacks and newly discovered resume
-  // blocks then have a stable order, even when the LowIR block vector changes.
-  // This controls scheduling only; dispatch and resume still prove every edge
-  // and merge every reaching frame before a fixed point can be published.
+  // Discover the parent and its handlers first to establish parent ownership.
+  // Scheduling uses the same CFG edges regardless of the LowIR vector order.
   if (!Visit(Entries.at(Function.Entry)))
     return false;
   if (SEHControls && !KnownCxx) {
