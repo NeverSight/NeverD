@@ -51,6 +51,7 @@ bool RegistrationStateSolver::runSEHCallbackFrame(
   if (OrdinaryInvocation)
     Initial = Parent;
   else {
+    Initial.ImportBindingsIntact = Parent.ImportBindingsIntact;
     Initial.Cells = Parent.Cells;
     for (auto &Register : Initial.Registers)
       Register.MayBeFrame = true;

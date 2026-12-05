@@ -477,7 +477,14 @@ TEST(RegistrationJumpState, FinallyRaiseUsesClosedFilterFrameEffects) {
     Runtime.Resume = [](const LowOp &Op, size_t &) {
       return Op.Addr == 0x115b;
     };
-    Runtime.Raise = [](const LowOp &Op, const FrameState &, size_t &) {
+    unsigned CheckedFinallyCalls = 0;
+    Runtime.Raise = [&](const LowOp &Op, const FrameState &Frame, size_t &) {
+      if (Op.Addr == 0x1850 && Frame.CallbackEntry == 0x1840) {
+        ++CheckedFinallyCalls;
+        // The saved jump binding authenticates this dispatch. Other cached
+        // imports already lost their proof before entering the finally.
+        EXPECT_FALSE(Frame.ImportBindingsIntact);
+      }
       return Op.Addr == 0x1850;
     };
     Runtime.ImageMemory = [&](va_t Address, uint16_t Width, bool Write,
@@ -487,6 +494,8 @@ TEST(RegistrationJumpState, FinallyRaiseUsesClosedFilterFrameEffects) {
     RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, nullptr, nullptr,
                                    nullptr, nullptr, nullptr, &Runtime);
     const auto Result = Solver.run();
+    if (!Mutation)
+      EXPECT_GT(CheckedFinallyCalls, 0u);
     const bool Accepted =
         Mutation == 0 || Mutation == 6 || Mutation == 10 || Mutation >= 13;
     if (Accepted && !Result.Complete)
