@@ -9,3 +9,5 @@ foreach(entry "bin/neverd${suffix}" "bin/neverd-qt${suffix}" "share/neverd/depen
     message(FATAL_ERROR "Desktop archive is missing ${entry}. For an SDK build, set NEVERD_DESKTOP_CLI to the matching CLI.")
   endif()
 endforeach()
+execute_process(COMMAND "${CPACK_NEVERD_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/../tools/neverd-qt/check_release_paths.py"
+  "${CPACK_TEMPORARY_DIRECTORY}" "${CPACK_NEVERD_SOURCE}" "${CPACK_NEVERD_BUILD}" COMMAND_ERROR_IS_FATAL ANY)

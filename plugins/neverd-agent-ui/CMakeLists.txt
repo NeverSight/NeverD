@@ -30,8 +30,6 @@ endif()
 if(MSVC)
   target_compile_options(neverd-agent-ui PRIVATE /utf-8 /W4)
 endif()
-file(GENERATE OUTPUT "$<TARGET_FILE_DIR:neverd-agent-ui>/plugin.json"
-  INPUT "${CMAKE_CURRENT_SOURCE_DIR}/plugin.json.in")
 set(agent_ui_package_dir plugins/neverd-agent-ui)
 if(APPLE AND TARGET neverd-qt)
   set(agent_ui_package_dir PlugIns/neverd-agent-ui)
@@ -44,7 +42,14 @@ if(APPLE AND TARGET neverd-qt)
 else()
   set(agent_ui_install_dir "bin/${agent_ui_package_dir}")
 endif()
-# Path from the installed GUI executable's directory.
+if(TARGET neverd-qt)
+  # Use the same executable-relative plugin layout in the build and installation.
+  set(agent_ui_output "$<TARGET_FILE_DIR:neverd-qt>/${agent_ui_package_dir}")
+  set_target_properties(neverd-agent-ui PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${agent_ui_output}" RUNTIME_OUTPUT_DIRECTORY "${agent_ui_output}")
+endif()
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:neverd-agent-ui>/plugin.json"
+  INPUT "${CMAKE_CURRENT_SOURCE_DIR}/plugin.json.in")
 set_property(TARGET neverd-agent-ui PROPERTY NEVERD_PLUGIN_PACKAGE_DIR
   "${agent_ui_package_dir}")
 install(TARGETS neverd-agent-ui

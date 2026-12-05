@@ -1003,6 +1003,41 @@ private slots:
     QVERIFY(at(QPoint(second.left(), middle)) != outline);
   }
 
+  void functionsSelectionUsesItsOwnFill() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    theme.setMode(Theme::Mode::Dark);
+
+    QStandardItemModel model(1, 1);
+    model.setItem(0, 0, new QStandardItem(QStringLiteral("function")));
+    const QModelIndex index = model.index(0, 0);
+    const auto fillOf = [&](const QString &name) {
+      QTreeView view;
+      view.setObjectName(name);
+      view.setModel(&model);
+      view.setRootIsDecorated(false);
+      view.header()->hide();
+      view.resize(320, 120);
+      view.selectionModel()->select(index, QItemSelectionModel::Select);
+      view.ensurePolished();
+      const QImage image = view.grab().toImage();
+      const QRect row = view.visualRect(index);
+      const QPoint point(row.left() + 3 * row.width() / 4, row.center().y());
+      return image.pixelColor(view.viewport()->mapTo(&view, point) *
+                              image.devicePixelRatio());
+    };
+    const QColor ordinary = fillOf(QStringLiteral("importsList"));
+    const QColor functions = fillOf(QStringLiteral("functionsList"));
+    QCOMPARE(fillOf(QStringLiteral("focusFunctionsList")), functions);
+    QCOMPARE(ordinary, theme.chrome(QStringLiteral("ListSelection")));
+    QVERIFY(luminance(functions) > luminance(ordinary));
+    QVERIFY(luminance(functions) <
+            luminance(theme.chrome(QStringLiteral("CommandPaletteSelection"))));
+    QVERIFY(contrast(theme.chrome(QStringLiteral("ListSelectionText")),
+                     functions) >= 4.5);
+  }
+
   void deviceBoxesPaintAsStyleSheetsAtWholeScales_data() {
     QTest::addColumn<QString>("rule");
     QTest::addColumn<QSize>("size");

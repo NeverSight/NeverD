@@ -48,8 +48,6 @@ using namespace neverd::gui;
 namespace {
 QString bundledAgentManifest([[maybe_unused]] const QDir &ProgramDirectory) {
 #ifdef NEVERD_GUI_BUNDLES_AGENT
-  if (ProgramDirectory == QDir(QStringLiteral(NEVERD_GUI_BUILD_DIR)))
-    return QStringLiteral(NEVERD_BUNDLED_AGENT_BUILD_DIR "/plugin.json");
   return QDir::cleanPath(ProgramDirectory.absoluteFilePath(
       QStringLiteral(NEVERD_BUNDLED_AGENT_PACKAGE_DIR "/plugin.json")));
 #endif

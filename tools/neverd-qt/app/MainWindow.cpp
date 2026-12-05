@@ -77,6 +77,8 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QColorSpace>
+#include <QColorTransform>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDesktopServices>
@@ -132,6 +134,7 @@
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <array>
@@ -218,6 +221,29 @@ protected:
     return QDialog::event(event);
   }
 };
+
+void applyCommandPaletteSelection(QListWidget &commands) {
+  const auto &theme = Theme::instance();
+  if (theme.highContrast()) {
+    commands.setStyleSheet({});
+    return;
+  }
+  QColor fill = theme.chrome(QStringLiteral("CommandPaletteSelection"));
+#ifdef Q_OS_MACOS
+  // Cocoa's raster surface can be tagged with the display profile. Express
+  // this sRGB swatch in that space before painting the selected row.
+  if (auto *surface = commands.window()->windowHandle()) {
+    const auto space = surface->format().colorSpace();
+    if (space.isValid())
+      fill = QColorSpace(QColorSpace::SRgb)
+                 .transformationToColorSpace(space)
+                 .map(fill);
+  }
+#endif
+  commands.setStyleSheet(
+      QStringLiteral("QListWidget::item:selected { background: %1; }")
+          .arg(fill.name()));
+}
 
 /// Browse references while keeping the originating analysis pane usable.
 /// The buttons of a dialog that states one correction: Reset, then Cancel and
@@ -4921,7 +4947,8 @@ void MainWindow::showCommandPalette() {
   auto *list = new QListWidget(dialog);
   activateOnReturn(*list);
   // Shortcuts line up at the right of their commands.
-  list->setItemDelegate(new SecondaryTextDelegate(std::nullopt, list));
+  list->setItemDelegate(new SecondaryTextDelegate(
+      std::nullopt, list, SecondaryTextDelegate::SelectedHint::FullContrast));
   layout->addWidget(filter);
   layout->addWidget(list, 1);
   const auto populate = [this, list](const QString &text) {
@@ -4978,6 +5005,11 @@ void MainWindow::showCommandPalette() {
     });
   });
   showModelessDialog(dialog, owner, &session_);
+  const auto updateSelection = [list] { applyCommandPaletteSelection(*list); };
+  connect(&Theme::instance(), &Theme::changed, list, updateSelection);
+  connect(dialog->windowHandle(), &QWindow::screenChanged, list,
+          updateSelection);
+  updateSelection();
   filter->setFocus();
 }
 
