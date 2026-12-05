@@ -964,7 +964,10 @@ struct Session {
     // Keep this gate in rebuilding the list so lazy analysis cannot resurrect
     // a rejected guess after discovery has reconciled the catalog.
     std::unordered_set<va_t> Confirmed;
-    if (DiscoveredFunctions) {
+    if (DiscoveredFunctions && llvm::any_of(Symbols, [](const Symbol *Sym) {
+          return Sym->IsBoundaryGuess;
+        })) {
+      Confirmed.reserve(DiscoveredFunctions->size());
       for (const auto &[Entry, Name] : *DiscoveredFunctions)
         Confirmed.insert(Entry);
       for (const Symbol *Symbol : Symbols)
@@ -996,15 +999,18 @@ struct Session {
           Linkage = Found->second->Name;
           LinkageOrigin = NameOrigin::Stated;
         }
-      std::string Name = Linkage;
-      OriginalNames[Symbol->Addr] = Name;
-      if (auto Rename = Renames.find(Symbol->Addr); Rename != Renames.end())
-        Name = Rename->second;
-      const NameOrigin Origin =
-          Renames.contains(Symbol->Addr) ? NameOrigin::User : LinkageOrigin;
-      if (!isDeletedFunction(Symbol->Addr))
-        Functions.push_back({Symbol->Addr, Symbol->Size, std::move(Name),
-                             Origin, std::move(Linkage), LinkageOrigin});
+      if (isDeletedFunction(Symbol->Addr)) {
+        // refreshFunctionNames records the originals for listed functions.
+        // A deleted function still keeps its original name for edit queries.
+        OriginalNames[Symbol->Addr] = std::move(Linkage);
+        continue;
+      }
+      const auto Rename = Renames.find(Symbol->Addr);
+      const bool Renamed = Rename != Renames.end();
+      Functions.push_back({Symbol->Addr, Symbol->Size,
+                           Renamed ? Rename->second : Linkage,
+                           Renamed ? NameOrigin::User : LinkageOrigin,
+                           std::move(Linkage), LinkageOrigin});
     }
     appendDiscoveredFunctions();
     appendCreatedFunctions();
@@ -1038,6 +1044,8 @@ struct Session {
 
   /// Add the functions the user made that the list does not hold yet.
   void appendCreatedFunctions() {
+    if (FunctionEdits.empty())
+      return;
     std::unordered_set<va_t> Known;
     Known.reserve(Functions.size());
     for (const FuncInfo &F : Functions)
@@ -1047,7 +1055,6 @@ struct Session {
       if (!Created || !Known.insert(Entry).second)
         continue;
       const std::string Name = (kAutoFuncPrefix + llvm::utohexstr(Entry)).str();
-      OriginalNames.try_emplace(Entry, Name);
       const auto Rename = Renames.find(Entry);
       const bool Renamed = Rename != Renames.end();
       Functions.push_back({Entry, 0, Renamed ? Rename->second : Name,
@@ -1069,35 +1076,38 @@ struct Session {
   bool appendDiscoveredFunctions() {
     if (!DiscoveredFunctions)
       return false;
-    std::unordered_set<va_t> Known;
-    Known.reserve(Functions.size());
-    for (const FuncInfo &F : Functions)
-      Known.insert(F.Entry);
+    // The detector and getFunctionSymbols both return address order, so
+    // collect only the new names in a single walk of the two inventories.
+    auto Listed = Functions.begin();
     std::map<va_t, llvm::StringRef> NewNames;
-    for (const auto &[Entry, Name] : *DiscoveredFunctions)
-      if (!isDeletedFunction(Entry) && !Known.contains(Entry))
-        NewNames.try_emplace(Entry, Name);
-    const auto Origins = recoveredFunctionNameOrigins(Img, NewNames);
-    bool Added = false;
     for (const auto &[Entry, Name] : *DiscoveredFunctions) {
-      if (isDeletedFunction(Entry) || !Known.insert(Entry).second)
-        continue;
-      OriginalNames.try_emplace(Entry, Name);
+      while (Listed != Functions.end() && Listed->Entry < Entry)
+        ++Listed;
+      if ((Listed == Functions.end() || Listed->Entry != Entry) &&
+          !isDeletedFunction(Entry))
+        NewNames.try_emplace(Entry, Name);
+    }
+    if (NewNames.empty())
+      return false;
+    const auto Origins = recoveredFunctionNameOrigins(Img, NewNames);
+    const size_t ListedCount = Functions.size();
+    Functions.reserve(ListedCount + NewNames.size());
+    for (const auto &[Entry, Name] : NewNames) {
+      auto Linkage = Name.str();
       const auto Rename = Renames.find(Entry);
       const bool Renamed = Rename != Renames.end();
       const auto Origin = Origins.at(Entry);
-      Functions.push_back({Entry, 0, Renamed ? Rename->second : Name,
-                           Renamed ? NameOrigin::User : Origin, Name, Origin});
-      Added = true;
+      Functions.push_back({Entry, 0, Renamed ? Rename->second : Linkage,
+                           Renamed ? NameOrigin::User : Origin,
+                           std::move(Linkage), Origin});
     }
-    if (Added) {
-      functionListChanged();
-      std::stable_sort(Functions.begin(), Functions.end(),
+    functionListChanged();
+    std::inplace_merge(Functions.begin(), Functions.begin() + ListedCount,
+                       Functions.end(),
                        [](const FuncInfo &Left, const FuncInfo &Right) {
                          return Left.Entry < Right.Entry;
                        });
-    }
-    return Added;
+    return true;
   }
 
   /// Recompute display identity from current evidence. No IR or image names
