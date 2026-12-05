@@ -13,7 +13,7 @@ NeverD baut seinen LLVM-Fork (`third_party/llvm-project`) standardmäßig aus de
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
 cmake --build build
 ```
 
@@ -35,18 +35,18 @@ Der manuelle `CI`-Workflow baut das LLVM-Submodul aus dem Quelltext; setzen Sie 
 
 ## Paketrevisionen
 
-- Standard ist `neverd-llvm-v23.0.0-r25`. Sein Git-Tag, das Release-Ziel, der Quell-Commit und die drei Archiv-Digests bilden einen einzigen unveränderlichen Quell-Pin mit Revisionsnummer; jede Revision hat ein eigenes Cache-Verzeichnis.
-- Build-Verzeichnisse, die noch den alten Basis-Tag oder einen der Tags von `neverd-llvm-v23.0.0-r1` bis `neverd-llvm-v23.0.0-r24` zwischenspeichern, wechseln automatisch zu `r25`, sofern sie nicht zusätzlich ein explizites `NEVERD_LLVM_PREBUILT_SHA256` setzen.
+- Standard ist `neverd-llvm-v23.0.0-r26`. Sein Git-Tag, das Release-Ziel, der Quell-Commit und die drei Archiv-Digests bilden einen einzigen unveränderlichen Quell-Pin mit Revisionsnummer; jede Revision hat ein eigenes Cache-Verzeichnis.
+- Build-Verzeichnisse, die noch den alten Basis-Tag oder einen der Tags von `neverd-llvm-v23.0.0-r1` bis `neverd-llvm-v23.0.0-r25` zwischenspeichern, wechseln automatisch zu `r26`, sofern sie nicht zusätzlich ein explizites `NEVERD_LLVM_PREBUILT_SHA256` setzen.
 
 ## Eine neue Revision veröffentlichen
 
-Ändert sich der LLVM-Fork, während LLVM weiterhin `23.0.0` meldet, veröffentlichen Sie die nächste Revision (`neverd-llvm-v23.0.0-r26`, danach `-r27`), statt ein bestehendes Release zu überschreiben oder die LLVM-Version `23.0.1` zu erfinden:
+Ändert sich der LLVM-Fork, während LLVM weiterhin `23.0.0` meldet, veröffentlichen Sie die nächste Revision (`neverd-llvm-v23.0.0-r27`, danach `-r28`), statt ein bestehendes Release zu überschreiben oder die LLVM-Version `23.0.1` zu erfinden:
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r26 \
+  -f release_tag=neverd-llvm-v23.0.0-r27 \
   -f overwrite_existing_assets=false
 ```
 

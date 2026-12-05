@@ -13,7 +13,7 @@ NeverD は既定で LLVM フォーク（`third_party/llvm-project`）をソー�
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
 cmake --build build
 ```
 
@@ -35,18 +35,18 @@ CMake は、実行したホストに合ったアセットを選びます。
 
 ## パッケージのリビジョン
 
-- 既定は `neverd-llvm-v23.0.0-r25` です。Git タグ、リリース対象、ソースコミット、3 つのアーカイブのダイジェストが、変更不可でリビジョン付きのソースピンを構成します。リビジョンごとに専用のキャッシュディレクトリを持ちます。
-- 旧来のベースタグ、または `neverd-llvm-v23.0.0-r1` から `neverd-llvm-v23.0.0-r24` までのいずれかをキャッシュしているビルドディレクトリは、`NEVERD_LLVM_PREBUILT_SHA256` を明示していない限り、自動的に `r25` へ移行します。
+- 既定は `neverd-llvm-v23.0.0-r26` です。Git タグ、リリース対象、ソースコミット、3 つのアーカイブのダイジェストが、変更不可でリビジョン付きのソースピンを構成します。リビジョンごとに専用のキャッシュディレクトリを持ちます。
+- 旧来のベースタグ、または `neverd-llvm-v23.0.0-r1` から `neverd-llvm-v23.0.0-r25` までのいずれかをキャッシュしているビルドディレクトリは、`NEVERD_LLVM_PREBUILT_SHA256` を明示していない限り、自動的に `r26` へ移行します。
 
 ## 新しいリビジョンを公開する
 
-LLVM が `23.0.0` のまま LLVM フォークが変わったら、既存のリリースを上書きしたり LLVM バージョン `23.0.1` を作ったりせず、次のリビジョン（`neverd-llvm-v23.0.0-r26`、その次は `-r27`）を公開します。
+LLVM が `23.0.0` のまま LLVM フォークが変わったら、既存のリリースを上書きしたり LLVM バージョン `23.0.1` を作ったりせず、次のリビジョン（`neverd-llvm-v23.0.0-r27`、その次は `-r28`）を公開します。
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r26 \
+  -f release_tag=neverd-llvm-v23.0.0-r27 \
   -f overwrite_existing_assets=false
 ```
 
