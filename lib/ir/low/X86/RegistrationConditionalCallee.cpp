@@ -39,6 +39,9 @@ SEHJumpRuntime registrationJumpRuntime(const BinaryImage &Image,
   Jumps.OpaqueStack = [&PrivateCalls](const LowOp &Op, size_t &Work) {
     return PrivateCalls.opaqueStackPop(Op, Work);
   };
+  Jumps.DirectCall = [&Image, &Function](const LowOp &Op, size_t &Work) {
+    return checkedRegistrationDirectCall(Image, Function, Op, Work) != nullptr;
+  };
   bool HasInterlocked = false, HasSleep = false;
   llvm::SmallVector<va_t, 1> StreamSlots;
   for (const auto &Imported : Image.Imports) {

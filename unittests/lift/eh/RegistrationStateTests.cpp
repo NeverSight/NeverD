@@ -1058,6 +1058,61 @@ TEST(RegistrationState, ImportedStackCleanupRequiresItsCurrentBinding) {
       }
 }
 
+TEST(RegistrationState, StandardStreamReturnNeedsTheLiveGetterAndSourceCall) {
+  using namespace registration_state;
+  constexpr va_t Helper = 0x2100, Getter = 0x2200;
+  const RegistrationStandardStream Stream{Getter, 1};
+  enum Case { Valid, WrongCall, ClobberedGetter, PartialEAX };
+  for (const auto C : {Valid, WrongCall, ClobberedGetter, PartialEAX}) {
+    SCOPED_TRACE(C);
+    auto F = makeBranchingFrame();
+    LowBlock Body;
+    Body.Id = F.Blocks.size();
+    Body.StartAddr = 0x1100;
+    Body.EndAddr = 0x1111;
+    Body.Succs = F.Blocks[0].Succs;
+    F.Blocks[0].Succs = {Body.Id};
+    Body.InstructionBoundaries = {
+        {0x1100, 10, 0, 1}, {0x110a, 5, 1, 1}, {0x110f, 2, 2, 1}};
+    auto &Call = Body.InstructionBoundaries[1];
+    Call.Control = LowInstructionControl::Call;
+    Call.ControlFlags = LowInstructionControlFlag::Call;
+    Call.Immediate = Helper;
+    emitOp(Body, 0x1100, NdOp::STORE, {},
+           {NdVar::cst(C == ClobberedGetter ? Getter : 0x3300, 4),
+            NdVar::cst(0, 4)});
+    emitOp(Body, 0x110a, NdOp::CALL,
+           NdVar::reg(x86reg::RAX, C == PartialEAX ? 2 : 4),
+           {NdVar::cst(Helper, 4)});
+    emitOp(Body, 0x110f, NdOp::COPY, NdVar::reg(x86reg::RCX, 4),
+           {NdVar::reg(x86reg::RAX, 4)});
+    F.Blocks.push_back(std::move(Body));
+    std::vector<RegistrationCalleeStackContract> Stacks{{Helper, 0, false}};
+    Stacks.front().PreservesImportBindings = true;
+    Stacks.front().RequiredImports = {Getter};
+    Stacks.front().StandardStreamReturn = Stream;
+    SEHJumpRuntime Runtime;
+    Runtime.DirectCall = [&](const LowOp &Op, size_t &) {
+      return C != WrongCall && Op.Addr == 0x110a;
+    };
+    bool ReachedReturn = false;
+    Runtime.Raise = [&](const LowOp &Op, const FrameState &Frame, size_t &) {
+      if (Op.Addr == 0x110f) {
+        ReachedReturn = true;
+        const auto &EAX =
+            Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride];
+        EXPECT_EQ(EAX == FrameValue::standardStream(Stream), C == Valid);
+      }
+      return false;
+    };
+    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
+                                   nullptr, nullptr, nullptr, &Runtime);
+    Solver.run();
+    if (C != ClobberedGetter)
+      EXPECT_TRUE(ReachedReturn);
+  }
+}
+
 TEST(RegistrationState, DirectCallUsesTheCurrentPrivateArgumentWord) {
   struct Case {
     unsigned Allocation;
