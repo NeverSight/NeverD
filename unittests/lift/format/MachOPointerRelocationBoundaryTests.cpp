@@ -9537,6 +9537,44 @@ TEST(MachOClassicRebaseBoundary, RecordsULEBCountAcrossTargetClasses) {
   EXPECT_EQ(Image.DataPtrRelocSlots.count(DataVA + 24), 1u);
 }
 
+TEST(MachOClassicRebaseBoundary, RepeatedPointersKeepExactCodeOwnerRanges) {
+  constexpr uint32_t RebaseOff = 0x20;
+  constexpr va_t DeclaredCode = TextVA + 0x650;
+  std::vector<uint8_t> Binary(0x100, 0);
+  const std::vector<uint8_t> Stream = {
+      static_cast<uint8_t>(REBASE_OPCODE_SET_TYPE_IMM) |
+          static_cast<uint8_t>(REBASE_TYPE_POINTER),
+      static_cast<uint8_t>(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | 1),
+      8, static_cast<uint8_t>(REBASE_OPCODE_DO_REBASE_IMM_TIMES | 4),
+      static_cast<uint8_t>(REBASE_OPCODE_DONE)};
+  std::memcpy(Binary.data() + RebaseOff, Stream.data(), Stream.size());
+
+  for (Arch Target : {Arch::X64, Arch::AArch64}) {
+    BinaryImage Image = makeChainedImage();
+    Image.Arch = Target;
+    Image.KnownCodeRanges.emplace_back(DeclaredCode, DeclaredCode + 8);
+    ASSERT_FALSE(Image.isCodeAddress(DeclaredCode));
+    ASSERT_TRUE(Image.hasExecutableCodeOwnerAt(DeclaredCode));
+    ASSERT_FALSE(Image.hasExecutableCodeOwnerAt(DeclaredCode + 8));
+    writeObject(Image.Segments[1].Data, 8, CStringVA);
+    writeObject(Image.Segments[1].Data, 16, DeclaredCode);
+    writeObject(Image.Segments[1].Data, 24, DeclaredCode + 4);
+    writeObject(Image.Segments[1].Data, 32, DeclaredCode + 8);
+    macho_loader::DyldInfoOffsets DyldInfo;
+    DyldInfo.RebaseOff = RebaseOff;
+    DyldInfo.RebaseSize = Stream.size();
+    macho_loader::parseRebaseStream(Binary.data(), Binary.size(), DyldInfo,
+                                    Image);
+
+    EXPECT_EQ(Image.CodePtrRelocSlots,
+              (std::set<va_t>{DataVA + 16, DataVA + 24}));
+    EXPECT_EQ(Image.DataPtrRelocSlots,
+              (std::set<va_t>{DataVA + 8, DataVA + 32}));
+    EXPECT_EQ(Image.DataPtrRelocTargetOwners.at(DataVA + 8), CStringVA);
+    EXPECT_EQ(Image.DataPtrRelocTargetOwners.at(DataVA + 32), TextVA);
+  }
+}
+
 TEST(MachOClassicRebaseBoundary, RebasesThenAddsULEBAddressDelta) {
   constexpr uint32_t RebaseOff = 0x20;
   std::vector<uint8_t> Binary(0x100, 0);
