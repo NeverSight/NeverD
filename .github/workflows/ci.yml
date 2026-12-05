@@ -3,92 +3,118 @@ name: CI
   workflow_dispatch: {}
 permissions:
   contents: read
-  actions: read
 jobs:
-  static:
-    name: ${{ matrix.label }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - label: bindings-candidate
-          revision: 3e6e75415c9498b606b64dae2c8ae9c8448a66a3
-          targets: NeverDRegistrationStateTests NeverDSEHRuntimeMemoryTests NeverDRegistrationCalleeStackTests
-        - label: bindings-with-dev
-          revision: ea00b241bf8118f26c3ed93b6a6b3300daf26ddc
-          targets: NeverDRegistrationStateTests NeverDSEHRuntimeMemoryTests NeverDRegistrationCalleeStackTests
-    env:
-      SCCACHE_GHA_ENABLED: 'true'
+  mode:
+    name: Original PE32 stdout and RaiseException on Windows
+    runs-on: windows-2025
+    timeout-minutes: 14
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        submodules: false
         persist-credentials: false
-        ref: ${{ matrix.revision }}
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        ref: 3e6e75415c9498b606b64dae2c8ae9c8448a66a3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        python-version: '3.12'
-    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-      with:
-        version: v0.16.0
-    - name: Initialize pinned compiler, decoder, signatures and binary corpus
-      run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
-        signatures unittests/corpus
-    - name: Fetch the exact compiler build for native registration reconstruction
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: "python - <<'PY'\nimport hashlib, json, os, re, subprocess, tarfile\nfrom\
-        \ pathlib import Path\nrepo = 'NeverSight/llvm-project'\ntag = 'neverd-llvm-v23.0.0-r25'\n\
-        revision = subprocess.check_output([\n    'git', '-C', 'third_party/llvm-project',\
-        \ 'rev-parse', 'HEAD'], text=True).strip()\nrelease = json.loads(subprocess.check_output(['gh',\
-        \ 'api', f'repos/{repo}/releases/tags/{tag}']))\nassert release['target_commitish']\
-        \ == revision, 'release does not match the compiler gitlink'\ndestination\
-        \ = Path(os.environ['RUNNER_TEMP']) / 'registration-llvm'\ndestination.mkdir()\n\
-        subprocess.run(['gh', 'release', 'download', tag, '--repo', repo,\n      \
-        \          '--pattern', 'neverd-llvm-linux-x86_64.tar.xz*',\n            \
-        \    '--dir', str(destination)], check=True)\narchive = destination / 'neverd-llvm-linux-x86_64.tar.xz'\n\
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()\nexpected = archive.with_suffix('.xz.sha256').read_text().split()[0]\n\
-        assert digest == 'd0766b00396697ea82b2535be2916b5b8be97256592339fd00fa8b7b6dc6b9cb'\n\
-        assert digest == expected, 'compiler archive hash differs'\nwith tarfile.open(archive)\
-        \ as package:\n    buildinfo = package.extractfile('neverd-llvm-linux-x86_64/BUILDINFO.txt').read().decode()\n\
-        \    assert re.findall(r'^llvm_commit: (.+)$', buildinfo, re.M) == [revision],\
-        \ buildinfo\n    header = package.extractfile('neverd-llvm-linux-x86_64/include/llvm/MC/BinaryRewrite.h').read()\n\
-        \    assert b'#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in header\n    assert\
-        \ b'#define LLVM_NEVERD_X86_REGISTRATION_COOKIES 1' in header\n    assert\
-        \ b'#define LLVM_NEVERD_X86_REGISTRATION_GS 1' in header\n    assert b'#define\
-        \ LLVM_NEVERD_X86_CXX_HANDLER_RECEIPTS 1' in header\nwith open(os.environ['GITHUB_ENV'],\
-        \ 'a') as output:\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_DIR={destination}\\\
-        n')\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_SHA256={digest}\\n')\nPY\n"
-    - name: Configure focused loader, IR and rewrite checks
-      run: "compiler_args=()\nif [[ -n \"${REGISTRATION_LLVM_ARCHIVE_DIR:-}\" ]];\
-        \ then\n  compiler_args+=(\n    \"-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-${GITHUB_RUN_ID}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_BASE_URL=file://${REGISTRATION_LLVM_ARCHIVE_DIR}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache\"\
-        )\nfi\ncmake -S . -B build-windows-eh -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Release\
-        \ -DBUILD_TESTING=ON \\\n  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++\
-        \ \\\n  -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache\
-        \ \\\n  -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF \\\n  -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF\
-        \ \\\n  -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF\
-        \ \\\n  -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON\
-        \ \\\n  \"${compiler_args[@]}\"\n"
-    - name: Build the test executables for this revision
-      run: python scripts/build.py build-windows-eh --parallel 4 --target ${{ matrix.targets
-        }}
-    - name: Run each suite and retain every assertion
-      env:
-        TARGETS: ${{ matrix.targets }}
-      run: "mkdir -p evidence\ngit rev-parse HEAD | tee evidence/revision.txt\nstatus=0\n\
-        for suite in $TARGETS; do\n  filter=\"*\"\n  if [ \"$suite\" = NeverDRegistrationCalleeStackTests\
-        \ ]; then filter=\"RegistrationImportABI.*\"; fi\n  build-windows-eh/bin/\"\
-        $suite\" --gtest_filter=\"$filter\" --gtest_output=xml:evidence/\"$suite\"\
-        .xml || status=1\ndone\nexit \"$status\""
-    - name: Save test results
+        repository: NeverSight/testbins
+        ref: 071a867fc0ab620d6f01b1a4251807044f4d6cbd
+        path: original-case
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: /corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
+    - name: Read the calibrated stdout descriptor at four original call sites
+      shell: pwsh
+      run: "$ErrorActionPreference = 'Stop'\n$vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))\
+        \ 'Microsoft Visual Studio\\Installer\\vswhere.exe'\n$vs = & $vswhere -latest\
+        \ -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64\
+        \ -property installationPath\n$devcmd = Join-Path $vs 'Common7\\Tools\\VsDevCmd.bat'\n\
+        @'\n#include <stdio.h>\n#include <fcntl.h>\n#include <io.h>\n#ifndef _M_IX86\n\
+        #error This test expects the x86 UCRT.\n#endif\n#define CHECK(name,mode) __declspec(dllexport)\
+        \ __declspec(noinline) int __cdecl name(void) {volatile int value=mode;return\
+        \ value;}\nCHECK(control_text,_O_TEXT)\nCHECK(control_binary,_O_BINARY)\n\
+        CHECK(control_u16,_O_U16TEXT)\nCHECK(control_u8,_O_U8TEXT)\nint main(void)\
+        \ {\n    const int modes[] = {_O_TEXT,_O_BINARY,_O_U16TEXT,_O_U8TEXT};\n \
+        \   int (__cdecl *checks[])(void) = {control_text,control_binary,control_u16,control_u8};\n\
+        \    for(unsigned i = 0; i < sizeof(modes)/sizeof(modes[0]); ++i) {\n    \
+        \    if (_setmode(_fileno(stdout),modes[i])<0 || checks[i]()!=modes[i]) return\
+        \ 1;\n    }\n    return 0;\n}\n\n'@ | Set-Content modecal.c -Encoding ascii\n\
+        cmd /c \"`\"$devcmd`\" -arch=x86 -host_arch=x64 > nul && cl /nologo /MD /W4\
+        \ /WX /Od modecal.c /link /out:modecal.exe\"\nif ($LASTEXITCODE) { exit $LASTEXITCODE\
+        \ }\n@'\nfrom pathlib import Path\nimport hashlib,json,os,re,shutil,struct,subprocess,sys,tempfile\n\
+        from scripts.check_windows_registration_rewrite import PE32\nfrom scripts.check_windows_xcpt4_source\
+        \ import check_runtime\nfrom scripts.windows_xcpt4_runtime import Module,\
+        \ export_target\n\nout=Path('evidence').resolve();out.mkdir(exist_ok=True)\n\
+        dll=Path(os.environ['SystemRoot'])/'SysWOW64/ucrtbase.dll'\ncdb=Path(os.environ['ProgramFiles(x86)'])/'Windows\
+        \ Kits/10/Debuggers/x86/cdb.exe'\nmodule=Module.load(0,dll);pe=module.pe\n\
+        def describe(code,limit):\n rva=pe.entry(code.encode()); command=[shutil.which('llvm-objdump')\
+        \ or r'C:\\Program Files\\LLVM\\bin\\llvm-objdump.exe','-d','--x86-asm-syntax=intel','--print-imm-hex','--no-show-raw-insn','--start-address='+hex(pe.base+rva),'--stop-address='+hex(pe.base+rva+limit),str(dll)]\n\
+        \ return subprocess.check_output(command,text=True).lower()\ndef layout():\n\
+        \ body=describe('_get_osfhandle',144)\n (out/'descriptor-accessor.txt').write_text(body)\n\
+        \ stride={int(n,16) for n in re.findall(r'\\bimul\\s+[^;\\n]+,\\s*(0x[\\da-f]+)\\\
+        s*$',body,re.M)}\n tables={int(n,16) for n in re.findall(r'\\b(?:mov|add)\\\
+        s+\\w+,\\s*dword ptr \\[(?:4\\*\\w+|\\w+\\*4)\\s*\\+\\s*(0x[\\da-f]+)\\]',body)}\n\
+        \ assert stride=={0x38} and len(tables)==1,(stride,tables)\n assert re.search(r'\\\
+        band\\s+\\w+,\\s*0x3f\\b',body) and re.search(r'\\b(?:shr|sar)\\s+\\w+,\\\
+        s*(?:0x)?6\\b',body),body\n assert re.search(r'\\btest\\s+byte ptr\\s+\\[[^\\\
+        ]]+\\+\\s*0x28\\],\\s*(?:0x)?1\\b',body) and re.search(r'\\bmov\\s+eax,\\\
+        s*dword ptr\\s+\\[[^\\]]+\\+\\s*0x18\\]',body),body\n table=tables.pop()-pe.base;pe.raw(table,4)\n\
+        \ return table,stride.pop()\ntable,stride=layout()\ndef slot(p,name):\n def\
+        \ readstring(rva):\n  ofs=p.raw(rva,1);return p.data[ofs:p.data.index(0,ofs)].decode('ascii')\n\
+        \ start,n=p.directory(1);matches=[]\n for i in range(0,n,20):\n  oft,_,_,mod,ft=struct.unpack_from('<5I',p.data,p.raw(start+i,20))\n\
+        \  if not (oft or ft):break\n  for k in range(1000):\n   item=p.u32(p.raw((oft\
+        \ or ft)+4*k))\n   if not item: break\n   if item<0x80000000 and readstring(item+2)==name:matches.append(ft+4*k)\n\
+        \ assert len(matches)==1,(name,matches)\n return matches[0]\ndef observe(program,iat_name,checkpoints,tag):\n\
+        \ executable=PE32(program.read_bytes());entry=executable.u32(executable.optional+16)\n\
+        \ base=hex(entry);iat=hex(slot(executable,iat_name));export=hex(pe.entry(iat_name.encode()))\n\
+        \ cmd=['.expr /s masm','sxn av','sxn dz','sxn 0xc0000095','sxn 0xc000008e','sxn\
+        \ 0xc0000094','sxn *','bp /1 @$exentry','g','r $t0 = @$exentry-'+base,'r $t1\
+        \ = dwo(@$t0+'+iat+')-'+export,'.echo NDMODULES','lmf','.echo END_MODULES']\n\
+        \ for name,rva in checkpoints:\n  cmd+=['bp /1 @$t0+'+hex(rva),'g','r $t2\
+        \ = dwo(@$t1+'+hex(table)+')+'+hex(stride)]\n  fields=['@eip-@$t0','@$t1','dwo(@$t2+0x18)','by(@$t2+0x28)','by(@$t2+0x29)','by(@$t2+0x2d)','@eax','dwo(@esp)','@$t0']\n\
+        \  if tag=='original':fields+=['dwo(@$t0+0x8000)']+['dwo(@$t0+'+hex(0xa000+j)+')'\
+        \ for j in range(0,24,4)]+['by(@$t0+0xa018)']\n  cmd+=['.printf \"NDMODE '+name+'\
+        \ '+' '.join('%08x' for _ in fields)+r'\\n\", '+', '.join(fields)]\n cmd+=['g','q']\n\
+        \ with tempfile.TemporaryDirectory() as t:\n  work=Path(t);script=work/'trace.txt';script.write_text('\\\
+        n'.join(cmd)+'\\n',encoding='ascii')\n  with (out/(tag+'.stdout')).open('wb')\
+        \ as stdout,(out/(tag+'.log')).open('wb') as log:\n   child=subprocess.Popen([str(program)],cwd=program.parent,creationflags=0x00000004,stdin=subprocess.DEVNULL,stdout=stdout,stderr=subprocess.STDOUT)\n\
+        \   try:\n    debug=subprocess.run([str(cdb),'-hd','-y',str(work),'-cf',str(script),'-pb','-pr','-p',str(child.pid)],cwd=work,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=150)\n\
+        \    assert debug.returncode==0 and child.wait(timeout=15)==0\n   finally:\n\
+        \    if child.poll() is None:child.kill()\n    child.wait()\n trace=(out/(tag+'.log')).read_text(errors='replace')\n\
+        \ rows=[(m.group(1),list(map(lambda x:int(x,16),m.group(2).split()))) for\
+        \ m in re.finditer(r'^NDMODE (\\w+) ([a-fA-F0-9 ]+)\\s*$',trace,re.M)]\n assert\
+        \ [name for name,_ in rows]==[name for name,_ in checkpoints],(rows,trace[-1200:])\n\
+        \ modules=re.search(r'^NDMODULES\\s*$(.+?)^END_MODULES\\s*$',trace,re.M|re.S)[1]\n\
+        \ libs={}\n for ln in modules.splitlines():\n  m=re.match(r'^\\s*([0-9a-f]+)\\\
+        s+[0-9a-f]+\\s+\\w+\\s+(.+?\\.dll)\\s*$',ln,re.I)\n  if not m: continue\n\
+        \  path=Path(m[2].strip());key=path.name.lower()\n  if key in ('ucrtbase.dll','kernel32.dll','kernelbase.dll'):\n\
+        \   if 'system32' in str(path).lower():\n    path=Path(os.environ['SystemRoot'])/'SysWOW64'/path.name\n\
+        \   libs[key]=Module.load(int(m[1],16),path)\n assert libs['ucrtbase.dll'].digest==module.digest\n\
+        \ for (_,values),(_,rva) in zip(rows,checkpoints,strict=True):\n  assert values[0]==rva\
+        \ and values[1]==libs['ucrtbase.dll'].base and values[2] not in (0,0xffffffff)\
+        \ and values[3]&1,(values,rva)\n  if tag=='original':\n   assert values[9]==export_target(libs,'kernel32.dll','RaiseException')\n\
+        \   assert b''.join(x.to_bytes(4,'little') for x in values[10:16])+bytes([values[16]])==b'Start\
+        \ of exception test\\n\\0'\n return dict(rows)\ncontrols=Path('modecal.exe').resolve()\n\
+        cal=PE32(controls.read_bytes())\ndef control(name):\n try:return cal.entry(('control_'+name).encode())\n\
+        \ except ValueError:return cal.entry(('_control_'+name).encode())\nknown=observe(controls,'_setmode',[(x,control(x))\
+        \ for x in ('text','binary','u16','u8')],'control')\nmodes={k:(v[3]&128,v[4])\
+        \ for k,v in known.items()}\nassert len(set(modes.values()))==4 and modes['text']==(128,0)\
+        \ and modes['binary'][0]==0,modes\nimage=Path(sys.argv[1]).resolve();original=image.read_bytes()\n\
+        assert hashlib.sha256(original).hexdigest()=='57edc0c2dff4ea80b4a2f0a85acbd31be23238d03219d3448fec5470915a4ada'\n\
+        observed=observe(image,'__stdio_common_vfprintf',[('first_printf',0x15b5),('vfprintf',0x45df),('ordinary_return',0x15ba),('raise',0x16f0)],'original')\n\
+        assert all((v[3]&128,v[4])==modes['text'] for v in observed.values())\nassert\
+        \ observed['first_printf'][7]==observed['first_printf'][8]+0xa000\nassert\
+        \ observed['ordinary_return'][6]==24\nassert image.read_bytes()==original\n\
+        captured=(out/'original.stdout').read_bytes()\nassert captured.startswith(b'Start\
+        \ of exception test\\r\\n')\ncases=check_runtime(dict(stdout=captured.decode('ascii').replace('\\\
+        r\\n','\\n'),stderr='',exit_code=0),pe32=True)\nresult=dict(ucrt=module.digest,fixture=hashlib.sha256(original).hexdigest(),layout=dict(table_rva=hex(table),stride=stride),control_mode_fields=modes,observed={k:dict(rva=hex(v[0]),file_open=bool(v[3]&1),translated=bool(v[3]&128),textmode=v[4],unicode_flag=bool(v[5]&1),verified_kernel32_export=True)\
+        \ for k,v in observed.items()},normal_return=observed['ordinary_return'][6],format='Start\
+        \ of exception test\\n',cases=cases)\n(out/'mode-check.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))\n\
+        \n\n'@ | Set-Content observe_stdout.py -Encoding ascii\npython observe_stdout.py\
+        \ original-case/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe\n\
+        exit $LASTEXITCODE\n"
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: ${{ !cancelled() }}
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
-        name: postmerge-${{ matrix.label }}
+        name: direct-stdout-mode
         path: evidence/
+        if-no-files-found: error
         retention-days: 14
