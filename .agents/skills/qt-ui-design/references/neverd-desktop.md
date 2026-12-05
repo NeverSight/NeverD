@@ -357,6 +357,14 @@ style sheets and paint code read roles, never color literals.
 
 ## Lists, fields, and states
 
+In Dark+, use `FunctionsSelection` for selected rows in the main Functions
+pane and its focus-mode sidebar. The muted fill identifies the persistent
+function navigator when several panes retain a selection. Segments, Imports,
+Exports, and other analysis tables share `ListSelection`. Use the focus
+outline to indicate keyboard focus. The command palette and Quick Start's
+recent files use `CommandPaletteSelection` and `QuickStartSelection`,
+respectively.
+
 A review on 2026-10-25 measured these in captures of the real window; each
 looked unfinished to the user once pointed out.
 
