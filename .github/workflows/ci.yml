@@ -13,7 +13,7 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: aeefe3be374abc4ef020aee7050176d74157a491
+          ref: edbe6faf06a23f496c9459d0aa8db79e678eedc7
           path: product
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
@@ -53,6 +53,7 @@ jobs:
           python scripts/build.py ../build --config Release --parallel 4
           --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests
           NeverDRegistrationCalleeStackTests NeverDMIPSObjectTests NeverDMIPSPipelineTests
+          NeverDNativeBufferTests NeverDAArch64SVEPredicateTests NeverDAAPCS64CallContractTests
       - name: Record the compiled source, SDK and original test fixture
         shell: bash
         working-directory: product
@@ -76,6 +77,18 @@ jobs:
           assert '#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in clean_header
           Path('../evidence/sdk.txt').write_text(record, encoding='utf-8')
           PYCODE
+      - name: Run PE and Mach-O buffer loading
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDNativeBufferTests.exe --gtest_output=xml:evidence/native-buffers.xml
+      - name: Run AArch64 vector register semantics
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDAArch64SVEPredicateTests.exe --gtest_output=xml:evidence/sve.xml
+      - name: Run AArch64 context-save input recovery
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDAAPCS64CallContractTests.exe --gtest_filter=AAPCS64CallContract.AContextSaveReadsTheVectorRegistersItStores --gtest_output=xml:evidence/context-save.xml
       - name: Run PE32 registration state
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
