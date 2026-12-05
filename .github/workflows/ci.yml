@@ -1,112 +1,85 @@
 name: CI
-'on':
-  workflow_dispatch: {}
+on: workflow_dispatch
 permissions:
   contents: read
-  actions: read
 jobs:
-  static:
-    name: PE32 registration assertions / ${{ matrix.label }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - label: tracked-raise
-          revision: 6b45366eb0a81ced06f8d1762935aaaa4accf8dc
+  windows:
+    name: Windows Release fixture compile pairs and real integrity tests
+    runs-on: windows-latest
+    timeout-minutes: 300
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        submodules: false
-        persist-credentials: false
-        ref: ${{ matrix.revision }}
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-      with:
-        python-version: '3.12'
-    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-      with:
-        version: v0.16.0
-    - name: Initialize pinned compiler, decoder, signatures and binary corpus
-      run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone signatures unittests/corpus
-    - name: Fetch the exact compiler build for native registration reconstruction
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        python - <<'PY'
-        import hashlib, json, os, re, subprocess, tarfile
-        from pathlib import Path
-        repo = 'NeverSight/llvm-project'
-        tag = 'neverd-llvm-v23.0.0-r26'
-        revision = subprocess.check_output([
-            'git', '-C', 'third_party/llvm-project', 'rev-parse', 'HEAD'], text=True).strip()
-        release = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/releases/tags/{tag}']))
-        assert release['target_commitish'] == revision, 'release does not match the compiler gitlink'
-        destination = Path(os.environ['RUNNER_TEMP']) / 'registration-llvm'
-        destination.mkdir()
-        subprocess.run(['gh', 'release', 'download', tag, '--repo', repo,
-                        '--pattern', 'neverd-llvm-linux-x86_64.tar.xz*',
-                        '--dir', str(destination)], check=True)
-        archive = destination / 'neverd-llvm-linux-x86_64.tar.xz'
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        expected = archive.with_suffix('.xz.sha256').read_text().split()[0]
-        assert digest == '0f9d2676c70b976e03ff5e60e84dd0277fcdb1b69c26d4d47e5cfc1e9a7859a1'
-        assert digest == expected, 'compiler archive hash differs'
-        with tarfile.open(archive) as package:
-            buildinfo = package.extractfile('neverd-llvm-linux-x86_64/BUILDINFO.txt').read().decode()
-            assert re.findall(r'^llvm_commit: (.+)$', buildinfo, re.M) == [revision], buildinfo
-            header = package.extractfile('neverd-llvm-linux-x86_64/include/llvm/MC/BinaryRewrite.h').read()
-            assert b'#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in header
-            assert b'#define LLVM_NEVERD_X86_REGISTRATION_COOKIES 1' in header
-            assert b'#define LLVM_NEVERD_X86_REGISTRATION_GS 1' in header
-            assert b'#define LLVM_NEVERD_X86_CXX_HANDLER_RECEIPTS 1' in header
-        with open(os.environ['GITHUB_ENV'], 'a') as output:
-            output.write(f'REGISTRATION_LLVM_ARCHIVE_DIR={destination}\n')
-            output.write(f'REGISTRATION_LLVM_ARCHIVE_SHA256={digest}\n')
-        PY
-    - name: Configure focused loader, IR and rewrite checks
-      run: |
-        compiler_args=()
-        if [[ -n "${REGISTRATION_LLVM_ARCHIVE_DIR:-}" ]]; then
-          compiler_args+=(
-            "-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-${GITHUB_RUN_ID}"
-            "-DNEVERD_LLVM_PREBUILT_BASE_URL=file://${REGISTRATION_LLVM_ARCHIVE_DIR}"
-            "-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}"
-            "-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache")
-        fi
-        cmake -S . -B build-windows-eh -G Ninja \
-          -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-          -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-          -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF \
-          -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
-          -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF \
-          -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
-          "${compiler_args[@]}"
-    - name: Build registration-state and PE32 runtime-memory tests
-      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests
-      id: build
-    - name: Verify registration-state transitions
-      run: |
-        mkdir -p evidence
-        git rev-parse HEAD | tee evidence/revision.txt
-        build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:evidence/registration-state.xml
-    - name: Verify the returning stack and import contracts
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      run: build-windows-eh/bin/NeverDRegistrationCalleeStackTests --gtest_output=xml:evidence/callee-stack.xml
-    - name: Run all original PE32 runtime-memory assertions
-      run: |-
-        mkdir -p evidence
-        git rev-parse HEAD | tee evidence/revision.txt
-        build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:evidence/runtime-memory.xml
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-    - name: Save per-case results
-      if: ${{ !cancelled() }}
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      with:
-        name: pe32-static-${{ matrix.label }}
-        path: evidence/
-        if-no-files-found: error
-        retention-days: 14
+      - name: Checkout measurement controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: controller
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Checkout exact product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 1c32cee498211d18273c8fa7b5811f8618b341ad
+          path: product
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - name: Fetch pinned source and test tools
+        shell: pwsh
+        working-directory: product
+        run: |
+          git config --global core.longpaths true
+          git submodule update --init --depth 1 third_party/capstone third_party/unicorn third_party/llvm-project signatures
+          choco install ninja --yes --no-progress
+          ./scripts/ci/Install-WindowsFixtureClang.ps1
+      - name: Install LLVM IR fixture compiler
+        shell: bash
+        working-directory: product
+        run: bash scripts/ci/install-windows-ir-clang.sh
+      - name: Configure Release test compilation
+        shell: pwsh
+        run: |
+          $before = Join-Path $env:RUNNER_TEMP 'neverd-fixture-before'
+          git -C product worktree add --detach --no-checkout $before 6b45366eb0a81ced06f8d1762935aaaa4accf8dc
+          git -C $before sparse-checkout set --cone unittests/semantic
+          git -C $before checkout --detach 6b45366eb0a81ced06f8d1762935aaaa4accf8dc
+          "NEVERD_FIXTURE_BEFORE=$before" >> $env:GITHUB_ENV
+          cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF -DNEVERD_ENABLE_SEMANTIC_TESTS=ON
+      - name: Compile alternate Release driver implementations
+        shell: pwsh
+        run: python controller/scripts/ci/measure_semantic_driver.py $env:NEVERD_FIXTURE_BEFORE product build evidence 2 8
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: msvc-fixture-compile-pairs
+          path: evidence/measurements.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: 'v0.16.0'
+      - name: Build the original fixture integrity suite
+        shell: pwsh
+        working-directory: product
+        run: |
+          $build = Join-Path $env:GITHUB_WORKSPACE build
+          cmake -S . -B $build -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          python scripts/build.py $build --config Release --parallel 4 --target NeverDSemanticFixtureTests
+      - name: Run the original fixture integrity checks
+        shell: pwsh
+        run: |
+          git -C product rev-parse HEAD > evidence/source.txt
+          ./build/bin/NeverDSemanticFixtureTests.exe --gtest_output=xml:evidence/integrity.xml
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() && hashFiles('evidence/integrity.xml') != '' }}
+        with:
+          name: msvc-fixture-integrity
+          path: |
+            evidence/integrity.xml
+            evidence/source.txt
+          if-no-files-found: error
+          retention-days: 14
