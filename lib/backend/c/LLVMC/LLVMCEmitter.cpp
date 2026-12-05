@@ -1398,6 +1398,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
           if (!Callee)
             continue;
           const auto IID = Callee->getIntrinsicID();
+          if (IID == llvm::Intrinsic::aarch64_sme_cntsd)
+            Headers.insert("arm_sme.h");
           if (IID == llvm::Intrinsic::memcpy ||
               IID == llvm::Intrinsic::memmove || IID == llvm::Intrinsic::memset)
             Headers.insert("string.h");

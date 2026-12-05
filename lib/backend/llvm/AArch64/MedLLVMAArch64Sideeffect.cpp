@@ -33,19 +33,6 @@
 
 namespace neverd {
 
-namespace {
-void requireSVE(llvm::IRBuilder<> &Builder) {
-  llvm::Function *Function = Builder.GetInsertBlock()->getParent();
-  std::string Features =
-      Function->getFnAttribute("target-features").getValueAsString().str();
-  if (!llvm::StringRef(Features).contains("+sve")) {
-    if (!Features.empty())
-      Features += ',';
-    Function->addFnAttr("target-features", Features + "+sve");
-  }
-}
-} // namespace
-
 //===----------------------------------------------------------------------===//
 // Memory barriers (DMB, DSB, ISB)
 //===----------------------------------------------------------------------===//
@@ -77,7 +64,7 @@ bool MedLLVMEmitter::emitAArch64Barrier(const MedOp &Op, Intrinsic IC,
   case I::A64_Wrffr:
   case I::A64_Rdffr:
   case I::A64_Setffr: {
-    requireSVE(Builder);
+    aarch64_sve::requireFeature(Builder, "+sve");
     // The FFR transfers run as their instructions (`wrffr p0.b`), as HighC
     // prints them.
     const bool Set = IC == I::A64_Setffr;
@@ -227,7 +214,7 @@ bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
           false);
       std::string Constraints = HasRegister ? "r,~{memory}" : "~{memory}";
       if (IC == Intrinsic::A64_SveRegisterTransfer) {
-        requireSVE(Builder);
+        aarch64_sve::requireFeature(Builder, "+sve");
         const std::string Clobber =
             aarch64SveRegisterTransferClobber(Op.Inputs[1].ConstVal);
         if (!Clobber.empty())

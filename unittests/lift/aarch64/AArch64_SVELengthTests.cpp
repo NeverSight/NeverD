@@ -2,12 +2,11 @@
 
 class AArch64_SVELength : public NeverDLiftTest {
 protected:
-  void expectPairedClangSyntax(const fs::path &CFile,
-                               const std::string &Source) {
-    auto syntax = checkHighCClangSyntax(
+  void expectAArch64Compile(const fs::path &CFile, const std::string &Source) {
+    auto Result = checkHighCClangCompile(
         CFile, {"-target", "aarch64-none-elf", "-ffreestanding",
-                "-march=armv8.2-a+sve", "-std=gnu11"});
-    EXPECT_EQ(syntax.exitCode, 0) << syntax.err << "\n" << Source;
+                "-march=armv9-a+sve+sme", "-std=gnu11"});
+    EXPECT_EQ(Result.exitCode, 0) << Result.err << "\n" << Source;
   }
 
   void expectVectorLengthResults(const std::string &Functions,
@@ -21,12 +20,20 @@ protected:
     std::ofstream Out(Source);
     Out << "#include <stdint.h>\n"
            "static uint64_t vector_bytes;\n"
+           "static uint64_t streaming_bytes;\n"
+           "enum svpattern { vl8 = 8, all = 31 };\n"
+           "static uint64_t svcntsb(void) { return streaming_bytes; }\n"
+           "static uint64_t svcntsd(void) { return streaming_bytes / 8; }\n"
+           "static uint64_t svcntb_pat(enum svpattern p) { return p == all ? "
+           "vector_bytes : 0; }\n"
+           "static uint64_t svcntw_pat(enum svpattern p) { return p == vl8 && "
+           "vector_bytes >= 32 ? 8 : 0; }\n"
            "static uint64_t svcntb(void) { return vector_bytes; }\n"
            "static uint64_t svcntw(void) { return vector_bytes / 4; }\n"
         << Functions
         << "\nint main(void) {\n"
            "  for (vector_bytes = 16; vector_bytes <= 256; vector_bytes += 16) "
-           "{\n"
+           "{ streaming_bytes = 272 - vector_bytes;\n"
         << Checks << "\n  }\n  return 0;\n}\n";
     Out.close();
     ASSERT_TRUE(Out.good());
@@ -60,7 +67,8 @@ static std::string sveLengthFunctionIR(const std::string &IR,
 
 static std::string sveLengthFunctionC(const std::string &Source,
                                       const std::string &Name) {
-  auto NamePos = Source.find(Name + "(");
+  // LLVM-to-C places a forward declaration before each fixture definition.
+  auto NamePos = Source.rfind(Name + "(");
   if (NamePos == std::string::npos)
     return {};
   auto Begin = Source.rfind('\n', NamePos);
@@ -129,9 +137,11 @@ TEST_F(AArch64_SVELength, HighCUsesSVEACLEAndCompiles) {
   EXPECT_NE(source.find("#include <arm_sve.h>"), std::string::npos) << source;
   EXPECT_NE(source.find("svcntb()"), std::string::npos) << source;
   EXPECT_NE(source.find("arg0"), std::string::npos) << source;
-  EXPECT_EQ(source.find("return 0x11"), std::string::npos) << source;
+  const auto Body = sveLengthFunctionC(source, "test_sve_length_a64");
+  ASSERT_FALSE(Body.empty());
+  EXPECT_EQ(Body.find("return 0x11"), std::string::npos) << Body;
 
-  expectPairedClangSyntax(cFile, source);
+  expectAArch64Compile(cFile, source);
 }
 
 TEST_F(AArch64_SVELength, HighCHonorsEncodedMultiplierAndCompiles) {
@@ -159,7 +169,7 @@ TEST_F(AArch64_SVELength, HighCHonorsEncodedMultiplierAndCompiles) {
       "if ((uint64_t)test_sve_decw_mul4() != 100 - 4 * (vector_bytes / 4)) "
       "return 2;");
 
-  expectPairedClangSyntax(cFile, source);
+  expectAArch64Compile(cFile, source);
 }
 
 TEST_F(AArch64_SVELength, HighCAddvlUsesRuntimeVectorLengthAndCompiles) {
@@ -187,5 +197,33 @@ TEST_F(AArch64_SVELength, HighCAddvlUsesRuntimeVectorLengthAndCompiles) {
       "if ((uint64_t)test_sve_addvl_negative() != 100 - 3 * vector_bytes) "
       "return 2;");
 
-  expectPairedClangSyntax(cFile, source);
+  expectAArch64Compile(cFile, source);
+}
+
+TEST_F(AArch64_SVELength, BothCSourcesUseActiveAndStreamingLengths) {
+  for (bool LLVM : {false, true}) {
+    const auto Run =
+        LLVM ? decompileToC(sveLengthObj()) : decompileToHighC(sveLengthObj());
+    ASSERT_EQ(Run.exitCode, 0) << Run.err;
+    const auto File = tmpFile(LLVM ? "decompiled.c" : "decompiled_high.c");
+    std::ifstream Input(File);
+    const std::string Source((std::istreambuf_iterator<char>(Input)), {});
+    expectAArch64Compile(File, Source);
+    std::string Bodies;
+    for (const char *Name : {"test_sve_rdvl", "test_sve_addpl",
+                             "test_sme_lengths", "test_sve_pattern_counts"}) {
+      const auto Body = sveLengthFunctionC(Source, Name);
+      ASSERT_FALSE(Body.empty()) << Name;
+      Bodies += Body + "\n";
+    }
+    expectVectorLengthResults(
+        Bodies,
+        "if ((uint64_t)test_sve_rdvl() != -3 * vector_bytes) return 1;\n"
+        "if ((uint64_t)test_sve_addpl() != 17 - 2 * (vector_bytes / 8)) return "
+        "2;\n"
+        "if ((uint64_t)test_sme_lengths() != streaming_bytes + 2 * "
+        "(streaming_bytes / 8)) return 3;\n"
+        "if ((uint64_t)test_sve_pattern_counts() != (vector_bytes >= 32 ? 32 : "
+        "0)) return 4;");
+  }
 }

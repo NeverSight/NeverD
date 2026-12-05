@@ -561,6 +561,9 @@ enum class Intrinsic : uint16_t {
   // addresses returns (DarwinThreadLocalCalls.h).
   DarwinThreadLocalAddress,
 
+  // The streaming vector length in bytes, independent of PSTATE.SM.
+  A64_SmeCntsb,
+
 #define NEVERD_MIPS_MERGE_LOAD(Id, Value, ...) Id = Value,
 #define NEVERD_MIPS_SCALAR_INTRINSIC(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.def"

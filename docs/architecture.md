@@ -26061,6 +26061,11 @@ system-register updates. The register bank supplies physical machine state
 at the call boundary. Scalar context arguments keep their recovered types.
 Other mixtures of opaque effects and local scalable SSA values still require
 a shared operand contract.
+
+RDVL and ADDVL use the active vector length in bytes. RDSVL and ADDSVL use
+the streaming vector length. ADDPL and ADDSPL scale their signed immediate
+by one eighth of the corresponding vector length. Scalar CNT, INC and DEC
+retain the encoded pattern, element size and multiplier in both C routes.
 PTEST and predicated RDFFR/RDFFRS remain explicitly unsupported, rather than
 being represented as WRFFR. ERET is a terminal runtime helper with no operands
 or result, admitted only for AArch64; this is not an implementation of

@@ -39,39 +39,12 @@ bool liftSVEPredicate(AArch64Lifter &L, AArch64Lifter::LiftState &S,
     }
   };
 
-  auto sveCountIntrinsic = [](unsigned InsnId) {
-    switch (InsnId) {
-    case AARCH64_INS_CNTB:
-    case AARCH64_INS_INCB:
-    case AARCH64_INS_DECB:
-      return Intrinsic::A64_SveCntb;
-    case AARCH64_INS_CNTH:
-    case AARCH64_INS_INCH:
-    case AARCH64_INS_DECH:
-      return Intrinsic::A64_SveCnth;
-    case AARCH64_INS_CNTW:
-    case AARCH64_INS_INCW:
-    case AARCH64_INS_DECW:
-      return Intrinsic::A64_SveCntw;
-    case AARCH64_INS_CNTD:
-    case AARCH64_INS_INCD:
-    case AARCH64_INS_DECD:
-      return Intrinsic::A64_SveCntd;
-    default:
-      return Intrinsic::None;
-    }
-  };
-
-  auto scaleSVECount = [&](NdVar Count) {
-    if (ARM64.op_count < 2)
+  auto scaleSVECount = [&](NdVar Count, int64_t Multiplier) {
+    if (Multiplier == 1)
       return Count;
-    const auto &Multiplier = ARM64.operands[ARM64.op_count - 1];
-    if (Multiplier.type != AARCH64_OP_IMM || Multiplier.imm == 1)
-      return Count;
-    NdVar Scaled = S.makeTemp(Count.Size);
-    S.emit(
-        NdOp::INT_MULT, Scaled,
-        {Count, NdVar::cst(static_cast<uint64_t>(Multiplier.imm), Count.Size)});
+    const NdVar Scaled = S.makeTemp(Count.Size);
+    S.emit(NdOp::INT_MULT, Scaled,
+           {Count, NdVar::cst(static_cast<uint64_t>(Multiplier), Count.Size)});
     return Scaled;
   };
 
@@ -139,42 +112,75 @@ bool liftSVEPredicate(AArch64Lifter &L, AArch64Lifter::LiftState &S,
   case AARCH64_INS_SETFFR:
     S.emitIntrinsic(Intrinsic::A64_Setffr);
     break;
-  case AARCH64_INS_ADDVL: {
-    if (ARM64.op_count >= 3) {
-      NdVar Dst = L.operandWrite(ARM64.operands[0]);
-      NdVar Src = L.operandRead(S, ARM64.operands[1]);
-      NdVar Count = S.makeTemp(Dst.Size);
-      S.emitIntrinsic(Intrinsic::A64_SveCntb, Count, {NdVar::cst(31, 4)});
-      Count = scaleSVECount(Count);
-      S.emit(NdOp::INT_ADD, Dst, {Src, Count});
-    }
-    break;
-  }
-  case AARCH64_INS_RDSVL:
   case AARCH64_INS_RDVL:
+  case AARCH64_INS_RDSVL:
+  case AARCH64_INS_ADDVL:
   case AARCH64_INS_ADDPL:
-  case AARCH64_INS_ADDSPL:
-  case AARCH64_INS_ADDSVL: {
-    if (ARM64.op_count >= 2) {
-      NdVar Dst = L.operandWrite(ARM64.operands[0]);
-      NdVar Src = L.operandRead(S, ARM64.operands[1]);
-      if (ARM64.op_count >= 3) {
-        NdVar Imm = L.operandRead(S, ARM64.operands[2]);
-        S.emit(NdOp::INT_ADD, Dst, {Src, Imm});
-      } else {
-        S.emit(NdOp::COPY, Dst, {Src});
-      }
+  case AARCH64_INS_ADDSVL:
+  case AARCH64_INS_ADDSPL: {
+    const bool Read =
+        Insn->id == AARCH64_INS_RDVL || Insn->id == AARCH64_INS_RDSVL;
+    const bool Streaming = Insn->id == AARCH64_INS_RDSVL ||
+                           Insn->id == AARCH64_INS_ADDSVL ||
+                           Insn->id == AARCH64_INS_ADDSPL;
+    const bool Predicate =
+        Insn->id == AARCH64_INS_ADDPL || Insn->id == AARCH64_INS_ADDSPL;
+    const NdVar Dst = L.operandWrite(ARM64.operands[0]);
+    NdVar Length = S.makeTemp(Dst.Size);
+    if (Streaming)
+      S.emitIntrinsic(Intrinsic::A64_SmeCntsb, Length);
+    else
+      S.emitIntrinsic(Intrinsic::A64_SveCntb, Length,
+                      {NdVar::cst(aarch64_sve::kPtruePatternAll,
+                                  aarch64_sve::kPatternOperandBytes)});
+    if (Predicate) {
+      const NdVar Bytes = S.makeTemp(Dst.Size);
+      S.emit(NdOp::INT_RIGHT, Bytes, {Length, NdVar::cst(3, Dst.Size)});
+      Length = Bytes;
     }
+    const NdVar Offset =
+        scaleSVECount(Length, ARM64.operands[Read ? 1 : 2].imm);
+    if (Read)
+      S.emit(NdOp::COPY, Dst, {Offset});
+    else
+      S.emit(NdOp::INT_ADD, Dst, {L.operandRead(S, ARM64.operands[1]), Offset});
     break;
   }
   case AARCH64_INS_CNTB:
   case AARCH64_INS_CNTD:
   case AARCH64_INS_CNTH:
-  case AARCH64_INS_CNTW: {
-    if (ARM64.op_count >= 1) {
-      NdVar Dst = L.operandWrite(ARM64.operands[0]);
-      S.emitIntrinsic(sveCountIntrinsic(Insn->id), Dst, {NdVar::cst(31, 4)});
-    }
+  case AARCH64_INS_CNTW:
+  case AARCH64_INS_INCB:
+  case AARCH64_INS_INCD:
+  case AARCH64_INS_INCH:
+  case AARCH64_INS_INCW:
+  case AARCH64_INS_DECB:
+  case AARCH64_INS_DECD:
+  case AARCH64_INS_DECH:
+  case AARCH64_INS_DECW: {
+    // These fields are shared by scalar CNT, INC and DEC (including aliases).
+    const uint32_t Word = readLE<uint32_t>(Insn->bytes);
+    const unsigned Pattern = (Word >> aarch64_sve::kPtruePatternShift) &
+                             aarch64_sve::kPtruePatternMask;
+    constexpr Intrinsic Counts[] = {
+        Intrinsic::A64_SveCntb, Intrinsic::A64_SveCnth, Intrinsic::A64_SveCntw,
+        Intrinsic::A64_SveCntd};
+    const auto Element = (Word >> aarch64_sve::kPtrueElementShift) &
+                         aarch64_sve::kPtrueElementMask;
+    const unsigned Multiplier = ((Word >> 16) & 15) + 1;
+    const NdVar Dst = L.operandWrite(ARM64.operands[0]);
+    if (Dst.Size != sizeof(uint64_t))
+      throw UnliftedInstruction(S.Addr, Insn->mnemonic, Insn->op_str);
+    const NdVar Count = S.makeTemp(Dst.Size);
+    S.emitIntrinsic(Counts[Element], Count,
+                    {NdVar::cst(Pattern, aarch64_sve::kPatternOperandBytes)});
+    const NdVar Scaled = scaleSVECount(Count, Multiplier);
+    // Bit 20 selects a read-modify-write, bit 10 selects subtraction.
+    if (Word & (1u << 20))
+      S.emit((Word & (1u << 10)) ? NdOp::INT_SUB : NdOp::INT_ADD, Dst,
+             {Dst, Scaled});
+    else
+      S.emit(NdOp::COPY, Dst, {Scaled});
     break;
   }
   case AARCH64_INS_CNTP: {
@@ -184,37 +190,11 @@ bool liftSVEPredicate(AArch64Lifter &L, AArch64Lifter::LiftState &S,
     }
     break;
   }
-  case AARCH64_INS_INCB:
-  case AARCH64_INS_INCD:
-  case AARCH64_INS_INCH:
-  case AARCH64_INS_INCW: {
-    if (ARM64.op_count >= 1) {
-      NdVar Dst = L.operandWrite(ARM64.operands[0]);
-      NdVar Count = S.makeTemp(Dst.Size);
-      S.emitIntrinsic(sveCountIntrinsic(Insn->id), Count, {NdVar::cst(31, 4)});
-      Count = scaleSVECount(Count);
-      S.emit(NdOp::INT_ADD, Dst, {NdVar::reg(Dst.Offset, Dst.Size), Count});
-    }
-    break;
-  }
   case AARCH64_INS_INCP: {
     if (ARM64.op_count >= 1) {
       NdVar Dst = L.operandWrite(ARM64.operands[0]);
       S.emit(NdOp::INT_ADD, Dst,
              {NdVar::reg(Dst.Offset, Dst.Size), NdVar::cst(1, Dst.Size)});
-    }
-    break;
-  }
-  case AARCH64_INS_DECB:
-  case AARCH64_INS_DECD:
-  case AARCH64_INS_DECH:
-  case AARCH64_INS_DECW: {
-    if (ARM64.op_count >= 1) {
-      NdVar Dst = L.operandWrite(ARM64.operands[0]);
-      NdVar Count = S.makeTemp(Dst.Size);
-      S.emitIntrinsic(sveCountIntrinsic(Insn->id), Count, {NdVar::cst(31, 4)});
-      Count = scaleSVECount(Count);
-      S.emit(NdOp::INT_SUB, Dst, {NdVar::reg(Dst.Offset, Dst.Size), Count});
     }
     break;
   }

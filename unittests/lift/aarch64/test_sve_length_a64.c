@@ -33,3 +33,24 @@ __attribute__((naked, noinline)) unsigned long test_sve_addvl_negative(void) {
                    "addvl x0, x0, #-3\n\t"
                    "ret");
 }
+
+__attribute__((naked, noinline)) unsigned long test_sve_rdvl(void) {
+  __asm__ volatile("rdvl x0, #-3\n\tret");
+}
+
+__attribute__((naked, noinline)) unsigned long test_sve_addpl(void) {
+  __asm__ volatile("mov x0, #17\n\taddpl x0, x0, #-2\n\tret");
+}
+
+__attribute__((naked, noinline)) unsigned long test_sme_lengths(void) {
+  __asm__ volatile(".arch_extension sme\n\t"
+                   "rdsvl x0, #-3\n\t"
+                   "addspl x0, x0, #2\n\t"
+                   "addsvl x0, x0, #4\n\tret");
+}
+
+__attribute__((naked, noinline)) unsigned long test_sve_pattern_counts(void) {
+  __asm__ volatile("cntw x0, vl8, mul #3\n\t"
+                   "incw x0, vl8, mul #2\n\t"
+                   "decw x0, vl8\n\tret");
+}

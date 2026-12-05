@@ -1114,13 +1114,23 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
                          Value)
         .str();
   }
+  case I::A64_SmeCntsb:
+    return "svcntsb()";
   case I::A64_SveCntb:
   case I::A64_SveCnth:
   case I::A64_SveCntw:
   case I::A64_SveCntd: {
     HasCIntrinsics = true;
     const char *Name = intrinsicCName(Id);
-    return Name ? std::string(Name) + "()" : std::string();
+    if (Ops.size() != 1)
+      return {};
+    const auto Pattern = constantOperand(Ops.front());
+    if (!Pattern || *Pattern > aarch64_sve::kPtruePatternMask)
+      return {};
+    return std::string(Name) +
+           (*Pattern == aarch64_sve::kPtruePatternAll
+                ? "()"
+                : "_pat((enum svpattern)" + std::to_string(*Pattern) + ")");
   }
   case I::A64_AtomicAnd:
   case I::A64_AtomicOr:
