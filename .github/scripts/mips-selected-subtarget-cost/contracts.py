@@ -1,4 +1,4 @@
-"""Verify serial scheduling on real retained MIPS archive members outside the timed region."""
+"""Check archive selection, backend scheduling and reference images outside the timed region."""
 import json
 from pathlib import Path
 import subprocess
@@ -30,10 +30,7 @@ def check(jobs, drivers, output):
             backends = [e for e in events if e.get("ph") == "X" and e["name"] == "Run ThinLTO backend thread (in-process)"]
             assert len(backends) == 2 and len(selected.read_text().splitlines()) == 3
             active = sorted({e["tid"] for e in backends})
-            if version == "trial" and threads == 1:
-                assert active == [main]
-            else:
-                assert main not in active and 1 <= len(active) <= threads
+            assert main not in active and 1 <= len(active) <= threads
             schedules[f"{case}/{version}/{threads}"] = dict(
                 caller=active == [main], threads=len(active), image=checksum(product),
                 selected=selected.read_text().splitlines()[1:], modules=[e["args"]["detail"] for e in backends])

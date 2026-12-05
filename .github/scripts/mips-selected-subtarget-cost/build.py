@@ -14,7 +14,7 @@ BUILD = ROOT / "build-tools"
 REVISIONS = {
     "r25": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
     "r26": "57b005c9e6d71aaa757007f17d2c079dae269838",
-    "trial": "48fa79491a74626935fa970f8446da87b7f9a952",
+    "trial": "65dfb048a7a42ff153d13800f8ce8448113b4a2a",
 }
 
 
@@ -38,9 +38,10 @@ def main():
     assert output("git", "rev-parse", "HEAD^", cwd=FORK) == REVISIONS["r26"]
     assert output("git", "rev-parse", "HEAD^^", cwd=FORK) == REVISIONS["r25"]
     changed = output("git", "diff", "--name-only", REVISIONS["r26"], "HEAD", cwd=FORK)
-    assert set(changed.splitlines()) == {"llvm/lib/LTO/LTO.cpp", "lld/test/ELF/lto/thinlto-time-trace.ll"}
+    assert set(changed.splitlines()) == {"llvm/lib/Target/Mips/MipsTargetMachine.h",
+                                        "llvm/lib/Target/Mips/MipsTargetMachine.cpp"}
     opts = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-            "-DLLVM_TARGETS_TO_BUILD=Mips", "-DLLVM_ENABLE_PROJECTS=lld",
+            "-DLLVM_TARGETS_TO_BUILD=X86;ARM;AArch64;Mips", "-DLLVM_ENABLE_PROJECTS=lld",
             "-DLLVM_INCLUDE_TESTS=ON", "-DLLVM_INCLUDE_EXAMPLES=OFF", "-DLLVM_INCLUDE_BENCHMARKS=OFF",
             "-DLLVM_PARALLEL_LINK_JOBS=1", "-DLLVM_ENABLE_ASSERTIONS=OFF", "-DLLVM_ENABLE_RTTI=ON",
             "-DLLVM_ENABLE_ZLIB=OFF", "-DLLVM_ENABLE_ZSTD=OFF", "-DLLVM_ENABLE_LIBXML2=OFF",

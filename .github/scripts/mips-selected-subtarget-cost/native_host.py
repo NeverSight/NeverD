@@ -12,11 +12,12 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 ARCHIVES = {
+    "Linux": (15808948914, "d699ca88ed4ea27e05f6bcc9a881bc6e4d6409b6bd2634e780aa8565281fd5f0"),
     "Darwin": (15814110114, "1753d1c7387472332b22248a0206f0a3840792b9cbbf21f752df8ce5fc652582"),
     "Windows": (15811632726, "47eea76923c660ce19704f4ea52d0e0ed2e376a1c62ea8fe5ed6fca9e3a8b77c"),
 }
 SUFFIX = ".exe" if os.name == "nt" else ""
-DLL = "neverd.dll" if os.name == "nt" else "libneverd.dylib"
+DLL = {"Linux": "libneverd.so", "Darwin": "libneverd.dylib", "Windows": "neverd.dll"}[platform.system()]
 OLD = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
 
 
@@ -73,7 +74,7 @@ def execute(root):
                 for abi in ("o32", "n32", "n64") for endian in ("be", "le")
                 for kind in ("native", "full", "thin") for label in ("r25", "r26", "trial")}
     results = {}
-    for host, archive_host in (("macOS", "Darwin"), ("Windows", "Windows")):
+    for host, archive_host in (("Linux", "Linux"), ("macOS", "Darwin"), ("Windows", "Windows")):
         source = root / ("timed-" + host)
         measurement = json.loads((source / "measurement.json").read_bytes())
         receipt = source / "images.json"
@@ -88,7 +89,7 @@ def execute(root):
             abi, endian = target.split("-")
             results[host + "/" + name] = run_guest(Profile(abi, endian == "le"), source / "elf" / name, images)
     count = sum(len(group) for group in results.values())
-    if count != 324:
+    if count != 486:
         raise ValueError("Incomplete native guest replay")
     (root / "execution.json").write_text(json.dumps(dict(source=os.environ["GITHUB_SHA"], processes=count,
         outputs=results), indent=2, sort_keys=True) + "\n")

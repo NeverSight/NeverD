@@ -98,8 +98,8 @@ def effects(rows):
             estimates = sorted(statistics.median(v for epoch in draw for v in epoch_means[epoch]) for draw in draws)
             summary = dict(ms=statistics.median(itertools.chain.from_iterable(epoch_means)),
                            ci95_ms=[estimates[102], estimates[-103]], phases=len(phases))
-            if member == "thin" and metric == "cpu" and (left, right) == ("trial", "r25"):
-                summary["family_ci97_5_ms"] = [estimates[51], estimates[-52]]
+            if member in ("full", "thin") and metric == "cpu" and (left, right) == ("trial", "r25"):
+                summary["family_ci98_75_ms"] = [estimates[25], estimates[-26]]
             groups["/".join(("r25", mode, member, metric, left + "-" + right))] = summary
     return groups
 
