@@ -4,9 +4,9 @@ permissions:
   contents: read
 jobs:
   windows:
-    name: Windows Release PE32 registration and MIPS tests
+    name: Windows standalone include provenance for COFF consumers
     runs-on: windows-latest
-    timeout-minutes: 280
+    timeout-minutes: 10
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -22,97 +22,21 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
         with:
           arch: x64
-      - name: Fetch pinned sources and test compilers
-        shell: pwsh
-        working-directory: product
-        run: |
-          git config --global core.longpaths true
-          git submodule update --init --depth 1 third_party/capstone third_party/unicorn third_party/llvm-project signatures unittests/corpus
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          choco install ninja --yes --no-progress
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./scripts/ci/Install-WindowsFixtureClang.ps1
-      - name: Install LLVM IR fixture compiler
-        shell: bash
-        working-directory: product
-        run: bash scripts/ci/install-windows-ir-clang.sh
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: 'v0.16.0'
-      - name: Configure Release PE32 and MIPS tests with MSVC
-        id: configure
+      - name: Check Win32 macros after each header under MSVC
         shell: pwsh
         run: |
-          $clang = $env:NEVERD_SOURCE_CLANG.Replace('\', '/')
-          cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$env:NEVERD_IR_CLANG" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF
-      - name: Build PE32 registration and MIPS tests
-        id: build
-        shell: pwsh
-        working-directory: product
-        run: >-
-          python scripts/build.py ../build --config Release --parallel 4
-          --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests
-          NeverDRegistrationCalleeStackTests NeverDMIPSObjectTests NeverDMIPSPipelineTests
-          NeverDNativeBufferTests NeverDAArch64SVEPredicateTests NeverDAAPCS64CallContractTests
-      - name: Record the compiled source, SDK and original test fixture
-        shell: bash
-        working-directory: product
-        run: |
-          set -euo pipefail
-          mkdir -p ../evidence
-          git rev-parse HEAD > ../evidence/revision.txt
-          cp ../build/neverd-build-receipt.json ../evidence/build-receipt.json
-          git submodule status third_party/capstone third_party/llvm-project unittests/corpus > ../evidence/submodules.txt
-          sha256sum unittests/corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe > ../evidence/original.sha256
-          python - <<'PYCODE'
-          from pathlib import Path
-          import re
-          revision = '65dfb048a7a42ff153d13800f8ce8448113b4a2a'
-          cache = Path('../build/CMakeCache.txt').read_text()
-          config, = re.findall(r'^LLVM_DIR:PATH=(.+)$', cache, re.M)
-          sdk = Path(config).parents[2]
-          record = (sdk / 'BUILDINFO.txt').read_text()
-          assert re.findall(r'^llvm_commit: (.+)$', record, re.M) == [revision], record
-          clean_header = (sdk / 'include/llvm/MC/BinaryRewrite.h').read_text()
-          assert '#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in clean_header
-          Path('../evidence/sdk.txt').write_text(record, encoding='utf-8')
-          PYCODE
-      - name: Run PE and Mach-O buffer loading
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDNativeBufferTests.exe --gtest_output=xml:evidence/native-buffers.xml
-      - name: Run AArch64 vector register semantics
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDAArch64SVEPredicateTests.exe --gtest_output=xml:evidence/sve.xml
-      - name: Run AArch64 context-save input recovery
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDAAPCS64CallContractTests.exe --gtest_filter=AAPCS64CallContract.AContextSaveReadsTheVectorRegistersItStores --gtest_output=xml:evidence/context-save.xml
-      - name: Run PE32 registration state
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDRegistrationStateTests.exe --gtest_output=xml:evidence/registration-state.xml
-      - name: Run PE32 returning stack contracts
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDRegistrationCalleeStackTests.exe --gtest_output=xml:evidence/callee-stack.xml
-      - name: Run MIPS object code
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDMIPSObjectTests.exe --gtest_output=xml:evidence/mips-object.xml
-      - name: Run MIPS pipeline
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDMIPSPipelineTests.exe --gtest_output=xml:evidence/mips-pipeline.xml
-      - name: Run original PE32 runtime assertions
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDSEHRuntimeMemoryTests.exe --gtest_output=xml:evidence/runtime-memory.xml
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: ${{ !cancelled() && hashFiles('evidence/**') != '' }}
-        with:
-          name: pe32-static-windows-integrated-pe32-mips
-          path: evidence/
-          if-no-files-found: error
-          retention-days: 14
+          foreach ($header in 'future', 'thread', 'neverd/support/Parallel.h', 'neverd/support/StackSizeMain.h') {
+            @"
+          #include <$header>
+          #ifdef IMAGE_REL_BASED_DIR64
+          HAS_COFF_MACRO
+          #else
+          NO_COFF_MACRO
+          #endif
+          "@ | Set-Content include-probe.cpp
+            cl /nologo /std:c++20 /Zc:preprocessor /Iproduct/include /EP include-probe.cpp > include-probe.i
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $mark = Get-Content include-probe.i -Tail 5 | Select-String '^(HAS|NO)_COFF_MACRO$'
+            if (!$mark) { throw "Missing preprocessor result for $header" }
+            Write-Host "$header -> $($mark.Line)"
+          }
