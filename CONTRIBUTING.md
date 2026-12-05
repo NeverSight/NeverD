@@ -268,6 +268,8 @@ types through the pure C SDK.
 - Keep shared library interfaces in `include/neverd/<component>/` and private
   implementation headers beside their sources in `lib/` or `tools/`.
   A header's location does not make its contents a stable public C SDK API.
+  Code that reads or sets the pipeline worker count can include
+  `neverd/support/WorkerThreadCount.h` independently of native threading headers.
   Keep dependencies acyclic and keep core models/readers independent of
   session state and transport adapters. Place subsystem algorithms in their
   owning directory instead of duplicating semantics in CLI, SDK or worker

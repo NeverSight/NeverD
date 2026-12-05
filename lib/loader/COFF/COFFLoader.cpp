@@ -37,6 +37,9 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/FilePath.h"
+#include "neverd/support/Limits.h"
+#include "neverd/support/SHA256.h"
+#include "neverd/support/WorkerThreadCount.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
@@ -48,6 +51,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <optional>
 #include <vector>
 
@@ -196,9 +200,34 @@ bool COFFLoader::hasExpectedPEMappingInventory(const BinaryImage &Image,
                             Image, SectionCount, *Headers, Image.Raw);
 }
 
-llvm::Error COFFLoader::parseImage(llvm::MemoryBufferRef Buffer,
-                                   BinaryImage &Img) {
+llvm::Expected<BinaryImage>
+COFFLoader::load(const std::filesystem::path &Path) {
+  auto BufOrErr = readFileBuffer(Path, BinaryFormat::COFF, Progress);
+  if (!BufOrErr)
+    return BufOrErr.takeError();
+  return loadBuffer((*BufOrErr)->getMemBufferRef());
+}
+
+llvm::Expected<BinaryImage>
+COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
+  BinaryImage Img;
   const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
+  const bool CopyRaw = RestrictFunctionEntries.empty();
+  std::future<decltype(sha256(Bytes))> PendingDigest;
+  if (!CopyRaw && !Progress.Stop &&
+      Bytes.size() > limits::support::kLoadByteCheckpointBytes &&
+      workerThreadCount() > 1 &&
+      llvm::identify_magic(Buffer.getBuffer()) ==
+          llvm::file_magic::pecoff_executable) {
+    Img.Format = BinaryFormat::COFF;
+    Progress.report("hash", 0, Bytes.size());
+    // The restricted parser and digest read the same immutable buffer. Keep
+    // progress on the caller and join before the borrowed bytes can expire,
+    // including on any parser error. Cancellable loads keep hash checkpoints.
+    PendingDigest = std::async([Bytes] { return sha256(Bytes); });
+  } else {
+    initializeImage(Buffer, Img, BinaryFormat::COFF, CopyRaw, Progress);
+  }
   Img.ReadsStaticSymbols = ReadsStaticSymbols;
 
   Progress.report("parse", 0, 1, "PE/COFF tables");
@@ -1113,7 +1142,7 @@ llvm::Error COFFLoader::parseImage(llvm::MemoryBufferRef Buffer,
     if (TargetSeg && TargetSeg->isExecutable()) {
       bool Forwarded = false;
       if (auto Err = I->isForwarder(Forwarded))
-        return Err;
+        return std::move(Err);
       const va_t CodeAddr = normalizeCodeAddress(RawAddr, Img.Arch, Img.Mode);
       if (Forwarded)
         // A merged .edata section can be executable. The export names a
@@ -1148,7 +1177,7 @@ llvm::Error COFFLoader::parseImage(llvm::MemoryBufferRef Buffer,
   Progress.report("parse", 0, 1, "PE/COFF base relocations");
   if (auto Error =
           coff_loader::parseBaseRelocations(Obj, Img, ImageBase, DataGroups))
-    return Error;
+    return std::move(Error);
 
   // Named definitions own their entries before unwind discovery supplies
   // ranges. Otherwise .pdata creates an anonymous duplicate for every typed
@@ -1175,9 +1204,9 @@ llvm::Error COFFLoader::parseImage(llvm::MemoryBufferRef Buffer,
     Img.recordRuntimeFunction(Img.Entry);
 
   if (llvm::Error E = applyARMFunctionModeHints(Img, ARMFunctionModes))
-    return E;
+    return std::move(E);
   if (llvm::Error E = verifyARMFunctionModeHints(Img, ARMFunctionModes))
-    return E;
+    return std::move(E);
   // MinGW supplies exact function extents through .eh_frame even on x86,
   // where no .pdata directory exists. Publish those ranges before a padding
   // or data-pointer heuristic can turn an interior instruction into a symbol.
@@ -1242,7 +1271,11 @@ llvm::Error COFFLoader::parseImage(llvm::MemoryBufferRef Buffer,
   Progress.check();
   objc_eh::parseObjCExceptions(Img);
   Progress.report("parse", 1, 1);
-  return llvm::Error::success();
+  if (PendingDigest.valid()) {
+    Img.InputFileSHA256 = PendingDigest.get();
+    Progress.report("hash", Bytes.size(), Bytes.size());
+  }
+  return Img;
 }
 
 void COFFLoader::identify(llvm::MemoryBufferRef Buffer,
