@@ -1049,7 +1049,7 @@ MedFunc LowToMedConverter::convertFunction(
                    });
              }));
   bool MIPSReturnsQualified = !QualifyMIPSReturns;
-  bool MayTransferQ = false, HasPhysicalSVE = false, HasPredicateCount = false;
+  bool MayTransferQ = false, HasPhysicalSVE = false;
   bool HasMIPSScalarValues = false;
   bool HasMIPSAccumulatorTransport = false;
   for (const LowBlock &Block : Low.Blocks)
@@ -1092,6 +1092,19 @@ MedFunc LowToMedConverter::convertFunction(
                          Op.Output.Size == aarch64_sve::kNeonStorageBytes) ||
                         (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
                          Op.Inputs[1].Size == aarch64_sve::kNeonStorageBytes);
+      // A PFALSE or a V self-move can publish state without any subsequent
+      // SSA read. The original instruction decides whether the COPY does so.
+      if (TheArch == Arch::AArch64 && Op.Opcode == NdOp::COPY &&
+          Op.NumInputs == 1 && Op.Output.isReg()) {
+        const auto &Dst = Op.Output;
+        const auto &Src = Op.Inputs[0];
+        HasPhysicalSVE |=
+            (Dst.Size == a64reg::PSize && Dst.Offset >= a64reg::P0 &&
+             Dst.Offset <= a64reg::P(15) && Src.isConst() && !Src.Offset) ||
+            (Dst.Size == aarch64_sve::kNeonStorageBytes &&
+             Dst.Offset >= a64reg::V0 && Dst.Offset <= a64reg::V(31) &&
+             Src == Dst);
+      }
       if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
         llvm::report_fatal_error(
             "LowIR contains an unknown memory address space");
@@ -1115,7 +1128,8 @@ MedFunc LowToMedConverter::convertFunction(
         HasMIPSScalarValues |= mips::isScalarIntrinsic(Id);
         HasMIPSAccumulatorTransport |=
             Id == Intrinsic::MIPSAccumulatorAfterWrite;
-        if (Id == Intrinsic::A64_SveRegisterTransfer)
+        if (Id == Intrinsic::A64_SveRegisterTransfer ||
+            Id == Intrinsic::A64_SvePtrue)
           HasPhysicalSVE = true;
         if (Id == Intrinsic::A64_SveScalarCount ||
             Id == Intrinsic::A64_SveVectorCount) {
@@ -1129,7 +1143,6 @@ MedFunc LowToMedConverter::convertFunction(
                                Op.NumInputs == 3 ? Op.Inputs[2].Size : 0))
             throw LowToMedConversionError(aarch64_sve::kMalformedCount);
           HasPhysicalSVE |= Count->Vector;
-          HasPredicateCount |= !Count->Vector && Count->usesPhysicalState();
         }
         if ((Id == Intrinsic::Eret && TheArch != Arch::AArch64) ||
             !aarch64ExceptionReturnShapeIsValid(Id, Op.NumInputs,
@@ -2262,12 +2275,6 @@ MedFunc LowToMedConverter::convertFunction(
           return true;
       return false;
     };
-    // A scalar count of an incoming physical predicate has ordinary GPR
-    // operands at the C boundary. Only a local predicate producer needs proof.
-    if (HasPredicateCount) {
-      const auto P = RegVarMap.lower_bound({a64reg::P0, a64reg::PSize});
-      HasPhysicalSVE |= P != RegVarMap.end() && P->first.first <= a64reg::P(15);
-    }
     if (HasPhysicalSVE || hasVectorCandidate())
       Func.AArch64SVEContextRestore =
           recoverAArch64SVEContextRestore(Low, *Image);

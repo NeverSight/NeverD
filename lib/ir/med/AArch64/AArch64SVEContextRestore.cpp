@@ -15,6 +15,7 @@
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/loader/RelocationProvenance.h"
+#include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -51,7 +52,6 @@ bool positionIndependentContextOperation(const DecodedInsn &I) {
     return true;
   case AARCH64_INS_STR:
   case AARCH64_INS_LDR: {
-    // A literal LDR would retain a dependency on the original code address.
     const auto &D = I.Raw->detail->aarch64;
     return D.op_count >= 2 && D.operands[1].type == AARCH64_OP_MEM;
   }
@@ -68,23 +68,26 @@ constexpr unsigned Width = sizeof(uint32_t);
 /// overwriting even a single newly loaded register. Use the original leaf
 /// only when its complete body can move and it actually exposes physical state.
 struct PhysicalLeaf {
-  bool Transfer = false, DefinesPredicate = false, CountsPredicate = false;
+  bool Transfer = false, LocalWrite = false, WritesFFR = false;
 
   bool accepts(const DecodedInsn &I, uint32_t Word) {
     if (isAArch64SveRegisterTransferWord(Word)) {
       Transfer = true;
       return true;
     }
+    if (isAArch64VectorSelfMoveWord(Word)) {
+      LocalWrite = true;
+      return true;
+    }
     if (const auto Count = aarch64_sve::decodeCount(Word)) {
-      Transfer |= Count->Vector;
-      CountsPredicate |= Count->usesPhysicalState();
+      Transfer |= Count->usesPhysicalState();
       return true;
     }
     const auto &D = I.Raw->detail->aarch64;
     switch (I.Id) {
     case AARCH64_INS_PTRUE:
     case AARCH64_INS_PFALSE:
-      DefinesPredicate = true;
+      LocalWrite = true;
       return true;
     case AARCH64_INS_LDR:
     case AARCH64_INS_STR:
@@ -97,7 +100,7 @@ struct PhysicalLeaf {
       const unsigned Base =
           D.op_count >= 3 && D.operands[2].type == AARCH64_OP_MEM ? 2 : 1;
       if (D.op_count <= Base || D.operands[Base].type != AARCH64_OP_MEM)
-        return false; // A literal load depends on the original PC.
+        return false;
       if (D.operands[Base].mem.base != AARCH64_REG_SP)
         for (unsigned N = 0; N != Base; ++N)
           Transfer |= D.operands[N].type == AARCH64_OP_REG &&
@@ -124,18 +127,16 @@ struct PhysicalLeaf {
     case AARCH64_INS_CNTW:
     case AARCH64_INS_CNTD:
     case AARCH64_INS_RDFFR:
-    case AARCH64_INS_WRFFR:
     case AARCH64_INS_SETFFR:
+      return true;
+    case AARCH64_INS_WRFFR:
+      WritesFFR = true;
       return true;
     default:
       return I.Raw->alias_id == AARCH64_INS_ALIAS_BTI ||
              I.Raw->alias_id == AARCH64_INS_ALIAS_NOP ||
              I.Raw->alias_id == AARCH64_INS_ALIAS_CMP;
     }
-  }
-
-  bool observesState() const {
-    return Transfer || (DefinesPredicate && CountsPredicate);
   }
 };
 
@@ -167,17 +168,21 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
   std::string Assembly = ".arch_extension sve";
   for (va_t A = Low.Entry; A < End; A += Width) {
     const auto *At = Bytes + (A - Low.Entry);
+    const auto Word = readLE<uint32_t>(At);
+    // Capstone reports a literal LDR as a memory operand too. Moving its
+    // original displacement would redirect the access into the new function.
+    if (aarch64::decodeLiteralLoad(Word, A))
+      return {};
     DecodedInsn I{};
     if (Decode.decodeOne(At, Width, A, I) != Width || !I.Raw)
       return {};
     if (I.Id == AARCH64_INS_RDSVL || I.Id == AARCH64_INS_ADDSVL ||
         I.Id == AARCH64_INS_ADDSPL)
       Assembly += "\n.arch_extension sme";
-    if (I.Id == AARCH64_INS_PTRUE &&
-        aarch64_sve::isPtrueCounter(readLE<uint32_t>(At)))
+    if (I.Id == AARCH64_INS_PTRUE && aarch64_sve::isPtrueCounter(Word))
       Assembly += "\n.arch_extension sme2";
     if (I.Id == AARCH64_INS_CNTP) {
-      const auto Count = aarch64_sve::decodeCount(readLE<uint32_t>(At));
+      const auto Count = aarch64_sve::decodeCount(Word);
       if (Count && Count->Form == aarch64_sve::CountForm::CounterPopulation)
         Assembly += "\n.arch_extension sme2";
     }
@@ -202,7 +207,6 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
                              : ".+" + std::to_string(Target - A);
       Operands = Relative;
     } else if (CheckLeaf) {
-      const auto Word = readLE<uint32_t>(At);
       if (Word != kAArch64ContextReturnLR && !Leaf.accepts(I, Word))
         return {};
     } else if (A != ReturnAddress && (A < BankBegin || A >= BankEnd) &&
@@ -216,7 +220,8 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
       Assembly += Operands;
     }
   }
-  if ((CheckLeaf && !Leaf.observesState()) ||
+  // The dedicated WRFFR-tail proof binds its source to the local clear.
+  if ((CheckLeaf && !Leaf.Transfer && (!Leaf.LocalWrite || Leaf.WritesFFR)) ||
       hasRelocationProvenanceIn(Image, Low.Entry, End))
     return {};
   return std::make_shared<const std::string>(std::move(Assembly));

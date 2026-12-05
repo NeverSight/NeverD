@@ -36,8 +36,9 @@ NEVERD_A64_SVE_STATE_TEXT(kStateTransport,
                           "SVE state requires whole COPY/PHI transport")
 NEVERD_A64_SVE_STATE_TEXT(kStateCall,
                           "SVE state has no supported call-preservation ABI")
-NEVERD_A64_SVE_STATE_TEXT(kStatePhysicalReturn,
-                          "a physical write to Z8-Z15 requires a verified return ABI")
+NEVERD_A64_SVE_STATE_TEXT(
+    kStatePhysicalReturn,
+    "a physical write to Z8-Z15 requires a verified return ABI")
 NEVERD_A64_SVE_STATE_TEXT(kStateABI,
                           "SVE state has no supported parameter or result ABI")
 NEVERD_A64_SVE_STATE_TEXT(kStateAlias,
