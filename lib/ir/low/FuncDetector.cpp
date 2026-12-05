@@ -354,8 +354,6 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
 
   for (const auto &Exp : Img.Exports) {
     func_detect_detail::checkCancellation(Cancellation);
-    if (!Img.isFunctionEntryCandidateAt(Exp.Addr))
-      continue;
     if (Entries.count(Exp.Addr))
       continue;
     // Skip the image base marker for linked ELFs; relocatable .o files use
@@ -371,16 +369,15 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     // decoder can distinguish them from executable-section data.  ELF and
     // Mach-O exports, by contrast, are accepted from the export table itself
     // only when exact instruction-section metadata owns the address.
-    const bool IsExportCandidate =
-        Img.Format == BinaryFormat::COFF
-            ? Img.hasExecutableCodeOwnerAt(Exp.Addr)
-            : Img.getSectionFor(Exp.Addr) && Img.isCodeAddress(Exp.Addr);
-    if (IsExportCandidate) {
-      Entries.insert(Exp.Addr);
-      Results.push_back({Exp.Addr, Exp.Name});
-      if (Img.Format == BinaryFormat::COFF)
-        UntypedCOFFExports.insert(Exp.Addr);
-    }
+    if (Img.Format != BinaryFormat::COFF &&
+        (!Img.getSectionFor(Exp.Addr) || !Img.isCodeAddress(Exp.Addr)))
+      continue;
+    if (!Img.isFunctionEntryCandidateAt(Exp.Addr))
+      continue;
+    Entries.insert(Exp.Addr);
+    Results.push_back({Exp.Addr, Exp.Name});
+    if (Img.Format == BinaryFormat::COFF)
+      UntypedCOFFExports.insert(Exp.Addr);
   }
 
   std::set<va_t> ExceptionEntries;
