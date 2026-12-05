@@ -133,7 +133,7 @@ NEVERD_CHROME_COLOR(Hover, "#E8E8E8", "#2A2D2E", "#1A0F4A85", "#1AFFFFFF")
 // tinted at most and outlined (ListSelectionBorder) with the text kept.
 NEVERD_CHROME_COLOR(ListSelection, "#0060C0", "#04395E", "#1A0F4A85",
                     "#00000000")
-NEVERD_CHROME_COLOR(FunctionsSelection, "#0060C0", "#285B78", "#1A0F4A85",
+NEVERD_CHROME_COLOR(FunctionsSelection, "#0060C0", "#2A4B5C", "#1A0F4A85",
                     "#00000000")
 NEVERD_CHROME_COLOR(CommandPaletteSelection, "#307E9F", "#307E9F", "#1A0F4A85",
                     "#00000000")
