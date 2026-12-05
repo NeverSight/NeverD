@@ -18,6 +18,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -56,6 +57,47 @@ BinaryImage returnImage(va_t Base, const std::vector<uint8_t> &OtherReturn) {
 }
 
 } // namespace
+
+TEST(RegistrationConditionalReturn, ReadsSubwordsOnlyInsideBoundArguments) {
+  // The PE32 caller supplies a single initialized DWORD.
+  for (uint8_t Displacement : {4, 5, 7, 8}) {
+    for (bool Word : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << +Displacement << " " << Word);
+      auto Image = returnImage(0x400000, {0xc3});
+      auto &Code = Image.Segments.front().Data;
+      // movzx eax, byte/word ptr [esp+disp]; ret
+      const std::vector<uint8_t> Read{
+          0x0f, uint8_t(Word ? 0xb7 : 0xb6), 0x44, 0x24, Displacement, 0xc3};
+      std::copy(Read.begin(), Read.end(), Code.begin());
+      LowOp Call;
+      Call.Opcode = NdOp::CALL;
+      Call.addInput(NdVar::cst(Image.Entry, 4));
+      FrameState Parent;
+      Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+          FrameValue::frame(-64);
+      constexpr uint32_t Input = 0x80007f01;
+      Parent.store(-64, 4, FrameValue::constant(Input));
+      const std::set<int32_t> Initialized{-64, -63, -62, -61};
+      size_t Work = 0;
+      std::optional<FrameValue> Returned;
+      BoundPlainCalleeEffect Effect;
+      const bool Fits = Displacement + (Word ? 2 : 1) <= 8;
+      ASSERT_EQ(registration_abi::hasConditionalCallFrame(Image, Call, Parent,
+                                                          Work, &Initialized,
+                                                          &Returned, &Effect),
+                Fits);
+      if (Fits) {
+        EXPECT_EQ(Returned,
+                  FrameValue::constant((Input >> (8 * (Displacement - 4))) &
+                                       (Word ? UINT16_MAX : UINT8_MAX)));
+        EXPECT_TRUE(Effect.ImageReads.empty());
+        EXPECT_EQ(Effect.StackPopBytes, 0u);
+      } else {
+        EXPECT_FALSE(Returned);
+      }
+    }
+  }
+}
 
 TEST(RegistrationConditionalReturn, BoundPathsDoNotBorrowAnIndependentABI) {
   for (va_t Base : {0x400000u, 0x18000000u})

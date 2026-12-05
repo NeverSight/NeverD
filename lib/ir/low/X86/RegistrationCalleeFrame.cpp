@@ -252,21 +252,23 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
       BorrowTransfer.beginInstruction(Op.Addr);
       CopySourceTransfer.beginInstruction(Op.Addr);
       const auto Memory = lowMemoryOperands(Op);
-      std::optional<int32_t> ArgumentRead;
-      if ((ClosedDispatch || BoundInteger) && Op.Opcode == NdOp::LOAD &&
-          Memory.Complete && Memory.Address &&
-          Memory.AccessSize == sizeof(uint32_t)) {
+      std::optional<int32_t> ArgumentReadEnd;
+      if (ScalarArguments && Op.Opcode == NdOp::LOAD &&
+          Op.MemoryOrdering == NdMemoryOrdering::None && Memory.Complete &&
+          Memory.Address && Memory.AccessSize <= 4) {
         const auto Address = Transfer.read(*Memory.Address);
         if (Address.Offset && *Address.Offset >= 8 &&
-            ScalarArguments->contains(*Address.Offset) &&
-            (!BoundInteger || (Address == FrameValue::frame(*Address.Offset) &&
-                               Op.MemoryOrdering == NdMemoryOrdering::None)))
-          ArgumentRead = *Address.Offset;
+            Address == FrameValue::frame(*Address.Offset)) {
+          const int32_t Word = *Address.Offset & ~3;
+          if (*Address.Offset - Word + Memory.AccessSize <= 4 &&
+              ScalarArguments->contains(Word))
+            ArgumentReadEnd = *Address.Offset + Memory.AccessSize;
+        }
       }
       if (ClosedDispatch) {
-        if (ArgumentRead)
+        if (ArgumentReadEnd)
           DispatchEffects.ArgumentEnd =
-              std::max(DispatchEffects.ArgumentEnd, *ArgumentRead + 4);
+              std::max(DispatchEffects.ArgumentEnd, *ArgumentReadEnd);
         if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
           const auto SP =
               State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride]
@@ -292,7 +294,7 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
               hasClosedRegistrationIntegerEffect(Op) ||
               ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
                Memory.AccessSize <= sizeof(uint32_t) &&
-               (ArgumentRead ||
+               (ArgumentReadEnd ||
                 hasClosedOrdinaryRegistrationMemoryAccess(
                     Image, Op, Transfer, sizeof(uint32_t), Work)));
         }
@@ -321,7 +323,7 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
             CheckLeaf || ThrowCall || hasClosedRegistrationIntegerEffect(Op) ||
             ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
              Memory.AccessSize <= sizeof(uint32_t) &&
-             (BoundObject || (BoundInteger && ArgumentRead) ||
+             (BoundObject || (BoundInteger && ArgumentReadEnd) ||
               hasClosedOrdinaryRegistrationMemoryAccess(
                   Image, Op, Transfer, sizeof(uint32_t), Work)));
       }
@@ -398,9 +400,7 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
               (Address.MayBeFrame && !Address.Offset) ||
               (Address.Offset && !CopyArgument && !ScalarArgument &&
                int64_t(*Address.Offset) + Memory.AccessSize > 8 &&
-               (!ScalarArguments || Memory.AccessSize != 4 ||
-                !ScalarArguments->count(*Address.Offset) ||
-                Op.Opcode != NdOp::LOAD)))
+               !ArgumentReadEnd))
             return false;
           if (ImageVA && *ImageVA != 0) {
             const auto *Owner = Image.getSegmentFor(*ImageVA);
