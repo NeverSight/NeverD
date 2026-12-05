@@ -600,6 +600,7 @@ struct Session {
     std::unordered_set<std::string> Shared;
   };
   std::optional<FunctionNameIndex> NameIndex;
+  bool HasQueriedFunctionName = false;
   /// A listed function's entry and name, hashed (FunctionNameIndex::Spelled).
   static uint64_t spelledFunction(const FuncInfo &F);
   /// The function graph the direct references of the listed functions make
