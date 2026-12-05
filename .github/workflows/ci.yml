@@ -13,10 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: unmodified
-          revision: 4efcade72ae659c16fc584876db42624945950eb
-        - label: dispatch-repair
-          revision: da44a1fbf95f462371516f52607600032f438387
+        - label: bound-stream
+          revision: ed41e38f1fe99e34f0da11d91a71f77d709d0485
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
