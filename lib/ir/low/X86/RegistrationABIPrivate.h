@@ -83,6 +83,10 @@ bool hasImmutableCalleeInstruction(const BinaryImage &Image,
 /// Authenticate the current immutable near RET encoding, including zero pop.
 std::optional<uint32_t> checkedNearReturnStackPop(const BinaryImage &Image,
                                                   va_t Address);
+/// Size released immediately after a checked near CALL. A cleanup alone
+/// establishes neither initialized arguments nor permission to write them.
+uint32_t checkedCallerRelease(const BinaryImage &Image, va_t Call,
+                              size_t &Work);
 bool collectCalleeCodeRanges(const LowFunc &Function, const BinaryImage &Image,
                              size_t &Work,
                              std::vector<ExceptionAddressRange> &Ranges);

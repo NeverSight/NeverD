@@ -84,31 +84,6 @@ SEHCookieInputs getSEHCookieInputs(const BinaryImage &Image,
   return Inputs;
 }
 
-// At this particular return PC, ADD ESP, n bounds the argument prefix we
-// supply to the source proof. Every access still has to pass its frame check.
-// Authenticate the whole CALL and cleanup, including PE fixup overlaps.
-uint32_t checkedCallerRelease(const BinaryImage &Image, va_t Call,
-                              size_t &Work) {
-  auto Bytes = readImmutablePE32CodeBytes(Image, Call, 8, {}, Work,
-                                          limits::kMaxRegistrationEHStateWork);
-  if (!Bytes || (*Bytes)[6] != 0xc4)
-    return 0;
-  uint32_t Size = 0;
-  if ((*Bytes)[5] == 0x83 && (*Bytes)[7] < 0x80)
-    Size = (*Bytes)[7];
-  else if ((*Bytes)[5] == 0x81) {
-    Bytes = readImmutablePE32CodeBytes(Image, Call, 11, {}, Work,
-                                       limits::kMaxRegistrationEHStateWork);
-    if (Bytes)
-      Size = readLE<uint32_t>(Bytes->data() + 7);
-  }
-  if (Size % 4 ||
-      Size >
-          limits::ir::kRegistrationConditionalCalleeProveBoundSEHCalleeArgLimit)
-    return 0;
-  return Size;
-}
-
 std::optional<BoundCalleeEffect>
 proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
                         const LowOp &Op, const FrameState &Parent, size_t &Work,
@@ -458,7 +433,8 @@ proveBoundSEHCallee(const BinaryImage &Image, const LowOp &Op,
     return Effect;
   // Retry only when the ordinary frame is missing a particular borrow that
   // the caller's cleanup can bound. Unrelated refusals remain conclusive.
-  const auto Release = checkedCallerRelease(Image, Op.Addr, Work);
+  const auto Release =
+      registration_abi::checkedCallerRelease(Image, Op.Addr, Work);
   if (!Release)
     return std::nullopt;
   return proveBoundSEHCalleeImpl(Image, Image, Op, Parent, Work, Captures,
