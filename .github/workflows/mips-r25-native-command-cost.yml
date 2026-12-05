@@ -38,6 +38,24 @@ jobs:
           ref: ee936a1d8509ef6347b7c500eaee0acbf8f9a38a
           path: product
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/capstone
+          ref: f1453ed41ce7c315438129104bec3cd030a7905b
+          path: product/third_party/capstone
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/signatures
+          ref: ef1af4c1447bbb38a227335c51e8afc7631772f0
+          path: product/signatures
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/unicorn
+          ref: 22d444034f65cca412c3f40217df17c40caefe5b
+          path: product/third_party/unicorn
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.1
         with:
           python-version: '3.12'
@@ -84,7 +102,10 @@ jobs:
             fi
             git checkout --detach "$revision"
             test "$(git rev-parse HEAD:third_party/llvm-project)" = "$llvm_revision"
-            git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
+            git submodule init -- third_party/capstone signatures third_party/unicorn
+            for dependency in third_party/capstone signatures third_party/unicorn; do
+              test "$(git -C "$dependency" rev-parse HEAD)" = "$(git rev-parse "HEAD:$dependency")"
+            done
             cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
               -DNEVERD_LLVM_PREBUILT=ON \
               -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
