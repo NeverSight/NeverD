@@ -177,9 +177,8 @@ bool hasClosedRegistrationRaise(const BinaryImage &Image, const LowOp &Op,
 bool hasSEHCallbackImageMemory(
     const BinaryImage &Image, va_t Address, uint16_t Width, bool Write,
     size_t &Work, const ExceptionAddressRange *Preserved = nullptr);
-/// Fresh import bindings required for these ordinary returning invocations to
-/// leave a resident PE32 data range intact. Values at entry belong to the
-/// caller.
+/// Eager imports required for these no-argument cdecl invocations to return
+/// with a resident PE32 data range intact. The caller supplies its contents.
 std::optional<std::set<va_t>>
 importsToPreserveImageBytes(const BinaryImage &Image,
                             llvm::ArrayRef<va_t> Entries,

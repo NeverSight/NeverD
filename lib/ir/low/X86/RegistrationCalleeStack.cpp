@@ -179,6 +179,25 @@ using NestedStackProof =
     std::function<std::optional<RegistrationCalleeStackContract>(va_t,
                                                                  uint32_t)>;
 
+// Each CRT initializer receives no caller words and returns with cdecl cleanup.
+// The walk may stop at any callback, so every possible prefix must preserve
+// the bindings it inherited.
+template <typename Prove>
+std::optional<std::set<va_t>> initializerImports(llvm::ArrayRef<va_t> Targets,
+                                                 Prove &&Check, size_t &Work) {
+  std::set<va_t> Required;
+  for (va_t Target : Targets) {
+    const auto Callback = Check(Target);
+    if (!Callback || Callback->ImportVeneer || Callback->StackPopBytes != 0 ||
+        !Callback->PreservesImportBindings ||
+        !chargeCalleeWork(Work, Callback->RequiredImports.size() + 1))
+      return std::nullopt;
+    Required.insert(Callback->RequiredImports.begin(),
+                    Callback->RequiredImports.end());
+  }
+  return Required;
+}
+
 bool endsInReturn(const LowBlock &Block) {
   return !Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::RETURN;
 }
@@ -517,20 +536,11 @@ struct StackBody {
         Image, Block, Op, Slot, Work);
     if (!Targets)
       return true;
-    llvm::SmallVector<va_t, 4> Required;
-    for (va_t Target : *Targets) {
-      const auto Callback = Nested(Target, 0);
-      if (!Callback || Callback->ImportVeneer || Callback->StackPopBytes != 0 ||
-          !Callback->PreservesImportBindings)
-        return true;
-      if (!chargeCalleeWork(Work, Callback->RequiredImports.size() + 1))
-        return false;
-      Required.append(Callback->RequiredImports.begin(),
-                      Callback->RequiredImports.end());
-    }
-    // Either walker may return after a prefix. Every possible callback
-    // preserves its incoming bindings once the caller supplies them.
-    ImportSlots.insert(Required.begin(), Required.end());
+    const auto Required = initializerImports(
+        *Targets, [&](va_t Target) { return Nested(Target, 0); }, Work);
+    if (!Required)
+      return Work < limits::kMaxRegistrationEHStateWork;
+    ImportSlots.insert(Required->begin(), Required->end());
     BindingPreservingInitializers.insert(&Op);
     return true;
   }
@@ -2041,16 +2051,8 @@ std::optional<std::set<va_t>> registration_abi::importsToPreserveImageBytes(
   RegistrationCallCalleeIndex Owner(Image, &Work);
   unsigned Depth = 0;
   ReturningStackProof Proof(Image, Work, Cache, Owner, Depth, nullptr, &Range);
-  std::set<va_t> Required;
-  for (va_t Entry : Entries) {
-    const auto Callee = Proof.prove(Entry);
-    if (!Callee || !Callee->PreservesImportBindings ||
-        !chargeCalleeWork(Work, Callee->RequiredImports.size() + 1))
-      return std::nullopt;
-    Required.insert(Callee->RequiredImports.begin(),
-                    Callee->RequiredImports.end());
-  }
-  return Required;
+  return initializerImports(
+      Entries, [&](va_t Target) { return Proof.prove(Target); }, Work);
 }
 
 std::optional<uint32_t> getCheckedX86IndependentCalleeStackPop(

@@ -23314,6 +23314,10 @@ eager imports required by every returning callback before analyzing its
 first instruction. A preceding store can invalidate one of those imports.
 The walker preserves the bindings on return only if they are live at the
 call and every callback preserves them.
+For a specific image data range, the same walk additionally checks the
+full extent of each direct store and each authenticated runtime output. It
+returns the required import slots, including the walker’s own slot. The
+caller supplies both the live bindings and the incoming bytes.
 An ordinary PE32 helper can return a relocated data address in EAX, with
 or without a frame pointer. The caller checks the physical call, the whole
 getter and its HIGHLOW operand. A later store must still prove its width,

@@ -371,6 +371,21 @@ checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
   return Targets;
 }
 
+std::optional<std::set<va_t>> checkedCRTInitializerDataImports(
+    const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
+    const ExceptionAddressRange &Range, size_t &Work) {
+  const auto Targets =
+      checkedCRTInitializerTargets(Image, Block, Op, Slot, Work);
+  if (!Targets)
+    return std::nullopt;
+  auto Required = registration_abi::importsToPreserveImageBytes(Image, *Targets,
+                                                                Range, Work);
+  if (!Required || !registration_abi::chargeCalleeWork(Work, 1))
+    return std::nullopt;
+  Required->insert(Slot);
+  return Required;
+}
+
 bool isCheckedControlFPCall(const BinaryImage &Image, const LowOp &Op,
                             size_t &Work) {
   const auto Slot = checkedCRTCallSlot(Image, Op, Work);

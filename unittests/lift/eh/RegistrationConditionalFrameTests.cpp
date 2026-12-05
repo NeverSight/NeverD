@@ -1435,6 +1435,12 @@ TEST(RegistrationCRTFrame, XCPT4BindsOrderedInitializerRangesAtBothCalls) {
           *Image, Block, Op, Slot, Work);
       ASSERT_TRUE(Targets) << std::hex << Op.Addr;
       EXPECT_EQ(*Targets, Expected);
+      if (!Checked) {
+        const auto Data = registration_state::checkedCRTInitializerDataImports(
+            *Image, Block, Op, Slot, {0x40a000, 0x40a019}, Work);
+        ASSERT_TRUE(Data);
+        EXPECT_EQ(*Data, (std::set<va_t>{0x408014, 0x408078, Slot}));
+      }
       size_t Short = limits::kMaxRegistrationEHStateWork;
       EXPECT_FALSE(registration_state::checkedCRTInitializerTargets(
           *Image, Block, Op, Slot, Short));
@@ -1445,6 +1451,8 @@ TEST(RegistrationCRTFrame, XCPT4BindsOrderedInitializerRangesAtBothCalls) {
                     [&](const auto &I) { return I.Address < Op.Addr - 5; });
       EXPECT_FALSE(registration_state::checkedCRTInitializerTargets(
           *Image, Split, Op, Slot, Work));
+      EXPECT_FALSE(registration_state::checkedCRTInitializerDataImports(
+          *Image, Split, Op, Slot, {0x40a000, 0x40a019}, Work));
       ++Calls;
     }
   EXPECT_EQ(Calls, 2u);
