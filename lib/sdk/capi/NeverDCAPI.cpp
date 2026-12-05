@@ -1264,11 +1264,27 @@ detectFunctions(BinaryImage &Image, const std::function<bool()> &Cancelled) {
 
 void publishDiscovery(Session &S,
                       std::vector<std::pair<va_t, std::string>> Functions) {
+  // Discovery can withdraw provisional entries or supersede the name of an
+  // analyst-created entry. A current list of established entries can keep
+  // its loader names and sizes and merge only the new entries.
+  const bool ExtendList =
+      S.functionListCurrent() && S.FunctionEdits.empty() &&
+      S.RecoveredSizes.empty() &&
+      llvm::none_of(S.Img.Symbols, [](const Symbol &Symbol) {
+        return Symbol.IsFunc && Symbol.IsBoundaryGuess;
+      });
   S.DiscoveredFunctions = std::move(Functions);
   // Discovery publishes entry facts, not new instruction bytes or relocation
   // inputs. Keep decoded widths for the inventory update, as navigation does,
   // while rebuilding names and retiring source from the previous catalog.
   S.forgetEmittedSources();
+  if (ExtendList) {
+    if (!S.appendDiscoveredFunctions())
+      S.functionListChanged();
+    S.ListInputs->Discovered = true;
+    S.refreshFunctionNames();
+    return;
+  }
   S.ListInputs.reset();
   S.refreshFunctionList();
 }
