@@ -609,7 +609,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   const libc::NoReturnTargetIndex *Names = nullptr;
   std::set<va_t> Preverified;
   if (hasEntryPoint(Img) && !RelocationsOnly) {
-    Names = &NoReturnNames.emplace(Img);
+    Names = &NoReturnNames.emplace(
+        libc::NoReturnTargetIndex::QueryScope::AllFunctions, Img);
     std::optional<func_detect_detail::AArch64EntryProofs> Proofs;
     if (Img.Arch == Arch::AArch64) {
       Proofs.emplace(Img, *Names);
