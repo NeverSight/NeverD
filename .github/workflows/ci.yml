@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: registered-initializer-bindings
-          revision: 2f685c9a9d3cdc85c7e473c7f8e4dfc039339861
+        - label: interrupted-jump-captures
+          revision: 823306d8de77b8d99df69847d6c53b41e1e47995
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -29,55 +29,6 @@ jobs:
     - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
       with:
         version: v0.16.0
-    - name: Record runner CPU and KVM address-width capabilities
-      run: |
-        mkdir -p evidence
-        uname -r > evidence/kernel.txt
-        lscpu --json > evidence/cpu.json
-        for setting in ept allow_smaller_maxphyaddr; do
-          path="/sys/module/kvm_intel/parameters/$setting"
-          if test -r "$path"; then cat "$path" > "evidence/$setting.txt"; fi
-        done
-        cat > "$RUNNER_TEMP/cpu-widths.c" <<'C'
-        #include <cpuid.h>
-        #include <errno.h>
-        #include <fcntl.h>
-        #include <linux/kvm.h>
-        #include <stdio.h>
-        #include <stdlib.h>
-        #include <string.h>
-        #include <sys/ioctl.h>
-        #include <unistd.h>
-
-        int main(void) {
-          unsigned a, b, c, d;
-          if (__get_cpuid(0x80000008, &a, &b, &c, &d))
-            printf("host_80000008_eax=%08x\n", a);
-          int fd = open("/dev/kvm", O_RDONLY | O_CLOEXEC);
-          if (fd < 0) {
-            printf("open_kvm=%s\n", strerror(errno));
-            return 0;
-          }
-          printf("smaller_maxphyaddr_cap=%d\n",
-                 ioctl(fd, KVM_CHECK_EXTENSION, KVM_CAP_SMALLER_MAXPHYADDR));
-          const unsigned capacity = 512;
-          struct kvm_cpuid2 *table = calloc(1, sizeof(*table) +
-                                                capacity * sizeof(table->entries[0]));
-          if (!table) return 1;
-          table->nent = capacity;
-          if (ioctl(fd, KVM_GET_SUPPORTED_CPUID, table) == 0) {
-            for (unsigned i = 0; i < table->nent; ++i)
-              if (table->entries[i].function == 0x80000008 && table->entries[i].index == 0)
-                printf("supported_80000008_eax=%08x\n", table->entries[i].eax);
-          } else {
-            printf("supported_cpuid=%s\n", strerror(errno));
-          }
-          free(table);
-          close(fd);
-        }
-        C
-        cc -Wall -Wextra -Werror -O2 "$RUNNER_TEMP/cpu-widths.c" -o "$RUNNER_TEMP/cpu-widths"
-        "$RUNNER_TEMP/cpu-widths" | tee evidence/cpu-widths.txt
     - name: Initialize pinned compiler, decoder, signatures and binary corpus
       run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone signatures unittests/corpus
     - name: Fetch the exact compiler build for native registration reconstruction
@@ -135,12 +86,15 @@ jobs:
           -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
           "${compiler_args[@]}"
     - name: Build registration-state and PE32 runtime-memory tests
-      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests
+      run: python scripts/build.py build-windows-eh --config Release --parallel 4 --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests
       id: build
     - name: Verify registration-state transitions
       run: |
         mkdir -p evidence
         git rev-parse HEAD | tee evidence/revision.txt
+        cp build-windows-eh/neverd-build-receipt.json evidence/build-receipt.json
+        git submodule status third_party/capstone third_party/llvm-project unittests/corpus > evidence/submodules.txt
+        sha256sum unittests/corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe > evidence/original.sha256
         build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:evidence/registration-state.xml
     - name: Verify the returning stack and import contracts
       if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -151,53 +105,11 @@ jobs:
         git rev-parse HEAD | tee evidence/revision.txt
         build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:evidence/runtime-memory.xml
       if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-    - name: Check out the pinned diagnostic controller
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        ref: ${{ github.sha }}
-        path: qualification-controller
-        sparse-checkout: scripts/ci
-        persist-credentials: false
-    - name: Compare the original image and isolated formatter hypothesis
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      run: python qualification-controller/scripts/ci/trace_registration_fixture.py build-windows-eh evidence/formatter-trace
     - name: Save per-case results
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
         name: pe32-static-${{ matrix.label }}
         path: evidence/
-        if-no-files-found: error
-        retention-days: 14
-
-  inherited-stdout:
-    name: Native x86 UCRT stdout modes across process creation
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-        sparse-checkout: scripts/ci
-    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
-      with:
-        arch: x86
-    - name: Compile and verify the native x86 UCRT consumer
-      shell: cmd
-      run: |
-        mkdir stdout-evidence
-        cl /nologo /W4 /WX /MD /TC scripts\ci\pe32_stdout_inheritance.c /Fe:stdout-inheritance.exe || exit /b 1
-        dumpbin /headers stdout-inheritance.exe > stdout-evidence\headers.txt || exit /b 1
-        dumpbin /imports stdout-inheritance.exe > stdout-evidence\imports.txt || exit /b 1
-        findstr /C:"__stdio_common_vfprintf" stdout-evidence\imports.txt >nul || exit /b 1
-        findstr /C:"(x86)" stdout-evidence\headers.txt >nul || exit /b 1
-        git rev-parse HEAD > stdout-evidence\source.txt
-        python scripts\ci\check_pe32_stdout_inheritance.py stdout-inheritance.exe stdout-evidence
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      if: ${{ !cancelled() }}
-      with:
-        name: inherited-stdout-x86
-        path: stdout-evidence
         if-no-files-found: error
         retention-days: 14
