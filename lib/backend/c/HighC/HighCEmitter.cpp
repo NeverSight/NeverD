@@ -1389,7 +1389,7 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
             }
           llvm::StringRef Name(ResolvedName);
           if (!IsDefinedIdentifier)
-            Name.consume_front("_");
+            Name = cNameOfSymbol(Name, Opts.Format, Opts.TheArch);
           if (!Name.empty()) {
             if (Runtime) {
               const auto [Effect, Fresh] =

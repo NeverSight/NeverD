@@ -12,6 +12,7 @@
 
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
 #include "neverd/backend/c/render/AArch64/AArch64CPAC.h"
+#include "neverd/backend/c/render/AArch64/AArch64LinuxAlternativeC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
@@ -452,6 +453,11 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
                                    const std::vector<std::string> &Args,
                                    llvm::StringRef Constraints) {
   const bool AArch64 = TheArch == Arch::AArch64;
+  if (AArch64 && AsmStr == aarch64LinuxAlternativeLLVMAsm() &&
+      Constraints == AArch64LinuxAlternativeConstraints && Args.size() == 1) {
+    const std::string Value = aarch64LinuxAlternativeC(Args.front());
+    return {(ResultLive ? ResultName + " = " : "") + Value + ";\n", false};
+  }
   if (AArch64 && AsmStr == kAArch64AuthenticatedTargetUseAsm &&
       Args.size() == 1 && !ResultLive)
     return {aarch64PAuthTargetUseC(Args[0]) + "\n", false};

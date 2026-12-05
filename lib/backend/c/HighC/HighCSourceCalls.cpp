@@ -17,6 +17,7 @@
 #include "neverd/loader/MachO/ImmutableNativeCalls.h"
 #include "neverd/loader/ObjC/ObjCCallHints.h"
 #include "neverd/loader/ObjC/ObjCSourceDeclarations.h"
+#include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -1284,7 +1285,8 @@ std::string HighCWriter::renderSourceCallExpr(const HighExpr &E) {
     if (Definition)
       Name = functionIdentifier(*Definition);
     llvm::StringRef NormalizedName(Name);
-    NormalizedName.consume_front("_");
+    if (!Definition)
+      NormalizedName = cNameOfSymbol(Name, Opts.Format, Opts.TheArch);
     if (ConflictingSourceNativeSignatures.count(NormalizedName.str()))
       return bad("conflicting native declarations");
     if (Definition) {

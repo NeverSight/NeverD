@@ -23,6 +23,7 @@
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MIPS/MIPSSourceVectors.h"
@@ -199,8 +200,20 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
     for (const MedFunc &Function : Result.MedFuncs) {
       bool NeedsAdapter = Function.ConsumesX87Argument;
       for (const MedBlock &Block : Function.Blocks)
-        for (const MedOp &Op : Block.Ops)
+        for (const MedOp &Op : Block.Ops) {
+          if (Img.AArch64LinuxKernel && Op.Opcode == NdOp::INTRINSIC &&
+              Op.NumInputs && Op.Inputs[0].isConst() &&
+              static_cast<Intrinsic>(Op.Inputs[0].ConstVal) ==
+                  Intrinsic::A64_LinuxAlternativeApplied) {
+            // Moving this function also moves the word the kernel patches.
+            // The native patch writers do not republish the linked table.
+            Result.Error = "patch output requires relocating the arm64 Linux "
+                           "alternatives table for function 0x" +
+                           llvm::utohexstr(Function.Entry);
+            return false;
+          }
           NeedsAdapter |= Op.X87ArgumentInput != 0 && !Op.X87ImportArguments;
+        }
       if (NeedsAdapter) {
         Result.Error =
             "patch output requires a native x87 argument adapter for "

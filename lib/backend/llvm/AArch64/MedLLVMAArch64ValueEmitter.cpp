@@ -21,11 +21,13 @@
 
 #define DEBUG_TYPE "neverd-med-llvm-aarch64-value"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LinuxAlternative.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Attributes.h"
@@ -37,6 +39,7 @@
 #include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <vector>
 
 namespace neverd {
@@ -49,6 +52,19 @@ llvm::Value *
 MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
                                           llvm::IRBuilder<> &Builder) {
   using I = Intrinsic;
+
+  if (IC == I::A64_LinuxAlternativeApplied) {
+    if (Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
+        !isAArch64LinuxAlternativeCapability(Op.Inputs[1].ConstVal) ||
+        Op.Output.Size != 4)
+      throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
+    auto *Type = llvm::FunctionType::get(Builder.getInt32Ty(),
+                                         {Builder.getInt32Ty()}, false);
+    return Builder.CreateCall(
+        llvm::InlineAsm::get(Type, aarch64LinuxAlternativeLLVMAsm(),
+                             AArch64LinuxAlternativeConstraints, true),
+        {Builder.getInt32(Op.Inputs[1].ConstVal)}, "alternative.applied");
+  }
 
   if (isAArch64AddressMemoryIntrinsic(IC)) {
     if (!aarch64AddressMemoryMedShapeIsValid(Op))
