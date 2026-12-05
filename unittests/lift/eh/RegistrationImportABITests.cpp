@@ -565,6 +565,54 @@ TEST(RegistrationImportABI, StandardStreamReturnSelectsItsNonnullPath) {
       }
 }
 
+TEST(RegistrationImportABI, OrdinaryWrappersForwardOnlyACommonStreamReturn) {
+  constexpr uint8_t ReturnEAX[] = {0xc3};
+  constexpr uint8_t ReplaceAL[] = {0xb0, 0, 0xc3};
+  // A caller-saved ECX is unknown after the getter. One exit returns NULL.
+  constexpr uint8_t Conditional[] = {0x85, 0xc9, 0x75, 2, 0x31, 0xc0, 0xc3};
+  for (bool Stub : {false, true})
+    for (llvm::ArrayRef<uint8_t> Tail :
+         {llvm::ArrayRef<uint8_t>(ReturnEAX),
+          llvm::ArrayRef<uint8_t>(ReplaceAL),
+          llvm::ArrayRef<uint8_t>(Conditional)}) {
+      SCOPED_TRACE(::testing::Message() << Stub << ' ' << Tail.size());
+      ImportImage F({"__acrt_iob_func", 1}, Stub, true);
+      auto &Image = F.Image;
+      Image.Imports.front().Module = "api-ms-win-crt-stdio-l1-1-0.dll";
+      auto &Text = Image.Segments.front();
+      auto &Bytes = Text.Data;
+      Bytes[1] = 1;
+      llvm::copy(Tail, Bytes.begin() + 2 + (Stub ? 5 : 6) + 3);
+      const auto appendCall = [&](va_t Target) {
+        const va_t Address = Text.VA + Bytes.size();
+        Bytes.push_back(0xe8);
+        Bytes.resize(Bytes.size() + 4);
+        writeLE<uint32_t>(Bytes.data() + Bytes.size() - 4,
+                          uint32_t(Target - (Address + 5)));
+        return Address;
+      };
+      const va_t Middle = appendCall(Text.VA);
+      Bytes.push_back(0xc3);
+      const va_t Caller = appendCall(Middle);
+      // Only a nonnull EAX selects the zero-pop return.
+      Bytes.insert(Bytes.end(), {0x85, 0xc0, 0x75, 3, 0xc2, 4, 0, 0xc3});
+      Text.Size = Text.FileSz = Bytes.size();
+      Image.Sections.front().Size = Image.Sections.front().FileSz = Text.Size;
+      size_t Work = 0;
+      RegistrationCallCalleeIndex Index(Image, &Work);
+      const auto Forward = Index.stackContract(Middle);
+      ASSERT_TRUE(Forward);
+      EXPECT_EQ(Forward->RequiredImports,
+                (std::vector<va_t>{ImportImage::IATVA}));
+      const bool Same = Tail.data() == ReturnEAX;
+      const RegistrationStandardStream Expected{ImportImage::IATVA, 1};
+      EXPECT_EQ(Forward->StandardStreamReturn,
+                Same ? std::optional{Expected} : std::nullopt);
+      EXPECT_EQ(getCheckedX86CalleeStackPop(Image, Caller),
+                Same ? std::optional<uint32_t>{0} : std::nullopt);
+    }
+}
+
 TEST(RegistrationImportABI, ControlFPBindsCurrentRuntimeProvider) {
   for (const char *Module : {"msvcrt.dll", "MSVCR100.DLL"})
     for (unsigned Mutation = 0; Mutation != 10; ++Mutation) {

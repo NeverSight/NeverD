@@ -141,6 +141,14 @@ bool RegistrationStateSolver::initializeContracts() {
         StackImportSlots.insert(Slot);
         PreviousImport = Slot;
       }
+      if (const auto &Stream = Stack.StandardStreamReturn)
+        if (Stack.Indirect || Stack.ImportVeneer ||
+            !Stack.PreservesImportBindings || Stream->Index > 2 ||
+            !charge(1 + std::bit_width(Stack.RequiredImports.size())) ||
+            !std::binary_search(Stack.RequiredImports.begin(),
+                                Stack.RequiredImports.end(),
+                                Stream->GetterSlot))
+          return false;
       for (const auto &Load : Stack.Loads) {
         if (!charge(1))
           return false;

@@ -8,6 +8,7 @@
 #define NEVERD_IR_LOW_X86_REGISTRATIONFRAME_H
 
 #include "neverd/Common.h"
+#include "neverd/ir/RegistrationCall.h"
 
 #include <array>
 #include <compare>
@@ -115,9 +116,7 @@ struct FrameValue {
   /// This names the provider binding, never the callable's address bits.
   std::optional<uint32_t> ImportTarget;
   std::optional<SEHThreadAddress> ThreadAddress;
-  /// The UCRT owns this FILE. Its eager import slot identifies the provider;
-  /// the stream index is never the runtime pointer value.
-  std::optional<std::pair<uint32_t, uint8_t>> StandardStream;
+  std::optional<RegistrationStandardStream> StandardStream;
 
   std::optional<uint32_t> preferredAddress() const {
     return ImageAddress ? ImageAddress : Constant;
@@ -162,14 +161,14 @@ struct FrameValue {
     Result.ImageAddress = Value;
     return Result;
   }
-  static FrameValue standardStream(uint32_t Slot, uint8_t Index) {
-    FrameValue Result;
-    Result.StandardStream.emplace(Slot, Index);
-    return Result;
-  }
   static FrameValue importTarget(uint32_t Slot) {
     FrameValue Result;
     Result.ImportTarget = Slot;
+    return Result;
+  }
+  static FrameValue standardStream(RegistrationStandardStream Stream) {
+    FrameValue Result;
+    Result.StandardStream = Stream;
     return Result;
   }
   static FrameValue callbackFrame(va_t Entry, int32_t Offset) {

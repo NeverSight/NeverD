@@ -344,6 +344,7 @@ struct StackBody {
   bool CheckedArgumentReadBytes = false;
   bool PreservesImportBindings = false;
   bool PreservesImportBindingsWithCallerWord = false;
+  std::optional<RegistrationStandardStream> StandardStreamReturn;
   bool BindingLostOnCallerRead = false;
   bool Valid = false;
 
@@ -923,6 +924,8 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
   std::optional<uint32_t> Pop;
   bool PreservesEntryImports = !Registration && !CxxPaths;
   bool PreservesWithCallerWord = PreservesEntryImports;
+  bool ReturnsSameStream = PreservesEntryImports;
+  std::optional<RegistrationStandardStream> ReturnedStream;
   while (!Pending.empty()) {
     const int Id = Pending.front();
     Pending.pop_front();
@@ -1094,6 +1097,15 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
         const auto Bytes = checkedNearReturnStackPop(Image, Op.Addr);
         if (!Bytes || (Pop && *Pop != *Bytes))
           return std::nullopt;
+        if (ReturnsSameStream) {
+          const auto &EAX =
+              State.Registers[x86reg::RAX / x86reg::GeneralRegStride];
+          ReturnsSameStream =
+              State.ImportBindingsIntact && EAX.StandardStream &&
+              EAX == FrameValue::standardStream(*EAX.StandardStream) &&
+              (!ReturnedStream || ReturnedStream == EAX.StandardStream);
+          ReturnedStream = EAX.StandardStream;
+        }
         Pop = Bytes;
       }
       // Deliberately do not store memory facts: an alias, nested call or a
@@ -1105,7 +1117,8 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
       std::optional<va_t> ImportedSlot;
       std::optional<uint32_t> DataAddress;
       std::optional<uint8_t> ResultByte;
-      std::optional<uint32_t> StreamIndex;
+      std::optional<RegistrationStandardStream> Stream;
+      bool StreamGetter = false;
       if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
           Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4 && SP.Offset) {
         if (BoundArgument) {
@@ -1140,6 +1153,8 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
             if (ImportedCall)
               ImportedSlot = Callee->RequiredImports.front();
             PreserveImportBindings = Callee->PreservesImportBindings;
+            if (PreserveImportBindings && State.ImportBindingsIntact)
+              Stream = Callee->StandardStreamReturn;
           }
         }
       }
@@ -1168,13 +1183,14 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
             SP == FrameValue::frame(*SP.Offset)) {
           PreserveImportBindings =
               registration_state::hasBindingPreservingCRTArgument(
-                  Image, Block, Op, *ImportedSlot, Work, &StreamIndex,
+                  Image, Block, Op, *ImportedSlot, Work, &Stream,
                   Body.Preserved) ||
               registration_state::hasBindingPreservingKernelArgument(
                   Image, Block, Op, *ImportedSlot, State, Work,
                   Body.Preserved) ||
               (*SP.Offset <= -8 &&
                Body.BindingPreservingInitializers.contains(&Op));
+          StreamGetter = Stream.has_value();
         }
       }
       std::optional<FrameValue> CallSP;
@@ -1192,7 +1208,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
       if (IsCall) {
         // The checked standard stream lookup only reads its scalar index.
         // Other calls can invalidate the caller's earlier writes.
-        if (TrackWrittenWords && !StreamIndex)
+        if (TrackWrittenWords && !StreamGetter)
           Written = {};
         PreservesEntryImports &= PreserveImportBindings;
         PreservesWithCallerWord &= PreserveImportBindings;
@@ -1207,13 +1223,13 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
       if (CallSP)
         State.Registers[x86reg::RSP / x86reg::GeneralRegStride] = *CallSP;
       if (DataAddress || ResultByte ||
-          (StreamIndex && Op.Output.Size == 4 &&
+          (Stream && Op.Output.Size == 4 &&
            (Op.Output.isTemp() || Op.Output == NdVar::reg(x86reg::RAX, 4)))) {
         auto Value = State.Registers[x86reg::RAX / x86reg::GeneralRegStride];
         if (DataAddress)
           Value = FrameValue::imageAddress(*DataAddress);
-        else if (StreamIndex)
-          Value = FrameValue::standardStream(*ImportedSlot, *StreamIndex);
+        else if (Stream)
+          Value = FrameValue::standardStream(*Stream);
         else
           Value.PartialLowByte = ResultByte;
         State.Registers[x86reg::RAX / x86reg::GeneralRegStride] = Value;
@@ -1280,6 +1296,9 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
   Body.PreservesImportBindings = Pop && PreservesEntryImports;
   Body.PreservesImportBindingsWithCallerWord =
       Pop && PreservesWithCallerWord && !PreservesEntryImports;
+  Body.StandardStreamReturn = Body.PreservesImportBindings && ReturnsSameStream
+                                  ? ReturnedStream
+                                  : std::nullopt;
   // Transfer checked stores against every candidate slot. Once an ordinary
   // binding-preserving proof converges, its caller needs only the imports of
   // blocks that can execute. A backedge that widened a condition is included
@@ -1720,6 +1739,7 @@ public:
         Result->PreservesImportBindings = Body.PreservesImportBindings;
         Result->PreservesImportBindingsWithCallerWord =
             Body.PreservesImportBindingsWithCallerWord;
+        Result->StandardStreamReturn = Body.StandardStreamReturn;
       }
     };
     if (LocalEntry) {
@@ -2201,6 +2221,7 @@ RegistrationCallCalleeIndex::stackContracts(const LowFunc &Function) {
       Callee->StackPopRequiresCallerWord = true;
       Callee->PreservesImportBindings = false;
       Callee->PreservesImportBindingsWithCallerWord = false;
+      Callee->StandardStreamReturn.reset();
       Result.push_back(std::move(*Callee));
     }
   }

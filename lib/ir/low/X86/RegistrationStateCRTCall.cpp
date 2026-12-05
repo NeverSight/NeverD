@@ -76,7 +76,8 @@ std::optional<FrameValue> RegistrationStateSolver::standardStreamReturn(
   if (!SP || !charge(State.Frame.memoryAccessWork(FrameValue::frame(*SP), 4)) ||
       State.Frame.load(*SP, 4) != FrameValue::constant(*Index))
     return std::nullopt;
-  return FrameValue::standardStream(Slot, *Index);
+  return FrameValue::standardStream(
+      {static_cast<uint32_t>(Slot), static_cast<uint8_t>(*Index)});
 }
 
 std::optional<FrameValue> RegistrationStateSolver::transferControlFP(

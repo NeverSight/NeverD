@@ -38,8 +38,7 @@ FrameValue projectX86CallReturnValue(const FrameValue &Value) {
       (Value.ImageAddress &&
        Value == FrameValue::imageAddress(*Value.ImageAddress)) ||
       (Value.StandardStream &&
-       Value == FrameValue::standardStream(Value.StandardStream->first,
-                                           Value.StandardStream->second)))
+       Value == FrameValue::standardStream(*Value.StandardStream)))
     return Value;
   auto Opaque = FrameValue::taint(true);
   Opaque.FrameOnlyFromCall = true;

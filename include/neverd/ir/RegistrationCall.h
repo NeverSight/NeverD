@@ -10,6 +10,7 @@
 
 #include "neverd/loader/ExceptionCommon.h"
 
+#include <compare>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -43,6 +44,14 @@ struct RegistrationRuntimeThrow {
   bool operator==(const RegistrationRuntimeThrow &) const = default;
 };
 
+/// A standard FILE identified by the live UCRT getter and its scalar index.
+/// Its address bits, file descriptor and translation mode are independent.
+struct RegistrationStandardStream {
+  uint32_t GetterSlot;
+  uint8_t Index;
+  auto operator<=>(const RegistrationStandardStream &) const = default;
+};
+
 /// A returning PE32 call's stack adjustment, independent of its memory
 /// effects. An indirect identity names an authenticated import slot, never a
 /// runtime pointer value. This cannot authorize a frame borrow or native EH.
@@ -71,6 +80,8 @@ struct RegistrationCalleeStackContract {
   /// The returning stack adjustment itself needs four readable private bytes
   /// at the caller's ESP and the live bindings recorded in RequiredImports.
   bool StackPopRequiresCallerWord = false;
+  /// Full EAX at every checked ordinary return under RequiredImports.
+  std::optional<RegistrationStandardStream> StandardStreamReturn;
 };
 
 /// Runtime identity alone grants no frame effect. The state solver must bind

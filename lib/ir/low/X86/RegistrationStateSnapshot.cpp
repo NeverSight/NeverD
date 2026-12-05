@@ -40,7 +40,10 @@ static hash_code hash_value(const FrameValue &Value) {
       Value.CookieXOR, Value.EntryOffset, Value.CallbackAddress,
       Value.ExceptionObject, Value.SEHException, Value.JumpCapture,
       Value.FrameOnlyFromSEHScalar, Value.ImageAddress, Value.CookieImageXOR,
-      Value.ImportTarget, Value.ThreadAddress, Value.StandardStream);
+      Value.ImportTarget, Value.ThreadAddress,
+      Value.StandardStream ? hash_combine(Value.StandardStream->GetterSlot,
+                                          Value.StandardStream->Index)
+                           : hash_code(0));
 }
 
 static hash_code hash_value(const FrameState &Frame) {

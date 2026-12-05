@@ -20,6 +20,7 @@ struct BinaryImage;
 struct Import;
 struct LowBlock;
 struct LowOp;
+struct RegistrationStandardStream;
 namespace registration_state {
 struct FrameState;
 enum class KernelStartupCall {
@@ -51,7 +52,7 @@ std::optional<uint32_t> checkedCRTStreamIndex(const BinaryImage &Image,
 /// A verified stream lookup also identifies the FILE returned by the CRT.
 bool hasBindingPreservingCRTArgument(
     const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
-    size_t &Work, std::optional<uint32_t> *StreamIndex = nullptr,
+    size_t &Work, std::optional<RegistrationStandardStream> *Stream = nullptr,
     const ExceptionAddressRange *Preserved = nullptr);
 /// Ordered possible no-argument callbacks of this original CRT invocation.
 /// The caller supplies a current import binding and owns each callee's effects.

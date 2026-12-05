@@ -303,7 +303,7 @@ TEST(RegistrationCRTCall, StandardStreamRequiresItsLiveArgumentAndImport) {
         const auto &EAX = Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride];
         ReturnedStream |= EAX.StandardStream.has_value();
         if (C.Complete) {
-          const auto Expected = FrameValue::standardStream(0x4200, C.Word);
+          const auto Expected = FrameValue::standardStream({0x4200, static_cast<uint8_t>(C.Word)});
           EXPECT_EQ(EAX, Expected);
           EXPECT_EQ(projectX86CallReturnValue(EAX), Expected);
           EXPECT_FALSE(EAX.preferredAddress());

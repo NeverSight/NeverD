@@ -265,18 +265,19 @@ std::optional<uint32_t> checkedCRTStreamIndex(const BinaryImage &Image,
 bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
                                      const LowBlock &Block, const LowOp &Op,
                                      va_t Slot, size_t &Work,
-                                     std::optional<uint32_t> *StreamIndex,
+                                     std::optional<RegistrationStandardStream> *Stream,
                                      const ExceptionAddressRange *Preserved) {
-  if (StreamIndex)
-    StreamIndex->reset();
+  if (Stream)
+    Stream->reset();
   const auto *Import = Image.findImportAt(Slot);
   if (!Import)
     return false;
   const llvm::StringRef Name = Import->Name;
   if (Name == "__acrt_iob_func") {
     const auto Index = checkedCRTStreamIndex(Image, Block, Op, Slot, Work);
-    if (StreamIndex)
-      *StreamIndex = Index;
+    if (Stream && Index)
+      *Stream = RegistrationStandardStream{static_cast<uint32_t>(Slot),
+                                           static_cast<uint8_t>(*Index)};
     return Index.has_value();
   }
   const bool ExitTable = Name == "_initialize_onexit_table";
