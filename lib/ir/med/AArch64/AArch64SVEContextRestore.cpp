@@ -65,8 +65,7 @@ std::shared_ptr<const std::string>
 recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
                                 va_t ReturnAddress) {
   constexpr unsigned Width = sizeof(uint32_t);
-  if (ReturnAddress < Low.Entry || ReturnAddress > InvalidVA - Width ||
-      !Low.hasCompleteLiftCoverage())
+  if (ReturnAddress < Low.Entry || ReturnAddress > InvalidVA - Width)
     return {};
   const va_t End = ReturnAddress + Width;
   const auto Size = End - Low.Entry;

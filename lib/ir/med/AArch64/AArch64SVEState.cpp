@@ -145,6 +145,14 @@ void recoverAArch64SVERegisterClears(MedFunc &Func, MedBlock &Block,
       Write.Inputs[1].ConstVal >= kPredicateRegisterCount)
     return;
   const unsigned Predicate = Write.Inputs[1].ConstVal;
+  const auto Return = Ops.back().Addr;
+  if (Return <= Write.Addr || Return - Write.Addr != sizeof(uint32_t))
+    return;
+  const auto *Tail = Image.readVA(Write.Addr, 2 * sizeof(uint32_t));
+  constexpr uint32_t WrffrP0 = 0x25289000, RetLR = 0xd65f03c0;
+  if (!Tail || readLE<uint32_t>(Tail) != (WrffrP0 | Predicate << 5) ||
+      readLE<uint32_t>(Tail + sizeof(uint32_t)) != RetLR)
+    return;
   llvm::SmallVector<uint32_t> Words;
   bool DefinesSource = false;
   va_t Next = Write.Addr;
@@ -176,7 +184,7 @@ void recoverAArch64SVERegisterClears(MedFunc &Func, MedBlock &Block,
     Words.push_back(Word);
     Next = Op.Addr;
   }
-  if (!DefinesSource)
+  if (!DefinesSource || !Low.hasCompleteLiftCoverage())
     return;
   auto Restore = recoverAArch64SVEContextRestore(Low, Image, Ops.back().Addr);
   if (Restore) {

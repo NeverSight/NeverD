@@ -1056,6 +1056,11 @@ TEST(AArch64SVEVector, PhysicalPredicateAndUpperVectorClearsReachBothCSources) {
   writeLE<uint32_t>(Image.Segments.front().Data.data() + 3 * sizeof(uint32_t),
                     0x25289080); // wrffr p4.b
   expectStateRejected(liftSVELeaf(Image));
+  writeLE<uint32_t>(Image.Segments.front().Data.data() + 3 * sizeof(uint32_t),
+                    WriteP3);
+  writeLE<uint32_t>(Image.Segments.front().Data.data() + 4 * sizeof(uint32_t),
+                    0xd65f0060); // ret x3
+  expectStateRejected(liftSVELeaf(Image));
 }
 
 TEST(AArch64SVEVector, CompleteRegisterFileRestoreRoundTripsBothCSources) {
