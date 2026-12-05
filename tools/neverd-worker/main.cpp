@@ -380,6 +380,7 @@ Json hello() {
                 "render_store",
                 "kept_renders",
                 "listed_source_prefetch",
+                "bounded_fast_view",
                 "page_delta",
                 "prepare_function",
                 "functions",

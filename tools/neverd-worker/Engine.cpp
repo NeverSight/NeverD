@@ -8691,13 +8691,22 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       if (const auto view = irViewFunction()) {
         const bool fastLocal =
             representation == "fast" && p.value("function_only", false);
-        auto result =
-            backendJson(view(session_, entry,
-                             fastLocal ? "fast-local" : representation.c_str(),
-                             offset, limit),
-                        true);
+        const bool boundedFast =
+            representation == "fast" && p.value("bounded_fast", false);
+        const char *stage = boundedFast ? "fast-bounded"
+                            : fastLocal ? "fast-local"
+                                        : representation.c_str();
+        const char *raw = view(session_, entry, stage, offset, limit);
+        if (!raw && boundedFast)
+          throw Error("needs_full_fast_analysis",
+                      "This engine needs its ordinary FAST reader");
+        auto result = backendJson(raw, true);
         mappingStatus =
             result.value("mapping_status", std::string("unavailable"));
+        if (boundedFast && (mappingStatus == "needs_full_fast_analysis" ||
+                            mappingStatus == "unsupported_representation"))
+          throw Error("needs_full_fast_analysis",
+                      "This FAST page needs the full analysis worker");
         if (result.contains("reason") && result["reason"].is_string())
           reason = result["reason"].get<std::string>();
         if (result.contains("text")) {

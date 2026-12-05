@@ -124,6 +124,9 @@ public:
   }
 
   bool connected() const { return connected_; }
+  bool reportsBoundedFastView() const {
+    return capabilities_.contains(QStringLiteral("bounded_fast_view"));
+  }
   bool reportsInstructionIR() const {
     return capabilities_.contains(QStringLiteral("instruction_ir"));
   }

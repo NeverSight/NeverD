@@ -117,7 +117,7 @@ const char *neverd_fast_decompile_function(neverd_session_t Sess,
 
 const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
                                       va_t Entry, size_t Offset, size_t Limit,
-                                      bool Local) {
+                                      bool Local, bool Bounded) {
   llvm::json::Object Result;
   Result["schema_version"] = 1;
   Result["address"] = vaHex(Entry);
@@ -159,20 +159,34 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   FastFunctionsView &View = *S.FastView;
   if (!View.Complete && !View.ByEntry.count(Entry)) {
     if (!Local && View.Listed.size() > 1 &&
-        View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions) {
-      auto Single =
-          fast::fastDecompileIndependentFunction(S.Img, View.Listed, Entry);
+        (Bounded ||
+         View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
+      auto Single = fast::fastDecompileViewFunction(S.Img, View.Listed, Entry);
       if (!Single) {
         S.setError(llvm::toString(Single.takeError()));
         return nullptr;
       }
       if (*Single) {
-        View.ByEntry.try_emplace(Entry, View.Output.Functions.size());
-        View.Output.Functions.push_back(std::move(**Single));
-        View.LineStarts.emplace_back();
+        auto &Pages = View.Output.Functions;
+        if (Pages.size() == fast::limits::kMaxIndependentViewFunctions) {
+          const size_t I = View.NextPage;
+          View.NextPage = (I + 1) % Pages.size();
+          View.ByEntry.erase(Pages[I].Entry);
+          View.ByEntry.try_emplace(Entry, I);
+          Pages[I] = std::move(**Single);
+          View.LineStarts[I].clear();
+        } else {
+          View.ByEntry.try_emplace(Entry, Pages.size());
+          Pages.push_back(std::move(**Single));
+          View.LineStarts.emplace_back();
+        }
       }
     }
     if (!View.ByEntry.count(Entry)) {
+      if (Bounded) {
+        Result["mapping_status"] = "needs_full_fast_analysis";
+        return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
+      }
       const auto Settings = bytecodeOptions(S);
       fast::FastDecompileOutput Output;
       if (llvm::Error Failure =

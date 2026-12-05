@@ -525,10 +525,11 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// available. No prior preparation or decompile call is required.
 /// The call_sites representation returns original LowIR call IDs and their
 /// snapshot, including when a missing prototype prevents source emission.
-/// The fast representation pages the fast decompile route's text of the
-/// function (neverd_fast_decompile()) without analyzing it: the route reads
-/// every listed function in one run when a page is first asked for, and
-/// again when the function list or its names change. Each row of a line
+/// The fast representation pages the whole-program FAST text and instruction
+/// map for this function. It reads the needed bodies when their facts suffice
+/// and otherwise reads the whole image. The fast-bounded representation
+/// returns the same page, or mapping_status "needs_full_fast_analysis" with
+/// empty rows when the foreground read cannot establish it. Each row of a line
 /// that starts a statement has kind "statement", mapping_status
 /// "instruction_anchor", and first the address of the instruction the
 /// statement was made from, then those of the function's other instructions

@@ -440,7 +440,12 @@ QueryService::SubscriptionId
 Session::read(const QString &operation, const QJsonObject &payload,
               QObject *owner, Reply done, Failure failed,
               QueryService::QuerySpec::Priority priority) {
-  auto &service = AnalysisService::handles(operation)
+  // A bounded FAST read can use the loaded owner while the analysis worker
+  // finishes a Full request. The owner returns a miss before a whole-image
+  // read.
+  const bool boundedFast = operation == QLatin1String("decompile") &&
+                           payload.value("bounded_fast").toBool();
+  auto &service = !boundedFast && AnalysisService::handles(operation)
                       ? analysis_.queries(payload, owner ? owner : &reads_)
                       : queries_;
   return service.subscribe(
