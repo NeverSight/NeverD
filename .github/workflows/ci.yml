@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: bound-scalar-subwords
-          revision: 884610938c2625f487d291f886f2cafa69531d08
+        - label: startup-preserved-data
+          revision: ecf02d97441d4bffd288f76526c4730cc81f8fdb
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
