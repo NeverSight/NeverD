@@ -292,7 +292,7 @@ std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
       Indices, [&](size_t I) { return linkedAddress(I) <= LinkAddress; });
   if (Past == Indices.begin())
     return std::nullopt;
-  const size_t Next = Past - Indices.begin();
+  const size_t Next = static_cast<size_t>(Past - Indices.begin());
   size_t First = Next - 1;
   const va_t Begin = linkedAddress(First);
   if (Begin < LinkText)
