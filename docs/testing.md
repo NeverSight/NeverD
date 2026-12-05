@@ -22132,7 +22132,8 @@ loaded UCRT to the selected file and checks all 90 numbered outcomes from
 the observed process. It compares the main frame and import table at every
 reached main printf call, reads the installed scalar scope at FWAIT and checks
 the actual entries, returns and stack arguments of both raises, local unwind,
-capture and longjmp. `--debug-log FILE` retains the debugger transcript.
+capture and longjmp. Each raise must also deliver its first-chance exception
+on the observed thread before its filter executes. `--debug-log FILE` retains the debugger transcript.
 File-only closure, LowIR and MedIR have their own regression tests below.
 
 The public xcpt4 PE32 and PE64 issue tests remain separate required acceptance
