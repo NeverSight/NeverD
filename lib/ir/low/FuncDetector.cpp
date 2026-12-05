@@ -35,6 +35,7 @@
 #include "neverd/support/SortedSearch.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
@@ -1416,7 +1417,11 @@ bool FuncDetector::verifyFunctionDecode(
     constexpr size_t kCFGProbeBudget =
         static_cast<size_t>(limits::kMaxVerifyInsns) * 4;
     llvm::SmallVector<std::pair<va_t, std::optional<InstructionMode>>> Worklist;
-    std::map<va_t, InstructionMode> Explored;
+    // A separate tag keeps every virtual address distinct from the
+    // DenseMap empty and tombstone keys.
+    using AddressKey = std::pair<va_t, unsigned>;
+    llvm::SmallDenseMap<AddressKey, InstructionMode, limits::kMaxVerifyInsns>
+        Explored;
     std::vector<LowOp> Ops;
     Worklist.push_back({Addr, Img.instructionModeAt(Addr)});
 
@@ -1426,7 +1431,8 @@ bool FuncDetector::verifyFunctionDecode(
 
       while (true) {
         func_detect_detail::checkCancellation(Cancellation);
-        if (const auto Existing = Explored.find(Cur);
+        const AddressKey Key{Cur, 0};
+        if (const auto Existing = Explored.find(Key);
             Existing != Explored.end()) {
           if (Img.Arch == Arch::ARM &&
               Img.instructionModeAt(Cur, PathMode) != Existing->second)
@@ -1467,7 +1473,7 @@ bool FuncDetector::verifyFunctionDecode(
              Img.instructionModeAt(Cur + Sz - 1, Dec.currentMode()) !=
                  Dec.currentMode()))
           return false;
-        Explored.emplace(Cur, Dec.currentMode());
+        Explored.try_emplace(Key, Dec.currentMode());
 
         Ops.clear();
         try {
