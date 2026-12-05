@@ -24,8 +24,14 @@ inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
 
-/// Distinct exact leaf pages a session may prepare independently before
-/// amortizing image setup over a whole-program read.
+/// Bodies a first page may follow before amortizing the work over a full read.
+inline constexpr size_t kMaxViewDependencies = 512;
+
+/// Decoded instructions across all passes of one foreground page request.
+inline constexpr size_t kMaxViewInstructions = size_t{1} << 17;
+
+/// Distinct exact pages retained per session. An unrestricted request then
+/// amortizes setup over a whole-image read. A bounded reader reuses slots.
 inline constexpr size_t kMaxIndependentViewFunctions = 16;
 
 /// Slots the index of a function's values starts with; a power of two. The

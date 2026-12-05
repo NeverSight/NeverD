@@ -244,6 +244,13 @@ public:
     NoReturnTargets.clear();
   }
 
+  /// A foreground page shares one instruction budget across all walks and
+  /// records every inferred noreturn lookup, including walks that later fail.
+  void setReadBudget(size_t *Budget, llvm::DenseSet<va_t> *Reads) {
+    InstructionBudget = Budget;
+    NoReturnReads = Reads;
+  }
+
   /// Walks the function at \p Entry into \p Function, replacing what it held.
   void explore(va_t Entry, ExploredFunction &Function);
 
@@ -357,6 +364,8 @@ private:
   };
   llvm::SmallVector<PathEntry, 64> Pending;
   /// Answers of the no-return index, which serves some under a lock.
+  size_t *InstructionBudget = nullptr;
+  llvm::DenseSet<va_t> *NoReturnReads = nullptr;
   llvm::DenseMap<va_t, bool> NoReturnTargets;
   llvm::DenseMap<va_t, bool> NoReturnSlots;
 };

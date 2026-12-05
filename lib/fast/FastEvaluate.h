@@ -35,6 +35,8 @@
 
 namespace neverd::fast {
 
+struct ImageNames;
+
 inline constexpr uint32_t NoStatement = UINT32_MAX;
 
 enum class StatementKind : uint8_t {
@@ -393,9 +395,7 @@ public:
   /// The addresses of the slots the loader binds to imports. A transfer
   /// whose destination was read from one goes through that slot, whether
   /// the instruction names the slot or an earlier one loaded it.
-  void setImportSlots(const llvm::DenseMap<va_t, std::string> *Slots) {
-    ImportSlots = Slots;
-  }
+  void setImportSlots(const ImageNames *Slots) { ImportSlots = Slots; }
 
   /// The image, and every address the loader writes at when it relocates
   /// it, ascending, for a model that reads constants kept among the code:
@@ -551,7 +551,7 @@ private:
   }
 
   const CallFacts *Facts = nullptr;
-  const llvm::DenseMap<va_t, std::string> *ImportSlots = nullptr;
+  const ImageNames *ImportSlots = nullptr;
   const BinaryImage *ModuleImage = nullptr;
   std::optional<va_t> SharedModule;
   const BinaryImage *TableImage = nullptr;

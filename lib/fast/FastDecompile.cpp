@@ -52,6 +52,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -197,7 +198,8 @@ public:
          const ExecutableCodeOwnerIndex &Owners,
          const libc::NoReturnTargetIndex &NoReturn,
          const RegisterModel &Registers, const ImageNames &Names,
-         const llvm::DenseSet<va_t> &NeverReturns)
+         const llvm::DenseSet<va_t> &NeverReturns,
+         size_t *InstructionBudget = nullptr)
       : Image(Image), Reads(Image, /*AnyFormat=*/true), Entries(Entries),
         Registers(Registers), Names(Names), NeverReturns(NeverReturns),
         Explorer(Image, Entries, Owners, NoReturn),
@@ -208,11 +210,12 @@ public:
     if (!Entries.empty())
       Values.watch(Entries.front(), Entries.back() | Registers.JumpClears);
     Explorer.setAlsoNeverReturn(&NeverReturns);
+    Explorer.setReadBudget(InstructionBudget, Names.ImportReads);
     Explorer.setImportStubs(Names.ImportStubs);
     Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
                      Registers.InstructionFollowers, Registers.GuardFlags,
                      Registers.GuardFlagsEnd, Registers.IllegalInstruction);
-    Evaluator.setImportSlots(&Names.Imports);
+    Evaluator.setImportSlots(&Names);
     Explorer.setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
                            Registers.ReturnsCallAddress);
     Explorer.setResolver(Registers.ResolveTarget, Registers.ModuleRegisterAt,
@@ -270,7 +273,12 @@ public:
   /// instruction (FunctionPrinter::setLineMarks).
   void print(const CallFacts &Facts, llvm::StringRef Name, std::string &Text,
              std::vector<std::pair<size_t, va_t>> *Marks = nullptr);
-  /// The argument cells the function last printed reads as passed.
+  /// Analyze the final argument reads with the proposed return convention.
+  void analyzeReturns(const CallFacts &Facts, bool Nothing) {
+    Flow.setReturnsNothing(Nothing);
+    Flow.analyze(Graph, Body, &Facts);
+  }
+  /// The argument cells the function last analyzed reads as passed.
   ArgumentShape takes() const { return Flow.parameters(Graph); }
   /// What the function last walked takes off the stack as it returns, and
   /// where it leaves for by a jump, as Summary keeps them.
@@ -1600,8 +1608,7 @@ void Worker::walkedCallees(Summary &Out) const {
 void Worker::print(const CallFacts &Facts, llvm::StringRef Name,
                    std::string &Text,
                    std::vector<std::pair<size_t, va_t>> *Marks) {
-  Flow.setReturnsNothing(Facts.VoidResults.count(Function.Entry) != 0);
-  Flow.analyze(Graph, Body, &Facts);
+  analyzeReturns(Facts, Facts.VoidResults.count(Function.Entry) != 0);
   Structure.build(Graph);
   if (Marks)
     Marks->clear();
@@ -1709,6 +1716,23 @@ void Worker::walk(std::string &Text) const {
   }
 }
 
+/// Add the incoming cells read with settled call facts to the first pass.
+bool refineArguments(ArgumentShape &Told, const ArgumentShape &Reads) {
+  // A cell its callers leave out as padding stays left out only
+  // while the text does not read it.
+  const uint8_t Skipped =
+      Told.Skipped &
+      (Reads.Skipped | static_cast<uint8_t>(~((1u << Reads.Integers) - 1)));
+  if (Reads.Integers <= Told.Integers && Reads.Floats <= Told.Floats &&
+      (Told.ResultAddress || !Reads.ResultAddress) && Skipped == Told.Skipped)
+    return false;
+  Told.Integers = std::max(Told.Integers, Reads.Integers);
+  Told.Floats = std::max(Told.Floats, Reads.Floats);
+  Told.ResultAddress |= Reads.ResultAddress;
+  Told.Skipped = Skipped;
+  return true;
+}
+
 /// What the C library catalog says a routine of this name takes.
 std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
                                         libc::LibCVariant Variant) {
@@ -1747,6 +1771,8 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
 
 namespace {
 
+enum class ExactView { None, Independent, Callees };
+
 /// Reads the functions and writes the text of each to \p OS, or with
 /// \p Walk set its walk; or, where \p Apart is given, gives each text apart
 /// in it and writes nothing.
@@ -1756,7 +1782,7 @@ llvm::Error run(const BinaryImage &Image,
                 FastDecompileOutput *Apart,
                 std::optional<va_t> Only = std::nullopt,
                 const FastBytecodeOptions *Options = nullptr,
-                bool IndependentOnly = false);
+                ExactView View = ExactView::None);
 
 } // namespace
 
@@ -1809,19 +1835,39 @@ llvm::Error neverd::fast::fastDecompileFunction(
   return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options);
 }
 
+namespace {
+
 llvm::Expected<std::optional<FastFunctionText>>
-neverd::fast::fastDecompileIndependentFunction(
-    const BinaryImage &Image,
-    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry) {
+exactFunction(const BinaryImage &Image,
+              llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+              va_t Entry, ExactView View) {
   if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
     return std::nullopt;
   FastDecompileOutput Output;
   if (llvm::Error Failure = run(Image, Functions, nullptr, nullptr, false,
-                                &Output, Entry, nullptr, true))
+                                &Output, Entry, nullptr, View))
     return std::move(Failure);
   if (Output.Functions.empty())
     return std::nullopt;
   return std::move(Output.Functions.front());
+}
+
+} // namespace
+
+llvm::Expected<std::optional<FastFunctionText>>
+neverd::fast::fastDecompileIndependentFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry) {
+  return exactFunction(Image, Functions, Entry, ExactView::Independent);
+}
+
+llvm::Expected<std::optional<FastFunctionText>>
+neverd::fast::fastDecompileViewFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry) {
+  return exactFunction(Image, Functions, Entry,
+                       Image.Arch == Arch::AArch64 ? ExactView::Callees
+                                                   : ExactView::Independent);
 }
 
 llvm::Error
@@ -1840,7 +1886,9 @@ llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
                 FastDecompileOutput *Apart, std::optional<va_t> Only,
-                const FastBytecodeOptions *Options, bool IndependentOnly) {
+                const FastBytecodeOptions *Options, ExactView View) {
+  const bool IndependentOnly = View == ExactView::Independent;
+  const bool CalledFunctions = View == ExactView::Callees;
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                    Why->c_str());
@@ -1888,21 +1936,19 @@ llvm::Error run(const BinaryImage &Image,
     if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
       return llvm::createStringError(
           "no listed function starts at this address");
-    Entries = llvm::ArrayRef<va_t>(*Only);
+    if (!CalledFunctions)
+      Entries = llvm::ArrayRef<va_t>(*Only);
   }
-  const size_t Count = Entries.size();
   llvm::DenseMap<va_t, size_t> IndexOf;
-  for (size_t I = 0; I < Count; ++I)
+  for (size_t I = 0; I < Entries.size(); ++I)
     IndexOf[Entries[I]] = I;
-
-  // Larger functions first: the distance to the next entry stands for size.
-  std::vector<uint64_t> Weight(Count, 1);
-  for (size_t I = 0; I + 1 < Count; ++I)
-    Weight[I] = Entries[I + 1] - Entries[I];
 
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
   const RegisterModel Registers = registerModel(Image);
+  if (CalledFunctions && (Registers.returnsPairs() ||
+                          Registers.ArgumentsOnStack || Registers.RebaseStack))
+    return llvm::Error::success();
   ImageNames Names;
   // A name that starts with a digit, as a linker gives the code it adds,
   // would read as a number: it is written with an underscore before it,
@@ -2038,21 +2084,21 @@ llvm::Error run(const BinaryImage &Image,
   }
   // The functions of the image by name, with the further names they are
   // exported under: made when a stub is first matched with one.
-  llvm::StringMap<size_t> ByName;
-  const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<size_t> {
+  const llvm::ArrayRef<va_t> NamedEntries = Entries;
+  llvm::StringMap<va_t> ByName;
+  const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<va_t> {
     if (ByName.empty()) {
-      for (size_t J = 0; J < Count; ++J)
-        if (const auto Named = Names.Functions.find(Entries[J]);
-            Named != Names.Functions.end())
-          ByName.try_emplace(Named->second, J);
+      for (va_t Entry : NamedEntries)
+        ByName.try_emplace(Names.Functions.find(Entry)->second, Entry);
       for (const Export &Exported : Image.Exports)
-        if (const auto Index = IndexOf.find(Exported.Addr);
-            Index != IndexOf.end() && !Exported.Name.empty())
-          ByName.try_emplace(Exported.Name, Index->second);
+        if (!Exported.Name.empty() &&
+            std::binary_search(NamedEntries.begin(), NamedEntries.end(),
+                               Exported.Addr))
+          ByName.try_emplace(Exported.Name, Exported.Addr);
     }
     const auto Own = ByName.find(Name);
     return Own == ByName.end() ? std::nullopt
-                               : std::optional<size_t>(Own->second);
+                               : std::optional<va_t>(Own->second);
   };
   // A stub that is not one of the functions written, of an import nothing
   // is known of that the image itself defines: the slot is filled with
@@ -2064,12 +2110,111 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<std::pair<va_t, size_t>> StubsOfOwn;
   for (va_t Stub : Names.ImportStubs)
     if (!IndexOf.count(Stub) && !Facts.Functions.count(Stub))
-      if (const std::optional<size_t> Own =
+      if (const std::optional<va_t> Own =
               NamedLike(Names.Imports.find(Stub)->second)) {
-        DefinedLike.try_emplace(Stub, *Own);
-        StubsOfOwn.emplace_back(Stub, *Own);
+        const size_t I = IndexOf.find(*Own)->second;
+        DefinedLike.try_emplace(Stub, I);
+        StubsOfOwn.emplace_back(Stub, I);
       }
   Facts.Later = &DefinedLike;
+
+  // On AArch64 there are no caller-inferred register-pair results, stack
+  // pops or x87 effects. Follow the inputs of the ordinary analysis, keeping
+  // the complete inventory for code boundaries, late callees and names.
+  // Reads from outside the resulting set in either pass invalidate the page.
+  FunctionDependencies Dependencies;
+  size_t RemainingInstructions = fast::limits::kMaxViewInstructions;
+  size_t *Budget =
+      CalledFunctions || IndependentOnly ? &RemainingInstructions : nullptr;
+  llvm::DenseMap<va_t, size_t> AllDefinitions;
+  llvm::DenseSet<va_t> Needed;
+  std::vector<va_t> Selected;
+  llvm::DenseMap<va_t, va_t> SlotDefinitions;
+  const auto Follow = [&](va_t Address, bool Discover) {
+    const auto Found = AllDefinitions.find(Address);
+    if (Found == AllDefinitions.end())
+      return true;
+    const va_t Entry = Listed[Found->second];
+    if (Discover && Needed.insert(Entry).second)
+      Selected.push_back(Entry);
+    return Needed.count(Entry) != 0;
+  };
+  const auto CheckReads = [&](bool Discover) {
+    if (!RemainingInstructions)
+      return false;
+    if (!CalledFunctions)
+      return true;
+    for (va_t Address : Dependencies.Functions)
+      if (!Follow(Address, Discover))
+        return false;
+    for (va_t Slot : Dependencies.Slots) {
+      if (!Follow(Slot, Discover))
+        return false;
+      const auto Import = Names.Imports.find(Slot);
+      if (Import == Names.Imports.end() || Catalog(Import->second))
+        continue;
+      if (const auto Own = NamedLike(Import->second)) {
+        if (!Follow(*Own, Discover))
+          return false;
+        SlotDefinitions.try_emplace(Slot, *Own);
+      }
+    }
+    Dependencies.Functions.clear();
+    Dependencies.Slots.clear();
+    return Selected.size() <= fast::limits::kMaxViewDependencies;
+  };
+  if (CalledFunctions) {
+    AllDefinitions = std::move(DefinedLike);
+    Facts.Later = &AllDefinitions;
+    Facts.Dependencies = &Dependencies;
+    Names.ImportReads = &Dependencies.Functions;
+    Follow(*Only, true);
+    llvm::DenseSet<va_t> NoInferredReturns;
+    Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
+             NoInferredReturns, Budget);
+    for (size_t I = 0; I < Selected.size(); ++I) {
+      Summary S;
+      if (W.read(Selected[I], Facts))
+        W.summarize(Facts, S);
+      else
+        W.walkedCallees(S);
+      for (va_t Address : S.Callees)
+        Follow(Address, true);
+      for (va_t Slot : S.SlotCallees)
+        Dependencies.Slots.insert(Slot);
+      if (!CheckReads(true))
+        return llvm::Error::success();
+    }
+    llvm::sort(Selected);
+    Entries = Selected;
+    IndexOf.clear();
+    for (size_t I = 0; I < Entries.size(); ++I)
+      IndexOf.try_emplace(Entries[I], I);
+    DefinedLike = IndexOf;
+    const auto AllStubs = std::move(StubsOfOwn);
+    StubsOfOwn.clear();
+    for (const auto &[Stub, I] : AllStubs) {
+      const auto Owner = IndexOf.find(Listed[I]);
+      if (Owner != IndexOf.end()) {
+        StubsOfOwn.emplace_back(Stub, Owner->second);
+        DefinedLike.try_emplace(Stub, Owner->second);
+      }
+    }
+  }
+  const size_t Count = Entries.size();
+  // The distance to the next entry stands for size when scheduling workers.
+  std::vector<uint64_t> Weight(Count, 1);
+  for (size_t I = 0; I + 1 < Count; ++I)
+    Weight[I] = Entries[I + 1] - Entries[I];
+  const auto CannotInferVoid = [&](va_t Entry, const Summary &S) {
+    return S.ResultUnknown || (S.ResultSet && !S.ResultUnset) ||
+           Entry == Image.Entry ||
+           llvm::any_of(Image.Exports, [&](const Export &E) {
+             return !E.StaticOnly && E.Addr == Entry;
+           });
+  };
+  const unsigned Threads =
+      CalledFunctions ? 1 : std::numeric_limits<unsigned>::max();
 
   // The first pass: what each function takes and whether it returns. A
   // function found never to return ends the paths of its callers, which
@@ -2090,7 +2235,7 @@ llvm::Error run(const BinaryImage &Image,
         TodoWeight,
         [&](auto Claim, size_t Total) {
           Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
-                   NeverReturns);
+                   NeverReturns, Budget);
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
             const size_t I = Todo[Slot];
             const bool Read = W.read(Entries[I], Facts);
@@ -2142,8 +2287,19 @@ llvm::Error run(const BinaryImage &Image,
             }
           }
         },
-        fast::limits::kMinParallelFunctions);
-    if (IndependentOnly && !Independent)
+        fast::limits::kMinParallelFunctions, Threads);
+    if (CalledFunctions) {
+      for (size_t I : Todo) {
+        const Summary &S = Summaries[I];
+        Dependencies.Functions.insert(S.Callees.begin(), S.Callees.end());
+        Dependencies.Functions.insert(S.ResultCallees.begin(),
+                                      S.ResultCallees.end());
+        Dependencies.Slots.insert(S.SlotCallees.begin(), S.SlotCallees.end());
+      }
+      if (!CheckReads(false))
+        return llvm::Error::success();
+    }
+    if (IndependentOnly && (!Independent || !RemainingInstructions))
       return llvm::Error::success();
     std::vector<va_t> Found;
     for (size_t I : Todo)
@@ -2255,6 +2411,24 @@ llvm::Error run(const BinaryImage &Image,
       }
   }
 
+  // An unseen thunk of an import may bind its slot to the argument shape
+  // of a same-named definition. Another jump through the very same slot
+  // provides no such evidence. Other bindings need the whole-image read.
+  const auto SlotsSettled = [&] {
+    for (const auto &[Slot, Entry] : SlotDefinitions) {
+      const Summary &Own = Summaries[IndexOf.find(Entry)->second];
+      if (Own.Read && Own.ThunkSlot != Slot)
+        return false;
+    }
+    return true;
+  };
+  if (CalledFunctions) {
+    const Summary &Root = Summaries[IndexOf.find(*Only)->second];
+    if (!Root.Read || !Root.MayReturn || !CannotInferVoid(*Only, Root) ||
+        !SlotsSettled())
+      return llvm::Error::success();
+  }
+
   // A function that only jumps through an import's slot is that import.
   // Where nothing is known of the import and the image itself has a
   // function of its name, the slot is filled with that function unless
@@ -2264,18 +2438,20 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<size_t> SameName(Count, NoFunction);
   for (size_t I = 0; I < Count; ++I)
     if (Summaries[I].ThunkSlot != InvalidVA) {
-      const std::string &Import =
-          Names.Imports
-              .try_emplace(Entries[I],
-                           Names.Imports.lookup(Summaries[I].ThunkSlot))
-              .first->second;
+      const va_t Slot = Summaries[I].ThunkSlot;
+      Names.Imports.try_emplace(Entries[I], Names.Imports.lookup(Slot));
+      const std::string &Import = Names.Imports.find(Slot)->second;
       if (const CalleeFacts *Known = Facts.find(Summaries[I].ThunkSlot, true)) {
         Facts.Functions.try_emplace(Entries[I], *Known);
         continue;
       }
-      if (const std::optional<size_t> Own = NamedLike(Import);
-          Own && *Own != I && Summaries[*Own].Read)
-        SameName[I] = *Own;
+      if (const std::optional<va_t> Own = NamedLike(Import)) {
+        const auto J = IndexOf.find(*Own);
+        if (J == IndexOf.end())
+          return llvm::Error::success();
+        if (Summaries[J->second].Read && Summaries[J->second].ThunkSlot != Slot)
+          SameName[I] = J->second;
+      }
     }
   // What a function passes on to a callee it reads as passed if the callee
   // does: to a fixed point.
@@ -2789,6 +2965,7 @@ llvm::Error run(const BinaryImage &Image,
   // function takes more than its callers were told, and they are written
   // again with that said, until every heading and every call agree.
   std::vector<ArgumentShape> Taken(Count);
+  bool CallerDependent = false;
   Todo.resize(Count);
   for (size_t I = 0; I < Count; ++I)
     Todo[I] = I;
@@ -2798,7 +2975,7 @@ llvm::Error run(const BinaryImage &Image,
         TodoWeight,
         [&](auto Claim, size_t Total) {
           Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
-                   NeverReturns);
+                   NeverReturns, Budget);
           size_t Left = 0;
           uint64_t Insns = 0, Ops = 0, Seen = 0;
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
@@ -2830,8 +3007,12 @@ llvm::Error run(const BinaryImage &Image,
               W.walk(Text[I]);
             } else {
               Text[I].clear();
-              W.print(Facts, Name, Text[I], Apart ? &Marks[I] : nullptr);
-              if (Apart) {
+              const bool Emit = !CalledFunctions || Entries[I] == *Only;
+              if (Emit)
+                W.print(Facts, Name, Text[I], Apart ? &Marks[I] : nullptr);
+              else
+                W.analyzeReturns(Facts, false);
+              if (Apart && Emit) {
                 LeftOutWhy[I].clear();
                 Read[I].clear();
                 for (const ExploredInstruction &Insn :
@@ -2839,6 +3020,23 @@ llvm::Error run(const BinaryImage &Image,
                   Read[I].push_back(Insn.Address);
               }
               Taken[I] = W.takes();
+              if (CalledFunctions && !Emit && !SavesAll[I] &&
+                  Summaries[I].Read && Summaries[I].ThunkSlot == InvalidVA &&
+                  !CannotInferVoid(Entries[I], Summaries[I])) {
+                // Outside callers may decide whether this body returns void.
+                // Its callers only observe the argument refinement. Prove
+                // both choices refine it identically before publishing.
+                W.analyzeReturns(Facts, true);
+                ArgumentShape WithValue = Shape[I], WithoutValue = Shape[I];
+                refineArguments(WithValue, Taken[I]);
+                refineArguments(WithoutValue, W.takes());
+                CallerDependent |=
+                    WithValue.Integers != WithoutValue.Integers ||
+                    WithValue.Floats != WithoutValue.Floats ||
+                    WithValue.Skipped != WithoutValue.Skipped ||
+                    WithValue.ResultAddress != WithoutValue.ResultAddress;
+                W.analyzeReturns(Facts, false);
+              }
             }
           }
           if (First) {
@@ -2848,7 +3046,9 @@ llvm::Error run(const BinaryImage &Image,
             Evaluated += Seen;
           }
         },
-        fast::limits::kMinParallelFunctions);
+        fast::limits::kMinParallelFunctions, Threads);
+    if (CallerDependent || !CheckReads(false) || !SlotsSettled())
+      return llvm::Error::success();
     if (Walk)
       break;
     // The functions whose text takes more than their callers were told,
@@ -2869,19 +3069,8 @@ llvm::Error run(const BinaryImage &Image,
         continue;
       const ArgumentShape &Reads = Taken[I];
       ArgumentShape &Told = Shape[I];
-      // A cell its callers leave out as padding stays left out only
-      // while the text does not read it.
-      const uint8_t Skipped =
-          Told.Skipped &
-          (Reads.Skipped | static_cast<uint8_t>(~((1u << Reads.Integers) - 1)));
-      if (Reads.Integers <= Told.Integers && Reads.Floats <= Told.Floats &&
-          (Told.ResultAddress || !Reads.ResultAddress) &&
-          Skipped == Told.Skipped)
+      if (!refineArguments(Told, Reads))
         continue;
-      Told.Integers = std::max(Told.Integers, Reads.Integers);
-      Told.Floats = std::max(Told.Floats, Reads.Floats);
-      Told.ResultAddress |= Reads.ResultAddress;
-      Told.Skipped = Skipped;
       Tell(I);
       // A stub that only jumps to it takes what it takes.
       for (size_t T = 0; T < Count; ++T)
@@ -2933,9 +3122,11 @@ llvm::Error run(const BinaryImage &Image,
   }
   if (Apart) {
     Apart->Heading = std::move(Heading);
-    Apart->Functions.resize(Count);
+    Apart->Functions.reserve(CalledFunctions ? 1 : Count);
     for (size_t I = 0; I < Count; ++I) {
-      FastFunctionText &Out = Apart->Functions[I];
+      if (CalledFunctions && Entries[I] != *Only)
+        continue;
+      FastFunctionText &Out = Apart->Functions.emplace_back();
       Out.Entry = Entries[I];
       Out.LeftOut = std::move(LeftOutWhy[I]);
       // Bytes to lines, the marks being in the order of the text.

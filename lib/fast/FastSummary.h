@@ -66,6 +66,13 @@ struct CalleeFacts {
   uint64_t Writes = 0;
 };
 
+/// Interprocedural inputs consulted by a serial, on-demand reading. Include
+/// negative lookups: the whole image may supply facts absent from the slice.
+struct FunctionDependencies {
+  llvm::DenseSet<va_t> Functions;
+  llvm::DenseSet<va_t> Slots;
+};
+
 /// Built between the two passes over the functions; read by every worker.
 struct CallFacts {
   /// By function entry, and by the address of a slot an import is bound to.
@@ -105,7 +112,12 @@ struct CallFacts {
   /// parameters are known, not guessed from the call.
   const llvm::DenseMap<va_t, size_t> *Later = nullptr;
 
+  FunctionDependencies *Dependencies = nullptr;
+
   const CalleeFacts *find(va_t Target, bool ThroughSlot) const {
+    if (Dependencies)
+      (ThroughSlot ? Dependencies->Slots : Dependencies->Functions)
+          .insert(Target);
     const llvm::DenseMap<va_t, CalleeFacts> &Map =
         ThroughSlot ? Slots : Functions;
     const auto Known = Map.find(Target);

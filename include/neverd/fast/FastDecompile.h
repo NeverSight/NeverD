@@ -113,6 +113,12 @@ fastDecompileIndependentFunction(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry);
 
+/// Give an exact view page when the requested function and its bounded
+/// callee dependencies suffice. Otherwise the caller needs a whole-image read.
+llvm::Expected<std::optional<FastFunctionText>> fastDecompileViewFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry);
+
 } // namespace fast
 } // namespace neverd
 
