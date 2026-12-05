@@ -23263,6 +23263,8 @@ analysis preserves live import bindings when the index pushed by the physical
 call site matches the complete private DWORD at ESP and selects stream 0–2.
 The ordinary EAX result identifies the selected CRT stream and its provider
 slot. A full-width copy or checked return can carry that identity to a caller.
+A comparison with zero can select the nonnull path for that complete pointer.
+A partial register write discards the stream identity.
 For a nested cdecl call, the returning caller cleanup bounds the readable
 argument range. The caller must also have written every word in that range
 and kept it allocated up to the call. The source proof grants reads only.

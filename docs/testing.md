@@ -22101,6 +22101,9 @@ imports, caller cleanup and refusals for a changed provider, delayed binding
 or conflicting slot. The nested printf test checks both stdio imports in the
 original wrapper. Separate cases exercise a gap in the pushed arguments, an
 earlier release, a short cleanup, a read beyond the range and a write.
+The standard-stream tests branch on the result of direct and veneer calls
+for all three valid indices and an out-of-range index. They check full
+register copies, low-byte tests, partial overwrites and nonzero comparisons.
 The bound-return cases check the scalar result and the end of the argument
 read for low and high bytes and an unaligned word within one supplied
 argument. They also cover reads across its end and partial address reads.
