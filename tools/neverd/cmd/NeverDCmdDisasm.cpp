@@ -13,6 +13,8 @@
 
 #include "../NeverDCLI.h"
 
+#include "../../../lib/sdk/capi/FunctionListStream.h"
+
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/FileSystem.h"
@@ -104,6 +106,13 @@ int runFuncs(neverd_session_t Sess) {
                        << "\n";
     return 1;
   }
+  if (JsonOutput) {
+    nd_cli_stream_function_list_json(
+        Sess,
+        [](void *, const char *Data, size_t Size) { outs().write(Data, Size); },
+        nullptr);
+    return 0;
+  }
   int Count = neverd_func_count(Sess);
   const auto Identity = [&](int I) {
     const char *Raw = neverd_resolve_addr(Sess, neverd_func_entry(Sess, I));
@@ -115,36 +124,20 @@ int runFuncs(neverd_session_t Sess) {
       consumeError(Value.takeError());
     return json::Object{};
   };
-  if (JsonOutput) {
-    json::OStream JSON(outs());
-    JSON.arrayBegin();
-    for (int I = 0; I < Count; ++I) {
-      const char *N = neverd_func_name(Sess, I);
-      json::Object Func = Identity(I);
-      Func["name"] = std::string(N ? N : "");
-      Func["addr"] = "0x" + utohexstr(neverd_func_entry(Sess, I));
-      Func["size"] = static_cast<int64_t>(neverd_func_size(Sess, I));
-      JSON.value(std::move(Func));
-      neverd_free_string(N);
-    }
-    JSON.arrayEnd();
-    outs() << "\n";
-  } else {
-    outs() << "\nFunctions (" << Count << "):\n";
-    outs() << format("  %-18s %-8s %s\n", "Address", "Size", "Name");
-    outs() << "  " << std::string(60, '-') << "\n";
-    for (int I = 0; I < Count; ++I) {
-      const char *N = neverd_func_name(Sess, I);
-      const auto Info = Identity(I);
-      const auto Display = Info.getString("display_name");
-      outs() << format("  0x%-16s %-8u %s\n",
-                       utohexstr(neverd_func_entry(Sess, I)).c_str(),
-                       static_cast<unsigned>(neverd_func_size(Sess, I)),
-                       Display ? Display->str().c_str()
-                       : N     ? N
-                               : "");
-      neverd_free_string(N);
-    }
+  outs() << "\nFunctions (" << Count << "):\n";
+  outs() << format("  %-18s %-8s %s\n", "Address", "Size", "Name");
+  outs() << "  " << std::string(60, '-') << "\n";
+  for (int I = 0; I < Count; ++I) {
+    const char *N = neverd_func_name(Sess, I);
+    const auto Info = Identity(I);
+    const auto Display = Info.getString("display_name");
+    outs() << format("  0x%-16s %-8u %s\n",
+                     utohexstr(neverd_func_entry(Sess, I)).c_str(),
+                     static_cast<unsigned>(neverd_func_size(Sess, I)),
+                     Display ? Display->str().c_str()
+                     : N     ? N
+                             : "");
+    neverd_free_string(N);
   }
   return 0;
 }

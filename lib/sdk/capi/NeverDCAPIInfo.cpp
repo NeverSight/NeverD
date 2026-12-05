@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "FunctionDeclaration.h"
+#include "FunctionListStream.h"
 #include "ImportSlots.h"
 #include "InstructionFlow.h"
 #include "JSONText.h"
@@ -190,6 +191,53 @@ llvm::json::Object Session::functionIdentity(va_t Entry) const {
                             {"size", static_cast<int64_t>(F.Size)},
                             {"recognition_state", State},
                             {"library_annotations", std::move(Annotations)}};
+}
+
+namespace {
+
+class FunctionListStream : public llvm::raw_ostream {
+  NeverDFunctionListWrite Write;
+  void *Context;
+  uint64_t Position = 0;
+
+  void write_impl(const char *Data, size_t Size) override {
+    Write(Context, Data, Size);
+    Position += Size;
+  }
+
+  uint64_t current_pos() const override { return Position; }
+
+public:
+  FunctionListStream(NeverDFunctionListWrite Write, void *Context)
+      : Write(Write), Context(Context) {}
+  ~FunctionListStream() override { flush(); }
+};
+
+} // namespace
+
+extern "C" void
+nd_cli_stream_function_list_json(neverd_session_t Sess,
+                                 NeverDFunctionListWrite Write, void *Context) {
+  FunctionListStream Output(Write, Context);
+  llvm::json::OStream JSON(Output);
+  JSON.arrayBegin();
+  auto *S = toSession(Sess);
+  if (S && S->Loaded && S->synchronizeFunctions()) {
+    const auto Count = static_cast<int>(S->Functions.size());
+    for (int I = 0; I < Count; ++I) {
+      const auto &F = S->Functions[I];
+      auto Row = S->functionIdentity(F.Entry);
+      Row["type"] = "function";
+      // Match the historical index-based CLI getters, including the C
+      // string name and signed size, without crossing the ABI for each field.
+      Row["name"] = jsonSafeText(F.Name.c_str());
+      Row["addr"] = vaHex(F.Entry);
+      Row["size"] = static_cast<int64_t>(static_cast<int>(F.Size));
+      JSON.value(std::move(Row));
+    }
+  }
+  JSON.arrayEnd();
+  Output << "\n";
 }
 
 // ===--------------------------------------------------------------------===//
