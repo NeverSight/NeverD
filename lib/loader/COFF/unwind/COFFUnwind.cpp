@@ -26,7 +26,6 @@
 #include <limits>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -72,7 +71,7 @@ void completeFunctionSizes(BinaryImage &Img, const FunctionSymbolIndex &Index,
 
 void commitPrimaryFunctionSymbol(BinaryImage &Img, va_t Addr, va_t End,
                                  const FunctionSymbolIndex &FunctionSymbols,
-                                 std::set<va_t> &Seen, size_t &Added) {
+                                 llvm::DenseSet<va_t> &Seen, size_t &Added) {
   const bool AlreadySeen = !Seen.insert(Addr).second;
   const auto *SegPtr = Img.getSegmentFor(Addr);
   if (!SegPtr || !SegPtr->isExecutable())
@@ -134,7 +133,8 @@ bool hasChainedUnwindInfo(const BinaryImage &Img, uint64_t ImageBase,
 }
 
 void commitKnownCodeRanges(BinaryImage &Img) {
-  std::sort(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end());
+  if (!std::is_sorted(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end()))
+    std::sort(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end());
   Img.KnownCodeRanges.erase(
       std::unique(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end()),
       Img.KnownCodeRanges.end());
@@ -201,7 +201,7 @@ void parseX64Exceptions(const COFFObjectFile &Obj, BinaryImage &Img,
   const auto *RFBytes = reinterpret_cast<const uint8_t *>(ExcPtr);
 
   const auto FunctionSymbols = indexFunctionSymbols(Img);
-  std::set<va_t> Seen;
+  llvm::DenseSet<va_t> Seen;
   for (const auto &Entry : FunctionSymbols)
     Seen.insert(Entry.first);
 
@@ -418,8 +418,10 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
   }
   const auto *RFBytes = reinterpret_cast<const uint8_t *>(ExcPtr);
   Img.ExceptionMetadata.Functions.reserve(Count);
+  Img.KnownCodeRanges.reserve(Img.KnownCodeRanges.size() + Count);
   const auto FunctionSymbols = indexFunctionSymbols(Img);
-  std::set<va_t> Seen;
+  llvm::DenseSet<va_t> Seen;
+  Seen.reserve(Count);
   for (const auto &Entry : FunctionSymbols)
     Seen.insert(Entry.first);
   const bool IsAArch64 = Img.Arch == Arch::AArch64;
@@ -638,7 +640,9 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
       continue;
     }
 
-    ExceptionFunction EF;
+    // Validation has admitted the range. Build the record directly in its
+    // reserved slot so moving it cannot touch every optional language table.
+    ExceptionFunction &EF = Img.ExceptionMetadata.Functions.emplace_back();
     uint64_t RecordRVA64 =
         uint64_t(ExcDir->RelativeVirtualAddress) + uint64_t(I) * EntrySize;
     EF.RuntimeFunctionRVA = RecordRVA64 <= std::numeric_limits<uint32_t>::max()
@@ -705,7 +709,6 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
         Img.ExceptionMetadata.ParseStatus, EF.ParseStatus);
     const bool IsSymbolEligible =
         EF.ParseStatus == ExceptionParseStatus::Complete;
-    Img.ExceptionMetadata.Functions.push_back(std::move(EF));
 
     Img.KnownCodeRanges.emplace_back(Addr, End);
     if (IsFragment || !IsSymbolEligible)
@@ -713,10 +716,7 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
     commitPrimaryFunctionSymbol(Img, Addr, End, FunctionSymbols, Seen, Added);
   }
 
-  std::sort(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end());
-  Img.KnownCodeRanges.erase(
-      std::unique(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end()),
-      Img.KnownCodeRanges.end());
+  commitKnownCodeRanges(Img);
   Img.ExceptionMetadata.rebuildIndex();
   LLVM_DEBUG(llvm::dbgs() << "coff: parsed " << Count << " " << ArchName
                           << " RUNTIME_FUNCTION entries (" << Added
@@ -948,7 +948,7 @@ bool ensureX64RuntimeFunction(BinaryImage &Img, va_t Address) {
     commitKnownCodeRanges(Img);
     if (!IsChained) {
       const auto FunctionSymbols = indexFunctionSymbols(Img);
-      std::set<va_t> Seen;
+      llvm::DenseSet<va_t> Seen;
       for (const auto &Entry : FunctionSymbols)
         Seen.insert(Entry.first);
       size_t Added = 0;
