@@ -1708,8 +1708,14 @@ void FuncDetector::scanCallTargets(
     const va_t Lo = llvm::alignTo(Start, branch::A64InstructionBytes);
     const va_t Hi =
         llvm::alignDown(Start + ScanLen, branch::A64InstructionBytes);
-    if (Lo >= Start && Lo < Hi)
-      A64Ranges[Seg].emplace_back(Lo, Hi);
+    if (Lo >= Start && Lo < Hi) {
+      auto &Ranges = A64Ranges[Seg];
+      // A segment's first range is usually its code section. A complete
+      // word already covered there needs no additional range in the merge.
+      if (Ranges.empty() || Lo < Ranges.front().first ||
+          Hi > Ranges.front().second)
+        Ranges.emplace_back(Lo, Hi);
+    }
     func_detect_detail::checkCancellation(Cancellation);
   };
 
