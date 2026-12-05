@@ -19,6 +19,7 @@
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/ByteScan.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -28,8 +29,8 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <bitset>
-#include <cstring>
 #include <iterator>
+#include <string_view>
 
 #define DEBUG_TYPE "neverd-language-runtime"
 
@@ -38,24 +39,6 @@ namespace {
 
 bool sectionExists(const BinaryImage &Img, llvm::StringRef Name) {
   return Img.getSectionByName(Name) != nullptr;
-}
-
-/// Where \p Needle, which is not empty and not longer than \p Haystack, first
-/// occurs in \p Haystack, or llvm::StringRef::npos.  A data segment is mostly
-/// zeros and strings, and memchr passes over it for the needle's first byte
-/// several times faster than StringRef::find's skip table does.
-size_t findBytes(llvm::StringRef Haystack, llvm::StringRef Needle) {
-  const char *const Begin = Haystack.begin();
-  const char *const LastStart = Haystack.end() - Needle.size();
-  for (const char *Start = Begin; Start <= LastStart; ++Start) {
-    Start = static_cast<const char *>(std::memchr(
-        Start, Needle.front(), static_cast<size_t>(LastStart - Start) + 1));
-    if (!Start)
-      break;
-    if (std::memcmp(Start + 1, Needle.data() + 1, Needle.size() - 1) == 0)
-      return static_cast<size_t>(Start - Begin);
-  }
-  return llvm::StringRef::npos;
 }
 
 /// Search every readable segment for a byte pattern.  Used only for the small
@@ -77,10 +60,11 @@ bool imageContains(const BinaryImage &Img, llvm::StringRef Needle,
       continue;
     if (Seg.Data.size() < Needle.size())
       continue;
-    llvm::StringRef Haystack(reinterpret_cast<const char *>(Seg.Data.data()),
-                             Seg.Data.size());
-    size_t Pos = findBytes(Haystack, Needle);
-    if (Pos == llvm::StringRef::npos)
+    const std::string_view Bytes(
+        reinterpret_cast<const char *>(Seg.Data.data()), Seg.Data.size());
+    const size_t Pos = strings::detail::findByteSequence(
+        Bytes, std::string_view(Needle.data(), Needle.size()));
+    if (Pos == std::string_view::npos)
       continue;
     if (FoundVA)
       *FoundVA = Seg.VA + Pos;

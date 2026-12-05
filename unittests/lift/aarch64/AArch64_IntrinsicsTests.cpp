@@ -192,7 +192,8 @@ TEST_F(AArch64_Intrinsics, OnlyBrkIsUnreachable) {
 
   const std::string brkFunction =
       r.out.substr(functionStart, functionEnd - functionStart);
-  EXPECT_NE(brkFunction.find("call void @llvm.trap()"), std::string::npos)
+  EXPECT_NE(brkFunction.find("call void @llvm.aarch64.break(i32 1)"),
+            std::string::npos)
       << brkFunction;
   EXPECT_NE(brkFunction.find("unreachable"), std::string::npos) << brkFunction;
 
@@ -214,7 +215,7 @@ TEST_F(AArch64_Intrinsics, TrapEndsItsBlock) {
   const std::string Body =
       Content.substr(Start, Content.find("\n}", Start) - Start);
   // Only the end of its block or of the function follows the trap.
-  const size_t Trap = Body.find("__builtin_trap();");
+  const size_t Trap = Body.find("__asm__ volatile(\"brk #0x1\"");
   ASSERT_NE(Trap, std::string::npos) << Body;
   const size_t Next = Body.find_first_not_of(" \n", Body.find('\n', Trap));
   EXPECT_TRUE(Next == std::string::npos || Body[Next] == '}') << Body;

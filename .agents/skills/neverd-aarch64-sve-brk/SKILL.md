@@ -1,0 +1,91 @@
+---
+name: neverd-aarch64-sve-brk
+description: "Diagnose AArch64 SVE call-preservation ABI errors, lost physical Z/P/FFR writes or incorrect predicate counts in NeverD HighC and LLVMC. Use also for BRK immediates left in trap comments or lost continuations after BRK #0x800."
+---
+
+# AArch64 SVE and BRK in generated C
+
+Start with the original instruction words and the function's owned extent.
+Run `neverd decompile "$image" --func="$va"` for HighC, then add `--llvm` for
+LLVMC. Use `--llvm --llvm-opt=O3` when checking an effect that optimization
+could discard or merge. Save each output with `-o` in a scratch directory.
+When looking for siblings in a raw image, limit opcode matches to executable
+ranges and confirm function boundaries before counting a hit.
+
+Run the matching commands below from the repository root with `build_dir`
+set to an existing Release test build, for example `build_dir=build-release`.
+
+## SVE register state and counts
+
+On `SVE state has no supported call-preservation ABI`, inspect the original
+calls, returns and register writes. Kernel helpers such as
+`sve_load_from_fpsimd_state` and `sve_flush_live` expose physical register
+state to their callers. A leaf can return through LR with a new value in Z8.
+An ordinary C prologue and epilogue can save and restore D8 over the low
+64 bits of that result. A self-move such as
+`mov v8.16b, v8.16b` also clears the part of Z8 above bit 127.
+
+Trace local scalable values and call clobbers through MedIR state admission.
+For a physical register transfer, reuse the existing leaf proof. Both C routes
+emit the verified body as a naked function to preserve its physical return.
+The proof checks instruction coverage, position independence, internal
+branch targets and the original return. A real call, a PC-relative literal,
+a relocation in the body or an unproved return invalidates that proof. Keep
+the ABI diagnostic for unsupported state crossing a call. Gate inspection of
+original bytes on the existing vector candidates so ordinary scalar functions
+skip the scan. If that gate changes, compare MedIR output and conversion CPU
+time on the same scalar corpus. [SVE state admission](../../../lib/ir/med/AArch64/AArch64SVEState.cpp) · [Physical leaf recovery](../../../lib/ir/med/AArch64/AArch64SVEContextRestore.cpp) · [Candidate selection](../../../lib/ir/med/lower/LowToMed.cpp)
+
+For a preserved leaf, compile both emitted sources at `-O0` and `-O2` and
+compare every byte of the function's machine code with the input. For an
+execution check, seed the destination and upper lanes with distinct nonzero
+values. Observe the affected Z/P registers, first-fault register (FFR) or
+memory after return. Use more than one
+vector length when the result depends on VL. For `CNTP`, choose predicates
+whose intersection has three active lanes and check for three. When changing
+count decoding, cover the governing and counted predicates, the SME2 PN form
+and the encoded element width. For scalar saturating adjustments, exercise
+the tied input at the limits of its W/X register view. [Count decoder](../../../include/neverd/ir/intrinsics/AArch64/AArch64SVECount.h) · [Register and count fixtures](../../../unittests/lift/aarch64/AArch64SVEVectorTests.cpp)
+
+```sh
+python3 scripts/build.py "$build_dir" --target NeverDAArch64SVEPredicateTests
+ctest --test-dir "$build_dir" -C Release --no-tests=error --output-on-failure \
+  -L '^NeverDAArch64SVEPredicateTests$' \
+  -R 'CompleteRegisterFileRestore|PartialRegisterTransfers|UpperVectorClears|CountsObserveLocalPredicates|SharedStateAdmissionRejectsCalls'
+```
+
+## BRK payload and continuation
+
+Track the unsigned imm16 and the control-flow edge separately. Linux uses
+`#0x800` for both BUG and WARN. A WARN handler can resume. NeverD also admits
+resumption for the debugger code `#0xf000`. Keep a successor when it belongs
+to the function. An adjacent entry alone cannot establish that edge. Reuse
+the same termination policy in decode, IR, no-return inference and ARM64 COFF
+GS-wrapper recovery. [Termination policy](../../../include/neverd/ir/intrinsics/IntrinsicTermination.h) · [Linux arm64 handler](https://android.googlesource.com/kernel/common/+/0f531c5b36fd871903d976e41671594503801ffd/arch/arm64/kernel/traps.c)
+
+For a resumable site, `__asm__ volatile("brk #0x800" ::: "memory");` keeps the
+payload in the instruction and makes handler writes visible to later loads.
+A comment on a generic trap loses the immediate on recompilation. Clang's
+`__builtin_arm_trap` terminates the path. For a fatal site, carry the payload
+in `llvm.aarch64.break` and retain the unreachable edge. Distinct constants
+must survive optimization on distinct branches. When reading older LLVM IR,
+honor the original trap contract and validated instruction annotation. Keep
+synthetic failure diagnostics intact. [LLVM lowering](../../../lib/backend/llvm/AArch64/MedLLVMAArch64Sideeffect.cpp) · [C spelling](../../../include/neverd/backend/c/render/AArch64/AArch64BreakC.h) · [Legacy LLVM input](../../../lib/backend/c/LLVMC/LLVMCStmtWriter.cpp) · [Clang trap builtin](https://clang.llvm.org/docs/LanguageExtensions.html#builtin-arm-trap)
+
+Use a resumed call to expose lost register state. Set W0 to 29 before
+`brk #0x800`, then call a leaf that adds one. The observed result should be
+30. Register argument setup survives the break, while outgoing stack slots
+need fresh evidence. A returning handler that changes a memory word between
+two loads tests the memory clobber. For a fatal control, compare the two
+emitted BRK words on branches with different immediates after LLVM O3. [Call argument setup](../../../include/neverd/ir/med/IntrinsicShapes.h)
+
+When changing payload decoding or encoding, exercise all 65,536 words of
+the form `0xd4200000 | (imm16 << 5)`. Assemble the recovered BRK instructions
+with an independent AArch64 assembler and compare the words.
+
+```sh
+python3 scripts/build.py "$build_dir" --target NeverDAArch64SystemCallSetupTests \
+  NeverDResumableTrapBoundaryTests NeverDMachineInstructionTextTests
+ctest --test-dir "$build_dir" -C Release --no-tests=error --output-on-failure \
+  -R 'HighCPrintsTheInstruction|TypedAndLegacyBreakPayloads|DistinctFatalBreak|BothSourceRoutesPreserveLiveValues|ResumableBreakKeeps|SystemInstructionsKeepRegisterArguments'
+```

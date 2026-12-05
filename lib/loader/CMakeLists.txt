@@ -45,6 +45,8 @@ add_neverd_component_library(NeverDX64UnwindFrame
 )
 
 add_neverd_component_library(NeverDLoader
+  AArch64LinuxKallsyms.cpp
+  AArch64LinuxKernel.cpp
   ItaniumVTable.cpp
   COFF/COFFLoader.cpp
   COFF/ControlFlowEntries.cpp
@@ -246,6 +248,7 @@ add_neverd_component_library(NeverDLoader
   LINK_LIBS
   LLVMSwiftDemangle
   neverd_sorted_search
+  neverd_text_acceleration
 )
 
 target_include_directories(NeverDLoader PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Raw")

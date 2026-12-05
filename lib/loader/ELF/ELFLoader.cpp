@@ -24,6 +24,7 @@
 #include "ELFMIPSProfile.h"
 
 #include "neverd/Limits.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/DWARF/ItaniumEH.h"
 #include "neverd/loader/ELF/ARMEHABI.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
@@ -515,6 +516,7 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
   // guess inside, as PE .pdata ranges already are when they run.
   Progress.check();
   dwarf_eh::recordFrameExtents(Img);
+  readAArch64LinuxKernelMetadata(Img);
   runPostLoadDiscovery(
       Img,
       "elf: loaded " +

@@ -440,9 +440,15 @@ public:
   /// tables do not hold, such as a header library's `_Noreturn` prototype.
   using DeclaredNoReturn = std::function<bool(llvm::StringRef)>;
 
+  enum class QueryScope { LoadSelection, AllFunctions };
   explicit NoReturnTargetIndex(const BinaryImage &Img,
                                NameResolver ResolveName = {},
                                DeclaredNoReturn Declared = {});
+  /// Whole-image discovery probes many targets even on a restricted load.
+  /// Index the names already present when no external lookup is needed.
+  NoReturnTargetIndex(QueryScope Scope, const BinaryImage &Img,
+                      NameResolver ResolveName = {},
+                      DeclaredNoReturn Declared = {});
   bool contains(const BinaryImage &Img, va_t Target) const;
   /// Drop demand-loaded name answers between sequential runs of the same
   /// immutable image. All querying workers must have joined first.
@@ -456,7 +462,7 @@ private:
   const BinaryImage *Image;
   std::set<va_t> Targets;
   std::set<va_t> ImportAddresses;
-  /// A restricted load skips the whole-image symbol walk.  Its targets are
+  /// A query confined to a restricted load skips the symbol walk. Targets are
   /// answered one at a time, the same way, and remembered: CFG workers
   /// share one index.
   bool SymbolsIndexed = true;

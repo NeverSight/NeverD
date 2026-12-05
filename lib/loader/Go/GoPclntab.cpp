@@ -8,9 +8,11 @@
 
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/ByteScan.h"
 
 #include <algorithm>
 #include <optional>
+#include <string_view>
 
 namespace neverd::go_loader::detail {
 
@@ -144,8 +146,7 @@ std::optional<PcHeader> decodePcHeader(const ImageReader &R, va_t VA) {
 
 /// Find the `pcHeader`.  ELF and Mach-O linkers give the table its own
 /// section, but the PE linker folds it into `.rdata`, so a scan of the mapped
-/// data is the only way to find it there.  The scan is cheap because the
-/// header is pointer aligned and the magic is checked before anything else.
+/// data is the only way to find it there.
 std::optional<PcHeader> findPcHeader(const ImageReader &R,
                                      const BinaryImage &Img) {
   static constexpr const char *SectionNames[] = {
@@ -163,14 +164,32 @@ std::optional<PcHeader> findPcHeader(const ImageReader &R,
   // `__TEXT`, so on that format the table lives in a segment an
   // ELF-shaped assumption would skip.
   const unsigned Step = R.pointerSize();
+  // All four magic words share their high three bytes. Search that byte
+  // sequence first, then verify alignment, the full magic and the header
+  // through the existing mapped reader.
+  constexpr std::string_view MagicBytes = "\xff\xff\xff";
+  constexpr auto HighBytes = Go12Magic >> 8;
+  static_assert(HighBytes == (Go116Magic >> 8) &&
+                HighBytes == (Go118Magic >> 8) &&
+                HighBytes == (Go120Magic >> 8) && HighBytes == 0xffffffu);
+  const size_t MagicOffset = archLittleEndian(Img.Arch) ? 1 : 0;
   for (const Segment &Seg : Img.Segments) {
     if (Seg.Data.empty())
       continue;
     const uint64_t Limit = std::min<uint64_t>(Seg.Size, Seg.Data.size());
     if (Limit < 8)
       continue;
-    for (uint64_t Off = 0; Off + 8 <= Limit; Off += Step) {
-      if (!isKnownMagic(R.readU32(Seg.Data.data() + Off)))
+    const std::string_view Scan(
+        reinterpret_cast<const char *>(Seg.Data.data()) + MagicOffset,
+        Limit - 8 + MagicBytes.size());
+    for (size_t Next = 0; Next < Scan.size();) {
+      const size_t Match =
+          strings::detail::findByteSequence(Scan.substr(Next), MagicBytes);
+      if (Match == std::string_view::npos)
+        break;
+      const size_t Off = Next + Match;
+      Next = Off + 1;
+      if (Off % Step || !isKnownMagic(R.readU32(Seg.Data.data() + Off)))
         continue;
       const va_t VA = Seg.VA + Off;
       if (!isPlausibleHeaderAt(R, Img, VA))

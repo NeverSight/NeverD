@@ -711,8 +711,11 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
   // legal under the i32 ABI but diverging from the original's zero-extended X0.
   // Widen to the GPR width so the return is explicitly zero-extended.  (x86-64
   // needs no such fix: its 32-bit writes auto-zero the upper EAX→RAX bits.)
+  // A source projection with a bound declaration exposes its declared width.
   if (TargetArch == Arch::AArch64 && RetType->isIntegerTy() &&
-      RetType->getIntegerBitWidth() < 64)
+      RetType->getIntegerBitWidth() < 64 &&
+      !(PreserveUnknownSourceValues && Func.SourceParametersBound &&
+        Func.SourceTypeHint))
     RetType = llvm::Type::getInt64Ty(*Ctx);
 
   auto ParamIRType = [&](uint16_t Size) -> llvm::Type * {

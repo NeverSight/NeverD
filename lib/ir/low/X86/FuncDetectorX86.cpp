@@ -140,52 +140,6 @@ std::map<va_t, va_t> checkedUnwindTailTargetsX64(const BinaryImage &Img,
   return Targets;
 }
 
-CodeInterval codeIntervalAround(const BinaryImage &Img, va_t Addr) {
-  if (Img.Arch != Arch::X86 && Img.Arch != Arch::X64)
-    return {};
-  const Segment *Seg = Img.getSegmentFor(Addr);
-  if (!Seg || !Seg->isExecutable() || !Img.isCodeAddress(Addr) ||
-      Seg->Size > InvalidVA - Seg->VA)
-    return {};
-  CodeInterval Known{Seg->VA, Seg->VA + Seg->Size};
-  // The first segment and section containing an address own it, so every
-  // earlier one that overlaps the stretch cuts it short.
-  bool Inside = false;
-  auto Exclude = [&](va_t Begin, uint64_t Size) {
-    const va_t End = Size > InvalidVA - Begin ? InvalidVA : Begin + Size;
-    if (End <= Known.Lo || Begin >= Known.Hi)
-      return;
-    if (Addr < Begin)
-      Known.Hi = Begin;
-    else if (Addr >= End)
-      Known.Lo = End;
-    else
-      Inside = true;
-  };
-  for (const Segment &Other : Img.Segments) {
-    if (&Other == Seg)
-      break;
-    Exclude(Other.VA, Other.Size);
-  }
-  if (const Section *Sec = Img.getSectionFor(Addr)) {
-    if (Sec->Size > InvalidVA - Sec->VA)
-      return {};
-    Known.Lo = std::max(Known.Lo, Sec->VA);
-    Known.Hi = std::min(Known.Hi, Sec->VA + Sec->Size);
-    for (const Section &Other : Img.Sections) {
-      if (&Other == Sec)
-        break;
-      if (Other.isReadable())
-        Exclude(Other.VA, Other.Size);
-    }
-  } else if (Img.segmentHasReadableSectionMetadata(*Seg)) {
-    return {};
-  }
-  if (Inside || Known.Lo >= Known.Hi)
-    return {};
-  return Known;
-}
-
 X86CallScan::X86CallScan(const BinaryImage &Img, Decoder &Dec,
                          const Segment &Seg, va_t Start, va_t End)
     : Img(Img), Dec(Dec), Seg(Seg), End(End),
@@ -228,9 +182,7 @@ std::optional<CallScanStep> X86CallScan::step(va_t Cur) {
   Next = Step.Next;
   if (Known.Lo != Known.Hi && Cur >= Known.Hi)
     Known = codeIntervalAround(Img, Cur);
-  const bool Owned = Known.Lo != Known.Hi && Cur >= Known.Lo &&
-                     Step.Next <= Known.Hi && Step.Next > Cur;
-  if (!Owned &&
+  if (!Known.contains(Cur, Sz) &&
       !Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
     return Step;
   // Linked PE/ELF callbacks need not have unwind metadata or a prologue.

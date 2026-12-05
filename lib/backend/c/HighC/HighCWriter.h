@@ -754,7 +754,7 @@ public:
   /// `__builtin_frame_address(1)`.
   bool isCallerFrameEntry(const HighExpr &E) const;
   std::string unknownVarUse(const HighExpr &E, const std::string &Name,
-                            const std::string &RawName);
+                            const std::string &RawName, unsigned Bytes = 0);
   /// What variable \p E prints as where it names a place instead of a value
   /// of its own: a catch object its handler reaches, the frame an EH funclet
   /// or a registration handler is given, the stack pointer the function was
@@ -992,6 +992,10 @@ public:
   void collectCtorSourceNames(const HighFunc &Func);
   bool isUnknownCallOperand(const HighExpr *Op) const;
   bool isDeferredUnknownInput(const HighExpr *Op) const;
+  const HighExpr *deferredLowPart(const HighExpr &Value,
+                                  bool RequireIntegerPayload = true) const;
+  static unsigned deferredPrefixDemand(const HighExpr &Value,
+                                       const HighExpr &Source);
   const HighExpr *deferredScalarSource(const HighExpr &Value) const;
   bool isCtorSourceExpr(const HighExpr *Op) const;
   /// isUnknownCallOperand, asking \p UnknownOnly whether a name is in
@@ -1175,6 +1179,9 @@ public:
   const HighExpr &lowBytesSource(const HighExpr &E, uint16_t Width) const;
   /// \p Text, printed for \p E, certainly has an integer type.
   bool integerText(const HighExpr &E, llvm::StringRef Text) const;
+  /// Read a scalar's low prefix, checking only the bytes this use observes.
+  std::string integerReadText(const HighExpr &E, unsigned Bytes,
+                              int ParentPrec);
   /// \p E converted to the integer type \p To, printed as an operand at
   /// \p ParentPrec.  Conversions that keep the bytes \p To holds are left
   /// out, and so is the cast when the text already has that type.
@@ -1823,6 +1830,11 @@ public:
   std::unordered_set<const HighExpr *> EntryVectorSpills;
   /// Availability of mixed known/unknown integer PHIs and their copies.
   std::map<std::string, std::string> DeferredUnknownFlags;
+  /// Only values reached by a partially available scalar need a byte count.
+  /// Other deferred locals use their ordinary boolean flag.
+  std::map<std::string, unsigned> DeferredPartialWidths;
+  std::string deferredReadTest(const std::string &Name,
+                               unsigned Bytes = 0) const;
   /// Flags of DeferredUnknownFlags printed as the constant 1 on the path
   /// being written. The observation prints the value. A join, a loop-carried
   /// write, and a handler entry drop the fact.
@@ -1834,6 +1846,7 @@ public:
   struct DeferredAssignment {
     c_availability::FlagWrite Availability;
     std::string Source;
+    unsigned PrefixDemand = 0;
   };
   DeferredAssignment deferredAssignment(const HighExpr &Value) const;
   void buildAvailabilityFlow(const HighFunc &Func);

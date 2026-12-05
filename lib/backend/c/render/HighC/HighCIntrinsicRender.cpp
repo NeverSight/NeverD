@@ -112,6 +112,8 @@ std::string renderIntrinsicCall(Intrinsic Id, Arch TheArch,
                                 uint16_t ResultBytes, bool &HasCIntrinsics,
                                 bool GnuToolchain,
                                 llvm::ArrayRef<uint16_t> OperandBytes) {
+  if (Id == Intrinsic::Brk && !Ops.empty() && TheArch != Arch::AArch64)
+    throw std::invalid_argument("BRK requires AArch64");
   if (Id == Intrinsic::Eret &&
       (TheArch != Arch::AArch64 ||
        !aarch64ExceptionReturnShapeIsValid(Id, Ops.size() + 1, ResultBytes)))

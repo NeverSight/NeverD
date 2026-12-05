@@ -84,6 +84,16 @@ uint64_t Session::spelledFunction(const FuncInfo &F) {
 }
 
 std::optional<size_t> Session::functionIndexNamed(llvm::StringRef Name) {
+  // One CLI query usually asks for the spelling already in the list. Index
+  // the full inventory on repeated lookups, alias lookup or explicit warmup.
+  if (!Name.empty() && !NameIndex &&
+      !std::exchange(HasQueriedFunctionName, true)) {
+    const auto Found = llvm::find_if(
+        Functions, [&](const FuncInfo &F) { return F.Name == Name; });
+    if (Found != Functions.end())
+      return Found - Functions.begin();
+  }
+
   // The list an image's functions make is read once for every name looked up
   // in it, rather than once for each.  Its names derived again, it may read the
   // same: then the index stands.
@@ -1254,11 +1264,27 @@ detectFunctions(BinaryImage &Image, const std::function<bool()> &Cancelled) {
 
 void publishDiscovery(Session &S,
                       std::vector<std::pair<va_t, std::string>> Functions) {
+  // Discovery can withdraw provisional entries or supersede the name of an
+  // analyst-created entry. A current list of established entries can keep
+  // its loader names and sizes and merge only the new entries.
+  const bool ExtendList =
+      S.functionListCurrent() && S.FunctionEdits.empty() &&
+      S.RecoveredSizes.empty() &&
+      llvm::none_of(S.Img.Symbols, [](const Symbol &Symbol) {
+        return Symbol.IsFunc && Symbol.IsBoundaryGuess;
+      });
   S.DiscoveredFunctions = std::move(Functions);
   // Discovery publishes entry facts, not new instruction bytes or relocation
   // inputs. Keep decoded widths for the inventory update, as navigation does,
   // while rebuilding names and retiring source from the previous catalog.
   S.forgetEmittedSources();
+  if (ExtendList) {
+    if (!S.appendDiscoveredFunctions())
+      S.functionListChanged();
+    S.ListInputs->Discovered = true;
+    S.refreshFunctionNames();
+    return;
+  }
   S.ListInputs.reset();
   S.refreshFunctionList();
 }

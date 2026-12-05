@@ -21,7 +21,6 @@
 #include "neverd/support/ProloguePatterns.h"
 
 #include <algorithm>
-#include <cstring>
 #include <optional>
 
 namespace neverd {
@@ -37,51 +36,55 @@ static size_t scanVeneers(BinaryImage &Img, const Segment &Seg,
   auto WordAt = [&](size_t Offset) -> std::optional<uint32_t> {
     if (Offset > N || N - Offset < kInsnSize)
       return std::nullopt;
-    uint32_t Word;
-    std::memcpy(&Word, D + Offset, kInsnSize);
-    return Word;
+    return readLE<uint32_t>(D + Offset);
   };
 
   if (N < kThunkLen || (OnlyStart && *OnlyStart > N - kThunkLen))
     return 0;
   size_t Added = 0;
+  const bool ELF = Img.isELF();
   const size_t Last = OnlyStart.value_or(N - kThunkLen);
   for (size_t I = OnlyStart.value_or(0); I <= Last; I += kInsnSize) {
     // A BTI build starts each veneer with the landing pad an indirect branch
     // may enter, and calls name the veneer there.
     size_t At = I;
-    if (WordAt(At) == kBTI_C)
+    uint32_t W0 = readLE<uint32_t>(D + At);
+    if (W0 == kBTI_C) {
       At += kInsnSize;
+      W0 = readLE<uint32_t>(D + At);
+    }
     // ELF PLT0 saves the caller's x16 and LR before entering the loader's
     // lazy resolver. That prologue is not an ordinary function entry.
     const bool ResolverHeader =
-        Img.isELF() && WordAt(At) == 0xa9bf7bf0u; // stp x16,x30,[sp,#-16]!
-    if (ResolverHeader)
+        ELF && W0 == 0xa9bf7bf0u; // stp x16,x30,[sp,#-16]!
+    if (ResolverHeader) {
       At += kInsnSize;
-    const std::optional<uint32_t> W0 = WordAt(At), W1 = WordAt(At + kInsnSize),
-                                  W2 = WordAt(At + 2 * kInsnSize);
-    if (!W0 || !W1 || !W2 || (*W0 & kADRP_X16_Mask) != kADRP_X16_Match)
+      W0 = readLE<uint32_t>(D + At);
+    }
+    if ((W0 & kADRP_X16_Mask) != kADRP_X16_Match || At > N - kThunkLen)
       continue;
+    const uint32_t W1 = readLE<uint32_t>(D + At + kInsnSize);
+    const uint32_t W2 = readLE<uint32_t>(D + At + 2 * kInsnSize);
 
     size_t End = At + kThunkLen;
     bool Matches =
-        (*W1 & kLDR_X16_X16_Mask) == kLDR_X16_X16_Match && *W2 == kBR_X16;
-    if (!Matches && (*W1 & kLDR_X16_X16_Mask) == kLDR_X17_X16_Match &&
-        (*W2 & kADD_X16_X16_Mask) == kADD_X16_X16_Match) {
+        (W1 & kLDR_X16_X16_Mask) == kLDR_X16_X16_Match && W2 == kBR_X16;
+    if (!Matches && (W1 & kLDR_X16_X16_Mask) == kLDR_X17_X16_Match &&
+        (W2 & kADD_X16_X16_Mask) == kADD_X16_X16_Match) {
       // A PAC build authenticates x17 first, against x16: the cell's address.
       size_t Jump = At + 3 * kInsnSize;
       std::optional<uint32_t> W3 = WordAt(Jump);
       if (W3 == kAUTIA1716 || W3 == kAUTIB1716)
         W3 = WordAt(Jump += kInsnSize);
-      const uint32_t LoadOff = ((*W1 >> kLDR_Imm12Shift) & kLDR_Imm12Mask) << 3;
-      const uint32_t AddOff = (*W2 >> kLDR_Imm12Shift) & kLDR_Imm12Mask;
+      const uint32_t LoadOff = ((W1 >> kLDR_Imm12Shift) & kLDR_Imm12Mask) << 3;
+      const uint32_t AddOff = (W2 >> kLDR_Imm12Shift) & kLDR_Imm12Mask;
       Matches = W3 == kBR_X17 && LoadOff == AddOff;
       End = Jump + kInsnSize;
     }
     if (!Matches)
       continue;
-    int32_t ImmHi = (*W0 >> kImmHiShift) & kImmHiMask;
-    int32_t ImmLo = (*W0 >> kImmLoShift) & kImmLoMask;
+    int32_t ImmHi = (W0 >> kImmHiShift) & kImmHiMask;
+    int32_t ImmLo = (W0 >> kImmLoShift) & kImmLoMask;
     int64_t Imm = (static_cast<int64_t>(ImmHi) << (kImmLoWidth + kPageShift)) |
                   (static_cast<int64_t>(ImmLo) << kPageShift);
     if (Imm & (1LL << kADRP_ImmBits))
@@ -93,10 +96,10 @@ static size_t scanVeneers(BinaryImage &Img, const Segment &Seg,
       continue;
     const va_t AdrpVA = Seg.VA + At;
     va_t Page = (AdrpVA & kPageMask) + Imm;
-    uint32_t LdrOff = ((*W1 >> kLDR_Imm12Shift) & kLDR_Imm12Mask) << 3;
+    uint32_t LdrOff = ((W1 >> kLDR_Imm12Shift) & kLDR_Imm12Mask) << 3;
     va_t Target = Page + LdrOff;
     if (ResolverHeader) {
-      if ((*W1 & kLDR_X16_X16_Mask) == kLDR_X17_X16_Match &&
+      if ((W1 & kLDR_X16_X16_Mask) == kLDR_X17_X16_Match &&
           Img.hasRuntimeCallablePointerSlotAt(
               Target, RuntimeCallablePointerSlotKind::ELFLazyResolver)) {
         Img.recordImportStubRange(StubVA, ThunkSize);

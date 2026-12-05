@@ -11,8 +11,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
+#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64CPAC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
+#include "neverd/backend/c/render/AArch64/AArch64LinuxAlternativeC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64SVECPAC.h"
@@ -26,6 +28,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/support/IntegerLiterals.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -867,6 +870,12 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
                                    uint16_t ResultBytes, bool &HasCIntrinsics,
                                    llvm::ArrayRef<uint16_t> OperandBytes) {
   using I = Intrinsic;
+  if (Id == I::Brk && !Ops.empty()) {
+    const auto Code = constantOperand(Ops.front());
+    if (Ops.size() != 1 || ResultBytes || !Code)
+      throw std::invalid_argument("AArch64 BRK requires an imm16");
+    return aarch64BreakC(*Code, isUnconditionalTrapIntrinsic(Id, Code));
+  }
   if (!aarch64ExceptionReturnShapeIsValid(Id, Ops.size() + 1, ResultBytes))
     throw std::invalid_argument(kAArch64ExceptionReturnMalformed);
   if (Id == I::A64_SveScalarCount || Id == I::A64_SveVectorCount) {
@@ -1380,6 +1389,12 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
     };
     return std::string("__builtin_bit_cast(") + RawTy + ", " + Fn + "(" +
            BitCastArg(Ops[0]) + ", " + BitCastArg(Ops[1]) + "))";
+  }
+  case I::A64_LinuxAlternativeApplied: {
+    const auto Cap = Ops.size() == 1 ? constantOperand(Ops[0]) : std::nullopt;
+    if (!Cap || !isAArch64LinuxAlternativeCapability(*Cap) || ResultBytes != 4)
+      throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
+    return aarch64LinuxAlternativeC(Ops[0]);
   }
   case I::Mrs:
   case I::Msr:

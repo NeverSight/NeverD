@@ -9,16 +9,22 @@
 
 #include "neverd/sdk/NeverDCAPIFast.h"
 
+#include "FastSessionLoad.h"
 #include "FastView.h"
 #include "SessionImpl.h"
 
+#include "neverd/Common.h"
 #include "neverd/Limits.h"
 #include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/FastDecompile.h"
 #include "neverd/fast/Limits.h"
+#include "neverd/loader/COFF/PEProgramExports.h"
+#include "neverd/loader/Go/GoRuntimeEH.h"
 
 #include "llvm/Support/Error.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -32,6 +38,31 @@ using namespace neverd;
 using namespace neverd::sdk;
 
 namespace {
+std::optional<va_t> probeFastPEExport(const char *Path, llvm::StringRef Name) {
+  if (!llvm::sys::fs::is_regular_file(Path))
+    return std::nullopt;
+  // No trailing NUL is needed. The probe need only page in PE metadata.
+  auto File = llvm::MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                          /*RequiresNullTerminator=*/false);
+  if (!File)
+    return std::nullopt;
+  return findARM64PEExportVA(llvm::arrayRefFromStringRef((*File)->getBuffer()),
+                             Name);
+}
+
+bool canReadFastPEExport(const Session &S, va_t Entry, llvm::StringRef Name) {
+  // Go and project/debug metadata can change the function inventory. Those
+  // inputs go through the ordinary load and lookup.
+  const auto *Export = S.Img.findExport(Name);
+  return S.Img.isCOFF() && S.Img.Arch == Arch::AArch64 &&
+         !S.Img.IsRelocatable && Export && Export->Addr == Entry &&
+         S.Img.isFunctionEntryCandidateAt(Entry) && !S.PackedProject &&
+         S.DbgKind == DebugInfoKind::None && S.DbgFiles.empty() &&
+         S.Renames.empty() && S.FunctionEdits.empty() &&
+         S.FunctionAttributeEdits.empty() && S.DataItems.empty() &&
+         S.BytePatches.empty() && !go_loader::hasGoRuntimeMetadata(S.Img);
+}
+
 std::optional<fast::FastBytecodeOptions> bytecodeOptions(const Session &S) {
   if (S.Img.Arch != Arch::EVM && S.Img.Arch != Arch::SBF)
     return std::nullopt;
@@ -105,6 +136,36 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
 }
 
 } // namespace
+
+const char *neverd::sdk::tryReadFastPEExport(
+    neverd_session_t Sess, const char *Path, const char *Name,
+    bool (*HasAnalysisSections)(neverd_session_t)) {
+  auto *S = toSession(Sess);
+  if (!S || S->Loaded || S->RequestedLoad ||
+      !S->RestrictedFunctionEntries.empty() || !HasAnalysisSections || !Path ||
+      !*Path || !Name || !*Name ||
+      llvm::StringRef(Name).starts_with(kAutoFuncPrefix))
+    return nullptr;
+  const auto Entry = probeFastPEExport(Path, Name);
+  if (!Entry)
+    return nullptr;
+
+  neverd_session_restrict_function(Sess, *Entry);
+  if (neverd_session_load(Sess, Path) &&
+      canReadFastPEExport(*S, *Entry, Name) && !HasAnalysisSections(Sess) &&
+      neverd_session_discover_functions(Sess) >= 0) {
+    const int Found = neverd_func_find_by_name(Sess, Name);
+    // Discovery can prove an exported entry before its first unwind range,
+    // as happens with shrink-wrapped ARM64 prologues, or with no unwind row.
+    if (Found >= 0 && neverd_func_entry(Sess, Found) == *Entry &&
+        S->Img.hasAuthenticatedFunctionEntryAt(*Entry))
+      if (const char *Text = neverd_fast_decompile_function(Sess, *Entry))
+        return Text;
+  }
+
+  neverd_session_restrict_function(Sess, 0);
+  return nullptr;
+}
 
 const char *neverd_fast_decompile(neverd_session_t Sess) {
   return fastDecompileText(Sess, std::nullopt);

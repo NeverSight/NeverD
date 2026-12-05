@@ -41,6 +41,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <random>
 #include <set>
 #include <span>
@@ -470,18 +471,19 @@ void lowercaseAddresses(Json &value) {
 /// Engine code text under workbench function names: every identifier token
 /// that is an engine name with a display alias, outside string and character
 /// literals.  \p shift receives (old byte offset, delta) for each edit.
-std::string
+template <typename Lookup>
+std::optional<std::string>
 renameIdentifiers(const std::string &text,
-                  const std::unordered_map<std::string, std::string> &aliases,
-                  std::vector<std::pair<std::size_t, std::ptrdiff_t>> &shift) {
+                  std::vector<std::pair<std::size_t, std::ptrdiff_t>> &shift,
+                  Lookup lookup) {
   const auto identifierStart = [](unsigned char c) {
     return std::isalpha(c) || c == '_';
   };
   const auto identifierPart = [](unsigned char c) {
     return std::isalnum(c) || c == '_';
   };
-  std::string out;
-  out.reserve(text.size());
+  std::optional<std::string> out;
+  std::size_t copied = 0;
   std::size_t i = 0;
   while (i < text.size()) {
     const unsigned char c = static_cast<unsigned char>(text[i]);
@@ -490,9 +492,7 @@ renameIdentifiers(const std::string &text,
       while (j < text.size() && text[j] != static_cast<char>(c) &&
              text[j] != '\n')
         j += text[j] == '\\' ? 2 : 1;
-      j = std::min(text.size(), j + 1);
-      out.append(text, i, j - i);
-      i = j;
+      i = std::min(text.size(), j + 1);
       continue;
     }
     if (identifierStart(c) &&
@@ -502,21 +502,41 @@ renameIdentifiers(const std::string &text,
              identifierPart(static_cast<unsigned char>(text[j])))
         ++j;
       const std::string_view word(text.data() + i, j - i);
-      if (const auto it = aliases.find(std::string(word));
-          it != aliases.end()) {
-        out += it->second;
-        shift.emplace_back(i, static_cast<std::ptrdiff_t>(it->second.size()) -
+      if (const auto *alias = lookup(word)) {
+        if (!out) {
+          out.emplace();
+          out->reserve(text.size());
+        }
+        out->append(text, copied, i - copied);
+        out->append(*alias);
+        copied = j;
+        shift.emplace_back(i, static_cast<std::ptrdiff_t>(alias->size()) -
                                   static_cast<std::ptrdiff_t>(word.size()));
-      } else {
-        out.append(word);
       }
       i = j;
       continue;
     }
-    out += static_cast<char>(c);
     ++i;
   }
+  if (out)
+    out->append(text, copied, text.size() - copied);
   return out;
+}
+
+const std::string *findAlias(const CodeEdits::FunctionAliases &aliases,
+                             std::string_view word) {
+  const auto it = aliases.find(std::string(word));
+  return it == aliases.end() ? nullptr : &it->second;
+}
+
+std::string
+renameIdentifiers(const std::string &text,
+                  const CodeEdits::FunctionAliases &aliases,
+                  std::vector<std::pair<std::size_t, std::ptrdiff_t>> &shift) {
+  if (auto renamed = renameIdentifiers(
+          text, shift, [&](auto word) { return findAlias(aliases, word); }))
+    return std::move(*renamed);
+  return text;
 }
 
 /// A byte offset of the original text in the renamed text.
@@ -8717,16 +8737,23 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
               result["rows"].size() > limit)
             throw Error("invalid_engine_result",
                         "Invalid bounded IR view page");
-          // The fast text spells the engine's names; the listing's own
-          // names of functions replace them, line for line.
-          if (representation == "fast")
-            if (const auto &aliases = listing().functionAliases();
-                !aliases.empty()) {
-              std::vector<std::pair<std::size_t, std::ptrdiff_t>> shift;
-              result["text"] = renameIdentifiers(
-                  result["text"].get_ref<const std::string &>(), aliases,
-                  shift);
-            }
+          if (representation == "fast") {
+            // The listing gives display aliases to dummy engine names. Load
+            // the aliases only when one of those identifiers occurs here.
+            const CodeEdits::FunctionAliases *aliases = nullptr;
+            std::vector<std::pair<std::size_t, std::ptrdiff_t>> shift;
+            auto renamed = renameIdentifiers(
+                result["text"].get_ref<const std::string &>(), shift,
+                [&](std::string_view word) -> const std::string * {
+                  if (!parseDummyName(word))
+                    return nullptr;
+                  if (!aliases)
+                    aliases = &listing().functionAliases();
+                  return findAlias(*aliases, word);
+                });
+            if (renamed)
+              result["text"] = std::move(*renamed);
+          }
           result["project_id"] = projectId_;
           result["revision"] = revision();
           return result;

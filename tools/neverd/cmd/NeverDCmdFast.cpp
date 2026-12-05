@@ -21,11 +21,10 @@ using namespace llvm;
 
 namespace neverd::cli {
 
-int runFastDecompile(neverd_session_t Sess) {
-  const char *Source = nullptr;
-  if (ExportFunc.empty()) {
+int runFastDecompile(neverd_session_t Sess, const char *Source) {
+  if (!Source && ExportFunc.empty()) {
     Source = neverd_fast_decompile(Sess);
-  } else {
+  } else if (!Source) {
     if (neverd_session_discover_functions(Sess) < 0) {
       WithColor::error() << "function discovery failed: " << takeLastError(Sess)
                          << "\n";

@@ -3091,6 +3091,12 @@ LLVMCWriter::sourceFunctionDeclaration(const llvm::Function &Fn,
     for (unsigned I = 0; I < Count; ++I) {
       if (I)
         Result += ", ";
+      if (Fn.isDeclaration() && !Opts.PreserveLLVMFunctionTypes &&
+          FT->getParamType(I)->isPointerTy())
+        if (auto Pointer = readLLVMSourcePointerParameter(*Fn.getArg(I))) {
+          Result += typeToC(Pointer);
+          continue;
+        }
       if (auto It = Integers.find(I); It != Integers.end())
         Result += typeToC(It->second);
       else

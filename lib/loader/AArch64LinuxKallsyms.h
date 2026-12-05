@@ -1,0 +1,58 @@
+//===- AArch64LinuxKallsyms.h - Embedded arm64 kernel symbols --*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Declares the embedded kernel symbols used to locate alternatives and cache
+/// routines.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_LOADER_AARCH64LINUXKALLSYMS_H
+#define NEVERD_LIB_LOADER_AARCH64LINUXKALLSYMS_H
+
+#include "neverd/loader/AArch64LinuxKernel.h"
+
+#include "llvm/ADT/StringRef.h"
+
+#include <array>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace neverd::linux_arm64 {
+
+struct KernelRoutine {
+  std::string Name;
+  va_t Entry;
+  uint64_t Size;
+  AArch64LinuxRoutineABI ABI;
+};
+
+struct KernelSymbols {
+  std::optional<va_t> Alternatives;
+  std::optional<va_t> AlternativesEnd;
+  std::vector<KernelRoutine> Routines;
+
+  /// The candidate text symbol containing an alternatives site or target.
+  /// These validated views borrow the file bytes only during loading.
+  std::optional<Symbol> textSymbolAtOrBefore(va_t Address) const;
+  va_t linkedAddress(size_t Index) const;
+  llvm::ArrayRef<uint8_t> Offsets, Names, Markers;
+  std::array<llvm::StringRef, 256> Tokens;
+  va_t ImageBase = 0, LinkText = 0, RelativeBase = 0;
+  bool AbsolutePerCPU = false;
+};
+
+std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
+
+/// Locate the base-relative kallsyms layout in a linked arm64 boot Image.
+/// Returned addresses use the Image load base, including for an EFI stub.
+std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
+                                          va_t ImageBase);
+
+} // namespace neverd::linux_arm64
+
+#endif // NEVERD_LIB_LOADER_AARCH64LINUXKALLSYMS_H

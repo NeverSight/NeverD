@@ -19,6 +19,7 @@
 #include "PEHeaderMapping.h"
 
 #include "neverd/Limits.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/COFFDelphiEH.h"
 #include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
@@ -36,6 +37,9 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/FilePath.h"
+#include "neverd/support/Limits.h"
+#include "neverd/support/Parallel.h"
+#include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
@@ -47,6 +51,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <optional>
 #include <vector>
 
@@ -206,8 +211,23 @@ COFFLoader::load(const std::filesystem::path &Path) {
 llvm::Expected<BinaryImage>
 COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   BinaryImage Img;
-  initializeImage(Buffer, Img, BinaryFormat::COFF,
-                  /*CopyRaw=*/RestrictFunctionEntries.empty(), Progress);
+  const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
+  const bool CopyRaw = RestrictFunctionEntries.empty();
+  std::future<decltype(sha256(Bytes))> PendingDigest;
+  if (!CopyRaw && !Progress.Stop &&
+      Bytes.size() > limits::support::kLoadByteCheckpointBytes &&
+      workerThreadCount() > 1 &&
+      llvm::identify_magic(Buffer.getBuffer()) ==
+          llvm::file_magic::pecoff_executable) {
+    Img.Format = BinaryFormat::COFF;
+    Progress.report("hash", 0, Bytes.size());
+    // The restricted parser and digest read the same immutable buffer. Keep
+    // progress on the caller and join before the borrowed bytes can expire,
+    // including on any parser error. Cancellable loads keep hash checkpoints.
+    PendingDigest = std::async([Bytes] { return sha256(Bytes); });
+  } else {
+    initializeImage(Buffer, Img, BinaryFormat::COFF, CopyRaw, Progress);
+  }
   Img.ReadsStaticSymbols = ReadsStaticSymbols;
 
   Progress.report("parse", 0, 1, "PE/COFF tables");
@@ -403,7 +423,6 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   }
 
   if (!IsRelocatable) {
-    const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
     // Where the headers are does not depend on whether they can be mapped:
     // base relocations and the emitters use the extent either way.
     Img.PEHeaderBytes = coff_loader::getPEHeaderBytes(Bytes);
@@ -1199,6 +1218,8 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   coff_loader::recordSymbolTableDataInCode(Img);
   coff_loader::recordRelocatedPointerRunsInCode(Img);
   coff_loader::recordIndexedTableBasesInCode(Img);
+  readAArch64LinuxKernelMetadata(
+      Img, llvm::arrayRefFromStringRef(Buffer.getBuffer()));
   runPostLoadDiscovery(
       Img,
       "coff: loaded " +
@@ -1250,6 +1271,10 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   Progress.check();
   objc_eh::parseObjCExceptions(Img);
   Progress.report("parse", 1, 1);
+  if (PendingDigest.valid()) {
+    Img.InputFileSHA256 = PendingDigest.get();
+    Progress.report("hash", Bytes.size(), Bytes.size());
+  }
   return Img;
 }
 

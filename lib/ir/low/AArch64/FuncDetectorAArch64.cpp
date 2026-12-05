@@ -14,9 +14,9 @@
 
 #include "../FuncDetectorDetail.h"
 
+#include "neverd/decode/AArch64/AArch64FastClassify.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/low/InternalNoReturn.h"
-#include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -25,12 +25,16 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <bit>
+#include <limits>
 #include <optional>
 
 namespace neverd {
 namespace func_detect_detail {
 
 namespace {
+
+constexpr va_t TargetGroupWords = std::numeric_limits<uint64_t>::digits;
 
 std::optional<uint32_t> wordAt(const BinaryImage &Img, va_t Addr) {
   if (!Img.hasExecutableCodeOwnerRange(Addr, 4))
@@ -42,6 +46,28 @@ std::optional<uint32_t> wordAt(const BinaryImage &Img, va_t Addr) {
 }
 
 } // namespace
+
+void AArch64EntryScan::recordConditionalTarget(va_t Target) {
+  const va_t Word = Target / branch::A64InstructionBytes;
+  ConditionalTargets[Word / TargetGroupWords] |= uint64_t{1}
+                                                 << (Word % TargetGroupWords);
+}
+
+va_t AArch64EntryScan::lastConditionalTarget(va_t Marker) const {
+  constexpr va_t WordBytes = branch::A64InstructionBytes;
+  const va_t Word = Marker / WordBytes;
+  const va_t FirstWord =
+      Word - std::min<va_t>(Word, limits::ir::kAArch64EntryFillerWords - 1);
+  va_t Group = Word / TargetGroupWords;
+  const uint64_t ThroughMarker =
+      ~uint64_t{0} >> (TargetGroupWords - 1 - Word % TargetGroupWords);
+  uint64_t Targets = ConditionalTargets.lookup(Group) & ThroughMarker;
+  while (Targets == 0 && Group > FirstWord / TargetGroupWords)
+    Targets = ConditionalTargets.lookup(--Group);
+  return Targets ? (Group * TargetGroupWords + std::bit_width(Targets) - 1) *
+                       WordBytes
+                 : 0;
+}
 
 bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
                                         const InternalNoReturnIndex &NoReturn,
@@ -62,7 +88,7 @@ bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
       return true;
     if (isFunctionEntryMarkerWordAArch64(*Word))
       break;
-    const va_t Callee = AArch64Lifter::decodeBranchLinkTarget(*Word, Before);
+    const va_t Callee = a64fast::directCallTarget(*Word, Before);
     if (Callee != InvalidVA)
       Calls.push_back(Callee);
   }
@@ -72,8 +98,7 @@ bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
 }
 
 void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
-                             va_t Start, va_t End, std::set<va_t> &Out,
-                             AArch64EntryScan &Entries,
+                             va_t Start, va_t End, AArch64EntryScan &Entries,
                              const Cancellation *Control) {
   va_t Cur = (Start + 3) & ~static_cast<va_t>(3);
   const uint8_t *Data = Seg->Data.data();
@@ -86,6 +111,7 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
   // headers, which share a page with the code, hold small constants too.
   const bool MayHoldData =
       Img.Format == BinaryFormat::Raw || Img.Format == BinaryFormat::COFF;
+  const CodeInterval Ownership = codeIntervalAround(Img, Cur);
   va_t ClassifiedPage = InvalidVA;
   bool DataPage = false;
   const auto InDataPage = [&](va_t Addr) {
@@ -103,30 +129,34 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
     return DataPage;
   };
 
-  while (Cur <= End && End - Cur >= 4) {
+  for (; Cur <= End && End - Cur >= 4; Cur += 4) {
     func_detect_detail::checkCancellation(Control);
     size_t Off = static_cast<size_t>(Cur - Seg->VA);
     if (Off + 4 > DataSize)
       break;
-    if (!Img.hasExecutableCodeOwnerRange(Cur, 4)) {
-      Cur += 4;
-      continue;
-    }
     const uint32_t Word = readLE<uint32_t>(Data + Off);
-    va_t Tgt = AArch64Lifter::decodeBranchLinkTarget(Word, Cur);
-    if (Tgt != InvalidVA && Img.hasExecutableCodeOwnerAt(Tgt) &&
+    const va_t Tgt = a64fast::directCallTarget(Word, Cur);
+    const auto Displacement = branch::a64ConditionalBranchDisplacement(Word);
+    const bool Forward =
+        Displacement && *Displacement > 0 &&
+        static_cast<uint64_t>(*Displacement) <= InvalidVA - Cur;
+    const bool Marker = isFunctionEntryMarkerWordAArch64(Word);
+    // Only these words contribute entry evidence. Check the ownership of
+    // every contributing instruction, including all four bytes of a marker.
+    if ((Tgt == InvalidVA && !Forward && !Marker) ||
+        (!Ownership.contains(Cur, 4) &&
+         !Img.hasExecutableCodeOwnerRange(Cur, 4)))
+      continue;
+    if (Tgt != InvalidVA && !Entries.DirectTargets.contains(Tgt) &&
+        (Ownership.contains(Tgt, 1) || Img.hasExecutableCodeOwnerAt(Tgt)) &&
         !(MayHoldData && InDataPage(Cur)))
-      Out.insert(Tgt);
+      Entries.DirectTargets.insert(Tgt);
     // Targets from every scan chunk participate before any marker is
     // admitted, including branches into filler before a distant prologue.
-    if (const auto Displacement =
-            branch::a64ConditionalBranchDisplacement(Word);
-        Displacement && *Displacement > 0 &&
-        static_cast<uint64_t>(*Displacement) <= InvalidVA - Cur)
-      Entries.ConditionalTargets.push_back(Cur + *Displacement);
-    if (isFunctionEntryMarkerWordAArch64(Word))
+    if (Forward)
+      Entries.recordConditionalTarget(Cur + *Displacement);
+    if (Marker)
       Entries.EntryCandidates.push_back(Cur);
-    Cur += 4;
   }
 }
 

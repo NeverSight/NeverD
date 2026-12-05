@@ -117,6 +117,34 @@ TEST(NativeLoadCancellation, EveryFormatDiscardsStoppedPreparationAndRetries) {
   }
 }
 
+TEST(NativeLoadCancellation, RestrictedPEHashesTheWholeInputAndCanStop) {
+  auto Bytes = web::test::nativePE();
+  Bytes.resize(limits::support::kLoadByteCheckpointBytes * 2 + 37, '\x5a');
+  const llvm::MemoryBufferRef Buffer(Bytes, "restricted-pe");
+  BinaryLoadOptions Options;
+  Options.OnlyFunctionEntries.insert(0x140001000);
+
+  auto Image = loadBinaryBuffer(Buffer, Options);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  EXPECT_TRUE(Image->Raw.empty());
+  EXPECT_EQ(Image->InputFileSHA256,
+            llvm::SHA256::hash(llvm::arrayRefFromStringRef(Bytes)));
+
+  StopAtPhase State{"hash", 1};
+  Options.Progress = State.control();
+  auto Stopped = loadBinaryBuffer(Buffer, Options);
+  ASSERT_FALSE(bool(Stopped));
+  EXPECT_EQ(llvm::errorToErrorCode(Stopped.takeError()),
+            std::make_error_code(std::errc::operation_canceled));
+  ASSERT_TRUE(State.Requested);
+  EXPECT_LT(State.Observed, State.Total);
+  State.Requested = false;
+  State.Phase.clear();
+  auto Retried = loadBinaryBuffer(Buffer, Options);
+  ASSERT_TRUE(bool(Retried)) << llvm::toString(Retried.takeError());
+  EXPECT_EQ(Retried->InputFileSHA256, Image->InputFileSHA256);
+}
+
 TEST(NativeLoadCancellation, AReusedLoaderNeverRetainsTheStopContext) {
   const auto Bytes = web::test::nativeELF();
   llvm::MemoryBufferRef Buffer(Bytes, "captured-native-input");

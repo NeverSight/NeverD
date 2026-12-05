@@ -18,6 +18,8 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 
 #include <array>
 #include <atomic>
@@ -64,13 +66,17 @@ struct CallScanStep {
   va_t CodeTarget = InvalidVA;
 };
 
-/// A stretch of an x86 image that one executable section of one executable
-/// segment owns alone -- or one section-less executable segment -- so that
+/// Bytes owned by one executable section of one executable segment, or
+/// by one section-less executable segment, with no intervening data. Thus
 /// BinaryImage::hasExecutableCodeOwnerRange accepts every byte range inside
 /// it.  Lo == Hi when there is none.
 struct CodeInterval {
   va_t Lo = 0;
   va_t Hi = 0;
+
+  bool contains(va_t Address, uint64_t Size) const {
+    return Size && Address >= Lo && Address < Hi && Size <= Hi - Address;
+  }
 };
 
 /// The widest such stretch around \p Addr.
@@ -144,13 +150,19 @@ void scanSegmentCallsMIPS(const BinaryImage &Img, Decoder &Dec,
                           const Cancellation *Control = nullptr);
 /// Phase-local AArch64 entry evidence, merged before admitting markers.
 struct AArch64EntryScan {
-  std::vector<va_t> ConditionalTargets;
+  /// Direct calls name four-byte aligned targets, apart from the rejected
+  /// InvalidVA result. Neither DenseSet sentinel is an aligned address.
+  llvm::DenseSet<va_t> DirectTargets;
+  /// Conditional targets packed into groups of aligned words by the worker
+  /// that finds them. The complete map is the bitwise union of all scans.
+  llvm::DenseMap<va_t, uint64_t> ConditionalTargets;
+  void recordConditionalTarget(va_t Target);
+  va_t lastConditionalTarget(va_t Marker) const;
   /// Marker addresses from every executable scan range.
   std::vector<va_t> EntryCandidates;
 };
 void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
-                             va_t Start, va_t End, std::set<va_t> &Out,
-                             AArch64EntryScan &Entries,
+                             va_t Start, va_t End, AArch64EntryScan &Entries,
                              const Cancellation *Control = nullptr);
 /// Whether the AArch64 entry marker (paciasp, bti c, the frame push) at \p
 /// Addr begins a function: it follows the end of the function before it, a
@@ -181,7 +193,7 @@ inline void scanSegmentCalls(const BinaryImage &Img, Decoder &Dec,
                              AArch64EntryScan &A64) {
   switch (Img.Arch) {
   case Arch::AArch64:
-    scanSegmentCallsAArch64(Img, Seg, Start, End, Out, A64, Control);
+    scanSegmentCallsAArch64(Img, Seg, Start, End, A64, Control);
     return;
   case Arch::ARM:
     scanSegmentCallsARM(Img, Dec, Seg, Start, End, Out, Control);

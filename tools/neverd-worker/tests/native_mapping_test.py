@@ -81,6 +81,28 @@ def paged_view(client, entry, stage):
         offset = page["next_offset"]
 
 
+def fast_display_alias(executable, directory):
+    data, entry = native_elf(True, 0x400000)
+    binary = Path(directory) / "fast-display-alias.elf"
+    binary.write_bytes(data)
+    with Client(executable) as client:
+        opened = client.call("open", {"path": str(binary), "read_only": True,
+                                      "analysis": False, "warm": False})
+        assert opened["status"] == "ok", opened
+        assert opened["payload"]["function_count"] == 0, opened
+        reply = client.call("decompile", {"address": hex(entry),
+                                          "representation": "fast", "limit": 20})
+        assert reply["status"] == "ok", reply
+        page = reply["payload"]
+        assert page["address"] == hex(entry) and page["complete"], page
+        function = client.call("functions")["payload"]["items"][0]
+        assert function["address"] == hex(entry) and function["name"] == "start", function
+        assert function["engine_name"].startswith("sub_"), function
+        assert "\nstart(" in page["text"], page
+        assert hex(entry + 4) in {address for row in page["rows"]
+                                   for address in row["addresses"]}, page
+
+
 def run(executable):
     with tempfile.TemporaryDirectory(prefix="neverd-native-map-") as directory:
         for arm64, discover_first in ((False, False), (True, False),
@@ -188,6 +210,7 @@ def run(executable):
             finally:
                 client.close()
         discovered_entry(executable, directory)
+        fast_display_alias(executable, directory)
         print("real native x86/AArch64: recovered function navigation, high-VA Low/Med/High instruction anchors, stable paged rows and explicit C/High/LLVM mapping status passed")
         return 0
 

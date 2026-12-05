@@ -964,6 +964,12 @@ full overwrite, bound native unread evidence, or the current source callee's
 prefix proof. Exceptional observers and ambiguous transports keep the full
 carrier. Dependency waves start without optimistic facts, share a per-function
 work budget, and analyze independent bodies in weighted parallel batches.
+A callee's inferred parameter width is also a candidate when it is smaller
+than the caller's register carrier. It goes through the same use and
+physical-register proof. For a recovered Win64 integer register parameter,
+HighIR represents a one- or two-byte entry read at that width. Signedness
+comes from the consuming operation or a declared source type. The displayed
+parameter width alone cannot discharge an unknown suffix at a call site.
 The bounded omitted-callee reader admits additional partial-register candidates
 for source queries; its memo identity includes that request mode. This does not
 change the native entry-read summary. Exact scalar COPY/CONCAT/SUBBYTES/ZEXT
@@ -13891,11 +13897,15 @@ to assemble their wide Thumb form and is also accepted in ARM mode.
 Windows GS-wrapper recovery follows code after ARM UDF #254 and AArch64
 BRK #0xF000 instead of accepting those debugger breaks as terminal exits.
 A conflicting resumed path prevents inferring the wrapper's personality.
-`IntrinsicTermination.h` distinguishes the compiler's AArch64 `brk #0xF000`
-debugtrap from fatal BRK codes. Decode, LowIR/MedIR no-return propagation,
-HighIR effect classification and both C routes consume that code-sensitive
-policy. LLVM uses `debugtrap` for the resumable code and `trap` for fatal codes;
-the source projection retains the instruction code beside the builtin.
+AArch64 `BRK #0xF000` (debugger break) and `BRK #0x800` (Linux BUG/WARN)
+can resume at an instruction owned by the same function. The Linux handler
+can advance past a WARN using its bug-table entry. Decode, LowIR, MedIR
+and HighIR use the same code-sensitive termination policy. Both C writers
+emit volatile assembly with the original 16-bit immediate. LLVM represents
+a fatal encoded BRK with `llvm.aarch64.break` and a resumable one with
+side-effecting assembly. An explicit fatal edge remains unreachable. Register
+argument recovery can cross a resumable BRK. Outgoing stack arguments still
+need evidence after the breakpoint because its handler can change memory.
 Boolean-result normalization accepts only a void fatal BRK with its code
 present. Its image-backed proof matches that code against the current immutable
 instruction, so an absent successor or stale IR cannot make a debugger BRK fatal.
@@ -16989,15 +16999,15 @@ lifters keep the code (`brk #0x3e8`, which GCC's `__builtin_trap()` is and
 clang's `brk #1` is not; `udf`, `bkpt`, `hlt`, `hvc`, `smc`; the check kind
 of the `ud1 eax, [eax + kind]` clang's trapping sanitizers raise) or the
 option (`dmb ishld`, `ARMBarrierOptions.def`) as the intrinsic's first input.
-HighC prints a trap's or a breakpoint's builtin, which takes no code, with
-the instruction beside it (`__builtin_trap(); /* brk #0x3E8 */`), a
-barrier's ACLE intrinsic with its option and its name beside it, and an
-instruction without a C name as an `asm` statement that runs it. The LLVM
-emitters run HVC, SMC, BKPT, HLT, UDF, DSB and ISB as the instruction with
-its own operand; a trap stays `llvm.trap` and a DMB a sequentially
-consistent fence, each carrying the instruction as `neverd.instruction`
-metadata (`MachineInstructionText.h`) that LLVM C prints beside it, and
-LLVM C reads a barrier's ACLE value from its option. AArch64's `udf` raises
+HighC and LLVM C emit AArch64 BRK as volatile assembly with its original
+immediate. For a fatal BRK, MedLLVM uses `llvm.aarch64.break` with the
+immediate as an operand. For a resumable BRK it uses side-effecting assembly
+so LLVM can retain the continuation. HighC prints other compiler trap builtins
+with their machine instruction beside them, and ACLE barriers with their option.
+The LLVM emitters run HVC, SMC, BKPT, HLT, UDF, DSB and ISB with their own
+operands when lowering to assembly. Generic traps and DMB fences retain
+`neverd.instruction` metadata (`MachineInstructionText.h`).
+LLVM C also reads a barrier's ACLE value from its option. AArch64's `udf` raises
 an undefined-instruction exception (`Udf_A64`), not a breakpoint.
 
 An AArch64 MRS, MSR or SYS keeps its op0:op1:CRn:CRm:op2 field, bits [20:5]
@@ -22070,6 +22080,31 @@ Native Swift class virtual calls reuse the loader’s complete class-method ABI 
 
 CoreText `CTFontGetSize` and `CTFramesetterCreateWithAttributedString` use the existing compiler-derived C declaration catalog. All four macOS/iOS preprocessing profiles must agree, and the exact CoreText provider must export the symbol. Both take one opaque pointer; the former returns an eight-byte floating value and the latter an opaque pointer. Binding and publication recheck the complete architecture-specific ABI and import identity; these declarations add no memory, lifetime or noescape effects.
 
+## arm64 Linux alternatives
+
+A linked arm64 Linux alternatives record gives the patch site and replacement
+as separate signed field-relative displacements. The loader indexes direct
+branches that switch between B and NOP. For raw and EFI boot Images, the
+loader reads the kallsyms layout with base-relative offsets before the
+one-byte-length compressed names to recover linker bounds and cache routine
+names. At a patch site it also looks up the enclosing text symbol and any
+exact branch-target symbol. An entry marker at that symbol keeps a named
+fallback in its own function, including the software CRC implementations.
+The CFG and the SDK instruction-flow summary consume the same indexed edge
+before following its target or fallthrough. The call tree also follows a
+one-word BTI landing pad into an adjacent declared kernel routine. Both C routes emit the capability selector as a Linux
+alternative so reassembly for arm64 Linux ELF retains the default and patched
+paths. An in-place binary rewrite of such a function requires relocating its
+linked alternatives table. The patch writer reports this at admission.
+
+The source ABI for a named data-cache routine binds its parameters and void
+result, including at a tail call into a shared implementation. The Linux CRC
+dispatchers and software fallbacks take a 32-bit checksum, a byte pointer
+and a full-width length, and return a 32-bit checksum. Both C routes use
+those declarations at the caller and callee. Ordinary arithmetic returns
+use the existing return analysis. See the
+[Linux alternatives skill](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md).
+
 ## macOS HVF backend
 
 Hypervisor.framework supplies the `hvf` native transport. `auto` selects it for
@@ -25021,6 +25056,12 @@ and integer views. Transport does not observe the value, including narrowed
 PHIs created by C preparation and loops beyond an optional dead-copy proof's
 budget. HighC preserves a declared-void call's effects while its absent result
 remains unknown. Both routes diagnose an actual read, not an unused copy.
+For a HighC scalar built from an unavailable upper part and an inert integer
+lower part, the reaching assignment records how many low bytes it supplied.
+An integer copy can carry that count through a join. A byte slice checks the
+highest byte it consumes, while a whole-value observation checks the full
+width. A C boolean conversion observes the entire input. Payloads with
+effects keep their original evaluation point.
 LLVM C also retains the availability of a masked unknown suffix; known low
 bits can be read independently without evaluating the missing high bits.
 Its private source clone drops blocks unreachable from the LLVM entry after

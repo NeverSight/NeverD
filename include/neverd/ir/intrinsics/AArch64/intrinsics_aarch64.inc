@@ -212,3 +212,6 @@ Udf_A64,
 // Authenticated control-flow target: pointer, key (IA=0/IB=1), modifier.
 // Unlike AUT alone, transferring control requires authentication to succeed.
 A64_AuthBranch,
+
+// A Linux alternatives site whose patched instruction falls through or branches.
+A64_LinuxAlternativeApplied,
