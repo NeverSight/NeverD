@@ -1,5 +1,12 @@
 # NeverD Daily Progress
 
+## Current snapshot — 2026-12-05T00:58:04Z
+
+- Static sample: [2736d0fe…ab30659c](https://github.com/NeverSight/NeverD/compare/2736d0fe...ab30659c45dc92d933ca9eca530147d377a4f046), 116 commits ahead; the changed-path listing hit its 300-path cap. Read [#2945](https://github.com/NeverSight/NeverD/pull/2945)'s RISC-V lifter, machine-counter callback and mask handling, and PPC64 ELFv1 TOC matching and paired-byte-order tests. Also sampled the explicitly gated i386 fast-output records and [#2941](https://github.com/NeverSight/NeverD/pull/2941)'s equal-size, different-offset write-permission test. No new product bug was confirmed or changed in this static pass. Other changed paths were not audited.
+- Indexed since 2026-12-04T01:00:00Z: 56 open issues, five open dev-targeting product PRs, and no indexed issue openings or closures. Excluding the documentation-only #2907, indexed product PR activity was 38 openings, 37 merges and zero unmerged closures. The five open PRs had no submitted reviews or individual requests in the sampled endpoints; #2934 and #2941 remain drafts. Search counts exclude direct integrations and are subject to index lag.
+- Existing [#2934 run](https://github.com/NeverSight/NeverD/actions/runs/47411619914) at `ff18305bf4f8`: macOS ARM64 evidence recorded 78,845 passes, 36,336 skips and three existing PE32 XCPT4 failures across the selected inventory, counting same-run focused results only once. Linux selected tests and Windows build remained in progress. [#2941's new head](https://github.com/NeverSight/NeverD/commit/cd5444b4f67f708a808a4c6a1399026e8c7b43ed) has a completed macOS producer in the [dedicated workflow](https://github.com/NeverSight/NeverD/actions/runs/47449378731); this is not a complete three-host replay or proof that the separate new fixture ran. The #2945 author reports 906 passes and 16 skips and mixed timing results; no exact-dev check runs were listed. No build, test, benchmark or CI dispatch was performed for this static review.
+- Suggested priorities: (1) Resolve #2934's three XCPT4 assertions without widening limits or weakening checks; require matching Linux and Windows results and the targeted Windows stack-boundary receipt. (2) Verify #2941's exact-head relative write ranges, compatible output preservation and both binding modes at the observed guest page size. (3) Run output-equivalent, same-host comparisons for #2945 and the gated i386 path; keep CPU and elapsed-time claims separate.
+
 ## Current snapshot — 2026-12-04T01:00:00Z
 
 - Reviewed a bounded subset of the [dev range](https://github.com/NeverSight/NeverD/compare/c963c581...2736d0fe) (174 commits ahead, 271 changed paths including documentation). Read the C/IR selector's image-inventory gate and tests in [#2895](https://github.com/NeverSight/NeverD/pull/2895), the sorted/unsorted exception-index path and duplicate removal in [#2896](https://github.com/NeverSight/NeverD/pull/2896), direct construction of synthesis cost ranges in [89c053ea](https://github.com/NeverSight/NeverD/commit/89c053ea25e4db9d35f5fad92202a5ad4413d130), and the explicit SysV fixture arguments in [#2906](https://github.com/NeverSight/NeverD/pull/2906). Checked the reduced x86 operand-access change and its opt-in build boundary. No new code change from this static pass; unrelated changed files were not audited.
@@ -3030,3 +3037,8 @@ Bounded static review of the LoongArch dependency change and adjacent call-analy
 ## 2026-12-03 — static review
 
 Reviewed the fast register lookup and value-hash changes, the PPC32 regressions, and scoped CI evidence. No product code changes or local execution.
+
+
+## 2026-12-05 — static review
+
+- 2026-12-05T00:58:04Z: Added the bounded source and existing-CI snapshot above. No product code change or local execution.
