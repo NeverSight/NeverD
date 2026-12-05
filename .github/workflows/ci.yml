@@ -13,8 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: integrated-pe32-mips
-          revision: aeefe3be374abc4ef020aee7050176d74157a491
+        - label: stream-null-control
+          revision: 1db1560cfb94e2ee1d4d2cfcf63087ae4bb1cffe
+        - label: stream-null-fixed
+          revision: eaff37a93b3db9ea8cecd7747e27a06002cb9ecc
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -85,11 +87,8 @@ jobs:
           -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF \
           -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
           "${compiler_args[@]}"
-    - name: Build PE32 registration and MIPS object and pipeline tests
-      run: >-
-        python scripts/build.py build-windows-eh --config Release --parallel 4
-        --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests
-        NeverDRegistrationCalleeStackTests NeverDMIPSObjectTests NeverDMIPSPipelineTests
+    - name: Build registration-state and PE32 runtime-memory tests
+      run: python scripts/build.py build-windows-eh --config Release --parallel 4 --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests
       id: build
     - name: Verify registration-state transitions
       run: |
@@ -102,12 +101,6 @@ jobs:
     - name: Verify the returning stack and import contracts
       if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       run: build-windows-eh/bin/NeverDRegistrationCalleeStackTests --gtest_output=xml:evidence/callee-stack.xml
-    - name: Verify MIPS object code
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      run: build-windows-eh/bin/NeverDMIPSObjectTests --gtest_output=xml:evidence/mips-object.xml
-    - name: Verify the MIPS lifting pipeline
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      run: build-windows-eh/bin/NeverDMIPSPipelineTests --gtest_output=xml:evidence/mips-pipeline.xml
     - name: Run all original PE32 runtime-memory assertions
       run: |-
         mkdir -p evidence
