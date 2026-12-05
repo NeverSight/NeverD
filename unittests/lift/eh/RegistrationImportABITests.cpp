@@ -352,6 +352,33 @@ TEST(RegistrationImportABI, MainArgumentGettersBoundOnlyTheirOwnWord) {
   }
 }
 
+TEST(RegistrationImportABI, StandardStreamAfterAReadNeedsItsCallerWord) {
+  for (const uint8_t Offset : {8, 12})
+    for (const uint8_t Stream : {1, 3}) {
+      SCOPED_TRACE(::testing::Message()
+                   << unsigned(Offset) << ' ' << unsigned(Stream));
+      ImportImage F({"__acrt_iob_func", 1}, false, true);
+      F.Image.Imports.front().Module = "api-ms-win-crt-stdio-l1-1-0.dll";
+      // The wrapper reads a caller argument before looking up the UCRT
+      // stream. Its explicit MOV ESP,EBP establishes cleanup independently.
+      const uint8_t Body[] = {0x55,   0x8b, 0xec, 0x8b, 0x55, Offset, 0x6a,
+                              Stream, 0xff, 0x15, 0,    0x30, 0x40,   0,
+                              0x83,   0xc4, 4,    0x8b, 0xe5, 0x5d,   0xc3};
+      std::copy(std::begin(Body), std::end(Body),
+                F.Image.Segments.front().Data.begin());
+      RegistrationCallCalleeIndex Callees(F.Image);
+      const auto Contract = Callees.stackContract(ImportImage::TextVA);
+      ASSERT_TRUE(Contract);
+      EXPECT_EQ(Contract->StackPopBytes, 0u);
+      EXPECT_EQ(Contract->RequiredImports,
+                (std::vector<va_t>{ImportImage::IATVA}));
+      EXPECT_FALSE(Contract->StackPopRequiresCallerWord);
+      EXPECT_FALSE(Contract->PreservesImportBindings);
+      EXPECT_EQ(Contract->PreservesImportBindingsWithCallerWord,
+                Offset == 8 && Stream == 1);
+    }
+}
+
 TEST(RegistrationImportABI, StandardStreamGetterPreservesLiveBindings) {
   struct Case {
     std::vector<uint8_t> Push;
