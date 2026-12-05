@@ -64,13 +64,17 @@ struct CallScanStep {
   va_t CodeTarget = InvalidVA;
 };
 
-/// A stretch of an x86 image that one executable section of one executable
-/// segment owns alone -- or one section-less executable segment -- so that
+/// Bytes owned by one executable section of one executable segment, or
+/// by one section-less executable segment, with no intervening data. Thus
 /// BinaryImage::hasExecutableCodeOwnerRange accepts every byte range inside
 /// it.  Lo == Hi when there is none.
 struct CodeInterval {
   va_t Lo = 0;
   va_t Hi = 0;
+
+  bool contains(va_t Address, uint64_t Size) const {
+    return Size && Address >= Lo && Address < Hi && Size <= Hi - Address;
+  }
 };
 
 /// The widest such stretch around \p Addr.

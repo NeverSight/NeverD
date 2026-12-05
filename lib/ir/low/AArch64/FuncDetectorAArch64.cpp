@@ -86,6 +86,7 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
   // headers, which share a page with the code, hold small constants too.
   const bool MayHoldData =
       Img.Format == BinaryFormat::Raw || Img.Format == BinaryFormat::COFF;
+  const CodeInterval Ownership = codeIntervalAround(Img, Cur);
   va_t ClassifiedPage = InvalidVA;
   bool DataPage = false;
   const auto InDataPage = [&](va_t Addr) {
@@ -118,7 +119,8 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
     // Only these words contribute entry evidence. Check the ownership of
     // every contributing instruction, including all four bytes of a marker.
     if ((Tgt == InvalidVA && !Forward && !Marker) ||
-        !Img.hasExecutableCodeOwnerRange(Cur, 4))
+        (!Ownership.contains(Cur, 4) &&
+         !Img.hasExecutableCodeOwnerRange(Cur, 4)))
       continue;
     if (Tgt != InvalidVA && Img.hasExecutableCodeOwnerAt(Tgt) &&
         !(MayHoldData && InDataPage(Cur)))

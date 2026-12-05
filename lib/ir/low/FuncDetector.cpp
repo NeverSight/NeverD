@@ -36,6 +36,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/MachO.h"
 #include "llvm/Support/Debug.h"
@@ -47,7 +48,6 @@
 #include <map>
 #include <mutex>
 #include <optional>
-#include <queue>
 #include <thread>
 #include <vector>
 
@@ -56,6 +56,54 @@
 namespace neverd {
 
 namespace func_detect_detail {
+CodeInterval codeIntervalAround(const BinaryImage &Img, va_t Addr) {
+  if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64 &&
+       Img.Arch != Arch::AArch64) ||
+      !Img.MachODataInCode.empty())
+    return {};
+  const Segment *Seg = Img.getSegmentFor(Addr);
+  if (!Seg || !Seg->isExecutable() || !Img.isCodeAddress(Addr) ||
+      Seg->Size > InvalidVA - Seg->VA)
+    return {};
+  CodeInterval Known{Seg->VA, Seg->VA + Seg->Size};
+  // The first segment and section containing an address own it, so every
+  // earlier one that overlaps the stretch cuts it short.
+  bool Inside = false;
+  auto Exclude = [&](va_t Begin, uint64_t Size) {
+    const va_t End = Size > InvalidVA - Begin ? InvalidVA : Begin + Size;
+    if (End <= Known.Lo || Begin >= Known.Hi)
+      return;
+    if (Addr < Begin)
+      Known.Hi = Begin;
+    else if (Addr >= End)
+      Known.Lo = End;
+    else
+      Inside = true;
+  };
+  for (const Segment &Other : Img.Segments) {
+    if (&Other == Seg)
+      break;
+    Exclude(Other.VA, Other.Size);
+  }
+  if (const Section *Sec = Img.getSectionFor(Addr)) {
+    if (Sec->Size > InvalidVA - Sec->VA)
+      return {};
+    Known.Lo = std::max(Known.Lo, Sec->VA);
+    Known.Hi = std::min(Known.Hi, Sec->VA + Sec->Size);
+    for (const Section &Other : Img.Sections) {
+      if (&Other == Sec)
+        break;
+      if (Other.isReadable())
+        Exclude(Other.VA, Other.Size);
+    }
+  } else if (Img.segmentHasReadableSectionMetadata(*Seg)) {
+    return {};
+  }
+  if (Inside || Known.Lo >= Known.Hi)
+    return {};
+  return Known;
+}
+
 /// Scan workers borrow these indexes for one immutable image.
 struct AArch64EntryProofs {
   AArch64EntryProofs(const BinaryImage &Image,
@@ -1221,6 +1269,9 @@ bool FuncDetector::verifyFunctionDecode(
   const auto *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
+  const auto Ownership = Img.Arch == Arch::AArch64
+                             ? func_detect_detail::codeIntervalAround(Img, Addr)
+                             : func_detect_detail::CodeInterval{};
   // No AArch64 function begins with UDF: a word that reads as one is a zero
   // or small constant, or padding.
   if (Img.Arch == Arch::AArch64)
@@ -1265,7 +1316,8 @@ bool FuncDetector::verifyFunctionDecode(
       return false;
     if (!DI.Raw)
       return false;
-    if (!Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
+    if (!Ownership.contains(Cur, Sz) &&
+        !Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
       return false;
     if (Img.Arch == Arch::ARM &&
         Img.instructionModeAt(Cur + Sz - 1, Dec.currentMode()) !=
@@ -1307,14 +1359,14 @@ bool FuncDetector::verifyFunctionDecode(
     bool SawCallableExit = false;
     constexpr size_t kCFGProbeBudget =
         static_cast<size_t>(limits::kMaxVerifyInsns) * 4;
-    std::queue<std::pair<va_t, std::optional<InstructionMode>>> Worklist;
+    llvm::SmallVector<std::pair<va_t, std::optional<InstructionMode>>> Worklist;
     std::map<va_t, InstructionMode> Explored;
-    Worklist.push({Addr, Img.instructionModeAt(Addr)});
+    std::vector<LowOp> Ops;
+    Worklist.push_back({Addr, Img.instructionModeAt(Addr)});
 
-    while (!Worklist.empty()) {
+    for (size_t Pending = 0; Pending < Worklist.size(); ++Pending) {
       func_detect_detail::checkCancellation(Cancellation);
-      auto [Cur, PathMode] = Worklist.front();
-      Worklist.pop();
+      auto [Cur, PathMode] = Worklist[Pending];
 
       while (true) {
         func_detect_detail::checkCancellation(Cancellation);
@@ -1333,8 +1385,10 @@ bool FuncDetector::verifyFunctionDecode(
         if (Explored.size() >= kCFGProbeBudget)
           return !NeedsCallableExit;
 
-        const auto *PathSeg = Img.getSegmentFor(Cur);
-        if (!PathSeg || !Img.hasExecutableCodeOwnerAt(Cur) || Cur < PathSeg->VA)
+        const bool InOwner = Ownership.contains(Cur, 1);
+        const auto *PathSeg = InOwner ? Seg : Img.getSegmentFor(Cur);
+        if (!PathSeg || (!InOwner && !Img.hasExecutableCodeOwnerAt(Cur)) ||
+            Cur < PathSeg->VA)
           return false;
         size_t Off = static_cast<size_t>(Cur - PathSeg->VA);
         if (Off >= PathSeg->Data.size())
@@ -1349,7 +1403,8 @@ bool FuncDetector::verifyFunctionDecode(
         const DecodedInsn &DI = Unit.Head;
         if (Sz <= 0)
           return false;
-        if (!Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
+        if (!Ownership.contains(Cur, Sz) &&
+            !Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
           return false;
         if (!mips::codeModeRangeMatches(Img, Cur, Sz, Dec.currentMode()) ||
             (Img.Arch == Arch::ARM &&
@@ -1358,7 +1413,7 @@ bool FuncDetector::verifyFunctionDecode(
           return false;
         Explored.emplace(Cur, Dec.currentMode());
 
-        std::vector<LowOp> Ops;
+        Ops.clear();
         try {
           Dec.liftUnitToLow(Unit, Ops);
         } catch (const UnliftedInstruction &) {
@@ -1434,7 +1489,7 @@ bool FuncDetector::verifyFunctionDecode(
           break;
         if (IsRet && IsCond && IsBranch) {
           if (BranchTarget != InvalidVA)
-            Worklist.push({BranchTarget, BranchMode});
+            Worklist.push_back({BranchTarget, BranchMode});
           break;
         }
         if (!IsBranch) {
@@ -1448,7 +1503,7 @@ bool FuncDetector::verifyFunctionDecode(
         if (BranchTarget != Addr && Entries.count(BranchTarget) > 0) {
           if (NeedsCallableExit &&
               !Img.hasAuthenticatedFunctionEntryAt(BranchTarget)) {
-            Worklist.push({BranchTarget, BranchMode});
+            Worklist.push_back({BranchTarget, BranchMode});
             if (!IsCond)
               break;
             Cur += static_cast<va_t>(Sz);
@@ -1462,7 +1517,7 @@ bool FuncDetector::verifyFunctionDecode(
           break;
         }
 
-        Worklist.push({BranchTarget, BranchMode});
+        Worklist.push_back({BranchTarget, BranchMode});
         if (!IsCond)
           break;
         Cur += static_cast<va_t>(Sz);
