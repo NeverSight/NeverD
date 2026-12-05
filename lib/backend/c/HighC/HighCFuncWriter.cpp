@@ -744,6 +744,8 @@ void HighCWriter::runAnalysisPasses(const HighFunc &Func) {
 
 void HighCWriter::collectDeferredUnknowns(const HighFunc &Func) {
   std::vector<CValueTransfer<std::string>> Transfers;
+  std::vector<uint16_t> Widths;
+  std::set<std::string> Partial;
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
     if (Stmt.Kind != StmtKind::Assign || !Stmt.Dst || !Stmt.Val ||
         stmtSuppressedAsDead(Stmt) ||
@@ -755,6 +757,11 @@ void HighCWriter::collectDeferredUnknowns(const HighFunc &Func) {
     if (!DeclaredCNames.count(Name) || UnknownOnlyNames.count(Name) ||
         printedForwardedVar(Name, 0) != Name)
       return;
+    const unsigned Width = deferredPrefixDemand(*Stmt.Dst, *Stmt.Dst);
+    Widths.push_back(Width);
+    if (const auto *Low = Width ? deferredLowPart(*Stmt.Val) : nullptr;
+        Low && Low->Type->Size < Width)
+      Partial.insert(Name);
     CValueTransfer<std::string> Transfer{
         Name, std::nullopt,
         knownVoidCall(*Stmt.Val) || isDeferredUnknownInput(Stmt.Val.get())};
@@ -763,8 +770,26 @@ void HighCWriter::collectDeferredUnknowns(const HighFunc &Func) {
       Transfer.Source = copyForwardName(varName(Value->Var));
     Transfers.push_back(std::move(Transfer));
   });
-  for (const std::string &Name : deferredCValues(Transfers)) {
-    const std::string Flag = MemoryIdentifiers.allocate(Name + "_known");
+  const auto Deferred = deferredCValues(Transfers);
+  if (!Partial.empty()) {
+    for (auto &Transfer : Transfers)
+      Transfer.UnknownPhiInput = Partial.count(Transfer.Destination) != 0;
+    const auto Reached = deferredCValues(Transfers);
+    for (size_t I = 0; I < Transfers.size(); ++I) {
+      const std::string &Name = Transfers[I].Destination;
+      if (Reached.count(Name) && Deferred.count(Name)) {
+        auto [At, Added] = DeferredPartialWidths.emplace(Name, Widths[I]);
+        if (!Added && At->second != Widths[I])
+          At->second = 0;
+      }
+    }
+    std::erase_if(DeferredPartialWidths,
+                  [](const auto &Entry) { return !Entry.second; });
+  }
+  for (const std::string &Name : Deferred) {
+    const auto Suffix =
+        DeferredPartialWidths.count(Name) ? "_known_bytes" : "_known";
+    const std::string Flag = MemoryIdentifiers.allocate(Name + Suffix);
     DeferredUnknownFlags.emplace(Name, Flag);
     emitIndent(1);
     OS << "uint8_t " << Flag << " = 0;\n";
@@ -6346,6 +6371,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   UnknownOnlyNames.clear();
   CapturedEntryRegisters.clear();
   DeferredUnknownFlags.clear();
+  DeferredPartialWidths.clear();
   DeferredFlagsProvedOne.clear();
   ReadingDeferredPayload = false;
   EmittingStmt = nullptr;

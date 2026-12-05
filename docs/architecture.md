@@ -24999,6 +24999,12 @@ and integer views. Transport does not observe the value, including narrowed
 PHIs created by C preparation and loops beyond an optional dead-copy proof's
 budget. HighC preserves a declared-void call's effects while its absent result
 remains unknown. Both routes diagnose an actual read, not an unused copy.
+For a HighC scalar built from an unavailable upper part and an inert integer
+lower part, the reaching assignment records how many low bytes it supplied.
+An integer copy can carry that count through a join. A byte slice checks the
+highest byte it consumes, while a whole-value observation checks the full
+width. A C boolean conversion observes the entire input. Payloads with
+effects keep their original evaluation point.
 LLVM C also retains the availability of a masked unknown suffix; known low
 bits can be read independently without evaluating the missing high bits.
 Its private source clone drops blocks unreachable from the LLVM entry after
