@@ -11,6 +11,11 @@ with tempfile.TemporaryDirectory() as path:
     directory = Path(path)
     command = directory / 'commands.txt'
     command.write_text(r""".expr /s masm
+sxn av
+sxn dz
+sxn 0xc0000095
+sxn 0xc000008e
+sxn 0xc0000094
 sxn *
 bp /1 @$exentry
 g
