@@ -89,12 +89,12 @@ jobs:
         \n    \"-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}\"\
         \n    \"-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache\"\
         )\nfi\ncmake -S . -B build-windows-eh -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Release\
-        \ -DBUILD_TESTING=ON \\\n  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++\
-        \ \\\n  -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache\
-        \ \\\n  -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF \\\n  -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF\
-        \ \\\n  -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF\
-        \ \\\n  -DNEVERD_ENABLE_SEMANTIC_TESTS=ON -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON\
-        \ \\\n  \"${compiler_args[@]}\"\n"
+        \ -DBUILD_TESTING=ON -D_neverd_host_test_clang=/usr/lib/llvm-23/bin/clang\
+        \ \\\n  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \\\n  -DCMAKE_C_COMPILER_LAUNCHER=sccache\
+        \ -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \\\n  -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF\
+        \ \\\n  -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \\\n  -DNEVERD_ENABLE_CPU_EMULATION=OFF\
+        \ -DNEVERD_ENABLE_DRIVER_EMULATION=OFF \\\n  -DNEVERD_ENABLE_SEMANTIC_TESTS=ON\
+        \ -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \\\n  \"${compiler_args[@]}\"\n"
     - name: Build current command line and SDK
       id: sdk
       run: python scripts/build.py build-windows-eh --parallel 4 --target neverd
