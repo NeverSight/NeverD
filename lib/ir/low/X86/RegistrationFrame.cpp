@@ -20,10 +20,13 @@
 
 namespace neverd::registration_state {
 
+bool isX86ScalarCallOutput(const NdVar &Output) {
+  return Output.Size == 4 &&
+         (Output.isTemp() || (Output.isReg() && Output.Offset == x86reg::RAX));
+}
+
 bool hasX86ScalarCallOutput(const LowOp &Op) {
-  return Op.Opcode == NdOp::CALL && Op.Output.Size == 4 &&
-         (Op.Output.isTemp() ||
-          (Op.Output.isReg() && Op.Output.Offset == x86reg::RAX));
+  return Op.Opcode == NdOp::CALL && isX86ScalarCallOutput(Op.Output);
 }
 
 bool isX86VolatileFrameRegister(unsigned Index) {

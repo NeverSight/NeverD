@@ -168,6 +168,7 @@ add_neverd_component_library(NeverDIRLow
   X86/RegistrationConditionalCall.cpp
   X86/RegistrationConditionalCallee.cpp
   X86/RegistrationSEHPrivateCall.cpp
+  X86/RegistrationStdioCall.cpp
   X86/RegistrationSourceCall.cpp
   X86/RegistrationJumpRuntime.cpp
   X86/RegistrationCRTFrame.cpp
