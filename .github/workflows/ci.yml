@@ -13,7 +13,7 @@ permissions:
   actions: read
 jobs:
   arm32:
-    name: ARM32 host i386 verification / ${{ inputs.group }}
+    name: ARM32 and Thumb with Clang 23 / ${{ inputs.group }}
     runs-on: ubuntu-24.04
     timeout-minutes: 270
     env:
@@ -32,26 +32,24 @@ jobs:
     - name: Initialize pinned compiler, decoder, signatures and binary corpus
       run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
         signatures unittests/corpus third_party/unicorn
-    - name: Install ARM binaries and native i386 development tools
-      run: 'sudo apt-get -qq update
-
-        sudo apt-get -qq install --yes lld qemu-user binutils-arm-linux-gnueabihf
-        libc6-dev-armhf-cross gcc-multilib g++-multilib
-
-        cat > "$RUNNER_TEMP/host32.c" <<''EOF''
-
-        #include <stdint.h>
-
-        int main(void) { return sizeof(uintptr_t) != 4; }
-
-        EOF
-
-        clang -m32 "$RUNNER_TEMP/host32.c" -o "$RUNNER_TEMP/host32"
-
-        "$RUNNER_TEMP/host32"
-
-        clang -target armv7-linux-gnueabihf --sysroot=/usr/arm-linux-gnueabihf -c
-        "$RUNNER_TEMP/host32.c" -o "$RUNNER_TEMP/arm32.o"'
+    - name: Install Clang 23 and development headers for both ARM EABIs
+      run: "curl --fail --silent --show-error --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key\
+        \ \\\n  --output \"$RUNNER_TEMP/neverd-llvm.asc\"\ngpg --show-keys --with-colons\
+        \ \"$RUNNER_TEMP/neverd-llvm.asc\" \\\n  | grep '^fpr:.*6084F3CF814B57C1CF12EFD515CF4D18AF4F7421:'\n\
+        sudo install -m 0644 \"$RUNNER_TEMP/neverd-llvm.asc\" /usr/share/keyrings/neverd-llvm.asc\n\
+        echo 'deb [signed-by=/usr/share/keyrings/neverd-llvm.asc] https://apt.llvm.org/noble/\
+        \ llvm-toolchain-noble-23 main' \\\n  | sudo tee /etc/apt/sources.list.d/neverd-llvm.list\
+        \ > /dev/null\nsudo apt-get update\nsudo apt-get install --yes clang-23 libclang-rt-23-dev\
+        \ llvm-23 lld-23 lld qemu-user gcc-multilib g++-multilib binutils-arm-linux-gnueabihf\
+        \ libc6-dev-armhf-cross libgcc-13-dev-armhf-cross libc6-dev-armel-cross libgcc-13-dev-armel-cross\
+        \ libc6-dev-arm64-cross libgcc-13-dev-arm64-cross\ncat > \"$RUNNER_TEMP/c-width.c\"\
+        \ <<'EOF'\n#include <stdint.h>\n_Static_assert(sizeof(uintptr_t) == sizeof(void\
+        \ *), \"target headers must have the target pointer width\");\nint main(void)\
+        \ { return sizeof(uintptr_t) != 4; }\nEOF\n/usr/lib/llvm-23/bin/clang -m32\
+        \ \"$RUNNER_TEMP/c-width.c\" -o \"$RUNNER_TEMP/test-host32\"\n\"$RUNNER_TEMP/test-host32\"\
+        \nfor triple in armv7-linux-gnueabi armv7-linux-gnueabihf aarch64-linux-gnu;\
+        \ do\n    /usr/lib/llvm-23/bin/clang -target \"$triple\" -fsyntax-only \"\
+        $RUNNER_TEMP/c-width.c\"\ndone\n/usr/lib/llvm-23/bin/clang --version"
     - name: Fetch genuine MSVC C++ source inputs
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
       with:
@@ -105,7 +103,11 @@ jobs:
       env:
         NEVERD_REGISTRATION_INPUT_CXX_PE32: ${{ github.workspace }}/build-windows-eh/cxx-source-inputs/value/original.exe
         ARM_TEST_OWNERS: ${{ inputs.owners }}
-      run: python qa-xcpt4-arm.py
+      run: 'export PATH="/usr/lib/llvm-23/bin:$PATH"
+
+        clang --version
+
+        python qa-xcpt4-arm.py'
     - name: Retain individual ARM32 and Thumb test results
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: ${{ always() }}
