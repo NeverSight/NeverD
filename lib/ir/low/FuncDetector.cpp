@@ -1153,14 +1153,14 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   // are covered too.
   {
     std::vector<std::pair<va_t, va_t>> SizedRanges;
-    std::set<va_t> FunctionSymbolStarts;
+    std::vector<va_t> FunctionSymbolStarts;
     for (const auto &Sym : Img.Symbols) {
       func_detect_detail::checkCancellation(Cancellation);
-      if (Sym.IsFunc)
-        FunctionSymbolStarts.insert(Sym.Addr);
-      if (!Sym.IsFunc || Sym.Size == 0 || Sym.Size > InvalidVA - Sym.Addr)
+      if (!Sym.IsFunc)
         continue;
-      SizedRanges.push_back({Sym.Addr, Sym.Addr + Sym.Size});
+      FunctionSymbolStarts.push_back(Sym.Addr);
+      if (Sym.Size != 0 && Sym.Size <= InvalidVA - Sym.Addr)
+        SizedRanges.emplace_back(Sym.Addr, Sym.Addr + Sym.Size);
     }
     // A decoded FDE supplies an exact extent even when a pre-existing COFF
     // function symbol has no size. KnownCodeRanges can also contain coarse
@@ -1177,7 +1177,11 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       // Sorted by start, with the furthest end any range up to each one
       // reaches: A is strictly inside some range exactly when a range that
       // starts below A reaches past it.
-      std::sort(SizedRanges.begin(), SizedRanges.end());
+      if (!std::is_sorted(SizedRanges.begin(), SizedRanges.end()))
+        std::sort(SizedRanges.begin(), SizedRanges.end());
+      if (!std::is_sorted(FunctionSymbolStarts.begin(),
+                          FunctionSymbolStarts.end()))
+        std::sort(FunctionSymbolStarts.begin(), FunctionSymbolStarts.end());
       std::vector<va_t> FurthestEnd(SizedRanges.size());
       for (size_t I = 0; I < SizedRanges.size(); ++I)
         FurthestEnd[I] =
@@ -1202,17 +1206,14 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       // typically the immediate of `push imm32` / a 5-byte jmp landing — and
       // must not split the owning function into an empty named stub plus
       // `sub_XXXX`.
-      std::vector<std::pair<va_t, std::string>> Filtered;
-      Filtered.reserve(Results.size());
-      for (auto &R : Results) {
+      llvm::erase_if(Results, [&](const auto &R) {
         func_detect_detail::checkCancellation(Cancellation);
-        if (InsideSized(R.first) && !FunctionSymbolStarts.count(R.first) &&
-            !IsCoveredMachODirectCallTarget(R.first) &&
-            !IsCoveredImportCallTarget(R.first))
-          continue;
-        Filtered.push_back(R);
-      }
-      Results = std::move(Filtered);
+        return !sorted::contains64(FunctionSymbolStarts.data(),
+                                   FunctionSymbolStarts.size(), R.first) &&
+               InsideSized(R.first) &&
+               !IsCoveredMachODirectCallTarget(R.first) &&
+               !IsCoveredImportCallTarget(R.first);
+      });
     }
   }
 
