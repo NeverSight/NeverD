@@ -58,7 +58,7 @@ NEVERD_CHROME_COLOR(MenuBarSelectionBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
 NEVERD_CHROME_COLOR(Menu, "#FFFFFF", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(MenuText, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(MenuSelection, "#0060C0", "#04395E", "#1A0F4A85",
+NEVERD_CHROME_COLOR(MenuSelection, "#0060C0", "#2A4B5C", "#1A0F4A85",
                     "#00000000")
 // A high contrast theme keeps a highlighted item's text in the menu's color.
 NEVERD_CHROME_COLOR(MenuSelectionText, "#FFFFFF", "#FFFFFF", "#292929",

@@ -669,6 +669,39 @@ private slots:
                             .arg(activeShortcut)));
   }
 
+  void popupMenuSelectionMatchesFunctions() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    theme.setMode(Theme::Mode::Dark);
+
+    QMenuBar bar;
+    ActionRegistry registry;
+    registry.buildMenus(&bar, [](QMenu *, const QString &) {});
+    auto *file = registry.menu(QStringLiteral("File"));
+    auto *produce = registry.menu(QStringLiteral("ProduceFile"));
+    QVERIFY(file && produce);
+    const QColor fill = theme.chrome(QStringLiteral("FunctionsSelection"));
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    for (const auto &[menu, action] :
+         {std::pair{file, produce->menuAction()},
+          std::pair{produce, registry.action(ActionId::FileExportListing)}}) {
+      menu->ensurePolished();
+      menu->resize(menu->sizeHint());
+      menu->setActiveAction(action);
+      const QImage image = menu->grab().toImage();
+      const QRect row = menu->actionGeometry(action);
+      QVERIFY(row.isValid());
+      const QPoint point(row.center().x(), row.top() + 2);
+      QCOMPARE(image.pixelColor(point * image.devicePixelRatio()), fill);
+      if (!captures.isEmpty()) {
+        QVERIFY(QDir().mkpath(captures));
+        const QString name = menu->objectName() + QStringLiteral(".png");
+        QVERIFY(image.save(QDir(captures).filePath(name)));
+      }
+    }
+  }
+
   void themeFollowsTheDesktopWhileChosen() {
     Theme &theme = Theme::instance();
     const auto restore = qScopeGuard([&] {
