@@ -951,7 +951,7 @@ int neverd_prepare_function_view(neverd_session_t Sess, neverd_va_t FuncEntry,
     return prepareOriginalCalls(Sess, FuncEntry);
   // The fast view reads every function in one run of its own when a page
   // of it is first asked for: nothing to prepare.
-  if (Stage == "fast")
+  if (Stage == "fast" || Stage == "fast-local")
     return 1;
   if (Stage != "cfg" && Stage != "low" && Stage != "med" && Stage != "high" &&
       Stage != "llvm" && Stage != "llvmc" && Stage != "source" &&

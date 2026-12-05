@@ -3411,7 +3411,8 @@ void MainWindow::reloadInput() {
   // chose, which IDA asks for when it loads one: reloading asks again,
   // starting from the choice the file was loaded with.
   const QJsonObject load = session_.loadOptionsJson();
-  if (load.value("loader").toString() != QLatin1String("binary") ||
+  if ((load.value("loader").toString() != QLatin1String("binary") &&
+       session_.architecture() != QLatin1String("arm")) ||
       !session_.identifiesFiles()) {
     session_.reload();
     return;
@@ -3428,7 +3429,12 @@ void MainWindow::reloadInput() {
         dialog.setWindowTitle(tr("Reload the input file"));
         dialog.setIndicator(
             QSettings().value(AnalysisIndicatorKey, true).toBool());
-        dialog.setOptions(load);
+        dialog.setOptions(load, session_.idleAnalysis(),
+                          session_.metadata()
+                              .value("debug_info")
+                              .toObject()
+                              .value("enabled")
+                              .toBool(true));
         if (dialog.exec() != QDialog::Accepted || dialog.row() < 0)
           return;
         QSettings().setValue(AnalysisIndicatorKey, dialog.indicator());

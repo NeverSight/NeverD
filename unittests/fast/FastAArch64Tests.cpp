@@ -354,18 +354,40 @@ TEST(FastAArch64, ReturnsAResultACallTakesWhereItWasLeft) {
   EXPECT_NE(Main.find("consume("), std::string::npos) << Main;
 }
 
-TEST(FastAArch64, ReadsItsCodeInELFImagesOnly) {
-  EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
-  BinaryImage MachO = fixtureImage();
-  MachO.Format = BinaryFormat::MachO;
-  EXPECT_EQ(fast::fastDecompileRefusal(MachO),
-            std::optional<std::string>(
-                "fast decompile reads AArch64 code in ELF images only"));
-  BinaryImage Windows = fixtureImage();
-  Windows.Format = BinaryFormat::COFF;
-  EXPECT_EQ(fast::fastDecompileRefusal(Windows),
-            std::optional<std::string>(
-                "fast decompile reads AArch64 code in ELF images only"));
+TEST(FastAArch64, ReadsTheSameEntryInLinkedImagesAndMappedCode) {
+  for (BinaryFormat Platform :
+       {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {
+    for (BinaryFormat Format : {Platform, BinaryFormat::Raw}) {
+      BinaryImage Image = fixtureImage();
+      fasttest::setFormat(Image, Format);
+      Image.ConventionFormat = Platform;
+      SCOPED_TRACE(Image.getFormatName());
+      fast::FastDecompileOutput Out;
+      auto Error =
+          fast::fastDecompileFunction(Image, fixtureFunctions(), AddOne, Out);
+      ASSERT_FALSE(static_cast<bool>(Error))
+          << llvm::toString(std::move(Error));
+      ASSERT_EQ(Out.Functions.size(), 1u);
+      const auto &Fn = Out.Functions.front();
+      EXPECT_TRUE(Fn.LeftOut.empty()) << Fn.LeftOut;
+      EXPECT_NE(Fn.Text.find("return (uint32_t)x0 + 1;"), std::string::npos)
+          << Fn.Text;
+      ASSERT_FALSE(Fn.Instructions.empty());
+      EXPECT_EQ(Fn.Instructions.front().first, AddOne);
+    }
+  }
+}
+
+TEST(FastAArch64, MachOFoldsOnlyLiteralsClearOfDyldFixups) {
+  BinaryImage Image = fixtureImage();
+  fasttest::setFormat(Image, BinaryFormat::MachO);
+  const auto ReadHalf = [&] {
+    return fasttest::decompile(Image, {{Half, "half"}});
+  };
+  EXPECT_NE(ReadHalf().find("return 0.5;"), std::string::npos);
+  // The double at 0x402008 partly overlaps a pointer slot.
+  Image.ImportPtrSlots.emplace(0x402004, "_external");
+  EXPECT_EQ(ReadHalf().find("return 0.5;"), std::string::npos);
 }
 
 } // namespace

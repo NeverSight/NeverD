@@ -483,4 +483,10 @@ llvm::Expected<std::string> emitC(const SBFProgram &Program,
   return Buffer;
 }
 
+void emitCInstructionBody(llvm::raw_ostream &OS,
+                          const MedInstruction &Instruction,
+                          const SBFProgram &Program) {
+  c_emitter_detail::emitInstruction(OS, Instruction, Program);
+}
+
 } // namespace neverd::sbf

@@ -364,13 +364,11 @@ TEST(FastRISCV, PassesOnAnArgumentWhereThePaddingWouldBe) {
   EXPECT_EQ(Function.find("/* a2 */"), std::string::npos) << Function;
 }
 
-TEST(FastRISCV, ReadsItsCodeInELFImagesOnly) {
+TEST(FastRISCV, AcceptsTheRegisterModelOfTheLoadedImage) {
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
   BinaryImage Other = fixtureImage();
   Other.Format = BinaryFormat::COFF;
-  EXPECT_EQ(fast::fastDecompileRefusal(Other),
-            std::optional<std::string>(
-                "fast decompile reads RISC-V code in ELF images only"));
+  EXPECT_EQ(fast::fastDecompileRefusal(Other), std::nullopt);
 }
 
 } // namespace

@@ -222,4 +222,19 @@ EVMInputMatch matchEVMInput(const std::filesystem::path &Path) {
   return Name->Shared ? EVMInputMatch::Name : EVMInputMatch::Bytecode;
 }
 
+llvm::Expected<LoadedBytecode>
+loadImageBytecode(llvm::ArrayRef<uint8_t> Original,
+                  const ImageMetadata *Metadata, Hardfork Fork) {
+  BytecodeLoadOptions Options;
+  Options.Fork = Fork;
+  auto Loaded = normalizeBytecode(
+      Original, Metadata ? Metadata->Source : BytecodeSourceKind::Raw,
+      Metadata && Metadata->SourceIsRuntime, {}, Options);
+  if (!Loaded)
+    return Loaded.takeError();
+  if (llvm::Error Failure = checkDecodable(*Loaded))
+    return std::move(Failure);
+  return Loaded;
+}
+
 } // namespace neverd::evm

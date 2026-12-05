@@ -425,13 +425,15 @@ TargetRegInfo::callPreservedRanges(BinaryFormat Format) const {
   // i386 conventions may release incoming arguments with RET imm. Its ESP
   // is therefore not an unchanged value at the caller's CALL boundary.
   // A known cleanup or a later explicit restoration needs separate evidence.
+  const uint16_t FrameBytes =
+      isMIPS64O32(TheArch) ? PointerSize : addressRegisterBytes();
   if (TheArch != Arch::X86)
-    Add(StackPointer, PointerSize);
-  Add(FramePointer, PointerSize);
+    Add(StackPointer, FrameBytes);
+  Add(FramePointer, FrameBytes);
   if (isPlatformRegister(PlatformRegister, Format))
     Add(PlatformRegister, FullRegWidth);
   for (uint64_t Reg : CalleeSaveRegs)
-    Add(Reg, FullRegWidth);
+    Add(Reg, callPreservedPrefixSize(Reg, FullRegWidth, Format));
   if (TheArch == Arch::PPC32 || TheArch == Arch::PPC32LE)
     for (unsigned I = 14; I != 32; ++I)
       Add(ppc::fpr(I), 8);

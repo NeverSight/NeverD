@@ -822,6 +822,9 @@ void Session::sendOpen(const QString &requested, const QString &path,
     payload.insert(QStringLiteral("map"), options.map);
   if (!options.symbols.isEmpty())
     payload.insert(QStringLiteral("symbols"), options.symbols);
+  if (options.armFunctionModes)
+    payload.insert(QStringLiteral("arm_function_modes"),
+                   *options.armFunctionModes);
   if (!options.loader.isEmpty())
     payload.insert(QStringLiteral("loader"), options.loader);
   if (options.loader == QLatin1String("binary")) {

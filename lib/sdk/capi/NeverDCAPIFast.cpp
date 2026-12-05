@@ -13,6 +13,7 @@
 #include "SessionImpl.h"
 
 #include "neverd/Limits.h"
+#include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/FastDecompile.h"
 
 #include "llvm/Support/Error.h"
@@ -30,6 +31,18 @@ using namespace neverd;
 using namespace neverd::sdk;
 
 namespace {
+std::optional<fast::FastBytecodeOptions> bytecodeOptions(const Session &S) {
+  if (S.Img.Arch != Arch::EVM && S.Img.Arch != Arch::SBF)
+    return std::nullopt;
+  fast::FastBytecodeOptions Settings;
+  Settings.EVM.Fork = S.EVMFork;
+  Settings.EVM.Strict = S.EVMStrict;
+  Settings.SBF.VersionOverride = S.SBFVersion;
+  Settings.SBF.Strict = S.SBFStrict;
+  Settings.SBF.Profile = S.SBFProfile;
+  return Settings;
+}
+
 /// The session's functions with their names, as the route takes them.
 std::vector<std::pair<va_t, std::string>> listedFunctions(const Session &S) {
   std::vector<std::pair<va_t, std::string>> Functions;
@@ -60,10 +73,12 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
       return nullptr;
     S->clearError();
     const auto Functions = listedFunctions(*S);
+    const auto Settings = bytecodeOptions(*S);
     if (Only) {
       fast::FastDecompileOutput View;
-      if (auto Failure =
-              fast::fastDecompileFunction(S->Img, Functions, *Only, View)) {
+      if (auto Failure = fast::fastDecompileFunction(
+              S->Img, Functions, *Only, View, nullptr,
+              Settings ? &*Settings : nullptr)) {
         S->setError(llvm::toString(std::move(Failure)));
         return nullptr;
       }
@@ -76,7 +91,8 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
     }
     std::string Text;
     llvm::raw_string_ostream OS(Text);
-    if (llvm::Error Failure = fast::fastDecompile(S->Img, Functions, OS)) {
+    if (llvm::Error Failure = fast::fastDecompile(
+            S->Img, Functions, OS, nullptr, Settings ? &*Settings : nullptr)) {
       S->setError(llvm::toString(std::move(Failure)));
       return nullptr;
     }
@@ -134,14 +150,17 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   }
   if (!S.FastView) {
     auto View = std::make_shared<FastFunctionsView>();
+    const auto Settings = bytecodeOptions(S);
     View->Only = Only;
     View->Revision = S.FunctionListRevision;
     View->Listed = listedFunctions(S);
     if (llvm::Error Failure =
             Local ? fast::fastDecompileFunction(S.Img, View->Listed, Entry,
-                                                View->Output)
-                  : fast::fastDecompileFunctions(S.Img, View->Listed,
-                                                 View->Output)) {
+                                                View->Output, nullptr,
+                                                Settings ? &*Settings : nullptr)
+                  : fast::fastDecompileFunctions(
+                        S.Img, View->Listed, View->Output, nullptr,
+                        Settings ? &*Settings : nullptr)) {
       S.setError(llvm::toString(std::move(Failure)));
       return nullptr;
     }

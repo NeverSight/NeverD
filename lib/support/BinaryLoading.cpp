@@ -79,10 +79,22 @@ void normalizeBinaryMetadata(BinaryImage &Img) {
 }
 
 namespace {
-/// An object file's relocations name its symbols, so it has no reading
-/// without its symbol table; a linked image does.
-Error checkStaticSymbolChoice(const BinaryImage &Img,
-                              const BinaryLoadOptions &Opts) {
+void setARMFunctionModes(Loader &Target, const BinaryLoadOptions &Opts) {
+  auto Modes = Opts.ARMFunctionModes;
+  // Explicit caller assertions take precedence over saved project choices.
+  Modes.insert(Opts.Choice.ARMFunctionModes.begin(),
+               Opts.Choice.ARMFunctionModes.end());
+  Target.setARMFunctionModes(std::move(Modes));
+}
+
+Error checkLoadedOptions(const BinaryImage &Img,
+                         const BinaryLoadOptions &Opts) {
+  // Bytecode loaders have no ARM mode map to validate.
+  if (Img.Arch != Arch::ARM &&
+      (!Opts.Choice.ARMFunctionModes.empty() || !Opts.ARMFunctionModes.empty()))
+    return createStringError(
+        "ARM function mode hints require a 32-bit ARM image");
+  // An object file's relocations name its symbols.
   if (Opts.ReadStaticSymbols || !Img.IsRelocatable)
     return Error::success();
   return make_error<StringError>(
@@ -123,14 +135,13 @@ Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
                                    inconvertibleErrorCode());
   if (!Opts.OnlyFunctionEntries.empty())
     TheLoader->restrictFunctions(Opts.OnlyFunctionEntries);
-  if (!Opts.ARMFunctionModes.empty())
-    TheLoader->setARMFunctionModes(Opts.ARMFunctionModes);
+  setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
   Opts.Progress.report("identify", 1, 1);
   auto ImgOrErr = TheLoader->loadWithProgress(Path, Opts.Progress);
   if (!ImgOrErr)
     return ImgOrErr.takeError();
-  if (Error E = checkStaticSymbolChoice(*ImgOrErr, Opts))
+  if (Error E = checkLoadedOptions(*ImgOrErr, Opts))
     return std::move(E);
   Opts.Progress.report("metadata", 0, 1);
   normalizeBinaryMetadata(*ImgOrErr);
@@ -163,13 +174,13 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
     return make_error<StringError>("unknown native buffer format",
                                    inconvertibleErrorCode());
   TheLoader->restrictFunctions(Opts.OnlyFunctionEntries);
-  TheLoader->setARMFunctionModes(Opts.ARMFunctionModes);
+  setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
   Opts.Progress.report("identify", 1, 1);
   auto Image = TheLoader->loadBufferWithProgress(Buffer, Opts.Progress);
   if (!Image)
     return Image.takeError();
-  if (Error E = checkStaticSymbolChoice(*Image, Opts))
+  if (Error E = checkLoadedOptions(*Image, Opts))
     return std::move(E);
   Opts.Progress.report("metadata", 0, 1);
   normalizeBinaryMetadata(*Image);

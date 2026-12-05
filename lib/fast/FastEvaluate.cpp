@@ -679,7 +679,7 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
   }
   // An address the image's own table holds, which only moves with the
   // image.
-  if (TableImage && Space == 0 && Size == Registers.AddressBytes)
+  if (TableImage && Space == 0 && Size == TableImage->getPointerSize())
     if (const std::optional<uint64_t> At = Values.asConstant(Address);
         At && *At >= TableBegin && *At - TableBegin <= TableEnd - TableBegin &&
         TableEnd - *At >= Size && !(ImportSlots && ImportSlots->count(*At)))

@@ -15472,9 +15472,13 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 or 32-bit x86 ELF or PE image, or of a linked AArch64, 32-bit
-ARM, MIPS, PowerPC or RISC-V ELF image, for reading; other architectures, other formats and relocatable
-objects are refused with a message that names what is read. The route is a separate command beside the
+linked ELF, PE or Mach-O image for x86, x86-64, ARM (including Thumb) and
+AArch64. They also read linked MIPS, PowerPC and RISC-V ELF images. Mapped
+raw x86 and ARM code uses the platform identified or selected at load time.
+For a relocatable object, the loader supplies the mapped sections and
+relocation evidence. An unresolved instruction operand affects its own
+function. EVM and Solana SBF use their VM instruction semantics and C
+emitters. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
 
@@ -15635,7 +15639,9 @@ an argument, as passed, into a frame slot nothing reads is no read of the
 argument, since compilers push a register for the room alone.
 
 MIPS, of 32-bit and of 64-bit code in either byte order, adds four facts to
-its model. The 32-bit conventions of 64-bit code are not read. A function is called with its own address in `t9`, which it makes
+its model. The n32 convention uses 64-bit registers and 32-bit pointers.
+Classic MIPS III o32 uses the low words of its wide argument and result
+registers. A function is called with its own address in `t9`, which it makes
 `gp` from: where nothing jumps back to a function's first block, that block
 starts with `t9` holding the entry, an address. The code takes every other
 address from the global offset table: a read of a slot of the section `.got`
@@ -15988,10 +15994,10 @@ for the default pipeline keeps them. The worker pages them straight from the
 engine, applying its display names of functions to the text line for line,
 and the workbench's pseudocode window shows them while its Fast toggle is
 on ([GUI](gui.md)).
-The table in
-`fastDecompileRefusal` lists each architecture with the formats read for it;
-adding a row there is the last step of adding an architecture, after the
-checks in [Fast decompile checks](testing.md#fast-decompile-checks) agree.
+`FastTargets.def` connects each native architecture to its register model.
+The loader supplies the image format, ABI and executable ranges. EVM and SBF
+use their bytecode decoders and instruction C emitters. Changing a VM session
+profile invalidates its cached FAST text. See [Fast decompile checks](testing.md#fast-decompile-checks).
 
 The first pass reads every function and keeps a summary: the argument cells it
 reads as passed, the cells it passes on unchanged, its callees, the register

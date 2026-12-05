@@ -331,22 +331,55 @@ TEST(FastMIPS, ReadsBigEndianCode) {
   EXPECT_EQ(Text, decompile());
 }
 
-TEST(FastMIPS, ReadsItsCodeInELFImagesOnly) {
+TEST(FastMIPS, AcceptsTheRegisterModelOfTheLoadedImage) {
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage(/*Big=*/true)),
             std::nullopt);
   BinaryImage Other = fixtureImage();
   Other.Format = BinaryFormat::COFF;
-  EXPECT_EQ(fast::fastDecompileRefusal(Other),
-            std::optional<std::string>(
-                "fast decompile reads MIPS code in ELF images only"));
-  // The 32-bit conventions of 64-bit code are not read.
-  BinaryImage Narrow = fixtureImage();
-  Narrow.Arch = Arch::MIPS64N32EL;
-  EXPECT_EQ(fast::fastDecompileRefusal(Narrow),
-            std::optional<std::string>(
-                "fast decompile reads x86-64, x86, AArch64, ARM, MIPS, PowerPC "
-                "and RISC-V code only"));
+  EXPECT_EQ(fast::fastDecompileRefusal(Other), std::nullopt);
+}
+
+TEST(FastMIPS, ReadsWideRegistersWith32BitPointers) {
+  for (Arch Target : {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64O32,
+                      Arch::MIPS64O32EL}) {
+    const bool Little = archLittleEndian(Target);
+    BinaryImage Image = fixtureImage(!Little);
+    Image.Arch = Target;
+    Image.MIPS.emplace();
+    if (isMIPS64O32(Target)) {
+      Image.MIPS->ISARevision = 0;
+      Image.MIPS->HistoricalISA = 3;
+    } else {
+      Image.MIPS->ABI = MIPSABI::N32;
+    }
+    SCOPED_TRACE(getArchName(Target));
+    ASSERT_EQ(fast::fastDecompileRefusal(Image), std::nullopt);
+    const std::string Text = fasttest::decompile(Image, {{AddOne, "add_one"}});
+    const std::string Body = functionText(Text, "add_one");
+    EXPECT_NE(Body.find("a0"), std::string::npos) << Text;
+    EXPECT_NE(Body.find("+ 1"), std::string::npos) << Text;
+    EXPECT_NE(Body.find("return "), std::string::npos) << Text;
+  }
+}
+
+TEST(FastMIPS, N32ReturnsItsFullWidthFifthArgument) {
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS64N32EL;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = AddOne;
+  Image.MIPS.emplace();
+  Image.MIPS->ABI = MIPSABI::N32;
+  // jr ra; daddiu v0, a4, 1
+  constexpr uint8_t Bytes[] = {0x08, 0x00, 0xe0, 0x03, 0x01, 0x00, 0x02, 0x65};
+  fasttest::mapBytes(Image, ".text", AddOne,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const auto Text = fasttest::decompile(Image, {{AddOne, "fifth"}});
+  EXPECT_NE(Text.find("uint64_t a4"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return a4 + 1;"), std::string::npos) << Text;
 }
 
 } // namespace

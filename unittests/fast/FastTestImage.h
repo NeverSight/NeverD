@@ -19,6 +19,7 @@
 #include "neverd/fast/FastDecompile.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include "llvm/BinaryFormat/MachO.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -29,6 +30,15 @@
 
 namespace neverd {
 namespace fasttest {
+
+/// Give the fixture the section attributes the loader of that format records.
+inline void setFormat(BinaryImage &Image, BinaryFormat Format) {
+  Image.Format = Format;
+  if (Format == BinaryFormat::MachO)
+    for (auto &Section : Image.Sections)
+      if (Section.isExecutable())
+        Section.Type |= llvm::MachO::S_ATTR_SOME_INSTRUCTIONS;
+}
 
 /// Maps [\p Begin, \p End) at \p VA as a segment of \p Image with the
 /// section that fills it: a table is read only from memory with such an

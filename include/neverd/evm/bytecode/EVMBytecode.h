@@ -109,6 +109,11 @@ loadBytecodeFile(const std::filesystem::path &Path,
 llvm::Error checkDecodable(const LoadedBytecode &Loaded,
                            llvm::StringRef SourceName = {});
 
+/// Normalize and validate a loaded image's original container for this fork.
+llvm::Expected<LoadedBytecode>
+loadImageBytecode(llvm::ArrayRef<uint8_t> Original,
+                  const ImageMetadata *Metadata, Hardfork Fork);
+
 /// The record a loader hands the frontend. The bytes are left behind because
 /// the image already owns them; what travels is what had to be worked out.
 ImageMetadata describeBytecode(const LoadedBytecode &Loaded);

@@ -16102,6 +16102,9 @@ Legacy cancellation tests retain the API continuation across cancellation, neste
 
 ## Fast decompile checks
 
+`NeverDGuiController` clicks Fast on linked ARM64 ELF, Mach-O and PE
+fixtures using the real worker. It checks the resulting arithmetic and
+switches back to the full pseudocode at the same function.
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and
 instructions are listed in the tests. On the x86-64 image it asserts the text

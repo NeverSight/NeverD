@@ -247,19 +247,10 @@ PipelineResult Pipeline::run(const BinaryImage &Img, llvm::LLVMContext &Ctx,
     // the hardfork decides. Redoing that walk here is what makes the session's
     // fork the one that answered, instead of whichever fork the loader
     // happened to default to.
-    evm::BytecodeLoadOptions LoadOptions;
-    LoadOptions.Fork = Opts.EVMFork;
-    const bool SourceIsRuntime = Img.EVM && Img.EVM->SourceIsRuntime;
-    const auto Source =
-        Img.EVM ? Img.EVM->Source : evm::BytecodeSourceKind::Raw;
-    auto Normalized = evm::normalizeBytecode(Img.Raw, Source, SourceIsRuntime,
-                                             /*SourceName=*/{}, LoadOptions);
+    auto Normalized = evm::loadImageBytecode(
+        Img.Raw, Img.EVM ? &*Img.EVM : nullptr, Opts.EVMFork);
     if (!Normalized) {
       Result.Error = llvm::toString(Normalized.takeError());
-      return Result;
-    }
-    if (llvm::Error Undecodable = evm::checkDecodable(*Normalized)) {
-      Result.Error = llvm::toString(std::move(Undecodable));
       return Result;
     }
 

@@ -1570,21 +1570,21 @@ TEST(FastDecompile, ComputesOnAFrameAddressAsTheMachineDoes) {
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();
-  Other.Arch = Arch::EVM;
+  Other.Arch = Arch::Unknown;
   EXPECT_EQ(fast::fastDecompileRefusal(Other),
             std::optional<std::string>(
-                "fast decompile reads x86-64, x86, AArch64, ARM, MIPS, PowerPC "
-                "and RISC-V code only"));
+                "fast decompile needs a recognized processor"));
   BinaryImage Object = fixtureImage();
   Object.IsRelocatable = true;
-  EXPECT_EQ(fast::fastDecompileRefusal(Object),
-            std::optional<std::string>(
-                "fast decompile does not read relocatable objects"));
-  BinaryImage MachO = fixtureImage();
-  MachO.Format = BinaryFormat::MachO;
-  EXPECT_EQ(fast::fastDecompileRefusal(MachO),
-            std::optional<std::string>(
-                "fast decompile reads x86-64 code in ELF and PE images only"));
+  const std::string ObjectText =
+      fasttest::decompile(Object, {{AddOne, "add_one"}});
+  EXPECT_NE(ObjectText.find("return "), std::string::npos) << ObjectText;
+  // A relocation still awaiting the linker must not become a numeric operand.
+  Object.UnappliedCodeRelocations.emplace(AddOne, 1);
+  const std::string Unresolved =
+      fasttest::decompile(Object, {{AddOne, "add_one"}});
+  EXPECT_NE(Unresolved.find("unresolved relocation"), std::string::npos)
+      << Unresolved;
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
   std::string Text;
   llvm::raw_string_ostream OS(Text);
@@ -1592,6 +1592,27 @@ TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   EXPECT_TRUE(static_cast<bool>(Failure));
   llvm::consumeError(std::move(Failure));
   EXPECT_TRUE(Text.empty());
+}
+
+TEST(FastDecompile, UsesThePlatformOfMappedX64Code) {
+  BinaryImage Image = fixtureImage();
+  Image.Format = BinaryFormat::Raw;
+  for (BinaryFormat Platform :
+       {BinaryFormat::MachO, BinaryFormat::ELF, BinaryFormat::COFF}) {
+    Image.ConventionFormat = Platform;
+    // add_one reads RDI. It is an incoming argument on Darwin and System V,
+    // and a preserved register outside the Windows argument bank.
+    const std::string Text = fasttest::decompile(Image, {{AddOne, "add_one"}});
+    EXPECT_NE(Text.find(Platform == BinaryFormat::COFF
+                            ? "add_one()"
+                            : "add_one(uint64_t rdi)"),
+              std::string::npos)
+        << Text;
+  }
+  fasttest::setFormat(Image, BinaryFormat::MachO);
+  const std::string Text = fasttest::decompile(Image, {{AddOne, "add_one"}});
+  EXPECT_NE(Text.find("return (uint32_t)(rdi + 1);"), std::string::npos)
+      << Text;
 }
 
 } // namespace

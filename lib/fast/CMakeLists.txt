@@ -1,4 +1,5 @@
 add_neverd_component_library(NeverDFast
+  FastBytecode.cpp
   FastDecompile.cpp
   FastEvaluate.cpp
   FastExplore.cpp
@@ -31,6 +32,8 @@ add_neverd_component_library(NeverDFast
 
   LINK_COMPONENTS
   Decode
+  EVM
+  SBF
   IR
   LibC
   Loader

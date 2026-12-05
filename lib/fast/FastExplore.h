@@ -27,6 +27,7 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -349,8 +350,12 @@ private:
   va_t Current = 0;
   const std::vector<va_t> *CurrentExceptionEntries = nullptr;
   llvm::DenseMap<va_t, bool> OwnedParts;
-  llvm::DenseSet<va_t> Seen;
-  llvm::SmallVector<va_t, 64> Pending;
+  llvm::DenseMap<va_t, InstructionMode> Seen;
+  struct PathEntry {
+    va_t Address;
+    std::optional<InstructionMode> Incoming;
+  };
+  llvm::SmallVector<PathEntry, 64> Pending;
   /// Answers of the no-return index, which serves some under a lock.
   llvm::DenseMap<va_t, bool> NoReturnTargets;
   llvm::DenseMap<va_t, bool> NoReturnSlots;

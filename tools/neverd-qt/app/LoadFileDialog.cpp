@@ -1,6 +1,7 @@
 #include "LoadFileDialog.h"
 
 #include "../Config.h"
+#include "Address.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -45,6 +46,25 @@ constexpr Processor Processors[] = {
 constexpr int ListedRows = 5;
 /// Whether a processor list item can read a binary file.
 constexpr int BinaryRole = Qt::UserRole + 1;
+
+std::optional<QJsonObject> parseArmModes(const QString &text) {
+  QJsonObject modes;
+  if (text.trimmed().isEmpty())
+    return modes;
+  for (const auto &pair : text.split(QLatin1Char(','))) {
+    const auto parts = pair.split(QLatin1Char(':'));
+    if (parts.size() != 2)
+      return std::nullopt;
+    const auto address = parseAddress(parts.front());
+    const auto mode = parts.back().trimmed().toLower();
+    if (!address ||
+        (mode != QLatin1String("arm") && mode != QLatin1String("thumb")) ||
+        modes.contains(hexAddress(*address)))
+      return std::nullopt;
+    modes.insert(hexAddress(*address), mode);
+  }
+  return modes;
+}
 
 } // namespace
 
@@ -148,6 +168,12 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
                      QStringLiteral(ShortName));
 #include "Processors.def"
   placement->addRow(tr("&Platform"), platform_);
+  armModes_ = field("armFunctionModes", {}, tr("0x1000:arm, 0x1010:thumb"));
+  armModes_->setToolTip(tr("Optional instruction states for function entries "
+                           "whose ARM or Thumb mode is missing."));
+  armModesLabel_ = new QLabel(tr("ARM/Thumb function modes"), this);
+  armModesLabel_->setBuddy(armModes_);
+  placement->addRow(armModesLabel_, armModes_);
   layout->addLayout(placement);
 
   // What loading does besides reading the image.
@@ -287,6 +313,9 @@ LoadOptions LoadFileDialog::options() const {
     options.size = number(size_, 0).value_or(0);
     options.entry = number(entry_);
   }
+  if (!armModes_->isHidden() &&
+      (armModes_->isModified() || !armModes_->text().isEmpty()))
+    options.armFunctionModes = parseArmModes(armModes_->text());
   return options;
 }
 
@@ -299,7 +328,15 @@ void LoadFileDialog::setBinaryProcessor(const QString &processor) {
   select(loaders_->currentRow());
 }
 
-void LoadFileDialog::setOptions(const QJsonObject &load) {
+void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
+                                bool debugInfo) {
+  analysis_->setChecked(analysis);
+  debugInfo_->setChecked(debugInfo);
+  const auto modes = load.value("arm_function_modes").toObject();
+  QStringList entries;
+  for (auto it = modes.begin(); it != modes.end(); ++it)
+    entries.append(it.key() + QLatin1Char(':') + it.value().toString());
+  armModes_->setText(entries.join(QStringLiteral(", ")));
   const auto loader = load.value("loader").toString();
   for (int index = 0; index < loaders_->count(); ++index)
     if ((loaders_->item(index)->flags() & Qt::ItemIsEnabled) &&
@@ -349,6 +386,9 @@ void LoadFileDialog::select(int row) {
           : (row >= 0 && row < rows_.size()
                  ? rows_[row].toObject().value("processor").toString()
                  : QString());
+  const bool armImage = !raw && wanted == QLatin1String("arm");
+  armModesLabel_->setVisible(armImage);
+  armModes_->setVisible(armImage);
   // Rewriting the tree moves its current item; the OK state follows once,
   // from the finished tree.
   const QSignalBlocker quiet(processors_);
@@ -463,6 +503,11 @@ void LoadFileDialog::update() {
         rows_[chosen].toObject().value("processor").toString();
     if (!processor.isEmpty() && !processors_->currentItem())
       note = tr("Processor: %1").arg(processor);
+  }
+  if (!armModes_->isHidden() && !parseArmModes(armModes_->text())) {
+    note = tr("Enter each hexadecimal function address once, followed by :arm "
+              "or :thumb. Separate entries with commas.");
+    acceptable = false;
   }
   ok_->setEnabled(acceptable);
   note_->setText(note);

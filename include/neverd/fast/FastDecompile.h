@@ -6,11 +6,12 @@
 ///
 /// \file
 /// The fast decompile route: whole-image pseudocode from one pass over each
-/// function's lifted instructions. It shares the loader, the function
-/// detector, the decoder and the lifters with the default pipeline and
-/// nothing after them. Its text is for reading: it is not recompilable, and
-/// no patch can be made from it. A function the route cannot render whole is
-/// left out with a note that says why; nothing is guessed in its place.
+/// function's lifted instructions. Native functions share the loader,
+/// detector, decoder and lifters with the default pipeline. VM functions
+/// use their instruction decoder and C emitter. Its text is for reading: it is
+/// not recompilable, and no patch can be made from it. A function the route
+/// cannot render whole is left out with a note that says why; nothing is
+/// guessed in its place.
 ///
 //===----------------------------------------------------------------------===//
 

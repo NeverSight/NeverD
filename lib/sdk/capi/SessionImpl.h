@@ -1246,6 +1246,9 @@ struct Session {
   }
 
   void invalidatePipeline() {
+    // VM pseudocode depends on the selected instruction and runtime profiles.
+    if (Img.Arch == Arch::EVM || Img.Arch == Arch::SBF)
+      FastView.reset();
     clearPipeline();
     resetFunctionsFromImage();
   }

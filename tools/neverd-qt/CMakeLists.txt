@@ -516,6 +516,15 @@ if(BUILD_TESTING)
       TEST_WORKER="$<TARGET_FILE:neverd-worker-test-server>"
       TEST_GUI="$<TARGET_FILE:neverd-qt>")
     add_dependencies(neverd-qt-tests neverd-worker-test-server neverd-qt)
+    if(NEVERD_WORKER_REAL_ENGINE_TESTS)
+      find_program(_neverd_fast_test_mc NAMES llvm-mc-${LLVM_VERSION_MAJOR} llvm-mc
+        HINTS "${LLVM_TOOLS_BINARY_DIR}")
+      target_compile_definitions(neverd-qt-tests PRIVATE
+        TEST_REAL_WORKER="$<TARGET_FILE:neverd-worker>"
+        TEST_FAST_LLVM_MC="${_neverd_fast_test_mc}"
+        TEST_SOURCE_PATCH_INPUTS="${CMAKE_CURRENT_SOURCE_DIR}/../../unittests/Inputs/source-patch")
+      add_dependencies(neverd-qt-tests neverd-worker)
+    endif()
     add_test(NAME NeverDGuiController COMMAND neverd-qt-tests
       ${_neverd_controller_test_log_args})
     # The full controller inventory takes about ten minutes on hosted macOS

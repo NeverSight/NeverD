@@ -39,7 +39,7 @@ public:
   /// Start from the way the open file was loaded, its load_options: the
   /// loader, and a binary file's processor, placement and platform where
   /// they were chosen rather than read from the bytes.
-  void setOptions(const QJsonObject &load);
+  void setOptions(const QJsonObject &load, bool analysis, bool debugInfo);
 
 protected:
   void resizeEvent(QResizeEvent *event) override;
@@ -67,7 +67,8 @@ private:
   QListWidget *loaders_;
   QLabel *processorHeading_;
   QTreeWidget *processors_;
-  QLineEdit *base_, *offset_, *size_, *entry_;
+  QLineEdit *base_, *offset_, *size_, *entry_, *armModes_;
+  QLabel *armModesLabel_;
   QComboBox *platform_;
   QLabel *note_;
   QCheckBox *analysis_, *indicator_, *debugInfo_;

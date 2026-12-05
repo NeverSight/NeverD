@@ -690,9 +690,16 @@ pseudocode** makes every start begin with it on. The padlock that keeps the
 window on its function stands at the end of the row.
 A function the fast route leaves out shows its full decompilation, and the
 status line says why the fast route left it out. For a program the fast
-route does not read, the toggle cannot act and its tooltip says why; the
-window shows the full decompilation. The toggle applies to Pseudocode and C;
+route does not read, the window shows the full decompilation and unchecks
+the disabled toggle. Its tooltip and the status line give the reason. Opening
+another program honors the selected mode again. The toggle applies to Pseudocode and C;
 LLVM C and the IR views hide it.
+
+For a 32-bit ARM file missing ARM/Thumb entry markers, **Load a new file** and
+**Reload the input file** offer **ARM/Thumb function modes**. Enter each known
+address and state, for example `0x0:arm, 0x18:thumb`. The loader checks the
+selection against the image and saves it with the project. FAST and the full
+view both use those states.
 
 **Pseudocode** reads in the language the function was written in: a C++
 function as C++, a Rust function as Rust, a Go function as Go and any other as C. The choice is made

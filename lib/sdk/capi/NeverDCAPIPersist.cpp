@@ -1876,13 +1876,31 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
   using namespace macho_loader::cache_load;
   if (Object->get(kImageKey) || Loader == kLoader) {
     const auto Image = Object->getString(kImageKey);
-    if ((Object->get(kLoaderKey) && !Loader) || !Image || Image->empty() ||
+    if (Object->get("arm_function_modes") ||
+        (Object->get(kLoaderKey) && !Loader) || !Image || Image->empty() ||
         Image->contains('\0') ||
         (Loader && *Loader != AutomaticLoaderName && *Loader != kLoader))
       return loadOptionsError(kChoiceInvalid);
     Choice.Format = BinaryFormat::MachO;
     Choice.MachOSharedCacheImage = Image->str();
     return Choice;
+  }
+  if (const auto *Field = Object->get("arm_function_modes")) {
+    const auto *Modes = Field->getAsObject();
+    if (!Modes || (Loader && *Loader != AutomaticLoaderName))
+      return loadOptionsError("arm_function_modes requires a native image and "
+                              "a map of function addresses to arm or thumb");
+    for (const auto &[Key, Value] : *Modes) {
+      const auto Entry = parsePersistedAddress(llvm::json::Value(Key.str()));
+      const auto Mode = Value.getAsString();
+      if (!Entry || !Mode || (*Mode != "arm" && *Mode != "thumb") ||
+          !Choice.ARMFunctionModes
+               .emplace(*Entry, *Mode == "arm" ? InstructionMode::ARM
+                                               : InstructionMode::Thumb)
+               .second)
+        return loadOptionsError(
+            "expected one ARM or Thumb mode per hexadecimal function address");
+    }
   }
   if (!Loader || *Loader == AutomaticLoaderName)
     return Choice;
@@ -1944,6 +1962,12 @@ std::string neverd::sdk::loadOptionsJson(const LoaderChoice &Choice) {
         macho_loader::cache_load::kLoader;
     Object[macho_loader::cache_load::kImageKey] = Choice.MachOSharedCacheImage;
     return jsonToString(llvm::json::Value(std::move(Object)));
+  }
+  if (!Choice.ARMFunctionModes.empty()) {
+    llvm::json::Object Modes;
+    for (const auto &[Entry, Mode] : Choice.ARMFunctionModes)
+      Modes[vaHex(Entry)] = Mode == InstructionMode::ARM ? "arm" : "thumb";
+    Object["arm_function_modes"] = std::move(Modes);
   }
   switch (Choice.Format) {
   case BinaryFormat::EVM:
@@ -2145,7 +2169,8 @@ int neverd_load_options_save(neverd_session_t Sess) {
   }
   const auto Path = loadOptionsPath(S->FilePath);
   // A file read as its header or contents say needs no sidecar.
-  if (S->LoadedChoice.Format == BinaryFormat::Unknown) {
+  if (S->LoadedChoice.Format == BinaryFormat::Unknown &&
+      S->LoadedChoice.ARMFunctionModes.empty()) {
     std::error_code EC;
     std::filesystem::remove(Path, EC);
     if (EC) {

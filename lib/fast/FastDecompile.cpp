@@ -15,6 +15,7 @@
 
 #include "neverd/fast/FastDecompile.h"
 
+#include "FastBytecode.h"
 #include "FastEvaluate.h"
 #include "FastExplore.h"
 #include "FastFlow.h"
@@ -30,6 +31,7 @@
 #include "PowerPC/FastPowerPCLinkage.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCResult.h"
@@ -1683,51 +1685,15 @@ std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
 
 std::optional<std::string>
 neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
-  // The architectures and formats whose calls, returns, jump tables and
-  // conventions the route knows, each architecture's formats together.
-  static constexpr struct {
-    Arch Architecture;
-    const char *Name;
-    BinaryFormat Format;
-    const char *FormatName;
-  } Read[] = {
-#define NEVERD_FAST_ELF(Id, Name) {Arch::Id, Name, BinaryFormat::ELF, "ELF"},
-#define NEVERD_FAST_ELF_PE(Id, Name)                                           \
-  NEVERD_FAST_ELF(Id, Name){Arch::Id, Name, BinaryFormat::COFF, "PE"},
-#define NEVERD_FAST_TARGET(Id, Name, Model, Formats)                           \
-  NEVERD_FAST_##Formats(Id, Name)
+  switch (Image.Arch) {
+#define NEVERD_FAST_TARGET(Id, Model) case Arch::Id:
 #include "FastTargets.def"
-#undef NEVERD_FAST_ELF_PE
-#undef NEVERD_FAST_ELF
-  };
-  // "A", "A and B", "A, B and C".
-  const auto Listed = [](llvm::ArrayRef<const char *> Names) {
-    std::string Text;
-    for (size_t I = 0; I < Names.size(); ++I) {
-      if (I != 0)
-        Text += I + 1 == Names.size() ? " and " : ", ";
-      Text += Names[I];
-    }
-    return Text;
-  };
-  llvm::SmallVector<const char *, 8> Architectures, Formats;
-  const char *Name = nullptr;
-  for (const auto &Pair : Read) {
-    if (Architectures.empty() || Architectures.back() != Pair.Name)
-      Architectures.push_back(Pair.Name);
-    if (Pair.Architecture != Image.Arch)
-      continue;
-    Name = Pair.Name;
-    Formats.push_back(Pair.FormatName);
-    if (Pair.Format == Image.Format && !Image.IsRelocatable)
-      return std::nullopt;
+  case Arch::EVM:
+  case Arch::SBF:
+    return std::nullopt;
+  default:
+    return std::string("fast decompile needs a recognized processor");
   }
-  if (!Name)
-    return "fast decompile reads " + Listed(Architectures) + " code only";
-  if (Image.IsRelocatable)
-    return std::string("fast decompile does not read relocatable objects");
-  return std::string("fast decompile reads ") + Name + " code in " +
-         Listed(Formats) + " images only";
 }
 
 namespace {
@@ -1739,7 +1705,8 @@ llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
                 FastDecompileOutput *Apart,
-                std::optional<va_t> Only = std::nullopt);
+                std::optional<va_t> Only = std::nullopt,
+                const FastBytecodeOptions *Options = nullptr);
 
 } // namespace
 
@@ -1747,29 +1714,58 @@ llvm::Error neverd::fast::fastDecompile(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
     llvm::raw_ostream &OS, FastDecompileStats *Stats) {
-  return run(Image, Functions, &OS, Stats, /*Walk=*/false, nullptr);
+  return fastDecompile(Image, Functions, OS, Stats, nullptr);
 }
 
 llvm::Error neverd::fast::fastDecompileFunctions(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
     FastDecompileOutput &Output, FastDecompileStats *Stats) {
-  Output = FastDecompileOutput();
-  return run(Image, Functions, nullptr, Stats, /*Walk=*/false, &Output);
+  return fastDecompileFunctions(Image, Functions, Output, Stats, nullptr);
 }
 
 llvm::Error neverd::fast::fastDecompileFunction(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry,
     FastDecompileOutput &Output, FastDecompileStats *Stats) {
+  return fastDecompileFunction(Image, Functions, Entry, Output, Stats, nullptr);
+}
+
+llvm::Error neverd::fast::fastDecompile(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+    llvm::raw_ostream &OS, FastDecompileStats *Stats,
+    const FastBytecodeOptions *Options) {
+  return run(Image, Functions, &OS, Stats, /*Walk=*/false, nullptr,
+             std::nullopt, Options);
+}
+
+llvm::Error neverd::fast::fastDecompileFunctions(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+    FastDecompileOutput &Output, FastDecompileStats *Stats,
+    const FastBytecodeOptions *Options) {
   Output = FastDecompileOutput();
-  return run(Image, Functions, nullptr, Stats, false, &Output, Entry);
+  return run(Image, Functions, nullptr, Stats, /*Walk=*/false, &Output,
+             std::nullopt, Options);
+}
+
+llvm::Error neverd::fast::fastDecompileFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry,
+    FastDecompileOutput &Output, FastDecompileStats *Stats,
+    const FastBytecodeOptions *Options) {
+  Output = FastDecompileOutput();
+  return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options);
 }
 
 llvm::Error
 neverd::fast::fastWalk(const BinaryImage &Image,
                        llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                        llvm::raw_ostream &OS) {
+  if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
+    return llvm::createStringError(
+        "the native LowIR walk requires a native processor");
   return run(Image, Functions, &OS, nullptr, /*Walk=*/true, nullptr);
 }
 
@@ -1778,10 +1774,31 @@ namespace {
 llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
-                FastDecompileOutput *Apart, std::optional<va_t> Only) {
+                FastDecompileOutput *Apart, std::optional<va_t> Only,
+                const FastBytecodeOptions *Options) {
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                    Why->c_str());
+
+  if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF) {
+    FastDecompileOutput Local;
+    FastDecompileOutput &Output = Apart ? *Apart : Local;
+    if (llvm::Error Failure =
+            renderBytecode(Image, Functions, Only, Options, Output))
+      return Failure;
+    if (Stats)
+      *Stats = {};
+    for (const FastFunctionText &Function : Output.Functions) {
+      if (Stats) {
+        ++Stats->Functions;
+        Stats->LeftOut += !Function.LeftOut.empty();
+        Stats->Instructions += Function.Instructions.size();
+      }
+      if (OS)
+        *OS << Function.Text;
+    }
+    return llvm::Error::success();
+  }
 
   // The functions in address order, one for each entry.
   std::vector<size_t> Order(Functions.size());
@@ -2396,7 +2413,8 @@ llvm::Error run(const BinaryImage &Image,
     // catalog does not say it returns a pointer or nothing.
     const auto ImportPair = [&](llvm::StringRef Name, bool ReadByCallers) {
       const std::string_view Spelled(Name.data(), Name.size());
-      if (libc::returnsDoubleWord(Spelled, Registers.AddressBytes))
+      if (libc::returnsDoubleWord(Spelled,
+                                  Registers.cellBytes(Registers.IntegerResult)))
         return true;
       if (!ReadByCallers)
         return false;
@@ -2551,7 +2569,7 @@ llvm::Error run(const BinaryImage &Image,
         Exported.insert(Exported_.Addr);
     // A word of data that is an entry, or that a relocation makes one,
     // with the low bits a jump through it clears.
-    const unsigned Word = Registers.AddressBytes;
+    const unsigned Word = Image.getPointerSize();
     const bool Little = archLittleEndian(Image.Arch);
     const auto TakenAt = [&](va_t At) {
       At &= ~Registers.JumpClears;

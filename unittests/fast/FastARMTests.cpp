@@ -120,6 +120,29 @@ std::string decompile() {
                                               {Last, "last"}});
 }
 
+TEST(FastARM, DirectBranchCarriesTheProvenEntryState) {
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Mode = InstructionMode::MixedARMThumb;
+  Image.Entry = AddOne;
+  // b target; .word data; target: add r0,r0,#7; bx lr
+  constexpr uint8_t Bytes[] = {0x00, 0x00, 0x00, 0xea, 0xff, 0xff, 0xff, 0xff,
+                               0x07, 0x00, 0x80, 0xe2, 0x1e, 0xff, 0x2f, 0xe1};
+  fasttest::mapBytes(Image, ".text", AddOne,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  fasttest::setFormat(Image, BinaryFormat::MachO);
+  Image.ARMCodeModeEntries[AddOne] = InstructionMode::ARM;
+  const auto Text = fasttest::decompile(Image, {{AddOne, "branch"}});
+  EXPECT_NE(Text.find("return r0 + 7;"), std::string::npos) << Text;
+
+  Image.ARMCodeModeEntries[AddOne + 8] = InstructionMode::Thumb;
+  const auto Conflict = fasttest::decompile(Image, {{AddOne, "branch"}});
+  EXPECT_NE(Conflict.find("left out"), std::string::npos) << Conflict;
+  EXPECT_EQ(Conflict.find("return r0 + 7;"), std::string::npos) << Conflict;
+}
+
 TEST(FastARM, ReadsACallAndWhatItKeeps) {
   const std::string Text = decompile();
   const std::string Callee = functionText(Text, "add_one");
@@ -234,13 +257,20 @@ TEST(FastARM, ReadsAReturnUnderACondition) {
   EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;
 }
 
-TEST(FastARM, ReadsItsCodeInELFImagesOnly) {
-  EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
-  BinaryImage Other = fixtureImage();
-  Other.Format = BinaryFormat::COFF;
-  EXPECT_EQ(fast::fastDecompileRefusal(Other),
-            std::optional<std::string>(
-                "fast decompile reads ARM code in ELF images only"));
+TEST(FastARM, ReadsARMAndThumbInEachLinkedImageFormat) {
+  for (BinaryFormat Format :
+       {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {
+    BinaryImage Image = fixtureImage();
+    fasttest::setFormat(Image, Format);
+    SCOPED_TRACE(Image.getFormatName());
+    const std::string Text =
+        fasttest::decompile(Image, {{AddOne, "add_one"}, {Last, "last"}});
+    EXPECT_NE(functionText(Text, "add_one").find("return r0 + 1;"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(functionText(Text, "last").find("return 9;"), std::string::npos)
+        << Text;
+  }
 }
 
 } // namespace

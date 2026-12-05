@@ -1054,15 +1054,15 @@ TEST(FastX86, TakesNoValueOfTwoRegistersFromWhatIsNotRead) {
       << Text;
 }
 
-TEST(FastX86, ReadsItsCodeInELFAndPEImagesOnly) {
-  EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
-  BinaryImage Other = fixtureImage();
-  Other.Format = BinaryFormat::COFF;
-  EXPECT_EQ(fast::fastDecompileRefusal(Other), std::nullopt);
-  Other.Format = BinaryFormat::MachO;
-  EXPECT_EQ(fast::fastDecompileRefusal(Other),
-            std::optional<std::string>(
-                "fast decompile reads x86 code in ELF and PE images only"));
+TEST(FastX86, ReadsStackArgumentsInEachLinkedImageFormat) {
+  for (BinaryFormat Format :
+       {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {
+    BinaryImage Image = fixtureImage();
+    fasttest::setFormat(Image, Format);
+    SCOPED_TRACE(Image.getFormatName());
+    const std::string Text = fasttest::decompile(Image, {{AddOne, "add_one"}});
+    EXPECT_NE(Text.find("return stack_4 + 1;"), std::string::npos) << Text;
+  }
 }
 
 // A result left in a register a later call is not passed in, at 0x40000:

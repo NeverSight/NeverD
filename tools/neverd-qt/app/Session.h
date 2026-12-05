@@ -46,6 +46,8 @@ struct LoadOptions {
   /// The platform whose conventions a binary file's code follows: "sysv",
   /// "windows" or "darwin"; empty reads it from the code.
   QString platform;
+  /// An empty map clears previously saved ARM/Thumb entry assertions.
+  std::optional<QJsonObject> armFunctionModes;
   /// A manually selected PDB, with its import mode and file stamp, or
   /// {"mode":"none"} for a PE the user opened without the PDB it names.
   QJsonObject pdb;

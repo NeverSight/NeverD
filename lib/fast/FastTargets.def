@@ -4,26 +4,25 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Linked image formats and the register model for each fast target.
+/// The register model for each native fast target.
 //===----------------------------------------------------------------------===//
 
-NEVERD_FAST_TARGET(X64, "x86-64", x86RegisterModel, ELF_PE)
-NEVERD_FAST_TARGET(X86, "x86", x86RegisterModel, ELF_PE)
-NEVERD_FAST_TARGET(AArch64, "AArch64", aarch64RegisterModel, ELF)
-NEVERD_FAST_TARGET(ARM, "ARM", armRegisterModel, ELF)
-NEVERD_FAST_TARGET(MIPS32, "MIPS", mipsRegisterModel, ELF)
-NEVERD_FAST_TARGET(MIPS32EL, "MIPS", mipsRegisterModel, ELF)
-NEVERD_FAST_TARGET(MIPS64, "MIPS", mipsRegisterModel, ELF)
-NEVERD_FAST_TARGET(MIPS64EL, "MIPS", mipsRegisterModel, ELF)
-NEVERD_FAST_TARGET(PPC32, "PowerPC", powerPCRegisterModel, ELF)
-NEVERD_FAST_TARGET(PPC32LE, "PowerPC", powerPCRegisterModel, ELF)
-NEVERD_FAST_TARGET(PPC64, "PowerPC", powerPCRegisterModel, ELF)
-NEVERD_FAST_TARGET(PPC64LE, "PowerPC", powerPCRegisterModel, ELF)
-NEVERD_FAST_TARGET(PPC64ELFv1, "PowerPC", powerPCRegisterModel, ELF)
-NEVERD_FAST_TARGET(PPC64LEELFv1, "PowerPC", powerPCRegisterModel, ELF)
-NEVERD_FAST_TARGET(RISCV32, "RISC-V", riscvRegisterModel, ELF)
-NEVERD_FAST_TARGET(RISCV32D, "RISC-V", riscvRegisterModel, ELF)
-NEVERD_FAST_TARGET(RISCV64, "RISC-V", riscvRegisterModel, ELF)
-NEVERD_FAST_TARGET(RISCV64D, "RISC-V", riscvRegisterModel, ELF)
+NEVERD_FAST_TARGET(X64, x86RegisterModel)
+NEVERD_FAST_TARGET(X86, x86RegisterModel)
+NEVERD_FAST_TARGET(AArch64, aarch64RegisterModel)
+NEVERD_FAST_TARGET(ARM, armRegisterModel)
+#define NEVERD_MIPS_TARGET(Id, Spelling, Triple)                               \
+  NEVERD_FAST_TARGET(Id, mipsRegisterModel)
+#include "neverd/MIPSTargets.def"
+NEVERD_FAST_TARGET(PPC32, powerPCRegisterModel)
+NEVERD_FAST_TARGET(PPC32LE, powerPCRegisterModel)
+NEVERD_FAST_TARGET(PPC64, powerPCRegisterModel)
+NEVERD_FAST_TARGET(PPC64LE, powerPCRegisterModel)
+NEVERD_FAST_TARGET(PPC64ELFv1, powerPCRegisterModel)
+NEVERD_FAST_TARGET(PPC64LEELFv1, powerPCRegisterModel)
+NEVERD_FAST_TARGET(RISCV32, riscvRegisterModel)
+NEVERD_FAST_TARGET(RISCV32D, riscvRegisterModel)
+NEVERD_FAST_TARGET(RISCV64, riscvRegisterModel)
+NEVERD_FAST_TARGET(RISCV64D, riscvRegisterModel)
 
 #undef NEVERD_FAST_TARGET

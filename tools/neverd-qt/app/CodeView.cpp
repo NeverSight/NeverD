@@ -3855,7 +3855,6 @@ CodeView::CodeView(Session &session, const QString &representation,
   fast_->setIcon(icon(QStringLiteral("source_fast")));
   fast_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   fast_->setText(tr("Fast"));
-  fast_->setChecked(SourceDefaults::instance().fast());
   bar->addWidget(fast_);
   fold_->setCheckable(true);
   fold_->setAutoRaise(true);
@@ -3915,8 +3914,6 @@ CodeView::CodeView(Session &session, const QString &representation,
           [](bool on) { SourceDefaults::instance().setFast(on); });
   connect(&SourceDefaults::instance(), &SourceDefaults::fastChanged, this,
           [this] {
-            const QSignalBlocker blocker(fast_);
-            fast_->setChecked(SourceDefaults::instance().fast());
             fastLeftOut_.reset();
             fastNote_.clear();
             if (offersFast(this->representation()))
@@ -4184,6 +4181,10 @@ QString CodeView::representation() const {
 void CodeView::updateStatus() {
   fast_->setVisible(offersFast(representation()));
   fast_->setEnabled(fastReads_);
+  {
+    const QSignalBlocker blocker(fast_);
+    fast_->setChecked(fastReads_ && SourceDefaults::instance().fast());
+  }
   fast_->setToolTip(
       fastReads_
           ? tr("Fast pseudocode for reading, ready for every function at "
@@ -4192,10 +4193,13 @@ void CodeView::updateStatus() {
           : tr("Fast pseudocode does not read this program: %1")
                 .arg(fastRefusal_));
   const QString status = text_->status();
-  status_->setText(fastNote_.isEmpty() ? status
-                   : status.isEmpty()
-                       ? fastNote_
-                       : fastNote_ + QStringLiteral(" · ") + status);
+  const QString note = !fastReads_ && offersFast(representation()) &&
+                               SourceDefaults::instance().fast()
+                           ? fast_->toolTip()
+                           : fastNote_;
+  status_->setText(note.isEmpty()     ? status
+                   : status.isEmpty() ? note
+                                      : note + QStringLiteral(" · ") + status);
   // The transformations work on the full decompilation.
   optimize_->setVisible(isSource(shownRepresentation()));
   optimize_->setEnabled(text_->function().has_value());

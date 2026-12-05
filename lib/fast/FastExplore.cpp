@@ -16,6 +16,7 @@
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/NdOps.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/loader/BinaryImage.h"
@@ -343,9 +344,9 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
                     Function.ExceptionEntries.end()),
         Function.ExceptionEntries.end());
     for (va_t Address : llvm::reverse(Function.ExceptionEntries))
-      Pending.push_back(Address);
+      Pending.push_back({Address, std::nullopt});
   }
-  Pending.push_back(Entry);
+  Pending.push_back({Entry, std::nullopt});
   walk(Function);
 }
 
@@ -363,7 +364,7 @@ void FunctionExplorer::extend(ExploredFunction &Function,
       return;
     }
     if (!Seen.count(Target))
-      Pending.push_back(Target);
+      Pending.push_back({Target, std::nullopt});
   }
   if (!Pending.empty())
     walk(Function);
@@ -381,11 +382,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
   };
 
   while (!Pending.empty()) {
-    va_t Cur = Pending.pop_back_val();
-    // An image of more than one instruction mode says which one the code
-    // at an address is in; a path stays in the mode it starts in.
-    if (ModeByAddress && !Seen.count(Cur) && !Dec.selectMode(Image, Cur))
-      return Refuse("the instruction mode at " + hex(Cur) + " is not known");
+    auto [Cur, Incoming] = Pending.pop_back_val();
     Run.Open = false;
     // The first start of another function above this path's start: reaching
     // it by falling through leaves the function.
@@ -416,8 +413,19 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Instructions.back().FallsIntoEntry = true;
         break;
       }
-      if (!Seen.insert(Cur).second)
+      if (ModeByAddress && !Dec.selectMode(Image, Cur, Incoming))
+        return Refuse("the instruction mode at " + hex(Cur) +
+                      (Incoming
+                           ? " conflicts with the incoming path or code mapping"
+                           : " is not known"));
+      const auto [Previous, FirstVisit] =
+          Seen.try_emplace(Cur, Dec.currentMode());
+      if (!FirstVisit) {
+        if (ModeByAddress && Previous->second != Dec.currentMode())
+          return Refuse("paths reach " + hex(Cur) +
+                        " in different instruction modes");
         break;
+      }
       if (Instructions.size() >= limits::kMaxFunctionInstructions)
         return Refuse("more than " +
                       std::to_string(limits::kMaxFunctionInstructions) +
@@ -476,7 +484,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                       " runs into the function at " + hex(Boundary));
       // A relocation the loader left unapplied was to fill a field of this
       // instruction: its bytes are still the assembler's placeholder.
-      if (DI.UD0Tail.Size || Image.hasUnappliedCodeRelocation(Cur, Size))
+      if (Image.hasUnappliedCodeRelocation(Cur, Size))
+        return Refuse("the instruction at " + hex(Cur) +
+                      " contains an unresolved relocation");
+      if (DI.UD0Tail.Size)
         return Refuse("the instruction at " + hex(Cur) +
                       " has bytes this route does not read");
 
@@ -716,19 +727,29 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         case Transfer::None:
           return !Part.CallNeverReturns;
         case Transfer::ConditionalJump:
-          // Another function's entry is a tail call: nothing to walk
-          // there.
+        case Transfer::Jump: {
+          std::optional<InstructionMode> Mode;
+          if (ModeByAddress) {
+            const auto Contract =
+                Part.GuardsNext ? LowInstructionTargetMode::Preserve
+                                : Dec.controlTargetMode(DI, Dec.currentMode());
+            auto Target = canonicalizeLowControlTarget(
+                Part.Target, Dec.currentMode(), Contract,
+                getTargetRegInfo(Image.Arch).addressRegisterBytes());
+            if (!Target) {
+              Refuse(llvm::toString(Target.takeError()));
+              Refused = true;
+              return false;
+            }
+            Part.Target = Target->Address;
+            Mode = Target->Mode;
+          }
           if (startsAnotherFunction(Part.Target))
             Part.LeavesFunction = true;
           else
-            Pending.push_back(Part.Target);
-          return true;
-        case Transfer::Jump:
-          if (startsAnotherFunction(Part.Target))
-            Part.LeavesFunction = true;
-          else
-            Pending.push_back(Part.Target);
-          return false;
+            Pending.push_back({Part.Target, Mode});
+          return Part.Leaves == Transfer::ConditionalJump;
+        }
         case Transfer::IndirectJump:
         case Transfer::Return:
           return false;
@@ -791,7 +812,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         };
         const auto LeadTo = [&](size_t Part, va_t To) {
           ExploredInstruction &From = Instructions[Part];
-          const NdVar Destination = NdVar::cst(To, Image.getPointerSize());
+          const NdVar Destination = NdVar::cst(
+              To, getTargetRegInfo(Image.Arch).addressRegisterBytes());
           if (From.GuardsNext) {
             From.Target = To;
             Ops[From.First + From.Count - 1].Inputs[0] = Destination;
@@ -814,7 +836,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           }
           From.LeavesFunction = startsAnotherFunction(To);
           if (!From.LeavesFunction)
-            Pending.push_back(To);
+            Pending.push_back({To, Dec.currentMode()});
         };
         // The instruction joins the run: with \p Same it runs where the
         // first of the run does, without it where that one is jumped over;
@@ -937,6 +959,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Insn.Target = Next;
             Insn.GuardsNext = true;
             Follow(Insn);
+            if (Refused)
+              return;
             Run.Guard = Instructions.size();
             Instructions.push_back(Insn);
             Rest.Address = Cur + 1;
@@ -997,10 +1021,13 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (Refused)
         return;
       const bool Continues = Follow(Insn);
+      if (Refused)
+        return;
       Instructions.push_back(Insn);
       if (!Continues)
         break;
       AfterCall = Insn.Calls;
+      Incoming = Dec.currentMode();
       Cur = Next;
     }
   }

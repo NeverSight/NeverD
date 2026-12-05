@@ -127,7 +127,7 @@ namespace {
 /// The model of the image's machine, as each machine's file makes it.
 RegisterModel machineModel(const BinaryImage &Image) {
   switch (Image.Arch) {
-#define NEVERD_FAST_TARGET(Id, Name, Model, Formats)                           \
+#define NEVERD_FAST_TARGET(Id, Model)                                          \
   case Arch::Id:                                                               \
     return Model(Image);
 #include "FastTargets.def"

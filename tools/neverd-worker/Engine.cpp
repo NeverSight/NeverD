@@ -3623,6 +3623,8 @@ Json Engine::analysisSnapshot(Json state, const Json *declared) {
   if (loadOptions()) {
     const auto actual = backendJson(loadOptions().json(session_));
     const auto loader = actual.value("loader", std::string());
+    if (actual.contains("arm_function_modes"))
+      options["arm_function_modes"] = actual.at("arm_function_modes");
     if (loader == "binary" || loader == "evm")
       for (const char *key : {"loader", "processor", "base", "offset", "size",
                               "entry", "platform"})
@@ -5378,6 +5380,14 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                     kEngineExecuteImplOpenOptionsFieldStringFieldMax)));
       }
       chosenLoader = options.dump();
+    }
+    if (p.contains("arm_function_modes")) {
+      if (!chosenLoader.empty() || !loadOptions())
+        throw Error("invalid_request",
+                    "ARM function modes require a native image loader");
+      chosenLoader = Json{{"loader", "auto"},
+                          {"arm_function_modes", p.at("arm_function_modes")}}
+                         .dump();
     }
     auto currentPath =
         utf8Path(ownedString(neverd_session_file_path(session_)));
