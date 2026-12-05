@@ -68,7 +68,8 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   for (const auto &value : rows_) {
     const auto row = value.toObject();
     const auto loader = row.value("loader").toString();
-    QString text = row.value("text").toString();
+    QString text =
+        row.value("format_display").toString(row.value("text").toString());
     if (loader != QLatin1String("binary"))
       text += QStringLiteral(" [%1]").arg(loader);
     auto *item = new QListWidgetItem(text, loaders_);

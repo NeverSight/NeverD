@@ -181,6 +181,9 @@ public:
     return metadata_.value("architecture").toString();
   }
   QString format() const { return metadata_.value("format").toString(); }
+  QString formatDisplayName() const {
+    return metadata_.value("format_display").toString();
+  }
   /// The platform whose conventions a binary file's code follows, as the
   /// user reads it; empty for a file that names its own format.
   QString platformName() const;

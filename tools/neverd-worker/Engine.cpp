@@ -43,6 +43,7 @@
 #include <map>
 #include <random>
 #include <set>
+#include <span>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -72,6 +73,64 @@ constexpr std::size_t MaxAnalysisSectionBytes =
     neverd::sdk::kMaxAnalysisSectionBytes;
 constexpr std::size_t MaxAnalysisSectionState =
     neverd::sdk::kMaxAnalysisSectionStateBytes;
+
+std::string_view peDisplayProcessor(std::string_view processor) {
+  if (processor == "aarch64")
+    return "ARM64";
+  if (processor == "x86_64")
+    return "AMD64";
+  if (processor == "x86")
+    return "80386";
+  return processor;
+}
+
+// Describe a file the engine has identified as PE from its EFI subsystem and,
+// for a Linux ARM64 boot image, the Image magic in the DOS header area.
+std::string efiImageDisplayName(std::string_view processor, auto read) {
+  constexpr std::size_t optionalHeaderOffset = 24;
+  constexpr std::size_t subsystemOffset = 68;
+  const auto word = [](const unsigned char *bytes) {
+    return static_cast<std::uint16_t>(bytes[0] | (unsigned(bytes[1]) << 8));
+  };
+  std::array<unsigned char, 64> dos{};
+  if (!read(0, dos) || std::memcmp(dos.data(), "MZ", 2) != 0)
+    return {};
+  const std::uint32_t peOffset =
+      word(dos.data() + 0x3c) | (std::uint32_t(word(dos.data() + 0x3e)) << 16);
+
+  std::array<unsigned char, optionalHeaderOffset + subsystemOffset + 2> pe{};
+  if (peOffset < dos.size() || !read(peOffset, pe) ||
+      std::memcmp(pe.data(), "PE\0\0", 4) != 0 ||
+      word(pe.data() + 20) < subsystemOffset + 2)
+    return {};
+  const auto magic = word(pe.data() + optionalHeaderOffset);
+  if (magic != 0x10b && magic != 0x20b)
+    return {};
+
+  std::string_view kind;
+  switch (word(pe.data() + optionalHeaderOffset + subsystemOffset)) {
+  case 10: // EFI application
+    if (processor == "aarch64" && magic == 0x20b &&
+        word(pe.data() + 4) == 0xaa64 &&
+        std::memcmp(dos.data() + 0x38, "ARM\x64", 4) == 0)
+      return "Linux ARM64 Image (EFI)";
+    kind = "UEFI Application";
+    break;
+  case 11:
+    kind = "UEFI Boot Service Driver";
+    break;
+  case 12:
+    kind = "UEFI Runtime Driver";
+    break;
+  case 13:
+    kind = "UEFI ROM";
+    break;
+  default:
+    return {};
+  }
+  return std::string(kind) + " (" + std::string(peDisplayProcessor(processor)) +
+         ")";
+}
 
 int cancellationRequested(void *context) {
   const auto &probe = *static_cast<const std::function<bool()> *>(context);
@@ -3363,9 +3422,29 @@ Json Engine::metadata() const {
   const bool mayDownload = debug.value("enabled", false) &&
                            debug.value("kind", "none") != "pdb" &&
                            pdbInput_.is_null() && loadsPdbFiles();
+  const auto format = ownedString(neverd_session_format_name(session_));
+  std::string formatDisplay;
+  if (format == "PE" &&
+      headers.value("target_profile", Json::object()).value("system", "") ==
+          "uefi") {
+    const auto base = neverd_session_base_addr(session_);
+    const auto read = [this, base](std::uint32_t offset,
+                                   std::span<unsigned char> bytes) {
+      if (std::uint64_t(offset) + bytes.size() - 1 >
+          std::numeric_limits<std::uint64_t>::max() - base)
+        return false;
+      const auto size = static_cast<int>(bytes.size());
+      return neverd_read_bytes(session_, base + offset, bytes.data(), size) ==
+             size;
+    };
+    formatDisplay = efiImageDisplayName(arch, read);
+    if (formatDisplay.empty())
+      formatDisplay = "UEFI (" + std::string(peDisplayProcessor(arch)) + ")";
+  }
   return {{"path", ownedString(neverd_session_file_path(session_))},
           {"architecture", arch},
-          {"format", ownedString(neverd_session_format_name(session_))},
+          {"format", format},
+          {"format_display", std::move(formatDisplay)},
           {"bitness", neverd_session_bitness(session_)},
           {"file_size", std::to_string(neverd_session_file_size(session_))},
           // The input's identity, which links name it by.
@@ -5107,6 +5186,21 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     auto result = backendJson(identify(path.c_str()));
     if (result.contains("error"))
       throw Error("invalid_request", result.value("error", std::string()));
+    for (auto &row : result["rows"]) {
+      if (row.value("loader", "") != "pe" || !row.value("loadable", false))
+        continue;
+      std::ifstream input(utf8Path(path), std::ios::binary);
+      auto displayName = efiImageDisplayName(
+          row.value("processor", std::string()),
+          [&input](std::uint32_t offset, std::span<unsigned char> bytes) {
+            input.seekg(offset);
+            return static_cast<bool>(
+                input.read(reinterpret_cast<char *>(bytes.data()),
+                           static_cast<std::streamsize>(bytes.size())));
+          });
+      if (!displayName.empty())
+        row["format_display"] = std::move(displayName);
+    }
     return result;
   }
   if (operation == "pdb_reference") {
