@@ -101,6 +101,12 @@ bool RegistrationStateSolver::mergeIncoming(Domain &Dest,
       Dest.JumpBindingsIntact = false;
       Changed = true;
     }
+    if (Dest.SuspendedParentSP &&
+        (!Source.SuspendedParentSP ||
+         *Source.SuspendedParentSP > *Dest.SuspendedParentSP)) {
+      Dest.SuspendedParentSP = Source.SuspendedParentSP;
+      Changed = true;
+    }
     Changed |= Dest.intersectJumpCaptures(Source);
     if (Dest.OrdinaryCallStack &&
         Dest.OrdinaryCallStack != Source.OrdinaryCallStack) {
@@ -157,6 +163,7 @@ Domain dispatchSource(const Domain &Source, bool KeepJumpBindings) {
   Domain Root;
   // Runtime dispatch supplies no proof that eager IAT bindings stayed intact.
   Root.Frame.ImportBindingsIntact = false;
+  Root.SuspendedParentSP = Source.SuspendedParentSP;
   Root.CxxDispatchBindingsIntact = false;
   Root.Frame.Cells = Source.Frame.Cells;
   Root.Frame.EntryCells = Source.Frame.EntryCells;
@@ -263,6 +270,8 @@ void RegistrationStateSolver::dispatch(
   }
   Root.Unknown |= Unknown;
   Root.Parent = !Callback;
+  if (!Callback)
+    Root.SuspendedParentSP.reset();
   Root.Callback = Callback;
   Root.OtherCallback = Callback && !CxxCatch;
   if (CxxCatch) {

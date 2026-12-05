@@ -287,6 +287,9 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
             ClosedDispatch =
                 !DispatchEffects.Raise || *DispatchEffects.Raise == Origin;
             DispatchEffects.Raise = Origin;
+            if (Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
+                Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4)
+              DispatchEffects.RaiseSlot = Op.Inputs[0].Offset;
             State.Raised = true;
           }
         } else {

@@ -122,6 +122,9 @@ struct Domain {
   /// closed C++ callbacks. Distinct from ordinary-return IAT liveness.
   bool CxxDispatchBindingsIntact = true;
   std::optional<int32_t> OrdinaryCallStack;
+  /// Highest parent ESP at any possible fault reaching this SEH callback.
+  /// This bounds allocated parent locals even in frames without SavedESP.
+  std::optional<int32_t> SuspendedParentSP;
   struct ParentStackRestore {
     va_t Address = InvalidVA;
     int Seq = -1;
@@ -174,6 +177,7 @@ struct SEHBlockJumpEffects {
   const Domain &Exit;
   std::optional<va_t> RecapturedAt;
   bool RevokeBindings;
+  std::optional<int32_t> ParentAllocation;
 };
 
 /// Facts inherited by a runtime dispatch. Entry construction replaces the
@@ -404,6 +408,8 @@ private:
                           SEHUnwindJump *Jump = nullptr);
   bool transferSelectedReadFault(const LowOp &Call, const Domain &State,
                                  const BlockFacts &Facts);
+  bool checkEnclosingSEHSearch(const Domain &State, int32_t SP,
+                               BoundCalleeEffect &Effect);
   bool runSEHFilterSearch(std::optional<SEHExceptionOrigin> Origin,
                           const FrameState &Parent,
                           std::vector<RegistrationObjectExtent> *Writes,
@@ -477,9 +483,12 @@ private:
                               uint16_t Width);
   void invalidateJumpRuntimeBindings(Domain &State, const FrameValue &Address,
                                      uint64_t Width);
-  bool checkConditionalMemory(const FrameState &State, const LowOp &Op,
-                              const FrameTransfer &Transfer,
-                              const std::set<int32_t> *Initialized = nullptr);
+  bool
+  checkConditionalMemory(const FrameState &State, const LowOp &Op,
+                         const FrameTransfer &Transfer,
+                         const std::set<int32_t> *Initialized = nullptr,
+                         std::optional<int32_t> ParentAllocation = std::nullopt,
+                         bool *UnknownCallbackLoad = nullptr);
   bool intersectBorrowedWords(const FrameState &Frame, bool First,
                               std::map<int32_t, uint32_t> &Words);
   bool conditionalReturn(const Domain &State, const LowOp &Op);

@@ -90,6 +90,7 @@ struct BoundPlainCalleeEffect {
 struct ConditionalDispatch {
   std::optional<SEHExceptionOrigin> Raise;
   int32_t ArgumentEnd = 8;
+  va_t RaiseSlot = 0;
 };
 
 /// One input-bound private-frame proof. Returning cleanup and physical EAX
@@ -186,6 +187,9 @@ struct ConditionalFrame {
   /// authenticated SEH runtime slots at entry.
   bool EntryImportsIntact = true;
   bool EntryJumpBindingsIntact = true;
+  /// A conditional child can defer the search past its own cleanup-only
+  /// frame to the solver for the suspended parent invocation.
+  std::set<SEHExceptionOrigin> *EnclosingSearches = nullptr;
   size_t Work = 0;
 };
 
@@ -198,6 +202,9 @@ struct BoundCalleeEffect {
   /// This is a source fact, not permission to observe a preserved native call.
   std::optional<FrameValue> ReturnValue;
   std::vector<BorrowedJumpResume> JumpResumes;
+  /// Each origin must select a handler in the actual caller before using
+  /// this invocation's frame effects.
+  std::set<SEHExceptionOrigin> EnclosingSearches;
   std::optional<RegistrationSEHBoundCall> NativeCall;
   /// The caller checks the same object extents for source-only invocations.
   std::vector<RegistrationSEHBoundArgument> SourceOnlyArguments;
@@ -216,12 +223,15 @@ void checkConditionalNativeFrame(const FrameState &State, const LowOp &Op,
 /// a sparse unknown scalar cell is not evidence of missing storage.
 /// LiveRuntimeSlots supplies the caller's independently tracked eager slots
 /// when its general import bindings are no longer exact.
+/// SearchEnclosing permits a pending filter search. The calling solver must
+/// discharge every recorded origin before applying any of the effects.
 std::optional<BoundCalleeEffect>
 proveBoundSEHCallee(const BinaryImage &Image, const LowOp &Op,
                     const FrameState &Parent, size_t &Work,
                     const std::map<int32_t, SEHJumpCapture> *Captures = nullptr,
                     const std::set<int32_t> *Initialized = nullptr,
-                    const std::set<va_t> *LiveRuntimeSlots = nullptr);
+                    const std::set<va_t> *LiveRuntimeSlots = nullptr,
+                    bool SearchEnclosing = false);
 
 /// Inspect a fixed-frame cleanup-only C++ helper for one original direct call.
 /// Parent supplies current, initialized caller-frame cells and full-register

@@ -7,6 +7,7 @@
 /// Exercise both original formatter wrappers and alterations to their source.
 
 #include "../../../lib/ir/low/X86/RegistrationCallFault.h"
+#include "../../../lib/ir/low/X86/RegistrationConditionalFrame.h"
 #include "../../../lib/ir/low/X86/RegistrationFrame.h"
 #include "../../../lib/ir/low/X86/RegistrationOpaqueStack.h"
 #include "../../../lib/ir/low/X86/RegistrationOriginalImage.h"
@@ -30,6 +31,41 @@ using namespace neverd::registration_state;
 constexpr char Path[] = NEVERD_BINARY_CORPUS_ROOT
     "/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/"
     "xcpt4-msvc-x86-native-no-gs-o0.exe";
+
+TEST(RegistrationConditionalCallee, CleanupOnlyRaiseNeedsItsEnclosingSearch) {
+  COFFLoader Loader;
+  auto Image = Loader.load(Path);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  LowOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.Addr = 0x401b1a;
+  Call.Seq = 0;
+  Call.addInput(NdVar::cst(0x401090, 4));
+  FrameState Parent;
+  Parent.ImportBindingsIntact = false;
+  Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+      FrameValue::frame(-308);
+  Parent.store(-308, 4, FrameValue::constant(0xc0000005));
+  Parent.store(-304, 4, FrameValue::frame(-28));
+  Parent.store(-28, 4, FrameValue::constant(0));
+  std::set<va_t> Live;
+  for (const auto &Import : Image->Imports)
+    Live.insert(Import.IATAddr);
+  size_t Work = 0;
+  const auto Effect = proveBoundSEHCallee(*Image, Call, Parent, Work, nullptr,
+                                          nullptr, &Live, true);
+  ASSERT_TRUE(Effect);
+  ASSERT_EQ(Effect->EnclosingSearches.size(), 1u);
+  const auto &Origin = *Effect->EnclosingSearches.begin();
+  EXPECT_EQ(Origin.Address, 0x40103du);
+  EXPECT_EQ(Origin.Code, 0xc0000005u);
+  EXPECT_FALSE(Effect->NativeCall);
+  EXPECT_TRUE(
+      llvm::is_contained(Effect->Writes, RegistrationObjectExtent{-28, -24}));
+  Live.erase(0x408000);
+  EXPECT_FALSE(proveBoundSEHCallee(*Image, Call, Parent, Work, nullptr, nullptr,
+                                   &Live, true));
+}
 
 TEST(RegistrationStdioFrame, BindsTheOriginalFormatterArgumentsToEachCaller) {
   COFFLoader Loader;

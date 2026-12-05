@@ -142,7 +142,8 @@ RegistrationStateSolver::transferConditionalCxxCall(Domain &After,
 
 bool RegistrationStateSolver::checkConditionalMemory(
     const FrameState &State, const LowOp &Op, const FrameTransfer &Transfer,
-    const std::set<int32_t> *Initialized) {
+    const std::set<int32_t> *Initialized,
+    std::optional<int32_t> ParentAllocation, bool *UnknownCallbackLoad) {
   const auto Memory = lowMemoryOperands(Op);
   if (!Memory.Address)
     return true;
@@ -195,10 +196,13 @@ bool RegistrationStateSolver::checkConditionalMemory(
         !SP && Op.Opcode == NdOp::LOAD && Memory.AccessSize == 4 &&
         *Address.Offset == *Chain.RegistrationOffset - 8 &&
         SEHParentEntries.count(Op.Addr);
-    const auto Allocation = SP ? SP
-                            : (State.CallbackEntry || HandlerRestore)
-                                ? SavedSP
-                                : std::nullopt;
+    // A cleanup-only frame need not store SavedESP. Its physical caller or
+    // the intersection of the faulting block's allocations bounds the loan.
+    const auto Allocation =
+        SP                                          ? SP
+        : (State.CallbackEntry && ParentAllocation) ? ParentAllocation
+        : (State.CallbackEntry || HandlerRestore)   ? SavedSP
+                                                    : std::nullopt;
     if (!Allocation || *Address.Offset < *Allocation || End > 4)
       return Refuse();
     // Only the current runtime search invocation initializes this slot.
@@ -210,8 +214,19 @@ bool RegistrationStateSolver::checkConditionalMemory(
       if (!Initialized || !charge(Memory.AccessSize))
         return Refuse();
       for (int64_t Byte = *Address.Offset; Byte < End; ++Byte)
-        if (!Initialized->count(int32_t(Byte)))
+        if (!Initialized->count(int32_t(Byte))) {
+          // An exception between installing a level and initializing a local
+          // can expose arbitrary bits in allocated private stack storage.
+          // Keep possible frame provenance through all later uses.
+          if (UnknownCallbackLoad && State.CallbackEntry && ParentAllocation &&
+              Conditional->EnclosingSearches && Memory.AccessSize <= 4 &&
+              frameObjectIsDisjointFromAdministration(*Address.Offset, End)) {
+            *UnknownCallbackLoad = true;
+            Conditional->NativeFramePrivate = false;
+            return true;
+          }
           return Refuse();
+        }
     }
     return true;
   }

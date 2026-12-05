@@ -95,7 +95,8 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
                         OriginalImageFrameProof *OriginalImage,
                         std::optional<uint32_t> CallerRelease = std::nullopt,
                         bool *NeedsCompactBorrow = nullptr,
-                        const std::set<va_t> *LiveRuntimeSlots = nullptr) {
+                        const std::set<va_t> *LiveRuntimeSlots = nullptr,
+                        bool SearchEnclosing = false) {
   if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 || !Op.Inputs[0].isConst() ||
       Op.Inputs[0].Size != 4 || Op.Seq < 0 ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
@@ -123,6 +124,9 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
     return std::nullopt;
   const int64_t Base = int64_t(*SP) - 8;
   ConditionalFrame Inputs;
+  std::set<SEHExceptionOrigin> EnclosingSearches;
+  if (SearchEnclosing)
+    Inputs.EnclosingSearches = &EnclosingSearches;
   // This invocation publishes nothing unless its complete body is proved.
   // A refused input or transfer cannot be repaired by another path.
   Inputs.StopOnRefusal = true;
@@ -373,6 +377,7 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
   if (!HasParentReturn && Inputs.JumpResumes.empty())
     return std::nullopt;
   BoundCalleeEffect Effect;
+  Effect.EnclosingSearches = std::move(EnclosingSearches);
   Effect.HasOrdinaryReturn = HasParentReturn;
   if (HasParentReturn != !Inputs.ReturnValues.empty() ||
       !registration_abi::chargeCalleeWork(Inputs.Work,
@@ -448,16 +453,15 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
 }
 } // namespace
 
-std::optional<BoundCalleeEffect>
-proveBoundSEHCallee(const BinaryImage &Image, const LowOp &Op,
-                    const FrameState &Parent, size_t &Work,
-                    const std::map<int32_t, SEHJumpCapture> *Captures,
-                    const std::set<int32_t> *Initialized,
-                    const std::set<va_t> *LiveRuntimeSlots) {
+std::optional<BoundCalleeEffect> proveBoundSEHCallee(
+    const BinaryImage &Image, const LowOp &Op, const FrameState &Parent,
+    size_t &Work, const std::map<int32_t, SEHJumpCapture> *Captures,
+    const std::set<int32_t> *Initialized,
+    const std::set<va_t> *LiveRuntimeSlots, bool SearchEnclosing) {
   bool NeedsCompactBorrow = false;
   auto Effect = proveBoundSEHCalleeImpl(
       Image, Image, Op, Parent, Work, Captures, Initialized, nullptr,
-      std::nullopt, &NeedsCompactBorrow, LiveRuntimeSlots);
+      std::nullopt, &NeedsCompactBorrow, LiveRuntimeSlots, SearchEnclosing);
   if (Effect || !NeedsCompactBorrow)
     return Effect;
   // Retry only when the ordinary frame is missing a particular borrow that
@@ -468,7 +472,7 @@ proveBoundSEHCallee(const BinaryImage &Image, const LowOp &Op,
     return std::nullopt;
   return proveBoundSEHCalleeImpl(Image, Image, Op, Parent, Work, Captures,
                                  Initialized, nullptr, Release, nullptr,
-                                 LiveRuntimeSlots);
+                                 LiveRuntimeSlots, SearchEnclosing);
 }
 
 namespace {
@@ -643,7 +647,7 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
         // General bound helpers still require complete value cells. The
         // runtime argument byte inventory supplies no helper-borrow authority.
         return proveBoundSEHCallee(Image, Op, State, Work, &Captures, nullptr,
-                                   &Jumps.ImportSlots);
+                                   &Jumps.ImportSlots, true);
       };
   SEHPrivateCallProof PrivateCalls(Image, Function);
   Jumps.OpaqueStack = [&](const LowOp &Op, size_t &Work) {

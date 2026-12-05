@@ -99,7 +99,8 @@ size_t Domain::snapshotHash() const {
                       Reached, Unknown, Parent, Callback, OtherCallback,
                       Catches, Uninstalled, Installed, AbandonedSEHGuard,
                       CanDispatch, CxxDispatchBindingsIntact, OrdinaryCallStack,
-                      StackRestore, hash_combine_range(JumpCaptures),
+                      SuspendedParentSP, StackRestore,
+                      hash_combine_range(JumpCaptures),
                       hash_combine_range(SEHCallers), JumpBindingsIntact);
 }
 

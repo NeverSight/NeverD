@@ -49,6 +49,10 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
   std::optional<Domain> CallException;
   std::optional<va_t> CapturedAt;
   bool UnprovedExceptionalBindings = false;
+  std::optional<int32_t> DispatchSP;
+  if (Conditional && Conditional->EnclosingSearches && !KnownCxx && !EH4 &&
+      Before.Parent && Before.Installed && !Before.Unknown)
+    DispatchSP = parentStackOffset(Before);
   auto trimInitialized = [&](std::optional<int32_t> SP) {
     auto &Bytes = After.InitializedFrameBytes;
     while (!Bytes.empty() && (!SP || *Bytes.begin() < *SP)) {
@@ -196,12 +200,21 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
         invalidateJumpRuntimeBindings(After, Unknown, Memory.AccessSize);
       }
     }
+    bool UnknownCallbackLoad = false;
     if (Conditional &&
-        (!checkConditionalMemory(After.Frame, Op, Transfer,
-                                 &After.InitializedFrameBytes) ||
+        (!checkConditionalMemory(
+             After.Frame, Op, Transfer, &After.InitializedFrameBytes,
+             After.OrdinaryCallStack ? After.OrdinaryCallStack
+                                     : After.SuspendedParentSP,
+             After.Callback && !After.Activation.OrdinaryCall &&
+                     !After.Unknown && !Facts.Invalid
+                 ? &UnknownCallbackLoad
+                 : nullptr) ||
          !conditionalReturn(After, Op) ||
          !conditionalCall(After, Op, CallResult, ConditionalResult)))
       Invalidate();
+    if (UnknownCallbackLoad)
+      Value = FrameValue::taint(true);
     if (stopRefusedConditional(&Op))
       return false;
     FrameValue RuntimeValue;
@@ -935,6 +948,16 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       if (!trimInitialized(parentStackOffset(After)))
         break;
     }
+    if (DispatchSP &&
+        (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+         (Op.Output.isReg() && Op.Output.Offset / x86reg::GeneralRegStride ==
+                                   x86reg::RSP / x86reg::GeneralRegStride))) {
+      const auto CurrentSP = parentStackOffset(After);
+      if (UnprovedCallEffects || !CurrentSP)
+        DispatchSP.reset();
+      else
+        DispatchSP = std::max(*DispatchSP, *CurrentSP);
+    }
     if (Facts.InvocationAtExit && Op.Opcode == NdOp::CALL) {
       const auto Source = Boundaries.find(Op.Addr);
       if (Source != Boundaries.end())
@@ -982,7 +1005,8 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       (UnprovedExceptionalBindings || !After.JumpBindingsIntact);
   if (!KnownCxx) {
     // Project the exceptional effects only if a local scope can receive them.
-    const SEHBlockJumpEffects Effects{After, CapturedAt, RevokeJumpBindings};
+    const SEHBlockJumpEffects Effects{After, CapturedAt, RevokeJumpBindings,
+                                      DispatchSP};
     queueSEHScopes(CallException ? *CallException : Before, Facts.Invalid,
                    &Effects);
     return true;

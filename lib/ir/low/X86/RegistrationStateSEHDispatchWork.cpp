@@ -30,6 +30,9 @@ void RegistrationStateSolver::queueSEHScopes(
     return;
   Domain Snapshot =
       dispatchSource(Before, !Effects || !Effects->RevokeBindings);
+  if (Conditional && !KnownCxx && Before.Parent)
+    Snapshot.SuspendedParentSP =
+        Effects ? Effects->ParentAllocation : parentStackOffset(Before);
   if (Effects && !Snapshot.JumpCaptures.empty()) {
     if (!charge(Snapshot.JumpCaptures.size() *
                 (1 + std::bit_width(Effects->Exit.JumpCaptures.size()))))
