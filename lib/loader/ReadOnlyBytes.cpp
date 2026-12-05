@@ -13,6 +13,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/PEProcessEntry.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
@@ -500,6 +501,46 @@ readInitialImageBytes(const BinaryImage &Image, va_t Address, uint32_t Size) {
 }
 
 std::optional<std::vector<uint8_t>>
+coff_loader::PE32ProcessEntryData::read(va_t Address, uint32_t Size,
+                                        size_t &Work, size_t Limit) const {
+  if (!Size || Size > limits::loader::kMaxImageReadBytes ||
+      Address < Image->Base || Address > uint64_t{UINT32_MAX} + 1 - Size)
+    return std::nullopt;
+  const uint64_t RVA = Address - Image->Base;
+  const size_t Cost = std::bit_width(Writes.size()) + Image->Imports.size() + 1;
+  if (Cost > Limit - std::min(Work, Limit)) {
+    Work = Limit;
+    return std::nullopt;
+  }
+  Work += Cost;
+  const auto It = std::lower_bound(
+      Writes.begin(), Writes.end(), RVA,
+      [](const auto &Range, uint64_t Begin) { return Range.second <= Begin; });
+  if ((It != Writes.end() && It->first < RVA + Size) ||
+      !chargeStorageQuery(*Image, Size, false, Work, Limit) ||
+      llvm::any_of(Image->Imports,
+                   [&](const Import &I) {
+                     return overlaps(Address, Size, I.IATAddr, 4);
+                   }) ||
+      hasConflictingFixups(*Image, Address, Size, false))
+    return std::nullopt;
+  const auto *Bytes = mappedBytes<false>(*Image, Address, Size, false);
+  const auto *Segment = Image->getSegmentFor(Address);
+  if (!Bytes || !Segment || Segment == &Image->Segments.back() ||
+      Segment->isExecutable())
+    return std::nullopt;
+  const uint64_t Offset = Address - Segment->VA;
+  const size_t FileBytes =
+      Offset < Segment->FileSz
+          ? std::min<uint64_t>(Size, Segment->FileSz - Offset)
+          : 0;
+  if (!std::all_of(Bytes + FileBytes, Bytes + Size,
+                   [](uint8_t Byte) { return Byte == 0; }))
+    return std::nullopt;
+  return std::vector<uint8_t>(Bytes, Bytes + Size);
+}
+
+std::optional<std::vector<uint8_t>>
 readImmutableCodeBytes(const BinaryImage &Image, va_t Address, uint32_t Size) {
   if (!supportedImmutableCodeImage(Image) || !Size ||
       Size > ::neverd::limits::loader::kMaxImageReadBytes)
@@ -854,7 +895,8 @@ IndexedPE32CodeBytes::IndexedPE32CodeBytes(const BinaryImage &Image,
 
 std::optional<std::vector<uint8_t>>
 IndexedPE32CodeBytes::read(va_t Address, uint32_t Size,
-                           const std::vector<va_t> &AbsoluteOperands) {
+                           const std::vector<va_t> &AbsoluteOperands,
+                           bool RequireRelocations) {
   size_t LookupWork = 1;
   for (size_t N = Index ? Index->Entries.size() : 0; N > 1; N = N / 2 + N % 2)
     ++LookupWork;
@@ -863,7 +905,8 @@ IndexedPE32CodeBytes::read(va_t Address, uint32_t Size,
               2 * (Image.Segments.size() + Image.Sections.size()) + 1))
     return std::nullopt;
   return readPE32CodeBytes(
-      Image, Address, Size, AbsoluteOperands, [&](auto Visit) {
+      Image, Address, Size, AbsoluteOperands,
+      [&](auto Visit) {
         const auto &Fixups = Index->Entries;
         const uint8_t MaximumWidth = Index->MaximumWidth;
         const va_t First =
@@ -875,7 +918,8 @@ IndexedPE32CodeBytes::read(va_t Address, uint32_t Size,
           if (!charge(1) || !Visit(*It))
             return false;
         return true;
-      });
+      },
+      RequireRelocations);
 }
 
 std::optional<uint64_t> readImmutableChainedImageValue(const BinaryImage &Image,

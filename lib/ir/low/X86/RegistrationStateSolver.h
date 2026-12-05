@@ -402,6 +402,8 @@ private:
                           SEHFrameOutcomes &Outcomes, bool RequireResume,
                           SEHHandlerOutcomes *Selected = nullptr,
                           SEHUnwindJump *Jump = nullptr);
+  bool transferSelectedReadFault(const LowOp &Call, const Domain &State,
+                                 const BlockFacts &Facts);
   bool runSEHFilterSearch(std::optional<SEHExceptionOrigin> Origin,
                           const FrameState &Parent,
                           std::vector<RegistrationObjectExtent> *Writes,

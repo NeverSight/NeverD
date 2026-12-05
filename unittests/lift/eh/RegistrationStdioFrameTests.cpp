@@ -6,16 +6,21 @@
 /// \file
 /// Exercise both original formatter wrappers and alterations to their source.
 
+#include "../../../lib/ir/low/X86/RegistrationCallFault.h"
 #include "../../../lib/ir/low/X86/RegistrationFrame.h"
+#include "../../../lib/ir/low/X86/RegistrationOpaqueStack.h"
 #include "../../../lib/ir/low/X86/RegistrationOriginalImage.h"
 #include "../../../lib/ir/low/X86/RegistrationSEHPrivateCall.h"
+#include "../../../lib/ir/low/X86/RegistrationStdioStartup.h"
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/COFFLoader.h"
+#include "neverd/loader/COFF/PEProcessEntry.h"
 
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/MemoryBuffer.h"
 
 #ifdef NEVERD_BINARY_CORPUS_ROOT
@@ -112,7 +117,286 @@ TEST(RegistrationStdioFrame, CapturesTheFirstFormatFromTheLiveParent) {
             (StdioInvocation{{0x4045df, 0x4080f8, 0x40b558, {0x4080fc, 1}},
                              0x40a000,
                              -300}));
+  ASSERT_TRUE(Proof.FirstStdioReturn) << Work;
+  EXPECT_EQ(Proof.FirstStdioReturn->Address, 0x4015bau);
+  EXPECT_EQ(Proof.FirstStdioReturn->Slot, 0x408000u);
+  const auto Second = Proof.Stdio.find({0x4015e1, 0});
+  ASSERT_NE(Second, Proof.Stdio.end());
+  ASSERT_TRUE(Second->second);
+  EXPECT_EQ(Second->second->Format, 0x40a01cu);
+  ASSERT_TRUE(Proof.StdioPrefix) << Work;
+  EXPECT_EQ(Proof.StdioPrefix->Raise, 0x4016f0u);
+  EXPECT_EQ(Proof.StdioPrefix->Slot, 0x408000u);
+  EXPECT_EQ(Proof.StdioPrefix->Code, 0xc0000095u);
+  ASSERT_EQ(Proof.StdioPrefix->Calls.size(), 6u);
+  EXPECT_EQ(Proof.StdioPrefix->Calls.at(0x4015e1).Arguments, *Second->second);
   EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+}
+
+TEST(RegistrationStdioFrame, CallbackCapableFormatDoesNotBindTheNextCall) {
+  COFFLoader Loader;
+  Loader.restrictFunctions({0x401580});
+  auto Original = llvm::MemoryBuffer::getFile(Path);
+  ASSERT_TRUE(bool(Original));
+  auto Loaded = Loader.load(Path);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  auto Bytes = (*Original)->getBuffer().str();
+  auto Offset = Loaded->vaToFileOffset(0x40a000);
+  ASSERT_LT(Offset + 2, Bytes.size());
+  Bytes.replace(Offset, 3, "%n", 3);
+  auto Image = Loader.loadBuffer({Bytes, Path});
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  auto Parent = CFGBuilder().buildIntegerFrameProof(*Image, Dec, 0x401580, "");
+  size_t Work = 0;
+  const auto Proof = analyzeOriginalImageSEHCaller(*Image, Parent, Work);
+  ASSERT_TRUE(Proof.Stdio.contains({0x4015b5, 0}));
+  EXPECT_TRUE(Proof.Stdio.at({0x4015b5, 0}));
+  EXPECT_FALSE(Proof.FirstStdioReturn);
+  const auto Second = Proof.Stdio.find({0x4015e1, 0});
+  EXPECT_TRUE(Second == Proof.Stdio.end() || !Second->second);
+  EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+}
+
+TEST(RegistrationStdioFrame, ACheckedFirstReturnDoesNotEstablishALaterRaise) {
+  COFFLoader Loader;
+  Loader.restrictFunctions({0x401580});
+  auto Original = llvm::MemoryBuffer::getFile(Path);
+  ASSERT_TRUE(bool(Original));
+  auto Loaded = Loader.load(Path);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  for (const auto &[Address, Before, After] :
+       {std::tuple{0x40a01cu, ' ', '%'},
+        std::tuple{0x4016e8u, char(0), char(1)}}) {
+    SCOPED_TRACE(Address);
+    auto Bytes = (*Original)->getBuffer().str();
+    auto Offset = Loaded->vaToFileOffset(Address);
+    ASSERT_EQ(Bytes.at(Offset), Before);
+    Bytes[Offset] = After;
+    auto Image = Loader.loadBuffer({Bytes, Path});
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    const StdioInvocation First{
+        {0x4045df, 0x4080f8, 0x40b558, {0x4080fc, 1}}, 0x40a000, -300};
+    std::optional<StartupStdioPrefix> Prefix;
+    size_t Work = 0;
+    const auto Returned =
+        checkFirstStdioReturn(*Image, 0x4015b5, First, 0x408000, Work, &Prefix);
+    ASSERT_TRUE(Returned);
+    EXPECT_EQ(Returned->Address, 0x4015bau);
+    EXPECT_FALSE(Prefix);
+    EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+  }
+}
+
+TEST(RegistrationStdioFrame,
+     FollowsFileAndZeroFillThroughProcessInitialization) {
+  constexpr size_t Limit = limits::kMaxRegistrationEHStateWork;
+  for (bool Selected : {false, true}) {
+    SCOPED_TRACE(Selected);
+    COFFLoader Loader;
+    if (Selected)
+      Loader.restrictFunctions({0x401580});
+    auto Image = Loader.load(Path);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    size_t Work = 0;
+    auto Initial = coff_loader::PE32ProcessEntryData::open(*Image, Work, Limit);
+    ASSERT_TRUE(Initial);
+    constexpr char Format[] = "Start of exception test\n";
+    EXPECT_EQ(Initial->read(0x40a000, sizeof(Format), Work, Limit),
+              (std::vector<uint8_t>(Format, Format + sizeof(Format))));
+    EXPECT_EQ(Initial->read(0x40b1f4, 4, Work, Limit),
+              (std::vector<uint8_t>(4, 0)));
+    EXPECT_EQ(Initial->read(0x40b558, 8, Work, Limit),
+              (std::vector<uint8_t>(8, 0)));
+    ASSERT_NE(Image->DynInfo.SecurityCookieRVA, 0u);
+    EXPECT_FALSE(Initial->read(
+        Image->Base + Image->DynInfo.SecurityCookieRVA - 1, 2, Work, Limit));
+    EXPECT_FALSE(Initial->read(0x408002, 1, Work, Limit));
+    EXPECT_FALSE(Initial->read(0x4015b1, 4, Work, Limit));
+    EXPECT_FALSE(Initial->read(Image->Base, 2, Work, Limit));
+    EXPECT_LT(Work, Limit);
+    size_t Used = 0;
+    EXPECT_FALSE(coff_loader::PE32ProcessEntryData::open(*Image, Used, 1));
+    EXPECT_EQ(Used, 1u);
+  }
+}
+
+TEST(RegistrationStdioFrame, AppliesTheReachableInitializerBeforeTheFirstCall) {
+  COFFLoader Loader;
+  Loader.restrictFunctions({0x401580});
+  auto Original = llvm::MemoryBuffer::getFile(Path);
+  ASSERT_TRUE(bool(Original));
+  auto Loaded = Loader.load(Path);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  // An authored entry calls the original MSVC initializer, then transfers to
+  // the unmodified parent. The second row changes the original OR operand.
+  for (uint8_t Mask : {0x24, 0x28}) {
+    auto Bytes = (*Original)->getBuffer().str();
+    const auto Entry = Loaded->Entry;
+    auto Stub = Bytes.data() + Loaded->vaToFileOffset(Entry);
+    ASSERT_EQ(uint8_t(Stub[0]), 0xe8);
+    ASSERT_EQ(uint8_t(Stub[5]), 0xe9);
+    llvm::support::endian::write32le(Stub + 1,
+                                     uint32_t(0x406c33 - (Entry + 5)));
+    llvm::support::endian::write32le(Stub + 6,
+                                     uint32_t(0x401580 - (Entry + 10)));
+    auto &Operand = Bytes.at(Loaded->vaToFileOffset(0x4072c6));
+    ASSERT_EQ(uint8_t(Operand), 0x24);
+    Operand = char(Mask);
+    auto Image = Loader.loadBuffer({Bytes, Path});
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    size_t Work = 0;
+    StdioInvocation Call{
+        {0x4045df, 0x4080f8, 0x40b558, {0x4080fc, 1}}, 0x40a000, -300};
+    const auto Storage =
+        readStdioStorageAtFirstVisit(*Image, 0x4015b5, Call, Work);
+    ASSERT_TRUE(Storage) << unsigned(Mask) << ' ' << Work;
+    EXPECT_EQ(Storage->Format, "Start of exception test\n");
+    EXPECT_EQ(Storage->Options, Mask);
+    Call.Format += 4;
+    EXPECT_FALSE(readStdioStorageAtFirstVisit(*Image, 0x4015b5, Call, Work));
+    EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+  }
+}
+
+TEST(RegistrationStdioFrame, ReadsTheFirstFormatAfterOriginalCRTStartup) {
+  for (bool Selected : {false, true}) {
+    SCOPED_TRACE(Selected);
+    COFFLoader Loader;
+    if (Selected)
+      Loader.restrictFunctions({0x401580});
+    auto Image = Loader.load(Path);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    const StdioInvocation Call{
+        {0x4045df, 0x4080f8, 0x40b558, {0x4080fc, 1}}, 0x40a000, -300};
+    size_t Work = 0;
+    const auto Storage =
+        readStdioStorageAtFirstVisit(*Image, 0x4015b5, Call, Work);
+    ASSERT_TRUE(Storage) << Work;
+    EXPECT_EQ(Storage->Format, "Start of exception test\n");
+    EXPECT_EQ(Storage->Options, 0x24u);
+    EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+  }
+}
+
+TEST(RegistrationStdioFrame,
+     FollowsTheOriginalFormatterBackToTheLiveRaiseSlot) {
+  COFFLoader Loader;
+  Loader.restrictFunctions({0x401580});
+  auto Original = llvm::MemoryBuffer::getFile(Path);
+  ASSERT_TRUE(bool(Original));
+  auto Loaded = Loader.load(Path);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  struct Edit {
+    va_t Address;
+    uint8_t Before, After;
+    bool Returns;
+  };
+  for (auto Change :
+       {Edit{0, 0, 0, true}, Edit{0x40a000, 'S', 's', true},
+        Edit{0x40a000, 'S', '%', false}, Edit{0x404607, 1, 0, false},
+        Edit{0x404601, 0, 1, false}, Edit{0x4045f8, 12, 8, false}}) {
+    auto Bytes = (*Original)->getBuffer().str();
+    SCOPED_TRACE(Change.Address);
+    if (Change.Address) {
+      auto &Byte = Bytes.at(Loaded->vaToFileOffset(Change.Address));
+      ASSERT_EQ(uint8_t(Byte), Change.Before);
+      Byte = char(Change.After);
+    }
+    auto Image = Loader.loadBuffer({Bytes, Path});
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    const StdioInvocation Call{
+        {0x4045df, 0x4080f8, 0x40b558, {0x4080fc, 1}}, 0x40a000, -300};
+    size_t Work = 0;
+    const auto Ret =
+        checkFirstStdioReturn(*Image, 0x4015b5, Call, 0x408000, Work);
+    ASSERT_EQ(bool(Ret), Change.Returns) << Work;
+    if (Ret) {
+      EXPECT_EQ(Ret->Address, 0x4015bau);
+      EXPECT_EQ(Ret->Slot, 0x408000u);
+      EXPECT_EQ(Ret->Storage.Format, Change.Address
+                                         ? "start of exception test\n"
+                                         : "Start of exception test\n");
+      EXPECT_EQ(Ret->Storage.Options, 0x24u);
+    }
+    EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+  }
+}
+
+TEST(RegistrationOpaqueStack,
+     OriginalEH3ParentAndExceptBodiesRestoreTheSameESP) {
+  COFFLoader Loader;
+  auto Original = llvm::MemoryBuffer::getFile(Path);
+  ASSERT_TRUE(bool(Original));
+  auto Loaded = Loader.load(Path);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  for (const auto &[Entry, Restore] :
+       {std::pair{0x4053e0u, 0x4058c0u}, std::pair{0x4065c0u, 0x4068e8u}}) {
+    for (const bool Mutate : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << Entry << ' ' << Mutate);
+      auto Bytes = (*Original)->getBuffer().str();
+      auto Offset = Loaded->vaToFileOffset(Restore);
+      ASSERT_EQ(uint8_t(Bytes.at(Offset)), 0x8b);
+      ASSERT_EQ(uint8_t(Bytes.at(Offset + 1)), 0xe5);
+      if (Mutate)
+        Bytes[Offset + 1] = char(0xe0); // ESP from volatile EAX.
+      auto Image = Loader.loadBuffer({Bytes, Path});
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      size_t Work = 0;
+      auto Pop =
+          registration_abi::projectOpaqueCallReturnStack(*Image, Entry, Work);
+      EXPECT_EQ(Pop, Mutate ? std::nullopt : std::optional<uint32_t>(0));
+      EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+    }
+  }
+}
+
+TEST(RegistrationCallFault, ChecksTheParentReadBeforeTheFaultingInstruction) {
+  COFFLoader Loader;
+  Loader.restrictFunctions({0x401580});
+  auto Image = Loader.load(Path);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto Caller =
+      CFGBuilder().buildIntegerFrameProof(*Image, Dec, 0x401580, "");
+  unsigned Sites = 0;
+  for (const auto &B : Caller.Blocks)
+    for (const auto &Op : B.Ops) {
+      if (Op.Opcode != NdOp::CALL || Op.Addr != 0x401a7d)
+        continue;
+      ++Sites;
+      for (unsigned Change = 0; Change != 5; ++Change) {
+        SCOPED_TRACE(Change);
+        FrameState Parent;
+        const int32_t Top = -312, Counter = -28;
+        Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+            FrameValue::frame(Top);
+        Parent.store(Top, 4,
+                     Change == 4 ? FrameValue{} : FrameValue::frame(Counter));
+        Parent.store(Top + 4, 4,
+                     Change == 2 ? FrameValue::frame(Counter)
+                                 : FrameValue::constant(0));
+        Parent.store(Top + 8, 4, FrameValue::constant(Change == 3));
+        Parent.store(Counter, 4, FrameValue::constant(1));
+        std::set<int32_t> Initialized;
+        for (int I = 0; I < 12; ++I)
+          Initialized.insert(Top + I);
+        for (int I = 0; I < (Change == 1 ? 3 : 4); ++I)
+          Initialized.insert(Counter + I);
+        size_t Work = 0;
+        const auto Fault = checkedPlainCallReadFault(*Image, Caller, Op, Parent,
+                                                     Initialized, Work);
+        ASSERT_EQ(bool(Fault), Change == 0);
+        if (Fault) {
+          EXPECT_EQ(Fault->Address, 0x40107du);
+          EXPECT_EQ(Fault->Code, 0xc0000005u);
+        }
+        EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+      }
+    }
+  EXPECT_EQ(Sites, 1u);
 }
 } // namespace
 #endif

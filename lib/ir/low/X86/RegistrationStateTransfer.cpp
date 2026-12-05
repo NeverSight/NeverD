@@ -32,6 +32,12 @@ bool overlaps(int32_t Offset, uint16_t Width, int32_t Slot,
          int64_t(Slot) < int64_t(Offset) + Width;
 }
 
+size_t frameOperandWork(const NdVar &V) {
+  // GPR slices are projected from a single FrameValue. Only non-GPR register
+  // accesses visit one OtherRegisterBytes entry for each byte of the operand.
+  return V.isReg() && V.Offset >= 8 * x86reg::GeneralRegStride ? V.Size : 1;
+}
+
 } // namespace
 
 bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
@@ -43,6 +49,15 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
   std::optional<Domain> CallException;
   std::optional<va_t> CapturedAt;
   bool UnprovedExceptionalBindings = false;
+  auto trimInitialized = [&](std::optional<int32_t> SP) {
+    auto &Bytes = After.InitializedFrameBytes;
+    while (!Bytes.empty() && (!SP || *Bytes.begin() < *SP)) {
+      if (!charge(1))
+        return false;
+      Bytes.erase(Bytes.begin());
+    }
+    return true;
+  };
   FrameTransfer Transfer(
       After.Frame, *Chain.RegistrationOffset,
       EH4 || CxxCookies || CxxPrologue ? SecurityCookieVA : 0,
@@ -79,10 +94,10 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
     }
     // Known frame accesses visit an ordered interval. Ambiguous addresses
     // retain the full-scan charge before inspecting possible pointer cells.
-    size_t RegisterBytes = Op.Output.Size;
+    size_t RegisterWork = frameOperandWork(Op.Output);
     for (unsigned Input = 0; Input != Op.NumInputs; ++Input)
-      RegisterBytes += Op.Inputs[Input].Size;
-    if (!charge(1 + RegisterBytes + MemoryWork))
+      RegisterWork += frameOperandWork(Op.Inputs[Input]);
+    if (!charge(1 + RegisterWork + MemoryWork))
       break;
     const bool SEH4Entry = SEH4Prologue && Op.Addr == SEH4Prologue->CallVA;
     const auto SEH4Exit = SEH4EpilogueIndex.find(Op.Addr);
@@ -698,6 +713,9 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       break;
     if (!CallSP && !JumpCapture && !JumpResume)
       CallSP = transferPrivateSEHCall(After, Op, Facts);
+    if (!CallSP && Op.Opcode == NdOp::CALL &&
+        transferSelectedReadFault(Op, After, Facts))
+      Facts.InvocationAtExit = true;
     if (!CallSP && (ConditionalResult ||
                     (!Conditional && Op.Opcode == NdOp::CALL && JumpRuntime &&
                      JumpRuntime->PlainRaise && After.JumpBindingsIntact)))
@@ -802,6 +820,15 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
           PreserveImportBindings =
               Stack.PreservesImportBindings ||
               (Stack.PreservesImportBindingsWithCallerWord && WordBound);
+          if (!PreserveImportBindings && UnprovedCallEffects && !ImportedCall &&
+              After.Parent && !After.Callback && !After.Unknown &&
+              !Facts.Invalid && After.Frame.ImportBindingsIntact &&
+              After.JumpBindingsIntact && JumpRuntime &&
+              JumpRuntime->StdioReturn) {
+            const auto &Insn = Boundary->second.second;
+            PreserveImportBindings = JumpRuntime->StdioReturn(
+                Op, Insn.Address + Insn.Size, After.Frame, WorkUsed);
+          }
           if (Stack.StandardStreamReturn && !CallResult && After.Parent &&
               !After.Callback && !KnownCxx && !After.Unknown &&
               !Facts.Invalid && !ImportedCall && hasX86ScalarCallOutput(Op) &&
@@ -874,17 +901,9 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
     }
     if (CallSP) {
       After.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride] = *CallSP;
-      if (TrackRuntimeArguments || Conditional) {
-        if (!CallSP->Offset)
-          After.InitializedFrameBytes.clear();
-        else {
-          if (!charge(After.InitializedFrameBytes.size()))
-            break;
-          After.InitializedFrameBytes.erase(
-              After.InitializedFrameBytes.begin(),
-              After.InitializedFrameBytes.lower_bound(*CallSP->Offset));
-        }
-      }
+      if ((TrackRuntimeArguments || Conditional) &&
+          !trimInitialized(CallSP->Offset))
+        break;
     }
     // Observe the original leaf's EAX only on its established returning edge.
     // A relocated address supplies no value for the addressed storage.
@@ -913,16 +932,8 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
         Op.Output.isReg() &&
         Op.Output.Offset / x86reg::GeneralRegStride ==
             x86reg::RSP / x86reg::GeneralRegStride) {
-      const auto SP = parentStackOffset(After);
-      if (!SP)
-        After.InitializedFrameBytes.clear();
-      else {
-        if (!charge(After.InitializedFrameBytes.size()))
-          break;
-        After.InitializedFrameBytes.erase(
-            After.InitializedFrameBytes.begin(),
-            After.InitializedFrameBytes.lower_bound(*SP));
-      }
+      if (!trimInitialized(parentStackOffset(After)))
+        break;
     }
     if (Facts.InvocationAtExit && Op.Opcode == NdOp::CALL) {
       const auto Source = Boundaries.find(Op.Addr);

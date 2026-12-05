@@ -10,12 +10,18 @@
 #ifndef NEVERD_LOADER_READONLYBYTESSCOPE_H
 #define NEVERD_LOADER_READONLYBYTESSCOPE_H
 
+#include "neverd/Common.h"
+
+#include <cstddef>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace neverd {
 struct BinaryImage;
 namespace read_only_detail {
 struct VectorFixupIndex;
+struct PE32CodeFixupIndex;
 }
 
 /// Optional PE32 storage-query acceleration on the calling thread. The image
@@ -37,6 +43,25 @@ public:
 private:
   const read_only_detail::VectorFixupIndex *Previous;
   std::unique_ptr<read_only_detail::VectorFixupIndex> Index;
+};
+
+/// Read a sequence of instructions from one unchanged PE32 image. The same
+/// immutable storage checks apply to each instruction. The sorted relocation
+/// inventory is built once and charged against the caller's work allowance.
+class IndexedPE32CodeBytes {
+public:
+  IndexedPE32CodeBytes(const BinaryImage &Image, size_t &Work, size_t Limit);
+  std::optional<std::vector<uint8_t>>
+  read(va_t Address, uint32_t Size, const std::vector<va_t> &AbsoluteOperands,
+       bool RequireRelocations = false);
+
+private:
+  bool charge(size_t Amount);
+  const BinaryImage &Image;
+  size_t &Work;
+  size_t Limit;
+  bool Valid = false;
+  std::shared_ptr<const read_only_detail::PE32CodeFixupIndex> Index;
 };
 } // namespace neverd
 

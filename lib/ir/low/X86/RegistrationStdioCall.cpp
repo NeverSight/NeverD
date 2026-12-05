@@ -106,7 +106,7 @@ class ForwardingProof {
       return false;
     FrameValue Result;
     std::optional<Word> Origin;
-    if (const auto Slot = checkedCRTCallSlot(Image, Op, Work)) {
+    if (const auto Slot = checkedCRTCallSlot(Image, Op, Work, true)) {
       const auto *Imported = Image.findImportAt(*Slot);
       if (!Imported || *Slot > UINT32_MAX || Imported->IsDelayImport ||
           !coff_loader::isUCRTStdioProvider(Imported->Module) ||

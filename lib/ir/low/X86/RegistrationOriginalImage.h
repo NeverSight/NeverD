@@ -13,6 +13,7 @@
 #include "RegistrationABIPrivate.h"
 #include "RegistrationFrame.h"
 #include "RegistrationSEHPrivateCall.h"
+#include "RegistrationStdioStartup.h"
 
 #include "neverd/ir/RegistrationState.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
@@ -157,6 +158,10 @@ struct OriginalImageSEHCallerProof {
   /// have no common instance. The formatter's mode, pointee bytes and
   /// callbacks remain independent of both this record and native admission.
   std::map<std::pair<va_t, int>, std::optional<StdioInvocation>> Stdio;
+  /// A receipt on the ordinary execution from the PE entry. An arbitrary
+  /// invocation of this function does not inherit its startup storage.
+  std::optional<StartupStdioReturn> FirstStdioReturn;
+  std::optional<StartupStdioPrefix> StdioPrefix;
   bool InvocationsComplete = false;
 };
 

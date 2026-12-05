@@ -21,7 +21,12 @@ void RegistrationStateSolver::queueSEHScopes(
   if (!Before.CanDispatch || !Before.Installed || Reaching.empty() ||
       *Reaching.rbegin() < 0)
     return;
-  if (!charge(Before.snapshotWork() + (DispatchAll ? 0 : Reaching.size()) + 1))
+  // dispatchSource shares parent cells, copies the initialized and capture
+  // inventories, and forgets values only in the runtime object's cells.
+  if (!charge(Before.InitializedFrameBytes.size() +
+              Before.JumpCaptures.size() * 14 +
+              Before.RuntimeObject.Cells.size() +
+              (DispatchAll ? 0 : Reaching.size()) + 1))
     return;
   Domain Snapshot =
       dispatchSource(Before, !Effects || !Effects->RevokeBindings);

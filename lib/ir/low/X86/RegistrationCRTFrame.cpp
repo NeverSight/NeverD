@@ -114,8 +114,9 @@ std::optional<uint32_t> pushedImageAddress(const BinaryImage &Image,
 } // namespace
 
 std::optional<va_t> checkedCRTCallSlot(const BinaryImage &Image,
-                                       const LowOp &Op, size_t &Work) {
-  return checkedCallSlot(Image, Op, Work, false);
+                                       const LowOp &Op, size_t &Work,
+                                       bool RequireSlotFixup) {
+  return checkedCallSlot(Image, Op, Work, RequireSlotFixup);
 }
 
 std::optional<KernelStartupCall> kernelStartupCall(const Import &Imported) {
@@ -329,6 +330,13 @@ checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
     return std::nullopt;
   const va_t Begin = readLE<uint32_t>(Pushes->data() + 6);
   const va_t End = readLE<uint32_t>(Pushes->data() + 1);
+  return readCRTInitializerTargets(Image, Begin, End, Work);
+}
+
+std::optional<std::vector<va_t>>
+readCRTInitializerTargets(const BinaryImage &Image, va_t Begin, va_t End,
+                          size_t &Work) {
+  const size_t Limit = limits::kMaxRegistrationEHStateWork;
   if (Begin >= End || (Begin | End) % 4 ||
       !registration_abi::chargeCalleeWork(Work, (End - Begin) / 4))
     return std::nullopt;

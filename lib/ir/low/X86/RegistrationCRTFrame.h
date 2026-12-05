@@ -39,7 +39,8 @@ bool hasBindingPreservingKernelArgument(const BinaryImage &Image,
 /// Authenticate the physical PE32 call and any immediate import veneer.
 /// The caller owns the current slot binding and the provider's effects.
 std::optional<va_t> checkedCRTCallSlot(const BinaryImage &Image,
-                                       const LowOp &Op, size_t &Work);
+                                       const LowOp &Op, size_t &Work,
+                                       bool RequireSlotFixup = false);
 /// Check the current CRT argument, including output storage for an exit table.
 /// The caller supplies the live binding and private outgoing word. When
 /// requested, StandardStream receives the FILE value for a validated getter.
@@ -51,6 +52,10 @@ bool hasBindingPreservingCRTArgument(
 std::optional<std::vector<va_t>>
 checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
                              const LowOp &Op, va_t Slot, size_t &Work);
+/// The caller has independently bound the two live table argument addresses.
+std::optional<std::vector<va_t>>
+readCRTInitializerTargets(const BinaryImage &Image, va_t Begin, va_t End,
+                          size_t &Work);
 bool isCheckedControlFPSlot(const BinaryImage &Image, va_t Slot);
 bool isCheckedControlFPCall(const BinaryImage &Image, const LowOp &Op,
                             size_t &Work);

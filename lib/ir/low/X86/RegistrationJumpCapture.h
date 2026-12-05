@@ -74,12 +74,21 @@ struct SEHJumpRuntime {
   /// Original-image identity returned by an authenticated direct leaf call.
   std::function<std::optional<uint32_t>(const LowOp &, size_t &)>
       DataAddressReturn;
+  /// Applies only at the matched ordinary return of the current process-entry
+  /// invocation. The exceptional edge has its own binding state.
+  using StdioReturnProver =
+      std::function<bool(const LowOp &, va_t, const FrameState &, size_t &)>;
+  StdioReturnProver StdioReturn;
   /// A source-only plain helper with exactly one live RaiseException import.
   /// The caller must close the actual local filter search and unwind.
   std::function<bool(const LowOp &, va_t, const FrameState &,
                      const std::set<int32_t> &, size_t &,
                      ConditionalCallResult &)>
       PlainRaise;
+  /// A plain source call can fault before it changes caller or image storage.
+  std::function<std::optional<SEHExceptionOrigin>(
+      const LowOp &, const FrameState &, const std::set<int32_t> &, size_t &)>
+      PlainReadFault;
 };
 
 /// EH3 initializes ten DWORDs; EH4 also saves its cookie address at offset 40.

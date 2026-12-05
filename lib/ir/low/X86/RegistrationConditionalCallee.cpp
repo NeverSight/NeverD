@@ -8,6 +8,7 @@
 
 #include "RegistrationABIPrivate.h"
 #include "RegistrationCRTFrame.h"
+#include "RegistrationCallFault.h"
 #include "RegistrationJumpRuntime.h"
 #include "RegistrationOriginalImage.h"
 #include "RegistrationSEHPrivateCall.h"
@@ -626,7 +627,8 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
     const std::vector<RegistrationSEHControlContract> *Controls,
     RegistrationCallCalleeIndex *Index,
     const BoundCalleeProver *ScopedProver = nullptr,
-    size_t *CumulativeWork = nullptr) {
+    size_t *CumulativeWork = nullptr,
+    SEHJumpRuntime::StdioReturnProver StdioReturn = {}) {
   unsigned &Depth = SEHStateAnalysisDepth;
   const bool CheckBoundCalls =
       Depth < ::neverd::limits::ir::
@@ -634,6 +636,7 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
   ++Depth;
   auto RestoreDepth = llvm::scope_exit([&] { --Depth; });
   SEHJumpRuntime Jumps;
+  Jumps.StdioReturn = std::move(StdioReturn);
   BoundCalleeProver Prove =
       [&](const LowOp &Op, const FrameState &State, size_t &Work,
           const std::map<int32_t, SEHJumpCapture> &Captures) {
@@ -674,6 +677,15 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
         Atomic || Sleep || Raise)
       Jumps.ImportSlots.insert(Imported.IATAddr);
   }
+  // A nested finally can use the same local-unwind slot as its caller. Its
+  // authenticated veneer remains live across a disjoint IAT write, just like
+  // the setjmp and RaiseException slots passed to the bound callee.
+  if (LocalUnwinds)
+    for (const auto &Unwind : *LocalUnwinds)
+      if (Unwind.ImportSlot &&
+          getCheckedX86LocalUnwindContract(Image, Unwind.Target,
+                                           Unwind.Indirect) == Unwind)
+        Jumps.ImportSlots.insert(Unwind.ImportSlot);
   Jumps.Capture = [&](const LowOp &Op, const FrameState &State, bool Installed,
                       size_t &Work) {
     return prepareSEHJumpCapture(Image, Function, Op, State, Installed, Work);
@@ -699,6 +711,13 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
       return registration_abi::chargeCalleeWork(Work, 6) &&
              registration_abi::hasRegistrationRaiseOperand(
                  Image, Invocation.Dispatch->Raise->Address, Slot);
+    };
+  if (CheckBoundCalls)
+    Jumps.PlainReadFault = [&](const LowOp &Op, const FrameState &Frame,
+                               const std::set<int32_t> &Initialized,
+                               size_t &Work) {
+      return checkedPlainCallReadFault(Image, Function, Op, Frame, Initialized,
+                                       Work);
     };
   Jumps.ControlFP = [&](const LowOp &Op, size_t &Work) {
     return isCheckedControlFPCall(Image, Op, Work);
@@ -764,6 +783,45 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
   }
   return States;
 }
+
+// Follow the parent's single-entry straight-line prefix. A later callback,
+// loop or a second incoming edge cannot reuse a receipt from its first visit.
+std::vector<const LowOp *> entryPrefixStdioCalls(const LowFunc &Function,
+                                                 const std::set<va_t> &Targets,
+                                                 size_t &Work) {
+  std::vector<const LowOp *> Calls;
+  if (Targets.empty())
+    return Calls;
+  const LowBlock *Block = nullptr;
+  std::map<int, const LowBlock *> Blocks;
+  for (const auto &B : Function.Blocks) {
+    if (!registration_abi::chargeCalleeWork(Work, 1) ||
+        !Blocks.emplace(B.Id, &B).second)
+      return {};
+    if (B.StartAddr == Function.Entry)
+      Block = &B;
+  }
+  if (!Block || !Block->Preds.empty())
+    return Calls;
+  while (Block && Block->ExceptionalPreds.empty()) {
+    for (const auto &Op : Block->Ops) {
+      if (!registration_abi::chargeCalleeWork(Work, 1))
+        return {};
+      if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+          Op.Inputs[0].isConst() && Targets.contains(Op.Inputs[0].Offset))
+        Calls.push_back(&Op);
+    }
+    if (Block->Succs.size() != 1)
+      break;
+    const auto It = Blocks.find(Block->Succs.front());
+    if (It == Blocks.end() || It->second->StartAddr != Block->EndAddr ||
+        It->second->StartAddr <= Block->StartAddr ||
+        It->second->Preds.size() != 1 || It->second->Preds.front() != Block->Id)
+      break;
+    Block = It->second;
+  }
+  return Calls;
+}
 } // namespace
 
 RegistrationStateAnalysis analyzeCheckedX86SEHStates(
@@ -802,6 +860,42 @@ OriginalImageSEHCallerProof registration_state::analyzeOriginalImageSEHCaller(
       StdioTargets.insert(Stack.Target);
   }
   bool Complete = true;
+  const auto PrefixCalls = entryPrefixStdioCalls(Function, StdioTargets, Work);
+  bool CheckedStdioReturn = false;
+  SEHJumpRuntime::StdioReturnProver StdioReturn =
+      [&](const LowOp &Op, va_t ReturnPC, const FrameState &Parent,
+          size_t &Used) {
+        if (!registration_abi::chargeCalleeWork(Used, PrefixCalls.size() + 1) ||
+            !llvm::is_contained(PrefixCalls, &Op))
+          return false;
+        const auto Args = Stdio.stdioInvocation(Op, Parent, nullptr, Used);
+        const auto Seen = Result.Stdio.find({Op.Addr, Op.Seq});
+        if (!Args || Seen == Result.Stdio.end() || Seen->second != Args)
+          return false;
+        if (&Op != PrefixCalls.front()) {
+          if (!Result.StdioPrefix)
+            return false;
+          const auto It = Result.StdioPrefix->Calls.find(Op.Addr);
+          return It != Result.StdioPrefix->Calls.end() &&
+                 It->second == StartupStdioOccurrence{*Args, ReturnPC};
+        }
+        if (!CheckedStdioReturn) {
+          CheckedStdioReturn = true;
+          for (const auto &Imported : Image.Imports) {
+            if (!registration_abi::chargeCalleeWork(Used, 1))
+              break;
+            if (registration_abi::isCheckedRegistrationRaiseSlot(
+                    Image, Imported.IATAddr)) {
+              Result.FirstStdioReturn =
+                  checkFirstStdioReturn(Image, Op.Addr, *Args, Imported.IATAddr,
+                                        Used, &Result.StdioPrefix);
+              break;
+            }
+          }
+        }
+        return Result.FirstStdioReturn &&
+               Result.FirstStdioReturn->Address == ReturnPC;
+      };
   std::set<std::pair<va_t, int>> OrdinaryInvocations;
   BoundCalleeProver Prove =
       [&](const LowOp &Op, const FrameState &Parent, size_t &Used,
@@ -870,8 +964,9 @@ OriginalImageSEHCallerProof registration_state::analyzeOriginalImageSEHCaller(
     Effect.NativeCall = Found->second.Call;
     return Effect;
   };
-  Result.States = solveCheckedX86SEHStates(Image, Function, &*Stacks, &*Unwinds,
-                                           &*Controls, nullptr, &Prove, &Work);
+  Result.States =
+      solveCheckedX86SEHStates(Image, Function, &*Stacks, &*Unwinds, &*Controls,
+                               nullptr, &Prove, &Work, std::move(StdioReturn));
   Result.InvocationsComplete = Complete && Result.States.Complete &&
                                Result.States.CallbackStatesComplete &&
                                Result.States.RegistrationLifetimeComplete &&

@@ -1376,34 +1376,6 @@ bool preservesFinallyFrame(StackBody &Body, va_t Entry) {
   return true;
 }
 
-bool hasCanonicalEH3StackEntry(const BinaryImage &Image,
-                               const LowFunc &Function) {
-  const auto &EH = *Function.ExceptionMetadata;
-  const auto &Chain = *EH.Registration;
-  if (EH.Personality != ExceptionPersonality::ExceptHandler3 ||
-      EH.Encoding != ExceptionEncoding::X86ScopeTableEH3 ||
-      EH.ParseStatus != ExceptionParseStatus::Complete ||
-      EH.CodeRange.Begin != Function.Entry || Chain.RegistrationOffset != -16 ||
-      Chain.TryLevelOffset != -4 || Chain.SeededTryLevel != -1 ||
-      Function.Entry > UINT32_MAX - 29 ||
-      Chain.ChainInstallVA != Function.Entry + 22 ||
-      !hasValidRegistrationScopeGraph(Chain, false))
-    return false;
-  const auto Bytes = readImmutablePE32CodeBytes(
-      Image, Function.Entry, 29, {Function.Entry + 6, Function.Entry + 11});
-  if (!Bytes)
-    return false;
-  const auto *P = Bytes->data();
-  return P[0] == 0x55 &&
-         ((P[1] == 0x8b && P[2] == 0xec) || (P[1] == 0x89 && P[2] == 0xe5)) &&
-         P[3] == 0x6a && P[4] == 0xff && P[5] == 0x68 &&
-         readLE<uint32_t>(P + 6) == Chain.ScopeTableVA && P[10] == 0x68 &&
-         readLE<uint32_t>(P + 11) == Chain.HandlerVA && P[15] == 0x64 &&
-         P[16] == 0xa1 && readLE<uint32_t>(P + 17) == 0 && P[21] == 0x50 &&
-         P[22] == 0x64 && P[23] == 0x89 && P[24] == 0x25 &&
-         readLE<uint32_t>(P + 25) == 0;
-}
-
 std::optional<std::set<int>> registrationParentBlocks(StackBody &Body,
                                                       const LowFunc &Function) {
   std::vector<va_t> Roots{Function.Entry};
@@ -1487,7 +1459,8 @@ SEHStackPaths selectSEHStackPaths(const BinaryImage &Image,
       llvm::all_of(EH->Registration->Scopes,
                    [](const auto &Scope) { return Scope.IsFinally; }))
     return SEHStackPaths::FinallyOnly;
-  if (chargeCalleeWork(Work, 29) && hasCanonicalEH3StackEntry(Image, Function))
+  if (chargeCalleeWork(Work, 29) &&
+      registration_abi::hasCanonicalEH3StackEntry(Image, Function))
     return SEHStackPaths::DirectEH3;
   return SEHStackPaths::NativeStates;
 }
@@ -2001,7 +1974,10 @@ freshStackPopAnswer(const BinaryImage &Image, va_t Target, size_t &Work,
 std::optional<uint32_t>
 registration_abi::projectOpaqueCallReturnStack(const BinaryImage &Image,
                                                va_t Target, size_t &Work) {
-  if (!isPlainRegistrationCalleeEntry(Image, Target))
+  const auto *EH = Image.ExceptionMetadata.findFunction(Target);
+  if (EH ? (!EH->Registration || EH->Cxx || EH->CodeRange.Begin != Target ||
+            EH->Personality != ExceptionPersonality::ExceptHandler3)
+         : !isPlainRegistrationCalleeEntry(Image, Target))
     return std::nullopt;
   return memoizedStackPopAnswer(
              Image, Target, Work,
@@ -2012,7 +1988,8 @@ registration_abi::projectOpaqueCallReturnStack(const BinaryImage &Image,
                  return RegistrationStackPopMemo::Answer{};
                CFGBuilder Builder;
                const LowFunc Callee =
-                   readStackGraph(Builder, Image, Dec, Target);
+                   EH ? Builder.buildIntegerFrameProof(Image, Dec, Target, "")
+                      : readStackGraph(Builder, Image, Dec, Target);
                return RegistrationStackPopMemo::Answer{
                    registration_abi::projectOpaqueCallReturnStack(Image, Callee,
                                                                   Work)};

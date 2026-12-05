@@ -12,12 +12,17 @@
 #include "PELoaderWriteRanges.h"
 
 #include "neverd/Limits.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
+#include "neverd/loader/COFF/PEHeaderMapping.h"
+#include "neverd/loader/COFF/PEProcessEntry.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/object/PELayout.h"
 
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -30,6 +35,8 @@ class HeaderInitialization {
   llvm::ArrayRef<uint8_t> Bytes;
   const PEHeaderPtrs &PE;
   PEHeaderInitializationWork &Work;
+  const BinaryImage *Mapped = nullptr;
+  std::map<va_t, const Import *> ImportSlots;
   size_t Remaining = limits::kMaxPEHeaderInitializationWork;
   uint64_t HeaderPages;
   std::vector<LoaderRange> Writes, Relocations;
@@ -39,6 +46,8 @@ class HeaderInitialization {
 
   bool charge(size_t Bytes, size_t Records = 0) {
     if (Bytes > Remaining || Records > Remaining - Bytes) {
+      if (Mapped)
+        Work.Records += Remaining;
       Remaining = 0;
       return false;
     }
@@ -102,7 +111,7 @@ class HeaderInitialization {
     std::optional<llvm::ArrayRef<uint8_t>> Result;
     uint64_t End = 0;
     unsigned Owners = 0;
-    forEachPESection(PE, [&](const PESectionFields &S, uint16_t) {
+    forEachPESection(PE, [&](const PESectionFields &S, uint16_t Index) {
       const uint64_t Size =
           std::min(getPESectionContentSize(S.VirtualSize, S.SizeOfRawData),
                    S.SizeOfRawData);
@@ -111,7 +120,13 @@ class HeaderInitialization {
       ++Owners;
       const uint64_t Offset = RVA - S.VirtualAddress;
       const uint64_t File = uint64_t(S.PointerToRawData) + Offset;
-      if (File <= Bytes.size() && Size - Offset <= Bytes.size() - File) {
+      if (Mapped) {
+        const auto &Data = Mapped->Segments[Index].Data;
+        if (Size > Data.size())
+          return;
+        Result = llvm::ArrayRef(Data).slice(Offset, Size - Offset);
+        End = uint64_t(S.VirtualAddress) + Size;
+      } else if (File <= Bytes.size() && Size - Offset <= Bytes.size() - File) {
         Result = Bytes.slice(File, Size - Offset);
         End = uint64_t(S.VirtualAddress) + Size;
       }
@@ -127,6 +142,24 @@ class HeaderInitialization {
         ++Intersections;
     });
     return Intersections == 1 ? Result : std::nullopt;
+  }
+
+  std::optional<llvm::StringRef> importName(uint32_t RVA, unsigned Prefix) {
+    const auto Bytes = span(RVA);
+    if (!Bytes || Prefix >= Bytes->size() || !charge(Prefix))
+      return std::nullopt;
+    for (size_t I = Prefix; I < Bytes->size(); ++I) {
+      if (!charge(1))
+        return std::nullopt;
+      if (!(*Bytes)[I]) {
+        if (I == Prefix)
+          return std::nullopt;
+        protect({RVA, uint64_t(RVA) + I + 1});
+        return llvm::StringRef(
+            reinterpret_cast<const char *>(Bytes->data() + Prefix), I - Prefix);
+      }
+    }
+    return std::nullopt;
   }
 
   bool imports(const data_directory &D) {
@@ -154,6 +187,19 @@ class HeaderInitialization {
       auto Destination = span(IAT);
       if (!Source || !Destination)
         return false;
+      std::optional<llvm::StringRef> Module;
+      if (Mapped) {
+        Module = importName(readLE<uint32_t>(Descriptor + 12), 0);
+        // A dependency's DLL initialization precedes the EXE entry. An
+        // application DLL can already have written ordinary image storage.
+        if (!Module || Module->equals_insensitive("ucrtbased.dll") ||
+            !(Module->equals_insensitive("kernel32.dll") ||
+              Module->equals_insensitive("vcruntime140.dll") ||
+              isUCRTStdioProvider(*Module) || isUCRTRuntimeProvider(*Module) ||
+              isUCRTMathProvider(*Module) || isUCRTLocaleProvider(*Module) ||
+              isUCRTHeapProvider(*Module)))
+          return false;
+      }
       bool Terminated = false;
       for (uint64_t At = 0; At + Width <= Source->size(); At += Width) {
         if (!charge(Width, 1) || At + Width > Destination->size())
@@ -168,6 +214,17 @@ class HeaderInitialization {
         if (!Value) {
           Terminated = true;
           break;
+        }
+        if (Mapped) {
+          const auto It = ImportSlots.find(Mapped->Base + DestinationRVA);
+          if (It == ImportSlots.end() ||
+              !Module->equals_insensitive(It->second->Module) ||
+              !detail::validImportNameBits(Value))
+            return false;
+          const auto Name = importName(uint32_t(Value), sizeof(uint16_t));
+          if (!Name || *Name != It->second->Name)
+            return false;
+          ImportSlots.erase(It);
         }
         Writes.push_back({DestinationRVA, DestinationRVA + Width});
       }
@@ -315,6 +372,74 @@ public:
       : Bytes(Bytes), PE(PE), Work(Work),
         HeaderPages(llvm::alignTo(uint64_t(getPESizeOfHeaders(PE)), 4096)) {}
 
+  bool processEntry(const BinaryImage &Image, size_t Available,
+                    std::vector<std::pair<va_t, va_t>> &Out) {
+    Mapped = &Image;
+    Remaining = std::min(Remaining, Available);
+    if (!charge(0, Image.Imports.size()))
+      return false;
+    for (const auto &Imported : Image.Imports)
+      if (Imported.IsDelayImport ||
+          !ImportSlots.emplace(Imported.IATAddr, &Imported).second)
+        return false;
+    bool Valid = true;
+    forEachPESection(PE, [&](const PESectionFields &S, uint16_t I) {
+      if (!Valid || !charge(0, 1)) {
+        Valid = false;
+        return;
+      }
+      const auto &Segment = Image.Segments[I];
+      const auto &Section = Image.Sections[I];
+      const uint64_t Content =
+          getPESectionContentSize(S.VirtualSize, S.SizeOfRawData);
+      const uint64_t FileBytes = std::min<uint64_t>(S.SizeOfRawData, Content);
+      const auto Matches = [&](const auto &Region) {
+        return Region.VA == Image.Base + S.VirtualAddress &&
+               Region.Size == Content && Region.FileOff == S.PointerToRawData &&
+               Region.FileSz == S.SizeOfRawData &&
+               Region.Flags == coffFlagsToNd(S.Characteristics);
+      };
+      Valid = Matches(Segment) && Matches(Section) &&
+              Section.Type == S.Characteristics && !Section.IsImageHeader &&
+              !Segment.ReadOnlyAfterRelocations &&
+              S.VirtualAddress <= getPESizeOfImage(PE) &&
+              Content <= getPESizeOfImage(PE) - S.VirtualAddress &&
+              (!Content || S.VirtualAddress >= HeaderPages) &&
+              FileBytes <= Segment.Data.size();
+      if (!Valid)
+        return;
+      const auto Source = llvm::ArrayRef(Segment.Data).take_front(FileBytes);
+      if (!Image.Raw.empty()) {
+        Valid = rangeInBounds(S.PointerToRawData, S.SizeOfRawData,
+                              Image.Raw.size()) &&
+                charge(FileBytes) &&
+                Source == llvm::ArrayRef(Image.Raw).slice(S.PointerToRawData,
+                                                          FileBytes);
+      }
+      if (Valid &&
+          (!Section.Data.empty() || Image.LoadOnlyFunctionEntries.empty()))
+        Valid = FileBytes <= Section.Data.size() && charge(FileBytes) &&
+                Source == llvm::ArrayRef(Section.Data).take_front(FileBytes);
+    });
+    if (!Valid || !check() || !ImportSlots.empty() ||
+        !charge(0, Writes.size() + Relocations.size()))
+      return false;
+    // Both inventories have already been sorted by checkWrites. A byte
+    // touched by either one has no ordinary initial scalar value.
+    auto A = Writes.begin(), B = Relocations.begin();
+    while (A != Writes.end() || B != Relocations.end()) {
+      const auto R =
+          B == Relocations.end() || (A != Writes.end() && A->Begin <= B->Begin)
+              ? *A++
+              : *B++;
+      if (!Out.empty() && R.Begin <= Out.back().second)
+        Out.back().second = std::max(Out.back().second, R.End);
+      else
+        Out.emplace_back(R.Begin, R.End);
+    }
+    return true;
+  }
+
   bool check() {
     if (!charge(getPESizeOfHeaders(PE), size_t(PE.NumSections) + 1))
       return false;
@@ -371,5 +496,41 @@ bool hasBoundedPEHeaderInitialization(llvm::ArrayRef<uint8_t> Bytes,
                                       const PEHeaderPtrs &PE,
                                       PEHeaderInitializationWork &Work) {
   return HeaderInitialization(Bytes, PE, Work).check();
+}
+
+std::optional<PE32ProcessEntryData>
+PE32ProcessEntryData::open(const BinaryImage &Image, size_t &Work,
+                           size_t Limit) {
+  if (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
+      Image.Format != BinaryFormat::COFF || Image.IsRelocatable ||
+      Image.Sections.empty() || Image.Segments.size() != Image.Sections.size())
+    return std::nullopt;
+  const auto Header = llvm::ArrayRef(Image.Segments.back().Data);
+  const size_t Available = Limit - std::min(Work, Limit);
+  if (Header.size() >= Available) {
+    Work = Limit;
+    return std::nullopt;
+  }
+  Work += Header.size() + 1;
+  if (!hasCheckedPEHeaderMapping(Image, Image.Sections.size() - 1))
+    return std::nullopt;
+  auto PE =
+      locatePEHeaders(const_cast<uint8_t *>(Header.data()), Header.size());
+  if (!PE.valid() || PE.Is64 ||
+      PE.FileHeader->Machine != IMAGE_FILE_MACHINE_I386 ||
+      !(PE.FileHeader->Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) ||
+      (PE.FileHeader->Characteristics & IMAGE_FILE_DLL) ||
+      (getPE32OptionalHeader(PE)->Subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI &&
+       getPE32OptionalHeader(PE)->Subsystem != IMAGE_SUBSYSTEM_WINDOWS_GUI) ||
+      !getPEAddressOfEntryPoint(PE) ||
+      Image.Entry != Image.Base + getPEAddressOfEntryPoint(PE) ||
+      !Image.isCodeAddress(Image.Entry))
+    return std::nullopt;
+  PE32ProcessEntryData Result(Image);
+  PEHeaderInitializationWork Cost;
+  const bool Valid = HeaderInitialization(Header, PE, Cost)
+                         .processEntry(Image, Limit - Work, Result.Writes);
+  Work += Cost.Bytes + Cost.Records;
+  return Valid ? std::optional(std::move(Result)) : std::nullopt;
 }
 } // namespace neverd::coff_loader
