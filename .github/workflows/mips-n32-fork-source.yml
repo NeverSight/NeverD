@@ -1,11 +1,11 @@
-name: LLVM fork MIPS16 dynamic TLS source tests
+name: Verify MIPS code generation with the selected subtargets
 on:
   push:
-    branches: [codex/verify-mips16-dynamic-tls]
+    branches: [codex/verify-mips-selected-subtargets]
 permissions:
   contents: read
 env:
-  LLVM_REVISION: 57b005c9e6d71aaa757007f17d2c079dae269838
+  LLVM_REVISION: 65dfb048a7a42ff153d13800f8ce8448113b4a2a
 jobs:
   test:
     strategy:
