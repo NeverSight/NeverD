@@ -10,6 +10,7 @@
 #include "RegistrationCRTFrame.h"
 #include "RegistrationCallFault.h"
 #include "RegistrationJumpRuntime.h"
+#include "RegistrationOrdinaryGraph.h"
 #include "RegistrationOriginalImage.h"
 #include "RegistrationSEHPrivateCall.h"
 #include "RegistrationSourceCall.h"
@@ -87,6 +88,54 @@ SEHCookieInputs getSEHCookieInputs(const BinaryImage &Image,
   return Inputs;
 }
 
+struct BoundSEHGraph {
+  LowFunc Function;
+  std::vector<RegistrationCalleeStackContract> Stacks;
+  std::vector<RegistrationLocalUnwindContract> Unwinds;
+  std::vector<RegistrationSEHControlContract> Controls;
+};
+
+using BoundSEHGraphs = std::map<va_t, BoundSEHGraph>;
+
+std::optional<BoundSEHGraph> prepareBoundSEHGraph(const BinaryImage &Image,
+                                                  va_t Target, size_t &Work) {
+  Decoder Dec;
+  if (!Dec.init(Image))
+    return std::nullopt;
+  RegistrationCallCalleeIndex Index(Image, &Work);
+  // The invocation solver derives EH3 searches and unwinds from the physical
+  // roots with the actual incoming words. EH4 also checks its shared entry.
+  auto Function = registration_abi::buildPhysicalRegistrationGraph(
+      Image, Dec, Target, Index, [](const LowFunc &Body) {
+        const auto &Metadata = *Body.ExceptionMetadata;
+        return Metadata.Personality == ExceptionPersonality::ExceptHandler3 &&
+               Metadata.ParseStatus == ExceptionParseStatus::Complete &&
+               Metadata.CodeRange.Begin == Body.Entry && !Metadata.Cxx &&
+               !Metadata.Registration->RealignedFrame;
+      });
+  if (!Function.hasCompleteLiftCoverage() ||
+      !registration_abi::chargeDecodedCallee(Work, Function))
+    return std::nullopt;
+  for (const auto &Block : Function.Blocks)
+    for (const auto &Insn : Block.InstructionBoundaries) {
+      if (!registration_abi::chargeCalleeWork(Work, 1) ||
+          !registration_abi::hasImmutableCalleeInstruction(Image, Insn, Dec))
+        return std::nullopt;
+      if (Insn.Control == LowInstructionControl::Return) {
+        const auto Byte = readImmutableCodeBytes(Image, Insn.Address, 1);
+        if (!Byte || (*Byte)[0] != 0xc3 || Insn.Size != 1)
+          return std::nullopt;
+      }
+    }
+  auto Stacks = Index.stackContracts(Function);
+  auto Unwinds = Index.localUnwindContracts(Function);
+  auto Controls = Index.sehControlContracts(Function);
+  if (!Stacks || !Unwinds || !Controls)
+    return std::nullopt;
+  return BoundSEHGraph{std::move(Function), std::move(*Stacks),
+                       std::move(*Unwinds), std::move(*Controls)};
+}
+
 std::optional<BoundCalleeEffect>
 proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
                         const LowOp &Op, const FrameState &Parent, size_t &Work,
@@ -96,7 +145,8 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
                         std::optional<uint32_t> CallerRelease = std::nullopt,
                         bool *NeedsCompactBorrow = nullptr,
                         const std::set<va_t> *LiveRuntimeSlots = nullptr,
-                        bool SearchEnclosing = false) {
+                        bool SearchEnclosing = false,
+                        BoundSEHGraphs *Graphs = nullptr) {
   if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 || !Op.Inputs[0].isConst() ||
       Op.Inputs[0].Size != 4 || Op.Seq < 0 ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
@@ -219,34 +269,26 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
       return std::nullopt;
     return Invocation;
   };
-  Decoder Dec;
-  if (!Dec.init(Image))
-    return std::nullopt;
-  RegistrationCallCalleeIndex Index(Image, &Inputs.Work);
-  CFGBuilder Builder;
-  Builder.setRegistrationCalleeIndex(&Index);
-  const auto Function =
-      Builder.buildIntegerFrameProof(Image, Dec, Target, "bound-seh-callee");
-  if (!Function.hasCompleteLiftCoverage() ||
-      !registration_abi::chargeDecodedCallee(Inputs.Work, Function))
-    return std::nullopt;
-  for (const auto &Block : Function.Blocks)
-    for (const auto &Insn : Block.InstructionBoundaries) {
-      if (!registration_abi::chargeCalleeWork(Inputs.Work, 1) ||
-          !registration_abi::hasImmutableCalleeInstruction(Image, Insn, Dec))
-        return std::nullopt;
-      if (Insn.Control == LowInstructionControl::Return) {
-        const auto Byte = readImmutableCodeBytes(Image, Insn.Address, 1);
-        if (!Byte || (*Byte)[0] != 0xc3 || Insn.Size != 1)
-          return std::nullopt;
-      }
-    }
+  std::optional<BoundSEHGraph> LocalGraph;
+  const BoundSEHGraph *Graph = nullptr;
+  if (Graphs && EH->Personality == ExceptionPersonality::ExceptHandler3) {
+    if (!registration_abi::chargeCalleeWork(Inputs.Work,
+                                            1 + std::bit_width(Graphs->size())))
+      return std::nullopt;
+    if (auto It = Graphs->find(Target); It != Graphs->end())
+      Graph = &It->second;
+  } else
+    Graphs = nullptr;
+  if (!Graph) {
+    LocalGraph = prepareBoundSEHGraph(Image, Target, Inputs.Work);
+    if (!LocalGraph)
+      return std::nullopt;
+    Graph = &*LocalGraph;
+    if (Graphs && Graphs->size() < limits::kMaxRegistrationEHRecords)
+      Graph = &Graphs->emplace(Target, std::move(*LocalGraph)).first->second;
+  }
+  const auto &Function = Graph->Function;
   if (OriginalImage && !OriginalImage->recordCode(Function, Inputs.Work))
-    return std::nullopt;
-  const auto Stacks = Index.stackContracts(Function);
-  const auto Unwinds = Index.localUnwindContracts(Function);
-  const auto Controls = Index.sehControlContracts(Function);
-  if (!Stacks || !Unwinds || !Controls)
     return std::nullopt;
   SEHPrivateCallProof PrivateCalls(Image, Function);
   SEHJumpRuntime Jumps;
@@ -285,7 +327,7 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
         !LiveRuntimeSlots->empty() &&
         std::includes(LiveRuntimeSlots->begin(), LiveRuntimeSlots->end(),
                       Jumps.ImportSlots.begin(), Jumps.ImportSlots.end());
-    for (const auto &Unwind : *Unwinds) {
+    for (const auto &Unwind : Graph->Unwinds) {
       if (!Inputs.EntryJumpBindingsIntact)
         break;
       if (!registration_abi::chargeCalleeWork(Inputs.Work, SlotLookupWork))
@@ -332,9 +374,10 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
   if (!registration_abi::chargeCalleeWork(Inputs.Work, Shared.WorkUsed))
     return std::nullopt;
   RegistrationStateSolver Solver(
-      Function, Cookies.CookieVA, Cookies.CheckVA, nullptr, nullptr, &*Stacks,
-      &*Unwinds, &*Controls, &Inputs, nullptr, &Jumps, nullptr, nullptr,
-      nullptr, Shared.Entry ? &*Shared.Entry : nullptr, &Shared.Exits);
+      Function, Cookies.CookieVA, Cookies.CheckVA, nullptr, nullptr,
+      &Graph->Stacks, &Graph->Unwinds, &Graph->Controls, &Inputs, nullptr,
+      &Jumps, nullptr, nullptr, nullptr,
+      Shared.Entry ? &*Shared.Entry : nullptr, &Shared.Exits);
   const auto States = Solver.run();
   if (!registration_abi::chargeCalleeWork(Inputs.Work, Solver.workUsed()))
     return std::nullopt;
@@ -451,17 +494,18 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
   }
   return Effect;
 }
-} // namespace
-
-std::optional<BoundCalleeEffect> proveBoundSEHCallee(
-    const BinaryImage &Image, const LowOp &Op, const FrameState &Parent,
-    size_t &Work, const std::map<int32_t, SEHJumpCapture> *Captures,
-    const std::set<int32_t> *Initialized,
-    const std::set<va_t> *LiveRuntimeSlots, bool SearchEnclosing) {
+std::optional<BoundCalleeEffect>
+proveBoundSEHCalleeInGraph(const BinaryImage &Image, const LowOp &Op,
+                           const FrameState &Parent, size_t &Work,
+                           const std::map<int32_t, SEHJumpCapture> *Captures,
+                           const std::set<int32_t> *Initialized,
+                           const std::set<va_t> *LiveRuntimeSlots,
+                           bool SearchEnclosing, BoundSEHGraphs *Graphs) {
   bool NeedsCompactBorrow = false;
   auto Effect = proveBoundSEHCalleeImpl(
       Image, Image, Op, Parent, Work, Captures, Initialized, nullptr,
-      std::nullopt, &NeedsCompactBorrow, LiveRuntimeSlots, SearchEnclosing);
+      std::nullopt, &NeedsCompactBorrow, LiveRuntimeSlots, SearchEnclosing,
+      Graphs);
   if (Effect || !NeedsCompactBorrow)
     return Effect;
   // Retry only when the ordinary frame is missing a particular borrow that
@@ -472,7 +516,18 @@ std::optional<BoundCalleeEffect> proveBoundSEHCallee(
     return std::nullopt;
   return proveBoundSEHCalleeImpl(Image, Image, Op, Parent, Work, Captures,
                                  Initialized, nullptr, Release, nullptr,
-                                 LiveRuntimeSlots, SearchEnclosing);
+                                 LiveRuntimeSlots, SearchEnclosing, Graphs);
+}
+} // namespace
+
+std::optional<BoundCalleeEffect> proveBoundSEHCallee(
+    const BinaryImage &Image, const LowOp &Op, const FrameState &Parent,
+    size_t &Work, const std::map<int32_t, SEHJumpCapture> *Captures,
+    const std::set<int32_t> *Initialized,
+    const std::set<va_t> *LiveRuntimeSlots, bool SearchEnclosing) {
+  return proveBoundSEHCalleeInGraph(Image, Op, Parent, Work, Captures,
+                                    Initialized, LiveRuntimeSlots,
+                                    SearchEnclosing, nullptr);
 }
 
 namespace {
@@ -641,13 +696,17 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
   auto RestoreDepth = llvm::scope_exit([&] { --Depth; });
   SEHJumpRuntime Jumps;
   Jumps.StdioReturn = std::move(StdioReturn);
+  // Only immutable code and image contracts are shared for this solver.
+  // Each invocation runs with its own frame, captures and live IAT bindings.
+  BoundSEHGraphs Graphs;
   BoundCalleeProver Prove =
       [&](const LowOp &Op, const FrameState &State, size_t &Work,
           const std::map<int32_t, SEHJumpCapture> &Captures) {
         // General bound helpers still require complete value cells. The
         // runtime argument byte inventory supplies no helper-borrow authority.
-        return proveBoundSEHCallee(Image, Op, State, Work, &Captures, nullptr,
-                                   &Jumps.ImportSlots, true);
+        return proveBoundSEHCalleeInGraph(Image, Op, State, Work, &Captures,
+                                          nullptr, &Jumps.ImportSlots, true,
+                                          &Graphs);
       };
   SEHPrivateCallProof PrivateCalls(Image, Function);
   Jumps.OpaqueStack = [&](const LowOp &Op, size_t &Work) {
