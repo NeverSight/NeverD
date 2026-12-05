@@ -756,9 +756,12 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   const auto InsideGoFunction = [&](va_t Addr) {
     return goInsideRecordedFunction(Img, Addr);
   };
-  std::erase_if(Entries, [&](va_t Addr) {
-    return !IsEntryCandidate(Addr) || InsideGoFunction(Addr);
-  });
+  if (Img.Arch != Arch::AArch64 || Img.ExceptionMetadata.GoModule)
+    // ARM64 reaches this point with structurally admitted entries from every
+    // source. A Go image still needs the additional function ownership check.
+    std::erase_if(Entries, [&](va_t Addr) {
+      return !IsEntryCandidate(Addr) || InsideGoFunction(Addr);
+    });
   // The named sources submitted to Results already passed structural
   // admission on this image. The Go ownership rule also applies to them.
   llvm::erase_if(Results,
