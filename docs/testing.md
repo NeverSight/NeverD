@@ -22092,7 +22092,10 @@ contract. Far returns, unknown stack restoration, malformed metadata, writable
 code, changed frame registers and nested calls that only have a pop summary
 refuse. This regression does not certify the helper's object-memory effects.
 The PE32 stdio tests cover the direct and veneer calls for the one-DWORD
-stream lookup and six-DWORD formatted output. They check the original xcpt4
+stream lookup and six-DWORD formatted output. The registration-state tests
+follow all three standard-stream indices with a second import call. They
+also cover a conflicting stack value, an unproved index and a modified IAT.
+The image tests check the original xcpt4
 imports, caller cleanup and refusals for a changed provider, delayed binding
 or conflicting slot.
 

@@ -13,6 +13,29 @@
 
 namespace neverd::registration_state {
 
+bool RegistrationStateSolver::preservesStandardStreamBindings(
+    const Domain &State, const BlockFacts &Facts, const LowBlock &Block,
+    const LowInstructionBoundary &Boundary, const LowOp &Call,
+    const RegistrationCalleeStackContract &Stack) {
+  if (KnownCxx || !State.Frame.ImportBindingsIntact ||
+      !Call.Inputs[0].isConst() || !JumpRuntime ||
+      !JumpRuntime->StandardStreamIndex)
+    return false;
+  // The validated stack contract names either the IAT or its single veneer.
+  const va_t Slot =
+      Stack.Indirect ? Stack.Target : Stack.RequiredImports.front();
+  const auto Index =
+      JumpRuntime->StandardStreamIndex(Block, Call, Slot, WorkUsed);
+  if (!Index)
+    return false;
+  const auto SP = privateCallerWordOffset(State, Facts, Boundary, Call,
+                                          size_t(&Call - Block.Ops.data()));
+  return SP &&
+         charge(
+             State.Frame.memoryAccessWork(FrameValue::frame(*SP), 4, false)) &&
+         State.Frame.load(*SP, 4) == FrameValue::constant(*Index);
+}
+
 std::optional<FrameValue> RegistrationStateSolver::transferControlFP(
     const Domain &Before, Domain &After, const LowOp &Op,
     const BlockFacts &Facts, std::optional<Domain> &CallException) {

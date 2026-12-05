@@ -23258,6 +23258,9 @@ and jump/local-unwind contracts retain their distinct provider sets.
 PE32 also uses the UCRT stdio provider set for the caller-cleanup convention
 of `__acrt_iob_func` and `__stdio_common_vfprintf`. Proving a stream, a format
 string or the effects of output requires the arguments at the call.
+On ordinary return from a UCRT standard-stream lookup, PE32 registration
+analysis preserves live import bindings when the index pushed by the physical
+call site matches the complete private DWORD at ESP and selects stream 0–2.
 PE32 callers also remove their arguments after a returning `malloc`, `calloc`,
 `realloc` or `free` from the legacy CRT or the UCRT heap provider. Allocation
 callbacks and changes to heap storage require their own call-site evidence.

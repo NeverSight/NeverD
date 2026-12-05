@@ -313,25 +313,36 @@ bool RegistrationStateSolver::validImageRanges(
   return true;
 }
 
-bool RegistrationStateSolver::hasReadableCallerWord(
+std::optional<int32_t> RegistrationStateSolver::privateCallerWordOffset(
     const Domain &State, const BlockFacts &Facts,
     const LowInstructionBoundary &Boundary, const LowOp &Call, size_t OpIndex) {
   if (State.Unknown || Facts.Invalid || !State.Parent || State.Callback ||
       State.Frame.CallbackEntry || !State.Installed || State.Uninstalled ||
       Chain.RealignedFrame || !Call.Inputs[0].isConst() ||
-      Boundary.Immediate != Call.Inputs[0].Offset ||
       OpIndex < Boundary.FirstOp ||
       OpIndex - Boundary.FirstOp >= Boundary.OpCount)
-    return false;
+    return std::nullopt;
   const auto &SP =
       State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride];
   if (!SP.Offset || *SP.Offset > -4 || SP != FrameValue::frame(*SP.Offset) ||
       !charge(4 + CxxCookieConditions.size()) ||
       !frameObjectIsDisjointFromAdministration(*SP.Offset,
                                                int64_t(*SP.Offset) + 4))
+    return std::nullopt;
+  return SP.Offset;
+}
+
+bool RegistrationStateSolver::hasReadableCallerWord(
+    const Domain &State, const BlockFacts &Facts,
+    const LowInstructionBoundary &Boundary, const LowOp &Call, size_t OpIndex) {
+  if (Boundary.Immediate != Call.Inputs[0].Offset)
+    return false;
+  const auto SP =
+      privateCallerWordOffset(State, Facts, Boundary, Call, OpIndex);
+  if (!SP)
     return false;
   for (int32_t I = 0; I != 4; ++I)
-    if (!State.InitializedFrameBytes.count(*SP.Offset + I))
+    if (!State.InitializedFrameBytes.count(*SP + I))
       return false;
   return true;
 }

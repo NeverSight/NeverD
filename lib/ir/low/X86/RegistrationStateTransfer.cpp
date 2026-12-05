@@ -788,6 +788,9 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
           PreserveImportBindings =
               Stack.PreservesImportBindings ||
               (Stack.PreservesImportBindingsWithCallerWord && WordBound);
+          if (ImportedCall && !PreserveImportBindings)
+            PreserveImportBindings = preservesStandardStreamBindings(
+                After, Facts, Block, Boundary->second.second, Op, Stack);
         }
         // A real call may explicitly restore its caller's ESP even after a
         // previous operation invalidated its nested import bindings.

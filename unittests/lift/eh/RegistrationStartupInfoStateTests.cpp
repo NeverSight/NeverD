@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -243,6 +244,42 @@ TEST(RegistrationCRTCall, CheckedControlFPKeepsTheNextImportBound) {
                                      &Runtime);
       EXPECT_EQ(Solver.run().Complete, !OverwriteImport);
     }
+  }
+}
+
+TEST(RegistrationCRTCall, StandardStreamRequiresItsLiveArgumentAndImport) {
+  struct Case {
+    uint32_t Word;
+    std::optional<uint32_t> Pushed;
+    bool OverwriteImport;
+    bool Complete;
+  };
+  for (const auto &C :
+       {Case{0, 0, false, true}, Case{1, 1, false, true},
+        Case{2, 2, false, true}, Case{1, 2, false, false},
+        Case{3, std::nullopt, false, false}, Case{1, 1, true, false}}) {
+    SCOPED_TRACE(::testing::Message() << C.Word << ' ' << C.OverwriteImport);
+    auto F = makeStartupFrame(0);
+    auto &Setup = F.Blocks[1];
+    Setup.Ops.back().Inputs[1] = NdVar::cst(C.Word, 4);
+    F.Blocks[2].InstructionBoundaries.front().Immediate.reset();
+    if (C.OverwriteImport) {
+      emitOp(Setup, 0x1086, NdOp::STORE, {},
+             {NdVar::cst(0x4203, 4), NdVar::cst(0, 1)});
+      ++Setup.InstructionBoundaries.back().OpCount;
+    }
+    F.Blocks[3].Ops.front().Inputs[1] = NdVar::cst(16, 4);
+    appendImportedStackStore(F);
+    const std::vector<RegistrationCalleeStackContract> Stacks = {
+        {0x4200, 0, true}, {0x4300, 4, true}};
+    SEHJumpRuntime Runtime;
+    Runtime.StandardStreamIndex = [&](const LowBlock &, const LowOp &Op,
+                                      va_t Slot, size_t &) {
+      return Op.Addr == 0x1100 && Slot == 0x4200 ? C.Pushed : std::nullopt;
+    };
+    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
+                                   nullptr, nullptr, nullptr, &Runtime);
+    EXPECT_EQ(Solver.run().Complete, C.Complete);
   }
 }
 

@@ -496,6 +496,14 @@ private:
   bool validImageRanges(llvm::ArrayRef<ExceptionAddressRange> Ranges);
   /// Source object borrows and runtime construction cannot own registration,
   /// saved-stack, exception-pointer, realigned-anchor or cookie storage.
+  std::optional<int32_t>
+  privateCallerWordOffset(const Domain &State, const BlockFacts &Facts,
+                          const LowInstructionBoundary &Boundary,
+                          const LowOp &Call, size_t OpIndex);
+  bool preservesStandardStreamBindings(
+      const Domain &State, const BlockFacts &Facts, const LowBlock &Block,
+      const LowInstructionBoundary &Boundary, const LowOp &Call,
+      const RegistrationCalleeStackContract &Stack);
   bool hasReadableCallerWord(const Domain &State, const BlockFacts &Facts,
                              const LowInstructionBoundary &Boundary,
                              const LowOp &Call, size_t OpIndex);

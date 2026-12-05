@@ -20,6 +20,7 @@
 
 namespace neverd {
 struct BinaryImage;
+struct LowBlock;
 struct LowFunc;
 struct RegistrationChainInfo;
 
@@ -67,6 +68,9 @@ struct SEHJumpRuntime {
   std::function<bool(va_t, uint16_t, bool, size_t &)> ImageMemory;
   /// Physical returning ESP of a direct call with unavailable import bindings.
   std::function<std::optional<uint32_t>(const LowOp &, size_t &)> OpaqueStack;
+  std::function<std::optional<uint32_t>(const LowBlock &, const LowOp &, va_t,
+                                        size_t &)>
+      StandardStreamIndex;
 };
 
 /// EH3 initializes ten DWORDs; EH4 also saves its cookie address at offset 40.

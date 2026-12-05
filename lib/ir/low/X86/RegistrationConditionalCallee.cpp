@@ -29,6 +29,81 @@
 namespace neverd::registration_state {
 
 namespace {
+SEHJumpRuntime registrationJumpRuntime(const BinaryImage &Image,
+                                       const LowFunc &Function,
+                                       SEHPrivateCallProof &PrivateCalls) {
+  SEHJumpRuntime Jumps;
+  Jumps.OpaqueStack = [&PrivateCalls](const LowOp &Op, size_t &Work) {
+    return PrivateCalls.opaqueStackPop(Op, Work);
+  };
+  bool HasInterlocked = false, HasSleep = false;
+  llvm::SmallVector<va_t, 1> StreamSlots;
+  for (const auto &Imported : Image.Imports) {
+    const bool Atomic = registration_abi::isCheckedRegistrationInterlockedSlot(
+        Image, Imported.IATAddr);
+    const bool Sleep = registration_abi::isCheckedRegistrationSleepSlot(
+        Image, Imported.IATAddr);
+    if (Imported.Name == "__acrt_iob_func")
+      StreamSlots.push_back(Imported.IATAddr);
+    HasInterlocked |= Atomic;
+    HasSleep |= Sleep;
+    if (checkedJumpRuntime(Image, Imported.IATAddr, true) ||
+        isCheckedControlFPSlot(Image, Imported.IATAddr) ||
+        registration_abi::isCheckedRegistrationStartupInfoSlot(
+            Image, Imported.IATAddr) ||
+        registration_abi::isCheckedRegistrationHeapTerminationSlot(
+            Image, Imported.IATAddr) ||
+        Atomic || Sleep ||
+        registration_abi::isCheckedRegistrationRaiseSlot(Image,
+                                                         Imported.IATAddr))
+      Jumps.ImportSlots.insert(Imported.IATAddr);
+  }
+  if (!StreamSlots.empty())
+    Jumps.StandardStreamIndex = [&Image, Slots = std::move(StreamSlots)](
+                                    const LowBlock &Block, const LowOp &Op,
+                                    va_t Slot,
+                                    size_t &Used) -> std::optional<uint32_t> {
+      if (!registration_abi::chargeCalleeWork(Used, Slots.size()) ||
+          std::find(Slots.begin(), Slots.end(), Slot) == Slots.end())
+        return std::nullopt;
+      return checkedCRTStreamIndex(Image, Block, Op, Slot, Used);
+    };
+  Jumps.Resume = [&Image, &Function](const LowOp &Resume, size_t &Used) {
+    const auto Binding = checkedJumpRuntimeCall(Image, Function, Resume, Used);
+    return Binding && Binding->Routine == JumpRuntimeBinding::Kind::Resume;
+  };
+  Jumps.Raise = [&](const LowOp &Raise, const FrameState &State, size_t &Used) {
+    return registration_abi::hasClosedRegistrationRaise(Image, Raise, State) &&
+           registration_abi::chargeCalleeWork(Used, 10);
+  };
+  Jumps.ControlFP = [&](const LowOp &Op, size_t &Used) {
+    return isCheckedControlFPCall(Image, Op, Used);
+  };
+  Jumps.StartupInfo = [&](const LowOp &Op, size_t &Used) {
+    return registration_abi::isCheckedRegistrationStartupInfoCall(Image, Op,
+                                                                  Used);
+  };
+  Jumps.HeapTermination = [&](const LowOp &Op, size_t &Work) {
+    return registration_abi::isCheckedRegistrationHeapTerminationCall(Image, Op,
+                                                                      Work);
+  };
+  if (HasInterlocked)
+    Jumps.Interlocked = [&](const LowOp &Op, size_t &Work) {
+      return registration_abi::isCheckedRegistrationInterlockedCall(Image, Op,
+                                                                    Work);
+    };
+  if (HasSleep)
+    Jumps.Sleep = [&](const LowOp &Op, size_t &Work) {
+      return registration_abi::isCheckedRegistrationSleepCall(Image, Op, Work);
+    };
+  Jumps.ImageMemory = [&](va_t Address, uint16_t Width, bool Write,
+                          size_t &Used) {
+    return registration_abi::hasSEHCallbackImageMemory(Image, Address, Width,
+                                                       Write, Used);
+  };
+  return Jumps;
+}
+
 struct SEH4EntryCalls {
   std::optional<coff_loader::X86SEH4PrologueCall> Entry;
   std::vector<coff_loader::X86SEH4EpilogueCall> Exits;
@@ -264,62 +339,7 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
   if (!Stacks || !Unwinds || !Controls)
     return std::nullopt;
   SEHPrivateCallProof PrivateCalls(Image, Function);
-  SEHJumpRuntime Jumps;
-  Jumps.OpaqueStack = [&](const LowOp &Op, size_t &Work) {
-    return PrivateCalls.opaqueStackPop(Op, Work);
-  };
-  bool HasInterlocked = false, HasSleep = false;
-  for (const auto &Imported : Image.Imports) {
-    const bool Atomic = registration_abi::isCheckedRegistrationInterlockedSlot(
-        Image, Imported.IATAddr);
-    const bool Sleep = registration_abi::isCheckedRegistrationSleepSlot(
-        Image, Imported.IATAddr);
-    HasInterlocked |= Atomic;
-    HasSleep |= Sleep;
-    if (checkedJumpRuntime(Image, Imported.IATAddr, true) ||
-        isCheckedControlFPSlot(Image, Imported.IATAddr) ||
-        registration_abi::isCheckedRegistrationStartupInfoSlot(
-            Image, Imported.IATAddr) ||
-        registration_abi::isCheckedRegistrationHeapTerminationSlot(
-            Image, Imported.IATAddr) ||
-        Atomic || Sleep ||
-        registration_abi::isCheckedRegistrationRaiseSlot(Image,
-                                                         Imported.IATAddr))
-      Jumps.ImportSlots.insert(Imported.IATAddr);
-  }
-  Jumps.Resume = [&](const LowOp &Resume, size_t &Used) {
-    const auto Binding = checkedJumpRuntimeCall(Image, Function, Resume, Used);
-    return Binding && Binding->Routine == JumpRuntimeBinding::Kind::Resume;
-  };
-  Jumps.Raise = [&](const LowOp &Raise, const FrameState &State, size_t &Used) {
-    return registration_abi::hasClosedRegistrationRaise(Image, Raise, State) &&
-           registration_abi::chargeCalleeWork(Used, 10);
-  };
-  Jumps.ControlFP = [&](const LowOp &Op, size_t &Used) {
-    return isCheckedControlFPCall(Image, Op, Used);
-  };
-  Jumps.StartupInfo = [&](const LowOp &Op, size_t &Used) {
-    return registration_abi::isCheckedRegistrationStartupInfoCall(Image, Op,
-                                                                  Used);
-  };
-  Jumps.HeapTermination = [&](const LowOp &Op, size_t &Work) {
-    return registration_abi::isCheckedRegistrationHeapTerminationCall(Image, Op,
-                                                                      Work);
-  };
-  if (HasInterlocked)
-    Jumps.Interlocked = [&](const LowOp &Op, size_t &Work) {
-      return registration_abi::isCheckedRegistrationInterlockedCall(Image, Op,
-                                                                    Work);
-    };
-  if (HasSleep)
-    Jumps.Sleep = [&](const LowOp &Op, size_t &Work) {
-      return registration_abi::isCheckedRegistrationSleepCall(Image, Op, Work);
-    };
-  Jumps.ImageMemory = [&](va_t Address, uint16_t Width, bool Write,
-                          size_t &Used) {
-    return registration_abi::hasSEHCallbackImageMemory(Image, Address, Width,
-                                                       Write, Used);
-  };
+  auto Jumps = registrationJumpRuntime(Image, Function, PrivateCalls);
   const auto Cookies = getSEHCookieInputs(Image, *EH);
   const SEH4EntryCalls Shared(Image, Function);
   if (!registration_abi::chargeCalleeWork(Inputs.Work, Shared.WorkUsed))
@@ -636,69 +656,14 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
         return proveBoundSEHCallee(Image, Op, State, Work, &Captures);
       };
   SEHPrivateCallProof PrivateCalls(Image, Function);
-  SEHJumpRuntime Jumps;
-  Jumps.OpaqueStack = [&](const LowOp &Op, size_t &Work) {
-    return PrivateCalls.opaqueStackPop(Op, Work);
-  };
+  auto Jumps = registrationJumpRuntime(Image, Function, PrivateCalls);
   if (CheckBoundCalls)
     Jumps.PrivateCall = [&](const LowOp &Op, size_t &Work) {
       return PrivateCalls.preservesFrame(Op, Work);
     };
-  bool HasInterlocked = false, HasSleep = false;
-  for (const auto &Imported : Image.Imports) {
-    const bool Atomic = registration_abi::isCheckedRegistrationInterlockedSlot(
-        Image, Imported.IATAddr);
-    const bool Sleep = registration_abi::isCheckedRegistrationSleepSlot(
-        Image, Imported.IATAddr);
-    HasInterlocked |= Atomic;
-    HasSleep |= Sleep;
-    if (checkedJumpRuntime(Image, Imported.IATAddr, true) ||
-        isCheckedControlFPSlot(Image, Imported.IATAddr) ||
-        registration_abi::isCheckedRegistrationStartupInfoSlot(
-            Image, Imported.IATAddr) ||
-        registration_abi::isCheckedRegistrationHeapTerminationSlot(
-            Image, Imported.IATAddr) ||
-        Atomic || Sleep ||
-        registration_abi::isCheckedRegistrationRaiseSlot(Image,
-                                                         Imported.IATAddr))
-      Jumps.ImportSlots.insert(Imported.IATAddr);
-  }
   Jumps.Capture = [&](const LowOp &Op, const FrameState &State, bool Installed,
                       size_t &Work) {
     return prepareSEHJumpCapture(Image, Function, Op, State, Installed, Work);
-  };
-  Jumps.Resume = [&](const LowOp &Op, size_t &Work) {
-    const auto Binding = checkedJumpRuntimeCall(Image, Function, Op, Work);
-    return Binding && Binding->Routine == JumpRuntimeBinding::Kind::Resume;
-  };
-  Jumps.Raise = [&](const LowOp &Op, const FrameState &State, size_t &Work) {
-    return registration_abi::hasClosedRegistrationRaise(Image, Op, State) &&
-           registration_abi::chargeCalleeWork(Work, 10);
-  };
-  Jumps.ControlFP = [&](const LowOp &Op, size_t &Work) {
-    return isCheckedControlFPCall(Image, Op, Work);
-  };
-  Jumps.StartupInfo = [&](const LowOp &Op, size_t &Work) {
-    return registration_abi::isCheckedRegistrationStartupInfoCall(Image, Op,
-                                                                  Work);
-  };
-  Jumps.HeapTermination = [&](const LowOp &Op, size_t &Work) {
-    return registration_abi::isCheckedRegistrationHeapTerminationCall(Image, Op,
-                                                                      Work);
-  };
-  if (HasInterlocked)
-    Jumps.Interlocked = [&](const LowOp &Op, size_t &Work) {
-      return registration_abi::isCheckedRegistrationInterlockedCall(Image, Op,
-                                                                    Work);
-    };
-  if (HasSleep)
-    Jumps.Sleep = [&](const LowOp &Op, size_t &Work) {
-      return registration_abi::isCheckedRegistrationSleepCall(Image, Op, Work);
-    };
-  Jumps.ImageMemory = [&](va_t Address, uint16_t Width, bool Write,
-                          size_t &Work) {
-    return registration_abi::hasSEHCallbackImageMemory(Image, Address, Width,
-                                                       Write, Work);
   };
   const auto Cookies =
       Function.ExceptionMetadata

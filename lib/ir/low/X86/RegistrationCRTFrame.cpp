@@ -248,6 +248,19 @@ std::optional<uint32_t> pushedScalarArgument(const BinaryImage &Image,
 }
 } // namespace
 
+std::optional<uint32_t> checkedCRTStreamIndex(const BinaryImage &Image,
+                                              const LowBlock &Block,
+                                              const LowOp &Op, va_t Slot,
+                                              size_t &Work) {
+  const auto *Imported = Image.findImportAt(Slot);
+  if (!Imported || Imported->Name != "__acrt_iob_func" ||
+      !registration_abi::checkedRegistrationImportStackPop(Image, Slot) ||
+      checkedCRTCallSlot(Image, Op, Work) != Slot)
+    return std::nullopt;
+  const auto Index = pushedScalarArgument(Image, Block, Op.Addr, false, Work);
+  return Index && *Index < 3 ? Index : std::nullopt;
+}
+
 bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
                                      const LowBlock &Block, const LowOp &Op,
                                      va_t Slot, size_t &Work) {
@@ -255,11 +268,12 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
   if (!Import)
     return false;
   const llvm::StringRef Name = Import->Name;
-  const bool Stream = Name == "__acrt_iob_func";
+  if (Name == "__acrt_iob_func")
+    return checkedCRTStreamIndex(Image, Block, Op, Slot, Work).has_value();
   const bool ExitTable = Name == "_initialize_onexit_table";
   const bool MathHandler = Name == "__setusermatherr" &&
                            coff_loader::isUCRTMathProvider(Import->Module);
-  if ((!Stream && !ExitTable && !MathHandler && Name != "_set_app_type" &&
+  if ((!ExitTable && !MathHandler && Name != "_set_app_type" &&
        Name != "_set_fmode" && Name != "_set_new_mode") ||
       !registration_abi::checkedRegistrationImportStackPop(Image, Slot) ||
       checkedCallSlot(Image, Op, Work, ExitTable || MathHandler) != Slot)
@@ -281,7 +295,7 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
            registration_abi::hasSEHCallbackImageMemory(
                Image, *Address, 3 * sizeof(uint32_t), true, Work);
   }
-  const auto Value = pushedScalarArgument(Image, Block, Op.Addr, !Stream, Work);
+  const auto Value = pushedScalarArgument(Image, Block, Op.Addr, true, Work);
   if (!Value)
     return false;
   if (Name == "_set_fmode")
@@ -289,7 +303,7 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
     return *Value == 0x4000 || *Value == 0x8000 || *Value == 0x10000;
   if (Name == "_set_new_mode")
     return *Value <= 1;
-  // Standard FILE indices and the documented _crt_app_type enumerators.
+  // The documented _crt_app_type enumerators.
   return *Value <= 2;
 }
 

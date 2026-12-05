@@ -865,6 +865,7 @@ TEST(RegistrationCRTFrame, XCPT4PrintfObtainsTheStandardOutputStream) {
         continue;
       const auto Slot = checkedCRTCallSlot(*Image, Op, Work);
       ASSERT_EQ(Slot, 0x4080fcu);
+      EXPECT_EQ(checkedCRTStreamIndex(*Image, Block, Op, *Slot, Work), 1u);
       EXPECT_TRUE(
           hasBindingPreservingCRTArgument(*Image, Block, Op, *Slot, Work));
       LowBlock EntryAtCall;
