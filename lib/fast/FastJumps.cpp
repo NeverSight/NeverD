@@ -761,12 +761,13 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       const va_t At = Shape.Table + I * Shape.EntryBytes;
       std::optional<uint64_t> Target;
       if (Shape.Entries == JumpTableShape::Entry::Address) {
-        // The loader's readers: of an address of a function, and of a case
-        // within one, which only 32-bit PE images give a reader of their
-        // own for.
+        // PE DIR64 entries may name cases inside the current function.
+        // The ordinary code-pointer reader authenticates callable entries.
         size_t Work = 0;
-        if (const std::optional<va_t> Pointer =
-                readImmutableImageCodePointer(Image, At)) {
+        if (Image.Format == BinaryFormat::COFF && Registers.AddressBytes == 8) {
+          Target = readImmutablePE64JumpTableTarget(Image, At);
+        } else if (const std::optional<va_t> Pointer =
+                       readImmutableImageCodePointer(Image, At)) {
           Target = *Pointer;
         } else if (const std::optional<va_t> Case =
                        readImmutablePE32JumpTableTarget(

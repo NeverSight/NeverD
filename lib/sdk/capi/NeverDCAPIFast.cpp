@@ -15,6 +15,7 @@
 #include "neverd/Limits.h"
 #include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/FastDecompile.h"
+#include "neverd/fast/Limits.h"
 
 #include "llvm/Support/Error.h"
 #include "llvm/Support/JSON.h"
@@ -150,26 +151,49 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   }
   if (!S.FastView) {
     auto View = std::make_shared<FastFunctionsView>();
-    const auto Settings = bytecodeOptions(S);
     View->Only = Only;
     View->Revision = S.FunctionListRevision;
     View->Listed = listedFunctions(S);
-    if (llvm::Error Failure =
-            Local ? fast::fastDecompileFunction(S.Img, View->Listed, Entry,
-                                                View->Output, nullptr,
-                                                Settings ? &*Settings : nullptr)
-                  : fast::fastDecompileFunctions(
-                        S.Img, View->Listed, View->Output, nullptr,
-                        Settings ? &*Settings : nullptr)) {
-      S.setError(llvm::toString(std::move(Failure)));
-      return nullptr;
-    }
-    for (size_t I = 0; I < View->Output.Functions.size(); ++I)
-      View->ByEntry.try_emplace(View->Output.Functions[I].Entry, I);
-    View->LineStarts.resize(View->Output.Functions.size());
     S.FastView = std::move(View);
   }
   FastFunctionsView &View = *S.FastView;
+  if (!View.Complete && !View.ByEntry.count(Entry)) {
+    if (!Local && View.Listed.size() > 1 &&
+        View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions) {
+      auto Single =
+          fast::fastDecompileIndependentFunction(S.Img, View.Listed, Entry);
+      if (!Single) {
+        S.setError(llvm::toString(Single.takeError()));
+        return nullptr;
+      }
+      if (*Single) {
+        View.ByEntry.try_emplace(Entry, View.Output.Functions.size());
+        View.Output.Functions.push_back(std::move(**Single));
+        View.LineStarts.emplace_back();
+      }
+    }
+    if (!View.ByEntry.count(Entry)) {
+      const auto Settings = bytecodeOptions(S);
+      fast::FastDecompileOutput Output;
+      if (llvm::Error Failure =
+              Local ? fast::fastDecompileFunction(
+                          S.Img, View.Listed, Entry, Output, nullptr,
+                          Settings ? &*Settings : nullptr)
+                    : fast::fastDecompileFunctions(
+                          S.Img, View.Listed, Output, nullptr,
+                          Settings ? &*Settings : nullptr)) {
+        S.setError(llvm::toString(std::move(Failure)));
+        return nullptr;
+      }
+      View.Output = std::move(Output);
+      View.ByEntry.clear();
+      View.LineStarts.clear();
+      for (size_t I = 0; I < View.Output.Functions.size(); ++I)
+        View.ByEntry.try_emplace(View.Output.Functions[I].Entry, I);
+      View.LineStarts.resize(View.Output.Functions.size());
+      View.Complete = true;
+    }
+  }
   const auto Found = View.ByEntry.find(Entry);
   if (Found == View.ByEntry.end()) {
     S.setError("no listed function starts at this address");

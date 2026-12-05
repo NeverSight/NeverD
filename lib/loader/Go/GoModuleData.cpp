@@ -109,7 +109,7 @@ std::optional<va_t> findModuleData(const ImageReader &R, const BinaryImage &Img,
     if (Limit < 2 * PtrSize)
       continue;
     for (uint64_t Off = 0; Off + 2 * PtrSize <= Limit; Off += PtrSize) {
-      if (readPtr(Seg.Data.data() + Off, PtrSize == 8) != H.VA)
+      if (R.readWord(Seg.Data.data() + Off) != H.VA)
         continue;
       const va_t Candidate = Seg.VA + Off;
       std::optional<uint64_t> FuncNameTab = R.wordAt(Candidate, 1);

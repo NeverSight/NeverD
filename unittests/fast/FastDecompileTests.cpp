@@ -13,11 +13,13 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/BinaryFormat/COFF.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -218,6 +220,52 @@ TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
   Error = fast::fastDecompileFunction(Image, Listed, AddOne + 1, Output);
   EXPECT_NE(llvm::toString(std::move(Error)).find("no listed function"),
             std::string::npos);
+}
+
+TEST(FastDecompile, IndependentLeafHasTheWholeProgramsTextAndInstructionMap) {
+  const auto Image = fixtureImage();
+  const auto Listed = fixtureFunctions();
+  fast::FastDecompileOutput Whole;
+  auto Error = fast::fastDecompileFunctions(Image, Listed, Whole);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  for (const auto &Function : Whole.Functions) {
+    auto Single =
+        fast::fastDecompileIndependentFunction(Image, Listed, Function.Entry);
+    ASSERT_TRUE(bool(Single)) << llvm::toString(Single.takeError());
+    if (Function.Entry == AddOne)
+      EXPECT_TRUE(Single->has_value());
+    if (Function.Entry == Caller || Function.Entry == Tail ||
+        Function.Entry == Die || Function.Entry == Unguarded)
+      EXPECT_FALSE(Single->has_value());
+    if (*Single) {
+      EXPECT_EQ((**Single).Text, Function.Text);
+      EXPECT_EQ((**Single).Lines, Function.Lines);
+      EXPECT_EQ((**Single).Instructions, Function.Instructions);
+    }
+  }
+}
+
+TEST(FastDecompile, OnlyVisibleLeavesCanKeepAnUntouchedScalarResultAlone) {
+  auto Image = fixtureImage();
+  const va_t Entry = 0x404000;
+  const uint8_t Return[] = {0xc3};
+  fasttest::mapBytes(Image, ".leaf", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Return), std::end(Return));
+  auto Listed = fixtureFunctions();
+  Listed.emplace_back(Entry, "identity");
+  auto Private = fast::fastDecompileIndependentFunction(Image, Listed, Entry);
+  ASSERT_TRUE(bool(Private)) << llvm::toString(Private.takeError());
+  EXPECT_FALSE(Private->has_value());
+  Image.Exports.push_back({"identity", 0, Entry, false});
+  auto Public = fast::fastDecompileIndependentFunction(Image, Listed, Entry);
+  ASSERT_TRUE(bool(Public)) << llvm::toString(Public.takeError());
+  ASSERT_TRUE(Public->has_value());
+  fast::FastDecompileOutput Whole;
+  auto Error = fast::fastDecompileFunctions(Image, Listed, Whole);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  EXPECT_EQ(Whole.Functions.back().Text, (**Public).Text);
+  EXPECT_EQ(Whole.Functions.back().Instructions, (**Public).Instructions);
 }
 
 TEST(FastDecompile, ReadsAJumpTableAsFarAsItsGuardAllows) {
@@ -1651,6 +1699,43 @@ TEST(FastDecompile, UsesThePlatformOfMappedX64Code) {
   const std::string Text = fasttest::decompile(Image, {{AddOne, "add_one"}});
   EXPECT_NE(Text.find("return (uint32_t)(rdi + 1);"), std::string::npos)
       << Text;
+}
+
+TEST(FastDecompile, PE64AbsoluteTableDispatchesToInteriorCases) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  const va_t Table = Image.Base + 0x2000;
+  // cmp rcx, 1; ja default; lea rdx, [rip+table]; jmp [rdx+rcx*8].
+  // The two cases return 10 and 20. The default returns zero.
+  constexpr uint8_t Body[] = {0x48, 0x83, 0xf9, 0x01, 0x77, 0x16, 0x48, 0x8d,
+                              0x15, 0xf3, 0x0f, 0x00, 0x00, 0xff, 0x24, 0xca,
+                              0xb8, 10,   0,    0,    0,    0xc3, 0xb8, 20,
+                              0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  uint8_t Slots[16];
+  writeLE<uint64_t>(Slots, Image.Entry + 16);
+  writeLE<uint64_t>(Slots + 8, Image.Entry + 22);
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Body), std::end(Body));
+  fasttest::mapBytes(Image, ".rdata", Table, SegmentFlags::Readable,
+                     std::begin(Slots), std::end(Slots));
+  Image.CodePtrRelocSlots = {Table, Table + 8};
+  for (va_t Slot : Image.CodePtrRelocSlots)
+    Image.BaseRelocations.push_back({Slot, llvm::COFF::IMAGE_REL_BASED_DIR64});
+  const auto render = [&] {
+    return fasttest::decompile(Image, {{Image.Entry, "classify"}});
+  };
+  std::string Text = render();
+  EXPECT_NE(Text.find("switch ("), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 0:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 1:"), std::string::npos) << Text;
+  Image.BaseRelocations.pop_back();
+  Text = render();
+  EXPECT_NE(Text.find("is left out:"), std::string::npos) << Text;
 }
 
 } // namespace

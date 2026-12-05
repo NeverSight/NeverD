@@ -19,6 +19,8 @@
 #include "neverd/object/ELFLayout.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/BinaryFormat/COFF.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <optional>
@@ -757,6 +759,54 @@ TEST(ImmutablePE32Code, ScopedInstructionIndexesRetainConstructionCharges) {
   IndexedPE32CodeBytes Restored(Image, Work, Required);
   EXPECT_TRUE(Restored.read(ReadVA, 6, {OperandVA}));
   EXPECT_EQ(Work, Required);
+}
+
+TEST(ReadOnlyBytes, PE64JumpTablesAcceptOnlyOneImmutableDIR64CodeTarget) {
+  constexpr va_t Base = 0x140000000;
+  constexpr va_t Text = Base + 0x1000;
+  constexpr va_t Slot = Base + 0x2040;
+  for (Arch A : {Arch::X64, Arch::AArch64}) {
+    auto Image = codeImage();
+    Image.Arch = A;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = Base;
+    Image.Segments.front().VA = Image.Sections.front().VA = Text;
+    auto Table = Image.Segments.front();
+    auto Owner = Image.Sections.front();
+    Table.VA = Owner.VA = Base + 0x2000;
+    Table.Flags = Owner.Flags = SegmentFlags::Readable;
+    Image.Segments.push_back(std::move(Table));
+    Image.Sections.push_back(std::move(Owner));
+    Image.CodePtrRelocSlots.insert(Slot);
+    Image.BaseRelocations = {{Slot, llvm::COFF::IMAGE_REL_BASED_DIR64}};
+    auto *Bytes = Image.Segments.back().Data.data() + 0x40;
+    writeLE<uint64_t>(Bytes, Text + 0x20);
+    const auto check = [&](std::optional<va_t> Expected) {
+      EXPECT_EQ(readImmutablePE64JumpTableTarget(Image, Slot), Expected);
+      ReadOnlyBytesScope Scope(Image, /*AnyFormat=*/true);
+      EXPECT_EQ(readImmutablePE64JumpTableTarget(Image, Slot), Expected);
+    };
+    check(Text + 0x20);
+    EXPECT_FALSE(readImmutableImageCodePointer(Image, Slot));
+    Image.BaseRelocations.push_back(Image.BaseRelocations.front());
+    check(std::nullopt);
+    Image.BaseRelocations.back().Address = Slot - 1;
+    check(std::nullopt);
+    Image.BaseRelocations.pop_back();
+    Image.BaseRelocations.front().Type = llvm::COFF::IMAGE_REL_BASED_HIGHLOW;
+    check(std::nullopt);
+    Image.BaseRelocations.clear();
+    check(std::nullopt);
+    Image.BaseRelocations.push_back({Slot, llvm::COFF::IMAGE_REL_BASED_DIR64});
+    Image.Sections.back().Flags =
+        SegmentFlags::Readable | SegmentFlags::Writable;
+    check(std::nullopt);
+    Image.Sections.back().Flags = SegmentFlags::Readable;
+    writeLE<uint64_t>(Bytes, Text + 0x21);
+    check(A == Arch::X64 ? std::optional<va_t>(Text + 0x21) : std::nullopt);
+    writeLE<uint64_t>(Bytes, Slot);
+    check(std::nullopt);
+  }
 }
 
 TEST(ImmutablePE32Code, InteriorPointerStorageDoesNotGrantAnOrdinaryEntry) {

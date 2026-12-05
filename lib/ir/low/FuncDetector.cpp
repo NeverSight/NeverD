@@ -19,12 +19,14 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/COFF/ControlFlowEntries.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/MachO/FunctionBody.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Parallel.h"
@@ -52,10 +54,26 @@
 
 namespace neverd {
 
+namespace func_detect_detail {
+/// Scan workers borrow these indexes for one immutable image.
+struct AArch64EntryProofs {
+  AArch64EntryProofs(const BinaryImage &Image,
+                     const libc::NoReturnTargetIndex &Names)
+      : Owners(Image), Roots(Image),
+        Callees(Image, nullptr, &Names, &Roots, &Owners) {}
+  ExecutableCodeOwnerIndex Owners;
+  detail::AbsoluteRelocationRootIndex Roots;
+  InternalNoReturnIndex Callees;
+  /// Entries already accepted on their own metadata or ordinary decode.
+  std::set<va_t> Accepted;
+};
+} // namespace func_detect_detail
+
 namespace {
 
 bool isUnconditionalNoReturnCall(const BinaryImage &Img,
-                                 const std::vector<LowOp> &Ops) {
+                                 const std::vector<LowOp> &Ops,
+                                 const libc::NoReturnTargetIndex *Names) {
   va_t Target = InvalidVA;
   bool IsConditional = false, IsIndirect = false;
   for (const LowOp &Op : Ops) {
@@ -69,14 +87,15 @@ bool isUnconditionalNoReturnCall(const BinaryImage &Img,
       IsIndirect = Op.Opcode == NdOp::INDIR_CALL;
     }
   }
-  return !IsConditional &&
-         (IsIndirect ? libc::isNoReturnLoadedTarget(Img, Target)
-                     : libc::isNoReturnTarget(Img, Target));
+  return Target != InvalidVA && !IsConditional &&
+         (IsIndirect ? libc::isNoReturnLoadedTarget(Img, Target, Names)
+                     : libc::isNoReturnTarget(Img, Target, Names));
 }
 
 bool hasBoundedSemanticTerminator(
     const BinaryImage &Img, Decoder &Dec, va_t Addr,
-    const func_detect_detail::Cancellation *Control) {
+    const func_detect_detail::Cancellation *Control,
+    const libc::NoReturnTargetIndex *Names) {
   constexpr int kMaxInsns = limits::kMaxVerifyInsns;
   const Segment *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
@@ -126,14 +145,14 @@ bool hasBoundedSemanticTerminator(
 
       const va_t CallTarget = Dec.directCallTarget(DI);
       if (CallTarget != InvalidVA &&
-          libc::isNoReturnLoadedTarget(Img, CallTarget)) {
+          libc::isNoReturnLoadedTarget(Img, CallTarget, Names)) {
         std::vector<LowOp> Ops;
         try {
           Dec.liftUnitToLow(Unit, Ops);
         } catch (const UnliftedInstruction &) {
           return false;
         }
-        if (isUnconditionalNoReturnCall(Img, Ops))
+        if (isUnconditionalNoReturnCall(Img, Ops, Names))
           return true;
       }
       Cur += static_cast<va_t>(Sz);
@@ -207,7 +226,8 @@ bool hasEntryPoint(const BinaryImage &Img) {
 /// constants, lands within other code.  The frame push also follows PACIASP
 /// and a shadow stack push within a function's prologue, so a call names it
 /// only after the end of the function before.
-bool runsIntoAArch64(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
+bool runsIntoAArch64(const BinaryImage &Img, Decoder &Dec, va_t Addr,
+                     const InternalNoReturnIndex &NoReturn) {
   const uint8_t *Bytes = Addr >= 4 ? Img.readVA(Addr - 4, 8) : nullptr;
   if (!Bytes)
     return false;
@@ -216,7 +236,8 @@ bool runsIntoAArch64(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
   if (isAArch64BlockEndWord(Before) || isAArch64CallWord(Before) ||
       (isFunctionEntryMarkerWordAArch64(At) &&
        (!isAArch64FramePushWord(At) ||
-        func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(Img, Addr))))
+        func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(Img, Addr,
+                                                               NoReturn))))
     return false;
   // Alignment NOPs do not end a block themselves. Skip only those words
   // when an actual terminator before them proves the padding is unreachable.
@@ -587,12 +608,53 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   std::set<va_t> MarkedEntries;
   // The entries other evidence found before the prologue scan adds its own.
   std::set<va_t> EvidencedX86Entries;
+  std::optional<libc::NoReturnTargetIndex> NoReturnNames;
+  const libc::NoReturnTargetIndex *Names = nullptr;
+  std::set<va_t> Preverified;
   if (hasEntryPoint(Img) && !RelocationsOnly) {
-    scanCallTargets(Img, Dec, DirectCallTargets, CodeNamedByCode);
+    Names = &NoReturnNames.emplace(Img);
+    std::optional<func_detect_detail::AArch64EntryProofs> Proofs;
+    if (Img.Arch == Arch::AArch64) {
+      Proofs.emplace(Img, *Names);
+      // A marker can only add an entry or relax its bounded decode below.
+      // For a linked Mach-O's already listed function symbol, neither can
+      // change the result once its ordinary decode succeeds. In particular,
+      // there is no reason to lift preceding calls to prove the marker.
+      if (Img.Format == BinaryFormat::MachO && !Img.IsRelocatable) {
+        std::vector<uint8_t> Verified(MachOFunctionStarts.size());
+        parallelForEach(Verified.size(), [&](auto Claim, size_t Count) {
+          Decoder LocalDec;
+          if (!LocalDec.init(Img))
+            return;
+          LocalDec.setDetail(false);
+          for (size_t I = Claim(); I < Count; I = Claim()) {
+            func_detect_detail::checkCancellation(Cancellation);
+            const va_t Addr = MachOFunctionStarts[I];
+            const uint8_t *Bytes = Img.readVA(Addr, 4);
+            if (!Bytes ||
+                !isFunctionEntryMarkerWordAArch64(readLE<uint32_t>(Bytes)) ||
+                !Entries.count(Addr))
+              continue;
+            Verified[I] =
+                ExceptionEntries.count(Addr) ||
+                Img.VerifiedFunctionEntries.count(Addr) ||
+                verifyFunctionDecode(Img, LocalDec, Addr, false, false, Names);
+          }
+        });
+        for (size_t I = 0; I < Verified.size(); ++I)
+          if (Verified[I])
+            Proofs->Accepted.insert(MachOFunctionStarts[I]);
+      }
+    }
+    scanCallTargets(Img, Dec, DirectCallTargets, CodeNamedByCode,
+                    Proofs ? &*Proofs : nullptr);
     std::erase_if(DirectCallTargets, [&](va_t Addr) {
       return !Img.isFunctionEntryCandidateAt(Addr) ||
-             (Img.Arch == Arch::AArch64 && runsIntoAArch64(Img, Dec, Addr));
+             (Proofs && (Proofs->Accepted.contains(Addr) ||
+                         runsIntoAArch64(Img, Dec, Addr, Proofs->Callees)));
     });
+    if (Proofs)
+      Preverified = std::move(Proofs->Accepted);
     MarkedEntries = MarkedAArch64Entries;
     Entries.insert(DirectCallTargets.begin(), DirectCallTargets.end());
     if (isRISCV(Img.Arch) && !CodeNamedByCode.empty())
@@ -891,20 +953,22 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     // and stays single-threaded, avoiding pointless thread-spawn overhead.
     auto verifyIdx = [&](Decoder &LocalDec, size_t I) {
       const va_t Addr = Results[I].first;
-      Keep[I] =
-          verifyFunctionDecode(Img, LocalDec, Addr,
-                               UntypedCOFFExports.count(Addr) != 0 ||
-                                   UnsymbolizedX86Entries.count(Addr) != 0 ||
-                                   IsX86LinkedCallOrRelocTarget(Addr) ||
-                                   CodePointerTargets.count(Addr) != 0 ||
-                                   MarkedEntries.count(Addr) != 0 ||
-                                   (!IsX64LinkedCodeAddresses &&
-                                    CodeNamedTargets.count(Addr) != 0),
-                               IsX64LinkedCodeAddresses &&
-                                   CodeNamedTargets.count(Addr) != 0 &&
-                                   !CodePointerTargets.count(Addr))
-              ? 1
-              : 0;
+      Keep[I] = Preverified.contains(Addr) ||
+                        verifyFunctionDecode(
+                            Img, LocalDec, Addr,
+                            UntypedCOFFExports.count(Addr) != 0 ||
+                                UnsymbolizedX86Entries.count(Addr) != 0 ||
+                                IsX86LinkedCallOrRelocTarget(Addr) ||
+                                CodePointerTargets.count(Addr) != 0 ||
+                                MarkedEntries.count(Addr) != 0 ||
+                                (!IsX64LinkedCodeAddresses &&
+                                 CodeNamedTargets.count(Addr) != 0),
+                            IsX64LinkedCodeAddresses &&
+                                CodeNamedTargets.count(Addr) != 0 &&
+                                !CodePointerTargets.count(Addr),
+                            Names)
+                    ? 1
+                    : 0;
     };
     if (NeedVerify.size() < limits::kMinParallelVerify) {
       // Most targets classify the initial linear probe from the instruction id
@@ -980,7 +1044,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                             : Target > Forwarder &&
                                   (Next == Starts.end() || Target < *Next))
             continue;
-          if (!verifyFunctionDecode(Img, Dec, Target, false, RestoredFrame))
+          if (!verifyFunctionDecode(Img, Dec, Target, false, RestoredFrame,
+                                    Names))
             continue;
           Starts.insert(Target);
           Entries.insert(Target);
@@ -1120,7 +1185,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       const va_t Normalized = normalizeCodeAddress(Addr, Img.Arch, Img.Mode);
       Dec.resetX86FpuState();
       if (VerifiedCandidates.count(Normalized) ||
-          verifyFunctionDecode(Img, Dec, Addr))
+          verifyFunctionDecode(Img, Dec, Addr, false, false, Names))
         CodeNamed.push_back(Normalized);
     }
     Dec.resetX86FpuState();
@@ -1148,9 +1213,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
 // verifyFunctionDecode
 //===----------------------------------------------------------------------===//
 
-bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
-                                        va_t Addr, bool KeepInconclusive,
-                                        bool RequireCallableExit) {
+bool FuncDetector::verifyFunctionDecode(
+    const BinaryImage &Img, Decoder &Dec, va_t Addr, bool KeepInconclusive,
+    bool RequireCallableExit, const libc::NoReturnTargetIndex *Names) {
   if (!Img.isFunctionEntryCandidateAt(Addr))
     return false;
   constexpr int kMaxInsns = limits::kMaxVerifyInsns;
@@ -1221,7 +1286,7 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
   const bool NeedsCallableExit =
       RequireCallableExit ||
       (!SawTerminator && !KeepInconclusive &&
-       !hasBoundedSemanticTerminator(Img, Dec, Addr, Cancellation));
+       !hasBoundedSemanticTerminator(Img, Dec, Addr, Cancellation, Names));
 
   // A linear walk can encounter RET on one arm while a conditional branch on
   // another arm lands in embedded executable data.  That pattern is common in
@@ -1300,7 +1365,8 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
         } catch (const UnliftedInstruction &) {
           return !NeedsCallableExit;
         }
-        const bool IsNoReturnCall = isUnconditionalNoReturnCall(Img, Ops);
+        const bool IsNoReturnCall =
+            isUnconditionalNoReturnCall(Img, Ops, Names);
 
         bool IsBranch = false;
         bool IsCond = false;
@@ -1416,24 +1482,39 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
 
 void FuncDetector::scanCallTargets(
     const BinaryImage &Img, Decoder &Dec, std::set<va_t> &Out,
-    std::vector<std::pair<va_t, va_t>> &CodeAddresses) {
+    std::vector<std::pair<va_t, va_t>> &CodeAddresses,
+    const func_detect_detail::AArch64EntryProofs *A64) {
   MarkedAArch64Entries.clear();
   func_detect_detail::AArch64EntryScan A64Entries;
   const auto finishAArch64 = [&] {
+    auto &Markers = A64Entries.EntryCandidates;
+    if (Markers.empty())
+      return;
+    llvm::sort(Markers);
+    Markers.erase(std::unique(Markers.begin(), Markers.end()), Markers.end());
     auto &Targets = A64Entries.ConditionalTargets;
     llvm::sort(Targets);
-    for (const auto &[Entry, After] : A64Entries.EntryCandidates) {
-      const auto Target = llvm::lower_bound(Targets, After);
-      if (Target != Targets.end() && *Target <= Entry)
-        continue;
-      // A forwarding branch can leave its old frame save immediately after
-      // it. The marker alone cannot split a linker-owned function. A real
-      // BL to the same address has already contributed its own evidence.
-      if (!Out.contains(Entry) && machOInteriorAddressOwner(Img, Entry))
-        continue;
-      Out.insert(Entry);
-      MarkedAArch64Entries.insert(Entry);
-    }
+    std::vector<uint8_t> Keep(Markers.size());
+    parallelForEach(Markers.size(), [&](auto Claim, size_t Count) {
+      for (size_t I = Claim(); I < Count; I = Claim()) {
+        func_detect_detail::checkCancellation(Cancellation);
+        const va_t Entry = Markers[I];
+        // A forwarding branch can leave its old frame save in linker-owned
+        // code. A direct BL to it contributes independent evidence.
+        if (A64->Accepted.contains(Entry) ||
+            (!Out.contains(Entry) && machOInteriorAddressOwner(Img, Entry)))
+          continue;
+        const auto Next = llvm::upper_bound(Targets, Entry);
+        const va_t Last = Next == Targets.begin() ? 0 : *std::prev(Next);
+        Keep[I] = func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(
+            Img, Entry, A64->Callees, Last);
+      }
+    });
+    for (size_t I = 0; I < Markers.size(); ++I)
+      if (Keep[I]) {
+        Out.insert(Markers[I]);
+        MarkedAArch64Entries.insert(Markers[I]);
+      }
   };
   struct ScanChunk {
     const Segment *Seg;

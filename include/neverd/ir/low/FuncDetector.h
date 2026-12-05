@@ -29,8 +29,13 @@
 
 namespace neverd {
 
+namespace libc {
+class NoReturnTargetIndex;
+}
+
 namespace func_detect_detail {
 struct Cancellation;
+struct AArch64EntryProofs;
 }
 
 class FuncDetector {
@@ -54,7 +59,8 @@ private:
   detectImpl(const BinaryImage &Img, Decoder &Dec, bool RelocationsOnly);
   void scanCallTargets(const BinaryImage &Img, Decoder &Dec,
                        std::set<va_t> &Out,
-                       std::vector<std::pair<va_t, va_t>> &CodeAddresses);
+                       std::vector<std::pair<va_t, va_t>> &CodeAddresses,
+                       const func_detect_detail::AArch64EntryProofs *A64);
   /// Recover VC6 / MSVC functions that have no PDB symbol: EBP-frame
   /// prologues at any alignment, plus 16-byte-aligned SEH / callee-saved /
   /// stack-adjust starts.  Tagged entries skip the bounded verify walk so a
@@ -88,7 +94,8 @@ private:
   /// trap-only bytes and an exhausted proof do not establish that role.
   bool verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec, va_t Addr,
                             bool KeepInconclusive = false,
-                            bool RequireCallableExit = false);
+                            bool RequireCallableExit = false,
+                            const libc::NoReturnTargetIndex *Names = nullptr);
 
   std::set<va_t> MarkedAArch64Entries;
   std::set<va_t> Entries;

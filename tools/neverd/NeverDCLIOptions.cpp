@@ -558,7 +558,8 @@ cl::opt<std::string> LoadLoader(
     cl::sub(OperandsCmd), cl::sub(SearchCmd), cl::sub(SectionsCmd),
     cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
     cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd), cl::sub(DashboardCmd),
-    cl::sub(SigsCmd), cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SigsCmd), cl::sub(SymbolicCmd), cl::sub(ScanCmd),
+    cl::sub(FastDecompileCmd));
 cl::opt<bool> ListCacheImages(macho_loader::cache_load::kImagesOption,
                               cl::desc(macho_loader::cache_load::kImagesHelp),
                               cl::sub(InfoCmd));
@@ -577,7 +578,7 @@ cl::opt<std::string> LoadCacheImage(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 cl::opt<std::string> LoadProcessor(
     "processor",
     cl::desc("Processor a binary file's code runs on: x86, x86_64, arm, "
@@ -593,7 +594,7 @@ cl::opt<std::string> LoadProcessor(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 cl::opt<std::string> LoadPlatform(
     "platform",
     cl::desc("Platform whose conventions a binary file's code follows: "
@@ -610,20 +611,22 @@ cl::opt<std::string> LoadPlatform(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
-cl::opt<std::string> LoadBase(
-    "load-base", cl::desc("Address a binary file maps at (hex)"), cl::init(""),
-    cl::value_desc("address"), cl::sub(LiftCmd), cl::sub(DecompileCmd),
-    cl::sub(PatchCmd), cl::sub(InfoCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd),
-    cl::sub(PathsCmd), cl::sub(CallTreeCmd), cl::sub(FuncsCmd),
-    cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd),
-    cl::sub(ExportsCmd), cl::sub(SegmentsCmd), cl::sub(ExportCmd),
-    cl::sub(BookmarksCmd), cl::sub(AnnotateCmd), cl::sub(CallGraphCmd),
-    cl::sub(RenameCmd), cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd),
-    cl::sub(OperandsCmd), cl::sub(SearchCmd), cl::sub(SectionsCmd),
-    cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
-    cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd), cl::sub(DashboardCmd),
-    cl::sub(SigsCmd), cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
+cl::opt<std::string>
+    LoadBase("load-base", cl::desc("Address a binary file maps at (hex)"),
+             cl::init(""), cl::value_desc("address"), cl::sub(LiftCmd),
+             cl::sub(DecompileCmd), cl::sub(PatchCmd), cl::sub(InfoCmd),
+             cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
+             cl::sub(CallTreeCmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd),
+             cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd),
+             cl::sub(ExportsCmd), cl::sub(SegmentsCmd), cl::sub(ExportCmd),
+             cl::sub(BookmarksCmd), cl::sub(AnnotateCmd), cl::sub(CallGraphCmd),
+             cl::sub(RenameCmd), cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd),
+             cl::sub(OperandsCmd), cl::sub(SearchCmd), cl::sub(SectionsCmd),
+             cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
+             cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd),
+             cl::sub(DashboardCmd), cl::sub(SigsCmd), cl::sub(SymbolicCmd),
+             cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 cl::opt<std::string> LoadOffset(
     "load-offset",
     cl::desc("Where in a binary file the mapped bytes start (hex)"),
@@ -638,7 +641,7 @@ cl::opt<std::string> LoadOffset(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 cl::opt<std::string>
     LoadSize("load-size",
              cl::desc("How many bytes of a binary file to map (hex; the rest "
@@ -655,7 +658,7 @@ cl::opt<std::string>
              cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
              cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd),
              cl::sub(DashboardCmd), cl::sub(SigsCmd), cl::sub(SymbolicCmd),
-             cl::sub(ScanCmd));
+             cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 cl::opt<std::string> LoadEntry(
     "load-entry",
     cl::desc("Where a binary file's execution starts (hex; the base "
@@ -671,7 +674,7 @@ cl::opt<std::string> LoadEntry(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 
 cl::list<std::string> ARMFunctionModeHints(
     arm_mode_cli::Option, cl::desc(arm_mode_cli::Description),
