@@ -52,7 +52,7 @@ jobs:
         ]\n            fields += [f\"dwo(dwo(@esp+0xc)+0x{n:x})\" for n in range(0,24,4)]\
         \ + [\"by(dwo(@esp+0xc)+0x18)\"]\n        commands += [f\"bp /1 @$t0+{rva:#x}\"\
         , \"g\",\n                     '.printf \"NDOUT '+name+' '+' '.join(['%08x']*len(fields))+r'\\\
-        n\", '+', '.join(fields)]\n    commands += [\"g\", \"q\"]\n    with ExitStack()\
+        n\", '+', '.join(fields)]\n    commands += [\"qd\"]\n    with ExitStack()\
         \ as files:\n        work = Path(files.enter_context(tempfile.TemporaryDirectory()))\n\
         \        script = work/\"trace.txt\"\n        script.write_text(\"\\n\".join(commands)+\"\
         \\n\",encoding=\"ascii\")\n        kwargs = dict(creationflags=4)\n      \
