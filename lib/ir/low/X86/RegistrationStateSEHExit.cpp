@@ -16,10 +16,23 @@
 namespace neverd::registration_state {
 
 bool RegistrationStateSolver::validateSEHInvocationBlock(size_t I) {
-  const auto &Block = Function.Blocks[I];
-  if (!charge(Block.Ops.size() + Block.InstructionBoundaries.size() +
-              Block.Succs.size() + 1))
+  if (!charge(1))
     return false;
+  auto &Valid = BlockValidations[I].InvocationShape;
+  if (!Valid) {
+    // The decoded block and its successors are immutable for this solve.
+    // Frame contents and the invocation's exit are checked on every transfer.
+    const auto &Block = Function.Blocks[I];
+    if (!charge(Block.Ops.size() + Block.InstructionBoundaries.size() +
+                Block.Succs.size()))
+      return false;
+    Valid = hasSEHInvocationBlockShape(I);
+  }
+  return *Valid;
+}
+
+bool RegistrationStateSolver::hasSEHInvocationBlockShape(size_t I) const {
+  const auto &Block = Function.Blocks[I];
   if (auto Error = validateLowInstructionBoundaries(
           Block, LowInstructionBoundaryRequirement::Required)) {
     llvm::consumeError(std::move(Error));

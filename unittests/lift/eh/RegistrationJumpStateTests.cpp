@@ -18,7 +18,7 @@ using namespace neverd::registration_state;
 using namespace neverd::registration_test;
 
 TEST(RegistrationJumpState, CaptureSurvivesOnlyCheckedStorageAndCalls) {
-  for (unsigned Mutation = 0; Mutation != 7; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 14; ++Mutation) {
     SCOPED_TRACE(Mutation);
     const auto F = makeJumpFrame(Mutation);
     SEHJumpRuntime Runtime;
@@ -75,6 +75,10 @@ TEST(RegistrationJumpState, CaptureSurvivesOnlyCheckedStorageAndCalls) {
       // Capture reserves 16 bytes; its successor releases those arguments,
       // then longjmp reserves eight bytes and writes its value at ESP + 4.
       EXPECT_EQ(Resume.ValueOffset, -192 + 16 - 8 + 4);
+    } else if (Mutation >= 11) {
+      EXPECT_FALSE(Result.Complete);
+      EXPECT_FALSE(Result.ChainOperationsComplete);
+      EXPECT_TRUE(Result.ChainAccesses.empty());
     } else {
       EXPECT_FALSE(Result.SEHJumpCapturesComplete);
       EXPECT_TRUE(Result.SEHJumpCaptures.empty());
@@ -477,7 +481,14 @@ TEST(RegistrationJumpState, FinallyRaiseUsesClosedFilterFrameEffects) {
     Runtime.Resume = [](const LowOp &Op, size_t &) {
       return Op.Addr == 0x115b;
     };
-    Runtime.Raise = [](const LowOp &Op, const FrameState &, size_t &) {
+    unsigned CheckedFinallyCalls = 0;
+    Runtime.Raise = [&](const LowOp &Op, const FrameState &Frame, size_t &) {
+      if (Op.Addr == 0x1850 && Frame.CallbackEntry == 0x1840) {
+        ++CheckedFinallyCalls;
+        // The saved jump binding authenticates this dispatch. Other cached
+        // imports already lost their proof before entering the finally.
+        EXPECT_FALSE(Frame.ImportBindingsIntact);
+      }
       return Op.Addr == 0x1850;
     };
     Runtime.ImageMemory = [&](va_t Address, uint16_t Width, bool Write,
@@ -487,6 +498,8 @@ TEST(RegistrationJumpState, FinallyRaiseUsesClosedFilterFrameEffects) {
     RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, nullptr, nullptr,
                                    nullptr, nullptr, nullptr, &Runtime);
     const auto Result = Solver.run();
+    if (!Mutation)
+      EXPECT_GT(CheckedFinallyCalls, 0u);
     const bool Accepted =
         Mutation == 0 || Mutation == 6 || Mutation == 10 || Mutation >= 13;
     if (Accepted && !Result.Complete)

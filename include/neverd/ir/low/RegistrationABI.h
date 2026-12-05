@@ -189,7 +189,8 @@ struct RegistrationLeafCalleeABI {
   bool PreservesDispatchBindings = false;
   /// The same closed effects conditional on this invocation proving every
   /// declared ECX extent allocated, initialized as required, and disjoint
-  /// from runtime administration. Never grants an object allocation itself.
+  /// from runtime administration. Object callback graphs must bind that borrow
+  /// at each verified direct child call.
   bool PreservesBoundDispatchBindings = false;
   std::vector<RegistrationObjectExtent> ECXReads;
   std::vector<RegistrationObjectExtent> ECXWrites;
