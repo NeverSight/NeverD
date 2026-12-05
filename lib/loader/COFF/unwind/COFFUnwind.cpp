@@ -41,6 +41,8 @@ using namespace llvm::object;
 namespace {
 
 using FunctionSymbolIndex = std::map<va_t, std::vector<size_t>>;
+// The tag keeps the entire virtual address space available for symbol keys.
+using SeenFunctionStarts = llvm::DenseSet<std::pair<va_t, unsigned>>;
 
 void diagnoseDirectory(BinaryImage &Img, llvm::StringRef Message) {
   auto &State = *Img.ExceptionMetadata.StructuralDecode;
@@ -71,8 +73,8 @@ void completeFunctionSizes(BinaryImage &Img, const FunctionSymbolIndex &Index,
 
 void commitPrimaryFunctionSymbol(BinaryImage &Img, va_t Addr, va_t End,
                                  const FunctionSymbolIndex &FunctionSymbols,
-                                 llvm::DenseSet<va_t> &Seen, size_t &Added) {
-  const bool AlreadySeen = !Seen.insert(Addr).second;
+                                 SeenFunctionStarts &Seen, size_t &Added) {
+  const bool AlreadySeen = !Seen.insert({Addr, 0}).second;
   const auto *SegPtr = Img.getSegmentFor(Addr);
   if (!SegPtr || !SegPtr->isExecutable())
     return;
@@ -201,9 +203,9 @@ void parseX64Exceptions(const COFFObjectFile &Obj, BinaryImage &Img,
   const auto *RFBytes = reinterpret_cast<const uint8_t *>(ExcPtr);
 
   const auto FunctionSymbols = indexFunctionSymbols(Img);
-  llvm::DenseSet<va_t> Seen;
+  SeenFunctionStarts Seen;
   for (const auto &Entry : FunctionSymbols)
-    Seen.insert(Entry.first);
+    Seen.insert({Entry.first, 0});
 
   const bool Restrict = !Img.LoadOnlyFunctionEntries.empty();
   if (Restrict)
@@ -420,10 +422,10 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
   Img.ExceptionMetadata.Functions.reserve(Count);
   Img.KnownCodeRanges.reserve(Img.KnownCodeRanges.size() + Count);
   const auto FunctionSymbols = indexFunctionSymbols(Img);
-  llvm::DenseSet<va_t> Seen;
+  SeenFunctionStarts Seen;
   Seen.reserve(Count);
   for (const auto &Entry : FunctionSymbols)
-    Seen.insert(Entry.first);
+    Seen.insert({Entry.first, 0});
   const bool IsAArch64 = Img.Arch == Arch::AArch64;
   [[maybe_unused]] const char *ArchName = IsAArch64 ? "ARM64" : "ARM32";
   auto DiagnoseEntry = [&](size_t Index, llvm::StringRef Message) {
@@ -948,9 +950,9 @@ bool ensureX64RuntimeFunction(BinaryImage &Img, va_t Address) {
     commitKnownCodeRanges(Img);
     if (!IsChained) {
       const auto FunctionSymbols = indexFunctionSymbols(Img);
-      llvm::DenseSet<va_t> Seen;
+      SeenFunctionStarts Seen;
       for (const auto &Entry : FunctionSymbols)
-        Seen.insert(Entry.first);
+        Seen.insert({Entry.first, 0});
       size_t Added = 0;
       commitPrimaryFunctionSymbol(Img, Stored.CodeRange.Begin,
                                   Stored.CodeRange.End, FunctionSymbols, Seen,
