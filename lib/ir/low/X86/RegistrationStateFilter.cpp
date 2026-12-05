@@ -12,18 +12,22 @@
 
 namespace neverd::registration_state {
 
+bool RegistrationStateSolver::canReplayParentDispatch(
+    const Domain &State, const BlockFacts &Facts) const {
+  return !KnownCxx && !State.Unknown && !Facts.Invalid && State.Parent &&
+         !State.Callback && State.Installed && !State.Uninstalled &&
+         State.JumpBindingsIntact && !Chain.RealignedFrame &&
+         Chain.RegistrationOffset == -16 && Chain.TryLevelOffset == -4 &&
+         (!EH4 || (CompleteCookies && cookiesReady(State.Frame))) &&
+         Function.hasCompleteLiftCoverage();
+}
+
 std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
     size_t I, const Domain &Before, Domain &After, const LowOp &Op,
     const BlockFacts &Facts, const ConditionalCallResult *Invocation,
     std::optional<Domain> &CallException) {
-  if (KnownCxx || After.Unknown || Facts.Invalid || !After.Parent ||
-      After.Callback || !After.Installed || After.Uninstalled ||
-      !After.JumpBindingsIntact ||
-      (Invocation && !After.Frame.ImportBindingsIntact) ||
-      Chain.RealignedFrame || Chain.RegistrationOffset != -16 ||
-      Chain.TryLevelOffset != -4 ||
-      (EH4 && (!CompleteCookies || !cookiesReady(After.Frame))) ||
-      !Function.hasCompleteLiftCoverage())
+  if (!canReplayParentDispatch(After, Facts) ||
+      (Invocation && !After.Frame.ImportBindingsIntact))
     return std::nullopt;
   // This ordinary helper returns into the current instruction stream. Unlike
   // a finally invocation, its CALL need not terminate the LowIR block.
@@ -67,9 +71,38 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
   if (!Invocation->Dispatch || !Invocation->StackPopBytes || !SP ||
       int64_t(*SP) + *Invocation->StackPopBytes >
           *Chain.RegistrationOffset - 8 ||
-      After.Levels.empty() || !charge(After.snapshotWork()))
+      !applyClosedDispatchEffects(
+          Before, After, Invocation->Dispatch->Raise,
+          int64_t(*SP) + Invocation->Dispatch->ArgumentEnd - 8, CallException))
     return std::nullopt;
-  const auto &Dispatch = *Invocation->Dispatch;
+  return FrameValue::frame(int32_t(int64_t(*SP) + *Invocation->StackPopBytes));
+}
+
+bool RegistrationStateSolver::preservesParentRaiseBindings(
+    const Domain &Before, Domain &After, const LowOp &Raise,
+    const BlockFacts &Facts, int32_t SP, std::optional<Domain> &CallException) {
+  if (Conditional || !After.Frame.ImportBindingsIntact ||
+      !canReplayParentDispatch(After, Facts) || After.Levels.empty() ||
+      *After.Levels.begin() < 0 ||
+      !charge(After.Frame.memoryAccessWork(FrameValue::frame(SP), 8, false) +
+              1))
+    return false;
+  // The caller has already authenticated the physical RaiseException call,
+  // its private four-word argument area and the empty argument array.
+  const auto Code = After.Frame.load(SP, 4).Constant;
+  if (!Code || After.Frame.load(SP + 4, 4).Constant != 0)
+    return false;
+  return applyClosedDispatchEffects(
+      Before, After, SEHExceptionOrigin{Raise.Addr, Raise.Seq, *Code},
+      int64_t(SP) + 16, CallException);
+}
+
+bool RegistrationStateSolver::applyClosedDispatchEffects(
+    const Domain &Before, Domain &After,
+    std::optional<SEHExceptionOrigin> Origin, int64_t ArgumentEnd,
+    std::optional<Domain> &CallException) {
+  if (After.Levels.empty() || !charge(After.snapshotWork()))
+    return false;
   FrameState Effects = After.Frame;
   std::vector<RegistrationObjectExtent> Writes;
   auto Join = [&](const FrameState &Frame) {
@@ -80,50 +113,49 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
     Effects.merge(Frame);
     return true;
   };
-  if (Dispatch.Raise)
+  if (Origin)
     for (int32_t From : After.Levels) {
       if (!charge(After.Frame.cellCount() + 1))
-        return std::nullopt;
+        return false;
       FrameState Parent = After.Frame;
       Parent.store(*Chain.TryLevelOffset, 4,
                    FrameValue::constant(uint32_t(From)));
       SEHFrameOutcomes Continued;
       SEHHandlerOutcomes Selected;
-      if (!runSEHFilterSearch(Dispatch.Raise, Parent, &Writes, Continued,
+      if (!runSEHFilterSearch(Origin, Parent, &Writes, Continued,
                               /*RequireResume=*/true, &Selected, nullptr))
-        return std::nullopt;
+        return false;
       for (const auto &[Level, Frame] : Continued)
         if (Level != From || !Join(Frame))
-          return std::nullopt;
+          return false;
       for (const auto &[Scope, Frames] : Selected)
         for (const auto &[Level, Frame] : Frames) {
           SEHFrameOutcomes Unwound;
           if (Level != From || !Join(Frame) ||
               !runSEHUnwind(Frame, Level, Scope, Unwound, Writes))
-            return std::nullopt;
+            return false;
           for (const auto &[UnwoundLevel, UnwoundFrame] : Unwound)
             if (!Join(UnwoundFrame))
-              return std::nullopt;
+              return false;
         }
     }
   // The callback cannot alter any suspended helper input or its private
   // stack. State changes, external searches and nonlocal exits need a richer
   // invocation proof; stack balance alone cannot retain these bindings.
-  const int64_t ArgumentEnd = int64_t(*SP) + Dispatch.ArgumentEnd - 8;
   for (const auto &Write : Writes)
     if (!charge(1) || Write.Begin < ArgumentEnd ||
         !frameObjectIsDisjointFromAdministration(Write.Begin, Write.End))
-      return std::nullopt;
+      return false;
   if (!Writes.empty() && !CallException) {
     if (!charge(Before.snapshotWork()))
-      return std::nullopt;
+      return false;
     CallException = Before;
   }
   for (const auto &Write : Writes) {
     const auto Width = uint16_t(Write.End - Write.Begin);
     if (!charge(Effects.cellCount() + After.Frame.cellCount() +
                 CallException->Frame.cellCount() + 1))
-      return std::nullopt;
+      return false;
     // These are may-writes. Retain frame provenance from every checked exit
     // while discarding scalar values, including effects before selection.
     const auto Value = join(Effects.load(Write.Begin, Width), {});
@@ -137,7 +169,7 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
   }
   if (!Conditional)
     HasSourceOnlyCallEffects = true;
-  return FrameValue::frame(int32_t(int64_t(*SP) + *Invocation->StackPopBytes));
+  return true;
 }
 
 bool RegistrationStateSolver::applySEHContinueFilters(size_t I, Domain &State,

@@ -403,6 +403,16 @@ private:
                                 const SEHJumpCapture &Saved,
                                 const FrameValue &Value,
                                 SEHFrameOutcomes Outcomes);
+  bool canReplayParentDispatch(const Domain &State,
+                               const BlockFacts &Facts) const;
+  bool preservesParentRaiseBindings(const Domain &Before, Domain &After,
+                                    const LowOp &Raise, const BlockFacts &Facts,
+                                    int32_t SP,
+                                    std::optional<Domain> &CallException);
+  bool applyClosedDispatchEffects(const Domain &Before, Domain &After,
+                                  std::optional<SEHExceptionOrigin> Origin,
+                                  int64_t ArgumentEnd,
+                                  std::optional<Domain> &CallException);
   bool applySEHContinueFilters(size_t I, Domain &State, const LowOp &Raise,
                                const BlockFacts &Facts);
   std::optional<FrameValue>

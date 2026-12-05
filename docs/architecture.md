@@ -23707,6 +23707,10 @@ live at the call. It checks the same local filter and unwind paths before
 using the result in the parent. If only individually tracked runtime imports
 remain live, the slot authenticated inside the helper must match the index's
 dependency. Later calls still need their own live slots.
+The same search checks a continuable direct `RaiseException` with a known
+code and empty argument array. A normal return keeps live bindings only
+when every local search and selected unwind accounts for the frame effects
+outside the four suspended argument words.
 The same cumulative work budget bounds both parts; target-only ABI caches and
 native publication receive no additional authority.
 

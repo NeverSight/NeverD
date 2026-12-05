@@ -22105,6 +22105,8 @@ the raise receipt and an overlapping import-slot write. The original xcpt4
 test also checks the callee index and the direct call inside `main`.
 The second call distinguishes a still-tracked slot after a disjoint IAT write
 from a later import whose binding has expired.
+The direct-raise cases exercise local continuation, external search, the
+noncontinuable flag and a preceding write to another import.
 
 The PE32 startup ABI test covers the argument, environment, on-exit, math and
 locale routines used by the original MSVC program. It checks direct imports

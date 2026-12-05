@@ -664,6 +664,8 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
         recordSEHRuntimeCall(After, Op,
                              RegistrationSEHBoundCall::Kind::RaiseException);
         CallSP = FrameValue::frame(*SP.Offset + 16);
+        CallPreservesImportBindings = preservesParentRaiseBindings(
+            Before, After, Op, Facts, *SP.Offset, CallException);
         if (Conditional && !KnownCxx && After.Parent && !After.Callback &&
             !After.Levels.empty() && *After.Levels.rbegin() >= 0 &&
             !applySEHContinueFilters(I, After, Op, Facts)) {
