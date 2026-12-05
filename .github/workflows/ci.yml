@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: initializer-table-effects
-          revision: bdd2086e66572bb53060791bc21b23812759301c
+        - label: registered-initializer-bindings
+          revision: 2f685c9a9d3cdc85c7e473c7f8e4dfc039339861
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -168,5 +168,36 @@ jobs:
       with:
         name: pe32-static-${{ matrix.label }}
         path: evidence/
+        if-no-files-found: error
+        retention-days: 14
+
+  inherited-stdout:
+    name: Native x86 UCRT stdout modes across process creation
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts/ci
+    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with:
+        arch: x86
+    - name: Compile and verify the native x86 UCRT consumer
+      shell: cmd
+      run: |
+        mkdir stdout-evidence
+        cl /nologo /W4 /WX /MD /TC scripts\ci\pe32_stdout_inheritance.c /Fe:stdout-inheritance.exe || exit /b 1
+        dumpbin /headers stdout-inheritance.exe > stdout-evidence\headers.txt || exit /b 1
+        dumpbin /imports stdout-inheritance.exe > stdout-evidence\imports.txt || exit /b 1
+        findstr /C:"__stdio_common_vfprintf" stdout-evidence\imports.txt >nul || exit /b 1
+        findstr /C:"(x86)" stdout-evidence\headers.txt >nul || exit /b 1
+        git rev-parse HEAD > stdout-evidence\source.txt
+        python scripts\ci\check_pe32_stdout_inheritance.py stdout-inheritance.exe stdout-evidence
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: ${{ !cancelled() }}
+      with:
+        name: inherited-stdout-x86
+        path: stdout-evidence
         if-no-files-found: error
         retention-days: 14
