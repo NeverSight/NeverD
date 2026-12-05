@@ -125,7 +125,7 @@ C backend は reducible な single-clause SEH region に MSVC SEH syntax を出�
 HighC は C backend なので C++ catch/cleanup state は決定的な C-compatible comment とし、
 compilable C++ を装いません。out-of-line native funclet は正確な address を保持します。
 
-## LLVM metadata schema
+## LLVM メタデータスキーマ
 
 emitted function に関連する解析済み例外 function は、native WinEH lowering 非対象でも
 lossless LLVM metadata を受け取ります。
@@ -156,7 +156,7 @@ verifier-clean `invoke`/funclet control flow を生成します。native FH3 low
 は native language-table replacement を拒否します。PE entry point、TLS callback、CRT
 callback root は preservation boundary であり、通常の ABI rewrite candidate ではありません。
 
-## Patch transaction
+## Patch トランザクション
 
 サポートする rewrite は一つの PE transaction として処理します。
 
@@ -185,7 +185,7 @@ original Guard CF/EH continuation entry は original entry trampoline が有効�
 target のため保持されます。generated target は emitted code 内を指し、結果 table は
 厳密な RVA sort を満たす必要があります。
 
-## 最終 image validation
+## 最終イメージの検証
 
 次の全条件を満たさない patched PE は拒否します。
 

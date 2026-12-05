@@ -27,6 +27,7 @@
 #include "FastSummary.h"
 #include "FastValue.h"
 #include "FastWalk.h"
+#include "PowerPC/FastPowerPCLinkage.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/fast/Limits.h"
@@ -217,7 +218,8 @@ public:
                          Registers.ModuleSave != UINT32_MAX
                              ? Registers.cellBytes(Registers.ModuleSave)
                              : 0);
-    if (Registers.ModuleAddress || Registers.LinkageSlot)
+    if (Registers.ModuleAddress || Registers.EntryRegisterAddress ||
+        Registers.LinkageSlot)
       Evaluator.setModuleImage(&Image, Names.SharedModule);
     if (Registers.ReadsLiteralsAmongCode)
       Evaluator.setLiterals(&Image, Names.RelocatedAt);
@@ -437,8 +439,9 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
     const size_t Known = EndingCalls.size();
     for (const Statement &S : Body.Statements)
       if (S.Kind == StatementKind::Call && S.A == NoValue && !S.NeverReturns &&
-          (S.ThroughSlot ? Explorer.neverReturnsThrough(S.Target)
-                         : Explorer.neverReturnsFrom(S.Target)))
+          (S.ThroughSlot
+               ? Explorer.neverReturnsThrough(S.Target)
+               : Explorer.neverReturnsFrom(S.Target, S.BoundModuleImport)))
         EndingCalls.push_back(S.Address);
     if (EndingCalls.size() != Known) {
       llvm::sort(EndingCalls);
@@ -505,7 +508,8 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
                                S.Address) &&
             !(S.A == NoValue &&
               (S.ThroughSlot ? Explorer.neverReturnsThrough(S.Target)
-                             : Explorer.neverReturnsFrom(S.Target)))) {
+                             : Explorer.neverReturnsFrom(
+                                   S.Target, S.BoundModuleImport)))) {
           Function.Refusal = "the call at 0x" + llvm::utohexstr(S.Address) +
                              " goes to different places by different paths";
           Confirmed = false;
@@ -1687,24 +1691,14 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
     BinaryFormat Format;
     const char *FormatName;
   } Read[] = {
-      {Arch::X64, "x86-64", BinaryFormat::ELF, "ELF"},
-      {Arch::X64, "x86-64", BinaryFormat::COFF, "PE"},
-      {Arch::X86, "x86", BinaryFormat::ELF, "ELF"},
-      {Arch::X86, "x86", BinaryFormat::COFF, "PE"},
-      {Arch::AArch64, "AArch64", BinaryFormat::ELF, "ELF"},
-      {Arch::ARM, "ARM", BinaryFormat::ELF, "ELF"},
-      {Arch::MIPS32, "MIPS", BinaryFormat::ELF, "ELF"},
-      {Arch::MIPS32EL, "MIPS", BinaryFormat::ELF, "ELF"},
-      {Arch::MIPS64, "MIPS", BinaryFormat::ELF, "ELF"},
-      {Arch::MIPS64EL, "MIPS", BinaryFormat::ELF, "ELF"},
-      {Arch::PPC32, "PowerPC", BinaryFormat::ELF, "ELF"},
-      {Arch::PPC32LE, "PowerPC", BinaryFormat::ELF, "ELF"},
-      {Arch::PPC64, "PowerPC", BinaryFormat::ELF, "ELF"},
-      {Arch::PPC64LE, "PowerPC", BinaryFormat::ELF, "ELF"},
-      {Arch::RISCV32, "RISC-V", BinaryFormat::ELF, "ELF"},
-      {Arch::RISCV32D, "RISC-V", BinaryFormat::ELF, "ELF"},
-      {Arch::RISCV64, "RISC-V", BinaryFormat::ELF, "ELF"},
-      {Arch::RISCV64D, "RISC-V", BinaryFormat::ELF, "ELF"},
+#define NEVERD_FAST_ELF(Id, Name) {Arch::Id, Name, BinaryFormat::ELF, "ELF"},
+#define NEVERD_FAST_ELF_PE(Id, Name)                                           \
+  NEVERD_FAST_ELF(Id, Name){Arch::Id, Name, BinaryFormat::COFF, "PE"},
+#define NEVERD_FAST_TARGET(Id, Name, Model, Formats)                           \
+  NEVERD_FAST_##Formats(Id, Name)
+#include "FastTargets.def"
+#undef NEVERD_FAST_ELF_PE
+#undef NEVERD_FAST_ELF
   };
   // "A", "A and B", "A, B and C".
   const auto Listed = [](llvm::ArrayRef<const char *> Names) {
@@ -1876,6 +1870,12 @@ llvm::Error run(const BinaryImage &Image,
           (!R.HasExplicitAddend || R.Addend == 0) &&
           elf_loader::isELFSlotBinding(Image.Arch, R.Type))
         Names.Imports.try_emplace(R.Address, R.SymbolName);
+  // ELFv1 binds a TOC-relative veneer to this name only for the expected
+  // r2. The evaluator checks the live register before using the import slot.
+  if (isPowerPC64ELFv1(Image.Arch))
+    for (const auto &[Address, Stub] : Image.PPC64LinkageStubs)
+      if (descriptorImportTOC(Image, Address))
+        Names.Imports.erase(Address);
   // The stubs among them: the addresses that are code.
   for (const auto &[Address, Name] : Names.Imports)
     if (const Segment *Seg = Image.getSegmentFor(Address);

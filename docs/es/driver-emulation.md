@@ -988,7 +988,7 @@ El campo opcional `filesystem` declara volúmenes de sesión antes de DriverEntr
 
 Nombres y rutas usan ASCII imprimible sin distinguir mayúsculas, padres explícitos e ID de 64 bits únicos por volumen. No se admiten alias, flujos, enlaces, puntos de reanálisis ni Unicode. Tipo, atributos, asignación y cuatro tiempos signed64 no negativos son obligatorios, incluido cero. Los archivos requieren bytes hexadecimales exactos en `data`; EOF es su cantidad. Los directorios omiten data y asignan cero. Sectores: potencias de dos 512–4096; asignación alineada y al menos EOF; máscara 2^n−1 menor que el sector. `full_access` solo excluye denegaciones ACL.
 
-`DriverFileSystemLimits.def`: 8 volumes / 512 nodes / 1024 path bytes / 64 KiB names / 64 KiB per file / 512 KiB content / 64 MiB allocation / 4 MiB filesystem report contribution. JSON input: 2 MiB.
+`DriverFileSystemLimits.def`: 8 volúmenes / 512 nodos / 1024 bytes de ruta / 64 KiB de nombres / 64 KiB por archivo / 512 KiB de contenido / 64 MiB de asignación / 4 MiB de aportación al informe del sistema de archivos. Entrada JSON: 2 MiB.
 
 ```json
 {

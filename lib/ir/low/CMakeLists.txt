@@ -189,7 +189,9 @@ add_neverd_component_library(NeverDIRLow
   X86/RegistrationEntryABI.cpp
   NdOpEmulator.cpp
   NdOpEmulatorExec.cpp
+  NdOpEmulatorScalar.cpp
   RISCVFloatingExecution.cpp
+  RISCVMachineCounterExecution.cpp
   NdOpEmulatorIntegerMemory.cpp
   NdOpEmulatorValues.cpp
   MIPS/MIPSHistoricalCP0.cpp

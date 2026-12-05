@@ -361,8 +361,8 @@ ARM64 Mach-O で Objective-C メソッドとして公開された Swift の CGFl
 
 もう一つの引数なし void ブリッジでは、唯一の `yyFTo` エントリと `v16@0:8` エンコーディングが一致し、LowIR が `self` を libobjc の強参照 retain まで追跡でき、不変の `mov x20, x19; blr x8` バイト列がマスク済み isa のテーブル読み込みと一致する場合に限り、retain された `self` 上の仮想呼び出しを結び付けます。生成される Swift 呼び出しは、そのオブジェクトを `swift_context` としてのみ受け取ります。
 
-## Swift scalar instruction completion
+## Swift スカラー命令の補完
 
 復元された x86_64 Swift は、スカラーのレジスター ADD/SUB/MUL/DIV と、Float32、signed32、signed64 のレジスターから Double への変換をサポートし、数値ビットと完全な入出力 MXCSR を保持します。その他の変換、メモリー、パック演算、SQRT/MIN/MAX、FMA、丸め、近似演算は未対応です。確認された Swift スタック引数と混合関数の復元失敗を修正しますが、完全な macOS/iOS ランタイムとフレームワーク環境は未完成です。
 
-The unchanged scripts/test_mobile_swift_backend.py workflow must pass arm64/x86_64 × classic/default, preserving25 native method bodies, nine compiler projections and all34 callable identities. Each original and independently compiled recovered program must pass858 independent oracle checks. Scalar arithmetic and the three Double conversions address stackFloats/stackMixed and compiler-dependent mixed-function refusals without changing the corpus or weakening acceptance. A failed startup remains failed evidence even if the same retained original succeeds in a separate diagnostic; no deadline expansion is used. Results are limited to this macOS corpus. Translated x86_64 execution does not qualify physical Intel traps, physical iOS applications, full dyld/Mach IPC or Objective-C/Swift and Foundation/UIKit framework execution.
+変更していない `scripts/test_mobile_swift_backend.py` のワークフローが arm64/x86_64 × classic/default で合格する必要があり、25 個のネイティブメソッド本体、九つのコンパイラー射影、呼び出し可能な 34 個の識別子すべてを保持します。元のプログラムと独立にコンパイルした復元プログラムは、どちらも 858 項目の独立したオラクル検査に合格する必要があります。スカラー演算と三つの `Double` 変換は `stackFloats`/`stackMixed` とコンパイラー依存の混在関数の拒否に対応し、コーパスを変えず、合格基準も緩めません。結果はこの macOS コーパスに限られ、変換された x86_64 の実行は、実機 Intel のトラップ、実機 iOS アプリ、完全な dyld/Mach IPC、Objective-C/Swift と Foundation/UIKit フレームワークの実行を保証しません。

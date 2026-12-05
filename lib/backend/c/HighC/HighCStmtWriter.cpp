@@ -1819,6 +1819,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
            ppc::vmxStatusAssembly(Stmt.Val->IntrinsicId) ||
            riscv::isMachineCSRRead(Stmt.Val->IntrinsicId) ||
            riscv::isMISAUpdate(Stmt.Val->IntrinsicId) ||
+           riscv::isMachineCounterUpdate(Stmt.Val->IntrinsicId) ||
            Stmt.Val->IntrinsicId == Intrinsic::RISCVHPMRead ||
            aarch64PointerCRequiresDiscard(Stmt.Val->IntrinsicId))) {
         OS << callStatementText(*Stmt.Val) << "\n";

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute original and rebuilt CSR reads in QEMU system mode."""
+"""Execute original and rebuilt CSR accesses in QEMU system mode."""
 
 import argparse
 from pathlib import Path
@@ -13,8 +13,7 @@ COUNTERS = range(3, 32)
 FORMS = {"csrrs": "zero", "csrrc": "zero", "csrrsi": "0", "csrrci": "0"}
 
 
-MACHINE_CSRS = ("misa", "mvendorid", "marchid", "mimpid", "mhartid", "mconfigptr",
-                "mcycle", "minstret")
+MACHINE_CSRS = ("misa", "mvendorid", "marchid", "mimpid", "mhartid", "mconfigptr")
 
 
 def function(name, body):
@@ -43,12 +42,16 @@ def check_profile(args, work, profile, double_abi=False):
 
 
 def check_machine_csrs(args, work, profile, double_abi=False):
-    csrs = MACHINE_CSRS + (("mcycleh", "minstreth") if profile == "riscv32" else ())
+    counters = ("mcycle", "minstret") + (("mcycleh", "minstreth") if profile == "riscv32" else ())
+    csrs = MACHINE_CSRS + counters
     leaves = [function(f"read_{csr}_{form}", f"{form} a0,{csr},{src}")
               for csr in csrs for form, src in FORMS.items()]
     leaves.extend(function(f"discard_{csr}_{form}", f"{form} zero,{csr},{src}")
                   for csr in csrs for form, src in FORMS.items())
-    (work / "machine-csrs.inc").write_text("#define MACHINE_CSRS " + ",".join(csrs) + "\n")
+    forms = Path(__file__).with_name("machine-counter-writes.inc").read_text()
+    leaves.append(forms + "\n" + "\n".join(f"counter_forms counter_leaf,{csr}" for csr in counters))
+    (work / "machine-csrs.inc").write_text("#define MACHINE_CSRS " + ",".join(csrs) +
+                                          "\n#define MACHINE_COUNTERS " + ",".join(counters) + "\n")
     bits = profile[-2:]
     architecture = "0x80001234" if bits == "32" else "0x8000000000001234"
     cpu = f"rv{bits},mvendorid=0x80000231,marchid={architecture},mimpid=0x5678"
@@ -124,7 +127,7 @@ def main():
     parser.add_argument("--spike", type=Path, help="run misa writes on a writable Spike hart")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--misa-writes", action="store_true", help="exercise all misa update forms")
-    selection.add_argument("--machine-csrs", "--machine-ids", action="store_true", help="exercise machine CSR reads")
+    selection.add_argument("--machine-csrs", "--machine-ids", action="store_true", help="exercise machine CSR reads and counter writes")
     args = parser.parse_args()
     if args.spike and not args.misa_writes:
         parser.error("--spike requires --misa-writes")

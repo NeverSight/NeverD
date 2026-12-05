@@ -267,4 +267,4 @@ Ces résultats attestent l'exécution de C dans les émulateurs et couches de co
 
 `lib/patch` gère la validation des octets, le codage LLVM MC, la copie immuable de l’entrée, les modifications normalisées et la publication exclusive. Le SDK vérifie les cibles à partir du C exact, des occurrences LowIR canoniques et des opérandes décodés ; une ancre de navigation ne suffit pas. Le worker intègre le fichier facultatif `patches.json` à l’annulation et au rétablissement, puis invalide l’analyse. Les signatures lisent les octets originaux ; les fonctions modifiées perdent les effets de bibliothèque déduits de leur identité. GUI, CLI et Python utilisent les mêmes API. Le remplacement complet reste assuré par `neverd_patch_source`, après exportation et réouverture des modifications d’octets.
 
-[GUI](../gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`
+[GUI](gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`

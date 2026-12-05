@@ -1,3 +1,5 @@
+**Languages**: [English](gui-plugins.md) | [简体中文](zh-CN/gui-plugins.md) | [繁體中文](zh-TW/gui-plugins.md) | [日本語](ja/gui-plugins.md) | [한국어](ko/gui-plugins.md) | [Français](fr/gui-plugins.md) | [Deutsch](de/gui-plugins.md) | [Español](es/gui-plugins.md) | [Italiano](it/gui-plugins.md) | [Русский](ru/gui-plugins.md) | [العربية](ar/gui-plugins.md)
+
 # GUI plugins
 
 The workbench now runs these providers through [NPH](plugin-host.md). Its
@@ -459,7 +461,7 @@ the host does not guess relocations or invent function ABIs.
 The TVM-independent developer example's **Create analysis function** action
 produces a real six-byte x64 function returning a chosen integer. Select a free
 VA in its parameter dialog, import it and verify the result with F5. The separate
-[TVM provider](../tools/neverd-devirt/gui-plugin/README.md) adapts an existing
+TVM provider adapts an existing
 recovery executable using the same contract. Prepare it independently; it is not
 an ND build target. `neverd-qt --plugin /path/plugin.json binary` loads a
 manifest at startup; `--plugin` is repeatable and startup reports invalid

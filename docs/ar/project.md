@@ -141,7 +141,7 @@ cmake --build build
 
 **المتطلبات:** CMake ≥ 3.20 · Ninja · مترجم يدعم C++20 · وحدات Git الفرعية (بما فيها fork LLVM وCapstone)
 
-يبني أول تكوين fork LLVM محليًا، وغالبًا ما يستغرق ذلك 30–60 دقيقة؛ أما عمليات البناء اللاحقة فتزايدية. الإعدادات المسبقة في `CMakePresets.json` هي `release` و`relwithdebinfo` و`debug`. لتخطي بناء LLVM، استخدم [حزمة LLVM مبنية مسبقًا (بالإنجليزية)](../prebuilt-llvm.md) مع `-DNEVERD_LLVM_PREBUILT=ON`.
+يبني أول تكوين fork LLVM محليًا، وغالبًا ما يستغرق ذلك 30–60 دقيقة؛ أما عمليات البناء اللاحقة فتزايدية. الإعدادات المسبقة في `CMakePresets.json` هي `release` و`relwithdebinfo` و`debug`. لتخطي بناء LLVM، استخدم [حزمة LLVM مبنية مسبقًا](prebuilt-llvm.md) مع `-DNEVERD_LLVM_PREBUILT=ON`.
 
 | المخرج | الوصف |
 |--------|-------|
@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## بيئة العمل المكتبية
 
-تتبع [بيئة العمل المكتبية (بالإنجليزية)](../gui.md) الاختيارية تخطيط أدوات التفكيك التفاعلية الكلاسيكية واختصاراتها، مع عروض التفكيك والمخطط والشيفرة الزائفة وIR وhex والقوائم، وسمة بأسلوب Visual Studio Code، و11 لغة للواجهة، وقواعد بيانات المشاريع `.nddb`. يعمل التحليل في عملية عامل (worker) منفصلة لا تعتمد على Qt، فتظل عمليات البناء المقتصرة على CLI مستقلة عنها. ويسرد [سجل التحقق (بالإنجليزية)](../gui-qualification.md) مسارات العمل المدعومة والتحقق من المنصات المطلوب قبل الإصدار.
+تتبع [بيئة العمل المكتبية](gui.md) الاختيارية تخطيط أدوات التفكيك التفاعلية الكلاسيكية واختصاراتها، مع عروض التفكيك والمخطط والشيفرة الزائفة وIR وhex والقوائم، وسمة بأسلوب Visual Studio Code، و11 لغة للواجهة، وقواعد بيانات المشاريع `.nddb`. يعمل التحليل في عملية عامل (worker) منفصلة لا تعتمد على Qt، فتظل عمليات البناء المقتصرة على CLI مستقلة عنها. ويسرد [سجل التحقق](gui-qualification.md) مسارات العمل المدعومة والتحقق من المنصات المطلوب قبل الإصدار.
 
 <!-- i18n-section: cli -->
 
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | عبر LLVM IR والمحسِّن |
 | `decompile --devirtualize` | `.c` + JSON اختياري | استعادة تجريبية لمفسّرات x64؛ تتطلب `--func`؛ راجع [المواصفة والأمثلة](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | شيفرة زائفة سريعة للقراءة؛ غير قابلة لإعادة الترجمة |
-| `java` | Java / IR لـJVM / بايت كود / JSON | [ملفات class وأرشيفات JAR متعددة الإصدارات (بالإنجليزية)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / مكوّنات أصلية | [استعادة مخرجات CPython وPyInstaller (بالإنجليزية)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [استعادة مصدر Lua وLuaJIT وLuau (بالإنجليزية)](../lua-recovery.md) |
+| `java` | Java / IR لـJVM / بايت كود / JSON | [ملفات class وأرشيفات JAR متعددة الإصدارات](jvm-recovery.md) |
+| `python` | `.py` / JSON / مكوّنات أصلية | [استعادة مخرجات CPython وPyInstaller](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [استعادة مصدر Lua وLuaJIT وLuau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | تجريبي: [Android](android.md) و[iOS](ios.md) |
 | `patch` | ثنائي | إعادة كتابة شيفرة الآلة |
 
@@ -250,8 +250,8 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `funcs` | الدوال المكتشفة |
 | `disasm` | تفكيك دالة بالاسم أو العنوان عبر `--func`؛ أضف `--instruction` وعنوانًا سداسيًا عشريًا لفحص LowIR المستعاد |
 | `sym-explore` | استكشاف محدود لمسارات LowIR الأصلية (`--func`؛ مخرجات JSON) |
-| `scan --gguf` | [فحص النماذج المحلية ومقارنة الموترات والتحقق من إعادة بناء GGUF منفصلة (بالإنجليزية)](../model-scan.md) |
-| `scan` | [فحص عمر الكائنات والتهيئة والحدود وسلاسل التنسيق (JSON، بالإنجليزية)](../memory-safety-scan.md) |
+| `scan --gguf` | [فحص النماذج المحلية ومقارنة الموترات والتحقق من إعادة بناء GGUF منفصلة](model-scan.md) |
+| `scan` | [فحص عمر الكائنات والتهيئة والحدود وسلاسل التنسيق (JSON)](memory-safety-scan.md) |
 | `hex` | تفريغ سداسي عشري عند عنوان |
 | `cfg` / `callgraph` | CFG / مخطط الاستدعاءات (JSON؛ مع DOT أو SVG اختياريًا) |
 | `xrefs` | المراجع المتقاطعة |
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | تصدير النتائج |
 | `plugins` | عرض الإضافات أو تشغيلها |
 
-تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع (بالإنجليزية)](../signature-selection.md)). تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.
+تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع](signature-selection.md)). تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.
 
 <!-- i18n-section: sdk-and-plugins -->
 

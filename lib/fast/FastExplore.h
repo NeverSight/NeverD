@@ -250,7 +250,7 @@ public:
   /// that never returns, by the image's names; and whether a call to
   /// \p Target does.
   bool neverReturnsThrough(va_t Slot);
-  bool neverReturnsFrom(va_t Target);
+  bool neverReturnsFrom(va_t Target, bool BoundModuleImport = false);
 
   /// The calls, by the address of their instruction and ascending, that
   /// the walks to come end a path at: the values of the function show such

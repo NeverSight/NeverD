@@ -125,7 +125,7 @@ L’offset del registro è un offset in byte nel file di registri NeverD, non un
 
 ### Analisi della sicurezza della memoria
 
-`session.scan()` esegue entrambe le analisi e restituisce i risultati e la copertura in un unico rapporto. [Guida in inglese](../memory-safety-scan.md).
+`session.scan()` esegue entrambe le analisi e restituisce i risultati e la copertura in un unico rapporto. [Guida all’analisi unificata](memory-safety-scan.md).
 
 ```python
 report = session.scan(max_paths=64, max_steps=1 << 16)

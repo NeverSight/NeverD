@@ -501,11 +501,6 @@ private:
                         uint64_t Aux, uint64_t Hash, SymRef *Head);
   void recordVariableName(llvm::StringRef Name, SymRef Variable);
 
-  /// Split \p R into a coefficient and a base so that `R == Coeff * Base`.
-  /// A node that is not a constant multiple yields a coefficient of one.
-  /// This is what lets \c mkAdd collect `x + 2*x` into `3*x`.
-  void splitCoefficient(SymRef R, llvm::APInt &Coeff, SymRef &Base) const;
-
   /// Local mask rules inspect immediate operands, never recursive sources.
   bool mergeMaskedOperands(llvm::SmallVectorImpl<SymRef> &Terms,
                            bool RequireDisjoint);

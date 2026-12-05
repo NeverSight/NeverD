@@ -125,7 +125,7 @@ El desplazamiento del registro es un desplazamiento de bytes en el archivo de re
 
 ### Análisis de seguridad de memoria
 
-`session.scan()` ejecuta ambos análisis y devuelve los hallazgos y la cobertura en un informe. [Guía del análisis unificado (en inglés)](../memory-safety-scan.md).
+`session.scan()` ejecuta ambos análisis y devuelve los hallazgos y la cobertura en un informe. [Guía del análisis unificado](memory-safety-scan.md).
 
 ```python
 report = session.scan(max_paths=64, max_steps=1 << 16)

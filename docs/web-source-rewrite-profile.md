@@ -1,3 +1,5 @@
+**Languages**: [English](web-source-rewrite-profile.md) | [简体中文](zh-CN/web-source-rewrite-profile.md) | [繁體中文](zh-TW/web-source-rewrite-profile.md) | [日本語](ja/web-source-rewrite-profile.md) | [한국어](ko/web-source-rewrite-profile.md) | [Français](fr/web-source-rewrite-profile.md) | [Deutsch](de/web-source-rewrite-profile.md) | [Español](es/web-source-rewrite-profile.md) | [Italiano](it/web-source-rewrite-profile.md) | [Русский](ru/web-source-rewrite-profile.md) | [العربية](ar/web-source-rewrite-profile.md)
+
 # Reversible primitive JavaScript rewrites
 
 `javascript-primitive-rewrite-v1` applies one explicitly selected pass to an

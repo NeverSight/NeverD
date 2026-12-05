@@ -125,7 +125,7 @@ Le décalage de registre est un décalage en octets dans le fichier de registres
 
 ### Analyse de sûreté mémoire
 
-`session.scan()` exécute les deux analyses et renvoie leurs résultats et leur couverture dans un rapport commun. [Guide en anglais](../memory-safety-scan.md).
+`session.scan()` exécute les deux analyses et renvoie leurs résultats et leur couverture dans un rapport commun. [Guide du scan unifié](memory-safety-scan.md).
 
 ```python
 report = session.scan(max_paths=64, max_steps=1 << 16)

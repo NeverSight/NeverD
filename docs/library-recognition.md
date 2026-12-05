@@ -1,3 +1,5 @@
+**Languages**: [English](library-recognition.md) | [简体中文](zh-CN/library-recognition.md) | [繁體中文](zh-TW/library-recognition.md) | [日本語](ja/library-recognition.md) | [한국어](ko/library-recognition.md) | [Français](fr/library-recognition.md) | [Deutsch](de/library-recognition.md) | [Español](es/library-recognition.md) | [Italiano](it/library-recognition.md) | [Русский](ru/library-recognition.md) | [العربية](ar/library-recognition.md)
+
 # Library recognition and source views
 
 Library feature packs attach evidence to existing functions and instructions.
@@ -7,9 +9,9 @@ operation, change call arguments, or authorize binary rewriting.
 
 ## Supported profiles
 
-The pinned `signatures/features` tree contains 59 rules. Its
-[coverage table](../signatures/features/COVERAGE.md), manifests and archived
-compiler outputs record source origins, hashes, toolsets and configurations.
+The pinned `signatures/features` tree contains 59 rules. Its coverage table
+(`signatures/features/COVERAGE.md`), manifests and archived compiler outputs
+record source origins, hashes, toolsets and configurations.
 
 | Profile | Operations | Evidence required |
 | --- | --- | --- |
@@ -50,14 +52,14 @@ not combine with `--no-opt` or devirtualization. Plain C exports remain fully
 expanded. Page text is limited to 2 MiB, a function to 32 MiB, and the CLI JSON
 result to 64 MiB. Exceeding a limit reports an error.
 
-In the desktop workbench, use **Analysis → Load Signature Pack…** after opening
-the binary. Choose a `.json` feature pack or an existing `.pat` file. C and
-LLVMC panes offer **Library operations**, **Fold all / Expand all**, and
-**Details**. Click a summary or use Enter to restore its source. Copy and
-export retain the complete original source. Details retain rule/profile
-hashes, original instruction addresses and provenance. Loading a different
-pack invalidates analysis and fold state; a rejected pack retains the previous
-valid snapshot.
+In the desktop workbench, open the binary and choose
+**File → Load file → FLIRT signature file...**, then a `.json` feature pack or
+an existing `.pat` file. In C and LLVMC panes the **Fold library code** toggle
+shows each recognized library operation as a one-line summary. Click a summary
+or press Keypad + on it to restore its source; the context menu collapses or
+expands all of them. Copy and export retain the complete original source.
+Loading a different pack invalidates analysis and fold state; a rejected pack
+retains the previous valid snapshot.
 
 ## Identity and mapping contract
 
@@ -92,10 +94,10 @@ handles and HighIR expression observations follow surviving values; deleted or
 ambiguous observations stay unknown. A load the optimizer replaces by a PHI of
 loads of one member leaves its observation on the PHI; LLVMC prints such a PHI
 as that member read, and the read is where the occurrence is emitted. The
-marked emission must reproduce the
-ordinary C byte for byte before any spans are published. Disjoint spans do not
-hide intervening caller code. Overlapping regions stay expanded, except that
-a proved containing operation can own a nested fold.
+marked emission must reproduce the ordinary C byte for byte before any spans
+are published. Disjoint spans do not hide intervening caller code. Overlapping
+regions stay expanded, except that a proved containing operation can own a
+nested fold.
 
 Shared-tail functions can retain byte identity while their expanded source
 body stays unfolded. The retained musl memmove fixture exercises this case.
@@ -103,9 +105,9 @@ The real ATL noexcept fixtures preserve their exception metadata; when the
 native rewrite contract excludes optimization, LLVMC uses the existing
 verified source fallback with temporary-alloca promotion. A table of
 destructors alone does not exclude it: those fixtures print optimized, and
-their regions map there too. This does not claim
-native exception rewriting or execution support. Unknown cleanup targets,
-partial metadata and unsupported exception paths cannot prove a COM policy.
+their regions map there too. This does not claim native exception rewriting or
+execution support. Unknown cleanup targets, partial metadata and unsupported
+exception paths cannot prove a COM policy.
 
 ## Verification
 

@@ -1,3 +1,5 @@
+**Languages**: [English](prebuilt-llvm.md) | [简体中文](zh-CN/prebuilt-llvm.md) | [繁體中文](zh-TW/prebuilt-llvm.md) | [日本語](ja/prebuilt-llvm.md) | [한국어](ko/prebuilt-llvm.md) | [Français](fr/prebuilt-llvm.md) | [Deutsch](de/prebuilt-llvm.md) | [Español](es/prebuilt-llvm.md) | [Italiano](it/prebuilt-llvm.md) | [Русский](ru/prebuilt-llvm.md) | [العربية](ar/prebuilt-llvm.md)
+
 # Prebuilt LLVM packages
 
 NeverD builds its LLVM fork (`third_party/llvm-project`) from source by default, and the first configure often takes 30–60 minutes. A prebuilt package skips that step. This guide covers selecting and verifying a package, its caches, and how maintainers publish a new revision. The [README](../README.md#building) has the short version.
