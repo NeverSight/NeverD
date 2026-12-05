@@ -349,6 +349,10 @@ void RegistrationStateSolver::seedEntries() {
     Initial.Frame.Cells.set(4, PC);
   }
   if (Conditional) {
+    if (!KnownCxx) {
+      Initial.Frame.ImportBindingsIntact = Conditional->EntryImportsIntact;
+      Initial.JumpBindingsIntact = Conditional->EntryJumpBindingsIntact;
+    }
     for (const auto &[Index, Value] : Conditional->Registers) {
       // The query may refine only complete volatile input carriers. Saved
       // nonvolatile identities and both physical frame registers stay owned
