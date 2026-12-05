@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
+<!-- i18n-source: 8da55ab0e6008feb2514e596fd688e0d29c90195e9bc7a7f63243b5792c4713f -->
 
 <div align="center">
 
@@ -23,6 +23,8 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 [Documentazione](README.md) · [Android](android.md) · [iOS](ios.md) · [Roadmap](roadmap.md) · [Contribuire](CONTRIBUTING.md)
 
 </div>
+
+![Ambiente desktop di NeverD con tema scuro: elenco delle funzioni, disassemblato AArch64, pseudocodice e finestra Output](../assets/neverd-workbench.jpg)
 
 ---
 
@@ -176,8 +178,6 @@ cmake --build build --target check-neverd
 ## Ambiente desktop
 
 L’[ambiente desktop](gui.md) opzionale segue il layout e le scorciatoie dei classici disassemblatori interattivi, con viste di disassemblaggio, grafo, pseudocodice, IR, esadecimale ed elenchi, un tema in stile Visual Studio Code, 11 lingue dell’interfaccia e database di progetto `.nddb`. L’analisi viene eseguita in un processo worker separato che non dipende da Qt, quindi le build solo CLI restano indipendenti da Qt. Il [registro di validazione](gui-qualification.md) elenca i flussi di lavoro supportati e le verifiche di piattaforma ancora necessarie prima del rilascio.
-
-![Ambiente desktop di NeverD con tema scuro: elenco delle funzioni, disassemblato AArch64, pseudocodice e finestra Output](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

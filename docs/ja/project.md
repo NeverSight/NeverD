@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
+<!-- i18n-source: 8da55ab0e6008feb2514e596fd688e0d29c90195e9bc7a7f63243b5792c4713f -->
 
 <div align="center">
 
@@ -23,6 +23,8 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 [ドキュメント](README.md) · [Android](android.md) · [iOS](ios.md) · [ロードマップ](roadmap.md) · [貢献ガイド](CONTRIBUTING.md)
 
 </div>
+
+![NeverD デスクトップワークベンチ（ダークテーマ）: 関数リスト、AArch64 の逆アセンブル、擬似コード、出力ウィンドウ](../assets/neverd-workbench.jpg)
 
 ---
 
@@ -176,8 +178,6 @@ cmake --build build --target check-neverd
 ## デスクトップワークベンチ
 
 オプションの[デスクトップワークベンチ](gui.md)は、定番のインタラクティブ逆アセンブラのレイアウトとショートカットを踏襲し、逆アセンブル、グラフ、擬似コード、IR、16 進、リストの各ビュー、Visual Studio Code 風のテーマ、11 の UI 言語、`.nddb` プロジェクトデータベースを備えています。解析は Qt に依存しない別プロセスのワーカーで実行されるため、CLI のみのビルドに Qt は不要です。[検証記録](gui-qualification.md)には、サポート対象のワークフローと、リリース前に必要なプラットフォーム検証をまとめています。
-
-![NeverD デスクトップワークベンチ（ダークテーマ）: 関数リスト、AArch64 の逆アセンブル、擬似コード、出力ウィンドウ](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

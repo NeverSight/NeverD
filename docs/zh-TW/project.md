@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
+<!-- i18n-source: 8da55ab0e6008feb2514e596fd688e0d29c90195e9bc7a7f63243b5792c4713f -->
 
 <div align="center">
 
@@ -23,6 +23,8 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 [文件](README.md) · [Android](android.md) · [iOS](ios.md) · [路線圖](roadmap.md) · [貢獻指南](CONTRIBUTING.md)
 
 </div>
+
+![NeverD 桌面工作台（深色佈景主題）：函式清單、AArch64 反組譯、虛擬碼與輸出視窗](../assets/neverd-workbench.jpg)
 
 ---
 
@@ -176,8 +178,6 @@ cmake --build build --target check-neverd
 ## 桌面工作台
 
 選用的[桌面工作台](gui.md)沿用經典互動式反組譯器的版面與快速鍵，提供反組譯、圖形、虛擬碼、IR、十六進位與清單檢視，佈景主題採用 Visual Studio Code 風格，支援 11 種介面語言與 `.nddb` 專案資料庫。分析在獨立且不依賴 Qt 的 worker 行程中執行，因此只建置 CLI 時不會引入 Qt 相依性。[驗收紀錄](gui-qualification.md)列出了已支援的工作流程，以及發布前仍須完成的平台驗證。
-
-![NeverD 桌面工作台（深色佈景主題）：函式清單、AArch64 反組譯、虛擬碼與輸出視窗](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

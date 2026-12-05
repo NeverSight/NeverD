@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
+<!-- i18n-source: 8da55ab0e6008feb2514e596fd688e0d29c90195e9bc7a7f63243b5792c4713f -->
 
 <div align="center">
 
@@ -23,6 +23,8 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 [Documentación](README.md) · [Android](android.md) · [iOS](ios.md) · [Hoja de ruta](roadmap.md) · [Contribuir](CONTRIBUTING.md)
 
 </div>
+
+![Banco de trabajo de escritorio de NeverD con tema oscuro: lista de funciones, desensamblado AArch64, pseudocódigo y ventana Salida](../assets/neverd-workbench.jpg)
 
 ---
 
@@ -176,8 +178,6 @@ cmake --build build --target check-neverd
 ## Banco de trabajo de escritorio
 
 El [banco de trabajo de escritorio](gui.md) opcional sigue la disposición y los atajos de los desensambladores interactivos clásicos, con vistas de desensamblado, grafo, pseudocódigo, IR, hexadecimal y listas, un tema al estilo de Visual Studio Code, 11 idiomas de interfaz y bases de datos de proyecto `.nddb`. El análisis se ejecuta en un proceso worker independiente que no depende de Qt, de modo que las compilaciones solo con CLI siguen sin necesitarlo. El [registro de validación](gui-qualification.md) enumera los flujos de trabajo admitidos y las validaciones de plataforma que aún se requieren antes de publicar.
-
-![Banco de trabajo de escritorio de NeverD con tema oscuro: lista de funciones, desensamblado AArch64, pseudocódigo y ventana Salida](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 
