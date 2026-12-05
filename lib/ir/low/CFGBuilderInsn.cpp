@@ -570,25 +570,23 @@ void CFGBuilder::rewriteGoInlinedRoutineCall(const BinaryImage &Img,
   CallTargets.erase(Target);
 }
 
+void CFGBuilder::setMachineOutlinedRoutines(
+    const BinaryImage &Img, std::vector<std::pair<va_t, uint64_t>> Routines) {
+  MachineOutlinedRoutines = std::move(Routines);
+  MachineOutlinedBodies.clear();
+  MachineOutlinedRoutinesImage = &Img;
+  MachineOutlinedRoutinesData = Img.Symbols.data();
+  MachineOutlinedRoutinesCount = Img.Symbols.size();
+}
+
 void CFGBuilder::rewriteMachineOutlinedCall(const BinaryImage &Img,
                                             InsnRecord &Rec, va_t Next) {
   if (Img.Arch != Arch::AArch64)
     return;
   if (MachineOutlinedRoutinesImage != &Img ||
       MachineOutlinedRoutinesData != Img.Symbols.data() ||
-      MachineOutlinedRoutinesCount != Img.Symbols.size()) {
-    MachineOutlinedRoutines.clear();
-    MachineOutlinedBodies.clear();
-    for (const Symbol &Sym : Img.Symbols)
-      if (Sym.IsFunc && Sym.Origin == NameOrigin::Stated &&
-          isMachineOutlinedRoutineName(Sym.Name))
-        MachineOutlinedRoutines.emplace_back(
-            normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode), Sym.Size);
-    llvm::sort(MachineOutlinedRoutines);
-    MachineOutlinedRoutinesImage = &Img;
-    MachineOutlinedRoutinesData = Img.Symbols.data();
-    MachineOutlinedRoutinesCount = Img.Symbols.size();
-  }
+      MachineOutlinedRoutinesCount != Img.Symbols.size())
+    setMachineOutlinedRoutines(Img, machineOutlinedRoutineEntries(Img));
   const va_t Target = *Rec.Immediate;
   const auto Routine = llvm::lower_bound(MachineOutlinedRoutines,
                                          std::make_pair(Target, uint64_t{0}));

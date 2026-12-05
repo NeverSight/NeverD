@@ -53,6 +53,18 @@ bool isMachineOutlinedRoutineName(llvm::StringRef Name) {
   });
 }
 
+std::vector<std::pair<va_t, uint64_t>>
+machineOutlinedRoutineEntries(const BinaryImage &Img) {
+  std::vector<std::pair<va_t, uint64_t>> Entries;
+  for (const Symbol &Sym : Img.Symbols)
+    if (Sym.IsFunc && Sym.Origin == NameOrigin::Stated &&
+        isMachineOutlinedRoutineName(Sym.Name))
+      Entries.emplace_back(normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode),
+                           Sym.Size);
+  llvm::sort(Entries);
+  return Entries;
+}
+
 std::optional<MachineOutlinedBody>
 machineOutlinedRoutineBody(const BinaryImage &Img, va_t Entry, uint64_t Size,
                            llvm::function_ref<bool(va_t)> StartsFunction) {
