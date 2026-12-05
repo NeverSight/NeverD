@@ -246,6 +246,25 @@ bool RegistrationStateSolver::checkConditionalMemory(
   return true;
 }
 
+bool RegistrationStateSolver::intersectBorrowedWords(
+    const FrameState &Frame, bool First, std::map<int32_t, uint32_t> &Words) {
+  if (!First && Words.empty())
+    return true;
+  for (const auto &[Offset, Input] : Conditional->ObjectCells) {
+    if (!charge(Frame.memoryAccessWork(FrameValue::frame(Offset), 4) + 1))
+      return false;
+    const auto Word = Frame.load(Offset, 4);
+    if (First) {
+      if (Word.Constant && Word == FrameValue::constant(*Word.Constant))
+        Words.emplace(Offset, *Word.Constant);
+    } else if (auto Known = Words.find(Offset);
+               Known != Words.end() &&
+               Word != FrameValue::constant(Known->second))
+      Words.erase(Known);
+  }
+  return true;
+}
+
 bool RegistrationStateSolver::conditionalReturn(const Domain &State,
                                                 const LowOp &Op) {
   if (Op.Opcode != NdOp::RETURN || State.Callback)
@@ -271,26 +290,9 @@ bool RegistrationStateSolver::conditionalReturn(const Domain &State,
         std::make_pair(Op.Addr, Op.Seq), Value);
     if (!New)
       It->second = join(It->second, Value);
-    if (!KnownCxx) {
-      // Include repeated visits to a return after its incoming state widens.
-      auto &Words = Conditional->NormalReturnWords;
-      if (!FirstReturn && Words.empty())
-        return true;
-      for (const auto &[Offset, Input] : Conditional->ObjectCells) {
-        if (!charge(State.Frame.memoryAccessWork(FrameValue::frame(Offset), 4) +
-                    1))
-          return false;
-        const auto Word = State.Frame.load(Offset, 4);
-        if (FirstReturn) {
-          if (Word.Constant && Word == FrameValue::constant(*Word.Constant))
-            Words.emplace(Offset, *Word.Constant);
-        } else if (auto Known = Words.find(Offset);
-                   Known != Words.end() &&
-                   Word != FrameValue::constant(Known->second))
-          Words.erase(Known);
-      }
-      return true;
-    }
+    if (!KnownCxx)
+      return intersectBorrowedWords(State.Frame, FirstReturn,
+                                    Conditional->NormalReturnWords);
     std::set<int32_t> Initialized;
     // Only caller-owned borrowed bytes survive as an invocation result.
     // Each visit and each distinct normal return intersects these facts;
@@ -332,6 +334,13 @@ bool RegistrationStateSolver::conditionalCall(
     return false;
   };
   if (Op.NumInputs != 1 || !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 4)
+    return Refuse();
+  if (!KnownCxx && Op.Opcode == NdOp::INDIR_CALL &&
+      !State.Frame.ImportBindingsIntact &&
+      (!State.JumpBindingsIntact ||
+       ((!JumpRuntime ||
+         !JumpRuntime->ImportSlots.contains(Op.Inputs[0].Offset)) &&
+        !LocalUnwindImportSlots.contains(Op.Inputs[0].Offset))))
     return Refuse();
   if (KnownCxx) {
     const auto SP =

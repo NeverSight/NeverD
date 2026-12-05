@@ -18,7 +18,7 @@ using namespace neverd::registration_state;
 using namespace neverd::registration_test;
 
 TEST(RegistrationJumpState, CaptureSurvivesOnlyCheckedStorageAndCalls) {
-  for (unsigned Mutation = 0; Mutation != 7; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 14; ++Mutation) {
     SCOPED_TRACE(Mutation);
     const auto F = makeJumpFrame(Mutation);
     SEHJumpRuntime Runtime;
@@ -75,6 +75,10 @@ TEST(RegistrationJumpState, CaptureSurvivesOnlyCheckedStorageAndCalls) {
       // Capture reserves 16 bytes; its successor releases those arguments,
       // then longjmp reserves eight bytes and writes its value at ESP + 4.
       EXPECT_EQ(Resume.ValueOffset, -192 + 16 - 8 + 4);
+    } else if (Mutation >= 11) {
+      EXPECT_FALSE(Result.Complete);
+      EXPECT_FALSE(Result.ChainOperationsComplete);
+      EXPECT_TRUE(Result.ChainAccesses.empty());
     } else {
       EXPECT_FALSE(Result.SEHJumpCapturesComplete);
       EXPECT_TRUE(Result.SEHJumpCaptures.empty());
@@ -477,7 +481,14 @@ TEST(RegistrationJumpState, FinallyRaiseUsesClosedFilterFrameEffects) {
     Runtime.Resume = [](const LowOp &Op, size_t &) {
       return Op.Addr == 0x115b;
     };
-    Runtime.Raise = [](const LowOp &Op, const FrameState &, size_t &) {
+    unsigned CheckedFinallyCalls = 0;
+    Runtime.Raise = [&](const LowOp &Op, const FrameState &Frame, size_t &) {
+      if (Op.Addr == 0x1850 && Frame.CallbackEntry == 0x1840) {
+        ++CheckedFinallyCalls;
+        // The saved jump binding authenticates this dispatch. Other cached
+        // imports already lost their proof before entering the finally.
+        EXPECT_FALSE(Frame.ImportBindingsIntact);
+      }
       return Op.Addr == 0x1850;
     };
     Runtime.ImageMemory = [&](va_t Address, uint16_t Width, bool Write,
@@ -487,6 +498,8 @@ TEST(RegistrationJumpState, FinallyRaiseUsesClosedFilterFrameEffects) {
     RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, nullptr, nullptr,
                                    nullptr, nullptr, nullptr, &Runtime);
     const auto Result = Solver.run();
+    if (!Mutation)
+      EXPECT_GT(CheckedFinallyCalls, 0u);
     const bool Accepted =
         Mutation == 0 || Mutation == 6 || Mutation == 10 || Mutation >= 13;
     if (Accepted && !Result.Complete)
@@ -1012,6 +1025,110 @@ TEST(RegistrationJumpState, ImageEffectsGateLaterCapture) {
     const auto Result = Solver.run();
     EXPECT_EQ(Result.HasSEHJumpCaptures,
               Mode == 0 || Mode == 2 || Mode == 4 || Mode == 6 || Mode == 7);
+  }
+}
+
+TEST(RegistrationJumpState, NestedRaiseChecksTheLiveSlotAndLocalFilter) {
+  enum class Input {
+    Active,
+    OtherSlot,
+    Rebound,
+    Unproved,
+    ExternalSearch,
+    OtherImport
+  };
+  for (auto Kind :
+       {Input::Active, Input::OtherSlot, Input::Rebound, Input::Unproved,
+        Input::ExternalSearch, Input::OtherImport}) {
+    SCOPED_TRACE(int(Kind));
+    auto F = makeJumpFrame();
+    F.Blocks.resize(10);
+    auto &Chain = *F.ExceptionMetadata->Registration;
+    Chain.Scopes = {{-1, 0x1800, 0x1120, false}};
+    auto &Active = F.Blocks[7];
+    Active.Id = 7;
+    Active.StartAddr = 0x1088;
+    Active.EndAddr = 0x108f;
+    Active.Succs = {8};
+    F.Blocks[1].Succs = {7};
+    addSlotStore(Active, 0);
+    Active.InstructionBoundaries = {{0x1088, 7, 0, 2}};
+    Chain.TryLevelStores.push_back({0x1088, 0x108f, 0});
+    auto &Call = F.Blocks[8];
+    constexpr va_t InvokeVA = 0x10a0;
+    Call.Id = 8;
+    Call.StartAddr = InvokeVA - 7;
+    Call.EndAddr = InvokeVA + 5;
+    Call.Succs = {2};
+    if (Kind == Input::OtherSlot || Kind == Input::Rebound) {
+      Call.StartAddr -= 7;
+      emitOp(Call, Call.StartAddr, NdOp::STORE, {},
+             {NdVar::cst(Kind == Input::OtherSlot ? 0x4400 : 0x4100, 4),
+              NdVar::cst(0, 1)});
+      Call.InstructionBoundaries.push_back({Call.StartAddr, 7, 0, 1});
+    }
+    Call.InstructionBoundaries.push_back({InvokeVA - 7, 7, Call.Ops.size(), 1});
+    emitOp(Call, InvokeVA - 7, NdOp::STORE, {},
+           {NdVar::reg(x86reg::RSP, 4), NdVar::cst(42, 4)});
+    Call.InstructionBoundaries.push_back({InvokeVA, 5, Call.Ops.size(), 1});
+    emitOp(Call, InvokeVA, NdOp::CALL, {}, {NdVar::cst(0x4300, 4)});
+    auto &Insn = Call.InstructionBoundaries.back();
+    Insn.Control = LowInstructionControl::Call;
+    Insn.ControlFlags = LowInstructionControlFlag::Call;
+    Insn.Immediate = 0x4300;
+    auto &Filter = F.Blocks[9];
+    Filter.Id = 9;
+    Filter.StartAddr = 0x1800;
+    Filter.EndAddr = 0x1806;
+    emitOp(Filter, 0x1800, NdOp::COPY, NdVar::reg(x86reg::RAX, 4),
+           {NdVar::cst(Kind == Input::ExternalSearch ? 0 : UINT32_MAX, 4)});
+    emitOp(Filter, 0x1805, NdOp::RETURN, {}, {});
+    Filter.InstructionBoundaries = {{0x1800, 5, 0, 1}, {0x1805, 1, 1, 1}};
+    Filter.InstructionBoundaries.back().Control = LowInstructionControl::Return;
+    Filter.InstructionBoundaries.back().ControlFlags =
+        LowInstructionControlFlag::Return;
+
+    std::vector<RegistrationCalleeStackContract> Stacks{
+        {0x4300, 0, false, {}, {0x4100}}, {0x4400, 0, true}};
+    if (Kind == Input::OtherImport)
+      Stacks.front().RequiredImports.push_back(0x4400);
+    SEHJumpRuntime Runtime;
+    Runtime.ImportSlots.insert(0x4100);
+    Runtime.PlainRaise = [&](const LowOp &Op, va_t Slot,
+                             const FrameState &Frame,
+                             const std::set<int32_t> &Initialized, size_t &,
+                             ConditionalCallResult &C) {
+      EXPECT_EQ(Op.Addr, InvokeVA);
+      EXPECT_EQ(Slot, 0x4100u);
+      EXPECT_EQ(Frame.ImportBindingsIntact, Kind != Input::OtherSlot);
+      EXPECT_TRUE(Initialized.contains(-192));
+      C.StackPopBytes = 0;
+      C.Dispatch.emplace().Raise = SEHExceptionOrigin{0x4310, 0, 42};
+      return Kind != Input::Unproved;
+    };
+    Runtime.Capture = [](const LowOp &Op, const FrameState &Frame, bool,
+                         size_t &) -> std::optional<SEHJumpCapture> {
+      if (Op.Addr != 0x1100)
+        return std::nullopt;
+      EXPECT_FALSE(Frame.ImportBindingsIntact);
+      SEHJumpCapture Capture;
+      Capture.Call = Op.Addr;
+      Capture.ReturnPC = 0x1105;
+      Capture.BufferOffset = -144;
+      Capture.StackOffset = -192;
+      Capture.UnwindTarget = 0x3300;
+      Capture.Level = 0;
+      constexpr uint64_t Registers[] = {x86reg::RBP, x86reg::RBX, x86reg::RDI,
+                                        x86reg::RSI};
+      for (unsigned I = 0; I != 4; ++I)
+        Capture.Nonvolatile[I] =
+            Frame.Registers[Registers[I] / x86reg::GeneralRegStride];
+      return Capture;
+    };
+    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
+                                   nullptr, nullptr, nullptr, &Runtime);
+    EXPECT_EQ(Solver.run().HasSEHJumpCaptures,
+              Kind == Input::Active || Kind == Input::OtherSlot);
   }
 }
 

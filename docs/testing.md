@@ -22158,6 +22158,24 @@ the UCRT calling convention. On Windows,
 file and checks all 90 outcomes in order. The x86 source enables 85 cases
 and explicitly skips 29, 58, 61, 87 and 89.
 
+For a checked execution of that same VS2019 no-GS /Od file, run
+`python scripts/check_windows_xcpt4_original.py IMAGE --verify-runtime UCRT_DLL`.
+Use x86 CDB and the x86 UCRT on Windows. On Linux, initialize a WoW64 Wine
+prefix and pass its Wine ELF launcher with `--wine`. The check matches the
+loaded UCRT to the selected file and checks all 90 numbered outcomes from
+the observed process. It compares the main frame and import table at every
+reached main printf call, reads the installed scalar scope at FWAIT and checks
+the actual entries, returns and stack arguments of both raises, local unwind,
+capture and longjmp. Each raise must also deliver its first-chance exception
+on the observed thread before its filter executes. At the first main printf,
+the check follows the output stream returned by `__acrt_iob_func(1)` into
+`__stdio_common_vfprintf`. It compares the two option words, stream, format,
+locale and variadic cursor at entry and follows the result back to main.
+The first output line and the returned character count must agree with the
+opening literal in the executable.
+`--debug-log FILE` retains the debugger transcript.
+File-only closure, LowIR and MedIR have their own regression tests below.
+
 The public xcpt4 PE32 and PE64 issue tests remain separate required acceptance
 checks; passing these focused tests does not close either issue.
 
@@ -22240,6 +22258,11 @@ recompute the runtime role.
 `RegistrationState.MalformedSEHScopeGraphsPublishNoStateFacts` checks wrong sentinels, cycles, forward/out-of-range links, invalid initial levels and handler/filter roles despite a complete parser status. Initial-active-scope and empty-table controls preserve valid frame sentinels in both EH3 and EH4. Over-width handler and filter addresses also reject without publishing facts.
 
 The source registration solver uses one administration-boundary check for object borrows, catch-object construction and local-finally writes. `RegistrationState.SEHObjectBorrowsExcludeSavedStackAndExceptionPointers` and `SEHObjectWritesCannotBorrowWholeOrPartialCookieCells` cover EH3/EH4 reads, writes and partial overlaps with SavedESP, exception pointers and cookie cells. `RegistrationCallback.RealignedCatchObjectsCannotReplaceRuntimeAnchors` protects the saved entry frame independently of later reloads. Adjacent ordinary objects remain valid.
+
+`RegistrationJumpState.FinallyRaiseUsesClosedFilterFrameEffects` checks that
+a runtime finally inherits the caller's import-binding state. The fixture
+verifies the saved jump binding separately and observes the active finally
+when its caller has lost the general import bindings.
 
 `RegistrationSEH4Shared.*` in `NeverDRegistrationSEH4EntryTests` checks shared EH4
 installation and restoration through the ordinary loader and CFG builder.

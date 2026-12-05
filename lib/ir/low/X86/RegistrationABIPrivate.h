@@ -83,6 +83,10 @@ bool hasImmutableCalleeInstruction(const BinaryImage &Image,
 /// Authenticate the current immutable near RET encoding, including zero pop.
 std::optional<uint32_t> checkedNearReturnStackPop(const BinaryImage &Image,
                                                   va_t Address);
+/// Size released immediately after a checked near CALL. A cleanup alone
+/// establishes neither initialized arguments nor permission to write them.
+uint32_t checkedCallerRelease(const BinaryImage &Image, va_t Call,
+                              size_t &Work);
 bool collectCalleeCodeRanges(const LowFunc &Function, const BinaryImage &Image,
                              size_t &Work,
                              std::vector<ExceptionAddressRange> &Ranges);
@@ -168,6 +172,8 @@ bool hasConditionalCallFrame(
     registration_state::BoundPlainCalleeEffect *Effect = nullptr,
     registration_state::OriginalImageFrameProof *OriginalImage = nullptr,
     registration_state::ConditionalCallResult *Invocation = nullptr);
+bool hasRegistrationRaiseOperand(const BinaryImage &Image, va_t Address,
+                                 va_t Slot);
 bool hasClosedRegistrationRaise(const BinaryImage &Image, const LowOp &Op,
                                 const registration_state::FrameState &State);
 bool hasSEHCallbackImageMemory(const BinaryImage &Image, va_t Address,
