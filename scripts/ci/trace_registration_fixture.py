@@ -35,7 +35,24 @@ text = "#include <cstdio>\n#include <cstdlib>\n" + text
 replace("  for (const LowOp &Op : Block.Ops) {", """  for (const LowOp &Op : Block.Ops) {
     const bool incomingInvalid = Facts.Invalid;
     const bool incomingJump = After.JumpBindingsIntact;
-    const bool incomingImport = After.Frame.ImportBindingsIntact;""")
+    const bool incomingImport = After.Frame.ImportBindingsIntact;
+    if (Function.Entry == 0x401580 && Op.Opcode == NdOp::CALL &&
+        (Op.Addr == 0x4015b5 || Op.Addr == 0x401a7d)) {
+      const bool format = Op.Addr == 0x4015b5;
+      const auto &sp = After.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride];
+      if (sp.Offset && sp == FrameValue::frame(*sp.Offset) && *sp.Offset <= -12) {
+        const int32_t coordinate = *sp.Offset + (format ? 0 : 8);
+        const auto arg = After.Frame.load(coordinate, 4);
+        unsigned initialized = 0;
+        for (unsigned byte = 0; byte < 4; ++byte)
+          initialized += After.InitializedFrameBytes.count(coordinate + byte);
+        std::fprintf(stderr,
+          "INPUT %s initialized=%u image=%d scalar=%d value=%x tracked=%d\\n",
+          format ? "original-format" : "integer-selector", initialized,
+          int(arg.ImageAddress.has_value()), int(arg.Constant.has_value()),
+          arg.ImageAddress.value_or(arg.Constant.value_or(0)), incomingImport);
+      }
+    }""")
 replace("    const bool UnprovedCallEffects =", """    const bool isFormatter = Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
         Op.Inputs[0].isConst() && Op.Inputs[0].Offset == 0x4045f0;
     if (isFormatter && std::getenv("NEVERD_DIAG_CLOSED_PRINTF")) {
@@ -129,6 +146,9 @@ for mode in ("unaltered", "closed-printf"):
                             cwd=build, env=env, capture_output=True, text=True)
     (out / (mode + ".log")).write_text(result.stdout + result.stderr)
     losses = [line for line in result.stderr.splitlines() if line.startswith("LOSS ")]
-    report["variants"][mode] = {"status": result.returncode, "first_lost": losses[:6]}
+    inputs = list(dict.fromkeys(line for line in result.stderr.splitlines()
+                                if line.startswith("INPUT ")))
+    report["variants"][mode] = {"status": result.returncode, "first_lost": losses[:6],
+                                "observed_inputs": inputs}
     print(mode, result.returncode, losses[:4], flush=True)
 (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")

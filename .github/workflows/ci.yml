@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: nested-caller-arguments
-          revision: 894a6c909c0caa6316e5005b1350cb0821edb98d
+        - label: bound-scalar-subwords
+          revision: 884610938c2625f487d291f886f2cafa69531d08
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
