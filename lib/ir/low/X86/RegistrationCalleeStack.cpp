@@ -1093,7 +1093,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
       std::optional<va_t> ImportedSlot;
       std::optional<uint32_t> DataAddress;
       std::optional<uint8_t> ResultByte;
-      bool StandardStreamGetter = false;
+      std::optional<registration_state::CRTStandardStream> Stream;
       if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
           Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4 && SP.Offset) {
         if (BoundArgument) {
@@ -1151,8 +1151,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
             SP == FrameValue::frame(*SP.Offset)) {
           PreserveImportBindings =
               registration_state::hasBindingPreservingCRTArgument(
-                  Image, Block, Op, *ImportedSlot, Work,
-                  TrackWrittenWords ? &StandardStreamGetter : nullptr) ||
+                  Image, Block, Op, *ImportedSlot, Work, &Stream) ||
               registration_state::hasBindingPreservingKernelArgument(
                   Image, Block, Op, *ImportedSlot, State, Work) ||
               (*SP.Offset <= -8 &&
@@ -1174,7 +1173,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
       if (IsCall) {
         // The checked standard stream lookup only reads its scalar index.
         // Other calls can invalidate the caller's earlier writes.
-        if (TrackWrittenWords && !StandardStreamGetter)
+        if (TrackWrittenWords && !Stream)
           Written = {};
         PreservesEntryImports &= PreserveImportBindings;
         PreservesWithCallerWord &= PreserveImportBindings;
@@ -1188,10 +1187,15 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
                      0, ImportedCall, PreserveImportBindings);
       if (CallSP)
         State.Registers[x86reg::RSP / x86reg::GeneralRegStride] = *CallSP;
-      if (DataAddress || ResultByte) {
+      const bool ReturnsStream =
+          Stream && Op.Output.Size == 4 &&
+          (Op.Output.isTemp() || Op.Output == NdVar::reg(x86reg::RAX, 4));
+      if (DataAddress || ResultByte || ReturnsStream) {
         auto Value = State.Registers[x86reg::RAX / x86reg::GeneralRegStride];
         if (DataAddress)
           Value = FrameValue::imageAddress(*DataAddress);
+        else if (ReturnsStream)
+          Value = FrameValue::standardStream(*Stream);
         else
           Value.PartialLowByte = ResultByte;
         State.Registers[x86reg::RAX / x86reg::GeneralRegStride] = Value;

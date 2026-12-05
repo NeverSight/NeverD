@@ -64,6 +64,14 @@ struct SEHThreadAddress {
   auto operator<=>(const SEHThreadAddress &) const = default;
 };
 
+/// The standard FILE returned by a particular checked UCRT import. Its
+/// address bits, file descriptor, buffering and translation mode are unknown.
+struct CRTStandardStream {
+  uint32_t GetterSlot;
+  uint8_t Index;
+  auto operator<=>(const CRTStandardStream &) const = default;
+};
+
 /// Values in the PE32 address domain. Offset names the runtime establisher;
 /// EntryOffset names the pre-alignment EBP; CallbackAddress names the active
 /// callback's private stack. Unknown values retain possible frame provenance
@@ -116,6 +124,7 @@ struct FrameValue {
   /// This names the provider binding, never the callable's address bits.
   std::optional<uint32_t> ImportTarget;
   std::optional<SEHThreadAddress> ThreadAddress;
+  std::optional<CRTStandardStream> StandardStream;
 
   std::optional<uint32_t> preferredAddress() const {
     return ImageAddress ? ImageAddress : Constant;
@@ -163,6 +172,11 @@ struct FrameValue {
   static FrameValue importTarget(uint32_t Slot) {
     FrameValue Result;
     Result.ImportTarget = Slot;
+    return Result;
+  }
+  static FrameValue standardStream(CRTStandardStream Stream) {
+    FrameValue Result;
+    Result.StandardStream = Stream;
     return Result;
   }
   static FrameValue callbackFrame(va_t Entry, int32_t Offset) {

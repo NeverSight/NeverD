@@ -15,16 +15,28 @@ namespace neverd::registration_state {
 std::optional<FrameValue>
 FrameTransfer::evaluateRelativeScalar(const LowOp &Op) const {
   const bool Difference = Op.Opcode == NdOp::INT_SUB;
+  const bool SelfTest = Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
+                        Op.Inputs[0] == Op.Inputs[1];
   const bool Ordered =
       Op.Opcode == NdOp::INT_LESS || Op.Opcode == NdOp::INT_LESSEQUAL ||
       Op.Opcode == NdOp::INT_SLESS || Op.Opcode == NdOp::INT_SLESSEQUAL;
-  if ((!Difference && Op.Opcode != NdOp::INT_EQUAL &&
+  if ((!SelfTest && !Difference && Op.Opcode != NdOp::INT_EQUAL &&
        Op.Opcode != NdOp::INT_NOTEQUAL && !Ordered) ||
       Op.NumInputs != 2 || Op.Inputs[0].Size != 4 || Op.Inputs[1].Size != 4 ||
-      Op.Output.Size != (Difference ? 4 : 1))
+      Op.Output.Size != (SelfTest || Difference ? 4 : 1))
     return std::nullopt;
   const auto Left = read(Op.Inputs[0]);
+  if (SelfTest)
+    return Left.StandardStream ? std::optional{Left} : std::nullopt;
   const auto Right = read(Op.Inputs[1]);
+  // The full FILE pointer is nonnull even for a detached standard handle.
+  // Neither its low byte nor the ordering of two FILE pointers is known.
+  if (!Ordered && Left.StandardStream && Right == FrameValue::constant(0))
+    return Difference ? Left
+                      : FrameValue::constant(Op.Opcode == NdOp::INT_NOTEQUAL);
+  if (!Ordered && !Difference && Right.StandardStream &&
+      Left == FrameValue::constant(0))
+    return FrameValue::constant(Op.Opcode == NdOp::INT_NOTEQUAL);
   // Copies of one complete image identity remain equal after rebasing or
   // moving that object. This grants only its zero difference/self-relation,
   // never a numeric image address or an ordering of different addresses.
