@@ -252,6 +252,7 @@ struct StackBody {
   bool CheckedArgumentReadBytes = false;
   bool PreservesImportBindings = false;
   bool PreservesImportBindingsWithCallerWord = false;
+  bool BindingLostOnCallerRead = false;
   bool Valid = false;
 
   StackBody(const BinaryImage &Image, const LowFunc &Function, size_t &Work,
@@ -927,12 +928,14 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
         if (!CurrentImportRead && !Closed &&
             !registration_abi::hasClosedOrdinaryRegistrationMemoryAccess(
                 Image, Abstract, Transfer, Body.callerArgumentBytes(Op.Opcode),
-                Work))
+                Work)) {
           // A continuing read/write-fault handler can replace an IAT without
           // changing the physical GPR context. Spatial disjointness alone
           // supplies no access permission; earlier resident targets stay
           // separate from fresh loads and direct slot calls.
+          Body.BindingLostOnCallerRead |= NeedsCallerWord;
           State.ImportBindingsIntact = false;
+        }
       }
       if (!Registration && !CxxPaths && Op.Opcode != NdOp::CALL &&
           Op.Opcode != NdOp::INDIR_CALL &&
@@ -968,7 +971,8 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
         if (!registration_state::isFramePreservingIntrinsic(Op))
           return std::nullopt;
       }
-      if (!CRTAccess && !Body.ImportSlots.empty()) {
+      if (State.ImportBindingsIntact && !CRTAccess &&
+          !Body.ImportSlots.empty() && lowMemoryOperands(Op).StoredValue) {
         if (!chargeCalleeWork(Work, Body.ImportSlots.size() + 1))
           return std::nullopt;
         Transfer.invalidateImportBindings(Op, Body.ImportSlots);
@@ -1191,6 +1195,26 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
   Body.PreservesImportBindingsWithCallerWord =
       Pop && PreservesWithCallerWord && !PreservesEntryImports;
   return Pop;
+}
+
+bool preservesImportsWithReadableWord(StackBody &Body, va_t Target,
+                                      uint32_t Pop,
+                                      const NestedStackProof &Nested) {
+  if (!Body.BindingLostOnCallerRead || Body.ImportSlots.empty() ||
+      !registration_abi::isPlainRegistrationCalleeEntry(Body.Image, Target))
+    return false;
+  // A read of the incoming word can hide a later checked import even when
+  // the epilogue restores ESP independently. Replay the ordinary graph with
+  // that word readable. The original cleanup and its dependencies still apply.
+  StackBody WithWord(Body, Target);
+  WithWord.Arguments = CallerStack::PushedWord;
+  return stackPopForBody(WithWord, Target, Nested) == Pop &&
+         WithWord.PreservesImportBindings &&
+         chargeCalleeWork(Body.Work, Body.ImportSlots.size() +
+                                         WithWord.ImportSlots.size() + 1) &&
+         std::includes(Body.ImportSlots.begin(), Body.ImportSlots.end(),
+                       WithWord.ImportSlots.begin(),
+                       WithWord.ImportSlots.end());
 }
 
 bool isPE32(const BinaryImage &Image) {
@@ -1624,6 +1648,12 @@ public:
                            ? stackPopForRegistration(Body, Callee, Nested,
                                                      PhysicalPaths)
                            : stackPopForBody(Body, Target, Nested));
+          if (Result && Arguments == CallerStack::Unbound &&
+              !Result->PreservesImportBindings &&
+              !Result->PreservesImportBindingsWithCallerWord)
+            Result->PreservesImportBindingsWithCallerWord =
+                preservesImportsWithReadableWord(Body, Target,
+                                                 Result->StackPopBytes, Nested);
         }
       }
     }
