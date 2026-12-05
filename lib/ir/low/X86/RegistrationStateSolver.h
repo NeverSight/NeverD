@@ -285,6 +285,8 @@ private:
   std::optional<int32_t> parentStackOffset(const Domain &State) const;
   void preserveCxxFrameCells(Domain &Root, const Domain &Source);
   bool initializeContracts();
+  bool hasLiveStackImports(const Domain &State,
+                           const RegistrationCalleeStackContract &Stack);
   std::optional<FrameValue> transferPrivateSEHCall(Domain &State,
                                                    const LowOp &Op,
                                                    const BlockFacts &Facts);
