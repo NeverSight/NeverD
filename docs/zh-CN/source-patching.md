@@ -267,4 +267,4 @@ Mach-O 修复按所选函数认证 Thumb 模式，避免被镜像整体的 ARM/T
 
 `lib/patch` 负责字节准入、LLVM MC 编码、不可变输入快照、规范化覆盖记录及独占导出。SDK 根据实际输出的 C、规范 LowIR 来源和解码操作数证明源码目标；导航锚点本身不能授权修改。worker 将可选的 `patches.json` 纳入普通撤销重做，修改后使分析失效。签名名称读取原字节；被修改函数不再采用由身份推导的库语义。GUI、CLI 和 Python 共用这些 API。整函数替换仍使用 `neverd_patch_source`，已有字节补丁时必须先导出并重新打开。
 
-[GUI](../gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`
+[GUI](gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`

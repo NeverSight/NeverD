@@ -1,3 +1,5 @@
+**Languages**: [English](lua-recovery.md) | [简体中文](zh-CN/lua-recovery.md) | [繁體中文](zh-TW/lua-recovery.md) | [日本語](ja/lua-recovery.md) | [한국어](ko/lua-recovery.md) | [Français](fr/lua-recovery.md) | [Deutsch](de/lua-recovery.md) | [Español](es/lua-recovery.md) | [Italiano](it/lua-recovery.md) | [Русский](ru/lua-recovery.md) | [العربية](ar/lua-recovery.md)
+
 # Lua source recovery
 
 Run `neverd lua` or choose **File → Recover Lua source…**. Both use the same

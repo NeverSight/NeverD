@@ -141,7 +141,7 @@ cmake --build build
 
 **環境需求：** CMake ≥ 3.20 · Ninja · 支援 C++20 的編譯器 · Git 子模組（包含 LLVM fork 與 Capstone）
 
-首次設定時會在本機建置 LLVM fork，通常耗時 30–60 分鐘，後續建置為增量建置。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 與 `debug` 三種預設組態。若要略過 LLVM 建置，請使用[預編譯 LLVM 套件（英文）](../prebuilt-llvm.md)，並加上 `-DNEVERD_LLVM_PREBUILT=ON`。
+首次設定時會在本機建置 LLVM fork，通常耗時 30–60 分鐘，後續建置為增量建置。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 與 `debug` 三種預設組態。若要略過 LLVM 建置，請使用[預編譯 LLVM 套件](prebuilt-llvm.md)，並加上 `-DNEVERD_LLVM_PREBUILT=ON`。
 
 | 產出 | 說明 |
 |------|------|
@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## 桌面工作台
 
-選用的[桌面工作台（英文）](../gui.md)沿用經典互動式反組譯器的版面與快速鍵，提供反組譯、圖形、虛擬碼、IR、十六進位與清單檢視，佈景主題採用 Visual Studio Code 風格，支援 11 種介面語言與 `.nddb` 專案資料庫。分析在獨立且不依賴 Qt 的 worker 行程中執行，因此只建置 CLI 時不會引入 Qt 相依性。[驗收紀錄（英文）](../gui-qualification.md)列出了已支援的工作流程，以及發布前仍須完成的平台驗證。
+選用的[桌面工作台](gui.md)沿用經典互動式反組譯器的版面與快速鍵，提供反組譯、圖形、虛擬碼、IR、十六進位與清單檢視，佈景主題採用 Visual Studio Code 風格，支援 11 種介面語言與 `.nddb` 專案資料庫。分析在獨立且不依賴 Qt 的 worker 行程中執行，因此只建置 CLI 時不會引入 Qt 相依性。[驗收紀錄](gui-qualification.md)列出了已支援的工作流程，以及發布前仍須完成的平台驗證。
 
 <!-- i18n-section: cli -->
 
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | 經由 LLVM IR 與最佳化器 |
 | `decompile --devirtualize` | `.c` + 選用 JSON | 實驗性的 x64 直譯器還原；需要 `--func`；詳見[約定與範例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供閱讀的快速虛擬碼；無法重新編譯 |
-| `java` | Java / JVM IR / 位元組碼 / JSON | [Class 檔與多版本 JAR（英文）](../jvm-recovery.md) |
-| `python` | `.py` / JSON / 原生元件 | [CPython 與 PyInstaller 產物還原（英文）](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 與 Luau 原始碼還原（英文）](../lua-recovery.md) |
+| `java` | Java / JVM IR / 位元組碼 / JSON | [Class 檔與多版本 JAR](jvm-recovery.md) |
+| `python` | `.py` / JSON / 原生元件 | [CPython 與 PyInstaller 產物還原](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 與 Luau 原始碼還原](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 實驗性：[Android](android.md)、[iOS](ios.md) |
 | `patch` | 二進位檔 | 重寫機器碼 |
 
@@ -250,8 +250,8 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `funcs` | 已探索的函式 |
 | `disasm` | 以 `--func` 依名稱或位址反組譯函式；加上 `--instruction` 與十六進位位址可檢視其還原出的 LowIR |
 | `sym-explore` | 有界的原生 LowIR 路徑探索（`--func`；輸出 JSON） |
-| `scan --gguf` | [檢查本機模型、比較張量，並驗證另行重建的 GGUF（英文）](../model-scan.md) |
-| `scan` | [檢查物件生命週期、初始化、邊界與格式字串（JSON，英文）](../memory-safety-scan.md) |
+| `scan --gguf` | [檢查本機模型、比較張量，並驗證另行重建的 GGUF](model-scan.md) |
+| `scan` | [檢查物件生命週期、初始化、邊界與格式字串（JSON）](memory-safety-scan.md) |
 | `hex` | 在指定位址輸出十六進位傾印 |
 | `cfg` / `callgraph` | CFG / 呼叫圖（JSON；可選 DOT 或 SVG） |
 | `xrefs` | 交叉參照 |
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 匯出結果 |
 | `plugins` | 列出或執行外掛 |
 
-多數分析命令都支援 `--json`。`sigs --auto` 會選用與格式、架構及位元數相符的內建簽章集（見[簽章選擇（英文）](../signature-selection.md)）。解析後的大型程式庫會快取在使用者快取目錄下；`NEVERD_SIGNATURE_CACHE` 可指定其他目錄，設為 `off` 則停用快取。
+多數分析命令都支援 `--json`。`sigs --auto` 會選用與格式、架構及位元數相符的內建簽章集（見[簽章選擇](signature-selection.md)）。解析後的大型程式庫會快取在使用者快取目錄下；`NEVERD_SIGNATURE_CACHE` 可指定其他目錄，設為 `off` 則停用快取。
 
 <!-- i18n-section: sdk-and-plugins -->
 

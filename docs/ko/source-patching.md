@@ -267,4 +267,4 @@ Mach-O 수정은 이미지 전체의 ARM/Thumb 혼합 정보와 별개로 선택
 
 `lib/patch`는 바이트 변경 검증, LLVM MC 인코딩, 불변 입력 스냅샷, 정규화된 변경 기록과 배타적 내보내기를 담당합니다. SDK는 실제 C 출력, 정규 LowIR 출처와 디코딩된 피연산자로 소스 대상을 증명하며 탐색 앵커만으로 편집을 허용하지 않습니다. worker는 선택적 `patches.json`을 실행 취소와 다시 실행에 통합하고 변경 후 분석을 무효화합니다. 시그니처 이름은 원본 바이트를 읽고 수정된 함수에는 식별 결과로 추론한 라이브러리 효과를 적용하지 않습니다. GUI, CLI와 Python은 같은 API를 사용합니다. 전체 함수 교체는 계속 `neverd_patch_source`를 사용하며 바이트 변경은 먼저 내보내고 다시 열어야 합니다.
 
-[GUI](../gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`
+[GUI](gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`

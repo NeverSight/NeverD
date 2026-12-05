@@ -1,3 +1,5 @@
+**Languages**: [English](gui.md) | [简体中文](zh-CN/gui.md) | [繁體中文](zh-TW/gui.md) | [日本語](ja/gui.md) | [한국어](ko/gui.md) | [Français](fr/gui.md) | [Deutsch](de/gui.md) | [Español](es/gui.md) | [Italiano](it/gui.md) | [Русский](ru/gui.md) | [العربية](ar/gui.md)
+
 # NeverD desktop workbench
 
 The desktop workbench is a Qt Widgets application with separate

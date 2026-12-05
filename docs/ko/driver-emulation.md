@@ -716,7 +716,7 @@ PASSIVE_LEVEL에서 길이가 4 미만이면 결과에 접근하지 않고 `STAT
 
 이름과 경로는 출력 가능한 ASCII이며 대소문자를 무시하고 부모 디렉터리를 명시해야 합니다. 64비트 파일 ID는 볼륨 내에서 고유합니다. 별칭, 스트림, 링크, 재분석 지점, Unicode는 지원하지 않습니다. 종류, 속성, 할당 크기와 네 개의 음이 아닌 signed64 타임스탬프는 0도 명시해야 합니다. 파일은 빈 문자열을 포함한 정확한 16진수 `data`가 필요하며 EOF는 바이트 수입니다. 디렉터리는 data 없이 할당 크기 0입니다. 섹터는 512–4096의 2의 거듭제곱이고 할당은 섹터 정렬 및 EOF 이상, 마스크는 섹터보다 작은 2^n−1입니다. `full_access`는 ACL 거부만 제외합니다.
 
-`DriverFileSystemLimits.def`: 8 volumes / 512 nodes / 1024 path bytes / 64 KiB names / 64 KiB per file / 512 KiB content / 64 MiB allocation / 4 MiB filesystem report contribution. JSON input: 2 MiB.
+`DriverFileSystemLimits.def`: 볼륨 8개 / 노드 512개 / 경로 1024바이트 / 이름 64 KiB / 파일당 64 KiB / 내용 512 KiB / 할당 64 MiB / 파일 시스템 보고서 기여분 4 MiB. JSON 입력: 2 MiB.
 
 ```json
 {

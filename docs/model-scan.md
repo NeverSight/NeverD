@@ -1,3 +1,5 @@
+**Languages**: [English](model-scan.md) | [简体中文](zh-CN/model-scan.md) | [繁體中文](zh-TW/model-scan.md) | [日本語](ja/model-scan.md) | [한국어](ko/model-scan.md) | [Français](fr/model-scan.md) | [Deutsch](de/model-scan.md) | [Español](es/model-scan.md) | [Italiano](it/model-scan.md) | [Русский](ru/model-scan.md) | [العربية](ar/model-scan.md)
+
 # Offline model security scan
 
 `neverd scan --gguf` inspects a local GGUF file or a local model package. It opens regular files read-only and reports evidence as `neverd.model-scan.v1` JSON. Ordinary `neverd scan` selects the native memory-safety analysis. Model inspection requires the explicit switch.

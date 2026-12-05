@@ -141,7 +141,7 @@ cmake --build build
 
 **요구 사항:** CMake ≥ 3.20 · Ninja · C++20 컴파일러 · Git 서브모듈(LLVM 포크와 Capstone 포함)
 
-처음 구성할 때 LLVM 포크를 로컬에서 빌드하며, 보통 30–60분이 걸립니다. 이후 빌드는 증분 빌드입니다. `CMakePresets.json`의 프리셋은 `release`, `relwithdebinfo`, `debug`입니다. LLVM 빌드를 건너뛰려면 [사전 빌드된 LLVM 패키지(영문)](../prebuilt-llvm.md)를 `-DNEVERD_LLVM_PREBUILT=ON`과 함께 사용하세요.
+처음 구성할 때 LLVM 포크를 로컬에서 빌드하며, 보통 30–60분이 걸립니다. 이후 빌드는 증분 빌드입니다. `CMakePresets.json`의 프리셋은 `release`, `relwithdebinfo`, `debug`입니다. LLVM 빌드를 건너뛰려면 [사전 빌드된 LLVM 패키지](prebuilt-llvm.md)를 `-DNEVERD_LLVM_PREBUILT=ON`과 함께 사용하세요.
 
 | 산출물 | 설명 |
 |--------|------|
@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## 데스크톱 워크벤치
 
-선택 사항인 [데스크톱 워크벤치(영문)](../gui.md)는 고전적인 대화형 디스어셈블러의 레이아웃과 단축키를 따르며, 디스어셈블리·그래프·의사 코드·IR·16진수·목록 뷰, Visual Studio Code 스타일 테마, 11개 UI 언어, `.nddb` 프로젝트 데이터베이스를 제공합니다. 분석은 Qt에 의존하지 않는 별도의 워커 프로세스에서 실행되므로, CLI만 빌드할 때는 Qt가 필요하지 않습니다. [검증 기록(영문)](../gui-qualification.md)에는 지원되는 워크플로와 릴리스 전에 필요한 플랫폼 검증이 정리되어 있습니다.
+선택 사항인 [데스크톱 워크벤치](gui.md)는 고전적인 대화형 디스어셈블러의 레이아웃과 단축키를 따르며, 디스어셈블리·그래프·의사 코드·IR·16진수·목록 뷰, Visual Studio Code 스타일 테마, 11개 UI 언어, `.nddb` 프로젝트 데이터베이스를 제공합니다. 분석은 Qt에 의존하지 않는 별도의 워커 프로세스에서 실행되므로, CLI만 빌드할 때는 Qt가 필요하지 않습니다. [검증 기록](gui-qualification.md)에는 지원되는 워크플로와 릴리스 전에 필요한 플랫폼 검증이 정리되어 있습니다.
 
 <!-- i18n-section: cli -->
 
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | LLVM IR과 옵티마이저 경유 |
 | `decompile --devirtualize` | `.c` + 선택적 JSON | 실험적 x64 인터프리터 복원. `--func` 필요. [규약과 예제](interpreter-recovery.md) 참고 |
 | `fast-decompile` | `.c` | 읽기용 빠른 의사 코드. 다시 컴파일할 수 없음 |
-| `java` | Java / JVM IR / 바이트코드 / JSON | [클래스 파일과 멀티 릴리스 JAR(영문)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / 네이티브 구성 요소 | [CPython 및 PyInstaller 산출물 복원(영문)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT, Luau 소스 복원(영문)](../lua-recovery.md) |
+| `java` | Java / JVM IR / 바이트코드 / JSON | [클래스 파일과 멀티 릴리스 JAR](jvm-recovery.md) |
+| `python` | `.py` / JSON / 네이티브 구성 요소 | [CPython 및 PyInstaller 산출물 복원](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT, Luau 소스 복원](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 실험적: [Android](android.md), [iOS](ios.md) |
 | `patch` | 바이너리 | 기계어 재작성 |
 
@@ -250,8 +250,8 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `funcs` | 발견된 함수 |
 | `disasm` | `--func`로 이름이나 주소를 지정해 함수를 디스어셈블합니다. `--instruction`과 16진 주소를 추가하면 복원된 LowIR을 확인할 수 있습니다 |
 | `sym-explore` | 범위가 제한된 네이티브 LowIR 경로 탐색(`--func`, JSON 출력) |
-| `scan --gguf` | [로컬 모델 검사, 텐서 비교, 별도로 재구성한 GGUF 검증(영문)](../model-scan.md) |
-| `scan` | [객체 수명, 초기화, 경계, 형식 문자열 검사(JSON, 영문)](../memory-safety-scan.md) |
+| `scan --gguf` | [로컬 모델 검사, 텐서 비교, 별도로 재구성한 GGUF 검증](model-scan.md) |
+| `scan` | [객체 수명, 초기화, 경계, 형식 문자열 검사(JSON)](memory-safety-scan.md) |
 | `hex` | 지정한 주소의 16진 덤프 |
 | `cfg` / `callgraph` | CFG / 호출 그래프(JSON, DOT 또는 SVG 선택) |
 | `xrefs` | 교차 참조 |
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 결과 내보내기 |
 | `plugins` | 플러그인 목록 보기 또는 실행 |
 
-대부분의 분석 명령은 `--json`을 지원합니다. `sigs --auto`는 형식, 아키텍처, 비트 수에 맞는 번들 시그니처 세트를 선택합니다([시그니처 선택(영문)](../signature-selection.md) 참고). 파싱한 대형 라이브러리는 사용자 캐시 디렉터리에 저장됩니다. `NEVERD_SIGNATURE_CACHE`로 다른 디렉터리를 지정하거나 `off`로 캐시를 끌 수 있습니다.
+대부분의 분석 명령은 `--json`을 지원합니다. `sigs --auto`는 형식, 아키텍처, 비트 수에 맞는 번들 시그니처 세트를 선택합니다([시그니처 선택](signature-selection.md) 참고). 파싱한 대형 라이브러리는 사용자 캐시 디렉터리에 저장됩니다. `NEVERD_SIGNATURE_CACHE`로 다른 디렉터리를 지정하거나 `off`로 캐시를 끌 수 있습니다.
 
 <!-- i18n-section: sdk-and-plugins -->
 

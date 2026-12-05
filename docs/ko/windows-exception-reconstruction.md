@@ -121,7 +121,7 @@ C backend는 reducible single-clause SEH region에 MSVC SEH syntax를 출력합�
 backend이므로 C++ catch/cleanup state를 결정적 C-compatible comment로 출력하고 compilable
 C++라고 주장하지 않습니다. out-of-line native funclet은 정확한 address를 보존합니다.
 
-## LLVM metadata schema
+## LLVM 메타데이터 스키마
 
 emitted function과 연결된 모든 분석된 예외 function은 native WinEH lowering 대상이 아니어도
 lossless LLVM metadata를 받습니다.
@@ -152,7 +152,7 @@ verifier-clean `invoke`/funclet control flow를 생성합니다. native FH3 조�
 language-table replacement를 거부합니다. PE entry point, TLS callback, CRT callback root는
 preservation boundary이며 일반 ABI rewrite candidate가 아닙니다.
 
-## Patch transaction
+## Patch 트랜잭션
 
 지원 rewrite는 하나의 PE transaction으로 처리합니다.
 
@@ -178,7 +178,7 @@ NeverD에 남습니다.
 original Guard CF/EH continuation entry는 original entry trampoline이 유효한 indirect target이므로
 보존됩니다. generated target은 emitted code 안을 가리키고 결과 table은 strict RVA sort여야 합니다.
 
-## 최종 image validation
+## 최종 이미지 검증
 
 다음 조건을 모두 만족하지 않는 patched PE는 거부합니다.
 

@@ -649,7 +649,7 @@ getgroups容量低32位有號int：負數先EINVAL，未知先unsupported，已�
 
 註冊/通過/不可用略過/失敗: 1413/897/516/0; ARM64 HVF 129/129. System/SDK72/72, File365/365, Report43/43, C/CLI210/210; guest8/12skip; native33/33; Python5 82.918s; API71, runner/reference49. SDK drift / clang-format22.1.2 / capabilities23 / provenance / docs11+negative3: OK. Independent source review: OK.
 
-21 value +5 native fault,5s; host16groups, positive short capacity: OK. Native partial32byte thenEFAULT: observation only. Counts overlap. `build-hvf-arm64/credential-observations/`.
+驗證：21 個取值案例加 5 個原生故障案例（5 s）；主機有 16 個使用者群組、容量為正的較短緩衝：通過。原生部分 32 位元組複製後出現 `EFAULT` 僅作觀察。計數有重疊。`build-hvf-arm64/credential-observations/`。
 
 首輪8失敗（5指令預算、3個5秒期限）、12略過；兩頁掃描太重。改為同一跨頁完整132位元組保護（64前、最多64資料、至少4後），直接測試仍驗整兩頁。預算/參數/故障負控不變，源碼/二進位/兩次結果保留；直接傳輸跨頁幾何執行前修正，公共選項使用內容比較。權限/ACL、連結、修改後目錄完整觀察、shared maps/EOF、時鐘、Mach/thread/dyld/framework未完；實體iOS、暂停Intel HVF、merge CI分開驗收。
 
@@ -685,7 +685,7 @@ sysctl 沿用既有複製階段。EUID0 的真實寫入在名稱/MIB 與 oldlenp
 {"darwin_system":{"process_group_id":7,"session_id":16909060,"process_tainted":false}}
 ```
 
-[XNU process queries](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/kern_prot.c), [XNU service numbers](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/syscalls.master), [XNU PID allocation](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/kern_fork.c), [XNU PID lookup](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/kern_proc.c).
+[XNU 行程查詢](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/kern_prot.c)、[XNU 服務號](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/syscalls.master)、[XNU PID 分配](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/kern_fork.c)、[XNU PID 查詢](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/kern_proc.c)。
 
 
 ## 明確的工作階段登入緩衝區
@@ -728,7 +728,7 @@ sysctl 沿用既有複製階段。EUID0 的真實寫入在名稱/MIB 與 oldlenp
 
 原始 `file-access` 以相對目錄 FD 檢查 NOFOLLOW_ANY，避開原生 `/var`、`/tmp` 連結別名。直接測試涵蓋首位元組及後續故障、斜線/NUL、使用者位址與頁面邊界、滿表及已刪除目錄物件。獨立 ARM64 macOS 原始探針在既有五秒期限內通過30項；最後的滿表絕對路徑實際使用有效目錄 FD，保留原標籤但不擴大證據範圍。實體 iOS 與 Intel 原生驗收仍需分別完成。
 
-[XNU open1at / open1](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/vfs/vfs_syscalls.c), [XNU vn_open_auth](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/vfs/vfs_vnops.c), [XNU open flags / FMASK](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/sys/fcntl.h).
+[XNU open1at / open1](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/vfs/vfs_syscalls.c)、[XNU vn_open_auth](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/vfs/vfs_vnops.c)、[XNU 開啟旗標 / FMASK](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/sys/fcntl.h)。
 
 ## 固定初始符號連結
 
@@ -895,7 +895,7 @@ ABI 使用低32位 FD/options/position、完整64位 size 與 BSD user_ssize_t/c
 
 extended-attributes / extended-attributes-values / extended-attributes-unsupported 分別驗證原生共用行為、虛擬字面值及保留先前輸出的未知觀察停止。guest/Python5,000,000us/quantum1024、公開介面10s、原生5s 不變。ARM64 私有準備完成320組 raw/SDK 對照，全部288位元組保護區、carry、secondary 一致。自動 com.apple.provenance 是觀察值，不能推測預設空清單。Intel 原生與 iOS 真機未驗證；完整 dyld、Mach IPC、Objective-C/Swift 與框架仍未完成。
 
-Sources: [XNU syscall ABI](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/kern/syscalls.master), [XNU xattr calls](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c), [XNU ordinary attributes](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/vfs/vfs_xattr.c), [XNU xattr definitions](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/sys/xattr.h). Original code/probes; Apple implementation is not copied.
+來源：[XNU 系統呼叫 ABI](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/kern/syscalls.master)、[XNU xattr 呼叫](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)、[XNU 普通屬性](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/vfs/vfs_xattr.c)、[XNU xattr 定義](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/sys/xattr.h)。程式碼與探針均為原創，未複製 Apple 實作。
 
 ## 有界物件名稱
 
@@ -911,7 +911,7 @@ getattrlistbulk(461) 需要明確 enumeration_policy.bulk_attributes=true；省�
 
 dup 共用進度，獨立 open 各自前進。非零已完成遍歷在命名空間變化後仍保留 EOF，在請求驗證後略過大小與輸出檢查；初始空目錄 offset0 重新檢查檢視。零 lseek 重設迭代；EOF 前成員變化、任意非零 seek、混用 getdirentries64/bulk 明確停止。NAME-only 回退、含 ERROR 的項目、快照、ACL/權限判斷、主機順序及其他 mask/options 不支援。bulk-attributes / bulk-attributes-values / bulk-attributes-unsupported 檢查原生共同行為、虛擬字面位元組及保留既有輸出的未知選擇停止。ARM64 私有準備通過728組含保護區的 raw/SDK 比較。native5s、guest/Python5,000,000us/quantum1024、public10s 不變。原生 Intel、iOS 真機及完整執行期/框架仍未驗證或未完成。
 
-Sources: [XNU bulk ABI](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/man/man2/getattrlistbulk.2), [XNU attribute definitions](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/sys/attr.h). Original implementation and probes; no Apple implementation copied.
+來源：[XNU 批次 ABI](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/man/man2/getattrlistbulk.2)、[XNU 屬性定義](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.140.69/bsd/sys/attr.h)。實作與探針均為原創，未複製 Apple 實作。
 
 ## 明確授權的普通延伸屬性修改
 
@@ -1068,7 +1068,7 @@ native5s / compile120s / drain1s / reap1s
 owner/build1200s / guest/Python5,000,000us / quantum1024 / public10s
 ```
 
-[XNU Mach trap table](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/syscall_sw.c), [self-port name owners](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/ipc_tt.c), [host-port owner](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/ipc_host.c), [ARM64 return](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/arm64/bsd_arm64.c), [x64 return](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/i386/bsd_i386.c).
+[XNU Mach 陷阱表](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/syscall_sw.c)、[自身埠名稱擁有者](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/ipc_tt.c)、[主機埠擁有者](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/ipc_host.c)、[ARM64 返回](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/arm64/bsd_arm64.c)、[x64 返回](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/i386/bsd_i386.c)。
 
 
 ## 靜態普通擁有者權限查詢
@@ -1102,7 +1102,7 @@ OwnerQueriesKeepPermissionAndUnknownBoundaries
 original ARM64 O0/O1/O2 pairs2472 / literal2439 / capture-only33
 native5s / compile120s / owner-build1200s / guest-Python5,000,000us
 ```
-[XNU access and subject selection](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c), [real credential copy](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_credential.c), [owner authorization](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c), [pathname SEARCH](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_lookup.c), [cached lookup](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_cache.c), [Libc ACL properties](https://github.com/apple-oss-distributions/Libc/blob/Libc-1698.140.3/gen/filesec.c), [fstatx ACL absence](https://github.com/apple-oss-distributions/Libc/blob/Libc-1698.140.3/sys/statx_np.c).
+[XNU access 與主體選擇](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)、[真實憑據複製](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_credential.c)、[擁有者授權](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c)、[路徑名 SEARCH](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_lookup.c)、[快取查詢](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_cache.c)、[Libc ACL 屬性](https://github.com/apple-oss-distributions/Libc/blob/Libc-1698.140.3/gen/filesec.c)、[fstatx 無 ACL](https://github.com/apple-oss-distributions/Libc/blob/Libc-1698.140.3/sys/statx_np.c)。
 
 ## 群組身分部分已知時的靜態普通查詢
 
@@ -1134,7 +1134,7 @@ original ARM64 O0/O1/O2 nonowner pairs270 / raw-groups16 / SDK-extended-groups17
 native5s / compile120s / guest-Python5,000,000us / quantum1024 / public10s
 ```
 
-[XNU ordinary mode authorization](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c), [real credential and group membership](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_credential.c), [raw in-credential getgroups](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_prot.c), [SDK extended getgroups](https://github.com/apple-oss-distributions/Libc/blob/Libc-1698.140.3/sys/getgroups.c).
+[XNU 普通模式授權](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c)、[真實憑據與群組成員](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_credential.c)、[憑據內原始 getgroups](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_prot.c)、[SDK 擴充 getgroups](https://github.com/apple-oss-distributions/Libc/blob/Libc-1698.140.3/sys/getgroups.c)。
 
 ## 明確原始群組成員上下文
 
@@ -1187,7 +1187,7 @@ immediate-poll86 events / five software + three mandatory ARM64 HVF profiles / C
 native Intel and physical iOS unverified / select waits pselect signal-masks revoked-MAC-provider failures networking unfinished
 ```
 
-[XNU poll ABI](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/sys/poll.h), [poll registration and copy order](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/sys_generic.c), [vnode registration and regular filters](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_vnops.c).
+[XNU poll ABI](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/sys/poll.h)、[poll 註冊與複製順序](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/sys_generic.c)、[vnode 註冊與普通檔案過濾器](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_vnops.c)。
 
 ## 普通檔案的即時 select
 
@@ -1210,7 +1210,7 @@ immediate-select115 events / five software + three required ARM64 HVF / C CLI Py
 native5s / compile120s / guest-Python5,000,000us / quantum1024 / public10s
 ```
 
-[XNU select and copy order](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/sys_generic.c), [FD mask ABI](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/sys/_types/_fd_def.h), [user64 timeval](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/sys/time.h), [ordinary select provider](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_vnops.c).
+[XNU select 與複製順序](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/sys_generic.c)、[FD 遮罩 ABI](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/sys/_types/_fd_def.h)、[user64 timeval](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/sys/time.h)、[普通檔案 select 提供器](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_vnops.c)。
 
 即時 `pselect394 / pselect_nocancel395` 接受已提供的零值 `user64_timespec16` 與空訊號遮罩指標。兩個欄位均為 signed64：秒數為 0..2147483647，奈秒為 0..1000000000，包含上界。有效的非零逾時仍因等待尚未實作而停止。先匯入並驗證 timespec，再匯入四位元組遮罩，最後檢查計數與位元圖。不可讀遮罩回傳 EFAULT14；完整的非空遮罩因尚未建立執行緒訊號替換與還原模型而停止。空遮罩路徑共用 select 的位元圖、容量、提供者及輸出規則，包括完整輸出範圍的權限檢查與依序複製。這尚未完成訊號、等待、dyld、Apple 框架或 iOS 實機驗證。
 
@@ -1472,7 +1472,7 @@ native Intel and physical iOS unverified / complete macOS iOS frameworks remain 
 ```
 
 
-## Explicit mode and ownership providers for created files
+## 新建普通檔案的明確權限模式與擁有權提供者
 
 新建一般檔案可透過明確宣告分別取得權限修改與擁有者修改能力。兩個開關預設關閉，啟用時需要完整建立策略。既有物件保留各自宣告的授權；名稱重用不會轉移權限。成功修改使用指定的 mutation_time 作為虛擬 ctime。擁有者與群組均不修改時仍需提供器並保持所有位元組不變。中繼資料或群組成員資訊未知時仍明確拒絕。
 
@@ -1496,7 +1496,7 @@ native Intel and physical iOS unverified / complete macOS iOS frameworks remain 
 ```
 
 
-## Explicit full and barrier completion providers
+## 顯式完整同步與屏障完成提供器
 
 完整同步與屏障同步透過明確宣告的提供器分別完成一般檔案操作。既有物件與新建物件的授權獨立；建立開關預設關閉，啟用時需要完整建立策略。完成操作保持模型所有觀察不變，並忽略未使用的參數。屏障能力直接提供，不執行掛載提升或退回。兩種宣告都不刷新主機儲存，也不證明實體持久化。
 
@@ -1521,10 +1521,10 @@ native observed completion does not distinguish direct barrier from mount promot
 native Intel and physical iOS unverified / full Apple frameworks remain incomplete
 ```
 
-The native constants and descriptor behavior are checked against [Apple XNU xnu-11417.140.69 kern_descrip.c](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_descrip.c) and [fcntl.h](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/sys/fcntl.h). Native non-vnode EBADF observations do not identify opaque model-native kinds.
+原生常數與描述元行為已對照 [Apple XNU xnu-11417.140.69 kern_descrip.c](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_descrip.c) 和 [fcntl.h](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/sys/fcntl.h) 檢查。原生非 vnode 的 `EBADF` 觀察不能確定不透明的模型原生種類。
 
 
-## Explicit ordinary timestamp mutations
+## 顯式普通時間戳修改
 
 明確宣告的時間修改提供器獨立授權一般檔案。既有物件與成功新建一般檔案的權限分開；建立開關預設關閉，啟用時需要完整建立策略。NULL 請求只使用另行宣告的目前時間樣本。請求時間的儲存規則與固定虛擬 ctime 是不同觀測。模型不讀取主機時鐘或檔案系統，完整 macOS/iOS 框架環境仍未完成。
 
@@ -1549,9 +1549,9 @@ native-common71 / mandatory86 per platform / matching ARM64 native required258 i
 native Intel and physical iOS unverified / original five-second native and guest bounds unchanged / full Apple frameworks incomplete
 ```
 
-The original model references [pinned XNU syscall/vnode ordering](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c) and [ordinary WRITE_ATTRIBUTES authorization](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c). The discovered futimes number is139; the rejected206 probe is retained as failure evidence. No XNU implementation was copied.
+原創模型參照[固定版本的 XNU 系統呼叫/vnode 順序](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)和[普通 WRITE_ATTRIBUTES 授權](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c)。已發現的 `futimes` 編號是 139；被拒絕的 206 探針作為失敗證據保留。未複製 XNU 實作。
 
-## Explicit filesystem observations
+## 顯式檔案系統觀測
 
 明確宣告的檔案系統快照獨立提供一般檔案和目錄的容量、類型與掛載名稱。零值和空名稱都是有效輸入，模型不讀取主機檔案系統。繫結隨實際物件保留，支援複製描述符、移動及刪除後仍開啟的物件，替代名稱不繼承舊繫結。成功建立一般檔案時，只有明確啟用建立權限並提供完整建立策略，才使用實際父目錄已有的快照。這補上可用的檔案環境查詢入口；完整 macOS/iOS 框架環境仍未完成。
 
@@ -1579,15 +1579,11 @@ constant guest validation loops unrolled with every assertion retained / native5
 native Intel physical iOS full dyld Mach IPC ObjC Swift Foundation UIKit unqualified / full Apple environment incomplete
 ```
 
-Raw BSD statfs64 345 and fstatfs64 346 use the independent FileSystemObservations provider. JSON places a unique array of {"path":canonical_initial_path,"snapshot":complete_record} entries under darwin_files.filesystem_observations.objects. Complete records require block_size, io_size, blocks, free_blocks, available_blocks, files, free_files, filesystem_id, owner, type, flags, subtype, type_name, mount_point, mounted_from and extended_flags. Integer fields accept the established exact integer/string-integer forms and enforce their widths. filesystem_id is exactly two signed32 words. The three strings contain no NUL, are valid UTF8 and fit15/1023/1023 bytes; empty values are explicit. Unknown members, incomplete records, duplicate paths, unknown objects and excess shared input budgets fail before image loading. Every snapshot plus its path reference is charged2168 bytes and NUL-inclusive path cost against the shared16MiB catalogue budget. Otherwise implicit observed directories consume one catalogue entry; directories already declared by metadata, enumeration, attributes or namespace authority are counted once within the shared256-entry limit.
+`statfs64`（345）和 `fstatfs64`（346）使用獨立的 `FileSystemObservations` 提供器，資料來自 `darwin_files.filesystem_observations.objects` 下的 `{"path": canonical_initial_path, "snapshot": complete_record}` 條目；每條記錄需要全部 16 個已記錄欄位，未知成員、不完整記錄、重複路徑和超出共用預算的輸入都會在載入映像前失敗。路徑查詢會跟隨符號連結；root/特殊屬性和未解決的外部群組成員關係仍不受支援。無效 FD 返回 9，路徑缺失返回 2，輸出完全未映射返回 14，部分輸出則在產生效果前停止。快照繫結到實際的初始物件（包括隱式目錄），在 dup、連結、重新命名、移動和被持有的零名稱生命週期後保留，重用的名稱則不繼承；可選的 `created_regular_objects`（預設 false）需要完整的 `CreationPolicy`。
 
-Path lookup follows symlinks and shares effective ordinary ancestor search, requiring only relevant current ordinary ancestor metadata and credentials. Root/special attributes and unresolved external group membership remain unsupported; no target filestat or access-mode authority is inferred. Known invalid/closed FD returns9 and missing/empty path returns2 before output preflight. Known regular, directory and symbolic FD observations need no unrelated credentials or read/write flags. Opaque standard streams remain unsupported; symbolic-vnode FDs require their own independent snapshot. A valid complete output record contains zeroed string padding and seven reserved words; fully unmapped output returns14, while individually partial output stops before effects.
+原創模型遵循[固定版本的 XNU namei/file-vnode/mount-stat 順序](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)和原生 SDK 的 LP64 佈局，未複製任何 XNU 實作。原生探針只在各自的檔案系統上驗證 ABI 和順序，因此動態容量計數和 ID 不是通用常數；虛擬工作負載把全部 4400 個輸出位元組與自編字面值逐一比對。
 
-Snapshots bind to actual initial regular/directory/symbolic objects, including implicit directories, and survive dup, independent opens, runtime hardlinks, rename, moved directories/CWD and held zero-name lifetime. Different or reused names inherit no initial grant. Optional created_regular_objects defaultsfalse. True requires complete CreationPolicy and explicitly binds each successful new regular file to its actual parent's already-bound snapshot, if one exists. Unbound parents, initial children, mkdir/symlink and children through new unbound directories receive none. This relation comes from the declared provider, never equality of filesystem_id/device/inode or a pathname prefix. Counters remain exactly declared observations and are not derived from bytes, allocation units or virtual storage limits.
-
-The original model follows the [pinned XNU namei/file-vnode/mount-stat ordering](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c) and the native SDK LP64 layout. No XNU implementation was copied. Native probes verify captured ABI and ordering on their owned test filesystem; dynamic capacity counts and IDs do not establish universal constants, real mount identity, quota or lifecycle. The SDK-free common workload compares stable fields and guards while deliberately excluding all five dynamic capacity counters. The independent virtual workload checks all4400 emitted bytes against authored literals. The first native virtualized round timed out in validation loops; fixed loops are unrolled without changing a single service, assertion, quantum or deadline. Broader default-fatal cleanup and framework execution are separate unfinished work.
-
-## Declared mount enumeration
+## 宣告式掛載列舉
 
 掛載表列舉現在支援依宣告順序查詢快取，以及使用明確提供的成功更新結果。每個行程維護自己的快取，重複記錄保持獨立，空表與未知表有明確區別。這補上了 Apple 應用程式常用的一類檔案系統查詢；dyld、Mach IPC 與完整的 Objective-C/Swift、Foundation/UIKit 環境仍未完成。
 
@@ -1612,17 +1608,11 @@ native5s guest5000000us quantum1024 public30s existing method and owner bounds u
 no dead unmount MAC refusal failed refresh asynchronous wait host query or complete Apple framework claim
 ```
 
-Raw BSD getfsstat64 347 reads only the explicitly declared mount table. JSON retains the required darwin_files.files array (which may be empty) and adds filesystem_enumeration: {"mounts":[{"cached":complete_snapshot,"refreshed":complete_snapshot}]}. Each snapshot uses all sixteen fields documented for filesystem_observations. Refreshed is optional; its presence declares immediate successful refresh for that mount. Empty mounts is a known empty table. Absence remains unsupported even for count-only requests. Entries model live, accessible mounts in exactly the declared order, including duplicates, without MAC denial, dead or unmounting state, refresh failure or asynchronous provider work.
+`getfsstat64`（347）只讀取顯式宣告的掛載表：必需的 `darwin_files.files` 陣列，加上 `filesystem_enumeration: {"mounts": [{"cached": complete_snapshot, "refreshed": complete_snapshot}]}`。`refreshed` 可選（出現即宣告立即成功刷新），空的 `mounts` 是已知的空表，缺失則仍不受支援。`NULL` 輸出返回完整數量且不刷新；非 `NULL` 輸出只複製完整的 2168 位元組記錄，數量取表大小與容量中較小者；與固定版本的 XNU 一致，負的有符號 32 位長度表示很大的容量，零容量絕不存取指標。`NOWAIT`（2）選擇目前快取，除非同時設定了 `WAIT`（1）或 `DWAIT`（4）；否則需要 `refreshed` 快照。
 
-NULL output returns the full count without refresh. NonNULL output copies only complete 2168-byte records, returning the smaller of table size and capacity. The low signed32 buffer length is promoted to unsigned64 before division and the quotient is narrowed to signed32, as in the pinned XNU ABI; negative lengths therefore have a large positive capacity. Zero capacity does not access the pointer. Flags use the low32 bits: NOWAIT2 selects the current cache unless WAIT1 or DWAIT4 is also present. Otherwise the current mount needs an explicit Refreshed snapshot. Unknown bits follow this same bit test.
+每個行程從 `cached` 開始。成功的已宣告刷新在 copyout 之前選擇 `refreshed`，因此即使目標地址完全未映射（`EFAULT` 14），也會更新該掛載點的快取；準備新行程會重置所有選擇。記錄逐條複製：之後的故障或缺少刷新都會保留此前的輸出和快取變更。每個掛載佔用一個共用目錄項目，每個快照佔用 2168 位元組，均在現有的 256 項和 16 MiB 預算內。實作與測試遵循[固定版本的 XNU getfsstat64 順序](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)和[掛載 stat 快取更新](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c)；未複製任何實作。
 
-Each process begins with Cached. A successful declared refresh selects Refreshed before copyout, so even a completely unmapped destination returning EFAULT14 updates that mount’s cache. Later NOWAIT observes the selected record. New process preparation resets all selections. Sequential records preserve earlier output and cache changes when a later copy faults or lacks a refresh provider. An individually partially accessible record is explicitly unsupported before its own refresh or output; this is not a modeled native partial-copy result.
-
-Each mount consumes one shared catalogue entry and each cached/refreshed snapshot consumes2168 bytes within the existing256-entry and16MiB budgets. The public JSON envelope stays64KiB. Both static query environments reject even an empty table. Enumeration supplies no statfs/fstatfs object binding and derives no identity from equal filesystem IDs, devices, inodes or path prefixes.
-
-Original implementation and tests use [pinned XNU getfsstat64 ordering](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c) and [mount-stat cache updates](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c); no implementation was copied. ARM64 O0/O1/O2 probes retain270 observations with stable before/after counts, high carriers, size and flag boundaries, refresh/fault sequences and guarded output. Actual host counters are evidence for those runs, not virtual constants. Native and virtual workloads remain within native5 seconds, guest5,000,000 microseconds, quantum1024 and public30 seconds.
-
-## Explicit ordinary directory modes
+## 顯式普通目錄權限模式
 
 明確宣告的 mode provider 現在支援一般目錄與一般檔案。初始目錄授權與新建目錄的獨立開關，都不取代命名空間變更權限，也不將權限傳給子物件。完整 dyld、Mach IPC、Objective-C/Swift、Foundation/UIKit 環境與 iOS 真機驗證仍未完成。
 
@@ -1639,19 +1629,11 @@ five software profiles C CLI Python / three matching ARM64 HVF required / native
 60 native directory observations plus3 separate unexpanded-symlink controls / ARM64 O0 O1 O2 / native5s guest5000000us quantum1024 public30s
 ```
 
-Raw BSD chmod15, fchmod124 and fchmodat467 accept initial ordinary directory objects through the same required mode_mutations.objects array of {path,time} declarations. Complete ordinary directory metadata, flags0, no special permission bits, a valid independent ctime and no known Device/Inode alias are required. Directory nlink may exceed1; regular-only nlink1 is not applied to directories. Equal Device/Inode declarations under different paths remain rejected. A directory grant needs no creator or mutable namespace. Neither a parent grant nor namespace mutability grants mode changes to initial children.
+`chmod`（15）、`fchmod`（124）和 `fchmodat`（467）透過必需的 `mode_mutations.objects` 陣列中的 `{path, time}` 宣告接受初始普通目錄（中繼資料完整且普通、flags 為 0、無特殊權限位、有效的獨立 ctime、無已知 Device/Inode 別名；目錄 `nlink` 可大於 1）。可選的嚴格 `created_directory_objects`（預設 false）需要帶 `namespace_policy` 的完整 `creation_policy`：成功的 `mkdir`/`mkdirat` 隨後把 mode 權限附加到新目錄，ctime 取自 `creation_policy.mutation_policy.mutation_time`。`created_regular_objects`、父目錄授權、命名空間可變性、失敗的建立、已存在的名稱和名稱重用都不會授予目錄的 mode 修改權限。
 
-The separate optional created_directory_objects Boolean defaultsfalse. True requires a complete creation_policy including namespace_policy; successful mkdir/mkdirat attaches mode authority to the actual new directory and uses creation_policy.mutation_policy.mutation_time for resulting ctime. created_regular_objects remains independent and never grants directories. Unknown fields, non-Booleans and incomplete policy fail during strict import. Failed creation, existing names, initial objects and name reuse transfer no grant.
+非擁有者修改 mode 時，共用憑據授權器返回 `EPERM`（1），且 FD 查詢先於授權。mode 修改保留其他所有 stat 欄位，以及全部命名空間、列舉、計費、xattr 和 VM 觀察。命名空間變更需要自己的中繼資料時間和形態：沒有目錄修改策略時，即使由 `chmod` 產生的 `CurrentMetadata` 也會被永久清除，之後的 mode 提供器無法恢復。dup、獨立開啟、`chdir`/`fchdir`、移動和被持有的已刪除目錄都跟隨實際物件，重用的名稱獲得單獨的授權。實作與探針遵循[固定版本的 XNU chmod 順序](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)和[目前模式授權](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c)；未複製任何實作。
 
-The existing effective-credential authorizer and current ancestor SEARCH owner are shared. Ordinary changed-mode nonowner requests return EPERM1, while an equal request can reach the independently required provider. FD lookup precedes authorization; readonly descriptions are eligible. Mode changes preserve all other complete stat fields and all namespace, enumeration, byte/entry/FD/inode accounting, xattrs and VM observations. Directory ownership and explicit timestamp mutation remain outside these mode providers. Special/security/root-caller and symbolic-vnode effects remain unknown.
-
-Namespace changes require their own metadata time and shape. With a directory mutation policy, mkdir/rmdir/direct rename/exchange preserve current mode while applying declared namespace effects. Without it, even a chmod-produced CurrentMetadata becomes permanently unknown and is cleared. A later mode provider cannot recover it or borrow its mode time as a namespace time. Dup, independent opens, chdir/fchdir, direct moves/exchanges and held removed directories follow the actual object; reused names get separate authority.
-
-Original ARM64 macOS O0/O1/O2 probes retain60 directory observations and3 separate final-unexpanded-symlink controls outside the directory provider. The common SDK-free workload performs59 authored services and33 guarded complete stat144 observations, including high carriers, path/fd/*at, CWD, held rename, closed descriptors and unchanged error effects. A native execution returning53/Q validates the authored common behavior without a captured service trace. Virtual initial and created variants independently check every stat byte, including declared mode and namespace times; created execution adds mkdir for60 services. Those virtual values are not native constants. Native nonowner/special security, physical Intel and physical iOS remain unqualified. Native5s, compile120s, per-component build1200s/parallel2, guest5000000us/quantum1024 and public30s remain fixed.
-
-The implementation and original probes use [pinned XNU chmod ordering](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c) and [current-mode authorization](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c). No implementation was copied.
-
-## Explicit ordinary directory timestamps
+## 顯式普通目錄時間戳
 
 顯式目錄時間戳提供器現已支援初始目錄和新建目錄的 utimes/futimes，各自需要獨立授權。命名空間、模式和所有權權限保持獨立。完整 Apple 執行階段與框架及實體 iOS 驗證仍未完成。
 
@@ -1667,21 +1649,11 @@ five software profiles C CLI Python / three matching ARM64 HVF required / native
 141 owned native directory timestamp observations / ARM64 O0 O1 O2 / native5s compiler120s build1200s parallel2 guest5000000us quantum1024 public30s
 ```
 
-Raw BSD utimes138 and futimes139 now accept independently granted ordinary directories through timestamp_mutations.objects: [{path,time}]. The time is a separately fixed virtual resulting ctime. Initial grants need complete ordinary metadata, flags0, no special mode bits and no known Device/Inode alias; ordinary directory nlink can exceed1. Initial directory grants do not require creation or mutable namespace authority.
+`utimes`（138）和 `futimes`（139）透過 `timestamp_mutations.objects: [{path, time}]` 接受獨立授權的普通目錄，其中 `time` 是單獨固定的虛擬 ctime（中繼資料完整且普通、flags 為 0、無特殊 mode 位、無已知 Device/Inode 別名，不需要建立或可變命名空間權限）。可選的嚴格 `created_directory_objects`（預設 false）需要帶 `namespace_policy` 的完整 `creation_policy`；只有成功的 `mkdir`/`mkdirat` 才會附加該提供器。`futimes` 在低 32 位 FD 查詢之前匯入 32 位元組的 LP64 `timeval` 陣列，或已宣告的 `NULL` 樣本。顯式請求即使數值相同也需要目前所有權；`NULL` 只使用 `darwin_time.time_of_day` 和共用的 WRITE_ATTRIBUTES 授權。
 
-The optional strict created_directory_objects Boolean defaultsfalse and requires a complete creation_policy including namespace_policy when true. Only successful mkdir/mkdirat attaches this independent directory timestamp provider, using creation_policy.mutation_policy.mutation_time for ctime. created_regular_objects remains separate. Regular creation flags, mode providers, parents and children supply no timestamp grant to an initial or newly reused directory name.
+已宣告的儲存規則不變：有符號 64 位秒和有符號 32 位微秒會飽和到 int64 並做向下取整正規化。固定的提供器 ctime 與請求值無關，更早的非負結果 mtime 會下調已知的 birthtime。移動、交換和被持有的 `rmdir` 保留實際物件的授權，重用的名稱沒有授權；命名空間變更需要自己的 `MutationTime` 和 `DirectoryEntrySize`，而由時間戳產生的 `CurrentMetadata` 從不提供它們。實作遵循[固定版本的 XNU utimes/futimes 順序](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)和[時間戳授權](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c)；未複製任何實作。
 
-utimes resolves its path before importing the request. futimes imports the32-byte LP64 timeval array, or the separately declared NULL sample, before low32 FD lookup. Explicit requests require current ownership even when values are equal. NULL uses only darwin_time.time_of_day and shared WRITE_ATTRIBUTES authorization: an ordinary owner is allowed, while a nonowner needs the shared known group/world write decision. Missing time samples, credentials, metadata or providers remain unsupported; bad paths, pointers and descriptors preserve the established raw errno/carry order.
-
-The existing declared storage rule is unchanged: signed64 seconds and signed32 microseconds with ignored padding form signed wide nanoseconds, saturate to int64 and floor-normalize. The fixed provider ctime is independent of requested values and the NULL sample. An earlier nonnegative resulting mtime reduces the known birthtime; negative mtime does not. These virtual rules do not identify APFS or synthesize native filesystem time ranges. Success preserves every unrelated stat field, guards, input bytes, enumeration positions, FD flags and accounting.
-
-Direct moves/exchanges and held rmdir retain actual object grants, while reused names receive none. Namespace changes need their own MutationTime and DirectoryEntrySize. A timestamp-produced CurrentMetadata never supplies these premises; without them, namespace changes permanently invalidate complete metadata and later timestamp calls cannot restore it. Timestamp authority grants no mode, ownership, data or namespace mutation.
-
-Original owned ARM64 macOS O0/O1/O2 probes retain141 guarded directory observations, including low/high syscall/FD carriers, read-only/dup descriptors, errors, link following, direct moves, held removal and name reuse. Native secondary results were zero in these observations. The common SDK-free directory-timestamp-mutations workload checks46 authored calls and24 complete guarded stat144 records, returning54/T; it captures no native service trace. Initial and created virtual variants independently check every stat byte and separately declared times; creation adds mkdir for47 calls. Native nonowner/special-security effects, Intel hardware and physical iOS remain unqualified.
-
-The original implementation and probes use [pinned XNU utimes/futimes ordering](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c) and [timestamp authorization](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c). No implementation was copied.
-
-## Explicit ordinary directory ownership
+## 顯式普通目錄所有權
 
 顯式所有權提供器現已支援獨立授權的初始一般目錄和新建目錄的 chown/fchown/fchownat。群組變更同時更新子物件建立使用的實際父目錄身分。命名空間、模式和時間戳記權限保持獨立。完整 Apple 執行階段與框架及實體 iOS 驗證仍未完成。
 
@@ -1697,21 +1669,11 @@ five software profiles C CLI Python / three matching ARM64 HVF required / native
 219 owned native directory ownership observations / ARM64 O0 O1 O2 / native5s compiler120s build1200s parallel2 guest5000000us quantum1024 public30s
 ```
 
-Raw BSD chown16, fchown123 and fchownat468 now support explicitly granted ordinary directories through ownership_mutations.objects: [{path,time}]. Initial directory grants require complete ordinary metadata, flags0, no special mode bits and no known Device/Inode alias, without requiring mutable namespace authority. Ordinary directory nlink may exceed1; regular nlink1 remains required.
+`chown`（16）、`fchown`（123）和 `fchownat`（468）透過 `ownership_mutations.objects: [{path, time}]` 支援顯式授權的普通目錄（中繼資料完整且普通、flags 為 0、無特殊 mode 位、無已知 Device/Inode 別名，不需要可變命名空間權限）。可選的嚴格 `created_directory_objects`（預設 false）需要帶 `namespace_policy` 的完整 `creation_policy`；只有成功的 `mkdir`/`mkdirat` 才會附加獨立的提供器。錯誤順序不變：FD 查詢先於物件檢查，`fchownat` 在路徑/FD 查詢之前只接受低 32 位的 `NOFOLLOW`（0x20），低 32 位的 `UINT32_MAX` 對每個 ID 分別表示未啟用。兩個 ID 都未啟用時需要提供器並保留整條記錄，被修改的第三方 UID 在群組查詢之前就被拒絕，被修改的 GID 需要已知的群組成員關係和目前擁有者的 WRITE_SECURITY。
 
-The optional strict created_directory_objects Boolean defaultsfalse. True requires complete creation_policy with namespace_policy; only successful mkdir/mkdirat attaches the independent new-directory provider. Its fixed virtual ctime comes from creation_policy.mutation_policy.mutation_time. created_regular_objects remains separate. Child ownership authority comes only from a child's own initial grant or the independently selected creation flag.
+目錄 GID 的修改還會在任何子物件發布之前更新實際父目錄保留的群組身分，因此新檔案、目錄和符號連結繼承目前 GID，即使父目錄之後被直接移動也是如此。所有權不授予 mode、時間戳、資料、命名空間或檔案系統觀察權限。實作遵循[固定版本的 XNU 所有權順序](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)和[普通 setattr 授權](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c)；未複製任何實作。
 
-Existing effective ordinary authorization and error order are unchanged: FD lookup precedes object checks; pathname routes authorize actual ancestor SEARCH; fchownat admits only low32 NOFOLLOW0x20 before pathname/FD lookup. Low32 UINT32_MAX is inactive independently for each ID. Both inactive IDs require a provider and preserve the whole record. Equal active IDs require a provider and set declared ctime. Changed third-party UID is denied before group lookup; changed GID needs known membership and current-owner WRITE_SECURITY. Unknown credentials/security/group information remains unsupported. Readonly descriptions and duplicates retain actual-object authority.
-
-Directory GID changes also update the actual parent's retained group identity before any child can be published. New regular files, directories and symbolic links inherit this current GID, including after a direct parent move. A later namespace invalidation preserves only this independently known identity; stat and subsequent ownership mutations remain unsupported and cannot restore complete metadata. Ownership supplies no mode, timestamp, data, namespace or filesystem-observation grant.
-
-Original owned nonroot ARM64 macOS O0/O1/O2 probes retain219 observations, including high syscall/FD/ID/flags carriers, active equal and inactive IDs, errors, final-link following, NOFOLLOW directory requests, dup/readonly descriptions, moves, held removal/reuse and positively observed alternate-group changes. Created regular, directory and symbolic objects inherited that actual group. Complete144-byte stat records include8-byte guards on both sides. Native secondary results were zero in these observations. These owner-operated probes do not establish native nonowner, special-security, Intel or physical iOS behavior.
-
-The SDK-free directory-ownership-mutations workload checks61 authored calls and29 guarded whole stat records, returning55/O. Virtual initial and created variants independently check every stat byte and fixed times; creation adds mkdir for62 calls. The common native workload captures no native service trace and compares actual native ctime rather than inventing its value. All four ID patterns use the base carrier per route, while upper carriers repeat active-both requests. The independent native219 observations and private model checks retain full Cartesian typing. Namespace shape uses the separately declared virtual all-child policy, not inferred native filesystem link counts.
-
-Original implementation and probes use [pinned XNU ownership ordering](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c) and [ordinary setattr authorization](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c). No implementation was copied.
-
-## Filesystem snapshots for created directories
+## 新建目錄的檔案系統快照
 
 新增獨立建立開關，可將新目錄繫結至實際父目錄已宣告的檔案系統快照。移動和刪除後，已開啟的描述元仍保留原繫結。完整 Apple 執行階段、框架和實體 iOS 驗證仍未完成。
 
@@ -1726,13 +1688,11 @@ created-directory-filesystem33 authored services / virtual-created-directory-fil
 125 initial private and strict JSON checks / five software C CLI Python profiles / three matching ARM64 HVF profiles required
 ```
 
-Set darwin_files.filesystem_observations.created_directory_objects to the strict Boolean true to opt in. The provider still requires objects (an empty array is valid); entries retain all sixteen snapshot fields and the existing shared2168-byte/path charge. CreationPolicy must include namespace_policy, with the existing explicit mutable parent, complete parent identity and umask prerequisites. False or omission preserves the default closed new-directory domain.
+把嚴格 Boolean `darwin_files.filesystem_observations.created_directory_objects` 設為 `true` 即可啟用。提供器仍要求 `objects`（空陣列有效），且 `CreationPolicy` 必須包含 `namespace_policy`，並滿足現有的顯式可變父目錄、完整父目錄身分和 umask 前提。每次成功且完整的 `mkdir` 會採用實際父目錄已繫結的快照（若有）；沒有時仍為未知，`statfs64`/`fstatfs64` 在輸出預檢之前拒絕缺失的提供器。普通子檔案需要獨立的 `created_regular_objects` 旗標，另一個新目錄需要目錄旗標，初始子物件和符號連結 vnode 沒有隱式授權。
 
-Each successful complete mkdir uses its actual parent’s bound snapshot if present. A zero snapshot is known; absence remains unknown and statfs64/fstatfs64 refuse a missing provider before output preflight. A regular child of a bound created directory needs the independent created_regular_objects flag; another new directory needs the directory flag. Initial children and symbolic vnodes receive no implicit grant. Filesystem owner remains independent of stat UID/GID, including after chown. Mode, timestamp, namespace, quota and mount identity authority are not inferred.
+查詢保留每個已宣告的 2168 位元組負載、其零填充和所有無關的 stat 位元組。已有描述元在移動、交換、stat 失效和被持有的刪除後仍保留其快照，替換物件則繫結自己的父目錄。原創探針使用固定版本的 XNU 宣告和原生 SDK 的 LP64 佈局；未複製任何實作。
 
-Queries preserve every declared2168-byte payload and zero padding, descriptor state and unrelated full stat bytes. An existing descriptor retains its actual snapshot through parent/child moves, exchange, invalidated stat and held deletion. A replacement binds its own actual parent. Counters stay fixed declared observations; no advancing live mount is claimed. Original probes use the previously pinned XNU statfs64/fstatfs64 declarations and native SDK LP64 layout; no implementation was copied.
-
-## Filesystem snapshots for symbolic vnodes
+## 符號連結 vnode 的檔案系統快照
 
 明確宣告的檔案系統快照現已支援符號連結描述元，包括懸空和循環目標。路徑查詢仍跟隨目標。新符號連結透過獨立開關繫結實際父目錄快照。完整 Apple 執行階段、框架及實體 iOS 驗證仍未完成。
 
@@ -1747,11 +1707,9 @@ symbolic-filesystem-observations32 created-symbolic-filesystem33 virtual-symboli
 166 initial private strict JSON checks / five software C CLI Python and three matching ARM64 HVF profiles / public30s guest5000000us quantum1024
 ```
 
-Declare an initial link snapshot with the existing filesystem_observations.objects {path,snapshot} entry. All sixteen snapshot fields remain required; zero/empty values are explicit. The link may have a dangling, cyclic or opaque byte target and no stat observation. A descriptor opened with O_SYMLINK queries the link's own declaration. A normal path query follows its target and queries the resulting object; it does not borrow the link declaration. Missing/empty environments and absent per-object snapshots remain distinct unsupported completions before output preflight.
+用常規的 `filesystem_observations.objects` `{path, snapshot}` 條目宣告初始連結快照；連結的目標可以是懸空、迴圈或不透明的位元組，也可以沒有 stat 觀察。用 `O_SYMLINK` 開啟的描述元查詢連結自身的宣告，而普通路徑查詢跟隨目標，不借用連結的宣告。對於新連結，把 `filesystem_observations.created_symbolic_link_objects` 設為 `true` 並提供完整的 `creation_policy.namespace_policy`：成功的 `symlink` 隨後採用實際父目錄已繫結的快照（若有），與普通檔案/目錄旗標無關。初始子物件和相同的 `filesystem_id`/裝置/inode 值不授予任何東西，父目錄未繫結時允許建立，但連結查詢仍為未知。
 
-For new links, set filesystem_observations.created_symbolic_link_objects to Boolean true and supply complete creation_policy.namespace_policy. Successful symlink creation uses the actual parent's already-bound snapshot if present, independently of regular/directory flags. Initial children and equal filesystem_id/device/inode values grant nothing. An unbound parent permits creation but leaves the new link query unknown. Incomplete/failed/existing-name creation publishes no new binding. Name reuse never recovers an old initial observation.
-
-Descriptor lookup narrows FD before kind/environment/provider/output checks. Valid symbolic snapshots need no target stat, credentials or access flags. Whole2168-byte records, padding and guards retain the existing copyout contract: unmapped output returns EFAULT14; partial output is unsupported before effects. Other pointer/FD/path errors preserve ordering. Raw native references use the cached pinned XNU fstatfs64 file_vnode/mount-stat implementation and native SDK O_SYMLINK/LP64 declarations. No implementation was copied; dynamic native counters and real mount identity are not literal virtual facts. Full framework execution remains incomplete.
+有效的符號連結快照不需要目標的 stat、憑據或存取旗標，完整的 2168 位元組記錄沿用現有的 copyout 約定（輸出未映射返回 `EFAULT` 14，部分輸出在產生效果前不受支援）。原生參考使用固定版本的 XNU `fstatfs64` 實作和原生 SDK 宣告；未複製任何實作，動態的原生計數也不是虛擬的字面事實。
 
 ## 明確的普通符號連結擁有權
 
@@ -1770,19 +1728,9 @@ literal variants each1281 output bytes / eight complete stat144 records with two
 native5s compiler120s build1200s parallel2 guest5000000us quantum1024 public30s / native Intel and physical iOS unqualified
 ```
 
-An initial symbolic ownership grant names the exact symbolic vnode in `ownership_mutations.objects`. Admission requires complete ordinary metadata, flags0, no special mode bits, link_count1 and no known Device/Inode alias. Grant presence, namespace mutability, target metadata and filesystem snapshots are independent. Mode and timestamp declarations still reject symbolic grants. The optional `created_symbolic_link_objects` Boolean defaults false; true requires complete `creation_policy.namespace_policy`. Successful new symlink creation alone attaches its own fixed ctime provider from `creation_policy.mutation_policy.mutation_time`. A parent's grant or another creation flag cannot supply it.
+初始符號連結所有權授權在 `ownership_mutations.objects` 中指定精確的符號連結 vnode（中繼資料完整且普通、flags 為 0、無特殊 mode 位、`link_count` 為 1、無已知 Device/Inode 別名）；mode 和時間戳宣告仍拒絕符號連結授權。可選的 `created_symbolic_link_objects` Boolean（預設 false）需要完整的 `creation_policy.namespace_policy`，且只有成功的新 `symlink` 才會附加自己固定 ctime 的提供器。對 `O_SYMLINK` 描述元呼叫 `fchown`，以及帶低 32 位 `NOFOLLOW`（0x20）的 `fchownat`，選擇連結本身；普通 `chown` 和預設的 `fchownat` 跟隨目標，需要目標自己的授權（跟隨路徑仍返回 `ENOENT` 2 和 `ELOOP` 62）。任何已啟用的請求（包括相等的 ID）都會同時提交請求的 UID/GID 和已宣告的 ctime，連結 GID 的修改既不影響目標，也不影響其父目錄保留的身分，所有權也從不修復已失效的 stat。
 
-`fchown` on an `O_SYMLINK` descriptor and `fchownat` with low32 `NOFOLLOW0x20` select the actual link. Ordinary `chown` and default `fchownat` follow its target, whose separate grant and complete metadata are required. Dangling and cyclic targets do not affect retained-link or NOFOLLOW operations; followed routes retain ENOENT2 and ELOOP62. FD lookup and complete metadata checks retain their existing precedence; pathname routes authorize actual ancestor SEARCH before final-object checks, and invalid fchownat flags precede pathname import.
-
-The shared effective ordinary authorizer remains authoritative. Both inactive low32 UINT32_MAX IDs require a provider and preserve every stat byte. Any active request, including equal IDs, commits requested UID/GID and the separately declared ctime together after authorization. Unknown credentials, security or group membership remain unsupported. A link GID change affects neither its target nor its parent's retained identity. Namespace and xattr changes without their own complete metadata policy permanently invalidate stat; ownership never repairs it.
-
-Object grants survive duplicate and independent descriptions, runtime symbolic hardlinks, direct and parent moves, exchange and held unlink. A replacement name binds a new inode and receives only an independently selected creation grant. Darwin link9 follows the source link; symbolic hardlink construction uses linkat471 flags0. The original native probe corrected this distinction before production edits; its failed first epoch remains preserved.
-
-Original owned nonroot ARM64 macOS O0/O1/O2 probes retain318 observations, including raw carry/secondary/high carriers, whole guarded stat records, libc controls, flags/cursors/target bytes, observed alternate groups, dangling/cyclic targets and object lifetime. The compact SDK-free common workload passes on both initial and created links at each optimization level. It captures no native service trace and assumes no fixed native ctime. Its literal virtual variants emit eight independent complete guarded stat records and verify every byte, while all variants verify authored raw service outcomes and fixed scalar arguments. Positive runs repeat from fresh state; omitted initial grants stop at the first ownership call, and a missing new-object grant stops at the replacement while preserving the preceding six literal records.
-
-C, CLI and Python routes use all five image profiles without loading an analysis session, compare exact output and services, and reject malformed Booleans. Three matching ARM64 HVF identities execute under required-native policy. Current inventory requires94 methods per matching platform,282 on ARM64; the common native catalogue contains81 cases. Intel hardware, physical iOS, special-security/nonowner native effects, full dyld, Mach IPC and Apple frameworks remain unqualified or unfinished.
-
-The implementation uses the existing shared ownership authorizer and [pinned XNU ownership and link ordering](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c), plus [ordinary setattr authorization](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c). No kernel implementation was copied.
+物件授權在複製描述元、執行階段符號硬連結、移動、交換和被持有的 unlink 之後仍保留，替換名稱則繫結新的 inode。Darwin `link`（9）跟隨源連結，而符號硬連結使用 flags 為 0 的 `linkat`（471）。實作使用共用的所有權授權器、[固定版本的 XNU 所有權與連結順序](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)和[普通 setattr 授權](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_subr.c)；未複製任何核心實作。
 
 ## 透過 lchown 修改路徑末端物件的所有權
 

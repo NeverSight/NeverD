@@ -754,7 +754,7 @@ python3 scripts/validate_windows_driver_sample.py \
 
 الأسماء والمسارات ASCII قابلة للطباعة ولا تميز حالة الأحرف، مع مجلدات أصل معلنة ومعرفات 64 بت فريدة داخل كل وحدة. لا تدعم الأسماء البديلة أو التدفقات أو الروابط أو نقاط إعادة التحليل أو Unicode. النوع والسمات والحجم المخصص وأربعة أوقات signed64 غير سالبة مطلوبة حتى للصفر. تتطلب الملفات بايتات `data` سداسية دقيقة؛ EOF هو عددها. المجلدات بلا data وتخصيصها صفر. القطاع قوة اثنين من 512 إلى 4096، والتخصيص محاذى ويغطي EOF؛ والقناع 2^n−1 أصغر من القطاع. يستبعد `full_access` رفض ACL فقط.
 
-`DriverFileSystemLimits.def`: 8 volumes / 512 nodes / 1024 path bytes / 64 KiB names / 64 KiB per file / 512 KiB content / 64 MiB allocation / 4 MiB filesystem report contribution. JSON input: 2 MiB.
+`DriverFileSystemLimits.def`: 8 وحدات تخزين / 512 عقدة / 1024 بايت للمسار / 64 KiB للأسماء / 64 KiB لكل ملف / 512 KiB للمحتوى / 64 MiB للتخصيص / 4 MiB مساهمة في تقرير نظام الملفات. مدخل JSON: 2 MiB.
 
 ```json
 {

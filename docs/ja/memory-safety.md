@@ -4,7 +4,7 @@
 
 # メモリ安全性スキャン
 
-`neverd scan <binary>` で両方の解析を実行します。個別に実行するには `--analyzer=audit` または `--analyzer=hunt` を指定します。[統合スキャンとレポート形式（英語）](../memory-safety-scan.md)。
+`neverd scan <binary>` で両方の解析を実行します。個別に実行するには `--analyzer=audit` または `--analyzer=hunt` を指定します。[統合スキャンとレポート形式](memory-safety-scan.md)。
 
 NeverD は読み込んだバイナリに対して二系統のメモリ安全性解析を行い、構造化 JSON で報告します。どちらも形式に依存しないリフト済み IR 上で動くため、**PE/COFF・ELF・Mach-O は同等の第一級対象**です。発見が特定形式のスキャナやインポート表の後ろに隠れることはありません。
 

@@ -141,7 +141,7 @@ cmake --build build
 
 **Requisiti:** CMake ≥ 3.20 · Ninja · un compilatore C++20 · sottomoduli Git (inclusi il fork di LLVM e Capstone)
 
-La prima configurazione compila in locale il fork di LLVM e richiede spesso 30–60 minuti; le compilazioni successive sono incrementali. I preset in `CMakePresets.json` sono `release`, `relwithdebinfo` e `debug`. Per saltare la compilazione di LLVM, usa un [pacchetto LLVM precompilato (inglese)](../prebuilt-llvm.md) con `-DNEVERD_LLVM_PREBUILT=ON`.
+La prima configurazione compila in locale il fork di LLVM e richiede spesso 30–60 minuti; le compilazioni successive sono incrementali. I preset in `CMakePresets.json` sono `release`, `relwithdebinfo` e `debug`. Per saltare la compilazione di LLVM, usa un [pacchetto LLVM precompilato](prebuilt-llvm.md) con `-DNEVERD_LLVM_PREBUILT=ON`.
 
 | Output | Descrizione |
 |--------|-------------|
@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## Ambiente desktop
 
-L’[ambiente desktop (inglese)](../gui.md) opzionale segue il layout e le scorciatoie dei classici disassemblatori interattivi, con viste di disassemblaggio, grafo, pseudocodice, IR, esadecimale ed elenchi, un tema in stile Visual Studio Code, 11 lingue dell’interfaccia e database di progetto `.nddb`. L’analisi viene eseguita in un processo worker separato che non dipende da Qt, quindi le build solo CLI restano indipendenti da Qt. Il [registro di validazione (inglese)](../gui-qualification.md) elenca i flussi di lavoro supportati e le verifiche di piattaforma ancora necessarie prima del rilascio.
+L’[ambiente desktop](gui.md) opzionale segue il layout e le scorciatoie dei classici disassemblatori interattivi, con viste di disassemblaggio, grafo, pseudocodice, IR, esadecimale ed elenchi, un tema in stile Visual Studio Code, 11 lingue dell’interfaccia e database di progetto `.nddb`. L’analisi viene eseguita in un processo worker separato che non dipende da Qt, quindi le build solo CLI restano indipendenti da Qt. Il [registro di validazione](gui-qualification.md) elenca i flussi di lavoro supportati e le verifiche di piattaforma ancora necessarie prima del rilascio.
 
 <!-- i18n-section: cli -->
 
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | Tramite LLVM IR e l’ottimizzatore |
 | `decompile --devirtualize` | `.c` + JSON opzionale | Recupero sperimentale di interpreti x64; richiede `--func`; vedi il [contratto e gli esempi](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Pseudocodice veloce per la lettura; non ricompilabile |
-| `java` | Java / IR JVM / bytecode / JSON | [File class e JAR multi-release (inglese)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / componenti nativi | [Recupero di artefatti CPython e PyInstaller (inglese)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Recupero del sorgente Lua, LuaJIT e Luau (inglese)](../lua-recovery.md) |
+| `java` | Java / IR JVM / bytecode / JSON | [File class e JAR multi-release](jvm-recovery.md) |
+| `python` | `.py` / JSON / componenti nativi | [Recupero di artefatti CPython e PyInstaller](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Recupero del sorgente Lua, LuaJIT e Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Sperimentale: [Android](android.md), [iOS](ios.md) |
 | `patch` | binario | Riscrive il codice macchina |
 
@@ -250,8 +250,8 @@ Una dichiarazione in conflitto con i metadati verificati del binario fa fallire 
 | `funcs` | Funzioni individuate |
 | `disasm` | Disassembla una funzione per nome o indirizzo con `--func`; aggiungi `--instruction` e un indirizzo esadecimale per ispezionarne il LowIR recuperato |
 | `sym-explore` | Esplorazione limitata dei percorsi del LowIR nativo (`--func`; output JSON) |
-| `scan --gguf` | [Ispezionare modelli locali, confrontare tensori e verificare una ricostruzione GGUF separata (inglese)](../model-scan.md) |
-| `scan` | [Controllare la durata degli oggetti, l’inizializzazione, i limiti e le stringhe di formato (JSON, inglese)](../memory-safety-scan.md) |
+| `scan --gguf` | [Ispezionare modelli locali, confrontare tensori e verificare una ricostruzione GGUF separata](model-scan.md) |
+| `scan` | [Controllare la durata degli oggetti, l’inizializzazione, i limiti e le stringhe di formato (JSON)](memory-safety-scan.md) |
 | `hex` | Dump esadecimale a partire da un indirizzo |
 | `cfg` / `callgraph` | CFG / grafo delle chiamate (JSON; DOT o SVG opzionali) |
 | `xrefs` | Riferimenti incrociati |
@@ -265,7 +265,7 @@ Una dichiarazione in conflitto con i metadati verificati del binario fa fallire 
 | `export` | Esporta i risultati |
 | `plugins` | Elenca o esegue i plugin |
 
-La maggior parte dei comandi di analisi accetta `--json`. `sigs --auto` sceglie il set di firme incluso che corrisponde a formato, architettura e numero di bit (vedi la [selezione delle firme (inglese)](../signature-selection.md)). Le librerie di grandi dimensioni già analizzate vengono salvate nella directory di cache dell’utente; `NEVERD_SIGNATURE_CACHE` indica un’altra directory e `off` disattiva la cache.
+La maggior parte dei comandi di analisi accetta `--json`. `sigs --auto` sceglie il set di firme incluso che corrisponde a formato, architettura e numero di bit (vedi la [selezione delle firme](signature-selection.md)). Le librerie di grandi dimensioni già analizzate vengono salvate nella directory di cache dell’utente; `NEVERD_SIGNATURE_CACHE` indica un’altra directory e `off` disattiva la cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 

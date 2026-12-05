@@ -1,3 +1,5 @@
+**Languages**: [English](signature-selection.md) | [简体中文](zh-CN/signature-selection.md) | [繁體中文](zh-TW/signature-selection.md) | [日本語](ja/signature-selection.md) | [한국어](ko/signature-selection.md) | [Français](fr/signature-selection.md) | [Deutsch](de/signature-selection.md) | [Español](es/signature-selection.md) | [Italiano](it/signature-selection.md) | [Русский](ru/signature-selection.md) | [العربية](ar/signature-selection.md)
+
 # Automatic signature selection
 
 `neverd sigs INPUT --auto --sig-base signatures` selects pattern files before

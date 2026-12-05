@@ -267,4 +267,4 @@ Mach-O 修正依所選函式認證 Thumb 模式，避免被映像整體的 ARM/T
 
 `lib/patch` 負責位元組准入、LLVM MC 編碼、不可變輸入快照、正規化覆蓋記錄及獨佔匯出。SDK 根據實際輸出的 C、標準 LowIR 來源和解碼運算元證明原始碼目標；導覽錨點本身不能授權修改。worker 將選用的 `patches.json` 納入一般復原與重做，修改後使分析失效。簽章名稱讀取原始位元組；修改過的函式不再採用由身分推導的函式庫語意。GUI、CLI 和 Python 共用這些 API。整個函式替換仍使用 `neverd_patch_source`，有位元組修補時必須先匯出並重新開啟。
 
-[GUI](../gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`
+[GUI](gui.md) · `neverd patch-bytes` · `Session.byte_patches` · `Session.apply_byte_patch` · `Session.export_byte_patches`

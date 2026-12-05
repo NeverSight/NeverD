@@ -984,7 +984,7 @@ Le champ facultatif `filesystem` déclare les volumes de session avant DriverEnt
 
 Noms et chemins sont en ASCII imprimable, sans distinction de casse, avec parents explicites et ID 64 bits uniques par volume. Alias, flux, liens, points de réanalyse et Unicode sont exclus. Type, attributs, allocation et quatre horodatages signed64 non négatifs sont obligatoires, même à zéro. Un fichier exige les octets hexadécimaux exacts `data` ; EOF est leur nombre. Un répertoire omet data et alloue zéro. Secteurs : puissances de deux de 512 à 4096 ; allocation alignée couvrant EOF ; masque 2^n−1 inférieur au secteur. `full_access` exclut seulement les refus ACL.
 
-`DriverFileSystemLimits.def`: 8 volumes / 512 nodes / 1024 path bytes / 64 KiB names / 64 KiB per file / 512 KiB content / 64 MiB allocation / 4 MiB filesystem report contribution. JSON input: 2 MiB.
+`DriverFileSystemLimits.def` : 8 volumes / 512 nœuds / 1024 octets de chemin / 64 KiB de noms / 64 KiB par fichier / 512 KiB de contenu / 64 MiB d’allocation / 4 MiB de contribution au rapport du système de fichiers. Entrée JSON : 2 MiB.
 
 ```json
 {

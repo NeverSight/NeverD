@@ -1,3 +1,5 @@
+**Languages**: [English](jvm-recovery.md) | [简体中文](zh-CN/jvm-recovery.md) | [繁體中文](zh-TW/jvm-recovery.md) | [日本語](ja/jvm-recovery.md) | [한국어](ko/jvm-recovery.md) | [Français](fr/jvm-recovery.md) | [Deutsch](de/jvm-recovery.md) | [Español](es/jvm-recovery.md) | [Italiano](it/jvm-recovery.md) | [Русский](ru/jvm-recovery.md) | [العربية](ar/jvm-recovery.md)
+
 # Java class and JAR recovery
 
 `neverd java` reads class files, JARs and attached UTF-8 Java source. The engine uses the class-file version in the input. Analyzing a file requires no JVM installation. The CLI, C SDK, worker and workbench share the `language-recovery-v1` report and the same per-method diagnostics.

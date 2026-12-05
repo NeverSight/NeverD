@@ -1,3 +1,5 @@
+**Languages**: [English](plugin-host.md) | [简体中文](zh-CN/plugin-host.md) | [繁體中文](zh-TW/plugin-host.md) | [日本語](ja/plugin-host.md) | [한국어](ko/plugin-host.md) | [Français](fr/plugin-host.md) | [Deutsch](de/plugin-host.md) | [Español](es/plugin-host.md) | [Italiano](it/plugin-host.md) | [Русский](ru/plugin-host.md) | [العربية](ar/plugin-host.md)
+
 # NPH: NeverD Plugin Host
 
 NPH is the Qt-independent owner and task runtime for external process plugins.

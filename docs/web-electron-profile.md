@@ -1,3 +1,5 @@
+**Languages**: [English](web-electron-profile.md) | [简体中文](zh-CN/web-electron-profile.md) | [繁體中文](zh-TW/web-electron-profile.md) | [日本語](ja/web-electron-profile.md) | [한국어](ko/web-electron-profile.md) | [Français](fr/web-electron-profile.md) | [Deutsch](de/web-electron-profile.md) | [Español](es/web-electron-profile.md) | [Italiano](it/web-electron-profile.md) | [Русский](ru/web-electron-profile.md) | [العربية](ar/web-electron-profile.md)
+
 # Electron manifest and source evidence
 
 These are in-process C++ evidence consumers for explicitly selected captured
