@@ -497,36 +497,32 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
         IndependentEntries.insert(Sym.Addr);
   }
 
+  // Symbols and unwind starts often arrive in address order. An insertion
+  // hint handles consecutive addresses, and the set identifies aliases.
+  auto Hint = Entries.end();
+  const auto InsertNamedEntry = [&](va_t Addr) {
+    const size_t PreviousSize = Entries.size();
+    Hint = std::next(Entries.insert(Hint, Addr));
+    return Entries.size() != PreviousSize;
+  };
   for (const auto &Sym : Img.Symbols) {
     func_detect_detail::checkCancellation(Cancellation);
-    if (!Sym.IsFunc || !IsEntryCandidate(Sym.Addr))
-      continue;
-    if (Sym.Addr == 0) {
-      if (!Img.hasExecutableCodeOwnerAt(0))
-        continue;
-    }
-    if (Entries.count(Sym.Addr))
-      continue;
-    if (SkipAddrs.count(Sym.Addr))
-      continue;
-    if (ExceptionThunks.count(Sym.Addr))
+    if (!Sym.IsFunc || !IsEntryCandidate(Sym.Addr) ||
+        SkipAddrs.count(Sym.Addr) || ExceptionThunks.count(Sym.Addr))
       continue;
     if (Sym.Origin == NameOrigin::Synthesized && RegistrationPointerRoles &&
         RegistrationPointerRoles->RuntimeOnlyPointerTargets.count(Sym.Addr))
       continue;
-    if (Img.hasExecutableCodeOwnerAt(Sym.Addr)) {
-      Entries.insert(Sym.Addr);
-      // As the function is listed: a name lower functions take is numbered.
-      Results.push_back({Sym.Addr, Img.functionListName(Sym.Addr, Sym.Name)});
-    }
+    // Structural admission already checked the executable owner.
+    if (InsertNamedEntry(Sym.Addr))
+      Results.emplace_back(Sym.Addr, Img.functionListName(Sym.Addr, Sym.Name));
   }
 
+  Hint = Entries.begin();
   for (va_t Addr : ExceptionEntries) {
     func_detect_detail::checkCancellation(Cancellation);
-    if (Entries.count(Addr) || SkipAddrs.count(Addr))
-      continue;
-    Entries.insert(Addr);
-    Results.push_back({Addr, Img.getFunctionNameAt(Addr)});
+    if (!SkipAddrs.count(Addr) && InsertNamedEntry(Addr))
+      Results.emplace_back(Addr, Img.getFunctionNameAt(Addr));
   }
 
   // A linked Mach-O nlist symbol has no size field, but adjacent function
@@ -763,9 +759,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   std::erase_if(Entries, [&](va_t Addr) {
     return !IsEntryCandidate(Addr) || InsideGoFunction(Addr);
   });
-  llvm::erase_if(Results, [&](const auto &R) {
-    return !IsEntryCandidate(R.first) || InsideGoFunction(R.first);
-  });
+  // The named sources submitted to Results already passed structural
+  // admission on this image. The Go ownership rule also applies to them.
+  llvm::erase_if(Results,
+                 [&](const auto &R) { return InsideGoFunction(R.first); });
 
   if (RegistrationPointerRoles)
     for (va_t Target : RegistrationPointerRoles->RuntimeOnlyPointerTargets)
