@@ -16528,6 +16528,10 @@ text, but the jump does not list it.
 
 ## Test layout
 
+The Objective-C and Swift source-call fixtures compile once and register in
+both `NeverDObjCSourceCallTests` and `NeverDLiftTests`. Either CTest label
+runs its own executable.
+
 Set `NEVERD_IR_TEST_CLANG_EXECUTABLE` to select the Clang driver for the x86
 lifted variadic-call, virtualization IR and continuation export fixtures. It
 defaults to the detected test Clang. Windows CI uses Clang 23.1.6 to read

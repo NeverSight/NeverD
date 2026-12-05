@@ -565,51 +565,18 @@ add_neverd_unittest(NeverDLiftTests
   core/MedSSACallClobberTests.cpp
   core/MedSSAMultiRootTests.cpp
   core/ObjCSourceTypeHintTests.cpp
-  core/ObjCProtocolTests.cpp
-  core/ObjCPropertyTests.cpp
   core/ReturnContractTests.cpp
   core/RegisterPairReturnTests.cpp
   core/IncomingHomeSourceTests.cpp
-  core/SourceABITests.cpp
-  core/AdjacentCallTests.cpp
-  core/MedConstantPropagationTests.cpp
   core/MedPhiRecompositionTests.cpp
   core/MedImmutableTableScanTests.cpp
-  core/JumpTableTargetOwnerTests.cpp
-  core/SourceAggregateTests.cpp
   core/SourceCallReturnTests.cpp
   core/SourceCallIntegerViewTests.cpp
   core/HighSSADefinitionTests.cpp
   core/HighEntryScratchStoreTests.cpp
   core/HighEntryStackOffsetsTests.cpp
   core/HighSourceRangeTests.cpp
-  core/ObjCCallHintTests.cpp
-  core/SwiftFieldReceiverTests.cpp
-  core/ObjCScrollViewCallTests.cpp
-  core/ObjCViewControllerCallTests.cpp
-  core/ObjCIOSSDKCallTests.cpp
-  core/SwiftTypeNameCallTests.cpp
-  core/SwiftNSCoderCallTests.cpp
-  core/SwiftCombineCallTests.cpp
-  core/SwiftConcurrencyCallTests.cpp
-  core/SwiftCoreGraphicsCallTests.cpp
-  core/SwiftStringValueCallTests.cpp
-  core/SwiftStaticStringCallTests.cpp
-  core/ObjCSentinelCallTests.cpp
-  core/DarwinAccelerateSourceCallTests.cpp
-  core/DarwinUIKitSourceCallTests.cpp
-  core/ObjCCategoryTests.cpp
-  core/ObjCStorageTests.cpp
-  core/HighCSourceCallTests.cpp
   core/HighCParamUsageTests.cpp
-  core/NativeSourceHintsTests.cpp
-  core/SwiftFunctionSymbolTests.cpp
-  core/SourceRegisterCopyTests.cpp
-  core/SourceFrameAnalysisTests.cpp
-  core/NativeFloatingReturnProofTests.cpp
-  core/NativeBooleanResultProofTests.cpp
-  core/SwiftBooleanRuntimeCandidateTests.cpp
-  core/ObjCBlocksTests.cpp
   core/ObjCBlockCallHintTests.cpp
   core/HighFrameTemporaryTests.cpp
   x86_32/HighX86CallSetupTests.cpp
@@ -618,9 +585,6 @@ add_neverd_unittest(NeverDLiftTests
   core/LowZeroIdiomTests.cpp
   ../backend/HighSwiftEmitterTests.cpp
   ../loader/SwiftMetadataTests.cpp
-  ../loader/SwiftOpaqueValueEffectTests.cpp
-  ../loader/SwiftValueWitnessCallTests.cpp
-  ../loader/SwiftVirtualCallTests.cpp
   ../loader/SwiftRuntimeSourceTests.cpp
   core/HighCPointerAddressTests.cpp
   core/SourceParameterPlacementTests.cpp
@@ -632,18 +596,8 @@ add_neverd_unittest(NeverDLiftTests
   core/CSourcePresentationTests.cpp
   core/CImageObjectTests.cpp
   core/CSymbolNameTests.cpp
-  sdk/ObjCSourceProjectionTests.cpp
-  sdk/ObjCSourceBindingTests.cpp
-  sdk/ObjCSwiftOnceSourceTests.cpp
-  sdk/ObjCSuperGetterSourceTests.cpp
-  sdk/ObjCMetadataFactorySourceTests.cpp
-  sdk/ObjCMergedSetterSourceTests.cpp
-  sdk/ObjCImmutableStringCallbackSourceTests.cpp
-  sdk/ObjCSwiftBooleanSourceTests.cpp
-  sdk/ObjCBlockSourceTests.cpp
   sdk/SwiftSourceNamespaceTests.cpp
   sdk/SwiftSourceSignatureTests.cpp
-  sdk/SwiftABIProjectionPlanTests.cpp
   sdk/SwiftSourcePropertyTests.cpp
   sdk/SwiftRuntimeProjectionTests.cpp
   format/MachOARMHalfRelocationTests.cpp
@@ -671,7 +625,6 @@ add_neverd_unittest(NeverDLiftTests
   format/COFFOrdinalImportTests.cpp
   format/LLVMImportVeneerBoundaryTests.cpp
   format/MachOPointerRelocationBoundaryTests.cpp
-  format/ImmutableChainedValueTests.cpp
   format/COFFRelocatableAbsoluteRelocationTests.cpp
   format/NativePointerRelocationBoundaryTests.cpp
   format/PEImageBaseTests.cpp
@@ -1766,12 +1719,6 @@ add_dependencies(NeverDJumpTableTests neverd)
 
 # Run source call ABI, binding, and emitted-code checks without rebuilding the
 # complete fixture inventory during mobile decompiler development.
-# MSVC's standard COFF object section limit is too small for this large test
-# translation unit in Release; it is also part of NeverDLiftTests.
-if(MSVC)
-  set_source_files_properties(core/ObjCCallHintTests.cpp PROPERTIES
-    COMPILE_OPTIONS /bigobj)
-endif()
 set(NEVERD_OBJC_TEST_CLANG_EXECUTABLE "${NEVERD_TEST_CLANG_EXECUTABLE}" CACHE FILEPATH
   "Clang driver for native Objective-C projection fixtures and their C++ callers")
 if(NEVERD_OBJC_TEST_CLANG_EXECUTABLE)
@@ -1779,7 +1726,8 @@ if(NEVERD_OBJC_TEST_CLANG_EXECUTABLE)
     COMPILE_DEFINITIONS NEVERD_OBJC_TEST_CLANG="${NEVERD_OBJC_TEST_CLANG_EXECUTABLE}")
 endif()
 
-add_neverd_unittest(NeverDObjCSourceCallTests
+# Each fixture registers itself with GoogleTest when its object is linked.
+add_library(NeverDObjCSourceCallObjects OBJECT
   ../loader/SwiftOpaqueValueEffectTests.cpp
   ../loader/SwiftValueWitnessCallTests.cpp
   ../loader/SwiftVirtualCallTests.cpp
@@ -1827,20 +1775,26 @@ add_neverd_unittest(NeverDObjCSourceCallTests
   sdk/ObjCSwiftBooleanSourceTests.cpp
   sdk/ObjCSourceProjectionTests.cpp
   sdk/SwiftABIProjectionPlanTests.cpp
-  LINK_COMPONENTS
-  BackendC
-  Pipeline
 )
-target_include_directories(NeverDObjCSourceCallTests PRIVATE
+target_compile_features(NeverDObjCSourceCallObjects PRIVATE cxx_std_20)
+target_link_libraries(NeverDObjCSourceCallObjects PRIVATE
+  NeverDBackendC NeverDPipeline GTest::gtest)
+target_include_directories(NeverDObjCSourceCallObjects PRIVATE
   ${CMAKE_SOURCE_DIR}/include
   ${LLVM_INCLUDE_DIRS}
 )
-target_compile_definitions(NeverDObjCSourceCallTests PRIVATE
+target_compile_definitions(NeverDObjCSourceCallObjects PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
 )
+set_target_properties(NeverDObjCSourceCallObjects PROPERTIES FOLDER "NeverD/Tests")
+target_sources(NeverDLiftTests PRIVATE $<TARGET_OBJECTS:NeverDObjCSourceCallObjects>)
+add_neverd_unittest(NeverDObjCSourceCallTests
+  $<TARGET_OBJECTS:NeverDObjCSourceCallObjects>
+  LINK_COMPONENTS BackendC Pipeline
+)
 if(MSVC)
+  target_compile_options(NeverDObjCSourceCallObjects PRIVATE /bigobj)
   target_compile_options(NeverDLiftTests PRIVATE /bigobj)
-  target_compile_options(NeverDObjCSourceCallTests PRIVATE /bigobj)
   # JumpTableEnhancedTests.cpp outgrows the default section limit here too.
   target_compile_options(NeverDJumpTableTests PRIVATE /bigobj)
 endif()
