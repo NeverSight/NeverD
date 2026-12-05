@@ -1,8 +1,8 @@
-name: Measure MIPS readable-export validation on a dedicated macOS runner
+name: Measure MIPS RELRO read validation on a dedicated macOS runner
 
 on:
   push:
-    branches: [codex/mips-readable-export-cost]
+    branches: [codex/mips-relro-reads-cost]
     paths:
       - .github/workflows/mips-r25-native-command-cost.yml
       - .github/scripts/mips-write-permission-cost/**
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 21e538ce7a14bf46bf77a7c58b2c63cb7a9fdc4c
+          ref: f85baa80985279d182f8a72722203d23560f393b
           path: product
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.1
@@ -70,10 +70,10 @@ jobs:
         working-directory: product
         run: |
           set -euo pipefail
-          git fetch --depth=1 --no-tags origin 6ff86748cc1b99c152c56ff0441382beda0a423d
+          git fetch --depth=1 --no-tags origin 0afacc8b5cb249bace51731ef842c86348ce50cc
           for variant in base current; do
-            revision=21e538ce7a14bf46bf77a7c58b2c63cb7a9fdc4c
-            if [[ "$variant" == current ]]; then revision=6ff86748cc1b99c152c56ff0441382beda0a423d; fi
+            revision=f85baa80985279d182f8a72722203d23560f393b
+            if [[ "$variant" == current ]]; then revision=0afacc8b5cb249bace51731ef842c86348ce50cc; fi
             git checkout --detach "$revision"
             git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
             cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
@@ -92,7 +92,7 @@ jobs:
           done
           cmp ../clients/base/submodules ../clients/current/submodules
           cmp ../clients/base/libneverd.dylib ../clients/current/libneverd.dylib
-          test "$(git rev-parse HEAD)" = '6ff86748cc1b99c152c56ff0441382beda0a423d'
+          test "$(git rev-parse HEAD)" = '0afacc8b5cb249bace51731ef842c86348ce50cc'
           test "$(git rev-parse HEAD:third_party/llvm-project)" = a18ac53d7f062522d6667c2f6afc2236764e8c29
       - name: Restore the original MIPS glibc loaders and libraries
         env:
@@ -132,7 +132,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 6ff86748cc1b99c152c56ff0441382beda0a423d
+          ref: 0afacc8b5cb249bace51731ef842c86348ce50cc
           path: product
           sparse-checkout: scripts
           persist-credentials: false
