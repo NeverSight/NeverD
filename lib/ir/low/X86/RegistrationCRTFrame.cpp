@@ -263,13 +263,20 @@ std::optional<uint32_t> checkedCRTStreamIndex(const BinaryImage &Image,
 
 bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
                                      const LowBlock &Block, const LowOp &Op,
-                                     va_t Slot, size_t &Work) {
+                                     va_t Slot, size_t &Work,
+                                     std::optional<uint32_t> *StreamIndex) {
+  if (StreamIndex)
+    StreamIndex->reset();
   const auto *Import = Image.findImportAt(Slot);
   if (!Import)
     return false;
   const llvm::StringRef Name = Import->Name;
-  if (Name == "__acrt_iob_func")
-    return checkedCRTStreamIndex(Image, Block, Op, Slot, Work).has_value();
+  if (Name == "__acrt_iob_func") {
+    const auto Index = checkedCRTStreamIndex(Image, Block, Op, Slot, Work);
+    if (StreamIndex)
+      *StreamIndex = Index;
+    return Index.has_value();
+  }
   const bool ExitTable = Name == "_initialize_onexit_table";
   const bool MathHandler = Name == "__setusermatherr" &&
                            coff_loader::isUCRTMathProvider(Import->Module);

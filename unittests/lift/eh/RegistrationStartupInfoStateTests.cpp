@@ -297,9 +297,24 @@ TEST(RegistrationCRTCall, StandardStreamRequiresItsLiveArgumentAndImport) {
                                       va_t Slot, size_t &) {
       return Op.Addr == 0x1100 && Slot == 0x4200 ? C.Pushed : std::nullopt;
     };
+    bool ReturnedStream = false;
+    Runtime.Raise = [&](const LowOp &Op, const FrameState &Frame, size_t &) {
+      if (Op.Addr == 0x1182) {
+        const auto &EAX = Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride];
+        ReturnedStream |= EAX.StandardStream.has_value();
+        if (C.Complete) {
+          const auto Expected = FrameValue::standardStream(0x4200, C.Word);
+          EXPECT_EQ(EAX, Expected);
+          EXPECT_EQ(projectX86CallReturnValue(EAX), Expected);
+          EXPECT_FALSE(EAX.preferredAddress());
+        }
+      }
+      return false;
+    };
     RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
                                    nullptr, nullptr, nullptr, &Runtime);
     EXPECT_EQ(Solver.run().Complete, C.Complete);
+    EXPECT_EQ(ReturnedStream, C.Complete);
   }
 }
 

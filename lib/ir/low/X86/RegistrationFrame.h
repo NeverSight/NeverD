@@ -115,6 +115,9 @@ struct FrameValue {
   /// This names the provider binding, never the callable's address bits.
   std::optional<uint32_t> ImportTarget;
   std::optional<SEHThreadAddress> ThreadAddress;
+  /// The UCRT owns this FILE. Its eager import slot identifies the provider;
+  /// the stream index is never the runtime pointer value.
+  std::optional<std::pair<uint32_t, uint8_t>> StandardStream;
 
   std::optional<uint32_t> preferredAddress() const {
     return ImageAddress ? ImageAddress : Constant;
@@ -157,6 +160,11 @@ struct FrameValue {
   static FrameValue imageAddress(uint32_t Value) {
     FrameValue Result;
     Result.ImageAddress = Value;
+    return Result;
+  }
+  static FrameValue standardStream(uint32_t Slot, uint8_t Index) {
+    FrameValue Result;
+    Result.StandardStream.emplace(Slot, Index);
     return Result;
   }
   static FrameValue importTarget(uint32_t Slot) {

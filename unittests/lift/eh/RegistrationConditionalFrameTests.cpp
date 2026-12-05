@@ -866,14 +866,17 @@ TEST(RegistrationCRTFrame, XCPT4PrintfObtainsTheStandardOutputStream) {
       const auto Slot = checkedCRTCallSlot(*Image, Op, Work);
       ASSERT_EQ(Slot, 0x4080fcu);
       EXPECT_EQ(checkedCRTStreamIndex(*Image, Block, Op, *Slot, Work), 1u);
-      EXPECT_TRUE(
-          hasBindingPreservingCRTArgument(*Image, Block, Op, *Slot, Work));
+      std::optional<uint32_t> Stream;
+      EXPECT_TRUE(hasBindingPreservingCRTArgument(*Image, Block, Op, *Slot,
+                                                  Work, &Stream));
+      EXPECT_EQ(Stream, 1u);
       LowBlock EntryAtCall;
       for (const auto &Boundary : Block.InstructionBoundaries)
         if (Boundary.Address >= Op.Addr)
           EntryAtCall.InstructionBoundaries.push_back(Boundary);
       EXPECT_FALSE(hasBindingPreservingCRTArgument(*Image, EntryAtCall, Op,
-                                                   *Slot, Work));
+                                                   *Slot, Work, &Stream));
+      EXPECT_FALSE(Stream);
       EXPECT_FALSE(
           hasBindingPreservingCRTArgument(*Image, Block, Op, 0x4080f8, Work));
       return;
@@ -1745,6 +1748,24 @@ TEST(RegistrationCRTFrame, XCPT4StartupCallsTheUCRTCommodeAccessor) {
       ++Calls;
     }
   EXPECT_EQ(Calls, 1u);
+}
+
+TEST(RegistrationCRTFrame, XCPT4NestedPrintfRequiresBothStdioBindings) {
+  for (bool Selected : {false, true}) {
+    auto Image = loadXCPT4(Selected);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    RegistrationCallCalleeIndex Index(*Image);
+    // The inner cdecl wrapper reads its fourth incoming word. Only the
+    // invocation in the outer wrapper supplies the four accessible words.
+    EXPECT_FALSE(Index.stackContract(0x4045c0));
+    const auto Outer = Index.stackContract(0x4045f0);
+    ASSERT_TRUE(Outer);
+    EXPECT_EQ(Outer->StackPopBytes, 0u);
+    EXPECT_EQ(Outer->RequiredImports, (std::vector<va_t>{0x4080f8, 0x4080fc}));
+    EXPECT_FALSE(Outer->PreservesImportBindings);
+    EXPECT_FALSE(Outer->PreservesImportBindingsWithCallerWord);
+    EXPECT_FALSE(Index.stackContract(0x4045c0));
+  }
 }
 
 TEST(RegistrationCRTFrame, XCPT4StdioWrappersSeparateExplicitStackRestoration) {

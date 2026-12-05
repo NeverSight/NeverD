@@ -512,7 +512,7 @@ private:
   privateCallerWordOffset(const Domain &State, const BlockFacts &Facts,
                           const LowInstructionBoundary &Boundary,
                           const LowOp &Call, size_t OpIndex);
-  bool preservesStandardStreamBindings(
+  std::optional<FrameValue> standardStreamReturn(
       const Domain &State, const BlockFacts &Facts, const LowBlock &Block,
       const LowInstructionBoundary &Boundary, const LowOp &Call,
       const RegistrationCalleeStackContract &Stack);

@@ -23261,6 +23261,11 @@ string or the effects of output requires the arguments at the call.
 On ordinary return from a UCRT standard-stream lookup, PE32 registration
 analysis preserves live import bindings when the index pushed by the physical
 call site matches the complete private DWORD at ESP and selects stream 0–2.
+The ordinary EAX result identifies the selected CRT stream and its provider
+slot. A full-width copy or checked return can carry that identity to a caller.
+For a nested cdecl call, the returning caller cleanup bounds the readable
+argument range. The caller must also have written every word in that range
+and kept it allocated up to the call. The source proof grants reads only.
 PE32 callers also remove their arguments after a returning `malloc`, `calloc`,
 `realloc` or `free` from the legacy CRT or the UCRT heap provider. Allocation
 callbacks and changes to heap storage require their own call-site evidence.

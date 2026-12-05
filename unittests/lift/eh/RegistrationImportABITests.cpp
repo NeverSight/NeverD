@@ -297,6 +297,78 @@ TEST(RegistrationImportABI, PushedWordBoundsOnlyTheCurrentCalleeRead) {
   }
 }
 
+TEST(RegistrationImportABI, NestedCdeclReadsOnlyLivePushedArguments) {
+  enum class Input {
+    FourWords,
+    Stream,
+    InvalidStream,
+    Gap,
+    Released,
+    ShortCleanup,
+    Beyond,
+    Write
+  };
+  for (auto Kind :
+       {Input::FourWords, Input::Stream, Input::InvalidStream, Input::Gap,
+        Input::Released, Input::ShortCleanup, Input::Beyond, Input::Write}) {
+    SCOPED_TRACE(int(Kind));
+    ImportImage F({"GetCurrentThreadId", 0}, false);
+    const bool Getter = Kind == Input::Stream || Kind == Input::InvalidStream;
+    if (Getter) {
+      auto Stdio = F.Image.Imports.front();
+      Stdio.IATAddr += 4;
+      Stdio.Name = "__acrt_iob_func";
+      Stdio.Module = "api-ms-win-crt-stdio-l1-1-0.dll";
+      F.Image.Imports.push_back(Stdio);
+      ASSERT_TRUE(F.Image.recordImportStorageSlot(
+          Stdio.IATAddr, Stdio.Name, 0,
+          ImportStorageEvidence::ImportDirectory));
+    }
+    auto &Text = F.Image.Segments.front();
+    auto &Code = Text.Data;
+    Code.clear();
+    if (Kind == Input::Gap)
+      Code.insert(Code.end(), {0x83, 0xec, 12}); // Reserve without writes.
+    else
+      Code.insert(Code.end(), {0x51, 0x52, 0x53});
+    if (Kind == Input::Released)
+      Code.insert(Code.end(), {0x83, 0xc4, 12, 0x83, 0xec, 12});
+    if (Getter)
+      Code.insert(Code.end(), {0x6a, uint8_t(Kind == Input::Stream ? 1 : 3),
+                               0xff, 0x15, 4, 0x30, 0x40, 0, 0x83, 0xc4, 4});
+    Code.insert(Code.end(), {0x50, 0xe8});
+    const size_t Field = Code.size();
+    Code.resize(Field + 4);
+    writeLE<uint32_t>(Code.data() + Field,
+                      ImportImage::StubVA - (ImportImage::TextVA + Field + 4));
+    Code.insert(Code.end(),
+                {0x83, 0xc4, uint8_t(Kind == Input::ShortCleanup ? 4 : 16)});
+    if (Kind == Input::ShortCleanup)
+      Code.insert(Code.end(), {0x83, 0xc4, 12});
+    Code.push_back(0xc3);
+    Code.resize(ImportImage::StubVA - ImportImage::TextVA, 0xcc);
+    // The separately queried child cannot assume that its fourth word exists.
+    Code.insert(Code.end(), {uint8_t(Kind == Input::Write ? 0x89 : 0x8b), 0x44,
+                             0x24, uint8_t(Kind == Input::Beyond ? 17 : 16),
+                             0xff, 0x15, 0, 0x30, 0x40, 0, 0xc3});
+    Text.FileSz = Text.Size = Code.size();
+    F.Image.Sections.front().FileSz = F.Image.Sections.front().Size = Text.Size;
+    RegistrationCallCalleeIndex Index(F.Image);
+    EXPECT_FALSE(Index.stackContract(ImportImage::StubVA));
+    const auto Caller = Index.stackContract(ImportImage::TextVA);
+    EXPECT_EQ(bool(Caller), Kind == Input::FourWords || Kind == Input::Stream);
+    if (Caller) {
+      EXPECT_EQ(Caller->StackPopBytes, 0u);
+      EXPECT_TRUE(Caller->PreservesImportBindings);
+      std::vector<va_t> Slots{ImportImage::IATVA};
+      if (Getter)
+        Slots.push_back(ImportImage::IATVA + 4);
+      EXPECT_EQ(Caller->RequiredImports, Slots);
+    }
+    EXPECT_FALSE(Index.stackContract(ImportImage::StubVA));
+  }
+}
+
 TEST(RegistrationImportABI, MainArgumentsUseTheirRuntimeAccessors) {
   for (const char *Name : {"__p___argc", "__p___argv"})
     checkUCRTCallerCleanup({Name, 0}, "api-ms-win-crt-runtime-l1-1-0.dll",

@@ -13,27 +13,27 @@
 
 namespace neverd::registration_state {
 
-bool RegistrationStateSolver::preservesStandardStreamBindings(
+std::optional<FrameValue> RegistrationStateSolver::standardStreamReturn(
     const Domain &State, const BlockFacts &Facts, const LowBlock &Block,
     const LowInstructionBoundary &Boundary, const LowOp &Call,
     const RegistrationCalleeStackContract &Stack) {
   if (KnownCxx || !State.Frame.ImportBindingsIntact ||
       !Call.Inputs[0].isConst() || !JumpRuntime ||
       !JumpRuntime->StandardStreamIndex)
-    return false;
+    return std::nullopt;
   // The validated stack contract names either the IAT or its single veneer.
   const va_t Slot =
       Stack.Indirect ? Stack.Target : Stack.RequiredImports.front();
   const auto Index =
       JumpRuntime->StandardStreamIndex(Block, Call, Slot, WorkUsed);
-  if (!Index)
-    return false;
+  if (!Index || *Index >= 3)
+    return std::nullopt;
   const auto SP = privateCallerWordOffset(State, Facts, Boundary, Call,
                                           size_t(&Call - Block.Ops.data()));
-  return SP &&
-         charge(
-             State.Frame.memoryAccessWork(FrameValue::frame(*SP), 4, false)) &&
-         State.Frame.load(*SP, 4) == FrameValue::constant(*Index);
+  if (!SP || !charge(State.Frame.memoryAccessWork(FrameValue::frame(*SP), 4)) ||
+      State.Frame.load(*SP, 4) != FrameValue::constant(*Index))
+    return std::nullopt;
+  return FrameValue::standardStream(Slot, *Index);
 }
 
 std::optional<FrameValue> RegistrationStateSolver::transferControlFP(
