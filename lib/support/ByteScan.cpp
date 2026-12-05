@@ -15,6 +15,7 @@
 #include "neverd/support/Limits.h"
 
 #include <bit>
+#include <cstring>
 
 #if NEVERD_USE_HIGHWAY
 #undef HWY_TARGET_INCLUDE
@@ -26,6 +27,34 @@ HWY_BEFORE_NAMESPACE();
 namespace neverd::strings::detail {
 namespace HWY_NAMESPACE {
 namespace hn = hwy::HWY_NAMESPACE;
+
+size_t findByteSequenceLanes(std::string_view Bytes, std::string_view Needle) {
+  const hn::ScalableTag<uint8_t> D;
+  const size_t Width = hn::Lanes(D);
+  if (Width == 1)
+    return Bytes.find(Needle);
+  const size_t Last = Needle.size() - 1;
+  const auto FirstByte = hn::Set(D, static_cast<uint8_t>(Needle.front()));
+  const auto LastByte = hn::Set(D, static_cast<uint8_t>(Needle.back()));
+  const auto *Data = reinterpret_cast<const uint8_t *>(Bytes.data());
+  const size_t Starts = Bytes.size() - Last;
+  size_t I = 0;
+  // Both vector loads fit when a full vector of candidate starts remains.
+  while (Starts - I >= Width) {
+    const auto First = hn::Eq(hn::LoadU(D, Data + I), FirstByte);
+    const auto LastMatch = hn::Eq(hn::LoadU(D, Data + I + Last), LastByte);
+    const intptr_t Candidate = hn::FindFirstTrue(D, hn::And(First, LastMatch));
+    if (Candidate < 0) {
+      I += Width;
+      continue;
+    }
+    I += static_cast<size_t>(Candidate);
+    if (std::memcmp(Data + I, Needle.data(), Needle.size()) == 0)
+      return I;
+    ++I;
+  }
+  return Bytes.find(Needle, I);
+}
 
 size_t asciiPrefix(const uint8_t *Data, size_t Size) {
   const hn::ScalableTag<uint8_t> D;
@@ -170,6 +199,7 @@ HWY_AFTER_NAMESPACE();
 namespace neverd::strings::detail {
 #if NEVERD_USE_HIGHWAY
 HWY_EXPORT(asciiPrefix);
+HWY_EXPORT(findByteSequenceLanes);
 HWY_EXPORT(findNulOrControlLanes);
 HWY_EXPORT(byteRunMaskWords);
 HWY_EXPORT(unitRunMaskWords16);
@@ -177,6 +207,14 @@ HWY_EXPORT(unitRunMaskWords16Swapped);
 HWY_EXPORT(unitRunMaskWords32);
 HWY_EXPORT(unitRunMaskWords32Swapped);
 #endif
+
+size_t findByteSequence(std::string_view Bytes, std::string_view Needle) {
+#if NEVERD_USE_HIGHWAY
+  if (Needle.size() > 1 && Needle.size() <= Bytes.size())
+    return HWY_DYNAMIC_DISPATCH(findByteSequenceLanes)(Bytes, Needle);
+#endif
+  return Bytes.find(Needle);
+}
 
 namespace {
 /// Bytes or units a scan reads one at a time before it takes the vector
