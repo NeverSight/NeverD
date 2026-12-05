@@ -150,6 +150,9 @@ bool hasBoundedSemanticTerminator(
   const Segment *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
+  const bool FixedAArch64Mode = Img.Arch == Arch::AArch64;
+  if (FixedAArch64Mode && !Dec.selectMode(Img, Addr))
+    return false;
 
   const bool PreviousDetail = Dec.detailEnabled();
   Dec.setDetail(true);
@@ -165,7 +168,7 @@ bool hasBoundedSemanticTerminator(
       if (Off >= Seg->Data.size())
         return false;
 
-      if (!Dec.selectMode(Img, Cur, PathMode))
+      if (!FixedAArch64Mode && !Dec.selectMode(Img, Cur, PathMode))
         return false;
       PathMode = Dec.currentMode();
       DecodedExecutionUnit Unit;
@@ -1301,18 +1304,24 @@ bool FuncDetector::verifyFunctionDecode(
   if (!Img.isFunctionEntryCandidateAt(Addr))
     return false;
   constexpr int kMaxInsns = limits::kMaxVerifyInsns;
+  const bool FixedAArch64Mode = Img.Arch == Arch::AArch64;
   const auto *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
-  const auto Ownership = Img.Arch == Arch::AArch64
+  const auto Ownership = FixedAArch64Mode
                              ? func_detect_detail::codeIntervalAround(Img, Addr)
                              : func_detect_detail::CodeInterval{};
   // No AArch64 function begins with UDF: a word that reads as one is a zero
   // or small constant, or padding.
-  if (Img.Arch == Arch::AArch64)
+  if (FixedAArch64Mode) {
     if (const uint8_t *Bytes = Img.readVA(Addr, 4);
         Bytes && (readLE<uint32_t>(Bytes) & 0xFFFF0000) == 0)
       return false;
+    // AArch64 takes its instruction mode and decoder configuration from
+    // the image. Neither changes as this probe follows the function's edges.
+    if (!Dec.selectMode(Img, Addr))
+      return false;
+  }
 
   va_t Cur = Addr;
   std::optional<InstructionMode> PathMode = Img.instructionModeAt(Addr);
@@ -1328,7 +1337,7 @@ bool FuncDetector::verifyFunctionDecode(
     // is a function terminator.  The lightweight decode avoids lift-path
     // fixups; ARM callers nevertheless leave detail enabled because writes to
     // PC and POP/LDM register lists are operand-dependent.
-    if (!Dec.selectMode(Img, Cur, PathMode))
+    if (!FixedAArch64Mode && !Dec.selectMode(Img, Cur, PathMode))
       return false;
     PathMode = Dec.currentMode();
     DecodedExecutionUnit Unit;
@@ -1429,7 +1438,7 @@ bool FuncDetector::verifyFunctionDecode(
         if (Off >= PathSeg->Data.size())
           return false;
 
-        if (!Dec.selectMode(Img, Cur, PathMode))
+        if (!FixedAArch64Mode && !Dec.selectMode(Img, Cur, PathMode))
           return false;
         PathMode = Dec.currentMode();
         DecodedExecutionUnit Unit;
