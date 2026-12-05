@@ -875,6 +875,13 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
         }
       }
     }
+    // Observe the original leaf's EAX only on its established returning edge.
+    // A relocated address supplies no value for the addressed storage.
+    if (CallSP && !CallResult && After.Parent && !After.Callback &&
+        !After.Unknown && Op.Opcode == NdOp::CALL && JumpRuntime &&
+        JumpRuntime->DataAddressReturn)
+      if (auto Address = JumpRuntime->DataAddressReturn(Op, WorkUsed))
+        CallResult = FrameValue::imageAddress(*Address);
     if (CallResult) {
       After.Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride] =
           *CallResult;
