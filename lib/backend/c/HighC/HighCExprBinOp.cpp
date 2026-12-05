@@ -944,26 +944,14 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
   }
   case NdOp::INT_SOVF:
   case NdOp::INT_SBOR: {
-    // Clang supports the pointer-result builtins, but not GCC's *_overflow_p.
-    // Signed overflow is defined by the operand bits even when HighIR carries
-    // them through unsigned locals. Bitcast both inputs at the original width;
-    // a compound literal receives the unused arithmetic result.
-    const auto Size = E.Operands[0]->Type->Size;
-    const auto SignedType = typeToC(NdType::makeInt(Size, true));
-    const auto SignedBits = [&](const HighExpr &Operand) {
-      // An operand printed as the signed type already is that value.
-      const HighExpr &Source = lowBytesSource(Operand, Size);
-      std::string Text = exprStr(Source);
-      if (const auto Printed = printedIntegerType(Source);
-          Printed && Printed->first == Size && Printed->second)
-        return Text;
-      return "__builtin_bit_cast(" + SignedType + ", " +
-             integerView(Operand, NdType::makeInt(Size, false), 0) + ")";
-    };
+    // Overflow uses the signed interpretation of both inputs at machine width.
+    // Convert before the overflow builtin widens its operands.
+    const auto SignedType = NdType::makeInt(E.Operands[0]->Type->Size, true);
     return std::string(E.Op == NdOp::INT_SOVF ? "__builtin_add_overflow("
                                               : "__builtin_sub_overflow(") +
-           SignedBits(*E.Operands[0]) + ", " + SignedBits(*E.Operands[1]) +
-           ", &(" + SignedType + "){0})";
+           integerView(*E.Operands[0], SignedType, 0) + ", " +
+           integerView(*E.Operands[1], SignedType, 0) + ", &(" +
+           typeToC(SignedType) + "){0})";
   }
   default:
     break;
