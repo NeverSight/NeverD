@@ -17,6 +17,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64SVEVectorState.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
+#include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/backend/codegen/CodeGen.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/decode/Decoder.h"
@@ -940,6 +941,8 @@ TEST(AArch64SVEVector, OpaqueTransfersCompileWithTheirPhysicalClobbers) {
       intrinsic(Intrinsic::A64_Rdffr, {}, {constant(2, 1)}),
       intrinsic(Intrinsic::A64_Wrffr, {}, {constant(2, 1)}),
       intrinsic(Intrinsic::A64_SveRegisterTransfer, {},
+                {constant(0xe5804001, 4), Base}), // str z1, [x0]
+      intrinsic(Intrinsic::A64_SveRegisterTransfer, {},
                 {constant(0x85804000, 4), Base}),
       operation(NdOp::RETURN, {}, {})};
   llvm::LLVMContext Context;
@@ -967,10 +970,28 @@ TEST(AArch64SVEVector, OpaqueTransfersCompileWithTheirPhysicalClobbers) {
       llvm::StringRef(reinterpret_cast<const char *>(Native.ObjectData.data()),
                       Native.ObjectData.size()),
       0x2519F002); // rdffr p2.b
-  const auto Source = highSource(Function);
-  EXPECT_NE(Source.find("\"p2\""), std::string::npos) << Source;
-  EXPECT_NE(Source.find("\"z0\""), std::string::npos) << Source;
-  compileSource(Source, 0x2519F002);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  std::string LLVMC;
+  llvm::raw_string_ostream Out(LLVMC);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options));
+  for (const auto &Source : {highSource(Function), LLVMC}) {
+    EXPECT_NE(Source.find("\"p2\""), std::string::npos) << Source;
+    EXPECT_NE(Source.find("\"z0\""), std::string::npos) << Source;
+    EXPECT_NE(Source.find("str z1, ["), std::string::npos) << Source;
+    compileSource(Source, 0x2519F002);
+  }
+}
+
+TEST(AArch64SVEVector, LLVMCForwardsSMEAndPredicateCounterClobbers) {
+  const auto Assembly = renderInlineAsm(Arch::AArch64, "nop", false, "", false,
+                                        {}, "~{za},~{zt0},~{pn8},~{p15},~{z31}")
+                            .Code;
+  for (const char *Register :
+       {"\"za\"", "\"zt0\"", "\"pn8\"", "\"p15\"", "\"z31\""})
+    EXPECT_NE(Assembly.find(Register), std::string::npos) << Assembly;
+  compileSource("void clobber(void) {\n" + Assembly + "}\n");
 }
 
 namespace {
@@ -1100,6 +1121,55 @@ TEST(AArch64SVEVector, CompleteRegisterFileRestoreRoundTripsBothCSources) {
   Words[FirstPair] = Pair;
   Words[3] = 0x54000060; // b.eq to the second pair
   expectStateRejected(liftSVELeaf(sveLeafImage(Words)));
+}
+
+TEST(AArch64SVEVector,
+     FixedAndScalableBankTransfersKeepTheirPhysicalRegisters) {
+  for (bool Scalable : {false, true}) {
+    for (bool Load : {false, true}) {
+      SCOPED_TRACE(::testing::Message()
+                   << "scalable=" << Scalable << " load=" << Load);
+      // A nonzero context base and a scalar prefix put the bank at a different
+      // instruction index from the kernel helpers.
+      std::vector<uint32_t> Words{0xd503245f, 0xd503201f};
+      for (unsigned Reg = 0; Reg != 32; Reg += Scalable ? 1 : 2) {
+        const uint32_t Word = Scalable
+                                  ? ((Load ? 0x85804000u : 0xe5804000u) |
+                                     ((Reg & 7) << 10) | ((Reg >> 3) << 16))
+                                  : ((Load ? 0xad400000u : 0xad000000u) |
+                                     (Reg << 15) | ((Reg + 1) << 10));
+        Words.push_back(Word | (3u << 5) | Reg);
+      }
+      Words.push_back(0xd53b4401); // mrs x1, fpcr
+      if (Scalable) {
+        if (Load)
+          Words.insert(Words.end(),
+                       {0x85800062, 0x25289040}); // ldr p2; wrffr p2
+        else
+          Words.insert(Words.end(),
+                       {0x2519f002, 0xe5800062}); // rdffr p2; str p2
+      }
+      Words.push_back(kCPAReturn);
+      auto Image = sveLeafImage(Words);
+      const auto F = liftSVELeaf(Image);
+      ASSERT_TRUE(F.AArch64SVEContextRestore);
+      for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)}) {
+        EXPECT_NE(Source.find("__attribute__((naked))"), std::string::npos)
+            << Source;
+        EXPECT_EQ(Source.find("__int128 arg"), std::string::npos) << Source;
+        compileSource(Source, Words, /*ExactText=*/true);
+      }
+      // Invert one member's direction. An incomplete bank grants no physical
+      // ABI.
+      Words[4] ^= Scalable ? 0x40000000u : 0x00400000u;
+      EXPECT_FALSE(liftSVELeaf(sveLeafImage(Words)).AArch64SVEContextRestore);
+      Words[4] ^= Scalable ? 0x40000000u : 0x00400000u;
+      Words[1] = 0x54000040; // b.eq into the second transfer
+      EXPECT_FALSE(liftSVELeaf(sveLeafImage(Words)).AArch64SVEContextRestore);
+      Image.BaseRelocations.push_back({kEntry + 2 * sizeof(uint32_t), 0});
+      EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
+    }
+  }
 }
 
 TEST(AArch64SVEVector, CompleteUpperVectorResetKeepsPhysicalEntryAndReturn) {

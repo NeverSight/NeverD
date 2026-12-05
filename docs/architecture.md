@@ -26058,12 +26058,20 @@ operands. Register loads and RDFFR declare their physical output clobbers;
 LLVM requests SVE for these operations. An isolated PFALSE sequence ending
 in WRFFR and RET publishes its physical predicate writes. Adjacent full-width
 NEON self-moves preserve the low 128 bits and clear the upper Z bits.
-For a complete register bank restored by LDP, or a leaf that clears upper Z
-bits, MedIR can recover the position-independent register context. HighC and
-LLVM-to-C emit this leaf as a naked function. This preserves its incoming
-registers, conditional system-register updates, address writeback and vector
-results across the compiler epilogue. Other mixtures of opaque effects and
-local scalable SSA values still require a shared operand contract.
+MedIR recognizes a complete pairwise Q-register save or restore, a sequence
+of whole Z-register loads or stores, and a leaf that clears upper Z bits.
+A single basic block must contain the entire bank. HighC, native LLVM and
+LLVM-to-C preserve the position-independent body as a naked function,
+including address writeback, predicate and FFR transfers, and conditional
+system-register updates. The register bank supplies physical machine state
+at the call boundary. Scalar context arguments keep their recovered types.
+Other mixtures of opaque effects and local scalable SSA values still require
+a shared operand contract.
+
+RDVL and ADDVL use the active vector length in bytes. RDSVL and ADDSVL use
+the streaming vector length. ADDPL and ADDSPL scale their signed immediate
+by one eighth of the corresponding vector length. Scalar CNT, INC and DEC
+retain the encoded pattern, element size and multiplier in both C routes.
 PTEST and predicated RDFFR/RDFFRS remain explicitly unsupported, rather than
 being represented as WRFFR. ERET is a terminal runtime helper with no operands
 or result, admitted only for AArch64; this is not an implementation of

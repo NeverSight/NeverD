@@ -664,9 +664,17 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
                                     : Builder.CreateZExtOrTrunc(Last, OutTy);
   }
 
+  if (IC == I::A64_SmeCntsb) {
+    aarch64_sve::requireFeature(Builder, "+sme");
+    auto *Fn = llvm::Intrinsic::getOrInsertDeclaration(
+        Mod, llvm::Intrinsic::aarch64_sme_cntsd);
+    return Builder.CreateShl(Builder.CreateCall(Fn), 3, "svl.bytes");
+  }
+
   const bool IsSVECount = IC == I::A64_SveCntb || IC == I::A64_SveCnth ||
                           IC == I::A64_SveCntw || IC == I::A64_SveCntd;
   if (IsSVECount && Op.Output.Size > 0 && Op.NumInputs >= 2) {
+    aarch64_sve::requireFeature(Builder, "+sve");
     llvm::Intrinsic::ID LLVMID = llvm::Intrinsic::aarch64_sve_cntb;
     if (IC == I::A64_SveCnth)
       LLVMID = llvm::Intrinsic::aarch64_sve_cnth;

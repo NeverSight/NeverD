@@ -29,6 +29,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/RuntimeRoutineIntrinsics.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
@@ -1478,6 +1479,7 @@ MedFunc LowToMedConverter::convertFunction(
         !Low.Blocks.empty() && Low.Blocks.front().StartAddr == Low.Entry &&
             lowBlocksShowEveryEntry(CallRegisterBodyView(Low)));
 
+  bool HasWholeZ31Transfer = false;
   for (const auto &LB : Low.Blocks) {
     uint8_t DispatchDefined =
         TrackDispatchArgs ? DispatchDefinedIn[LowBlockIndex] : 0;
@@ -1986,6 +1988,13 @@ MedFunc LowToMedConverter::convertFunction(
       if (LOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs > 0 &&
           LOp.Inputs[0].isConst()) {
         const auto Id = static_cast<Intrinsic>(LOp.Inputs[0].Offset);
+        // Whole scalable transfers keep the physical register in the encoding.
+        if (Id == Intrinsic::A64_SveRegisterTransfer && LOp.NumInputs == 3 &&
+            LOp.Inputs[1].isConst()) {
+          const uint64_t Word = LOp.Inputs[1].Offset;
+          HasWholeZ31Transfer |=
+              aarch64SveTransferIsVector(Word) && (Word & 31) == 31;
+        }
         const uint8_t Count = intrinsicOutputCount(Id);
         for (const auto &Source : collectLowIntrinsicOutputBindings(
                  LOp, llvm::ArrayRef(LB.Ops).drop_front(LowOpIndex + 1), Count))
@@ -2217,6 +2226,18 @@ MedFunc LowToMedConverter::convertFunction(
       recoverAArch64SVERegisterClears(Func, MB, Low, *Image);
     Func.Blocks.push_back(std::move(MB));
   }
+
+  // Ordinary scalar functions cannot transfer the vector bank. Reuse the
+  // physical register inventory populated by this conversion before reading
+  // any image bytes or walking instruction boundaries for a context helper.
+  if (TheArch == Arch::AArch64 && Image && !Func.AArch64SVEContextRestore &&
+      Low.DecodedInstructionCount > aarch64_sve::kVectorRegisterCount / 2 &&
+      (HasWholeZ31Transfer ||
+       (RegVarMap.size() >= aarch64_sve::kVectorRegisterCount &&
+        RegVarMap.contains({a64reg::V(31), aarch64_sve::kNeonStorageBytes}) &&
+        RegVarMap.contains({a64reg::V(0), aarch64_sve::kNeonStorageBytes}))))
+    Func.AArch64SVEContextRestore =
+        recoverAArch64SVEContextRestore(Low, *Image);
 
   // Reconstruct loader-authenticated symbolic operands only in the source
   // view. Do this before any SSA pass can freeze their link-time bit patterns.

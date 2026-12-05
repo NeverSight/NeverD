@@ -20,6 +20,7 @@
 #include "neverd/backend/c/render/ARM/ArmCoprocessorAcle.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/backend/llvm/AArch64StructureMemoryAsm.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -448,7 +449,8 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
                                    const std::string &Mnemonic,
                                    const std::string &ResultName,
                                    bool ResultLive,
-                                   const std::vector<std::string> &Args) {
+                                   const std::vector<std::string> &Args,
+                                   llvm::StringRef Constraints) {
   const bool AArch64 = TheArch == Arch::AArch64;
   if (AArch64 && AsmStr == kAArch64AuthenticatedTargetUseAsm &&
       Args.size() == 1 && !ResultLive)
@@ -558,7 +560,9 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
     if (ArmC && AsmStr != Mnemonic)
       Comment = " /* " + AsmStr + " */";
   }
-  if (ArmC)
+  // A mnemonic-only builtin cannot publish an explicit scalable clobber.
+  if (ArmC && (!AArch64 ||
+               (!Constraints.contains("~{p") && !Constraints.contains("~{z"))))
     return {std::string(ArmC) + ";" + Comment + "\n", true};
 
   // LLVM's `$N` is GNU C's `%N`, and an operand the arguments do not fill is
@@ -595,8 +599,32 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
     Result += " :::";
   }
   // An AArch32 MSR writes the condition flags.
-  Result +=
-      !AArch64 && Mnemonic == "msr" ? " \"memory\", \"cc\");" : " \"memory\");";
+  Result += " \"memory\"";
+  if (!AArch64 && Mnemonic == "msr")
+    Result += ", \"cc\"";
+  // LLVM records the destination of a physical P/Z transfer as a clobber.
+  // Carry that register to the C compiler even when the asm has no SSA result.
+  while (AArch64 && !Constraints.empty()) {
+    auto [Item, Rest] = Constraints.split(',');
+    Constraints = Rest;
+    if (!Item.consume_front("~{") || !Item.consume_back("}") ||
+        !(Item.starts_with("z") || Item.starts_with("p")))
+      continue;
+    if (Item != "za" && Item != "zt0") {
+      const bool Predicate = Item.front() == 'p';
+      auto Number = Item.drop_front();
+      if (Predicate)
+        Number.consume_front("n"); // PN aliases the corresponding P register.
+      unsigned Reg;
+      if (Number.getAsInteger(10, Reg) ||
+          Reg >= (Predicate ? aarch64_sve::kPredicateRegisterCount
+                            : aarch64_sve::kVectorRegisterCount))
+        throw std::invalid_argument(
+            "invalid AArch64 scalable register clobber");
+    }
+    Result += ", \"" + Item.str() + "\"";
+  }
+  Result += ");";
   Result += ScratchOutput ? " }\n" : "\n";
   return {Result, false};
 }

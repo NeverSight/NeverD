@@ -2770,6 +2770,15 @@ conditional system-register update and a pre-indexed Q-register pair load.
 A missing pair and a branch into the sequence retain the admission error.
 The full upper-vector reset also round-trips its entry instruction and return
 through native LLVM and both C outputs.
+`FixedAndScalableBankTransfersKeepTheirPhysicalRegisters` compares native
+LLVM and both recompiled C bodies to the complete Q/Z save and restore
+instructions. Its counterexamples change one transfer direction, enter the
+middle of the bank, or add a relocation. The standalone transfer case also
+checks ARM STR and the physical P/Z clobbers in LLVM-to-C.
+The SME clobber case recompiles a NOP carrying ZA, ZT0 and PN register effects.
+`AArch64_SVELength.BothCSourcesUseActiveAndStreamingLengths` exercises signed
+length multiples, predicate offsets and patterned counts with different
+active and streaming lengths across the full architectural range.
 `AArch64SVECPA` covers all six checked-pointer vector forms with independent
 raw words, high/aliased Z registers, merging P0/P7 operands and distinct
 multiply input roles through both decoders. LLVM verification and O2 retain

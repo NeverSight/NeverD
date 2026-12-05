@@ -23,17 +23,19 @@ struct LowFunc;
 struct MedBlock;
 struct MedFunc;
 
+inline constexpr uint32_t kAArch64ContextReturnLR = 0xd65f03c0;
+
 /// Materialize physical register clears observed by a terminal WRFFR.
 void recoverAArch64SVERegisterClears(MedFunc &Func, MedBlock &Block,
                                      const LowFunc &Low,
                                      const BinaryImage &Image);
 
-/// Recover a physical register-file return. An isolated, proven upper-vector
-/// clear sequence can also return part of a Z register outside a scalar ABI.
+/// Preserve a complete physical register-file save or restore. A proven
+/// WRFFR tail can also publish the portion of Z above the fixed V registers.
 std::shared_ptr<const std::string>
 recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
-                                va_t ReturnAddress,
-                                std::optional<va_t> IsolatedUpperClears);
+                                std::optional<va_t> PredicateClearReturn = {},
+                                std::optional<va_t> IsolatedUpperClears = {});
 
 inline constexpr char AArch64SVEContextRestoreAttribute[] =
     "neverd.aarch64.sve-context-restore";

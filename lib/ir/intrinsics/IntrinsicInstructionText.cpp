@@ -170,8 +170,8 @@ std::string aarch64SveRegisterTransferAsm(uint64_t Word) {
   if (Word > 0xFFFFFFFF ||
       !isAArch64SveRegisterTransferWord(static_cast<uint32_t>(Word)))
     return {};
-  const bool Load = (Word & 0x40000000) == 0;
-  const char Register = (Word & 0x4000) ? 'z' : 'p';
+  const bool Load = aarch64SveTransferIsLoad(Word);
+  const char Register = aarch64SveTransferIsVector(Word) ? 'z' : 'p';
   int Multiple =
       static_cast<int>(((Word >> 16) & 0x3F) << 3 | ((Word >> 10) & 0x7));
   if (Multiple & 0x100)
@@ -188,9 +188,10 @@ std::string aarch64SveRegisterTransferClobber(uint64_t Word) {
     return "p" + std::to_string(Word & 15);
   if (Word > 0xFFFFFFFF ||
       !isAArch64SveRegisterTransferWord(static_cast<uint32_t>(Word)) ||
-      (Word & 0x40000000))
+      !aarch64SveTransferIsLoad(Word))
     return {};
-  return std::string((Word & 0x4000) ? "z" : "p") + std::to_string(Word & 0x1F);
+  return std::string(aarch64SveTransferIsVector(Word) ? "z" : "p") +
+         std::to_string(Word & 0x1F);
 }
 
 std::string aarch64SystemInstructionAsm(Intrinsic Id, uint64_t Field,

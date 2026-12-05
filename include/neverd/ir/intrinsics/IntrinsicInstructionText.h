@@ -69,6 +69,14 @@ inline bool isAArch64SveRegisterTransferWord(uint32_t Word) {
          (Word & 0xFFC0E010) == 0xE5800000 || (Word & 0xFFC0E010) == 0x85800000;
 }
 
+/// Fields shared by whole SVE register loads and stores.
+constexpr bool aarch64SveTransferIsLoad(uint64_t Word) {
+  return (Word & (1u << 30)) == 0;
+}
+constexpr bool aarch64SveTransferIsVector(uint64_t Word) {
+  return (Word & (1u << 14)) != 0;
+}
+
 /// PFALSE Pd.B and MOV Vd.16B,Vd.16B (ORR Vd,Vd,Vd) independently clear
 /// the predicate or the portion of Zd above the fixed-width V register.
 constexpr bool isAArch64PfalseWord(uint64_t Word) {

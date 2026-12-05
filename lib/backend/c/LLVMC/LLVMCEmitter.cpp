@@ -1381,7 +1381,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
                   renderInlineAsm(Opts.TheArch, Asm->getAsmString().str(),
                                   CI->getType()->isStructTy(), "result",
                                   /*ResultLive=*/true,
-                                  std::vector<std::string>(CI->arg_size(), "0"))
+                                  std::vector<std::string>(CI->arg_size(), "0"),
+                                  Asm->getConstraintString())
                       .SetIntrinsics;
             } catch (const std::runtime_error &) {
             }
@@ -1398,6 +1399,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
           if (!Callee)
             continue;
           const auto IID = Callee->getIntrinsicID();
+          if (IID == llvm::Intrinsic::aarch64_sme_cntsd)
+            Headers.insert("arm_sme.h");
           if (IID == llvm::Intrinsic::memcpy ||
               IID == llvm::Intrinsic::memmove || IID == llvm::Intrinsic::memset)
             Headers.insert("string.h");

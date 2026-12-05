@@ -70,6 +70,13 @@
 {"llvm.maximum.f16",               "__builtin_elementwise_maximum"},
 {"llvm.maximum.f32",               "__builtin_elementwise_maximum"},
 {"llvm.maximum.f64",               "__builtin_elementwise_maximum"},
+// ACLE count intrinsics take the architectural pattern as their immediate.
+{"llvm.aarch64.sve.cntb",           "svcntb_pat"},
+{"llvm.aarch64.sve.cnth",           "svcnth_pat"},
+{"llvm.aarch64.sve.cntw",           "svcntw_pat"},
+{"llvm.aarch64.sve.cntd",           "svcntd_pat"},
+{"llvm.aarch64.sme.cntsd",          "svcntsd"},
+
 // FJCVTZS, the JavaScript conversion of a double to a 32-bit integer.
 {"llvm.aarch64.fjcvtzs",           "__builtin_arm_jcvt"},
 // A CRC step is the compiler's builtin on either ARM, which takes the data

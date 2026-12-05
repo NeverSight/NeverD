@@ -1807,6 +1807,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
   bool HasFloatingArithmetic = false;
   unsigned PossibleRotateWidths = 0;
   bool NeedsAArch64RawCall = false;
+  bool NeedsSMEHeader = false;
   bool NeedsAArch64ResultStorageCall = false;
   const auto CheckType = [&](const TypeRef &Type) {
     TypeRef Current = Type;
@@ -1836,6 +1837,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
         Expr->Type->Size <= sizeof(uint64_t))
       PossibleRotateWidths |= 1u << Expr->Type->Size;
     if (Expr->Kind == ExprKind::Call) {
+      NeedsSMEHeader |= Expr->IntrinsicId == Intrinsic::A64_SmeCntsb;
       if (HasMicroModes && !Expr->IsIndirectCall && Expr->CallAddr) {
         const auto Mode = Opts.Image->instructionModeAt(Expr->CallAddr);
         NeedsMicroModeReference |= Mode == InstructionMode::MicroMIPS;
@@ -2019,6 +2021,8 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
   if (NeedsDarwinAffineTransformBridge)
     Headers.insert("string.h");
 
+  if (NeedsSMEHeader)
+    Headers.insert("arm_sme.h");
   if (HasCIntrinsics && !PortableInterface)
     for (const char *Hdr : getArchIntrinsicHeaders(Opts.TheArch))
       Headers.insert(Hdr);
