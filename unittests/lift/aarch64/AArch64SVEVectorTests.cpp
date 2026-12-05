@@ -1048,8 +1048,15 @@ TEST(AArch64SVEVector, PhysicalPredicateAndUpperVectorClearsReachBothCSources) {
       ASSERT_NE(At, std::string::npos) << Source;
       Next = At + 1;
     }
+    compileSource(Source, Words, /*ExactText=*/true);
+  }
+
+  const auto Predicates =
+      liftSVELeaf(sveLeafImage(llvm::ArrayRef(Words).drop_front()));
+  for (const auto &Source :
+       {highSource(Predicates), llvmLeafSource(Predicates)}) {
     EXPECT_NE(Source.find("\"p15\""), std::string::npos) << Source;
-    compileSource(Source, {ClearZ9, ClearP3, ClearP15, WriteP3});
+    compileSource(Source, {ClearP3, ClearP15, WriteP3});
   }
 
   // WRFFR now reads a different register from either of the local clears.

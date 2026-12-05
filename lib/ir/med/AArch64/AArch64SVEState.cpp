@@ -186,17 +186,21 @@ void recoverAArch64SVERegisterClears(MedFunc &Func, MedBlock &Block,
   }
   if (!DefinesSource || !Low.hasCompleteLiftCoverage())
     return;
-  auto Restore = recoverAArch64SVEContextRestore(Low, Image, Ops.back().Addr);
-  if (Restore) {
-    Func.AArch64SVEContextRestore = std::move(Restore);
-  } else {
-    // Without a complete register-file contract, only publish an isolated
-    // reset. In particular, scalar DCE must not discard a preceding Q load.
-    const auto Prefix = llvm::ArrayRef(Ops).drop_back(Words.size() + 2);
-    if (Low.Blocks.size() != 1 || !llvm::all_of(Prefix, [](const MedOp &O) {
-          return O.Opcode == NdOp::NOP;
-        }))
+  const auto Prefix = llvm::ArrayRef(Ops).drop_back(Words.size() + 2);
+  const bool Isolated =
+      Low.Blocks.size() == 1 && llvm::all_of(Prefix, [](const MedOp &O) {
+        return O.Opcode == NdOp::NOP;
+      });
+  const bool ClearsUpper = llvm::any_of(Words, isAArch64VectorSelfMoveWord);
+  // A compiler clobber cannot describe just the upper bits of Zn while
+  // preserving all 128 low bits. Keep that physical entry out of its allocator.
+  if (ClearsUpper || !Isolated) {
+    auto Restore = recoverAArch64SVEContextRestore(
+        Low, Image, Return,
+        Isolated ? std::optional<va_t>(Next) : std::nullopt);
+    if (!Restore)
       return;
+    Func.AArch64SVEContextRestore = std::move(Restore);
   }
   for (size_t I = 0; I != Words.size(); ++I) {
     auto &Op = Ops[Ops.size() - 3 - I];

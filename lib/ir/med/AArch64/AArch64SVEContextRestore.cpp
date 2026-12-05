@@ -63,7 +63,8 @@ bool positionIndependentContextOperation(const DecodedInsn &I) {
 
 std::shared_ptr<const std::string>
 recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
-                                va_t ReturnAddress) {
+                                va_t ReturnAddress,
+                                std::optional<va_t> IsolatedUpperClears) {
   constexpr unsigned Width = sizeof(uint32_t);
   if (ReturnAddress < Low.Entry || ReturnAddress > InvalidVA - Width)
     return {};
@@ -76,9 +77,11 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
     return {};
   // A branch into the register-file writes would bypass part of the restore.
   // Require a contiguous sequence in a single basic block.
-  std::optional<va_t> BankBegin;
-  va_t BankEnd = 0;
+  std::optional<va_t> BankBegin = IsolatedUpperClears;
+  va_t BankEnd = ReturnAddress - Width;
   for (const auto &Block : Low.Blocks) {
+    if (BankBegin)
+      break;
     if (Block.InstructionBoundaries.size() <
         aarch64_sve::kVectorRegisterCount / 2)
       continue;
@@ -106,8 +109,6 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
         break;
       }
     }
-    if (BankBegin)
-      break;
   }
   if (!BankBegin || hasRelocationProvenanceIn(Image, Low.Entry, End))
     return {};

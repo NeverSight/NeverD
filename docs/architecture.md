@@ -26052,9 +26052,9 @@ operands. Register loads and RDFFR declare their physical output clobbers;
 LLVM requests SVE for these operations. An isolated PFALSE sequence ending
 in WRFFR and RET publishes its physical predicate writes. Adjacent full-width
 NEON self-moves preserve the low 128 bits and clear the upper Z bits.
-For a complete vector-register bank restored by LDP or cleared by self-moves,
-MedIR can also recover the position-independent register context leaf. HighC
-and LLVM-to-C emit this leaf as a naked function. This preserves its incoming
+For a complete register bank restored by LDP, or a leaf that clears upper Z
+bits, MedIR can recover the position-independent register context. HighC and
+LLVM-to-C emit this leaf as a naked function. This preserves its incoming
 registers, conditional system-register updates, address writeback and vector
 results across the compiler epilogue. Other mixtures of opaque effects and
 local scalable SSA values still require a shared operand contract.
