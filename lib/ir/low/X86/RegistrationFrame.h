@@ -273,6 +273,7 @@ void discardFrameCellsBelow(FrameCells &Cells, int32_t Boundary);
 
 /// A checked PE32 scalar call defines either its instruction-local result or
 /// the complete physical EAX. Other register outputs carry no return authority.
+bool isX86ScalarCallOutput(const NdVar &Output);
 bool hasX86ScalarCallOutput(const LowOp &Op);
 
 /// Complete PE32 GPR indices that a bound invocation may refine. Saved

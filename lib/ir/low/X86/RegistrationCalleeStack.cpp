@@ -1222,13 +1222,13 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
                      0, ImportedCall, PreserveImportBindings);
       if (CallSP)
         State.Registers[x86reg::RSP / x86reg::GeneralRegStride] = *CallSP;
-      if (DataAddress || ResultByte ||
-          (Stream && Op.Output.Size == 4 &&
-           (Op.Output.isTemp() || Op.Output == NdVar::reg(x86reg::RAX, 4)))) {
+      const bool ReturnsStream =
+          Stream && registration_state::isX86ScalarCallOutput(Op.Output);
+      if (DataAddress || ResultByte || ReturnsStream) {
         auto Value = State.Registers[x86reg::RAX / x86reg::GeneralRegStride];
         if (DataAddress)
           Value = FrameValue::imageAddress(*DataAddress);
-        else if (Stream)
+        else if (ReturnsStream)
           Value = FrameValue::standardStream(*Stream);
         else
           Value.PartialLowByte = ResultByte;
@@ -1239,8 +1239,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
         Transfer.write(Result, Value, 0);
       }
       if (ImportedSlot && PreserveImportBindings && !Registration &&
-          !CxxPaths && Op.Output.Size == 4 &&
-          (Op.Output == NdVar::reg(x86reg::RAX, 4) || Op.Output.isTemp())) {
+          !CxxPaths && registration_state::isX86ScalarCallOutput(Op.Output)) {
         const auto *Imported = Image.findImportAt(*ImportedSlot);
         if (Imported && State.ImportBindingsIntact)
           if (const auto Access =

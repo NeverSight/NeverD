@@ -766,6 +766,14 @@ OriginalImageSEHCallerProof registration_state::analyzeOriginalImageSEHCaller(
   const auto Controls = Index.sehControlContracts(Function);
   if (!Stacks || !Unwinds || !Controls)
     return Result;
+  SEHPrivateCallProof Stdio(Image, Function);
+  std::set<va_t> StdioTargets;
+  for (const auto &Stack : *Stacks) {
+    if (!registration_abi::chargeCalleeWork(Work, 1))
+      return Result;
+    if (isStdioForwardingCandidate(Image, Stack))
+      StdioTargets.insert(Stack.Target);
+  }
   bool Complete = true;
   std::set<std::pair<va_t, int>> OrdinaryInvocations;
   BoundCalleeProver Prove =
@@ -776,6 +784,13 @@ OriginalImageSEHCallerProof registration_state::analyzeOriginalImageSEHCaller(
             Used, Result.Invocations.size() + OrdinaryInvocations.size() + 1))
       return std::nullopt;
     const auto Key = std::make_pair(Op.Addr, Op.Seq);
+    if (Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+        StdioTargets.contains(Op.Inputs[0].Offset)) {
+      const auto Args = Stdio.stdioInvocation(Op, Parent, nullptr, Used);
+      auto [It, New] = Result.Stdio.try_emplace(Key, Args);
+      if (!New && It->second != Args)
+        It->second.reset();
+    }
     auto Found = Result.Invocations.find(Key);
     if (Found != Result.Invocations.end()) {
       const auto &Proof = Found->second;
