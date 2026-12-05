@@ -37,6 +37,9 @@ public:
   /// the execution semantics of the real sections.
   static bool hasExpectedPEMappingInventory(const BinaryImage &Image,
                                             std::size_t SectionCount);
+
+private:
+  llvm::Error parseImage(llvm::MemoryBufferRef Buffer, BinaryImage &Img);
 };
 
 } // namespace neverd
