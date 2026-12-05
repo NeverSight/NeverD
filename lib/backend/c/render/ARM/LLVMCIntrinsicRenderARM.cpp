@@ -608,11 +608,18 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
     if (!Item.consume_front("~{") || !Item.consume_back("}") ||
         !(Item.starts_with("z") || Item.starts_with("p")))
       continue;
-    unsigned Reg;
-    if (Item.drop_front().getAsInteger(10, Reg) ||
-        Reg >= (Item.front() == 'p' ? aarch64_sve::kPredicateRegisterCount
-                                    : aarch64_sve::kVectorRegisterCount))
-      throw std::invalid_argument("invalid AArch64 scalable register clobber");
+    if (Item != "za" && Item != "zt0") {
+      const bool Predicate = Item.front() == 'p';
+      auto Number = Item.drop_front();
+      if (Predicate)
+        Number.consume_front("n"); // PN aliases the corresponding P register.
+      unsigned Reg;
+      if (Number.getAsInteger(10, Reg) ||
+          Reg >= (Predicate ? aarch64_sve::kPredicateRegisterCount
+                            : aarch64_sve::kVectorRegisterCount))
+        throw std::invalid_argument(
+            "invalid AArch64 scalable register clobber");
+    }
     Result += ", \"" + Item.str() + "\"";
   }
   Result += ");";

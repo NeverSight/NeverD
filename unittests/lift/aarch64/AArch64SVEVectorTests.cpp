@@ -17,6 +17,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64SVEVectorState.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
+#include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/backend/codegen/CodeGen.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/decode/Decoder.h"
@@ -981,6 +982,16 @@ TEST(AArch64SVEVector, OpaqueTransfersCompileWithTheirPhysicalClobbers) {
     EXPECT_NE(Source.find("str z1, ["), std::string::npos) << Source;
     compileSource(Source, 0x2519F002);
   }
+}
+
+TEST(AArch64SVEVector, LLVMCForwardsSMEAndPredicateCounterClobbers) {
+  const auto Assembly = renderInlineAsm(Arch::AArch64, "nop", false, "", false,
+                                        {}, "~{za},~{zt0},~{pn8},~{p15},~{z31}")
+                            .Code;
+  for (const char *Register :
+       {"\"za\"", "\"zt0\"", "\"pn8\"", "\"p15\"", "\"z31\""})
+    EXPECT_NE(Assembly.find(Register), std::string::npos) << Assembly;
+  compileSource("void clobber(void) {\n" + Assembly + "}\n");
 }
 
 namespace {

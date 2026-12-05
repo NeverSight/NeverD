@@ -21,10 +21,7 @@ InlineAsmRender renderInlineAsm(Arch TheArch, const std::string &AsmStr,
                                 const std::vector<std::string> &Args,
                                 llvm::StringRef Constraints) {
 
-  std::string Mnemonic = AsmStr;
-  auto SpacePos = Mnemonic.find(' ');
-  if (SpacePos != std::string::npos)
-    Mnemonic = Mnemonic.substr(0, SpacePos);
+  const std::string Mnemonic = AsmStr.substr(0, AsmStr.find(' '));
 
   if (TheArch == Arch::ARM || TheArch == Arch::AArch64)
     return renderARMInlineAsm(TheArch, AsmStr, Mnemonic, ResultName, ResultLive,
