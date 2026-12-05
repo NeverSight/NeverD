@@ -68,9 +68,9 @@ QTreeView, QListView, QTableView { background: ${Base}; alternate-background-col
 QTreeView::item, QListView::item { padding: 1px 0; }
 QTreeView::item:hover, QListView::item:hover { background: ${Hover}; }
 QTreeView::item:selected, QListView::item:selected { background: ${ListSelection}; color: ${ListSelectionText}; }
-/* Functions uses its own selection fill in the main layout and focus mode. */
+/* Functions uses the neutral menu highlight in both layouts. */
 QTreeView#functionsList::item:selected,
-QTreeView#focusFunctionsList::item:selected { background: ${FunctionsSelection}; }
+QTreeView#focusFunctionsList::item:selected { background: ${MenuSelection}; color: ${MenuSelectionText}; }
 QTreeView:disabled, QListView:disabled, QTableView:disabled { color: ${DisabledText}; }
 /* Branches open and close with the chevrons the other controls draw. */
 QTreeView::branch:selected { background: ${Highlight}; }

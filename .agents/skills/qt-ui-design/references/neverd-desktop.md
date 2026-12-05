@@ -43,9 +43,8 @@ states").
 | `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state; a selected tab's top line (`TabActiveBorder`) repeats it |
 | `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames and a focused field's outline |
 | `ListSelection` | `#04395E` | `#0060C0` | Selected rows in analysis tables and combo box lists |
-| `FunctionsSelection` | `#2A4B5C` | `#0060C0` | Selected rows in Functions and its focus-mode sidebar |
-| `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted items in drop-down menus, submenus, and context menus |
-| `MenuSelectionText` | `#FFFFFF` | `#292929` | Text in highlighted menu items |
+| `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted items in menus and selected Functions rows |
+| `MenuSelectionText` | `#FFFFFF` | `#292929` | Text in highlighted menu items and selected Functions rows |
 | `CommandPaletteSelection` | `#307E9F` | `#307E9F` | Current command in the command palette, with its shortcut in white |
 | `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window; a checked box (`CheckboxChecked`) has the same blue |
 | `Button`, hover `ButtonHover` | `#3A3D41`, `#45494E` | `#E7E7E7`, `#CCCCCC` | Every other push button |
@@ -359,14 +358,13 @@ style sheets and paint code read roles, never color literals.
 
 ## Lists, fields, and states
 
-In Dark+, use `FunctionsSelection` for selected rows in the main Functions
-pane and its focus-mode sidebar. The muted fill identifies the persistent
-function navigator when several panes retain a selection. Pair the neutral gray
-`MenuSelection` with `MenuSelectionText` in drop-down menus, submenus, and
-context menus. Segments, Imports, Exports, other analysis tables, and combo
-box lists share `ListSelection`. The menu bar marks an open menu with
-`MenuBarSelection`.
-Use the focus outline to indicate keyboard focus. The command palette and
+Pair the neutral gray `MenuSelection` with `MenuSelectionText` in drop-down
+menus, submenus, context menus, and selected rows in the main Functions pane
+and its focus-mode sidebar. Segments, Imports, Exports, other analysis tables,
+and combo box lists share `ListSelection`. In Dark+ and Light+, the current
+item in a list or table uses its selection or hover fill. High contrast
+themes also use a keyboard focus outline on the current item. The menu bar
+marks an open menu with `MenuBarSelection`. The command palette and
 Quick Start's recent files use `CommandPaletteSelection` and
 `QuickStartSelection`, respectively.
 
