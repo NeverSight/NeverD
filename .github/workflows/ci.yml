@@ -56,10 +56,12 @@ jobs:
         band\\s+\\w+,\\s*0x3f\\b',body) and re.search(r'\\b(?:shr|sar)\\s+\\w+,\\\
         s*(?:0x)?6\\b',body),body\n assert re.search(r'\\btest\\s+byte ptr\\s+\\[[^\\\
         ]]+\\+\\s*0x28\\],\\s*(?:0x)?1\\b',body) and re.search(r'\\bmov\\s+eax,\\\
-        s*dword ptr\\s+\\[[^\\]]+\\+\\s*0x18\\]',body),body\n table=tables.pop()-pe.base;pe.raw(table,4)\n\
-        \ return table,stride.pop()\ntable,stride=layout()\ndef slot(p,name):\n def\
-        \ readstring(rva):\n  ofs=p.raw(rva,1);return p.data[ofs:p.data.index(0,ofs)].decode('ascii')\n\
-        \ start,n=p.directory(1);matches=[]\n for i in range(0,n,20):\n  oft,_,_,mod,ft=struct.unpack_from('<5I',p.data,p.raw(start+i,20))\n\
+        s*dword ptr\\s+\\[[^\\]]+\\+\\s*0x18\\]',body),body\n table=tables.pop()-pe.base\n\
+        \ owners=[name for name,start,size,_,_ in pe.sections if start<=table and\
+        \ table+4<=start+size]\n assert owners==['.data'],owners\n return table,stride.pop()\n\
+        table,stride=layout()\ndef slot(p,name):\n def readstring(rva):\n  ofs=p.raw(rva,1);return\
+        \ p.data[ofs:p.data.index(0,ofs)].decode('ascii')\n start,n=p.directory(1);matches=[]\n\
+        \ for i in range(0,n,20):\n  oft,_,_,mod,ft=struct.unpack_from('<5I',p.data,p.raw(start+i,20))\n\
         \  if not (oft or ft):break\n  for k in range(1000):\n   item=p.u32(p.raw((oft\
         \ or ft)+4*k))\n   if not item: break\n   if item<0x80000000 and readstring(item+2)==name:matches.append(ft+4*k)\n\
         \ assert len(matches)==1,(name,matches)\n return matches[0]\ndef observe(program,iat_name,checkpoints,tag):\n\
