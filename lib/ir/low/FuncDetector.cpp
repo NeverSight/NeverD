@@ -1442,20 +1442,21 @@ bool FuncDetector::verifyFunctionDecode(
 
       while (true) {
         func_detect_detail::checkCancellation(Cancellation);
-        const AddressKey Key{Cur, 0};
-        if (const auto Existing = Explored.find(Key);
-            Existing != Explored.end()) {
-          if (Img.Arch == Arch::ARM &&
-              Img.instructionModeAt(Cur, PathMode) != Existing->second)
-            return false;
-          break;
-        }
-        // Code that runs on into another function's authenticated entry has
-        // left this candidate: that function's exits are not its own.
+        // An authenticated successor belongs to another function and supplies
+        // none of this candidate's exits. It never enters the visited set.
         if (NeedsCallableExit && Cur != Addr && Entries.count(Cur) &&
             Img.hasAuthenticatedFunctionEntryAt(Cur))
           break;
-        if (Explored.size() >= kCFGProbeBudget)
+
+        const AddressKey Key{Cur, 0};
+        const auto [Visit, FirstVisit] = Explored.try_emplace(Key);
+        if (!FirstVisit) {
+          if (Img.Arch == Arch::ARM &&
+              Img.instructionModeAt(Cur, PathMode) != Visit->second)
+            return false;
+          break;
+        }
+        if (Explored.size() > kCFGProbeBudget)
           return !NeedsCallableExit;
 
         const bool InOwner = Ownership.contains(Cur, 1);
@@ -1484,7 +1485,7 @@ bool FuncDetector::verifyFunctionDecode(
              Img.instructionModeAt(Cur + Sz - 1, Dec.currentMode()) !=
                  Dec.currentMode()))
           return false;
-        Explored.try_emplace(Key, Dec.currentMode());
+        Visit->second = Dec.currentMode();
 
         Ops.clear();
         try {
@@ -1492,9 +1493,7 @@ bool FuncDetector::verifyFunctionDecode(
         } catch (const UnliftedInstruction &) {
           return !NeedsCallableExit;
         }
-        const bool IsNoReturnCall =
-            isUnconditionalNoReturnCall(Img, Ops, Names);
-
+        bool HasCall = false;
         bool IsBranch = false;
         bool IsCond = false;
         bool IsRet = false;
@@ -1514,6 +1513,10 @@ bool FuncDetector::verifyFunctionDecode(
             if (Op.NumInputs > 0 && Op.Inputs[0].isConst())
               BranchTarget = Op.Inputs[0].Offset;
             break;
+          case NdOp::CALL:
+          case NdOp::INDIR_CALL:
+            HasCall = true;
+            break;
           case NdOp::INDIR_BR:
             IsBranch = true;
             IsIndirect = true;
@@ -1528,6 +1531,17 @@ bool FuncDetector::verifyFunctionDecode(
         }
         if (!IsBranch && !IsRet && Dec.isFunctionTerminator(DI))
           IsRet = true;
+
+        if (HasCall && isUnconditionalNoReturnCall(Img, Ops, Names)) {
+          SawCallableExit = true;
+          break;
+        }
+        if (IsRet && !(IsCond && IsBranch))
+          break;
+        if (!IsBranch) {
+          Cur += static_cast<va_t>(Sz);
+          continue;
+        }
 
         std::optional<InstructionMode> BranchMode = PathMode;
         switch (Dec.controlTargetMode(DI, Dec.currentMode())) {
@@ -1554,20 +1568,10 @@ bool FuncDetector::verifyFunctionDecode(
           break;
         }
 
-        if (IsNoReturnCall) {
-          SawCallableExit = true;
-          break;
-        }
-        if (IsRet && !(IsCond && IsBranch))
-          break;
-        if (IsRet && IsCond && IsBranch) {
+        if (IsRet && IsCond) {
           if (BranchTarget != InvalidVA)
             Worklist.push_back({BranchTarget, BranchMode});
           break;
-        }
-        if (!IsBranch) {
-          Cur += static_cast<va_t>(Sz);
-          continue;
         }
         if (IsIndirect)
           break;
