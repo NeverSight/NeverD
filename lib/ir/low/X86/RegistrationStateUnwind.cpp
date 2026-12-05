@@ -47,19 +47,15 @@ bool RegistrationStateSolver::dispatchUnknownCxxCleanups(const Domain &Before) {
   return true;
 }
 
-void RegistrationStateSolver::dispatchBlock(size_t I, const Domain &Before,
-                                            const BlockFacts &Facts,
-                                            bool PreserveBindings) {
+void RegistrationStateSolver::dispatchCxxBlock(size_t I, const Domain &Before,
+                                               const BlockFacts &Facts,
+                                               bool PreserveBindings) {
   const LowBlock &Block = Function.Blocks[I];
   // A filter is a searching callback, while a finally is an unwind callback
   // at its enclosing state. Lexical callback exclusion must not erase an
   // outer exception dispatch when that finally itself faults.
   if (!Before.CanDispatch || !Before.Installed)
     return;
-  if (!KnownCxx) {
-    queueSEHScopes(Before, Facts.Invalid);
-    return;
-  }
   if (CxxCookies && !cxxCookiesReady(Before))
     CompleteCookies = false;
   bool ClosedCleanups = true;

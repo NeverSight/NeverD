@@ -23,6 +23,7 @@
 #include "neverd/support/BinaryEncoding.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace neverd::registration_state {
 
@@ -136,10 +137,10 @@ std::optional<KernelStartupCall> kernelStartupCall(const Import &Imported) {
   return std::nullopt;
 }
 
-bool hasBindingPreservingKernelArgument(const BinaryImage &Image,
-                                        const LowBlock &Block, const LowOp &Op,
-                                        va_t Slot, const FrameState &Frame,
-                                        size_t &Work) {
+bool hasBindingPreservingKernelArgument(
+    const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
+    const FrameState &Frame, size_t &Work,
+    const ExceptionAddressRange *Preserved) {
   const auto *Imported = Image.findImportAt(Slot);
   if (!Imported || !Frame.ImportBindingsIntact)
     return false;
@@ -178,7 +179,7 @@ bool hasBindingPreservingKernelArgument(const BinaryImage &Image,
              registration_abi::hasResidentRegistrationData(
                  Image, FrameValue::imageAddress(Address), true, Work) &&
              registration_abi::hasSEHCallbackImageMemory(
-                 Image, Address, HeaderSize, true, Work);
+                 Image, Address, HeaderSize, true, Work, Preserved);
     }
     // Installation records the pointer in Windows. A later unhandled
     // exception has its own dispatch and handler obligations.
@@ -264,7 +265,8 @@ std::optional<uint32_t> checkedCRTStreamIndex(const BinaryImage &Image,
 bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
                                      const LowBlock &Block, const LowOp &Op,
                                      va_t Slot, size_t &Work,
-                                     std::optional<uint32_t> *StreamIndex) {
+                                     std::optional<uint32_t> *StreamIndex,
+                                     const ExceptionAddressRange *Preserved) {
   if (StreamIndex)
     StreamIndex->reset();
   const auto *Import = Image.findImportAt(Slot);
@@ -280,7 +282,9 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
   const bool ExitTable = Name == "_initialize_onexit_table";
   const bool MathHandler = Name == "__setusermatherr" &&
                            coff_loader::isUCRTMathProvider(Import->Module);
-  if ((!ExitTable && !MathHandler && Name != "_set_app_type" &&
+  const bool LocaleQuery = Name == "_configthreadlocale" &&
+                           coff_loader::isUCRTLocaleProvider(Import->Module);
+  if ((!ExitTable && !MathHandler && !LocaleQuery && Name != "_set_app_type" &&
        Name != "_set_fmode" && Name != "_set_new_mode") ||
       !registration_abi::checkedRegistrationImportStackPop(Image, Slot) ||
       checkedCallSlot(Image, Op, Work, ExitTable || MathHandler) != Slot)
@@ -300,11 +304,14 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
     return registration_abi::hasResidentRegistrationData(
                Image, FrameValue::imageAddress(*Address), true, Work) &&
            registration_abi::hasSEHCallbackImageMemory(
-               Image, *Address, 3 * sizeof(uint32_t), true, Work);
+               Image, *Address, 3 * sizeof(uint32_t), true, Work, Preserved);
   }
   const auto Value = pushedScalarArgument(Image, Block, Op.Addr, true, Work);
   if (!Value)
     return false;
+  if (LocaleQuery)
+    // Zero queries the current thread. The returned setting is a runtime value.
+    return *Value == 0;
   if (Name == "_set_fmode")
     // _O_TEXT, _O_BINARY, _O_WTEXT. Invalid modes can invoke application code.
     return *Value == 0x4000 || *Value == 0x8000 || *Value == 0x10000;
@@ -314,9 +321,9 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
   return *Value <= 2;
 }
 
-std::optional<std::vector<va_t>>
-checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
-                             const LowOp &Op, va_t Slot, size_t &Work) {
+std::optional<CRTInitializerTable>
+checkedCRTInitializerTable(const BinaryImage &Image, const LowBlock &Block,
+                           const LowOp &Op, va_t Slot, size_t &Work) {
   const auto *Import = Image.findImportAt(Slot);
   if (!Import ||
       (Import->Name != "_initterm" && Import->Name != "_initterm_e") ||
@@ -349,11 +356,11 @@ checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
       !registration_abi::chargeCalleeWork(Work, (End - Begin) / 4))
     return std::nullopt;
 
-  std::vector<va_t> Targets;
+  CRTInitializerTable Table{{Begin, End}, {}};
   for (va_t Address = Begin; Address < End; Address += 4) {
     if (auto Target =
             readImmutablePE32CodePointerStorage(Image, Address, Work, Limit)) {
-      Targets.push_back(*Target);
+      Table.Targets.push_back(*Target);
       continue;
     }
     // A missing pointer receipt can also be an overlap or a mutable slot.
@@ -362,7 +369,21 @@ checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
     if (!Bytes || readLE<uint32_t>(Bytes->data()) != 0)
       return std::nullopt;
   }
-  return Targets;
+  return Table;
+}
+
+std::optional<CRTInitializerBindings> checkedCRTInitializerDataImports(
+    const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
+    const ExceptionAddressRange &Range, size_t &Work) {
+  const auto Table = checkedCRTInitializerTable(Image, Block, Op, Slot, Work);
+  if (!Table)
+    return std::nullopt;
+  auto Required = registration_abi::importsToPreserveImageBytes(
+      Image, Table->Targets, Range, Work);
+  if (!Required || !registration_abi::chargeCalleeWork(Work, 1))
+    return std::nullopt;
+  Required->insert(Slot);
+  return CRTInitializerBindings{Table->Range, std::move(*Required)};
 }
 
 bool isCheckedControlFPCall(const BinaryImage &Image, const LowOp &Op,

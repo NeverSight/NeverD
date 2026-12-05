@@ -379,6 +379,41 @@ TEST(RegistrationImportABI, MainArgumentsUseTheirRuntimeAccessors) {
                          "api-ms-win-crt-stdio-l1-1-0.dll");
 }
 
+TEST(RegistrationImportABI, RequiredSlotsFollowFeasibleOrdinaryBranches) {
+  enum class Branch { Unknown, Skips, Reopens };
+  for (Branch Path : {Branch::Unknown, Branch::Skips, Branch::Reopens}) {
+    SCOPED_TRACE(int(Path));
+    ImportImage F({"GetCurrentThreadId", 0}, false);
+    auto Other = F.Image.Imports.front();
+    Other.Name = "GetCurrentProcessId";
+    Other.IATAddr += 4;
+    F.Image.Imports.push_back(Other);
+    ASSERT_TRUE(F.Image.recordImportStorageSlot(
+        Other.IATAddr, Other.Name, 0, ImportStorageEvidence::ImportDirectory));
+    // XOR EAX,EAX fixes the branch. MOV EAX,EAX leaves both paths possible.
+    // The second import is reached even when the first call is skipped.
+    std::vector<uint8_t> Code = {0x31, 0xc0, 0x85, 0xc0, 0x74, 6,
+                                 0xff, 0x15, 0,    0x30, 0x40, 0};
+    if (Path == Branch::Unknown)
+      Code[0] = 0x89;
+    if (Path == Branch::Reopens)
+      // An unknown ESI can take INC EAX and revisit TEST EAX,EAX.
+      Code.insert(Code.end(), {0x85, 0xf6, 0x74, 3, 0x40, 0xeb, 0xef});
+    Code.insert(Code.end(), {0xff, 0x15, 4, 0x30, 0x40, 0, 0xc3});
+    std::copy(Code.begin(), Code.end(), F.Image.Segments.front().Data.begin());
+    const auto Contract =
+        RegistrationCallCalleeIndex(F.Image).stackContract(ImportImage::TextVA);
+    ASSERT_TRUE(Contract);
+    EXPECT_TRUE(Contract->PreservesImportBindings);
+    EXPECT_EQ(Contract->StackPopBytes, 0u);
+    std::vector<va_t> Required;
+    if (Path != Branch::Skips)
+      Required.push_back(ImportImage::IATVA);
+    Required.push_back(Other.IATAddr);
+    EXPECT_EQ(Contract->RequiredImports, Required);
+  }
+}
+
 TEST(RegistrationImportABI, MainArgumentGettersBoundOnlyTheirOwnWord) {
   struct Case {
     std::vector<uint8_t> Body;

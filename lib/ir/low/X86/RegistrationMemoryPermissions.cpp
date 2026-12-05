@@ -44,7 +44,8 @@ bool hasResidentRegistrationData(const BinaryImage &Image,
 bool hasClosedOrdinaryRegistrationMemoryAccess(
     const BinaryImage &Image, const LowOp &Op,
     const registration_state::FrameTransfer &Transfer,
-    uint32_t CallerArgumentBytes, size_t &Work, bool *NeedsCallerWord) {
+    uint32_t CallerArgumentBytes, size_t &Work, bool *NeedsCallerWord,
+    const ExceptionAddressRange *Preserved) {
   using registration_state::FrameValue;
   using Thread = RegistrationSEHThreadAccess;
   if (Op.MemoryOrdering != NdMemoryOrdering::None) {
@@ -65,7 +66,7 @@ bool hasClosedOrdinaryRegistrationMemoryAccess(
            *Address.ImageAddress % sizeof(uint32_t) == 0 &&
            hasResidentRegistrationData(Image, Address, true, Work) &&
            hasSEHCallbackImageMemory(Image, *Address.ImageAddress,
-                                     Memory.AccessSize, true, Work);
+                                     Memory.AccessSize, true, Work, Preserved);
   }
   const bool Write = Op.Opcode == NdOp::STORE;
   if ((Write ? Op.NumInputs != 2 || Op.Output.Size
@@ -108,19 +109,22 @@ bool hasClosedOrdinaryRegistrationMemoryAccess(
            Thread::isAddressWidth(Memory.Address->Size) &&
            Address.ThreadAddress->Offset == Thread::StackBaseOffset;
   const auto VA = Address.preferredAddress();
-  return VA && hasSEHCallbackImageMemory(Image, *VA, Width, Write, Work);
+  return VA &&
+         hasSEHCallbackImageMemory(Image, *VA, Width, Write, Work, Preserved);
 }
 
 bool preservesOrdinaryRegistrationBindings(
     const BinaryImage &Image, const LowOp &Op,
     const registration_state::FrameTransfer &Transfer,
-    uint32_t CallerArgumentBytes, size_t &Work, bool *NeedsCallerWord) {
+    uint32_t CallerArgumentBytes, size_t &Work, bool *NeedsCallerWord,
+    const ExceptionAddressRange *Preserved) {
   using registration_state::FrameValue;
   if (!chargeCalleeWork(Work, 1))
     return false;
   if (Op.MemoryOrdering != NdMemoryOrdering::None)
     return hasClosedOrdinaryRegistrationMemoryAccess(
-        Image, Op, Transfer, CallerArgumentBytes, Work, NeedsCallerWord);
+        Image, Op, Transfer, CallerArgumentBytes, Work, NeedsCallerWord,
+        Preserved);
   if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
     const auto Memory = lowMemoryOperands(Op);
     if (!Memory.Complete || !Memory.Address ||
@@ -139,7 +143,8 @@ bool preservesOrdinaryRegistrationBindings(
       }
     }
     return hasClosedOrdinaryRegistrationMemoryAccess(
-        Image, Op, Transfer, CallerArgumentBytes, Work, NeedsCallerWord);
+        Image, Op, Transfer, CallerArgumentBytes, Work, NeedsCallerWord,
+        Preserved);
   }
   return hasClosedRegistrationIntegerEffect(Op);
 }

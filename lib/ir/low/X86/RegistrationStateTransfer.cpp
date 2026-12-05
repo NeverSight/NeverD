@@ -41,6 +41,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
     return true;
   Domain After = Before;
   std::optional<Domain> CallException;
+  std::optional<va_t> CapturedAt;
   bool UnprovedExceptionalBindings = false;
   FrameTransfer Transfer(
       After.Frame, *Chain.RegistrationOffset,
@@ -668,7 +669,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
             Before, After, Op, Facts, *SP.Offset, CallException);
         if (Conditional && !KnownCxx && After.Parent && !After.Callback &&
             !After.Levels.empty() && *After.Levels.rbegin() >= 0 &&
-            !applySEHContinueFilters(I, After, Op, Facts)) {
+            !applySEHContinueFilters(After, Op, Facts)) {
           Conditional->Complete = false;
           Invalidate();
         }
@@ -680,7 +681,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
                                            SP.CallbackAddress->Offset + 16);
         if (After.Callback && After.Activation.Entry &&
             FinallyTargets.count(*After.Activation.Entry) &&
-            !applySEHContinueFilters(I, After, Op, Facts)) {
+            !applySEHContinueFilters(After, Op, Facts)) {
           Invalidate();
           Result.SEHInvocationExitsComplete = false;
         }
@@ -800,7 +801,9 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
               if (Op.Output.Size == 4 &&
                   (Op.Output.isTemp() || Op.Output == NdVar::reg(x86reg::RAX, 4)))
                 CallResult = *Stream;
-            }
+            } else
+              PreserveImportBindings = preservesCRTInitializerBindings(
+                  After, Facts, Block, Boundary->second.second, Op);
           }
         }
         // A real call may explicitly restore its caller's ESP even after a
@@ -836,9 +839,12 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
     }
     Transfer.write(Op, Value, CookieCheckVA, ImportedCall,
                    PreserveImportBindings || CallPreservesImportBindings);
-    if (JumpCapture)
+    if (JumpCapture) {
+      // A checked capture returns at this block's end.
+      CapturedAt = Op.Addr;
       After.Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride] =
           FrameValue::constant(0);
+    }
     if (CheckRuntimeObjects) {
       if (!CheckedCxxCookieCall)
         RuntimeTransfer.write(Op, RuntimeValue);
@@ -876,6 +882,13 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
         }
       }
     }
+    // Observe the original leaf's EAX only on its established returning edge.
+    // A relocated address supplies no value for the addressed storage.
+    if (CallSP && !CallResult && After.Parent && !After.Callback &&
+        !After.Unknown && Op.Opcode == NdOp::CALL && JumpRuntime &&
+        JumpRuntime->DataAddressReturn)
+      if (auto Address = JumpRuntime->DataAddressReturn(Op, WorkUsed))
+        CallResult = FrameValue::imageAddress(*Address);
     if (CallResult) {
       After.Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride] =
           *CallResult;
@@ -949,8 +962,17 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
   // A call or explicit image write can change a runtime binding before a
   // fault dispatches this block. Do not lend the pre-block binding or capture
   // to a filter/finally after that possible effect.
-  if (Before.JumpBindingsIntact &&
-      (UnprovedExceptionalBindings || !After.JumpBindingsIntact)) {
+  const bool RevokeJumpBindings =
+      Before.JumpBindingsIntact &&
+      (UnprovedExceptionalBindings || !After.JumpBindingsIntact);
+  if (!KnownCxx) {
+    // Project the exceptional effects only if a local scope can receive them.
+    const SEHBlockJumpEffects Effects{After, CapturedAt, RevokeJumpBindings};
+    queueSEHScopes(CallException ? *CallException : Before, Facts.Invalid,
+                   &Effects);
+    return true;
+  }
+  if (RevokeJumpBindings) {
     if (!CallException) {
       if (!charge(Before.snapshotWork()))
         return true;
@@ -959,9 +981,9 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
     CallException->JumpBindingsIntact = false;
     CallException->JumpCaptures.clear();
   }
-  dispatchBlock(I, CallException ? *CallException : Before, Facts,
-                After.CxxDispatchBindingsIntact &&
-                    After.Frame.ImportBindingsIntact);
+  dispatchCxxBlock(I, CallException ? *CallException : Before, Facts,
+                   After.CxxDispatchBindingsIntact &&
+                       After.Frame.ImportBindingsIntact);
   return true;
 }
 

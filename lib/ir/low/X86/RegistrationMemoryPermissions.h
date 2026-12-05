@@ -89,8 +89,8 @@ bool hasResidentRegistrationData(const BinaryImage &Image,
 bool hasClosedOrdinaryRegistrationMemoryAccess(
     const BinaryImage &Image, const LowOp &Op,
     const registration_state::FrameTransfer &Transfer,
-    uint32_t CallerArgumentBytes, size_t &Work,
-    bool *NeedsCallerWord = nullptr);
+    uint32_t CallerArgumentBytes, size_t &Work, bool *NeedsCallerWord = nullptr,
+    const ExceptionAddressRange *Preserved = nullptr);
 
 /// An ordinary returning helper may retain every existing import binding
 /// only through closed integer effects. Calls compose their own receipts;
@@ -99,8 +99,8 @@ bool hasClosedOrdinaryRegistrationMemoryAccess(
 bool preservesOrdinaryRegistrationBindings(
     const BinaryImage &Image, const LowOp &Op,
     const registration_state::FrameTransfer &Transfer,
-    uint32_t CallerArgumentBytes, size_t &Work,
-    bool *NeedsCallerWord = nullptr);
+    uint32_t CallerArgumentBytes, size_t &Work, bool *NeedsCallerWord = nullptr,
+    const ExceptionAddressRange *Preserved = nullptr);
 
 } // namespace registration_abi
 } // namespace neverd

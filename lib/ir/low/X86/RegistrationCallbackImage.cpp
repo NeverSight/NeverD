@@ -94,11 +94,13 @@ readImmutableRegistrationScalar(const BinaryImage &Image, va_t Address,
 }
 
 bool hasSEHCallbackImageMemory(const BinaryImage &Image, va_t Address,
-                               uint16_t Width, bool Write, size_t &Work) {
+                               uint16_t Width, bool Write, size_t &Work,
+                               const ExceptionAddressRange *Preserved) {
   if (Image.Format != BinaryFormat::COFF || Image.IsRelocatable ||
       Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 || !Width ||
       !Address || Address > UINT32_MAX ||
       uint64_t(Width) > uint64_t(UINT32_MAX) + 1 - Address ||
+      (Write && Preserved && Preserved->overlaps({Address, Address + Width})) ||
       !chargeCalleeWork(Work, Image.Imports.size() + Image.Sections.size() +
                                   Image.Segments.size() + Width + 1))
     return false;

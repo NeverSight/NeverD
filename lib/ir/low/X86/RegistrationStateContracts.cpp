@@ -149,6 +149,15 @@ bool RegistrationStateSolver::initializeContracts() {
             !StackImportLoads.emplace(Load, Stack.Target).second)
           return false;
       }
+      if (!KnownCxx && !Conditional && JumpRuntime &&
+          JumpRuntime->InitializerBindings &&
+          (Stack.Indirect || Stack.ImportVeneer)) {
+        const va_t Slot =
+            Stack.Indirect ? Stack.Target : Stack.RequiredImports.front();
+        if (JumpRuntime->InitializerSlots.contains(Slot))
+          InitializerTargets.emplace(
+              std::make_pair(Stack.Target, Stack.Indirect), Slot);
+      }
     }
   }
   if (CheckCalls) {

@@ -23266,10 +23266,11 @@ slot. A full-width copy or checked return can carry that identity to a caller.
 For a nested cdecl call, the returning caller cleanup bounds the readable
 argument range. The caller must also have written every word in that range
 and kept it allocated up to the call. The source proof grants reads only.
-An input-bound integer helper can read a byte or word within one supplied
-DWORD. A concrete value comes from the corresponding little-endian bytes of
-the current scalar. Image and stream addresses retain their opaque identity
-on a full-width read and yield no numeric value on a partial read.
+The PE32 frame tracks the little-endian bytes of a surviving numeric DWORD.
+An input-bound helper can read one or two bytes within a supplied argument.
+Its exceptional dispatch proof records the end of that read. A partial
+overwrite or a join with a different value drops the numeric fact. Image and
+stream addresses retain their identity through full-width reads.
 PE32 callers also remove their arguments after a returning `malloc`, `calloc`,
 `realloc` or `free` from the legacy CRT or the UCRT heap provider. Allocation
 callbacks and changes to heap storage require their own call-site evidence.
@@ -23297,6 +23298,10 @@ The UCRT math-handler installer retains the current import bindings on ordinary
 return when the caller pushes a relocated pointer into immutable image code.
 The CRT stores the callback for a later math error. Dispatch at that later call
 requires its own evidence. [Microsoft CRT math-handler installation](https://learn.microsoft.com/en-us/cpp/c-runtime-library/setusermatherr)
+On PE32 the UCRT startup can query the current thread’s locale mode. An
+authenticated `_configthreadlocale` call preserves its live bindings when
+the outgoing scalar is zero. The returned mode remains a runtime value.
+[Microsoft CRT locale query](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/configthreadlocale)
 The Windows CRT startup also installs a top-level filter. Its returning
 `SetUnhandledExceptionFilter` call preserves import bindings when the
 argument is a relocated pointer into immutable code. A later exception
@@ -23310,6 +23315,20 @@ eager imports required by every returning callback before analyzing its
 first instruction. A preceding store can invalidate one of those imports.
 The walker preserves the bindings on return only if they are live at the
 call and every callback preserves them.
+For a specific image data range, the same walk additionally checks the
+full extent of each direct store and each authenticated runtime output. It
+returns the required import slots, including the walker’s own slot. The
+caller supplies both the live bindings and the incoming bytes.
+For an ordinary helper that preserves bindings, the solver tracks all
+candidate imports across preceding stores. Its caller needs the slots from
+every block the helper can reach, including paths opened by a loop backedge.
+The same rule applies to data-range checks on initializer callbacks. A table
+with identical relocated endpoints contributes no loop-body imports.
+An installed PE32 SEH frame checks the callback writes against its own scope
+table. Before propagating frame states, the solver records each proven walker's
+callback import slots so that an earlier store can invalidate them. Returning
+through the walker preserves the incoming bindings when both live stack words
+still name the verified table endpoints in a private argument area.
 An ordinary PE32 helper can return a relocated data address in EAX, with
 or without a frame pointer. The caller checks the physical call, the whole
 getter and its HIGHLOW operand. A later store must still prove its width,

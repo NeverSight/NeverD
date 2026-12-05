@@ -101,16 +101,7 @@ bool RegistrationStateSolver::mergeIncoming(Domain &Dest,
       Dest.JumpBindingsIntact = false;
       Changed = true;
     }
-    for (auto Capture = Dest.JumpCaptures.begin();
-         Capture != Dest.JumpCaptures.end();) {
-      const auto Other = Source.JumpCaptures.find(Capture->first);
-      if (Other == Source.JumpCaptures.end() ||
-          Other->second != Capture->second) {
-        Capture = Dest.JumpCaptures.erase(Capture);
-        Changed = true;
-      } else
-        ++Capture;
-    }
+    Changed |= Dest.intersectJumpCaptures(Source);
     if (Dest.OrdinaryCallStack &&
         Dest.OrdinaryCallStack != Source.OrdinaryCallStack) {
       Dest.OrdinaryCallStack.reset();
@@ -152,15 +143,26 @@ bool RegistrationStateSolver::mergeIncoming(Domain &Dest,
   return Changed;
 }
 
-Domain dispatchSource(const Domain &Source) {
+bool Domain::intersectJumpCaptures(const Domain &Other,
+                                   std::optional<va_t> RecapturedAt) {
+  return std::erase_if(JumpCaptures, [&](const auto &Capture) {
+           const auto It = Other.JumpCaptures.find(Capture.first);
+           return RecapturedAt == Capture.second.Call ||
+                  It == Other.JumpCaptures.end() ||
+                  It->second != Capture.second;
+         }) != 0;
+}
+
+Domain dispatchSource(const Domain &Source, bool KeepJumpBindings) {
   Domain Root;
   // Runtime dispatch supplies no proof that eager IAT bindings stayed intact.
   Root.Frame.ImportBindingsIntact = false;
   Root.CxxDispatchBindingsIntact = false;
   Root.Frame.Cells = Source.Frame.Cells;
   Root.Frame.EntryCells = Source.Frame.EntryCells;
-  Root.JumpCaptures = Source.JumpCaptures;
-  Root.JumpBindingsIntact = Source.JumpBindingsIntact;
+  if (KeepJumpBindings)
+    Root.JumpCaptures = Source.JumpCaptures;
+  Root.JumpBindingsIntact = KeepJumpBindings && Source.JumpBindingsIntact;
   Root.InitializedFrameBytes = Source.InitializedFrameBytes;
   Root.RuntimeObject.Cells = Source.RuntimeObject.Cells;
   Root.RuntimeObject.forgetCellValues();
@@ -349,6 +351,10 @@ void RegistrationStateSolver::seedEntries() {
     Initial.Frame.Cells.set(4, PC);
   }
   if (Conditional) {
+    if (!KnownCxx) {
+      Initial.Frame.ImportBindingsIntact = Conditional->EntryImportsIntact;
+      Initial.JumpBindingsIntact = Conditional->EntryJumpBindingsIntact;
+    }
     for (const auto &[Index, Value] : Conditional->Registers) {
       // The query may refine only complete volatile input carriers. Saved
       // nonvolatile identities and both physical frame registers stay owned

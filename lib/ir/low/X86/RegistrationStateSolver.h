@@ -165,13 +165,21 @@ struct Domain {
   }
   /// A lookup accelerator; complete equality remains the identity check.
   size_t snapshotHash() const;
+  bool intersectJumpCaptures(const Domain &Other,
+                             std::optional<va_t> RecapturedAt = std::nullopt);
   bool operator==(const Domain &) const = default;
+};
+
+struct SEHBlockJumpEffects {
+  const Domain &Exit;
+  std::optional<va_t> RecapturedAt;
+  bool RevokeBindings;
 };
 
 /// Facts inherited by a runtime dispatch. Entry construction replaces the
 /// registers, invocation stack and activation; captures retain their own saved
 /// registers. Both root construction and pending-root identity use this owner.
-Domain dispatchSource(const Domain &Source);
+Domain dispatchSource(const Domain &Source, bool KeepJumpBindings = true);
 
 /// Frames with different native TryLevels must not lose their correlation.
 using SEHFrameOutcomes = std::map<int32_t, FrameState>;
@@ -413,7 +421,7 @@ private:
                                   std::optional<SEHExceptionOrigin> Origin,
                                   int64_t ArgumentEnd,
                                   std::optional<Domain> &CallException);
-  bool applySEHContinueFilters(size_t I, Domain &State, const LowOp &Raise,
+  bool applySEHContinueFilters(Domain &State, const LowOp &Raise,
                                const BlockFacts &Facts);
   std::optional<FrameValue>
   transferConditionalDispatch(size_t I, const Domain &Before, Domain &After,
@@ -489,10 +497,11 @@ private:
   bool preservesCxxDispatchBindings(const Domain &State, const LowOp &Op,
                                     const FrameTransfer &Transfer,
                                     bool RuntimeMemory);
-  void dispatchBlock(size_t I, const Domain &Before, const BlockFacts &Facts,
-                     bool PreserveBindings = false);
+  void dispatchCxxBlock(size_t I, const Domain &Before, const BlockFacts &Facts,
+                        bool PreserveBindings);
   bool dispatchUnknownCxxCleanups(const Domain &Before);
-  void queueSEHScopes(const Domain &Before, bool Invalid);
+  void queueSEHScopes(const Domain &Before, bool Invalid,
+                      const SEHBlockJumpEffects *Effects = nullptr);
   void flushSEHScopes();
   void dispatchSEHScopes(const Domain &Before, bool Invalid,
                          const std::set<int32_t> &Levels);
@@ -516,6 +525,12 @@ private:
       const Domain &State, const BlockFacts &Facts, const LowBlock &Block,
       const LowInstructionBoundary &Boundary, const LowOp &Call,
       const RegistrationCalleeStackContract &Stack);
+  void collectCRTInitializer(const LowBlock &Block, const LowOp &Call);
+  bool preservesCRTInitializerBindings(const Domain &State,
+                                       const BlockFacts &Facts,
+                                       const LowBlock &Block,
+                                       const LowInstructionBoundary &Boundary,
+                                       const LowOp &Call);
   bool hasReadableCallerWord(const Domain &State, const BlockFacts &Facts,
                              const LowInstructionBoundary &Boundary,
                              const LowOp &Call, size_t OpIndex);
@@ -622,6 +637,8 @@ private:
       StackContracts;
   std::map<std::pair<va_t, int>, va_t> StackImportLoads;
   std::set<va_t> StackImportSlots;
+  std::map<std::pair<va_t, bool>, va_t> InitializerTargets;
+  std::map<const LowOp *, ExceptionAddressRange> InitializerTables;
   std::map<std::pair<va_t, bool>, RegistrationLocalUnwindContract>
       LocalUnwindTargets;
   std::set<va_t> LocalUnwindImportSlots;

@@ -654,6 +654,22 @@ TEST(RegistrationCRTFrame, XCPT4StartupClockHelperKeepsItsPrivateOutputs) {
   EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
 }
 
+TEST(RegistrationCRTFrame, XCPT4EmptyCallbackRangesNeedNoGuardImport) {
+  for (bool Selected : {false, true}) {
+    auto Image = loadXCPT4(Selected);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    RegistrationCallCalleeIndex Callees(*Image);
+    for (va_t Entry : {0x4074f5u, 0x407521u}) {
+      SCOPED_TRACE(::testing::Message() << Selected << '/' << Entry);
+      const auto Contract = Callees.stackContract(Entry);
+      ASSERT_TRUE(Contract);
+      EXPECT_EQ(Contract->StackPopBytes, 0u);
+      EXPECT_TRUE(Contract->PreservesImportBindings);
+      EXPECT_TRUE(Contract->RequiredImports.empty());
+    }
+  }
+}
+
 TEST(RegistrationCRTFrame, XCPT4StartupLockExchangesKeepDisjointImports) {
   constexpr va_t Lock = 0x40b1f8;
   struct Location {
@@ -792,6 +808,40 @@ TEST(RegistrationCRTFrame, XCPT4StartupCookieWritesLeaveTheImportTableIntact) {
       EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
     }
   }
+}
+
+TEST(RegistrationCRTFrame, XCPT4StartupWritesRespectTheRequestedImageRange) {
+  using registration_abi::importsToPreserveImageBytes;
+  auto Image = loadXCPT4(true);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  // These two original helpers write the security cookie and stdio options.
+  // Their returning paths require the clock helper's four live Win32 slots.
+  const va_t Helpers[] = {0x407213, 0x406c33};
+  const std::set<va_t> ClockImports{0x408024, 0x408028, 0x40802c, 0x408030};
+  size_t Work = 0;
+  const auto Format =
+      importsToPreserveImageBytes(*Image, Helpers, {0x40a000, 0x40a019}, Work);
+  ASSERT_TRUE(Format);
+  EXPECT_EQ(*Format, ClockImports);
+  // Both relocated endpoints of this startup table are identical. The guard
+  // call in its loop body never runs and supplies no incoming import binding.
+  const auto EmptyTable = importsToPreserveImageBytes(
+      *Image, {0x4074f5}, {0x40a000, 0x40a019}, Work);
+  ASSERT_TRUE(EmptyTable);
+  EXPECT_TRUE(EmptyTable->empty());
+  for (const auto &Range : {ExceptionAddressRange{0x40b1b8, 0x40b1b9},
+                            {0x40b557, 0x40b559},
+                            {0x40b55f, 0x40b561},
+                            {0x40b21f, 0x40b221},
+                            {0x40b227, 0x40b229}}) {
+    SCOPED_TRACE(Range.Begin);
+    EXPECT_FALSE(importsToPreserveImageBytes(*Image, Helpers, Range, Work));
+  }
+  const auto Adjacent =
+      importsToPreserveImageBytes(*Image, Helpers, {0x40b560, 0x40b561}, Work);
+  ASSERT_TRUE(Adjacent);
+  EXPECT_EQ(*Adjacent, ClockImports);
+  EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
 }
 
 TEST(RegistrationCRTFrame, XCPT4MainArgumentCallsBindTheirRuntimeSlots) {
@@ -992,9 +1042,11 @@ TEST(RegistrationCRTFrame, XCPT4StartupModesRequireTheirActualArgument) {
     va_t Entry, Call, ValueInstruction;
     const char *Name;
   };
-  const Invocation Cases[] = {{0x406b88, 0x406b8b, 0x406b89, "_set_app_type"},
-                              {0x406b88, 0x406b96, 0x407268, "_set_fmode"},
-                              {0x406c3b, 0x406c46, 0x40726e, "_set_new_mode"}};
+  const Invocation Cases[] = {
+      {0x406b88, 0x406b8b, 0x406b89, "_set_app_type"},
+      {0x406b88, 0x406b96, 0x407268, "_set_fmode"},
+      {0x406c3b, 0x406c46, 0x40726e, "_set_new_mode"},
+      {0x406b88, 0x406c08, 0x407271, "_configthreadlocale"}};
   for (const bool Selected : {false, true}) {
     auto Image = loadXCPT4(Selected);
     ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
@@ -1401,20 +1453,31 @@ TEST(RegistrationCRTFrame, XCPT4BindsOrderedInitializerRangesAtBothCalls) {
           Checked ? std::vector<va_t>{0x406b88, 0x406c33}
                   : std::vector<va_t>{0x406c3b};
       size_t Work = 0;
-      const auto Targets = registration_state::checkedCRTInitializerTargets(
+      const auto Table = registration_state::checkedCRTInitializerTable(
           *Image, Block, Op, Slot, Work);
-      ASSERT_TRUE(Targets) << std::hex << Op.Addr;
-      EXPECT_EQ(*Targets, Expected);
+      ASSERT_TRUE(Table) << std::hex << Op.Addr;
+      EXPECT_EQ(Table->Targets, Expected);
+      if (!Checked) {
+        const auto Data = registration_state::checkedCRTInitializerDataImports(
+            *Image, Block, Op, Slot, {0x40a000, 0x40a019}, Work);
+        ASSERT_TRUE(Data);
+        EXPECT_EQ(Data->Table.Begin, Table->Range.Begin);
+        EXPECT_EQ(Data->Table.End, Table->Range.End);
+        EXPECT_EQ(Data->RequiredImports,
+                  (std::set<va_t>{0x408014, 0x408078, Slot}));
+      }
       size_t Short = limits::kMaxRegistrationEHStateWork;
-      EXPECT_FALSE(registration_state::checkedCRTInitializerTargets(
+      EXPECT_FALSE(registration_state::checkedCRTInitializerTable(
           *Image, Block, Op, Slot, Short));
-      EXPECT_FALSE(registration_state::checkedCRTInitializerTargets(
+      EXPECT_FALSE(registration_state::checkedCRTInitializerTable(
           *Image, Block, Op, Checked ? 0x4080cc : 0x4080e4, Work));
       auto Split = Block;
       std::erase_if(Split.InstructionBoundaries,
                     [&](const auto &I) { return I.Address < Op.Addr - 5; });
-      EXPECT_FALSE(registration_state::checkedCRTInitializerTargets(
+      EXPECT_FALSE(registration_state::checkedCRTInitializerTable(
           *Image, Split, Op, Slot, Work));
+      EXPECT_FALSE(registration_state::checkedCRTInitializerDataImports(
+          *Image, Split, Op, Slot, {0x40a000, 0x40a019}, Work));
       ++Calls;
     }
   EXPECT_EQ(Calls, 2u);

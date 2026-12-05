@@ -11,7 +11,50 @@
 #include "neverd/ir/RegistrationCRTControl.h"
 #include "neverd/lift/X86/X86Regs.h"
 
+#include <bit>
+
 namespace neverd::registration_state {
+
+void RegistrationStateSolver::collectCRTInitializer(const LowBlock &Block,
+                                                    const LowOp &Call) {
+  if (Call.NumInputs != 1 || !Call.Inputs[0].isConst() ||
+      Call.Inputs[0].Size != 4 ||
+      !charge(1 + std::bit_width(InitializerTargets.size())))
+    return;
+  const auto It = InitializerTargets.find(
+      {Call.Inputs[0].Offset, Call.Opcode == NdOp::INDIR_CALL});
+  if (It == InitializerTargets.end())
+    return;
+  const auto Binding =
+      JumpRuntime->InitializerBindings(Block, Call, It->second, WorkUsed);
+  if (!Binding || !charge(Binding->RequiredImports.size() + 1))
+    return;
+  // Discover even the last callback's imports before the first store can
+  // invalidate one of them. The runtime may return after any callback.
+  StackImportSlots.insert(Binding->RequiredImports.begin(),
+                          Binding->RequiredImports.end());
+  InitializerTables.emplace(&Call, Binding->Table);
+}
+
+bool RegistrationStateSolver::preservesCRTInitializerBindings(
+    const Domain &State, const BlockFacts &Facts, const LowBlock &Block,
+    const LowInstructionBoundary &Boundary, const LowOp &Call) {
+  if (InitializerTables.empty() || !State.Frame.ImportBindingsIntact ||
+      !charge(1 + std::bit_width(InitializerTables.size())))
+    return false;
+  const auto It = InitializerTables.find(&Call);
+  if (It == InitializerTables.end())
+    return false;
+  const auto SP = privateCallerWordOffset(State, Facts, Boundary, Call,
+                                          size_t(&Call - Block.Ops.data()));
+  if (!SP || *SP > -8 ||
+      !frameObjectIsDisjointFromAdministration(*SP, int64_t(*SP) + 8) ||
+      !charge(State.Frame.memoryAccessWork(FrameValue::frame(*SP), 4) +
+              State.Frame.memoryAccessWork(FrameValue::frame(*SP + 4), 4)))
+    return false;
+  return State.Frame.load(*SP, 4).ImageAddress == It->second.Begin &&
+         State.Frame.load(*SP + 4, 4).ImageAddress == It->second.End;
+}
 
 std::optional<FrameValue> RegistrationStateSolver::standardStreamReturn(
     const Domain &State, const BlockFacts &Facts, const LowBlock &Block,

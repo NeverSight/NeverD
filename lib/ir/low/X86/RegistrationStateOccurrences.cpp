@@ -42,6 +42,9 @@ void RegistrationStateSolver::collectOccurrences() {
     for (const LowOp &Op : Block.Ops) {
       if (!charge(1))
         break;
+      if (!InitializerTargets.empty() &&
+          (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL))
+        collectCRTInitializer(Block, Op);
       const auto Memory = lowMemoryOperands(Op);
       if (CookieCheckVA && Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
           Op.Inputs[0].isConst() && Op.Inputs[0].Offset == CookieCheckVA &&

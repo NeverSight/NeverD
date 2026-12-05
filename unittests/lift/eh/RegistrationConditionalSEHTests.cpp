@@ -301,6 +301,23 @@ TEST(RegistrationConditionalSEH, ResumedRaiseRetainsFilterWrites) {
                                             nullptr, &F.Initialized);
     ASSERT_TRUE(Effect);
     ASSERT_TRUE(Effect->HasOrdinaryReturn);
+    // Re-enter the same helper after an opaque caller effect. The bytes at
+    // the indirect call and its four arguments still match the first run.
+    F.Parent.ImportBindingsIntact = false;
+    size_t StaleWork = 0;
+    EXPECT_FALSE(proveBoundSEHCallee(F.Image, F.Call, F.Parent, StaleWork,
+                                     nullptr, &F.Initialized));
+    for (const va_t Tracked : {Slot, Slot + 4}) {
+      SCOPED_TRACE(Tracked);
+      const std::set<va_t> Live{Tracked};
+      size_t BoundWork = 0;
+      const auto Bound = proveBoundSEHCallee(
+          F.Image, F.Call, F.Parent, BoundWork, nullptr, &F.Initialized, &Live);
+      EXPECT_EQ(bool(Bound), Tracked == Slot);
+      if (Bound)
+        EXPECT_EQ(Bound->ReturnValue, Effect->ReturnValue);
+    }
+
     if (Increment) {
       EXPECT_TRUE(Effect->NormalReturnWords.empty());
       EXPECT_EQ(Effect->ReturnValue, FrameValue{});

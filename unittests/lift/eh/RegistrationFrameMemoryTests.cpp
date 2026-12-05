@@ -52,6 +52,27 @@ TEST(RegistrationFrameMemory, FrameCoordinatesHaveSeparateCells) {
   EXPECT_EQ(Frame.loadEntry(-4, 4).EntryOffset, 8);
 }
 
+TEST(RegistrationFrameMemory, SubwordsRequireCurrentNumericStorage) {
+  FrameState Frame;
+  Frame.store(-16, 4, FrameValue::constant(0x89abcdef));
+  EXPECT_EQ(Frame.load(-15, 1), FrameValue::constant(0xcd));
+  EXPECT_EQ(Frame.load(-14, 2), FrameValue::constant(0x89ab));
+  EXPECT_FALSE(Frame.load(-13, 2).Constant);
+  EXPECT_FALSE(Frame.load(std::nullopt, 1).Constant);
+
+  FrameState Other = Frame;
+  Other.store(-16, 4, FrameValue::imageAddress(0x401000));
+  EXPECT_FALSE(Other.load(-15, 1).Constant);
+  Frame.merge(Other);
+  EXPECT_FALSE(Frame.load(-15, 1).Constant);
+
+  Frame.store(-16, 4, FrameValue::constant(0x89abcdef));
+  Frame.store(-15, 1, FrameValue::frame(-48));
+  const auto Overwritten = Frame.load(-15, 1);
+  EXPECT_TRUE(Overwritten.MayBeFrame);
+  EXPECT_FALSE(Overwritten.Constant);
+}
+
 TEST(RegistrationFrameMemory, StackReleaseKeepsSurvivingPointerBytes) {
   for (const int32_t Boundary : {-32, INT32_MIN + 4})
     for (int32_t Consumed = 1; Consumed <= 4; ++Consumed) {

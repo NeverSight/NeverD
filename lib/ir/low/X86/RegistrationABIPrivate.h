@@ -174,8 +174,15 @@ bool hasConditionalCallFrame(
     registration_state::ConditionalCallResult *Invocation = nullptr);
 bool hasClosedRegistrationRaise(const BinaryImage &Image, const LowOp &Op,
                                 const registration_state::FrameState &State);
-bool hasSEHCallbackImageMemory(const BinaryImage &Image, va_t Address,
-                               uint16_t Width, bool Write, size_t &Work);
+bool hasSEHCallbackImageMemory(
+    const BinaryImage &Image, va_t Address, uint16_t Width, bool Write,
+    size_t &Work, const ExceptionAddressRange *Preserved = nullptr);
+/// Eager imports required for these no-argument cdecl invocations to return
+/// with a resident PE32 data range intact. The caller supplies its contents.
+std::optional<std::set<va_t>>
+importsToPreserveImageBytes(const BinaryImage &Image,
+                            llvm::ArrayRef<va_t> Entries,
+                            const ExceptionAddressRange &Range, size_t &Work);
 /// The loader owns immutable PE32 data mappings and fixup exclusion. Share
 /// their work accounting across conditional callees; returned bytes grant
 /// neither an address identity nor a native call or object-lifetime receipt.
