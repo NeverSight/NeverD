@@ -810,6 +810,34 @@ TEST(FunctionDiscoveryAlignment, KnownImportEntriesRemainCallable) {
   EXPECT_EQ(Img.Symbols.size(), 1u);
 }
 
+TEST(FunctionDiscoveryAlignment, PairsAArch64RangeThunksWithAnImport) {
+  constexpr va_t Base = 0x1000, Slot = 0x2000;
+  const uint32_t Words[] = {
+      0xb0000010, 0xf9400210, 0xd61f0200,    // adrp; ldr; br: import at Slot
+      0x90000010, 0x91000210, 0xd61f0200,    // adrp; add; br: range extension
+      0x58000050, 0xd61f0200, Base,       0, // ldr literal; br: range extension
+      0xd503245f, 0xb0000010, 0xf9400210,    // truncated veneer with BTI
+  };
+  std::vector<uint8_t> Bytes(sizeof(Words));
+  for (size_t I = 0; I < std::size(Words); ++I)
+    writeLE<uint32_t>(Bytes.data() + I * sizeof(uint32_t), Words[I]);
+  BinaryImage Img;
+  Img.Format = BinaryFormat::COFF;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Segments.push_back(executableSegment(Base, Bytes));
+  Img.Imports.push_back({"runtime", "example", 0, Slot});
+
+  scanImportThunks(Img);
+
+  ASSERT_EQ(Img.ImportStubIndices.size(), 3u);
+  for (va_t Address : {Base, Base + 12, Base + 24}) {
+    const auto It = Img.ImportStubIndices.find(Address);
+    ASSERT_NE(It, Img.ImportStubIndices.end()) << Address;
+    EXPECT_EQ(It->second, 0u);
+  }
+}
+
 TEST(FunctionDiscoveryAlignment, CalledImportVeneerSurvivesCoarseUnwindRange) {
   constexpr va_t Base = 0x1000, Stub = Base + 16, Entry = Base + 64;
   for (unsigned Mutation = 0; Mutation != 5; ++Mutation) {

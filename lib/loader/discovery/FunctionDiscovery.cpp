@@ -12,6 +12,7 @@
 #include "neverd/loader/LinkerThunk.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/Limits.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -184,6 +185,24 @@ bool ImportThunkCandidates::allows(va_t Start, uint64_t Size) const {
   return Next == Bodies.begin() || std::prev(Next)->second <= Start;
 }
 
+static bool areDisjoint(llvm::MutableArrayRef<std::pair<va_t, va_t>> Ranges) {
+  llvm::sort(Ranges);
+  for (size_t I = 1; I < Ranges.size(); ++I)
+    if (Ranges[I].first < Ranges[I - 1].second)
+      return false;
+  return true;
+}
+
+static bool hasDisjointSegmentMappings(const BinaryImage &Img) {
+  std::vector<std::pair<va_t, va_t>> Ranges;
+  for (const Segment &Seg : Img.Segments) {
+    if (Seg.Size > InvalidVA - Seg.VA)
+      return false;
+    Ranges.emplace_back(Seg.VA, Seg.VA + Seg.Size);
+  }
+  return areDisjoint(Ranges);
+}
+
 /// Pair each long-branch or interworking thunk a linker wrote that jumps to
 /// an import's stub with that import: a Thumb tail call reaches an ARM PLT
 /// entry through `__ThumbV7PILongThunk_puts`, a distant A64 call through
@@ -198,11 +217,19 @@ pairLinkerThunksWithImports(BinaryImage &Img, std::set<va_t> &Existing,
   // A Thumb thunk may start at any halfword, an ARM or A64 one at a word.
   const size_t Step =
       Img.Arch == Arch::ARM ? arm::kThumbInsnSize : aarch64::kInsnSize;
+  const bool DirectA64Bytes =
+      Img.Arch == Arch::AArch64 && hasDisjointSegmentMappings(Img);
   size_t Added = 0;
   for (const Segment &Seg : Img.Segments) {
     if (!Seg.isExecutable())
       continue;
+    // With one mapping for each address, test the first word directly.
+    // Overlapping mappings must still use the image's first-owner lookup.
+    const bool Filter = DirectA64Bytes && Seg.Data.size() <= Seg.Size;
     for (size_t Offset = 0; Offset + Step <= Seg.Data.size(); Offset += Step) {
+      if (Filter && !branch::a64CanStartLongBranch(
+                        readLE<uint32_t>(Seg.Data.data() + Offset)))
+        continue;
       const va_t VA = Seg.VA + Offset;
       for (const InstructionMode Mode :
            {InstructionMode::Thumb, InstructionMode::ARM}) {
@@ -329,19 +356,9 @@ static bool checkCodePrologueAtOffset(const BinaryImage &Img,
 /// Whether no two segments, and no two readable sections, of \p Img overlap:
 /// an address then lies in at most one of each.
 static bool hasDisjointOwners(const BinaryImage &Img) {
-  auto Disjoint = [](std::vector<std::pair<va_t, va_t>> Ranges) {
-    llvm::sort(Ranges);
-    for (size_t I = 1; I < Ranges.size(); ++I)
-      if (Ranges[I].first < Ranges[I - 1].second)
-        return false;
-    return true;
-  };
-  std::vector<std::pair<va_t, va_t>> Segments, Sections;
-  for (const Segment &Seg : Img.Segments) {
-    if (Seg.Size > InvalidVA - Seg.VA)
-      return false;
-    Segments.emplace_back(Seg.VA, Seg.VA + Seg.Size);
-  }
+  if (!hasDisjointSegmentMappings(Img))
+    return false;
+  std::vector<std::pair<va_t, va_t>> Sections;
   for (const Section &Sec : Img.Sections) {
     if (!Sec.isReadable())
       continue;
@@ -349,7 +366,7 @@ static bool hasDisjointOwners(const BinaryImage &Img) {
       return false;
     Sections.emplace_back(Sec.VA, Sec.VA + Sec.Size);
   }
-  return Disjoint(std::move(Segments)) && Disjoint(std::move(Sections));
+  return areDisjoint(Sections);
 }
 
 static std::vector<std::pair<va_t, va_t>>
