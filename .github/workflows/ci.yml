@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: bound-stream
-          revision: ed41e38f1fe99e34f0da11d91a71f77d709d0485
+        - label: parent-raise
+          revision: 515ca97836fb2788114f6a7237d741034aa91bab
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
