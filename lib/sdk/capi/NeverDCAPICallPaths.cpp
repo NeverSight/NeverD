@@ -18,8 +18,11 @@
 
 #include "neverd/ir/low/MIPS/MIPS16EntryTransport.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/sdk/Limits.h"
+#include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/JSON.h"
@@ -206,6 +209,20 @@ std::shared_ptr<const CallReferenceGraph> buildGraph(Session &S) {
     const InstructionFlow Flow = Scratch.summarize(Img, Dec, DI);
     if (HasMIPS16Entries && Flow.Kind == "ijump" && Flow.Target == InvalidVA)
       UnresolvedEntryTransfers[Index] = 1;
+    // A separately named one-word BTI entry transfers to its neighbour by
+    // falling through. A conditional branch at a declared boundary can also
+    // reach that entry. Neither transfer has an encoded target operand.
+    if (const auto &Kernel = Img.AArch64LinuxKernel;
+        Kernel && DI.Size == sizeof(uint32_t) &&
+        DI.Addr - Bodies[Index]->Entry + DI.Size == Bodies[Index]->Size &&
+        Kernel->RoutineABIs.contains(Bodies[Index]->Entry) &&
+        Kernel->RoutineABIs.contains(DI.Addr + DI.Size)) {
+      const uint32_t Word = readLE<uint32_t>(DI.Raw->bytes);
+      if (Flow.Kind == "cjump" ||
+          (DI.Addr == Bodies[Index]->Entry &&
+           (Word == aarch64::kBTI_C || Word == aarch64::kBTI_JC)))
+        Add(nodeAt(*G, Img, DI.Addr + DI.Size), JumpEdge);
+    }
     const bool Indirect = Flow.Kind == "icall" || Flow.Kind == "ijump";
     if (Flow.Target != InvalidVA && !Flow.Kind.empty() &&
         Flow.Kind != UnliftedFlow) {

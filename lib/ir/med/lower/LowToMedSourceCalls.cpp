@@ -15,6 +15,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/MachO/CFunctionParameterCalls.h"
 #include "neverd/loader/MachO/ImmutableNativeCalls.h"
@@ -198,6 +199,23 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
   const auto *EntryHints =
       SourceEntryTypeHints ? SourceEntryTypeHints : SourceCalleeTypeHints;
   const bool ExplicitEntry = EntryHints && EntryHints->count(Low.Entry);
+  const auto *Kernel = SourceCallHintsEnabled && SourceCalleeTypeHints &&
+                               !SourceCalleeTypeHints->empty() && Image
+                           ? Image->AArch64LinuxKernel.get()
+                           : nullptr;
+  const auto isKernelTarget = [&](va_t Target) {
+    return Kernel->RoutineABIs.contains(Target) &&
+           SourceCalleeTypeHints->contains(Target) &&
+           (!UserPrototypeCallees || !UserPrototypeCallees->count(Target));
+  };
+  const bool KernelCalls =
+      Kernel && !Kernel->RoutineABIs.empty() &&
+      llvm::any_of(Low.Blocks, [&](const LowBlock &Block) {
+        return llvm::any_of(Block.Ops, [&](const LowOp &Op) {
+          return Op.Opcode == NdOp::CALL && Op.NumInputs &&
+                 Op.Inputs[0].isConst() && isKernelTarget(Op.Inputs[0].Offset);
+        });
+      });
   const bool MIPSRecords =
       isMIPS(TargetArch) && Fmt == BinaryFormat::ELF &&
       ((ExplicitEntry && EntryHints->at(Low.Entry).MIPSRecords) ||
@@ -217,7 +235,7 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
         })));
   if (!SourceCallHintsEnabled ||
       (Image && !RuntimeHints && !ExplicitSites && !ExplicitEntry &&
-       !MIPSRecords) ||
+       !MIPSRecords && !KernelCalls) ||
       (Image && (Image->IsRelocatable || Image->Arch != TargetArch)) ||
       (TargetArch != Arch::AArch64 && TargetArch != Arch::X64 && !MIPSRecords))
     return nullptr;
@@ -453,14 +471,22 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
       // LowIR arguments and exact formatted calls retain their own contract.
       // Prototype argument counts can annotate explicit operands too: the
       // original single-target call occurrence must authorize reconstruction.
+      const bool KernelCall = KernelCalls && Op.Opcode == NdOp::CALL &&
+                              Op.NumInputs && Op.Inputs[0].isConst() &&
+                              isKernelTarget(Op.Inputs[0].ConstVal);
+      // A synthetic tail stub binds the named callee's declared ABI. The
+      // transfer owns no decoded call occurrence at the callee address.
+      const bool KernelTail =
+          KernelCall && Op.OriginSeq < 0 && Op.Addr == Op.Inputs[0].ConstVal;
       const bool SummaryArguments =
           !Op.ExactArguments && Op.CalleeRegisterArgs >= 0 &&
           Op.NumInputs == 1u + Op.CalleeRegisterArgs +
                               std::max<int>(0, Op.CalleeVectorArgs) &&
-          UnboundCalls.count({Op.Addr, Op.OriginSeq, Op.Opcode,
-                              Op.Inputs[0].isConst()
-                                  ? std::optional<va_t>(Op.Inputs[0].ConstVal)
-                                  : std::nullopt});
+          (KernelTail ||
+           UnboundCalls.count({Op.Addr, Op.OriginSeq, Op.Opcode,
+                               Op.Inputs[0].isConst()
+                                   ? std::optional<va_t>(Op.Inputs[0].ConstVal)
+                                   : std::nullopt}));
       const SourceCallOccurrenceKey Site{
           Op.Addr, Op.OriginSeq, Op.Opcode,
           Op.NumInputs && Op.Inputs[0].isConst()
@@ -482,16 +508,18 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
         Hint = SiteHint->second;
       else if (auto It = Hints.find(Op.Addr); It != Hints.end())
         Hint = It->second;
-      else if ((RuntimeHints || !Image || MIPSRecords) &&
+      else if ((RuntimeHints || !Image || MIPSRecords || KernelCall) &&
                SourceCalleeTypeHints && Op.Opcode == NdOp::CALL &&
                Op.Inputs[0].isConst()) {
         auto It = SourceCalleeTypeHints->find(Op.Inputs[0].ConstVal);
         if (It != SourceCalleeTypeHints->end()) {
           Hint.emplace();
-          if (MIPSRecords)
+          if (MIPSRecords || KernelCall)
             Hint->CallKind = SourceCallTypeHint::Kind::Native;
           Hint->Signature = It->second;
           Hint->TargetAddress = It->first;
+          if (KernelCall)
+            Hint->TargetName = Image->getFunctionNameAt(It->first);
           // The real native name is resolved by the ordinary call ABI pass.
         }
       }

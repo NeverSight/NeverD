@@ -1,0 +1,344 @@
+//===- AArch64LinuxKallsyms.cpp - Embedded arm64 kernel symbols ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Reads the base-relative symbol and token tables in a flat arm64 Linux Image.
+///
+//===----------------------------------------------------------------------===//
+
+#include "AArch64LinuxKallsyms.h"
+
+#include "neverd/support/BinaryEncoding.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/MathExtras.h"
+
+#include <algorithm>
+#include <array>
+#include <ranges>
+
+namespace neverd::linux_arm64 {
+
+// The data-cache range interfaces in arch/arm64/include/asm/cacheflush.h
+// and their DMA entry points in arch/arm64/mm/cache.S. The user-access cache
+// routines can return a fault and have distinct contracts. The CRC entries
+// and their software fallbacks take the signature in linux/crc32.h.
+std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
+  Name.consume_front("__pi_");
+  using ABI = AArch64LinuxRoutineABI;
+  return llvm::StringSwitch<std::optional<ABI>>(Name)
+      .Cases({"crc32_le", "crc32_le_base", "__crc32c_le", "__crc32c_le_base"},
+             ABI::CRC32)
+      .Cases({"__flush_dcache_area", "__inval_dcache_area"},
+             ABI::AddressAndSize)
+      .Cases({"__clean_dcache_area_poc", "__clean_dcache_area_pop",
+              "__clean_dcache_area_pou"},
+             ABI::AddressAndSize)
+      .Cases({"__dma_inv_area", "__dma_clean_area", "__dma_flush_area"},
+             ABI::AddressAndSize)
+      .Cases({"__dma_map_area", "__dma_unmap_area"}, ABI::DMAWithDirection)
+      .Cases({"dcache_clean_inval_poc", "dcache_inval_poc", "dcache_clean_poc",
+              "dcache_clean_pop", "dcache_clean_pou"},
+             ABI::StartAndEnd)
+      .Default(std::nullopt);
+}
+
+namespace {
+
+using Tokens = std::array<llvm::StringRef, 256>;
+constexpr size_t MarkerStride = 256;
+// KSYM_NAME_LEN in the one-byte-length kallsyms layout. The name stream
+// prefixes the symbol type in place of the output buffer's trailing NUL.
+constexpr size_t KernelNameLength = 128;
+using KernelName = llvm::SmallString<KernelNameLength>;
+
+bool expandName(llvm::ArrayRef<uint8_t> Encoded, const Tokens &Dictionary,
+                KernelName &Name) {
+  for (uint8_t Token : Encoded) {
+    if (Name.size() + Dictionary[Token].size() > KernelNameLength)
+      return false;
+    Name += Dictionary[Token];
+  }
+  return Name.size() > 1;
+}
+
+// scripts/kallsyms.c writes all 256 NUL-terminated tokens, aligns to a
+// pointer, then writes the 256 u16 offsets. Check every string boundary.
+std::optional<size_t> readTokens(llvm::StringRef File, size_t Index,
+                                 Tokens &Dictionary) {
+  const auto *Offsets = reinterpret_cast<const uint8_t *>(File.data() + Index);
+  const uint16_t Last = readLE<uint16_t>(Offsets + 510);
+  if (Last < 255 || Last >= Index || readLE<uint16_t>(Offsets) != 0)
+    return std::nullopt;
+  uint16_t Prev = 0;
+  for (unsigned I = 1; I < 256; ++I) {
+    const uint16_t Next = readLE<uint16_t>(Offsets + 2 * I);
+    if (Next <= Prev)
+      return std::nullopt;
+    Prev = Next;
+  }
+  for (size_t End = Index; End > Index - 8 && File[End - 1] == 0; --End) {
+    const size_t Separator = File.rfind('\0', End - 1);
+    if (Separator == llvm::StringRef::npos || Separator + 1 < Last)
+      continue;
+    const size_t Start = Separator + 1 - Last;
+    if (Start % 8)
+      continue;
+    size_t Offset = 0;
+    bool Matches = true;
+    for (unsigned I = 0; I < 256; ++I) {
+      if (Offset != readLE<uint16_t>(Offsets + 2 * I)) {
+        Matches = false;
+        break;
+      }
+      const size_t Zero = File.find('\0', Start + Offset);
+      if (Zero >= End) {
+        Matches = false;
+        break;
+      }
+      Dictionary[I] = File.slice(Start + Offset, Zero);
+      Offset = Zero + 1 - Start;
+    }
+    if (Matches && Start + Offset == End)
+      return Start;
+  }
+  return std::nullopt;
+}
+
+// Resolve the name stream against every 256th-symbol marker and the symbol
+// count. All addresses are interpreted only after locating the _text symbol.
+std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
+                                       const Tokens &Dictionary, size_t CountAt,
+                                       size_t Markers, va_t ImageBase) {
+  const size_t Count = readLE<uint64_t>(&Bytes[CountAt]);
+  if (CountAt < 8 || Count > (CountAt - 8) / 4)
+    return std::nullopt;
+  const size_t Addresses = CountAt - 8 - llvm::alignTo(Count * 4, 8);
+  const auto offset = [&](size_t I) {
+    return readLE<uint32_t>(&Bytes[Addresses + I * 4]);
+  };
+  // The relative base is the lowest relative symbol. With ABSOLUTE_PERCPU
+  // ordinary kernel offsets are complemented and per-CPU offsets are positive.
+  struct NamedRoutine {
+    std::string Name;
+    size_t Index;
+    AArch64LinuxRoutineABI ABI;
+  };
+  std::optional<size_t> Text, AltStart, AltEnd;
+  std::vector<NamedRoutine> Routines;
+  size_t Position = CountAt + 8;
+  const size_t Names = Position;
+  for (size_t I = 0; I < Count; ++I) {
+    if (Position >= Markers ||
+        (I % MarkerStride == 0 &&
+         readLE<uint32_t>(&Bytes[Markers + I / MarkerStride * 4]) !=
+             Position - Names))
+      return std::nullopt;
+    const unsigned Length = Bytes[Position++];
+    if (!Length || Length > Markers - Position)
+      return std::nullopt;
+    const auto Encoded = Bytes.slice(Position, Length);
+    Position += Length;
+    // Most symbols can be excluded from their first token or two. The
+    // remaining names are the only ones whose expansion we need to inspect.
+    const llvm::StringRef First = Dictionary[Encoded.front()];
+    if (!First.empty()) {
+      if (!llvm::StringRef("TtWwRrDd").contains(First.front()))
+        continue;
+      const llvm::StringRef Prefix = First.size() == 1 && Encoded.size() > 1
+                                         ? Dictionary[Encoded[1]]
+                                         : First.drop_front();
+      if (!Prefix.empty() && Prefix.front() != '_' && Prefix.front() != 'd' &&
+          !(Prefix.starts_with("crc32_") ||
+            llvm::StringRef("crc32_").starts_with(Prefix)))
+        continue;
+    }
+    KernelName Name;
+    if (!expandName(Encoded, Dictionary, Name))
+      continue;
+    const llvm::StringRef Symbol = llvm::StringRef(Name).drop_front();
+    const char Type = Name.front();
+    if (llvm::StringRef("TtWw").contains(Type)) {
+      if (Symbol == "_text")
+        Text = I;
+      if (auto ABI = routineABI(Symbol))
+        Routines.push_back({Symbol.str(), I, *ABI});
+    } else if (Type == 'R' || Type == 'r' || Type == 'D' || Type == 'd') {
+      if (Symbol == "__alt_instructions")
+        AltStart = I;
+      else if (Symbol == "__alt_instructions_end")
+        AltEnd = I;
+    }
+  }
+  if (!Text || llvm::alignTo(Position, 8) != Markers ||
+      !llvm::all_of(Bytes.slice(Position, Markers - Position),
+                    [](uint8_t B) { return B == 0; }))
+    return std::nullopt;
+  const uint32_t TextOffset = offset(*Text);
+  const bool PerCPU = int32_t(TextOffset) < 0;
+  const uint64_t RelativeBase = readLE<uint64_t>(&Bytes[CountAt - 8]);
+  const uint64_t TextDelta = PerCPU ? ~TextOffset : TextOffset;
+  if (TextDelta > InvalidVA - RelativeBase || (RelativeBase + TextDelta) % 4096)
+    return std::nullopt;
+  KernelSymbols Symbols;
+  Symbols.Offsets = Bytes.slice(Addresses, Count * 4);
+  Symbols.Names = Bytes.slice(Names, Position - Names);
+  Symbols.Markers =
+      Bytes.slice(Markers, llvm::divideCeil(Count, MarkerStride) * 4);
+  Symbols.Tokens = Dictionary;
+  Symbols.ImageBase = ImageBase;
+  Symbols.RelativeBase = RelativeBase;
+  Symbols.LinkText = RelativeBase + TextDelta;
+  Symbols.AbsolutePerCPU = PerCPU;
+  // Relative offsets are address ordered. An absolute-address table can have
+  // the same compressed name layout, but its interleaved address halves do
+  // not establish relative symbol offsets.
+  va_t Previous = 0;
+  for (size_t I = 0; I < Count; ++I) {
+    const va_t Linked = Symbols.linkedAddress(I);
+    if (Linked < Previous ||
+        (Linked < RelativeBase && !(PerCPU && int32_t(offset(I)) >= 0)))
+      return std::nullopt;
+    Previous = Linked;
+  }
+  const auto imageOffset = [&](size_t I) -> std::optional<uint64_t> {
+    const uint32_t Value = offset(I);
+    if (PerCPU ? (int32_t(Value) >= 0 || Value > TextOffset)
+               : Value < TextOffset)
+      return std::nullopt;
+    return PerCPU ? TextOffset - Value : Value - TextOffset;
+  };
+  const auto address = [&](size_t I) -> std::optional<va_t> {
+    const auto At = imageOffset(I);
+    if (!At || *At > Bytes.size() || *At > InvalidVA - ImageBase)
+      return std::nullopt;
+    return ImageBase + *At;
+  };
+  if (AltStart)
+    Symbols.Alternatives = address(*AltStart);
+  if (AltEnd)
+    Symbols.AlternativesEnd = address(*AltEnd);
+  Symbols.Routines.reserve(Routines.size());
+  for (auto &Routine : Routines) {
+    const size_t I = Routine.Index;
+    const auto Begin = address(I);
+    if (!Begin)
+      continue;
+    size_t Next = I + 1;
+    while (Next < Count && offset(Next) == offset(I))
+      ++Next;
+    const auto End = Next < Count ? address(Next) : std::nullopt;
+    const uint64_t Size = End && *End > *Begin ? *End - *Begin : 0;
+    Symbols.Routines.push_back(
+        {std::move(Routine.Name), *Begin, Size, Routine.ABI});
+  }
+  return Symbols;
+}
+
+std::optional<KernelSymbols> readMarkers(llvm::ArrayRef<uint8_t> Bytes,
+                                         size_t End, const Tokens &Dictionary,
+                                         va_t ImageBase) {
+  if (End < 8)
+    return std::nullopt;
+  size_t Start = End - 4;
+  unsigned Value = readLE<uint32_t>(&Bytes[Start]);
+  const unsigned Last = Value;
+  while (Value && Start >= 4) {
+    Start -= 4;
+    const unsigned Previous = readLE<uint32_t>(&Bytes[Start]);
+    if (Previous >= Value)
+      return std::nullopt;
+    Value = Previous;
+  }
+  if (Value || Start % 8 || Start < Last + uint64_t(16))
+    return std::nullopt;
+  const size_t NumMarkers = (End - Start) / 4;
+  const size_t MinCount = (NumMarkers - 1) * MarkerStride + 1;
+  // The last marker points at the final group of at most 256 names, each
+  // with a one-byte length. Only this interval can contain the symbol count.
+  const size_t BeforeGroup = Start - Last;
+  const size_t Min =
+      BeforeGroup - std::min(BeforeGroup, MarkerStride * 256 + 15);
+  for (size_t At = llvm::alignDown(BeforeGroup - 8, 8); At >= 8 && At >= Min;
+       At -= 8) {
+    const uint64_t Count = readLE<uint64_t>(&Bytes[At]);
+    if (Count >= MinCount && Count - MinCount < MarkerStride)
+      if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase))
+        return Found;
+  }
+  return std::nullopt;
+}
+
+} // namespace
+
+va_t KernelSymbols::linkedAddress(size_t Index) const {
+  const uint32_t Encoded = readLE<uint32_t>(&Offsets[Index * 4]);
+  if (AbsolutePerCPU && int32_t(Encoded) >= 0)
+    return Encoded;
+  return RelativeBase + (AbsolutePerCPU ? ~Encoded : Encoded);
+}
+
+std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
+  if (Address < ImageBase || Address - ImageBase > InvalidVA - LinkText)
+    return std::nullopt;
+  const auto Indices = std::views::iota(size_t{0}, Offsets.size() / 4);
+  const va_t LinkAddress = LinkText + (Address - ImageBase);
+  const auto Past = llvm::partition_point(
+      Indices, [&](size_t I) { return linkedAddress(I) <= LinkAddress; });
+  if (Past == Indices.begin())
+    return std::nullopt;
+  const size_t Next = Past - Indices.begin();
+  size_t First = Next - 1;
+  const va_t Begin = linkedAddress(First);
+  if (Begin < LinkText)
+    return std::nullopt;
+  while (First && linkedAddress(First - 1) == Begin)
+    --First;
+  const size_t Group = First / MarkerStride;
+  size_t Pos = readLE<uint32_t>(&Markers[Group * 4]);
+  for (size_t I = Group * MarkerStride; I < Next; ++I) {
+    const unsigned Length = Names[Pos++];
+    const auto Encoded = Names.slice(Pos, Length);
+    Pos += Length;
+    if (I < First)
+      continue;
+    KernelName Name;
+    if (expandName(Encoded, Tokens, Name) &&
+        llvm::StringRef("TtWw").contains(Name.front())) {
+      Symbol S;
+      S.Name = llvm::StringRef(Name).drop_front().str();
+      S.Addr = ImageBase + (Begin - LinkText);
+      S.Size = Next < Indices.size() ? linkedAddress(Next) - Begin : 0;
+      S.IsFunc = true;
+      return S;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
+                                          va_t ImageBase) {
+  const llvm::StringRef File = llvm::toStringRef(Bytes);
+  Tokens Dictionary;
+  for (size_t I = 8; I + 512 <= Bytes.size(); I += 8) {
+    if (readLE<uint16_t>(&Bytes[I]) || !readLE<uint16_t>(&Bytes[I + 2]))
+      continue;
+    const auto Start = readTokens(File, I, Dictionary);
+    if (!Start || *Start < 8)
+      continue;
+    if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase))
+      return Found;
+    // An odd number of u32 markers leaves four alignment bytes.
+    if (readLE<uint32_t>(&Bytes[*Start - 4]) == 0)
+      if (auto Found = readMarkers(Bytes, *Start - 4, Dictionary, ImageBase))
+        return Found;
+  }
+  return std::nullopt;
+}
+
+} // namespace neverd::linux_arm64

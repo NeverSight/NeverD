@@ -14,6 +14,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64CPAC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
+#include "neverd/backend/c/render/AArch64/AArch64LinuxAlternativeC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64SVECPAC.h"
@@ -27,6 +28,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/support/IntegerLiterals.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -1387,6 +1389,12 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
     };
     return std::string("__builtin_bit_cast(") + RawTy + ", " + Fn + "(" +
            BitCastArg(Ops[0]) + ", " + BitCastArg(Ops[1]) + "))";
+  }
+  case I::A64_LinuxAlternativeApplied: {
+    const auto Cap = Ops.size() == 1 ? constantOperand(Ops[0]) : std::nullopt;
+    if (!Cap || !isAArch64LinuxAlternativeCapability(*Cap) || ResultBytes != 4)
+      throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
+    return aarch64LinuxAlternativeC(Ops[0]);
   }
   case I::Mrs:
   case I::Msr:
