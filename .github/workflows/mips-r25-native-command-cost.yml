@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: bc39214100ee085fb0192b973e367d5e35dd129c
+          ref: 61ef901dc67be9acad46f8bbedad7137ca20c882
           path: product
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.1
@@ -70,14 +70,14 @@ jobs:
         working-directory: product
         run: |
           set -euo pipefail
-          git fetch --depth=1 --no-tags origin 483a78af3d579cd4806ac65376d568ffac7d9b11
+          git fetch --depth=1 --no-tags origin 289dc57fa93c29cba66b1d6a4cfe8cab46c8650a
           for variant in base current; do
-            revision=bc39214100ee085fb0192b973e367d5e35dd129c
+            revision=61ef901dc67be9acad46f8bbedad7137ca20c882
             llvm_revision=a18ac53d7f062522d6667c2f6afc2236764e8c29
             release=r25
             checksum=c8c2af5f7cbf64854a89c6d217db259d47305f0e0aa79ec726fc81cb771b07b7
             if [[ "$variant" == current ]]; then
-              revision=483a78af3d579cd4806ac65376d568ffac7d9b11
+              revision=289dc57fa93c29cba66b1d6a4cfe8cab46c8650a
               llvm_revision=65dfb048a7a42ff153d13800f8ce8448113b4a2a
               release=r26
               checksum=2fbc533d0cca99e4170341bad532f86723cfe4e7961ba5b19f3aaa69dfaeb890
@@ -122,9 +122,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          test "$(gh api repos/NeverSight/NeverD/actions/artifacts/15857081561 --jq .name)" = relink-macOS
-          gh api repos/NeverSight/NeverD/actions/artifacts/15857081561/zip > "$RUNNER_TEMP/cohort.zip"
-          echo "5803ef23914f5a8fbd159c64437d951961fa464fc3127a04fd7a4833f05c0ad8  $RUNNER_TEMP/cohort.zip" | shasum -a 256 --check
+          test "$(gh api repos/NeverSight/NeverD/actions/artifacts/15936163782 --jq .name)" = relink-macOS
+          gh api repos/NeverSight/NeverD/actions/artifacts/15936163782/zip > "$RUNNER_TEMP/cohort.zip"
+          echo "c78fce1a652229e1d564a7798d65c80ea756d4afb71e91e3b3a2f2bca7072b4a  $RUNNER_TEMP/cohort.zip" | shasum -a 256 --check
           unzip -q "$RUNNER_TEMP/cohort.zip" 'interpreted/*/lib*/libc.so.6' 'interpreted/*/lib*/ld.so.1' -d prior
           rm "$RUNNER_TEMP/cohort.zip"
       - name: Time both modes and verify every ELF against the desktop comparison
@@ -158,7 +158,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 483a78af3d579cd4806ac65376d568ffac7d9b11
+          ref: 289dc57fa93c29cba66b1d6a4cfe8cab46c8650a
           path: product
           sparse-checkout: scripts
           persist-credentials: false
@@ -171,9 +171,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          test "$(gh api repos/NeverSight/NeverD/actions/artifacts/15857081561 --jq .name)" = relink-macOS
-          gh api repos/NeverSight/NeverD/actions/artifacts/15857081561/zip > "$RUNNER_TEMP/cohort.zip"
-          echo "5803ef23914f5a8fbd159c64437d951961fa464fc3127a04fd7a4833f05c0ad8  $RUNNER_TEMP/cohort.zip" | shasum -a 256 --check
+          test "$(gh api repos/NeverSight/NeverD/actions/artifacts/15936163782 --jq .name)" = relink-macOS
+          gh api repos/NeverSight/NeverD/actions/artifacts/15936163782/zip > "$RUNNER_TEMP/cohort.zip"
+          echo "c78fce1a652229e1d564a7798d65c80ea756d4afb71e91e3b3a2f2bca7072b4a  $RUNNER_TEMP/cohort.zip" | shasum -a 256 --check
           unzip -q "$RUNNER_TEMP/cohort.zip" 'interpreted/*/lib*/libc.so.6' 'interpreted/*/lib*/ld.so.1' -d prior
           rm "$RUNNER_TEMP/cohort.zip"
       - name: Check the original consumers under lazy and immediate binding
