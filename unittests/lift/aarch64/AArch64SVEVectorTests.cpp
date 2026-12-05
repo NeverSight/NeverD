@@ -1107,10 +1107,16 @@ TEST(AArch64SVEVector, CompleteUpperVectorResetKeepsPhysicalEntryAndReturn) {
   for (unsigned N = 0; N != 32; ++N)
     Words.push_back(0x4ea01c00 | (N << 16) | (N << 5) | N);
   Words.insert(Words.end(), {0x2518e405, 0x252890a0, kCPAReturn});
-  const auto F = liftSVELeaf(sveLeafImage(Words));
+  auto F = liftSVELeaf(sveLeafImage(Words));
+  // The physical return instruction does not create a scalar result.
+  F.ReturnsNoValue = true;
   ASSERT_TRUE(F.AArch64SVEContextRestore);
-  for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)})
+  for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)}) {
+    EXPECT_NE(Source.find(std::string("void ") + kFunction + "("),
+              std::string::npos)
+        << Source;
     compileSource(Source, Words, /*ExactText=*/true);
+  }
 }
 
 TEST(AArch64SVEVector, ConstantCopyDefinesTheWholePredicate) {

@@ -387,19 +387,6 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
     setLLVMAArch64ReturnProtection(*LLVMFunc, ReturnProtection->Protection);
   if (Func.HasUnresolvedSEHFrame)
     LLVMFunc->addFnAttr(windows_eh_md::UnresolvedSourceFrame);
-  if (Func.AArch64SVEContextRestore) {
-    LLVMFunc->addFnAttr(llvm::Attribute::Naked);
-    LLVMFunc->addFnAttr(llvm::Attribute::NoInline);
-    LLVMFunc->addFnAttr(AArch64SVEContextRestoreAttribute);
-    llvm::IRBuilder<> Builder(&LLVMFunc->getEntryBlock());
-    auto *Type = llvm::FunctionType::get(Builder.getVoidTy(), false);
-    Builder.CreateCall(llvm::InlineAsm::get(
-        Type, *Func.AArch64SVEContextRestore, "~{memory}", true));
-    Builder.CreateUnreachable();
-    if (SourceMap)
-      SourceMap->Functions[Func.Entry] = LLVMFunc;
-    return LLVMFunc;
-  }
   if (Img && PreserveUnknownSourceValues && !Func.SourceTypeHint &&
       !Func.AnalystStackFrame)
     if (const auto Frame = x64DispatchFrame(*Img, Func.Entry)) {
@@ -448,6 +435,19 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
 
   if (Func.ReturnsNoValue)
     llvm_value_provenance::markReturnsNoValue(*LLVMFunc);
+  if (Func.AArch64SVEContextRestore) {
+    LLVMFunc->addFnAttr(llvm::Attribute::Naked);
+    LLVMFunc->addFnAttr(llvm::Attribute::NoInline);
+    LLVMFunc->addFnAttr(AArch64SVEContextRestoreAttribute);
+    llvm::IRBuilder<> Builder(&LLVMFunc->getEntryBlock());
+    auto *Type = llvm::FunctionType::get(Builder.getVoidTy(), false);
+    Builder.CreateCall(llvm::InlineAsm::get(
+        Type, *Func.AArch64SVEContextRestore, "~{memory}", true));
+    Builder.CreateUnreachable();
+    if (SourceMap)
+      SourceMap->Functions[Func.Entry] = LLVMFunc;
+    return LLVMFunc;
+  }
   // PUSHF/POPF assembly writes below the compiler's stack pointer. A memory
   // clobber does not reserve that footprint: SysV spills must use a real frame.
   if (TargetArch == Arch::X86 || TargetArch == Arch::X64)
