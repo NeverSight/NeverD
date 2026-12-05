@@ -654,6 +654,22 @@ TEST(RegistrationCRTFrame, XCPT4StartupClockHelperKeepsItsPrivateOutputs) {
   EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
 }
 
+TEST(RegistrationCRTFrame, XCPT4EmptyCallbackRangesNeedNoGuardImport) {
+  for (bool Selected : {false, true}) {
+    auto Image = loadXCPT4(Selected);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    RegistrationCallCalleeIndex Callees(*Image);
+    for (va_t Entry : {0x4074f5u, 0x407521u}) {
+      SCOPED_TRACE(::testing::Message() << Selected << '/' << Entry);
+      const auto Contract = Callees.stackContract(Entry);
+      ASSERT_TRUE(Contract);
+      EXPECT_EQ(Contract->StackPopBytes, 0u);
+      EXPECT_TRUE(Contract->PreservesImportBindings);
+      EXPECT_TRUE(Contract->RequiredImports.empty());
+    }
+  }
+}
+
 TEST(RegistrationCRTFrame, XCPT4StartupLockExchangesKeepDisjointImports) {
   constexpr va_t Lock = 0x40b1f8;
   struct Location {

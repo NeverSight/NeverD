@@ -310,6 +310,7 @@ struct StackBody {
   std::map<std::pair<va_t, int>, va_t> ImportLoads;
   std::map<std::pair<va_t, int>, va_t> ImportDataLoads;
   std::set<va_t> ImportSlots;
+  llvm::SmallVector<std::pair<int, va_t>, 4> OrdinaryBlockImports;
   llvm::SmallPtrSet<const LowOp *, 2> BindingPreservingInitializers;
   llvm::DenseMap<const LowOp *, uint32_t> DataAddressReturns;
   struct BoundCall {
@@ -405,6 +406,12 @@ struct StackBody {
     collectImports(Entry);
   }
 
+  void addBlockImport(const LowBlock &Block, va_t Slot) {
+    ImportSlots.insert(Slot);
+    if (!Source.ExceptionMetadata && Blocks.size() > 1)
+      OrdinaryBlockImports.emplace_back(Block.Id, Slot);
+  }
+
   void collectImports(va_t OrdinaryEntry) {
     bool HasCachedCall = false;
     bool HasCRTData = false;
@@ -444,7 +451,7 @@ struct StackBody {
                               Load->Slot)
                      .second)
               return;
-            ImportSlots.insert(Load->Slot);
+            addBlockImport(*Block, Load->Slot);
           }
           // An absent match must not hide exhaustion inside the query.
           if (!chargeCalleeWork(Work, 1))
@@ -458,7 +465,7 @@ struct StackBody {
         if (Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
             Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4 &&
             Op.Inputs[0].Offset <= UINT32_MAX)
-          ImportSlots.insert(Op.Inputs[0].Offset);
+          addBlockImport(*Block, Op.Inputs[0].Offset);
     }
     Valid = true;
   }
@@ -529,7 +536,8 @@ struct StackBody {
     }
     // Either walker may return after a prefix. Every possible callback
     // preserves its incoming bindings once the caller supplies them.
-    ImportSlots.insert(Required.begin(), Required.end());
+    for (va_t Binding : Required)
+      addBlockImport(Block, Binding);
     BindingPreservingInitializers.insert(&Op);
     return true;
   }
@@ -610,8 +618,8 @@ struct StackBody {
           if (Callee) {
             if (!chargeCalleeWork(Work, Callee->RequiredImports.size() + 1))
               return false;
-            ImportSlots.insert(Callee->RequiredImports.begin(),
-                               Callee->RequiredImports.end());
+            for (va_t Binding : Callee->RequiredImports)
+              addBlockImport(*Block, Binding);
             if (Callee->ImportVeneer)
               Slot = Callee->RequiredImports.front();
             if (Bound)
@@ -1250,6 +1258,20 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
   Body.PreservesImportBindings = Pop && PreservesEntryImports;
   Body.PreservesImportBindingsWithCallerWord =
       Pop && PreservesWithCallerWord && !PreservesEntryImports;
+  // Transfer checked stores against every candidate slot. Once an ordinary
+  // binding-preserving proof converges, its caller needs only the imports of
+  // blocks that can execute. A backedge that widened a condition is included
+  // in Incoming. Dispatcher-entered paths have independent dependencies.
+  if (Body.PreservesImportBindings && !Body.Source.ExceptionMetadata &&
+      !Registration && !CxxPaths && Incoming.size() < Blocks.size() &&
+      !Body.OrdinaryBlockImports.empty()) {
+    if (!chargeCalleeWork(Work, Body.OrdinaryBlockImports.size() + 1))
+      return std::nullopt;
+    Body.ImportSlots.clear();
+    for (auto [Id, Slot] : Body.OrdinaryBlockImports)
+      if (Incoming.contains(Id))
+        Body.ImportSlots.insert(Slot);
+  }
   return Pop;
 }
 
