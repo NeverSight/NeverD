@@ -22133,7 +22133,11 @@ the observed process. It compares the main frame and import table at every
 reached main printf call, reads the installed scalar scope at FWAIT and checks
 the actual entries, returns and stack arguments of both raises, local unwind,
 capture and longjmp. Each raise must also deliver its first-chance exception
-on the observed thread before its filter executes. `--debug-log FILE` retains the debugger transcript.
+on the observed thread before its filter executes. At the first main printf,
+the check follows the output stream returned by `__acrt_iob_func(1)` into
+`__stdio_common_vfprintf`. It compares the two option words, stream, format,
+locale and variadic cursor at entry and follows the result back to main.
+`--debug-log FILE` retains the debugger transcript.
 File-only closure, LowIR and MedIR have their own regression tests below.
 
 The public xcpt4 PE32 and PE64 issue tests remain separate required acceptance
