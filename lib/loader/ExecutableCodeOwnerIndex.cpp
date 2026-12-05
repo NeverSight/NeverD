@@ -66,12 +66,13 @@ template <typename Visitor>
 void visitFunctionFragments(const BinaryImage &Image, std::optional<va_t> Owner,
                             Visitor Visit) {
   const auto &Functions = Image.ExceptionMetadata.Functions;
-  std::set<va_t> Primaries;
+  const auto IsPrimary = [&](const ExceptionFunction &Function) {
+    return Function.Kind == RuntimeFunctionKind::Primary &&
+           (!Owner || Function.CodeRange.Begin == *Owner);
+  };
   for (const auto &Function : Functions) {
-    if (Function.Kind != RuntimeFunctionKind::Primary ||
-        (Owner && Function.CodeRange.Begin != *Owner))
+    if (!IsPrimary(Function))
       continue;
-    Primaries.insert(Function.CodeRange.Begin);
     // An unwind chain can pass through other chained records before it
     // reaches its primary record; the chain resolution records each fragment
     // on the primary that governs it.
@@ -79,8 +80,9 @@ void visitFunctionFragments(const BinaryImage &Image, std::optional<va_t> Owner,
       if (Range.Begin < Range.End)
         Visit(Function.CodeRange.Begin, Range);
   }
-  if (Primaries.empty())
-    return;
+  // Indexed parent links and resolved fragments never need a lookup by
+  // start. Build that lookup only when a fragment names a parent range.
+  std::optional<std::set<va_t>> PrimaryStarts;
   for (const auto &Fragment : Functions) {
     if (Fragment.Kind == RuntimeFunctionKind::Primary ||
         Fragment.CodeRange.Begin >= Fragment.CodeRange.End)
@@ -88,12 +90,18 @@ void visitFunctionFragments(const BinaryImage &Image, std::optional<va_t> Owner,
     if (Fragment.PrimaryFunctionIndex &&
         *Fragment.PrimaryFunctionIndex < Functions.size()) {
       const auto &Primary = Functions[*Fragment.PrimaryFunctionIndex];
-      if (Primary.Kind == RuntimeFunctionKind::Primary &&
-          (!Owner || Primary.CodeRange.Begin == *Owner))
+      if (IsPrimary(Primary))
         Visit(Primary.CodeRange.Begin, Fragment.CodeRange);
     }
-    if (Fragment.ChainedPrimaryRange &&
-        Primaries.count(Fragment.ChainedPrimaryRange->Begin))
+    if (!Fragment.ChainedPrimaryRange)
+      continue;
+    if (!PrimaryStarts) {
+      PrimaryStarts.emplace();
+      for (const auto &Function : Functions)
+        if (IsPrimary(Function))
+          PrimaryStarts->insert(Function.CodeRange.Begin);
+    }
+    if (PrimaryStarts->contains(Fragment.ChainedPrimaryRange->Begin))
       Visit(Fragment.ChainedPrimaryRange->Begin, Fragment.CodeRange);
   }
 }
