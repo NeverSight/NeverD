@@ -15,9 +15,25 @@
 
 namespace neverd::registration_state {
 
+bool RegistrationStateSolver::deferCleanupSearch(
+    const FrameState &Parent, int32_t From, int32_t SP,
+    const SEHExceptionOrigin &Origin) {
+  const int32_t Outside = registrationOutsideTryLevel(EH4);
+  SEHFrameOutcomes Unwound;
+  std::vector<RegistrationObjectExtent> Writes;
+  if (!runSEHUnwind(Parent, From, uint32_t(Outside), Unwound, Writes, nullptr,
+                    nullptr, nullptr, SP) ||
+      Unwound.size() != 1 || !Unwound.contains(Outside) ||
+      !charge(Conditional->EnclosingSearches->size() + 1))
+    return false;
+  Conditional->EnclosingSearches->insert(Origin);
+  Conditional->NativeFramePrivate = false;
+  return true;
+}
+
 bool RegistrationStateSolver::transferSelectedReadFault(
     const LowOp &Call, const Domain &State, const BlockFacts &Facts) {
-  if (KnownCxx || Conditional || !JumpRuntime || !JumpRuntime->PlainReadFault ||
+  if (KnownCxx || !JumpRuntime || !JumpRuntime->PlainReadFault ||
       !State.Parent || State.Callback || State.Unknown || Facts.Invalid ||
       !State.Installed || State.Uninstalled || !State.JumpBindingsIntact ||
       State.Levels.size() != 1 || *State.Levels.begin() < 0 ||
@@ -51,6 +67,11 @@ bool RegistrationStateSolver::transferSelectedReadFault(
   const auto From = *State.Levels.begin();
   FrameState Parent = State.Frame;
   Parent.store(*Chain.TryLevelOffset, 4, FrameValue::constant(uint32_t(From)));
+  if (Conditional)
+    return Conditional->EnclosingSearches && charge(Chain.Scopes.size() + 1) &&
+           llvm::all_of(Chain.Scopes,
+                        [](const auto &Scope) { return Scope.IsFinally; }) &&
+           deferCleanupSearch(Parent, From, *SP, *Origin);
   SEHFrameOutcomes Continued;
   SEHHandlerOutcomes Selected;
   std::vector<RegistrationObjectExtent> Writes;
@@ -175,16 +196,8 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
         // Search skips termination handlers. If an enclosing filter selects,
         // unwind this registration before the enclosing handler can run.
         // The debugger's independent ordinary resume still starts in Parent.
-        const int32_t Outside = registrationOutsideTryLevel(EH4);
-        SEHFrameOutcomes Unwound;
-        std::vector<RegistrationObjectExtent> CleanupWrites;
-        if (!runSEHUnwind(Parent, From, uint32_t(Outside), Unwound,
-                          CleanupWrites, nullptr, nullptr, nullptr, SP) ||
-            Unwound.size() != 1 || !Unwound.contains(Outside) ||
-            !charge(Conditional->EnclosingSearches->size() + 1))
+        if (!deferCleanupSearch(Parent, From, *SP, *Dispatch.Raise))
           return std::nullopt;
-        Conditional->EnclosingSearches->insert(*Dispatch.Raise);
-        Conditional->NativeFramePrivate = false;
         continue;
       }
       SEHFrameOutcomes Continued;

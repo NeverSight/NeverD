@@ -21,10 +21,11 @@
 #include "neverd/loader/BinaryImage.h"
 
 namespace neverd::registration_state {
-std::optional<SEHExceptionOrigin>
-checkedPlainCallReadFault(const BinaryImage &Image, const LowFunc &Caller,
-                          const LowOp &Call, const FrameState &Parent,
-                          const std::set<int32_t> &Initialized, size_t &Work) {
+std::optional<SEHExceptionOrigin> checkedPlainCallReadFault(
+    const BinaryImage &Image, const LowFunc &Caller, const LowOp &Call,
+    const FrameState &Parent, const std::set<int32_t> &Initialized,
+    size_t &Work, const std::map<int32_t, FrameValue> *BorrowedWords,
+    std::set<std::pair<int32_t, int32_t>> *BorrowedReads) {
   constexpr unsigned StackRegister = x86reg::RSP / x86reg::GeneralRegStride;
   const auto Entry = Parent.Registers[StackRegister];
   if (!Entry.Offset || Entry != FrameValue::frame(*Entry.Offset) ||
@@ -57,6 +58,7 @@ checkedPlainCallReadFault(const BinaryImage &Image, const LowFunc &Caller,
   FrameState Frame = Parent;
   Frame.Registers[StackRegister] = FrameValue::frame(ReturnSlot);
   std::set<int32_t> LocalBytes;
+  std::set<std::pair<int32_t, int32_t>> Reads;
   std::set<va_t> Visited;
   va_t PC = Target;
   while (Blocks.contains(PC) && Visited.insert(PC).second) {
@@ -87,6 +89,8 @@ checkedPlainCallReadFault(const BinaryImage &Image, const LowFunc &Caller,
             // The null page of a Windows user process raises
             // STATUS_ACCESS_VIOLATION.
             constexpr uint32_t AccessViolation = 0xc0000005;
+            if (BorrowedReads)
+              BorrowedReads->insert(Reads.begin(), Reads.end());
             return SEHExceptionOrigin{Op.Addr, Op.Seq, AccessViolation};
           }
           const auto SP = Frame.Registers[StackRegister].Offset;
@@ -103,6 +107,19 @@ checkedPlainCallReadFault(const BinaryImage &Image, const LowFunc &Caller,
             Frame.store(At, M.AccessSize, Transfer.read(*M.StoredValue));
             for (int32_t I = At; I < End; ++I)
               LocalBytes.insert(I);
+          } else if (At > 0 && End <= INT32_MAX && BorrowedWords &&
+                     BorrowedReads) {
+            // Positive coordinates can refer to a borrow in the enclosing
+            // frame. Only the caller-authenticated word supplies storage.
+            if (!registration_abi::chargeCalleeWork(Work,
+                                                    1 + BorrowedWords->size()))
+              return std::nullopt;
+            auto It = BorrowedWords->upper_bound(At);
+            if (It == BorrowedWords->begin() ||
+                End > int64_t(std::prev(It)->first) + 4)
+              return std::nullopt;
+            Reads.emplace(At, int32_t(End));
+            Value = Frame.load(At, M.AccessSize);
           } else {
             if (!Local && !Borrowed)
               return std::nullopt;

@@ -339,7 +339,7 @@ bool RegistrationStateSolver::conditionalReturn(const Domain &State,
 }
 
 bool RegistrationStateSolver::conditionalCall(
-    const Domain &State, const LowOp &Op,
+    const Domain &State, const LowOp &Op, BlockFacts &Facts,
     std::optional<FrameValue> &ReturnValue,
     std::optional<ConditionalCallResult> &Invocation) {
   if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
@@ -395,6 +395,11 @@ bool RegistrationStateSolver::conditionalCall(
     return Refuse();
   Invocation =
       Conditional->ProveCall(Op, State.Frame, State.InitializedFrameBytes);
+  if (!Invocation && Conditional->EnclosingSearches &&
+      transferSelectedReadFault(Op, State, Facts)) {
+    Facts.InvocationAtExit = true;
+    return true;
+  }
   if (!Invocation)
     return Refuse();
   if (hasX86ScalarCallOutput(Op))

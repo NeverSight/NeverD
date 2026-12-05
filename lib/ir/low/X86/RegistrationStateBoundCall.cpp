@@ -26,6 +26,7 @@ bool RegistrationStateSolver::checkEnclosingSEHSearch(
   for (const auto &Write : Effect.Writes)
     Parent.forgetCellValues(Write.Begin, uint32_t(Write.End - Write.Begin));
   std::vector<RegistrationObjectExtent> Writes;
+  SEHHandlerOutcomes Ready;
   for (const auto &Origin : Effect.EnclosingSearches)
     for (int32_t From : State.Levels) {
       Parent.store(*Chain.TryLevelOffset, 4,
@@ -42,6 +43,10 @@ bool RegistrationStateSolver::checkEnclosingSEHSearch(
           if (Level != From ||
               !runSEHUnwind(Frame, Level, Scope, Unwound, Writes) ||
               Unwound.size() != 1 || !Unwound.contains(int32_t(Scope)))
+            return false;
+          if (!Effect.HasOrdinaryReturn &&
+              !mergeSEHFrameOutcome(Ready[Scope],
+                                    std::move(Unwound.begin()->second)))
             return false;
         }
     }
@@ -60,7 +65,20 @@ bool RegistrationStateSolver::checkEnclosingSEHSearch(
         return false;
   }
   Effect.Writes.insert(Effect.Writes.end(), Writes.begin(), Writes.end());
-  return true;
+  for (auto &[Scope, Frames] : Ready)
+    for (auto &[Level, Frame] : Frames) {
+      if (!charge(State.snapshotWork()))
+        return false;
+      Domain Source = State;
+      Source.Frame = std::move(Frame);
+      for (const auto &Write : Effect.Writes)
+        invalidateJumpCaptures(Source, FrameValue::frame(Write.Begin),
+                               uint16_t(Write.End - Write.Begin));
+      const auto &Row = Chain.Scopes[Scope];
+      dispatch(Row.HandlerVA, {Row.EnclosingLevel}, Source, false, false,
+               false);
+    }
+  return !Exhausted;
 }
 
 bool RegistrationStateSolver::transferBoundSEHCallee(
@@ -208,7 +226,9 @@ bool RegistrationStateSolver::transferBoundSEHCallee(
           if (Effect->HasOrdinaryReturn && !Facts.Invalid &&
               !ApplyWords(After.Frame, Effect->NormalReturnWords))
             return false;
-          if (!Effect->HasOrdinaryReturn && !Effect->JumpResumes.empty())
+          if (!Effect->HasOrdinaryReturn &&
+              (!Effect->JumpResumes.empty() ||
+               !Effect->EnclosingSearches.empty()))
             Facts.InvocationAtExit = true;
         }
       }

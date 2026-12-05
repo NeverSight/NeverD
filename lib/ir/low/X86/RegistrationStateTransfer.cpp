@@ -211,7 +211,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
                  ? &UnknownCallbackLoad
                  : nullptr) ||
          !conditionalReturn(After, Op) ||
-         !conditionalCall(After, Op, CallResult, ConditionalResult)))
+         !conditionalCall(After, Op, Facts, CallResult, ConditionalResult)))
       Invalidate();
     if (UnknownCallbackLoad)
       Value = FrameValue::taint(true);
@@ -726,7 +726,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       break;
     if (!CallSP && !JumpCapture && !JumpResume)
       CallSP = transferPrivateSEHCall(After, Op, Facts);
-    if (!CallSP && Op.Opcode == NdOp::CALL &&
+    if (!CallSP && !Conditional && Op.Opcode == NdOp::CALL &&
         transferSelectedReadFault(Op, After, Facts))
       Facts.InvocationAtExit = true;
     if (!CallSP && (ConditionalResult ||

@@ -408,6 +408,8 @@ private:
                           SEHUnwindJump *Jump = nullptr);
   bool transferSelectedReadFault(const LowOp &Call, const Domain &State,
                                  const BlockFacts &Facts);
+  bool deferCleanupSearch(const FrameState &Parent, int32_t From, int32_t SP,
+                          const SEHExceptionOrigin &Origin);
   bool checkEnclosingSEHSearch(const Domain &State, int32_t SP,
                                BoundCalleeEffect &Effect);
   bool runSEHFilterSearch(std::optional<SEHExceptionOrigin> Origin,
@@ -492,7 +494,7 @@ private:
   bool intersectBorrowedWords(const FrameState &Frame, bool First,
                               std::map<int32_t, uint32_t> &Words);
   bool conditionalReturn(const Domain &State, const LowOp &Op);
-  bool conditionalCall(const Domain &State, const LowOp &Op,
+  bool conditionalCall(const Domain &State, const LowOp &Op, BlockFacts &Facts,
                        std::optional<FrameValue> &ReturnValue,
                        std::optional<ConditionalCallResult> &Invocation);
   bool preservesCxxDispatchBindings(const Domain &State, const LowOp &Op,

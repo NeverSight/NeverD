@@ -292,6 +292,14 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
     return std::nullopt;
   SEHPrivateCallProof PrivateCalls(Image, Function);
   SEHJumpRuntime Jumps;
+  if (SearchEnclosing)
+    Jumps.PlainReadFault = [&](const LowOp &Call, const FrameState &State,
+                               const std::set<int32_t> &Initialized,
+                               size_t &Used) {
+      return checkedPlainCallReadFault(Image, Function, Call, State,
+                                       Initialized, Used, &Inputs.ObjectCells,
+                                       &Inputs.Reads);
+    };
   Jumps.OpaqueStack = [&](const LowOp &Op, size_t &Work) {
     return PrivateCalls.opaqueStackPop(Op, Work);
   };
@@ -417,7 +425,8 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
       return Return.Opcode == NdOp::RETURN;
     });
   }
-  if (!HasParentReturn && Inputs.JumpResumes.empty())
+  if (!HasParentReturn && Inputs.JumpResumes.empty() &&
+      EnclosingSearches.empty())
     return std::nullopt;
   BoundCalleeEffect Effect;
   Effect.EnclosingSearches = std::move(EnclosingSearches);

@@ -67,6 +67,42 @@ TEST(RegistrationConditionalCallee, CleanupOnlyRaiseNeedsItsEnclosingSearch) {
                                    &Live, true));
 }
 
+TEST(RegistrationConditionalCallee, CleanupOnlyReadFaultHasNoOrdinaryReturn) {
+  COFFLoader Loader;
+  auto Image = Loader.load(Path);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  LowOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.Addr = 0x401bba;
+  Call.Seq = 0;
+  Call.addInput(NdVar::cst(0x401110, 4));
+  FrameState Parent;
+  Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+      FrameValue::frame(-312);
+  Parent.store(-312, 4, FrameValue::frame(-28));
+  Parent.store(-308, 4, FrameValue::constant(0));
+  Parent.store(-304, 4, FrameValue::frame(-28));
+  Parent.store(-28, 4, FrameValue::constant(0));
+  size_t Work = 0;
+  auto Effect = proveBoundSEHCallee(*Image, Call, Parent, Work, nullptr,
+                                    nullptr, nullptr, true);
+  ASSERT_TRUE(Effect);
+  ASSERT_EQ(Effect->EnclosingSearches.size(), 1u);
+  EXPECT_EQ(Effect->EnclosingSearches.begin()->Address, 0x40107du);
+  EXPECT_EQ(Effect->EnclosingSearches.begin()->Code, 0xc0000005u);
+  EXPECT_FALSE(Effect->HasOrdinaryReturn);
+  EXPECT_FALSE(Effect->NativeCall);
+  EXPECT_TRUE(
+      llvm::is_contained(Effect->Reads, RegistrationObjectExtent{-28, -24}));
+  EXPECT_TRUE(
+      llvm::is_contained(Effect->Writes, RegistrationObjectExtent{-28, -24}));
+  EXPECT_FALSE(proveBoundSEHCallee(*Image, Call, Parent, Work));
+  Parent.Cells.erase(-28);
+  EXPECT_FALSE(proveBoundSEHCallee(*Image, Call, Parent, Work, nullptr, nullptr,
+                                   nullptr, true));
+  EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+}
+
 TEST(RegistrationStdioFrame, BindsTheOriginalFormatterArgumentsToEachCaller) {
   COFFLoader Loader;
   Loader.restrictFunctions({0x401580});
