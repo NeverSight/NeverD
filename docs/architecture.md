@@ -23266,6 +23266,10 @@ slot. A full-width copy or checked return can carry that identity to a caller.
 For a nested cdecl call, the returning caller cleanup bounds the readable
 argument range. The caller must also have written every word in that range
 and kept it allocated up to the call. The source proof grants reads only.
+An input-bound integer helper can read a byte or word within one supplied
+DWORD. A concrete value comes from the corresponding little-endian bytes of
+the current scalar. Image and stream addresses retain their opaque identity
+on a full-width read and yield no numeric value on a partial read.
 PE32 callers also remove their arguments after a returning `malloc`, `calloc`,
 `realloc` or `free` from the legacy CRT or the UCRT heap provider. Allocation
 callbacks and changes to heap storage require their own call-site evidence.

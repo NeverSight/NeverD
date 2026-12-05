@@ -164,3 +164,50 @@ TEST(RegistrationConditionalReturn, AllReachedReturnsMustRestoreTheFrame) {
     }
   }
 }
+
+TEST(RegistrationConditionalReturn, ReadsSubwordsOfOneBoundCallerArgument) {
+  struct Read {
+    uint8_t Opcode;
+    uint8_t Displacement;
+    std::optional<uint32_t> Expected;
+  };
+  // MOVZX EAX,byte/word ptr [ESP+disp8]; RET. The caller supplies its
+  // third argument only, and can change its value at each invocation.
+  const Read Reads[] = {{0xb6, 12, 0x78},
+                        {0xb6, 15, 0x12},
+                        {0xb7, 13, 0x3456},
+                        {0xb7, 15, std::nullopt},
+                        {0xb6, 16, std::nullopt}};
+  for (const auto &Read : Reads) {
+    SCOPED_TRACE(::testing::Message() << unsigned(Read.Opcode) << " at "
+                                      << unsigned(Read.Displacement));
+    auto Image = returnImage(0x400000, {0xc3});
+    auto &Text = Image.Segments.front();
+    Text.Data = {0x0f, Read.Opcode, 0x44, 0x24, Read.Displacement, 0xc3};
+    Image.Sections.front().Size = Image.Sections.front().FileSz = Text.Size =
+        Text.FileSz = Text.Data.size();
+    LowOp Call;
+    Call.Opcode = NdOp::CALL;
+    Call.addInput(NdVar::cst(Image.Entry, 4));
+    FrameState Parent;
+    Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+        FrameValue::frame(-64);
+    Parent.store(-56, 4, FrameValue::constant(0x12345678));
+    const std::set<int32_t> Initialized{-56, -55, -54, -53};
+    std::optional<FrameValue> Returned;
+    size_t Work = 0;
+    EXPECT_EQ(registration_abi::hasConditionalCallFrame(
+                  Image, Call, Parent, Work, &Initialized, &Returned),
+              Read.Expected.has_value());
+    if (Read.Expected) {
+      EXPECT_EQ(Returned, FrameValue::constant(*Read.Expected));
+      Parent.store(-56, 4, FrameValue::imageAddress(0x401234));
+      EXPECT_TRUE(registration_abi::hasConditionalCallFrame(
+          Image, Call, Parent, Work, &Initialized, &Returned));
+      ASSERT_TRUE(Returned);
+      EXPECT_FALSE(Returned->Constant);
+      EXPECT_FALSE(Returned->ImageAddress);
+    }
+    EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+  }
+}
