@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: f8924042fe33701328105cee61a124724034ed7b631f39a919bb2efb243f6a85 -->
+<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
 
 <div align="center">
 
@@ -65,7 +65,7 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 | 目标 | 范围 | 指南 |
 |------|------|------|
 | **MIPS** ELF | 反汇编、CFG 恢复，输出 C 和 LLVM。通过准入检查的函数可重新编译为可重定位 ELF，`neverd patch --relink` 可重建固定地址可执行文件、PIE 和共享库。 | [MIPS](mips.md) |
-| **RISC-V** ELF | 实验性。小端 RV32（ILP32、ILP32D）与 RV64（LP64、LP64D），支持 M、A、C 扩展及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 和 Zicsr 特性。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF, UEFI PE | 实验性。ELF 支持小端 RV32（ILP32、ILP32D）与 RV64（LP64、LP64D），支持 M、A、C 扩展及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 和 Zicsr 特性。 已链接的 RV32 和 RV64 EFI 镜像采用整数 ABI，支持 M、A、C 和 Zicsr 扩展。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | 实验性。PPC32 System V 与 PPC64 ELFv1 / ELFv2，大小端均支持：标量整数子集、POWER10 前缀指令以及部分 VMX。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
 | **EVM** | 截至 Fusaka 的全部 150 个已分配操作码 → LLVM `i256`、C23 `_BitInt(256)` 和 Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 程序 → LLVM、可移植 C11 和安全的 Rust。 | [Solana SBF](sbf.md) |

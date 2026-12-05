@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: f8924042fe33701328105cee61a124724034ed7b631f39a919bb2efb243f6a85 -->
+<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
 
 <div align="center">
 
@@ -65,7 +65,7 @@ Les autres cibles ont chacune leur propre guide :
 | Cible | Périmètre | Guide |
 |-------|-----------|-------|
 | **MIPS** ELF | Désassemblage, reconstruction du CFG, sortie C et LLVM. Les fonctions admises se recompilent en ELF relogeable, et `neverd patch --relink` reconstruit des exécutables à adresse fixe, des PIE et des bibliothèques partagées. | [MIPS](mips.md) |
-| **RISC-V** ELF | Expérimental. RV32 (ILP32, ILP32D) et RV64 (LP64, LP64D) little-endian avec les extensions M, A, C et certaines fonctions Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm et Zicsr. | [RISC-V et PowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF, UEFI PE | Expérimental. ELF prend en charge RV32 (ILP32, ILP32D) et RV64 (LP64, LP64D) little-endian avec les extensions M, A, C et certaines fonctions Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm et Zicsr. Les images EFI liées pour RV32 et RV64 utilisent l’ABI pour les entiers avec M, A, C et Zicsr. | [RISC-V et PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Expérimental. PPC32 System V et PPC64 ELFv1 / ELFv2, big-endian et little-endian : un sous-ensemble d’instructions entières scalaires, les instructions préfixées POWER10 et une partie de VMX. | [RISC-V et PowerPC](riscv-powerpc.md) |
 | **EVM** | Les 150 opcodes attribués jusqu’à Fusaka → LLVM `i256`, C23 `_BitInt(256)` et Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programmes ELF v0–v4 → LLVM, C11 portable et Rust sûr. | [Solana SBF](sbf.md) |

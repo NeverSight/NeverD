@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: f8924042fe33701328105cee61a124724034ed7b631f39a919bb2efb243f6a85 -->
+<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
 
 <div align="center">
 
@@ -65,7 +65,7 @@ NeverD — движок анализа и декомпиляции нативн
 | Цель | Охват | Руководство |
 |------|-------|-------------|
 | **MIPS** ELF | Дизассемблирование, восстановление CFG, вывод в C и LLVM. Допущенные функции перекомпилируются в перемещаемый ELF, а `neverd patch --relink` пересобирает исполняемые файлы с фиксированным адресом, PIE и разделяемые библиотеки. | [MIPS](mips.md) |
-| **RISC-V** ELF | Экспериментально. Little-endian RV32 (ILP32, ILP32D) и RV64 (LP64, LP64D) с расширениями M, A, C и отдельными возможностями Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm и Zicsr. | [RISC-V и PowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF, UEFI PE | Экспериментально. ELF поддерживает little-endian RV32 (ILP32, ILP32D) и RV64 (LP64, LP64D) с расширениями M, A, C и отдельными возможностями Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm и Zicsr. Скомпонованные образы EFI для RV32 и RV64 используют целочисленный ABI с расширениями M, A, C и Zicsr. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Экспериментально. PPC32 System V и PPC64 ELFv1 / ELFv2, big-endian и little-endian: подмножество скалярных целочисленных инструкций, префиксные инструкции POWER10 и часть VMX. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **EVM** | Все 150 назначенных опкодов вплоть до Fusaka → LLVM `i256`, C23 `_BitInt(256)` и Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Программы ELF v0–v4 → LLVM, переносимый C11 и безопасный Rust. | [Solana SBF](sbf.md) |
