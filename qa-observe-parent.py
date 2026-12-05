@@ -56,8 +56,13 @@ assert at[:5] == [0x176d,3,1,0xc0000095,0] and inside[:5]==[0x17a3,0xffffffff,1,
 assert re.search(r'ExceptionCode:\s*c0000095',log,re.I) and 'first chance' in log.lower()
 rows=re.findall(r'^\s*test(\d+)\.\.\.(.*)$',(out/'program.out').read_text(errors='replace'),re.M)
 assert [int(k) for k,v in rows]==list(range(1,91)) and rows[3][1].strip().lower().startswith('failed') and re.search(r'\b1\b',rows[3][1]), rows
-others={int(k):v.strip() for k,v in rows if int(k)!=4}
-assert all(v==('skipped' if k in (29,58,61,87,89) else 'succeeded') for k,v in others.items()), others
+from scripts.check_windows_xcpt4_source import check_runtime
+original=subprocess.run([str(image)],cwd=image.parent,capture_output=True,text=True,timeout=30,check=True)
+check_runtime(dict(stdout=original.stdout,stderr=original.stderr,exit_code=original.returncode),pe32=True)
+expected=re.findall(r'^\s*test(\d+)\.\.\.(.*)$',original.stdout,re.M)
+assert all(x==y for x,y in zip(rows,expected,strict=True) if x[0]!='4') and expected[3]==('4','succeeded')
+assert hashlib.sha256(image.read_bytes()).hexdigest() == '57edc0c2dff4ea80b4a2f0a85acbd31be23238d03219d3448fec5470915a4ada'
+(out/'normal.out').write_text(original.stdout)
 result=dict(image=hashlib.sha256(image.read_bytes()).hexdigest(), native_ucrt=hashlib.sha256((Path(os.environ['SystemRoot'])/'SysWOW64/ucrtbase.dll').read_bytes()).hexdigest(),test4=rows[3][1].strip(),other_passed=84,other_skipped=5,program_exit=0,stops=dict(stops))
 (out/'result.json').write_text(json.dumps(result,indent=2))
 print(result)
