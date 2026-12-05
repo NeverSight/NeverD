@@ -105,12 +105,16 @@ bool RegistrationStateSolver::transferBoundSEHCallee(
             invalidateJumpCaptures(*CallException,
                                    FrameValue::frame(Write.Begin), Width);
           }
-          for (const auto &[Offset, Value] : Effect->NormalReturnWords) {
-            if (!charge(After.Frame.memoryAccessWork(FrameValue::frame(Offset),
+          const auto ApplyWords =
+              [&](FrameState &Frame, const std::map<int32_t, uint32_t> &Words) {
+                for (const auto &[Offset, Word] : Words) {
+                  if (!charge(Frame.memoryAccessWork(FrameValue::frame(Offset),
                                                      4, true)))
-              return false;
-            After.Frame.store(Offset, 4, FrameValue::constant(Value));
-          }
+                    return false;
+                  Frame.store(Offset, 4, FrameValue::constant(Word));
+                }
+                return true;
+              };
           for (const auto &Resume : Effect->JumpResumes) {
             const auto Capture =
                 llvm::find_if(After.JumpCaptures, [&](const auto &Item) {
@@ -124,12 +128,33 @@ bool RegistrationStateSolver::transferBoundSEHCallee(
               Result.SEHJumpResumptionsComplete = false;
               break;
             }
-            BlockFacts ResumeFacts = Facts;
-            resumeJumpCapture(After, ResumeFacts, Op, Capture->second,
-                              Resume.Value, Op.Inputs[0].Offset,
-                              Resume.Address);
-            Facts.Invalid |= ResumeFacts.Invalid;
+            // Each child invocation enters the caller's unwind with its own
+            // borrowed writes. A normal return and a fault use separate edges.
+            for (const auto &[Invocation, Words] : Resume.ObjectWords) {
+              std::optional<Domain> WithWords;
+              if (!Words.empty()) {
+                if (!charge(After.snapshotWork()))
+                  return false;
+                WithWords.emplace(After);
+                if (!ApplyWords(WithWords->Frame, Words))
+                  return false;
+              }
+              BlockFacts ResumeFacts = Facts;
+              resumeJumpCapture(WithWords ? *WithWords : After, ResumeFacts, Op,
+                                Capture->second, Resume.Value,
+                                Op.Inputs[0].Offset, Resume.Address);
+              if (ResumeFacts.Invalid) {
+                Facts.Invalid = After.Unknown = true;
+                After.Levels.clear();
+                break;
+              }
+            }
+            if (Facts.Invalid)
+              break;
           }
+          if (Effect->HasOrdinaryReturn && !Facts.Invalid &&
+              !ApplyWords(After.Frame, Effect->NormalReturnWords))
+            return false;
           if (!Effect->HasOrdinaryReturn && !Effect->JumpResumes.empty())
             Facts.InvocationAtExit = true;
         }

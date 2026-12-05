@@ -984,6 +984,48 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows-eh-xcpt4-runtime:
+    name: Original PE32 xcpt4 with the native UCRT
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_eh_only && inputs.windows_eh_replay_artifact_run == '' }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read the source tree's binary corpus revision
+        id: corpus
+        shell: pwsh
+        run: |
+          $revision = git rev-parse HEAD:unittests/corpus
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/testbins
+          ref: ${{ steps.corpus.outputs.revision }}
+          path: xcpt4-corpus
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
+      - name: Test the xcpt4 observation checks
+        run: python -m unittest scripts.tests.test_windows_xcpt4_runtime scripts.tests.test_check_windows_xcpt4_source
+      - name: Run the original and check its live registration frame
+        shell: pwsh
+        run: |
+          $image = 'xcpt4-corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe'
+          python scripts/check_windows_xcpt4_original.py $image --verify-runtime "$env:windir/SysWOW64/ucrtbase.dll" --debug-log xcpt4-cdb.log | Tee-Object -FilePath xcpt4-runtime.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ always() }}
+        with:
+          name: xcpt4-checked-windows
+          path: |
+            xcpt4-runtime.json
+            xcpt4-cdb.log
+          if-no-files-found: error
+          retention-days: 14
+
   windows-eh-cxx-fixtures:
     name: Windows EH (MSVC source runtime fixtures)
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_eh_only && inputs.windows_eh_replay_artifact_run == '' }}
@@ -1187,11 +1229,16 @@ jobs:
             NeverDSEHRuntimeMemoryTests neverd
       - name: Verify registration state and canonical LLVM metadata
         env:
+          NEVERD_REGISTRATION_PROLOGUE_INPUT_PE32: build-windows-eh/evidence/physical-prologues/short-0-0/original.exe
           NEVERD_REGISTRATION_RUNTIME_OBJECT: build-windows-eh/evidence/frame-runtime.obj
           NEVERD_REGISTRATION_EH4_RUNTIME_OBJECT: build-windows-eh/evidence/eh4-cookie-frame.obj
           NEVERD_REGISTRATION_EH4_GS_RUNTIME_OBJECT: build-windows-eh/evidence/eh4-gs-cookie-frame.obj
           NEVERD_REGISTRATION_CXX_RUNTIME_OBJECT: build-windows-eh/evidence/cxx-catch-frame.obj
         run: |
+          python scripts/check_windows_registration_prologue.py \
+            --test-binary build-windows-eh/bin/NeverDRegistrationEHTests \
+            --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
+            --output build-windows-eh/evidence/physical-prologues
           build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:build-windows-eh/evidence/state.xml
           build-windows-eh/bin/NeverDRegistrationEHTests --gtest_output=xml:build-windows-eh/evidence/registration.xml
           build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:build-windows-eh/evidence/runtime-memory.xml
@@ -1567,9 +1614,6 @@ jobs:
         env:
           REGISTRATION_SOURCE_PROFILE: all
         run: |
-          build-windows-eh/bin/NeverDWindowsRegistrationNativeTests \
-            --gtest_filter=-WindowsRegistrationNative.InputPE32PreservesItsCheckedSourceContract:WindowsRegistrationCxxSource.*:RegistrationEntryABI.InputPE32*:RegistrationRelift.InputPE32* \
-            --gtest_output=xml:build-windows-eh/evidence/native.xml
           for registration_case in $(python -c 'import os; from scripts.replay_windows_registration import source_cases; print(" ".join(source_cases(os.environ["REGISTRATION_SOURCE_PROFILE"])))'); do
             python scripts/check_windows_registration_rewrite.py \
               --test-binary build-windows-eh/bin/NeverDWindowsRegistrationNativeTests \
@@ -1578,6 +1622,22 @@ jobs:
               --runtime-root build-windows-eh/cxx-source-inputs/runtime-libs \
               --wine-prefix "$RUNNER_TEMP/neverd-wine32"
           done
+      - name: Verify native PE32 registration using the reconstructed inputs
+        env:
+          NEVERD_REGISTRATION_CLEANUP_ONLY_PE32: build-windows-eh/evidence/shared-prologue/O0/original.exe
+          NEVERD_REGISTRATION_GUARDED_PE32: build-windows-eh/evidence/guarded-stack/O0/original.exe
+          NEVERD_SEH_PARENT_EXIT_INPUT_PE32: build-windows-eh/evidence/source-finally-parent-reenter-unwind/original.exe
+          NEVERD_SEH_UNREPAIRED_PARENT_INPUT_PE32: build-windows-eh/evidence/source-finally-parent-reenter-unwind/unrepaired-parent.exe
+        run: |
+          for layout in shared-prologue guarded-stack; do
+            python scripts/check_windows_registration_cleanup_only.py "--$layout" \
+              --test-binary build-windows-eh/bin/NeverDWindowsRegistrationNativeTests \
+              --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
+              --output "build-windows-eh/evidence/$layout"
+          done
+          build-windows-eh/bin/NeverDWindowsRegistrationNativeTests \
+            --gtest_filter=-WindowsRegistrationNative.InputPE32PreservesItsCheckedSourceContract:WindowsRegistrationCxxSource.*:RegistrationEntryABI.InputPE32*:RegistrationRelift.InputPE32* \
+            --gtest_output=xml:build-windows-eh/evidence/native.xml
       - name: Reconstruct two generations of source C++ with ordered cleanups and reference effects
         if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
         run: |
@@ -1602,7 +1662,7 @@ jobs:
           from pathlib import Path
           import xml.etree.ElementTree as ET
           root = Path('build-windows-eh/evidence')
-          for name in ('state', 'registration', 'stack', 'dead-slots', 'noreturn', 'frame', 'metadata', 'planner', 'rethrow-source', 'callback-copy', 'destructor-contracts', 'copy-contracts', 'initializer-contracts', 'initializer-frame', 'member-contracts', 'source-dialect', 'ir-pe', 'corpus'):
+          for name in ('state', 'registration', 'native', 'stack', 'dead-slots', 'noreturn', 'frame', 'metadata', 'planner', 'rethrow-source', 'callback-copy', 'destructor-contracts', 'copy-contracts', 'initializer-contracts', 'initializer-frame', 'member-contracts', 'source-dialect', 'ir-pe', 'corpus'):
               result = ET.parse(root / (name + '.xml')).getroot()
               assert int(result.get('tests', '0')) > 0, name
               assert not result.findall('.//skipped'), name

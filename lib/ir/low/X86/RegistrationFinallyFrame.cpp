@@ -51,6 +51,7 @@ bool RegistrationStateSolver::runSEHCallbackFrame(
   if (OrdinaryInvocation)
     Initial = Parent;
   else {
+    Initial.ImportBindingsIntact = Parent.ImportBindingsIntact;
     Initial.Cells = Parent.Cells;
     for (auto &Register : Initial.Registers)
       Register.MayBeFrame = true;
@@ -86,7 +87,7 @@ bool RegistrationStateSolver::runSEHCallbackFrame(
     FrameState State = Graph.node(Current).Frame;
     FrameTransfer Transfer(State, *Chain.RegistrationOffset);
     const auto &Block = Function.Blocks[I];
-    if (InvalidBlocks[I] ||
+    if (BlockValidations[I].Invalid ||
         (OrdinaryInvocation && !validateSEHInvocationBlock(I)))
       return false;
     bool HasReturn = false;

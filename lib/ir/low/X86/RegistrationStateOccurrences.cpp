@@ -34,7 +34,7 @@ void RegistrationStateSolver::collectOccurrences() {
         if (!charge(Boundary.OpCount))
           break;
         if (!checkedInstructionOperations(Block, Boundary)) {
-          InvalidBlocks[Index.at(Block.Id)] = true;
+          BlockValidations[Index.at(Block.Id)].Invalid = true;
           CompleteChainOperations = false;
         }
       }

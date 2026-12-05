@@ -24,10 +24,16 @@ struct PipelineOptions;
 
 namespace neverd::pipeline_detail {
 
-/// Checked out-of-line PE32 C++ callbacks needed by this analysis selection.
-/// These entries belong to the run, never the image's ordinary ABI inventory.
-std::set<va_t> analysisCallbackEntries(const BinaryImage &Image,
-                                       const PipelineOptions &Options);
+/// Checked PE32 registration entries in this source request. Callback code
+/// is also visible in whole-image runs. A frame proof is requested only for
+/// an explicitly selected function whose original C++ try table checks out.
+struct AnalysisRegistrationSelection {
+  std::set<va_t> Callbacks;
+  std::set<va_t> SelectedCxxTries;
+};
+AnalysisRegistrationSelection
+analysisRegistrationSelection(const BinaryImage &Image,
+                              const PipelineOptions &Options);
 
 /// Where the normal path of an x86 `__finally` calls in past the registers its
 /// handler reloads: code of the function that holds the body, not functions.

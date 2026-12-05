@@ -8,9 +8,16 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/X86/X86RegistrationCallback.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
+#include "neverd/ir/med/X86/X86RegistrationSEHCall.h"
+#include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
 
 #include "llvm/ADT/STLExtras.h"
+
+#include <set>
+#include <tuple>
 
 namespace neverd::x86_registration {
 
@@ -224,6 +231,114 @@ void RegistrationRoots::initialize(
     Op.RegistrationStackOffset = RestoredSP->second;
   } else if (Value.RegOff == TRI.StackPointer && Callback)
     Op.RegistrationRoot = MedOp::RegistrationRootKind::CallbackStackPointer;
+}
+
+void discardUnusedNestedFinallyStackRoots(MedFunc &Function) {
+  size_t Remaining = limits::kMaxRegistrationEHStateWork;
+  const auto Charge = [&](size_t Count) {
+    if (Count > Remaining)
+      return false;
+    Remaining -= Count;
+    return true;
+  };
+  const auto &States = Function.RegistrationStates;
+  if (!States || !States->Complete || !States->CallbackStatesComplete ||
+      !States->SEHInvocationExitsComplete ||
+      !States->SEHJumpResumptionsComplete ||
+      !Charge(States->SEHInvocationExits.size()) ||
+      !Charge(States->SEHJumpResumptions.size()) ||
+      (llvm::none_of(States->SEHInvocationExits,
+                     [](const auto &Exit) { return Exit.CallVA; }) &&
+       llvm::none_of(States->SEHJumpResumptions,
+                     [](const auto &Resume) { return Resume.OrdinaryCall; })))
+    return;
+  const auto Returning = getRegistrationSEHReturns(Function);
+  const auto Nonlocal = getRegistrationSEHNonlocalCalls(Function);
+  if (!Returning || !Nonlocal ||
+      (Returning->ReturningCalls.empty() && Nonlocal->empty()))
+    return;
+  const auto Owners = registrationSEHCallbackOwners(Function);
+  if (!Owners || Owners->empty())
+    return;
+
+  using Value = std::pair<int, int>;
+  std::map<va_t, MedOp *> Roots;
+  std::set<Value> StackReads;
+  std::set<va_t> NestedCalls, OtherCalls;
+  const auto ReadStack = [&](const MedVar &V) {
+    if (V.Kind == MedVar::Reg && V.RegOff == x86reg::RSP)
+      StackReads.emplace(V.Id, V.SSAVer);
+  };
+  for (auto &Block : Function.Blocks) {
+    if (!Charge(1) || !Charge(Block.Phis.size()) || !Charge(Block.Ops.size()))
+      return;
+    const auto Owner = Owners->find(Block.Id);
+    for (const auto &Phi : Block.Phis) {
+      if (!Charge(Phi.Args.size()))
+        return;
+      if (Phi.ExceptionalEntry)
+        ReadStack(*Phi.ExceptionalEntry);
+      for (const auto &[Pred, V] : Phi.Args)
+        ReadStack(V);
+    }
+    for (auto &Op : Block.Ops) {
+      if (Op.NumInputs > Op.Inputs.size() || !Charge(Op.NumInputs))
+        return;
+      for (unsigned I = 0; I != Op.NumInputs; ++I)
+        ReadStack(Op.Inputs[I]);
+      if (Owner == Owners->end())
+        continue;
+      const va_t Entry = Owner->second.first;
+      if (Op.RegistrationRoot ==
+          MedOp::RegistrationRootKind::CallbackStackPointer) {
+        if (!hasValidRegistrationRootShape(Op) || Op.Output.SSAVer <= 0 ||
+            Entry != Block.StartAddr || Op.Addr != Entry ||
+            !Roots.emplace(Entry, &Op).second)
+          return;
+      }
+      if (Op.Opcode == NdOp::CALL) {
+        const auto Identity = std::make_tuple(Block.Id, Op.Addr, Op.OriginSeq);
+        if (Returning->ReturningCalls.count(Identity) ||
+            Nonlocal->count(Identity))
+          NestedCalls.insert(Entry);
+        else
+          OtherCalls.insert(Entry);
+      } else if (Op.Opcode == NdOp::INDIR_CALL ||
+                 (Op.Opcode == NdOp::INTRINSIC &&
+                  !hasValidSEHRegisterShape(Op)))
+        OtherCalls.insert(Entry);
+    }
+  }
+  if (!Charge(Function.CallInfos.size()) ||
+      !Charge(Function.CallClobbers.size()) ||
+      !Charge(Function.Params.size()) ||
+      !Charge(Function.StructReturnCandidates.size()))
+    return;
+  for (const auto &Call : Function.CallInfos) {
+    if (!Charge(Call.Args.size()))
+      return;
+    for (const auto &Arg : Call.Args)
+      ReadStack(Arg);
+  }
+  for (const auto &Clobber : Function.CallClobbers)
+    if (Clobber.PreservedPrefixSize)
+      ReadStack(Clobber.PreservedInput);
+  for (const auto &V : Function.Params)
+    ReadStack(V);
+  for (const auto &Candidate : Function.StructReturnCandidates) {
+    if (!Charge(Candidate.Fields.size()))
+      return;
+    for (const auto &Field : Candidate.Fields)
+      ReadStack(Field);
+  }
+  for (const auto &[Entry, Op] : Roots)
+    if (NestedCalls.count(Entry) && !OtherCalls.count(Entry) &&
+        !StackReads.count({Op->Output.Id, Op->Output.SSAVer})) {
+      // Each nested invocation receives its own private stack. Keep the
+      // operation index stable for the ABI and source occurrence tables.
+      Op->Dead = true;
+      Op->RegistrationRoot = MedOp::RegistrationRootKind::None;
+    }
 }
 
 } // namespace neverd::x86_registration
