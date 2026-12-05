@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path, PureWindowsPath
 import re
@@ -9,7 +10,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
-import math
+import time
 
 if __package__:
     from .check_windows_xcpt4_source import check_runtime
@@ -28,21 +29,36 @@ class Commands:
         self.teb = "@$teb" if windows else "$fs_base"
 
     def reg(self, name: str) -> str:
-        return "@" + ("eip" if name == "pc" else name) if self.windows else "(unsigned int)$" + name
+        if self.windows:
+            return "@" + ("eip" if name == "pc" else name)
+        return "(unsigned int)$" + name
 
     def load(self, addr: str, offset: int = 0) -> str:
         address = f"({addr}){offset:+#x}"
         return f"dwo({address})" if self.windows else f"*(unsigned int*)({address})"
+
+    def marker(self, label: str) -> str:
+        return ".echo NDX " + label if self.windows else f'printf "NDX {label}\\n"'
 
     def line(self, tag: str, values: list[str]) -> str:
         fmt = "NDX " + tag + " %08x" * len(values) + r"\n"
         return (".printf " if self.windows else "printf ") + f'"{fmt}", ' + ", ".join(values)
 
     def point(self, name: str) -> str:
-        return self.line("stop " + name, [
-            self.reg("pc"), self.bp, self.sp, self.reg("eax"),
-            *[self.load(self.bp, n) for n in (-24, -4, -28)], self.load(self.teb),
-            *[self.load(self.sp, n) for n in (0, 4, 8, 12)]])
+        fields = [self.reg("pc"), self.bp, self.sp, self.reg("eax"),
+                  *[self.load(self.bp, n) for n in (-24, -4, -28)], self.load(self.teb),
+                  *[self.load(self.sp, n) for n in (0, 4, 8, 12)]]
+        if name == "scalar_wait":
+            # EH3 scope records are three DWORDs. Read level one's enclosing
+            # level, filter and handler from the table installed in this frame.
+            scope_table = self.load(self.bp, -8)
+            fields.extend(self.load(scope_table, n) for n in (12, 16, 20))
+        return self.line("stop " + name, fields)
+
+    def address(self, point: int | check.ImportEntry) -> str:
+        if isinstance(point, check.ImportEntry):
+            return self.load(self.base, point.slot)
+        return f"{self.base}+{point:#x}"
 
     def print_call(self, tag: str) -> list[str]:
         ret = self.load(self.sp)
@@ -56,13 +72,12 @@ class Commands:
                            self.load(self.teb), ret, fmt])
         body = [fields]
         for label, addr, count in (
-                ("frame", f"({self.bp})-0x12c", check.FRAME_BYTES // 4),
+                ("frame", f"({self.bp})-{check.LOCAL_BYTES:#x}", check.FRAME_BYTES // 4),
                 ("iat", f"{self.base}+{check.IAT[0]:#x}", check.IAT[1] // 4),
                 ("format", fmt, check.FORMAT_BYTES // 4)):
-            body += [(".echo NDX " if self.windows else r'printf "NDX ') + label
-                     + ("" if self.windows else r'\n"'),
-                     f"dd /c 4 {addr} L0n{count}" if self.windows else f"x/{count}wx {addr}"]
-        body.append(".echo NDX end" if self.windows else r'printf "NDX end\n"')
+            body.append(self.marker(label))
+            body.append(f"dd /c 4 {addr} L0n{count}" if self.windows else f"x/{count}wx {addr}")
+        body.append(self.marker("end"))
         if self.windows:
             return [".if (" + inside + ") { " + "; ".join(body) + " }; gc"]
         return ["silent", "if " + inside, *body, "end", "continue", "end"]
@@ -81,8 +96,9 @@ def gdb_script() -> str:
     for rva, tag in ((check.PRINTF, "enter"), (check.PRINTF_RET, "leave")):
         lines.extend([f"hbreak *{cmd.base}+{rva:#x}", "commands", *cmd.print_call(tag)])
     for name, rva in check.POINTS:
-        lines.extend([f"thbreak *{cmd.base}+{rva:#x}", "continue", cmd.point(name)])
+        lines.extend([f"thbreak *({cmd.address(rva)})", "continue", cmd.point(name)])
     lines.append("continue")
+    lines.append(r'printf "NDX exit %d\n", $_exitcode')
     return "\n".join(lines) + "\n"
 
 
@@ -99,7 +115,7 @@ def cdb_script(directory: Path) -> str:
         (directory / sub).write_text("\n".join(cmd.print_call(tag)) + "\n", encoding="ascii")
         lines.append(f'bp {cmd.base}+{rva:#x} "$$><{sub}"')
     for name, rva in check.POINTS:
-        lines.extend([f"bp /1 {cmd.base}+{rva:#x}", "g", cmd.point(name)])
+        lines.extend([f"bp /1 {cmd.address(rva)}", "g", cmd.point(name)])
     lines.extend(["g", "q"])
     return "\n".join(lines) + "\n"
 
@@ -116,7 +132,8 @@ def read_observations(log: str) -> tuple[list, list]:
             raise ValueError("exception during a checked printf invocation")
         if line.startswith("NDX stop "):
             fields = line.split()
-            check.require(len(fields) == 15, "incomplete xcpt4 checkpoint")
+            size = 18 if len(fields) >= 3 and fields[2] == "scalar_wait" else 15
+            check.require(len(fields) == size, "incomplete xcpt4 checkpoint")
             points.append((fields[2], check.Stop(*(int(x, 16) for x in fields[3:]))))
         elif line.startswith("NDX print "):
             check.require(header is None, "missing end of previous printf observation")
@@ -145,7 +162,7 @@ def read_observations(log: str) -> tuple[list, list]:
                 words = m[2].split()
                 size = {"frame": check.FRAME_BYTES, "iat": check.IAT[1],
                         "format": check.FORMAT_BYTES}[label]
-                start = {"frame": values[1] - 300,
+                start = {"frame": values[1] - check.LOCAL_BYTES,
                          "iat": values[0] - (check.PRINTF if tag == "enter" else check.PRINTF_RET)
                          + check.IAT[0], "format": values[-1]}[label]
                 check.require(int(m[1], 16) == start + len(arrays[label]) and
@@ -203,7 +220,7 @@ def loaded_modules(log: str, image: Path, windows: bool, prefix: Path) -> dict[s
     for path, base in rows:
         key = path.name.lower()
         check.require(key not in modules, f"ambiguous loaded module {key}")
-        modules[key] = check.Module(base, path, check.file_hash(path))
+        modules[key] = check.Module.load(base, path)
     check.require(set(modules) == names, "incomplete loaded Windows module inventory")
     check.require(modules[image.name.lower()].digest == check.IMAGE_SHA256, "different loaded fixture")
     return modules
@@ -215,6 +232,7 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
     image = image.resolve(strict=True)
     sites = check.formats(image)
     expected = check.file_hash(ucrt)
+    deadline = time.monotonic() + timeout
     windows = os.name == "nt"
     env = os.environ.copy()
     prefix = Path(env.get("WINEPREFIX", Path.home() / ".wine")).resolve()
@@ -230,7 +248,7 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
             cdb = debugger or kits / "Windows Kits/10/Debuggers/x86/cdb.exe"
             # Keep the fixture's own stdout and exit code even when CDB itself
             # succeeds. Attach only to the child we have just created suspended.
-            with program_out.open("wb") as program, trace.open("wb") as log_file:
+            with program_out.open("wb") as program, trace.open("xb") as log_file:
                 child = subprocess.Popen([str(image)], cwd=image.parent, env=env,
                                          stdin=subprocess.DEVNULL, stdout=program,
                                          stderr=subprocess.STDOUT, creationflags=0x00000004)
@@ -239,23 +257,24 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
                             "-pb", "-pr", "-p", str(child.pid)]
                     run = subprocess.run(args, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                          stdout=log_file, stderr=subprocess.STDOUT, timeout=timeout)
-                    status = child.wait(timeout=timeout) if run.returncode == 0 else run.returncode
+                    status = (child.wait(timeout=max(0, deadline - time.monotonic()))
+                              if run.returncode == 0 else run.returncode)
                 finally:
                     if child.poll() is None:
                         child.kill()
                     child.wait()
         else:
             check.require(wine is not None, "select the WoW64 Wine ELF launcher with --wine")
-            env.update(WINEARCH="win64", WINEDLLOVERRIDES="ucrtbase,vcruntime140=n",
+            env.update(WINEARCH="win64", WINEDLLOVERRIDES="ucrtbase,vcruntime140=n,b",
                        WINEDEBUG="+loaddll,+seh", DEBUGINFOD_URLS="",
                        NEVERD_XCPT4_IMAGE=str(image))
             script = directory / "trace.gdb"
             # The inferior command uses only a quoted environment variable.
             # Shell redirection keeps the fixture output apart from GDB.
-            script.write_text(gdb_script() + 'printf "NDX exit %d\\n", $_exitcode\n', encoding="ascii")
+            script.write_text(gdb_script(), encoding="ascii")
             args = [str(debugger or shutil.which("gdb") or "gdb"), "--nx", "--batch",
                     "-x", str(script), "--args", str(wine)]
-            with trace.open("wb") as log_file:
+            with trace.open("xb") as log_file:
                 run = subprocess.run(args, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                      stdout=log_file, stderr=subprocess.STDOUT, timeout=timeout)
             status = 0 if re.search(rb"^NDX exit 0\r?$", trace.read_bytes(), re.M) else 1
@@ -268,10 +287,13 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
                   "the loaded UCRT differs from the selected file")
     base = modules[image.name.lower()].base
     targets = {slot: check.export_target(modules, *key) for slot, key in check.IMPORTS.items()}
-    proof = check.check_points(points, base)
+    proof = check.check_points(points, base, targets)
     printf = check.check_calls(calls, sites, base, points[0][1].bp, targets)
-    previous_chain = struct.unpack_from("<I", calls[0][1].frame, 300 - 16)[0]
-    check.require(points[-1][1].chain == previous_chain, "main returned with a different exception chain")
+    previous_chain = struct.unpack_from("<I", calls[0][1].frame, check.LOCAL_BYTES - 16)[0]
+    caller_bp, caller_pc = struct.unpack_from("<II", calls[0][1].frame, check.LOCAL_BYTES)
+    check.require((points[-1][1].chain, points[-1][1].bp, points[-1][1].arg0)
+                  == (previous_chain, caller_bp, caller_pc),
+                  "main returned with a different exception chain or caller frame")
     cases = check_runtime({"stdout": output, "stderr": log, "exit_code": status}, pe32=True)
     check.require(all(check.file_hash(m.path) == m.digest for m in modules.values()),
                   "a provider changed during qualification")

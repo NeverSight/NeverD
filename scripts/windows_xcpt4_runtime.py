@@ -21,9 +21,16 @@ PRINTF_RET = 0x462a
 IAT = (0x8000, 0x108)
 # The decoded prologue saves ordinary ESP at EBP-24 after reserving 300 bytes.
 # Include the saved EBP and caller PC in the frame comparison at printf.
-FRAME_BYTES = 300 + 8
+LOCAL_BYTES = 300
+FRAME_BYTES = LOCAL_BYTES + 8
 FORMAT_BYTES = 28  # The longest of the 207 original formats occupies 25 bytes.
 MASK = 0xffffffff
+
+@dataclass(frozen=True)
+class ImportEntry:
+    slot: int
+    return_rva: int
+
 
 # Each stop is the next occurrence in the same execution. The two observations
 # at 0x2247 distinguish the initial capture from the nonlocal return.
@@ -34,12 +41,17 @@ POINTS = (
     ("before_scalar_store", 0x1669), ("scalar_begin", 0x1670),
     ("scalar_wait", 0x1679), ("before_scalar_reset", 0x167a),
     ("after_scalar_reset", 0x1681),
-    ("raise_continue", 0x16f0), ("filter_continue", 0x1703),
+    ("raise_continue", 0x16f0), ("raise_continue_entry", ImportEntry(0x8000, 0x16f6)),
+    ("filter_continue", 0x1703),
     ("continued", 0x16f6), ("raise_handle", 0x176d),
+    ("raise_handle_entry", ImportEntry(0x8000, 0x1773)),
     ("filter_handle", 0x1780), ("handler_enter", 0x1781),
     ("handler_after", 0x1794), ("local_unwind", 0x1ee8),
+    ("local_unwind_entry", ImportEntry(0x8060, 0x1eed)),
     ("local_unwind_after", 0x1eed), ("capture", 0x223c),
+    ("capture_entry", ImportEntry(0x8058, 0x2241)),
     ("initial_return", 0x2247), ("longjmp", 0x225d),
+    ("longjmp_entry", ImportEntry(0x8044, 0x2262)),
     ("nonlocal_return", 0x2247), ("resumed", 0x2264), ("main_return", 0x4585),
 )
 
@@ -99,6 +111,12 @@ class Module:
     base: int
     path: Path
     digest: str
+    pe: PE32
+
+    @classmethod
+    def load(cls, base: int, path: Path) -> Module:
+        data = path.read_bytes()
+        return cls(base, path, hashlib.sha256(data).hexdigest(), PE32(data))
 
 
 def export_target(modules: dict[str, Module], library: str, name: str,
@@ -106,10 +124,8 @@ def export_target(modules: dict[str, Module], library: str, name: str,
     key = (library, name)
     require(library in modules and key not in seen, f"unresolved export {library}!{name}")
     module = modules[library]
-    data = module.path.read_bytes()
-    require(hashlib.sha256(data).hexdigest() == module.digest,
-            f"loaded provider changed: {library}")
-    pe = PE32(data)
+    pe = module.pe
+    data = pe.data
     directory, size = pe.directory(0)
     require(size >= 40, f"missing exports in {library}")
     address = pe.entry(name.encode("ascii"))
@@ -140,6 +156,9 @@ class Stop:
     arg1: int
     arg2: int
     arg3: int
+    enclosing: int | None = None
+    filter: int | None = None
+    handler: int | None = None
 
 
 @dataclass(frozen=True)
@@ -158,13 +177,15 @@ class PrintCall:
     format_bytes: bytes
 
 
-def check_points(points: list[tuple[str, Stop]], base: int) -> dict:
-    require([(name, row.pc - base) for name, row in points] == list(POINTS),
+def check_points(points: list[tuple[str, Stop]], base: int, targets: dict[int, int]) -> dict:
+    expected = [(name, targets[addr.slot] if isinstance(addr, ImportEntry) else base + addr)
+                for name, addr in POINTS]
+    require([(name, row.pc) for name, row in points] == expected,
             "missing, reordered or relocated xcpt4 execution stop")
     q = dict(points)
     first = q["first_call"]
     bp, saved = first.bp, first.saved_sp
-    require(saved == bp - 300 and first.sp == saved - 4 and
+    require(saved == bp - LOCAL_BYTES and first.sp == saved - 4 and
             first.arg0 == base + 0xa000, "invalid initial main frame")
     for name, row in points[:-1]:
         require(row.bp == bp and row.saved_sp == saved, f"lost parent frame at {name}")
@@ -173,6 +194,12 @@ def check_points(points: list[tuple[str, Stop]], base: int) -> dict:
     def check(name: str, **fields: int) -> None:
         for field, value in fields.items():
             require(getattr(q[name], field) == value & MASK, f"{name}: wrong {field}")
+    for index, (name, addr) in enumerate(POINTS):
+        if isinstance(addr, ImportEntry):
+            caller = points[index - 1][1]
+            check(name, sp=caller.sp - 4, arg0=base + addr.return_rva, arg1=caller.arg0,
+                  arg2=caller.arg1, arg3=caller.arg2)
+    check("scalar_wait", enclosing=-1, filter=base + 0x1683, handler=base + 0x1687)
     check("first_return", sp=first.sp, arg0=first.arg0)
     check("finally_call", sp=saved, counter=1)
     check("finally_enter", sp=saved - 4, arg0=base + 0x161c, counter=1)
@@ -207,6 +234,7 @@ def check_points(points: list[tuple[str, Stop]], base: int) -> dict:
 
 def check_calls(events: list[tuple[str, PrintCall]], sites: dict[int, tuple[int, bytes]],
                 base: int, parent: int, targets: dict[int, int]) -> dict:
+    require(set(targets) == set(IMPORTS), "missing authenticated import targets")
     require(len(events) >= 2 and len(events) % 2 == 0, "incomplete printf invocation")
     counts: Counter[int] = Counter()
     for i in range(0, len(events), 2):
@@ -216,7 +244,8 @@ def check_calls(events: list[tuple[str, PrintCall]], sites: dict[int, tuple[int,
                 (before.pc, after.pc) == (base + PRINTF, base + PRINTF_RET),
                 "unmatched printf boundaries")
         rva = before.return_pc - base
-        require(rva in sites and before.bp == parent, "unbound printf caller")
+        require(rva in sites and before.bp == parent and before.sp == parent - LOCAL_BYTES - 8
+                and before.chain == parent - 16, "unbound printf caller")
         fmt, contents = sites[rva]
         require(before.format_pointer == base + fmt and before.format_bytes.startswith(contents),
                 f"live format differs at RVA {rva:#x}")

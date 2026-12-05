@@ -22124,6 +22124,17 @@ the UCRT calling convention. On Windows,
 file and checks all 90 outcomes in order. The x86 source enables 85 cases
 and explicitly skips 29, 58, 61, 87 and 89.
 
+For a checked execution of that same VS2019 no-GS /Od file, run
+`python scripts/check_windows_xcpt4_original.py IMAGE --verify-runtime UCRT_DLL`.
+Use x86 CDB and the x86 UCRT on Windows. On Linux, initialize a WoW64 Wine
+prefix and pass its Wine ELF launcher with `--wine`. The check matches the
+loaded UCRT to the selected file and checks all 90 numbered outcomes from
+the observed process. It compares the main frame and import table at every
+reached main printf call, reads the installed scalar scope at FWAIT and checks
+the actual entries, returns and stack arguments of both raises, local unwind,
+capture and longjmp. `--debug-log FILE` retains the debugger transcript.
+File-only closure, LowIR and MedIR have their own regression tests below.
+
 The public xcpt4 PE32 and PE64 issue tests remain separate required acceptance
 checks; passing these focused tests does not close either issue.
 
