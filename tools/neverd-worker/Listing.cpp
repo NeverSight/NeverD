@@ -7022,9 +7022,11 @@ std::string Listing::nameAt(std::uint64_t address) {
 std::optional<std::uint64_t> Listing::chunkOwner(std::uint64_t address) {
   auto &d = *impl_;
   d.discover();
-  d.build();
   // Discovery can publish an entry absent from the caller's initial lookup.
   // Keep its identity before probing nearby functions for chunk ownership.
+  if (neverd_func_find_by_addr(d.session, address) >= 0)
+    return address;
+  d.build();
   if (d.functionAtEntry(address))
     return address;
   if (const int f = d.functionIndex(address); f >= 0) {
