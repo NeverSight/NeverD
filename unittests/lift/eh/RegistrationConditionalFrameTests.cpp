@@ -916,10 +916,11 @@ TEST(RegistrationCRTFrame, XCPT4PrintfObtainsTheStandardOutputStream) {
       const auto Slot = checkedCRTCallSlot(*Image, Op, Work);
       ASSERT_EQ(Slot, 0x4080fcu);
       EXPECT_EQ(checkedCRTStreamIndex(*Image, Block, Op, *Slot, Work), 1u);
-      std::optional<uint32_t> Stream;
+      std::optional<RegistrationStandardStream> Stream;
       EXPECT_TRUE(hasBindingPreservingCRTArgument(*Image, Block, Op, *Slot,
                                                   Work, &Stream));
-      EXPECT_EQ(Stream, 1u);
+      const RegistrationStandardStream Expected{0x4080fc, 1};
+      EXPECT_EQ(Stream, Expected);
       LowBlock EntryAtCall;
       for (const auto &Boundary : Block.InstructionBoundaries)
         if (Boundary.Address >= Op.Addr)
