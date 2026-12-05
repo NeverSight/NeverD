@@ -248,6 +248,9 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
   Jumps.OpaqueStack = [&](const LowOp &Op, size_t &Work) {
     return PrivateCalls.opaqueStackPop(Op, Work);
   };
+  Jumps.DirectCall = [&](const LowOp &Op, size_t &Work) {
+    return checkedRegistrationDirectCall(Image, Function, Op, Work) != nullptr;
+  };
   bool HasInterlocked = false, HasSleep = false;
   for (const auto &Imported : Image.Imports) {
     const bool Atomic = registration_abi::isCheckedRegistrationInterlockedSlot(
