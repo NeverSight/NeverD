@@ -391,7 +391,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   UnsymbolizedX86Entries.clear();
   RelocatedCandidates.clear();
   std::vector<std::pair<va_t, std::string>> Results;
-  std::set<va_t> VerifiedCandidates;
+  std::vector<va_t> VerifiedCandidates;
 
   if (hasEntryPoint(Img) && Img.isFunctionEntryCandidateAt(Img.Entry)) {
     Entries.insert(Img.Entry);
@@ -1079,9 +1079,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       });
     }
 
+    VerifiedCandidates.reserve(NeedVerify.size());
     for (size_t I : NeedVerify)
       if (Keep[I])
-        VerifiedCandidates.insert(
+        VerifiedCandidates.push_back(
             normalizeCodeAddress(Results[I].first, Img.Arch, Img.Mode));
 
     std::vector<std::pair<va_t, std::string>> Kept;
@@ -1136,7 +1137,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
             continue;
           Starts.insert(Target);
           Entries.insert(Target);
-          VerifiedCandidates.insert(
+          VerifiedCandidates.push_back(
               normalizeCodeAddress(Target, Img.Arch, Img.Mode));
           Results.push_back(
               {Target, (kAutoFuncPrefix + llvm::utohexstr(Target)).str()});
@@ -1252,6 +1253,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                  [&](const auto &R) { return InsideGoFunction(R.first); });
 
   std::sort(Results.begin(), Results.end());
+  llvm::sort(VerifiedCandidates);
   func_detect_detail::checkCancellation(Cancellation);
 
   // A start only a prologue after padding suggested is a function once a
@@ -1272,7 +1274,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
         continue;
       const va_t Normalized = normalizeCodeAddress(Addr, Img.Arch, Img.Mode);
       Dec.resetX86FpuState();
-      if (VerifiedCandidates.count(Normalized) ||
+      if (sorted::contains64(VerifiedCandidates.data(),
+                             VerifiedCandidates.size(), Normalized) ||
           verifyFunctionDecode(Img, Dec, Addr, false, false, Names))
         CodeNamed.push_back(Normalized);
     }
@@ -1284,13 +1287,20 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   // Publish only verified candidates that survived every candidate and
   // overlap filter. A transient decoder hit must never become patch-time
   // function identity after this routine has rejected it.
-  for (const auto &[Addr, Name] : Results) {
-    (void)Name;
-    const va_t Normalized = normalizeCodeAddress(Addr, Img.Arch, Img.Mode);
-    if (RelocationsOnly && RelocationCodeTargets.count(Normalized))
-      RelocatedCandidates.insert(Normalized);
-    else if (VerifiedCandidates.count(Normalized))
-      Img.VerifiedFunctionEntries.insert(Normalized);
+  // Normalizing a mode tag preserves address order, so a single walk of
+  // the sorted proof candidates and the surviving entries can publish them.
+  const auto Addresses = llvm::map_range(Results, [&](const auto &R) {
+    return normalizeCodeAddress(R.first, Img.Arch, Img.Mode);
+  });
+  if (RelocationsOnly) {
+    for (va_t Addr : Addresses)
+      if (RelocationCodeTargets.count(Addr))
+        RelocatedCandidates.insert(Addr);
+  } else {
+    std::set_intersection(VerifiedCandidates.begin(), VerifiedCandidates.end(),
+                          Addresses.begin(), Addresses.end(),
+                          std::inserter(Img.VerifiedFunctionEntries,
+                                        Img.VerifiedFunctionEntries.end()));
   }
   Img.CodeNamedFunctionStarts.insert(CodeNamed.begin(), CodeNamed.end());
 
