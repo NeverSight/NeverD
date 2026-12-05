@@ -240,8 +240,8 @@ The workbench opens with the default desktop:
   icon, Segments, Imports, Exports (an export, or an entry point the loader
   names) and Type libraries theirs, and a list whose rows have no icon of
   their own, such as String references, Cross references, Search results,
-  Bookmarks and Patched bytes, its own icon on each row. In the dark theme,
-  selected Functions rows use a muted blue in the pane and focus-mode sidebar.
+  Bookmarks and Patched bytes, its own icon on each row. Selected Functions
+  rows use the neutral menu highlight in the pane and focus-mode sidebar.
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and

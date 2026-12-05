@@ -724,6 +724,12 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
   if (element == PE_FrameFocusRect && option) {
     if (!(option->state & State_KeyboardFocusChange))
       return;
+    // QTreeView can paint the entire row's outline with only a style object.
+    const QObject *owner = widget ? widget : option->styleObject;
+    if (!Theme::instance().highContrast() &&
+        ((option->state & State_Item) ||
+         qobject_cast<const QAbstractItemView *>(owner)))
+      return;
     DevicePixels device(*painter);
     painter->setRenderHint(QPainter::Antialiasing);
     const qreal width = device.width(config::kWorkbenchStyleFocusFrameWidth);
@@ -790,16 +796,16 @@ void WorkbenchStyle::drawControl(ControlElement element,
       return;
     }
   }
-  // Qt's common style frames a view's current item through the style its
-  // proxy names, and from Qt 6.9 the style sheet's style names itself there
-  // while it has this style draw an item: the frame then meets the sheet's
-  // "outline: none" for views and is dropped.  So this style draws the item
-  // without its focus and frames it itself, where the common style would.
+  // Paint the current item with its selection or hover fill. High-contrast
+  // themes also draw the keyboard focus outline.
   if (const auto *item =
           qstyleoption_cast<const QStyleOptionViewItem *>(option);
       item && element == CE_ItemViewItem && (item->state & State_HasFocus)) {
+    const bool highContrast = Theme::instance().highContrast();
     QStyleOptionViewItem plain(*item);
     plain.state &= ~State_HasFocus;
+    if (!highContrast && !(plain.state & State_Selected))
+      plain.state |= State_MouseOver;
     QProxyStyle::drawControl(element, &plain, painter, widget);
     QStyleOptionFocusRect focus;
     focus.QStyleOption::operator=(*item);
