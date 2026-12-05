@@ -6,17 +6,9 @@ permissions:
   actions: read
 jobs:
   static:
-    name: PE32 registration assertions / ${{ matrix.label }}
+    name: Integrated PE32, loader, AArch64 and MIPS tests on Linux
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - label: stream-null-control
-          revision: 1db1560cfb94e2ee1d4d2cfcf63087ae4bb1cffe
-        - label: stream-null-fixed
-          revision: eaff37a93b3db9ea8cecd7747e27a06002cb9ecc
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -24,7 +16,7 @@ jobs:
       with:
         submodules: false
         persist-credentials: false
-        ref: ${{ matrix.revision }}
+        ref: 05443288fdbc6454f8c83dee34b89cd994d2c87e
     - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
       with:
         python-version: '3.12'
@@ -87,8 +79,8 @@ jobs:
           -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF \
           -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
           "${compiler_args[@]}"
-    - name: Build registration-state and PE32 runtime-memory tests
-      run: python scripts/build.py build-windows-eh --config Release --parallel 4 --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests
+    - name: Build the original regression suites and MIPS integration tests
+      run: python scripts/build.py build-windows-eh --config Release --parallel 4 --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests NeverDNativeBufferTests NeverDFastDecompileTests NeverDSupportThreadTests NeverDAArch64SVEPredicateTests NeverDAAPCS64CallContractTests NeverDMIPSObjectTests NeverDMIPSPipelineTests
       id: build
     - name: Verify registration-state transitions
       run: |
@@ -107,11 +99,26 @@ jobs:
         git rev-parse HEAD | tee evidence/revision.txt
         build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:evidence/runtime-memory.xml
       if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+    - name: Run each original loader, compiler and MIPS suite
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        python - <<'PYTHON'
+        import subprocess
+        from pathlib import Path
+        root = Path("build-windows-eh/bin")
+        failed = []
+        for name in ['NeverDNativeBufferTests', 'NeverDFastDecompileTests', 'NeverDSupportThreadTests', 'NeverDAArch64SVEPredicateTests', 'NeverDAAPCS64CallContractTests', 'NeverDMIPSObjectTests', 'NeverDMIPSPipelineTests']:
+            result = subprocess.run([str(root / name), "--gtest_output=xml:evidence/" + name + ".xml"])
+            if result.returncode:
+                failed.append(name)
+        if failed:
+            raise SystemExit("Failed suites: " + ", ".join(failed))
+        PYTHON
     - name: Save per-case results
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
-        name: pe32-static-${{ matrix.label }}
+        name: integrated-r26-linux
         path: evidence/
         if-no-files-found: error
         retention-days: 14
