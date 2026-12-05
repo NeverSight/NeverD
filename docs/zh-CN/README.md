@@ -18,20 +18,20 @@
 | [贡献指南](CONTRIBUTING.md) | 开发环境、构建配置、工作流、风格与 PR 要求 |
 | [架构](architecture.md) | IR 路径、组件边界、严格提升、支持深度与修改位置 |
 | [源码与原生对象 patch](source-patching.md) | 编译器选择、原生对象、地址绑定、异常、发布事务与已验证配置 |
-| [离线模型安全扫描（英文）](../model-scan.md) | GGUF、分片 Safetensors、配套模板、ONNX 结构与本地基线比对 |
-| [离线 Web 分析（英文）](../web-analysis.md) | C++ 制品、源码、绑定和映射检查，元数据策略、SDK 与当前验证范围 |
-| [JavaScript 基础重写（英文）](../web-source-rewrite-profile.md) | 显式处理步骤、局部替换检查、精确逆变换与受验证凭据约束的本地导出 |
-| [Bun 独立程序配置（英文）](../web-bun-profile.md) | 限定范围的 x64/ARM64 ELF、单架构 Mach-O 和 PE 提取、原始范围与固定测试样本的来源 |
-| [ASAR 提取配置（英文）](../web-asar-profile.md) | 包内与包外捕获关联、完整性状态、成员使用方及原生 Unicode 依赖 |
-| [Electron 证据配置（英文）](../web-electron-profile.md) | 捕获的入口路径、清单与源码范围、窗口和桥接证据及 IPC 通道候选 |
-| [HTML 源码配置（英文）](../web-html-profile.md) | 有界 C++ 脚本清单、捕获的本地引用与原始内联源码锚点 |
-| [MIPS 分析（英文）](../mips.md) | MIPS32/64 ELF 配置、延迟槽、整数 ABI、验证与 TP-Link 固件示例 |
+| [离线模型安全扫描](model-scan.md) | GGUF、分片 Safetensors、配套模板、ONNX 结构与本地基线比对 |
+| [离线 Web 分析](web-analysis.md) | C++ 制品、源码、绑定和映射检查，元数据策略、SDK 与当前验证范围 |
+| [JavaScript 基础重写](web-source-rewrite-profile.md) | 显式处理步骤、局部替换检查、精确逆变换与受验证凭据约束的本地导出 |
+| [Bun 独立程序配置](web-bun-profile.md) | 限定范围的 x64/ARM64 ELF、单架构 Mach-O 和 PE 提取、原始范围与固定测试样本的来源 |
+| [ASAR 提取配置](web-asar-profile.md) | 包内与包外捕获关联、完整性状态、成员使用方及原生 Unicode 依赖 |
+| [Electron 证据配置](web-electron-profile.md) | 捕获的入口路径、清单与源码范围、窗口和桥接证据及 IPC 通道候选 |
+| [HTML 源码配置](web-html-profile.md) | 有界 C++ 脚本清单、捕获的本地引用与原始内联源码锚点 |
+| [MIPS 分析](mips.md) | MIPS32/64 ELF 配置、延迟槽、整数 ABI、验证与 TP-Link 固件示例 |
 | [测试](testing.md) | 测试套件、生成 fixture、Unicorn 往返与增量命令 |
-| [桌面工作台 (英文)](../gui.md) | 经典反汇编器布局、独立工作进程、项目数据库、本地化和 MCP 连接 |
+| [桌面工作台](gui.md) | 经典反汇编器布局、独立工作进程、项目数据库、本地化和 MCP 连接 |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | 项目对话、模型协议、委派分析、可移植记忆与 GUI 聊天插件 |
-| [分析镜像节区（英文）](../analysis-sections.md) | 通过 C ABI、工作进程、CLI 和工作台添加已物化的代码与数据；原生视图和项目持久化 |
-| [库识别（英文）](../library-recognition.md) | 基于证据的 STL、ATL/MFC、COM 和 libc 身份、配置与可恢复的 C 源码折叠 |
-| [桌面验收记录 (英文)](../gui-qualification.md) | 已测量的 GUI 证据、打包边界及尚未完成的平台验收 |
+| [分析镜像节区](analysis-sections.md) | 通过 C ABI、工作进程、CLI 和工作台添加已物化的代码与数据；原生视图和项目持久化 |
+| [库识别](library-recognition.md) | 基于证据的 STL、ATL/MFC、COM 和 libc 身份、配置与可恢复的 C 源码折叠 |
+| [桌面验收记录](gui-qualification.md) | 已测量的 GUI 证据、打包边界及尚未完成的平台验收 |
 | [解释器源码恢复](interpreter-recovery.md) | 实验性 x64 解释器特化、HighC/LLVMC 输出、执行前提、证据与限制; 嵌套循环证明候选; 显式发现预算和版本化 C API; 精确的原生到 LLVM 证明 API |
 | [Windows 异常重建](windows-exception-reconstruction.md) | SEH/C++ 展开支持矩阵、IR 契约、原生 patch 规则与 PE 验证 |
 | [CPU 执行与来宾环境](emulation.md) | 后端选择、来宾环境、原生验证与当前限制 |
@@ -42,13 +42,13 @@
 | [macOS HVF](macos-hvf.md) | 宿主同架构硬件执行、签名权限、打包与验证 |
 | [Windows 驱动模拟](driver-emulation.md) | 有界 x64 WDM/KMDF 生命周期、请求、硬件场景、SEH、PnP 子集、后端选择及限制 |
 | [内存安全扫描](memory-safety.md) | 堆对象生命周期与拷贝越界分析：各格式身份契约、汇/源目录、判定、预算与 JSON 模式 |
-| [进程插件 SDK（英文）](../process-plugin-sdk.md) | 独立 Python 辅助库、协议和独立示例 |
-| [Tools 层（英文）](../tools-layer.md) | 精确插件调用、冻结的使用方步骤和操作记录 |
-| [GUI 进程插件（英文）](../gui-plugins.md) | 管理器、菜单位置、任务结果和进程提供程序协议 |
-| [NPH 进程插件宿主（英文）](../plugin-host.md) | 共享所有权、任务准入、协议和进程生命周期 |
+| [进程插件 SDK](process-plugin-sdk.md) | 独立 Python 辅助库、协议和独立示例 |
+| [Tools 层](tools-layer.md) | 精确插件调用、冻结的使用方步骤和操作记录 |
+| [GUI 进程插件](gui-plugins.md) | 管理器、菜单位置、任务结果和进程提供程序协议 |
+| [NPH 进程插件宿主](plugin-host.md) | 共享所有权、任务准入、协议和进程生命周期 |
 | [原生插件](plugins.md) | 纯 C 描述符 ABI、回调与事件、构建/链接流程、发现顺序及兼容性规则 |
-| [Java 产物恢复](../jvm-recovery.md) | JVM class 文件版本、JAR 版本选择、带类型的 IR 与逐方法 Java 恢复 |
-| [Python 产物恢复](../python-recovery.md) | CPython 版本支持、PyInstaller 组件、原生分析和源码验证 |
+| [Java 产物恢复](jvm-recovery.md) | JVM class 文件版本、JAR 版本选择、带类型的 IR 与逐方法 Java 恢复 |
+| [Python 产物恢复](python-recovery.md) | CPython 版本支持、PyInstaller 组件、原生分析和源码验证 |
 | [Python 插件](python-plugins.md) | 插件编写、会话与事件 API、隔离、测试及发布 |
 | [移动端总览](mobile.md) | Android 与 iOS 支持范围、输入输出格式、快速开始及各平台指南入口 |
 | [Android Java 代码恢复](android.md) | 支持 APK（含多 DEX）、DEX、smali → Java；CLI 参数、JSON 报告、验证与恢复限制 |
@@ -59,4 +59,4 @@
 | 本地化文档 | 使用上方语言链接打开各语言的文档索引和项目概览 |
 | [加壳可执行文件的脱壳](unpack.md) | 通过观察有界来宾进程恢复加壳的 PE32+ 镜像：入口规则、重建的镜像、识别与限制 |
 
-- [显式运行时模块与持久执行（英文）](../runtime-modules.md)
+- [显式运行时模块与持久执行](runtime-modules.md)

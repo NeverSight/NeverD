@@ -18,20 +18,20 @@
 | [貢献ガイド](CONTRIBUTING.md) | 開発環境、ビルドプロファイル、ワークフロー、スタイル、PR 要件 |
 | [アーキテクチャ](architecture.md) | IR 経路、コンポーネント境界、strict lifting、サポート深度、変更箇所 |
 | [ソースとネイティブオブジェクトのパッチ](source-patching.md) | コンパイラ選択、ネイティブオブジェクト、束縛、例外、公開処理と検証済みプロファイル |
-| [オフラインモデルセキュリティスキャン（英語）](../model-scan.md) | GGUF、分割 Safetensors、付属テンプレート、ONNX 構造、ローカル基準モデルとの比較 |
-| [オフライン Web 解析（英語）](../web-analysis.md) | C++ による成果物・ソース・バインディング・マップの検査、メタデータ方針、SDK と現在の検証範囲 |
-| [JavaScript の基本書き換え（英語）](../web-source-rewrite-profile.md) | 明示的なパス、局所置換の検証、厳密な逆変換、検証記録に結び付いたローカル出力 |
-| [Bun 単体実行ファイルのプロファイル（英語）](../web-bun-profile.md) | 範囲を限定した x64/ARM64 の ELF、単一アーキテクチャ Mach-O、PE 抽出、元の範囲と固定テスト素材の出所 |
-| [ASAR 抽出プロファイル（英語）](../web-asar-profile.md) | 格納済み・外部ファイルの取得対応、整合性状態、メンバーの利用側とネイティブ Unicode 依存関係 |
-| [Electron 証拠プロファイル（英語）](../web-electron-profile.md) | 取得した入口パス、マニフェストとソースの範囲、ウィンドウ・ブリッジの証拠と IPC チャネル候補 |
-| [HTML ソースプロファイル（英語）](../web-html-profile.md) | 有界な C++ スクリプト一覧、取得したローカル参照と元のインラインソース位置 |
-| [MIPS 解析（英語）](../mips.md) | MIPS32/64 ELF プロファイル、遅延スロット、整数 ABI、検証、TP-Link ファームウェアの例 |
+| [オフラインモデルセキュリティスキャン](model-scan.md) | GGUF、分割 Safetensors、付属テンプレート、ONNX 構造、ローカル基準モデルとの比較 |
+| [オフライン Web 解析](web-analysis.md) | C++ による成果物・ソース・バインディング・マップの検査、メタデータ方針、SDK と現在の検証範囲 |
+| [JavaScript の基本書き換え](web-source-rewrite-profile.md) | 明示的なパス、局所置換の検証、厳密な逆変換、検証記録に結び付いたローカル出力 |
+| [Bun 単体実行ファイルのプロファイル](web-bun-profile.md) | 範囲を限定した x64/ARM64 の ELF、単一アーキテクチャ Mach-O、PE 抽出、元の範囲と固定テスト素材の出所 |
+| [ASAR 抽出プロファイル](web-asar-profile.md) | 格納済み・外部ファイルの取得対応、整合性状態、メンバーの利用側とネイティブ Unicode 依存関係 |
+| [Electron 証拠プロファイル](web-electron-profile.md) | 取得した入口パス、マニフェストとソースの範囲、ウィンドウ・ブリッジの証拠と IPC チャネル候補 |
+| [HTML ソースプロファイル](web-html-profile.md) | 有界な C++ スクリプト一覧、取得したローカル参照と元のインラインソース位置 |
+| [MIPS 解析](mips.md) | MIPS32/64 ELF プロファイル、遅延スロット、整数 ABI、検証、TP-Link ファームウェアの例 |
 | [テスト](testing.md) | テストスイート、生成 fixture、Unicorn ラウンドトリップ、増分コマンド |
-| [デスクトップワークベンチ (英語)](../gui.md) | 従来の逆アセンブラ風レイアウト、独立ワーカー、プロジェクトデータベース、多言語対応、MCP 接続 |
+| [デスクトップワークベンチ](gui.md) | 従来の逆アセンブラ風レイアウト、独立ワーカー、プロジェクトデータベース、多言語対応、MCP 接続 |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | プロジェクト会話、モデルプロトコル、解析の委任、移植可能なメモリと GUI チャットプラグイン |
-| [解析イメージのセクション（英語）](../analysis-sections.md) | C ABI、ワーカー、CLI、ワークベンチによるコードとデータの追加、ネイティブ表示とプロジェクトへの保存 |
-| [ライブラリ認識（英語）](../library-recognition.md) | 証拠に基づく STL、ATL/MFC、COM、libc の識別、プロファイル、元に戻せる C コードの折りたたみ |
-| [デスクトップ検証記録 (英語)](../gui-qualification.md) | GUI の実測証拠、パッケージの境界、残るプラットフォーム検証 |
+| [解析イメージのセクション](analysis-sections.md) | C ABI、ワーカー、CLI、ワークベンチによるコードとデータの追加、ネイティブ表示とプロジェクトへの保存 |
+| [ライブラリ認識](library-recognition.md) | 証拠に基づく STL、ATL/MFC、COM、libc の識別、プロファイル、元に戻せる C コードの折りたたみ |
+| [デスクトップ検証記録](gui-qualification.md) | GUI の実測証拠、パッケージの境界、残るプラットフォーム検証 |
 | [インタープリターのソース復元](interpreter-recovery.md) | 実験的な x64 インタープリター特化、HighC/LLVMC 出力、実行前提、証拠と制限; 入れ子ループの証明候補; 明示的な探索予算とバージョン付き C API; 正確なネイティブから LLVM への証明 API |
 | [Windows 例外再構築](windows-exception-reconstruction.md) | SEH/C++ サポート表、IR 契約、ネイティブ patch 規則、PE 検証 |
 | [CPU 実行とゲスト環境](emulation.md) | バックエンドの選択、ゲスト環境、ネイティブ検証、現在の制限 |
@@ -42,13 +42,13 @@
 | [macOS HVF](macos-hvf.md) | ホストと同じ ISA のハードウェア実行、署名権限、パッケージと検証 |
 | [Windows ドライバーエミュレーション](driver-emulation.md) | 有界 x64 WDM/KMDF ライフサイクル、要求、ハードウェアシナリオ、SEH、PnP サブセット、バックエンド選択と制限 |
 | [メモリ安全性スキャン](memory-safety.md) | ヒープ寿命とコピー越境解析：形式ごとの識別契約、シンク／ソースカタログ、判定、予算、JSON スキーマ |
-| [プロセスプラグイン SDK（英語）](../process-plugin-sdk.md) | 独立した Python ヘルパー、プロトコルとサンプル |
-| [Tools 層（英語）](../tools-layer.md) | 厳密なプラグイン呼び出し、固定された利用側ステップと操作記録 |
-| [GUI プロセスプラグイン（英語）](../gui-plugins.md) | マネージャー、メニュー配置、タスク結果とプロセスプロトコル |
-| [NPH プロセスプラグインホスト（英語）](../plugin-host.md) | 共有の所有権、タスク受付、プロトコルとプロセスの寿命 |
+| [プロセスプラグイン SDK](process-plugin-sdk.md) | 独立した Python ヘルパー、プロトコルとサンプル |
+| [Tools 層](tools-layer.md) | 厳密なプラグイン呼び出し、固定された利用側ステップと操作記録 |
+| [GUI プロセスプラグイン](gui-plugins.md) | マネージャー、メニュー配置、タスク結果とプロセスプロトコル |
+| [NPH プロセスプラグインホスト](plugin-host.md) | 共有の所有権、タスク受付、プロトコルとプロセスの寿命 |
 | [ネイティブプラグイン](plugins.md) | 純粋 C descriptor ABI、callback と event、build/link workflow、discovery、互換性規則 |
-| [Java 成果物の復元](../jvm-recovery.md) | JVM クラスファイルのバージョン、JAR 内の選択、型付き IR、メソッド単位の Java 復元 |
-| [Python 成果物の復元](../python-recovery.md) | CPython のバージョン別対応状況、PyInstaller の構成要素、ネイティブ解析、ソースの検証 |
+| [Java 成果物の復元](jvm-recovery.md) | JVM クラスファイルのバージョン、JAR 内の選択、型付き IR、メソッド単位の Java 復元 |
+| [Python 成果物の復元](python-recovery.md) | CPython のバージョン別対応状況、PyInstaller の構成要素、ネイティブ解析、ソースの検証 |
 | [Python プラグイン](python-plugins.md) | プラグイン作成、セッション／イベント API、分離、テスト、公開 |
 | [モバイル対応の概要](mobile.md) | Android / iOS の入力、ソース出力、CLI の流れと制限 |
 | [Android の Java 復元](android.md) | APK（multidex）・DEX・smali ファイル／ディレクトリ → Java。CLI 手順、実行環境、オプション、JSON レポート、エラー処理、検証の限界 |
@@ -59,4 +59,4 @@
 | 各言語のドキュメント | 上部の言語リンクから各言語の索引とプロジェクト概要を開けます |
 | [パックされた実行ファイルのアンパック](unpack.md) | 有界なゲストプロセスの観測によるパックされた PE32+ イメージの復元：エントリの規則、再構築されたイメージ、識別、制限 |
 
-- [明示的な実行時モジュールと永続実行（英語）](../runtime-modules.md)
+- [明示的な実行時モジュールと永続実行](runtime-modules.md)

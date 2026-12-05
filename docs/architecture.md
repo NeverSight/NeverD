@@ -20670,15 +20670,23 @@ consecutive limbs together and combines pairs of masks into parity and carry
 rows. Only the nonempty signed powers of two appear in the result. At a tight
 work limit, a single surviving AND can spend the remaining search on its
 carrier and retain a fully derived improvement under the same mask.
-For different scalar weights on one carrier, a common scale can expose a
-single signed field. The surviving scale may be the greatest common divisor
-of coefficients even when none has that magnitude. Each binary digit of a
+Different scalar weights on one carrier can reduce to a common magnitude
+with a separate sign at each bit. The magnitude can be the greatest common
+divisor even when it appears in no input coefficient. Each binary digit of a
 weight enters its own count plane. A coefficient close to a power of two can
-use that power minus its missing units when this visits fewer rows. The low
-plane determines mask membership. The higher planes check whether every
-column has coefficient zero or the same signed unit, modulo the remaining
-observable width at that position. This includes high mask bits annihilated
-by an even scale.
+use that power minus its missing units when this visits fewer rows. Parity
+determines membership in the result mask. The second plane distinguishes a
+positive unit from a negative one, and every remaining observable plane must
+agree at that position. An even multiplier can make the highest bits of a
+count unobservable. When both signs occur, the simplifier flips the negative
+bits of the carrier, keeps the selected positions and subtracts the negative
+mask before scaling.
+A bounded search can then simplify the carrier itself and reapply the same
+field to a derived result. Literal masks over a constant left shift can share
+the unshifted carrier. Their constant contribution retains any forced low
+bits. The variable masks move right by the shift amount and their coefficients
+gain the matching power of two. The independent checker tracks the source-bit
+offset through literal views and rejects combinations with different offsets.
 For a wide balanced result, the checker can read both expressions and prove
 equality over every bit of the carrier, including masks applied after a
 constant left shift. For equal magnitudes and for mixed weights with a

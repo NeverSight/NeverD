@@ -64,9 +64,9 @@ Die übrigen Ziele haben jeweils eine eigene Anleitung:
 
 | Ziel | Umfang | Anleitung |
 |------|--------|-----------|
-| **MIPS** ELF | Disassemblierung, CFG-Rekonstruktion, C- und LLVM-Ausgabe. Zugelassene Funktionen lassen sich zu verschiebbarem ELF neu kompilieren, und `neverd patch --relink` baut ausführbare Dateien mit fester Adresse, PIEs und Shared Libraries neu auf. | [MIPS (Englisch)](../mips.md) |
-| **RISC-V** ELF | Experimentell. Little-Endian-RV32 (ILP32, ILP32D) und -RV64 (LP64, LP64D) mit den Erweiterungen M, A, C und ausgewählten Zba-, Zbb-, Zbs-, Zbkb-, Zcb-, Zicond-, Zicntr-, Zihpm- und Zicsr-Funktionen. | [RISC-V und PowerPC (Englisch)](../riscv-powerpc.md) |
-| **PowerPC** ELF | Experimentell. PPC32 System V und PPC64 ELFv1 / ELFv2, Big- und Little-Endian: eine skalare Ganzzahl-Teilmenge, POWER10-Präfixinstruktionen und ein Teil von VMX. | [RISC-V und PowerPC (Englisch)](../riscv-powerpc.md) |
+| **MIPS** ELF | Disassemblierung, CFG-Rekonstruktion, C- und LLVM-Ausgabe. Zugelassene Funktionen lassen sich zu verschiebbarem ELF neu kompilieren, und `neverd patch --relink` baut ausführbare Dateien mit fester Adresse, PIEs und Shared Libraries neu auf. | [MIPS](mips.md) |
+| **RISC-V** ELF | Experimentell. Little-Endian-RV32 (ILP32, ILP32D) und -RV64 (LP64, LP64D) mit den Erweiterungen M, A, C und ausgewählten Zba-, Zbb-, Zbs-, Zbkb-, Zcb-, Zicond-, Zicntr-, Zihpm- und Zicsr-Funktionen. | [RISC-V und PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | Experimentell. PPC32 System V und PPC64 ELFv1 / ELFv2, Big- und Little-Endian: eine skalare Ganzzahl-Teilmenge, POWER10-Präfixinstruktionen und ein Teil von VMX. | [RISC-V und PowerPC](riscv-powerpc.md) |
 | **EVM** | Alle 150 bis Fusaka vergebenen Opcodes → LLVM `i256`, C23 `_BitInt(256)` und Solidity. | [EVM](evm.md) |
 | **Solana SBF** | ELF-Programme v0–v4 → LLVM, portables C11 und sicheres Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | Experimentelles `neverd mobile`: APK, DEX und smali → Java; IPA, `.app` und Mach-O → C, Objective-C und Swift; JSON-Berichte. | [Überblick](mobile.md), [Android](android.md), [iOS](ios.md) |
@@ -141,7 +141,7 @@ cmake --build build
 
 **Voraussetzungen:** CMake ≥ 3.20 · Ninja · ein C++20-Compiler · Git-Submodule (einschließlich LLVM-Fork und Capstone)
 
-Die erste Konfiguration baut den LLVM-Fork lokal, was oft 30–60 Minuten dauert; spätere Builds sind inkrementell. Die Presets in `CMakePresets.json` heißen `release`, `relwithdebinfo` und `debug`. Um den LLVM-Build zu überspringen, verwenden Sie ein [vorkompiliertes LLVM-Paket (Englisch)](../prebuilt-llvm.md) mit `-DNEVERD_LLVM_PREBUILT=ON`.
+Die erste Konfiguration baut den LLVM-Fork lokal, was oft 30–60 Minuten dauert; spätere Builds sind inkrementell. Die Presets in `CMakePresets.json` heißen `release`, `relwithdebinfo` und `debug`. Um den LLVM-Build zu überspringen, verwenden Sie ein [vorkompiliertes LLVM-Paket](prebuilt-llvm.md) mit `-DNEVERD_LLVM_PREBUILT=ON`.
 
 | Ausgabe | Beschreibung |
 |---------|--------------|
@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## Desktop-Arbeitsumgebung
 
-Die optionale [Desktop-Arbeitsumgebung (Englisch)](../gui.md) folgt Layout und Tastenkürzeln klassischer interaktiver Disassembler und bietet Ansichten für Disassembly, Graph, Pseudocode, IR, Hex und Listen, ein Theme im Stil von Visual Studio Code, 11 Oberflächensprachen und `.nddb`-Projektdatenbanken. Die Analyse läuft in einem separaten Worker-Prozess ohne Qt-Abhängigkeit, sodass reine CLI-Builds unabhängig von Qt bleiben. Der [Validierungsnachweis (Englisch)](../gui-qualification.md) listet die unterstützten Workflows und die vor einem Release noch nötigen Plattformprüfungen auf.
+Die optionale [Desktop-Arbeitsumgebung](gui.md) folgt Layout und Tastenkürzeln klassischer interaktiver Disassembler und bietet Ansichten für Disassembly, Graph, Pseudocode, IR, Hex und Listen, ein Theme im Stil von Visual Studio Code, 11 Oberflächensprachen und `.nddb`-Projektdatenbanken. Die Analyse läuft in einem separaten Worker-Prozess ohne Qt-Abhängigkeit, sodass reine CLI-Builds unabhängig von Qt bleiben. Der [Validierungsnachweis](gui-qualification.md) listet die unterstützten Workflows und die vor einem Release noch nötigen Plattformprüfungen auf.
 
 <!-- i18n-section: cli -->
 
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | Über LLVM IR und den Optimierer |
 | `decompile --devirtualize` | `.c` + optionales JSON | Experimentelle x64-Interpreter-Rekonstruktion; erfordert `--func`; siehe [Vertrag und Beispiele](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Schneller Pseudocode zum Lesen; nicht rekompilierbar |
-| `java` | Java / JVM-IR / Bytecode / JSON | [Class-Dateien und Multi-Release-JARs (Englisch)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / native Komponenten | [Rekonstruktion von CPython- und PyInstaller-Artefakten (Englisch)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Quelltextrekonstruktion für Lua, LuaJIT und Luau (Englisch)](../lua-recovery.md) |
+| `java` | Java / JVM-IR / Bytecode / JSON | [Class-Dateien und Multi-Release-JARs](jvm-recovery.md) |
+| `python` | `.py` / JSON / native Komponenten | [Rekonstruktion von CPython- und PyInstaller-Artefakten](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Quelltextrekonstruktion für Lua, LuaJIT und Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Experimentell: [Android](android.md), [iOS](ios.md) |
 | `patch` | Binärdatei | Maschinencode umschreiben |
 
@@ -250,8 +250,8 @@ Eine Angabe, die den verifizierten Metadaten der Binärdatei widerspricht, läss
 | `funcs` | Gefundene Funktionen |
 | `disasm` | Disassembliert eine Funktion per Name oder Adresse mit `--func`; mit `--instruction` und einer Hexadezimaladresse lässt sich ihre rekonstruierte LowIR untersuchen |
 | `sym-explore` | Begrenzte Pfadexploration der nativen LowIR (`--func`; JSON-Ausgabe) |
-| `scan --gguf` | [Lokale Modelle prüfen, Tensoren vergleichen und einen separaten GGUF-Neuaufbau verifizieren (Englisch)](../model-scan.md) |
-| `scan` | [Objektlebensdauer, Initialisierung, Grenzen und Formatstrings prüfen (JSON, Englisch)](../memory-safety-scan.md) |
+| `scan --gguf` | [Lokale Modelle prüfen, Tensoren vergleichen und einen separaten GGUF-Neuaufbau verifizieren](model-scan.md) |
+| `scan` | [Objektlebensdauer, Initialisierung, Grenzen und Formatstrings prüfen (JSON)](memory-safety-scan.md) |
 | `hex` | Hexdump an einer Adresse |
 | `cfg` / `callgraph` | CFG / Aufrufgraph (JSON; optional DOT oder SVG) |
 | `xrefs` | Querverweise |
@@ -265,7 +265,7 @@ Eine Angabe, die den verifizierten Metadaten der Binärdatei widerspricht, läss
 | `export` | Ergebnisse exportieren |
 | `plugins` | Plugins auflisten oder ausführen |
 
-Die meisten Analysebefehle akzeptieren `--json`. `sigs --auto` wählt den mitgelieferten Signatursatz, der zu Format, Architektur und Bitbreite passt (siehe [Signaturauswahl (Englisch)](../signature-selection.md)). Große geparste Bibliotheken werden im Cache-Verzeichnis des Benutzers zwischengespeichert; `NEVERD_SIGNATURE_CACHE` benennt ein anderes Verzeichnis, und `off` deaktiviert den Cache.
+Die meisten Analysebefehle akzeptieren `--json`. `sigs --auto` wählt den mitgelieferten Signatursatz, der zu Format, Architektur und Bitbreite passt (siehe [Signaturauswahl](signature-selection.md)). Große geparste Bibliotheken werden im Cache-Verzeichnis des Benutzers zwischengespeichert; `NEVERD_SIGNATURE_CACHE` benennt ein anderes Verzeichnis, und `off` deaktiviert den Cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 

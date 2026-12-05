@@ -116,6 +116,9 @@ constexpr bool intrinsicHasDiscardableStateRead(Intrinsic Id, uint8_t NumInputs,
 /// instruction has side effects or no C name of its own.
 constexpr bool intrinsicReadsSystemRegister(Intrinsic Id) {
   switch (Id) {
+  case Intrinsic::RISCVSwapMachineCounter:
+  case Intrinsic::RISCVSetMachineCounter:
+  case Intrinsic::RISCVClearMachineCounter:
   case Intrinsic::RISCVSwapMISA:
   case Intrinsic::RISCVSetMISA:
   case Intrinsic::RISCVClearMISA:

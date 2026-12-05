@@ -1,3 +1,5 @@
+**Languages**: [English](runtime-modules.md) | [简体中文](zh-CN/runtime-modules.md) | [繁體中文](zh-TW/runtime-modules.md) | [日本語](ja/runtime-modules.md) | [한국어](ko/runtime-modules.md) | [Français](fr/runtime-modules.md) | [Deutsch](de/runtime-modules.md) | [Español](es/runtime-modules.md) | [Italiano](it/runtime-modules.md) | [Русский](ru/runtime-modules.md) | [العربية](ar/runtime-modules.md)
+
 # Explicit binary modules and debug information
 
 `NeverDModules` owns a format-independent catalogue of caller-supplied binary
@@ -495,7 +497,7 @@ boundary/allocator without any emulation archive; the separate
 `NeverDExecutionSDKDisabledTests` links the real feature-disabled SDK and
 exercises every execution export, source lifetime and the public allocator.
 The disabled CLI tests check startup diagnostics for requested environment kinds. See the complete
-[feature-disabled build instructions](testing.md#explicit-module-inputs).
+[feature-disabled build instructions](testing.md#runtime-module-resources-and-persistent-buffers).
 
 ## Interactive execution CLI
 

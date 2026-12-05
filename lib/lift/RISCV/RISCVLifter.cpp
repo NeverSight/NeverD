@@ -488,28 +488,36 @@ bool liftSystem(State &S, Arch A, const RISCVProfile &P, uint32_t W) {
     return true;
   const unsigned CSR = W >> opcode::CSRShift;
   if (R1 != 0 || !(F & opcode::CSRSetClearBit)) {
-    if (CSR != MISARegister || !P.hasZicsr())
+    const bool MISA = CSR == MISARegister;
+    if (!P.hasZicsr() || (!MISA && !machineCounter(CSR, A)))
       return false;
     Intrinsic Update;
     switch (F & ~opcode::CSRImmediateBit) {
     case opcode::CSRSwap:
-      Update = Rd ? Intrinsic::RISCVSwapMISA : Intrinsic::RISCVWriteMISA;
+      if (MISA)
+        Update = Rd ? Intrinsic::RISCVSwapMISA : Intrinsic::RISCVWriteMISA;
+      else
+        Update = Rd ? Intrinsic::RISCVSwapMachineCounter
+                    : Intrinsic::RISCVWriteMachineCounter;
       break;
     case opcode::CSRSet:
-      Update = Intrinsic::RISCVSetMISA;
+      Update =
+          MISA ? Intrinsic::RISCVSetMISA : Intrinsic::RISCVSetMachineCounter;
       break;
     case opcode::CSRClear:
-      Update = Intrinsic::RISCVClearMISA;
+      Update = MISA ? Intrinsic::RISCVClearMISA
+                    : Intrinsic::RISCVClearMachineCounter;
       break;
     default:
       return false;
     }
     NdVar Out = Rd ? S.reg(Rd) : NdVar{};
-    if (!Rd && Update != Intrinsic::RISCVWriteMISA)
+    if (!Rd && (F & ~opcode::CSRImmediateBit) != opcode::CSRSwap)
       Out = S.makeTemp(S.Width);
     const auto Source = (F & opcode::CSRImmediateBit) ? S.imm(R1) : S.read(R1);
-    S.emitIntrinsic(Update, Out,
-                    {Source, NdVar::scalar(S.Addr % sizeof(uint32_t), 1)});
+    const NdVar Selector = MISA ? NdVar::scalar(S.Addr % sizeof(uint32_t), 1)
+                                : NdVar::scalar(CSR, sizeof(uint16_t));
+    S.emitIntrinsic(Update, Out, {Source, Selector});
     return true;
   }
   Intrinsic Id;
@@ -615,12 +623,21 @@ LLVM_ATTRIBUTE_NOINLINE bool integer(State &S, Arch A, const RISCVProfile &P,
     return true;
   }
 
+  return false;
+}
+
+// These major opcodes cover both base arithmetic and the integer extension
+// forms below. They do not require physical branch or memory classification.
+LLVM_ATTRIBUTE_NOINLINE bool integerArithmetic(State &S, const RISCVProfile &P,
+                                               uint32_t W) {
+  const unsigned Op = W & opcode::MajorMask, Rd = W >> 7 & 31, F = W >> 12 & 7;
+  const unsigned F7 = W >> 25;
   const bool Imm = Op == opcode::OpImm || Op == opcode::OpImm32;
   const bool Word = Op == opcode::OpImm32 || Op == opcode::Op32;
-  if (!Imm && Op != opcode::Op && Op != opcode::Op32)
-    return false;
   if (Word && S.Width != 8)
     return false;
+  NdVar X = S.read(W >> 15 & 31);
+  NdVar Y = S.read(W >> 20 & 31);
   if (F7 && (P.Zbb || P.Zbkb) &&
       basicBitManipulation(S, P, W, Imm, Word, Rd, X, Y))
     return true;
@@ -628,7 +645,8 @@ LLVM_ATTRIBUTE_NOINLINE bool integer(State &S, Arch A, const RISCVProfile &P,
     return true;
   const unsigned Bytes = Word ? 4 : S.Width;
   X = S.resize(X, Bytes);
-  Y = Imm ? S.resize(S.imm(Immediate), Bytes) : S.resize(Y, Bytes);
+  Y = Imm ? S.resize(S.imm(SignExtend64<12>(W >> 20)), Bytes)
+          : S.resize(Y, Bytes);
   if (!Imm && F7 == 1) {
     if (!(P.Multiply || (P.Zmmul && F < 4)) || (Word && F > 0 && F < 4))
       return false;
@@ -670,9 +688,17 @@ LLVM_ATTRIBUTE_NOINLINE bool integer(State &S, Arch A, const RISCVProfile &P,
 }
 
 bool liftWord(State &S, Arch A, const RISCVProfile &P, uint32_t W) {
-  if ((W & opcode::MajorMask) == opcode::System)
+  switch (W & opcode::MajorMask) {
+  case opcode::System:
     return liftSystem(S, A, P, W);
-  return integer(S, A, P, W);
+  case opcode::OpImm:
+  case opcode::OpImm32:
+  case opcode::Op:
+  case opcode::Op32:
+    return integerArithmetic(S, P, W);
+  default:
+    return integer(S, A, P, W);
+  }
 }
 } // namespace
 

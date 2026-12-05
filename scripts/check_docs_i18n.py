@@ -63,6 +63,14 @@ ARCHITECTURE_CAPABILITY_TOKENS = {
 }
 GUIDE_STEMS = ("evm", "sbf", "android", "ios")
 MACOS_GUIDE_STEMS = ("macos-hvf", "darwin-emulation")
+CONDENSED_GUIDE_STEMS = (
+    "mips", "riscv-powerpc", "jvm-recovery", "prebuilt-llvm", "signature-selection",
+    "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
+    "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "analysis-sections",
+    "library-recognition", "web-source-rewrite-profile", "web-asar-profile",
+    "web-electron-profile", "web-html-profile", "web-bun-profile", "web-analysis",
+    "runtime-modules", "gui",
+)
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
     r'NEVERD_EMULATION_DOC_GUIDE\(\s*"([^\"]+)"\s*\)',
@@ -722,6 +730,363 @@ UNPACK_REQUIRED_TOKENS = (
     "windows-pe64-v1",
     "NeverDUnpackExecutionTests",
 )
+# Condensed guides translate long English reference guides and evidence
+# ledgers. They are checked against that English page instead of an i18n-source
+# revision: commands and identifiers must come from it unchanged, and the
+# translations must agree with each other. The index files below must link the
+# local page.
+CONDENSED_GUIDE_INDEX_FILES = {
+    "mips": ("README.md", "project.md"),
+    "riscv-powerpc": ("project.md",),
+    "jvm-recovery": ("README.md", "project.md"),
+    "prebuilt-llvm": ("project.md",),
+    "signature-selection": ("project.md",),
+    "process-plugin-sdk": ("README.md",),
+    "lua-recovery": ("project.md",),
+    "python-recovery": ("README.md", "project.md"),
+    "model-scan": ("README.md", "project.md"),
+    "memory-safety-scan": ("project.md",),
+    "gui-qualification": ("README.md",),
+    "gui-plugins": ("README.md",),
+    "plugin-host": ("README.md",),
+    "tools-layer": ("README.md",),
+    "analysis-sections": ("README.md",),
+    "library-recognition": ("README.md",),
+    "web-source-rewrite-profile": ("README.md",),
+    "web-asar-profile": ("README.md",),
+    "web-electron-profile": ("README.md",),
+    "web-html-profile": ("README.md",),
+    "web-bun-profile": ("README.md",),
+    "web-analysis": ("README.md",),
+    "runtime-modules": ("README.md",),
+    "gui": ("README.md", "project.md"),
+}
+CONDENSED_GUIDE_CODE_TOKENS = {
+    "mips": (
+        "neverd patch --relink", "EF_MIPS_ABI2", ".MIPS.abiflags", "R_MIPS16_PC16_S1",
+        "-save-temps=obj", "addPassesToEmitBinaryRewrite", '"emitRelocs": true',
+        '"gcSections": true', "KEEP()", '"../objects/unit.o"(.text.calc)',
+        "*(.text.calc)", "PT_LOAD", "PF_X", "ET_DYN", "DF_1_PIE",
+        "ld.lld -r -o calc.o calc.bc", '"linuxPageSize": 65536', "getconf PAGESIZE",
+        "getauxval(AT_PAGESZ)", "NdOpEmulator::setMIPSReservationModel",
+        "MIPSSystemContext", "MIPSSystemContext::Historical", "MIPSCP0Platform",
+        "MIPSCachePlatform", "MIPSMSA.def", "MIPSMSAFloat.def", "MIPS32R6_GENERIC",
+        "I6400", "EF_MIPS_FP64", "LUXC1", "BPOSGE32C", "-DLLVM_TARGETS_TO_BUILD=Mips",
+        "neverd patch app --relink=build.json --linker-path=/path/to/ld.lld "
+        "--mode=section -o app.section",
+        "neverd patch app --relink=build.json --linker-path=/path/to/ld.lld "
+        "--mode=inplace -o app.inplace",
+        "python3 scripts/build.py build-mips --target NeverDMIPSTests "
+        "NeverDMIPSIntegerTests NeverDMIPSFlowTests NeverDMIPSSDKTests "
+        "NeverDMIPSPipelineTests neverd --parallel 4",
+        "ctest --test-dir build-mips --build-config Release -L '^NeverDMIPS.*Tests$' "
+        "--output-on-failure --parallel 4",
+    ),
+    "riscv-powerpc": (
+        "Tag_RISCV_arch", "fa0", "fa7", "a0", "a7", "zicond1p0", "+zicond",
+        "czero.eqz", "czero.nez", "hpmcounter3", "hpmcounter31", "hpmcounter3h",
+        "hpmcounter31h", "setRISCVCounterReader", "setRISCVHPMReader",
+        "setRISCVMachineCSRReader", "setRISCVMachineIDReader", "setRISCVMISA",
+        "mcycle", "minstret", "mcycleh", "minstreth",
+        "R_RISCV_JUMP_SLOT", "R_PPC_JMP_SLOT", "DT_PPC_GOT", "DT_PPC64_OPD",
+        "DT_PPC64_OPDSZ", "R_PPC64_JMP_SLOT", "R_PPC64_TOCSAVE", "st_other", ".opd",
+        "--emit-relocs", "isel", "mtctr", "lui", "addi", "getPowerPCVSCRSat",
+        "vminub", "vaddubs", "vsububs", "vsubuhs", "vsubuws", "__ashldi3", "__ashrdi3",
+        "__lshrdi3", "slw", "srw",
+        "mullw", "mullwo", "mulldo", "mulhw", "mulhwu", "mfocrf", "mtocrf", "lhbrx",
+        "ldbrx", "paddi", "pstd", "-mabi=elfv1", "-mabi=elfv2",
+        "python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests "
+        "NeverDELFIntegerSemanticTests --parallel 4",
+        "-L '^NeverDELFInteger(Target|Semantic)Tests$' --output-on-failure --parallel 4",
+        "python3 unittests/lift/elf-integer/roundtrip.py", "ppc_products.py",
+        "wide_shifts.py", "bit_operations.py", "conditional_branches.py",
+        "counter_vmx.py", "hpm_counters.py", "extended_scalar.py", "riscv_plt.py",
+        "ppc64_elfv1.py", "ppc64_elfv1_plt.py", "ppc32_plt.py", "ppc64_elfv2.py",
+        "--qemu-dir /usr/bin", "--builtins", "--machine-csrs", "--misa-writes",
+        "--spike /path/to/spike", "--elfv1-ld /path/to/powerpc64-linux-gnu-ld",
+    ),
+    "jvm-recovery": (
+        "neverd java", "language-recovery-v1", "--enable-preview", "--dependency",
+        "Multi-Release", "META-INF/versions/11/", "reconstructed_source",
+        "extracted_source", "disassembly_only", "partial_reconstruction",
+        "budget_exceeded", "neverd_jvm_recover_json_v1(path, options_json, stop, context)",
+        "neverd_free_string", "jvm_recover", "max_member_bytes", "max_expanded_bytes",
+        "max_method_work",
+        "max_job_items", "unittests/jvm/fixtures", "qualify.py", "qualify_behavior.py",
+    ),
+    "prebuilt-llvm": (
+        "-DNEVERD_LLVM_PREBUILT=ON", "neverd-llvm-v23.0.0-r25",
+        "cmake/NeverDLLVMPrebuilt.cmake", "NEVERD_LLVM_PREBUILT_CACHE_DIR",
+        "NEVERD_LLVM_PREBUILT_SHA256", "BUILDINFO.txt", ".sha256", "use_prebuilt_llvm",
+        "overwrite_existing_assets", "scripts/audit_prebuilt_llvm_release.py",
+        "neverd-llvm-macos-arm64.tar.xz", "neverd-llvm-linux-x86_64.tar.xz",
+        "neverd-llvm-windows-x64.zip", "gh workflow run neverd-release.yml",
+        "-f release_tag=neverd-llvm-v23.0.0-r26",
+    ),
+    "signature-selection": (
+        "neverd sigs INPUT --auto --sig-base signatures", "SignatureDB", "--sig-file",
+        "--sig-dir", ".pat", ".npat", "loader/ImageProfile", "sigs/SignatureScopes.def",
+        "vs<year>", "libc.so.6", "vermagic", "MH_KEXT_BUNDLE", "neverd info INPUT --json",
+        "target_profile", "signature_selection", "NeverDSignatureTests", "PT_INTERP",
+        "NeverDSessionSignatureProfileTests",
+    ),
+    "process-plugin-sdk": (
+        "pluginsdk/gui/neverd_gui_plugin.py", "neverd.gui-plugin.v1", "hello", "start", "result",
+        "run(handler)", "Task", "PYTHONPATH", "NeverDProcessPluginSDK",
+        "pluginsdk/gui/examples/workbench-explorer", "pluginsdk/common/examples/host-observer",
+        "pluginsdk/common/examples/tool-roundtrip",
+        "python -m unittest discover -s pluginsdk/gui/tests -v",
+    ),
+    "lua-recovery": (
+        "neverd lua", "luau-0.659", "luajit-1.0", "luajit-1.1", "language-recovery-v1",
+        "extracted_source", "reconstructed_source", "partial_reconstruction", "--json", "size_t",
+        "lua_Number", "-O0", "-t1", "unittests/lua/fixtures",
+        "unittests/lua/LuaRecoveryTests.cpp", "tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp",
+        "python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH",
+        "python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4",
+        "ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure",
+        "python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd",
+    ),
+    "python-recovery": (
+        "neverd python", "language-recovery-v1", "--profile=cpython-3.10", "missing_member",
+        "PyInit_", "renpy", ".marshal", ".pyc", ".rpyc", "components", "functions",
+        "stored_offset", "stored_file_offset", "data_file_offset", "original_line", "source_line",
+        "opcode_pc", "cache_units", "exception_regions", "reconstructed_source",
+        "extracted_source", "disassembly_only", "available", "metadata_only", "source_base64",
+        "unittests/python/fixtures",
+        "python unittests/python/qualify.py --neverd /path/to/neverd", "--check-producer",
+        "--bundles", "python unittests/python/qualify311.py", "fixtures/releases.json",
+        "python3 unittests/python/qualify_releases.py /path/to/python EXACT_VERSION --cli /path/to/neverd",
+    ),
+    "model-scan": (
+        "neverd scan --gguf", "neverd.model-scan.v1", "--model-text", "--model-offset=32",
+        "--model-limit=32", "--scale-bytes=1048576", "--compare-bytes=67108864",
+        "--baseline ./trusted-local-copy", "--rebuild-gguf=NEWFILE", "template_policy", "keep",
+        "remove", "replace", "tokenizer.chat_template", "template_key", "template_text",
+        "--gap-bytes", "--onnx-external-data", "snapshot_id", "graph_scope", "graph_offset",
+        "coverage_gaps", "tensor_payload_bytes_read", "present-unverified",
+        "neverd_model_scan_json_v1", "neverd_model_rebuild_gguf_json_v1", "neverd_free_string",
+        "model_scan", "model_rebuild_gguf",
+    ),
+    "memory-safety-scan": (
+        "neverd scan program -o scan.json", "--analyzer=audit", "--analyzer=hunt",
+        "--max-paths=32", "libneverd.dylib", "neverd scan binary --data-ptr",
+        "neverd.data-ptr-scan", "-o file", "code_references", "incomplete_functions",
+        "data_pointers", "functions_scanned", "neverd_session_data_ptr_scan_json",
+        "Session.scan_data_pointers()", "neverd.memory-safety-scan", "schema_version",
+        "findings[].observations", "completed", "disabled", "canceled", "unsupported",
+        "budget_exhausted", "failed", "coverage_complete", "UNSAFE", "UNKNOWN", "SAFE",
+        "analyzers.audit.direct_read_initialization", "outside_or_unresolved",
+        "analyzers.audit.indexed_read_output", "unresolved-memory-translation",
+        "python3 unittests/safety/fixtures/elf-profiles/build.py --clang clang --lld ld.lld --ppc64-ld powerpc64le-linux-gnu-ld",
+        "malloc", "neverd_session_scan_json(session, NULL)", "neverd_scan_options", "struct_size",
+        "NEVERD_SCAN_AUDIT", "NEVERD_SCAN_HUNT", "neverd_safety_options", "neverd_free_string",
+        'Session.scan(analyzer="both")',
+    ),
+    "gui-qualification": (
+        ".nddb", "ls",
+    ),
+    "gui-plugins": (
+        "neverd.gui-plugin.v1", "neverd.gui-ui.v1", "--process-plugin",
+        "plugin.<plugin-id>:<action-id>", "protocol:1", '{type:"hello",protocol:1}',
+        "start.context", "task_id,action,context,parameters,output_dir",
+        "queued → starting → running → succeeded/failed", "image_addition", "context_menu:true",
+        "{title,path,sha256}", "python -m unittest discover -s pluginsdk/gui/tests -v",
+        "ctest --test-dir build-gui -R '^NeverDGuiPlugins$' --output-on-failure",
+    ),
+    "plugin-host": (
+        "neverd_plugin_host", "neverd_plugin_protocol", "include/neverd/plugin",
+        "analysis.<query-name>@1", "project.context@1", "type:host", "type:host_reply",
+        "services.call", "events.subscribe", "active:false", "--allow-project-writes",
+        "neverd-plugin-results",
+        "neverd-plugin-host tools <plugin.json> <tools.json> --output <new-directory>",
+        "cmake -S lib/plugin -B build-plugin-host -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON",
+        "neverd-plugin-host list E:/plugins/workbench-explorer/plugin-developer.json",
+        "neverd-plugin-host plugins E:/plugins/catalog.json import E:/plugins/workbench-explorer/plugin.json",
+    ),
+    "tools-layer": (
+        "neverd_tools", "neverd-plugin-host tools",
+        "ToolRegistry::add({toolId, actionToken, continuationOf}, error)", "call_conflict",
+        "outcome_unknown", "event:ready", "event:operation", "receipt.json", "command_reply",
+        "ProcessActions::shutdown(done)", "NeverDToolsWorker",
+        "python scripts/build.py build-nph --target neverd-plugin-host neverd-tools-tests neverd-tools-process-tests --parallel 4",
+        "neverd-plugin-host tools plugin.json tools.json --output <new-directory>",
+        "--allow-project-writes",
+        "python pluginsdk/common/examples/tool-roundtrip/prepare.py E:/plugins/tool-roundtrip",
+    ),
+    "analysis-sections": (
+        "include/neverd/sdk/NeverDCAPISession.h", "neverd_analysis_sections_import_json()",
+        'schema: "neverd.analysis-sections.v1"', "materialized_sz", "file_sz: 0",
+        "analysis_section_remove", "metadata.analysis_sections_supported",
+        "Session::addAnalysisSection()", "budget_exceeded",
+        "<input>.neverd/analysis-sections.json", "section.json", "NeverDWorkerAnalysisSections",
+        "int neverd_analysis_section_remove(neverd_session_t session, const char *name);",
+        "neverd_analysis_section_add(Session, Description, Code, sizeof(Code))",
+        "neverd analysis-sections original.sys --add section.json --data restored.bin --json",
+        "ctest --test-dir build -R '^NeverDAnalysisSectionsCLI$' --output-on-failure",
+    ),
+    "library-recognition": (
+        "signatures/features", "signatures/features/COVERAGE.md", "schema_version:1",
+        "neverd_resolve_addr", "neverd_ir_view_json", "library_regions",
+        "NeverDLibraryRecognitionTests", "NeverDSessionCAPITests",
+        "neverd funcs input.exe --auto --sig-base signatures --json",
+        "--sig-file signatures/features/rules/msvc-14.44.35207-x64-release-stl.json",
+    ),
+    "web-source-rewrite-profile": (
+        "javascript-primitive-rewrite-v1", "source_rewrite_analyze", "source_rewrite_records",
+        "source_rewrite_export", "export_receipt",
+        "neverd web rewrite <root> <source-type> <pass> [artifact-index]",
+        "neverd web bun-rewrite-export <binary> <module-index> <source-type> <pass> <preview-receipt> <output-dir>",
+        "original.js", "candidate.js", "receipt.json",
+    ),
+    "web-asar-profile": (
+        "asar-pickle-json-v1", "icu-77.1-nfc-casefold-portable-v1", "8 + headerSize",
+        "verified_bytes", "extraction_status:partial", "neverd_web_asar_extract_json",
+        "neverd_web_asar_records_json", "web_asar_extract", "web_asar_records",
+        "NEVERD_ENABLE_WEB_ASAR=ON", "neverd web asar ./app.asar",
+        "neverd web asar-native ./app.asar 0 - 2",
+    ),
+    "web-electron-profile": (
+        "electron-40-package-entry-candidates-v1", "electron-static-boundaries-v1",
+        "javascript-module-origin-candidates-v2", "electron-scoped-channel-candidates-v1",
+        "electron-captured-entry-candidates-v1",
+        "javascript-captured-portable-path-candidates-v1",
+        "framework_evidence: caller_selected_profile",
+        "neverd_web_electron_manifest_analyze_json", "neverd_web_electron_source_analyze_json",
+        "neverd_web_electron_source_records_json", "neverd_web_electron_ipc_analyze_json",
+        "neverd_web_electron_ipc_records_json", "neverd_web_electron_entries_analyze_json",
+        "neverd_web_electron_entry_records_json", "web_electron_ipc_analyze",
+        "web_electron_ipc_records", "web_electron_entries_analyze", "web_electron_entry_records",
+        "metadata-only-v1", "analysis_status: partial", "runtime_targets_verified: false",
+        "caller_selected_manifest_and_sources", "html_analysis: not_analyzed",
+        "neverd web electron-manifest ./captured-app 2",
+        "neverd web asar-entries ./app.asar 0 - 1 0:commonjs 2:commonjs",
+    ),
+    "web-html-profile": (
+        "html-utf8-script-candidates-v1", "html-inline-module-file-candidates-v2",
+        "import-map-url-evidence-v1",
+        "neverd_web_html_analyze_json(session, revision, artifact_id)",
+        "neverd_web_html_records_json(session, revision, html_id, kind, offset, limit)",
+        "web_html_analyze", "web_html_records", "html_import_map_timing_unverified",
+        "html_import_map_origin_unverified", "module_url_candidate_id",
+        "module_url_identity: capture_context_url_candidate", "link_status: partial",
+        "runtime_base_verified: false", "admitted-relative-file-v1", "metadata-only-v1",
+        "source_modules_analyze", "source_module_records", "neverd web html ./captured-app 2",
+        "neverd web asar-html-modules ./app.asar 0 - 1 0",
+    ),
+    "web-bun-profile": (
+        "bun-1.4.2-serialized-source-map-v1", "bun-71d0d439-prelinked-linux-x64-elf-v1",
+        "bun-71d0d439-prelinked-<target>-v1", "bun-1.4.2-linux-x64-elf-v1",
+        "bun-1.4.2-linux-arm64-elf-v1", "bun-1.4.2-macos-x64-macho-v1",
+        "bun-1.4.2-macos-arm64-macho-v1", "bun-1.4.2-windows-x64-pe-v1",
+        "bun-1.4.2-windows-arm64-pe-v1", "neverd_web_bun_extract_json",
+        "neverd_web_bun_records_json", "web_bun_extract", "web_bun_records",
+        "neverd_web_bun_export_json(session, revision, extraction_id, output_directory)",
+        "producer_version_verified:false", "bun_unsupported_graph_flags",
+        "bun_source_map_zstd_unavailable",
+        "mapping_scope: anchor_only_intervening_boundaries_unknown", "provenance_verified:false",
+        "verified_same_parser_tree", "neverd web bun FILE",
+        "neverd web bun-export FILE NEW_DIRECTORY", "neverd web bun-map FILE MODULE_INDEX",
+        "--gtest_filter='WebBun.*'", "--gtest_filter='WebSDK.Bun*'",
+        "--gtest_filter='WebBunSourceMap.*'",
+    ),
+    "web-analysis": (
+        "neverd web inspect ./input-directory", "neverd web source ./bundle.js script",
+        "neverd web rewrite ./bundle.js script boolean_branches",
+        "neverd web bundles ./webpack-bundle.js script",
+        "neverd web anchor ./bundle.js script 0 16", "neverd web map ./bundle.js.map",
+        "ctest --test-dir build-release/unittests/web --output-on-failure", "metadata-only-v1",
+        "bun-export", "rewrite-export", "bun-rewrite-export", "NeverDCAPIWeb.h",
+        "neverd_web_session_t", "neverd_free_string()", "neverd_web_capabilities_json()",
+        "schema_version: 1", "source_analyze", "source_map_analyze", "javascript-source-view-v1",
+        "locally_reviewed: true", "reviewed_ranges", "untrusted_target_source",
+        "javascript-source-navigation-v1", "runtime_target: not_proven",
+        "runtime_call_graph: not_analyzed", "byte_identity", "unicode_boundary_conversion",
+        "containing_compressed_frame", "encoded_member_not_located", "native_open",
+        "neverd_session_destroy", "windows-ntfs-handle-v1", "javascript-primitive-values-v1",
+        "javascript-conservative-effects-v1", "authorizes_source_rewrites: false",
+        "javascript-module-evidence-v1", "admitted-relative-file-v1",
+        "exact_admitted_file_candidate", "runtime_target_verified: false",
+        "html-inline-module-file-candidates-v2", "webpack5-basic-loader-v1", "source_map_lookup",
+        "caller_assertion", "provenance_verified: false", "NEVERD_ENABLE_WEB_ANALYSIS",
+        "NEVERD_ENABLE_WEB_JAVASCRIPT", "NEVERD_ENABLE_WEB_ASAR",
+    ),
+    "runtime-modules": (
+        "neverd modules inspect /path/to/modules.json",
+        "neverd modules validate /path/to/modules.json",
+        "neverd modules lookup /path/to/modules.json --module=kernel --symbol=KdDebuggerDataBlock",
+        "neverd execution E:\\lab\\execution.json --modules=E:\\lab\\modules.json",
+        "NeverDCAPIModules.h", "NeverDCAPIExecution.h", "neverd_module_set_t",
+        "neverd_module_set_create_v1", "neverd_module_set_from_file", "neverd_module_set_",
+        "neverd_free_string", "neverd_execution_options_v1", "neverd_execution_command_json",
+        "neverd_execution_", "prepareEager()", "lookupSymbol(id, name)",
+        "reviseUnprepared(id, image, optionalDebug)", "moduleOptionsFromFile(path)",
+        "attachDebug(id, input)", "materialize(batch, builder)", "adopt(batch, validator)",
+        "supply(token, batch, builder)", "supply(token, bindings)", "debug_loaded",
+        "debug_identity_verified", "UnmappedCandidate", "BackendHooks::ResourcePause",
+        "ExecutionExitKind::ResourcePause", "ExecutionSession::acknowledgeResourcePause()",
+        "ExecutionEnvironment::prepareExecution", "ExecutionEnvironment::prepareCPUEntry",
+        "AddressSpace::prepareMappings", "ModuleExport::Forwarded", "ExecutionBudget::create()",
+        "createWithTimePolicy(..., ExecutionTimePolicy::ActiveWork)",
+        "ExecutionRun::invoke(GuestInvocationRequest)", "executionRunOptionsFromJSON",
+        "executionSupplyFromJSON", "guestInvocationFromJSON", "NEVERD_ENABLE_CPU_EMULATION=ON",
+        "NEVERD_ENABLE_DRIVER_EMULATION=OFF", "NeverDModuleTests", "NeverDModuleCAPITests",
+        "NeverDExecutionRunTests", "NeverDExecutionRunJSONTests", "NeverDExecutionCAPITests",
+        "NeverDExecutionCAPIDisabledTests", "NeverDExecutionSDKDisabledTests",
+        "schema_version: 1", "ok: true", "ok: false", "active_work", "absolute_deadline", "win64",
+        "sysv_amd64", "aapcs64", "awaiting_resource", "result.state", "--modules", "r/w/x/u",
+        "bytes_hex", '{"id":"quit-1","op":"quit"}', '"kind": "buffer"',
+        '"time_policy": "active_work"',
+    ),
+    "gui": (
+        "NEVERD_BUILD_GUI=ON",
+        "cmake -S . -B build -DNEVERD_BUILD_GUI=ON -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform",
+        "python3 scripts/build.py build --target neverd neverd-qt",
+        "cmake -S tools/neverd-qt -B build-gui -G Ninja",
+        "-DNEVERD_ENGINE_LIBRARY=/path/to/libneverd.so", "python3 scripts/build.py build-gui",
+        "ctest --test-dir build-gui --output-on-failure", "neverd-worker", "libneverd",
+        "neverd-qt", "neverd-agent-qt", "neverd-agent", "bin/neverd-qt.app",
+        "bin/neverd-agent-qt.app", "NeverD.app", "NeverD Agent.app",
+        "build-gui/bin/neverd-qt FILE", "NEVERD_ENGINE_LIBRARY", "NEVERD_ENGINE_IMPLIB",
+        "NEVERD_BUILD_WORKER=ON", "tools/neverd-worker", "AU: idle", "AU: loading",
+        "AU: finding functions", "AU: indexing references", "AU: analysis finished", "retn",
+        "[rbp+var_30]", "neverd decompile --language=rust", "--llvm-opt=O2",
+        "--llvm-control-flow=true", "--symbolic-simplify", "neverd export --format ir --func",
+        "strref [text]", "main+0x10", "libraries.json", "neverd://",
+        "neverd:///<input>/<resource>?rva=0x1240&view=pseudocode", "ida://",
+        "neverd-qt --list-instances", "neverd-qt neverd://…", "--link URL",
+        "neverd-qt --register-link-handler",
+        "scripts/compare_gui_with_ida.py --ida <installation>",
+        "ELF64 for x86-64 (Shared object) [elf]", "Portable executable for AMD64 (PE) [pe]",
+        "Binary file", "load.json", "--loader binary --processor aarch64 --load-base 0x80000",
+        "--load-offset", "--load-size", "--load-entry", "--platform", "neverd identify <input>",
+        "_NT_ALT_SYMBOL_PATH", "_NT_SYMBOL_PATH", "--symbol-path", "--download-symbols",
+        ".gnu_debuglink", "--no-dwarf", "--map-unchecked", "--no-symtab",
+        "--pdb <file> --pdb-unverified", "ls.neverd/", "project.json", "annotations.json",
+        "renames.json", "functions.json", "items.json", "operands.json", "code.json",
+        "types.json", "bookmarks.json", "debug.json", ".gitignore", ".gitattributes",
+        "neverd setup-git", "neverd merge-project", "neverd annotate", "function-edits",
+        "ls.nddb", "NDDB", "neverd function-edits <input>",
+        "neverd rename <input> --addr <address> --to <name>",
+        "neverd items <input> --data <address> --size 4", "local/render-ahead",
+        "local/listing-facts", "vcall", "vslot", "int log(const char *format, ...);",
+        "neverd info binary --json", "neverd funcs binary --json", "neverd strings binary --json",
+        "neverd disasm binary --func=main --json", "neverd decompile binary --func=main --json",
+        "neverd xrefs binary --addr=0xADDRESS --json", "functions.args",
+        "neverd @functions.args binary", "neverd-mcp",
+        "neverd-mcp --file /absolute/path/to/binary",
+        "neverd-mcp --attach /absolute/path/to/credentials.json",
+        "cmake --install build-gui --prefix dist", "--startup-benchmark",
+        "python3 tools/neverd-qt/package_macos.py --build-dir build-gui",
+        "--qt-dir /path/to/Qt/6.12.0/macos --output dist/NeverD.app", "patches.json",
+        "neverd patch-bytes program --address 0x401000 --kind nop",
+        "neverd patch-bytes program --address 0x401000 --kind nop --apply",
+        "neverd patch-bytes program --address 0x401000 --revert",
+        "neverd patch-bytes program --export -o program.patched", "preview_byte_patch",
+        "apply_byte_patch", "revert_byte_patch", "byte_patches", "save_byte_patches",
+        "load_byte_patches", "assemble", "export_byte_patches",
+    ),
+}
 ENGLISH_DOCS = (
     Path("README.md"),
     Path("CONTRIBUTING.md"),
@@ -783,6 +1148,9 @@ MARKDOWN_DOCS = ENGLISH_DOCS + LOCALIZED_DOCS + (
     Path("docs/source-patching-details.md"),
     Path("docs/driver-scheduling.md"),
     *(Path(f"docs/{locale}/driver-scheduling.md") for locale in LOCALES),
+    *(Path(f"docs/{stem}.md") for stem in CONDENSED_GUIDE_STEMS),
+    *(Path(f"docs/{locale}/{stem}.md")
+      for locale in LOCALES for stem in CONDENSED_GUIDE_STEMS),
     *(Path(f"docs/{stem}.md") for stem in EMULATION_GUIDE_STEMS),
     *(Path(f"docs/{locale}/{stem}.md")
       for locale in LOCALES for stem in EMULATION_GUIDE_STEMS),
@@ -2231,6 +2599,42 @@ def validate_links(
                 )
 
 
+def validate_localized_sibling_links(
+    paths: tuple[Path, ...], errors: list[str], view: RepositoryView
+) -> None:
+    """Keep a translation on translated pages whenever a translated page exists.
+
+    A link without a fragment from docs/<locale>/ to an English page must point
+    at docs/<locale>/ once that page has been localized. Links with a fragment
+    keep naming the English page, whose headings they address, and so do links
+    to the page's own English counterpart.
+    """
+    for relative_path in paths:
+        parts = relative_path.parts
+        if len(parts) != 3 or parts[0] != "docs" or parts[1] not in LOCALES:
+            continue
+        locale = parts[1]
+        for raw_target in LINK_RE.findall(view.read_text(relative_path)):
+            target = link_target(raw_target)
+            path_text, separator, _ = target.partition("#")
+            if separator or not path_text.endswith(".md") or "://" in path_text:
+                continue
+            resolved = Path(
+                posixpath.normpath(
+                    posixpath.join(relative_path.parent.as_posix(), unquote(path_text))
+                )
+            )
+            if resolved.parent != Path("docs") or resolved.name == relative_path.name:
+                continue
+            sibling = Path("docs") / locale / resolved.name
+            if view.exists(sibling):
+                report(
+                    errors,
+                    f"{display_path(relative_path)}: link {target} leaves the "
+                    f"translation although {display_path(sibling)} exists",
+                )
+
+
 def validate_markdown_structure(
     paths: tuple[Path, ...], errors: list[str], view: RepositoryView
 ) -> None:
@@ -3116,6 +3520,89 @@ def validate_macos_guides(errors: list[str], view: RepositoryView) -> None:
                 report(errors, f"{index}: missing local Mac guide link: {stem}.md")
 
 
+def condensed_guide_code(text: str) -> tuple[Counter[str], str]:
+    """Return a guide's inline code spans and the text of its fenced blocks."""
+    spans = Counter(re.findall(r"`([^`\n]+)`", without_markdown_fences(text)))
+    blocks = "\n".join(body for _, body in markdown_fenced_blocks(text))
+    return spans, blocks
+
+
+CONDENSED_GUIDE_SIGNATURE_PARTS = ("headings", "anchors", "tables", "examples", "code spans")
+
+
+def condensed_guide_signature(text: str) -> tuple[object, ...]:
+    """Describe a guide's shape, commands and identifiers without its prose."""
+    visible = without_markdown_fences(text)
+    spans, _ = condensed_guide_code(text)
+    return (
+        tuple(len(level) for level in re.findall(r"^(#{1,6})\s", visible, re.MULTILINE)),
+        tuple(EXPLICIT_ANCHOR_RE.findall(visible)),
+        tuple(tuple(table) for table in readme_table_signature(text)),
+        tuple((info, body.strip()) for info, body in markdown_fenced_blocks(text)),
+        tuple(sorted(spans.items())),
+    )
+
+
+def is_contiguous_excerpt(sample: str, original: str) -> bool:
+    """Whether a sample is the original, or an unaltered run of its adjacent lines."""
+    lines = sample.strip().splitlines()
+    source = original.strip().splitlines()
+    return bool(lines) and any(
+        source[start : start + len(lines)] == lines
+        for start in range(len(source) - len(lines) + 1)
+    )
+
+
+def validate_condensed_guides(errors: list[str], view: RepositoryView) -> None:
+    """Keep each condensed guide reachable, exact and consistent.
+
+    A translation condenses its English guide. It may show a contiguous excerpt
+    of an English example, but it may not alter one, invent a command or
+    identifier, drop a required one, or differ in shape from its siblings.
+    """
+    for stem in CONDENSED_GUIDE_STEMS:
+        source = Path(f"docs/{stem}.md")
+        english = view.read_text(source)
+        english_words = set(english.split())
+        english_blocks = markdown_fenced_blocks(english)
+        validate_language_selector(source, stem, None, errors, view)
+        signatures: dict[Path, tuple[object, ...]] = {}
+        for locale in LOCALES:
+            path = Path(f"docs/{locale}/{stem}.md")
+            text = view.read_text(path)
+            validate_language_selector(path, stem, locale, errors, view)
+            note = "\n".join(line for line in text.splitlines() if line.startswith(">"))
+            if f"../{stem}.md" not in LINK_RE.findall(note):
+                report(errors, f"{path}: the opening note must link the English guide "
+                       f"../{stem}.md")
+            spans, blocks = condensed_guide_code(text)
+            for token in CONDENSED_GUIDE_CODE_TOKENS[stem]:
+                if token not in spans and token not in blocks:
+                    report(errors, f"{path}: missing required code token {token!r}")
+            for info, body in markdown_fenced_blocks(text):
+                if not any(info == original_info and is_contiguous_excerpt(body, original)
+                           for original_info, original in english_blocks):
+                    report(errors, f"{path}: executable example differs from {source}: "
+                           f"{(body.strip().splitlines() or [''])[0]!r}")
+            for span in sorted(spans):
+                if span not in english and not all(
+                        word in english_words for word in span.split()):
+                    report(errors, f"{path}: code span is not in {source}: {span!r}")
+            signatures[path] = condensed_guide_signature(text)
+            for filename in CONDENSED_GUIDE_INDEX_FILES[stem]:
+                index = Path(f"docs/{locale}/{filename}")
+                if f"{stem}.md" not in readme_urls(view.read_text(index)):
+                    report(errors, f"{index}: missing local {stem} guide link")
+        reference = Counter(signatures.values()).most_common(1)[0][0]
+        for path, signature in signatures.items():
+            differing = [name for name, actual, expected
+                         in zip(CONDENSED_GUIDE_SIGNATURE_PARTS, signature, reference)
+                         if actual != expected]
+            if differing:
+                report(errors, f"{path}: {', '.join(differing)} differ from the other "
+                       "translations of the guide")
+
+
 def validate_emulation_overview(errors: list[str], view: RepositoryView) -> None:
     """Keep relocated contracts reviewed and reachable in every language."""
     stem = "emulation"
@@ -3205,6 +3692,7 @@ def validate_matrix(errors: list[str], view: RepositoryView) -> None:
     validate_synced_guide_examples(errors, view)
     validate_source_patch_guides(errors, view)
     validate_macos_guides(errors, view)
+    validate_condensed_guides(errors, view)
     validate_driver_documents(errors, view)
     validate_architecture_semantics(errors, view)
     validate_sbf_evidence(errors, view)
@@ -3489,6 +3977,7 @@ def main() -> int:
     validate_matrix(errors, view)
     existing_docs = tuple(path for path in MARKDOWN_DOCS if view.exists(path))
     validate_links(existing_docs, errors, view)
+    validate_localized_sibling_links(existing_docs, errors, view)
     validate_markdown_structure(existing_docs, errors, view)
 
     if errors:

@@ -64,9 +64,9 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 
 | ターゲット | 対象範囲 | ガイド |
 |------------|----------|--------|
-| **MIPS** ELF | 逆アセンブル、CFG の復元、C と LLVM の出力に対応します。受け入れ基準を満たした関数は再配置可能 ELF に再コンパイルでき、`neverd patch --relink` で固定アドレスの実行ファイル、PIE、共有ライブラリを再構築できます。 | [MIPS（英語）](../mips.md) |
-| **RISC-V** ELF | 実験的。リトルエンディアンの RV32（ILP32、ILP32D）と RV64（LP64、LP64D）に対応し、M、A、C 拡張と、Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm、Zicsr の一部の機能を扱います。 | [RISC-V と PowerPC（英語）](../riscv-powerpc.md) |
-| **PowerPC** ELF | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、POWER10 のプレフィックス付き命令、VMX の一部に対応します。 | [RISC-V と PowerPC（英語）](../riscv-powerpc.md) |
+| **MIPS** ELF | 逆アセンブル、CFG の復元、C と LLVM の出力に対応します。受け入れ基準を満たした関数は再配置可能 ELF に再コンパイルでき、`neverd patch --relink` で固定アドレスの実行ファイル、PIE、共有ライブラリを再構築できます。 | [MIPS](mips.md) |
+| **RISC-V** ELF | 実験的。リトルエンディアンの RV32（ILP32、ILP32D）と RV64（LP64、LP64D）に対応し、M、A、C 拡張と、Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm、Zicsr の一部の機能を扱います。 | [RISC-V と PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、POWER10 のプレフィックス付き命令、VMX の一部に対応します。 | [RISC-V と PowerPC](riscv-powerpc.md) |
 | **EVM** | Fusaka までに割り当てられた全 150 オペコード → LLVM `i256`、C23 `_BitInt(256)`、Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0〜v4 の ELF プログラム → LLVM、ポータブルな C11、安全な Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 実験的な `neverd mobile`。APK・DEX・smali → Java、IPA・`.app`・Mach-O → C・Objective-C・Swift、JSON レポート。 | [概要](mobile.md)、[Android](android.md)、[iOS](ios.md) |
@@ -141,7 +141,7 @@ cmake --build build
 
 **必要なもの：** CMake ≥ 3.20 · Ninja · C++20 コンパイラ · Git サブモジュール（LLVM フォークと Capstone を含む）
 
-最初の configure ではローカルで LLVM フォークをビルドするため、30〜60 分かかることがよくあります。以降のビルドは増分ビルドです。`CMakePresets.json` のプリセットは `release`、`relwithdebinfo`、`debug` です。LLVM のビルドを省くには、[ビルド済み LLVM パッケージ（英語）](../prebuilt-llvm.md)を `-DNEVERD_LLVM_PREBUILT=ON` と組み合わせて使います。
+最初の configure ではローカルで LLVM フォークをビルドするため、30〜60 分かかることがよくあります。以降のビルドは増分ビルドです。`CMakePresets.json` のプリセットは `release`、`relwithdebinfo`、`debug` です。LLVM のビルドを省くには、[ビルド済み LLVM パッケージ](prebuilt-llvm.md)を `-DNEVERD_LLVM_PREBUILT=ON` と組み合わせて使います。
 
 | 成果物 | 説明 |
 |--------|------|
@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## デスクトップワークベンチ
 
-オプションの[デスクトップワークベンチ（英語）](../gui.md)は、定番のインタラクティブ逆アセンブラのレイアウトとショートカットを踏襲し、逆アセンブル、グラフ、擬似コード、IR、16 進、リストの各ビュー、Visual Studio Code 風のテーマ、11 の UI 言語、`.nddb` プロジェクトデータベースを備えています。解析は Qt に依存しない別プロセスのワーカーで実行されるため、CLI のみのビルドに Qt は不要です。[検証記録（英語）](../gui-qualification.md)には、サポート対象のワークフローと、リリース前に必要なプラットフォーム検証をまとめています。
+オプションの[デスクトップワークベンチ](gui.md)は、定番のインタラクティブ逆アセンブラのレイアウトとショートカットを踏襲し、逆アセンブル、グラフ、擬似コード、IR、16 進、リストの各ビュー、Visual Studio Code 風のテーマ、11 の UI 言語、`.nddb` プロジェクトデータベースを備えています。解析は Qt に依存しない別プロセスのワーカーで実行されるため、CLI のみのビルドに Qt は不要です。[検証記録](gui-qualification.md)には、サポート対象のワークフローと、リリース前に必要なプラットフォーム検証をまとめています。
 
 <!-- i18n-section: cli -->
 
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | LLVM IR とオプティマイザー経由 |
 | `decompile --devirtualize` | `.c` + 任意の JSON | 実験的な x64 インタープリター復元。`--func` が必要。[仕様と例](interpreter-recovery.md)を参照 |
 | `fast-decompile` | `.c` | 読解用の高速な擬似コード。再コンパイル不可 |
-| `java` | Java / JVM IR / バイトコード / JSON | [クラスファイルとマルチリリース JAR（英語）](../jvm-recovery.md) |
-| `python` | `.py` / JSON / ネイティブコンポーネント | [CPython と PyInstaller 成果物の復元（英語）](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT、Luau のソース復元（英語）](../lua-recovery.md) |
+| `java` | Java / JVM IR / バイトコード / JSON | [クラスファイルとマルチリリース JAR](jvm-recovery.md) |
+| `python` | `.py` / JSON / ネイティブコンポーネント | [CPython と PyInstaller 成果物の復元](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT、Luau のソース復元](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 実験的：[Android](android.md)、[iOS](ios.md) |
 | `patch` | バイナリ | 機械語を書き換え |
 
@@ -250,8 +250,8 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `funcs` | 検出された関数 |
 | `disasm` | `--func` で名前またはアドレスを指定して関数を逆アセンブル。`--instruction` と 16 進アドレスを加えると、復元された LowIR を確認できる |
 | `sym-explore` | 範囲を制限したネイティブ LowIR のパス探索（`--func`、JSON 出力） |
-| `scan --gguf` | [ローカルモデルの検査、テンソルの比較、別途再構築した GGUF の検証（英語）](../model-scan.md) |
-| `scan` | [オブジェクトの生存期間、初期化、境界、書式文字列の検査（JSON、英語）](../memory-safety-scan.md) |
+| `scan --gguf` | [ローカルモデルの検査、テンソルの比較、別途再構築した GGUF の検証](model-scan.md) |
+| `scan` | [オブジェクトの生存期間、初期化、境界、書式文字列の検査（JSON）](memory-safety-scan.md) |
 | `hex` | 指定アドレスの 16 進ダンプ |
 | `cfg` / `callgraph` | CFG / コールグラフ（JSON、DOT または SVG も可） |
 | `xrefs` | 相互参照 |
@@ -265,7 +265,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 結果のエクスポート |
 | `plugins` | プラグインの一覧表示と実行 |
 
-ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択（英語）](../signature-selection.md)を参照）。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。
+ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択](signature-selection.md)を参照）。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。
 
 <!-- i18n-section: sdk-and-plugins -->
 

@@ -18,20 +18,20 @@
 | [기여 가이드](CONTRIBUTING.md) | 개발 환경, 빌드 프로필, 워크플로, 스타일, PR 요구 사항 |
 | [아키텍처](architecture.md) | IR 경로, 구성 요소 경계, strict lifting, 지원 깊이, 수정 위치 |
 | [소스 및 네이티브 오브젝트 패치](source-patching.md) | 컴파일러 선택, 네이티브 오브젝트, 바인딩, 예외, 출력 및 검증 프로파일 |
-| [오프라인 모델 보안 검사(영문)](../model-scan.md) | GGUF, 분할 Safetensors, 동봉된 템플릿, ONNX 구조 및 로컬 기준 모델 비교 |
-| [오프라인 Web 분석 (영문)](../web-analysis.md) | C++ 산출물·소스·바인딩·맵 검사, 메타데이터 정책, SDK 및 현재 검증 범위 |
-| [JavaScript 기본 재작성 (영문)](../web-source-rewrite-profile.md) | 명시적 패스, 지역 치환 검사, 정확한 역변환 및 검증 기록에 연결된 로컬 내보내기 |
-| [Bun 독립 실행 파일 프로필 (영문)](../web-bun-profile.md) | x64/ARM64 ELF, 단일 아키텍처 Mach-O 및 PE의 한정된 추출 범위, 원본 범위와 고정 테스트 자료의 출처 |
-| [ASAR 추출 프로필 (영문)](../web-asar-profile.md) | 내부·외부 파일 캡처 연결, 무결성 상태, 멤버 소비자 및 네이티브 Unicode 의존성 |
-| [Electron 증거 프로필 (영문)](../web-electron-profile.md) | 캡처한 진입 경로, 매니페스트·소스 범위, 창·브리지 증거 및 IPC 채널 후보 |
-| [HTML 소스 프로필 (영문)](../web-html-profile.md) | 유한 범위의 C++ 스크립트 목록, 캡처한 로컬 참조 및 원본 인라인 소스 앵커 |
-| [MIPS 분석(영문)](../mips.md) | MIPS32/64 ELF 프로필, 지연 슬롯, 정수 ABI, 검증 및 TP-Link 펌웨어 예제 |
+| [오프라인 모델 보안 검사](model-scan.md) | GGUF, 분할 Safetensors, 동봉된 템플릿, ONNX 구조 및 로컬 기준 모델 비교 |
+| [오프라인 Web 분석](web-analysis.md) | C++ 산출물·소스·바인딩·맵 검사, 메타데이터 정책, SDK 및 현재 검증 범위 |
+| [JavaScript 기본 재작성](web-source-rewrite-profile.md) | 명시적 패스, 지역 치환 검사, 정확한 역변환 및 검증 기록에 연결된 로컬 내보내기 |
+| [Bun 독립 실행 파일 프로필](web-bun-profile.md) | x64/ARM64 ELF, 단일 아키텍처 Mach-O 및 PE의 한정된 추출 범위, 원본 범위와 고정 테스트 자료의 출처 |
+| [ASAR 추출 프로필](web-asar-profile.md) | 내부·외부 파일 캡처 연결, 무결성 상태, 멤버 소비자 및 네이티브 Unicode 의존성 |
+| [Electron 증거 프로필](web-electron-profile.md) | 캡처한 진입 경로, 매니페스트·소스 범위, 창·브리지 증거 및 IPC 채널 후보 |
+| [HTML 소스 프로필](web-html-profile.md) | 유한 범위의 C++ 스크립트 목록, 캡처한 로컬 참조 및 원본 인라인 소스 앵커 |
+| [MIPS 분석](mips.md) | MIPS32/64 ELF 프로필, 지연 슬롯, 정수 ABI, 검증 및 TP-Link 펌웨어 예제 |
 | [테스트](testing.md) | 테스트 스위트, 생성 fixture, Unicorn 왕복, 증분 명령 |
-| [데스크톱 워크벤치 (영문)](../gui.md) | 고전적인 디스어셈블러 레이아웃, 별도 작업 프로세스, 프로젝트 데이터베이스, 현지화와 MCP 연결 |
+| [데스크톱 워크벤치](gui.md) | 고전적인 디스어셈블러 레이아웃, 별도 작업 프로세스, 프로젝트 데이터베이스, 현지화와 MCP 연결 |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | 프로젝트 대화, 모델 프로토콜, 위임 분석, 이동 가능한 메모리 및 GUI 채팅 플러그인 |
-| [분석 이미지 섹션 (영어)](../analysis-sections.md) | C ABI, 워커, CLI, 워크벤치로 구체화된 코드와 데이터 추가; 네이티브 뷰와 프로젝트 저장 |
-| [라이브러리 인식 (영문)](../library-recognition.md) | 근거에 따른 STL, ATL/MFC, COM, libc 식별, 프로필 및 복원 가능한 C 코드 접기 |
-| [데스크톱 검증 기록 (영문)](../gui-qualification.md) | 측정된 GUI 증거, 패키징 범위와 남은 플랫폼 검증 |
+| [분석 이미지 섹션](analysis-sections.md) | C ABI, 워커, CLI, 워크벤치로 구체화된 코드와 데이터 추가; 네이티브 뷰와 프로젝트 저장 |
+| [라이브러리 인식](library-recognition.md) | 근거에 따른 STL, ATL/MFC, COM, libc 식별, 프로필 및 복원 가능한 C 코드 접기 |
+| [데스크톱 검증 기록](gui-qualification.md) | 측정된 GUI 증거, 패키징 범위와 남은 플랫폼 검증 |
 | [인터프리터 소스 복원](interpreter-recovery.md) | 실험적 x64 인터프리터 특수화, HighC/LLVMC 출력, 실행 전제, 근거와 제한; 중첩 루프 증명 후보; 명시적 탐색 예산과 버전별 C API; 정확한 네이티브에서 LLVM으로의 증명 API |
 | [Windows 예외 재구성](windows-exception-reconstruction.md) | SEH/C++ 지원 표, IR 계약, 네이티브 patch 규칙 및 PE 검증 |
 | [CPU 실행과 게스트 환경](emulation.md) | 백엔드 선택, 게스트 환경, 네이티브 검증과 현재 제한 |
@@ -42,13 +42,13 @@
 | [macOS HVF](macos-hvf.md) | 호스트와 동일한 ISA의 하드웨어 실행, 서명 권한, 패키징과 검증 |
 | [Windows 드라이버 에뮬레이션](driver-emulation.md) | 제한된 x64 WDM/KMDF 수명 주기, 요청, 하드웨어 시나리오, SEH, PnP 하위 집합, 백엔드 선택 및 제한 |
 | [메모리 안전성 검사](memory-safety.md) | 힙 수명과 복사 오버플로 분석: 형식별 신원 계약, 싱크/소스 카탈로그, 판정, 예산, JSON 스키마 |
-| [프로세스 플러그인 SDK(영문)](../process-plugin-sdk.md) | 독립 Python 도우미, 프로토콜 및 예제 |
-| [Tools 계층(영문)](../tools-layer.md) | 정확한 플러그인 호출, 고정된 소비자 단계 및 작업 기록 |
-| [GUI 프로세스 플러그인(영문)](../gui-plugins.md) | 관리자, 메뉴 배치, 작업 결과 및 프로세스 프로토콜 |
-| [NPH 프로세스 플러그인 호스트(영문)](../plugin-host.md) | 공유 소유권, 작업 수락, 프로토콜 및 프로세스 수명 |
+| [프로세스 플러그인 SDK](process-plugin-sdk.md) | 독립 Python 도우미, 프로토콜 및 예제 |
+| [Tools 계층](tools-layer.md) | 정확한 플러그인 호출, 고정된 소비자 단계 및 작업 기록 |
+| [GUI 프로세스 플러그인](gui-plugins.md) | 관리자, 메뉴 배치, 작업 결과 및 프로세스 프로토콜 |
+| [NPH 프로세스 플러그인 호스트](plugin-host.md) | 공유 소유권, 작업 수락, 프로토콜 및 프로세스 수명 |
 | [네이티브 플러그인](plugins.md) | 순수 C descriptor ABI, callback과 event, build/link workflow, discovery 및 호환성 규칙 |
-| [Java 산출물 복원](../jvm-recovery.md) | JVM 클래스 파일 버전, JAR 항목 선택, 타입이 지정된 IR 및 Java 메서드 복원 |
-| [Python 산출물 복원](../python-recovery.md) | CPython 버전별 지원, PyInstaller 구성 요소, 네이티브 분석, 소스 검증 |
+| [Java 산출물 복원](jvm-recovery.md) | JVM 클래스 파일 버전, JAR 항목 선택, 타입이 지정된 IR 및 Java 메서드 복원 |
+| [Python 산출물 복원](python-recovery.md) | CPython 버전별 지원, PyInstaller 구성 요소, 네이티브 분석, 소스 검증 |
 | [Python 플러그인](python-plugins.md) | 플러그인 작성, 세션·이벤트 API, 격리, 테스트 및 배포 |
 | [모바일 지원 개요](mobile.md) | Android / iOS 입력, 소스 출력, CLI 흐름 및 제한 |
 | [Android Java 복구](android.md) | APK(multidex)·DEX·smali 파일/디렉터리 → Java. CLI 흐름, 실행 환경, 옵션, JSON 보고서, 오류 처리 및 검증 제한 |
@@ -59,4 +59,4 @@
 | 다국어 문서 | 위의 언어 링크에서 각 언어의 색인과 프로젝트 개요를 열 수 있습니다 |
 | [패킹된 실행 파일 언패킹](unpack.md) | 유한한 게스트 프로세스 관찰을 통한 패킹된 PE32+ 이미지 복구: 진입점 규칙, 재구성된 이미지, 식별, 제한 |
 
-- [명시적 런타임 모듈 및 지속 실행 (영문)](../runtime-modules.md)
+- [명시적 런타임 모듈 및 지속 실행](runtime-modules.md)

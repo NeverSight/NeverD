@@ -11,6 +11,8 @@
 
 #include "FastExplore.h"
 
+#include "PowerPC/FastPowerPCLinkage.h"
+
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/NdOps.h"
@@ -257,7 +259,11 @@ bool FunctionExplorer::enterCode(va_t Address) {
   return true;
 }
 
-bool FunctionExplorer::neverReturnsFrom(va_t Target) {
+bool FunctionExplorer::neverReturnsFrom(va_t Target, bool BoundModuleImport) {
+  // The import may be noreturn only under a particular binding. Until the
+  // evaluator proves it at this call, the walk must keep the fallthrough.
+  if (!BoundModuleImport && descriptorImportTOC(Image, Target))
+    return false;
   const auto [Answer, New] = NoReturnTargets.try_emplace(Target, false);
   if (New)
     Answer->second = NoReturn.contains(Image, Target) ||

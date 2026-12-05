@@ -975,7 +975,7 @@ Il campo facoltativo `filesystem` dichiara i volumi della sessione prima di Driv
 
 Nomi e percorsi usano ASCII stampabile senza distinzione di maiuscole, directory padre esplicite e ID a 64 bit unici per volume. Alias, stream, link, reparse point e Unicode sono esclusi. Tipo, attributi, allocazione e quattro timestamp signed64 non negativi sono obbligatori anche a zero. I file richiedono byte esadecimali esatti in `data`; EOF è il loro numero. Le directory omettono data e allocano zero. Settori: potenze di due 512–4096; allocazione allineata e almeno EOF; maschera 2^n−1 inferiore al settore. `full_access` esclude solo i rifiuti ACL.
 
-`DriverFileSystemLimits.def`: 8 volumes / 512 nodes / 1024 path bytes / 64 KiB names / 64 KiB per file / 512 KiB content / 64 MiB allocation / 4 MiB filesystem report contribution. JSON input: 2 MiB.
+`DriverFileSystemLimits.def`: 8 volumi / 512 nodi / 1024 byte di percorso / 64 KiB di nomi / 64 KiB per file / 512 KiB di contenuto / 64 MiB di allocazione / 4 MiB di contributo al report del filesystem. Input JSON: 2 MiB.
 
 ```json
 {

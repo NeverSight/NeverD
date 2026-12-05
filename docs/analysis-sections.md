@@ -1,3 +1,5 @@
+**Languages**: [English](analysis-sections.md) | [简体中文](zh-CN/analysis-sections.md) | [繁體中文](zh-TW/analysis-sections.md) | [日本語](ja/analysis-sections.md) | [한국어](ko/analysis-sections.md) | [Français](fr/analysis-sections.md) | [Deutsch](de/analysis-sections.md) | [Español](es/analysis-sections.md) | [Italiano](it/analysis-sections.md) | [Русский](ru/analysis-sections.md) | [العربية](ar/analysis-sections.md)
+
 # Add code or data to the active analysis image
 
 Analysis sections map caller-supplied bytes into a loaded native image. They

@@ -125,7 +125,7 @@ for flip in report.flips:
 
 ### فحص أمان الذاكرة
 
-تشغّل `session.scan()` كلا المحللين وتعيد النتائج والتغطية في تقرير واحد. [دليل الفحص الموحد بالإنجليزية](../memory-safety-scan.md).
+تشغّل `session.scan()` كلا المحللين وتعيد النتائج والتغطية في تقرير واحد. [دليل الفحص الموحد](memory-safety-scan.md).
 
 ```python
 report = session.scan(max_paths=64, max_steps=1 << 16)

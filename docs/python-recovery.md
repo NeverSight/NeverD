@@ -1,3 +1,5 @@
+**Languages**: [English](python-recovery.md) | [简体中文](zh-CN/python-recovery.md) | [繁體中文](zh-TW/python-recovery.md) | [日本語](ja/python-recovery.md) | [한국어](ko/python-recovery.md) | [Français](fr/python-recovery.md) | [Deutsch](de/python-recovery.md) | [Español](es/python-recovery.md) | [Italiano](it/python-recovery.md) | [Русский](ru/python-recovery.md) | [العربية](ar/python-recovery.md)
+
 # Python artifact recovery
 
 Use **File → Recover Python source…** or `neverd python` to inspect a file or a PyInstaller directory. Both use the same offline C++ reader and the same `language-recovery-v1` report. The reader treats code objects as data. Recovery requires no Python interpreter or packager.

@@ -64,9 +64,9 @@ Los demás objetivos tienen cada uno su propia guía:
 
 | Objetivo | Alcance | Guía |
 |----------|---------|------|
-| **MIPS** ELF | Desensamblado, recuperación del CFG y salida en C y LLVM. Las funciones admitidas se recompilan a ELF reubicable, y `neverd patch --relink` reconstruye ejecutables de dirección fija, PIE y bibliotecas compartidas. | [MIPS (inglés)](../mips.md) |
-| **RISC-V** ELF | Experimental. RV32 (ILP32, ILP32D) y RV64 (LP64, LP64D) little-endian con las extensiones M, A y C, más funciones seleccionadas de Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm y Zicsr. | [RISC-V y PowerPC (inglés)](../riscv-powerpc.md) |
-| **PowerPC** ELF | Experimental. PPC32 System V y PPC64 ELFv1 / ELFv2, big-endian y little-endian: un subconjunto de instrucciones escalares de enteros, instrucciones con prefijo de POWER10 y parte de VMX. | [RISC-V y PowerPC (inglés)](../riscv-powerpc.md) |
+| **MIPS** ELF | Desensamblado, recuperación del CFG y salida en C y LLVM. Las funciones admitidas se recompilan a ELF reubicable, y `neverd patch --relink` reconstruye ejecutables de dirección fija, PIE y bibliotecas compartidas. | [MIPS](mips.md) |
+| **RISC-V** ELF | Experimental. RV32 (ILP32, ILP32D) y RV64 (LP64, LP64D) little-endian con las extensiones M, A y C, más funciones seleccionadas de Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm y Zicsr. | [RISC-V y PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF | Experimental. PPC32 System V y PPC64 ELFv1 / ELFv2, big-endian y little-endian: un subconjunto de instrucciones escalares de enteros, instrucciones con prefijo de POWER10 y parte de VMX. | [RISC-V y PowerPC](riscv-powerpc.md) |
 | **EVM** | Los 150 opcodes asignados hasta Fusaka → LLVM `i256`, C23 `_BitInt(256)` y Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programas ELF v0–v4 → LLVM, C11 portable y Rust seguro. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` experimental: APK, DEX y smali → Java; IPA, `.app` y Mach-O → C, Objective-C y Swift; informes JSON. | [Resumen](mobile.md), [Android](android.md), [iOS](ios.md) |
@@ -141,7 +141,7 @@ cmake --build build
 
 **Requisitos:** CMake ≥ 3.20 · Ninja · un compilador de C++20 · submódulos de Git (incluidos el fork de LLVM y Capstone)
 
-La primera configuración compila el fork de LLVM en local, lo que suele tardar entre 30 y 60 minutos; las compilaciones posteriores son incrementales. Los presets de `CMakePresets.json` son `release`, `relwithdebinfo` y `debug`. Para omitir la compilación de LLVM, usa un [paquete de LLVM precompilado (inglés)](../prebuilt-llvm.md) con `-DNEVERD_LLVM_PREBUILT=ON`.
+La primera configuración compila el fork de LLVM en local, lo que suele tardar entre 30 y 60 minutos; las compilaciones posteriores son incrementales. Los presets de `CMakePresets.json` son `release`, `relwithdebinfo` y `debug`. Para omitir la compilación de LLVM, usa un [paquete de LLVM precompilado](prebuilt-llvm.md) con `-DNEVERD_LLVM_PREBUILT=ON`.
 
 | Salida | Descripción |
 |--------|-------------|
@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## Banco de trabajo de escritorio
 
-El [banco de trabajo de escritorio (inglés)](../gui.md) opcional sigue la disposición y los atajos de los desensambladores interactivos clásicos, con vistas de desensamblado, grafo, pseudocódigo, IR, hexadecimal y listas, un tema al estilo de Visual Studio Code, 11 idiomas de interfaz y bases de datos de proyecto `.nddb`. El análisis se ejecuta en un proceso worker independiente que no depende de Qt, de modo que las compilaciones solo con CLI siguen sin necesitarlo. El [registro de validación (inglés)](../gui-qualification.md) enumera los flujos de trabajo admitidos y las validaciones de plataforma que aún se requieren antes de publicar.
+El [banco de trabajo de escritorio](gui.md) opcional sigue la disposición y los atajos de los desensambladores interactivos clásicos, con vistas de desensamblado, grafo, pseudocódigo, IR, hexadecimal y listas, un tema al estilo de Visual Studio Code, 11 idiomas de interfaz y bases de datos de proyecto `.nddb`. El análisis se ejecuta en un proceso worker independiente que no depende de Qt, de modo que las compilaciones solo con CLI siguen sin necesitarlo. El [registro de validación](gui-qualification.md) enumera los flujos de trabajo admitidos y las validaciones de plataforma que aún se requieren antes de publicar.
 
 <!-- i18n-section: cli -->
 
@@ -199,9 +199,9 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | A través de LLVM IR y el optimizador |
 | `decompile --devirtualize` | `.c` + JSON opcional | Recuperación experimental de intérpretes x64; requiere `--func`; consulta el [contrato y los ejemplos](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Pseudocódigo rápido para leer; no es recompilable |
-| `java` | Java / IR de JVM / bytecode / JSON | [Archivos class y JAR multi-release (inglés)](../jvm-recovery.md) |
-| `python` | `.py` / JSON / componentes nativos | [Recuperación de artefactos de CPython y PyInstaller (inglés)](../python-recovery.md) |
-| `lua` | `.lua` / `.luau` / JSON | [Recuperación de código fuente de Lua, LuaJIT y Luau (inglés)](../lua-recovery.md) |
+| `java` | Java / IR de JVM / bytecode / JSON | [Archivos class y JAR multi-release](jvm-recovery.md) |
+| `python` | `.py` / JSON / componentes nativos | [Recuperación de artefactos de CPython y PyInstaller](python-recovery.md) |
+| `lua` | `.lua` / `.luau` / JSON | [Recuperación de código fuente de Lua, LuaJIT y Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Experimental: [Android](android.md), [iOS](ios.md) |
 | `patch` | binario | Reescribir el código máquina |
 
@@ -250,8 +250,8 @@ Una declaración que contradiga los metadatos verificados del binario hace que l
 | `funcs` | Funciones descubiertas |
 | `disasm` | Desensambla una función por nombre o dirección con `--func`; añade `--instruction` y una dirección hexadecimal para inspeccionar su LowIR recuperado |
 | `sym-explore` | Exploración acotada de rutas del LowIR nativo (`--func`; salida JSON) |
-| `scan --gguf` | [Inspeccionar modelos locales, comparar tensores y verificar una reconstrucción GGUF independiente (inglés)](../model-scan.md) |
-| `scan` | [Comprobar la vida útil de los objetos, la inicialización, los límites y las cadenas de formato (JSON, inglés)](../memory-safety-scan.md) |
+| `scan --gguf` | [Inspeccionar modelos locales, comparar tensores y verificar una reconstrucción GGUF independiente](model-scan.md) |
+| `scan` | [Comprobar la vida útil de los objetos, la inicialización, los límites y las cadenas de formato (JSON)](memory-safety-scan.md) |
 | `hex` | Volcado hexadecimal a partir de una dirección |
 | `cfg` / `callgraph` | CFG / grafo de llamadas (JSON; DOT o SVG opcionales) |
 | `xrefs` | Referencias cruzadas |
@@ -265,7 +265,7 @@ Una declaración que contradiga los metadatos verificados del binario hace que l
 | `export` | Exportar resultados |
 | `plugins` | Listar o ejecutar plugins |
 
-La mayoría de los comandos de análisis aceptan `--json`. `sigs --auto` elige el conjunto de firmas incluido que coincide con el formato, la arquitectura y el ancho en bits (consulta la [selección de firmas (inglés)](../signature-selection.md)). Las bibliotecas grandes ya analizadas se almacenan en el directorio de caché del usuario; `NEVERD_SIGNATURE_CACHE` indica otro directorio y `off` desactiva la caché.
+La mayoría de los comandos de análisis aceptan `--json`. `sigs --auto` elige el conjunto de firmas incluido que coincide con el formato, la arquitectura y el ancho en bits (consulta la [selección de firmas](signature-selection.md)). Las bibliotecas grandes ya analizadas se almacenan en el directorio de caché del usuario; `NEVERD_SIGNATURE_CACHE` indica otro directorio y `off` desactiva la caché.
 
 <!-- i18n-section: sdk-and-plugins -->
 

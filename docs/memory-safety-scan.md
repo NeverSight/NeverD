@@ -1,3 +1,5 @@
+**Languages**: [English](memory-safety-scan.md) | [简体中文](zh-CN/memory-safety-scan.md) | [繁體中文](zh-TW/memory-safety-scan.md) | [日本語](ja/memory-safety-scan.md) | [한국어](ko/memory-safety-scan.md) | [Français](fr/memory-safety-scan.md) | [Deutsch](de/memory-safety-scan.md) | [Español](es/memory-safety-scan.md) | [Italiano](it/memory-safety-scan.md) | [Русский](ru/memory-safety-scan.md) | [العربية](ar/memory-safety-scan.md)
+
 # Native memory-safety scan
 
 Run the static scan on a binary you own or are authorized to assess. By default it checks object lifetime, initialization, bounds and format strings.

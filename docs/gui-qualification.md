@@ -1,3 +1,5 @@
+**Languages**: [English](gui-qualification.md) | [简体中文](zh-CN/gui-qualification.md) | [繁體中文](zh-TW/gui-qualification.md) | [日本語](ja/gui-qualification.md) | [한국어](ko/gui-qualification.md) | [Français](fr/gui-qualification.md) | [Deutsch](de/gui-qualification.md) | [Español](es/gui-qualification.md) | [Italiano](it/gui-qualification.md) | [Русский](ru/gui-qualification.md) | [العربية](ar/gui-qualification.md)
+
 # Desktop qualification record
 
 This records the first runnable implementation for issue #108. It is not a

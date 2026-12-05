@@ -125,7 +125,7 @@ for flip in report.flips:
 
 ### 메모리 안전성 검사
 
-`session.scan()`은 두 분석을 실행하고 탐지 결과와 분석 범위를 하나의 보고서로 반환합니다. [통합 스캔 안내서(영어)](../memory-safety-scan.md).
+`session.scan()`은 두 분석을 실행하고 탐지 결과와 분석 범위를 하나의 보고서로 반환합니다. [통합 스캔 안내서](memory-safety-scan.md).
 
 ```python
 report = session.scan(max_paths=64, max_steps=1 << 16)

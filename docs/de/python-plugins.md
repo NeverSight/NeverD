@@ -125,7 +125,7 @@ Der Register-Offset ist ein Byte-Offset in NeverDs Registerdatei, kein nativer Z
 
 ### Speichersicherheitsprüfung
 
-`session.scan()` führt beide Analysen aus und liefert Befunde und Abdeckung in einem Bericht. [Leitfaden zum gemeinsamen Scan (Englisch)](../memory-safety-scan.md).
+`session.scan()` führt beide Analysen aus und liefert Befunde und Abdeckung in einem Bericht. [Leitfaden zum gemeinsamen Scan](memory-safety-scan.md).
 
 ```python
 report = session.scan(max_paths=64, max_steps=1 << 16)

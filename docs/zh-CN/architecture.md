@@ -1579,7 +1579,7 @@ Swift SDK Published 的 enclosing-instance 访问器保留四个指针载体：�
 
 ## 已发布 Android GKI 内核契约
 
-`LinuxGKIKernels.def` 拥有已发布 Android GKI 分支标识、随版本变化的 `pidfd_open` 标志掩码、非组首领错误及 iovec 导入策略。JSON 与 C++ 显式选择契约，Bionic API 级别不推导它。`LinuxServices` 分派共享内核调用，`LinuxFiles` 统一拥有文件、标准流和 pidfd 描述符；`LinuxOutput` 对捕获输出及 pidfd 缺少写操作之前应用所选版本的向量导入和错误顺序。`LinuxKernelOptions` 还拥有其他存活客户任务的可选固定目录。声明封闭目录后可确认查询缺失；省略目录时，其他目标仍不支持。共享准入在加载前拒绝矛盾的优先级观测和协作式 Android 线程模式。`LinuxPIDFD` 在预留描述符之前检查目标类别，并保留各版本的非组首领错误。没有宿主查询或第二套描述符命名空间。参见[已发布 GKI 契约](../android-gki-kernels.md)。
+`LinuxGKIKernels.def` 拥有已发布 Android GKI 分支标识、随版本变化的 `pidfd_open` 标志掩码、非组首领错误及 iovec 导入策略。JSON 与 C++ 显式选择契约，Bionic API 级别不推导它。`LinuxServices` 分派共享内核调用，`LinuxFiles` 统一拥有文件、标准流和 pidfd 描述符；`LinuxOutput` 对捕获输出及 pidfd 缺少写操作之前应用所选版本的向量导入和错误顺序。`LinuxKernelOptions` 还拥有其他存活客户任务的可选固定目录。声明封闭目录后可确认查询缺失；省略目录时，其他目标仍不支持。共享准入在加载前拒绝矛盾的优先级观测和协作式 Android 线程模式。`LinuxPIDFD` 在预留描述符之前检查目标类别，并保留各版本的非组首领错误。没有宿主查询或第二套描述符命名空间。参见[已发布 GKI 契约](android-gki-kernels.md)。
 
 `LinuxCPUClock` 解码进程 CPU 身份并校验已发布 GKI 的任务观察值，在访问输出前解析当前任务的进程组别名及外部组首领。`LinuxClock` 规范化样本并拒绝重复别名。空闲策略只推进声明的墙钟，CPU 样本保持固定；宿主时钟和指令计量均不提供隐式观察值。
 
@@ -1658,126 +1658,100 @@ LLVM 发射器只在当前不可变 MedFunc 内复用已完成、使用默认预
 
 ELF 对象解析、原生重定位写入和加载器来源证明共用字段宽度表。AArch64 `PREL64` 使用八字节，并保留有符号 `S + A - P`，包括完整宽度的 REL 隐式加数。越界、写入重叠和有符号溢出会在发布前失败。
 
-DarwinFiles extends its sole authorizer with typed Query, ModeSearch and ModeChange purposes. DarwinModes.cpp owns the three mode routes; DarwinServices only forwards raw events. The shared walker and statusMetadata owner select current complete directory/target records before effective-credential security actions. Initial regular objects retain independent provider/time grants in Contents. One commit changes only permissions/ctime after all checks; invalidated metadata, object/name identity, byte/namespace grants, accounting, xattrs and VM leases retain their owners. Process JSON imports a strict declaration through the same admission owner. Empty/absent declarations differ; both immutable query closures remain closed before mode preflight. This operation-specific ordinary environment excludes native file/directory leases and unmodeled pre-setattr lifecycle, and does not open general DAC or vnode authorization.
-
-DarwinFiles extends its sole authorizer with typed OwnershipSearch and OwnershipChange and an explicit UID/GID request. DarwinOwnership.cpp owns chown16/fchown123/fchownat468 import and the atomic active UID/GID/ctime commit; DarwinServices only forwards. The shared path walker and statusMetadata owner supply actual current records. Target membership and change-derived TAKE_OWNERSHIP/WRITE_SECURITY decisions stay in the sole authorizer. Contents retains a separate initial ownership provider/time grant; both inactive IDs still require it and preserve every field. Mode/data/namespace/xattr/storage/VM grants remain independent, creation/name reuse never inherits authority and invalidated records remain unknown. Strict JSON uses the existing vocabulary/admission/time owners. Static query closures deny all57 other file routes before preflight. This ordinary environment excludes ACL/MAC/listeners/bypass/revocation/native leases and unmodeled setattr lifecycle; it does not establish general DAC or a complete macOS/iOS environment.
+模式与所有权修改为唯一的 `DarwinFiles` 授权器增加了带类型的查找与修改用途；`DarwinModes.cpp` 和 `DarwinOwnership.cpp`（`chown`/`fchown`/`fchownat`）各自负责对应路由，`DarwinServices` 只做转发。一次提交只修改请求的权限或 UID/GID，以及 `ctime`。每项操作都需要 `Contents` 中各自的初始提供器授权；所有权授权不会被创建或名称复用继承，两个 ID 都未激活时仍需要提供器。其余 57 条文件路由保持关闭；ACL/MAC、租约和未建模的 `setattr` 生命周期不在范围内，因此这不是通用 DAC。
 
 
 ## Darwin 普通文件同步完成的归属
 
-DarwinFiles owns initial ordinary synchronization admission and stores an independent completion grant in Contents. DarwinSynchronization.cpp owns low32 FD lookup and immediate successful completion; DarwinServices only forwards and both raw entry numbers retain their report identity. The existing uncancelled single-thread profile supplies no deferred provider work or cancellation request, while normal versus nocancel XNU cancellation paths remain distinct outside it. Current descriptors select the object, so runtime names and open zero-name objects keep grants and created/reused objects do not. Data, metadata validity, cursors, flags, mode/ownership, locks, xattrs, namespace and VM owners remain independent and unchanged. Both static query domains close57 other logical routes before preflight and reject even empty declarations. This acknowledges a declared file integrity provider without a host storage flush, physical durability or guessed provider/wait/cancellation lifecycle.
+`DarwinFiles` 负责初始普通文件同步的准入，并在 `Contents` 中保存独立的完成授权；`DarwinSynchronization.cpp` 负责低 32 位 FD 查找和即时成功完成。未取消的单线程配置没有延迟的提供器工作。运行时名称和仍被持有的零名称对象（已取消链接）保留各自的授权，新建或复用的对象则不继承，其他状态所有者保持独立。两个查询域都拒绝空声明，并在预检前关闭其余 57 条路由。这只确认一项已声明的完整性提供器：不刷新宿主存储，不证明物理持久性，也不臆测等待或取消的生命周期。
 
 
-## Darwin independent data completion ownership
+## Darwin 独立数据完成的归属
 
-DarwinFiles retains one ordinary-object admission and separate default-false file/data completion grants in Contents. DarwinSynchronization.cpp owns a typed File/Data purpose with one low32 FD lookup, kind/target ordering and independent environment/object diagnostics; DarwinServices only forwards. Fdatasync187 is a distinct Int kind, while fsync95/alias408 retain one file kind. DataSynchronization never supplies Synchronization and vice versa. Current descriptions select the grant through runtime names, duplicates and held zero-name objects; creation/reuse never inherits an initial grant and VM retention never revives a closed FD. The supplied immediate data provider acknowledges already committed successful data mutations with no deferred work or requested cancellation, without modifying any independent state owner or restoring invalid observations. Both static environments reject empty declarations and close57 other logical routes before preflight. XNU MNT_DWAIT and MNT_WAIT remain distinct operations; normal cancellation, provider failures, leases, waits, host flushing and physical durability are outside this bounded declaration.
-
-
-## Darwin created ordinary completion ownership
-
-DarwinFiles retains the single initial ordinary-object admission and complete creation transaction. Its shared completion admission requires CreationPolicy only when the selected CreatedRegularObjects flag is true. The shared generic set-provider parser owns both completion environments and advisory locks, optional strict Boolean and one input budget. Only successful regular create assigns each independent Contents grant; initial construction still uses only Objects membership, and directory/link constructors grant neither purpose. No path registry is authority. Current descriptions and object lifetime retain grants, while name reuse never inherits them and mapping cannot revive closed FDs. The existing DarwinSynchronization.cpp File/Data owner performs unchanged low32 FD, kind/target and provider decisions. File/data, metadata validity, bytes/allocation, namespace/FD/inode budgets, mode/ownership, xattrs, locks and VM remain independent. No new service or alias changes the52-route query closure. The existing FileWasWritten0x10000 write-history owner yields post-write F_GETFL65538 on this native/model workload. Completion preserves that whole status and introduces no new flag representation. This remains an immediate explicitly declared provider, not host flushing, physical durability or general Apple filesystem/framework semantics.
+`DarwinFiles` 在 `Contents` 中分别保存默认为 false 的 file 与 data 完成授权；`DarwinSynchronization.cpp` 负责带类型的 File/Data 用途，只做一次低 32 位 FD 查找。`fdatasync`（187）是独立的种类，`fsync`（95）与别名 408 共用 file 种类，两种授权互不替代。授权跟随运行时名称、dup 副本和被持有的零名称对象；创建和复用不会继承授权，VM 保留也不会让已关闭的 FD 复活。data 提供器只确认已提交的数据修改；`MNT_DWAIT` 与 `MNT_WAIT` 仍是不同的操作。
 
 
-## Darwin created advisory provider and persistent description status
+## Darwin 新建普通文件完成的归属
 
-DarwinFiles keeps the single initial ordinary-object admission and complete creation transaction. One generic set-provider JSON parser and admission helper serves AdvisoryLocks, Synchronization and DataSynchronization, preserving optional strict created_regular_objects and one input budget. True requires complete CreationPolicy; only successful ordinary regular create assigns the fresh independent Contents grant. Initial Objects, existing O_CREAT, name reuse, directory/link constructors and other authorities never supply it. The current Description owns flock lock and persistent FileWasLocked0x4000 history. DarwinAdvisoryLocks.cpp sets history only after successful non-unlock acquisition; unlock and failures preserve existing history. F_GETFL observes it and the existing F_SETFL owner accepts it without changing its read-only history, access, or existing NONBLOCK/APPEND conversion. The shared mask preserves the existing symbolic ENOTTY25 path and opaque-stream zero result; it manufactures no history for either. Dup/fcntl/dup2 share descriptions; independent opens do not. Final descriptor close/replacement releases the lock even when mapping or temporary references retain Contents, and closed FD lookup remains9. Metadata/bytes/allocation/namespace budgets, mode/ownership/completion/xattr authority and unknown observations stay independent. No service/alias changes the52-route static query closure. Native/pinned-XNU proof qualifies this bounded immediate whole-file provider, not native host peers, blocking waits, revocation, leases or complete Apple frameworks.
+共享的完成准入仅在 `CreatedRegularObjects` 为 true 时要求 `CreationPolicy`，同一个通用的 set-provider 解析器同时服务两种完成环境和咨询锁。只有成功创建普通文件才会分配各自独立的 `Contents` 授权；初始构造、目录/链接构造器和路径注册表都不会分配，名称复用也不继承。既有的 `FileWasWritten`（`0x10000`）历史使写入后的 `F_GETFL` 为 65538，完成操作保留整个状态。这是一个即时的已声明提供器，不代表宿主存储刷新或持久性。
 
 
-## Darwin created ordinary attribute ownership
+## Darwin 新建普通文件的咨询锁提供器与持久描述状态
+
+同一个通用 set-provider 解析器服务 `AdvisoryLocks`、`Synchronization` 和 `DataSynchronization`，保留可选的严格 `created_regular_objects`；`true` 需要完整的 `CreationPolicy`，且只有成功创建普通文件才会分配新的 `Contents` 授权。当前 Description 持有 `flock` 锁和持久的 `FileWasLocked`（`0x4000`）历史：`DarwinAdvisoryLocks.cpp` 在成功的非解锁获取后设置它（解锁和失败不会清除），`F_GETFL` 可观察它，`F_SETFL` 可接受它，两者都不改变访问方式或 NONBLOCK/APPEND。符号链接描述符仍返回 `ENOTTY`（25），不透明流返回零。dup/fcntl/dup2 共享描述，独立打开则不共享；即使映射仍持有 `Contents`，最后一次关闭也会释放锁。
+
+
+## Darwin 新建普通文件属性的归属
 
 新建普通文件可通过明确声明分别获得权限修改和所有者修改能力。两个开关默认关闭，开启时都需要完整创建策略。既有对象保留独立声明的授权；名称复用不会转移权限。成功修改使用指定的 mutation_time 作为虚拟 ctime。所有者和组均不修改时，仍需提供器且保持所有字节不变。元数据或组成员信息未知时仍明确拒绝。
 
-DarwinFiles keeps initial ordinary-object admission and the complete creation transaction authoritative. One common JSON provider header validates required objects and optional strict created_regular_objects across five independent providers; the timed-map helper retains both initial path/time formats. One shared creation-provider admission rule requires complete CreationPolicy for true. Only successful ordinary regular create assigns ModeTime and OwnershipTime independently to CreationPolicy.Mutation.Time before publication, with no new budget charge or rollback path. DarwinModes.cpp and DarwinOwnership.cpp retain current metadata, sole credential/membership authorization, carriers, observation preservation and provider execution. Initial fixed times remain independent. Object grants survive dup/independent opens, runtime links/rename and held zero-name lifetime. Mapping leases retain Contents without reviving closed FDs. Missing independent mutation policy still invalidates initial namespace metadata; attribute or creation grants cannot restore it. Writes, namespace mutation, completion, locks and xattrs remain independent. No service, alias, C ABI or static-query logical route is added.
+一个通用的 JSON 提供器头部为五个独立提供器校验必需的 `objects` 和可选的严格 `created_regular_objects`；`true` 需要完整的 `CreationPolicy`。只有成功创建普通文件才会把 `ModeTime` 和 `OwnershipTime` 分别设为 `CreationPolicy.Mutation.Time`，不增加预算计费，也没有回滚路径。`DarwinModes.cpp` 和 `DarwinOwnership.cpp` 保留当前元数据、唯一的凭据授权和提供器执行。缺少修改策略时，初始命名空间元数据仍然失效，任何授权都无法恢复。
 
 
-## Darwin full and barrier completion ownership
+## Darwin 完整同步与屏障完成的归属
 
 完整同步与屏障同步通过明确声明的提供器分别完成普通文件操作。既有对象与新建对象的授权独立；创建开关默认关闭，开启时需要完整创建策略。完成操作保持模型所有观察不变，并忽略未使用的参数。屏障能力直接提供，不执行挂载提升或回退。两种声明都不刷新宿主存储，也不证明物理持久化。
 
-DarwinFiles owns admission and one successful regular creation transaction. Its shared provider admission applies complete CreationPolicy and the existing reference-byte budget to FullSynchronization and BarrierSynchronization independently. One strict JSON object-provider header now serves seven independent declarations: mode, ownership, advisory lock, file, data, full and barrier completion. DarwinSynchronization.cpp selects four distinct completion purposes in one authoritative helper. Fcntl dispatch recognizes low32 commands51/85 through existing raw services92/406; low32 FD lookup precedes opaque-kind refusal, immutable-query scope, ordinary regular-target checks and independent environment/grant checks. The unused argument is never read as memory. Existing fsync/fdatasync ordering and all52 immutable-query logical routes retain their own contracts. Initial grants follow actual Contents through dup, independent opens, links, rename and held zero-name lifetime; reused names and retained VM mappings do not revive closed FDs or inherit grants. Successful new regular creation alone applies each explicit created flag before publication. Directory/link creation and failed FD/entry/byte/inode admission publish no grant. Completion changes no bytes, whole stat, cursor, status/history, lock, xattr or metadata-validity observation and borrows no authority from any other purpose. The barrier declaration describes direct support only; no mount model promotes it to full synchronization or supplies an ioctl fallback. Provider errors, deferred work, cancellation, revocation and native leases remain unsupported. No new service alias or C ABI is added.
+一个严格的 JSON 对象提供器头部现在服务七项独立声明：mode、ownership、咨询锁，以及 file、data、full 和 barrier 完成；full 与 barrier 完成各自要求完整的 `CreationPolicy`，并受现有引用字节预算约束。`DarwinSynchronization.cpp` 在同一个辅助函数中选择四种完成用途，`fcntl` 通过现有原始服务 92/406 识别低 32 位命令 51/85，且不读取未使用的参数。完成操作不改变字节、stat、游标、状态、锁、xattr 或元数据有效性。barrier 声明只表示直接支持：不会提升为完整同步，也没有 `ioctl` 回退。
 
 
-## Explicit ordinary timestamp mutations
+## 显式普通时间戳修改
 
 明确声明的时间修改提供器独立授权普通文件。既有对象与成功新建普通文件的授权分开；创建开关默认关闭，开启时需要完整创建策略。NULL 请求只使用单独声明的当前时间样本。请求时间的存储规则与固定的虚拟 ctime 是不同观察。模型不读取宿主时钟或文件系统，完整 macOS/iOS 框架环境仍未完成。
 
-DarwinTimestamps.cpp owns one utimes138/futimes139 import and request-storage decision. DarwinFiles retains shared admission, object grants, effective ordinary credentials, group knowledge and pathname search; TimestampSearch, TimestampChangeExplicit and TimestampChangeCurrent extend that owner. DarwinServices forwards the existing optional DarwinTimeOptions through a trailing defaulted Files.handle argument. ProcessDarwinFilesJSON reuses strict TimedObjectProvider; there is no constructor or C ABI change. Timestamp execution updates only atime, mtime, separately fixed ctime and declared birth reduction. It preserves byte/namespace/mode/ownership/lock/completion/xattr/VM authority and never restores invalid metadata.
+`DarwinTimestamps.cpp` 负责一次 `utimes`（138）/`futimes`（139）的导入及请求存储决策，`DarwinFiles` 保留共享准入、对象授权、凭据和路径搜索；`ProcessDarwinFilesJSON` 复用严格的 `TimedObjectProvider`，构造器和 C ABI 均无变化。执行只更新 atime、mtime、单独固定的 ctime 以及已声明的 birthtime 下调，保留其他所有权限，也从不恢复已失效的元数据。
 
-## Explicit filesystem observations
+## 显式文件系统观测
 
 显式文件系统快照为普通文件和目录独立提供容量、类型与挂载名称。零值和空名称都是有效输入，模型不读取宿主文件系统。绑定随实际对象保留，支持复制描述符、移动和删除后仍打开的对象，替换名称不继承旧绑定。成功新建普通文件只有在明确开启创建授权并提供完整创建策略时，才使用实际父目录已有的快照。这补上了可用的文件环境查询入口；完整 macOS/iOS 框架环境仍未完成。
 
-DarwinFileSystems.cpp owns LP64 filesystem record serialization and read-only completion. DarwinFiles owns admission, object bindings, successful created-parent assignment, descriptor/namespace lifetime and the existing shared effective ancestor authorizer. The strict JSON reader uses the same bounded snapshot admission contract. Query snapshots grant no data, namespace, mode, ownership, timestamp, lock, completion, VM, mount-domain or quota authority. Filesystem snapshots stay independent when complete vnode metadata is invalidated and never repair it. No constructor, scheduling, C ABI or dependency revision changes.
+`DarwinFileSystems.cpp` 负责 LP64 文件系统记录的序列化和只读完成；`DarwinFiles` 负责准入、对象绑定、对新建子对象的父目录赋值、生命周期以及共享的祖先授权器。快照不授予数据、命名空间、模式、所有权、时间戳、锁、完成、VM、挂载域或配额权限，独立于已失效的 vnode 元数据，也从不修复它。构造器、调度、C ABI 和依赖版本均无变化。
 
-## Declared mount enumeration
+## 声明式挂载枚举
 
 挂载表枚举现在支持按声明顺序查询缓存，以及使用显式提供的成功刷新结果。每个进程维护自己的缓存，重复记录保持独立，空表与未知表有明确区别。这补上了 Apple 应用常用的一类文件系统查询；dyld、Mach IPC 和完整的 Objective-C/Swift、Foundation/UIKit 环境仍未完成。
 
-DarwinFileSystems.cpp is the sole LP64 statfs record serializer for statfs64, fstatfs64 and getfsstat64. DarwinFiles owns bounded declaration admission and a per-process vector selecting immutable cached/refreshed records. The strict ProcessDarwinFilesJSON reader uses one complete snapshot parser for both object observations and mount enumeration. Enumeration never derives a global mount relation from object paths or equal IDs. It does not change object-bound snapshots, credentials, metadata, contents, namespace, descriptors or VM authority. Refresh selection commits before complete copyout faults. A partially accessible current record is an explicit fail-stop boundary before that record refreshes; earlier complete records remain committed.
+`DarwinFileSystems.cpp` 是 `statfs64`、`fstatfs64` 和 `getfsstat64` 唯一的 LP64 `statfs` 序列化器；`DarwinFiles` 负责有界声明准入，以及按进程保存、用于选择不可变缓存/刷新记录的向量。枚举从不根据对象路径或相同 ID 推导全局挂载关系。刷新选择先于完整的 copyout 故障提交；当前记录仅部分可访问时，在其自身刷新之前显式失败停止，此前已完成的记录保持提交。
 
-## Swift scalar instruction completion
+## Swift 标量指令补全
 
 恢复的 x86_64 Swift 支持寄存器和内存形式的标量 ADD/SUB/MUL/DIV、有符号 32/64 位整数到 Float32/Float64 的转换，以及 Float32/Float64 双向转换，包括 VEX 形式。结果位与完整输入/输出 MXCSR 成对保留。打包运算、SQRT/MIN/MAX、FMA、舍入及近似运算仍明确拒绝；完整 macOS/iOS 框架环境仍未完成。
 
 共享 X86FPState 形状校验器保持权威。旧式和通用算术共用指令/宽度辅助键；转换键保留源类别、源/目标宽度及寄存器/内存传输，仅去掉 VEX 上半向量位，向量高位仍由提升器负责。源和状态顺序不变，数值计算禁用优化，完整结果/MXCSR 保留在 64/96 位容器中。不推断 ARM64 的 MXCSR 替代。
 
-## Explicit ordinary directory modes
+## 显式普通目录权限模式
 
 显式 mode provider 现在支持普通目录和普通文件。初始目录授权与新建目录的独立开关，均不替代命名空间变更权限，也不向子对象传播权限。完整 dyld、Mach IPC、Objective-C/Swift、Foundation/UIKit 环境及 iOS 真机验证仍未完成。
 
-DarwinFiles retains the authoritative object admission, current-stat validity and namespace-update boundary. Mode and timestamp admission accept independently granted initial ordinary directories; ownership admission now independently accepts ordinary directories. DirectoryNode owns a separate ModeTime pointer. Successful mkdir with complete Namespace policy attaches it only when CreatedDirectoryObjects is explicitly true. DarwinModes selects actual File or Directory metadata, invokes the existing shared authorizer, and commits only permissions and ctime. No duplicated DAC or pathname grant registry is introduced. updateDirectoryMetadata now requires its own MutationTime and complete namespace shape, even when chmod has already published CurrentMetadata. Missing authority clears and permanently invalidates that record; later chmod cannot restore it. Complete independent namespace updates preserve current mode. Mode changes preserve enumeration versions/cursors and accounting; moves, exchanges, held objects and reused names retain their existing identity owners.
+mode、时间戳和所有权的准入都接受独立授权的初始普通目录。`DirectoryNode` 持有单独的 `ModeTime`，仅当 `CreatedDirectoryObjects` 显式为 true 时由成功的 `mkdir` 附加。`DarwinModes` 通过共享授权器只提交权限和 ctime。即使 `chmod` 已发布 `CurrentMetadata`，`updateDirectoryMetadata` 仍需要自己的 `MutationTime` 和完整的命名空间形态；缺少授权会使记录永久失效，之后的 `chmod` 无法恢复。移动、交换、被持有的对象和复用的名称保留各自的身份所有者。
 
-## Explicit ordinary directory timestamps
+## 显式普通目录时间戳
 
 显式目录时间戳提供器现已支持初始目录和新建目录的 utimes/futimes，各自需要独立授权。命名空间、模式和所有权权限保持独立。完整 Apple 运行时与框架及物理 iOS 验证仍未完成。
 
-DarwinFiles retains one authoritative ordinary-object admission, actual-object provider binding, current-stat validity, effective credential/search authorization and namespace metadata owner. Mode and timestamp grants independently admit initial ordinary directories with complete ordinary metadata, flags0, no special mode bits and no known Device/Inode alias. Ordinary directory nlink may exceed1; regular nlink1 remains unchanged. Ownership admission now independently accepts ordinary directories.
+mode 和时间戳授权分别准入初始普通目录（元数据完整、flags 为 0、无特殊位、无已知 Device/Inode 别名；目录 `nlink` 可以大于 1）。`DirectoryNode` 持有各自独立的 `ModeTime`、`TimestampTime` 以及命名空间的 `MutationTime`/`DirectoryEntrySize`。仅当 `TimestampMutations.CreatedDirectoryObjects` 为 true 时，成功且完整的 `mkdir` 才附加自己的提供器；`CreatedRegularObjects`、mode 授权、可变父目录和子名称都不转移授权，授权通过 dup、移动、交换和被持有的删除跟随实际对象。`DarwinTimestamps.cpp` 保留请求导入、错误顺序和授权；命名空间变更仍需要自己的时间和形态。严格头部只对 Mode、Ownership、Timestamp 和 FileSystem 提供器接受 `created_directory_objects`。
 
-DirectoryNode owns separate ModeTime, TimestampTime and namespace MutationTime/DirectoryEntrySize. Initial timestamp grants attach only Objects membership. Successful complete mkdir attaches its own timestamp provider only when TimestampMutations.CreatedDirectoryObjects is true, using CreationPolicy.Mutation.Time. CreatedRegularObjects, mode grants, mutable parents and child names transfer no directory timestamp authority. Incomplete or failed creation publishes no provider. Grants follow the actual object through dup, moves, exchanges and held removal; a replacement name receives its own grants.
-
-DarwinTimestamps.cpp keeps the existing utimes/futimes request import, error order, explicit versus NULL authorization and declared requested-time storage decision. After shared status/authorization it selects the actual File or Directory provider and CurrentMetadata. Directory timestamp writes preserve all unrelated stat bytes, enumeration/cursors/flags, budgets, namespace, mode/ownership, xattr and VM authority. Namespace changes still require independent time and shape; timestamp-created CurrentMetadata cannot replace either, and invalidation cannot be reversed.
-
-The shared strict object-provider header admits created_directory_objects only for Mode, Ownership, Timestamp and FileSystem provider types. Required objects, strict Boolean, each purpose's entry parser and shared budgets remain authoritative; other provider types reject this field. The existing public FileModeCreatedDirectoryObjects constant identifier and its wire string remain compatible. No syscall or pure C function was added. Full dyld/Mach IPC/ObjC/Swift/Foundation/UIKit execution and physical-device evidence remain incomplete.
-
-## Explicit ordinary directory ownership
+## 显式普通目录所有权
 
 显式所有权提供器现已支持独立授权的初始普通目录和新建目录的 chown/fchown/fchownat。目录组变更同时更新子对象创建使用的实际父目录身份。命名空间、模式和时间戳权限保持独立。完整 Apple 运行时与框架及物理 iOS 验证仍未完成。
 
-DarwinFiles retains one ordinary-object admission and the shared effective-credential, group-membership and current pathname SEARCH authorizer. Mode, Ownership and Timestamp grants independently admit ordinary initial regular or directory objects. Directory nlink may exceed1 without declaring an alias; known equal Device/Inode aliases are rejected, and regular nlink1 remains required. Unknown or invalid complete metadata is never reconstructed from identity, providers or other observations.
+mode、ownership 和 timestamp 授权分别准入普通的初始文件或目录对象；已知相同的 Device/Inode 别名会被拒绝。`DirectoryNode` 持有独立的 `OwnershipTime`、`ModeTime`、`TimestampTime` 以及命名空间的 `MutationTime`，只有在 `OwnershipMutations.CreatedDirectoryObjects=true` 时，成功且完整的 `mkdir` 才附加创建提供器。`DarwinOwnership.cpp` 选择实际的文件或目录提供器：两个 ID 都未激活时仍需要它，任何已激活的 ID（包括相等的值）都会更新对应字段和固定的 ctime。已激活的目录 GID 会同时提交 `CurrentMetadata.GID` 和 `DirectoryIdentity.GID`；新文件、目录和符号链接继承该身份，它跟随移动和交换，在之后的命名空间失效后仍保留，但不会修复 stat。
 
-DirectoryNode owns independent OwnershipTime, ModeTime, TimestampTime and namespace MutationTime/DirectoryEntrySize. Initial Objects membership attaches ownership authority to the actual directory. Only successful complete mkdir with OwnershipMutations.CreatedDirectoryObjects=true attaches the separate creation provider, using CreationPolicy.Mutation.Time. CreatedRegularObjects, mutable parents, permissions and child names supply no such grant. Failed creation and name reuse publish no inherited initial grant.
+## 显式普通符号链接所有权
 
-DarwinOwnership.cpp selects actual File or Directory metadata and provider after existing status and authorization. Both inactive low32 IDs still require provider execution and preserve every observation. Any active ID, including an equal value, updates its requested field and separately fixed ctime. Active directory GID commits CurrentMetadata.GID and the existing actual DirectoryIdentity.GID together after verifying identity. Regular create, mkdir and symlink creation consume this identity; it follows direct moves and exchanges and retains its last known group after later namespace invalidation. This retained identity does not repair complete stat or supply child ownership authority.
+只有所有权把 `DarwinFiles` 的准入扩展到完整且独立授权的符号链接 vnode：`LinkNode` 持有单独的 `OwnershipTime`，由精确的初始 `Objects` 成员关系附加，或在 `OwnershipMutations.CreatedSymbolicLinkObjects=true` 时由成功且完整的 `symlink` 附加；其他标志、父目录、目标或快照都不能提供。`DarwinOwnership.cpp` 仍是唯一的执行与提交者：`O_SYMLINK`/`NOFOLLOW` 选择链接本身，跟随路径选择目标，链接的 GID 更新从不改变 `DirectoryIdentity` 或目标。提供器指针跟随移动、交换、运行时链接和被持有的删除，复用的名称绑定新对象，所有权也无法撤销命名空间或 xattr 造成的失效。严格头部只对 FileSystem 和 Ownership 接受 `created_symbolic_link_objects`；其他用途拒绝该键，即使值为 `false`。
 
-Directory ownership preserves unrelated stat bytes, cursors, flags, enumeration versions, accounting, xattrs, VM and filesystem snapshots. Namespace mutation still needs independent time and shape, even after an attribute call publishes CurrentMetadata. Missing premises permanently invalidate the complete record. Actual providers follow dup, moves, exchanges and held removal; a reused name receives a different object.
-
-The strict shared timed-object parser admits created_directory_objects for exactly Mode, Ownership and Timestamp, with a single type decision. Required objects, exact Boolean, time validation and common budgets remain authoritative. The existing FileModeCreatedDirectoryObjects identifier and wire string remain compatible. No syscall, C function, constructor, dependency or scheduling policy changed.
-
-## Explicit ordinary symbolic ownership
-
-DarwinFiles retains one ordinary admission boundary; only ownership extends it to complete independently granted symbolic vnodes. LinkNode owns its separate OwnershipTime pointer. Initial exact Objects membership attaches it; only successful complete symlink construction with OwnershipMutations.CreatedSymbolicLinkObjects=true attaches CreationPolicy.Mutation.Time. MutableSymbolicLinks, parent/target ownership, filesystem snapshots and regular/directory creation flags supply no such grant. Initial nlink1/no-alias admission does not prevent later explicit runtime symbolic hardlinks from sharing the actual object and its grant.
-
-DarwinOwnership.cpp remains the sole ownership execution and commit owner. It selects actual File, Directory or Link provider/current metadata after existing lookup, complete-stat and shared effective authorization. O_SYMLINK/NOFOLLOW select the link, while followed paths select the target. Active IDs and supplied ctime commit atomically; both inactive IDs still require execution authority and preserve the whole record. Link GID updates never change DirectoryIdentity or target state. Provider pointers follow existing namespace/descriptor lifetime through moves, exchange, runtime links and held deletion; reused names bind new objects. Ownership cannot reverse namespace/xattr metadata invalidation.
-
-The strict generic JSON provider header accepts created_symbolic_link_objects only for FileSystem and Ownership, with separate wire identifiers and authority. Other purposes still reject the key, including false. Complete Namespace creation prerequisites and shared budgets remain authoritative. No service, constructor, C ABI, dependency or scheduling boundary changes. The compact original native/model/C/CLI/Python workloads distinguish complete link and target records, high carriers, lifetime, fresh state and early/late missing grants under original limits.
-
-## Filesystem snapshots for created directories
+## 新建目录的文件系统快照
 
 新增独立创建开关，可将新目录绑定到实际父目录已声明的文件系统快照。移动和删除后，已打开描述符仍保留原绑定。完整 Apple 运行时、框架和物理 iOS 验证仍未完成。
 
-DarwinFiles owns admission and the successful mkdir publication boundary. The appended FileSystemObservations.CreatedDirectoryObjects defaultsfalse and requires complete CreationPolicy.Namespace when enabled. Before publishing a complete new DirectoryNode, it binds Node->Parent->FileSystem only through this independent flag. An unbound parent leaves a null pointer and does not prevent otherwise valid creation. No path prefix, filesystem_id/device/inode match, mount enumeration or stat observation supplies a missing snapshot.
+`DarwinFiles` 负责准入和成功 `mkdir` 的发布边界。`FileSystemObservations.CreatedDirectoryObjects` 默认为 false，并要求完整的 `CreationPolicy.Namespace`；启用后，新的 `DirectoryNode` 仅通过这个标志绑定其父目录的文件系统快照，父目录未绑定时保留空指针，且不阻止创建。路径前缀、`filesystem_id`/设备/inode 匹配、挂载枚举或 stat 观察都不能补出缺失的快照。`DarwinFileSystems.cpp` 仍是唯一的 2168 字节 LP64 序列化器；该绑定在移动、交换、dup 和被持有的 `rmdir` 后保留，失效也不会清除或修复它。
 
-DarwinFileSystems.cpp remains the single LP642168-byte serializer and query owner. The shared strict object-provider header admits created_directory_objects for Mode, Ownership, Timestamp and FileSystem; each purpose keeps its entry parser. Initial Objects and created regular/directory flags remain independent. The actual binding survives moves/exchanges, dup and held rmdir; reused names create separate objects. Namespace/stat invalidation never clears or repairs the binding. Path queries retain effective ancestor SEARCH, while descriptor queries borrow no target stat, credentials or access flags. No C function, dispatch, authorization, dependency pin or scheduling change.
-
-## Filesystem snapshots for symbolic vnodes
+## 符号链接 vnode 的文件系统快照
 
 显式文件系统快照现已支持符号链接描述符，包括悬空和循环目标。路径查询仍跟随目标。新建符号链接通过独立开关绑定实际父目录快照。完整 Apple 运行时、框架及物理 iOS 验证仍未完成。
 
-DarwinFiles retains one declaration admission, namespace publication owner and actual-object lifetime. Initial filesystem Objects may independently name any declared regular, directory or symbolic vnode; only the existing path+2168 snapshot reference charge applies, without following a symbolic target or demanding target/stat metadata. LinkNode stores its own immutable snapshot pointer. Initial bindings use exact object membership. Successful complete symlink creation captures its actual parent snapshot only when FileSystemObservations.CreatedSymbolicLinkObjects is true. Unknown parents stay null and do not prevent valid creation.
-
-The default-false public C++ option and FileSystemCreatedSymbolicLinkObjects wire field created_symbolic_link_objects are independent of regular/directory creation flags and require complete CreationPolicy.Namespace. The generic creation admission has one Namespace prerequisite shared by directory and symbolic flags. The shared strict provider header accepts the exact Boolean for FileSystem and Ownership with independent wire identifiers; other purposes reject it even when false. Existing required objects, per-purpose parsers and budgets remain authoritative.
-
-DarwinFileSystems.cpp selects actual File/Directory/Link pointers and remains the sole2168-byte serializer. fstatfs64 on O_SYMLINK selects LinkNode.FileSystem; path statfs64 retains FollowFinal and effective ancestor SEARCH. A link and its followed target can carry different snapshots, even with equal declared IDs. Opaque streams remain kind-unsupported. Snapshot pointers survive dup, rename, moved/exchanged parents and held unlink; replacement names bind new objects. Querying does not repair invalid stat or confer I/O, mode/ownership/time/namespace/quota or mount identity authority. C functions, constructor, dispatch, dependency pins and scheduling are unchanged.
+初始文件系统 `Objects` 可以独立指定任何已声明的普通文件、目录或符号链接 vnode，`LinkNode` 保存自己的不可变快照指针。仅当 `FileSystemObservations.CreatedSymbolicLinkObjects`（传输字段 `created_symbolic_link_objects`，默认 false）为 true 时，成功且完整的 `symlink` 才捕获其父目录的快照；该标志独立于普通文件/目录标志，需要完整的 `CreationPolicy.Namespace`，严格头部只对 FileSystem 和 Ownership 接受它。对 `O_SYMLINK` 的 `fstatfs64` 选择 `LinkNode.FileSystem`，路径 `statfs64` 则保留 `FollowFinal` 和祖先 SEARCH；链接与其目标可以带有不同的快照，不透明流仍不受支持。查询从不修复无效的 stat，也不授予 I/O、模式、所有权、时间、命名空间、配额或挂载身份权限。
 
 完整的普通结构展开记录不引入语言异常分派；跳转表来源查询复用共享分类器，并检查与最终代码相交的全部 image 记录、fragment、显式入口及范围畸形但仍可识别的 FDE 起点。连续的单槽清单必须完整分割重新证明的运行时区间。Itanium 和 Darwin 将 frame section 的解析不完整状态保留在各 FDE 函数的 Structural provenance 中，语言表刷新不能消除它；完整 section 不新增刷新权限。Darwin 保留被消费 CIE 的 personality/LSDA，拒绝缺失或冲突的 provider，并单独保留外来或超范围 FDE。动态槽绑定与例程命名共享规则，相同文件初值或名字不能等同不同绑定槽。这些规则不授予原生异常重建或帧内存权限。
 
@@ -1809,7 +1783,7 @@ i386/ELF 联合有限域证明在全部消费者对受限所有者图重放索�
 
 `MachOProgramLinking` 负责原始字节的严格 classic/generic64 链事实、完整未定义符号闭合及准备预算。Darwin 进程负责库和符号准入、指针发布、fixup 后只读保护、经过认证的 libSystem 入口与主线程 errno。`DarwinLibSystemCalls.def` 绑定精确链接名、参数数量及类型化内核行为，复用 `DarwinServices` 而不伪造原始 trap。`DarwinMemory` 统一负责驻留模型保留页和原始最大权限。准备与执行共用 `ExecutionBudget`，可选 `darwin.native_calls` 仅由 `ProcessReport` 序列化；不加载宿主 dyld 或库代码。
 
-`MachOProgramLinking` normalizes one exact executable rebase/lazy-bind pair while charging both raw records. Every lazy program supplies its own destination, ordinal and symbol. `DarwinImage` resolves imports once to typed gate identities and prepared address/value fixups. The mapping loop publishes those values. The infrastructure binder is admitted only beside actual classic lazy calls and refuses execution before C ABI decoding, errno changes or native-call evidence.
+`MachOProgramLinking` 规范化一对精确的可执行 rebase/lazy-bind 记录，并对两条原始记录都计费；每个惰性程序提供自己的目标、序号和符号。`DarwinImage` 把每个导入一次性解析为带类型的门标识和预备好的修正，由映射循环发布。基础设施绑定器只在实际的经典惰性调用旁准入，并在 C ABI 解码、errno 变化或原生调用证据之前拒绝执行。
 
 ### Darwin dylib 导入偏移
 

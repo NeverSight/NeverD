@@ -721,7 +721,7 @@ CPU0 显式抢占、虚拟时钟语义及当前边界见[驱动调度](driver-sc
 
 名称和路径限可打印 ASCII，按大小写折叠判断身份；父目录须显式声明，64 位文件 ID 在各卷内唯一。不接受别名、流、链接、重解析点和 Unicode 路径。每个节点必须给出类型、属性、分配大小及四个非负有符号 64 位时间戳，包括零。文件必须提供精确十六进制 `data`，空文件用空字符串；EOF 为字节数。目录不含 data 且分配为零。扇区为 512–4096 的二次幂，文件分配按扇区对齐且覆盖 EOF；对齐掩码为小于扇区大小的 2^n−1。`full_access` 仅排除 ACL 拒绝；允许只读、隐藏、系统、目录、存档及单独使用的 NORMAL 属性。
 
-`DriverFileSystemLimits.def`: 8 volumes / 512 nodes / 1024 path bytes / 64 KiB names / 64 KiB per file / 512 KiB content / 64 MiB allocation / 4 MiB filesystem report contribution. JSON input: 2 MiB.
+`DriverFileSystemLimits.def`：8 个卷 / 512 个节点 / 1024 字节路径 / 64 KiB 名称 / 每个文件 64 KiB / 512 KiB 内容 / 64 MiB 分配 / 4 MiB 文件系统报告贡献。JSON 输入：2 MiB。
 
 ```json
 {

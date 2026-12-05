@@ -145,11 +145,16 @@ FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
       const char *Name = Registers.Target->GetRegName(Base, 16);
       if (!Name)
         continue;
-      for (unsigned Part = 0; Part * 8 < Registers.Target->VecRegStride;
-           ++Part) {
+      constexpr unsigned PartBytes = sizeof(uint64_t);
+      const unsigned Stride = Registers.Target->VecRegStride;
+      for (unsigned Part = 0; Part * PartBytes < Stride; ++Part) {
         uint32_t Cell = 0;
         unsigned Within = 0;
-        if (Registers.locate(Base + Part * 8, Cell, Within) && Within == 0)
+        // A scalar bank names even its single eight-byte part. A vector
+        // held in one wider cell already has its full architectural name.
+        if (Registers.locate(Base + Part * PartBytes, Cell, Within) &&
+            Within == 0 &&
+            (Stride <= PartBytes || Registers.cellBytes(Cell) < Stride))
           CellNames[Cell] =
               llvm::StringRef(Name).lower() + "_" + std::to_string(Part);
       }
@@ -2085,6 +2090,10 @@ void FunctionPrinter::callee(const Statement &S) {
     Out->append("(*");
     value(jumpTarget(Values, Registers, S.A), PrecUnary);
     Out->push_back(')');
+    return;
+  }
+  if (S.BoundModuleImport) {
+    Out->append(Image.findImportStubAt(S.Target)->Name);
     return;
   }
   if (const auto Import = Names.Imports.find(S.Target);
