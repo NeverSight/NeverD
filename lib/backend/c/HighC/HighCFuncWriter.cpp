@@ -16,6 +16,7 @@
 #include "../VariadicImportStub.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
+#include "../render/ARM/AArch64SVEContextRestore.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86NativeFeatures.h"
@@ -6822,11 +6823,15 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     OS << " params=" << DebugFn->Params.size() << " */\n";
   }
 
+  if (!EmitFunctionWrapper && Func.AArch64SVEContextRestore) {
+    writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);
+    return;
+  }
   if (EmitFunctionWrapper) {
     const auto UD0Entry = Opts.TheArch == Arch::X64
                               ? x86UD0EntryBody(Opts.Image, Func)
                               : std::nullopt;
-    if (UD0Entry)
+    if (UD0Entry || Func.AArch64SVEContextRestore)
       OS << "__attribute__((naked)) ";
     if (RecordEntry)
       OS << RecordEntry->Declaration << ";\nstatic ";
@@ -6967,6 +6972,11 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     } else if (Emitted == 0)
       Declarator += "void";
     OS << declaredAs(ReturnType, Declarator + ")") << " {\n";
+    if (Func.AArch64SVEContextRestore) {
+      writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);
+      OS << "}\n";
+      return;
+    }
     if (UD0Entry) {
       OS << *UD0Entry;
       return;

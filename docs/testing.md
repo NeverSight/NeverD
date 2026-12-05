@@ -2760,6 +2760,16 @@ budgets, scalable ABI escape, opaque calls and unmodelled V/Z overlap through
 both Med-to-High and masked/unmasked LLVM emission. Run the existing
 `AArch64_SVEState`, `AArch64_SVEStore`, `AArch64_SVELength` and ordinary NEON/FP
 cases in `NeverDLiftTests` after changing these shared boundaries.
+`PhysicalPredicateAndUpperVectorClearsReachBothCSources` lifts a register
+clear sequence, compiles both C outputs at O0 and O2, and checks the register
+fields in the generated objects. Its negative case changes the WRFFR source
+to a predicate the sequence did not clear.
+`CompleteRegisterFileRestoreRoundTripsBothCSources` compares the entire
+recompiled text section against the original instructions, including a
+conditional system-register update and a pre-indexed Q-register pair load.
+A missing pair and a branch into the sequence retain the admission error.
+The full upper-vector reset also round-trips its entry instruction and return
+through native LLVM and both C outputs.
 `AArch64SVECPA` covers all six checked-pointer vector forms with independent
 raw words, high/aliased Z registers, merging P0/P7 operands and distinct
 multiply input roles through both decoders. LLVM verification and O2 retain

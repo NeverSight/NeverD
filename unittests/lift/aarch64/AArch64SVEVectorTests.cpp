@@ -12,6 +12,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/c/render/AArch64/AArch64SVECPAC.h"
 #include "neverd/backend/c/render/AArch64/AArch64SVEVectorState.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
@@ -250,8 +251,29 @@ void expectInstruction(llvm::StringRef Data, uint32_t Word) {
   EXPECT_GT(Count, 0u);
 }
 
+void expectExactText(llvm::StringRef Data, llvm::ArrayRef<uint32_t> Words) {
+  auto Object = llvm::object::ObjectFile::createObjectFile(
+      llvm::MemoryBufferRef(Data, kFunction));
+  ASSERT_TRUE(static_cast<bool>(Object)) << llvm::toString(Object.takeError());
+  for (const auto &Section : (*Object)->sections()) {
+    if (!Section.isText() || Section.getSize() == 0)
+      continue;
+    auto Bytes = Section.getContents();
+    ASSERT_TRUE(static_cast<bool>(Bytes)) << llvm::toString(Bytes.takeError());
+    ASSERT_EQ(Bytes->size(), Words.size() * sizeof(uint32_t));
+    const auto *At = reinterpret_cast<const uint8_t *>(Bytes->data());
+    for (uint32_t Word : Words) {
+      EXPECT_EQ(readLE<uint32_t>(At), Word);
+      At += sizeof(Word);
+    }
+    return;
+  }
+  FAIL() << "missing text section";
+}
+
 void compileSource(const std::string &Source,
-                   std::optional<uint32_t> ExpectedWord = std::nullopt) {
+                   llvm::ArrayRef<uint32_t> ExpectedWords = {},
+                   bool ExactText = false) {
 #ifdef NEVERD_TEST_CLANG
   const std::string Compiler = NEVERD_TEST_CLANG;
 #else
@@ -296,10 +318,14 @@ void compileSource(const std::string &Source,
     uint64_t ObjectBytes = 0;
     ASSERT_FALSE(llvm::sys::fs::file_size(ObjectPath, ObjectBytes));
     EXPECT_GT(ObjectBytes, 0u);
-    if (ExpectedWord) {
+    if (!ExpectedWords.empty()) {
       auto Bytes = llvm::MemoryBuffer::getFile(ObjectPath);
       ASSERT_TRUE(Bytes);
-      expectInstruction((*Bytes)->getBuffer(), *ExpectedWord);
+      if (ExactText)
+        expectExactText((*Bytes)->getBuffer(), ExpectedWords);
+      else
+        for (uint32_t Word : ExpectedWords)
+          expectInstruction((*Bytes)->getBuffer(), Word);
     }
   }
   EXPECT_FALSE(llvm::sys::fs::remove(SourcePath));
@@ -945,6 +971,134 @@ TEST(AArch64SVEVector, OpaqueTransfersCompileWithTheirPhysicalClobbers) {
   EXPECT_NE(Source.find("\"p2\""), std::string::npos) << Source;
   EXPECT_NE(Source.find("\"z0\""), std::string::npos) << Source;
   compileSource(Source, 0x2519F002);
+}
+
+namespace {
+
+BinaryImage sveLeafImage(llvm::ArrayRef<uint32_t> Words) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Segment Text;
+  Text.VA = kEntry;
+  Text.Size = Text.FileSz = Words.size() * sizeof(uint32_t);
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  for (size_t I = 0; I != Words.size(); ++I)
+    writeLE<uint32_t>(Text.Data.data() + I * sizeof(uint32_t), Words[I]);
+  Image.Segments.push_back(std::move(Text));
+  return Image;
+}
+
+MedFunc liftSVELeaf(const BinaryImage &Image) {
+  Decoder Decode;
+  EXPECT_TRUE(Decode.init(Arch::AArch64));
+  Decode.setStrict(true);
+  LowToMedConverter Converter;
+  Converter.setBinaryImage(&Image);
+  return Converter.convert(CFGBuilder().build(Image, Decode, kEntry, kFunction),
+                           Arch::AArch64, BinaryFormat::ELF);
+}
+
+std::string llvmLeafSource(const MedFunc &F,
+                           llvm::ArrayRef<uint32_t> NativeText = {}) {
+  llvm::LLVMContext Context;
+  auto Module = MedLLVMEmitter().emit({F}, Context, kFunction, Arch::AArch64);
+  EXPECT_TRUE(Module);
+  if (!Module)
+    return {};
+  EXPECT_FALSE(llvm::verifyModule(*Module));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  EXPECT_TRUE(LLVMCEmitter().emit(*Module, Out, Options));
+  if (!NativeText.empty()) {
+    const auto Native =
+        Codegen().compile(*Module, Arch::AArch64, BinaryFormat::ELF, kTriple);
+    EXPECT_TRUE(Native.Success);
+    if (Native.Success)
+      expectExactText(llvm::StringRef(reinterpret_cast<const char *>(
+                                          Native.ObjectData.data()),
+                                      Native.ObjectData.size()),
+                      NativeText);
+  }
+  return Source;
+}
+
+} // namespace
+
+TEST(AArch64SVEVector, PhysicalPredicateAndUpperVectorClearsReachBothCSources) {
+  constexpr uint32_t ClearZ9 = 0x4EA91D29; // mov v9.16b, v9.16b
+  constexpr uint32_t ClearP3 = 0x2518E403;
+  constexpr uint32_t ClearP15 = 0x2518E40F;
+  constexpr uint32_t WriteP3 = 0x25289060;
+  constexpr uint32_t Words[] = {ClearZ9, ClearP3, ClearP15, WriteP3,
+                                kCPAReturn};
+  auto Image = sveLeafImage(Words);
+  const auto Function = liftSVELeaf(Image);
+  ASSERT_EQ(validateAArch64SVEState(Function, Arch::AArch64), nullptr);
+  for (const auto &Source : {highSource(Function), llvmLeafSource(Function)}) {
+    size_t Next = 0;
+    for (const char *Instruction :
+         {"mov v9.16b, v9.16b", "pfalse p3.b", "pfalse p15.b", "wrffr p3.b"}) {
+      const size_t At = Source.find(Instruction, Next);
+      ASSERT_NE(At, std::string::npos) << Source;
+      Next = At + 1;
+    }
+    EXPECT_NE(Source.find("\"p15\""), std::string::npos) << Source;
+    compileSource(Source, {ClearZ9, ClearP3, ClearP15, WriteP3});
+  }
+
+  // WRFFR now reads a different register from either of the local clears.
+  writeLE<uint32_t>(Image.Segments.front().Data.data() + 3 * sizeof(uint32_t),
+                    0x25289080); // wrffr p4.b
+  expectStateRejected(liftSVELeaf(Image));
+}
+
+TEST(AArch64SVEVector, CompleteRegisterFileRestoreRoundTripsBothCSources) {
+  // Use X2 as the context pointer. The conditional skips the system write,
+  // and the final pre-indexed LDP changes the address of the scalar load.
+  std::vector<uint32_t> Words{0xd503245f, 0xd5381200, 0xeb01001f, 0x54000040,
+                              0xd5181201};
+  constexpr unsigned PairCount = 16;
+  const auto FirstPair = Words.size();
+  for (unsigned I = 0; I != PairCount; ++I) {
+    const bool Writeback = I + 1 == PairCount;
+    Words.push_back((Writeback ? 0xadc00000u : 0xad400000u) | (2 * I << 15) |
+                    ((2 * I + 1) << 10) | (2u << 5) | (2 * I));
+  }
+  Words.insert(Words.end(),
+               {0xb9402048, 0xd51b4428, 0x2518e409, 0x25289120, kCPAReturn});
+  const auto F = liftSVELeaf(sveLeafImage(Words));
+  ASSERT_TRUE(F.AArch64SVEContextRestore);
+  for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)}) {
+    EXPECT_NE(Source.find("__attribute__((naked))"), std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("ldp q30, q31"), std::string::npos) << Source;
+    compileSource(Source, Words, /*ExactText=*/true);
+  }
+  // A missing pair, or a branch into the restore, invalidates the full-bank
+  // contract. Neither may turn a scalar-ABI function into a naked restore.
+  const auto Pair = Words[FirstPair];
+  Words[FirstPair] = 0xd503201f; // nop
+  expectStateRejected(liftSVELeaf(sveLeafImage(Words)));
+  Words[FirstPair] = Pair;
+  Words[3] = 0x54000060; // b.eq to the second pair
+  expectStateRejected(liftSVELeaf(sveLeafImage(Words)));
+}
+
+TEST(AArch64SVEVector, CompleteUpperVectorResetKeepsPhysicalEntryAndReturn) {
+  std::vector<uint32_t> Words{0xd503245f}; // bti c
+  for (unsigned N = 0; N != 32; ++N)
+    Words.push_back(0x4ea01c00 | (N << 16) | (N << 5) | N);
+  Words.insert(Words.end(), {0x2518e405, 0x252890a0, kCPAReturn});
+  const auto F = liftSVELeaf(sveLeafImage(Words));
+  ASSERT_TRUE(F.AArch64SVEContextRestore);
+  for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)})
+    compileSource(Source, Words, /*ExactText=*/true);
 }
 
 TEST(AArch64SVEVector, ConstantCopyDefinesTheWholePredicate) {

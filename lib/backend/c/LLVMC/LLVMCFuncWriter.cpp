@@ -18,6 +18,7 @@
 #include "../VariadicImportStub.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
+#include "../render/ARM/AArch64SVEContextRestore.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86NativeFeatures.h"
 #include "../render/X86/X86UD0.h"
@@ -51,6 +52,7 @@
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/loader/ExceptionCommon.h"
@@ -10548,6 +10550,27 @@ void LLVMCWriter::writeFunctionProjection(llvm::Function &Fn) {
 }
 
 void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
+  const llvm::InlineAsm *ContextRestore = nullptr;
+  if (Fn.hasFnAttribute(AArch64SVEContextRestoreAttribute)) {
+    const auto *Call = Fn.size() == 1 && Fn.front().size() == 2
+                           ? llvm::dyn_cast<llvm::CallInst>(&Fn.front().front())
+                           : nullptr;
+    ContextRestore =
+        Call ? llvm::dyn_cast<llvm::InlineAsm>(Call->getCalledOperand())
+             : nullptr;
+    if (Opts.TheArch != Arch::AArch64 ||
+        !Fn.hasFnAttribute(llvm::Attribute::Naked) || !ContextRestore ||
+        !Call->arg_empty() || !Call->getType()->isVoidTy() ||
+        !ContextRestore->hasSideEffects() ||
+        ContextRestore->getConstraintString() != "~{memory}" ||
+        !llvm::isa<llvm::UnreachableInst>(Fn.front().back()))
+      throw std::invalid_argument("invalid AArch64 SVE context restore body");
+    if (!EmitFunctionWrapper) {
+      writeAArch64SVEContextRestore(OS.stream(),
+                                    ContextRestore->getAsmString());
+      return;
+    }
+  }
   const auto BlockScopes = planSEHBlockScopes(Fn);
   ExplicitSEHBlockScopes = BlockScopes.has_value();
   setupFunction(Fn);
@@ -10874,6 +10897,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       OS << RecordEntry->Declaration << ";\nstatic ";
     }
     auto NativeBody = x86UD0EntryBody(Opts.TheArch, Fn);
+    if (ContextRestore) {
+      llvm::raw_string_ostream Stream(NativeBody.emplace());
+      writeAArch64SVEContextRestore(Stream, ContextRestore->getAsmString());
+      Stream << "}\n";
+    }
     if (NativeBody)
       OS << "__attribute__((naked)) ";
     OS << Signature << " {\n";

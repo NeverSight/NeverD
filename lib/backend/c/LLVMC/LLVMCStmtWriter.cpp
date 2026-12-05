@@ -89,6 +89,7 @@
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCRecordArguments.h"
@@ -5094,6 +5095,21 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
   auto *IA = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
   if (!IA)
     return false;
+  llvm::StringRef Predicate = IA->getAsmString();
+  if (Opts.TheArch == Arch::AArch64 && Predicate.consume_front("pfalse ") &&
+      Predicate.consume_back(".b")) {
+    llvm::StringRef Index = Predicate;
+    unsigned Reg;
+    if (!Index.consume_front("p") || Index.getAsInteger(10, Reg) ||
+        Reg >= aarch64_sve::kPredicateRegisterCount || !Call.arg_empty() ||
+        !Call.getType()->isVoidTy() || !IA->hasSideEffects() ||
+        IA->getConstraintString() != "~{memory},~{" + Predicate.str() + "}")
+      throw std::invalid_argument("invalid AArch64 physical predicate clear");
+    emitIndent(Indent);
+    OS << "__asm__ volatile(\"" << IA->getAsmString() << "\" ::: \"memory\", \""
+       << Predicate << "\");\n";
+    return true;
+  }
   if (const auto *Native = isPowerPC(Opts.TheArch)
                                ? ppc::vmxStatusAssembly(IA->getAsmString())
                                : nullptr) {

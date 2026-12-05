@@ -12,9 +12,14 @@
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/BitVector.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <map>
@@ -123,6 +128,79 @@ bool sameStorage(const MedVar &Left, const MedVar &Right) {
 }
 
 } // namespace
+
+void recoverAArch64SVERegisterClears(MedFunc &Func, MedBlock &Block,
+                                     const LowFunc &Low,
+                                     const BinaryImage &Image) {
+  // A physical WRFFR observes the preceding predicate write, including when
+  // SSA has no consumer for it. At a return these final writes also publish
+  // architectural state. Keep their individual instructions and ordering.
+  auto &Ops = Block.Ops;
+  if (Ops.size() < 3 || Ops.back().Opcode != NdOp::RETURN ||
+      !Block.Succs.empty() || !Block.ExceptionalSuccs.empty())
+    return;
+  const auto &Write = Ops[Ops.size() - 2];
+  if (intrinsic(Write) != Intrinsic::A64_Wrffr || Write.NumInputs != 2 ||
+      !Write.Inputs[1].isConst() ||
+      Write.Inputs[1].ConstVal >= kPredicateRegisterCount)
+    return;
+  const unsigned Predicate = Write.Inputs[1].ConstVal;
+  llvm::SmallVector<uint32_t> Words;
+  bool DefinesSource = false;
+  va_t Next = Write.Addr;
+  for (size_t I = Ops.size() - 2; I != 0; --I) {
+    const MedOp &Op = Ops[I - 1];
+    if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+        Op.Output.Kind != MedVar::Reg || Op.Addr >= Next ||
+        Next - Op.Addr != sizeof(uint32_t))
+      break;
+    const uint8_t *Bytes = Image.readVA(Op.Addr, sizeof(uint32_t));
+    if (!Bytes)
+      break;
+    const uint32_t Word = readLE<uint32_t>(Bytes);
+    const MedVar &Source = Op.Inputs[0];
+    if (isAArch64PfalseWord(Word) && Source.isConst() && !Source.ConstVal &&
+        Op.Output.Size == kPredicateStorageBytes &&
+        Source.Size == Op.Output.Size &&
+        Op.Output.RegOff ==
+            kPredicateRegisterBase + (Word & 15) * kPredicateStorageBytes) {
+      DefinesSource |= (Word & 15) == Predicate;
+    } else if (!(isAArch64VectorSelfMoveWord(Word) &&
+                 Op.Output.Size == kNeonStorageBytes &&
+                 Op.Output.RegOff ==
+                     kNeonRegisterBase + (Word & 31) * kNeonStorageBytes &&
+                 Source.Kind == MedVar::Reg &&
+                 sameStorage(Op.Output, Source))) {
+      break;
+    }
+    Words.push_back(Word);
+    Next = Op.Addr;
+  }
+  if (!DefinesSource)
+    return;
+  auto Restore = recoverAArch64SVEContextRestore(Low, Image, Ops.back().Addr);
+  if (Restore) {
+    Func.AArch64SVEContextRestore = std::move(Restore);
+  } else {
+    // Without a complete register-file contract, only publish an isolated
+    // reset. In particular, scalar DCE must not discard a preceding Q load.
+    const auto Prefix = llvm::ArrayRef(Ops).drop_back(Words.size() + 2);
+    if (Low.Blocks.size() != 1 || !llvm::all_of(Prefix, [](const MedOp &O) {
+          return O.Opcode == NdOp::NOP;
+        }))
+      return;
+  }
+  for (size_t I = 0; I != Words.size(); ++I) {
+    auto &Op = Ops[Ops.size() - 3 - I];
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.Output = {};
+    Op.Inputs[0] = MedVar::makeConst(
+        static_cast<unsigned>(Intrinsic::A64_SveRegisterTransfer),
+        kLowIntrinsicIdentifierBytes);
+    Op.addInput(MedVar::makeConst(Words[I], sizeof(uint32_t),
+                                  ConstantAddressProvenance::Scalar));
+  }
+}
 
 const char *validateAArch64SVEState(const MedFunc &Func, Arch Architecture) {
   bool HasState = false;
