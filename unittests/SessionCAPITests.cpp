@@ -3877,6 +3877,34 @@ TEST_F(SessionCAPITest, BoundedFastPagesRemainAvailableAfterCacheEviction) {
   EXPECT_EQ(page(First), FirstPage);
 }
 
+TEST_F(SessionCAPITest, FastViewTracksWhetherACalleeReturns) {
+  // Save lr, call a leaf, add one to its result, restore lr and return.
+  const std::string Caller("\xfd\x7b\xbf\xa9\x04\x00\x00\x94\x00\x04\x00\x11"
+                           "\xfd\x7b\xc1\xa8\xc0\x03\x5f\xd6",
+                           20);
+  const std::string Leaf("\xe0\x00\x80\x52\xc0\x03\x5f\xd6", 8);
+  const auto Input =
+      write("fast-callee.elf", makeNativeELF(true, 0x400000, Leaf, Caller));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  const uint64_t Entry = neverd_session_entry_addr(Session);
+  const uint64_t Callee = Entry + Caller.size();
+  if (neverd_func_find_by_addr(Session, Callee) < 0)
+    ASSERT_EQ(neverd_func_create(Session, Callee), 0);
+  const auto page = [&] {
+    return takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 32));
+  };
+  const auto Returning = page();
+  ASSERT_NE(Returning.find(" + 1;"), std::string::npos);
+  ASSERT_EQ(neverd_func_edit(Session, Callee, R"({"noreturn":true})"), 0);
+  const auto Stopping = page();
+  EXPECT_NE(Stopping.find("does not return"), std::string::npos);
+  EXPECT_EQ(Stopping.find(" + 1;"), std::string::npos);
+  EXPECT_EQ(Stopping.find("0x400080"), std::string::npos);
+  ASSERT_EQ(neverd_func_edit(Session, Callee, R"({"noreturn":null})"), 0);
+  EXPECT_EQ(page(), Returning);
+}
+
 TEST_F(SessionCAPITest, FastViewKeepsItsTextUntilTheBytesOrNamesChange) {
   // The fast text reads the image's bytes and the listed names alone: the
   // default pipeline selecting a function keeps it, and a rename or a patch
