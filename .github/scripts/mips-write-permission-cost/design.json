@@ -18,21 +18,19 @@
     "versioned",
     "table-mixed"
   ],
-  "per_slot": "Two baseline and two candidate copies rotate between four paths. Both use the same shared library and LLVM binaries.",
+  "per_slot": "Two independently staged copies of each Release client rotate between four paths. Each process loads its own libneverd built against the pinned SDK. Both clients use identical original r25 inputs, final r26 tools, output paths and guest libraries.",
   "interval": "Resample complete epochs within slot rotation. Four primary contrasts use Bonferroni-adjusted 98.75% percentile intervals. Report 95% descriptive intervals for the remaining controls.",
   "timed": 6144,
   "warmups": 1536,
   "startups": 512,
   "replayed": 72,
-  "workload": "301050315746b0ef4126154439a02b8c41ec67cf20ba4677602e201f35f6e5fb",
+  "workload": "3c788b798a004934fded1cfff86e47b32eead69c54bfa1160c070433d5b201f3",
   "source": [
-    "f85baa80985279d182f8a72722203d23560f393b",
-    "0afacc8b5cb249bace51731ef842c86348ce50cc"
+    "bc39214100ee085fb0192b973e367d5e35dd129c",
+    "483a78af3d579cd4806ac65376d568ffac7d9b11"
   ],
-  "candidate_delta": [
-    "docs/mips.md",
-    "scripts/check_mips_relink_symbolic.py",
-    "scripts/fixtures/mips_relink/dynamic/export_read.ld.in",
-    "tools/neverd/cmd/NeverDCmdRelink.cpp"
-  ]
+  "sdk": {
+    "base": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+    "current": "65dfb048a7a42ff153d13800f8ce8448113b4a2a"
+  }
 }

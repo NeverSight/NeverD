@@ -1,4 +1,4 @@
-"""Repeat the MIPS writable-export comparison on a dedicated macOS runner."""
+"""Compare the integrated Release clients with their own published SDKs on one macOS runner."""
 import argparse
 import hashlib
 import json
@@ -19,7 +19,7 @@ from command_time import Clock
 from release_clients import bind
 from cost_inputs import FORKS, TOOLS, prepare
 
-CLIENTS = ("f85baa80985279d182f8a72722203d23560f393b", "0afacc8b5cb249bace51731ef842c86348ce50cc")
+CLIENTS = ("bc39214100ee085fb0192b973e367d5e35dd129c", "483a78af3d579cd4806ac65376d568ffac7d9b11")
 EPOCHS = 16
 CYCLES = 4
 
@@ -61,7 +61,11 @@ def measure(work, tasks, args):
         slot.mkdir()
     labels = dict(a=args.base, c=args.base, b=args.current, d=args.current)
     identities = {key:{n:sha(path/n) for n in ("neverd","libneverd.dylib")} for key,path in labels.items()}
-    assert identities["a"]["neverd"] != identities["b"]["neverd"] and identities["a"]["libneverd.dylib"] == identities["b"]["libneverd.dylib"]
+    for directory, revision, llvm in zip((args.base, args.current), CLIENTS, FORKS, strict=True):
+        assert (directory / "revision").read_text().strip() == revision
+        assert llvm in (directory / "sdk-buildinfo.txt").read_text()
+    assert identities["a"] == identities["c"] and identities["b"] == identities["d"]
+    assert identities["a"]["neverd"] != identities["b"]["neverd"]
     clock = Clock()
     calibration = clock.check(work)
     rows, starts = [], []

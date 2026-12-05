@@ -1,8 +1,8 @@
-name: Measure MIPS RELRO read validation on a dedicated macOS runner
+name: Measure the integrated MIPS r26 Release clients on macOS
 
 on:
   push:
-    branches: [codex/mips-relro-reads-cost]
+    branches: [codex/mips-r26-integrated-command-cost]
     paths:
       - .github/workflows/mips-r25-native-command-cost.yml
       - .github/scripts/mips-write-permission-cost/**
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: f85baa80985279d182f8a72722203d23560f393b
+          ref: bc39214100ee085fb0192b973e367d5e35dd129c
           path: product
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.1
@@ -55,45 +55,68 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           github-token: ${{ github.token }}
-          run-id: 47088712292
+          run-id: 47476477157
           name: mips-source-tests-macOS
           path: r26-source
       - name: Restore the exact compilers and linkers used for the desktop measurement
         run: |
           echo "aa81a683db104394aa793ff094ab8efc78eb2b9a67d176c42ea0c43cd8a7497e  r25-source/mac-fork-tools.tar.gz" | shasum -a 256 --check
-          echo "6e2926a67525b7afbdfe33a48eb7c346de1035f51b750c900cf8e5cbe16b92ca  r26-source/mac-fork-tools.tar.gz" | shasum -a 256 --check
+          echo "ebed184e5b47cbd45c62409f20dccc57195c915cbd95e7e54e0ba92283bb8526  r26-source/mac-fork-tools.tar.gz" | shasum -a 256 --check
           for tag in r25 r26; do
             mkdir "$tag"
             tar -xzf "$tag-source/mac-fork-tools.tar.gz" -C "$tag"
           done
-      - name: Build both public clients against the same published r25 SDK
+      - name: Build each public CLI with the SDK pinned by its source
         working-directory: product
         run: |
           set -euo pipefail
-          git fetch --depth=1 --no-tags origin 0afacc8b5cb249bace51731ef842c86348ce50cc
+          git fetch --depth=1 --no-tags origin 483a78af3d579cd4806ac65376d568ffac7d9b11
           for variant in base current; do
-            revision=f85baa80985279d182f8a72722203d23560f393b
-            if [[ "$variant" == current ]]; then revision=0afacc8b5cb249bace51731ef842c86348ce50cc; fi
+            revision=bc39214100ee085fb0192b973e367d5e35dd129c
+            llvm_revision=a18ac53d7f062522d6667c2f6afc2236764e8c29
+            release=r25
+            checksum=c8c2af5f7cbf64854a89c6d217db259d47305f0e0aa79ec726fc81cb771b07b7
+            if [[ "$variant" == current ]]; then
+              revision=483a78af3d579cd4806ac65376d568ffac7d9b11
+              llvm_revision=65dfb048a7a42ff153d13800f8ce8448113b4a2a
+              release=r26
+              checksum=2fbc533d0cca99e4170341bad532f86723cfe4e7961ba5b19f3aaa69dfaeb890
+            fi
             git checkout --detach "$revision"
+            test "$(git rev-parse HEAD:third_party/llvm-project)" = "$llvm_revision"
             git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
             cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-              -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25 \
-              -DNEVERD_LLVM_PREBUILT_SHA256=c8c2af5f7cbf64854a89c6d217db259d47305f0e0aa79ec726fc81cb771b07b7 \
+              -DNEVERD_LLVM_PREBUILT=ON \
               -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
               -DNEVERD_BUILD_SHARED=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF \
               -DNEVERD_ENABLE_Z3=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF
             python3 -B scripts/build.py build-check --config Release --parallel 3 --target neverd
             dest="../clients/$variant"
             mkdir -p "$dest"
-            cp -L build-check/bin/neverd build-check/bin/libneverd.dylib build-check/neverd-build-receipt.json "$dest/"
+            cp -L build-check/bin/neverd build-check/bin/libneverd.dylib \
+              build-check/neverd-build-receipt.json build-check/neverd-dependency-inputs.json "$dest/"
             git rev-parse HEAD > "$dest/revision"
             git submodule status -- third_party/capstone signatures third_party/unicorn > "$dest/submodules"
-            python3 -c 'from pathlib import Path; c=Path("build-check/CMakeCache.txt").read_text().splitlines(); d=next(l.split("=",1)[1] for l in c if l.startswith("LLVM_DIR:PATH=")); assert "a18ac53d7f062522d6667c2f6afc2236764e8c29" in (Path(d).parents[2]/"BUILDINFO.txt").read_text()'
+            grep -Fx "NEVERD_LLVM_PREBUILT_TAG:STRING=neverd-llvm-v23.0.0-$release" build-check/CMakeCache.txt
+            llvm_dir=$(sed -n 's/^LLVM_DIR:PATH=//p' build-check/CMakeCache.txt)
+            sdk_dir=$(cd "$llvm_dir/../../.." && pwd -P)
+            grep -F "$llvm_revision" "$sdk_dir/BUILDINFO.txt"
+            echo "$checksum  $sdk_dir.tar.xz" | shasum -a 256 --check
+            cp "$sdk_dir/BUILDINFO.txt" "$dest/sdk-buildinfo.txt"
+            echo "$checksum" > "$dest/sdk.sha256"
+            # Both clean builds use the same path on this runner.
+            rm -rf build-check
           done
           cmp ../clients/base/submodules ../clients/current/submodules
-          cmp ../clients/base/libneverd.dylib ../clients/current/libneverd.dylib
-          test "$(git rev-parse HEAD)" = '0afacc8b5cb249bace51731ef842c86348ce50cc'
-          test "$(git rev-parse HEAD:third_party/llvm-project)" = a18ac53d7f062522d6667c2f6afc2236764e8c29
+          tar -czf ../current-neverd-macos-arm64.tar.gz -C ../clients/current \
+            neverd libneverd.dylib revision submodules sdk-buildinfo.txt sdk.sha256 \
+            neverd-build-receipt.json neverd-dependency-inputs.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: integrated-r26-macos-cli
+          path: current-neverd-macos-arm64.tar.gz
+          retention-days: 7
+          if-no-files-found: error
       - name: Restore the original MIPS glibc loaders and libraries
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,6 +140,9 @@ jobs:
             clients/*/revision
             clients/*/submodules
             clients/*/neverd-build-receipt.json
+            clients/*/neverd-dependency-inputs.json
+            clients/*/sdk-buildinfo.txt
+            clients/*/sdk.sha256
           if-no-files-found: error
 
   execute:
@@ -132,7 +158,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 0afacc8b5cb249bace51731ef842c86348ce50cc
+          ref: 483a78af3d579cd4806ac65376d568ffac7d9b11
           path: product
           sparse-checkout: scripts
           persist-credentials: false
