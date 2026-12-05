@@ -92,8 +92,8 @@ jobs:
           - {os: windows-latest, cc: clang-cl, cxx: clang-cl}
     runs-on: ${{ matrix.os }}
     # Switching to r24 rebuilds Clang and LLVM users of DataLayout and Triple.
-    # Cold Linux and macOS jobs need more than 220 minutes through r13.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 220 || 300 }}
+    # Include the artifact upload after each host finishes relinking r13 through r25.
+    timeout-minutes: 300
     env:
       LLVM_FORK_URL: https://github.com/NeverSight/llvm-project
     defaults:
