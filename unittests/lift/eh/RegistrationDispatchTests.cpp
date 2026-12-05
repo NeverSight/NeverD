@@ -18,6 +18,36 @@
 using namespace neverd;
 using namespace neverd::registration_test;
 
+namespace {
+void appendParentStores(LowFunc &F, int Count) {
+  F.Blocks[1].Succs = {4};
+  for (int I = 0; I != Count; ++I) {
+    LowBlock Body;
+    Body.Id = I + 4;
+    Body.StartAddr = 0x2000 + 0x10 * I;
+    Body.EndAddr = Body.StartAddr + 7;
+    Body.Succs = {I + 1 == Count ? 3 : I + 5};
+    emitOp(Body, Body.StartAddr, NdOp::INT_ADD, NdVar::tmp(0, 4),
+           {NdVar::reg(x86reg::RBP, 4), NdVar::cst(uint32_t(-28), 4)});
+    emitOp(Body, Body.StartAddr, NdOp::STORE, {},
+           {NdVar::tmp(0, 4), NdVar::cst(I, 4)});
+    Body.InstructionBoundaries = {{Body.StartAddr, 7, 0, 2}};
+    F.Blocks.push_back(std::move(Body));
+  }
+}
+
+void appendFinally(LowFunc &F, va_t Entry) {
+  LowBlock Callback;
+  Callback.Id = F.Blocks.size();
+  Callback.StartAddr = Entry;
+  Callback.EndAddr = Entry + 1;
+  emitOp(Callback, Entry, NdOp::RETURN, {}, {});
+  Callback.InstructionBoundaries = {{Entry, 1, 0, 1}};
+  Callback.InstructionBoundaries.back().Control = LowInstructionControl::Return;
+  F.Blocks.push_back(std::move(Callback));
+}
+} // namespace
+
 TEST(RegistrationDispatch, ManyDistinctFramesStayWithinDefaultBudget) {
   for (bool ReverseBlocks : {false, true}) {
     SCOPED_TRACE(ReverseBlocks);
@@ -26,32 +56,11 @@ TEST(RegistrationDispatch, ManyDistinctFramesStayWithinDefaultBudget) {
     Chain.Scopes = {{-1, 0, 0x1800, true}};
     constexpr int Count = 1024;
     F.ExceptionMetadata->CodeRange.End = 0x7000;
-    F.Blocks[1].Succs = {4};
     // Each active block has the same registers and a distinct parent cell.
     // Comparing each snapshot with every earlier snapshot is quadratic even
     // though this function has only one finally and one active TryLevel.
-    for (int I = 0; I != Count; ++I) {
-      LowBlock Body;
-      Body.Id = I + 4;
-      Body.StartAddr = 0x2000 + 0x10 * I;
-      Body.EndAddr = Body.StartAddr + 7;
-      Body.Succs = {I + 1 == Count ? 3 : I + 5};
-      emitOp(Body, Body.StartAddr, NdOp::INT_ADD, NdVar::tmp(0, 4),
-             {NdVar::reg(x86reg::RBP, 4), NdVar::cst(uint32_t(-28), 4)});
-      emitOp(Body, Body.StartAddr, NdOp::STORE, {},
-             {NdVar::tmp(0, 4), NdVar::cst(I, 4)});
-      Body.InstructionBoundaries = {{Body.StartAddr, 7, 0, 2}};
-      F.Blocks.push_back(std::move(Body));
-    }
-    LowBlock Callback;
-    Callback.Id = Count + 4;
-    Callback.StartAddr = 0x1800;
-    Callback.EndAddr = 0x1801;
-    emitOp(Callback, 0x1800, NdOp::RETURN, {}, {});
-    Callback.InstructionBoundaries = {{0x1800, 1, 0, 1}};
-    Callback.InstructionBoundaries.back().Control =
-        LowInstructionControl::Return;
-    F.Blocks.push_back(std::move(Callback));
+    appendParentStores(F, Count);
+    appendFinally(F, 0x1800);
     if (ReverseBlocks)
       std::reverse(F.Blocks.begin(), F.Blocks.end());
     const auto A = analyzeRegistrationStates(F);
@@ -66,6 +75,37 @@ TEST(RegistrationDispatch, ManyDistinctFramesStayWithinDefaultBudget) {
     EXPECT_TRUE(Root->CallbackOnly);
     EXPECT_FALSE(Root->Unknown);
     EXPECT_EQ(Root->levels(), std::vector<int32_t>{-1});
+  }
+}
+
+TEST(RegistrationDispatch, UnknownParentFramesStillReachEveryFinally) {
+  constexpr int Scopes = 256;
+  constexpr int Blocks = 512;
+  auto F = makeBranchingFrame();
+  F.ExceptionMetadata->CodeRange.End = 0x5000;
+  auto &Chain = *F.ExceptionMetadata->Registration;
+  Chain.Scopes.clear();
+  F.Blocks[0].Succs = {1};
+  F.Blocks[1].Ops.back().Inputs[1] = NdVar::reg(x86reg::RAX, 4);
+  appendParentStores(F, Blocks);
+  for (int I = 0; I != Scopes; ++I) {
+    const va_t Entry = 0x4000 + I * 0x10;
+    Chain.Scopes.push_back({I - 1, 0, Entry, true});
+    appendFinally(F, Entry);
+  }
+  std::vector<int32_t> Levels(Scopes + 1);
+  std::iota(Levels.begin(), Levels.end(), -1);
+  for (unsigned Order = 0; Order != 2; ++Order) {
+    const auto A = analyzeRegistrationStates(F);
+    EXPECT_FALSE(A.Complete);
+    ASSERT_EQ(A.Blocks.size(), F.Blocks.size());
+    for (const auto &Root : A.Blocks) {
+      if (Root.BlockId < Blocks + 4)
+        continue;
+      EXPECT_TRUE(Root.Reached && Root.CallbackOnly && Root.Unknown);
+      EXPECT_EQ(Root.levels(), Levels);
+    }
+    std::reverse(F.Blocks.begin(), F.Blocks.end());
   }
 }
 

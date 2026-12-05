@@ -595,16 +595,24 @@ TEST(AnalysisRecovery, CheckedExternalCallbacksStayInTheAnalysisSelection) {
   Image.Segments[0].Data[0] = 0xc3;
   Image.Sections[0].Data = Image.Segments[0].Data;
   auto &Table = Image.Segments[1];
-  Table.Data.assign(0x40, 0);
+  Table.Data.assign(0x70, 0);
   const auto Put = [&](size_t Offset, uint32_t Value) {
     for (unsigned I = 0; I != 4; ++I)
       Table.Data[Offset + I] = uint8_t(Value >> (I * 8));
   };
-  Put(0, 0x19930520);
-  Put(4, 1);
+  Put(0, 0x19930522);
+  Put(0x20, 1); // Synchronous C++ EH.
+  Put(4, 2);
   Put(8, uint32_t(Table.VA + 0x30));
+  Put(12, 1);
+  Put(16, uint32_t(Table.VA + 0x40));
   Put(0x30, UINT32_MAX);
   Put(0x34, uint32_t(Image.Entry + 0x20));
+  Put(0x38, UINT32_MAX);
+  Put(0x48, 1); // Catch state follows try state zero.
+  Put(0x4c, 1);
+  Put(0x50, uint32_t(Table.VA + 0x60));
+  Put(0x6c, uint32_t(Image.Entry + 0x20));
   Table.Size = Table.FileSz = Table.Data.size();
   Image.Sections[1].Data = Table.Data;
   Image.Sections[1].Size = Image.Sections[1].FileSz = Table.Size;
@@ -628,14 +636,20 @@ TEST(AnalysisRecovery, CheckedExternalCallbacksStayInTheAnalysisSelection) {
   Options.DumpLow = true;
   Options.EmitDumpOutput = false;
   Options.OnlyFunctionEntries.insert(Image.Entry);
-  ASSERT_EQ(pipeline_detail::analysisCallbackEntries(Image, Options),
-            (std::set<va_t>{Image.Entry + 0x20}));
+  const auto selection = [&] {
+    return pipeline_detail::analysisRegistrationSelection(Image, Options);
+  };
+  EXPECT_EQ(selection().SelectedCxxTries, (std::set<va_t>{Image.Entry}));
+  ASSERT_EQ(selection().Callbacks, (std::set<va_t>{Image.Entry + 0x20}));
   llvm::LLVMContext Context;
   const auto SymbolCount = Image.Symbols.size();
   const auto Roots = Image.CodeRefTargets;
   auto Display = Pipeline().run(Image, Context, Options);
   ASSERT_TRUE(Display.Success) << Display.Error;
   ASSERT_EQ(Display.LowFuncs.size(), 2u);
+  // The frame itself contains only a return. Its checked table cannot
+  // establish a registration lifetime or authorize native callback state.
+  EXPECT_TRUE(Display.LowFuncs.front().AnalysisOnly);
   const auto &Callback = Display.LowFuncs.back();
   EXPECT_EQ(Callback.Entry, Image.Entry + 0x20);
   EXPECT_TRUE(Callback.AnalysisOnly);
@@ -643,18 +657,24 @@ TEST(AnalysisRecovery, CheckedExternalCallbacksStayInTheAnalysisSelection) {
   EXPECT_EQ(Image.Symbols.size(), SymbolCount);
   EXPECT_EQ(Image.CodeRefTargets, Roots);
   Options.PatchMode = true;
-  EXPECT_TRUE(pipeline_detail::analysisCallbackEntries(Image, Options).empty());
+  EXPECT_TRUE(selection().Callbacks.empty());
+  EXPECT_TRUE(selection().SelectedCxxTries.empty());
   const auto Patch = Pipeline().run(Image, Context, Options);
   ASSERT_EQ(Patch.LowFuncs.size(), 1u);
   EXPECT_EQ(Patch.LowFuncs.front().Entry, Image.Entry);
   EXPECT_FALSE(Patch.LowFuncs.front().AnalysisOnly);
   Options.PatchMode = false;
+  Options.OnlyFunctionEntries.clear();
+  EXPECT_EQ(selection().Callbacks, (std::set<va_t>{Image.Entry + 0x20}));
+  EXPECT_TRUE(selection().SelectedCxxTries.empty());
   Options.OnlyFunctionEntries = {Image.Entry + 1};
-  EXPECT_TRUE(pipeline_detail::analysisCallbackEntries(Image, Options).empty());
+  EXPECT_TRUE(selection().Callbacks.empty());
+  EXPECT_TRUE(selection().SelectedCxxTries.empty());
   Options.OnlyFunctionEntries = {Image.Entry};
   Put(0x34, uint32_t(Image.Entry + 0x30));
   Image.Sections[1].Data = Table.Data;
-  EXPECT_TRUE(pipeline_detail::analysisCallbackEntries(Image, Options).empty());
+  EXPECT_TRUE(selection().Callbacks.empty());
+  EXPECT_TRUE(selection().SelectedCxxTries.empty());
 }
 
 TEST(AnalysisRecovery, X87DisplayDoesNotAcceptMalformedCallOperands) {

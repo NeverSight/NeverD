@@ -136,6 +136,19 @@ TEST(RegistrationObjectGraph, ComposesDestructionAndTransitiveCode) {
       F.Image, F.Image.Entry, nullptr, RegistrationLeafResult::Discarded));
   EXPECT_FALSE(
       getCheckedX86RegistrationCopyCalleeABI(F.Image, F.Image.Entry, 12));
+  // Bind only operations on the supplied object through both call levels.
+  F.install(2, {0xff, 0x01, 0xc3}); // inc dword ptr [ecx]; ret
+  const auto Bound = F.prove();
+  ASSERT_TRUE(Bound && Bound->Destructor);
+  EXPECT_TRUE(Bound->PreservesDispatchBindings);
+  EXPECT_TRUE(Bound->Destructor->PreservesBoundDispatchBindings);
+  EXPECT_FALSE(Bound->Destructor->PreservesDispatchBindings);
+  // A floating-stack operation in a transitive child leaves the integer
+  // dispatch effects unproved even if the object frame is still private.
+  F.install(2, {0xd9, 0xee, 0xc3}); // fldz; ret
+  const auto Floating = F.prove();
+  ASSERT_TRUE(Floating);
+  EXPECT_FALSE(Floating->PreservesDispatchBindings);
 }
 
 TEST(RegistrationObjectGraph, TranslatesSubobjectEffectsAndChecksExtent) {
@@ -251,6 +264,7 @@ TEST(RegistrationObjectGraph, BindsPrivateScalarArgumentsAndExactCleanup) {
   F.install(1, {0x8b, 0x44, 0x24, 4, 0x89, 0x01, 0xc2, 4, 0});
   const auto Proof = F.prove();
   ASSERT_TRUE(Proof);
+  EXPECT_FALSE(Proof->PreservesDispatchBindings);
   EXPECT_EQ(Proof->Destructor->StackPopBytes, 0u);
   EXPECT_EQ(Proof->Destructor->ECXWrites,
             (std::vector<RegistrationObjectExtent>{{0, 4}}));
