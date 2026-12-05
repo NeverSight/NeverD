@@ -3163,6 +3163,10 @@ llvm::Error run(const BinaryImage &Image,
       Out.Text = std::move(Text[I]);
     }
   } else {
+    size_t Bytes = Heading.size();
+    for (const std::string &Function : Text)
+      Bytes += Function.size();
+    OS->reserveExtraSpace(Bytes);
     *OS << Heading;
     for (const std::string &Function : Text)
       *OS << Function;
