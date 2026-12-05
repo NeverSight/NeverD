@@ -12,8 +12,8 @@ def run(args, **kwargs):
 def arm(s):
     s = s.lower()
     return "arm32" in s or "thumb" in s or s.startswith("arm_") or "/arm32/" in s
-parts = json.loads((root / "qa-arm-shards.json").read_bytes())
-owners = parts[os.environ["ARM_TEST_PART"]]
+owners = json.loads(os.environ["ARM_TEST_OWNERS"])
+assert owners and len(set(owners)) == len(owners) and set(owners) <= required.keys()
 all_required = set().union(*(set(v) for v in required.values()))
 for owner in owners:
     names = required[owner]

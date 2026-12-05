@@ -1,12 +1,19 @@
 name: CI
 'on':
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      owners:
+        type: string
+        required: true
+      group:
+        type: string
+        required: true
 permissions:
   contents: read
   actions: read
 jobs:
   arm32:
-    name: ARM32 and Thumb / ${{ matrix.part }}
+    name: ARM32 host i386 verification / ${{ inputs.group }}
     runs-on: ubuntu-24.04
     timeout-minutes: 270
     env:
@@ -25,9 +32,26 @@ jobs:
     - name: Initialize pinned compiler, decoder, signatures and binary corpus
       run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
         signatures unittests/corpus third_party/unicorn
-    - name: Install cross-execution tools
-      run: sudo apt-get -qq update && sudo apt-get -qq install --yes lld qemu-user
-        gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+    - name: Install ARM binaries and native i386 development tools
+      run: 'sudo apt-get -qq update
+
+        sudo apt-get -qq install --yes lld qemu-user binutils-arm-linux-gnueabihf
+        libc6-dev-armhf-cross gcc-multilib g++-multilib
+
+        cat > "$RUNNER_TEMP/host32.c" <<''EOF''
+
+        #include <stdint.h>
+
+        int main(void) { return sizeof(uintptr_t) != 4; }
+
+        EOF
+
+        clang -m32 "$RUNNER_TEMP/host32.c" -o "$RUNNER_TEMP/host32"
+
+        "$RUNNER_TEMP/host32"
+
+        clang -target armv7-linux-gnueabihf --sysroot=/usr/arm-linux-gnueabihf -c
+        "$RUNNER_TEMP/host32.c" -o "$RUNNER_TEMP/arm32.o"'
     - name: Fetch genuine MSVC C++ source inputs
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
       with:
@@ -80,23 +104,15 @@ jobs:
       if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
       env:
         NEVERD_REGISTRATION_INPUT_CXX_PE32: ${{ github.workspace }}/build-windows-eh/cxx-source-inputs/value/original.exe
-        ARM_TEST_PART: ${{ matrix.part }}
+        ARM_TEST_OWNERS: ${{ inputs.owners }}
       run: python qa-xcpt4-arm.py
     - name: Retain individual ARM32 and Thumb test results
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: ${{ always() }}
       with:
-        name: arm32-${{ matrix.part }}
+        name: arm32-recheck-${{ inputs.group }}
         path: 'arm-qualification/*.json
 
           arm-qualification/*.xml'
         if-no-files-found: warn
         retention-days: 7
-    strategy:
-      fail-fast: false
-      matrix:
-        part:
-        - semantic
-        - lift
-        - libraries-a
-        - libraries-b
