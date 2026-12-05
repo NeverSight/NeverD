@@ -4,16 +4,22 @@ permissions:
   contents: read
 jobs:
   windows:
-    name: Windows Release incoming stack range tests
+    name: Windows Release shared source-call objects and runtime tests
     runs-on: windows-latest
-    timeout-minutes: 180
+    timeout-minutes: 280
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
+      - name: Checkout measurement controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: controller
+          sparse-checkout: scripts/ci
+          persist-credentials: false
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 93ddef5e5cd6559a0cf4110344dcd0f72aaf7925
+          ref: b0de758872f6efa27347a41367fe2adbbae6b6e0
           path: product
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
@@ -39,38 +45,26 @@ jobs:
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: 'v0.16.0'
-      - name: Configure Release range tests with MSVC
+      - name: Configure Release source-call tests with MSVC
         shell: pwsh
         run: |
-          cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF
-      - name: Build the original CMake test target
+          $clang = $env:NEVERD_SOURCE_CLANG.Replace('\', '/')
+          cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$env:NEVERD_IR_CLANG" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF
+      - name: Verify both native link inputs
+        run: python controller/scripts/ci/qualify_shared_source_objects.py product build evidence graph
+      - name: Build the focused test executable
         shell: pwsh
         working-directory: product
-        run: python scripts/build.py ../build --config Release --parallel 4 --target NeverDCallStackRangeTests
-      - name: Execute and verify the full range suite
+        run: python scripts/build.py ../build --config Release --parallel 4 --target NeverDObjCSourceCallTests
+      - name: Run and audit the original focused suite
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory evidence | Out-Null
-          $source = git -C product rev-parse HEAD
-          if ($source -ne '93ddef5e5cd6559a0cf4110344dcd0f72aaf7925') { throw "Wrong product revision $source" }
-          $source | Set-Content evidence/source.txt
-          $exe = './build/bin/NeverDCallStackRangeTests.exe'
-          $headers = dumpbin /headers $exe
-          if ($LASTEXITCODE -or -not ($headers -match '8664 machine \(x64\)')) { throw 'Expected a native MSVC x64 test executable' }
-          $headers | Set-Content evidence/headers.txt
           Copy-Item build/neverd-build-receipt.json evidence/
-          & $exe --gtest_output=xml:evidence/range.xml
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          [xml]$report = Get-Content -Raw evidence/range.xml
-          $tests = @($report.SelectNodes('//testcase'))
-          $expected = @($tests | Where-Object { $_.classname -eq 'CallStackRange' -and $_.name -eq 'OverflowAndUnrepresentableArgumentCountsFailClosed' })
-          $incomplete = @($tests | Where-Object { $_.status -ne 'run' -or $_.result -ne 'completed' })
-          if ($tests.Count -lt 2 -or $expected.Count -ne 1 -or $incomplete.Count -ne 0) { throw 'Incomplete range regression evidence' }
+          python controller/scripts/ci/qualify_shared_source_objects.py product build evidence focused
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: ${{ !cancelled() && hashFiles('evidence/range.xml') != '' }}
+        if: ${{ !cancelled() && hashFiles('evidence/**') != '' }}
         with:
-          name: windows-stack-range
+          name: windows-shared-source-calls
           path: evidence/
           if-no-files-found: error
           retention-days: 14
