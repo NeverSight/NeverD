@@ -560,7 +560,9 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
     if (ArmC && AsmStr != Mnemonic)
       Comment = " /* " + AsmStr + " */";
   }
-  if (ArmC)
+  // A mnemonic-only builtin cannot publish an explicit scalable clobber.
+  if (ArmC && (!AArch64 ||
+               (!Constraints.contains("~{p") && !Constraints.contains("~{z"))))
     return {std::string(ArmC) + ";" + Comment + "\n", true};
 
   // LLVM's `$N` is GNU C's `%N`, and an operand the arguments do not fill is

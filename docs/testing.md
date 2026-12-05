@@ -2775,6 +2775,7 @@ LLVM and both recompiled C bodies to the complete Q/Z save and restore
 instructions. Its counterexamples change one transfer direction, enter the
 middle of the bank, or add a relocation. The standalone transfer case also
 checks ARM STR and the physical P/Z clobbers in LLVM-to-C.
+The SME clobber case recompiles a NOP carrying ZA, ZT0 and PN register effects.
 `AArch64_SVELength.BothCSourcesUseActiveAndStreamingLengths` exercises signed
 length multiples, predicate offsets and patterned counts with different
 active and streaming lengths across the full architectural range.

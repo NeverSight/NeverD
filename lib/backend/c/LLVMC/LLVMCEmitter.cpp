@@ -1381,7 +1381,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
                   renderInlineAsm(Opts.TheArch, Asm->getAsmString().str(),
                                   CI->getType()->isStructTy(), "result",
                                   /*ResultLive=*/true,
-                                  std::vector<std::string>(CI->arg_size(), "0"))
+                                  std::vector<std::string>(CI->arg_size(), "0"),
+                                  Asm->getConstraintString())
                       .SetIntrinsics;
             } catch (const std::runtime_error &) {
             }
