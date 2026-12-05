@@ -1832,6 +1832,7 @@ TEST(RegistrationConditionalFrame, BoundRaiseWrapperRetainsOnlyLocalProofs) {
   ASSERT_TRUE(Invocation.Dispatch);
   ASSERT_TRUE(Invocation.Dispatch->Raise);
   EXPECT_EQ(Invocation.Dispatch->Raise->Code, 0xc0000005u);
+  EXPECT_EQ(Invocation.Dispatch->RaiseImport, Wrapper->RequiredImports.front());
   EXPECT_EQ(Invocation.Dispatch->ArgumentEnd, 12);
   ASSERT_TRUE(Returned);
   EXPECT_FALSE(Returned->Constant);

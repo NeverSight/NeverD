@@ -22103,6 +22103,8 @@ The PE32 registration tests follow a one-word raise wrapper with a second
 import call. They vary the filter disposition, the helper's argument extent,
 the raise receipt and an overlapping import-slot write. The original xcpt4
 test also checks the callee index and the direct call inside `main`.
+The second call distinguishes a still-tracked slot after a disjoint IAT write
+from a later import whose binding has expired.
 
 The PE32 startup ABI test covers the argument, environment, on-exit, math and
 locale routines used by the original MSVC program. It checks direct imports

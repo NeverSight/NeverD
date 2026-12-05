@@ -290,11 +290,15 @@ TEST(RegistrationFilterState, ParentRaiseWrapperNeedsAClosedLocalSearch) {
     ExternalSearch,
     MissingDispatch,
     WiderRead,
-    StaleImport
+    StaleImport,
+    UnrelatedImportWrite,
+    UntrackedLaterImport,
+    DifferentRaiseImport
   };
   for (Change C :
        {Change::None, Change::ExternalSearch, Change::MissingDispatch,
-        Change::WiderRead, Change::StaleImport}) {
+        Change::WiderRead, Change::StaleImport, Change::UnrelatedImportWrite,
+        Change::UntrackedLaterImport, Change::DifferentRaiseImport}) {
     SCOPED_TRACE(int(C));
     auto F = makeStartupFrame(0);
     auto &Chain = *F.ExceptionMetadata->Registration;
@@ -302,9 +306,11 @@ TEST(RegistrationFilterState, ParentRaiseWrapperNeedsAClosedLocalSearch) {
     auto &Setup = F.Blocks[1];
     constexpr uint32_t Code = 0xc0000095;
     Setup.Ops.back().Inputs[1] = NdVar::cst(Code, 4);
-    if (C == Change::StaleImport) {
+    if (C == Change::StaleImport || C == Change::UnrelatedImportWrite ||
+        C == Change::UntrackedLaterImport) {
       emitOp(Setup, 0x1086, NdOp::STORE, {},
-             {NdVar::cst(0x4203, 4), NdVar::cst(0, 1)});
+             {NdVar::cst(C == Change::StaleImport ? 0x4203 : 0x4403, 4),
+              NdVar::cst(0, 1)});
       ++Setup.InstructionBoundaries.back().OpCount;
     }
     registration_filter_test::addStateStore(Setup, 0x1088, 0, Chain);
@@ -330,12 +336,14 @@ TEST(RegistrationFilterState, ParentRaiseWrapperNeedsAClosedLocalSearch) {
     Filter.InstructionBoundaries.back().ControlFlags =
         LowInstructionControlFlag::Return;
 
-    std::vector<RegistrationCalleeStackContract> Stacks{{0x3000, 0, false},
-                                                        {0x4300, 4, true}};
+    std::vector<RegistrationCalleeStackContract> Stacks{
+        {0x3000, 0, false}, {0x4300, 4, true}, {0x4400, 0, true}};
     Stacks.front().RequiredImports = {0x4200};
     Stacks.front().StackPopRequiresCallerWord = true;
     SEHJumpRuntime Runtime;
     Runtime.ImportSlots.insert(0x4200);
+    if (C != Change::UntrackedLaterImport)
+      Runtime.ImportSlots.insert(0x4300);
     Runtime.RaiseWrapper = [C](const LowOp &Op, va_t Slot,
                                const FrameState &Frame,
                                const std::set<int32_t> &,
@@ -345,14 +353,16 @@ TEST(RegistrationFilterState, ParentRaiseWrapperNeedsAClosedLocalSearch) {
         return false;
       Invocation.StackPopBytes = 0;
       if (C != Change::MissingDispatch)
-        Invocation.Dispatch =
-            ConditionalDispatch{SEHExceptionOrigin{0x3010, 0, Code},
-                                C == Change::WiderRead ? 16 : 12};
+        Invocation.Dispatch = ConditionalDispatch{
+            SEHExceptionOrigin{0x3010, 0, Code},
+            C == Change::WiderRead ? 16 : 12,
+            C == Change::DifferentRaiseImport ? 0x4400u : 0x4200u};
       return true;
     };
     RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
                                    nullptr, nullptr, nullptr, &Runtime);
-    EXPECT_EQ(Solver.run().Complete, C == Change::None);
+    EXPECT_EQ(Solver.run().Complete,
+              C == Change::None || C == Change::UnrelatedImportWrite);
   }
 }
 

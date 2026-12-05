@@ -646,6 +646,8 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
             // Its callbacks remain obligations of the enclosing SEH solver.
             if (!hasClosedRegistrationRaise(Image, Op, State.Frame))
               return false;
+            // The parent can have evidence for this particular live IAT slot.
+            DispatchEffects.RaiseImport = Op.Inputs[0].Offset;
           }
           unsigned Pop = 0;
           if (Op.NumInputs == 1 && Op.Inputs[0].isConst())

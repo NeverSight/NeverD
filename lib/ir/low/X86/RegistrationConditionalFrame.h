@@ -90,6 +90,7 @@ struct BoundPlainCalleeEffect {
 struct ConditionalDispatch {
   std::optional<SEHExceptionOrigin> Raise;
   int32_t ArgumentEnd = 8;
+  va_t RaiseImport = InvalidVA;
 };
 
 /// One input-bound private-frame proof. Returning cleanup and physical EAX

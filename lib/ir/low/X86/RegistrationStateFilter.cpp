@@ -18,7 +18,8 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
     std::optional<Domain> &CallException) {
   if (KnownCxx || After.Unknown || Facts.Invalid || !After.Parent ||
       After.Callback || !After.Installed || After.Uninstalled ||
-      !After.JumpBindingsIntact || !After.Frame.ImportBindingsIntact ||
+      !After.JumpBindingsIntact ||
+      (Invocation && !After.Frame.ImportBindingsIntact) ||
       Chain.RealignedFrame || Chain.RegistrationOffset != -16 ||
       Chain.TryLevelOffset != -4 ||
       (EH4 && (!CompleteCookies || !cookiesReady(After.Frame))) ||
@@ -48,6 +49,7 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
     if (Conditional || !JumpRuntime || !JumpRuntime->RaiseWrapper ||
         It == StackContracts.end() || !It->second->StackPopRequiresCallerWord ||
         It->second->StackPopBytes || It->second->RequiredImports.size() != 1 ||
+        !hasLiveStackImports(After, *It->second) ||
         !hasReadableCallerWord(After, Facts, Insn, Op,
                                size_t(&Op - Block.Ops.data())) ||
         !JumpRuntime->RaiseWrapper(Op, It->second->RequiredImports.front(),
@@ -55,6 +57,8 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
                                    ParentInvocation, WorkUsed) ||
         ParentInvocation.StackPopBytes != 0 || !ParentInvocation.Dispatch ||
         !ParentInvocation.Dispatch->Raise ||
+        ParentInvocation.Dispatch->RaiseImport !=
+            It->second->RequiredImports.front() ||
         ParentInvocation.Dispatch->ArgumentEnd != 12)
       return std::nullopt;
     Invocation = &ParentInvocation;
