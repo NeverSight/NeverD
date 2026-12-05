@@ -34,16 +34,32 @@ size_t findByteSequenceLanes(std::string_view Bytes, std::string_view Needle) {
   if (Width == 1)
     return Bytes.find(Needle);
   const size_t Last = Needle.size() - 1;
-  const auto FirstByte = hn::Set(D, static_cast<uint8_t>(Needle.front()));
-  const auto LastByte = hn::Set(D, static_cast<uint8_t>(Needle.back()));
+  const char FirstChar = Needle.front();
+  // If the edge bytes coincide, use a differing inner byte when one exists.
+  // Otherwise a long run of the repeated edge byte becomes a match at every
+  // start even when the complete needle is absent.
+  size_t Anchor = Last;
+  using ::neverd::limits::support::kByteSequenceInteriorAnchorMinHaystackBytes;
+  using ::neverd::limits::support::kByteSequenceInteriorAnchorProbeBytes;
+  if (Bytes.size() >= kByteSequenceInteriorAnchorMinHaystackBytes &&
+      Needle.back() == FirstChar) {
+    const auto Probe = Needle.substr(0, kByteSequenceInteriorAnchorProbeBytes);
+    const size_t Different = Probe.find_first_not_of(FirstChar, 1);
+    if (Different != std::string_view::npos)
+      Anchor = Different;
+  }
+  const auto FirstByte = hn::Set(D, static_cast<uint8_t>(FirstChar));
+  const auto AnchorByte = hn::Set(D, static_cast<uint8_t>(Needle[Anchor]));
   const auto *Data = reinterpret_cast<const uint8_t *>(Bytes.data());
   const size_t Starts = Bytes.size() - Last;
   size_t I = 0;
   // Both vector loads fit when a full vector of candidate starts remains.
   while (Starts - I >= Width) {
     const auto First = hn::Eq(hn::LoadU(D, Data + I), FirstByte);
-    const auto LastMatch = hn::Eq(hn::LoadU(D, Data + I + Last), LastByte);
-    const intptr_t Candidate = hn::FindFirstTrue(D, hn::And(First, LastMatch));
+    const auto AnchorMatch =
+        hn::Eq(hn::LoadU(D, Data + I + Anchor), AnchorByte);
+    const intptr_t Candidate =
+        hn::FindFirstTrue(D, hn::And(First, AnchorMatch));
     if (Candidate < 0) {
       I += Width;
       continue;

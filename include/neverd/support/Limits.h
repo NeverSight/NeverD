@@ -69,6 +69,10 @@ inline constexpr size_t kTextEvidenceMinTextBeyondASCII = 3;
 
 // lib/support/ByteScan.cpp
 inline constexpr int kByteScanLongTextASCIIPrefixSizeLimit = 32;
+/// Look for a more selective anchor only in long binary searches.
+inline constexpr size_t kByteSequenceInteriorAnchorMinHaystackBytes = 1024;
+/// Bound the added work even for long needles of repeated bytes.
+inline constexpr size_t kByteSequenceInteriorAnchorProbeBytes = 32;
 
 // lib/support/SortedSearch.cpp
 // Keep short searches inline; compare a bounded 128-byte tail in-place.

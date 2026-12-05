@@ -203,6 +203,32 @@ TEST(ByteScan, RunMasksMarkEveryByteAndUnit) {
 #endif
 }
 
+TEST(ByteScan, EqualEndpointsStillFindTheFirstCompleteMatch) {
+  const auto Check = [] {
+    constexpr std::string_view Needle("x\0zzx", 5);
+    std::string Bytes(4096, 'x');
+    EXPECT_EQ(findByteSequence(Bytes, Needle), std::string_view::npos);
+    Bytes[64] = '\0'; // A candidate anchor without the other interior bytes.
+    Bytes.replace(4091, Needle.size(), Needle);
+    EXPECT_EQ(findByteSequence(Bytes, Needle), 4091u);
+    Bytes.replace(129, Needle.size(), Needle);
+    EXPECT_EQ(findByteSequence(Bytes, Needle), 129u);
+    EXPECT_EQ(findByteSequence(Bytes, "xxxx"), 0u);
+  };
+#if NEVERD_TEST_HIGHWAY
+  struct Reset {
+    ~Reset() { hwy::SetSupportedTargetsForTest(0); }
+  } Restore;
+  for (const auto Target : hwy::SupportedAndGeneratedTargets()) {
+    SCOPED_TRACE(hwy::TargetName(Target));
+    hwy::SetSupportedTargetsForTest(Target);
+    Check();
+  }
+#else
+  Check();
+#endif
+}
+
 TEST(ByteScan, EmptyAndGuardedTails) {
   EXPECT_EQ(textASCIIPrefix(nullptr, 0), 0u);
   EXPECT_EQ(findByteSequence({}, {}), 0u);
