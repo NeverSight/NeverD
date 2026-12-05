@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: standard-stream-return
-          revision: 6db5a7dca49abb4e5945bdd6b3ba4f00f7d80d6d
+        - label: nested-caller-arguments
+          revision: 894a6c909c0caa6316e5005b1350cb0821edb98d
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
