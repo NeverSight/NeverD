@@ -18,6 +18,7 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseSet.h"
 
 #include <array>
 #include <atomic>
@@ -148,13 +149,15 @@ void scanSegmentCallsMIPS(const BinaryImage &Img, Decoder &Dec,
                           const Cancellation *Control = nullptr);
 /// Phase-local AArch64 entry evidence, merged before admitting markers.
 struct AArch64EntryScan {
+  /// Direct calls name four-byte aligned targets, apart from the rejected
+  /// InvalidVA result. Neither DenseSet sentinel is an aligned address.
+  llvm::DenseSet<va_t> DirectTargets;
   std::vector<va_t> ConditionalTargets;
   /// Marker addresses from every executable scan range.
   std::vector<va_t> EntryCandidates;
 };
 void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
-                             va_t Start, va_t End, std::set<va_t> &Out,
-                             AArch64EntryScan &Entries,
+                             va_t Start, va_t End, AArch64EntryScan &Entries,
                              const Cancellation *Control = nullptr);
 /// Whether the AArch64 entry marker (paciasp, bti c, the frame push) at \p
 /// Addr begins a function: it follows the end of the function before it, a
@@ -185,7 +188,7 @@ inline void scanSegmentCalls(const BinaryImage &Img, Decoder &Dec,
                              AArch64EntryScan &A64) {
   switch (Img.Arch) {
   case Arch::AArch64:
-    scanSegmentCallsAArch64(Img, Seg, Start, End, Out, A64, Control);
+    scanSegmentCallsAArch64(Img, Seg, Start, End, A64, Control);
     return;
   case Arch::ARM:
     scanSegmentCallsARM(Img, Dec, Seg, Start, End, Out, Control);

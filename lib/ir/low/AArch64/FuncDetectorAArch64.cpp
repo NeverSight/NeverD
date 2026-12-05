@@ -72,8 +72,7 @@ bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
 }
 
 void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
-                             va_t Start, va_t End, std::set<va_t> &Out,
-                             AArch64EntryScan &Entries,
+                             va_t Start, va_t End, AArch64EntryScan &Entries,
                              const Cancellation *Control) {
   va_t Cur = (Start + 3) & ~static_cast<va_t>(3);
   const uint8_t *Data = Seg->Data.data();
@@ -122,9 +121,9 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
         (!Ownership.contains(Cur, 4) &&
          !Img.hasExecutableCodeOwnerRange(Cur, 4)))
       continue;
-    if (Tgt != InvalidVA && Img.hasExecutableCodeOwnerAt(Tgt) &&
-        !(MayHoldData && InDataPage(Cur)))
-      Out.insert(Tgt);
+    if (Tgt != InvalidVA && !Entries.DirectTargets.contains(Tgt) &&
+        Img.hasExecutableCodeOwnerAt(Tgt) && !(MayHoldData && InDataPage(Cur)))
+      Entries.DirectTargets.insert(Tgt);
     // Targets from every scan chunk participate before any marker is
     // admitted, including branches into filler before a distant prologue.
     if (Forward)

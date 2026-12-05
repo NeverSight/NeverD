@@ -1575,6 +1575,13 @@ void FuncDetector::scanCallTargets(
   MarkedAArch64Entries.clear();
   func_detect_detail::AArch64EntryScan A64Entries;
   const auto finishAArch64 = [&] {
+    // Insert each direct target into the ordered inventory once, after
+    // deduplicating the call sites and merging the scan pieces.
+    if (!A64Entries.DirectTargets.empty()) {
+      auto Direct = llvm::to_vector(A64Entries.DirectTargets);
+      llvm::sort(Direct);
+      Out.insert(Direct.begin(), Direct.end());
+    }
     auto &Markers = A64Entries.EntryCandidates;
     if (Markers.empty())
       return;
@@ -1843,6 +1850,8 @@ void FuncDetector::scanCallTargets(
 
     std::lock_guard<std::mutex> Lk(Mtx);
     Out.insert(LocalEntries.begin(), LocalEntries.end());
+    A64Entries.DirectTargets.insert(LocalA64.DirectTargets.begin(),
+                                    LocalA64.DirectTargets.end());
     A64Entries.ConditionalTargets.insert(A64Entries.ConditionalTargets.end(),
                                          LocalA64.ConditionalTargets.begin(),
                                          LocalA64.ConditionalTargets.end());
