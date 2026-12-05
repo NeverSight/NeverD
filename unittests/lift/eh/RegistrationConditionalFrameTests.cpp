@@ -1750,6 +1750,24 @@ TEST(RegistrationCRTFrame, XCPT4StartupCallsTheUCRTCommodeAccessor) {
   EXPECT_EQ(Calls, 1u);
 }
 
+TEST(RegistrationCRTFrame, XCPT4NestedPrintfRequiresBothStdioBindings) {
+  for (bool Selected : {false, true}) {
+    auto Image = loadXCPT4(Selected);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    RegistrationCallCalleeIndex Index(*Image);
+    // The inner cdecl wrapper reads its fourth incoming word. Only the
+    // invocation in the outer wrapper supplies the four accessible words.
+    EXPECT_FALSE(Index.stackContract(0x4045c0));
+    const auto Outer = Index.stackContract(0x4045f0);
+    ASSERT_TRUE(Outer);
+    EXPECT_EQ(Outer->StackPopBytes, 0u);
+    EXPECT_EQ(Outer->RequiredImports, (std::vector<va_t>{0x4080f8, 0x4080fc}));
+    EXPECT_FALSE(Outer->PreservesImportBindings);
+    EXPECT_FALSE(Outer->PreservesImportBindingsWithCallerWord);
+    EXPECT_FALSE(Index.stackContract(0x4045c0));
+  }
+}
+
 TEST(RegistrationCRTFrame, XCPT4StdioWrappersSeparateExplicitStackRestoration) {
   using namespace registration_state;
   auto Image = loadXCPT4(true);
