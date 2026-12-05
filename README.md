@@ -175,6 +175,8 @@ cmake --build build --target check-neverd
 
 The optional [desktop workbench](docs/gui.md) follows the classic interactive-disassembler layout and shortcuts, with disassembly, graph, pseudocode, IR, hex and list views, a Visual Studio Code-style theme, 11 UI languages and `.nddb` project databases. Analysis runs in a separate Qt-free worker, so CLI-only builds stay independent. The [qualification record](docs/gui-qualification.md) lists supported workflows and the platform validation still required before release.
 
+![NeverD desktop workbench in the dark theme: function list, AArch64 disassembly, pseudocode and Output window](docs/assets/neverd-workbench.jpg)
+
 <!-- i18n-section: cli -->
 
 ## CLI

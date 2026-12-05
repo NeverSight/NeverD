@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0dfffda07016e60679399dee76088aa8fe5a9a8e0162ab9d869ea20253bc9ec1 -->
+<!-- i18n-source: f8924042fe33701328105cee61a124724034ed7b631f39a919bb2efb243f6a85 -->
 
 <div align="center">
 
@@ -176,6 +176,8 @@ cmake --build build --target check-neverd
 ## Banco de trabajo de escritorio
 
 El [banco de trabajo de escritorio](gui.md) opcional sigue la disposición y los atajos de los desensambladores interactivos clásicos, con vistas de desensamblado, grafo, pseudocódigo, IR, hexadecimal y listas, un tema al estilo de Visual Studio Code, 11 idiomas de interfaz y bases de datos de proyecto `.nddb`. El análisis se ejecuta en un proceso worker independiente que no depende de Qt, de modo que las compilaciones solo con CLI siguen sin necesitarlo. El [registro de validación](gui-qualification.md) enumera los flujos de trabajo admitidos y las validaciones de plataforma que aún se requieren antes de publicar.
+
+![Banco de trabajo de escritorio de NeverD con tema oscuro: lista de funciones, desensamblado AArch64, pseudocódigo y ventana Salida](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

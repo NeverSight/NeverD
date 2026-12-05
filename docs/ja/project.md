@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0dfffda07016e60679399dee76088aa8fe5a9a8e0162ab9d869ea20253bc9ec1 -->
+<!-- i18n-source: f8924042fe33701328105cee61a124724034ed7b631f39a919bb2efb243f6a85 -->
 
 <div align="center">
 
@@ -176,6 +176,8 @@ cmake --build build --target check-neverd
 ## デスクトップワークベンチ
 
 オプションの[デスクトップワークベンチ](gui.md)は、定番のインタラクティブ逆アセンブラのレイアウトとショートカットを踏襲し、逆アセンブル、グラフ、擬似コード、IR、16 進、リストの各ビュー、Visual Studio Code 風のテーマ、11 の UI 言語、`.nddb` プロジェクトデータベースを備えています。解析は Qt に依存しない別プロセスのワーカーで実行されるため、CLI のみのビルドに Qt は不要です。[検証記録](gui-qualification.md)には、サポート対象のワークフローと、リリース前に必要なプラットフォーム検証をまとめています。
+
+![NeverD デスクトップワークベンチ（ダークテーマ）: 関数リスト、AArch64 の逆アセンブル、擬似コード、出力ウィンドウ](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

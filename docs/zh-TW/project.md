@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0dfffda07016e60679399dee76088aa8fe5a9a8e0162ab9d869ea20253bc9ec1 -->
+<!-- i18n-source: f8924042fe33701328105cee61a124724034ed7b631f39a919bb2efb243f6a85 -->
 
 <div align="center">
 
@@ -176,6 +176,8 @@ cmake --build build --target check-neverd
 ## 桌面工作台
 
 選用的[桌面工作台](gui.md)沿用經典互動式反組譯器的版面與快速鍵，提供反組譯、圖形、虛擬碼、IR、十六進位與清單檢視，佈景主題採用 Visual Studio Code 風格，支援 11 種介面語言與 `.nddb` 專案資料庫。分析在獨立且不依賴 Qt 的 worker 行程中執行，因此只建置 CLI 時不會引入 Qt 相依性。[驗收紀錄](gui-qualification.md)列出了已支援的工作流程，以及發布前仍須完成的平台驗證。
+
+![NeverD 桌面工作台（深色佈景主題）：函式清單、AArch64 反組譯、虛擬碼與輸出視窗](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 
