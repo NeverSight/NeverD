@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   windows:
-    name: Windows Release loader, fast decompilation and worker count
+    name: Windows Release MIPS, PE32, AArch64 and loader regression tests
     runs-on: windows-latest
     timeout-minutes: 280
     env:
@@ -13,7 +13,7 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 50e00b1bde65214c1fbd0ae2d6503260c5e2e5f5
+          ref: 161ce727786a08307b8f2605f8a03551c718486c
           path: product
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
@@ -45,11 +45,12 @@ jobs:
         run: |
           $clang = $env:NEVERD_SOURCE_CLANG.Replace('\', '/')
           cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$env:NEVERD_IR_CLANG" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF
-      - name: Compile the two failing COFF users and the Mach-O loader
+      - name: Compile all three failing objects and the Mach-O loader
         shell: pwsh
         working-directory: product
         run: >-
           python scripts/build.py ../build --config Release --parallel 4 --target
+          lib/loader/CMakeFiles/NeverDLoader.dir/AArch64LinuxKallsyms.cpp.obj
           lib/loader/CMakeFiles/NeverDLoader.dir/COFF/COFFLoader.cpp.obj
           lib/loader/CMakeFiles/NeverDLoader.dir/MachO/MachOLoader.cpp.obj
           unittests/fast/CMakeFiles/NeverDFastDecompileTests.dir/FastDecompileTests.cpp.obj
@@ -60,6 +61,9 @@ jobs:
         run: >-
           python scripts/build.py ../build --config Release --parallel 4 --target
           NeverDFastDecompileTests NeverDNativeBufferTests NeverDSupportThreadTests
+          neverd NeverDAArch64SVEPredicateTests NeverDAAPCS64CallContractTests
+          NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests NeverDSEHRuntimeMemoryTests
+          NeverDMIPSObjectTests NeverDMIPSPipelineTests
       - name: Record the compiled source, SDK and original test fixture
         shell: bash
         working-directory: product
@@ -95,10 +99,42 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: ./build/bin/NeverDSupportThreadTests.exe --gtest_output=xml:evidence/workers.xml
+      - name: Check symbol lookup through the normal CLI
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ctest --test-dir build --build-config Release --no-tests=error --output-on-failure -R '^NeverDArm64LinuxAlternatives$' --output-junit "$env:GITHUB_WORKSPACE/evidence/arm64-cli.xml"
+      - name: Run AArch64 vector semantics
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDAArch64SVEPredicateTests.exe --gtest_output=xml:evidence/sve.xml
+      - name: Run AArch64 context save
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDAAPCS64CallContractTests.exe --gtest_filter=AAPCS64CallContract.AContextSaveReadsTheVectorRegistersItStores --gtest_output=xml:evidence/context-save.xml
+      - name: Run registration state
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDRegistrationStateTests.exe --gtest_output=xml:evidence/registration-state.xml
+      - name: Run callee stack
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDRegistrationCalleeStackTests.exe --gtest_output=xml:evidence/callee-stack.xml
+      - name: Run MIPS objects
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDMIPSObjectTests.exe --gtest_output=xml:evidence/mips-object.xml
+      - name: Run MIPS pipeline
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDMIPSPipelineTests.exe --gtest_output=xml:evidence/mips-pipeline.xml
+      - name: Run original PE32 runtime assertions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./build/bin/NeverDSEHRuntimeMemoryTests.exe --gtest_output=xml:evidence/runtime-memory.xml
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: ${{ !cancelled() && hashFiles('evidence/**') != '' }}
         with:
-          name: windows-loader-fast-worker-regressions
+          name: windows-r26-integrated-regressions
           path: evidence/
           if-no-files-found: error
           retention-days: 14
