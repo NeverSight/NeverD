@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 0dfffda07016e60679399dee76088aa8fe5a9a8e0162ab9d869ea20253bc9ec1 -->
+<!-- i18n-source: f8924042fe33701328105cee61a124724034ed7b631f39a919bb2efb243f6a85 -->
 
 <div align="center" dir="rtl">
 
@@ -176,6 +176,8 @@ cmake --build build --target check-neverd
 ## بيئة العمل المكتبية
 
 تتبع [بيئة العمل المكتبية](gui.md) الاختيارية تخطيط أدوات التفكيك التفاعلية الكلاسيكية واختصاراتها، مع عروض التفكيك والمخطط والشيفرة الزائفة وIR وhex والقوائم، وسمة بأسلوب Visual Studio Code، و11 لغة للواجهة، وقواعد بيانات المشاريع `.nddb`. يعمل التحليل في عملية عامل (worker) منفصلة لا تعتمد على Qt، فتظل عمليات البناء المقتصرة على CLI مستقلة عنها. ويسرد [سجل التحقق](gui-qualification.md) مسارات العمل المدعومة والتحقق من المنصات المطلوب قبل الإصدار.
+
+![بيئة العمل المكتبية في NeverD بالسمة الداكنة: قائمة الدوال وتفكيك AArch64 والشيفرة الزائفة ونافذة المخرجات](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

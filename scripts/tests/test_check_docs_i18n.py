@@ -672,6 +672,13 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
         text = path.read_text(encoding="utf-8").replace("../assets/neverd-logo-light.svg", "../assets/missing-logo.svg")
         self.assert_readme_rejected(path, text, "missing README HTML asset")
 
+    def test_readme_markdown_image_target_must_exist(self) -> None:
+        path = Path("docs/zh-CN/project.md")
+        original = path.read_text(encoding="utf-8")
+        self.assertIn("../assets/neverd-workbench.jpg", original)
+        text = original.replace("../assets/neverd-workbench.jpg", "../assets/missing-workbench.jpg")
+        self.assert_readme_rejected(path, text, "missing README link target")
+
     def test_readme_reference_link_target_must_exist(self) -> None:
         path = Path("docs/zh-CN/project.md")
         text = path.read_text(encoding="utf-8") + "\n[Details][missing]\n\n[missing]: missing-guide.md\n"
