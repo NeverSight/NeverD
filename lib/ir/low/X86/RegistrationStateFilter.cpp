@@ -140,7 +140,7 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
   return FrameValue::frame(int32_t(int64_t(*SP) + *Invocation->StackPopBytes));
 }
 
-bool RegistrationStateSolver::applySEHContinueFilters(size_t I, Domain &State,
+bool RegistrationStateSolver::applySEHContinueFilters(Domain &State,
                                                       const LowOp &Raise,
                                                       const BlockFacts &Facts) {
   const auto &SP =
@@ -187,7 +187,7 @@ bool RegistrationStateSolver::applySEHContinueFilters(size_t I, Domain &State,
       Domain Search = State;
       Search.Levels = {Level};
       Search.Frame = Frame;
-      dispatchBlock(I, Search, Facts);
+      queueSEHScopes(Search, Facts.Invalid);
     }
 
   // Selection and nonlocal jumps retire the suspended invocation. Keeping
@@ -216,7 +216,7 @@ bool RegistrationStateSolver::applySEHContinueFilters(size_t I, Domain &State,
     Domain Resumed = State;
     Resumed.Levels = {Level};
     Resumed.Frame = Frame;
-    dispatchBlock(I, Resumed, Facts);
+    queueSEHScopes(Resumed, Facts.Invalid);
     State.Levels.insert(Level);
     if (!Joined)
       Joined = Frame;
