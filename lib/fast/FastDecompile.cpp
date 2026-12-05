@@ -1769,6 +1769,67 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
   }
 }
 
+namespace neverd::fast {
+
+struct NativeFunctionIndex {
+  NativeFunctionIndex(const BinaryImage &Image,
+                      llvm::ArrayRef<std::pair<va_t, std::string>> Functions);
+
+  ExecutableCodeOwnerIndex Owners;
+  libc::NoReturnTargetIndex NoReturn;
+  std::vector<va_t> Listed;
+  llvm::DenseMap<va_t, std::string> Names;
+};
+
+NativeFunctionIndex::NativeFunctionIndex(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions)
+    : Owners(Image), NoReturn(Image) {
+  // The functions in address order, one for each entry.
+  std::vector<size_t> Order(Functions.size());
+  for (size_t I = 0; I < Order.size(); ++I)
+    Order[I] = I;
+  const auto ByEntry = [&](size_t A, size_t B) {
+    return Functions[A].first < Functions[B].first;
+  };
+  if (!std::is_sorted(Order.begin(), Order.end(), ByEntry))
+    std::stable_sort(Order.begin(), Order.end(), ByEntry);
+  Order.erase(std::unique(Order.begin(), Order.end(),
+                          [&](size_t A, size_t B) {
+                            return Functions[A].first == Functions[B].first;
+                          }),
+              Order.end());
+  Listed.reserve(Order.size());
+  for (size_t I : Order)
+    Listed.push_back(Functions[I].first);
+
+  // A name that starts with a digit, as a linker gives the code it adds,
+  // would read as a number: it is written with an underscore before it,
+  // and with its address after it where another function has that name.
+  Names.reserve(Order.size());
+  llvm::DenseSet<llvm::StringRef> Given;
+  for (size_t I : Order) {
+    const std::string &Name = Functions[I].second;
+    if (Name.empty() || Name[0] < '0' || Name[0] > '9') {
+      Names.try_emplace(Functions[I].first, Name);
+      continue;
+    }
+    // Only a leading digit needs a collision check. Include names at
+    // later entries and borrow their spelling from the input listing.
+    if (Given.empty()) {
+      Given.reserve(Order.size());
+      for (size_t ListedIndex : Order)
+        Given.insert(Functions[ListedIndex].second);
+    }
+    std::string Spelled = "_" + Name;
+    if (Given.count(Spelled))
+      Spelled += "_" + llvm::utohexstr(Functions[I].first, /*LowerCase=*/true);
+    Names.try_emplace(Functions[I].first, std::move(Spelled));
+  }
+}
+
+} // namespace neverd::fast
+
 namespace {
 
 enum class ExactView { None, Independent, Callees };
@@ -1782,7 +1843,8 @@ llvm::Error run(const BinaryImage &Image,
                 FastDecompileOutput *Apart,
                 std::optional<va_t> Only = std::nullopt,
                 const FastBytecodeOptions *Options = nullptr,
-                ExactView View = ExactView::None);
+                ExactView View = ExactView::None,
+                const NativeFunctionIndex *Prepared = nullptr);
 
 } // namespace
 
@@ -1840,12 +1902,13 @@ namespace {
 llvm::Expected<std::optional<FastFunctionText>>
 exactFunction(const BinaryImage &Image,
               llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-              va_t Entry, ExactView View) {
+              va_t Entry, ExactView View,
+              const NativeFunctionIndex *Prepared = nullptr) {
   if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
     return std::nullopt;
   FastDecompileOutput Output;
   if (llvm::Error Failure = run(Image, Functions, nullptr, nullptr, false,
-                                &Output, Entry, nullptr, View))
+                                &Output, Entry, nullptr, View, Prepared))
     return std::move(Failure);
   if (Output.Functions.empty())
     return std::nullopt;
@@ -1865,9 +1928,26 @@ llvm::Expected<std::optional<FastFunctionText>>
 neverd::fast::fastDecompileViewFunction(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry) {
-  return exactFunction(Image, Functions, Entry,
+  return FastViewReader(Image, Functions).read(Entry);
+}
+
+FastViewReader::FastViewReader(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions)
+    : Image(Image) {
+  if (Image.Arch != Arch::EVM && Image.Arch != Arch::SBF &&
+      !fastDecompileRefusal(Image))
+    Index = std::make_unique<NativeFunctionIndex>(Image, Functions);
+}
+
+FastViewReader::~FastViewReader() = default;
+
+llvm::Expected<std::optional<FastFunctionText>>
+FastViewReader::read(va_t Entry) const {
+  return exactFunction(Image, {}, Entry,
                        Image.Arch == Arch::AArch64 ? ExactView::Callees
-                                                   : ExactView::Independent);
+                                                   : ExactView::Independent,
+                       Index.get());
 }
 
 llvm::Error
@@ -1886,7 +1966,8 @@ llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
                 FastDecompileOutput *Apart, std::optional<va_t> Only,
-                const FastBytecodeOptions *Options, ExactView View) {
+                const FastBytecodeOptions *Options, ExactView View,
+                const NativeFunctionIndex *Prepared) {
   const bool IndependentOnly = View == ExactView::Independent;
   const bool CalledFunctions = View == ExactView::Callees;
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
@@ -1913,24 +1994,12 @@ llvm::Error run(const BinaryImage &Image,
     return llvm::Error::success();
   }
 
-  // The functions in address order, one for each entry.
-  std::vector<size_t> Order(Functions.size());
-  for (size_t I = 0; I < Order.size(); ++I)
-    Order[I] = I;
-  const auto ByEntry = [&](size_t A, size_t B) {
-    return Functions[A].first < Functions[B].first;
-  };
-  if (!std::is_sorted(Order.begin(), Order.end(), ByEntry))
-    std::stable_sort(Order.begin(), Order.end(), ByEntry);
-  Order.erase(std::unique(Order.begin(), Order.end(),
-                          [&](size_t A, size_t B) {
-                            return Functions[A].first == Functions[B].first;
-                          }),
-              Order.end());
-  std::vector<va_t> Listed;
-  Listed.reserve(Order.size());
-  for (size_t I : Order)
-    Listed.push_back(Functions[I].first);
+  std::optional<NativeFunctionIndex> LocalIndex;
+  if (!Prepared)
+    Prepared = &LocalIndex.emplace(Image, Functions);
+  const auto &Listed = Prepared->Listed;
+  const auto &Owners = Prepared->Owners;
+  const auto &NoReturn = Prepared->NoReturn;
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
     if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
@@ -1940,42 +2009,15 @@ llvm::Error run(const BinaryImage &Image,
       Entries = llvm::ArrayRef<va_t>(*Only);
   }
   llvm::DenseMap<va_t, size_t> IndexOf;
+  IndexOf.reserve(Entries.size());
   for (size_t I = 0; I < Entries.size(); ++I)
-    IndexOf[Entries[I]] = I;
+    IndexOf.try_emplace(Entries[I], I);
 
-  const ExecutableCodeOwnerIndex Owners(Image);
-  const libc::NoReturnTargetIndex NoReturn(Image);
   const RegisterModel Registers = registerModel(Image);
   if (CalledFunctions && (Registers.returnsPairs() ||
                           Registers.ArgumentsOnStack || Registers.RebaseStack))
     return llvm::Error::success();
-  ImageNames Names;
-  // A name that starts with a digit, as a linker gives the code it adds,
-  // would read as a number: it is written with an underscore before it,
-  // and with its address after it where another function has that name.
-  {
-    Names.Functions.reserve(Order.size());
-    llvm::DenseSet<llvm::StringRef> Given;
-    for (size_t I : Order) {
-      const std::string &Name = Functions[I].second;
-      if (Name.empty() || Name[0] < '0' || Name[0] > '9') {
-        Names.Functions.try_emplace(Functions[I].first, Name);
-        continue;
-      }
-      // Only a leading digit needs a collision check. Include names at
-      // later entries and borrow their spelling from the input listing.
-      if (Given.empty()) {
-        Given.reserve(Order.size());
-        for (size_t ListedIndex : Order)
-          Given.insert(Functions[ListedIndex].second);
-      }
-      std::string Spelled = "_" + Name;
-      if (Given.count(Spelled))
-        Spelled +=
-            "_" + llvm::utohexstr(Functions[I].first, /*LowerCase=*/true);
-      Names.Functions.try_emplace(Functions[I].first, std::move(Spelled));
-    }
-  }
+  ImageNames Names(Prepared->Names);
   for (const auto &[Address, Name] : Image.getImportAddressNames())
     Names.Imports.try_emplace(Address, Name);
   {
@@ -3163,6 +3205,10 @@ llvm::Error run(const BinaryImage &Image,
       Out.Text = std::move(Text[I]);
     }
   } else {
+    size_t Bytes = Heading.size();
+    for (const std::string &Function : Text)
+      Bytes += Function.size();
+    OS->reserveExtraSpace(Bytes);
     *OS << Heading;
     for (const std::string &Function : Text)
       *OS << Function;

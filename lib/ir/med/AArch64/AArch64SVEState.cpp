@@ -12,6 +12,7 @@
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -68,9 +69,22 @@ std::optional<Intrinsic> intrinsic(const MedOp &Op) {
   return static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
 }
 
-bool stateIntrinsic(const MedOp &Op) {
-  const auto Id = intrinsic(Op);
-  return Id && (*Id == Intrinsic::A64_SvePtrue || vectorOperation(*Id));
+bool writesCalleeSavedZ(const MedOp &Op, Intrinsic Id) {
+  if (Id != Intrinsic::A64_SveRegisterTransfer &&
+      Id != Intrinsic::A64_SveVectorCount)
+    return false;
+  if (Op.NumInputs < 2 || !Op.Inputs[1].isConst())
+    return false;
+  const auto Word = Op.Inputs[1].ConstVal;
+  const unsigned Reg = Word & 31;
+  if (Reg < 8 || Reg > 15)
+    return false;
+  if (Id == Intrinsic::A64_SveVectorCount) {
+    const auto Count = decodeCount(Word);
+    return Count && Count->Vector;
+  }
+  return Word <= UINT32_MAX && isAArch64SveRegisterTransferWord(Word) &&
+         aarch64SveTransferIsVector(Word) && aarch64SveTransferIsLoad(Word);
 }
 
 bool scalarStateIntrinsic(Intrinsic Id) {
@@ -102,6 +116,14 @@ bool independentOfVectorState(const MedOp &Op, Intrinsic Id) {
   case Intrinsic::Hlt_A64:
   case Intrinsic::Udf_A64:
     return true;
+  case Intrinsic::A64_SveScalarCount: {
+    const auto Count = Op.NumInputs == 3 && Op.Inputs[1].isConst()
+                           ? decodeCount(Op.Inputs[1].ConstVal)
+                           : std::nullopt;
+    return Count && !Count->usesPhysicalState() &&
+           Count->hasShape(false, 2, Op.Output.Size, Op.Inputs[1].Size,
+                           Op.Inputs[2].Size);
+  }
   case Intrinsic::Msr:
     return Op.NumInputs == 3 && Op.Inputs[1].isConst() &&
            Op.Inputs[1].ConstVal >> 14 != 0 &&
@@ -214,6 +236,9 @@ void recoverAArch64SVERegisterClears(MedFunc &Func, MedBlock &Block,
 }
 
 const char *validateAArch64SVEState(const MedFunc &Func, Arch Architecture) {
+  // Both projections emit the proven original body as one physical operation.
+  if (Architecture == Arch::AArch64 && Func.AArch64SVEContextRestore)
+    return nullptr;
   bool HasState = false;
   for (const MedBlock &Block : Func.Blocks) {
     if (HasState)
@@ -231,7 +256,11 @@ const char *validateAArch64SVEState(const MedFunc &Func, Arch Architecture) {
     for (const MedOp &Op : Block.Ops) {
       if (HasState)
         break;
-      HasState |= stateIntrinsic(Op);
+      const auto Id = intrinsic(Op);
+      if (Id && Architecture == Arch::AArch64 && writesCalleeSavedZ(Op, *Id))
+        return kStatePhysicalReturn;
+      HasState |=
+          Id && (*Id == Intrinsic::A64_SvePtrue || vectorOperation(*Id));
       if (Architecture != Arch::AArch64)
         continue;
       HasState |= physicalState(Op.Output);

@@ -45,6 +45,7 @@ struct FastFunctionsView {
   uint64_t Revision = 0;
   /// The entries and names it was read for.
   std::vector<std::pair<va_t, std::string>> Listed;
+  std::optional<fast::FastViewReader> Reader;
   fast::FastDecompileOutput Output;
   /// Oldest independently prepared page when the foreground cache is full.
   size_t NextPage = 0;

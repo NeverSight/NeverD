@@ -26083,13 +26083,25 @@ LLVM-to-C preserve the position-independent body as a naked function,
 including address writeback, predicate and FFR transfers, and conditional
 system-register updates. The register bank supplies physical machine state
 at the call boundary. Scalar context arguments keep their recovered types.
-Other mixtures of opaque effects and local scalable SSA values still require
-a shared operand contract.
+A partial physical transfer can use the same calling convention when the
+original leaf has complete instruction coverage and its branches stay within
+the checked body. This preserves a single load into Z8–Z15 across the return
+and keeps local PTRUE/PFALSE writes visible to physical consumers. A terminal
+predicate initializer or a V self-move also publishes its register at return. A relocation,
+an indirect exit or a call invalidates this leaf proof. An unresolved physical
+write to Z8–Z15 reports an ABI error before a compiler can restore D8–D15 over
+the new value.
 
 RDVL and ADDVL use the active vector length in bytes. RDSVL and ADDSVL use
 the streaming vector length. ADDPL and ADDSPL scale their signed immediate
 by one eighth of the corresponding vector length. Scalar CNT, INC and DEC
 retain the encoded pattern, element size and multiplier in both C routes.
+CNTP reads its governing and counted predicates, or the SME2 predicate counter
+initialized by PTRUE PN. Predicate adjustments and
+saturating counts bind their scalar input and result to the same register and
+retain the W/X views. Vector adjustments update the physical Z register.
+The original operand widths and patterns select wrapping or saturation at the
+active vector length.
 PTEST and predicated RDFFR/RDFFRS remain explicitly unsupported, rather than
 being represented as WRFFR. ERET is a terminal runtime helper with no operands
 or result, admitted only for AArch64; this is not an implementation of

@@ -30,8 +30,8 @@ void recoverAArch64SVERegisterClears(MedFunc &Func, MedBlock &Block,
                                      const LowFunc &Low,
                                      const BinaryImage &Image);
 
-/// Preserve a complete physical register-file save or restore. A proven
-/// WRFFR tail can also publish the portion of Z above the fixed V registers.
+/// Recover a complete physical register bank, a WRFFR tail that clears upper
+/// Z bits, or a relocatable leaf with physical Q/Z/P transfers and counts.
 std::shared_ptr<const std::string>
 recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
                                 std::optional<va_t> PredicateClearReturn = {},

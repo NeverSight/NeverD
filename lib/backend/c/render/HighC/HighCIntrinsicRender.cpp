@@ -126,6 +126,10 @@ std::string renderIntrinsicCall(Intrinsic Id, Arch TheArch,
       Id == Intrinsic::ArchitecturalValueV1)
     throw std::invalid_argument(
         "raw environment requirement has no C runtime contract");
+  if ((Id == Intrinsic::A64_SveScalarCount ||
+       Id == Intrinsic::A64_SveVectorCount) &&
+      TheArch != Arch::AArch64)
+    throw std::invalid_argument("SVE count instructions require AArch64");
   if (aarch64_sve::vectorOperation(Id) && TheArch != Arch::AArch64)
     throw std::invalid_argument(aarch64_sve::kMalformedVector);
   if (isAArch64AddressMemoryIntrinsic(Id) && TheArch != Arch::AArch64)

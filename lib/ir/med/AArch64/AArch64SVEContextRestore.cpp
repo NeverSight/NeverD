@@ -9,11 +9,13 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/loader/RelocationProvenance.h"
+#include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -50,7 +52,6 @@ bool positionIndependentContextOperation(const DecodedInsn &I) {
     return true;
   case AARCH64_INS_STR:
   case AARCH64_INS_LDR: {
-    // A literal LDR would retain a dependency on the original code address.
     const auto &D = I.Raw->detail->aarch64;
     return D.op_count >= 2 && D.operands[1].type == AARCH64_OP_MEM;
   }
@@ -63,43 +64,151 @@ bool positionIndependentContextOperation(const DecodedInsn &I) {
 
 constexpr unsigned Width = sizeof(uint32_t);
 
+/// A C clobber of Z8..Z15 makes the compiler restore D8..D15 on return,
+/// overwriting even a single newly loaded register. Use the original leaf
+/// only when its complete body can move and it actually exposes physical state.
+struct PhysicalLeaf {
+  bool Transfer = false, LocalWrite = false, WritesFFR = false;
+
+  bool accepts(const DecodedInsn &I, uint32_t Word) {
+    if (isAArch64SveRegisterTransferWord(Word)) {
+      Transfer = true;
+      return true;
+    }
+    if (isAArch64VectorSelfMoveWord(Word)) {
+      LocalWrite = true;
+      return true;
+    }
+    if (const auto Count = aarch64_sve::decodeCount(Word)) {
+      Transfer |= Count->usesPhysicalState();
+      return true;
+    }
+    const auto &D = I.Raw->detail->aarch64;
+    switch (I.Id) {
+    case AARCH64_INS_PTRUE:
+    case AARCH64_INS_PFALSE:
+      LocalWrite = true;
+      return true;
+    case AARCH64_INS_LDR:
+    case AARCH64_INS_STR:
+    case AARCH64_INS_LDUR:
+    case AARCH64_INS_STUR:
+    case AARCH64_INS_LDP:
+    case AARCH64_INS_STP:
+    case AARCH64_INS_LDNP:
+    case AARCH64_INS_STNP: {
+      const unsigned Base =
+          D.op_count >= 3 && D.operands[2].type == AARCH64_OP_MEM ? 2 : 1;
+      if (D.op_count <= Base || D.operands[Base].type != AARCH64_OP_MEM)
+        return false;
+      if (D.operands[Base].mem.base != AARCH64_REG_SP)
+        for (unsigned N = 0; N != Base; ++N)
+          Transfer |= D.operands[N].type == AARCH64_OP_REG &&
+                      D.operands[N].reg >= AARCH64_REG_Q8 &&
+                      D.operands[N].reg <= AARCH64_REG_Q31;
+      return true;
+    }
+    case AARCH64_INS_ADD:
+    case AARCH64_INS_SUB:
+    case AARCH64_INS_AND:
+    case AARCH64_INS_ORR:
+    case AARCH64_INS_EOR:
+    case AARCH64_INS_MOVZ:
+    case AARCH64_INS_MOVK:
+    case AARCH64_INS_MOVN:
+    case AARCH64_INS_RDSVL:
+    case AARCH64_INS_ADDSVL:
+    case AARCH64_INS_ADDSPL:
+    case AARCH64_INS_RDVL:
+    case AARCH64_INS_ADDVL:
+    case AARCH64_INS_ADDPL:
+    case AARCH64_INS_CNTB:
+    case AARCH64_INS_CNTH:
+    case AARCH64_INS_CNTW:
+    case AARCH64_INS_CNTD:
+    case AARCH64_INS_RDFFR:
+    case AARCH64_INS_SETFFR:
+      return true;
+    case AARCH64_INS_WRFFR:
+      WritesFFR = true;
+      return true;
+    default:
+      return I.Raw->alias_id == AARCH64_INS_ALIAS_BTI ||
+             I.Raw->alias_id == AARCH64_INS_ALIAS_NOP ||
+             I.Raw->alias_id == AARCH64_INS_ALIAS_CMP;
+    }
+  }
+};
+
 std::shared_ptr<const std::string>
 contextAssembly(const LowFunc &Low, const BinaryImage &Image,
-                const uint8_t *Bytes, va_t End, va_t BankBegin, va_t BankEnd) {
-  if (hasRelocationProvenanceIn(Image, Low.Entry, End))
-    return {};
+                const uint8_t *Bytes, va_t End, va_t BankBegin, va_t BankEnd,
+                bool CheckLeaf = false) {
   const va_t ReturnAddress = End - Width;
+  va_t Next = Low.Entry;
   for (const auto &Block : Low.Blocks) {
     const auto &Bounds = Block.InstructionBoundaries;
     if (Bounds.empty() || Bounds.front().Address < Low.Entry ||
         Bounds.back().Address > ReturnAddress ||
         !Block.ExceptionalSuccs.empty() || !Block.ExceptionalPreds.empty())
       return {};
+    if (CheckLeaf)
+      for (const auto &Bound : Bounds) {
+        if (Bound.Address != Next || Bound.Size != Width || Next == End)
+          return {};
+        Next += Width;
+      }
   }
+  if (CheckLeaf && Next != End)
+    return {};
+  PhysicalLeaf Leaf;
   Decoder Decode;
   if (!Decode.init(Arch::AArch64))
     return {};
   std::string Assembly = ".arch_extension sve";
   for (va_t A = Low.Entry; A < End; A += Width) {
     const auto *At = Bytes + (A - Low.Entry);
+    const auto Word = readLE<uint32_t>(At);
+    // Capstone reports a literal LDR as a memory operand too. Moving its
+    // original displacement would redirect the access into the new function.
+    if (aarch64::decodeLiteralLoad(Word, A))
+      return {};
     DecodedInsn I{};
     if (Decode.decodeOne(At, Width, A, I) != Width || !I.Raw)
       return {};
+    if (I.Id == AARCH64_INS_RDSVL || I.Id == AARCH64_INS_ADDSVL ||
+        I.Id == AARCH64_INS_ADDSPL)
+      Assembly += "\n.arch_extension sme";
+    if (I.Id == AARCH64_INS_PTRUE && aarch64_sve::isPtrueCounter(Word))
+      Assembly += "\n.arch_extension sme2";
+    if (I.Id == AARCH64_INS_CNTP) {
+      const auto Count = aarch64_sve::decodeCount(Word);
+      if (Count && Count->Form == aarch64_sve::CountForm::CounterPopulation)
+        Assembly += "\n.arch_extension sme2";
+    }
     const llvm::StringRef Mnemonic(I.Raw->mnemonic);
     llvm::StringRef Operands(I.Raw->op_str);
     std::string Relative;
-    if (I.Id == AARCH64_INS_B) {
-      // Re-encode an internal branch relative to its new instruction address.
-      // No path may jump over any part of the register-file writes.
+    if (I.Id == AARCH64_INS_B ||
+        (CheckLeaf && (I.Id == AARCH64_INS_CBZ || I.Id == AARCH64_INS_CBNZ ||
+                       I.Id == AARCH64_INS_TBZ || I.Id == AARCH64_INS_TBNZ))) {
       const auto &D = I.Raw->detail->aarch64;
-      if (D.op_count != 1 || D.operands[0].type != AARCH64_OP_IMM)
+      if (!D.op_count || D.operands[D.op_count - 1].type != AARCH64_OP_IMM)
         return {};
-      const auto Target = static_cast<va_t>(D.operands[0].imm);
-      if (Target <= A || Target > ReturnAddress ||
-          (A < BankBegin && Target > BankBegin))
+      const auto Target = static_cast<va_t>(D.operands[D.op_count - 1].imm);
+      if (Target < Low.Entry || Target > ReturnAddress ||
+          (!CheckLeaf &&
+           (Target <= A || (A < BankBegin && Target > BankBegin))))
         return {};
-      Relative = ".+" + std::to_string(Target - A);
+      // Keep register and bit operands of CBZ/TBZ and rebase only the target.
+      if (D.op_count > 1)
+        Relative = Operands.take_front(Operands.rfind(',') + 1).str() + " ";
+      Relative += Target < A ? ".-" + std::to_string(A - Target)
+                             : ".+" + std::to_string(Target - A);
       Operands = Relative;
+    } else if (CheckLeaf) {
+      if (Word != kAArch64ContextReturnLR && !Leaf.accepts(I, Word))
+        return {};
     } else if (A != ReturnAddress && (A < BankBegin || A >= BankEnd) &&
                !positionIndependentContextOperation(I)) {
       return {};
@@ -111,6 +220,10 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
       Assembly += Operands;
     }
   }
+  // The dedicated WRFFR-tail proof binds its source to the local clear.
+  if ((CheckLeaf && !Leaf.Transfer && (!Leaf.LocalWrite || Leaf.WritesFFR)) ||
+      hasRelocationProvenanceIn(Image, Low.Entry, End))
+    return {};
   return std::make_shared<const std::string>(std::move(Assembly));
 }
 
@@ -122,8 +235,7 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
                                 std::optional<va_t> IsolatedUpperClears) {
   constexpr unsigned Registers = aarch64_sve::kVectorRegisterCount;
   constexpr unsigned Pairs = Registers / 2;
-  if ((!IsolatedUpperClears && Low.DecodedInstructionCount <= Pairs) ||
-      Low.DecodedInstructionCount < 2 || !Low.hasCompleteLiftCoverage() ||
+  if (Low.DecodedInstructionCount < 2 || !Low.hasCompleteLiftCoverage() ||
       Low.AnalysisOnly ||
       Low.DecodedInstructionCount > (InvalidVA - Low.Entry) / Width)
     return {};
@@ -185,6 +297,9 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
         return contextAssembly(Low, Image, Body, End, Begin, Address + Width);
     }
   }
+  if (!PredicateClearReturn)
+    return contextAssembly(Low, Image, Body, End, Low.Entry, Ret,
+                           /*CheckLeaf=*/true);
   return {};
 }
 

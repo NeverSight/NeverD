@@ -755,6 +755,7 @@ static llvm::json::Array functionEditRows(const Session *S, va_t Begin = 0,
 /// image, so it cannot fail once the edit is made.
 static void restartWithUserNoReturn(neverd_session_t Sess, Session *S) {
   const bool Discovered = S->DiscoveredFunctions.has_value();
+  S->imageChanged();
   S->applyUserNoReturn();
   S->DiscoveredFunctions.reset();
   S->ProgramMainFound.reset();

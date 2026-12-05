@@ -25,8 +25,11 @@ namespace neverd::fast {
 
 /// The names an image gives addresses. Built once, read by every worker.
 struct ImageNames {
-  /// Function entries.
-  llvm::DenseMap<va_t, std::string> Functions;
+  explicit ImageNames(const llvm::DenseMap<va_t, std::string> &Functions)
+      : Functions(Functions) {}
+
+  /// Function names from the unchanged inventory.
+  const llvm::DenseMap<va_t, std::string> &Functions;
   /// Import slots and the stubs that jump through them.
   llvm::DenseMap<va_t, std::string> Imports;
   /// A listed body may prove to be an import thunk in the first pass.

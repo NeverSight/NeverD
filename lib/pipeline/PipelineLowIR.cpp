@@ -4608,11 +4608,23 @@ std::map<va_t, va_t> callArgumentSourcesOf(
   return Sources;
 }
 
+/// The address of every export of \p Img, sorted and each once.
+std::vector<va_t> exportStarts(const BinaryImage &Img) {
+  std::vector<va_t> Starts;
+  Starts.reserve(Img.Exports.size());
+  for (const Export &Exp : Img.Exports)
+    Starts.push_back(Exp.Addr);
+  llvm::sort(Starts);
+  Starts.erase(std::unique(Starts.begin(), Starts.end()), Starts.end());
+  return Starts;
+}
+
 /// Import counts and native call declarations of \p Img, reused from \p Kept
 /// when its image and debug inputs match (PipelineAnalysisCache::ImportCounts).
 std::shared_ptr<const ImageImportCounts> imageImportArguments(
     const BinaryImage &Img, const DebugContext *Dbg,
     const std::map<va_t, PointerVariableCallee> &PointerCallees,
+    const std::vector<va_t> *ExportStarts,
     std::shared_ptr<const ImageImportCounts> *Kept) {
   std::shared_ptr<const ImageImportCounts> Everywhere =
       Kept && *Kept && (*Kept)->readFrom(Img, Dbg) ? *Kept : nullptr;
@@ -4633,11 +4645,18 @@ std::shared_ptr<const ImageImportCounts> imageImportArguments(
                        BoundEntries.end());
     }
     const auto *Convention = callArgumentConvention(Img.Arch, Img.abiFormat());
-    ImportPrototypeArguments Prototyped = importPrototypeArguments(
-        Img, {}, {}, /*StackArguments=*/true, Dbg,
-        /*RegisterArguments=*/!Convention ||
-            !Convention->RegparmOnlyForInternalCalls,
-        &PointerCallees, /*ExportStarts=*/nullptr, &Addresses);
+    // Every export is classified. Keep exact address membership indexed
+    // through that pass even when the caller has no symbol inventory.
+    std::vector<va_t> LocalExports;
+    if (Dbg && !ExportStarts) {
+      LocalExports = exportStarts(Img);
+      ExportStarts = &LocalExports;
+    }
+    ImportPrototypeArguments Prototyped =
+        importPrototypeArguments(Img, {}, {}, /*StackArguments=*/true, Dbg,
+                                 /*RegisterArguments=*/!Convention ||
+                                     !Convention->RegparmOnlyForInternalCalls,
+                                 &PointerCallees, ExportStarts, &Addresses);
     // Omitted bodies need the same private native declarations as selected
     // bodies. Resolve this image inventory once, in parallel, rather than
     // scanning it or rebuilding type graphs for each selected function.
@@ -4695,12 +4714,14 @@ std::shared_ptr<const ImageImportCounts> imageImportArguments(
 void setOmittedImportArguments(
     const BinaryImage &Img, const DebugContext *Dbg,
     const std::map<va_t, PointerVariableCallee> &PointerCallees,
+    const std::vector<va_t> *ExportStarts,
     std::shared_ptr<const ImageImportCounts> *Kept, PipelineResult &Result) {
   const auto *Convention = callArgumentConvention(Img.Arch, Img.abiFormat());
   if (!Convention || !Convention->ImportArgumentsFromPrototype ||
       !Convention->ArgumentsFromCallSetup)
     return;
-  const auto Arguments = imageImportArguments(Img, Dbg, PointerCallees, Kept);
+  const auto Arguments =
+      imageImportArguments(Img, Dbg, PointerCallees, ExportStarts, Kept);
   Result.OmittedCalleeVariadicArguments =
       std::shared_ptr<const std::map<va_t, std::vector<uint16_t>>>(
           Arguments, &Arguments->VariadicArguments);
@@ -4872,8 +4893,8 @@ bool computeCallRegisterEffects(
       Result.CallEntryVariadicArguments =
           std::move(Prototyped.VariadicArguments);
     }
-    setOmittedImportArguments(Img, Dbg, PointerCallees, KeptImportCounts,
-                              Result);
+    setOmittedImportArguments(Img, Dbg, PointerCallees, ExportStarts,
+                              KeptImportCounts, Result);
     // 非 AArch64 的架构到此结束并直接返回；AArch64 继续进入下方的
     // 共享效果收集，仅发布 CallMayWriteGPRs。
     if (!SummarizeAArch64Calls)
@@ -5731,16 +5752,6 @@ std::vector<va_t> symbolFunctionStarts(const BinaryImage &Img,
   return Starts;
 }
 
-/// The address of every export of \p Img, sorted and each once.
-std::vector<va_t> exportStarts(const BinaryImage &Img) {
-  std::vector<va_t> Starts;
-  Starts.reserve(Img.Exports.size());
-  for (const Export &Exp : Img.Exports)
-    Starts.push_back(Exp.Addr);
-  llvm::sort(Starts);
-  Starts.erase(std::unique(Starts.begin(), Starts.end()), Starts.end());
-  return Starts;
-}
 } // namespace
 
 PipelineAnalysisCache::SymbolInventory::SymbolInventory(const BinaryImage &Img)
@@ -5923,7 +5934,8 @@ Pipeline::warmAnalysisCache(const BinaryImage &Img, const PipelineOptions &Opts,
     Summaries.CallArgumentSources.share(
         std::make_shared<const std::map<va_t, va_t>>(
             callArgumentSourcesOf(Img, PointerCallees)));
-    setOmittedImportArguments(Img, Dbg, PointerCallees, &Cache.ImportCounts,
+    setOmittedImportArguments(Img, Dbg, PointerCallees,
+                              /*ExportStarts=*/nullptr, &Cache.ImportCounts,
                               Summaries);
     if (!Cache.CalleeSignatures)
       Cache.CalleeSignatures = std::make_shared<OmittedCalleeMemo>();
@@ -6030,6 +6042,7 @@ std::optional<AnalysisCacheWarmup> Pipeline::prefillCalleeSignatures(
   PipelineResult Summaries;
   Summaries.CallArgumentSources = Facts.Inputs->ArgumentSources;
   setOmittedImportArguments(Img, Dbg, Facts.Inputs->PointerCallees,
+                            &Facts.Inputs->Inventory->ExportStarts,
                             &Cache.ImportCounts, Summaries);
   pipeline_detail::applyImageCallSummaries(*Facts.CallSummaries, Summaries);
   if (!Cache.CalleeSignatures)

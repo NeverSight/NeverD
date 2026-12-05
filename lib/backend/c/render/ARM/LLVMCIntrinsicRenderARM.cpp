@@ -570,6 +570,18 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
   std::string Template;
   size_t Operands = 0;
   for (size_t I = 0; I < AsmStr.size(); ++I) {
+    if (AArch64 && I + 5 < AsmStr.size() && AsmStr[I] == '$' &&
+        AsmStr[I + 1] == '{' && llvm::isDigit(AsmStr[I + 2]) &&
+        AsmStr[I + 3] == ':' &&
+        (AsmStr[I + 4] == 'w' || AsmStr[I + 4] == 'x') &&
+        AsmStr[I + 5] == '}') {
+      Operands = std::max<size_t>(Operands, AsmStr[I + 2] - '0' + 1);
+      Template += '%';
+      Template += AsmStr[I + 4];
+      Template += AsmStr[I + 2];
+      I += 5;
+      continue;
+    }
     if (AsmStr[I] == '$' && I + 1 < AsmStr.size() &&
         llvm::isDigit(AsmStr[I + 1])) {
       Operands = std::max<size_t>(Operands, AsmStr[I + 1] - '0' + 1);
@@ -578,7 +590,10 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
     }
     Template += AsmStr[I];
   }
-  const bool HasOutput = Operands > Args.size();
+  const bool TiedGPR =
+      AArch64 && Args.size() == 1 &&
+      (Constraints == "=r,0" || Constraints.starts_with("=r,0,"));
+  const bool HasOutput = TiedGPR || Operands > Args.size();
   // An output nothing reads still needs a place to go, in a register.
   const bool ScratchOutput = HasOutput && (!ResultLive || ResultName.empty());
   std::string Result = ScratchOutput ? std::string("{ ") +
@@ -593,7 +608,8 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
                 (ScratchOutput ? std::string("result") : ResultName) + ") ";
     Result += ":";
     for (size_t I = 0; I < Args.size(); ++I)
-      Result += (I > 0 ? ", " : " ") + ("\"r\"(" + Args[I] + ")");
+      Result += (I > 0 ? ", " : " ") +
+                (std::string(TiedGPR ? "\"0\"(" : "\"r\"(") + Args[I] + ")");
     Result += " :";
   } else {
     Result += " :::";
