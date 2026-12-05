@@ -6,6 +6,7 @@ PHDRS {
   dynamic PT_DYNAMIC FLAGS(6);
   constants PT_LOAD FLAGS(4);
   reserved PT_LOAD FLAGS(0);
+  protected PT_GNU_RELRO FLAGS(4);
 }
 SECTIONS {
   . = SIZEOF_HEADERS;
@@ -30,6 +31,8 @@ SECTIONS {
   . = ALIGN(65536) + DATA_GAP;
   .constants : { *(.fixture.mapped) } :constants
   . = ALIGN(65536);
+  .prefix : { *(.fixture.covered) BYTE(0); } :reserved
+  .protected : { BYTE(0); . = ALIGN(65536); } :reserved :protected
   .reserved : { *(.fixture.reserved) } :reserved
   . = ALIGN(65536) + 65536;
   .file_only : { *(.fixture.file) } :NONE

@@ -186,13 +186,17 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
         raise ValueError(f"{profile.name} skewed TLS update replaced the previous library")
 
 
-def payload_and_relro(reader, library):
+def payload_layout(reader, library):
     args = [reader, "--elf-output-style=JSON", "--dyn-symbols", "--program-headers", library]
     elf, = json.loads(subprocess.check_output(args, text=True, timeout=60))
     symbol, = (row["Symbol"] for row in elf["DynamicSymbols"]
                if row["Symbol"]["Name"]["Name"] == "payload@@MIPS_1")
-    relro, = (row["ProgramHeader"] for row in elf["ProgramHeaders"]
-              if row["ProgramHeader"]["Type"]["Name"] == "PT_GNU_RELRO")
+    return symbol, [row["ProgramHeader"] for row in elf["ProgramHeaders"]]
+
+
+def payload_and_relro(reader, library):
+    symbol, headers = payload_layout(reader, library)
+    relro, = (p for p in headers if p["Type"]["Name"] == "PT_GNU_RELRO")
     return (symbol["Value"], symbol["Size"], relro["VirtualAddress"], relro["MemSize"])
 
 
@@ -206,42 +210,55 @@ def protected_payload_bytes(reader, library, page_size=4096):
     return max(0, min(end, last) - max(value, first))
 
 
-def check_export_read_access(profile, old, new, cli, work, sysroots):
+def check_export_read_access(profile, old, new, cli, work, sysroots, *, original_section="mapped"):
+    def check_mapping(library, section):
+        symbol, headers = payload_layout(new.readobj, library)
+        start, size = symbol["Value"], symbol["Size"]
+        flags = [p["Flags"]["Value"] for p in headers if p["Type"]["Name"] == "PT_LOAD" and
+                 p["VirtualAddress"] <= start and start + size <= p["VirtualAddress"] + p["MemSize"]]
+        relro, = (p for p in headers if p["Type"]["Name"] == "PT_GNU_RELRO")
+        begin = relro["VirtualAddress"]
+        end = (begin + relro["MemSize"]) & -4096
+        covered = (begin & -4096) <= start and start + size <= end
+        expected_flags = {"mapped": [4], "covered": [0], "reserved": [0], "file": []}
+        if size != 128 or flags != expected_flags[section] or covered != (section == "covered"):
+            raise ValueError(f"{library} has unexpected load or RELRO coverage for {section}")
+        if section == "covered" and start + size > begin:
+            raise ValueError(f"{library} must rely on rounding down the start of RELRO")
+
     work.mkdir()
     layout = (SOURCES / "export_read.ld.in").read_text()
     for name, section, gap in (("base.ld", ".calc.base", "0"),
                                ("moved.ld", ".calc.update ALIGN(4096) + 16384", "65536")):
         (work / name).write_text(layout.replace("CALC_SECTION", section).replace("DATA_GAP", gap))
-    for tool, delta, section, obj in ((old, 5, "mapped", "base.o"),
-                                      (new, 9, "mapped", "update.o"), (new, 9, "reserved", "reserved.o"),
-                                      (new, 9, "file", "file.o")):
+    replacements = [("update.o", original_section)]
+    if original_section == "covered":
+        replacements.append(("mapped.o", "mapped"))
+    replacements.extend([("reserved.o", "reserved"), ("file.o", "file")])
+    for obj, section in [("base.o", original_section), *replacements]:
+        tool, delta = (old, 5) if obj == "base.o" else (new, 9)
         run([tool.clang, *c_target_flags(profile), "-ffunction-sections", f"-DDELTA={delta}",
              f'-DEXPORT_SECTION=".fixture.{section}"', "-c", SOURCES / "export_halves.c", "-o", obj], cwd=work)
     options = ["-shared", "--soname=libdual.so.1", "-T"]
     original, output, reference = (work / name for name in ("original.so", "updated.so", "reference.so"))
     run([old.lld, *options, "base.ld", "base.o", "-o", original], cwd=work)
+    check_mapping(original, original_section)
     if sysroots:
         build_version_consumer(profile, old, sysroots, work, source="export_read_client.c")
         run_version_consumer(profile, original, 6, work)
     manifest = dict(shared=True, objects=["base.o"], original="base.o", function="calc", section=".calc.update",
                     layout="base.ld", sectionLayout="moved.ld", linuxPageSize=4096)
     for mode, script in (("section", "moved.ld"), ("inplace", "base.ld")):
-        for obj, load_flags in (("update.o", [4]), ("reserved.o", [0]), ("file.o", [])):
+        for obj, section in replacements:
             run([new.lld, *options, script, obj, "-o", reference], cwd=work)
-            args = [new.readobj, "--elf-output-style=JSON", "--dyn-symbols", "--program-headers", reference]
-            elf, = json.loads(subprocess.check_output(args, text=True, timeout=60))
-            sym, = (entry["Symbol"] for entry in elf["DynamicSymbols"]
-                    if entry["Symbol"]["Name"]["Name"] == "payload@@MIPS_1")
-            loads = [hdr["ProgramHeader"] for hdr in elf["ProgramHeaders"]
-                     if hdr["ProgramHeader"]["Type"]["Name"] == "PT_LOAD"]
-            flags = [p["Flags"]["Value"] for p in loads if p["VirtualAddress"] <= sym["Value"] and
-                     sym["Value"] + sym["Size"] <= p["VirtualAddress"] + p["MemSize"]]
-            readable = obj == "update.o"
-            if sym["Size"] != 128 or flags != load_flags:
-                raise ValueError(f"{profile.name} unexpected PT_LOAD coverage of the exported payload")
+            check_mapping(reference, section)
             (work / "build.json").write_text(json.dumps({**manifest, "replacement": obj}))
-            expected = reference.read_bytes() if readable else output.read_bytes()
-            error = None if readable else "relink removed read access for payload@@MIPS_1"
+            error = None
+            if section in ("reserved", "file"):
+                error = "relink removed read access for payload@@MIPS_1"
+            elif mode == "inplace" and section != original_section:
+                error = "inplace relink changed the entry or load layout"
+            expected = output.read_bytes() if error else reference.read_bytes()
             run([*patch_command(cli, work, old, new), "--mode=" + mode], cwd=work, error=error)
             if output.read_bytes() != expected:
                 raise ValueError(f"{profile.name} {mode} published the wrong read-only data")
@@ -403,6 +420,8 @@ def main():
                                          args.execute_with_sysroots)
                 check_export_read_access(profile, old, new, args.neverd.resolve(), Path(temp) / "read-access",
                                          args.execute_with_sysroots)
+                check_export_read_access(profile, old, new, args.neverd.resolve(), Path(temp) / "relro-read",
+                                         args.execute_with_sysroots, original_section="covered")
             print(f"{name}: shared-library binding, versions, data access and TLS checks passed")
 
 

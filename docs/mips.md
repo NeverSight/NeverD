@@ -459,6 +459,14 @@ covered by a readable `PT_LOAD`. A section layout can keep a versioned
 symbol in the file while omitting its storage from the runtime image. The
 CLI rejects that update before publishing it.
 
+With `linuxPageSize`, both modes also preserve reads that become possible
+after glibc applies GNU RELRO. The loader sets whole pages to read-only,
+rounding both ends of the last RELRO range down. An export in a load segment
+without `PF_R` can therefore be readable, even just before the declared
+RELRO start. A `section` update may move those bytes to another readable
+mapping. Moving them outside readable storage rejects the update and
+preserves the previous output.
+
 An existing consumer can also write the bytes of an exported object that its
 original library mapped writable. Both modes preserve those writable bytes
 when the object moves, including zero-filled storage. Moving them into a

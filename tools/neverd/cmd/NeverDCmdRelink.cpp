@@ -250,14 +250,12 @@ struct LoadSegment {
 };
 
 AddressRanges exportAccessRanges(ArrayRef<LoadSegment> Loads, uint64_t Flag,
-                                 ArrayRef<llvm::AddressRange> Relro = {},
-                                 uint64_t PageSize = 1) {
+                                 ArrayRef<llvm::AddressRange> Relro = {}) {
   // AddressRangesMap keeps the first covering range. RELRO is applied after
   // relocation, and a later PT_LOAD maps over an earlier one.
   AddressRangesMap Map;
   for (const llvm::AddressRange &R : Relro)
-    Map.insert({alignDown(R.start(), PageSize), alignDown(R.end(), PageSize)},
-               0);
+    Map.insert(R, 0);
   for (const LoadSegment &L : llvm::reverse(Loads))
     Map.insert({L.Address, L.Address + L.MemorySize}, L.Flags);
   AddressRanges Ranges;
@@ -365,7 +363,34 @@ struct SharedInterface {
   std::vector<SharedSymbol> Symbols;
   std::vector<SharedVersion> Versions;
   AddressRanges Readable, Writable;
-  std::optional<AddressRanges> LinuxWritable;
+  std::optional<AddressRanges> LinuxReadable, LinuxWritable;
+
+  void setLinuxAccess(ArrayRef<LoadSegment> Loads,
+                      ArrayRef<llvm::AddressRange> Relro, uint64_t PageSize) {
+    // glibc sets the pages of the last PT_GNU_RELRO to PROT_READ after
+    // relocation. Both endpoints round down to the deployment page size.
+    llvm::AddressRange Pages;
+    if (!Relro.empty())
+      Pages = {alignDown(Relro.back().start(), PageSize),
+               alignDown(Relro.back().end(), PageSize)};
+    LinuxWritable = exportAccessRanges(Loads, ELF::PF_W, Pages);
+    if (Pages.empty())
+      return;
+    // mprotect changes permissions on existing storage. A RELRO header
+    // alone cannot supply the bytes of an exported object.
+    for (const LoadSegment &L : Loads) {
+      if (L.Flags & ELF::PF_R)
+        continue;
+      const uint64_t Start = std::max(L.Address, Pages.start());
+      const uint64_t End = std::min(L.Address + L.MemorySize, Pages.end());
+      if (Start < End) {
+        if (!LinuxReadable)
+          LinuxReadable = Readable;
+        LinuxReadable->insert({Start, End});
+      }
+    }
+  }
+
   Error checkReplacement(const SharedInterface &Next) const {
     auto ExportsChanged = [] {
       return createStringError(
@@ -389,7 +414,11 @@ struct SharedInterface {
            !preservesAccess(Old, *LinuxWritable, New, *Next.LinuxWritable)))
         return createStringError("relink removed write access for " +
                                  Old.versionedName());
-      if (!preservesAccess(Old, Readable, New, Next.Readable))
+      if (!preservesAccess(Old, Readable, New, Next.Readable) ||
+          (LinuxReadable &&
+           !preservesAccess(Old, *LinuxReadable, New,
+                            Next.LinuxReadable ? *Next.LinuxReadable
+                                               : Next.Readable)))
         return createStringError("relink removed read access for " +
                                  Old.versionedName());
     }
@@ -793,14 +822,8 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
         return Public.takeError();
       Public->Readable = exportAccessRanges(Layout.Segments, ELF::PF_R);
       Public->Writable = exportAccessRanges(Layout.Segments, ELF::PF_W, Relro);
-      if (LinuxPageSize) {
-        // glibc uses the last PT_GNU_RELRO and rounds both ends down to the
-        // target page size during startup and dlopen.
-        auto Last =
-            ArrayRef(Relro).take_back(std::min<size_t>(1, Relro.size()));
-        Public->LinuxWritable = exportAccessRanges(Layout.Segments, ELF::PF_W,
-                                                   Last, *LinuxPageSize);
-      }
+      if (LinuxPageSize)
+        Public->setLinuxAccess(Layout.Segments, Relro, *LinuxPageSize);
       Layout.Exports = std::make_unique<SharedInterface>(std::move(*Public));
     }
     Layout.Runtime = std::make_unique<DynamicLink>(std::move(*Link));
