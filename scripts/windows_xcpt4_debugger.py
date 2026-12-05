@@ -236,7 +236,7 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
                                          stderr=subprocess.STDOUT, creationflags=0x00000004)
                 try:
                     args = [str(cdb), "-hd", "-y", str(directory), "-cf", str(script),
-                            "-pr", "-p", str(child.pid)]
+                            "-pb", "-pr", "-p", str(child.pid)]
                     run = subprocess.run(args, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                          stdout=log_file, stderr=subprocess.STDOUT, timeout=timeout)
                     status = child.wait(timeout=timeout) if run.returncode == 0 else run.returncode
@@ -260,7 +260,7 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
                                      stdout=log_file, stderr=subprocess.STDOUT, timeout=timeout)
             status = 0 if re.search(rb"^NDX exit 0\r?$", trace.read_bytes(), re.M) else 1
         log = trace.read_text(errors="replace")
-        check.require(run.returncode == 0 and status == 0, "xcpt4 debugger or program failed: " + log[-400:])
+        check.require(run.returncode == 0 and status == 0, f"xcpt4 debugger exited {run.returncode}, program exited {status}: " + log[-400:])
         output = program_out.read_text(errors="replace")
     points, calls = read_observations(log)
     modules = loaded_modules(log, image, windows, prefix)
