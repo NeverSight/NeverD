@@ -953,8 +953,8 @@ TEST(InternalNoReturn, AArch64FastFailStubWithoutUnwindDataEndsItsBlock) {
   // so nothing gives the stub a code range.  `brk #0xf003` is __fastfail and
   // never resumes; `brk #0xf000` is __debugbreak, which does.
   for (const auto &[Stub, Proved] :
-       std::initializer_list<std::pair<uint32_t, bool>>{{0xd43e0060, true},
-                                                        {0xd43e0000, false}}) {
+       std::initializer_list<std::pair<uint32_t, bool>>{
+           {0xd43e0060, true}, {0xd43e0000, false}, {0xd4210000, false}}) {
     SCOPED_TRACE(Stub);
     std::vector<uint8_t> Code;
     for (const uint32_t Word : {0x94000004u, 0x528000e0u, 0xd65f03c0u,

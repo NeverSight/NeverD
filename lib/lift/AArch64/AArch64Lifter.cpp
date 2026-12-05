@@ -433,7 +433,7 @@ bool AArch64Lifter::isResumableTrap(const cs_insn *I) {
   if (I->id != AARCH64_INS_BRK || I->size != 4)
     return false;
   const uint32_t Word = llvm::support::endian::read32le(I->bytes);
-  return isAArch64DebugBreakCode((Word >> 5) & 0xFFFF);
+  return isAArch64ResumableBreakCode((Word >> 5) & 0xFFFF);
 }
 
 bool AArch64Lifter::isReturn(const cs_insn *I) {

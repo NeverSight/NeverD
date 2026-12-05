@@ -50,6 +50,7 @@
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
+#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
@@ -2592,6 +2593,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // unit includes <intrin.h>.
     if (const char *Builtin = x86GnuTrapBuiltin(E.IntrinsicId, Opts.Format))
       return std::string(Builtin) + "()";
+
+    if (E.IntrinsicId == Intrinsic::Brk && !E.Operands.empty()) {
+      const auto *Code = unwrapIntegerView(E.Operands.front().get());
+      if (Opts.TheArch != Arch::AArch64 || E.Operands.size() != 1 || !Code ||
+          Code->Kind != ExprKind::Const)
+        throw std::invalid_argument("AArch64 BRK requires an imm16");
+      return aarch64BreakC(Code->ConstVal, isUnconditionalTrapIntrinsic(
+                                               Intrinsic::Brk, Code->ConstVal));
+    }
 
     // A trap or a breakpoint whose code the intrinsic keeps spells as its
     // builtin, which takes no code: the statement prints the instruction
@@ -7901,7 +7911,7 @@ std::string HighCWriter::intrinsicInstruction(const HighExpr &E) const {
 }
 
 std::string HighCWriter::intrinsicInstructionComment(const HighExpr &E) const {
-  if (!intrinsicCName(E.IntrinsicId))
+  if (E.IntrinsicId == Intrinsic::Brk || !intrinsicCName(E.IntrinsicId))
     return {};
   // An instruction without an operand (`isb`) says no more than its C.
   const std::string Instruction = intrinsicInstruction(E);

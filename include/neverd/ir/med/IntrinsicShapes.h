@@ -26,6 +26,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCDivision.h"
@@ -731,6 +732,12 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
   if (static_cast<uint64_t>(Id) != Op.Inputs[0].ConstVal)
     return true;
+  // A resumed BRK keeps the register arguments. Its handler can observe or
+  // change memory, so outgoing stack slots still need fresh evidence.
+  if (Id == Intrinsic::Brk)
+    return !RegistersOnly || Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
+           Op.Output.Size || !Op.IntrinsicOutputs.empty() ||
+           !isAArch64ResumableBreakCode(Op.Inputs[1].ConstVal);
   return !preservesCallSetup(Id) && !onlyChecksForAFault(Id) &&
          !(mipsScalarMedShapeIsValid(Op) &&
            (RegistersOnly || !mips::scalarMayWriteMemory(Id))) &&
