@@ -12,7 +12,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
-        ref: c3fdf44c53694887edb96a7ca38418565b9e1098
+        ref: c288ec85a01bc5c6a31925108d19f7e714fe6939
     - name: Read the source tree's binary corpus revision
       id: corpus
       shell: pwsh
@@ -31,58 +31,97 @@ jobs:
         persist-credentials: false
         sparse-checkout-cone-mode: false
         sparse-checkout: /corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
-    - name: Compare the original PE32 first output under inherited CRT translation
-        modes
+    - name: Test the xcpt4 observation checks
+      run: python -m unittest scripts.tests.test_windows_xcpt4_runtime scripts.tests.test_check_windows_xcpt4_source
+    - name: Run the original and check its live registration frame
+      shell: pwsh
+      run: '$image = ''xcpt4-corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe''
+
+        python scripts/check_windows_xcpt4_original.py $image --verify-runtime "$env:windir/SysWOW64/ucrtbase.dll"
+        --debug-log xcpt4-cdb.log | Tee-Object -FilePath xcpt4-runtime.json
+
+        exit $LASTEXITCODE
+
+        '
+    - name: Check both returning and unwinding CRT callbacks in a separate PE32 process
       shell: pwsh
       run: "$ErrorActionPreference = 'Stop'\n$vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))\
         \ 'Microsoft Visual Studio\\Installer\\vswhere.exe'\n$vs = & $vswhere -latest\
         \ -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64\
         \ -property installationPath\n$devcmd = Join-Path $vs 'Common7\\Tools\\VsDevCmd.bat'\n\
-        @'\n/* Run an unmodified x86 executable with the actual UCRT descriptor inheritance\n\
-        \ * emitted by _spawnv. The observer runs as a separate, fresh child process.\
-        \ */\n#include <fcntl.h>\n#include <io.h>\n#include <process.h>\n#include\
-        \ <stdint.h>\n#include <stdio.h>\n#include <string.h>\n\nint main(int argc,\
-        \ char **argv) {\n    if (argc == 2 && strcmp(argv[1], \"observe\") == 0)\
-        \ {\n        const int previous = _setmode(_fileno(stdout), _O_BINARY);\n\
-        \        if (previous == -1 || _setmode(_fileno(stdout), previous) == -1)\n\
-        \            return 100;\n        if (previous == _O_TEXT) return 20;\n  \
-        \      if (previous == _O_BINARY) return 21;\n        return 22;\n    }\n\
-        \    if (argc != 3) return 98;\n    const int mode = strcmp(argv[1], \"text\"\
-        ) == 0 ? _O_TEXT :\n                     strcmp(argv[1], \"binary\") == 0\
-        \ ? _O_BINARY :\n                     strcmp(argv[1], \"unicode\") == 0 ?\
-        \ _O_U16TEXT : 0;\n    if (!mode || _setmode(_fileno(stdout), mode) == -1)\
-        \ return 97;\n    const int parent = _setmode(_fileno(stdout), _O_BINARY);\n\
-        \    if (parent == -1 || _setmode(_fileno(stdout), mode) == -1) return 94;\n\
-        \    fprintf(stderr, \"parent-mode=%x\\n\", parent);\n    const char *observer[]\
-        \ = {argv[0], \"observe\", NULL};\n    const intptr_t result = _spawnv(_P_WAIT,\
-        \ argv[0], observer);\n    if (result != 20 && result != 21 && result != 22)\
-        \ return 96;\n    fprintf(stderr, \"fresh-child-mode=%ld\\n\", (long)result);\n\
-        \    const char *target[] = {argv[2], NULL};\n    const intptr_t original\
-        \ = _spawnv(_P_WAIT, argv[2], target);\n    return original < 0 || original\
-        \ > 255 ? 95 : (int)original;\n}\n\n'@ | Set-Content inherit.c -Encoding ascii\n\
-        cmd /c \"`\"$devcmd`\" -arch=x86 -host_arch=x64 > nul && cl /nologo /MD /Od\
-        \ /W4 /WX inherit.c /link /out:inherit.exe\"\nif ($LASTEXITCODE) {exit $LASTEXITCODE}\n\
-        @'\nfrom pathlib import Path\nimport hashlib,json,subprocess,sys\nfrom scripts.windows_xcpt4_runtime\
-        \ import IMAGE_SHA256\nfrom scripts.check_windows_xcpt4_source import check_runtime\n\
-        out=Path('inherited-stdout');out.mkdir()\nimage=Path(sys.argv[1]).resolve()\n\
-        launcher=Path('inherit.exe').resolve()\nassert hashlib.sha256(image.read_bytes()).hexdigest()==IMAGE_SHA256\n\
-        rows={}\nfor mode in ('text','binary','unicode'):\n    output=out/(mode+'.stdout')\n\
-        \    with output.open('wb') as stream:\n        run=subprocess.run([str(launcher),mode,str(image)],stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.PIPE,timeout=90)\n\
-        \    assert run.returncode==0,(mode,run.returncode,run.stderr)\n    data=output.read_bytes()\n\
-        \    header=data[:data.index(b'\\n')+1]\n    assert header in (b'Start of\
-        \ exception test\\r\\n',b'Start of exception test\\n'),(mode,header,run.stderr)\n\
-        \    parent,observed=run.stderr.decode('ascii').splitlines()\n    assert parent=={'text':'parent-mode=4000','binary':'parent-mode=8000','unicode':'parent-mode=10000'}[mode],(mode,parent)\n\
-        \    assert observed=='fresh-child-mode=20',(mode,observed)\n    assert header==b'Start\
-        \ of exception test\\r\\n',(mode,header)\n    cases=check_runtime(dict(stdout=data.decode('ascii').replace('\\\
-        r\\n','\\n'),stderr='',exit_code=0),pe32=True)\n    rows[mode]=dict(parent_translation=parent,fresh_child_translation=observed,first_line_hex=header.hex(),cases=cases)\n\
-        assert hashlib.sha256(image.read_bytes()).hexdigest()==IMAGE_SHA256\n(out/'result.json').write_text(json.dumps(dict(image=IMAGE_SHA256,observations=rows),indent=2))\n\
-        print(json.dumps(rows))\n\n'@ | Set-Content observe.py -Encoding ascii\npython\
-        \ observe.py xcpt4-corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe\n\
+        @'\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <errno.h>\n\
+        #include <fcntl.h>\n#include <io.h>\n#include <stdarg.h>\n#include <stdint.h>\n\
+        #include <stdio.h>\n#include <stdlib.h>\n\n#define TEST_EXCEPTION 0xe0424354UL\n\
+        static unsigned handler_calls;\nstatic int raise_in_handler;\n\nstatic void\
+        \ __cdecl report_invalid(wchar_t const *expression, wchar_t const *function,\n\
+        \                                   wchar_t const *file, unsigned line, uintptr_t\
+        \ reserved) {\n    (void)expression; (void)function; (void)file; (void)line;\
+        \ (void)reserved;\n    ++handler_calls;\n    if (raise_in_handler)\n     \
+        \   RaiseException(TEST_EXCEPTION, 0, 0, NULL);\n}\n\n__declspec(noinline)\
+        \ static int print_literal(char const *format, ...) {\n    int result;\n \
+        \   va_list args;\n    va_start(args, format);\n    result = __stdio_common_vfprintf(*__local_stdio_printf_options(),\
+        \ __acrt_iob_func(1), format, NULL, args);\n    va_end(args);\n    return\
+        \ result;\n}\n\nint main(void) {\n    static char format[] = \"Start of exception\
+        \ test\\n\";\n    unsigned i;\n    int failed = 0;\n    _invalid_parameter_handler\
+        \ previous;\n    if (sizeof(void *) != 4) return 1;\n    previous = _set_thread_local_invalid_parameter_handler(report_invalid);\n\
+        \    for (i = 0; i < 3; ++i) {\n        int const mode = i == 0 ? _O_TEXT\
+        \ : _O_U16TEXT;\n        int const old_mode = _setmode(_fileno(stdout), mode);\n\
+        \        unsigned const before = handler_calls;\n        volatile long handled\
+        \ = 0;\n        volatile int result = -123, returned = 0;\n        int saved_errno;\n\
+        \        if (old_mode < 0) return 2;\n        raise_in_handler = i == 2;\n\
+        \        errno = 0;\n        __try {\n            result = print_literal(format);\n\
+        \            returned = 1;\n        } __except(GetExceptionCode() == TEST_EXCEPTION\
+        \ ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {\n           \
+        \ handled = 1;\n        }\n        saved_errno = errno;\n        if (_setmode(_fileno(stdout),\
+        \ old_mode) < 0) return 3;\n        fprintf(stderr, \"case=%u mode=%#x callbacks=%u\
+        \ returned=%d result=%d caught=%ld errno=%d\\n\",\n                i, mode,\
+        \ handler_calls - before, returned, result, handled, saved_errno);\n     \
+        \   if (i == 0) failed |= handler_calls != before || !returned || result !=\
+        \ 24 || handled;\n        if (i == 1) failed |= handler_calls != before +\
+        \ 1 || !returned || result != -1 || saved_errno != EINVAL || handled;\n  \
+        \      if (i == 2) failed |= handler_calls != before + 1 || returned || result\
+        \ != -123 || !handled;\n    }\n    _set_thread_local_invalid_parameter_handler(previous);\n\
+        \    return failed;\n}\n\n'@ | Set-Content continuations.c -Encoding ascii\n\
+        cmd /c \"`\"$devcmd`\" -arch=x86 -host_arch=x64 > nul && cl /nologo /MD /W4\
+        \ /WX /Od continuations.c /link /out:continuations.exe\"\nif ($LASTEXITCODE)\
+        \ { exit $LASTEXITCODE }\ncmd /c \"continuations.exe > control.out 2> control.log\"\
+        \n$status = $LASTEXITCODE\nGet-Content control.log\nif ($status -ne 0) { exit\
+        \ $status }\nif ((Get-Content -Raw control.out).TrimEnd() -ne 'Start of exception\
+        \ test') { throw 'unexpected control output' }\n"
+    - name: Identify the native x86 descriptor initialization code
+      shell: pwsh
+      run: "@'\nimport hashlib,json,sys,uuid\nfrom pathlib import Path\nfrom struct\
+        \ import unpack_from\nfrom scripts.check_windows_registration_rewrite import\
+        \ PE32\np=Path(sys.argv[1]);data=p.read_bytes();pe=PE32(data)\n# Include all\
+        \ instruction bytes of the relevant basic blocks. SDK and\n# SysWOW64 can\
+        \ differ in the surrounding image or the selected functions.\nranges={'lowio_initializer':(0x40d40,0x40d99),'descriptor_allocator':(0x410f4,0x41169),\n\
+        \        'inherited_descriptors':(0x80a05,0x80ab3),'standard_descriptors':(0x7d229,0x7d2d7),\n\
+        \        'stdio_initializer':(0x41000,0x410aa),'iob_getter':(0x7a170,0x7a180),\n\
+        \        'descriptor_mode':(0x7bde1,0x7bea0),'narrow_environment_getter':(0x864f0,0x86505)}\n\
+        r,n=pe.directory(6);assert n%28==0\nrecords=[]\nfor idx in range(0,n,28):\n\
+        \    at=pe.raw(r+idx,28);kind,size,_,off=unpack_from('<4I',data,at+12)\n \
+        \   if kind==2 and size>=24 and data[off:off+4]==b'RSDS':\n        records.append((str(uuid.UUID(bytes_le=data[off+4:off+20])),unpack_from('<I',data,off+20)[0]))\n\
+        assert len(records)==1\nreport={'sha256':hashlib.sha256(data).hexdigest(),'codeview':records[0],\n\
+        \        'routines':{name:hashlib.sha256(data[pe.raw(a,z-a):pe.raw(a,z-a)+z-a]).hexdigest()\n\
+        \                     for name,(a,z) in ranges.items()}}\nprint(json.dumps(report,sort_keys=True))\n\
+        \n'@ | Set-Content provider_compare.py -Encoding ascii\npython provider_compare.py\
+        \ \"$env:windir/SysWOW64/ucrtbase.dll\" | Tee-Object provider-ranges.json\n\
         exit $LASTEXITCODE\n"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: ${{ always() }}
       with:
-        name: original-inherited-output
-        path: inherited-stdout/
+        name: xcpt4-checked-windows
+        path: 'xcpt4-runtime.json
+
+          xcpt4-cdb.log
+
+
+          provider-ranges.json
+
+          control.log
+
+          control.out
+
+          '
         if-no-files-found: error
         retention-days: 14
