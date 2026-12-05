@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 61ef901dc67be9acad46f8bbedad7137ca20c882
+          ref: e4ec4ffc5bf24fe9507cc1d96b26c328bcae5d4f
           path: product
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.1
@@ -70,14 +70,14 @@ jobs:
         working-directory: product
         run: |
           set -euo pipefail
-          git fetch --depth=1 --no-tags origin 289dc57fa93c29cba66b1d6a4cfe8cab46c8650a
+          git fetch --depth=1 --no-tags origin 93ddef5e5cd6559a0cf4110344dcd0f72aaf7925
           for variant in base current; do
-            revision=61ef901dc67be9acad46f8bbedad7137ca20c882
+            revision=e4ec4ffc5bf24fe9507cc1d96b26c328bcae5d4f
             llvm_revision=a18ac53d7f062522d6667c2f6afc2236764e8c29
             release=r25
             checksum=c8c2af5f7cbf64854a89c6d217db259d47305f0e0aa79ec726fc81cb771b07b7
             if [[ "$variant" == current ]]; then
-              revision=289dc57fa93c29cba66b1d6a4cfe8cab46c8650a
+              revision=93ddef5e5cd6559a0cf4110344dcd0f72aaf7925
               llvm_revision=65dfb048a7a42ff153d13800f8ce8448113b4a2a
               release=r26
               checksum=2fbc533d0cca99e4170341bad532f86723cfe4e7961ba5b19f3aaa69dfaeb890
@@ -158,7 +158,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 289dc57fa93c29cba66b1d6a4cfe8cab46c8650a
+          ref: 93ddef5e5cd6559a0cf4110344dcd0f72aaf7925
           path: product
           sparse-checkout: scripts
           persist-credentials: false

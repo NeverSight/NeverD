@@ -19,7 +19,7 @@ from command_time import Clock
 from release_clients import bind
 from cost_inputs import FORKS, TOOLS, prepare
 
-CLIENTS = ("61ef901dc67be9acad46f8bbedad7137ca20c882", "289dc57fa93c29cba66b1d6a4cfe8cab46c8650a")
+CLIENTS = ("e4ec4ffc5bf24fe9507cc1d96b26c328bcae5d4f", "93ddef5e5cd6559a0cf4110344dcd0f72aaf7925")
 EPOCHS = 16
 CYCLES = 4
 
