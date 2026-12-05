@@ -5,29 +5,86 @@ permissions:
   contents: read
   actions: read
 jobs:
-  arm32:
-    name: Verify all ARM32 and Thumb results
+  static:
+    name: Original PE32 assertions / ${{ matrix.label }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - label: candidate
+          revision: 3132016747c429e8c24373c5e2461094134264e7
+        - label: with-dev
+          revision: b0303b92d6ae1ed0f35d310b3114ab7648de5f48
     env:
-      GH_TOKEN: ${{ github.token }}
+      SCCACHE_GHA_ENABLED: 'true'
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
+        submodules: false
         persist-credentials: false
-    - name: Download exact run receipts
-      shell: python
-      run: "import json, subprocess, os\nfrom pathlib import Path\nruns=json.loads(Path('qa-arm-runs.json').read_bytes())['inputs']\n\
-        shards=json.loads(Path('qa-arm-shards.json').read_bytes())\nfor batch, source\
-        \ in runs.items():\n    if batch=='matrix':\n        artifacts=[(part,'arm32-'+part)\
-        \ for part in shards]\n    else:\n        artifacts=[(batch,'arm32-checked'\
-        \ if batch=='qemu' else 'arm32-recheck-'+batch)]\n    for destination, artifact\
-        \ in artifacts:\n        subprocess.run(['gh','run','download',source['run'],'--repo',os.environ['GITHUB_REPOSITORY'],'--name',artifact,'--dir',str(Path('receipts')/destination)],check=True)\n"
-    - name: Verify source trees, all GoogleTests and all guest exits
-      run: python3 qa-arm-certify.py
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        ref: ${{ matrix.revision }}
+    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
       with:
-        name: arm32-final-verification
-        path: arm32-verification.json
+        python-version: '3.12'
+    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+      with:
+        version: v0.16.0
+    - name: Initialize pinned compiler, decoder, signatures and binary corpus
+      run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
+        signatures unittests/corpus
+    - name: Fetch the exact compiler build for native registration reconstruction
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "python - <<'PY'\nimport hashlib, json, os, re, subprocess, tarfile\nfrom\
+        \ pathlib import Path\nrepo = 'NeverSight/llvm-project'\ntag = 'neverd-llvm-v23.0.0-r25'\n\
+        revision = subprocess.check_output([\n    'git', '-C', 'third_party/llvm-project',\
+        \ 'rev-parse', 'HEAD'], text=True).strip()\nrelease = json.loads(subprocess.check_output(['gh',\
+        \ 'api', f'repos/{repo}/releases/tags/{tag}']))\nassert release['target_commitish']\
+        \ == revision, 'release does not match the compiler gitlink'\ndestination\
+        \ = Path(os.environ['RUNNER_TEMP']) / 'registration-llvm'\ndestination.mkdir()\n\
+        subprocess.run(['gh', 'release', 'download', tag, '--repo', repo,\n      \
+        \          '--pattern', 'neverd-llvm-linux-x86_64.tar.xz*',\n            \
+        \    '--dir', str(destination)], check=True)\narchive = destination / 'neverd-llvm-linux-x86_64.tar.xz'\n\
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()\nexpected = archive.with_suffix('.xz.sha256').read_text().split()[0]\n\
+        assert digest == 'd0766b00396697ea82b2535be2916b5b8be97256592339fd00fa8b7b6dc6b9cb'\n\
+        assert digest == expected, 'compiler archive hash differs'\nwith tarfile.open(archive)\
+        \ as package:\n    buildinfo = package.extractfile('neverd-llvm-linux-x86_64/BUILDINFO.txt').read().decode()\n\
+        \    assert re.findall(r'^llvm_commit: (.+)$', buildinfo, re.M) == [revision],\
+        \ buildinfo\n    header = package.extractfile('neverd-llvm-linux-x86_64/include/llvm/MC/BinaryRewrite.h').read()\n\
+        \    assert b'#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in header\n    assert\
+        \ b'#define LLVM_NEVERD_X86_REGISTRATION_COOKIES 1' in header\n    assert\
+        \ b'#define LLVM_NEVERD_X86_REGISTRATION_GS 1' in header\n    assert b'#define\
+        \ LLVM_NEVERD_X86_CXX_HANDLER_RECEIPTS 1' in header\nwith open(os.environ['GITHUB_ENV'],\
+        \ 'a') as output:\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_DIR={destination}\\\
+        n')\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_SHA256={digest}\\n')\nPY\n"
+    - name: Configure focused loader, IR and rewrite checks
+      run: "compiler_args=()\nif [[ -n \"${REGISTRATION_LLVM_ARCHIVE_DIR:-}\" ]];\
+        \ then\n  compiler_args+=(\n    \"-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-${GITHUB_RUN_ID}\"\
+        \n    \"-DNEVERD_LLVM_PREBUILT_BASE_URL=file://${REGISTRATION_LLVM_ARCHIVE_DIR}\"\
+        \n    \"-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}\"\
+        \n    \"-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache\"\
+        )\nfi\ncmake -S . -B build-windows-eh -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Release\
+        \ -DBUILD_TESTING=ON \\\n  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++\
+        \ \\\n  -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache\
+        \ \\\n  -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF \\\n  -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF\
+        \ \\\n  -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF\
+        \ \\\n  -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON\
+        \ \\\n  \"${compiler_args[@]}\"\n"
+    - name: Build the PE32 runtime-memory tests
+      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDSEHRuntimeMemoryTests
+    - name: Run all original PE32 runtime-memory assertions
+      run: 'mkdir -p evidence
+
+        git rev-parse HEAD | tee evidence/revision.txt
+
+        build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:evidence/runtime-memory.xml'
+    - name: Save per-case results
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: pe32-static-${{ matrix.label }}
+        path: evidence/
         if-no-files-found: error
         retention-days: 14
