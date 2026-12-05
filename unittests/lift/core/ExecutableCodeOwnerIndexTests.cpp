@@ -472,19 +472,22 @@ TEST(ExecutableCodeOwnerIndex, FunctionEndsKeepExactRawEntriesAndSmallestEnd) {
                                                 {InvalidVA - 16, InvalidVA - 8},
                                                 {InvalidVA - 8, InvalidVA},
                                                 {InvalidVA, InvalidVA}};
-      for (unsigned Order = 0; Order < 2; ++Order) {
-        {
-          const ExecutableCodeOwnerIndex Index(Image);
-          for (const auto &[Entry, End] : Expected) {
-            EXPECT_EQ(Image.getFunctionMetadataEnd(Entry), End) << Entry;
-            EXPECT_EQ(Image.getFunctionMetadataEnd(Entry, &Index), End)
-                << Entry;
-          }
+      const auto CheckOrder = [&] {
+        const ExecutableCodeOwnerIndex Index(Image);
+        for (const auto &[Entry, End] : Expected) {
+          EXPECT_EQ(Image.getFunctionMetadataEnd(Entry), End) << Entry;
+          EXPECT_EQ(Image.getFunctionMetadataEnd(Entry, &Index), End) << Entry;
         }
-        std::reverse(Image.KnownCodeRanges.begin(),
-                     Image.KnownCodeRanges.end());
-        std::reverse(Image.Symbols.begin(), Image.Symbols.end());
-      }
+      };
+      CheckOrder();
+      std::reverse(Image.KnownCodeRanges.begin(), Image.KnownCodeRanges.end());
+      std::reverse(Image.Symbols.begin(), Image.Symbols.end());
+      CheckOrder();
+      std::sort(Image.KnownCodeRanges.begin(), Image.KnownCodeRanges.end());
+      std::sort(
+          Image.Symbols.begin(), Image.Symbols.end(),
+          [](const Symbol &A, const Symbol &B) { return A.Addr < B.Addr; });
+      CheckOrder();
     }
 }
 
