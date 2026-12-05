@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 317774acc1e945d3f28400a0087c717dca3298af15438560efc77a799dd7d81d -->
+<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
 
 <div align="center">
 
@@ -177,9 +177,7 @@ cmake --build build --target check-neverd
 
 Необязательная [настольная рабочая среда](gui.md) повторяет компоновку и сочетания клавиш классических интерактивных дизассемблеров: представления дизассемблера, графа, псевдокода, IR, hex и списков, тема в духе Visual Studio Code, 11 языков интерфейса и базы данных проектов `.nddb`. Анализ выполняется в отдельном рабочем процессе (worker) без зависимости от Qt, поэтому сборки только с CLI остаются независимыми от Qt. В [отчёте о проверке](gui-qualification.md) перечислены поддерживаемые сценарии и проверки платформ, которые необходимо выполнить перед выпуском.
 
-<p align="center">
-  <img src="../assets/neverd-workbench.jpg" width="830" alt="Настольная рабочая среда NeverD в тёмной теме: список функций, дизассемблированный код AArch64, псевдокод и окно вывода">
-</p>
+![Настольная рабочая среда NeverD в тёмной теме: список функций, дизассемблированный код AArch64, псевдокод и окно вывода](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 
