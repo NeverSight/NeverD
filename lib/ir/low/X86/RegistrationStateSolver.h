@@ -81,6 +81,24 @@ struct SEHFlowKey {
   auto operator<=>(const SEHFlowKey &) const = default;
 };
 
+/// Run the active SEH callback before unrelated parent continuations. Each
+/// invocation keeps the CFG reverse postorder and its full abstract-flow key.
+struct RegistrationWorkItem {
+  size_t Order;
+  size_t Block;
+  SEHFlowKey Flow;
+
+  bool operator<(const RegistrationWorkItem &Other) const {
+    const auto Entry = Flow.Activation.Entry.value_or(InvalidVA);
+    const auto OtherEntry = Other.Flow.Activation.Entry.value_or(InvalidVA);
+    if (Entry != OtherEntry)
+      return Entry < OtherEntry;
+    return std::tie(Flow.Activation.OrdinaryCall, Order, Block, Flow) <
+           std::tie(Other.Flow.Activation.OrdinaryCall, Other.Order,
+                    Other.Block, Other.Flow);
+  }
+};
+
 struct Domain {
   SEHActivation Activation;
   std::set<int32_t> Levels;
@@ -267,6 +285,8 @@ private:
   std::optional<int32_t> parentStackOffset(const Domain &State) const;
   void preserveCxxFrameCells(Domain &Root, const Domain &Source);
   bool initializeContracts();
+  bool hasLiveStackImports(const Domain &State,
+                           const RegistrationCalleeStackContract &Stack);
   std::optional<FrameValue> transferPrivateSEHCall(Domain &State,
                                                    const LowOp &Op,
                                                    const BlockFacts &Facts);
@@ -319,6 +339,7 @@ private:
   bool validateSEHCallContinuation(size_t I, const LowOp &Op,
                                    va_t CallerEntry = 0);
   bool validateSEHInvocationBlock(size_t I);
+  bool hasSEHInvocationBlockShape(size_t I) const;
   std::optional<va_t> knownSuccessor(const LowBlock &Block,
                                      const FrameTransfer &Transfer) const;
   bool transferSEHExit(size_t I, Domain &After, const LowOp &Op,
@@ -449,6 +470,8 @@ private:
   bool checkConditionalMemory(const FrameState &State, const LowOp &Op,
                               const FrameTransfer &Transfer,
                               const std::set<int32_t> *Initialized = nullptr);
+  bool intersectBorrowedWords(const FrameState &Frame, bool First,
+                              std::map<int32_t, uint32_t> &Words);
   bool conditionalReturn(const Domain &State, const LowOp &Op);
   bool conditionalCall(const Domain &State, const LowOp &Op,
                        std::optional<FrameValue> &ReturnValue,
@@ -494,6 +517,7 @@ private:
   void initializeCxxCookies();
   void recordChainAccess(const LowOp &Op, const LowBlock &Block,
                          RegistrationChainAccess::Kind Kind);
+  bool mergeIncoming(Domain &Dest, const Domain &Source);
   void merge(size_t Target, const Domain &Source);
   void
   dispatch(va_t Address, std::set<int32_t> Levels, const Domain &Source,
@@ -537,7 +561,11 @@ private:
 
   std::map<int, size_t> Index;
   std::map<va_t, size_t> Entries;
-  std::vector<bool> InvalidBlocks;
+  struct BlockValidation {
+    bool Invalid = false;
+    std::optional<bool> InvocationShape;
+  };
+  std::vector<BlockValidation> BlockValidations;
   std::map<va_t, RegistrationTryLevelStore> Stores;
   std::map<std::pair<va_t, int>, RegistrationSEHStateStore> SEHStateStores;
   std::set<int32_t> AllLevels;
@@ -554,10 +582,12 @@ private:
     std::set<int32_t> Pending;
   };
   std::vector<SEHDispatchMemo> DispatchedSEHFrames;
+  std::optional<size_t> UnknownSEHFrameWithoutCaptures;
+  bool UnknownSEHFramePending = false;
   std::map<size_t, std::vector<size_t>> SEHFrameBuckets;
   std::set<size_t> PendingSEHFrames;
   std::vector<size_t> Order;
-  std::set<std::tuple<size_t, size_t, SEHFlowKey>> Work;
+  std::set<RegistrationWorkItem> Work;
   size_t WorkUsed = 0;
   bool Exhausted = false;
   bool ProvenInstallation = false;

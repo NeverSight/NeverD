@@ -15,6 +15,7 @@
 #include "RegistrationMemoryPermissions.h"
 #include "RegistrationOriginalImage.h"
 #include "RegistrationPrivateFrame.h"
+#include "RegistrationSourceCall.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
@@ -298,7 +299,10 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
       }
       const bool CheckLeaf =
           Calls == BoundFrameCalls::ReadOnlyLeaves && Op.Opcode == NdOp::CALL;
-      if (ClosedIntegerEffects && *ClosedIntegerEffects) {
+      // Object calls get their closed effects below, after the borrow and
+      // the child occurrence have both been checked.
+      if (ClosedIntegerEffects && *ClosedIntegerEffects &&
+          !(ObjectCallbacks && Op.Opcode == NdOp::CALL)) {
         const bool ThrowCall = ThrowProof && Op.Opcode == NdOp::CALL &&
                                Op.Addr == ThrowProof->ThrowCallVA &&
                                Op.Seq == ThrowProof->ThrowOpSeq;
@@ -549,6 +553,12 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
               applyBorrowedObjectCall(State, It->second, {}, Work, Effects);
           if (!Call)
             return false;
+          if (ClosedIntegerEffects && *ClosedIntegerEffects)
+            *ClosedIntegerEffects =
+                It->second.PreservesBoundDispatchBindings &&
+                !It->second.StackPopBytes &&
+                registration_state::checkedRegistrationDirectCall(
+                    Image, Function, Op, Work);
           AfterCallSP = Call->StackOffset;
           // A checked scalar result grants no object identity or initialized
           // bytes. Every other volatile result remains unknown.

@@ -20,6 +20,7 @@
 #include <utility>
 
 namespace neverd {
+struct LowMemoryOperandView;
 struct LowOp;
 struct NdVar;
 struct RegistrationRealignedFrame;
@@ -353,6 +354,12 @@ public:
 
   FrameValue read(const NdVar &Value) const;
 
+  /// Match the complete PE32 NT_TIB word, including the upper bits when the
+  /// lifter carries its zero-extended offset in a VA-sized temporary.
+  bool isSEHThreadWordAccess(const LowOp &Op,
+                             const LowMemoryOperandView &Memory,
+                             uint32_t Offset) const;
+
   FrameValue evaluate(const LowOp &Op, bool Installed,
                       std::optional<va_t> ImportLoad = std::nullopt) const;
 
@@ -369,6 +376,7 @@ public:
              bool PreserveImportBindings = false);
 
 private:
+  std::optional<uint64_t> exactScalarBits(const NdVar &Value) const;
   std::optional<FrameValue> evaluateRelativeScalar(const LowOp &Op) const;
   std::optional<FrameValue> evaluateRealignment(const LowOp &Op) const;
 
@@ -376,7 +384,12 @@ private:
   int32_t RegistrationOffset;
   va_t SecurityCookieVA;
   const RegistrationRealignedFrame *Realigned;
-  std::map<uint64_t, FrameValue> Temps;
+  struct Temporary {
+    uint16_t Width;
+    FrameValue Value;
+    std::optional<uint64_t> WideConstant;
+  };
+  std::map<uint64_t, Temporary> Temps;
   va_t Instruction = InvalidVA;
 };
 

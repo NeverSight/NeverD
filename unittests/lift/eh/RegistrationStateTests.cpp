@@ -1030,6 +1030,31 @@ TEST(RegistrationState, ImportedStackCleanupRequiresItsCurrentBinding) {
         EXPECT_EQ(A.Complete, Mutation == 0 || Mutation == 2 || Mutation == 7);
         EXPECT_FALSE(A.CallFrameEffectsComplete);
         EXPECT_TRUE(A.CallFrameEffects.empty());
+
+        // Make the disjoint write in mutation 2 invalidate the general IAT
+        // fact. The call still has a stack contract if every dependency is
+        // among the SEH slots that survived that write.
+        Stacks.push_back({0x2300, 0, true});
+        const auto WithTrackedSlot = [&](va_t Tracked) {
+          registration_state::SEHJumpRuntime Runtime;
+          Runtime.ImportSlots.insert(Tracked);
+          registration_state::RegistrationStateSolver Solver(
+              F, EH4 ? 0x4000 : 0, 0, nullptr, nullptr, &Stacks, nullptr,
+              nullptr, nullptr, nullptr, &Runtime);
+          return Solver.run();
+        };
+        for (va_t Tracked : {0x2200u, 0x2400u}) {
+          SCOPED_TRACE(Tracked);
+          const auto Scoped = WithTrackedSlot(Tracked);
+          EXPECT_EQ(Scoped.Complete, Mutation == 0 || Mutation == 7 ||
+                                         (Mutation == 2 && Tracked == 0x2200));
+          EXPECT_TRUE(Scoped.CallFrameEffects.empty());
+          EXPECT_TRUE(Scoped.SEHBoundCalls.empty());
+        }
+        if (Mutation == 2 && !Indirect) {
+          Stacks.front().RequiredImports.push_back(0x2400);
+          EXPECT_FALSE(WithTrackedSlot(0x2200).Complete);
+        }
       }
 }
 

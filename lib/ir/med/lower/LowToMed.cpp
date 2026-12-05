@@ -2885,6 +2885,8 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "foldImmutableTableScans");
     }
+    if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
+      x86_registration::discardUnusedNestedFinallyStackRoots(Func);
     resolveSwitchSelectorPlans(Func);
     if (Image && !preserveComputedBranchScalars(Func, *Image))
       throw LowToMedConversionError(
