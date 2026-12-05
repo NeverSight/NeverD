@@ -6,6 +6,7 @@
 
 #include "MachODyldFixups.h"
 
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/MachO/MachOLoaderUtils.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -38,6 +39,12 @@ void parseRebaseStream(const uint8_t *BasePtr, size_t FileSize,
   std::optional<uint8_t> SegmentIndex;
   uint64_t SegmentOffset = 0;
   uint64_t NumRebases = 0;
+  std::optional<ExecutableCodeOwnerIndex> Owners;
+  // Applying classic rebases updates relocation provenance, never the
+  // imports, typed symbols, instruction mappings or ranges in the index.
+  const bool CanIndex = Img.isMachO() &&
+                        (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64);
+  bool SawPointer = false;
 
   auto ReadULEB = [&](uint64_t &Value) {
     if (Cursor >= End)
@@ -90,7 +97,19 @@ void parseRebaseStream(const uint8_t *BasePtr, size_t FileSize,
         return false;
       if (RebaseType == REBASE_TYPE_POINTER) {
         const va_t TargetVA = readPtr(Pointer, PtrSize == 8);
-        detail::recordAbsolutePointerSlot(Img, SlotVA, TargetVA);
+        if (CanIndex && SawPointer && !Owners)
+          Owners.emplace(Img);
+        SawPointer = true;
+        if (Owners) {
+          applyAbsolutePointerRelocation(
+              Img, decideAbsolutePointerRelocation(
+                       Img, SlotVA, TargetVA, InvalidVA, [&](va_t Addr) {
+                         return classifyPointerRelocationAddress(Img, Addr,
+                                                                 &*Owners);
+                       }));
+        } else {
+          detail::recordAbsolutePointerSlot(Img, SlotVA, TargetVA);
+        }
       }
     }
 
