@@ -23,9 +23,7 @@ def verify_format_display(executable, directory):
     images = []
     for name, machine, subsystem, linux_magic, display in cases:
         code = bytes.fromhex("c0035fd6" if machine == arm64 else "c3")
-        data = bytearray(pe(code, machine))
-        optional_header = struct.unpack_from("<I", data, 0x3C)[0] + 24
-        struct.pack_into("<H", data, optional_header + 68, subsystem)
+        data = bytearray(pe(code, machine, subsystem=subsystem))
         if linux_magic:
             data[0x38:0x3C] = b"ARM\x64"
         images.append((name, data, "pe", "PE", display))
@@ -48,9 +46,75 @@ def verify_format_display(executable, directory):
             assert metadata.get("format_display", "") == display, metadata
 
 
+def verify_riscv_efi(executable, directory):
+    # Load 7 into a0 and return, using two compressed instructions.
+    code = bytes.fromhex("1d45 8280")
+    with Client(executable) as client:
+        for bits, machine in ((32, 0x5032), (64, 0x5064)):
+            processor = f"riscv{bits}"
+            # Compact EFI files keep their headers in the code's first page,
+            # so the headers are not separately mapped in memory.
+            app_image = pe(code, machine, bits=bits, subsystem=10, section_alignment=512)
+            boot_image = bytearray(app_image)
+            struct.pack_into("<I", boot_image, 0x20, 2)
+            boot_image[0x30:0x3C] = b"RISCV\0\0\0RSC\x05"
+            cases = (
+                ("Image", boot_image, "Linux RISC-V Image (EFI)"),
+                ("app.efi", app_image, f"UEFI Application (RISC-V {bits})"),
+                ("driver.efi", pe(code, machine, bits=bits, subsystem=12),
+                 f"UEFI Runtime Driver (RISC-V {bits})"),
+            )
+            for name, data, display in cases:
+                path = Path(directory) / f"{processor}-{name}"
+                path.write_bytes(data)
+                request = {"path": str(path), "read_only": True, "step_discovery": True}
+                identified = client.call("identify", request)
+                assert identified["status"] == "ok", identified
+                row = identified["payload"]["rows"][0]
+                assert row["loader"] == "pe" and row["loadable"], row
+                assert (row["processor"], row["bits"], row["endian"]) == (
+                    processor, bits, "little"), row
+                assert row["format_display"] == display, row
+                opened = client.call("open", request)
+                assert opened["status"] == "ok", opened
+                metadata = opened["payload"]
+                assert (metadata["format"], metadata["architecture"], metadata["bitness"]) == (
+                    "PE", processor, bits), metadata
+                assert metadata["format_display"] == display, metadata
+                entry = metadata["entry_address"]
+                client.next(lambda message: message.get("type") == "heartbeat"
+                            and message.get("project_id") == opened["project_id"]
+                            and (message.get("background") or {}).get("discovery_complete"))
+                functions = client.call("functions", {"seek_address": entry, "limit": 1})
+                assert functions["status"] == "ok", functions
+                assert [item["address"] for item in functions["payload"]["items"]] == [entry], functions
+                disasm = client.call("disasm", {"address": entry, "limit": 2})
+                assert disasm["status"] == "ok", disasm
+                instructions = disasm["payload"]["items"]
+                assert [item["mnemonic"] for item in instructions] == ["li", "ret"], disasm
+                assert int(instructions[1]["address"], 16) == int(entry, 16) + 2, disasm
+                assert int(disasm["payload"]["next_address"], 16) == int(entry, 16) + len(code), disasm
+            other_width = 32 if bits == 64 else 64
+            rejected = (
+                ("windows.exe", pe(code, machine, bits=bits)),
+                ("wrong-width.efi", pe(code, machine, bits=other_width, subsystem=10)),
+            )
+            for name, data in rejected:
+                path = Path(directory) / f"{processor}-{name}"
+                path.write_bytes(data)
+                request = {"path": str(path), "read_only": True}
+                identified = client.call("identify", request)
+                assert identified["status"] == "ok", identified
+                row = identified["payload"]["rows"][0]
+                assert row["loader"] == "pe" and not row["loadable"], row
+                assert "format_display" not in row, row
+                assert client.call("open", request)["status"] == "error"
+
+
 def run(executable):
     with tempfile.TemporaryDirectory(prefix="neverd-real-worker-") as directory:
         verify_format_display(executable, directory)
+        verify_riscv_efi(executable, directory)
         binary = Path(directory) / "arithmetic.evm"
         binary.write_text("0x600160020100", encoding="ascii")
         client = Client(executable)

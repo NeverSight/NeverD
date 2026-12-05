@@ -81,12 +81,25 @@ std::string_view peDisplayProcessor(std::string_view processor) {
     return "AMD64";
   if (processor == "x86")
     return "80386";
+  if (processor == "riscv32")
+    return "RISC-V 32";
+  if (processor == "riscv64")
+    return "RISC-V 64";
   return processor;
 }
 
 // Describe a file the engine has identified as PE from its EFI subsystem and,
-// for a Linux ARM64 boot image, the Image magic in the DOS header area.
-std::string efiImageDisplayName(std::string_view processor, auto read) {
+// for a Linux boot image, the architecture's Image magic in the DOS header.
+std::string efiImageDisplayName(std::string_view processor,
+                                const fs::path &path) {
+  std::ifstream input(path, std::ios::binary);
+  const auto read = [&input](std::uint32_t offset,
+                             std::span<unsigned char> bytes) {
+    input.seekg(offset);
+    return static_cast<bool>(
+        input.read(reinterpret_cast<char *>(bytes.data()),
+                   static_cast<std::streamsize>(bytes.size())));
+  };
   constexpr std::size_t optionalHeaderOffset = 24;
   constexpr std::size_t subsystemOffset = 68;
   const auto word = [](const unsigned char *bytes) {
@@ -107,13 +120,17 @@ std::string efiImageDisplayName(std::string_view processor, auto read) {
   if (magic != 0x10b && magic != 0x20b)
     return {};
 
+  const auto machine = word(pe.data() + 4);
   std::string_view kind;
   switch (word(pe.data() + optionalHeaderOffset + subsystemOffset)) {
   case 10: // EFI application
-    if (processor == "aarch64" && magic == 0x20b &&
-        word(pe.data() + 4) == 0xaa64 &&
+    if (processor == "aarch64" && magic == 0x20b && machine == 0xaa64 &&
         std::memcmp(dos.data() + 0x38, "ARM\x64", 4) == 0)
       return "Linux ARM64 Image (EFI)";
+    if (((processor == "riscv32" && magic == 0x10b && machine == 0x5032) ||
+         (processor == "riscv64" && magic == 0x20b && machine == 0x5064)) &&
+        std::memcmp(dos.data() + 0x38, "RSC\x05", 4) == 0)
+      return "Linux RISC-V Image (EFI)";
     kind = "UEFI Application";
     break;
   case 11:
@@ -3427,17 +3444,7 @@ Json Engine::metadata() const {
   if (format == "PE" &&
       headers.value("target_profile", Json::object()).value("system", "") ==
           "uefi") {
-    const auto base = neverd_session_base_addr(session_);
-    const auto read = [this, base](std::uint32_t offset,
-                                   std::span<unsigned char> bytes) {
-      if (std::uint64_t(offset) + bytes.size() - 1 >
-          std::numeric_limits<std::uint64_t>::max() - base)
-        return false;
-      const auto size = static_cast<int>(bytes.size());
-      return neverd_read_bytes(session_, base + offset, bytes.data(), size) ==
-             size;
-    };
-    formatDisplay = efiImageDisplayName(arch, read);
+    formatDisplay = loadedEfiDisplay_;
     if (formatDisplay.empty())
       formatDisplay = "UEFI (" + std::string(peDisplayProcessor(arch)) + ")";
   }
@@ -5191,15 +5198,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     for (auto &row : result["rows"]) {
       if (row.value("loader", "") != "pe" || !row.value("loadable", false))
         continue;
-      std::ifstream input(utf8Path(path), std::ios::binary);
       auto displayName = efiImageDisplayName(
-          row.value("processor", std::string()),
-          [&input](std::uint32_t offset, std::span<unsigned char> bytes) {
-            input.seekg(offset);
-            return static_cast<bool>(
-                input.read(reinterpret_cast<char *>(bytes.data()),
-                           static_cast<std::streamsize>(bytes.size())));
-          });
+          row.value("processor", std::string()), utf8Path(path));
       if (!displayName.empty())
         row["format_display"] = std::move(displayName);
     }
@@ -5566,6 +5566,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                   ownedString(neverd_last_error(next.get())));
     if (!neverd_session_load(next.get(), loadPath.c_str()))
       throw Error("load_failed", ownedString(neverd_last_error(next.get())));
+    // Compact EFI images can put their headers and code in the same page.
+    // Read the file headers before the input stamp check so the label belongs
+    // to the same image as this session.
+    std::string efiDisplay;
+    if (ownedString(neverd_session_format_name(next.get())) == "PE")
+      efiDisplay = efiImageDisplayName(
+          ownedString(neverd_session_arch_name(next.get())), path);
     if (fs::file_size(path) != fileSize ||
         fs::last_write_time(path) != fileTime)
       throw Error(
@@ -5614,6 +5621,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     analyzed_ = false;
     loadedSize_ = fileSize;
     loadedTime_ = fileTime;
+    loadedEfiDisplay_ = std::move(efiDisplay);
     history_.reset();
     preparedFunction_.reset();
     newListing();

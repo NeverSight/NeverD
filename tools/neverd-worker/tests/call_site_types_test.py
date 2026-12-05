@@ -14,23 +14,29 @@ from source_variable_types_test import ok, source
 def fixture():
     return elf(bytes.fromhex("bf07000000 be0b000000 ba0d000000 e82c000000 bf11000000 e822000000 c3").ljust(64, b"\x90") + bytes.fromhex("89f8c3"))
 
-def pe(code, machine=0x8664):
+def pe(code, machine=0x8664, *, bits=64, subsystem=3, section_alignment=0x1000):
     data = bytearray(1024)
     data[:2] = b"MZ"
     struct.pack_into("<I", data, 0x3C, 0x80)
     data[0x80:0x84] = b"PE\0\0"
-    struct.pack_into("<HHIIIHH", data, 0x84, machine, 1, 0, 0, 0, 0xF0, 0x22)
+    optional_size = 0xF0 if bits == 64 else 0xE0
+    characteristics = 0x22 if bits == 64 else 0x102
+    struct.pack_into("<HHIIIHH", data, 0x84, machine, 1, 0, 0, 0, optional_size, characteristics)
     optional = 0x98
-    struct.pack_into("<H", data, optional, 0x20B)
+    struct.pack_into("<H", data, optional, 0x20B if bits == 64 else 0x10B)
     struct.pack_into("<I", data, optional + 4, 512)
-    struct.pack_into("<I", data, optional + 16, 0x1000)
-    struct.pack_into("<Q", data, optional + 24, 0x140000000)
-    struct.pack_into("<II", data, optional + 32, 0x1000, 512)
-    struct.pack_into("<II", data, optional + 56, 0x2000, 512)
-    struct.pack_into("<H", data, optional + 68, 3)
-    struct.pack_into("<I", data, optional + 108, 16)
-    section = optional + 0xF0
-    struct.pack_into("<8sIIIIIIHHI", data, section, b".text\0\0\0", 512, 0x1000, 512, 512, 0, 0, 0, 0, 0x60000020)
+    struct.pack_into("<I", data, optional + 16, section_alignment)
+    if bits == 64:
+        struct.pack_into("<Q", data, optional + 24, 0x140000000)
+    else:
+        struct.pack_into("<I", data, optional + 28, 0x400000)
+    struct.pack_into("<II", data, optional + 32, section_alignment, 512)
+    struct.pack_into("<II", data, optional + 56, 2 * section_alignment, 512)
+    struct.pack_into("<H", data, optional + 68, subsystem)
+    struct.pack_into("<I", data, optional + (108 if bits == 64 else 92), 16)
+    section = optional + optional_size
+    struct.pack_into("<8sIIIIIIHHI", data, section, b".text\0\0\0", 512, section_alignment,
+                     512, 512, 0, 0, 0, 0, 0x60000020)
     data[512:512 + len(code)] = code
     return bytes(data)
 

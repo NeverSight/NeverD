@@ -1,6 +1,16 @@
 **Languages**: [English](riscv-powerpc.md) | [简体中文](zh-CN/riscv-powerpc.md) | [繁體中文](zh-TW/riscv-powerpc.md) | [日本語](ja/riscv-powerpc.md) | [한국어](ko/riscv-powerpc.md) | [Français](fr/riscv-powerpc.md) | [Deutsch](de/riscv-powerpc.md) | [Español](es/riscv-powerpc.md) | [Italiano](it/riscv-powerpc.md) | [Русский](ru/riscv-powerpc.md) | [العربية](ar/riscv-powerpc.md)
 
-# RISC-V and PowerPC ELF analysis
+# RISC-V and PowerPC binary analysis
+
+## RISC-V UEFI PE images
+
+Linked RISC-V EFI applications and boot and runtime drivers load at their
+preferred image base. RV32 uses PE32 and ILP32. RV64 uses PE32+ and LP64. The
+loader records the M, A, C, and Zicsr extensions required by the UEFI binding.
+The workbench shows `Linux RISC-V Image (EFI)` when an EFI application carries
+the RISC-V Linux boot image marker.
+[UEFI RISC-V platforms](https://uefi.org/specs/UEFI/2.11/02_Overview.html#risc-v-platforms).
+[Linux RISC-V boot image header](https://docs.kernel.org/arch/riscv/boot-image-header.html).
 
 ## Experimental ELF profiles
 
