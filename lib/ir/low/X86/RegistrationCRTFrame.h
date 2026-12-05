@@ -19,9 +19,9 @@ struct BinaryImage;
 struct Import;
 struct LowBlock;
 struct LowOp;
+struct RegistrationStandardStream;
 namespace registration_state {
 struct FrameState;
-struct CRTStandardStream;
 enum class KernelStartupCall {
   Identifier,
   Clock,
@@ -45,7 +45,7 @@ std::optional<va_t> checkedCRTCallSlot(const BinaryImage &Image,
 /// requested, StandardStream receives the FILE value for a validated getter.
 bool hasBindingPreservingCRTArgument(
     const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
-    size_t &Work, std::optional<CRTStandardStream> *Stream = nullptr);
+    size_t &Work, std::optional<RegistrationStandardStream> *Stream = nullptr);
 /// Ordered possible no-argument callbacks of this original CRT invocation.
 /// The caller supplies a current import binding and owns each callee's effects.
 std::optional<std::vector<va_t>>
