@@ -1214,6 +1214,55 @@ void Worker::resultSources(Summary &Out) {
   Out.ResultSourced = true;
 }
 
+/// Bound results in callee-first order. Each frame resumes at the callee it
+/// needs. A cycle has no independently established bound, even if one of
+/// its members also returns a constant on another path.
+void collectResultBounds(llvm::ArrayRef<Summary> Summaries,
+                         llvm::ArrayRef<va_t> Entries,
+                         const llvm::DenseMap<va_t, size_t> &IndexOf,
+                         llvm::DenseMap<va_t, uint64_t> &Bounds) {
+  struct Frame {
+    size_t Function;
+    size_t NextCallee;
+    uint64_t Largest;
+  };
+  llvm::SmallVector<Frame> Pending;
+  std::vector<uint8_t> Visited(Entries.size());
+  const auto Visit = [&](size_t I) {
+    const Summary &S = Summaries[I];
+    if (Visited[I] || !S.Read || !S.ResultSourced)
+      return false;
+    Visited[I] = true;
+    Pending.push_back({I, 0, S.ResultLargest});
+    return true;
+  };
+  for (size_t I = 0; I < Entries.size(); ++I) {
+    if (!Visit(I))
+      continue;
+    while (!Pending.empty()) {
+      Frame &F = Pending.back();
+      const Summary &S = Summaries[F.Function];
+      if (F.NextCallee == S.ResultCallees.size()) {
+        if (sourcesFit(F.Largest, S.ResultNarrowest, S.ResultNarrowestSigned))
+          Bounds.try_emplace(Entries[F.Function], F.Largest);
+        Pending.pop_back();
+        continue;
+      }
+      const va_t Callee = S.ResultCallees[F.NextCallee];
+      if (const auto Bound = Bounds.find(Callee); Bound != Bounds.end()) {
+        F.Largest = std::max(F.Largest, Bound->second);
+        ++F.NextCallee;
+        continue;
+      }
+      // An unlisted, unread or already visited callee with no bound
+      // leaves this function unbounded too.
+      const auto Found = IndexOf.find(Callee);
+      if (Found == IndexOf.end() || !Visit(Found->second))
+        Pending.pop_back();
+    }
+  }
+}
+
 void Worker::resultEvidence(Summary &Out) const {
   Out.ResultReads.clear();
   Out.SlotResultReads.clear();
@@ -2674,33 +2723,7 @@ llvm::Error run(const BinaryImage &Image,
         Facts.VoidResults.insert(Entries[I]);
   }
 
-  // The largest number each function returns in its integer result cell,
-  // where it returns only constants and what such functions return: one
-  // that returns what another does is known once that one is, and one
-  // whose results come back to itself never is.
-  for (bool Grew = true; Grew;) {
-    Grew = false;
-    for (size_t I = 0; I < Count; ++I) {
-      const Summary &S = Summaries[I];
-      if (!S.Read || !S.ResultSourced || Facts.ResultBounds.count(Entries[I]))
-        continue;
-      uint64_t Largest = S.ResultLargest;
-      bool Known = true;
-      for (va_t Callee : S.ResultCallees) {
-        const auto Bound = Facts.ResultBounds.find(Callee);
-        if (Bound == Facts.ResultBounds.end()) {
-          Known = false;
-          break;
-        }
-        Largest = std::max(Largest, Bound->second);
-      }
-      if (!Known ||
-          !sourcesFit(Largest, S.ResultNarrowest, S.ResultNarrowestSigned))
-        continue;
-      Facts.ResultBounds[Entries[I]] = Largest;
-      Grew = true;
-    }
-  }
+  collectResultBounds(Summaries, Entries, IndexOf, Facts.ResultBounds);
 
   // The second pass: the text.
   Facts.Later = nullptr;

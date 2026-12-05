@@ -306,7 +306,7 @@ constexpr uint8_t SourcesTables[] = {
     0xe1, 0xf0, 0xff, 0xff, 0xfd, 0xf0, 0xff, 0xff, 0x03, 0xf1, 0xff, 0xff,
 };
 
-std::string decompileSources() {
+BinaryImage sourcesImage(llvm::ArrayRef<uint8_t> Code) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
   Image.Bits = Bitness::Bits64;
@@ -315,9 +315,14 @@ std::string decompileSources() {
   Image.Entry = 0x401000;
   fasttest::mapBytes(Image, ".text", 0x401000,
                      SegmentFlags::Readable | SegmentFlags::Executable,
-                     std::begin(SourcesCode), std::end(SourcesCode));
+                     Code.begin(), Code.end());
   fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
                      std::begin(SourcesTables), std::end(SourcesTables));
+  return Image;
+}
+
+std::string decompileSources() {
+  const BinaryImage Image = sourcesImage(SourcesCode);
   return fasttest::decompile(Image, {{0x401000, "kind"},
                                      {0x401019, "kind_of_kind"},
                                      {0x40101b, "open_kind"},
@@ -348,6 +353,39 @@ TEST(FastDecompile, ReadsATableByWhatACalleeReturns) {
   const std::string Joined = functionText(Text, "picks_joined");
   EXPECT_NE(Joined.find("0xf;"), std::string::npos) << Joined;
   EXPECT_NE(Joined.find("0x19;"), std::string::npos) << Joined;
+}
+
+TEST(FastDecompile,
+     FollowsSharedForwardResultSourcesAndRejectsMutualRecursion) {
+  // picks uses the result of kind to index its three-entry table. Both
+  // arms of kind tail-call wrappers, and both wrappers return the same leaf.
+  const uint8_t Callees[] = {
+      0x85, 0xff, 0x74, 0x02,         // kind: test edi, edi; je alternate
+      0xeb, 0x02,                     // jmp right
+      0xeb, 0x04,                     // alternate: jmp left
+      0xeb, 0x06, 0x90, 0x90,         // right: jmp leaf
+      0xeb, 0x02, 0x90, 0x90,         // left: jmp leaf
+      0xb8, 2,    0,    0,    0, 0xc3 // leaf: mov eax, 2; ret
+  };
+  std::vector<uint8_t> Code(std::begin(SourcesCode), std::end(SourcesCode));
+  llvm::copy(Callees, Code.begin());
+  const auto Render = [&] {
+    return fasttest::decompile(sourcesImage(Code), {{0x401000, "kind"},
+                                                    {0x401008, "right"},
+                                                    {0x40100c, "left"},
+                                                    {0x401010, "leaf"},
+                                                    {0x401040, "picks"}});
+  };
+  const std::string Known = functionText(Render(), "picks");
+  EXPECT_NE(Known.find("case 2:"), std::string::npos) << Known;
+  // Make right jump back to kind. The independent leaf still has a bound,
+  // but it can no longer prove one for both ways out of kind.
+  Code[9] = 0xf6;
+  const std::string Recursive = Render();
+  EXPECT_NE(Recursive.find("no guard bounds the index of its jump table"),
+            std::string::npos)
+      << Recursive;
+  EXPECT_TRUE(functionText(Recursive, "picks").empty());
 }
 
 // What a callee returns bounds nothing where it may return what it was
