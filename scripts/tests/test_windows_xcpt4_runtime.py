@@ -62,6 +62,42 @@ class XCPT4PrintChecks(unittest.TestCase):
                 read_observations(log)
 
 
+class XCPT4StdioChecks(unittest.TestCase):
+    def test_first_printf_requires_both_physical_calls_and_all_six_formatter_words(self):
+        base, bp, sp, stream = 0x400000, 0x12ff00, 0x12fdd0, 0x73081000
+        targets = {0x80fc: 0x73001200, 0x80f8: 0x73005600}
+        options = (0x24, 0)
+        fmt = base + 0xa000
+        first = runtime.Stop(base + 0x15b5, bp, sp, 0, sp + 4, 0xffffffff, 0, bp - 16, fmt, 0, 0, 0)
+        returned = replace(first, pc=base + 0x15ba, ax=24)
+        rows = [
+            runtime.StdioStop(targets[0x80fc], sp - 36, sp - 8, 0,
+                              (base + 0x460e, 1, fmt, 0, sp + 4, 0, 0), options),
+            runtime.StdioStop(base + 0x460e, sp - 32, sp - 8, stream, (0,) * 7, options),
+            runtime.StdioStop(targets[0x80f8], sp - 68, sp - 40, 0,
+                              (base + 0x45e5, *options, stream, fmt, 0, sp + 4), options),
+            runtime.StdioStop(base + 0x45e5, sp - 64, sp - 40, 24, (0,) * 7, options),
+        ]
+        names = [name for name, _ in runtime.STDIO_POINTS]
+
+        def verify(current):
+            return runtime.check_stdio(list(zip(names, current)), base, targets, first, returned)
+
+        self.assertEqual(verify(rows)["va_list_frame_offset"], -300)
+        for index, change in ((0, {"pc": targets[0x80f8]}), (1, {"ax": stream + 4}),
+                              (2, {"options": (0, 0)}), (2, {"bp": sp - 8}),
+                              (3, {"sp": sp - 68}), (3, {"ax": 0})):
+            with self.subTest(index=index, change=change), self.assertRaises(ValueError):
+                changed = rows.copy()
+                changed[index] = replace(rows[index], **change)
+                verify(changed)
+        for index in range(len(rows[2].stack)):
+            with self.subTest(formatter_word=index), self.assertRaises(ValueError):
+                words = list(rows[2].stack)
+                words[index] += 4
+                verify([*rows[:2], replace(rows[2], stack=tuple(words)), rows[3]])
+
+
 class XCPT4DispatchChecks(unittest.TestCase):
     @staticmethod
     def stop(label):
