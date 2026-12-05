@@ -84,31 +84,6 @@ SEHCookieInputs getSEHCookieInputs(const BinaryImage &Image,
   return Inputs;
 }
 
-// At this particular return PC, ADD ESP, n bounds the argument prefix we
-// supply to the source proof. Every access still has to pass its frame check.
-// Authenticate the whole CALL and cleanup, including PE fixup overlaps.
-uint32_t checkedCallerRelease(const BinaryImage &Image, va_t Call,
-                              size_t &Work) {
-  auto Bytes = readImmutablePE32CodeBytes(Image, Call, 8, {}, Work,
-                                          limits::kMaxRegistrationEHStateWork);
-  if (!Bytes || (*Bytes)[6] != 0xc4)
-    return 0;
-  uint32_t Size = 0;
-  if ((*Bytes)[5] == 0x83 && (*Bytes)[7] < 0x80)
-    Size = (*Bytes)[7];
-  else if ((*Bytes)[5] == 0x81) {
-    Bytes = readImmutablePE32CodeBytes(Image, Call, 11, {}, Work,
-                                       limits::kMaxRegistrationEHStateWork);
-    if (Bytes)
-      Size = readLE<uint32_t>(Bytes->data() + 7);
-  }
-  if (Size % 4 ||
-      Size >
-          limits::ir::kRegistrationConditionalCalleeProveBoundSEHCalleeArgLimit)
-    return 0;
-  return Size;
-}
-
 std::optional<BoundCalleeEffect>
 proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
                         const LowOp &Op, const FrameState &Parent, size_t &Work,
@@ -380,23 +355,35 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
     Effect.ReturnValue =
         Effect.ReturnValue ? join(*Effect.ReturnValue, Projected) : Projected;
   }
-  for (const auto &[Identity, Resume] : Inputs.JumpResumes)
-    Effect.JumpResumes.push_back(Resume);
   for (const auto &[Begin, End] : Inputs.Reads)
     Effect.Reads.push_back({int32_t(Base + Begin), int32_t(Base + End)});
-  for (const auto &[Begin, End] : Inputs.Writes) {
+  for (const auto &[Begin, End] : Inputs.Writes)
     Effect.Writes.push_back({int32_t(Base + Begin), int32_t(Base + End)});
-    // A full borrowed word must have a checked write and a common normal
-    // result. A nonlocal resumption carries its own frame state.
-    if (End - Begin == 4 && Inputs.JumpResumes.empty() &&
-        !Inputs.NormalReturnWords.empty()) {
-      if (!registration_abi::chargeCalleeWork(Inputs.Work,
-                                              Inputs.NormalReturnWords.size()))
-        return std::nullopt;
-      if (auto It = Inputs.NormalReturnWords.find(Begin);
-          It != Inputs.NormalReturnWords.end())
-        Effect.NormalReturnWords.emplace(int32_t(Base + Begin), It->second);
+
+  const auto ProjectWords = [&](const std::map<int32_t, uint32_t> &Words,
+                                std::map<int32_t, uint32_t> &CallerWords) {
+    if (Words.empty())
+      return true;
+    for (const auto &[Begin, End] : Inputs.Writes) {
+      if (End - Begin != 4)
+        continue;
+      if (!registration_abi::chargeCalleeWork(Inputs.Work, Words.size()))
+        return false;
+      if (auto It = Words.find(Begin); It != Words.end())
+        CallerWords.emplace(int32_t(Base + Begin), It->second);
     }
+    return true;
+  };
+  if (!ProjectWords(Inputs.NormalReturnWords, Effect.NormalReturnWords))
+    return std::nullopt;
+  for (const auto &[Identity, Resume] : Inputs.JumpResumes) {
+    BorrowedJumpResume Bound{
+        Resume.Address, Resume.Seq, Resume.CaptureCall, Resume.Value, {}};
+    for (const auto &[Invocation, Words] : Resume.ObjectWords)
+      if (!registration_abi::chargeCalleeWork(Inputs.Work, 1) ||
+          !ProjectWords(Words, Bound.ObjectWords[Invocation]))
+        return std::nullopt;
+    Effect.JumpResumes.push_back(std::move(Bound));
   }
   if (Inputs.NativeFramePrivate) {
     auto &Native = Effect.NativeCall.emplace();
@@ -446,7 +433,8 @@ proveBoundSEHCallee(const BinaryImage &Image, const LowOp &Op,
     return Effect;
   // Retry only when the ordinary frame is missing a particular borrow that
   // the caller's cleanup can bound. Unrelated refusals remain conclusive.
-  const auto Release = checkedCallerRelease(Image, Op.Addr, Work);
+  const auto Release =
+      registration_abi::checkedCallerRelease(Image, Op.Addr, Work);
   if (!Release)
     return std::nullopt;
   return proveBoundSEHCalleeImpl(Image, Image, Op, Parent, Work, Captures,
