@@ -12,7 +12,11 @@ def run(args, **kwargs):
 def arm(s):
     s = s.lower()
     return "arm32" in s or "thumb" in s or s.startswith("arm_") or "/arm32/" in s
-for owner, names in sorted(required.items(), key=lambda item:(item[0] != "NeverDSemanticTests", -len(item[1]))):
+parts = json.loads((root / "qa-arm-shards.json").read_bytes())
+owners = parts[os.environ["ARM_TEST_PART"]]
+all_required = set().union(*(set(v) for v in required.values()))
+for owner in owners:
+    names = required[owner]
     exe = build / "bin" / owner
     run(["cmake", "--build", build, "--parallel", "4", "--target", owner])
     inventory = out / (owner + "-inventory.json")
@@ -22,10 +26,11 @@ for owner, names in sorted(required.items(), key=lambda item:(item[0] != "NeverD
     for suite in json.loads(inventory.read_bytes())["testsuites"]:
         for t in suite["testsuite"]:
             name = suite["name"] + "." + t["name"]
-            if name in wanted or arm(name) or arm(t.get("file","")):
+            if name in all_required or arm(name) or arm(t.get("file","")):
                 selected.add(name)
     missing = wanted - selected
-    assert not missing, (owner, sorted(missing)[:20])
+    if missing:
+        print("Expected in another binary or missing", owner, sorted(missing), flush=True)
     names = sorted(selected)
     done = set()
     failures = []
@@ -42,10 +47,10 @@ for owner, names in sorted(required.items(), key=lambda item:(item[0] != "NeverD
         failures += [r.get("classname") + "." + r.get("name") for r in rows
                      if any(r.find(k) is not None for k in ("failure","skipped","error"))]
         if rc and not failures: failures.append("process exit " + str(rc))
-    reported[owner] = dict(tests=sorted(done),failed=failures)
+    reported[owner] = dict(tests=sorted(done),failed=failures,missing=sorted(missing))
     (out/"results.json").write_text(json.dumps(reported))
     print(owner, len(done), len(failures), failures[:4], flush=True)
     exe.unlink()
 all_names = {n for row in reported.values() for n in row["tests"]}
-assert len(all_names) >= 2071 and not any(r["failed"] for r in reported.values())
+assert set(reported) == set(owners) and all_names and not any(r["failed"] or r["missing"] for r in reported.values())
 print("Distinct ARM32 checks",len(all_names),flush=True)

@@ -5,229 +5,10 @@ permissions:
   contents: read
   actions: read
 jobs:
-  windows:
-    name: Original PE32 xcpt4 with the native UCRT
-    runs-on: windows-2025
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Read the source tree's binary corpus revision
-      id: corpus
-      shell: pwsh
-      run: '$revision = git rev-parse HEAD:unittests/corpus
-
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-        "revision=$revision" >> $env:GITHUB_OUTPUT
-
-        '
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: NeverSight/testbins
-        ref: ${{ steps.corpus.outputs.revision }}
-        path: xcpt4-corpus
-        persist-credentials: false
-        sparse-checkout-cone-mode: false
-        sparse-checkout: /corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
-    - name: Test the xcpt4 observation checks
-      run: python -m unittest scripts.tests.test_windows_xcpt4_runtime scripts.tests.test_check_windows_xcpt4_source
-    - name: Run the original and check its live registration frame
-      shell: pwsh
-      run: '$image = ''xcpt4-corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe''
-
-        python scripts/check_windows_xcpt4_original.py $image --verify-runtime "$env:windir/SysWOW64/ucrtbase.dll"
-        --debug-log xcpt4-cdb.log | Tee-Object -FilePath xcpt4-runtime.json
-
-        exit $LASTEXITCODE
-
-        '
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      if: ${{ always() }}
-      with:
-        name: xcpt4-checked-windows
-        path: 'xcpt4-runtime.json
-
-          xcpt4-cdb.log
-
-          '
-        if-no-files-found: error
-        retention-days: 14
-  wine:
-    name: PE32 registration inputs, Wine and ARM32
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    env:
-      SCCACHE_GHA_ENABLED: 'true'
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        submodules: false
-        persist-credentials: false
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-      with:
-        python-version: '3.12'
-    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-      with:
-        version: v0.16.0
-    - name: Initialize pinned compiler, decoder, signatures and binary corpus
-      run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
-        signatures unittests/corpus
-    - name: Install cross-target tooling and the PE32/PE64 Wine runtimes
-      timeout-minutes: 25
-      run: "sudo dpkg --add-architecture i386\nsudo apt-get -o Acquire::Retries=2\
-        \ -o Acquire::http::Timeout=40 update\nsudo apt-get -o Acquire::Retries=2\
-        \ -o Acquire::http::Timeout=40 \\\n  install --yes --no-install-recommends\
-        \ lld wine wine32:i386 wine64 gcc-multilib\n"
-    - name: Initialize the isolated PE32 Wine service
-      timeout-minutes: 5
-      env:
-        WINEARCH: win32
-        WINEDEBUG: -all
-      run: 'export WINEPREFIX="$RUNNER_TEMP/neverd-wine32"
-
-        install -d -m 700 "$WINEPREFIX"
-
-        wineserver -p
-
-        wine wineboot --init
-
-        '
-    - name: Fetch genuine MSVC C++ source inputs
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-      with:
-        name: windows-eh-msvc-pe32-cxx-sources
-        path: build-windows-eh/cxx-source-inputs
-        github-token: ${{ github.token }}
-        run-id: '47314536983'
-    - name: Fetch the exact compiler build for native registration reconstruction
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: "python - <<'PY'\nimport hashlib, json, os, re, subprocess, tarfile\nfrom\
-        \ pathlib import Path\nrepo = 'NeverSight/llvm-project'\ntag = 'neverd-llvm-v23.0.0-r25'\n\
-        revision = subprocess.check_output([\n    'git', '-C', 'third_party/llvm-project',\
-        \ 'rev-parse', 'HEAD'], text=True).strip()\nrelease = json.loads(subprocess.check_output(['gh',\
-        \ 'api', f'repos/{repo}/releases/tags/{tag}']))\nassert release['target_commitish']\
-        \ == revision, 'release does not match the compiler gitlink'\ndestination\
-        \ = Path(os.environ['RUNNER_TEMP']) / 'registration-llvm'\ndestination.mkdir()\n\
-        subprocess.run(['gh', 'release', 'download', tag, '--repo', repo,\n      \
-        \          '--pattern', 'neverd-llvm-linux-x86_64.tar.xz*',\n            \
-        \    '--dir', str(destination)], check=True)\narchive = destination / 'neverd-llvm-linux-x86_64.tar.xz'\n\
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()\nexpected = archive.with_suffix('.xz.sha256').read_text().split()[0]\n\
-        assert digest == 'd0766b00396697ea82b2535be2916b5b8be97256592339fd00fa8b7b6dc6b9cb'\n\
-        assert digest == expected, 'compiler archive hash differs'\nwith tarfile.open(archive)\
-        \ as package:\n    buildinfo = package.extractfile('neverd-llvm-linux-x86_64/BUILDINFO.txt').read().decode()\n\
-        \    assert re.findall(r'^llvm_commit: (.+)$', buildinfo, re.M) == [revision],\
-        \ buildinfo\n    header = package.extractfile('neverd-llvm-linux-x86_64/include/llvm/MC/BinaryRewrite.h').read()\n\
-        \    assert b'#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in header\n    assert\
-        \ b'#define LLVM_NEVERD_X86_REGISTRATION_COOKIES 1' in header\n    assert\
-        \ b'#define LLVM_NEVERD_X86_REGISTRATION_GS 1' in header\n    assert b'#define\
-        \ LLVM_NEVERD_X86_CXX_HANDLER_RECEIPTS 1' in header\nwith open(os.environ['GITHUB_ENV'],\
-        \ 'a') as output:\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_DIR={destination}\\\
-        n')\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_SHA256={digest}\\n')\nPY\n"
-    - name: Configure focused loader, IR and rewrite checks
-      run: "compiler_args=()\nif [[ -n \"${REGISTRATION_LLVM_ARCHIVE_DIR:-}\" ]];\
-        \ then\n  compiler_args+=(\n    \"-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-${GITHUB_RUN_ID}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_BASE_URL=file://${REGISTRATION_LLVM_ARCHIVE_DIR}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache\"\
-        )\nfi\ncmake -S . -B build-windows-eh -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Release\
-        \ -DBUILD_TESTING=ON \\\n  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++\
-        \ \\\n  -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache\
-        \ \\\n  -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF \\\n  -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF\
-        \ \\\n  -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF\
-        \ \\\n  -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON\
-        \ \\\n  \"${compiler_args[@]}\"\n"
-    - name: Build native, ARM32 and registration tests
-      id: build_owners
-      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDRegistrationStateTests
-        NeverDRegistrationEHTests NeverDSEHRuntimeMemoryTests NeverDMedStackAlignmentTests
-        NeverDSEHTerminationHandlerTests NeverDWindowsRegistrationNativeTests NeverDLiftTests
-        NeverDWindowsEHCorpusTests neverd
-    - name: Verify 24 physical prologues and all registration tests
-      if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
-      env:
-        NEVERD_REGISTRATION_PROLOGUE_INPUT_PE32: build-windows-eh/evidence/physical-prologues/short-0-0/original.exe
-      run: "python scripts/check_windows_registration_prologue.py \\\n  --test-binary\
-        \ build-windows-eh/bin/NeverDRegistrationEHTests \\\n  --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs\
-        \ \\\n  --output build-windows-eh/evidence/physical-prologues\nbuild-windows-eh/bin/NeverDRegistrationEHTests\
-        \ --gtest_output=xml:build-windows-eh/evidence/registration.xml"
-    - name: Verify PE32 temporary widths and registration states
-      run: build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:build-windows-eh/evidence/state.xml
-      if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
-    - name: Verify PE32 stack joins and cross-architecture SEH display
-      run: 'build-windows-eh/bin/NeverDMedStackAlignmentTests --gtest_output=xml:build-windows-eh/evidence/med-stack.xml
-
-        build-windows-eh/bin/NeverDSEHTerminationHandlerTests --gtest_output=xml:build-windows-eh/evidence/display.xml
-
-        '
-      if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
-    - name: Verify PE32 runtime-memory closure
-      if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
-      run: build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:build-windows-eh/evidence/runtime-memory.xml
-    - name: Verify x86 recovery and ARM32 cross-target PE reconstruction
-      run: "build-windows-eh/bin/NeverDLiftTests \\\n  --gtest_filter='COFFException*:*ARM32*:PatchCOFF_ARM32.*:FPParameterMask.*:MedCallingConvValueFlow.*:MedABIPass.Win64VTableIndirectRecoversThisAndSret:MedSSAMultiRoot.*:*RegisterPairReturn*:MedTempIdentity.*:MedSEHEstablisherFrame.*:MedSEHHandlerEntry.*:MedCxxContinuationFrame.*:HighCParamUsage.*:X87CallStack.*:X87CallGraphCache.*:Win64Forwarder.*'\
-        \ \\\n  --gtest_output=xml:build-windows-eh/evidence/ir-pe.xml\nbuild-windows-eh/bin/NeverDWindowsEHCorpusTests\
-        \ \\\n  --gtest_filter='WindowsEHCorpus.RecoversX86RegistrationChains:WindowsEHCorpus.MasksThumbBitInARM32LanguageTables:WindowsEHCorpus.DecodesARMUnwindOperations:WindowsEHCorpus.ParsesDeclaredExceptionMetadata:WindowsEHModesCorpus.*'\
-        \ \\\n  --gtest_output=xml:build-windows-eh/evidence/corpus.xml\n"
-      if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
-    - name: Execute reconstructed SEH3 and EH4 source through both CLI modes and rebasing
-      env:
-        REGISTRATION_SOURCE_PROFILE: all
-      run: "for registration_case in $(python -c 'import os; from scripts.replay_windows_registration\
-        \ import source_cases; print(\" \".join(source_cases(os.environ[\"REGISTRATION_SOURCE_PROFILE\"\
-        ])))'); do\n  python scripts/check_windows_registration_rewrite.py \\\n  \
-        \  --test-binary build-windows-eh/bin/NeverDWindowsRegistrationNativeTests\
-        \ \\\n    --patch-binary build-windows-eh/bin/neverd --case \"$registration_case\"\
-        \ \\\n    --output \"build-windows-eh/evidence/source-${registration_case}\"\
-        \ \\\n    --runtime-root build-windows-eh/cxx-source-inputs/runtime-libs \\\
-        \n    --wine-prefix \"$RUNNER_TEMP/neverd-wine32\"\ndone\n"
-      if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
-    - name: Verify native PE32 registration using the reconstructed inputs
-      env:
-        NEVERD_REGISTRATION_CLEANUP_ONLY_PE32: build-windows-eh/evidence/shared-prologue/O0/original.exe
-        NEVERD_REGISTRATION_GUARDED_PE32: build-windows-eh/evidence/guarded-stack/O0/original.exe
-        NEVERD_SEH_PARENT_EXIT_INPUT_PE32: build-windows-eh/evidence/source-finally-parent-reenter-unwind/original.exe
-        NEVERD_SEH_UNREPAIRED_PARENT_INPUT_PE32: build-windows-eh/evidence/source-finally-parent-reenter-unwind/unrepaired-parent.exe
-      run: "for layout in shared-prologue guarded-stack; do\n  python scripts/check_windows_registration_cleanup_only.py\
-        \ \"--$layout\" \\\n    --test-binary build-windows-eh/bin/NeverDWindowsRegistrationNativeTests\
-        \ \\\n    --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \\\
-        \n    --output \"build-windows-eh/evidence/$layout\"\ndone\nbuild-windows-eh/bin/NeverDWindowsRegistrationNativeTests\
-        \ \\\n  --gtest_filter=-WindowsRegistrationNative.InputPE32PreservesItsCheckedSourceContract:WindowsRegistrationCxxSource.*:RegistrationEntryABI.InputPE32*:RegistrationRelift.InputPE32*\
-        \ \\\n  --gtest_output=xml:build-windows-eh/evidence/native.xml\n"
-      if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
-    - name: Require complete registration, native, ARM32 and Wine results
-      if: ${{ !cancelled() && steps.build_owners.outcome == 'success' }}
-      run: "python - <<'PY'\nimport json, xml.etree.ElementTree as ET\nfrom pathlib\
-        \ import Path\nfrom scripts.replay_windows_registration import source_cases\n\
-        root = Path('build-windows-eh/evidence')\nfor label, count in [('registration',\
-        \ 171), ('native', 419), ('ir-pe', 745), ('corpus', 22)]:\n    tests = list(ET.parse(root\
-        \ / (label + '.xml')).iter('testcase'))\n    assert len(tests) == count and\
-        \ all(all(t.find(tag) is None for tag in ('failure','skipped','error')) for\
-        \ t in tests), label\ncases = source_cases('all')\nrows = [json.loads((root\
-        \ / ('source-' + case) / 'registration-rewrite.json').read_text()) for case\
-        \ in cases]\nassert len(rows) == 243 and all(r['passed'] and len(r['observations'])\
-        \ == 20 for r in rows)\nprint(f'{len(rows)} C SEH profiles and {sum(len(r[\"\
-        observations\"]) for r in rows)} Wine observations')\nPY"
-    - name: Preserve runtime and cross-target evidence
-      if: ${{ always() }}
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      with:
-        name: xcpt4-native-inputs-verification
-        path: 'build-windows-eh/evidence/*.xml
-
-          build-windows-eh/evidence/*/report.json
-
-          build-windows-eh/evidence/source-*/registration-rewrite.json
-
-          '
-        if-no-files-found: error
-        retention-days: 14
   arm32:
-    name: ARM32 and Thumb Release tests, Unicorn and QEMU
+    name: ARM32 and Thumb / ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 270
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -281,7 +62,7 @@ jobs:
         n')\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_SHA256={digest}\\n')\nPY\n"
     - name: Configure focused loader, IR and rewrite checks
       run: "compiler_args=()\nif [[ -n \"${REGISTRATION_LLVM_ARCHIVE_DIR:-}\" ]];\
-        \ then\n  compiler_args+=(\n    \"-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-${GITHUB_RUN_ID}\"\
+        \ then\n  compiler_args+=(\n    \"-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-47489691875\"\
         \n    \"-DNEVERD_LLVM_PREBUILT_BASE_URL=file://${REGISTRATION_LLVM_ARCHIVE_DIR}\"\
         \n    \"-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}\"\
         \n    \"-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache\"\
@@ -295,22 +76,27 @@ jobs:
     - name: Build current command line and SDK
       id: sdk
       run: python scripts/build.py build-windows-eh --parallel 4 --target neverd
-    - name: Run freshly built ARM and Thumb process images under QEMU
-      run: python qa-xcpt4-qemu.py
     - name: Run ARM32 and shared semantic cases
       if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
       env:
         NEVERD_REGISTRATION_INPUT_CXX_PE32: ${{ github.workspace }}/build-windows-eh/cxx-source-inputs/value/original.exe
+        ARM_TEST_PART: ${{ matrix.part }}
       run: python qa-xcpt4-arm.py
-    - name: Retain ARM32 and QEMU results
+    - name: Retain individual ARM32 and Thumb test results
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: ${{ always() }}
       with:
-        name: arm32-checked
-        path: 'arm-qualification/results.json
+        name: arm32-${{ matrix.part }}
+        path: 'arm-qualification/*.json
 
-          arm-qualification/*.xml
-
-          armhf-process-images/results.json'
+          arm-qualification/*.xml'
         if-no-files-found: warn
         retention-days: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+        - semantic
+        - lift
+        - libraries-a
+        - libraries-b

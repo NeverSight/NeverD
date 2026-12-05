@@ -20,6 +20,18 @@ else:
     import windows_xcpt4_runtime as check
 
 
+WINE_LOAD = re.compile(r'^([\da-f]+):trace:loaddll:\w+ Loaded L"([^"]+)" at ([\da-f]+): (native|builtin)$',
+                       re.I | re.M)
+WINE_THREAD = re.compile(r"^([\da-f]+):(?:trace|warn|fixme|err):", re.I)
+CDB_THREAD = re.compile(r"^\([\da-f]+\.([\da-f]+)\):", re.I)
+# WoW64 logs dispatch through its 64-bit host and then its x86 guest. The
+# guest record prints the 32-bit exception address as exactly eight digits.
+GUEST_EXCEPTION = re.compile(r"^[\da-f]+:trace:seh:dispatch_exception code=([\da-f]+)\b"
+                             r".* flags=[\da-f]+ addr=[\da-f]{8}$", re.I)
+CDB_EXCEPTION = re.compile(r"^\([\da-f]+\.[\da-f]+\): .* - code ([\da-f]{8}) \(first chance\)$", re.I)
+FILTER_SOURCE = {"filter_continue": "raise_continue_entry", "filter_handle": "raise_handle_entry"}
+
+
 class Commands:
     def __init__(self, windows: bool):
         self.windows = windows
@@ -60,6 +72,17 @@ class Commands:
             return self.load(self.base, point.slot)
         return f"{self.base}+{point:#x}"
 
+    def first_stdio(self) -> list[str]:
+        lines = []
+        fields = [self.reg("pc"), self.sp, self.bp, self.reg("eax"),
+                  *[self.load(self.sp, i * 4) for i in range(7)],
+                  self.load(self.base, 0xb558), self.load(self.base, 0xb55c)]
+        for name, location in check.STDIO_POINTS:
+            address = self.address(location)
+            lines.extend([f"bp /1 {address}" if self.windows else f"thbreak *({address})",
+                          "g" if self.windows else "continue", self.line("stdio " + name, fields)])
+        return lines
+
     def print_call(self, tag: str) -> list[str]:
         ret = self.load(self.sp)
         fmt = self.load(self.sp, 4)
@@ -97,6 +120,8 @@ def gdb_script() -> str:
         lines.extend([f"hbreak *{cmd.base}+{rva:#x}", "commands", *cmd.print_call(tag)])
     for name, rva in check.POINTS:
         lines.extend([f"thbreak *({cmd.address(rva)})", "continue", cmd.point(name)])
+        if name == "first_call":
+            lines.extend(cmd.first_stdio())
     lines.append("continue")
     lines.append(r'printf "NDX exit %d\n", $_exitcode')
     return "\n".join(lines) + "\n"
@@ -115,26 +140,64 @@ def cdb_script(directory: Path) -> str:
         (directory / sub).write_text("\n".join(cmd.print_call(tag)) + "\n", encoding="ascii")
         lines.append(f'bp {cmd.base}+{rva:#x} "$$><{sub}"')
     for name, rva in check.POINTS:
-        lines.extend([f"bp /1 {cmd.address(rva)}", "g", cmd.point(name)])
+        lines.extend([f"bp /1 {cmd.address(rva)}", "g"])
+        if name == "first_call":
+            lines.append(cmd.line("thread", ["@$tid"]))
+        lines.append(cmd.point(name))
+        if name == "first_call":
+            lines.extend(cmd.first_stdio())
     lines.extend(["g", "q"])
     return "\n".join(lines) + "\n"
 
 
-def read_observations(log: str) -> tuple[list, list]:
-    points, calls = [], []
+def thread_observations(log: str, image_name: str, windows: bool) -> str:
+    if windows:
+        owners = re.findall(r"^NDX thread ([\da-f]{8})\s*$", log, re.M | re.I)
+        pattern = CDB_THREAD
+    else:
+        owners = [tid for tid, name, _, _ in WINE_LOAD.findall(log)
+                  if PureWindowsPath(name).name.casefold() == image_name.casefold()]
+        pattern = WINE_THREAD
+    check.require(len(owners) == 1, "could not identify the original xcpt4 thread")
+    owner = int(owners[0], 16)
+    return "\n".join(line for line in log.splitlines()
+                     if not (m := pattern.match(line)) or int(m[1], 16) == owner)
+
+
+def read_observations(log: str) -> tuple[list, list, list]:
+    points, calls, stdio = [], [], []
     header = None
     arrays: dict[str, bytearray] = {}
     label = None
     pending = False
+    exceptions = []
     for raw in log.splitlines():
         line = raw.strip()
         if pending and (":seh:dispatch_exception " in line or "(first chance)" in line.lower()):
             raise ValueError("exception during a checked printf invocation")
+        if points and points[-1][0] in FILTER_SOURCE.values():
+            event = GUEST_EXCEPTION.search(line) or CDB_EXCEPTION.search(line)
+            if event:
+                exceptions.append(int(event[1], 16))
         if line.startswith("NDX stop "):
             fields = line.split()
             size = 18 if len(fields) >= 3 and fields[2] == "scalar_wait" else 15
             check.require(len(fields) == size, "incomplete xcpt4 checkpoint")
-            points.append((fields[2], check.Stop(*(int(x, 16) for x in fields[3:]))))
+            name = fields[2]
+            source = FILTER_SOURCE.get(name)
+            if source is not None:
+                check.require(points and points[-1][0] == source and exceptions == [points[-1][1].arg1],
+                              f"missing or unexpected first-chance exception before {name}")
+            exceptions.clear()
+            points.append((name, check.Stop(*(int(x, 16) for x in fields[3:]))))
+        elif line.startswith("NDX stdio "):
+            fields = line.split()
+            check.require(header is None and pending and points and points[-1][0] == "first_call"
+                          and len(fields) == 16,
+                          "unbound or incomplete first printf UCRT observation")
+            numbers = [int(x, 16) for x in fields[3:]]
+            stdio.append((fields[2], check.StdioStop(*numbers[:4], tuple(numbers[4:11]),
+                                                     (numbers[11], numbers[12]))))
         elif line.startswith("NDX print "):
             check.require(header is None, "missing end of previous printf observation")
             fields = line.split()
@@ -169,7 +232,7 @@ def read_observations(log: str) -> tuple[list, list]:
                               len(arrays[label]) + 4 * len(words) <= size, "wrong debugger memory extent")
                 arrays[label].extend(struct.pack("<" + "I" * len(words), *(int(x, 16) for x in words)))
     check.require(header is None and not pending, "unterminated printf observation")
-    return points, calls
+    return points, calls, stdio
 
 
 def wine_path(name: str, prefix: Path) -> Path:
@@ -205,13 +268,9 @@ def loaded_modules(log: str, image: Path, windows: bool, prefix: Path) -> dict[s
             if m and PureWindowsPath(m[2]).name.lower() in names:
                 rows.append((Path(m[2]), int(m[1], 16)))
     else:
-        pattern = re.compile(r'^([\da-f]+):trace:loaddll:\w+ Loaded L"([^"]+)" at ([\da-f]+): (native|builtin)$', re.I | re.M)
-        loads = pattern.findall(log)
-        tids = {tid for tid, name, _, _ in loads if PureWindowsPath(name).name.lower() == image.name.lower()}
-        check.require(len(tids) == 1, "could not identify the observed Wine process")
-        for tid, name, base, kind in loads:
+        for _, name, base, kind in WINE_LOAD.findall(log):
             key = PureWindowsPath(name).name.lower()
-            if tid not in tids or key not in names or int(base, 16) > check.MASK:
+            if key not in names or int(base, 16) > check.MASK:
                 continue
             if key in ("ucrtbase.dll", "vcruntime140.dll"):
                 check.require(kind == "native", f"{key} must use the selected native Windows provider")
@@ -281,14 +340,18 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
         log = trace.read_text(errors="replace")
         check.require(run.returncode == 0 and status == 0, f"xcpt4 debugger exited {run.returncode}, program exited {status}: " + log[-400:])
         output = program_out.read_text(errors="replace")
-    points, calls = read_observations(log)
-    modules = loaded_modules(log, image, windows, prefix)
+    observed = thread_observations(log, image.name, windows)
+    points, calls, stdio = read_observations(observed)
+    modules = loaded_modules(observed, image, windows, prefix)
     check.require(modules["ucrtbase.dll"].digest == expected == check.file_hash(ucrt),
                   "the loaded UCRT differs from the selected file")
     base = modules[image.name.lower()].base
     targets = {slot: check.export_target(modules, *key) for slot, key in check.IMPORTS.items()}
     proof = check.check_points(points, base, targets)
     printf = check.check_calls(calls, sites, base, points[0][1].bp, targets)
+    returned = dict(points)["first_return"]
+    _, literal = sites[calls[0][1].return_pc - base]
+    formatter = check.check_stdio(stdio, base, targets, points[0][1], returned, literal, output)
     previous_chain = struct.unpack_from("<I", calls[0][1].frame, check.LOCAL_BYTES - 16)[0]
     caller_bp, caller_pc = struct.unpack_from("<II", calls[0][1].frame, check.LOCAL_BYTES)
     check.require((points[-1][1].chain, points[-1][1].bp, points[-1][1].arg0)
@@ -299,4 +362,4 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
                   "a provider changed during qualification")
     return {"scope": "observed PE32 process", "image": check.IMAGE_SHA256, "cases": cases,
             "providers": {k: v.digest for k, v in modules.items() if k.endswith(".dll")},
-            "registration": proof, "printf": printf}
+            "registration": proof, "printf": printf, "first_printf_ucrt": formatter}

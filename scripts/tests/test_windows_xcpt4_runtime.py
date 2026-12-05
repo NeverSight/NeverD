@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 
 from scripts import windows_xcpt4_runtime as runtime
-from scripts.windows_xcpt4_debugger import read_observations
+from scripts.windows_xcpt4_debugger import read_observations, thread_observations
 
 
 class XCPT4PrintChecks(unittest.TestCase):
@@ -60,6 +60,92 @@ class XCPT4PrintChecks(unittest.TestCase):
                     "NDX print enter " + "0 " * 9 + "\nNDX frame\nNDX end"):
             with self.subTest(log=log), self.assertRaises(ValueError):
                 read_observations(log)
+
+
+class XCPT4StdioChecks(unittest.TestCase):
+    def test_first_printf_requires_both_physical_calls_and_all_six_formatter_words(self):
+        base, bp, sp, stream = 0x400000, 0x12ff00, 0x12fdd0, 0x73081000
+        targets = {0x80fc: 0x73001200, 0x80f8: 0x73005600}
+        options = (0x24, 0)
+        fmt = base + 0xa000
+        first = runtime.Stop(base + 0x15b5, bp, sp, 0, sp + 4, 0xffffffff, 0, bp - 16, fmt, 0, 0, 0)
+        returned = replace(first, pc=base + 0x15ba, ax=24)
+        rows = [
+            runtime.StdioStop(targets[0x80fc], sp - 36, sp - 8, 0,
+                              (base + 0x460e, 1, fmt, 0, sp + 4, 0, 0), options),
+            runtime.StdioStop(base + 0x460e, sp - 32, sp - 8, stream, (0,) * 7, options),
+            runtime.StdioStop(targets[0x80f8], sp - 68, sp - 40, 0,
+                              (base + 0x45e5, *options, stream, fmt, 0, sp + 4), options),
+            runtime.StdioStop(base + 0x45e5, sp - 64, sp - 40, 24, (0,) * 7, options),
+        ]
+        names = [name for name, _ in runtime.STDIO_POINTS]
+        header = "Start of exception test\n"
+
+        def verify(current, result=returned, stdout=header, literal=header.encode() + b"\0"):
+            return runtime.check_stdio(list(zip(names, current)), base, targets, first,
+                                       result, literal, stdout)
+
+        self.assertEqual(verify(rows)["va_list_frame_offset"], -300)
+        for count in (0, len(header) - 1, len(header) + 1, runtime.MASK):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "character count"):
+                verify([*rows[:3], replace(rows[3], ax=count)], replace(returned, ax=count))
+        with self.assertRaisesRegex(ValueError, "first printf output"):
+            verify(rows, stdout=header[1:])
+        with self.assertRaisesRegex(ValueError, "without conversions"):
+            verify(rows, literal=b"%s\n\0")
+        for index, change in ((0, {"pc": targets[0x80f8]}), (1, {"ax": stream + 4}),
+                              (2, {"options": (0, 0)}), (2, {"bp": sp - 8}),
+                              (3, {"sp": sp - 68}), (3, {"ax": 0})):
+            with self.subTest(index=index, change=change), self.assertRaises(ValueError):
+                changed = rows.copy()
+                changed[index] = replace(rows[index], **change)
+                verify(changed)
+        for index in range(len(rows[2].stack)):
+            with self.subTest(formatter_word=index), self.assertRaises(ValueError):
+                words = list(rows[2].stack)
+                words[index] += 4
+                verify([*rows[:2], replace(rows[2], stack=tuple(words)), rows[3]])
+
+
+class XCPT4DispatchChecks(unittest.TestCase):
+    @staticmethod
+    def stop(label):
+        return "NDX stop " + label + " " + " ".join(["0"] * 9 + ["c0000095", "0", "0"])
+
+    def test_both_debuggers_require_the_guest_exception_before_the_filter(self):
+        for native in (False, True):
+            event = ("(694.24): Integer overflow - code c0000095 (first chance)" if native else
+                     "0024:trace:seh:dispatch_exception code=c0000095 (EXCEPTION_INT_OVERFLOW) flags=0 addr=7B6A29BB")
+            host = "" if native else event.replace("addr=7B6A29BB", "addr=000000007B6A29BB")
+            for mode in ("continue", "handle"):
+                start = self.stop("raise_" + mode + "_entry")
+                end = self.stop("filter_" + mode)
+                for events, succeeds in (([host, event], True), ([host], False),
+                                         ([event.replace("c0000095", "c0000005")], False),
+                                         ([event, event], False)):
+                    with self.subTest(mode=mode, events=events):
+                        log = "\n".join([start, *events, end])
+                        if succeeds:
+                            self.assertEqual(len(read_observations(log)[0]), 2)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "first-chance"):
+                                read_observations(log)
+
+    def test_only_exceptions_on_the_observed_thread_qualify(self):
+        main = self.stop("raise_handle_entry")
+        end = self.stop("filter_handle")
+        for native, thread, event in (
+            (True, "NDX thread 00000024", "(678.54): Integer overflow - code c0000095 (first chance)"),
+            (False, r'0024:trace:loaddll:build_module Loaded L"C:\\tmp\\subject.exe" at 00400000: native',
+             "0054:trace:seh:dispatch_exception code=c0000095 (EXCEPTION_INT_OVERFLOW) flags=0 addr=7B6A29BB"),
+        ):
+            with self.subTest(native=native):
+                log = "\n".join([thread, main, event, end])
+                scoped = thread_observations(log, "subject.exe", native)
+                with self.assertRaisesRegex(ValueError, "first-chance"):
+                    read_observations(scoped)
+                with self.assertRaises(ValueError):
+                    thread_observations(main + "\n" + end, "subject.exe", native)
 
 
 if __name__ == "__main__":

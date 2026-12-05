@@ -55,6 +55,13 @@ POINTS = (
     ("nonlocal_return", 0x2247), ("resumed", 0x2264), ("main_return", 0x4585),
 )
 
+# The first printf passes its stream result and va_list through two cdecl
+# wrappers. Observe the exports before either one establishes a private frame.
+STDIO_POINTS = (
+    ("stream_entry", ImportEntry(0x80fc, 0x460e)), ("stream_return", 0x460e),
+    ("format_entry", ImportEntry(0x80f8, 0x45e5)), ("format_return", 0x45e5),
+)
+
 # Eager import slots from the pinned image. The current target of each one has
 # to agree with the named export in the modules loaded by this same process.
 IMPORTS = {
@@ -175,6 +182,47 @@ class PrintCall:
     frame: bytes
     iat: bytes
     format_bytes: bytes
+
+
+@dataclass(frozen=True)
+class StdioStop:
+    pc: int
+    sp: int
+    bp: int
+    ax: int
+    stack: tuple[int, ...]
+    options: tuple[int, int]
+
+
+def check_stdio(stops: list[tuple[str, StdioStop]], base: int, targets: dict[int, int],
+                first: Stop, returned: Stop, literal: bytes, stdout: str) -> dict:
+    require([name for name, _ in stops] == [name for name, _ in STDIO_POINTS],
+            "missing or reordered first printf UCRT call")
+    lookup, stream, output, done = (row for _, row in stops)
+    for (_, location), (_, row) in zip(STDIO_POINTS, stops):
+        target = targets[location.slot] if isinstance(location, ImportEntry) else base + location
+        require(row.pc == target and len(row.stack) == 7, "incorrect first printf UCRT entry or stack")
+        if isinstance(location, ImportEntry):
+            require(row.stack[0] == base + location.return_rva, "unbound UCRT return PC")
+    # The outer wrapper saves EBP and allocates two DWORDs. The inner
+    # wrapper saves its caller's EBP and pushes six DWORDs for vfprintf.
+    require(lookup.sp == first.sp - 36 and lookup.bp == first.sp - 8 and lookup.stack[1] == 1
+            and stream.sp == lookup.sp + 4 and stream.bp == lookup.bp and stream.ax != 0,
+            "first printf did not obtain the standard output stream")
+    require(output.sp == first.sp - 68 and output.bp == first.sp - 40
+            and output.stack[1:] == (*output.options, stream.ax, first.arg0, 0, first.sp + 4),
+            "incorrect UCRT format arguments, options, stream or va_list")
+    require(done.bp == output.bp and done.sp == output.sp + 4 and done.ax == returned.ax,
+            "formatter result or cdecl return stack changed")
+    header, nul, rest = literal.partition(b"\0")
+    require(nul and not rest and header and b"%" not in header,
+            "first printf needs a literal without conversions")
+    # stdout has normalized newlines. The UCRT counts the source LF once.
+    require(stdout.startswith(header.decode("ascii")) and done.ax == len(header),
+            "first printf output or returned character count differs from the image literal")
+    return {"stream_index": lookup.stack[1], "format_rva": first.arg0 - base,
+            "va_list_frame_offset": output.stack[6] - first.bp,
+            "options": list(output.options), "return_value": done.ax}
 
 
 def check_points(points: list[tuple[str, Stop]], base: int, targets: dict[int, int]) -> dict:
