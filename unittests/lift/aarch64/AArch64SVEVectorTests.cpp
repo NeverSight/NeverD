@@ -22,6 +22,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
@@ -1170,6 +1171,43 @@ TEST(AArch64SVEVector,
       EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
     }
   }
+}
+
+TEST(AArch64SVEVector, ScalarCountsKeepWidthPredicateAndTiedInput) {
+  for (const auto &[Word, Mnemonic] :
+       std::initializer_list<std::pair<uint32_t, const char *>>{
+           {0x25e0b560, "cntp"},
+           {0x25ac8980, "incp"},
+           {0x0432f3e0, "sqincb"},
+           {0x04effbe0, "sqdecd"},
+           {0x04a1f460, "uqincw"},
+           {0x25a88980, "sqincp"},
+           {0x25eb8980, "uqdecp"}}) {
+    SCOPED_TRACE(Word);
+    const auto F = liftSVELeaf(sveLeafImage({Word, kCPAReturn}));
+    ASSERT_FALSE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F)}) {
+      EXPECT_NE(Source.find(Mnemonic), std::string::npos) << Source;
+      if (Word != 0x25e0b560)
+        EXPECT_NE(Source.find("\"0\"("), std::string::npos) << Source;
+      compileSource(Source);
+    }
+  }
+}
+
+TEST(AArch64SVEVector, CountEncodingDistinguishesPredicateAndCounterForms) {
+  using namespace aarch64_sve;
+  const auto P = decodeCount(0x2520b565);  // cntp x5,p13,p11.b
+  const auto PN = decodeCount(0x25a08746); // cntp x6,pn10.s,vlx4
+  ASSERT_TRUE(P && PN);
+  EXPECT_EQ(P->assembly(), "cntp $0, p13, p11.b");
+  EXPECT_EQ(PN->assembly(), "cntp $0, pn10.s, vlx4");
+  EXPECT_TRUE(PN->hasShape(false, 1, 8, 4, 0));
+  EXPECT_FALSE(PN->hasShape(true, 1, 0, 4, 0));
+  // Vector byte forms, reserved predicate opcodes and non-word encodings.
+  for (uint64_t Word :
+       {UINT64_C(0x25288187), UINT64_C(0x25ae8987), UINT64_C(0x100000000)})
+    EXPECT_FALSE(decodeCount(Word));
 }
 
 TEST(AArch64SVEVector, CompleteUpperVectorResetKeepsPhysicalEntryAndReturn) {
