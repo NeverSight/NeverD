@@ -19576,8 +19576,10 @@ The semantic fixture tests behavior rather than textual shape:
    CPU model.
 6. Compare the observable results.
 
-The main implementation is
+The common driver runs once per case through the interface in
 [`SemanticRoundTripFixture.h`](../unittests/semantic/SemanticRoundTripFixture.h).
+Each semantic test executable compiles the driver once from
+[`SemanticRoundTripFixture.cpp`](../unittests/semantic/SemanticRoundTripFixture.cpp).
 With `NEVERD_SEMANTIC_HIGHC=1` in the environment, step 4 decompiles the object
 to C on the HighC route instead and builds that C for the original target at
 `-O2` with `-fno-strict-aliasing`; the run then checks the decompiled C itself
