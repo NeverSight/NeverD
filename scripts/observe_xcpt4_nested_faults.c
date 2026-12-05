@@ -1,4 +1,4 @@
-/* Observe first-chance memory faults in two helpers of the fixed PE32 test. */
+/* Observe first-chance memory faults in the fixed PE32 test. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -63,7 +63,8 @@ int main(void) {
       if (in_image && record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
         uintptr_t rva = address - image;
         if ((0x4650 <= rva && rva < 0x473b) ||
-            (0x58d0 <= rva && rva < 0x59a0)) {
+            (0x58d0 <= rva && rva < 0x59a0) || rva == 0x5c45 ||
+            rva == 0x5f1a) {
           if (record->NumberParameters < 2)
             return 1;
           fprintf(stderr, "XCPT4_FAULT %lx %lu %lu %d\n", (unsigned long)rva,

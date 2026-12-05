@@ -36,7 +36,7 @@ def main():
     cases = check_runtime(dict(stdout=run.stdout, stderr="", exit_code=run.returncode), pe32=True)
     if cases != original["cases"] or run.stdout.splitlines() != original["stdout"].splitlines():
         raise ValueError("Observed and ordinary Windows transcripts differ")
-    for rva in (0x468e, 0x590e):
+    for rva in (0x468e, 0x590e, 0x5c45, 0x5f1a):
         hits = [event for event in rows if event["rva"] == rva]
         if not hits or any((e["first_chance"], e["access"], e["null"]) != (1, 0, 1) for e in hits):
             raise ValueError(f"Missing first-chance null read at RVA {rva:#x}: {rows}")

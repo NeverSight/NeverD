@@ -1,7 +1,7 @@
 name: Original PE32 xcpt4 runtime
 on:
   push:
-    branches: [codex/pe32-xcpt4-native-observation]
+    branches: [codex/xcpt4-original-null-reads]
 permissions:
   contents: read
 jobs:
@@ -32,10 +32,6 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/observe_xcpt4_provider_modules.ps1 original-case/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
-      - name: Observe capacity during the first UCRT exit registration
-        run: python scripts/observe_xcpt4_onexit.py
-      - name: Observe the original stdout call and two SEH filter decisions
-        run: python scripts/observe_xcpt4_stdio_dispatch.py
       - name: Record the original nested access violations and compare all case outcomes
         run: python scripts/observe_xcpt4_nested_faults.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -45,8 +41,6 @@ jobs:
           path: |
             xcpt4.json
             xcpt4-modules.json
-            xcpt4-onexit.json
-            xcpt4-stdio-dispatch.json
             xcpt4-nested-faults.json
           if-no-files-found: error
           retention-days: 14
