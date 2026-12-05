@@ -32,6 +32,7 @@
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/Parallel.h"
 #include "neverd/support/ProloguePatterns.h"
+#include "neverd/support/SortedSearch.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -429,10 +430,16 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       UntypedCOFFExports.insert(Exp.Addr);
   }
 
-  std::set<va_t> ExceptionEntries;
-  for (va_t EHEntry : Img.ExceptionMetadata.PrimaryFunctionEntries)
+  // The exception table already gives its primary starts in address order.
+  // Keep the structurally admitted subset for the other sources of the same
+  // entry, which commonly include symbols, calls and relocation targets.
+  std::vector<va_t> ExceptionEntries;
+  const auto &PrimaryEntries = Img.ExceptionMetadata.PrimaryFunctionEntries;
+  ExceptionEntries.reserve(PrimaryEntries.size());
+  for (va_t EHEntry : PrimaryEntries)
     if (EHEntry != 0 && Img.isFunctionEntryCandidateAt(EHEntry))
-      ExceptionEntries.insert(EHEntry);
+      ExceptionEntries.push_back(EHEntry);
+  const size_t PrimaryCount = ExceptionEntries.size();
   // A scope table's termination handler or filter outside its owner is a
   // function the runtime calls. An ARM or AArch64 leaf callback has no unwind
   // record of its own, so only the scope names it; one inside another
@@ -451,25 +458,44 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       const ExceptionFunction *Owner =
           Img.ExceptionMetadata.findFunction(Handler);
       if (!Owner || Owner->CodeRange.Begin == Handler)
-        ExceptionEntries.insert(Handler);
+        ExceptionEntries.push_back(Handler);
     }
   }
+  if (ExceptionEntries.size() != PrimaryCount) {
+    llvm::sort(ExceptionEntries);
+    ExceptionEntries.erase(
+        std::unique(ExceptionEntries.begin(), ExceptionEntries.end()),
+        ExceptionEntries.end());
+  }
+  const auto HasExceptionEntry = [&](va_t Addr) {
+    return sorted::contains64(ExceptionEntries.data(), ExceptionEntries.size(),
+                              Addr);
+  };
+  const auto IsEntryCandidate = [&](va_t Addr) {
+    return HasExceptionEntry(Addr) || Img.isFunctionEntryCandidateAt(Addr);
+  };
   const std::set<va_t> ExceptionThunks =
       Img.ExceptionMetadata.registrationScopeThunks();
   const auto RegistrationPointerRoles =
       coff_loader::getCheckedX86RegistrationPointerRoles(Img);
-  std::set<va_t> IndependentEntries = Entries;
-  IndependentEntries.insert(ExceptionEntries.begin(), ExceptionEntries.end());
-  // A fragment that continues another function (Img.ContinuationCodeStarts)
-  // begins none, though a symbol names it (`foo.cold`).
-  for (const auto &Sym : Img.Symbols)
-    if (Sym.IsFunc && Sym.Origin != NameOrigin::Synthesized &&
-        Img.isFunctionEntryCandidateAt(Sym.Addr))
-      IndependentEntries.insert(Sym.Addr);
+  const bool IsX64LinkedCodeAddresses =
+      Img.Arch == Arch::X64 && !Img.IsRelocatable &&
+      (Img.Format == BinaryFormat::COFF || Img.Format == BinaryFormat::ELF);
+  std::set<va_t> IndependentEntries;
+  if (RegistrationPointerRoles || IsX64LinkedCodeAddresses) {
+    IndependentEntries = Entries;
+    IndependentEntries.insert(ExceptionEntries.begin(), ExceptionEntries.end());
+    // A fragment that continues another function begins none, even when a
+    // symbol names it.
+    for (const auto &Sym : Img.Symbols)
+      if (Sym.IsFunc && Sym.Origin != NameOrigin::Synthesized &&
+          IsEntryCandidate(Sym.Addr))
+        IndependentEntries.insert(Sym.Addr);
+  }
 
   for (const auto &Sym : Img.Symbols) {
     func_detect_detail::checkCancellation(Cancellation);
-    if (!Sym.IsFunc || !Img.isFunctionEntryCandidateAt(Sym.Addr))
+    if (!Sym.IsFunc || !IsEntryCandidate(Sym.Addr))
       continue;
     if (Sym.Addr == 0) {
       if (!Img.hasExecutableCodeOwnerAt(0))
@@ -539,9 +565,6 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   const bool IsX86LinkedCOFF = Img.Arch == Arch::X86 &&
                                Img.Format == BinaryFormat::COFF &&
                                !Img.IsRelocatable;
-  const bool IsX64LinkedCodeAddresses =
-      Img.Arch == Arch::X64 && !Img.IsRelocatable &&
-      (Img.Format == BinaryFormat::COFF || Img.Format == BinaryFormat::ELF);
   std::set<va_t> RelocationCodeTargets;
   // CALL-table targets and ordinary out-of-line callbacks still undergo the
   // relocated-entry decode probe before publication. Keep its existing
@@ -572,8 +595,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
             Source != RegistrationPointerRoles->Sources.end() &&
             Source->second == Target)
           continue;
-      if (Img.DataInCode.count(Target) ||
-          !Img.isFunctionEntryCandidateAt(Target) || IsMachOLocalLabel(Target))
+      if (Img.DataInCode.count(Target) || !IsEntryCandidate(Target) ||
+          IsMachOLocalLabel(Target))
         continue;
       if (IsX86LinkedCOFF) {
         RelocationCodeTargets.insert(Target);
@@ -683,7 +706,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                 !Entries.count(Addr))
               continue;
             Verified[I] =
-                ExceptionEntries.count(Addr) ||
+                HasExceptionEntry(Addr) ||
                 Img.VerifiedFunctionEntries.count(Addr) ||
                 verifyFunctionDecode(Img, LocalDec, Addr, false, false, Names);
           }
@@ -696,7 +719,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     scanCallTargets(Img, Dec, DirectCallTargets, CodeNamedByCode,
                     Proofs ? &*Proofs : nullptr);
     std::erase_if(DirectCallTargets, [&](va_t Addr) {
-      return !Img.isFunctionEntryCandidateAt(Addr) ||
+      return !IsEntryCandidate(Addr) ||
              (Proofs && (Proofs->Accepted.contains(Addr) ||
                          runsIntoAArch64(Img, Dec, Addr, Proofs->Callees)));
     });
@@ -734,11 +757,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     return goInsideRecordedFunction(Img, Addr);
   };
   std::erase_if(Entries, [&](va_t Addr) {
-    return !Img.isFunctionEntryCandidateAt(Addr) || InsideGoFunction(Addr);
+    return !IsEntryCandidate(Addr) || InsideGoFunction(Addr);
   });
   llvm::erase_if(Results, [&](const auto &R) {
-    return !Img.isFunctionEntryCandidateAt(R.first) ||
-           InsideGoFunction(R.first);
+    return !IsEntryCandidate(R.first) || InsideGoFunction(R.first);
   });
 
   if (RegistrationPointerRoles)
@@ -764,7 +786,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     std::set<va_t> Guessed;
     for (const auto &Sym : Img.Symbols)
       if (Sym.IsFunc && Sym.IsBoundaryGuess && Entries.count(Sym.Addr) &&
-          !Stated.count(Sym.Addr) && !ExceptionEntries.count(Sym.Addr) &&
+          !Stated.count(Sym.Addr) && !HasExceptionEntry(Sym.Addr) &&
           !DirectCallTargets.count(Sym.Addr) &&
           !RelocationCodeTargets.count(Sym.Addr))
         Guessed.insert(Sym.Addr);
@@ -906,21 +928,27 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                                RelocationCodeTargets.count(Addr) != 0);
   };
 
-  std::set<va_t> Already;
-  for (auto &[A, _] : Results)
-    Already.insert(A);
+  // Both sequences can be joined in address order. Keep the named results
+  // in their existing order for candidate verification.
+  std::vector<va_t> Listed;
+  Listed.reserve(Results.size());
+  for (const auto &[Addr, Name] : Results)
+    Listed.push_back(Addr);
+  llvm::sort(Listed);
+  auto NextListed = Listed.begin();
   for (va_t Addr : Entries) {
     func_detect_detail::checkCancellation(Cancellation);
     if (ExceptionThunks.count(Addr))
       continue;
-    if (Already.insert(Addr).second)
+    while (NextListed != Listed.end() && *NextListed < Addr)
+      ++NextListed;
+    if (NextListed == Listed.end() || *NextListed != Addr)
       Results.push_back(
           {Addr, (kAutoFuncPrefix + llvm::utohexstr(Addr)).str()});
   }
 
   if (hasEntryPoint(Img) || RelocationsOnly) {
-    std::set<va_t> Trusted{Img.Entry};
-    Trusted.insert(ExceptionEntries.begin(), ExceptionEntries.end());
+    std::vector<va_t> Trusted{Img.Entry};
     // PE exports are untyped: executable-section data can legally appear in
     // the export directory alongside functions.  A COFF export is therefore
     // trusted only when unwind/function-symbol metadata below also identifies
@@ -930,15 +958,18 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     if (Img.Format != BinaryFormat::COFF)
       for (const auto &Exp : Img.Exports)
         if (Img.getSectionFor(Exp.Addr) && Img.isCodeAddress(Exp.Addr))
-          Trusted.insert(Exp.Addr);
-    std::set<va_t> ExplicitFunctionStarts;
-    for (const auto &Sym : Img.Symbols)
-      if (Sym.IsFunc)
-        ExplicitFunctionStarts.insert(
-            normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode));
-    for (const auto &Sym : Img.Symbols)
-      if (Sym.IsFunc && Sym.Size > 0)
-        Trusted.insert(Sym.Addr);
+          Trusted.push_back(Exp.Addr);
+    std::vector<va_t> ExplicitFunctionStarts;
+    for (const auto &Sym : Img.Symbols) {
+      if (!Sym.IsFunc)
+        continue;
+      ExplicitFunctionStarts.push_back(
+          normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode));
+      if (Sym.Size > 0)
+        Trusted.push_back(Sym.Addr);
+    }
+    llvm::sort(Trusted);
+    llvm::sort(ExplicitFunctionStarts);
 
     const auto &Known = Img.KnownCodeRanges;
     auto InsideKnownButNotStart = [&](va_t A) -> bool {
@@ -973,7 +1004,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       if ((RelocationsOnly && !RelocationCodeTargets.count(Addr)) ||
           Img.VerifiedFunctionEntries.count(
               normalizeCodeAddress(Addr, Img.Arch, Img.Mode)) ||
-          Trusted.count(Addr) || UnsymbolizedX86Entries.count(Addr) ||
+          HasExceptionEntry(Addr) ||
+          sorted::contains64(Trusted.data(), Trusted.size(), Addr) ||
+          UnsymbolizedX86Entries.count(Addr) ||
           (!RelocationsOnly && IsX86LinkedCallOrRelocTarget(Addr) &&
            !RelocationCallableCandidates.count(Addr) &&
            !CodeNamedTargets.count(Addr)))
@@ -983,8 +1016,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                UntypedCOFFExports.count(Addr) ||
                IsCoveredMachODirectCallTarget(Addr) ||
                IsCoveredImportCallTarget(Addr) ||
-               ExplicitFunctionStarts.count(
-                   normalizeCodeAddress(Addr, Img.Arch, Img.Mode)) != 0 ||
+               sorted::contains64(
+                   ExplicitFunctionStarts.data(), ExplicitFunctionStarts.size(),
+                   normalizeCodeAddress(Addr, Img.Arch, Img.Mode)) ||
                !InsideKnownButNotStart(Addr)) {
         if (RelocationsOnly)
           Keep[I] = 1;
