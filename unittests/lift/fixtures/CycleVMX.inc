@@ -44,6 +44,39 @@ constexpr MachineCSR MachineCSRs[] = {
     {0xb8202573, 0xb8202073, 0xb82, true, MachineRead, true}, // minstreth
 };
 constexpr unsigned CSRBit = 20;
+struct MachineCounterSelector {
+  unsigned CSR;
+  riscv::Counter Kind;
+  bool High;
+};
+constexpr MachineCounterSelector MachineCounters[] = {
+    {0xb00, riscv::Counter::Cycle, false},
+    {0xb02, riscv::Counter::Instret, false},
+    {0xb80, riscv::Counter::Cycle, true},
+    {0xb82, riscv::Counter::Instret, true},
+};
+// Assembled CSR forms with bits 31:20 cleared for the selected counter.
+// A negative operand denotes the incoming a0, including a register holding 0.
+struct CounterUpdateCase {
+  uint32_t Word;
+  Intrinsic Id;
+  int Operand;
+  bool ReturnsA0;
+};
+constexpr CounterUpdateCase CounterUpdates[] = {
+    {0x01073, Intrinsic::RISCVWriteMachineCounter, 0, false},  // csrw csr,zero
+    {0x51073, Intrinsic::RISCVWriteMachineCounter, -1, false}, // csrw csr,a0
+    {0x05073, Intrinsic::RISCVWriteMachineCounter, 0, false},  // csrwi csr,0
+    {0x01573, Intrinsic::RISCVSwapMachineCounter, 0, true}, // csrrw a0,csr,zero
+    {0x51573, Intrinsic::RISCVSwapMachineCounter, -1, true}, // csrrw a0,csr,a0
+    {0xfd573, Intrinsic::RISCVSwapMachineCounter, 31, true}, // csrrwi a0,csr,31
+    {0x52573, Intrinsic::RISCVSetMachineCounter, -1, true},  // csrrs a0,csr,a0
+    {0x0e573, Intrinsic::RISCVSetMachineCounter, 1, true},   // csrrsi a0,csr,1
+    {0x52073, Intrinsic::RISCVSetMachineCounter, -1, false}, // csrs csr,a0
+    {0x53573, Intrinsic::RISCVClearMachineCounter, -1, true}, // csrrc a0,csr,a0
+    {0x0f573, Intrinsic::RISCVClearMachineCounter, 1, true},  // csrrci a0,csr,1
+    {0x53073, Intrinsic::RISCVClearMachineCounter, -1, false}, // csrc csr,a0
+};
 constexpr uint32_t HPMDiscard = 0xc0302073; // csrr zero,hpmcounter3
 // With a0=0x12 and misa low bits=0x25, compare the proposed WARL value.
 struct MISAUpdateCase {
@@ -73,10 +106,6 @@ constexpr uint32_t Other[] = {
     0xf1205073, // csrrwi zero,marchid,0
     0xf1312073, // csrrs zero,mimpid,sp
     0xf140f573, // csrrci a0,mhartid,1
-    0xb0001573, // csrrw a0,mcycle,zero
-    0xb0205073, // csrwi minstret,0
-    0xb8052073, // csrs mcycleh,a0
-    0xb820f573, // csrrci a0,minstreth,1
     0xb0102573, // reserved machine counter selector
     0xb8102573, // reserved machine high-half selector
     0x30002573, // csrr a0,mstatus

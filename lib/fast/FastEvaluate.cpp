@@ -13,6 +13,7 @@
 #include "FastEvaluate.h"
 
 #include "FastImageBytes.h"
+#include "PowerPC/FastPowerPCLinkage.h"
 
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -1338,6 +1339,10 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         if (Calls && Named) {
           S.A = NoValue;
           S.Target = *Named;
+          if (ModuleImage)
+            if (const auto Required = descriptorImportTOC(*ModuleImage, *Named))
+              S.BoundModuleImport =
+                  Values.asConstant(cell(Registers.ModuleRegister)) == Required;
         } else if (Op.Inputs[0].isConst()) {
           // The computed forms name the slot that holds the destination.
           S.Target = Op.Inputs[0].Offset;
@@ -1540,10 +1545,17 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
         EntryFacts[Registers.ModuleRegister] = Body->Module = Values.constant(
             *Module, Registers.cellBytes(Registers.ModuleRegister),
             ValueGraph::IsAddress);
-    if (Registers.EntryAddress != UINT32_MAX && Graph->preds(B).empty())
-      EntryFacts[Registers.EntryAddress] = Values.constant(
-          Function->Entry, Registers.cellBytes(Registers.EntryAddress),
-          ValueGraph::IsAddress);
+    if (Registers.EntryAddress != UINT32_MAX && Graph->preds(B).empty()) {
+      const auto Address =
+          Registers.EntryRegisterAddress
+              ? Registers.EntryRegisterAddress(*ModuleImage, Function->Entry)
+              : std::optional<va_t>(Function->Entry);
+      if (Address)
+        EntryFacts[Registers.EntryAddress] = Values.constant(
+            *Address, Registers.cellBytes(Registers.EntryAddress),
+            *Address || !Registers.EntryRegisterAddress ? ValueGraph::IsAddress
+                                                        : 0);
+    }
     // A cell the model takes as a constant where the function starts, as
     // C's floating environment has it, in a function that leaves that
     // alone: it holds it until an instruction writes it.

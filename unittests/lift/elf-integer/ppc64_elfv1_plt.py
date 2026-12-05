@@ -182,6 +182,13 @@ def qualify(args, work, target):
 
         for name in names:
             check(app, name)
+            if shared:
+                fast = subprocess.check_output([args.neverd, "fast-decompile", "--func", name, app],
+                                               text=True)
+                imports = ("remote_apply", "remote_other") if name == "twice" else ("remote_apply",)
+                for imported in imports:
+                    if f"{imported}(" not in fast:
+                        raise RuntimeError(f"{target} {kind}/{name}: missing call to {imported}\n{fast}")
         module = work / (kind + ".ll")
         subprocess.run([args.neverd, "lift", "-o", module, app], check=True)
         for name in names:

@@ -383,7 +383,9 @@ private:
   template <bool X64Lift>
   int decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                         DecodedInsn &Out);
-  bool decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr, Arch A);
+  int decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
+                       DecodedInsn &Out);
+  bool decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr);
   bool decodeMIPSProfile(const uint8_t *Bytes, size_t Len, va_t Addr);
   int decodeMIPSOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                     DecodedInsn &Out);
@@ -457,7 +459,7 @@ private:
   cs_insn *InsnBuf = nullptr;
   const uint64_t AArch64DecodeIdentity;
   uint64_t AArch64DecodeGeneration = 0;
-  va_t MIPSInvalidAddressBits = 0;
+  va_t InvalidInstructionAddressBits = 0;
   RISCVProfile RISCV;
   Arch TargetArch = Arch::Unknown;
   InstructionMode CurrentMode = InstructionMode::Default;

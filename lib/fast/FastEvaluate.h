@@ -84,6 +84,8 @@ struct Statement {
   /// The memory address space of a store.
   uint8_t Space = 0;
   bool ThroughSlot = false;
+  /// The live module register proved the named veneer binding.
+  bool BoundModuleImport = false;
   /// A call where the convention passes arguments on the stack: how many
   /// words of them the call lists. Their values follow the stack pointer
   /// among the statement's operands, the one at the stack pointer first.

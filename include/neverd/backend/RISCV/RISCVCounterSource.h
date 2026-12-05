@@ -33,6 +33,51 @@ namespace neverd::riscv {
 #include "neverd/backend/RISCV/RISCVMISACodeGen.inc"
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
 
+inline std::string csrUpdateSource(const std::string &Text,
+                                   const std::string &Operand, bool ReadsOld,
+                                   bool Used, const std::string &Local) {
+  const std::string Input = "(__UINTPTR_TYPE__)(" + Operand + ")";
+  const std::string Asm = "__asm__ volatile (\"" + Text + "\"";
+  if (!ReadsOld)
+    return Asm + " :: \"r\"(" + Input + ") : \"memory\")";
+  // A writable tied register cannot become x0, even for a known zero mask.
+  return "(__extension__ ({ __UINTPTR_TYPE__ " + Local + " = " + Input + "; " +
+         Asm + " : \"+r\"(" + Local + ") :: \"memory\"); " +
+         (Used ? Local + "; " : "") + "}))";
+}
+
+struct MachineCounterAssembly {
+  Intrinsic Id;
+  const char *Mnemonic;
+  const char *Text;
+  const char *Constraints;
+
+  bool readsOld() const { return Id != Intrinsic::RISCVWriteMachineCounter; }
+
+  std::string source(const MachineCounter &Counter, const std::string &Operand,
+                     bool Used) const {
+    std::string Instruction = std::string(Mnemonic) + " " +
+                              (readsOld() ? "%0" : MISAZero) + ", " +
+                              Counter.Name + ", %0";
+    return csrUpdateSource(Instruction, Operand, readsOld(), Used,
+                           "__nd_counter");
+  }
+};
+
+inline constexpr MachineCounterAssembly MachineCounterForms[] = {
+#define NEVERD_RISCV_COUNTER_UPDATE(Id, Value, Name, Mnemonic, Text,           \
+                                    Constraints)                               \
+  {Intrinsic::Id, #Mnemonic, Text, Constraints},
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+};
+
+inline const MachineCounterAssembly *machineCounterAssembly(Intrinsic Id) {
+  for (const auto &Form : MachineCounterForms)
+    if (Form.Id == Id)
+      return &Form;
+  return nullptr;
+}
+
 struct MISAAssembly {
   Intrinsic Id;
   const char *Mnemonic;
@@ -57,15 +102,8 @@ struct MISAAssembly {
 
   std::string source(bool Halfword, const std::string &Operand,
                      bool Used) const {
-    const std::string Input = "(__UINTPTR_TYPE__)(" + Operand + ")";
-    const std::string Asm =
-        "__asm__ volatile (\"" + text(Halfword, false) + "\"";
-    if (!readsOld())
-      return Asm + " :: \"r\"(" + Input + ") : \"memory\")";
-    // A writable tied register cannot become x0, even for a known zero mask.
-    return "(__extension__ ({ __UINTPTR_TYPE__ __nd_misa = " + Input + "; " +
-           Asm + " : \"+r\"(__nd_misa) :: \"memory\"); " +
-           (Used ? "__nd_misa; " : "") + "}))";
+    return csrUpdateSource(text(Halfword, false), Operand, readsOld(), Used,
+                           "__nd_misa");
   }
 };
 
