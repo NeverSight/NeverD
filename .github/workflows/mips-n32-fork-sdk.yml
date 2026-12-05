@@ -1,12 +1,12 @@
-name: LLVM fork MIPS16 dynamic TLS SDK packages
+name: Build SDKs for the LLVM MIPS selected-subtarget revision
 on:
   push:
-    branches: [codex/verify-mips-r26-sdk]
+    branches: [codex/verify-mips-selected-subtarget-sdk]
     paths: ['.github/workflows/mips-n32-fork-sdk.yml']
 permissions:
   contents: read
 env:
-  LLVM_REVISION: 57b005c9e6d71aaa757007f17d2c079dae269838
+  LLVM_REVISION: 65dfb048a7a42ff153d13800f8ce8448113b4a2a
 jobs:
   build:
     name: build ${{ matrix.name }}
