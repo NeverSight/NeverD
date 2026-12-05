@@ -126,16 +126,29 @@ bool MedLLVMEmitter::emitAArch64Exception(const MedOp &Op, Intrinsic IC,
   using I = Intrinsic;
   switch (IC) {
   case I::Brk:
+    if (Op.NumInputs != 1) {
+      const auto Code = instructionOperand(Op);
+      if (Op.NumInputs != 2 || !Code || *Code > UINT16_MAX)
+        throw std::invalid_argument("AArch64 BRK requires an imm16");
+      if (intrinsicNeverReturns(IC, Code)) {
+        Builder.CreateIntrinsic(Builder.getVoidTy(),
+                                llvm::Intrinsic::aarch64_break,
+                                {Builder.getInt32(*Code)});
+        Builder.CreateUnreachable();
+      } else {
+        auto *Ty = llvm::FunctionType::get(Builder.getVoidTy(), false);
+        Builder.CreateCall(llvm::InlineAsm::get(
+            Ty, intrinsicInstructionText(IC, Code), "~{memory}", true));
+      }
+      return true;
+    }
+    // Older IR without an encoded operand carries only a generic trap.
+    [[fallthrough]];
   case I::Hlt_A64:
   case I::Udf_A64: {
-    // A compiler debug break resumes without defining X0. Fatal traps retain
-    // noreturn emission; all IR stages use the same instruction-code policy.
-    const auto Kind = intrinsicNeverReturns(IC, instructionOperand(Op))
-                          ? llvm::Intrinsic::trap
-                          : llvm::Intrinsic::debugtrap;
-    markInstructionText(
-        *Builder.CreateIntrinsic(llvm::Type::getVoidTy(*Ctx), Kind, {}), Op,
-        IC);
+    markInstructionText(*Builder.CreateIntrinsic(Builder.getVoidTy(),
+                                                 llvm::Intrinsic::trap, {}),
+                        Op, IC);
     return true;
   }
   case I::Eret: {

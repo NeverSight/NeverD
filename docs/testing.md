@@ -10961,8 +10961,9 @@ owned runs, and x86 trap/NOP padding before a distinct entry. Live-return fixtur
 place the return value before each resumable breakpoint, so a synthetic
 RAX/R0/X0 definition cannot hide behind a later overwrite. Both C routes run
 with and without optimization, retaining each repeated break and the returned
-constant. AArch64 `brk #0xF000` participates in the detailed/light decode,
-function-boundary and source tests; fatal BRK codes remain negative controls.
+constant. The AArch64 cases include debugger BRK #0xF000 and Linux BUG/WARN
+BRK #0x800 in detailed/light decode, function boundaries and both C routes.
+Fatal BRK codes serve as negative controls.
 `ResumableTrapIdentity` distinguishes INT1 from INT3 across both C routes,
 x86/x64 and normalized COFF/ELF/Mach-O images. On Linux x64, emitted C at O0/O2
 runs against independent raw bytes, checking return values, exception vectors,
@@ -10990,6 +10991,12 @@ Live and indexed symbol queries distinguish padding guesses from confirmed
 names, independent aliases, code ranges and discovered call targets. Full and
 selected pipeline runs absorb a guessed entry actually reached after repeated
 breaks; a reached cold block can continue beyond its primary range.
+`NeverDMachineInstructionTextTests` checks executable AArch64 BRK immediates
+in both C routes and in older annotated LLVM traps. The boundary suite also
+checks that LLVM optimization retains distinct fatal BRK payloads on divergent
+paths. `AArch64SystemCallSetup` places register arguments before a WARN or
+debugger breakpoint and checks the later call, including its stack boundary.
+
 `NeverDNoReturnTests` checks that only fatal BRK codes propagate no-return to
 callers. `NeverDMachineInstructionTextTests` preserves raw UDF/HLT inline
 assembly without replacing its continuation with a non-returning C builtin.

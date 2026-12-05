@@ -48,6 +48,11 @@ caller local. Reading the pointer requires a verified caller cleanup. An
 independent constant return keeps its native proof, and a load from a different
 missing argument still fails.
 
+ARM64 GS wrapper recovery follows the continuation of `BRK #0x800` and
+`BRK #0xf000` when comparing exception personalities.
+`ResumableDebugBreaksKeepAllGSWrapperPaths` covers both matching and
+conflicting handlers after the breakpoint.
+
 ## Open
 
 - In the original vs2019 PE32 `xcpt4`, the `FWAIT` at `0x401679` can

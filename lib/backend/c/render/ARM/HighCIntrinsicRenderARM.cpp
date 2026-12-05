@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
+#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64CPAC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
@@ -867,6 +868,12 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
                                    uint16_t ResultBytes, bool &HasCIntrinsics,
                                    llvm::ArrayRef<uint16_t> OperandBytes) {
   using I = Intrinsic;
+  if (Id == I::Brk && !Ops.empty()) {
+    const auto Code = constantOperand(Ops.front());
+    if (Ops.size() != 1 || ResultBytes || !Code)
+      throw std::invalid_argument("AArch64 BRK requires an imm16");
+    return aarch64BreakC(*Code, isUnconditionalTrapIntrinsic(Id, Code));
+  }
   if (!aarch64ExceptionReturnShapeIsValid(Id, Ops.size() + 1, ResultBytes))
     throw std::invalid_argument(kAArch64ExceptionReturnMalformed);
   if (Id == I::A64_SveScalarCount || Id == I::A64_SveVectorCount) {

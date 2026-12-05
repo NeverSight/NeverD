@@ -603,6 +603,9 @@ TEST(SwiftBooleanProjection, TerminalBrkRequiresCurrentImmutableOpcode) {
   EXPECT_FALSE(swift_boolean_projection_detail::terminalBrk(F.Image, Trap));
   Trap.Ops.front().Inputs[1].Offset = 0xf000;
   EXPECT_FALSE(swift_boolean_projection_detail::terminalBrk(F.Image, Trap));
+  F.word(Trap.StartAddr, 0xd4210000); // Linux BUG/WARN BRK #0x800.
+  Trap.Ops.front().Inputs[1].Offset = 0x800;
+  EXPECT_FALSE(swift_boolean_projection_detail::terminalBrk(F.Image, Trap));
   Trap.Ops.front().Inputs[1].Offset = 1;
   F.word(Trap.StartAddr, 0xd4200020);
   F.Image.Segments.back().Flags = SegmentFlags::Readable |

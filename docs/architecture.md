@@ -13891,11 +13891,15 @@ to assemble their wide Thumb form and is also accepted in ARM mode.
 Windows GS-wrapper recovery follows code after ARM UDF #254 and AArch64
 BRK #0xF000 instead of accepting those debugger breaks as terminal exits.
 A conflicting resumed path prevents inferring the wrapper's personality.
-`IntrinsicTermination.h` distinguishes the compiler's AArch64 `brk #0xF000`
-debugtrap from fatal BRK codes. Decode, LowIR/MedIR no-return propagation,
-HighIR effect classification and both C routes consume that code-sensitive
-policy. LLVM uses `debugtrap` for the resumable code and `trap` for fatal codes;
-the source projection retains the instruction code beside the builtin.
+AArch64 `BRK #0xF000` (debugger break) and `BRK #0x800` (Linux BUG/WARN)
+can resume at an instruction owned by the same function. The Linux handler
+can advance past a WARN using its bug-table entry. Decode, LowIR, MedIR
+and HighIR use the same code-sensitive termination policy. Both C writers
+emit volatile assembly with the original 16-bit immediate. LLVM represents
+a fatal encoded BRK with `llvm.aarch64.break` and a resumable one with
+side-effecting assembly. An explicit fatal edge remains unreachable. Register
+argument recovery can cross a resumable BRK. Outgoing stack arguments still
+need evidence after the breakpoint because its handler can change memory.
 Boolean-result normalization accepts only a void fatal BRK with its code
 present. Its image-backed proof matches that code against the current immutable
 instruction, so an absent successor or stale IR cannot make a debugger BRK fatal.
@@ -16989,15 +16993,15 @@ lifters keep the code (`brk #0x3e8`, which GCC's `__builtin_trap()` is and
 clang's `brk #1` is not; `udf`, `bkpt`, `hlt`, `hvc`, `smc`; the check kind
 of the `ud1 eax, [eax + kind]` clang's trapping sanitizers raise) or the
 option (`dmb ishld`, `ARMBarrierOptions.def`) as the intrinsic's first input.
-HighC prints a trap's or a breakpoint's builtin, which takes no code, with
-the instruction beside it (`__builtin_trap(); /* brk #0x3E8 */`), a
-barrier's ACLE intrinsic with its option and its name beside it, and an
-instruction without a C name as an `asm` statement that runs it. The LLVM
-emitters run HVC, SMC, BKPT, HLT, UDF, DSB and ISB as the instruction with
-its own operand; a trap stays `llvm.trap` and a DMB a sequentially
-consistent fence, each carrying the instruction as `neverd.instruction`
-metadata (`MachineInstructionText.h`) that LLVM C prints beside it, and
-LLVM C reads a barrier's ACLE value from its option. AArch64's `udf` raises
+HighC and LLVM C emit AArch64 BRK as volatile assembly with its original
+immediate. For a fatal BRK, MedLLVM uses `llvm.aarch64.break` with the
+immediate as an operand. For a resumable BRK it uses side-effecting assembly
+so LLVM can retain the continuation. HighC prints other compiler trap builtins
+with their machine instruction beside them, and ACLE barriers with their option.
+The LLVM emitters run HVC, SMC, BKPT, HLT, UDF, DSB and ISB with their own
+operands when lowering to assembly. Generic traps and DMB fences retain
+`neverd.instruction` metadata (`MachineInstructionText.h`).
+LLVM C also reads a barrier's ACLE value from its option. AArch64's `udf` raises
 an undefined-instruction exception (`Udf_A64`), not a breakpoint.
 
 An AArch64 MRS, MSR or SYS keeps its op0:op1:CRn:CRm:op2 field, bits [20:5]

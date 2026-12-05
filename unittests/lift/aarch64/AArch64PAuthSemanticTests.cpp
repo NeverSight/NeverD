@@ -23,6 +23,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
@@ -2438,14 +2439,17 @@ __attribute__((noinline)) word dispatch_after_call(word (*fn)(word), word x) {
         auto NonLeaf = CFGBuilder().build(*Image, Dec, AfterCall->Addr,
                                           "dispatch_after_call");
         unsigned TailCalls = 0, UnresolvedBranches = 0;
-        bool HasFailureTrap = false;
+        std::optional<uint64_t> FailureTrapCode;
         for (const auto &Block : NonLeaf.Blocks)
           for (const auto &Op : Block.Ops) {
             TailCalls += Op.Opcode == NdOp::INDIR_CALL;
             UnresolvedBranches += Op.Opcode == NdOp::INDIR_BR;
-            HasFailureTrap |=
-                Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
-                Op.Inputs[0].Offset == static_cast<uint64_t>(Intrinsic::Brk);
+            if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+                Op.Inputs[0].Offset == static_cast<uint64_t>(Intrinsic::Brk)) {
+              ASSERT_EQ(Op.NumInputs, 2);
+              ASSERT_TRUE(Op.Inputs[1].isConst());
+              FailureTrapCode = Op.Inputs[1].Offset;
+            }
           }
         EXPECT_EQ(TailCalls, 1);
         EXPECT_EQ(UnresolvedBranches, 0);
@@ -2494,14 +2498,19 @@ __attribute__((noinline)) word dispatch_after_call(word (*fn)(word), word x) {
         // Clang's optimized tail call observes AUT's result in a failure-bit
         // check. Keep that trap explicit. Its unoptimized normal-return
         // recipe can instead carry the return-protection attribute.
-        if (HasFailureTrap) {
+        if (FailureTrapCode) {
           EXPECT_EQ(HighC.find("branch-protection="), std::string::npos)
               << HighC;
           EXPECT_NE(HighC.find("__builtin_return_address(0)"),
                     std::string::npos)
               << HighC;
           EXPECT_NE(HighC.find("autib %0, %1"), std::string::npos) << HighC;
-          EXPECT_NE(HighC.find("__builtin_trap()"), std::string::npos) << HighC;
+          EXPECT_NE(HighC.find("__asm__ volatile(\"" +
+                               intrinsicInstructionText(Intrinsic::Brk,
+                                                        FailureTrapCode) +
+                               "\""),
+                    std::string::npos)
+              << HighC;
         } else {
           EXPECT_NE(HighC.find("branch-protection=pac-ret+b-key"),
                     std::string::npos)
