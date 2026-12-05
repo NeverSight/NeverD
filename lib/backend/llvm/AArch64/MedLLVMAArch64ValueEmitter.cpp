@@ -22,6 +22,7 @@
 #define DEBUG_TYPE "neverd-med-llvm-aarch64-value"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -531,6 +532,49 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
         Mod, llvm::Intrinsic::aarch64_wsp_write);
     Builder.CreateCall(Write, {Value});
     return Builder.CreateZExt(Value, Builder.getInt64Ty(), "wsp.value");
+  }
+
+  if (IC == I::A64_SveScalarCount || IC == I::A64_SveVectorCount) {
+    const auto Count = Op.NumInputs >= 2 && Op.Inputs[1].isConst()
+                           ? aarch64_sve::decodeCount(Op.Inputs[1].ConstVal)
+                           : std::nullopt;
+    if (!Count || !Op.IntrinsicOutputs.empty() ||
+        !Count->hasShape(IC == I::A64_SveVectorCount, Op.NumInputs - 1,
+                         Op.Output.Size, Op.Inputs[1].Size,
+                         Op.NumInputs == 3 ? Op.Inputs[2].Size : 0))
+      llvm::report_fatal_error(aarch64_sve::kMalformedCount);
+    aarch64_sve::requireFeature(
+        Builder, Count->Form == aarch64_sve::CountForm::CounterPopulation
+                     ? "+sme2"
+                     : "+sve");
+    auto *RegisterTy = Count->Narrow && Count->Unsigned ? Builder.getInt32Ty()
+                                                        : Builder.getInt64Ty();
+    llvm::SmallVector<llvm::Type *, 1> Types;
+    llvm::SmallVector<llvm::Value *, 1> Args;
+    std::string Constraints;
+    if (Count->Vector) {
+      Constraints = "~{z" + std::to_string(Count->reg()) + "}";
+    } else {
+      Constraints = "=r";
+      if (Count->readsScalar()) {
+        auto *Input = getVar(Op.Inputs[2], Builder);
+        Args.push_back(Input->getType()->isPointerTy()
+                           ? Builder.CreatePtrToInt(Input, RegisterTy)
+                           : Builder.CreateZExtOrTrunc(Input, RegisterTy));
+        Types.push_back(RegisterTy);
+        Constraints += ",0";
+      }
+    }
+    Constraints += ",~{memory}";
+    llvm::Type *ResultTy = RegisterTy;
+    if (Count->Vector)
+      ResultTy = Builder.getVoidTy();
+    auto *Type = llvm::FunctionType::get(ResultTy, Types, false);
+    auto *Call = Builder.CreateCall(
+        llvm::InlineAsm::get(Type, Count->assembly(), Constraints, true), Args);
+    return RegisterTy->isIntegerTy(32)
+               ? Builder.CreateZExt(Call, Builder.getInt64Ty())
+               : Call;
   }
 
   if (aarch64_sve::vectorOperation(IC) && !aarch64VectorMedShapeIsValid(Op))

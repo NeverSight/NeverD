@@ -181,6 +181,8 @@ C(Intrinsic::A64_SveCnth, "svcnth");
 C(Intrinsic::A64_SveCntw, "svcntw");
 C(Intrinsic::A64_SveCntd, "svcntd");
 C(Intrinsic::A64_SmeCntsb, "svcntsb");
+C(Intrinsic::A64_SveScalarCount, "__neverd_aarch64_sve_scalar_count");
+C(Intrinsic::A64_SveVectorCount, "__neverd_aarch64_sve_vector_count");
 C(Intrinsic::A64_SvePtrue, "svptrue_b8");
 C(Intrinsic::A64_SveDup, "svdup_n_u8");
 C(Intrinsic::A64_SveLastb, "svlastb_u8");

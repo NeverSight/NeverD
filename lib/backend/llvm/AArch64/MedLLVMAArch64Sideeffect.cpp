@@ -17,6 +17,7 @@
 
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -189,9 +190,9 @@ bool MedLLVMEmitter::emitAArch64Exception(const MedOp &Op, Intrinsic IC,
 
 bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
                                            llvm::IRBuilder<> &Builder) {
-  if (isAArch64AddressStoreIntrinsic(IC)) {
-    // Original memory shares one validated machine contract. A void store
-    // must reach it before the generic dispatcher refuses unknown effects.
+  if (isAArch64AddressStoreIntrinsic(IC) ||
+      IC == Intrinsic::A64_SveVectorCount) {
+    // Void machine operations use the same validation as value operations.
     (void)emitAArch64IntrinsicValue(Op, IC, Builder);
     return true;
   }
@@ -214,7 +215,10 @@ bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
           false);
       std::string Constraints = HasRegister ? "r,~{memory}" : "~{memory}";
       if (IC == Intrinsic::A64_SveRegisterTransfer) {
-        aarch64_sve::requireFeature(Builder, "+sve");
+        aarch64_sve::requireFeature(
+            Builder, aarch64_sve::isPtrueCounter(Op.Inputs[1].ConstVal)
+                         ? "+sme2"
+                         : "+sve");
         const std::string Clobber =
             aarch64SveRegisterTransferClobber(Op.Inputs[1].ConstVal);
         if (!Clobber.empty())

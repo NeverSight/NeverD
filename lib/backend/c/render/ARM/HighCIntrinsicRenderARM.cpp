@@ -22,6 +22,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
@@ -868,6 +869,25 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
   using I = Intrinsic;
   if (!aarch64ExceptionReturnShapeIsValid(Id, Ops.size() + 1, ResultBytes))
     throw std::invalid_argument(kAArch64ExceptionReturnMalformed);
+  if (Id == I::A64_SveScalarCount || Id == I::A64_SveVectorCount) {
+    const auto Word = Ops.empty() ? std::nullopt : constantOperand(Ops[0]);
+    const auto Count = Word ? aarch64_sve::decodeCount(*Word) : std::nullopt;
+    if (!Count || OperandBytes.size() != Ops.size() ||
+        !Count->hasShape(Id == I::A64_SveVectorCount, Ops.size(), ResultBytes,
+                         OperandBytes[0],
+                         Ops.size() == 2 ? OperandBytes[1] : 0))
+      throw std::invalid_argument(aarch64_sve::kMalformedCount);
+    const auto Asm = "__asm__ volatile(\"" + Count->assembly(true) + "\"";
+    if (Count->Vector)
+      return Asm + " ::: \"memory\", \"z" + std::to_string(Count->reg()) +
+             "\")";
+    const std::string RegType =
+        Count->Narrow && Count->Unsigned ? "uint32_t" : "uint64_t";
+    const auto Input =
+        Count->readsScalar() ? "\"0\"((" + RegType + ")(" + Ops[1] + "))" : "";
+    return "({ " + RegType + " __result; " + Asm +
+           " : \"=r\"(__result) : " + Input + " : \"memory\"); __result; })";
+  }
   if (Id == I::A64_Wrffr || Id == I::A64_Rdffr || Id == I::A64_Setffr) {
     const bool Set = Id == I::A64_Setffr;
     const auto Predicate = Ops.empty() ? std::nullopt : constantOperand(Ops[0]);
