@@ -58,12 +58,24 @@ FrameValue loadCell(const std::map<int32_t, FrameValue> &Cells,
                          std::max<int64_t>(INT32_MIN, int64_t(*Offset) - 3)))
                    : Cells.begin();
   FrameValue Result;
+  std::optional<uint32_t> Scalar;
   for (; It != Cells.end() &&
          (!Offset || int64_t(It->first) < int64_t(*Offset) + Width);
-       ++It)
+       ++It) {
     if (It->second.MayBeFrame)
       Result = join(Result,
                     FrameValue::taint(true, It->second.FrameOnlyFromSEHScalar));
+    else if (Offset && (Width == 1 || Width == 2) && It->second.Constant &&
+             It->second == FrameValue::constant(*It->second.Constant)) {
+      // Only a surviving full DWORD establishes all bits of a subword.
+      const int64_t Byte = int64_t(*Offset) - It->first;
+      if (Byte >= 0 && Byte + Width <= 4)
+        Scalar = (*It->second.Constant >> (8 * Byte)) &
+                 (Width == 1 ? UINT8_MAX : UINT16_MAX);
+    }
+  }
+  if (Scalar && !Result.MayBeFrame)
+    return FrameValue::constant(*Scalar);
   return Result;
 }
 
