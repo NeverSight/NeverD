@@ -2132,11 +2132,12 @@ struct BinaryImage {
 
   /// Shared structural admission for an independent entry. This supplies no
   /// function identity, ABI or instruction semantics by itself.
-  bool isFunctionEntryCandidateAt(va_t Addr) const {
+  bool isFunctionEntryCandidateAt(
+      va_t Addr, const ExecutableCodeOwnerIndex *Index = nullptr) const {
     const va_t Normalized = normalizeCodeAddress(Addr, Arch, Mode);
     if (ppc64GlobalEntry(Normalized) != Normalized ||
         DataInCode.count(Normalized) || isFunctionContinuationAt(Addr) ||
-        !hasExecutableCodeOwnerAt(Normalized))
+        !hasExecutableCodeOwnerAt(Normalized, Index))
       return false;
     if (isMIPS(Arch)) {
       const auto LocalMode = instructionModeAt(Normalized);
@@ -2170,9 +2171,10 @@ struct BinaryImage {
   /// an address inside executable code. Untyped COFF exports are deliberately
   /// excluded; they require decode/unwind evidence before a patcher may place
   /// a trampoline over the original bytes.
-  bool hasAuthenticatedFunctionEntryAt(va_t Addr) const {
+  bool hasAuthenticatedFunctionEntryAt(
+      va_t Addr, const ExecutableCodeOwnerIndex *Index = nullptr) const {
     const va_t Normalized = normalizeCodeAddress(Addr, Arch, Mode);
-    if (!isFunctionEntryCandidateAt(Addr))
+    if (!isFunctionEntryCandidateAt(Addr, Index))
       return false;
     if ((Entry != 0 && normalizeCodeAddress(Entry, Arch, Mode) == Normalized) ||
         isRuntimeFunctionAt(Addr) ||
@@ -2185,7 +2187,7 @@ struct BinaryImage {
         return true;
     if (hasKnownFunctionEntryAt(Addr))
       return true;
-    if (hasFunctionSymbolAt(Normalized))
+    if (hasFunctionSymbolAt(Normalized, Index))
       return true;
     // Export tables are not type metadata: Mach-O export tries and PE/ELF
     // dynamic exports may name data.  An export is callable on its own only

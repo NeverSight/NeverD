@@ -8,6 +8,7 @@
 
 #include "ELFLoaderDetail.h"
 
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/object/ELFLayout.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -292,6 +293,8 @@ void recordConstantCodeSlots(BinaryImage &Img) {
   for (const RelocationEntry &Relocation : Img.Relocations)
     ++Relocations[Relocation.Address];
   const unsigned Width = Img.getPointerSize();
+  std::optional<ExecutableCodeOwnerIndex> Owners;
+  bool CanReuseOwners = false;
   for (const RelocationEntry &Relocation : Img.Relocations) {
     const va_t Slot = Relocation.Address;
     if (!isRelativeRelocation(Img.Arch, Relocation.Type) ||
@@ -306,8 +309,14 @@ void recordConstantCodeSlots(BinaryImage &Img) {
         static_cast<va_t>(
             readPtr(Bytes, Img.is64Bit(), archLittleEndian(Img.Arch))),
         Img.Arch, Img.Mode);
-    if (Img.hasAuthenticatedFunctionEntryAt(Target))
+    // Only the slot output changes in this loop; code-ownership metadata is
+    // fixed. Index repeated x86-64 lookups, leaving a single lookup live.
+    if (CanReuseOwners && !Owners)
+      Owners.emplace(Img);
+    if (Img.hasAuthenticatedFunctionEntryAt(Target,
+                                             Owners ? &*Owners : nullptr))
       Img.ConstantCodeSlots.emplace(Slot, Target);
+    CanReuseOwners = Img.Arch == Arch::X64;
   }
 }
 
