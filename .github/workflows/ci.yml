@@ -6,17 +6,19 @@ permissions:
   actions: read
 jobs:
   static:
-    name: Original PE32 assertions / ${{ matrix.label }}
+    name: ${{ matrix.label }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-        - label: candidate
-          revision: 5f37b265157704dc27ac85689d8b8344fb018c14
-        - label: with-dev
-          revision: f23656ea284c7732476f4695542c336757e03eff
+        - label: merged-dev
+          revision: fa2b00a6c49d810a959ffba98e58e13a141f0103
+          targets: NeverDHighCValueAvailabilityTests NeverDMedPrologueSavesTests NeverDWin64CallContractTests
+        - label: xcpt4-with-dev
+          revision: 3b389f03deadddc6da90307823ae38d3da845ccd
+          targets: NeverDRegistrationStateTests NeverDSEHRuntimeMemoryTests
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -72,88 +74,19 @@ jobs:
         \ \\\n  -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF\
         \ \\\n  -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON\
         \ \\\n  \"${compiler_args[@]}\"\n"
-    - name: Build the three PE32 static test binaries
-      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDRegistrationStateTests
-        NeverDRegistrationCalleeStackTests NeverDSEHRuntimeMemoryTests
-    - name: Verify registration-state and UCRT caller-word coverage
-      run: 'mkdir -p evidence
-
-        build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:evidence/registration-state.xml
-
-        build-windows-eh/bin/NeverDRegistrationCalleeStackTests --gtest_filter=RegistrationImportABI.*
-        --gtest_output=xml:evidence/registration-import-abi.xml'
-    - name: Run all original PE32 runtime-memory assertions
-      run: 'mkdir -p evidence
-
-        git rev-parse HEAD | tee evidence/revision.txt
-
-        build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:evidence/runtime-memory.xml'
-    - name: Save per-case results
+    - name: Build the test executables for this revision
+      run: python scripts/build.py build-windows-eh --parallel 4 --target ${{ matrix.targets
+        }}
+    - name: Run each suite and retain every assertion
+      env:
+        TARGETS: ${{ matrix.targets }}
+      run: "mkdir -p evidence\ngit rev-parse HEAD | tee evidence/revision.txt\nstatus=0\n\
+        for suite in $TARGETS; do\n  build-windows-eh/bin/\"$suite\" --gtest_output=xml:evidence/\"\
+        $suite\".xml || status=1\ndone\nexit \"$status\""
+    - name: Save test results
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
-        name: pe32-static-${{ matrix.label }}
-        path: evidence/
-        if-no-files-found: error
-        retention-days: 14
-  ucrt_mode:
-    name: Windows x86 UCRT normal returns in two stdout modes
-    runs-on: windows-2025
-    timeout-minutes: 10
-    steps:
-    - name: Compare the same stream pointer, format, locale, options and x86 variadic
-        call
-      shell: pwsh
-      run: "$ErrorActionPreference = 'Stop'\n$vswhere = Join-Path ${env:ProgramFiles(x86)}\
-        \ 'Microsoft Visual Studio\\Installer\\vswhere.exe'\n$vs = & $vswhere -latest\
-        \ -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64\
-        \ -property installationPath\nif (!$vs) { throw 'x86 MSVC build tools not\
-        \ found' }\n$devcmd = Join-Path $vs 'Common7\\Tools\\VsDevCmd.bat'\nNew-Item\
-        \ -ItemType Directory -Path evidence -Force | Out-Null\n@'\n#define _CRT_SECURE_NO_WARNINGS\n\
-        #define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <errno.h>\n#include\
-        \ <fcntl.h>\n#include <io.h>\n#include <stdarg.h>\n#include <stdint.h>\n#include\
-        \ <stdio.h>\n#include <stdlib.h>\n\n#ifndef _M_IX86\n#error This comparison\
-        \ uses the x86 cdecl entry.\n#endif\n\nstatic unsigned callbacks;\nstatic\
-        \ void __cdecl count_invalid(const wchar_t *expr, const wchar_t *function,\n\
-        \                                   const wchar_t *file, unsigned line, uintptr_t\
-        \ reserved) {\n    (void)expr; (void)function; (void)file; (void)line; (void)reserved;\n\
-        \    ++callbacks;\n}\n\nstatic int format_to(FILE *stream, const char *format,\
-        \ ...) {\n    va_list arguments;\n    va_start(arguments, format);\n    int\
-        \ result = __stdio_common_vfprintf(_CRT_INTERNAL_LOCAL_PRINTF_OPTIONS, stream,\
-        \ format, NULL, arguments);\n    va_end(arguments);\n    return result;\n\
-        }\n\nint main(void) {\n    static const char text[] = \"Start of exception\
-        \ test\\n\";\n    char dll[MAX_PATH];\n    FILE *out = __acrt_iob_func(1);\n\
-        \    if (out == NULL || !GetModuleFileNameA(GetModuleHandleA(\"ucrtbase.dll\"\
-        ), dll, sizeof dll))\n        return 2;\n    const int fd = _fileno(out);\n\
-        \    const int initial_mode = _setmode(fd, _O_TEXT);\n    if (initial_mode\
-        \ == -1)\n        return 3;\n    _invalid_parameter_handler previous = _set_thread_local_invalid_parameter_handler(count_invalid);\n\
-        \    errno = 0;\n    const int narrow = format_to(out, text);\n    const unsigned\
-        \ narrow_count = callbacks;\n    if (fflush(out) || _setmode(fd, _O_U16TEXT)\
-        \ == -1)\n        return 4;\n    errno = 0;\n    const int wide = format_to(out,\
-        \ text);\n    const int wide_errno = errno;\n    const unsigned wide_count\
-        \ = callbacks - narrow_count;\n    if (_setmode(fd, initial_mode) == -1)\n\
-        \        return 5;\n    _set_thread_local_invalid_parameter_handler(previous);\n\
-        \    fprintf(stderr, \"ucrt=%s\\nnarrow_return=%d\\nnarrow_callbacks=%u\\\
-        nunicode_return=%d\\nunicode_callbacks=%u\\nunicode_errno=%d\\n\",\n     \
-        \       dll, narrow, narrow_count, wide, wide_count, wide_errno);\n    return\
-        \ !(narrow == (int)(sizeof text - 1) && narrow_count == 0 &&\n           \
-        \  wide == -1 && wide_count == 1 && wide_errno == EINVAL);\n}\n'@ | Set-Content\
-        \ mode-abi.c -Encoding ascii\n$build = 'call \"' + $devcmd + '\" -no_logo\
-        \ -arch=x86 -host_arch=x64 && cl.exe /nologo /W4 /WX /O2 /MD /TC mode-abi.c\
-        \ /Fe:mode-abi.exe && dumpbin /imports mode-abi.exe > evidence\\imports.txt'\n\
-        cmd.exe /d /c $build\nif ($LASTEXITCODE -ne 0) { throw \"build returned $LASTEXITCODE\"\
-        \ }\nif (!(Select-String -Quiet -Path evidence/imports.txt -SimpleMatch '__stdio_common_vfprintf'))\
-        \ { throw 'Missing the actual vfprintf import' }\ncmd.exe /d /c 'mode-abi.exe\
-        \ 1>evidence\\stdout.txt 2>evidence\\result.txt'\n$status = $LASTEXITCODE\n\
-        Get-Content evidence/result.txt\nif ($status -ne 0) { throw \"comparison returned\
-        \ $status\" }\n$module = Join-Path $env:WINDIR 'SysWOW64\\ucrtbase.dll'\n\
-        Get-Item $module | ForEach-Object { $_.VersionInfo.FileVersion } | Set-Content\
-        \ evidence/system-x86-version.txt\n(Get-FileHash -Algorithm SHA256 $module).Hash\
-        \ | Set-Content evidence/system-x86-sha256.txt\n"
-    - name: Save the native runtime comparison
-      if: ${{ !cancelled() }}
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      with:
-        name: ucrt-stdout-mode
+        name: postmerge-${{ matrix.label }}
         path: evidence/
         retention-days: 14
