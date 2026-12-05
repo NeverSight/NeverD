@@ -74,6 +74,74 @@ Arch machineToArch(uint16_t Machine) {
   }
 }
 
+// LLVM's per-export lookup scans the whole name ordinal table. Invert it
+// once while retaining the first name-table row for a repeated ordinal.
+class PEExportNameIndex {
+  static constexpr uint32_t Unnamed = UINT32_MAX;
+  std::vector<uint32_t> NameRows;
+  llvm::ArrayRef<uint8_t> NamePointers;
+
+public:
+  static std::optional<PEExportNameIndex> create(const COFFObjectFile &Obj) {
+    const auto *Table = Obj.getExportTable();
+    if (!Table || Table->NumberOfNamePointers < 2)
+      return std::nullopt;
+    const llvm::StringRef File = Obj.getData();
+    const auto Base = reinterpret_cast<uintptr_t>(File.data());
+    auto TableBytes = [&](uint32_t RVA, uint64_t Size,
+                          llvm::ArrayRef<uint8_t> &Bytes) {
+      if (Size > UINT32_MAX)
+        return false;
+      if (auto Err = Obj.getRvaAndSizeAsBytes(RVA, uint32_t(Size), Bytes)) {
+        llvm::consumeError(std::move(Err));
+        return false;
+      }
+      const auto Ptr = reinterpret_cast<uintptr_t>(Bytes.data());
+      return Ptr >= Base && Ptr - Base <= File.size() &&
+             Size <= File.size() - (Ptr - Base);
+    };
+    PEExportNameIndex Index;
+    llvm::ArrayRef<uint8_t> Ordinals;
+    const uint64_t Count = Table->NumberOfNamePointers;
+    if (!TableBytes(Table->OrdinalTableRVA, Count * sizeof(uint16_t),
+                    Ordinals) ||
+        !TableBytes(Table->NamePointerRVA, Count * sizeof(uint32_t),
+                    Index.NamePointers))
+      return std::nullopt;
+    Index.NameRows.assign(
+        std::min<uint32_t>(Table->AddressTableEntries, uint32_t(UINT16_MAX) + 1),
+        Unnamed);
+    for (size_t I = 0; I < Count; ++I) {
+      const auto Ordinal = readLE<uint16_t>(Ordinals.data() + I * 2);
+      if (Ordinal < Index.NameRows.size() && Index.NameRows[Ordinal] == Unnamed)
+        Index.NameRows[Ordinal] = uint32_t(I);
+    }
+    return Index;
+  }
+
+  std::optional<llvm::StringRef> name(const COFFObjectFile &Obj,
+                                      uint32_t ExportIndex) const {
+    if (ExportIndex >= NameRows.size() || NameRows[ExportIndex] == Unnamed)
+      return llvm::StringRef();
+    const auto RVA =
+        readLE<uint32_t>(NamePointers.data() + size_t(NameRows[ExportIndex]) * 4);
+    uintptr_t Ptr = 0;
+    if (auto Err = Obj.getRvaPtr(RVA, Ptr, "export symbol name")) {
+      llvm::consumeError(std::move(Err));
+      return std::nullopt;
+    }
+    const llvm::StringRef File = Obj.getData();
+    const auto Base = reinterpret_cast<uintptr_t>(File.data());
+    if (Ptr < Base || Ptr - Base >= File.size())
+      return std::nullopt;
+    const auto Tail = File.drop_front(Ptr - Base);
+    const auto End = Tail.find('\0');
+    if (End == llvm::StringRef::npos)
+      return std::nullopt;
+    return Tail.take_front(End);
+  }
+};
+
 /// How the load dialog names a COFF Machine value.
 std::string machineName(uint16_t Machine) {
   switch (Machine) {
@@ -999,10 +1067,17 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
 
   Progress.check();
   // --- Exports ---
+  const auto ExportNames = PEExportNameIndex::create(Obj);
+  uint32_t ExportIndex = 0;
   for (auto I = Obj.export_directory_begin(), E = Obj.export_directory_end();
-       I != E; ++I) {
+       I != E; ++I, ++ExportIndex) {
     llvm::StringRef Name;
-    if (auto Err = I->getSymbolName(Name)) {
+    if (ExportNames) {
+      const auto Found = ExportNames->name(Obj, ExportIndex);
+      if (!Found)
+        continue;
+      Name = *Found;
+    } else if (auto Err = I->getSymbolName(Name)) {
       llvm::consumeError(std::move(Err));
       continue;
     }
