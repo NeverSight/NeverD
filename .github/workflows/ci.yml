@@ -3,90 +3,65 @@ name: CI
   workflow_dispatch: {}
 permissions:
   contents: read
-  actions: read
 jobs:
-  static:
-    name: ${{ matrix.label }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - label: merged-dev
-          revision: fa2b00a6c49d810a959ffba98e58e13a141f0103
-          targets: NeverDHighCValueAvailabilityTests NeverDMedPrologueSavesTests NeverDWin64CallContractTests
-        - label: xcpt4-with-dev
-          revision: 3b389f03deadddc6da90307823ae38d3da845ccd
-          targets: NeverDRegistrationStateTests NeverDSEHRuntimeMemoryTests
-    env:
-      SCCACHE_GHA_ENABLED: 'true'
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 12
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        submodules: false
         persist-credentials: false
-        ref: ${{ matrix.revision }}
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        ref: 5f37b265157704dc27ac85689d8b8344fb018c14
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        python-version: '3.12'
-    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-      with:
-        version: v0.16.0
-    - name: Initialize pinned compiler, decoder, signatures and binary corpus
-      run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
-        signatures unittests/corpus
-    - name: Fetch the exact compiler build for native registration reconstruction
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: "python - <<'PY'\nimport hashlib, json, os, re, subprocess, tarfile\nfrom\
-        \ pathlib import Path\nrepo = 'NeverSight/llvm-project'\ntag = 'neverd-llvm-v23.0.0-r25'\n\
-        revision = subprocess.check_output([\n    'git', '-C', 'third_party/llvm-project',\
-        \ 'rev-parse', 'HEAD'], text=True).strip()\nrelease = json.loads(subprocess.check_output(['gh',\
-        \ 'api', f'repos/{repo}/releases/tags/{tag}']))\nassert release['target_commitish']\
-        \ == revision, 'release does not match the compiler gitlink'\ndestination\
-        \ = Path(os.environ['RUNNER_TEMP']) / 'registration-llvm'\ndestination.mkdir()\n\
-        subprocess.run(['gh', 'release', 'download', tag, '--repo', repo,\n      \
-        \          '--pattern', 'neverd-llvm-linux-x86_64.tar.xz*',\n            \
-        \    '--dir', str(destination)], check=True)\narchive = destination / 'neverd-llvm-linux-x86_64.tar.xz'\n\
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()\nexpected = archive.with_suffix('.xz.sha256').read_text().split()[0]\n\
-        assert digest == 'd0766b00396697ea82b2535be2916b5b8be97256592339fd00fa8b7b6dc6b9cb'\n\
-        assert digest == expected, 'compiler archive hash differs'\nwith tarfile.open(archive)\
-        \ as package:\n    buildinfo = package.extractfile('neverd-llvm-linux-x86_64/BUILDINFO.txt').read().decode()\n\
-        \    assert re.findall(r'^llvm_commit: (.+)$', buildinfo, re.M) == [revision],\
-        \ buildinfo\n    header = package.extractfile('neverd-llvm-linux-x86_64/include/llvm/MC/BinaryRewrite.h').read()\n\
-        \    assert b'#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in header\n    assert\
-        \ b'#define LLVM_NEVERD_X86_REGISTRATION_COOKIES 1' in header\n    assert\
-        \ b'#define LLVM_NEVERD_X86_REGISTRATION_GS 1' in header\n    assert b'#define\
-        \ LLVM_NEVERD_X86_CXX_HANDLER_RECEIPTS 1' in header\nwith open(os.environ['GITHUB_ENV'],\
-        \ 'a') as output:\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_DIR={destination}\\\
-        n')\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_SHA256={digest}\\n')\nPY\n"
-    - name: Configure focused loader, IR and rewrite checks
-      run: "compiler_args=()\nif [[ -n \"${REGISTRATION_LLVM_ARCHIVE_DIR:-}\" ]];\
-        \ then\n  compiler_args+=(\n    \"-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-${GITHUB_RUN_ID}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_BASE_URL=file://${REGISTRATION_LLVM_ARCHIVE_DIR}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache\"\
-        )\nfi\ncmake -S . -B build-windows-eh -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Release\
-        \ -DBUILD_TESTING=ON \\\n  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++\
-        \ \\\n  -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache\
-        \ \\\n  -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF \\\n  -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF\
-        \ \\\n  -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF\
-        \ \\\n  -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON\
-        \ \\\n  \"${compiler_args[@]}\"\n"
-    - name: Build the test executables for this revision
-      run: python scripts/build.py build-windows-eh --parallel 4 --target ${{ matrix.targets
-        }}
-    - name: Run each suite and retain every assertion
-      env:
-        TARGETS: ${{ matrix.targets }}
-      run: "mkdir -p evidence\ngit rev-parse HEAD | tee evidence/revision.txt\nstatus=0\n\
-        for suite in $TARGETS; do\n  build-windows-eh/bin/\"$suite\" --gtest_output=xml:evidence/\"\
-        $suite\".xml || status=1\ndone\nexit \"$status\""
-    - name: Save test results
+        repository: NeverSight/testbins
+        ref: 071a867fc0ab620d6f01b1a4251807044f4d6cbd
+        path: original-case
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: /corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
+    - name: Compare parent descriptor modes with the original x86 xcpt4
+      shell: pwsh
+      run: "$ErrorActionPreference = 'Stop'\n$vswhere = Join-Path ${env:ProgramFiles(x86)}\
+        \ 'Microsoft Visual Studio\\Installer\\vswhere.exe'\n$vs = & $vswhere -latest\
+        \ -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64\
+        \ -property installationPath\nif (!$vs) { throw 'MSVC was unavailable' }\n\
+        $devcmd = Join-Path $vs 'Common7\\Tools\\VsDevCmd.bat'\nNew-Item -ItemType\
+        \ Directory -Path evidence -Force | Out-Null\n@'\n#define _CRT_SECURE_NO_WARNINGS\n\
+        #include <fcntl.h>\n#include <io.h>\n#include <process.h>\n#include <stdio.h>\n\
+        #include <string.h>\n#ifndef _M_IX86\n#error Requires x86 UCRT\n#endif\nint\
+        \ main(int argc, char **argv) {\n    if (argc == 2 && strcmp(argv[1], \"child\"\
+        ) == 0) {\n        int previous = _setmode(_fileno(stdout), _O_BINARY);\n\
+        \        fprintf(stderr, \"child_mode=%d\\n\", previous);\n        return\
+        \ previous < 0;\n    }\n    if (argc != 3) return 2;\n    int mode;\n    if\
+        \ (strcmp(argv[1], \"text\") == 0) mode = _O_TEXT;\n    else if (strcmp(argv[1],\
+        \ \"binary\") == 0) mode = _O_BINARY;\n    else if (strcmp(argv[1], \"u16\"\
+        ) == 0) mode = _O_U16TEXT;\n    else return 3;\n    if (_setmode(_fileno(stdout),\
+        \ mode) < 0) return 4;\n    if (strcmp(argv[2], \"probe\") == 0)\n       \
+        \ return (int)_spawnl(_P_WAIT, argv[0], argv[0], \"child\", (char *)0);\n\
+        \    return (int)_spawnl(_P_WAIT, argv[2], argv[2], (char *)0);\n}\n'@ | Set-Content\
+        \ mode-parent.c -Encoding ascii\n$build = 'call \"' + $devcmd + '\" -no_logo\
+        \ -arch=x86 -host_arch=x64 && cl /nologo /W4 /O2 /MD mode-parent.c /Fe:mode-parent.exe'\n\
+        cmd.exe /d /c $build\nif ($LASTEXITCODE -ne 0) { throw 'Could not compile\
+        \ the x86 observer' }\n@'\nfrom pathlib import Path\nimport hashlib, json,\
+        \ subprocess, sys\nsys.path.insert(0, 'scripts')\nfrom check_windows_xcpt4_source\
+        \ import check_runtime\np=next(Path('original-case').rglob('xcpt4-msvc-x86-native-no-gs-o0.exe')).resolve()\n\
+        sha=hashlib.sha256(p.read_bytes()).hexdigest()\nassert sha=='57edc0c2dff4ea80b4a2f0a85acbd31be23238d03219d3448fec5470915a4ada'\n\
+        out=Path('evidence')\nobs={}\nfor mode in ('text','binary','u16'):\n    prev=subprocess.run([str(Path('mode-parent.exe').resolve()),mode,'probe'],capture_output=True,check=True)\n\
+        \    fdmode=int(prev.stderr.decode('ascii').split('child_mode=')[1].strip())\n\
+        \    run=subprocess.run([str(Path('mode-parent.exe').resolve()),mode,p],capture_output=True,timeout=120)\n\
+        \    (out/(mode+'.stdout')).write_bytes(run.stdout)\n    (out/(mode+'.stderr')).write_bytes(run.stderr)\n\
+        \    result=check_runtime(dict(stdout=run.stdout.decode('ascii').replace('\\\
+        r\\n','\\n'),stderr=run.stderr.decode('ascii'),exit_code=run.returncode),pe32=True)\n\
+        \    obs[mode]=dict(probe_child_initial_mode=hex(fdmode),stdout_sha256=hashlib.sha256(run.stdout).hexdigest(),**result)\n\
+        assert sha==hashlib.sha256(p.read_bytes()).hexdigest()\n(out/'inheritance.json').write_text(json.dumps({'original_sha256':sha,'modes':obs},indent=2))\n\
+        print(json.dumps(obs))\n'@ | Set-Content inherit.py -Encoding ascii\n$module\
+        \ = Join-Path $env:WINDIR 'SysWOW64\\ucrtbase.dll'\n(Get-FileHash -Algorithm\
+        \ SHA256 $module).Hash | Set-Content evidence/system-ucrt-sha256.txt\npython\
+        \ inherit.py\nexit $LASTEXITCODE"
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: ${{ !cancelled() }}
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
-        name: postmerge-${{ matrix.label }}
+        name: original-stdout-inheritance
         path: evidence/
         retention-days: 14
