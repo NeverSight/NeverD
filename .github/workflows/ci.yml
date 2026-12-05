@@ -19,9 +19,9 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 1c32cee498211d18273c8fa7b5811f8618b341ad
+          ref: 306f6dce945448fc3a2fb113d4dcab6c45ab07c5
           path: product
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
