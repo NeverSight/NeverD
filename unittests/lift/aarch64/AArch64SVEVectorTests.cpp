@@ -915,7 +915,11 @@ TEST(AArch64SVEVector, ImplicitRegisterTransfersCannotObserveLocalSSAState) {
         intrinsic(Intrinsic::A64_SveRegisterTransfer, {},
                   {constant(0xE5804000, 4), constant(kEntry)}),
         intrinsic(Intrinsic::A64_SveRegisterTransfer, {},
-                  {constant(0x85804000, 4), constant(kEntry)})}) {
+                  {constant(0x85804000, 4), constant(kEntry)}),
+        intrinsic(Intrinsic::A64_SveScalarCount, temporary(kResultId, 8),
+                  {constant(0x25208020, 4)}), // cntp x0, p0, p1.b
+        intrinsic(Intrinsic::A64_SveVectorCount, {},
+                  {constant(0x25ac8188, 4)})}) {
     SCOPED_TRACE(Op.Inputs.front().ConstVal);
     auto Function = vectorFunction(kWideElement, kByteElement, Transport::Copy);
     Function.Blocks.front().Ops.insert(
@@ -1170,6 +1174,53 @@ TEST(AArch64SVEVector,
       Image.BaseRelocations.push_back({kEntry + 2 * sizeof(uint32_t), 0});
       EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
     }
+  }
+}
+
+TEST(AArch64SVEVector, PartialRegisterTransfersPreservePhysicalOutputs) {
+  const std::vector<std::vector<uint32_t>> Cases{
+      {0x85804008, kCPAReturn},             // ldr z8, [x0]; ret
+      {0x3dc0000f, kCPAReturn},             // ldr q15, [x0]; ret
+      {0xad402408, 0x3d800029, kCPAReturn}, // ldp q8,q9; str q9
+      {0xac402408, 0xac002428, kCPAReturn}, // ldnp q8,q9; stnp q8,q9
+      {0x2518e403, 0xe5800003, kCPAReturn}, // pfalse p3.b; str p3
+      {0x2558e06c, 0xe580000c, kCPAReturn}, // ptrue p12.h, vl3; str p12
+      {0x36200041, 0x3dc0000f, 0xd503201f, kCPAReturn}, // conditional Q15
+      {0x36200041, 0x85804008, 0xd503201f, kCPAReturn}, // tbz w1,#4,.+8
+  };
+  for (const auto &Words : Cases) {
+    SCOPED_TRACE(Words.front());
+    const auto F = liftSVELeaf(sveLeafImage(Words));
+    ASSERT_TRUE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)})
+      compileSource(Source, Words, /*ExactText=*/true);
+  }
+  auto Image = sveLeafImage(Cases.front());
+  Image.BaseRelocations.push_back({kEntry, 0});
+  const auto Unresolved = liftSVELeaf(Image);
+  EXPECT_FALSE(Unresolved.AArch64SVEContextRestore);
+  expectStateRejected(Unresolved);
+  // An address-relative literal, a call, or a different return register
+  // cannot inherit the calling convention of a relocatable physical leaf.
+  for (uint32_t Word : {0x58000020u, 0x94000002u, 0xd65f0060u})
+    EXPECT_FALSE(liftSVELeaf(sveLeafImage({0x85804008, Word, kCPAReturn}))
+                     .AArch64SVEContextRestore);
+}
+
+TEST(AArch64SVEVector, CountsObserveLocalPredicatesAndVectorLanes) {
+  for (const std::vector<uint32_t> &Words : std::vector<std::vector<uint32_t>>{
+           {0x2518e080, 0x2518e061, 0x25208020, kCPAReturn}, // CNTP of 3 lanes
+           {0x25e07813, 0x25e08360, kCPAReturn}, // PTRUE PN11.D; CNTP VLx2
+           {0xb4000060, 0x2598e063, 0x14000002, 0x2518e403, 0x25a08c60,
+            kCPAReturn}, // CBZ selects PTRUE or PFALSE before CNTP
+           {0x25d8e044, 0x25ec8880, 0x91000c00, 0xf9000020, kCPAReturn},
+           {0x85804008, 0x8580002c, 0x25ac8188, 0x04afcbe8, 0xe5804008,
+            kCPAReturn}}) { // LDR Z8/P12; INCP; SQDECW; STR Z8
+    SCOPED_TRACE(Words.front());
+    const auto F = liftSVELeaf(sveLeafImage(Words));
+    ASSERT_TRUE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)})
+      compileSource(Source, Words, /*ExactText=*/true);
   }
 }
 
