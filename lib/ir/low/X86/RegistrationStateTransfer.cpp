@@ -777,8 +777,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
           Boundary->second.second.Control == LowInstructionControl::Call) {
         const auto &Stack = *It->second;
         const bool ImportsBound =
-            !Op.Inputs[0].isConst() || After.Frame.ImportBindingsIntact ||
-            (Op.Opcode == NdOp::CALL && Stack.RequiredImports.empty());
+            !Op.Inputs[0].isConst() || hasLiveStackImports(After, Stack);
         const bool WordBound =
             ImportsBound &&
             (Stack.StackPopRequiresCallerWord ||

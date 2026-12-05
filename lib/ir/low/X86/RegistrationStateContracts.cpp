@@ -17,9 +17,34 @@
 #include "neverd/lift/X86/X86Regs.h"
 
 #include <algorithm>
+#include <bit>
 #include <utility>
 
 namespace neverd::registration_state {
+
+bool RegistrationStateSolver::hasLiveStackImports(
+    const Domain &State, const RegistrationCalleeStackContract &Stack) {
+  if (State.Frame.ImportBindingsIntact ||
+      (!Stack.Indirect && Stack.RequiredImports.empty()))
+    return true;
+  if (KnownCxx || !State.Parent || State.Callback || State.Unknown ||
+      !State.JumpBindingsIntact ||
+      (!JumpRuntime && LocalUnwindImportSlots.empty()))
+    return false;
+  // An unrelated IAT write can retire the general binding fact while the
+  // SEH solver still tracks every slot needed for this call's cleanup.
+  const size_t LookupWork =
+      1 + 2 * std::bit_width(LocalUnwindImportSlots.size()) +
+      (JumpRuntime ? 2 * std::bit_width(JumpRuntime->ImportSlots.size()) : 0);
+  const auto IsTracked = [&](va_t Slot) {
+    return charge(LookupWork) &&
+           ((JumpRuntime && JumpRuntime->ImportSlots.count(Slot)) ||
+            LocalUnwindImportSlots.count(Slot));
+  };
+  if (Stack.Indirect)
+    return IsTracked(Stack.Target);
+  return llvm::all_of(Stack.RequiredImports, IsTracked);
+}
 
 bool RegistrationStateSolver::initializeContracts() {
   if (CxxCalls) {
