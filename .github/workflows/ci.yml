@@ -13,11 +13,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: leaf-candidate
-          revision: 1d0008eac06f2390b54a6e4aeaf0e10403336d2c
+        - label: bindings-candidate
+          revision: 3e6e75415c9498b606b64dae2c8ae9c8448a66a3
           targets: NeverDRegistrationStateTests NeverDSEHRuntimeMemoryTests NeverDRegistrationCalleeStackTests
-        - label: leaf-with-dev
-          revision: eb88124a3ea0af00a8b4e9ff56fcaa27d879d3d4
+        - label: bindings-with-dev
+          revision: ea00b241bf8118f26c3ed93b6a6b3300daf26ddc
           targets: NeverDRegistrationStateTests NeverDSEHRuntimeMemoryTests NeverDRegistrationCalleeStackTests
     env:
       SCCACHE_GHA_ENABLED: 'true'
