@@ -25,10 +25,12 @@
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/COFF/PEProcessEntry.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
+#include "neverd/loader/RegistrationScopeGraph.h"
 #include "neverd/support/ISAEncoding.h"
 
 #include <deque>
@@ -82,6 +84,8 @@ class StartupWalk {
   bool CollectPrefix = false;
   bool FollowingReturns = false;
   std::optional<uint32_t> Wrapper;
+  const ExceptionFunction *ParentEH = nullptr;
+  va_t PersonalitySlot = InvalidVA;
   std::optional<StartupStdioPrefix> Prefix;
   std::map<va_t, StartupStdioOccurrence> Calls;
   Decoder Dec;
@@ -101,6 +105,51 @@ class StartupWalk {
 
   bool charge(size_t Amount) {
     return registration_abi::chargeCalleeWork(Work, Amount);
+  }
+
+  bool bindParent(va_t Call) {
+    const auto *EH = Image.ExceptionMetadata.findFunction(Call);
+    if (ParentEH)
+      return EH == ParentEH;
+    if (!EH || !EH->Registration || EH->Cxx ||
+        EH->Personality != ExceptionPersonality::ExceptHandler3 ||
+        EH->Encoding != ExceptionEncoding::X86ScopeTableEH3 ||
+        EH->Registration->RealignedFrame ||
+        EH->Registration->RegistrationOffset != -16 ||
+        EH->Registration->TryLevelOffset != -4)
+      return false;
+    auto Runtime = coff_loader::getCheckedX86SEHRuntimeCode(Image, *EH, Work);
+    // The EH3 dispatcher does not read a table row at the outside level.
+    // The installed table pointer and the numeric frame level are checked
+    // here. A search that follows a row must authenticate its storage.
+    if (!Runtime || Runtime->IATVA > UINT32_MAX - 3 ||
+        !charge(EH->Registration->Scopes.size()) ||
+        !hasValidRegistrationScopeGraph(*EH->Registration, false))
+      return false;
+    ParentEH = EH;
+    PersonalitySlot = Runtime->IATVA;
+    return true;
+  }
+
+  std::optional<int32_t> parentLevel(const StartupState &State) {
+    if (!ParentEH || !State.ParentBP || *State.ParentBP < INT32_MIN + 16 ||
+        !charge(5))
+      return std::nullopt;
+    const auto &Chain = *ParentEH->Registration;
+    const auto BP = *State.ParentBP;
+    const auto Written = State.Data.lower_bound(uint32_t(PersonalitySlot));
+    if ((Written != State.Data.end() && Written->first < PersonalitySlot + 4) ||
+        State.Chain != FrameValue::frame(BP + *Chain.RegistrationOffset) ||
+        State.Frame.load(BP - 12, 4) !=
+            FrameValue::imageAddress(Chain.HandlerVA) ||
+        State.Frame.load(BP - 8, 4) !=
+            FrameValue::imageAddress(Chain.ScopeTableVA))
+      return std::nullopt;
+    const auto Level = State.Frame.load(BP + *Chain.TryLevelOffset, 4).Constant;
+    if (!Level || !isValidRegistrationScopeLevel(int32_t(*Level),
+                                                 Chain.Scopes.size(), false))
+      return std::nullopt;
+    return int32_t(*Level);
   }
 
   size_t stateWork(const StartupState &State) const {
@@ -440,6 +489,11 @@ class StartupWalk {
           Arg(4) != FrameValue::constant(0) ||
           Arg(5) != FrameValue::frame(*State.PrintStack + 4))
         return false;
+      // A formatter fault can enter the installed SEH frame before either
+      // wrapper returns. An active local filter can change application memory
+      // and resume the formatter. Such a return needs that filter's effects.
+      if (parentLevel(State) != registrationOutsideTryLevel(false))
+        return false;
       // Narrow ASCII literals have no conversions, destination arguments or
       // locale-dependent multibyte sequences. The startup prefix admits only
       // calls with known CRT ownership. In particular it cannot install a FILE
@@ -640,6 +694,8 @@ class StartupWalk {
             return false;
         }
         if (!FollowingReturns) {
+          if (!bindParent(PC))
+            return false;
           Wrapper = uint32_t(Last.Inputs[0].Offset);
           State.ParentBP = BP;
           State.ParentDepth = State.Returns.size();
@@ -666,7 +722,11 @@ class StartupWalk {
         for (int I = 1; I <= 3; ++I)
           if (State.Frame.load(*EntrySP + I * 4, 4) != FrameValue::constant(0))
             return false;
-        Prefix = StartupStdioPrefix{PC, *ReturningSlot, *Status.Constant, {}};
+        const auto Level = parentLevel(State);
+        if (Prefix && Prefix->RaiseLevel != Level)
+          return false;
+        Prefix =
+            StartupStdioPrefix{PC, *ReturningSlot, *Status.Constant, {}, Level};
         return true;
       }
       PC = Next;

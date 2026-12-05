@@ -51,6 +51,8 @@ struct StartupStdioPrefix {
   va_t Slot;
   uint32_t Code;
   std::map<va_t, StartupStdioOccurrence> Calls;
+  /// Active EH3 scope when the exception reaches the physical import.
+  std::optional<int32_t> RaiseLevel;
 };
 
 std::optional<StartupStdioStorage>

@@ -164,6 +164,7 @@ TEST(RegistrationStdioFrame, CapturesTheFirstFormatFromTheLiveParent) {
   EXPECT_EQ(Proof.StdioPrefix->Raise, 0x4016f0u);
   EXPECT_EQ(Proof.StdioPrefix->Slot, 0x408000u);
   EXPECT_EQ(Proof.StdioPrefix->Code, 0xc0000095u);
+  EXPECT_EQ(Proof.StdioPrefix->RaiseLevel, 2);
   ASSERT_EQ(Proof.StdioPrefix->Calls.size(), 6u);
   EXPECT_EQ(Proof.StdioPrefix->Calls.at(0x4015e1).Arguments, *Second->second);
   EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
@@ -358,6 +359,31 @@ TEST(RegistrationStdioFrame,
     }
     EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
   }
+}
+
+TEST(RegistrationStdioFrame, ActiveParentScopeRequiresItsFilterAtTheFormatter) {
+  COFFLoader Loader;
+  Loader.restrictFunctions({0x401580});
+  auto Original = llvm::MemoryBuffer::getFile(Path);
+  ASSERT_TRUE(bool(Original));
+  auto Loaded = Loader.load(Path);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  auto Bytes = (*Original)->getBuffer().str();
+  // The initial local assignment now activates the first except scope.
+  const auto Offset = Loaded->vaToFileOffset(0x4015ab);
+  ASSERT_EQ(uint8_t(Bytes.at(Offset)), 0xd4);
+  Bytes[Offset] = char(0xfc);
+  auto Image = Loader.loadBuffer({Bytes, Path});
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  const StdioInvocation Args{
+      {0x4045df, 0x4080f8, 0x40b558, {0x4080fc, 1}}, 0x40a000, -300};
+  size_t Work = 0;
+  const auto Storage =
+      readStdioStorageAtFirstVisit(*Image, 0x4015b5, Args, Work);
+  ASSERT_TRUE(Storage);
+  EXPECT_EQ(Storage->Format, "Start of exception test\n");
+  EXPECT_FALSE(checkFirstStdioReturn(*Image, 0x4015b5, Args, 0x408000, Work));
+  EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
 }
 
 TEST(RegistrationOpaqueStack,
