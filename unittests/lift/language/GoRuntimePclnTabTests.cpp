@@ -12,11 +12,82 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 
+#include <array>
+#include <cstring>
+
 namespace {
 
 using namespace neverd;
 using namespace neverd::go_loader;
 using namespace neverd::go_eh_test;
+
+// A Go 1.20 pcHeader, one functab entry and its _func record, in the
+// target's byte order. A four-byte PC quantum and a pcsp table identify
+// the compiler's ARM code even when the ELF mapping symbols were stripped.
+std::vector<uint8_t> modernTable(unsigned Word, bool Little, uint8_t Flags = 0,
+                                 uint32_t End = 0x110) {
+  std::vector<uint8_t> Bytes(0xb0);
+  const auto put = [&](size_t At, unsigned Width, uint64_t Value) {
+    for (unsigned I = 0; I < Width; ++I)
+      Bytes[At + (Little ? I : Width - I - 1)] = Value >> (I * 8);
+  };
+  put(0, 4, 0xfffffff1);
+  Bytes[6] = 4;
+  Bytes[7] = Word;
+  size_t At = 8;
+  for (uint64_t Field :
+       std::array<uint64_t, 8>{1, 0, kTextVA, 0x48, 0x58, 0x58, 0x58, 0x68}) {
+    put(At, Word, Field);
+    At += Word;
+  }
+  std::memcpy(Bytes.data() + 0x48, "main.work", sizeof("main.work"));
+  put(0x68, 4, 0x100);
+  put(0x6c, 4, 0x10);
+  put(0x70, 4, End);
+  put(0x78, 4, 0x100);
+  put(0x78 + 16, 4, 1); // pcsp
+  Bytes[0x78 + 41] = Flags;
+  return Bytes;
+}
+
+TEST(GoPclnTab, PublishesOnlyMappedFunctionsWithoutAssumingARuntimeABI) {
+  for (Arch A : {Arch::PPC32, Arch::MIPS64EL, Arch::RISCV64D}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    GoTestImage T(A);
+    T.Img.Bits = A == Arch::PPC32 ? Bitness::Bits32 : Bitness::Bits64;
+    T.installPclnTab(modernTable(T.Img.getPointerSize(), archLittleEndian(A)));
+    parseGoExceptions(T.Img);
+    ASSERT_EQ(T.Img.Symbols.size(), 1u);
+    EXPECT_EQ(T.Img.Symbols[0].Name, "main.work");
+    EXPECT_EQ(T.Img.Symbols[0].Addr, kTextVA + 0x100);
+    EXPECT_EQ(T.Img.Symbols[0].Size, 0x10u);
+    EXPECT_FALSE(T.Img.ExceptionMetadata.GoModule.has_value());
+    GoTestImage Unmapped(A);
+    Unmapped.Img.Bits = T.Img.Bits;
+    Unmapped.installPclnTab(modernTable(T.Img.getPointerSize(),
+                                        archLittleEndian(A), 0, kTextSize + 4));
+    parseGoExceptions(Unmapped.Img);
+    EXPECT_TRUE(Unmapped.Img.Symbols.empty());
+  }
+}
+
+TEST(GoPclnTab, OnlyCompilerFramesSupplyMissingARMEntryMode) {
+  for (bool Assembly : {false, true}) {
+    GoTestImage T(Arch::ARM);
+    T.Img.Bits = Bitness::Bits32;
+    T.Img.ARMModeRequiresLocalEvidence = true;
+    T.installPclnTab(modernTable(4, true, Assembly ? 4 : 0));
+    parseGoExceptions(T.Img);
+    EXPECT_EQ(T.Img.ARMCodeModeEntries.count(kTextVA + 0x100), !Assembly);
+  }
+  GoTestImage Thumb(Arch::ARM);
+  Thumb.Img.Bits = Bitness::Bits32;
+  Thumb.Img.ARMCodeModeEntries.emplace(kTextVA + 0x100, InstructionMode::Thumb);
+  Thumb.installPclnTab(modernTable(4, true));
+  parseGoExceptions(Thumb.Img);
+  EXPECT_EQ(Thumb.Img.instructionModeAt(kTextVA + 0x100),
+            InstructionMode::Thumb);
+}
 
 //===----------------------------------------------------------------------===//
 // Go 1.2 layout

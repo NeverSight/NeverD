@@ -29,6 +29,8 @@
 #include <vector>
 
 namespace neverd {
+class InternalNoReturnIndex;
+
 namespace func_detect_detail {
 
 /// Internal unwind marker; the public controlled detector translates it to
@@ -143,8 +145,8 @@ void scanSegmentCallsMIPS(const BinaryImage &Img, Decoder &Dec,
 /// Phase-local AArch64 entry evidence, merged before admitting markers.
 struct AArch64EntryScan {
   std::vector<va_t> ConditionalTargets;
-  /// Candidate entry and the first byte after the preceding terminator.
-  std::vector<std::pair<va_t, va_t>> EntryCandidates;
+  /// Marker addresses from every executable scan range.
+  std::vector<va_t> EntryCandidates;
 };
 void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
                              va_t Start, va_t End, std::set<va_t> &Out,
@@ -156,7 +158,9 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
 /// places after that function, and no conditional branch from just before
 /// reaches it or those words, as one reaches the prologue shrink-wrapping
 /// moved past a frame-free early return.
-bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr);
+bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
+                                        const InternalNoReturnIndex &NoReturn,
+                                        va_t LastConditionalTarget = 0);
 
 void scanELFIntegerCalls(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,

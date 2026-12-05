@@ -24,6 +24,10 @@ inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
 
+/// Distinct exact leaf pages a session may prepare independently before
+/// amortizing image setup over a whole-program read.
+inline constexpr size_t kMaxIndependentViewFunctions = 16;
+
 /// Slots the index of a function's values starts with; a power of two. The
 /// index doubles as a function needs more.
 inline constexpr size_t kInitialValueIndexSlots = 1024;

@@ -170,7 +170,7 @@ std::optional<PcHeader> findPcHeader(const ImageReader &R,
     if (Limit < 8)
       continue;
     for (uint64_t Off = 0; Off + 8 <= Limit; Off += Step) {
-      if (!isKnownMagic(readLE<uint32_t>(Seg.Data.data() + Off)))
+      if (!isKnownMagic(R.readU32(Seg.Data.data() + Off)))
         continue;
       const va_t VA = Seg.VA + Off;
       if (!isPlausibleHeaderAt(R, Img, VA))

@@ -422,7 +422,7 @@ struct Session {
   /// The currently paged Low/Med/High view. Replaced when the stage or
   /// function changes, and invalidated with the pipeline or display names.
   std::shared_ptr<const IRFunctionView> IRView;
-  /// The fast route's text of every function, for the "fast" view. It reads
+  /// The fast route's paged pseudocode. It reads
   /// the image and the listed functions with their names alone: it is read
   /// again when those change (FastFunctionsView::Listed, imageChanged()),
   /// and outlives the pipeline and its selections.

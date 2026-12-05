@@ -220,6 +220,52 @@ TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
             std::string::npos);
 }
 
+TEST(FastDecompile, IndependentLeafHasTheWholeProgramsTextAndInstructionMap) {
+  const auto Image = fixtureImage();
+  const auto Listed = fixtureFunctions();
+  fast::FastDecompileOutput Whole;
+  auto Error = fast::fastDecompileFunctions(Image, Listed, Whole);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  for (const auto &Function : Whole.Functions) {
+    auto Single =
+        fast::fastDecompileIndependentFunction(Image, Listed, Function.Entry);
+    ASSERT_TRUE(bool(Single)) << llvm::toString(Single.takeError());
+    if (Function.Entry == AddOne)
+      EXPECT_TRUE(Single->has_value());
+    if (Function.Entry == Caller || Function.Entry == Tail ||
+        Function.Entry == Die || Function.Entry == Unguarded)
+      EXPECT_FALSE(Single->has_value());
+    if (*Single) {
+      EXPECT_EQ((**Single).Text, Function.Text);
+      EXPECT_EQ((**Single).Lines, Function.Lines);
+      EXPECT_EQ((**Single).Instructions, Function.Instructions);
+    }
+  }
+}
+
+TEST(FastDecompile, OnlyVisibleLeavesCanKeepAnUntouchedScalarResultAlone) {
+  auto Image = fixtureImage();
+  const va_t Entry = 0x404000;
+  const uint8_t Return[] = {0xc3};
+  fasttest::mapBytes(Image, ".leaf", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Return), std::end(Return));
+  auto Listed = fixtureFunctions();
+  Listed.emplace_back(Entry, "identity");
+  auto Private = fast::fastDecompileIndependentFunction(Image, Listed, Entry);
+  ASSERT_TRUE(bool(Private)) << llvm::toString(Private.takeError());
+  EXPECT_FALSE(Private->has_value());
+  Image.Exports.push_back({"identity", 0, Entry, false});
+  auto Public = fast::fastDecompileIndependentFunction(Image, Listed, Entry);
+  ASSERT_TRUE(bool(Public)) << llvm::toString(Public.takeError());
+  ASSERT_TRUE(Public->has_value());
+  fast::FastDecompileOutput Whole;
+  auto Error = fast::fastDecompileFunctions(Image, Listed, Whole);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  EXPECT_EQ(Whole.Functions.back().Text, (**Public).Text);
+  EXPECT_EQ(Whole.Functions.back().Instructions, (**Public).Instructions);
+}
+
 TEST(FastDecompile, ReadsAJumpTableAsFarAsItsGuardAllows) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "classify");

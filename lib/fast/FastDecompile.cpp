@@ -1755,7 +1755,8 @@ llvm::Error run(const BinaryImage &Image,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
                 FastDecompileOutput *Apart,
                 std::optional<va_t> Only = std::nullopt,
-                const FastBytecodeOptions *Options = nullptr);
+                const FastBytecodeOptions *Options = nullptr,
+                bool IndependentOnly = false);
 
 } // namespace
 
@@ -1808,6 +1809,21 @@ llvm::Error neverd::fast::fastDecompileFunction(
   return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options);
 }
 
+llvm::Expected<std::optional<FastFunctionText>>
+neverd::fast::fastDecompileIndependentFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry) {
+  if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
+    return std::nullopt;
+  FastDecompileOutput Output;
+  if (llvm::Error Failure = run(Image, Functions, nullptr, nullptr, false,
+                                &Output, Entry, nullptr, true))
+    return std::move(Failure);
+  if (Output.Functions.empty())
+    return std::nullopt;
+  return std::move(Output.Functions.front());
+}
+
 llvm::Error
 neverd::fast::fastWalk(const BinaryImage &Image,
                        llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
@@ -1824,7 +1840,7 @@ llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
                 FastDecompileOutput *Apart, std::optional<va_t> Only,
-                const FastBytecodeOptions *Options) {
+                const FastBytecodeOptions *Options, bool IndependentOnly) {
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                    Why->c_str());
@@ -2068,6 +2084,7 @@ llvm::Error run(const BinaryImage &Image,
   for (size_t I = 0; I < Count; ++I)
     Todo[I] = I;
   std::vector<uint64_t> TodoWeight = Weight;
+  bool Independent = false;
   while (!Todo.empty()) {
     parallelForEachWeighted(
         TodoWeight,
@@ -2084,6 +2101,31 @@ llvm::Error run(const BinaryImage &Image,
               W.pairEvidence(Summaries[I]);
               W.resultEvidence(Summaries[I]);
               W.resultSources(Summaries[I]);
+              if (IndependentOnly) {
+                // A visible leaf or one with an explicit scalar result on every
+                // return cannot be inferred void from callers. Exclude
+                // possible pair results and check the original transfers too,
+                // before relying on the statements the evaluator retained.
+                const Summary &S = Summaries[I];
+                const bool Visible =
+                    Entries[I] == Image.Entry ||
+                    llvm::any_of(Image.Exports, [&](const Export &E) {
+                      return !E.StaticOnly && E.Addr == Entries[I];
+                    });
+                Independent =
+                    S.MayReturn &&
+                    (Visible || (S.ResultSet && !S.ResultUnset)) &&
+                    !S.HighSet && !S.CallsUnknown && S.Callees.empty() &&
+                    S.SlotCallees.empty() && S.Addresses.empty() &&
+                    !Names.Imports.count(Entries[I]) &&
+                    llvm::none_of(W.function().Instructions,
+                                  [](const ExploredInstruction &Insn) {
+                                    return Insn.Calls || Insn.LeavesFunction ||
+                                           Insn.FallsIntoEntry ||
+                                           Insn.Leaves ==
+                                               Transfer::IndirectJump;
+                                  });
+              }
             } else {
               Summaries[I] = Summary();
               Summaries[I].WalkFailed = W.walkFailed();
@@ -2101,6 +2143,8 @@ llvm::Error run(const BinaryImage &Image,
           }
         },
         fast::limits::kMinParallelFunctions);
+    if (IndependentOnly && !Independent)
+      return llvm::Error::success();
     std::vector<va_t> Found;
     for (size_t I : Todo)
       if (Summaries[I].Read &&

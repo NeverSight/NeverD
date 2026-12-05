@@ -2888,9 +2888,8 @@ void Engine::analyze() {
 }
 void Engine::prepareFunction(std::uint64_t address,
                              std::string_view representation) {
-  // The fast route reads every function in one run of its own when its
-  // view is first asked for: nothing of the function's analysis precedes
-  // it, and the summaries kept waiting for another view keep waiting.
+  // FAST owns its function facts. Preparing the full pipeline here would
+  // make even an independently rendered leaf wait for unrelated analysis.
   if (representation == "fast")
     return;
   // Kept renders do not answer this request.  A graph reads the function's
@@ -8676,8 +8675,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       // A client that applies what changed to the page it keeps asks for
       // that (page_delta).
       const bool deltas = etags && p.value("page_delta", false);
-      // The engine keeps the fast text of every function and pages it from
-      // there: no document of it is kept here.
+      // The SDK caches and pages FAST text.
       if (representation != "fast")
         if (auto named = namedViewPage(entry, representation, offset, limit,
                                        wholeDocumentLimit, options,

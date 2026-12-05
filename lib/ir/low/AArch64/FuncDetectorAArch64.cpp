@@ -21,6 +21,9 @@
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+
 #include <algorithm>
 #include <optional>
 
@@ -38,43 +41,34 @@ std::optional<uint32_t> wordAt(const BinaryImage &Img, va_t Addr) {
   return readLE<uint32_t>(Bytes);
 }
 
-std::optional<va_t>
-markedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
-                            InternalNoReturnIndex &NoReturn) {
+} // namespace
+
+bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
+                                        const InternalNoReturnIndex &NoReturn,
+                                        va_t LastConditionalTarget) {
   const auto Marker = wordAt(Img, Addr);
   if (!Marker || !isFunctionEntryMarkerWordAArch64(*Marker))
-    return std::nullopt;
-  // Calls provide a boundary only when the shared CFG proof establishes
-  // that they cannot resume at the marker.
-  std::optional<va_t> After;
+    return false;
+  // Any terminator after the last incoming branch suffices. Check the cheap
+  // instruction boundaries before proving that a preceding call cannot
+  // return. A previous prologue closes this marker's search window.
+  llvm::SmallVector<va_t, 4> Calls;
   for (va_t Before = Addr;
-       Before >= 4 &&
+       Before >= 4 && Before > LastConditionalTarget &&
        Addr - Before < 4 * limits::ir::kAArch64EntryFillerWords;) {
     Before -= 4;
     const auto Word = wordAt(Img, Before);
-    const va_t Callee =
-        Word ? AArch64Lifter::decodeBranchLinkTarget(*Word, Before) : InvalidVA;
-    const bool EndsCall = Callee != InvalidVA &&
-                          NoReturn.mayNeverReturn(Callee) &&
-                          NoReturn.neverReturns(Callee, 0);
-    if (!Word || isAArch64BlockEndWord(*Word) || EndsCall) {
-      After = Before + 4;
-      break;
-    }
+    if (!Word || isAArch64BlockEndWord(*Word))
+      return true;
     if (isFunctionEntryMarkerWordAArch64(*Word))
-      return std::nullopt;
+      break;
+    const va_t Callee = AArch64Lifter::decodeBranchLinkTarget(*Word, Before);
+    if (Callee != InvalidVA)
+      Calls.push_back(Callee);
   }
-  return After;
-}
-
-} // namespace
-
-/// fork 路径（runsIntoAArch64 等）需要 2 参的 bool 判定接口；上游的
-/// 判定核心在匿名命名空间的 3 参版里，需要一个 NoReturn 索引来确认
-/// 调用是否结束。此处构造一个无共享证明的轻量本地实例做委托。
-bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr) {
-  InternalNoReturnIndex NoReturn(Img, nullptr, nullptr, nullptr, nullptr);
-  return markedEntryAfterFunctionEnd(Img, Addr, NoReturn).has_value();
+  return llvm::any_of(Calls, [&](va_t Callee) {
+    return NoReturn.mayNeverReturn(Callee) && NoReturn.neverReturns(Callee, 0);
+  });
 }
 
 void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
@@ -84,7 +78,6 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
   va_t Cur = (Start + 3) & ~static_cast<va_t>(3);
   const uint8_t *Data = Seg->Data.data();
   const size_t DataSize = Seg->Data.size();
-  InternalNoReturnIndex NoReturn(Img, nullptr, nullptr, nullptr, nullptr);
   // A binary file's or a PE's executable bytes can hold constants, as a
   // kernel Image's one executable section holds its read-only data: a word
   // there that reads as BL names no function.  A page of them, read as
@@ -132,8 +125,7 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
         static_cast<uint64_t>(*Displacement) <= InvalidVA - Cur)
       Entries.ConditionalTargets.push_back(Cur + *Displacement);
     if (isFunctionEntryMarkerWordAArch64(Word))
-      if (const auto After = markedEntryAfterFunctionEnd(Img, Cur, NoReturn))
-        Entries.EntryCandidates.emplace_back(Cur, *After);
+      Entries.EntryCandidates.push_back(Cur);
     Cur += 4;
   }
 }

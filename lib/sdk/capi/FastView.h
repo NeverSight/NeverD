@@ -33,10 +33,12 @@ namespace sdk {
 
 struct Session;
 
-/// The fast route's text of every function a session lists, read in one
-/// run: the route reads the whole image before it writes any function.
+/// Cached pseudocode for the selected route and function inventory.
 struct FastFunctionsView {
+  /// Set for an explicitly local view. Its output can use fewer facts.
   std::optional<va_t> Only;
+  /// Every function in the requested scope has been read.
+  bool Complete = false;
   /// Session::FunctionListRevision it was last found current at. The
   /// revision also moves where nothing the route reads changes, such as a
   /// function's extent: the functions it was read for are then compared.
