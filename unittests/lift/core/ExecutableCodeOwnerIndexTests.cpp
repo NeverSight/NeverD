@@ -62,6 +62,8 @@ TEST(ExecutableCodeOwnerIndex, DenseAddressSetsMatchLiveMetadata) {
                     Image.hasFunctionSymbolAt(Addr, nullptr, false));
           EXPECT_EQ(Image.hasExecutableCodeOwnerAt(Addr, &Index),
                     Image.hasExecutableCodeOwnerAt(Addr));
+          EXPECT_EQ(Image.hasAuthenticatedFunctionEntryAt(Addr, &Index),
+                    Image.hasAuthenticatedFunctionEntryAt(Addr));
         }
       }
     }
