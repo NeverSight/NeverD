@@ -14,9 +14,9 @@
 
 #include "../FuncDetectorDetail.h"
 
+#include "neverd/decode/AArch64/AArch64FastClassify.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/low/InternalNoReturn.h"
-#include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -62,7 +62,7 @@ bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
       return true;
     if (isFunctionEntryMarkerWordAArch64(*Word))
       break;
-    const va_t Callee = AArch64Lifter::decodeBranchLinkTarget(*Word, Before);
+    const va_t Callee = a64fast::directCallTarget(*Word, Before);
     if (Callee != InvalidVA)
       Calls.push_back(Callee);
   }
@@ -103,30 +103,32 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
     return DataPage;
   };
 
-  while (Cur <= End && End - Cur >= 4) {
+  for (; Cur <= End && End - Cur >= 4; Cur += 4) {
     func_detect_detail::checkCancellation(Control);
     size_t Off = static_cast<size_t>(Cur - Seg->VA);
     if (Off + 4 > DataSize)
       break;
-    if (!Img.hasExecutableCodeOwnerRange(Cur, 4)) {
-      Cur += 4;
-      continue;
-    }
     const uint32_t Word = readLE<uint32_t>(Data + Off);
-    va_t Tgt = AArch64Lifter::decodeBranchLinkTarget(Word, Cur);
+    const va_t Tgt = a64fast::directCallTarget(Word, Cur);
+    const auto Displacement = branch::a64ConditionalBranchDisplacement(Word);
+    const bool Forward =
+        Displacement && *Displacement > 0 &&
+        static_cast<uint64_t>(*Displacement) <= InvalidVA - Cur;
+    const bool Marker = isFunctionEntryMarkerWordAArch64(Word);
+    // Only these words contribute entry evidence. Check the ownership of
+    // every contributing instruction, including all four bytes of a marker.
+    if ((Tgt == InvalidVA && !Forward && !Marker) ||
+        !Img.hasExecutableCodeOwnerRange(Cur, 4))
+      continue;
     if (Tgt != InvalidVA && Img.hasExecutableCodeOwnerAt(Tgt) &&
         !(MayHoldData && InDataPage(Cur)))
       Out.insert(Tgt);
     // Targets from every scan chunk participate before any marker is
     // admitted, including branches into filler before a distant prologue.
-    if (const auto Displacement =
-            branch::a64ConditionalBranchDisplacement(Word);
-        Displacement && *Displacement > 0 &&
-        static_cast<uint64_t>(*Displacement) <= InvalidVA - Cur)
+    if (Forward)
       Entries.ConditionalTargets.push_back(Cur + *Displacement);
-    if (isFunctionEntryMarkerWordAArch64(Word))
+    if (Marker)
       Entries.EntryCandidates.push_back(Cur);
-    Cur += 4;
   }
 }
 

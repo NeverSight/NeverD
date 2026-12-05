@@ -29,6 +29,7 @@
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/MachO/FunctionBody.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 #include "neverd/support/Parallel.h"
 #include "neverd/support/ProloguePatterns.h"
 
@@ -1542,6 +1543,7 @@ void FuncDetector::scanCallTargets(
   };
   std::vector<PieceJob> PieceJobs;
   std::vector<SplitRange> SplitRanges;
+  std::map<const Segment *, std::vector<std::pair<va_t, va_t>>> A64Ranges;
 
   const unsigned ThreadsN = workerThreadCount();
   constexpr size_t MinChunk = limits::kMinFuncScanChunk;
@@ -1580,18 +1582,14 @@ void FuncDetector::scanCallTargets(
       Chunks.push_back({Seg, Start, Start + ScanLen});
       return;
     }
-    const va_t End = Start + ScanLen;
-    const va_t AlignedStart = (Start + 3) & ~static_cast<va_t>(3);
-    if (AlignedStart >= End)
-      return;
-    const size_t AlignedLen = static_cast<size_t>(End - AlignedStart);
-    size_t ChunkSz = std::max(MinChunk, AlignedLen / ThreadsN);
-    ChunkSz = (ChunkSz + 3) & ~static_cast<size_t>(3);
-    for (size_t Off = 0; Off < AlignedLen; Off += ChunkSz) {
-      func_detect_detail::checkCancellation(Cancellation);
-      const size_t CEnd = std::min(Off + ChunkSz, AlignedLen);
-      Chunks.push_back({Seg, AlignedStart + Off, AlignedStart + CEnd});
-    }
+    // Only complete aligned instructions belong to this scan range. Two
+    // adjacent partial words must not create evidence when ranges are joined.
+    const va_t Lo = llvm::alignTo(Start, branch::A64InstructionBytes);
+    const va_t Hi =
+        llvm::alignDown(Start + ScanLen, branch::A64InstructionBytes);
+    if (Lo >= Start && Lo < Hi)
+      A64Ranges[Seg].emplace_back(Lo, Hi);
+    func_detect_detail::checkCancellation(Cancellation);
   };
 
   // Scan exact instruction sections when a mapping has section metadata.
@@ -1625,6 +1623,28 @@ void FuncDetector::scanCallTargets(
       } else
         AddRange(&Seg, Seg.VA, Seg.Data.size());
     }
+
+  // Sections, unwind records and sized symbols often cover the same words.
+  // Each AArch64 word yields the same evidence wherever the scan starts.
+  for (auto &[Seg, Ranges] : A64Ranges) {
+    llvm::sort(Ranges);
+    for (size_t I = 0; I < Ranges.size();) {
+      auto [Start, End] = Ranges[I++];
+      while (I < Ranges.size() && Ranges[I].first <= End) {
+        End = std::max(End, Ranges[I++].second);
+        func_detect_detail::checkCancellation(Cancellation);
+      }
+      const size_t ChunkSize =
+          llvm::alignTo(std::max<size_t>(MinChunk, (End - Start) / ThreadsN),
+                        branch::A64InstructionBytes);
+      while (Start < End) {
+        const va_t Next = Start + std::min<va_t>(ChunkSize, End - Start);
+        Chunks.push_back({Seg, Start, Next});
+        Start = Next;
+        func_detect_detail::checkCancellation(Cancellation);
+      }
+    }
+  }
 
   // x86 uses decoded sizes and IDs. PowerPC and RISC-V classify control
   // from the instruction bytes at the physical boundaries the decoder found.
