@@ -22080,6 +22080,31 @@ Native Swift class virtual calls reuse the loader’s complete class-method ABI 
 
 CoreText `CTFontGetSize` and `CTFramesetterCreateWithAttributedString` use the existing compiler-derived C declaration catalog. All four macOS/iOS preprocessing profiles must agree, and the exact CoreText provider must export the symbol. Both take one opaque pointer; the former returns an eight-byte floating value and the latter an opaque pointer. Binding and publication recheck the complete architecture-specific ABI and import identity; these declarations add no memory, lifetime or noescape effects.
 
+## arm64 Linux alternatives
+
+A linked arm64 Linux alternatives record gives the patch site and replacement
+as separate signed field-relative displacements. The loader indexes direct
+branches that switch between B and NOP. For raw and EFI boot Images, the
+loader reads the kallsyms layout with base-relative offsets before the
+one-byte-length compressed names to recover linker bounds and cache routine
+names. At a patch site it also looks up the enclosing text symbol and any
+exact branch-target symbol. An entry marker at that symbol keeps a named
+fallback in its own function, including the software CRC implementations.
+The CFG and the SDK instruction-flow summary consume the same indexed edge
+before following its target or fallthrough. The call tree also follows a
+one-word BTI landing pad into an adjacent declared kernel routine. Both C routes emit the capability selector as a Linux
+alternative so reassembly for arm64 Linux ELF retains the default and patched
+paths. An in-place binary rewrite of such a function requires relocating its
+linked alternatives table. The patch writer reports this at admission.
+
+The source ABI for a named data-cache routine binds its parameters and void
+result, including at a tail call into a shared implementation. The Linux CRC
+dispatchers and software fallbacks take a 32-bit checksum, a byte pointer
+and a full-width length, and return a 32-bit checksum. Both C routes use
+those declarations at the caller and callee. Ordinary arithmetic returns
+use the existing return analysis. See the
+[Linux alternatives skill](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md).
+
 ## macOS HVF backend
 
 Hypervisor.framework supplies the `hvf` native transport. `auto` selects it for

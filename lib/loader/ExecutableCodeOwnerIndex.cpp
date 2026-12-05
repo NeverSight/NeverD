@@ -18,21 +18,34 @@
 namespace neverd {
 namespace {
 
+template <typename Iterator> void sortIfNeeded(Iterator Begin, Iterator End) {
+  if (!std::is_sorted(Begin, End))
+    std::sort(Begin, End);
+}
+
 void sortUnique(std::vector<va_t> &Addresses) {
-  std::sort(Addresses.begin(), Addresses.end());
+  sortIfNeeded(Addresses.begin(), Addresses.end());
   Addresses.erase(std::unique(Addresses.begin(), Addresses.end()),
                   Addresses.end());
 }
 
-void mergeRanges(std::vector<std::pair<va_t, va_t>> &Ranges) {
-  Ranges.erase(std::remove_if(Ranges.begin(), Ranges.end(),
-                              [](const auto &Range) {
-                                return Range.first >= Range.second;
-                              }),
-               Ranges.end());
-  std::sort(Ranges.begin(), Ranges.end());
+// Loaders often give sorted unwind ranges and sorted symbol ranges. Restore
+// their separate order only as needed before merging the two sources.
+void sortMetadataRanges(std::vector<std::pair<va_t, va_t>> &Ranges,
+                        size_t KnownCount) {
+  const auto Middle = Ranges.begin() + KnownCount;
+  sortIfNeeded(Ranges.begin(), Middle);
+  sortIfNeeded(Middle, Ranges.end());
+  if (Middle != Ranges.begin() && Middle != Ranges.end() &&
+      *Middle < *std::prev(Middle))
+    std::inplace_merge(Ranges.begin(), Middle, Ranges.end());
+}
+
+void mergeSortedRanges(std::vector<std::pair<va_t, va_t>> &Ranges) {
   size_t Count = 0;
   for (const auto Range : Ranges) {
+    if (Range.first >= Range.second)
+      continue;
     if (Count != 0 && Range.first <= Ranges[Count - 1].second) {
       Ranges[Count - 1].second =
           std::max(Ranges[Count - 1].second, Range.second);
@@ -51,15 +64,20 @@ bool contains(const std::vector<std::pair<va_t, va_t>> &Ranges, va_t Addr) {
 }
 
 template <typename Visitor>
-void visitFunctionMetadataRanges(const BinaryImage &Image, Visitor Visit) {
+size_t visitFunctionMetadataRanges(const BinaryImage &Image, Visitor Visit) {
   // InvalidVA means there is no finite ownership end, even if a sized symbol
   // reaches that address without overflowing.
-  for (const auto &[Start, End] : Image.KnownCodeRanges)
-    if (End > Start && End != InvalidVA)
-      Visit(Start, End);
+  size_t KnownCount = 0;
+  for (const auto &[Start, End] : Image.KnownCodeRanges) {
+    if (End <= Start || End == InvalidVA)
+      continue;
+    Visit(Start, End);
+    ++KnownCount;
+  }
   for (const Symbol &Sym : Image.Symbols)
     if (Sym.IsFunc && Sym.Size != 0 && Sym.Size < InvalidVA - Sym.Addr)
       Visit(Sym.Addr, Sym.Addr + Sym.Size);
+  return KnownCount;
 }
 
 template <typename Visitor>
@@ -134,12 +152,15 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
   sortUnique(ImportStubs);
   sortUnique(FunctionStarts);
   sortUnique(NonGuessedFunctionStarts);
-  mergeRanges(ImportRanges);
-  mergeRanges(CodeRanges);
-  visitFunctionMetadataRanges(Image, [&](va_t Start, va_t End) {
-    FunctionMetadataEnds.emplace_back(Start, End);
-  });
-  std::sort(FunctionMetadataEnds.begin(), FunctionMetadataEnds.end());
+  sortIfNeeded(ImportRanges.begin(), ImportRanges.end());
+  mergeSortedRanges(ImportRanges);
+  sortMetadataRanges(CodeRanges, Image.KnownCodeRanges.size());
+  mergeSortedRanges(CodeRanges);
+  const size_t KnownCount =
+      visitFunctionMetadataRanges(Image, [&](va_t Start, va_t End) {
+        FunctionMetadataEnds.emplace_back(Start, End);
+      });
+  sortMetadataRanges(FunctionMetadataEnds, KnownCount);
   FunctionMetadataEnds.erase(std::unique(FunctionMetadataEnds.begin(),
                                          FunctionMetadataEnds.end(),
                                          [](const auto &A, const auto &B) {

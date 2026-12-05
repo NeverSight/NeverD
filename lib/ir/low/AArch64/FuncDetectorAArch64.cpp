@@ -122,7 +122,8 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
          !Img.hasExecutableCodeOwnerRange(Cur, 4)))
       continue;
     if (Tgt != InvalidVA && !Entries.DirectTargets.contains(Tgt) &&
-        Img.hasExecutableCodeOwnerAt(Tgt) && !(MayHoldData && InDataPage(Cur)))
+        (Ownership.contains(Tgt, 1) || Img.hasExecutableCodeOwnerAt(Tgt)) &&
+        !(MayHoldData && InDataPage(Cur)))
       Entries.DirectTargets.insert(Tgt);
     // Targets from every scan chunk participate before any marker is
     // admitted, including branches into filler before a distant prologue.

@@ -197,11 +197,11 @@ public:
   Worker(const BinaryImage &Image, llvm::ArrayRef<va_t> Entries,
          const ExecutableCodeOwnerIndex &Owners,
          const libc::NoReturnTargetIndex &NoReturn,
-         const RegisterModel &Registers, const ImageNames &Names,
-         const llvm::DenseSet<va_t> &NeverReturns,
+         const ReadOnlyBytesIndex &Fixups, const RegisterModel &Registers,
+         const ImageNames &Names, const llvm::DenseSet<va_t> &NeverReturns,
          size_t *InstructionBudget = nullptr)
-      : Image(Image), Reads(Image, /*AnyFormat=*/true), Entries(Entries),
-        Registers(Registers), Names(Names), NeverReturns(NeverReturns),
+      : Image(Image), Reads(Fixups), Entries(Entries), Registers(Registers),
+        Names(Names), NeverReturns(NeverReturns),
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values),
         Printer(Image, Registers, Values, Names) {
@@ -313,8 +313,7 @@ public:
 
 private:
   const BinaryImage &Image;
-  /// The relocations of the image by address, for the loader's reads of its
-  /// immutable bytes on this worker's thread, as a jump table's are.
+  /// Use the analysis's fixup records for immutable reads on this thread.
   ReadOnlyBytesScope Reads;
   llvm::ArrayRef<va_t> Entries;
   const RegisterModel &Registers;
@@ -2000,6 +1999,7 @@ llvm::Error run(const BinaryImage &Image,
   const auto &Listed = Prepared->Listed;
   const auto &Owners = Prepared->Owners;
   const auto &NoReturn = Prepared->NoReturn;
+  const ReadOnlyBytesIndex Fixups(Image);
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
     if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
@@ -2212,7 +2212,7 @@ llvm::Error run(const BinaryImage &Image,
     Names.ImportReads = &Dependencies.Functions;
     Follow(*Only, true);
     llvm::DenseSet<va_t> NoInferredReturns;
-    Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
+    Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
              NoInferredReturns, Budget);
     for (size_t I = 0; I < Selected.size(); ++I) {
       Summary S;
@@ -2276,7 +2276,7 @@ llvm::Error run(const BinaryImage &Image,
     parallelForEachWeighted(
         TodoWeight,
         [&](auto Claim, size_t Total) {
-          Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
+          Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
                    NeverReturns, Budget);
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
             const size_t I = Todo[Slot];
@@ -3016,7 +3016,7 @@ llvm::Error run(const BinaryImage &Image,
     parallelForEachWeighted(
         TodoWeight,
         [&](auto Claim, size_t Total) {
-          Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
+          Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
                    NeverReturns, Budget);
           size_t Left = 0;
           uint64_t Insns = 0, Ops = 0, Seen = 0;

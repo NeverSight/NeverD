@@ -23,6 +23,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <future>
+#include <latch>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -183,6 +185,19 @@ TEST(ImmutableImageScalar, AnyFormatScopeAnswersAsTheOrdinaryScan) {
     ReadOnlyBytesScope Scope(Image, /*AnyFormat=*/true);
     EXPECT_EQ(Answers(), Plain);
   }
+  const ReadOnlyBytesIndex Prepared(Image);
+  std::latch Start(1);
+  auto OtherThread = std::async(std::launch::async, [&] {
+    Start.wait();
+    ReadOnlyBytesScope Scope(Prepared);
+    return Answers();
+  });
+  Start.count_down();
+  {
+    ReadOnlyBytesScope Scope(Prepared);
+    EXPECT_EQ(Answers(), Plain);
+  }
+  EXPECT_EQ(OtherThread.get(), Plain);
   const auto At = [&](va_t Address) { return Plain[Address - (ReadVA - 9)]; };
   EXPECT_TRUE(At(ReadVA - 9));
   EXPECT_FALSE(At(ReadVA - 8));
@@ -738,7 +753,8 @@ TEST(ImmutablePE32Code, ScopedInstructionIndexesRetainConstructionCharges) {
     IndexedPE32CodeBytes Index(Image, Required, 10000);
     ASSERT_TRUE(Index.read(ReadVA, 6, {OperandVA}));
   }
-  ReadOnlyBytesScope Scope(Image);
+  const ReadOnlyBytesIndex Prepared(Image);
+  ReadOnlyBytesScope Scope(Prepared);
   for (size_t Limit :
        {size_t{0}, size_t{1}, Required - 1, Required, Required}) {
     size_t Work = 0;

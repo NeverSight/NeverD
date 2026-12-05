@@ -19,6 +19,7 @@
 #include "PEHeaderMapping.h"
 
 #include "neverd/Limits.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/COFFDelphiEH.h"
 #include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
@@ -1217,6 +1218,8 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   coff_loader::recordSymbolTableDataInCode(Img);
   coff_loader::recordRelocatedPointerRunsInCode(Img);
   coff_loader::recordIndexedTableBasesInCode(Img);
+  readAArch64LinuxKernelMetadata(
+      Img, llvm::arrayRefFromStringRef(Buffer.getBuffer()));
   runPostLoadDiscovery(
       Img,
       "coff: loaded " +

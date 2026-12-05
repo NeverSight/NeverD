@@ -146,6 +146,9 @@ private:
   /// A Mach-O image's function starts, sorted: it states no function's
   /// size, so the next start ends a screened range (screenedEnd).
   std::vector<va_t> MachOFunctionStarts;
+  /// All proof builders share the stated entries of this unchanged image.
+  mutable std::once_flag MachineOutlinedEntriesReady;
+  mutable std::vector<std::pair<va_t, uint64_t>> MachineOutlinedEntries;
   mutable std::mutex Mutex;
   mutable std::map<std::pair<va_t, unsigned>, bool> Proofs;
   mutable std::map<va_t, bool> Screens;

@@ -52,6 +52,30 @@ class Reader {
     return I == Sections.begin() ? nullptr : &*std::prev(I);
   }
 
+  /// One original file-backed mapping, starting at the requested RVA.
+  llvm::ArrayRef<uint8_t> mappedBytes(uint64_t RVA) const {
+    if (RVA < Headers)
+      return File.slice(RVA, Headers - RVA);
+    const Section *S = sectionAtOrBefore(RVA);
+    if (!S || !S->coversFileRange(RVA, 1))
+      return {};
+    const uint64_t Delta = RVA - S->RVA;
+    return File.slice(S->Offset + Delta,
+                      std::min(S->ContentSize, S->FileSize) - Delta);
+  }
+
+  llvm::Error recordRead(uint64_t RVA, uint64_t Size) {
+    if (auto E = charge(Size))
+      return E;
+    if (!Metadata.empty() && RVA >= Metadata.back().RVA &&
+        RVA <= Metadata.back().RVA + Metadata.back().Size)
+      Metadata.back().Size =
+          std::max(Metadata.back().Size, RVA + Size - Metadata.back().RVA);
+    else
+      Metadata.push_back({RVA, Size});
+    return llvm::Error::success();
+  }
+
   template <class T> llvm::Expected<T> fileRecord(uint64_t Offset) {
     if (Offset > File.size() || sizeof(T) > File.size() - Offset)
       return invalid(text::Header);
@@ -187,37 +211,41 @@ public:
     return llvm::Error::success();
   }
   llvm::Expected<llvm::ArrayRef<uint8_t>> read(uint64_t RVA, uint64_t Size) {
-    if (!Size || RVA >= ImageSize || Size > ImageSize - RVA)
+    const auto Data = mappedBytes(RVA);
+    if (!Size || Size > Data.size())
       return invalid(text::Mapping);
-    uint64_t Offset = RVA;
-    if (RVA >= Headers || Size > Headers - RVA) {
-      const Section *S = sectionAtOrBefore(RVA);
-      if (!S || !S->coversFileRange(RVA, Size))
-        return invalid(text::Mapping);
-      Offset = S->Offset + (RVA - S->RVA);
-    }
-    if (auto E = charge(Size))
+    if (auto E = recordRead(RVA, Size))
       return std::move(E);
-    if (!Metadata.empty() && RVA >= Metadata.back().RVA &&
-        RVA <= Metadata.back().RVA + Metadata.back().Size)
-      Metadata.back().Size =
-          std::max(Metadata.back().Size, RVA + Size - Metadata.back().RVA);
-    else
-      Metadata.push_back({RVA, Size});
-    return File.slice(Offset, Size);
+    return Data.take_front(Size);
   }
+
   llvm::Expected<std::string> string(uint64_t RVA, uint64_t End) {
+    if (RVA >= End)
+      return invalid(text::Name);
+    uint64_t Remaining = std::min(Limits.StringBytes, End - RVA);
     std::string Result;
-    for (uint64_t I = 0; I < Limits.StringBytes && RVA + I < End; ++I) {
-      auto B = read(RVA + I, 1);
-      if (!B)
-        return B.takeError();
-      if (!B->front()) {
+    while (Remaining) {
+      const auto Data = mappedBytes(RVA);
+      if (Data.empty())
+        return invalid(text::Mapping);
+      const size_t Available =
+          std::min({uint64_t(Data.size()), Remaining, Limits.Bytes - Bytes});
+      if (!Available)
+        return invalid(text::Budget);
+      const llvm::StringRef Piece(reinterpret_cast<const char *>(Data.data()),
+                                  Available);
+      const size_t Length = std::min(Piece.find('\0'), Available);
+      const bool Terminated = Length < Available;
+      if (auto E = recordRead(RVA, Length + Terminated))
+        return std::move(E);
+      Result.append(Piece.data(), Length);
+      if (Terminated) {
         if (Result.empty())
           return invalid(text::Name);
         return Result;
       }
-      Result += static_cast<char>(B->front());
+      RVA += Length;
+      Remaining -= Length;
     }
     return invalid(text::Name);
   }

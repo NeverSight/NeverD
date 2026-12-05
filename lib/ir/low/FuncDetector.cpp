@@ -35,6 +35,7 @@
 #include "neverd/support/SortedSearch.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
@@ -150,6 +151,9 @@ bool hasBoundedSemanticTerminator(
   const Segment *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
+  const bool FixedAArch64Mode = Img.Arch == Arch::AArch64;
+  if (FixedAArch64Mode && !Dec.selectMode(Img, Addr))
+    return false;
 
   const bool PreviousDetail = Dec.detailEnabled();
   Dec.setDetail(true);
@@ -165,7 +169,7 @@ bool hasBoundedSemanticTerminator(
       if (Off >= Seg->Data.size())
         return false;
 
-      if (!Dec.selectMode(Img, Cur, PathMode))
+      if (!FixedAArch64Mode && !Dec.selectMode(Img, Cur, PathMode))
         return false;
       PathMode = Dec.currentMode();
       DecodedExecutionUnit Unit;
@@ -493,36 +497,32 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
         IndependentEntries.insert(Sym.Addr);
   }
 
+  // Symbols and unwind starts often arrive in address order. An insertion
+  // hint handles consecutive addresses, and the set identifies aliases.
+  auto Hint = Entries.end();
+  const auto InsertNamedEntry = [&](va_t Addr) {
+    const size_t PreviousSize = Entries.size();
+    Hint = std::next(Entries.insert(Hint, Addr));
+    return Entries.size() != PreviousSize;
+  };
   for (const auto &Sym : Img.Symbols) {
     func_detect_detail::checkCancellation(Cancellation);
-    if (!Sym.IsFunc || !IsEntryCandidate(Sym.Addr))
-      continue;
-    if (Sym.Addr == 0) {
-      if (!Img.hasExecutableCodeOwnerAt(0))
-        continue;
-    }
-    if (Entries.count(Sym.Addr))
-      continue;
-    if (SkipAddrs.count(Sym.Addr))
-      continue;
-    if (ExceptionThunks.count(Sym.Addr))
+    if (!Sym.IsFunc || !IsEntryCandidate(Sym.Addr) ||
+        SkipAddrs.count(Sym.Addr) || ExceptionThunks.count(Sym.Addr))
       continue;
     if (Sym.Origin == NameOrigin::Synthesized && RegistrationPointerRoles &&
         RegistrationPointerRoles->RuntimeOnlyPointerTargets.count(Sym.Addr))
       continue;
-    if (Img.hasExecutableCodeOwnerAt(Sym.Addr)) {
-      Entries.insert(Sym.Addr);
-      // As the function is listed: a name lower functions take is numbered.
-      Results.push_back({Sym.Addr, Img.functionListName(Sym.Addr, Sym.Name)});
-    }
+    // Structural admission already checked the executable owner.
+    if (InsertNamedEntry(Sym.Addr))
+      Results.emplace_back(Sym.Addr, Img.functionListName(Sym.Addr, Sym.Name));
   }
 
+  Hint = Entries.begin();
   for (va_t Addr : ExceptionEntries) {
     func_detect_detail::checkCancellation(Cancellation);
-    if (Entries.count(Addr) || SkipAddrs.count(Addr))
-      continue;
-    Entries.insert(Addr);
-    Results.push_back({Addr, Img.getFunctionNameAt(Addr)});
+    if (!SkipAddrs.count(Addr) && InsertNamedEntry(Addr))
+      Results.emplace_back(Addr, Img.getFunctionNameAt(Addr));
   }
 
   // A linked Mach-O nlist symbol has no size field, but adjacent function
@@ -759,9 +759,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   std::erase_if(Entries, [&](va_t Addr) {
     return !IsEntryCandidate(Addr) || InsideGoFunction(Addr);
   });
-  llvm::erase_if(Results, [&](const auto &R) {
-    return !IsEntryCandidate(R.first) || InsideGoFunction(R.first);
-  });
+  // The named sources submitted to Results already passed structural
+  // admission on this image. The Go ownership rule also applies to them.
+  llvm::erase_if(Results,
+                 [&](const auto &R) { return InsideGoFunction(R.first); });
 
   if (RegistrationPointerRoles)
     for (va_t Target : RegistrationPointerRoles->RuntimeOnlyPointerTargets)
@@ -1301,21 +1302,35 @@ bool FuncDetector::verifyFunctionDecode(
   if (!Img.isFunctionEntryCandidateAt(Addr))
     return false;
   constexpr int kMaxInsns = limits::kMaxVerifyInsns;
+  const bool FixedAArch64Mode = Img.Arch == Arch::AArch64;
   const auto *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
-  const auto Ownership = Img.Arch == Arch::AArch64
+  const auto Ownership = FixedAArch64Mode
                              ? func_detect_detail::codeIntervalAround(Img, Addr)
                              : func_detect_detail::CodeInterval{};
   // No AArch64 function begins with UDF: a word that reads as one is a zero
   // or small constant, or padding.
-  if (Img.Arch == Arch::AArch64)
+  if (FixedAArch64Mode) {
     if (const uint8_t *Bytes = Img.readVA(Addr, 4);
         Bytes && (readLE<uint32_t>(Bytes) & 0xFFFF0000) == 0)
       return false;
+    // AArch64 takes its instruction mode and decoder configuration from
+    // the image. Neither changes as this probe follows the function's edges.
+    if (!Dec.selectMode(Img, Addr))
+      return false;
+  }
 
   va_t Cur = Addr;
   std::optional<InstructionMode> PathMode = Img.instructionModeAt(Addr);
+  const bool HideText =
+      FixedAArch64Mode && !Dec.detailEnabled() && Dec.textEnabled();
+  if (HideText)
+    Dec.setText(false);
+  auto RestoreText = llvm::scope_exit([&] {
+    if (HideText)
+      Dec.setText(true);
+  });
   bool SawTerminator = false;
   for (int I = 0; I < kMaxInsns; ++I) {
     func_detect_detail::checkCancellation(Cancellation);
@@ -1328,7 +1343,7 @@ bool FuncDetector::verifyFunctionDecode(
     // is a function terminator.  The lightweight decode avoids lift-path
     // fixups; ARM callers nevertheless leave detail enabled because writes to
     // PC and POP/LDM register lists are operand-dependent.
-    if (!Dec.selectMode(Img, Cur, PathMode))
+    if (!FixedAArch64Mode && !Dec.selectMode(Img, Cur, PathMode))
       return false;
     PathMode = Dec.currentMode();
     DecodedExecutionUnit Unit;
@@ -1365,6 +1380,10 @@ bool FuncDetector::verifyFunctionDecode(
     }
     Cur += Sz;
   }
+  if (HideText) {
+    Dec.setText(true);
+    RestoreText.release();
+  }
   // A long body can return just beyond this linear prefix, or through a
   // conditional arm. Let the existing reachable probe establish a callable
   // exit before retaining that candidate. An exhausted or unsupported probe
@@ -1395,7 +1414,11 @@ bool FuncDetector::verifyFunctionDecode(
     constexpr size_t kCFGProbeBudget =
         static_cast<size_t>(limits::kMaxVerifyInsns) * 4;
     llvm::SmallVector<std::pair<va_t, std::optional<InstructionMode>>> Worklist;
-    std::map<va_t, InstructionMode> Explored;
+    // A separate tag keeps every virtual address distinct from the
+    // DenseMap empty and tombstone keys.
+    using AddressKey = std::pair<va_t, unsigned>;
+    llvm::SmallDenseMap<AddressKey, InstructionMode, limits::kMaxVerifyInsns>
+        Explored;
     std::vector<LowOp> Ops;
     Worklist.push_back({Addr, Img.instructionModeAt(Addr)});
 
@@ -1405,7 +1428,8 @@ bool FuncDetector::verifyFunctionDecode(
 
       while (true) {
         func_detect_detail::checkCancellation(Cancellation);
-        if (const auto Existing = Explored.find(Cur);
+        const AddressKey Key{Cur, 0};
+        if (const auto Existing = Explored.find(Key);
             Existing != Explored.end()) {
           if (Img.Arch == Arch::ARM &&
               Img.instructionModeAt(Cur, PathMode) != Existing->second)
@@ -1429,7 +1453,7 @@ bool FuncDetector::verifyFunctionDecode(
         if (Off >= PathSeg->Data.size())
           return false;
 
-        if (!Dec.selectMode(Img, Cur, PathMode))
+        if (!FixedAArch64Mode && !Dec.selectMode(Img, Cur, PathMode))
           return false;
         PathMode = Dec.currentMode();
         DecodedExecutionUnit Unit;
@@ -1446,7 +1470,7 @@ bool FuncDetector::verifyFunctionDecode(
              Img.instructionModeAt(Cur + Sz - 1, Dec.currentMode()) !=
                  Dec.currentMode()))
           return false;
-        Explored.emplace(Cur, Dec.currentMode());
+        Explored.try_emplace(Key, Dec.currentMode());
 
         Ops.clear();
         try {
@@ -1684,8 +1708,14 @@ void FuncDetector::scanCallTargets(
     const va_t Lo = llvm::alignTo(Start, branch::A64InstructionBytes);
     const va_t Hi =
         llvm::alignDown(Start + ScanLen, branch::A64InstructionBytes);
-    if (Lo >= Start && Lo < Hi)
-      A64Ranges[Seg].emplace_back(Lo, Hi);
+    if (Lo >= Start && Lo < Hi) {
+      auto &Ranges = A64Ranges[Seg];
+      // A segment's first range is usually its code section. A complete
+      // word already covered there needs no additional range in the merge.
+      if (Ranges.empty() || Lo < Ranges.front().first ||
+          Hi > Ranges.front().second)
+        Ranges.emplace_back(Lo, Hi);
+    }
     func_detect_detail::checkCancellation(Cancellation);
   };
 

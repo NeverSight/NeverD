@@ -40,6 +40,7 @@
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariadicArguments.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/safety/CountedWriteSemantics.h"
@@ -1005,10 +1006,15 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       llvm::consumeError(std::move(Error));
   };
 
+  const bool KernelDeclaration =
+      PreserveUnknownSourceValues && Img && Img->AArch64LinuxKernel &&
+      Op.Opcode == NdOp::CALL &&
+      Img->AArch64LinuxKernel->RoutineABIs.contains(CallAddr);
   const bool NativeValueCall =
       CI && CI->SourceCallHint &&
       CI->SourceCallHint->CallKind == SourceCallTypeHint::Kind::Native &&
-      ((TargetFormat == BinaryFormat::ELF && isMIPS(TargetArch) &&
+      (KernelDeclaration ||
+       (TargetFormat == BinaryFormat::ELF && isMIPS(TargetArch) &&
         CI->SourceCallHint->Signature.MIPSRecords) ||
        (TargetFormat == BinaryFormat::MachO && TargetArch == Arch::AArch64 &&
         (Authentication ||
@@ -1208,7 +1214,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       }
       Callable = Mod->getNamedValue(Name);
       if (!Callable) {
-        auto *DeclarationType = Hint.Signature.MIPSRecords
+        auto *DeclarationType = KernelDeclaration || Hint.Signature.MIPSRecords
                                     ? FT
                                     : llvm::FunctionType::get(I64Ty, true);
         unsigned Convention = llvm::CallingConv::C;
@@ -1221,6 +1227,11 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         auto *Declaration = llvm::Function::Create(
             DeclarationType, llvm::GlobalValue::ExternalLinkage, Name, Mod);
         Declaration->setCallingConv(Convention);
+        if (KernelDeclaration && !Analyst && DeclarationType == FT)
+          for (auto &Argument : Declaration->args())
+            if (Argument.getType()->isPointerTy())
+              writeLLVMSourcePointerParameter(
+                  Argument, Bindings[Argument.getArgNo()].Type);
         Callable = Declaration;
       }
       if (auto *Function = llvm::dyn_cast<llvm::Function>(Callable))

@@ -242,6 +242,34 @@ TEST_F(PEProgramExportsTest,
   EXPECT_FALSE(bool(Short));
   llvm::consumeError(Short.takeError());
 }
+TEST_F(PEProgramExportsTest, ExportNameCanSpanNonadjacentFileMappings) {
+  auto Normal = readPEProgramExports(File);
+  ASSERT_TRUE(bool(Normal)) << llvm::toString(Normal.takeError());
+
+  constexpr size_t Split = sizeof(ModuleName) / 2;
+  constexpr uint64_t NameRVA = HeaderBytes - Split;
+  const size_t RawOffset = File.size();
+  File.resize(RawOffset + SectionBytes);
+  put32(Sections + offsetof(coff_section, VirtualAddress), HeaderBytes);
+  put32(Sections + offsetof(coff_section, PointerToRawData), RawOffset);
+  std::memcpy(File.data() + NameRVA, ModuleName, Split);
+  text(RawOffset, llvm::StringRef(ModuleName).drop_front(Split));
+  exportField(offsetof(export_directory_table_entry, NameRVA), NameRVA);
+
+  PEExportLimits Limits{Normal->BytesRead, Normal->RecordsRead};
+  auto SplitName = readPEProgramExports(File, Limits);
+  ASSERT_TRUE(bool(SplitName)) << llvm::toString(SplitName.takeError());
+  EXPECT_EQ(SplitName->Module, ModuleName);
+  EXPECT_EQ(SplitName->BytesRead, Normal->BytesRead);
+  const auto Footprint =
+      std::find_if(SplitName->Metadata.begin(), SplitName->Metadata.end(),
+                   [&](const PEMetadataRange &R) { return R.RVA == NameRVA; });
+  ASSERT_NE(Footprint, SplitName->Metadata.end());
+  EXPECT_EQ(Footprint->Size, sizeof(ModuleName));
+
+  put32(Sections + offsetof(coff_section, VirtualAddress), HeaderBytes + 1);
+  rejects();
+}
 TEST_F(PEProgramExportsTest, RejectsEveryTruncatedHeaderAndSectionTable) {
   const auto Original = File;
   for (uint64_t Size = 0; Size < Sections + 2 * sizeof(coff_section); ++Size) {

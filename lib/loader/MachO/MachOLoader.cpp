@@ -30,6 +30,9 @@
 #include "neverd/loader/Rust/RustEH.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/FilePath.h"
+#include "neverd/support/Limits.h"
+#include "neverd/support/Parallel.h"
+#include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/MachO.h"
@@ -41,6 +44,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <future>
 #include <vector>
 
 #define DEBUG_TYPE "neverd-macho-loader"
@@ -184,6 +188,8 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
         "macho: big-endian not supported", llvm::inconvertibleErrorCode());
 
   BinaryImage Img;
+  const auto OriginalBytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
+  std::future<decltype(sha256(OriginalBytes))> PendingDigest;
   if (Cache) {
     Img.Format = BinaryFormat::MachO;
     Img.MachOSharedCache = std::move(Cache);
@@ -192,6 +198,15 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
     Img.MachOSharedCacheFileSHA256 =
         Img.MachOSharedCache->fileDigests(Progress);
     Img.InputFileSHA256 = Img.MachOSharedCacheFileSHA256.front();
+  } else if (!Progress.Stop &&
+             OriginalBytes.size() > limits::support::kLoadByteCheckpointBytes &&
+             workerThreadCount() > 1) {
+    Img.Format = BinaryFormat::MachO;
+    Progress.report("hash", 0, OriginalBytes.size());
+    // The selected object and the digest only read the borrowed input. The
+    // future joins before the buffer can expire, including on parse errors.
+    PendingDigest =
+        std::async([OriginalBytes] { return sha256(OriginalBytes); });
   } else {
     initializeImage(Buffer, Img, BinaryFormat::MachO, /*CopyRaw=*/false,
                     Progress);
@@ -682,6 +697,10 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
   rust_eh::parseRustExceptions(Img);
   Progress.check();
   objc_eh::parseObjCExceptions(Img);
+  if (PendingDigest.valid()) {
+    Img.InputFileSHA256 = PendingDigest.get();
+    Progress.report("hash", OriginalBytes.size(), OriginalBytes.size());
+  }
   Progress.report("parse", 1, 1);
   return Img;
 }

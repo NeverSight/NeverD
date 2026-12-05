@@ -20,6 +20,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -30,6 +31,10 @@ struct BinaryImage;
 /// synthesizes: `OUTLINED_FUNCTION_<n>`, `<round>_<n>` after a rerun, with
 /// a Mach-O object's reserved `_` in front (LinkerSyntax.def).
 bool isMachineOutlinedRoutineName(llvm::StringRef Name);
+
+/// Stated machine-outlined entries and their symbol sizes, in address order.
+std::vector<std::pair<va_t, uint64_t>>
+machineOutlinedRoutineEntries(const BinaryImage &Img);
 
 /// What a call to a machine-outlined routine does in its caller's place.
 /// The outliner moves an instruction sequence several functions repeat into

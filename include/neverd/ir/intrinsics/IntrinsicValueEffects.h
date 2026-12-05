@@ -74,6 +74,7 @@ constexpr bool intrinsicWritesOnlyItsOutput(Intrinsic Id) {
 #define NEVERD_RISCV_HPM(Id, ...) case Intrinsic::Id:
 #define NEVERD_RISCV_COUNTER(Id, ...) case Intrinsic::Id:
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
+  case Intrinsic::A64_LinuxAlternativeApplied:
   case Intrinsic::Mrs:
   case Intrinsic::ArmMrs:
   case Intrinsic::ArmMrc:

@@ -28,6 +28,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/low/AArch64ImmediateMemoryImage.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/ImportedMemoryCopy.h"
@@ -2988,6 +2989,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
         DecodeFailureAddresses.insert(Cur);
         break;
       }
+      if (Img.AArch64LinuxKernel && isLinuxAlternativeBranchOpcode(DI.Id))
+        liftLinuxAlternativeBranch(Img, Cur, Rec.Ops);
       classifyInsn(Rec);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteGetPcThunkCall(Img, Rec, Next);
