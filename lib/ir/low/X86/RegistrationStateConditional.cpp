@@ -335,6 +335,13 @@ bool RegistrationStateSolver::conditionalCall(
   };
   if (Op.NumInputs != 1 || !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 4)
     return Refuse();
+  if (!KnownCxx && Op.Opcode == NdOp::INDIR_CALL &&
+      !State.Frame.ImportBindingsIntact &&
+      (!State.JumpBindingsIntact ||
+       ((!JumpRuntime ||
+         !JumpRuntime->ImportSlots.contains(Op.Inputs[0].Offset)) &&
+        !LocalUnwindImportSlots.contains(Op.Inputs[0].Offset))))
+    return Refuse();
   if (KnownCxx) {
     const auto SP =
         State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride].Offset;

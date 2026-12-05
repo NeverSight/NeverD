@@ -26,6 +26,7 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <bit>
 
 namespace neverd::registration_state {
 
@@ -167,7 +168,8 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
                         const std::set<int32_t> *Initialized,
                         OriginalImageFrameProof *OriginalImage,
                         std::optional<uint32_t> CallerRelease = std::nullopt,
-                        bool *NeedsCompactBorrow = nullptr) {
+                        bool *NeedsCompactBorrow = nullptr,
+                        const std::set<va_t> *LiveRuntimeSlots = nullptr) {
   if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 || !Op.Inputs[0].isConst() ||
       Op.Inputs[0].Size != 4 || Op.Seq < 0 ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
@@ -198,6 +200,8 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
   // This invocation publishes nothing unless its complete body is proved.
   // A refused input or transfer cannot be repaired by another path.
   Inputs.StopOnRefusal = true;
+  Inputs.EntryImportsIntact = Inputs.EntryJumpBindingsIntact =
+      Parent.ImportBindingsIntact;
   Inputs.Work = Work;
   auto AccountWork = llvm::scope_exit([&] { Work = Inputs.Work; });
   llvm::SmallVector<int32_t, 2> DeferredArguments;
@@ -316,6 +320,25 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
     return std::nullopt;
   SEHPrivateCallProof PrivateCalls(Image, Function);
   auto Jumps = registrationJumpRuntime(Image, Function, PrivateCalls);
+  if (!Inputs.EntryImportsIntact && LiveRuntimeSlots) {
+    const size_t SlotLookupWork = 1 + std::bit_width(LiveRuntimeSlots->size());
+    if (!registration_abi::chargeCalleeWork(Inputs.Work,
+                                            Jumps.ImportSlots.size() +
+                                                LiveRuntimeSlots->size() + 1))
+      return std::nullopt;
+    Inputs.EntryJumpBindingsIntact =
+        !LiveRuntimeSlots->empty() &&
+        std::includes(LiveRuntimeSlots->begin(), LiveRuntimeSlots->end(),
+                      Jumps.ImportSlots.begin(), Jumps.ImportSlots.end());
+    for (const auto &Unwind : *Unwinds) {
+      if (!Inputs.EntryJumpBindingsIntact)
+        break;
+      if (!registration_abi::chargeCalleeWork(Inputs.Work, SlotLookupWork))
+        return std::nullopt;
+      if (Unwind.ImportSlot && !LiveRuntimeSlots->contains(Unwind.ImportSlot))
+        Inputs.EntryJumpBindingsIntact = false;
+    }
+  }
   const auto Cookies = getSEHCookieInputs(Image, *EH);
   const SEH4EntryCalls Shared(Image, Function);
   if (!registration_abi::chargeCalleeWork(Inputs.Work, Shared.WorkUsed))
@@ -445,11 +468,12 @@ std::optional<BoundCalleeEffect>
 proveBoundSEHCallee(const BinaryImage &Image, const LowOp &Op,
                     const FrameState &Parent, size_t &Work,
                     const std::map<int32_t, SEHJumpCapture> *Captures,
-                    const std::set<int32_t> *Initialized) {
+                    const std::set<int32_t> *Initialized,
+                    const std::set<va_t> *LiveRuntimeSlots) {
   bool NeedsCompactBorrow = false;
-  auto Effect = proveBoundSEHCalleeImpl(Image, Image, Op, Parent, Work,
-                                        Captures, Initialized, nullptr,
-                                        std::nullopt, &NeedsCompactBorrow);
+  auto Effect = proveBoundSEHCalleeImpl(
+      Image, Image, Op, Parent, Work, Captures, Initialized, nullptr,
+      std::nullopt, &NeedsCompactBorrow, LiveRuntimeSlots);
   if (Effect || !NeedsCompactBorrow)
     return Effect;
   // Retry only when the ordinary frame is missing a particular borrow that
@@ -459,7 +483,8 @@ proveBoundSEHCallee(const BinaryImage &Image, const LowOp &Op,
   if (!Release)
     return std::nullopt;
   return proveBoundSEHCalleeImpl(Image, Image, Op, Parent, Work, Captures,
-                                 Initialized, nullptr, Release);
+                                 Initialized, nullptr, Release, nullptr,
+                                 LiveRuntimeSlots);
 }
 
 namespace {
@@ -625,15 +650,16 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
                   kRegistrationConditionalCalleeMaxBoundCallCheckDepth;
   ++Depth;
   auto RestoreDepth = llvm::scope_exit([&] { --Depth; });
+  SEHPrivateCallProof PrivateCalls(Image, Function);
+  auto Jumps = registrationJumpRuntime(Image, Function, PrivateCalls);
   BoundCalleeProver Prove =
       [&](const LowOp &Op, const FrameState &State, size_t &Work,
           const std::map<int32_t, SEHJumpCapture> &Captures) {
         // General bound helpers still require complete value cells. The
         // runtime argument byte inventory supplies no helper-borrow authority.
-        return proveBoundSEHCallee(Image, Op, State, Work, &Captures);
+        return proveBoundSEHCallee(Image, Op, State, Work, &Captures, nullptr,
+                                   &Jumps.ImportSlots);
       };
-  SEHPrivateCallProof PrivateCalls(Image, Function);
-  auto Jumps = registrationJumpRuntime(Image, Function, PrivateCalls);
   if (ScopedProver && !Image.DataAddressRelocOperands.empty())
     Jumps.DataAddressReturn = [&](const LowOp &Op, size_t &Work) {
       return checkedRegistrationDataAddressReturn(Image, Function, Op, Work);
