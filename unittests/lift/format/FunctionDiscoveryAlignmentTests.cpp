@@ -1223,6 +1223,31 @@ TEST(FunctionDiscoveryAlignment, RawDataPointerCandidatesRemainGuesses) {
         }
 }
 
+TEST(FunctionDiscoveryAlignment, RelocationCanConfirmAnExistingPointerGuess) {
+  constexpr va_t Guess = 0x4000, Slot = 0x2000;
+  BinaryImage Img;
+  Img.Format = BinaryFormat::COFF;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  const uint8_t Ret[] = {0xc0, 0x03, 0x5f, 0xd6};
+  Img.Segments.push_back(executableSegment(0x1000, Ret));
+  Segment Data;
+  Data.VA = Slot;
+  Data.Size = sizeof(va_t);
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.resize(Data.Size);
+  writeLE<uint64_t>(Data.Data.data(), Guess);
+  Img.Segments.push_back(std::move(Data));
+  Img.Symbols.push_back(Symbol::makeFunc(Guess));
+  Img.Symbols.back().IsBoundaryGuess = true;
+  Img.CodePtrRelocSlots.insert(Slot);
+
+  scanDataFuncPointers(Img);
+
+  ASSERT_EQ(Img.Symbols.size(), 1u);
+  EXPECT_FALSE(Img.Symbols.front().IsBoundaryGuess);
+}
+
 TEST(FunctionDiscoveryAlignment, PointerDiscoveryPreservesIndexedOwnership) {
   BinaryImage Img;
   Img.Format = BinaryFormat::ELF;

@@ -666,7 +666,7 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
   // This scan only appends zero-sized symbols at already-owned addresses
   // and confirms boundary guesses. Neither changes the ownership predicate,
   // so its metadata index remains valid while Symbols grows.
-  const ExecutableCodeOwnerIndex CodeOwners(Img);
+  std::optional<ExecutableCodeOwnerIndex> CodeOwners;
   auto InExecSeg = [&](va_t Addr) -> const Segment * {
     const auto *S = Img.getSegmentFor(Addr);
     // Most read-only data values are not prologue addresses. Reject their
@@ -674,15 +674,26 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
     if (!S || !S->isExecutable() ||
         !checkPrologueAtOffset(*S, static_cast<size_t>(Addr - S->VA), Img.Arch))
       return nullptr;
-    return Img.hasExecutableCodeOwnerAt(Addr, &CodeOwners) ? S : nullptr;
+    if (Img.isCodeAddress(Addr))
+      return S;
+    // Exact instruction storage already answers the common case. The index
+    // handles targets owned by symbols, stubs or unwind ranges outside it.
+    if (!CodeOwners)
+      CodeOwners.emplace(Img);
+    return Img.hasExecutableCodeOwnerAt(Addr, &*CodeOwners) ? S : nullptr;
   };
 
   // A value is a code pointer only if it lies in an executable segment; most
   // read-only data does not, and is rejected before any lookup.
   std::vector<const Segment *> ExecutableSegments;
+  va_t FirstEvidence = InvalidVA, LastEvidence = 0;
   for (const Segment &Seg : Img.Segments)
-    if (Seg.isExecutable())
+    if (Seg.isExecutable() && Seg.Size) {
       ExecutableSegments.push_back(&Seg);
+      FirstEvidence = std::min(FirstEvidence, Seg.VA);
+      LastEvidence = std::max(
+          LastEvidence, Seg.VA + std::min(Seg.Size - 1, InvalidVA - Seg.VA));
+    }
   auto InExecutableSegment = [&](va_t Addr) {
     return llvm::any_of(ExecutableSegments, [&](const Segment *Seg) {
       return Seg->contains(Addr);
@@ -707,6 +718,10 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
     for (size_t I = 0; I < Img.Symbols.size(); ++I)
       if (Img.Symbols[I].IsFunc && Img.Symbols[I].IsBoundaryGuess)
         Guesses.emplace(Img.Symbols[I].Addr, I);
+  if (!Guesses.empty()) {
+    FirstEvidence = std::min(FirstEvidence, Guesses.begin()->first);
+    LastEvidence = std::max(LastEvidence, Guesses.rbegin()->first);
+  }
 
   [[maybe_unused]] size_t Added = 0;
   auto ScanRange = [&](const Segment *Seg, va_t Start, uint64_t RequestedLen) {
@@ -755,6 +770,10 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
           normalizeCodeAddress(readPtr(Seg->Data.data() + I, Img.is64Bit(),
                                        archLittleEndian(Img.Arch)),
                                Img.Arch, Img.Mode);
+      // Only a value inside executable memory or naming an existing guess
+      // can affect this scan. New guesses also start in executable memory.
+      if (Val < FirstEvidence || Val > LastEvidence)
+        continue;
       // Only an authenticated JMP reader supplies case-label evidence.
       // A CALL through the same slot independently requires a function entry.
       while (NextReloc != Img.CodePtrRelocSlots.end() && *NextReloc < Cur)
