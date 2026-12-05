@@ -14,9 +14,9 @@ jobs:
       matrix:
         include:
         - label: candidate
-          revision: 3132016747c429e8c24373c5e2461094134264e7
+          revision: b561404d0d175cadf30f1aec56c71d414316a8c3
         - label: with-dev
-          revision: b0303b92d6ae1ed0f35d310b3114ab7648de5f48
+          revision: 6ca3978fc03b6c2909aa4e2b184bd968a488aeb3
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -72,8 +72,16 @@ jobs:
         \ \\\n  -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF\
         \ \\\n  -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON\
         \ \\\n  \"${compiler_args[@]}\"\n"
-    - name: Build the PE32 runtime-memory tests
-      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDSEHRuntimeMemoryTests
+    - name: Build the three PE32 static test binaries
+      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDRegistrationStateTests
+        NeverDRegistrationCalleeStackTests NeverDSEHRuntimeMemoryTests
+    - name: Verify registration-state and UCRT caller-word coverage
+      run: 'mkdir -p evidence
+
+        build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:evidence/registration-state.xml
+
+        build-windows-eh/bin/NeverDRegistrationCalleeStackTests --gtest_filter=RegistrationImportABI.*
+        --gtest_output=xml:evidence/registration-import-abi.xml'
     - name: Run all original PE32 runtime-memory assertions
       run: 'mkdir -p evidence
 
