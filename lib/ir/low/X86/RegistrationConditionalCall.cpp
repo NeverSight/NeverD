@@ -150,11 +150,6 @@ bool hasConditionalCallFrame(const BinaryImage &Image, const LowOp &Op,
   CFGBuilder Builder;
   auto Callee =
       Builder.buildIntegerFrameProof(Image, Dec, Target, "bound-seh-call");
-  for (const auto &Block : Callee.Blocks)
-    for (const auto &Insn : Block.InstructionBoundaries)
-      if (!chargeCalleeWork(Work, 1) ||
-          !hasImmutableCalleeInstruction(Image, Insn, Dec))
-        return false;
   registration_abi::ImageFrameEffects Effects;
   std::optional<FrameValue> Returned;
   std::optional<uint32_t> Pop;
