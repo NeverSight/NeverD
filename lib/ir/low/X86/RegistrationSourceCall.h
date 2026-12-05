@@ -8,6 +8,8 @@
 #define NEVERD_IR_LOW_X86_REGISTRATIONSOURCECALL_H
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 
 namespace neverd {
 struct BinaryImage;
@@ -22,6 +24,15 @@ namespace registration_state {
 const LowInstructionBoundary *
 checkedRegistrationDirectCall(const BinaryImage &Image, const LowFunc &Function,
                               const LowOp &Op, size_t &Work);
+
+/// Preferred image address returned in EAX by a physical near call to a
+/// relocated MOV EAX,imm32 / RET leaf, optionally enclosed by an EBP frame.
+/// The result describes the pointer; any use of its pointee needs its own
+/// proof.
+std::optional<uint32_t>
+checkedRegistrationDataAddressReturn(const BinaryImage &Image,
+                                     const LowFunc &Function, const LowOp &Op,
+                                     size_t &Work);
 
 } // namespace registration_state
 } // namespace neverd

@@ -70,6 +70,9 @@ struct SEHJumpRuntime {
   std::function<bool(va_t, uint16_t, bool, size_t &)> ImageMemory;
   /// Physical returning ESP of a direct call with unavailable import bindings.
   std::function<std::optional<uint32_t>(const LowOp &, size_t &)> OpaqueStack;
+  /// Original-image identity returned by an authenticated direct leaf call.
+  std::function<std::optional<uint32_t>(const LowOp &, size_t &)>
+      DataAddressReturn;
   std::function<std::optional<uint32_t>(const LowBlock &, const LowOp &, va_t,
                                         size_t &)>
       StandardStreamIndex;

@@ -11,6 +11,7 @@
 #include "RegistrationJumpRuntime.h"
 #include "RegistrationOriginalImage.h"
 #include "RegistrationSEHPrivateCall.h"
+#include "RegistrationSourceCall.h"
 #include "RegistrationStateSolver.h"
 
 #include "neverd/Limits.h"
@@ -633,6 +634,10 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
       };
   SEHPrivateCallProof PrivateCalls(Image, Function);
   auto Jumps = registrationJumpRuntime(Image, Function, PrivateCalls);
+  if (ScopedProver && !Image.DataAddressRelocOperands.empty())
+    Jumps.DataAddressReturn = [&](const LowOp &Op, size_t &Work) {
+      return checkedRegistrationDataAddressReturn(Image, Function, Op, Work);
+    };
   if (CheckBoundCalls) {
     Jumps.PrivateCall = [&](const LowOp &Op, size_t &Work) {
       return PrivateCalls.preservesFrame(Op, Work);

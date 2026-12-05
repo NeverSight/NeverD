@@ -535,39 +535,6 @@ struct StackBody {
     return true;
   }
 
-  std::optional<uint32_t> dataAddressGetter(const LowOp &Op) {
-    if (!registration_state::hasX86ScalarCallOutput(Op) ||
-        !chargeCalleeWork(Work, Image.Segments.size() + 1))
-      return std::nullopt;
-    const va_t Target = Op.Inputs[0].Offset;
-    const auto *Prefix = Image.readVA(Target, 4);
-    if (!Prefix)
-      return std::nullopt;
-    const bool Framed = Prefix[0] == 0x55 && Prefix[1] == 0x8b &&
-                        Prefix[2] == 0xec && Prefix[3] == 0xb8;
-    if ((!Framed && Prefix[0] != 0xb8) ||
-        !registration_abi::isPlainRegistrationCalleeEntry(Image, Target))
-      return std::nullopt;
-    const unsigned Offset = Framed ? 4 : 1;
-    const auto &Fields = Image.DataAddressRelocOperands;
-    if (!chargeCalleeWork(Work, 1 + std::bit_width(Fields.size())) ||
-        !Fields.contains(Target + Offset))
-      return std::nullopt;
-    // MOV EAX,imm32 / RET, optionally enclosed by the standard EBP frame.
-    // Bind every byte and the one HIGHLOW operand before using the returned
-    // address. Only the caller's later access can establish its permissions.
-    const auto Bytes = readRelocatedPE32CodeBytes(
-        Image, Target, Framed ? 10 : 6, {Target + Offset}, Work,
-        limits::kMaxRegistrationEHStateWork);
-    if (!Bytes || (*Bytes)[Offset - 1] != 0xb8 || Bytes->back() != 0xc3 ||
-        (Framed && ((*Bytes)[0] != 0x55 || (*Bytes)[1] != 0x8b ||
-                    (*Bytes)[2] != 0xec || (*Bytes)[8] != 0x5d)) ||
-        !registration_state::checkedRegistrationDirectCall(Image, Source, Op,
-                                                           Work))
-      return std::nullopt;
-    return readLE<uint32_t>(Bytes->data() + Offset);
-  }
-
   bool hasPushedWord(const LowBlock &Block, const LowOp &Op) {
     if (&Op == Block.Ops.data() || (&Op)[-1].Opcode != NdOp::STORE)
       return false;
@@ -608,7 +575,9 @@ struct StackBody {
         std::optional<va_t> Slot;
         if (Op.Opcode == NdOp::CALL) {
           if (CheckGetters) {
-            if (auto Address = dataAddressGetter(Op)) {
+            if (auto Address =
+                    registration_state::checkedRegistrationDataAddressReturn(
+                        Image, Source, Op, Work)) {
               DataAddressReturns.try_emplace(&Op, *Address);
               continue;
             }

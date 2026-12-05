@@ -114,6 +114,53 @@ TEST(RegistrationOriginalImageCaller, ActualCellsOwnEveryDependentFact) {
     }
 }
 
+TEST(RegistrationOriginalImageCaller, LeafReturnSuppliesThePushedImageAddress) {
+  for (uint32_t Base : {0x400000u, 0x18000000u})
+    for (bool Relocated : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << Base << ' ' << Relocated);
+      auto Image = callerImage(Base, 5);
+      auto &Text = Image.Segments.front().Data;
+      // Replace PUSH imm32 with CALL getter / PUSH EAX. Move both existing
+      // near calls by one byte and keep their original destinations.
+      std::copy_backward(Text.begin() + 17, Text.begin() + 38,
+                         Text.begin() + 39);
+      Text[12] = 0xe8;
+      writeLE<uint32_t>(Text.data() + 13, 0x380 - 17);
+      Text[17] = 0x50;
+      writeLE<uint32_t>(Text.data() + 19, 0x300 - 23);
+      writeLE<uint32_t>(Text.data() + 34, 0x150 - 38);
+      Text[0x380] = 0xb8;
+      writeLE<uint32_t>(Text.data() + 0x381, Base + 0x86);
+      Text[0x385] = 0xc3;
+      Image.DataAddressRelocOperands.erase(Base + 0x100d);
+      std::erase_if(Image.BaseRelocations, [Base](const BaseRelocation &Fixup) {
+        return Fixup.Address == Base + 0x100d;
+      });
+      if (Relocated) {
+        Image.BaseRelocations.push_back(
+            {Base + 0x1381, llvm::COFF::IMAGE_REL_BASED_HIGHLOW});
+        Image.DataAddressRelocOperands[Base + 0x1381] = {Base + 0x86,
+                                                         Base + 0x86, 4, Base};
+      }
+      Image.ExceptionMetadata = {};
+      coff_loader::parseX86RegistrationExceptions(Image);
+      const auto Low = registration_test::liftSharedSEH4(Image);
+      size_t Work = 0;
+      const auto Proof = analyzeOriginalImageSEHCaller(Image, Low, Work);
+      if (!Relocated) {
+        EXPECT_TRUE(Proof.Invocations.empty());
+        continue;
+      }
+      ASSERT_EQ(Proof.Invocations.size(), 1u);
+      const auto &Invocation = Proof.Invocations.begin()->second;
+      EXPECT_EQ(Invocation.Call.Address, Base + 0x1012);
+      ASSERT_EQ(Invocation.Arguments.size(), 1u);
+      EXPECT_EQ(Invocation.Arguments.begin()->second,
+                FrameValue::imageAddress(Base + 0x86));
+      EXPECT_EQ(Invocation.ReturnValue, OriginalImageReturn{5u});
+    }
+}
+
 TEST(RegistrationOriginalImageCaller, ByteResultOnlyResolvesAByteComparison) {
   for (uint16_t Count : {uint16_t(5), uint16_t(6)})
     for (bool ReadAL : {false, true}) {
