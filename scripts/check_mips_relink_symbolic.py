@@ -206,6 +206,49 @@ def protected_payload_bytes(reader, library, page_size=4096):
     return max(0, min(end, last) - max(value, first))
 
 
+def check_export_read_access(profile, old, new, cli, work, sysroots):
+    work.mkdir()
+    layout = (SOURCES / "export_read.ld.in").read_text()
+    for name, section, gap in (("base.ld", ".calc.base", "0"),
+                               ("moved.ld", ".calc.update ALIGN(4096) + 16384", "65536")):
+        (work / name).write_text(layout.replace("CALC_SECTION", section).replace("DATA_GAP", gap))
+    for tool, delta, section, obj in ((old, 5, "mapped", "base.o"),
+                                      (new, 9, "mapped", "update.o"), (new, 9, "reserved", "reserved.o"),
+                                      (new, 9, "file", "file.o")):
+        run([tool.clang, *c_target_flags(profile), "-ffunction-sections", f"-DDELTA={delta}",
+             f'-DEXPORT_SECTION=".fixture.{section}"', "-c", SOURCES / "export_halves.c", "-o", obj], cwd=work)
+    options = ["-shared", "--soname=libdual.so.1", "-T"]
+    original, output, reference = (work / name for name in ("original.so", "updated.so", "reference.so"))
+    run([old.lld, *options, "base.ld", "base.o", "-o", original], cwd=work)
+    if sysroots:
+        build_version_consumer(profile, old, sysroots, work, source="export_read_client.c")
+        run_version_consumer(profile, original, 6, work)
+    manifest = dict(shared=True, objects=["base.o"], original="base.o", function="calc", section=".calc.update",
+                    layout="base.ld", sectionLayout="moved.ld", linuxPageSize=4096)
+    for mode, script in (("section", "moved.ld"), ("inplace", "base.ld")):
+        for obj, load_flags in (("update.o", [4]), ("reserved.o", [0]), ("file.o", [])):
+            run([new.lld, *options, script, obj, "-o", reference], cwd=work)
+            args = [new.readobj, "--elf-output-style=JSON", "--dyn-symbols", "--program-headers", reference]
+            elf, = json.loads(subprocess.check_output(args, text=True, timeout=60))
+            sym, = (entry["Symbol"] for entry in elf["DynamicSymbols"]
+                    if entry["Symbol"]["Name"]["Name"] == "payload@@MIPS_1")
+            loads = [hdr["ProgramHeader"] for hdr in elf["ProgramHeaders"]
+                     if hdr["ProgramHeader"]["Type"]["Name"] == "PT_LOAD"]
+            flags = [p["Flags"]["Value"] for p in loads if p["VirtualAddress"] <= sym["Value"] and
+                     sym["Value"] + sym["Size"] <= p["VirtualAddress"] + p["MemSize"]]
+            readable = obj == "update.o"
+            if sym["Size"] != 128 or flags != load_flags:
+                raise ValueError(f"{profile.name} unexpected PT_LOAD coverage of the exported payload")
+            (work / "build.json").write_text(json.dumps({**manifest, "replacement": obj}))
+            expected = reference.read_bytes() if readable else output.read_bytes()
+            error = None if readable else "relink removed read access for payload@@MIPS_1"
+            run([*patch_command(cli, work, old, new), "--mode=" + mode], cwd=work, error=error)
+            if output.read_bytes() != expected:
+                raise ValueError(f"{profile.name} {mode} published the wrong read-only data")
+            if sysroots:
+                run_version_consumer(profile, output, 10, work)
+
+
 def check_export_write_offsets(profile, old, new, cli, work, runtime_page):
     # The retained consumer probes offsets 0 and 64 in separate processes.
     # A successful write to either half returns calc(1).
@@ -358,7 +401,9 @@ def main():
                 check_default_versions(profile, old, new, args.neverd.resolve(), Path(temp), args.execute_with_sysroots)
                 check_export_write_pages(profile, old, new, args.neverd.resolve(), Path(temp) / "write-pages",
                                          args.execute_with_sysroots)
-            print(f"{name}: shared-library binding, versions, data write permissions and TLS checks passed")
+                check_export_read_access(profile, old, new, args.neverd.resolve(), Path(temp) / "read-access",
+                                         args.execute_with_sysroots)
+            print(f"{name}: shared-library binding, versions, data access and TLS checks passed")
 
 
 if __name__ == "__main__":

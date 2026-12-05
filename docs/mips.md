@@ -454,7 +454,10 @@ matching ELF section headers.
 For a public data object, both modes preserve the alignment a consumer linker
 can infer from its allocated section and symbol address. A consumer may depend
 on that alignment when accessing the object in the library or when allocating
-storage for a copy relocation.
+storage for a copy relocation. Both modes also preserve the object's bytes
+covered by a readable `PT_LOAD`. A section layout can keep a versioned
+symbol in the file while omitting its storage from the runtime image. The
+CLI rejects that update before publishing it.
 
 An existing consumer can also write the bytes of an exported object that its
 original library mapped writable. Both modes preserve those writable bytes

@@ -249,9 +249,9 @@ struct LoadSegment {
   }
 };
 
-AddressRanges writableExportRanges(ArrayRef<LoadSegment> Loads,
-                                   ArrayRef<llvm::AddressRange> Relro,
-                                   uint64_t PageSize) {
+AddressRanges exportAccessRanges(ArrayRef<LoadSegment> Loads, uint64_t Flag,
+                                 ArrayRef<llvm::AddressRange> Relro = {},
+                                 uint64_t PageSize = 1) {
   // AddressRangesMap keeps the first covering range. RELRO is applied after
   // relocation, and a later PT_LOAD maps over an earlier one.
   AddressRangesMap Map;
@@ -260,11 +260,11 @@ AddressRanges writableExportRanges(ArrayRef<LoadSegment> Loads,
                0);
   for (const LoadSegment &L : llvm::reverse(Loads))
     Map.insert({L.Address, L.Address + L.MemorySize}, L.Flags);
-  AddressRanges Writable;
+  AddressRanges Ranges;
   for (const auto &R : Map)
-    if (R.Value & ELF::PF_W)
-      Writable.insert(R.Range);
-  return Writable;
+    if (R.Value & Flag)
+      Ranges.insert(R.Range);
+  return Ranges;
 }
 
 struct DynamicLink {
@@ -341,21 +341,21 @@ struct SharedVersion {
   auto operator<=>(const SharedVersion &) const = default;
 };
 
-// Old and new link layouts can move the same object. Compare the writable
-// bytes by offset within the object, including any partially protected range.
-bool preservesWrites(const SharedSymbol &Old, const AddressRanges &OldWrites,
-                     const SharedSymbol &New, const AddressRanges &NewWrites) {
+// Compare access by offset within each object, even when a layout moves it
+// or protects only part of it.
+bool preservesAccess(const SharedSymbol &Old, const AddressRanges &OldRanges,
+                     const SharedSymbol &New, const AddressRanges &NewRanges) {
   const uint64_t Start = *Old.ObjectAddress, End = Start + Old.DataSize;
   auto It =
-      llvm::partition_point(OldWrites, [Start](const llvm::AddressRange &R) {
+      llvm::partition_point(OldRanges, [Start](const llvm::AddressRange &R) {
         return R.end() <= Start;
       });
-  for (; It != OldWrites.end() && It->start() < End; ++It) {
+  for (; It != OldRanges.end() && It->start() < End; ++It) {
     if (!New.ObjectAddress)
       return false;
     const uint64_t Lo = std::max(Start, It->start()) - Start;
     const uint64_t Hi = std::min(End, It->end()) - Start;
-    if (!NewWrites.contains({*New.ObjectAddress + Lo, *New.ObjectAddress + Hi}))
+    if (!NewRanges.contains({*New.ObjectAddress + Lo, *New.ObjectAddress + Hi}))
       return false;
   }
   return true;
@@ -364,7 +364,7 @@ bool preservesWrites(const SharedSymbol &Old, const AddressRanges &OldWrites,
 struct SharedInterface {
   std::vector<SharedSymbol> Symbols;
   std::vector<SharedVersion> Versions;
-  AddressRanges Writable;
+  AddressRanges Readable, Writable;
   std::optional<AddressRanges> LinuxWritable;
   Error checkReplacement(const SharedInterface &Next) const {
     auto ExportsChanged = [] {
@@ -382,11 +382,15 @@ struct SharedInterface {
         return createStringError(Twine("relink reduced ") +
                                  (IsTLS ? "TLS" : "data") + " alignment for " +
                                  Old.versionedName());
-      if (Old.ObjectAddress && Old.DataSize &&
-          (!preservesWrites(Old, Writable, New, Next.Writable) ||
-           (LinuxWritable &&
-            !preservesWrites(Old, *LinuxWritable, New, *Next.LinuxWritable))))
+      if (!Old.ObjectAddress || !Old.DataSize)
+        continue;
+      if (!preservesAccess(Old, Writable, New, Next.Writable) ||
+          (LinuxWritable &&
+           !preservesAccess(Old, *LinuxWritable, New, *Next.LinuxWritable)))
         return createStringError("relink removed write access for " +
+                                 Old.versionedName());
+      if (!preservesAccess(Old, Readable, New, Next.Readable))
+        return createStringError("relink removed read access for " +
                                  Old.versionedName());
     }
     return Error::success();
@@ -787,14 +791,15 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
       auto Public = readSharedInterface(Obj, *Dynamic, Layout.Segments, TLS);
       if (!Public)
         return Public.takeError();
-      Public->Writable = writableExportRanges(Layout.Segments, Relro, 1);
+      Public->Readable = exportAccessRanges(Layout.Segments, ELF::PF_R);
+      Public->Writable = exportAccessRanges(Layout.Segments, ELF::PF_W, Relro);
       if (LinuxPageSize) {
         // glibc uses the last PT_GNU_RELRO and rounds both ends down to the
         // target page size during startup and dlopen.
         auto Last =
             ArrayRef(Relro).take_back(std::min<size_t>(1, Relro.size()));
-        Public->LinuxWritable =
-            writableExportRanges(Layout.Segments, Last, *LinuxPageSize);
+        Public->LinuxWritable = exportAccessRanges(Layout.Segments, ELF::PF_W,
+                                                   Last, *LinuxPageSize);
       }
       Layout.Exports = std::make_unique<SharedInterface>(std::move(*Public));
     }
