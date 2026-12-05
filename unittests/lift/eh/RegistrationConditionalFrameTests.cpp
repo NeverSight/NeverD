@@ -1806,6 +1806,38 @@ TEST(RegistrationCRTFrame, XCPT4StdioWrappersSeparateExplicitStackRestoration) {
   }
 }
 
+TEST(RegistrationConditionalFrame, XCPT4IntegerHelperReadsItsByteArgument) {
+  using registration_state::FrameValue;
+  auto Image = loadXCPT4(true);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto Main =
+      CFGBuilder().buildIntegerFrameProof(*Image, Dec, 0x401580, "main");
+  for (const auto &Block : Main.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::CALL || Op.Addr != 0x401a7d)
+        continue;
+      // Supply two disjoint resident words. Only the low byte of the third
+      // argument selects the helper's integer addition path.
+      const std::map<int32_t, FrameValue> Inputs{
+          {8, FrameValue::imageAddress(0x40b220)},
+          {12, FrameValue::imageAddress(0x40b558)},
+          {16, FrameValue::constant(0x100)}};
+      size_t Work = 0;
+      const auto Bound = registration_abi::checkedBoundIntegerCall(
+          *Image, Main, Op, Inputs, {},
+          registration_abi::BoundFrameCalls::CallFree, Work);
+      ASSERT_TRUE(Bound);
+      using Ranges = decltype(Bound->Memory.Reads);
+      EXPECT_EQ(Bound->Memory.Reads,
+                (Ranges{{0x40b220, 0x40b224}, {0x40b558, 0x40b55c}}));
+      EXPECT_EQ(Bound->Memory.Writes, (Ranges{{0x40b220, 0x40b224}}));
+      return;
+    }
+  FAIL() << "missing original integer helper call";
+}
+
 TEST(RegistrationConditionalFrame, BoundRaiseWrapperRetainsOnlyLocalProofs) {
   using namespace registration_state;
   auto Image = loadXCPT4();

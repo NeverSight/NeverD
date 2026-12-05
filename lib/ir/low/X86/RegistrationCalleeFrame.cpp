@@ -251,21 +251,27 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
       BorrowTransfer.beginInstruction(Op.Addr);
       CopySourceTransfer.beginInstruction(Op.Addr);
       const auto Memory = lowMemoryOperands(Op);
-      std::optional<int32_t> ArgumentRead;
-      if ((ClosedDispatch || BoundInteger) && Op.Opcode == NdOp::LOAD &&
-          Memory.Complete && Memory.Address &&
-          Memory.AccessSize == sizeof(uint32_t)) {
+      std::optional<int32_t> ArgumentWord;
+      bool ArgumentRead = false;
+      if (ScalarArguments && Op.Opcode == NdOp::LOAD && Memory.Complete &&
+          Memory.Address && Memory.AccessSize && Memory.AccessSize <= 4) {
         const auto Address = Transfer.read(*Memory.Address);
-        if (Address.Offset && *Address.Offset >= 8 &&
-            ScalarArguments->contains(*Address.Offset) &&
-            (!BoundInteger || (Address == FrameValue::frame(*Address.Offset) &&
-                               Op.MemoryOrdering == NdMemoryOrdering::None)))
-          ArgumentRead = *Address.Offset;
+        if (Address.Offset && *Address.Offset >= 8) {
+          const int32_t Word = *Address.Offset & ~3;
+          const bool Exact = Address == FrameValue::frame(*Address.Offset) &&
+                             Op.MemoryOrdering == NdMemoryOrdering::None;
+          if (*Address.Offset - Word + Memory.AccessSize <= 4 &&
+              (Memory.AccessSize == 4 || Exact) &&
+              ScalarArguments->contains(Word)) {
+            ArgumentWord = Word;
+            ArgumentRead = !BoundInteger || Exact;
+          }
+        }
       }
       if (ClosedDispatch) {
         if (ArgumentRead)
           DispatchEffects.ArgumentEnd =
-              std::max(DispatchEffects.ArgumentEnd, *ArgumentRead + 4);
+              std::max(DispatchEffects.ArgumentEnd, *ArgumentWord + 4);
         if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
           const auto SP =
               State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride]
@@ -323,7 +329,7 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
       }
       auto BorrowValue = BorrowTransfer.evaluate(Op, false);
       auto CopySourceValue = CopySourceTransfer.evaluate(Op, false);
-      std::optional<FrameValue> ImageValue;
+      std::optional<FrameValue> KnownValue;
       if (Memory.Address) {
         if (!Memory.Complete ||
             !Charge(State.Frame.Cells.size() + State.Borrow.Cells.size() +
@@ -394,9 +400,7 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
               (Address.MayBeFrame && !Address.Offset) ||
               (Address.Offset && !CopyArgument && !ScalarArgument &&
                int64_t(*Address.Offset) + Memory.AccessSize > 8 &&
-               (!ScalarArguments || Memory.AccessSize != 4 ||
-                !ScalarArguments->count(*Address.Offset) ||
-                Op.Opcode != NdOp::LOAD)))
+               !ArgumentWord))
             return false;
           if (ImageVA && *ImageVA != 0) {
             const auto *Owner = Image.getSegmentFor(*ImageVA);
@@ -430,12 +434,27 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
             }
             if (Work >= limits::kMaxRegistrationEHStateWork)
               return false;
-            ImageValue = It->second;
+            KnownValue = It->second;
           }
           if (ImageVA && Memory.StoredValue)
             Effects.Writes.emplace(*ImageVA,
                                    va_t(*ImageVA) + Memory.AccessSize);
           if (Address.Offset) {
+            if (ArgumentWord && Memory.AccessSize < 4) {
+              if (!Charge(State.Frame.memoryAccessWork(
+                      FrameValue::frame(*ArgumentWord), 4)))
+                return false;
+              const auto Word = State.Frame.load(*ArgumentWord, 4);
+              // Read the current word. A callee or join may have forgotten
+              // its entry value, and address identities have no fixed bytes.
+              if (Word.Constant &&
+                  Word == FrameValue::constant(*Word.Constant)) {
+                const unsigned Shift = 8 * (*Address.Offset - *ArgumentWord);
+                const uint32_t Mask = (1u << (8 * Memory.AccessSize)) - 1;
+                KnownValue =
+                    FrameValue::constant((*Word.Constant >> Shift) & Mask);
+              }
+            }
             const int64_t End = int64_t(*Address.Offset) + Memory.AccessSize;
             if (End > INT32_MAX)
               return false;
@@ -758,10 +777,11 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
         }
       }
       if (OriginalImage && Op.Opcode != NdOp::LOAD)
-        ImageValue = OriginalImage->evaluate(Op, Transfer, Work);
+        KnownValue = OriginalImage->evaluate(Op, Transfer, Work);
       if (OriginalImage && Work >= limits::kMaxRegistrationEHStateWork)
         return false;
-      Transfer.write(Op, ImageValue.value_or(Transfer.evaluate(Op, false)));
+      Transfer.write(Op,
+                     KnownValue ? *KnownValue : Transfer.evaluate(Op, false));
       if (BorrowECX)
         BorrowTransfer.write(Op, BorrowValue);
       if (CopyObjectSize)

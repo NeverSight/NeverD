@@ -22101,6 +22101,10 @@ imports, caller cleanup and refusals for a changed provider, delayed binding
 or conflicting slot. The nested printf test checks both stdio imports in the
 original wrapper. Separate cases exercise a gap in the pushed arguments, an
 earlier release, a short cleanup, a read beyond the range and a write.
+The bound-return cases cover low and high bytes, an unaligned word within
+one supplied argument, a read across its end and partial address reads.
+An original xcpt4 helper receives two resident image words and a byte selector
+in a DWORD. The selected integer path reads both words and writes the first.
 
 The PE32 registration tests follow a one-word raise wrapper with a second
 import call. They vary the filter disposition, the helper's argument extent,
