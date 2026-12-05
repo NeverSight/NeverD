@@ -1170,6 +1170,10 @@ file as EVM bytecode only when that row is chosen, and refuses to guess when
 nothing is. **Processor type** shows the processor the header states; it cannot
 be changed, since every loader takes it from the header.
 
+An ARM64 Linux boot image with an EFI stub appears as `Linux ARM64 Image (EFI)`
+in the load dialog, Output, and the status bar. EFI applications and drivers
+show their UEFI type and processor. These images use the PE loader.
+
 **Binary file** reads any file as one processor's code, as firmware and memory
 dumps need. Its processor list reads **Processor type (double-click to set)**
 and offers the processors NeverD can decode: x86, x86-64, AArch64, and two ARM

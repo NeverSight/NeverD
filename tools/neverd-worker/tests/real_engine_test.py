@@ -1,14 +1,56 @@
 #!/usr/bin/env python3
-"""Portable C ABI smoke: analyze benign arithmetic EVM bytecode, never execute it."""
+"""Portable C ABI smoke for image names and arithmetic EVM analysis."""
 from pathlib import Path
 import hashlib
+import struct
 import sys
 import tempfile
+from call_site_types_test import pe
+from source_synthesis_test import elf
 from transport_test import Client
+
+
+def verify_format_display(executable, directory):
+    arm64 = 0xAA64
+    amd64 = 0x8664
+    cases = (
+        ("Image", arm64, 10, True, "Linux ARM64 Image (EFI)"),
+        ("arm64.exe", arm64, 3, True, ""),
+        ("arm64.efi", arm64, 10, False, "UEFI Application (ARM64)"),
+        ("amd64.efi", amd64, 10, True, "UEFI Application (AMD64)"),
+        ("driver.efi", arm64, 11, True, "UEFI Boot Service Driver (ARM64)"),
+    )
+    images = []
+    for name, machine, subsystem, linux_magic, display in cases:
+        code = bytes.fromhex("c0035fd6" if machine == arm64 else "c3")
+        data = bytearray(pe(code, machine))
+        optional_header = struct.unpack_from("<I", data, 0x3C)[0] + 24
+        struct.pack_into("<H", data, optional_header + 68, subsystem)
+        if linux_magic:
+            data[0x38:0x3C] = b"ARM\x64"
+        images.append((name, data, "pe", "PE", display))
+    images.append(("native.elf", elf(b"\xc3"), "elf", "ELF", ""))
+
+    with Client(executable) as client:
+        for name, data, loader, image_format, display in images:
+            path = Path(directory) / name
+            path.write_bytes(data)
+            identified = client.call("identify", {"path": str(path)})
+            assert identified["status"] == "ok", identified
+            row = identified["payload"]["rows"][0]
+            assert row["loader"] == loader and row["loadable"], row
+            assert row.get("format_display", "") == display, row
+            opened = client.call("open", {"path": str(path), "read_only": True})
+            assert opened["status"] == "ok", opened
+            metadata = opened["payload"]
+            assert metadata["format"] == image_format, metadata
+            assert metadata["architecture"] == row["processor"], metadata
+            assert metadata.get("format_display", "") == display, metadata
 
 
 def run(executable):
     with tempfile.TemporaryDirectory(prefix="neverd-real-worker-") as directory:
+        verify_format_display(executable, directory)
         binary = Path(directory) / "arithmetic.evm"
         binary.write_text("0x600160020100", encoding="ascii")
         client = Client(executable)

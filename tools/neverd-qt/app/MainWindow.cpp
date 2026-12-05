@@ -3051,15 +3051,19 @@ void MainWindow::updateStatusBar() {
     watcher->setFuture(QtConcurrent::run(
         [path] { return QStorageInfo(path).bytesAvailable(); }));
   }
-  fileLabel_->setText(
-      session_.loaded()
-          ? QStringLiteral("%1 · %2%3%4")
-                .arg(session_.architecture(), session_.format(),
-                     session_.platformName().isEmpty()
-                         ? QString()
-                         : QStringLiteral(" · ") + session_.platformName(),
-                     session_.readOnly() ? tr(" · read-only") : QString())
-          : QString());
+  if (!session_.loaded()) {
+    fileLabel_->clear();
+    return;
+  }
+  QString displayName = session_.formatDisplayName();
+  if (displayName.isEmpty())
+    displayName = QStringLiteral("%1 · %2").arg(session_.architecture(),
+                                                session_.format());
+  const QString platform = session_.platformName();
+  fileLabel_->setText(QStringLiteral("%1%2%3").arg(
+      displayName,
+      platform.isEmpty() ? QString() : QStringLiteral(" · ") + platform,
+      session_.readOnly() ? tr(" · read-only") : QString()));
 }
 
 //===----------------------------------------------------------------------===//
