@@ -2017,6 +2017,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       ReturnProtectionOps = std::move(Projection->Operations);
     }
   Func.Entry = Med.Entry;
+  Func.AArch64SVEContextRestore = Med.AArch64SVEContextRestore;
   Func.FrameBytes = Med.FrameBytes;
   Func.ImageBytes = Med.ImageBytes;
   Func.FrameSize = Med.FrameSize;

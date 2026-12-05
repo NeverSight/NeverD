@@ -141,15 +141,13 @@ std::string renderA64SystemInstruction(Intrinsic Id,
   if (HasOutput)
     return "({ uint64_t __result; __asm__ volatile(\"" + Template +
            "\" : \"=r\"(__result) : : \"memory\"); __result; })";
-  if (HasRegister) {
-    const std::string Clobber = Id == Intrinsic::A64_SveRegisterTransfer
-                                    ? aarch64SveRegisterTransferClobber(*Field)
-                                    : std::string();
-    return "__asm__ volatile(\"" + Template + "\" : : \"r\"(" + Ops[1] +
-           ") : \"memory\"" + (Clobber.empty() ? "" : ", \"" + Clobber + "\"") +
-           ")";
-  }
-  return "__asm__ volatile(\"" + Template + "\" ::: \"memory\")";
+  const std::string Clobber = Id == Intrinsic::A64_SveRegisterTransfer
+                                  ? aarch64SveRegisterTransferClobber(*Field)
+                                  : std::string();
+  const std::string Inputs =
+      HasRegister ? " : : \"r\"(" + Ops[1] + ") :" : " :::";
+  return "__asm__ volatile(\"" + Template + "\"" + Inputs + " \"memory\"" +
+         (Clobber.empty() ? "" : ", \"" + Clobber + "\"") + ")";
 }
 
 /// An ARM status register instruction the lift kept the field of as

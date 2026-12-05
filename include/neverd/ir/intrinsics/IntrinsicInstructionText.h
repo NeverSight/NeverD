@@ -69,8 +69,17 @@ inline bool isAArch64SveRegisterTransferWord(uint32_t Word) {
          (Word & 0xFFC0E010) == 0xE5800000 || (Word & 0xFFC0E010) == 0x85800000;
 }
 
-/// The physical destination clobbered by an SVE register load; empty for
-/// stores.
+/// PFALSE Pd.B and MOV Vd.16B,Vd.16B (ORR Vd,Vd,Vd) independently clear
+/// the predicate or the portion of Zd above the fixed-width V register.
+constexpr bool isAArch64PfalseWord(uint64_t Word) {
+  return (Word & ~uint64_t{15}) == 0x2518E400;
+}
+constexpr bool isAArch64VectorSelfMoveWord(uint64_t Word) {
+  const unsigned Reg = Word & 31;
+  return Word == (0x4EA01C00u | Reg << 16 | Reg << 5 | Reg);
+}
+
+/// The complete physical register overwritten by a transfer, if any.
 std::string aarch64SveRegisterTransferClobber(uint64_t Word);
 
 /// The assembly of the AArch64 system instruction \p Id (Mrs, Msr, Dc, Ic,
