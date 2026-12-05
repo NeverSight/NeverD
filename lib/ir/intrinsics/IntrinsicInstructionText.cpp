@@ -184,6 +184,8 @@ std::string aarch64SveRegisterTransferAsm(uint64_t Word) {
 }
 
 std::string aarch64SveRegisterTransferClobber(uint64_t Word) {
+  if (isAArch64PfalseWord(Word))
+    return "p" + std::to_string(Word & 15);
   if (Word > 0xFFFFFFFF ||
       !isAArch64SveRegisterTransferWord(static_cast<uint32_t>(Word)) ||
       (Word & 0x40000000))
@@ -195,9 +197,19 @@ std::string aarch64SystemInstructionAsm(Intrinsic Id, uint64_t Field,
                                         bool HasOutput, bool HasRegister) {
   // A whole-register transfer names its registers in its instruction word,
   // and reads its base from its register operand.
-  if (Id == Intrinsic::A64_SveRegisterTransfer)
-    return HasOutput || !HasRegister ? std::string()
-                                     : aarch64SveRegisterTransferAsm(Field);
+  if (Id == Intrinsic::A64_SveRegisterTransfer) {
+    if (HasOutput)
+      return {};
+    if (HasRegister)
+      return aarch64SveRegisterTransferAsm(Field);
+    if (isAArch64PfalseWord(Field))
+      return "pfalse p" + std::to_string(Field & 15) + ".b";
+    if (isAArch64VectorSelfMoveWord(Field)) {
+      const auto Vector = "v" + std::to_string(Field & 31) + ".16b";
+      return "mov " + Vector + ", " + Vector;
+    }
+    return {};
+  }
   if (Field > 0xFFFF)
     return {};
   const SystemField F(Field);

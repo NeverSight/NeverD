@@ -51,6 +51,7 @@
 #include "neverd/ir/low/X86/X86CompactShape.h"
 #include "neverd/ir/low/X86/X86FourSourceShape.h"
 #include "neverd/ir/low/X86ArithmeticFlags.h"
+#include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSMergeValues.h"
@@ -2212,6 +2213,8 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
 
+    if (TheArch == Arch::AArch64 && Image)
+      recoverAArch64SVERegisterClears(Func, MB, Low, *Image);
     Func.Blocks.push_back(std::move(MB));
   }
 

@@ -1734,6 +1734,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
       continue;
     llvm::Function *LLVMFunc = declareFunc(Func);
     for (const MedBlock &Block : Func.Blocks) {
+      // The interior of a naked register-file restore is a single asm body.
+      if (Func.AArch64SVEContextRestore && Block.Id != Func.Blocks.front().Id)
+        continue;
       auto *BB = llvm::BasicBlock::Create(
           *Ctx, "bb_" + std::to_string(Block.Id), LLVMFunc);
       PreparedFuncBlocks[{Func.Entry, Block.Id}] = BB;

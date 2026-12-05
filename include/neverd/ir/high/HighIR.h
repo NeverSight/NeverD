@@ -665,6 +665,8 @@ struct HighLocal {
 };
 
 struct HighFunc {
+  /// Physical Q/P/FFR restore with an architectural register-file result.
+  std::shared_ptr<const std::string> AArch64SVEContextRestore;
   /// Proven entry-SP PAC/AUT return policy, projected by MedToHigh without
   /// changing machine IR. C emits a branch-protection target attribute.
   std::optional<AArch64ReturnProtection> ReturnProtection;
