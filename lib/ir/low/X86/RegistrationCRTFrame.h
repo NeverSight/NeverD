@@ -40,10 +40,13 @@ bool hasBindingPreservingKernelArgument(const BinaryImage &Image,
 std::optional<va_t> checkedCRTCallSlot(const BinaryImage &Image,
                                        const LowOp &Op, size_t &Work);
 /// Check the current CRT argument, including output storage for an exit table.
-/// The caller supplies the current binding and the private outgoing stack word.
+/// The caller supplies the live binding and private outgoing word. When
+/// requested, StandardStream identifies a validated standard stream getter at
+/// this call.
 bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
                                      const LowBlock &Block, const LowOp &Op,
-                                     va_t Slot, size_t &Work);
+                                     va_t Slot, size_t &Work,
+                                     bool *StandardStream = nullptr);
 /// Ordered possible no-argument callbacks of this original CRT invocation.
 /// The caller supplies a current import binding and owns each callee's effects.
 std::optional<std::vector<va_t>>

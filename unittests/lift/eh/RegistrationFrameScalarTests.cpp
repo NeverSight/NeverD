@@ -41,6 +41,43 @@ FrameValue evaluate(FrameValue Left, FrameValue Right, const LowOp &Op) {
   return FrameTransfer(Frame, -16).evaluate(Op, true);
 }
 
+TEST(RegistrationFrameScalar, ATemporaryReadRequiresItsDefiningWidth) {
+  FrameState Frame;
+  FrameTransfer Transfer(Frame, -16);
+  Transfer.beginInstruction(0x1000);
+  const auto Word = NdVar::tmp(7, 4);
+  const auto Byte = NdVar::tmp(7, 1);
+  LowOp Definition;
+  Definition.Opcode = NdOp::COPY;
+  Definition.Output = Word;
+  Transfer.write(Definition, FrameValue::frame(-32));
+  EXPECT_EQ(Transfer.read(Word), FrameValue::frame(-32));
+  EXPECT_TRUE(Transfer.read(Byte).MayBeFrame);
+  EXPECT_FALSE(Transfer.read(Byte).Offset);
+
+  Definition.Output = Byte;
+  Transfer.write(Definition, FrameValue::constant(17));
+  EXPECT_EQ(Transfer.read(Byte), FrameValue::constant(17));
+  LowOp Copy;
+  Copy.Opcode = NdOp::COPY;
+  Copy.Output = NdVar::reg(x86reg::RAX, 4);
+  Copy.addInput(Word);
+  const auto Wider = Transfer.evaluate(Copy, true);
+  EXPECT_FALSE(Wider.Constant);
+  EXPECT_FALSE(Wider.Offset);
+  EXPECT_TRUE(Wider.MayBeFrame);
+
+  Copy.Opcode = NdOp::INT_ZEXT;
+  Copy.Inputs[0] = Byte;
+  EXPECT_EQ(Transfer.evaluate(Copy, true), FrameValue::constant(17));
+  Definition.Output = NdVar::tmp(7, 0);
+  Transfer.write(Definition, FrameValue::constant(17));
+  EXPECT_FALSE(Transfer.read(Definition.Output).Constant);
+
+  Transfer.beginInstruction(0x1001);
+  EXPECT_EQ(Transfer.read(Byte), FrameValue{});
+}
+
 TEST(RegistrationFrameScalar, ByteReturnLeavesTheUpperEAXBytesUnknown) {
   FrameState Frame;
   auto &EAX = Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride];
@@ -412,23 +449,63 @@ TEST(RegistrationFrameScalar, ImportPreservationDoesNotRestoreLostFacts) {
 }
 
 TEST(RegistrationFrameScalar, SegmentedWritesNeedAnImageDisjointnessProof) {
-  for (unsigned Mutation = 0; Mutation != 5; ++Mutation) {
+  using Space = NdMemoryAddressSpace;
+  struct Case {
+    Space Segment;
+    NdVar Address;
+    uint16_t StoreWidth;
+    bool PreservesBinding;
+  };
+  const Case Cases[] = {
+      {Space::X86FS, NdVar::cst(0, 4), 4, true},
+      {Space::X86FS, NdVar::cst(0x18, 4), 4, false},
+      {Space::X86FS, NdVar::cst(0, 4), 2, false},
+      {Space::X86GS, NdVar::cst(0, 4), 4, false},
+      {Space::X86FS, NdVar::reg(x86reg::RCX, 4), 4, false},
+      {Space::X86FS, NdVar::cst(0, 2), 4, false},
+      {Space::X86FS, NdVar::cst(0, 8), 4, true},
+      {Space::X86FS, NdVar::cst(uint64_t{1} << 32, 8), 4, false},
+  };
+  for (const auto &C : Cases) {
     FrameState State;
     FrameTransfer Transfer(State, -16);
     LowOp Store;
     Store.Opcode = NdOp::STORE;
-    Store.MemoryAddressSpace = Mutation == 3 ? NdMemoryAddressSpace::X86GS
-                                             : NdMemoryAddressSpace::X86FS;
-    Store.addInput(Mutation == 4 ? NdVar::reg(x86reg::RCX, 4)
-                                 : NdVar::cst(Mutation == 1 ? 0x18 : 0, 4));
-    Store.addInput(NdVar::cst(0, Mutation == 2 ? 2 : 4));
+    Store.MemoryAddressSpace = C.Segment;
+    Store.addInput(C.Address);
+    Store.addInput(NdVar::cst(0, C.StoreWidth));
     Transfer.invalidateImportBindings(Store, {0x403000});
     LowOp Load;
     Load.Opcode = NdOp::LOAD;
     Load.Output = NdVar::tmp(0, 4);
     Load.addInput(NdVar::cst(0x403000, 4));
     EXPECT_EQ(bool(Transfer.evaluate(Load, false, 0x403000).ImportTarget),
-              Mutation == 0);
+              C.PreservesBinding);
+  }
+
+  for (uint32_t Left : {0u, UINT32_MAX}) {
+    FrameState State;
+    FrameTransfer Transfer(State, -16);
+    State.Registers[x86reg::RAX / x86reg::GeneralRegStride] =
+        FrameValue::constant(Left);
+    LowOp Extend;
+    Extend.Opcode = NdOp::INT_ZEXT;
+    Extend.Output = NdVar::tmp(0, 8);
+    Extend.addInput(NdVar::reg(x86reg::RAX, 4));
+    Transfer.write(Extend, Transfer.evaluate(Extend, false));
+    LowOp Add;
+    Add.Opcode = NdOp::INT_ADD;
+    Add.Output = NdVar::tmp(0, 8);
+    Add.addInput(Extend.Output);
+    Add.addInput(NdVar::cst(Left != 0, 8));
+    Transfer.write(Add, Transfer.evaluate(Add, false));
+    // Both sums have a zero low word. Only the first full address is FS:[0].
+    LowOp Load;
+    Load.Opcode = NdOp::LOAD;
+    Load.Output = NdVar::tmp(1, 4);
+    Load.MemoryAddressSpace = Space::X86FS;
+    Load.addInput(Add.Output);
+    EXPECT_EQ(Transfer.evaluate(Load, false).PreviousChain, Left == 0);
   }
 }
 

@@ -47,6 +47,33 @@ LowFunc makeStartupFrame(unsigned Protocol, int32_t Output = -108) {
   Resume.InstructionBoundaries = {{0x1108, 3, 0, 1}};
   return F;
 }
+
+void appendImportedStackStore(LowFunc &F) {
+  F.Blocks[3].Succs = {10};
+  LowBlock Next;
+  Next.Id = 10;
+  Next.StartAddr = 0x1180;
+  Next.EndAddr = 0x118f;
+  Next.Succs = {5};
+  emitOp(Next, 0x1180, NdOp::INT_SUB, NdVar::reg(x86reg::RSP, 4),
+         {NdVar::reg(x86reg::RSP, 4), NdVar::cst(4, 4)});
+  emitOp(Next, 0x1180, NdOp::STORE, {},
+         {NdVar::reg(x86reg::RSP, 4), NdVar::cst(0, 4)});
+  emitOp(Next, 0x1182, NdOp::INDIR_CALL, NdVar::reg(x86reg::RAX, 4),
+         {NdVar::cst(0x4300, 4)});
+  // This later stack store needs the second import's returning ABI.
+  // The output borrow may preserve a live binding, never restore one.
+  emitOp(Next, 0x1188, NdOp::STORE, {},
+         {NdVar::reg(x86reg::RSP, 4), NdVar::cst(37, 4)});
+  Next.InstructionBoundaries = {
+      {0x1180, 2, 0, 2}, {0x1182, 6, 2, 1}, {0x1188, 7, 3, 1}};
+  auto &Call = Next.InstructionBoundaries[1];
+  Call.Control = LowInstructionControl::Call;
+  Call.ControlFlags =
+      LowInstructionControlFlag::Call | LowInstructionControlFlag::Indirect;
+  Call.Immediate = 0x4300;
+  F.Blocks.push_back(std::move(Next));
+}
 } // namespace
 
 TEST(RegistrationStartupInfo, OutputOwnsItsWholePossibleWriteExtent) {
@@ -162,30 +189,7 @@ TEST(RegistrationStartupInfo, CheckedOutputPreservesOnlyLiveImportBindings) {
                 NdVar::cst(0, Mutation == 3 ? 1 : 4)});
         ++Setup.InstructionBoundaries.back().OpCount;
       }
-      F.Blocks[3].Succs = {10};
-      LowBlock Next;
-      Next.Id = 10;
-      Next.StartAddr = 0x1180;
-      Next.EndAddr = 0x118f;
-      Next.Succs = {5};
-      emitOp(Next, 0x1180, NdOp::INT_SUB, NdVar::reg(x86reg::RSP, 4),
-             {NdVar::reg(x86reg::RSP, 4), NdVar::cst(4, 4)});
-      emitOp(Next, 0x1180, NdOp::STORE, {},
-             {NdVar::reg(x86reg::RSP, 4), NdVar::cst(0, 4)});
-      emitOp(Next, 0x1182, NdOp::INDIR_CALL, NdVar::reg(x86reg::RAX, 4),
-             {NdVar::cst(0x4300, 4)});
-      // This later stack store needs the second import's returning ABI.
-      // The output borrow may preserve a live binding, never restore one.
-      emitOp(Next, 0x1188, NdOp::STORE, {},
-             {NdVar::reg(x86reg::RSP, 4), NdVar::cst(37, 4)});
-      Next.InstructionBoundaries = {
-          {0x1180, 2, 0, 2}, {0x1182, 6, 2, 1}, {0x1188, 7, 3, 1}};
-      auto &Call = Next.InstructionBoundaries[1];
-      Call.Control = LowInstructionControl::Call;
-      Call.ControlFlags =
-          LowInstructionControlFlag::Call | LowInstructionControlFlag::Indirect;
-      Call.Immediate = 0x4300;
-      F.Blocks.push_back(std::move(Next));
+      appendImportedStackStore(F);
       const std::vector<RegistrationCalleeStackContract> Stacks = {
           {0x4200, 4, true}, {0x4300, 4, true}};
       SEHJumpRuntime Runtime;
@@ -201,6 +205,45 @@ TEST(RegistrationStartupInfo, CheckedOutputPreservesOnlyLiveImportBindings) {
       EXPECT_EQ(Result.Complete, Mutation <= 1);
       EXPECT_EQ(Result.SEHBoundCalls.size(), Mutation <= 1 ? 1u : 0u);
     }
+}
+
+TEST(RegistrationCRTCall, CheckedControlFPKeepsTheNextImportBound) {
+  for (bool NullOutput : {false, true}) {
+    for (bool OverwriteImport : {false, true}) {
+      SCOPED_TRACE(::testing::Message()
+                   << NullOutput << ' ' << OverwriteImport);
+      auto F = makeStartupFrame(0);
+      auto &Setup = F.Blocks[1];
+      if (NullOutput)
+        Setup.Ops.back().Inputs[1] = NdVar::cst(0, 4);
+      for (unsigned Offset : {4u, 8u}) {
+        emitOp(Setup, 0x1086, NdOp::INT_ADD, NdVar::tmp(0, 4),
+               {NdVar::reg(x86reg::RSP, 4), NdVar::cst(Offset, 4)});
+        emitOp(Setup, 0x1086, NdOp::STORE, {},
+               {NdVar::tmp(0, 4), NdVar::cst(0, 4)});
+        Setup.InstructionBoundaries.back().OpCount += 2;
+      }
+      if (OverwriteImport) {
+        emitOp(Setup, 0x1086, NdOp::STORE, {},
+               {NdVar::cst(0x4303, 4), NdVar::cst(0, 1)});
+        ++Setup.InstructionBoundaries.back().OpCount;
+      }
+      // The original setup reserved sixteen bytes. _controlfp_s uses cdecl.
+      F.Blocks[3].Ops.front().Inputs[1] = NdVar::cst(16, 4);
+      appendImportedStackStore(F);
+      const std::vector<RegistrationCalleeStackContract> Stacks = {
+          {0x4200, 0, true}, {0x4300, 4, true}};
+      SEHJumpRuntime Runtime;
+      Runtime.ImportSlots.insert(0x4200);
+      Runtime.ControlFP = [](const LowOp &Op, size_t &) {
+        return Op.Opcode == NdOp::INDIR_CALL && Op.Addr == 0x1100;
+      };
+      RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks,
+                                     nullptr, nullptr, nullptr, nullptr,
+                                     &Runtime);
+      EXPECT_EQ(Solver.run().Complete, !OverwriteImport);
+    }
+  }
 }
 
 TEST(RegistrationStartupInfo, CallsNeedIndependentRuntimeBindingEffects) {

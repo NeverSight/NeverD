@@ -1746,6 +1746,24 @@ TEST(RegistrationCRTFrame, XCPT4StartupCallsTheUCRTCommodeAccessor) {
   EXPECT_EQ(Calls, 1u);
 }
 
+TEST(RegistrationCRTFrame, XCPT4NestedPrintfRequiresBothStdioBindings) {
+  for (bool Selected : {false, true}) {
+    auto Image = loadXCPT4(Selected);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    RegistrationCallCalleeIndex Index(*Image);
+    // The inner cdecl wrapper reads its fourth incoming word. Only the
+    // invocation in the outer wrapper supplies the four accessible words.
+    EXPECT_FALSE(Index.stackContract(0x4045c0));
+    const auto Outer = Index.stackContract(0x4045f0);
+    ASSERT_TRUE(Outer);
+    EXPECT_EQ(Outer->StackPopBytes, 0u);
+    EXPECT_EQ(Outer->RequiredImports, (std::vector<va_t>{0x4080f8, 0x4080fc}));
+    EXPECT_FALSE(Outer->PreservesImportBindings);
+    EXPECT_FALSE(Outer->PreservesImportBindingsWithCallerWord);
+    EXPECT_FALSE(Index.stackContract(0x4045c0));
+  }
+}
+
 TEST(RegistrationCRTFrame, XCPT4StdioWrappersSeparateExplicitStackRestoration) {
   using namespace registration_state;
   auto Image = loadXCPT4(true);
@@ -1810,6 +1828,13 @@ TEST(RegistrationConditionalFrame, BoundRaiseWrapperRetainsOnlyLocalProofs) {
   ASSERT_TRUE(Invocation.Dispatch->Raise);
   EXPECT_EQ(Invocation.Dispatch->Raise->Code, 0xc0000005u);
   EXPECT_EQ(Invocation.Dispatch->ArgumentEnd, 12);
+  const auto RaiseVA = Invocation.Dispatch->Raise->Address;
+  EXPECT_TRUE(
+      registration_abi::hasRegistrationRaiseOperand(*Image, RaiseVA, 0x408000));
+  EXPECT_FALSE(
+      registration_abi::hasRegistrationRaiseOperand(*Image, RaiseVA, 0x408004));
+  EXPECT_FALSE(registration_abi::hasRegistrationRaiseOperand(
+      *Image, RaiseVA + 1, 0x408000));
   ASSERT_TRUE(Returned);
   EXPECT_FALSE(Returned->Constant);
   EXPECT_TRUE(Returned->FrameOnlyFromCall);
@@ -2189,7 +2214,7 @@ TEST(RegistrationConditionalFrame,
 }
 TEST(RegistrationConditionalFrame, OriginalHelperResumesItsBorrowedCapture) {
   using namespace registration_state;
-  for (unsigned Mutation = 0; Mutation != 8; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 11; ++Mutation) {
     SCOPED_TRACE(Mutation);
     auto Image = loadXCPT4();
     ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
@@ -2233,9 +2258,21 @@ TEST(RegistrationConditionalFrame, OriginalHelperResumesItsBorrowedCapture) {
       Work = limits::kMaxRegistrationEHStateWork;
     if (Mutation == 7)
       ++Call.Addr;
+    if (Mutation == 8)
+      Parent.store(-28, 4, FrameValue::constant(UINT32_MAX));
+    std::set<int32_t> Initialized;
+    if (Mutation >= 9) {
+      Parent.store(-28, 4, FrameValue{});
+      for (const int32_t Word : {-308, -304, -28})
+        for (int32_t Byte = Word; Byte < Word + 4; ++Byte)
+          Initialized.insert(Byte);
+      if (Mutation == 10)
+        Initialized.erase(-25);
+    }
     const auto Effect =
-        proveBoundSEHCallee(*Image, Call, Parent, Work, &Captures);
-    if (!Mutation) {
+        proveBoundSEHCallee(*Image, Call, Parent, Work, &Captures,
+                            Mutation >= 9 ? &Initialized : nullptr);
+    if (!Mutation || Mutation == 8 || Mutation == 9) {
       ASSERT_TRUE(Effect);
       EXPECT_FALSE(Effect->HasOrdinaryReturn);
       ASSERT_TRUE(Effect->NativeCall);
@@ -2250,6 +2287,19 @@ TEST(RegistrationConditionalFrame, OriginalHelperResumesItsBorrowedCapture) {
       EXPECT_EQ(Effect->JumpResumes.front().Address, 0x40122cu);
       EXPECT_EQ(Effect->JumpResumes.front().CaptureCall, Capture.Call);
       EXPECT_EQ(Effect->JumpResumes.front().Value.Constant, 1u);
+      // The ordinary call enters the final funclet after three increments.
+      // A runtime unwind can also reach the same longjmp with a different
+      // counter. Only the checked ordinary invocation has that scalar fact.
+      const auto &Words = Effect->JumpResumes.front().ObjectWords;
+      ASSERT_EQ(Words.size(), 2u);
+      ASSERT_TRUE(Words.contains({0x401219, 0}));
+      EXPECT_TRUE(Words.at({0x401219, 0}).empty());
+      ASSERT_TRUE(Words.contains({0x401219, 0x401212}));
+      std::map<int32_t, uint32_t> Expected;
+      if (Mutation != 9)
+        Expected[-28] = Mutation == 8 ? 2u : 4u;
+      EXPECT_EQ(Words.at({0x401219, 0x401212}), Expected);
+      EXPECT_TRUE(Effect->NormalReturnWords.empty());
       ASSERT_EQ(Effect->Writes.size(), 1u);
       EXPECT_EQ(Effect->Writes.front().Begin, -28);
       EXPECT_EQ(Effect->Writes.front().End, -24);
