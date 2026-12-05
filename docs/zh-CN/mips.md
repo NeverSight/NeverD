@@ -45,6 +45,7 @@ NeverSight LLVM 分支以带编号的 SDK 修订版发布，所选修订版决�
 | r20–r23 | MIPS16 与 microMIPS 的异常调用点范围和 landing pad；保留 ISA 位的 DWARF 返回地址查找；microMIPS 的窄加载和 64 位浮点寄存器字传输；ELF 读取器从 MIPS ABI 标志获取浮点寄存器宽度 |
 | r24 | 锁定 x86 部分加载代码生成修复与 Windows 子进程超时修复；MIPS 目标源码与 r23 相同 |
 | r25 | n32 bitcode 在 Linux 和裸机上按 ELF32 链接；GP64 o32 双字返回；跨归档成员（原生、Full LTO 和 ThinLTO）合并 ISA 与浮点 ABI 标志；o32 链接器为经典与 MIPS16 函数之间的调用提供浮点适配器 |
+| r26 | 汇编器和 LLD 可为两种字节序的 MIPS16 o32 共享库生成并解析全局动态与局部动态 TLS 重定位。 |
 
 该分支还通过 `addPassesToEmitBinaryRewrite` 输出固定地址的代码和数据：函数范围以其物理字节地址报告，指向压缩函数的指针带有标记。原生检查涵盖 4 GiB 以上的 n64 地址。直接调用会检查对齐，以及由 PC+4 选定的跳转区域（包括模式切换）。固定地址输出会报告需要 veneer 的跳转，以及需要由链接器持有 GOT、GP 或 TLS 状态的引用。对于由现成可重定位对象构建的可执行文件，`neverd patch --relink` 使用 LLD 重新解析整个程序，参见[重新链接](#relinking-a-mips-elf-executable)。
 

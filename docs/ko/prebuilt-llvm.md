@@ -13,7 +13,7 @@ NeverD는 기본적으로 LLVM 포크(`third_party/llvm-project`)를 소스에�
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
 cmake --build build
 ```
 
@@ -35,18 +35,18 @@ CMake는 실행되는 호스트에 맞는 자산을 선택합니다.
 
 ## 패키지 리비전
 
-- 기본값은 `neverd-llvm-v23.0.0-r25`입니다. Git 태그, 릴리스 대상, 소스 커밋, 아카이브 다이제스트 세 개가 하나의 불변 리비전 소스 고정 값을 이룹니다. 리비전마다 별도의 캐시 디렉터리를 가집니다.
-- 예전 기본 태그나 `neverd-llvm-v23.0.0-r1`부터 `neverd-llvm-v23.0.0-r24`까지 중 하나를 캐시한 빌드 디렉터리는 `NEVERD_LLVM_PREBUILT_SHA256`을 명시하지 않았다면 자동으로 `r25`로 옮겨집니다.
+- 기본값은 `neverd-llvm-v23.0.0-r26`입니다. Git 태그, 릴리스 대상, 소스 커밋, 아카이브 다이제스트 세 개가 하나의 불변 리비전 소스 고정 값을 이룹니다. 리비전마다 별도의 캐시 디렉터리를 가집니다.
+- 예전 기본 태그나 `neverd-llvm-v23.0.0-r1`부터 `neverd-llvm-v23.0.0-r25`까지 중 하나를 캐시한 빌드 디렉터리는 `NEVERD_LLVM_PREBUILT_SHA256`을 명시하지 않았다면 자동으로 `r26`로 옮겨집니다.
 
 ## 새 리비전 게시하기
 
-LLVM이 계속 `23.0.0`을 보고하는데 LLVM 포크가 바뀌면, 기존 릴리스를 덮어쓰거나 LLVM 버전 `23.0.1`을 만들지 말고 다음 리비전(`neverd-llvm-v23.0.0-r26`, 그다음 `-r27`)을 게시하세요.
+LLVM이 계속 `23.0.0`을 보고하는데 LLVM 포크가 바뀌면, 기존 릴리스를 덮어쓰거나 LLVM 버전 `23.0.1`을 만들지 말고 다음 리비전(`neverd-llvm-v23.0.0-r27`, 그다음 `-r28`)을 게시하세요.
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r26 \
+  -f release_tag=neverd-llvm-v23.0.0-r27 \
   -f overwrite_existing_assets=false
 ```
 

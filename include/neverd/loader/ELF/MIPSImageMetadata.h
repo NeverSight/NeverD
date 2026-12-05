@@ -77,6 +77,15 @@ struct MIPSImageMetadata {
   /// Cells are recorded in table order.
   std::vector<va_t> UnmappedGOTPageSlots;
 
+  struct GOTDataBinding {
+    va_t Slot;
+    std::string Name;
+    bool Weak;
+  };
+  /// Objects looked up by name in the primary GOT, including interposable
+  /// definitions in shared libraries. Only an undefined weak can be absent.
+  std::vector<GOTDataBinding> GOTDataBindings;
+
   struct ImportVersion {
     std::string Library;
     std::string Version;
