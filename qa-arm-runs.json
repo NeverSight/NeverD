@@ -1,0 +1,35 @@
+{
+  "candidate": "3132016747c429e8c24373c5e2461094134264e7",
+  "inputs": {
+    "matrix": {
+      "run": "47498629619",
+      "sha": "e6ea3dd7b902d14e97682227642f334cf182602f"
+    },
+    "host-c": {
+      "run": "47500051376",
+      "sha": "15b0cfa179746cf7894b99c13431ebcfc74d1662",
+      "owners": [
+        "NeverDLiftTests",
+        "NeverDARM32ObjectImmediateTests"
+      ]
+    },
+    "clang23-semantic": {
+      "run": "47500687188",
+      "sha": "d0d0874f9489f99e78f9a0c05afee825817ee139",
+      "owners": [
+        "NeverDSemanticTests"
+      ]
+    },
+    "clang23-emitter": {
+      "run": "47500943916",
+      "sha": "ac881418957219d04a708d6de55048db76e17010",
+      "owners": [
+        "NeverDLLVMCValueTests"
+      ]
+    },
+    "qemu": {
+      "run": "47489691875",
+      "sha": "a185212e204e1baf95a5d823f27456c2443a361d"
+    }
+  }
+}

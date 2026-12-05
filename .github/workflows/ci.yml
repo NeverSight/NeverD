@@ -5,127 +5,29 @@ permissions:
   contents: read
   actions: read
 jobs:
-  extensions:
-    name: Wine PE32 and PE64 / ${{ matrix.group }}
+  arm32:
+    name: Verify all ARM32 and Thumb results
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 10
     env:
-      SCCACHE_GHA_ENABLED: 'true'
+      GH_TOKEN: ${{ github.token }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        submodules: false
         persist-credentials: false
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+    - name: Download exact run receipts
+      shell: python
+      run: "import json, subprocess, os\nfrom pathlib import Path\nruns=json.loads(Path('qa-arm-runs.json').read_bytes())['inputs']\n\
+        shards=json.loads(Path('qa-arm-shards.json').read_bytes())\nfor batch, source\
+        \ in runs.items():\n    if batch=='matrix':\n        artifacts=[(part,'arm32-'+part)\
+        \ for part in shards]\n    else:\n        artifacts=[(batch,'arm32-checked'\
+        \ if batch=='qemu' else 'arm32-recheck-'+batch)]\n    for destination, artifact\
+        \ in artifacts:\n        subprocess.run(['gh','run','download',source['run'],'--repo',os.environ['GITHUB_REPOSITORY'],'--name',artifact,'--dir',str(Path('receipts')/destination)],check=True)\n"
+    - name: Verify source trees, all GoogleTests and all guest exits
+      run: python3 qa-arm-certify.py
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
-        python-version: '3.12'
-    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-      with:
-        version: v0.16.0
-    - name: Initialize pinned compiler, decoder, signatures and binary corpus
-      run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
-        signatures unittests/corpus
-    - name: Install cross-target tooling and the PE32/PE64 Wine runtimes
-      timeout-minutes: 25
-      run: "curl --fail --silent --show-error --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key\
-        \ \\\n  --output \"$RUNNER_TEMP/neverd-llvm.asc\"\ngpg --show-keys --with-colons\
-        \ \"$RUNNER_TEMP/neverd-llvm.asc\" \\\n  | grep '^fpr:.*6084F3CF814B57C1CF12EFD515CF4D18AF4F7421:'\n\
-        sudo install -m 0644 \"$RUNNER_TEMP/neverd-llvm.asc\" /usr/share/keyrings/neverd-llvm.asc\n\
-        echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/neverd-llvm.asc] https://apt.llvm.org/noble/\
-        \ llvm-toolchain-noble-23 main' \\\n  | sudo tee /etc/apt/sources.list.d/neverd-llvm.list\
-        \ > /dev/null\nsudo dpkg --add-architecture i386\nsudo apt-get -o Acquire::Retries=2\
-        \ -o Acquire::http::Timeout=40 update\nsudo apt-get -o Acquire::Retries=2\
-        \ -o Acquire::http::Timeout=40 \\\n  install --yes --no-install-recommends\
-        \ clang-23 lld-23 lld wine wine32:i386 wine64 gcc-multilib\n"
-    - name: Initialize the isolated PE32 Wine service
-      timeout-minutes: 5
-      env:
-        WINEARCH: win32
-        WINEDEBUG: -all
-      run: 'export WINEPREFIX="$RUNNER_TEMP/neverd-wine32"
-
-        install -d -m 700 "$WINEPREFIX"
-
-        wineserver -p
-
-        wine wineboot --init
-
-        '
-    - name: Fetch genuine MSVC C++ source inputs
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-      with:
-        name: windows-eh-msvc-pe32-cxx-sources
-        path: build-windows-eh/cxx-source-inputs
-        github-token: ${{ github.token }}
-        run-id: '47314536983'
-    - name: Fetch the exact compiler build for native registration reconstruction
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: "python - <<'PY'\nimport hashlib, json, os, re, subprocess, tarfile\nfrom\
-        \ pathlib import Path\nrepo = 'NeverSight/llvm-project'\ntag = 'neverd-llvm-v23.0.0-r25'\n\
-        revision = subprocess.check_output([\n    'git', '-C', 'third_party/llvm-project',\
-        \ 'rev-parse', 'HEAD'], text=True).strip()\nrelease = json.loads(subprocess.check_output(['gh',\
-        \ 'api', f'repos/{repo}/releases/tags/{tag}']))\nassert release['target_commitish']\
-        \ == revision, 'release does not match the compiler gitlink'\ndestination\
-        \ = Path(os.environ['RUNNER_TEMP']) / 'registration-llvm'\ndestination.mkdir()\n\
-        subprocess.run(['gh', 'release', 'download', tag, '--repo', repo,\n      \
-        \          '--pattern', 'neverd-llvm-linux-x86_64.tar.xz*',\n            \
-        \    '--dir', str(destination)], check=True)\narchive = destination / 'neverd-llvm-linux-x86_64.tar.xz'\n\
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()\nexpected = archive.with_suffix('.xz.sha256').read_text().split()[0]\n\
-        assert digest == 'd0766b00396697ea82b2535be2916b5b8be97256592339fd00fa8b7b6dc6b9cb'\n\
-        assert digest == expected, 'compiler archive hash differs'\nwith tarfile.open(archive)\
-        \ as package:\n    buildinfo = package.extractfile('neverd-llvm-linux-x86_64/BUILDINFO.txt').read().decode()\n\
-        \    assert re.findall(r'^llvm_commit: (.+)$', buildinfo, re.M) == [revision],\
-        \ buildinfo\n    header = package.extractfile('neverd-llvm-linux-x86_64/include/llvm/MC/BinaryRewrite.h').read()\n\
-        \    assert b'#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in header\n    assert\
-        \ b'#define LLVM_NEVERD_X86_REGISTRATION_COOKIES 1' in header\n    assert\
-        \ b'#define LLVM_NEVERD_X86_REGISTRATION_GS 1' in header\n    assert b'#define\
-        \ LLVM_NEVERD_X86_CXX_HANDLER_RECEIPTS 1' in header\nwith open(os.environ['GITHUB_ENV'],\
-        \ 'a') as output:\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_DIR={destination}\\\
-        n')\n    output.write(f'REGISTRATION_LLVM_ARCHIVE_SHA256={digest}\\n')\nPY\n"
-    - name: Configure focused loader, IR and rewrite checks
-      run: "compiler_args=()\nif [[ -n \"${REGISTRATION_LLVM_ARCHIVE_DIR:-}\" ]];\
-        \ then\n  compiler_args+=(\n    \"-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-${GITHUB_RUN_ID}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_BASE_URL=file://${REGISTRATION_LLVM_ARCHIVE_DIR}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}\"\
-        \n    \"-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache\"\
-        )\nfi\ncmake -S . -B build-windows-eh -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Release\
-        \ -DBUILD_TESTING=ON \\\n  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++\
-        \ \\\n  -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache\
-        \ \\\n  -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF \\\n  -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF\
-        \ \\\n  -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF\
-        \ \\\n  -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON\
-        \ \\\n  \"${compiler_args[@]}\"\n"
-    - name: Build the current CLI and three PE32 test binaries
-      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDRegistrationEHTests
-        NeverDWindowsRegistrationNativeTests NeverDWindowsRegistrationRealignedTests
-        neverd
-    - name: Execute source, rebasing and runtime controls
-      env:
-        WINEARCH: win32
-        WINEDEBUG: -all
-        TEST_GROUP: ${{ matrix.group }}
-      run: 'export WINEPREFIX="$RUNNER_TEMP/neverd-wine32"
-
-        export PATH="/usr/lib/llvm-23/bin:$PATH"
-
-        clang++ --version
-
-        python qa-wine-extension.py "$TEST_GROUP"'
-    - name: Save original and reconstructed observations
-      if: ${{ !cancelled() }}
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      with:
-        name: wine-extra-${{ matrix.group }}
-        path: wine-results/${{ matrix.group }}
+        name: arm32-final-verification
+        path: arm32-verification.json
         if-no-files-found: error
-        retention-days: 7
-    strategy:
-      fail-fast: false
-      matrix:
-        group:
-        - source
-        - nested
-        - cleanup
-        - members
-        - initializers
+        retention-days: 14
