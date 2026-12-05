@@ -48,7 +48,6 @@ add_neverd_component_library(NeverDLoader
   AArch64LinuxKallsyms.cpp
   AArch64LinuxKernel.cpp
   ItaniumVTable.cpp
-  COFF/COFFLoadBuffer.cpp
   COFF/COFFLoader.cpp
   COFF/ControlFlowEntries.cpp
   COFF/COFFLoaderUtils.cpp

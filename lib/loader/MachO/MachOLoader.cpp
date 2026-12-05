@@ -31,8 +31,8 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/Limits.h"
-#include "neverd/support/Parallel.h"
 #include "neverd/support/SHA256.h"
+#include "neverd/support/WorkerThreadCount.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/MachO.h"
