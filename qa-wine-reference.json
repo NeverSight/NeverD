@@ -1,0 +1,862 @@
+{
+  "nested-nested-o0-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-nested-o0-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-nested-o1-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-nested-o1-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-secondary-o0-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-secondary-o0-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-secondary-o1-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-secondary-o1-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-rethrow-o0-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-rethrow-o0-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-rethrow-o1-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-rethrow-o1-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-inline-rethrow-o0-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-inline-rethrow-o0-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-inline-rethrow-o1-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-inline-rethrow-o1-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-nested-o0-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-nested-o0-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-nested-o1-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-nested-o1-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-secondary-o0-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-secondary-o0-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-secondary-o1-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-secondary-o1-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-rethrow-o0-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-rethrow-o1-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-catch-try-o0-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-catch-try-o0-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-catch-try-o1-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-catch-try-o1-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-catch-cleanup-o0-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-catch-cleanup-o0-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-catch-cleanup-o1-llvm-fixed": {
+    "profile": "nested",
+    "failures": []
+  },
+  "nested-catch-cleanup-o1-llvm-fixed-control": {
+    "profile": "nested",
+    "failures": []
+  },
+  "objects-nested-o0-llvm-fixed": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-nested-o0-llvm-fixed-control": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-nested-o1-llvm-fixed": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-nested-o1-llvm-fixed-control": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-rethrow-o0-llvm-fixed": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-rethrow-o0-llvm-fixed-control": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-rethrow-o1-llvm-fixed": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-rethrow-o1-llvm-fixed-control": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-direct-nested-o0-llvm-fixed": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-direct-nested-o0-llvm-fixed-control": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-direct-nested-o1-llvm-fixed": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-direct-nested-o1-llvm-fixed-control": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-direct-rethrow-o0-llvm-fixed": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-direct-rethrow-o1-llvm-fixed": {
+    "profile": "objects",
+    "failures": []
+  },
+  "objects-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "objects",
+    "failures": []
+  },
+  "destructors-nested-o0-llvm-fixed": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-nested-o0-llvm-fixed-control": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-nested-o1-llvm-fixed": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-nested-o1-llvm-fixed-control": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-rethrow-o0-llvm-fixed": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-rethrow-o0-llvm-fixed-control": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-rethrow-o1-llvm-fixed": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-rethrow-o1-llvm-fixed-control": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-direct-nested-o0-llvm-fixed": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-direct-nested-o0-llvm-fixed-control": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-direct-nested-o1-llvm-fixed": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-direct-nested-o1-llvm-fixed-control": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-direct-rethrow-o0-llvm-fixed": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-direct-rethrow-o1-llvm-fixed": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructors-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "destructors",
+    "failures": []
+  },
+  "destructor-graphs-nested-o0-llvm-fixed": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-nested-o0-llvm-fixed-control": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-nested-o1-llvm-fixed": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-nested-o1-llvm-fixed-control": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-rethrow-o0-llvm-fixed": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-rethrow-o0-llvm-fixed-control": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-rethrow-o1-llvm-fixed": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-rethrow-o1-llvm-fixed-control": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-direct-nested-o0-llvm-fixed": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-direct-nested-o0-llvm-fixed-control": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-direct-nested-o1-llvm-fixed": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-direct-nested-o1-llvm-fixed-control": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-direct-rethrow-o0-llvm-fixed": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-direct-rethrow-o1-llvm-fixed": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-graphs-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "destructor-graphs",
+    "failures": []
+  },
+  "destructor-results-nested-o0-llvm-fixed": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-nested-o0-llvm-fixed-control": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-nested-o1-llvm-fixed": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-nested-o1-llvm-fixed-control": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-rethrow-o0-llvm-fixed": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-rethrow-o0-llvm-fixed-control": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-rethrow-o1-llvm-fixed": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-rethrow-o1-llvm-fixed-control": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-direct-nested-o0-llvm-fixed": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-direct-nested-o0-llvm-fixed-control": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-direct-nested-o1-llvm-fixed": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-direct-nested-o1-llvm-fixed-control": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-direct-rethrow-o0-llvm-fixed": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-direct-rethrow-o1-llvm-fixed": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "destructor-results-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "destructor-results",
+    "failures": []
+  },
+  "reference-members-nested-o0-llvm-fixed": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-nested-o0-llvm-fixed-control": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-nested-o1-llvm-fixed": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-nested-o1-llvm-fixed-control": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-rethrow-o0-llvm-fixed": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-rethrow-o0-llvm-fixed-control": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-rethrow-o1-llvm-fixed": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-rethrow-o1-llvm-fixed-control": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-direct-nested-o0-llvm-fixed": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-direct-nested-o0-llvm-fixed-control": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-direct-nested-o1-llvm-fixed": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-direct-nested-o1-llvm-fixed-control": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-direct-rethrow-o0-llvm-fixed": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-direct-rethrow-o1-llvm-fixed": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "reference-members-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "reference-members",
+    "failures": []
+  },
+  "member-arguments-nested-o0-llvm-fixed": {
+    "profile": "member-arguments",
+    "failures": []
+  },
+  "member-arguments-nested-o0-llvm-fixed-control": {
+    "profile": "member-arguments",
+    "failures": []
+  },
+  "member-arguments-nested-o1-llvm-fixed": {
+    "profile": "member-arguments",
+    "failures": []
+  },
+  "member-arguments-nested-o1-llvm-fixed-control": {
+    "profile": "member-arguments",
+    "failures": []
+  },
+  "member-arguments-rethrow-o0-llvm-fixed": {
+    "profile": "member-arguments",
+    "failures": [
+      "RegistrationMemberArguments.InputPE32BindsScalarStackWords",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "member-arguments-rethrow-o0-llvm-fixed-control": {
+    "profile": "member-arguments",
+    "failures": [
+      "RegistrationMemberArguments.InputPE32BindsScalarStackWords",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "member-arguments-rethrow-o1-llvm-fixed": {
+    "profile": "member-arguments",
+    "failures": [
+      "RegistrationMemberArguments.InputPE32BindsScalarStackWords",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "member-arguments-rethrow-o1-llvm-fixed-control": {
+    "profile": "member-arguments",
+    "failures": [
+      "RegistrationMemberArguments.InputPE32BindsScalarStackWords",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "member-arguments-direct-nested-o0-llvm-fixed": {
+    "profile": "member-arguments",
+    "failures": []
+  },
+  "member-arguments-direct-nested-o0-llvm-fixed-control": {
+    "profile": "member-arguments",
+    "failures": []
+  },
+  "member-arguments-direct-nested-o1-llvm-fixed": {
+    "profile": "member-arguments",
+    "failures": []
+  },
+  "member-arguments-direct-nested-o1-llvm-fixed-control": {
+    "profile": "member-arguments",
+    "failures": []
+  },
+  "member-arguments-direct-rethrow-o0-llvm-fixed": {
+    "profile": "member-arguments",
+    "failures": [
+      "RegistrationMemberArguments.InputPE32BindsScalarStackWords",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "member-arguments-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "member-arguments",
+    "failures": [
+      "RegistrationMemberArguments.InputPE32BindsScalarStackWords",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "member-arguments-direct-rethrow-o1-llvm-fixed": {
+    "profile": "member-arguments",
+    "failures": [
+      "RegistrationMemberArguments.InputPE32BindsScalarStackWords",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "member-arguments-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "member-arguments",
+    "failures": [
+      "RegistrationMemberArguments.InputPE32BindsScalarStackWords",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "copies-nested-o0-llvm-fixed": {
+    "profile": "copies",
+    "failures": []
+  },
+  "copies-nested-o0-llvm-fixed-control": {
+    "profile": "copies",
+    "failures": []
+  },
+  "copies-nested-o1-llvm-fixed": {
+    "profile": "copies",
+    "failures": []
+  },
+  "copies-nested-o1-llvm-fixed-control": {
+    "profile": "copies",
+    "failures": []
+  },
+  "copies-rethrow-o0-llvm-fixed": {
+    "profile": "copies",
+    "failures": [
+      "RegistrationCopy.InputPE32BindsRuntimeConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "copies-rethrow-o0-llvm-fixed-control": {
+    "profile": "copies",
+    "failures": [
+      "RegistrationCopy.InputPE32BindsRuntimeConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "copies-rethrow-o1-llvm-fixed": {
+    "profile": "copies",
+    "failures": [
+      "RegistrationCopy.InputPE32BindsRuntimeConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "copies-rethrow-o1-llvm-fixed-control": {
+    "profile": "copies",
+    "failures": [
+      "RegistrationCopy.InputPE32BindsRuntimeConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "copies-direct-nested-o0-llvm-fixed": {
+    "profile": "copies",
+    "failures": []
+  },
+  "copies-direct-nested-o0-llvm-fixed-control": {
+    "profile": "copies",
+    "failures": []
+  },
+  "copies-direct-nested-o1-llvm-fixed": {
+    "profile": "copies",
+    "failures": []
+  },
+  "copies-direct-nested-o1-llvm-fixed-control": {
+    "profile": "copies",
+    "failures": []
+  },
+  "copies-direct-rethrow-o0-llvm-fixed": {
+    "profile": "copies",
+    "failures": [
+      "RegistrationCopy.InputPE32BindsRuntimeConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "copies-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "copies",
+    "failures": [
+      "RegistrationCopy.InputPE32BindsRuntimeConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "copies-direct-rethrow-o1-llvm-fixed": {
+    "profile": "copies",
+    "failures": [
+      "RegistrationCopy.InputPE32BindsRuntimeConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "copies-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "copies",
+    "failures": [
+      "RegistrationCopy.InputPE32BindsRuntimeConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "initializers-nested-o0-llvm-fixed": {
+    "profile": "initializers",
+    "failures": []
+  },
+  "initializers-nested-o0-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": []
+  },
+  "initializers-nested-o1-llvm-fixed": {
+    "profile": "initializers",
+    "failures": []
+  },
+  "initializers-nested-o1-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": []
+  },
+  "initializers-rethrow-o0-llvm-fixed": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "initializers-rethrow-o0-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "initializers-rethrow-o1-llvm-fixed": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "initializers-rethrow-o1-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "initializers-direct-nested-o0-llvm-fixed": {
+    "profile": "initializers",
+    "failures": []
+  },
+  "initializers-direct-nested-o0-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": []
+  },
+  "initializers-direct-nested-o1-llvm-fixed": {
+    "profile": "initializers",
+    "failures": []
+  },
+  "initializers-direct-nested-o1-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": []
+  },
+  "initializers-direct-rethrow-o0-llvm-fixed": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "initializers-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "initializers-direct-rethrow-o1-llvm-fixed": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "initializers-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "initializers-direct-secondary-o0-llvm-fixed": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectSecondaryThrow"
+    ]
+  },
+  "initializers-direct-secondary-o0-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectSecondaryThrow"
+    ]
+  },
+  "initializers-direct-secondary-o1-llvm-fixed": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectSecondaryThrow"
+    ]
+  },
+  "initializers-direct-secondary-o1-llvm-fixed-control": {
+    "profile": "initializers",
+    "failures": [
+      "RegistrationInitializer.InputPE32BindsSourceConstruction",
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectSecondaryThrow"
+    ]
+  },
+  "delegating-nested-o0-llvm-fixed": {
+    "profile": "delegating",
+    "failures": []
+  },
+  "delegating-nested-o0-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": []
+  },
+  "delegating-nested-o1-llvm-fixed": {
+    "profile": "delegating",
+    "failures": []
+  },
+  "delegating-nested-o1-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": []
+  },
+  "delegating-rethrow-o0-llvm-fixed": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "delegating-rethrow-o0-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "delegating-rethrow-o1-llvm-fixed": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "delegating-rethrow-o1-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsRethrow"
+    ]
+  },
+  "delegating-direct-nested-o0-llvm-fixed": {
+    "profile": "delegating",
+    "failures": []
+  },
+  "delegating-direct-nested-o0-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": []
+  },
+  "delegating-direct-nested-o1-llvm-fixed": {
+    "profile": "delegating",
+    "failures": []
+  },
+  "delegating-direct-nested-o1-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": []
+  },
+  "delegating-direct-rethrow-o0-llvm-fixed": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "delegating-direct-rethrow-o0-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "delegating-direct-rethrow-o1-llvm-fixed": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "delegating-direct-rethrow-o1-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectThrowAndRethrow"
+    ]
+  },
+  "delegating-direct-secondary-o0-llvm-fixed": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectSecondaryThrow"
+    ]
+  },
+  "delegating-direct-secondary-o0-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectSecondaryThrow"
+    ]
+  },
+  "delegating-direct-secondary-o1-llvm-fixed": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectSecondaryThrow"
+    ]
+  },
+  "delegating-direct-secondary-o1-llvm-fixed-control": {
+    "profile": "delegating",
+    "failures": [
+      "WindowsRegistrationNestedTry.InputPE32ReconstructsDirectSecondaryThrow"
+    ]
+  }
+}
