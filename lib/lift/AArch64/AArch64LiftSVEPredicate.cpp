@@ -128,13 +128,14 @@ bool liftSVEPredicate(AArch64Lifter &L, AArch64Lifter::LiftState &S,
   case AARCH64_INS_PTEST:
   case AARCH64_INS_RDFFRS:
     throw UnliftedInstruction(S.Addr, Insn->mnemonic, Insn->op_str);
-  case AARCH64_INS_WRFFR:
-    // The predicate WRFFR copies into FFR (Pn, bits 8:5) names the
-    // instruction the C prints.
-    S.emitVoidIntrinsic(
-        Intrinsic::A64_Wrffr,
-        {NdVar::cst((readLE<uint32_t>(Insn->bytes) >> 5) & 0xF, 1)});
+  case AARCH64_INS_WRFFR: {
+    const auto Predicate =
+        aarch64_sve::wrffrPredicate(readLE<uint32_t>(Insn->bytes));
+    if (!Predicate)
+      throw UnliftedInstruction(S.Addr, Insn->mnemonic, Insn->op_str);
+    S.emitVoidIntrinsic(Intrinsic::A64_Wrffr, {NdVar::cst(*Predicate, 1)});
     break;
+  }
   case AARCH64_INS_SETFFR:
     S.emitIntrinsic(Intrinsic::A64_Setffr);
     break;

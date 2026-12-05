@@ -20,6 +20,7 @@
 #include "neverd/backend/c/render/ARM/ArmCoprocessorAcle.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/backend/llvm/AArch64StructureMemoryAsm.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -448,7 +449,8 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
                                    const std::string &Mnemonic,
                                    const std::string &ResultName,
                                    bool ResultLive,
-                                   const std::vector<std::string> &Args) {
+                                   const std::vector<std::string> &Args,
+                                   llvm::StringRef Constraints) {
   const bool AArch64 = TheArch == Arch::AArch64;
   if (AArch64 && AsmStr == kAArch64AuthenticatedTargetUseAsm &&
       Args.size() == 1 && !ResultLive)
@@ -595,8 +597,25 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
     Result += " :::";
   }
   // An AArch32 MSR writes the condition flags.
-  Result +=
-      !AArch64 && Mnemonic == "msr" ? " \"memory\", \"cc\");" : " \"memory\");";
+  Result += " \"memory\"";
+  if (!AArch64 && Mnemonic == "msr")
+    Result += ", \"cc\"";
+  // LLVM records the destination of a physical P/Z transfer as a clobber.
+  // Carry that register to the C compiler even when the asm has no SSA result.
+  while (AArch64 && !Constraints.empty()) {
+    auto [Item, Rest] = Constraints.split(',');
+    Constraints = Rest;
+    if (!Item.consume_front("~{") || !Item.consume_back("}") ||
+        !(Item.starts_with("z") || Item.starts_with("p")))
+      continue;
+    unsigned Reg;
+    if (Item.drop_front().getAsInteger(10, Reg) ||
+        Reg >= (Item.front() == 'p' ? aarch64_sve::kPredicateRegisterCount
+                                    : aarch64_sve::kVectorRegisterCount))
+      throw std::invalid_argument("invalid AArch64 scalable register clobber");
+    Result += ", \"" + Item.str() + "\"";
+  }
+  Result += ");";
   Result += ScratchOutput ? " }\n" : "\n";
   return {Result, false};
 }

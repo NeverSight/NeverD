@@ -18,7 +18,8 @@ namespace neverd {
 InlineAsmRender renderInlineAsm(Arch TheArch, const std::string &AsmStr,
                                 bool IsStructReturn,
                                 const std::string &ResultName, bool ResultLive,
-                                const std::vector<std::string> &Args) {
+                                const std::vector<std::string> &Args,
+                                llvm::StringRef Constraints) {
 
   std::string Mnemonic = AsmStr;
   auto SpacePos = Mnemonic.find(' ');
@@ -27,7 +28,7 @@ InlineAsmRender renderInlineAsm(Arch TheArch, const std::string &AsmStr,
 
   if (TheArch == Arch::ARM || TheArch == Arch::AArch64)
     return renderARMInlineAsm(TheArch, AsmStr, Mnemonic, ResultName, ResultLive,
-                              Args);
+                              Args, Constraints);
 
   if (TheArch == Arch::X86 || TheArch == Arch::X64)
     return renderX86InlineAsm(TheArch, AsmStr, Mnemonic, IsStructReturn,

@@ -4,8 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// A full register-file restore returns values even in the callee-saved
-/// vector registers. An ordinary C prologue/epilogue would undo those loads.
+/// A context helper reads or writes the physical vector bank, including
+/// callee-saved registers that an ordinary C function may save and restore.
 //===----------------------------------------------------------------------===//
 
 #include "neverd/decode/Decoder.h"
@@ -21,22 +21,21 @@
 namespace neverd {
 namespace {
 
-struct RegisterWrite {
-  unsigned First;
-  unsigned Count;
-};
+enum class BankTransfer { None, ClearUpper, QLoad, QStore, ZLoad, ZStore };
 
-// A write to Vn also defines the upper bits of Zn. These two forms publish
-// different low 128-bit values while both replace physical vector state.
-RegisterWrite registerWrite(uint32_t Word) {
+BankTransfer bankTransfer(uint32_t Word) {
   if (isAArch64VectorSelfMoveWord(Word))
-    return {Word & 31, 1};
-  const auto Pair = aarch64WritebackMemoryInstruction(Word);
-  if (Pair && Pair->isPair() && Pair->isLoad() && Pair->isVector() &&
-      Pair->accessBytes() == aarch64_sve::kNeonStorageBytes &&
-      Pair->secondDestination() == Pair->destination() + 1)
-    return {Pair->destination(), 2};
-  return {};
+    return BankTransfer::ClearUpper;
+  if (aarch64SveTransferIsVector(Word) &&
+      isAArch64SveRegisterTransferWord(Word))
+    return aarch64SveTransferIsLoad(Word) ? BankTransfer::ZLoad
+                                          : BankTransfer::ZStore;
+  const auto Pair = aarch64WritebackMemoryOperation(Word);
+  if (!Pair || !Pair->Pair || !Pair->Vector ||
+      Pair->AccessBytes != aarch64_sve::kNeonStorageBytes ||
+      ((Word >> kPairSecondShift) & 31) != (Word & 31) + 1)
+    return BankTransfer::None;
+  return Pair->Load ? BankTransfer::QLoad : BankTransfer::QStore;
 }
 
 bool positionIndependentContextOperation(const DecodedInsn &I) {
@@ -46,7 +45,10 @@ bool positionIndependentContextOperation(const DecodedInsn &I) {
   case AARCH64_INS_MRS:
   case AARCH64_INS_MSR:
   case AARCH64_INS_PFALSE:
+  case AARCH64_INS_RDFFR:
+  case AARCH64_INS_WRFFR:
     return true;
+  case AARCH64_INS_STR:
   case AARCH64_INS_LDR: {
     // A literal LDR would retain a dependency on the original code address.
     const auto &D = I.Raw->detail->aarch64;
@@ -59,59 +61,21 @@ bool positionIndependentContextOperation(const DecodedInsn &I) {
   }
 }
 
-} // namespace
+constexpr unsigned Width = sizeof(uint32_t);
 
 std::shared_ptr<const std::string>
-recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
-                                va_t ReturnAddress,
-                                std::optional<va_t> IsolatedUpperClears) {
-  constexpr unsigned Width = sizeof(uint32_t);
-  if (ReturnAddress < Low.Entry || ReturnAddress > InvalidVA - Width)
+contextAssembly(const LowFunc &Low, const BinaryImage &Image,
+                const uint8_t *Bytes, va_t End, va_t BankBegin, va_t BankEnd) {
+  if (hasRelocationProvenanceIn(Image, Low.Entry, End))
     return {};
-  const va_t End = ReturnAddress + Width;
-  const auto Size = End - Low.Entry;
-  if (Size % Width || Size / Width != Low.DecodedInstructionCount)
-    return {};
-  const auto *Bytes = Image.readVA(Low.Entry, Size);
-  if (!Bytes)
-    return {};
-  // A branch into the register-file writes would bypass part of the restore.
-  // Require a contiguous sequence in a single basic block.
-  std::optional<va_t> BankBegin = IsolatedUpperClears;
-  va_t BankEnd = ReturnAddress - Width;
+  const va_t ReturnAddress = End - Width;
   for (const auto &Block : Low.Blocks) {
-    if (BankBegin)
-      break;
-    if (Block.InstructionBoundaries.size() <
-        aarch64_sve::kVectorRegisterCount / 2)
-      continue;
-    unsigned NextRegister = 0;
-    va_t Begin = 0, NextAddress = 0;
-    for (const auto &I : Block.InstructionBoundaries) {
-      if (I.Size != Width || I.Address < Low.Entry || I.Address > ReturnAddress)
-        return {};
-      const auto Write =
-          registerWrite(readLE<uint32_t>(Bytes + (I.Address - Low.Entry)));
-      if (Write.First == 0) {
-        NextRegister = 0;
-        NextAddress = Begin = I.Address;
-      }
-      if (!Write.Count || Write.First != NextRegister ||
-          I.Address != NextAddress) {
-        NextRegister = 0;
-        continue;
-      }
-      NextRegister += Write.Count;
-      NextAddress += Width;
-      if (NextRegister == aarch64_sve::kVectorRegisterCount) {
-        BankBegin = Begin;
-        BankEnd = NextAddress;
-        break;
-      }
-    }
+    const auto &Bounds = Block.InstructionBoundaries;
+    if (Bounds.empty() || Bounds.front().Address < Low.Entry ||
+        Bounds.back().Address > ReturnAddress ||
+        !Block.ExceptionalSuccs.empty() || !Block.ExceptionalPreds.empty())
+      return {};
   }
-  if (!BankBegin || hasRelocationProvenanceIn(Image, Low.Entry, End))
-    return {};
   Decoder Decode;
   if (!Decode.init(Arch::AArch64))
     return {};
@@ -122,7 +86,8 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
     if (Decode.decodeOne(At, Width, A, I) != Width || !I.Raw)
       return {};
     const llvm::StringRef Mnemonic(I.Raw->mnemonic);
-    std::string Operands = I.Raw->op_str;
+    llvm::StringRef Operands(I.Raw->op_str);
+    std::string Relative;
     if (I.Id == AARCH64_INS_B) {
       // Re-encode an internal branch relative to its new instruction address.
       // No path may jump over any part of the register-file writes.
@@ -131,25 +96,96 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
         return {};
       const auto Target = static_cast<va_t>(D.operands[0].imm);
       if (Target <= A || Target > ReturnAddress ||
-          (A < *BankBegin && Target > *BankBegin))
+          (A < BankBegin && Target > BankBegin))
         return {};
-      Operands = ".+" + std::to_string(Target - A);
-    } else if (A == ReturnAddress) {
-      if (I.Id != AARCH64_INS_RET)
-        return {};
-    } else if (A + Width == ReturnAddress) {
-      if (I.Id != AARCH64_INS_WRFFR)
-        return {};
-    } else if ((A < *BankBegin || A >= BankEnd) &&
+      Relative = ".+" + std::to_string(Target - A);
+      Operands = Relative;
+    } else if (A != ReturnAddress && (A < BankBegin || A >= BankEnd) &&
                !positionIndependentContextOperation(I)) {
       return {};
     }
     Assembly += "\n";
-    Assembly += Mnemonic.str();
-    if (!Operands.empty())
-      Assembly += " " + Operands;
+    Assembly += Mnemonic;
+    if (!Operands.empty()) {
+      Assembly += ' ';
+      Assembly += Operands;
+    }
   }
   return std::make_shared<const std::string>(std::move(Assembly));
+}
+
+} // namespace
+
+std::shared_ptr<const std::string>
+recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
+                                std::optional<va_t> PredicateClearReturn,
+                                std::optional<va_t> IsolatedUpperClears) {
+  constexpr unsigned Registers = aarch64_sve::kVectorRegisterCount;
+  constexpr unsigned Pairs = Registers / 2;
+  if ((!IsolatedUpperClears && Low.DecodedInstructionCount <= Pairs) ||
+      Low.DecodedInstructionCount < 2 || !Low.hasCompleteLiftCoverage() ||
+      Low.AnalysisOnly ||
+      Low.DecodedInstructionCount > (InvalidVA - Low.Entry) / Width)
+    return {};
+  const size_t Size = Low.DecodedInstructionCount * Width;
+  const va_t End = Low.Entry + Size;
+  const va_t Ret = End - Width;
+  if (PredicateClearReturn && *PredicateClearReturn != Ret)
+    return {};
+  const auto *Body = Image.readVA(Low.Entry, Size);
+  if (!Body || readLE<uint32_t>(Body + Size - Width) != kAArch64ContextReturnLR)
+    return {};
+  if (IsolatedUpperClears)
+    return contextAssembly(Low, Image, Body, End, *IsolatedUpperClears,
+                           Ret - Width);
+
+  for (const LowBlock &Block : Low.Blocks) {
+    const auto &Bounds = Block.InstructionBoundaries;
+    if (Bounds.size() < Pairs)
+      continue;
+    const va_t Start = Bounds.front().Address;
+    if (Start < Low.Entry || Start >= End ||
+        Bounds.size() > (End - Start) / Width)
+      continue;
+    const auto *Bytes = Body + (Start - Low.Entry);
+    unsigned NextRegister = 0, Base = 0;
+    BankTransfer Kind = BankTransfer::None;
+    va_t Begin = 0;
+    for (size_t I = 0; I != Bounds.size(); ++I) {
+      const va_t Address = Start + I * Width;
+      if (Bounds[I].Address != Address || Bounds[I].Size != Width)
+        return {};
+      const uint32_t Word = readLE<uint32_t>(Bytes + I * Width);
+      const auto Transfer = bankTransfer(Word);
+      const unsigned Reg = Word & 31;
+      const unsigned Rn = (Word >> 5) & 31;
+      if (Reg == 0) {
+        NextRegister = 0;
+        Kind = Transfer;
+        Base = Rn;
+        Begin = Address;
+      }
+      // A terminal upper reset can mix self-moves with Q loads. A memory
+      // context transfers one complete bank in one direction through one base.
+      const bool Matches = PredicateClearReturn
+                               ? Transfer == BankTransfer::ClearUpper ||
+                                     Transfer == BankTransfer::QLoad
+                               : Transfer != BankTransfer::None &&
+                                     Transfer != BankTransfer::ClearUpper &&
+                                     Transfer == Kind && Rn == Base && Rn != 31;
+      if (!Matches || Reg != NextRegister) {
+        NextRegister = 0;
+        continue;
+      }
+      NextRegister +=
+          Transfer == BankTransfer::QLoad || Transfer == BankTransfer::QStore
+              ? 2
+              : 1;
+      if (NextRegister == Registers)
+        return contextAssembly(Low, Image, Body, End, Begin, Address + Width);
+    }
+  }
+  return {};
 }
 
 } // namespace neverd

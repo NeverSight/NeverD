@@ -22,6 +22,13 @@ namespace neverd::aarch64_sve {
   inline constexpr char Name[] = Text;
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.def"
 
+/// WRFFR reads the physical predicate encoded in bits [8:5].
+constexpr std::optional<unsigned> wrffrPredicate(uint32_t Word) {
+  if ((Word & 0xfffffe1f) != 0x25289000)
+    return std::nullopt;
+  return (Word >> 5) & 15;
+}
+
 struct PtrueOperands {
   unsigned Predicate;
   unsigned Pattern;
