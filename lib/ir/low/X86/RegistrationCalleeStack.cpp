@@ -1035,6 +1035,7 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
       std::optional<va_t> ImportedSlot;
       std::optional<uint32_t> DataAddress;
       std::optional<uint8_t> ResultByte;
+      std::optional<uint32_t> StreamIndex;
       const auto &SP = State.Registers[x86reg::RSP / x86reg::GeneralRegStride];
       if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
           Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4 && SP.Offset) {
@@ -1092,7 +1093,7 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
             SP == FrameValue::frame(*SP.Offset)) {
           PreserveImportBindings =
               registration_state::hasBindingPreservingCRTArgument(
-                  Image, Block, Op, *ImportedSlot, Work) ||
+                  Image, Block, Op, *ImportedSlot, Work, &StreamIndex) ||
               registration_state::hasBindingPreservingKernelArgument(
                   Image, Block, Op, *ImportedSlot, State, Work) ||
               (*SP.Offset <= -8 &&
@@ -1124,10 +1125,14 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
                      0, ImportedCall, PreserveImportBindings);
       if (CallSP)
         State.Registers[x86reg::RSP / x86reg::GeneralRegStride] = *CallSP;
-      if (DataAddress || ResultByte) {
+      if (DataAddress || ResultByte ||
+          (StreamIndex && Op.Output.Size == 4 &&
+           (Op.Output.isTemp() || Op.Output == NdVar::reg(x86reg::RAX, 4)))) {
         auto Value = State.Registers[x86reg::RAX / x86reg::GeneralRegStride];
         if (DataAddress)
           Value = FrameValue::imageAddress(*DataAddress);
+        else if (StreamIndex)
+          Value = FrameValue::standardStream(*ImportedSlot, *StreamIndex);
         else
           Value.PartialLowByte = ResultByte;
         State.Registers[x86reg::RAX / x86reg::GeneralRegStride] = Value;

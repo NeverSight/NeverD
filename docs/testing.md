@@ -22093,7 +22093,8 @@ code, changed frame registers and nested calls that only have a pop summary
 refuse. This regression does not certify the helper's object-memory effects.
 The PE32 stdio tests cover the direct and veneer calls for the one-DWORD
 stream lookup and six-DWORD formatted output. The registration-state tests
-follow all three standard-stream indices with a second import call. They
+follow all three standard-stream indices with a second import call, checking
+the returned stream identity in EAX at that call. They
 also cover a conflicting stack value, an unproved index and a modified IAT.
 The image tests check the original xcpt4
 imports, caller cleanup and refusals for a changed provider, delayed binding

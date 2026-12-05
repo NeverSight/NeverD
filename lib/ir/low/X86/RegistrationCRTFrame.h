@@ -47,9 +47,11 @@ std::optional<uint32_t> checkedCRTStreamIndex(const BinaryImage &Image,
                                               size_t &Work);
 /// Check the current CRT argument, including output storage for an exit table.
 /// The caller supplies the current binding and the private outgoing stack word.
+/// A verified stream lookup also identifies the FILE returned by the CRT.
 bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
                                      const LowBlock &Block, const LowOp &Op,
-                                     va_t Slot, size_t &Work);
+                                     va_t Slot, size_t &Work,
+                                     std::optional<uint32_t> *StreamIndex = nullptr);
 /// Ordered possible no-argument callbacks of this original CRT invocation.
 /// The caller supplies a current import binding and owns each callee's effects.
 std::optional<std::vector<va_t>>

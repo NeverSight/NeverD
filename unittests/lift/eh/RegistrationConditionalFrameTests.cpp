@@ -866,14 +866,17 @@ TEST(RegistrationCRTFrame, XCPT4PrintfObtainsTheStandardOutputStream) {
       const auto Slot = checkedCRTCallSlot(*Image, Op, Work);
       ASSERT_EQ(Slot, 0x4080fcu);
       EXPECT_EQ(checkedCRTStreamIndex(*Image, Block, Op, *Slot, Work), 1u);
-      EXPECT_TRUE(
-          hasBindingPreservingCRTArgument(*Image, Block, Op, *Slot, Work));
+      std::optional<uint32_t> Stream;
+      EXPECT_TRUE(hasBindingPreservingCRTArgument(*Image, Block, Op, *Slot,
+                                                  Work, &Stream));
+      EXPECT_EQ(Stream, 1u);
       LowBlock EntryAtCall;
       for (const auto &Boundary : Block.InstructionBoundaries)
         if (Boundary.Address >= Op.Addr)
           EntryAtCall.InstructionBoundaries.push_back(Boundary);
       EXPECT_FALSE(hasBindingPreservingCRTArgument(*Image, EntryAtCall, Op,
-                                                   *Slot, Work));
+                                                   *Slot, Work, &Stream));
+      EXPECT_FALSE(Stream);
       EXPECT_FALSE(
           hasBindingPreservingCRTArgument(*Image, Block, Op, 0x4080f8, Work));
       return;
