@@ -302,6 +302,7 @@ struct StackBody {
   const LowFunc &Source;
   va_t FunctionEntry;
   size_t &Work;
+  const ExceptionAddressRange *Preserved = nullptr;
   Decoder Dec;
   std::map<int, const LowBlock *> Blocks;
   std::map<va_t, int> Entries;
@@ -972,7 +973,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
            (TrackWrittenWords && !IsCall)) &&
           registration_abi::preservesOrdinaryRegistrationBindings(
               Image, Abstract, Transfer, Body.callerArgumentBytes(Op.Opcode),
-              Work, &NeedsCallerWord);
+              Work, &NeedsCallerWord, Body.Preserved);
       const auto &SP = State.Registers[x86reg::RSP / x86reg::GeneralRegStride];
       if (TrackWrittenWords) {
         Written.trim(SP);
@@ -1009,7 +1010,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
         if (!CurrentImportRead && !Closed &&
             !registration_abi::hasClosedOrdinaryRegistrationMemoryAccess(
                 Image, Abstract, Transfer, Body.callerArgumentBytes(Op.Opcode),
-                Work)) {
+                Work, nullptr, Body.Preserved)) {
           // A continuing read/write-fault handler can replace an IAT without
           // changing the physical GPR context. Spatial disjointness alone
           // supplies no access permission; earlier resident targets stay
@@ -1127,7 +1128,12 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
               registration_abi::BoundFrameCalls::ReadOnlyLeaves, Work);
           if (Bound) {
             CalleePop = 0;
-            PreserveImportBindings = true;
+            PreserveImportBindings =
+                !Body.Preserved ||
+                (chargeCalleeWork(Work, Bound->Memory.Writes.size() + 1) &&
+                 llvm::none_of(Bound->Memory.Writes, [&](const auto &Write) {
+                   return Body.Preserved->overlaps({Write.first, Write.second});
+                 }));
             ResultByte = Bound->Result.numericLowByte();
           }
         }
@@ -1174,9 +1180,11 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
             SP == FrameValue::frame(*SP.Offset)) {
           PreserveImportBindings =
               registration_state::hasBindingPreservingCRTArgument(
-                  Image, Block, Op, *ImportedSlot, Work, &StreamIndex) ||
+                  Image, Block, Op, *ImportedSlot, Work, &StreamIndex,
+                  Body.Preserved) ||
               registration_state::hasBindingPreservingKernelArgument(
-                  Image, Block, Op, *ImportedSlot, State, Work) ||
+                  Image, Block, Op, *ImportedSlot, State, Work,
+                  Body.Preserved) ||
               (*SP.Offset <= -8 &&
                Body.BindingPreservingInitializers.contains(&Op));
         }
@@ -1569,6 +1577,7 @@ class ReturningStackProof {
   RegistrationCallCalleeIndex &Owner;
   unsigned &Depth;
   StackBody *Parent;
+  const ExceptionAddressRange *Preserved;
   // These witnesses belong only to this immutable parent graph. They cannot
   // answer a standalone query or a query in another parent's entry domain.
   std::map<va_t, std::optional<RegistrationCalleeStackContract>> LocalCache;
@@ -1578,9 +1587,10 @@ public:
       const BinaryImage &Image, size_t &Work,
       std::map<va_t, std::optional<RegistrationCalleeStackContract>> &Cache,
       RegistrationCallCalleeIndex &Owner, unsigned &Depth,
-      StackBody *Parent = nullptr)
+      StackBody *Parent = nullptr,
+      const ExceptionAddressRange *Preserved = nullptr)
       : Image(Image), Work(Work), Cache(Cache), Owner(Owner), Depth(Depth),
-        Parent(Parent) {}
+        Parent(Parent), Preserved(Preserved) {}
 
   std::optional<RegistrationCalleeStackContract>
   prove(va_t Target, uint32_t ReadableArgumentBytes = 0,
@@ -1589,6 +1599,8 @@ public:
       *Reusable = false;
     const registration_abi::StackProofOwnerScope OwnerScope(Owner, Work);
     if (!chargeCalleeWork(Work, 1))
+      return std::nullopt;
+    if (Preserved && (Parent || Image.ExceptionMetadata.findFunction(Target)))
       return std::nullopt;
     if (ReadableArgumentBytes &&
         (Parent ||
@@ -1687,11 +1699,11 @@ public:
       // its transitive dependencies either. Its children use the same entry
       // admission as a fresh standalone query.
       bool NestedReusable = false;
-      auto Contract =
-          LocalEntry && Incoming == 0
-              ? prove(Callee, Incoming, &NestedReusable)
-              : ReturningStackProof(Image, Work, Cache, Owner, Depth)
-                    .prove(Callee, Incoming, &NestedReusable);
+      auto Contract = LocalEntry && Incoming == 0
+                          ? prove(Callee, Incoming, &NestedReusable)
+                          : ReturningStackProof(Image, Work, Cache, Owner,
+                                                Depth, nullptr, Preserved)
+                                .prove(Callee, Incoming, &NestedReusable);
       DependenciesReusable &= NestedReusable;
       return Contract;
     };
@@ -1750,6 +1762,7 @@ public:
           StackBody Body(Image, Callee, Work,
                          Callee.ExceptionMetadata ? InvalidVA : Target);
           Body.ReadableArgumentBytes = ReadableArgumentBytes;
+          Body.Preserved = Preserved;
           Record(Body, Callee.ExceptionMetadata
                            ? stackPopForRegistration(Body, Callee, Nested,
                                                      PhysicalPaths)
@@ -2042,6 +2055,33 @@ RegistrationCallCalleeIndex::stackContract(va_t Target) {
     return std::nullopt;
   return ReturningStackProof(Image, Work, StackCache, *this, StackDepth)
       .prove(Target);
+}
+
+std::optional<std::set<va_t>> registration_abi::importsToPreserveImageBytes(
+    const BinaryImage &Image, llvm::ArrayRef<va_t> Entries,
+    const ExceptionAddressRange &Range, size_t &Work) {
+  if (!Range.isValid() || Range.size() > UINT16_MAX ||
+      Range.Begin > UINT32_MAX ||
+      !hasResidentRegistrationData(Image, FrameValue::imageAddress(Range.Begin),
+                                   false, Work) ||
+      !hasSEHCallbackImageMemory(Image, Range.Begin, Range.size(), false, Work))
+    return std::nullopt;
+  // Results are conditional on this particular protected range. The normal
+  // returning-stack index cannot answer a question about these writable bytes.
+  std::map<va_t, std::optional<RegistrationCalleeStackContract>> Cache;
+  RegistrationCallCalleeIndex Owner(Image, &Work);
+  unsigned Depth = 0;
+  ReturningStackProof Proof(Image, Work, Cache, Owner, Depth, nullptr, &Range);
+  std::set<va_t> Required;
+  for (va_t Entry : Entries) {
+    const auto Callee = Proof.prove(Entry);
+    if (!Callee || !Callee->PreservesImportBindings ||
+        !chargeCalleeWork(Work, Callee->RequiredImports.size() + 1))
+      return std::nullopt;
+    Required.insert(Callee->RequiredImports.begin(),
+                    Callee->RequiredImports.end());
+  }
+  return Required;
 }
 
 std::optional<uint32_t> getCheckedX86IndependentCalleeStackPop(

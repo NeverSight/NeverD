@@ -794,6 +794,34 @@ TEST(RegistrationCRTFrame, XCPT4StartupCookieWritesLeaveTheImportTableIntact) {
   }
 }
 
+TEST(RegistrationCRTFrame, XCPT4StartupWritesRespectTheRequestedImageRange) {
+  using registration_abi::importsToPreserveImageBytes;
+  auto Image = loadXCPT4(true);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  // These two original helpers write the security cookie and stdio options.
+  // Their returning paths require the clock helper's four live Win32 slots.
+  const va_t Helpers[] = {0x407213, 0x406c33};
+  const std::set<va_t> ClockImports{0x408024, 0x408028, 0x40802c, 0x408030};
+  size_t Work = 0;
+  const auto Format =
+      importsToPreserveImageBytes(*Image, Helpers, {0x40a000, 0x40a019}, Work);
+  ASSERT_TRUE(Format);
+  EXPECT_EQ(*Format, ClockImports);
+  for (const auto &Range : {ExceptionAddressRange{0x40b1b8, 0x40b1b9},
+                            {0x40b557, 0x40b559},
+                            {0x40b55f, 0x40b561},
+                            {0x40b21f, 0x40b221},
+                            {0x40b227, 0x40b229}}) {
+    SCOPED_TRACE(Range.Begin);
+    EXPECT_FALSE(importsToPreserveImageBytes(*Image, Helpers, Range, Work));
+  }
+  const auto Adjacent =
+      importsToPreserveImageBytes(*Image, Helpers, {0x40b560, 0x40b561}, Work);
+  ASSERT_TRUE(Adjacent);
+  EXPECT_EQ(*Adjacent, ClockImports);
+  EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+}
+
 TEST(RegistrationCRTFrame, XCPT4MainArgumentCallsBindTheirRuntimeSlots) {
   using namespace registration_state;
   auto Image = loadXCPT4(true);

@@ -136,10 +136,10 @@ std::optional<KernelStartupCall> kernelStartupCall(const Import &Imported) {
   return std::nullopt;
 }
 
-bool hasBindingPreservingKernelArgument(const BinaryImage &Image,
-                                        const LowBlock &Block, const LowOp &Op,
-                                        va_t Slot, const FrameState &Frame,
-                                        size_t &Work) {
+bool hasBindingPreservingKernelArgument(
+    const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
+    const FrameState &Frame, size_t &Work,
+    const ExceptionAddressRange *Preserved) {
   const auto *Imported = Image.findImportAt(Slot);
   if (!Imported || !Frame.ImportBindingsIntact)
     return false;
@@ -178,7 +178,7 @@ bool hasBindingPreservingKernelArgument(const BinaryImage &Image,
              registration_abi::hasResidentRegistrationData(
                  Image, FrameValue::imageAddress(Address), true, Work) &&
              registration_abi::hasSEHCallbackImageMemory(
-                 Image, Address, HeaderSize, true, Work);
+                 Image, Address, HeaderSize, true, Work, Preserved);
     }
     // Installation records the pointer in Windows. A later unhandled
     // exception has its own dispatch and handler obligations.
@@ -264,7 +264,8 @@ std::optional<uint32_t> checkedCRTStreamIndex(const BinaryImage &Image,
 bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
                                      const LowBlock &Block, const LowOp &Op,
                                      va_t Slot, size_t &Work,
-                                     std::optional<uint32_t> *StreamIndex) {
+                                     std::optional<uint32_t> *StreamIndex,
+                                     const ExceptionAddressRange *Preserved) {
   if (StreamIndex)
     StreamIndex->reset();
   const auto *Import = Image.findImportAt(Slot);
@@ -300,7 +301,7 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
     return registration_abi::hasResidentRegistrationData(
                Image, FrameValue::imageAddress(*Address), true, Work) &&
            registration_abi::hasSEHCallbackImageMemory(
-               Image, *Address, 3 * sizeof(uint32_t), true, Work);
+               Image, *Address, 3 * sizeof(uint32_t), true, Work, Preserved);
   }
   const auto Value = pushedScalarArgument(Image, Block, Op.Addr, true, Work);
   if (!Value)
