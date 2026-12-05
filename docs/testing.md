@@ -22207,6 +22207,11 @@ recompute the runtime role.
 
 The source registration solver uses one administration-boundary check for object borrows, catch-object construction and local-finally writes. `RegistrationState.SEHObjectBorrowsExcludeSavedStackAndExceptionPointers` and `SEHObjectWritesCannotBorrowWholeOrPartialCookieCells` cover EH3/EH4 reads, writes and partial overlaps with SavedESP, exception pointers and cookie cells. `RegistrationCallback.RealignedCatchObjectsCannotReplaceRuntimeAnchors` protects the saved entry frame independently of later reloads. Adjacent ordinary objects remain valid.
 
+`RegistrationJumpState.FinallyRaiseUsesClosedFilterFrameEffects` checks that
+a runtime finally inherits the caller's import-binding state. The fixture
+verifies the saved jump binding separately and observes the active finally
+when its caller has lost the general import bindings.
+
 `RegistrationSEH4Shared.*` in `NeverDRegistrationSEH4EntryTests` checks shared EH4
 installation and restoration through the ordinary loader and CFG builder.
 It covers short/wide allocation pushes, two image bases, current helper-byte
