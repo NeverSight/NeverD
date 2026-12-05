@@ -199,9 +199,9 @@ TEST(FastAArch64, ExactViewFollowsCalleesAndPreservesInstructionMaps) {
     fast::FastDecompileOutput Whole;
     auto Error = fast::fastDecompileFunctions(Image, Listed, Whole);
     ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+    fast::FastViewReader Reader(Image, Listed);
     for (const auto &Function : Whole.Functions) {
-      auto Page =
-          fast::fastDecompileViewFunction(Image, Listed, Function.Entry);
+      auto Page = Reader.read(Function.Entry);
       ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
       if (Function.Entry == Keeps || Function.Entry == Make ||
           Function.Entry == AddOne)

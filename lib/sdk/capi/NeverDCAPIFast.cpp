@@ -161,7 +161,9 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     if (!Local && View.Listed.size() > 1 &&
         (Bounded ||
          View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
-      auto Single = fast::fastDecompileViewFunction(S.Img, View.Listed, Entry);
+      if (!View.Reader)
+        View.Reader.emplace(S.Img, View.Listed);
+      auto Single = View.Reader->read(Entry);
       if (!Single) {
         S.setError(llvm::toString(Single.takeError()));
         return nullptr;
@@ -187,6 +189,7 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
         Result["mapping_status"] = "needs_full_fast_analysis";
         return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
       }
+      View.Reader.reset();
       const auto Settings = bytecodeOptions(S);
       fast::FastDecompileOutput Output;
       if (llvm::Error Failure =

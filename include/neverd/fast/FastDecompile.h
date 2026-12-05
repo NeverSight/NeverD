@@ -25,6 +25,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -118,6 +119,24 @@ fastDecompileIndependentFunction(
 llvm::Expected<std::optional<FastFunctionText>> fastDecompileViewFunction(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry);
+
+struct NativeFunctionIndex;
+
+/// Read exact FAST pages for successive entries of the same unchanged image
+/// and function inventory. The image must outlive the reader. Inferred call
+/// facts and instruction mappings belong to each individual read.
+class FastViewReader {
+public:
+  FastViewReader(const BinaryImage &Image,
+                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions);
+  ~FastViewReader();
+
+  llvm::Expected<std::optional<FastFunctionText>> read(va_t Entry) const;
+
+private:
+  const BinaryImage &Image;
+  std::unique_ptr<const NativeFunctionIndex> Index;
+};
 
 } // namespace fast
 } // namespace neverd
