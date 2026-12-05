@@ -330,6 +330,7 @@ struct StackBody {
   std::map<std::pair<va_t, int>, va_t> ImportLoads;
   std::map<std::pair<va_t, int>, va_t> ImportDataLoads;
   std::set<va_t> ImportSlots;
+  llvm::SmallVector<std::pair<int, va_t>, 0> ScopedImportSites;
   llvm::SmallPtrSet<const LowOp *, 2> BindingPreservingInitializers;
   llvm::DenseMap<const LowOp *, uint32_t> DataAddressReturns;
   struct BoundCall {
@@ -347,9 +348,10 @@ struct StackBody {
   bool Valid = false;
 
   StackBody(const BinaryImage &Image, const LowFunc &Function, size_t &Work,
-            va_t OrdinaryEntry = InvalidVA)
+            va_t OrdinaryEntry = InvalidVA,
+            const ExceptionAddressRange *Preserved = nullptr)
       : Image(Image), Source(Function), FunctionEntry(Function.Entry),
-        Work(Work) {
+        Work(Work), Preserved(Preserved) {
     if (!Function.hasCompleteLiftCoverage() || !Dec.init(Image))
       return;
     if (auto Error = validateLowInstructionBoundaries(
@@ -425,6 +427,12 @@ struct StackBody {
     collectImports(Entry);
   }
 
+  void addImport(int BlockId, va_t Slot) {
+    ImportSlots.insert(Slot);
+    if (Preserved)
+      ScopedImportSites.emplace_back(BlockId, Slot);
+  }
+
   void collectImports(va_t OrdinaryEntry) {
     bool HasCachedCall = false;
     bool HasCRTData = false;
@@ -464,7 +472,7 @@ struct StackBody {
                               Load->Slot)
                      .second)
               return;
-            ImportSlots.insert(Load->Slot);
+            addImport(Id, Load->Slot);
           }
           // An absent match must not hide exhaustion inside the query.
           if (!chargeCalleeWork(Work, 1))
@@ -478,7 +486,7 @@ struct StackBody {
         if (Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
             Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4 &&
             Op.Inputs[0].Offset <= UINT32_MAX)
-          ImportSlots.insert(Op.Inputs[0].Offset);
+          addImport(Id, Op.Inputs[0].Offset);
     }
     Valid = true;
   }
@@ -540,7 +548,8 @@ struct StackBody {
         Table->Targets, [&](va_t Target) { return Nested(Target, 0); }, Work);
     if (!Required)
       return Work < limits::kMaxRegistrationEHStateWork;
-    ImportSlots.insert(Required->begin(), Required->end());
+    for (va_t Dependency : *Required)
+      addImport(Block.Id, Dependency);
     BindingPreservingInitializers.insert(&Op);
     return true;
   }
@@ -621,8 +630,8 @@ struct StackBody {
           if (Callee) {
             if (!chargeCalleeWork(Work, Callee->RequiredImports.size() + 1))
               return false;
-            ImportSlots.insert(Callee->RequiredImports.begin(),
-                               Callee->RequiredImports.end());
+            for (va_t Dependency : Callee->RequiredImports)
+              addImport(Id, Dependency);
             if (Callee->ImportVeneer)
               Slot = Callee->RequiredImports.front();
             if (Bound)
@@ -1271,6 +1280,19 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
   Body.PreservesImportBindings = Pop && PreservesEntryImports;
   Body.PreservesImportBindingsWithCallerWord =
       Pop && PreservesWithCallerWord && !PreservesEntryImports;
+  if (Body.Preserved && Body.PreservesImportBindings &&
+      Incoming.size() != Body.Blocks.size()) {
+    // The prepass needs all candidate slots so that an early store can revoke
+    // a later binding. Only reached blocks impose a dependency on the caller.
+    std::set<va_t> Required;
+    for (const auto &[Id, Slot] : Body.ScopedImportSites) {
+      if (!chargeCalleeWork(Work, 1 + std::bit_width(Incoming.size())))
+        return std::nullopt;
+      if (Incoming.contains(Id))
+        Required.insert(Slot);
+    }
+    Body.ImportSlots = std::move(Required);
+  }
   return Pop;
 }
 
@@ -1739,9 +1761,9 @@ public:
                         Image, Dec, Target, Owner, UsePhysicalPaths)
                   : readStackGraph(Builder, Image, Dec, Target);
           StackBody Body(Image, Callee, Work,
-                         Callee.ExceptionMetadata ? InvalidVA : Target);
+                         Callee.ExceptionMetadata ? InvalidVA : Target,
+                         Preserved);
           Body.ReadableArgumentBytes = ReadableArgumentBytes;
-          Body.Preserved = Preserved;
           Record(Body, Callee.ExceptionMetadata
                            ? stackPopForRegistration(Body, Callee, Nested,
                                                      PhysicalPaths)

@@ -807,6 +807,12 @@ TEST(RegistrationCRTFrame, XCPT4StartupWritesRespectTheRequestedImageRange) {
       importsToPreserveImageBytes(*Image, Helpers, {0x40a000, 0x40a019}, Work);
   ASSERT_TRUE(Format);
   EXPECT_EQ(*Format, ClockImports);
+  // Both relocated endpoints of this startup table are identical. The guard
+  // call in its loop body never runs and supplies no incoming import binding.
+  const auto EmptyTable = importsToPreserveImageBytes(
+      *Image, {0x4074f5}, {0x40a000, 0x40a019}, Work);
+  ASSERT_TRUE(EmptyTable);
+  EXPECT_TRUE(EmptyTable->empty());
   for (const auto &Range : {ExceptionAddressRange{0x40b1b8, 0x40b1b9},
                             {0x40b557, 0x40b559},
                             {0x40b55f, 0x40b561},

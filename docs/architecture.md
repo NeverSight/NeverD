@@ -23318,6 +23318,9 @@ For a specific image data range, the same walk additionally checks the
 full extent of each direct store and each authenticated runtime output. It
 returns the required import slots, including the walker’s own slot. The
 caller supplies both the live bindings and the incoming bytes.
+The range proof tracks every candidate import across preceding stores and
+reports dependencies from blocks reached by the checked callback. A table
+with identical relocated endpoints therefore contributes no loop-body imports.
 An installed PE32 SEH frame checks the callback writes against its own scope
 table. Before propagating frame states, the solver records each proven walker's
 callback import slots so that an earlier store can invalidate them. Returning
