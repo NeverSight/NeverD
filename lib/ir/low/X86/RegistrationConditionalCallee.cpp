@@ -19,6 +19,7 @@
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/RegistrationSharedCall.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -47,6 +48,8 @@ SEHJumpRuntime registrationJumpRuntime(const BinaryImage &Image,
         Image, Imported.IATAddr);
     if (Imported.Name == "__acrt_iob_func")
       StreamSlots.push_back(Imported.IATAddr);
+    if (Imported.Name == "_initterm" || Imported.Name == "_initterm_e")
+      Jumps.InitializerSlots.insert(Imported.IATAddr);
     HasInterlocked |= Atomic;
     HasSleep |= Sleep;
     if (checkedJumpRuntime(Image, Imported.IATAddr, true) ||
@@ -70,6 +73,15 @@ SEHJumpRuntime registrationJumpRuntime(const BinaryImage &Image,
         return std::nullopt;
       return checkedCRTStreamIndex(Image, Block, Op, Slot, Used);
     };
+  if (!Jumps.InitializerSlots.empty() && Function.ExceptionMetadata)
+    if (const auto Scope = coff_loader::getX86RegistrationSEHScopeTableRange(
+            *Function.ExceptionMetadata))
+      Jumps.InitializerBindings =
+          [&Image, Scope = *Scope](const LowBlock &Block, const LowOp &Op,
+                                   va_t Slot, size_t &Used) {
+            return checkedCRTInitializerDataImports(Image, Block, Op, Slot,
+                                                    Scope, Used);
+          };
   Jumps.Resume = [&Image, &Function](const LowOp &Resume, size_t &Used) {
     const auto Binding = checkedJumpRuntimeCall(Image, Function, Resume, Used);
     return Binding && Binding->Routine == JumpRuntimeBinding::Kind::Resume;

@@ -1431,25 +1431,28 @@ TEST(RegistrationCRTFrame, XCPT4BindsOrderedInitializerRangesAtBothCalls) {
           Checked ? std::vector<va_t>{0x406b88, 0x406c33}
                   : std::vector<va_t>{0x406c3b};
       size_t Work = 0;
-      const auto Targets = registration_state::checkedCRTInitializerTargets(
+      const auto Table = registration_state::checkedCRTInitializerTable(
           *Image, Block, Op, Slot, Work);
-      ASSERT_TRUE(Targets) << std::hex << Op.Addr;
-      EXPECT_EQ(*Targets, Expected);
+      ASSERT_TRUE(Table) << std::hex << Op.Addr;
+      EXPECT_EQ(Table->Targets, Expected);
       if (!Checked) {
         const auto Data = registration_state::checkedCRTInitializerDataImports(
             *Image, Block, Op, Slot, {0x40a000, 0x40a019}, Work);
         ASSERT_TRUE(Data);
-        EXPECT_EQ(*Data, (std::set<va_t>{0x408014, 0x408078, Slot}));
+        EXPECT_EQ(Data->Table.Begin, Table->Range.Begin);
+        EXPECT_EQ(Data->Table.End, Table->Range.End);
+        EXPECT_EQ(Data->RequiredImports,
+                  (std::set<va_t>{0x408014, 0x408078, Slot}));
       }
       size_t Short = limits::kMaxRegistrationEHStateWork;
-      EXPECT_FALSE(registration_state::checkedCRTInitializerTargets(
+      EXPECT_FALSE(registration_state::checkedCRTInitializerTable(
           *Image, Block, Op, Slot, Short));
-      EXPECT_FALSE(registration_state::checkedCRTInitializerTargets(
+      EXPECT_FALSE(registration_state::checkedCRTInitializerTable(
           *Image, Block, Op, Checked ? 0x4080cc : 0x4080e4, Work));
       auto Split = Block;
       std::erase_if(Split.InstructionBoundaries,
                     [&](const auto &I) { return I.Address < Op.Addr - 5; });
-      EXPECT_FALSE(registration_state::checkedCRTInitializerTargets(
+      EXPECT_FALSE(registration_state::checkedCRTInitializerTable(
           *Image, Split, Op, Slot, Work));
       EXPECT_FALSE(registration_state::checkedCRTInitializerDataImports(
           *Image, Split, Op, Slot, {0x40a000, 0x40a019}, Work));

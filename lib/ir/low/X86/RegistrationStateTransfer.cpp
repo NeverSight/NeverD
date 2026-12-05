@@ -800,7 +800,9 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
               if (Op.Output.Size == 4 &&
                   (Op.Output.isTemp() || Op.Output == NdVar::reg(x86reg::RAX, 4)))
                 CallResult = *Stream;
-            }
+            } else
+              PreserveImportBindings = preservesCRTInitializerBindings(
+                  After, Facts, Block, Boundary->second.second, Op);
           }
         }
         // A real call may explicitly restore its caller's ESP even after a

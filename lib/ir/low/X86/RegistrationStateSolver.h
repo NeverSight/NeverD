@@ -516,6 +516,12 @@ private:
       const Domain &State, const BlockFacts &Facts, const LowBlock &Block,
       const LowInstructionBoundary &Boundary, const LowOp &Call,
       const RegistrationCalleeStackContract &Stack);
+  void collectCRTInitializer(const LowBlock &Block, const LowOp &Call);
+  bool preservesCRTInitializerBindings(const Domain &State,
+                                       const BlockFacts &Facts,
+                                       const LowBlock &Block,
+                                       const LowInstructionBoundary &Boundary,
+                                       const LowOp &Call);
   bool hasReadableCallerWord(const Domain &State, const BlockFacts &Facts,
                              const LowInstructionBoundary &Boundary,
                              const LowOp &Call, size_t OpIndex);
@@ -622,6 +628,8 @@ private:
       StackContracts;
   std::map<std::pair<va_t, int>, va_t> StackImportLoads;
   std::set<va_t> StackImportSlots;
+  std::map<std::pair<va_t, bool>, va_t> InitializerTargets;
+  std::map<const LowOp *, ExceptionAddressRange> InitializerTables;
   std::map<std::pair<va_t, bool>, RegistrationLocalUnwindContract>
       LocalUnwindTargets;
   std::set<va_t> LocalUnwindImportSlots;

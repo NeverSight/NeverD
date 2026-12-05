@@ -23,6 +23,7 @@
 #include "neverd/support/BinaryEncoding.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace neverd::registration_state {
 
@@ -320,9 +321,9 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
   return *Value <= 2;
 }
 
-std::optional<std::vector<va_t>>
-checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
-                             const LowOp &Op, va_t Slot, size_t &Work) {
+std::optional<CRTInitializerTable>
+checkedCRTInitializerTable(const BinaryImage &Image, const LowBlock &Block,
+                           const LowOp &Op, va_t Slot, size_t &Work) {
   const auto *Import = Image.findImportAt(Slot);
   if (!Import ||
       (Import->Name != "_initterm" && Import->Name != "_initterm_e") ||
@@ -355,11 +356,11 @@ checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
       !registration_abi::chargeCalleeWork(Work, (End - Begin) / 4))
     return std::nullopt;
 
-  std::vector<va_t> Targets;
+  CRTInitializerTable Table{{Begin, End}, {}};
   for (va_t Address = Begin; Address < End; Address += 4) {
     if (auto Target =
             readImmutablePE32CodePointerStorage(Image, Address, Work, Limit)) {
-      Targets.push_back(*Target);
+      Table.Targets.push_back(*Target);
       continue;
     }
     // A missing pointer receipt can also be an overlap or a mutable slot.
@@ -368,22 +369,21 @@ checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
     if (!Bytes || readLE<uint32_t>(Bytes->data()) != 0)
       return std::nullopt;
   }
-  return Targets;
+  return Table;
 }
 
-std::optional<std::set<va_t>> checkedCRTInitializerDataImports(
+std::optional<CRTInitializerBindings> checkedCRTInitializerDataImports(
     const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
     const ExceptionAddressRange &Range, size_t &Work) {
-  const auto Targets =
-      checkedCRTInitializerTargets(Image, Block, Op, Slot, Work);
-  if (!Targets)
+  const auto Table = checkedCRTInitializerTable(Image, Block, Op, Slot, Work);
+  if (!Table)
     return std::nullopt;
-  auto Required = registration_abi::importsToPreserveImageBytes(Image, *Targets,
-                                                                Range, Work);
+  auto Required = registration_abi::importsToPreserveImageBytes(
+      Image, Table->Targets, Range, Work);
   if (!Required || !registration_abi::chargeCalleeWork(Work, 1))
     return std::nullopt;
   Required->insert(Slot);
-  return Required;
+  return CRTInitializerBindings{Table->Range, std::move(*Required)};
 }
 
 bool isCheckedControlFPCall(const BinaryImage &Image, const LowOp &Op,

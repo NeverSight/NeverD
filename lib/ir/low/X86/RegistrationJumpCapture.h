@@ -9,6 +9,7 @@
 #ifndef NEVERD_IR_LOW_X86_REGISTRATIONJUMPCAPTURE_H
 #define NEVERD_IR_LOW_X86_REGISTRATIONJUMPCAPTURE_H
 
+#include "RegistrationCRTFrame.h"
 #include "RegistrationFrame.h"
 
 #include "neverd/ir/RegistrationState.h"
@@ -76,6 +77,10 @@ struct SEHJumpRuntime {
   std::function<std::optional<uint32_t>(const LowBlock &, const LowOp &, va_t,
                                         size_t &)>
       StandardStreamIndex;
+  std::set<va_t> InitializerSlots;
+  std::function<std::optional<CRTInitializerBindings>(
+      const LowBlock &, const LowOp &, va_t, size_t &)>
+      InitializerBindings;
   /// Recheck a plain helper that raises using one private caller DWORD. The
   /// parent still has to close its own filter search and local unwind.
   std::function<bool(const LowOp &, va_t, const FrameState &,

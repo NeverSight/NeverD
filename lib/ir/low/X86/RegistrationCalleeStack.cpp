@@ -532,12 +532,12 @@ struct StackBody {
 
   bool collectInitializerImports(const LowBlock &Block, const LowOp &Op,
                                  va_t Slot, const NestedStackProof &Nested) {
-    const auto Targets = registration_state::checkedCRTInitializerTargets(
+    const auto Table = registration_state::checkedCRTInitializerTable(
         Image, Block, Op, Slot, Work);
-    if (!Targets)
+    if (!Table)
       return true;
     const auto Required = initializerImports(
-        *Targets, [&](va_t Target) { return Nested(Target, 0); }, Work);
+        Table->Targets, [&](va_t Target) { return Nested(Target, 0); }, Work);
     if (!Required)
       return Work < limits::kMaxRegistrationEHStateWork;
     ImportSlots.insert(Required->begin(), Required->end());

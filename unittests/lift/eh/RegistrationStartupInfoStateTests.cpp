@@ -318,6 +318,56 @@ TEST(RegistrationCRTCall, StandardStreamRequiresItsLiveArgumentAndImport) {
   }
 }
 
+TEST(RegistrationCRTCall, InitializerNeedsItsLiveTableAndCallbackImports) {
+  enum class Input {
+    Original,
+    ScalarBegin,
+    DifferentEnd,
+    ChangedImport,
+    AdjacentWrite
+  };
+  for (const auto Change :
+       {Input::Original, Input::ScalarBegin, Input::DifferentEnd,
+        Input::ChangedImport, Input::AdjacentWrite}) {
+    SCOPED_TRACE(static_cast<int>(Change));
+    auto F = makeStartupFrame(0);
+    auto &Setup = F.Blocks[1];
+    Setup.Ops.back().Inputs[1] = Change == Input::ScalarBegin
+                                     ? NdVar::scalar(0x4500, 4)
+                                     : NdVar::dataAddress(0x4500, 4);
+    emitOp(Setup, 0x1086, NdOp::INT_ADD, NdVar::tmp(1, 4),
+           {NdVar::reg(x86reg::RSP, 4), NdVar::cst(4, 4)});
+    emitOp(Setup, 0x1086, NdOp::STORE, {},
+           {NdVar::tmp(1, 4),
+            NdVar::dataAddress(Change == Input::DifferentEnd ? 0x4504 : 0x4508,
+                               4)});
+    Setup.InstructionBoundaries.back().OpCount += 2;
+    if (Change == Input::ChangedImport || Change == Input::AdjacentWrite) {
+      const va_t Address = Change == Input::ChangedImport ? 0x4403 : 0x4404;
+      emitOp(Setup, 0x1086, NdOp::STORE, {},
+             {NdVar::dataAddress(Address, 4), NdVar::cst(0, 1)});
+      ++Setup.InstructionBoundaries.back().OpCount;
+    }
+    F.Blocks[3].Ops.front().Inputs[1] = NdVar::cst(16, 4);
+    appendImportedStackStore(F);
+    const std::vector<RegistrationCalleeStackContract> Stacks = {
+        {0x4200, 0, true}, {0x4300, 4, true}};
+    SEHJumpRuntime Runtime;
+    Runtime.InitializerSlots.insert(0x4200);
+    Runtime.InitializerBindings =
+        [](const LowBlock &, const LowOp &Call, va_t Slot,
+           size_t &) -> std::optional<CRTInitializerBindings> {
+      if (Call.Addr != 0x1100 || Slot != 0x4200)
+        return std::nullopt;
+      return CRTInitializerBindings{{0x4500, 0x4508}, {Slot, 0x4400}};
+    };
+    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
+                                   nullptr, nullptr, nullptr, &Runtime);
+    EXPECT_EQ(Solver.run().Complete,
+              Change == Input::Original || Change == Input::AdjacentWrite);
+  }
+}
+
 TEST(RegistrationFilterState, ParentRaiseWrapperNeedsAClosedLocalSearch) {
   enum class Change {
     None,

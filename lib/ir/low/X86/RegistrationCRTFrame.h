@@ -9,7 +9,7 @@
 #ifndef NEVERD_IR_LOW_X86_REGISTRATIONCRTFRAME_H
 #define NEVERD_IR_LOW_X86_REGISTRATIONCRTFRAME_H
 
-#include "neverd/Common.h"
+#include "neverd/loader/ExceptionCommon.h"
 
 #include <optional>
 #include <set>
@@ -17,7 +17,6 @@
 
 namespace neverd {
 struct BinaryImage;
-struct ExceptionAddressRange;
 struct Import;
 struct LowBlock;
 struct LowOp;
@@ -56,12 +55,20 @@ bool hasBindingPreservingCRTArgument(
     const ExceptionAddressRange *Preserved = nullptr);
 /// Ordered possible no-argument callbacks of this original CRT invocation.
 /// The caller supplies a current import binding and owns each callee's effects.
-std::optional<std::vector<va_t>>
-checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
-                             const LowOp &Op, va_t Slot, size_t &Work);
+struct CRTInitializerTable {
+  ExceptionAddressRange Range;
+  std::vector<va_t> Targets;
+};
+std::optional<CRTInitializerTable>
+checkedCRTInitializerTable(const BinaryImage &Image, const LowBlock &Block,
+                           const LowOp &Op, va_t Slot, size_t &Work);
 /// Includes the live walker slot and every callback dependency for preserving
 /// the specified data on ordinary return from this physical initializer table.
-std::optional<std::set<va_t>> checkedCRTInitializerDataImports(
+struct CRTInitializerBindings {
+  ExceptionAddressRange Table;
+  std::set<va_t> RequiredImports;
+};
+std::optional<CRTInitializerBindings> checkedCRTInitializerDataImports(
     const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
     const ExceptionAddressRange &Range, size_t &Work);
 bool isCheckedControlFPSlot(const BinaryImage &Image, va_t Slot);

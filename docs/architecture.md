@@ -23318,6 +23318,11 @@ For a specific image data range, the same walk additionally checks the
 full extent of each direct store and each authenticated runtime output. It
 returns the required import slots, including the walker’s own slot. The
 caller supplies both the live bindings and the incoming bytes.
+An installed PE32 SEH frame checks the callback writes against its own scope
+table. Before propagating frame states, the solver records each proven walker's
+callback import slots so that an earlier store can invalidate them. Returning
+through the walker preserves the incoming bindings when both live stack words
+still name the verified table endpoints in a private argument area.
 An ordinary PE32 helper can return a relocated data address in EAX, with
 or without a frame pointer. The caller checks the physical call, the whole
 getter and its HIGHLOW operand. A later store must still prove its width,
