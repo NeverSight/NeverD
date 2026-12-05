@@ -4,24 +4,17 @@ permissions:
   contents: read
 jobs:
   windows:
-    name: Windows Release fixture compile pairs and real integrity tests
+    name: Windows Release incoming stack range tests
     runs-on: windows-latest
-    timeout-minutes: 300
+    timeout-minutes: 180
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
-      - name: Checkout measurement controller
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          path: controller
-          persist-credentials: false
-          sparse-checkout: scripts/ci
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 306f6dce945448fc3a2fb113d4dcab6c45ab07c5
+          ref: 93ddef5e5cd6559a0cf4110344dcd0f72aaf7925
           path: product
-          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
@@ -29,57 +22,55 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
         with:
           arch: x64
-      - name: Fetch pinned source and test tools
+      - name: Fetch pinned sources and test compilers
         shell: pwsh
         working-directory: product
         run: |
           git config --global core.longpaths true
           git submodule update --init --depth 1 third_party/capstone third_party/unicorn third_party/llvm-project signatures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           choco install ninja --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/ci/Install-WindowsFixtureClang.ps1
       - name: Install LLVM IR fixture compiler
         shell: bash
         working-directory: product
         run: bash scripts/ci/install-windows-ir-clang.sh
-      - name: Configure Release test compilation
-        shell: pwsh
-        run: |
-          $before = Join-Path $env:RUNNER_TEMP 'neverd-fixture-before'
-          git -C product worktree add --detach --no-checkout $before 6b45366eb0a81ced06f8d1762935aaaa4accf8dc
-          git -C $before sparse-checkout set --cone unittests/semantic
-          git -C $before checkout --detach 6b45366eb0a81ced06f8d1762935aaaa4accf8dc
-          "NEVERD_FIXTURE_BEFORE=$before" >> $env:GITHUB_ENV
-          cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF -DNEVERD_ENABLE_SEMANTIC_TESTS=ON
-      - name: Compile alternate Release driver implementations
-        shell: pwsh
-        run: python controller/scripts/ci/measure_semantic_driver.py $env:NEVERD_FIXTURE_BEFORE product build evidence 2 8
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: msvc-fixture-compile-pairs
-          path: evidence/measurements.json
-          if-no-files-found: error
-          retention-days: 14
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: 'v0.16.0'
-      - name: Build the original fixture integrity suite
+      - name: Configure Release range tests with MSVC
+        shell: pwsh
+        run: |
+          cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF
+      - name: Build the original CMake test target
         shell: pwsh
         working-directory: product
-        run: |
-          $build = Join-Path $env:GITHUB_WORKSPACE build
-          cmake -S . -B $build -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          python scripts/build.py $build --config Release --parallel 4 --target NeverDSemanticFixtureTests
-      - name: Run the original fixture integrity checks
+        run: python scripts/build.py ../build --config Release --parallel 4 --target NeverDCallStackRangeTests
+      - name: Execute and verify the full range suite
         shell: pwsh
         run: |
-          git -C product rev-parse HEAD > evidence/source.txt
-          ./build/bin/NeverDSemanticFixtureTests.exe --gtest_output=xml:evidence/integrity.xml
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory evidence | Out-Null
+          $source = git -C product rev-parse HEAD
+          if ($source -ne '93ddef5e5cd6559a0cf4110344dcd0f72aaf7925') { throw "Wrong product revision $source" }
+          $source | Set-Content evidence/source.txt
+          $exe = './build/bin/NeverDCallStackRangeTests.exe'
+          $headers = dumpbin /headers $exe
+          if ($LASTEXITCODE -or -not ($headers -match '8664 machine \(x64\)')) { throw 'Expected a native MSVC x64 test executable' }
+          $headers | Set-Content evidence/headers.txt
+          Copy-Item build/neverd-build-receipt.json evidence/
+          & $exe --gtest_output=xml:evidence/range.xml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content -Raw evidence/range.xml
+          $tests = @($report.SelectNodes('//testcase'))
+          $expected = @($tests | Where-Object { $_.classname -eq 'CallStackRange' -and $_.name -eq 'OverflowAndUnrepresentableArgumentCountsFailClosed' })
+          $incomplete = @($tests | Where-Object { $_.status -ne 'run' -or $_.result -ne 'completed' })
+          if ($tests.Count -lt 2 -or $expected.Count -ne 1 -or $incomplete.Count -ne 0) { throw 'Incomplete range regression evidence' }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: ${{ !cancelled() && hashFiles('evidence/integrity.xml') != '' }}
+        if: ${{ !cancelled() && hashFiles('evidence/range.xml') != '' }}
         with:
-          name: msvc-fixture-integrity
-          path: |
-            evidence/integrity.xml
-            evidence/source.txt
+          name: windows-stack-range
+          path: evidence/
           if-no-files-found: error
           retention-days: 14
