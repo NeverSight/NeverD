@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace neverd {
@@ -101,8 +102,11 @@ bool InternalNoReturnIndex::neverReturns(va_t Target, unsigned Depth) const {
     Builder.setAbsoluteRelocationRootIndex(Roots);
     Builder.setExecutableCodeOwnerIndex(CodeOwners);
     Builder.setNoReturnCalleeProver(this, Depth + 1);
-    Proved = Builder.buildNoReturnProof(Img, Dec, Target,
-                                        Img.getFunctionNameAt(Target));
+    // The AArch64 proof consumes the graph and discards its display name.
+    const std::string Name = Img.Arch == Arch::AArch64
+                                 ? std::string()
+                                 : Img.getFunctionNameAt(Target);
+    Proved = Builder.buildNoReturnProof(Img, Dec, Target, Name);
   }
   std::lock_guard<std::mutex> Lock(Mutex);
   return Proofs.emplace(Key, Proved).first->second;
