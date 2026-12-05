@@ -22137,6 +22137,8 @@ on the observed thread before its filter executes. At the first main printf,
 the check follows the output stream returned by `__acrt_iob_func(1)` into
 `__stdio_common_vfprintf`. It compares the two option words, stream, format,
 locale and variadic cursor at entry and follows the result back to main.
+The first output line and the returned character count must agree with the
+opening literal in the executable.
 `--debug-log FILE` retains the debugger transcript.
 File-only closure, LowIR and MedIR have their own regression tests below.
 
