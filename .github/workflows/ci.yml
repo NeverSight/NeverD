@@ -51,17 +51,19 @@ jobs:
         ) == 0 ? _O_TEXT :\n                     strcmp(argv[1], \"binary\") == 0\
         \ ? _O_BINARY :\n                     strcmp(argv[1], \"unicode\") == 0 ?\
         \ _O_U16TEXT : 0;\n    if (!mode || _setmode(_fileno(stdout), mode) == -1)\
-        \ return 97;\n    const char *observer[] = {argv[0], \"observe\", NULL};\n\
-        \    const intptr_t result = _spawnv(_P_WAIT, argv[0], observer);\n    if\
-        \ (result != 20 && result != 21 && result != 22) return 96;\n    fprintf(stderr,\
-        \ \"fresh-child-mode=%ld\\n\", (long)result);\n    const char *target[] =\
-        \ {argv[2], NULL};\n    const intptr_t original = _spawnv(_P_WAIT, argv[2],\
-        \ target);\n    return original < 0 || original > 255 ? 95 : (int)original;\n\
-        }\n\n'@ | Set-Content inherit.c -Encoding ascii\ncmd /c \"`\"$devcmd`\" -arch=x86\
-        \ -host_arch=x64 > nul && cl /nologo /MD /Od /W4 /WX inherit.c /link /out:inherit.exe\"\
-        \nif ($LASTEXITCODE) {exit $LASTEXITCODE}\n@'\nfrom pathlib import Path\n\
-        import hashlib,json,subprocess,sys\nfrom scripts.windows_xcpt4_runtime import\
-        \ IMAGE_SHA256\nfrom scripts.check_windows_xcpt4_source import check_runtime\n\
+        \ return 97;\n    const int parent = _setmode(_fileno(stdout), _O_BINARY);\n\
+        \    if (parent == -1 || _setmode(_fileno(stdout), mode) == -1) return 94;\n\
+        \    fprintf(stderr, \"parent-mode=%x\\n\", parent);\n    const char *observer[]\
+        \ = {argv[0], \"observe\", NULL};\n    const intptr_t result = _spawnv(_P_WAIT,\
+        \ argv[0], observer);\n    if (result != 20 && result != 21 && result != 22)\
+        \ return 96;\n    fprintf(stderr, \"fresh-child-mode=%ld\\n\", (long)result);\n\
+        \    const char *target[] = {argv[2], NULL};\n    const intptr_t original\
+        \ = _spawnv(_P_WAIT, argv[2], target);\n    return original < 0 || original\
+        \ > 255 ? 95 : (int)original;\n}\n\n'@ | Set-Content inherit.c -Encoding ascii\n\
+        cmd /c \"`\"$devcmd`\" -arch=x86 -host_arch=x64 > nul && cl /nologo /MD /Od\
+        \ /W4 /WX inherit.c /link /out:inherit.exe\"\nif ($LASTEXITCODE) {exit $LASTEXITCODE}\n\
+        @'\nfrom pathlib import Path\nimport hashlib,json,subprocess,sys\nfrom scripts.windows_xcpt4_runtime\
+        \ import IMAGE_SHA256\nfrom scripts.check_windows_xcpt4_source import check_runtime\n\
         out=Path('inherited-stdout');out.mkdir()\nimage=Path(sys.argv[1]).resolve()\n\
         launcher=Path('inherit.exe').resolve()\nassert hashlib.sha256(image.read_bytes()).hexdigest()==IMAGE_SHA256\n\
         rows={}\nfor mode in ('text','binary','unicode'):\n    output=out/(mode+'.stdout')\n\
@@ -69,11 +71,10 @@ jobs:
         \    assert run.returncode==0,(mode,run.returncode,run.stderr)\n    data=output.read_bytes()\n\
         \    header=data[:data.index(b'\\n')+1]\n    assert header in (b'Start of\
         \ exception test\\r\\n',b'Start of exception test\\n'),(mode,header,run.stderr)\n\
-        \    observed=run.stderr.decode('ascii').strip()\n    expected=21 if mode=='binary'\
-        \ else 20\n    assert observed=='fresh-child-mode='+str(expected),(mode,observed)\n\
-        \    assert header.endswith(b'\\r\\n')==(expected==20),(mode,header)\n   \
-        \ cases=check_runtime(dict(stdout=data.decode('ascii').replace('\\r\\n','\\\
-        n'),stderr='',exit_code=0),pe32=True)\n    rows[mode]=dict(fresh_child_translation=observed,first_line_hex=header.hex(),cases=cases)\n\
+        \    parent,observed=run.stderr.decode('ascii').splitlines()\n    assert parent=={'text':'parent-mode=4000','binary':'parent-mode=8000','unicode':'parent-mode=10000'}[mode],(mode,parent)\n\
+        \    assert observed=='fresh-child-mode=20',(mode,observed)\n    assert header==b'Start\
+        \ of exception test\\r\\n',(mode,header)\n    cases=check_runtime(dict(stdout=data.decode('ascii').replace('\\\
+        r\\n','\\n'),stderr='',exit_code=0),pe32=True)\n    rows[mode]=dict(parent_translation=parent,fresh_child_translation=observed,first_line_hex=header.hex(),cases=cases)\n\
         assert hashlib.sha256(image.read_bytes()).hexdigest()==IMAGE_SHA256\n(out/'result.json').write_text(json.dumps(dict(image=IMAGE_SHA256,observations=rows),indent=2))\n\
         print(json.dumps(rows))\n\n'@ | Set-Content observe.py -Encoding ascii\npython\
         \ observe.py xcpt4-corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe\n\
