@@ -3,6 +3,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path, PureWindowsPath
 import re
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -518,6 +520,24 @@ class LocalizedSiblingLinkTests(unittest.TestCase):
         changed = self.read(path).replace("](gui.md)", "](../gui.md)")
         self.assertNotEqual(changed, self.read(path))
         self.assertEqual(self.check({path: changed}, hidden=(Path("docs/de/gui.md"),)), [])
+
+
+class RepositoryViewIndexTests(unittest.TestCase):
+    def test_a_binary_asset_in_the_index_exists_without_being_decoded(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(("git", "init", "-q"), cwd=root, check=True)
+            asset = root / "docs" / "assets" / "workbench.jpg"
+            asset.parent.mkdir(parents=True)
+            asset.write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00")
+            subprocess.run(("git", "add", "--", "docs/assets/workbench.jpg"),
+                           cwd=root, check=True)
+            with patch.object(i18n, "REPO_ROOT", root):
+                view = i18n.RepositoryView(use_index=True)
+                self.assertTrue(view.exists(Path("docs/assets/workbench.jpg")))
+                self.assertTrue(view.exists(Path("docs/assets")))
+                self.assertFalse(view.exists(Path("docs/assets/missing.jpg")))
+                self.assertFalse(view.exists(Path("docs/assets/*.jpg")))
 
 
 class LocalizedDocumentationMatrixTests(unittest.TestCase):

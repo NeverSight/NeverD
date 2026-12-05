@@ -1221,24 +1221,24 @@ class RepositoryView:
     def index_exists(self, path: Path) -> bool:
         relative_path = self.relative(path)
         if relative_path not in self._index_exists_cache:
-            if self.index_text(relative_path) is not None:
-                self._index_exists_cache[relative_path] = True
-            else:
-                result = subprocess.run(
-                    (
-                        "git",
-                        "ls-files",
-                        "--cached",
-                        "--",
-                        relative_path.as_posix(),
-                    ),
-                    cwd=REPO_ROOT,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                )
-                self._index_exists_cache[relative_path] = bool(result.stdout.strip())
+            # Ask for the index entry instead of decoding its blob: README
+            # assets such as screenshots are binary and not valid UTF-8.
+            result = subprocess.run(
+                (
+                    "git",
+                    "--literal-pathspecs",
+                    "ls-files",
+                    "--cached",
+                    "--",
+                    relative_path.as_posix(),
+                ),
+                cwd=REPO_ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self._index_exists_cache[relative_path] = bool(result.stdout.strip())
         return self._index_exists_cache[relative_path]
 
     def exists(self, path: Path) -> bool:
