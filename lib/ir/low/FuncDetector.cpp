@@ -1325,6 +1325,14 @@ bool FuncDetector::verifyFunctionDecode(
 
   va_t Cur = Addr;
   std::optional<InstructionMode> PathMode = Img.instructionModeAt(Addr);
+  const bool HideText =
+      FixedAArch64Mode && !Dec.detailEnabled() && Dec.textEnabled();
+  if (HideText)
+    Dec.setText(false);
+  auto RestoreText = llvm::scope_exit([&] {
+    if (HideText)
+      Dec.setText(true);
+  });
   bool SawTerminator = false;
   for (int I = 0; I < kMaxInsns; ++I) {
     func_detect_detail::checkCancellation(Cancellation);
@@ -1373,6 +1381,10 @@ bool FuncDetector::verifyFunctionDecode(
       break;
     }
     Cur += Sz;
+  }
+  if (HideText) {
+    Dec.setText(true);
+    RestoreText.release();
   }
   // A long body can return just beyond this linear prefix, or through a
   // conditional arm. Let the existing reachable probe establish a callable
