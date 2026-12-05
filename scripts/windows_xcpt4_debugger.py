@@ -221,12 +221,13 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
     with tempfile.TemporaryDirectory(prefix="xcpt4-runtime-") as temp:
         directory = Path(temp)
         program_out = directory / "program.out"
-        trace = directory / "debugger.log"
+        trace = debug_log.resolve() if debug_log else directory / "debugger.log"
         if windows:
             check.require(wine is None, "a Wine executable cannot be used on Windows")
             script = directory / "trace.txt"
             script.write_text(cdb_script(directory), encoding="ascii")
-            cdb = debugger or Path(env["ProgramFiles(x86)"]) / "Windows Kits/10/Debuggers/x86/cdb.exe"
+            kits = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+            cdb = debugger or kits / "Windows Kits/10/Debuggers/x86/cdb.exe"
             # Keep the fixture's own stdout and exit code even when CDB itself
             # succeeds. Attach only to the child we have just created suspended.
             with program_out.open("wb") as program, trace.open("wb") as log_file:
@@ -258,8 +259,6 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
                 run = subprocess.run(args, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                      stdout=log_file, stderr=subprocess.STDOUT, timeout=timeout)
             status = 0 if re.search(rb"^NDX exit 0\r?$", trace.read_bytes(), re.M) else 1
-        if debug_log:
-            shutil.copyfile(trace, debug_log)
         log = trace.read_text(errors="replace")
         check.require(run.returncode == 0 and status == 0, "xcpt4 debugger or program failed: " + log[-400:])
         output = program_out.read_text(errors="replace")
