@@ -19,6 +19,7 @@ MAIN = (0x1580, 0x4586)
 PRINTF = 0x45f0
 PRINTF_RET = 0x462a
 IAT = (0x8000, 0x108)
+RAISE_SLOT = 0x8000
 # The decoded prologue saves ordinary ESP at EBP-24 after reserving 300 bytes.
 # Include the saved EBP and caller PC in the frame comparison at printf.
 LOCAL_BYTES = 300
@@ -41,10 +42,10 @@ POINTS = (
     ("before_scalar_store", 0x1669), ("scalar_begin", 0x1670),
     ("scalar_wait", 0x1679), ("before_scalar_reset", 0x167a),
     ("after_scalar_reset", 0x1681),
-    ("raise_continue", 0x16f0), ("raise_continue_entry", ImportEntry(0x8000, 0x16f6)),
+    ("raise_continue", 0x16f0), ("raise_continue_entry", ImportEntry(RAISE_SLOT, 0x16f6)),
     ("filter_continue", 0x1703),
     ("continued", 0x16f6), ("raise_handle", 0x176d),
-    ("raise_handle_entry", ImportEntry(0x8000, 0x1773)),
+    ("raise_handle_entry", ImportEntry(RAISE_SLOT, 0x1773)),
     ("filter_handle", 0x1780), ("handler_enter", 0x1781),
     ("handler_after", 0x1794), ("local_unwind", 0x1ee8),
     ("local_unwind_entry", ImportEntry(0x8060, 0x1eed)),
@@ -65,7 +66,7 @@ STDIO_POINTS = (
 # Eager import slots from the pinned image. The current target of each one has
 # to agree with the named export in the modules loaded by this same process.
 IMPORTS = {
-    0x8000: ("kernel32.dll", "RaiseException"),
+    RAISE_SLOT: ("kernel32.dll", "RaiseException"),
     0x8044: ("vcruntime140.dll", "_longjmpex"),
     0x8058: ("vcruntime140.dll", "_setjmp3"),
     0x805c: ("vcruntime140.dll", "_seh_longjmp_unwind"),
@@ -163,6 +164,7 @@ class Stop:
     arg1: int
     arg2: int
     arg3: int
+    raise_target: int
     enclosing: int | None = None
     filter: int | None = None
     handler: int | None = None
@@ -192,6 +194,7 @@ class StdioStop:
     ax: int
     stack: tuple[int, ...]
     options: tuple[int, int]
+    raise_target: int
 
 
 def check_stdio(stops: list[tuple[str, StdioStop]], base: int, targets: dict[int, int],
@@ -199,9 +202,10 @@ def check_stdio(stops: list[tuple[str, StdioStop]], base: int, targets: dict[int
     require([name for name, _ in stops] == [name for name, _ in STDIO_POINTS],
             "missing or reordered first printf UCRT call")
     lookup, stream, output, done = (row for _, row in stops)
-    for (_, location), (_, row) in zip(STDIO_POINTS, stops):
+    for (name, location), (_, row) in zip(STDIO_POINTS, stops):
         target = targets[location.slot] if isinstance(location, ImportEntry) else base + location
         require(row.pc == target and len(row.stack) == 7, "incorrect first printf UCRT entry or stack")
+        require(row.raise_target == targets[RAISE_SLOT], f"wrong RaiseException binding at {name}")
         if isinstance(location, ImportEntry):
             require(row.stack[0] == base + location.return_rva, "unbound UCRT return PC")
     # The outer wrapper saves EBP and allocates two DWORDs. The inner
@@ -230,6 +234,8 @@ def check_points(points: list[tuple[str, Stop]], base: int, targets: dict[int, i
                 for name, addr in POINTS]
     require([(name, row.pc) for name, row in points] == expected,
             "missing, reordered or relocated xcpt4 execution stop")
+    for name, row in points:
+        require(row.raise_target == targets[RAISE_SLOT], f"wrong RaiseException binding at {name}")
     q = dict(points)
     first = q["first_call"]
     bp, saved = first.bp, first.saved_sp
@@ -248,7 +254,8 @@ def check_points(points: list[tuple[str, Stop]], base: int, targets: dict[int, i
             check(name, sp=caller.sp - 4, arg0=base + addr.return_rva, arg1=caller.arg0,
                   arg2=caller.arg1, arg3=caller.arg2)
     check("scalar_wait", enclosing=-1, filter=base + 0x1683, handler=base + 0x1687)
-    check("first_return", sp=first.sp, arg0=first.arg0)
+    check("first_call", level=-1)
+    check("first_return", sp=first.sp, arg0=first.arg0, level=-1)
     check("finally_call", sp=saved, counter=1)
     check("finally_enter", sp=saved - 4, arg0=base + 0x161c, counter=1)
     check("finally_ret", sp=saved - 4, arg0=base + 0x161c, counter=2)

@@ -59,7 +59,8 @@ class Commands:
     def point(self, name: str) -> str:
         fields = [self.reg("pc"), self.bp, self.sp, self.reg("eax"),
                   *[self.load(self.bp, n) for n in (-24, -4, -28)], self.load(self.teb),
-                  *[self.load(self.sp, n) for n in (0, 4, 8, 12)]]
+                  *[self.load(self.sp, n) for n in (0, 4, 8, 12)],
+                  self.load(self.base, check.RAISE_SLOT)]
         if name == "scalar_wait":
             # EH3 scope records are three DWORDs. Read level one's enclosing
             # level, filter and handler from the table installed in this frame.
@@ -76,7 +77,8 @@ class Commands:
         lines = []
         fields = [self.reg("pc"), self.sp, self.bp, self.reg("eax"),
                   *[self.load(self.sp, i * 4) for i in range(7)],
-                  self.load(self.base, 0xb558), self.load(self.base, 0xb55c)]
+                  self.load(self.base, 0xb558), self.load(self.base, 0xb55c),
+                  self.load(self.base, check.RAISE_SLOT)]
         for name, location in check.STDIO_POINTS:
             address = self.address(location)
             lines.extend([f"bp /1 {address}" if self.windows else f"thbreak *({address})",
@@ -181,7 +183,7 @@ def read_observations(log: str) -> tuple[list, list, list]:
                 exceptions.append(int(event[1], 16))
         if line.startswith("NDX stop "):
             fields = line.split()
-            size = 18 if len(fields) >= 3 and fields[2] == "scalar_wait" else 15
+            size = 19 if len(fields) >= 3 and fields[2] == "scalar_wait" else 16
             check.require(len(fields) == size, "incomplete xcpt4 checkpoint")
             name = fields[2]
             source = FILTER_SOURCE.get(name)
@@ -193,11 +195,11 @@ def read_observations(log: str) -> tuple[list, list, list]:
         elif line.startswith("NDX stdio "):
             fields = line.split()
             check.require(header is None and pending and points and points[-1][0] == "first_call"
-                          and len(fields) == 16,
+                          and len(fields) == 17,
                           "unbound or incomplete first printf UCRT observation")
             numbers = [int(x, 16) for x in fields[3:]]
             stdio.append((fields[2], check.StdioStop(*numbers[:4], tuple(numbers[4:11]),
-                                                     (numbers[11], numbers[12]))))
+                                                     (numbers[11], numbers[12]), numbers[13])))
         elif line.startswith("NDX print "):
             check.require(header is None, "missing end of previous printf observation")
             fields = line.split()

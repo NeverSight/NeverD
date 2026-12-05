@@ -65,18 +65,20 @@ class XCPT4PrintChecks(unittest.TestCase):
 class XCPT4StdioChecks(unittest.TestCase):
     def test_first_printf_requires_both_physical_calls_and_all_six_formatter_words(self):
         base, bp, sp, stream = 0x400000, 0x12ff00, 0x12fdd0, 0x73081000
-        targets = {0x80fc: 0x73001200, 0x80f8: 0x73005600}
+        raise_target = 0x74001000
+        targets = {0x80fc: 0x73001200, 0x80f8: 0x73005600, runtime.RAISE_SLOT: raise_target}
         options = (0x24, 0)
         fmt = base + 0xa000
-        first = runtime.Stop(base + 0x15b5, bp, sp, 0, sp + 4, 0xffffffff, 0, bp - 16, fmt, 0, 0, 0)
+        first = runtime.Stop(base + 0x15b5, bp, sp, 0, sp + 4, 0xffffffff, 0, bp - 16,
+                             fmt, 0, 0, 0, raise_target)
         returned = replace(first, pc=base + 0x15ba, ax=24)
         rows = [
             runtime.StdioStop(targets[0x80fc], sp - 36, sp - 8, 0,
-                              (base + 0x460e, 1, fmt, 0, sp + 4, 0, 0), options),
-            runtime.StdioStop(base + 0x460e, sp - 32, sp - 8, stream, (0,) * 7, options),
+                              (base + 0x460e, 1, fmt, 0, sp + 4, 0, 0), options, raise_target),
+            runtime.StdioStop(base + 0x460e, sp - 32, sp - 8, stream, (0,) * 7, options, raise_target),
             runtime.StdioStop(targets[0x80f8], sp - 68, sp - 40, 0,
-                              (base + 0x45e5, *options, stream, fmt, 0, sp + 4), options),
-            runtime.StdioStop(base + 0x45e5, sp - 64, sp - 40, 24, (0,) * 7, options),
+                              (base + 0x45e5, *options, stream, fmt, 0, sp + 4), options, raise_target),
+            runtime.StdioStop(base + 0x45e5, sp - 64, sp - 40, 24, (0,) * 7, options, raise_target),
         ]
         names = [name for name, _ in runtime.STDIO_POINTS]
         header = "Start of exception test\n"
@@ -86,6 +88,11 @@ class XCPT4StdioChecks(unittest.TestCase):
                                        result, literal, stdout)
 
         self.assertEqual(verify(rows)["va_list_frame_offset"], -300)
+        for index, name in enumerate(names):
+            with self.subTest(stop=name), self.assertRaisesRegex(ValueError, f"RaiseException binding at {name}"):
+                changed = rows.copy()
+                changed[index] = replace(rows[index], raise_target=targets[0x80f8])
+                verify(changed)
         for count in (0, len(header) - 1, len(header) + 1, runtime.MASK):
             with self.subTest(count=count), self.assertRaisesRegex(ValueError, "character count"):
                 verify([*rows[:3], replace(rows[3], ax=count)], replace(returned, ax=count))
@@ -108,9 +115,24 @@ class XCPT4StdioChecks(unittest.TestCase):
 
 
 class XCPT4DispatchChecks(unittest.TestCase):
+    def test_replaced_raise_slot_at_a_caller_checkpoint_is_reported(self):
+        base = 0x400000
+        targets = {slot: 0x70000000 + slot for slot in runtime.IMPORTS}
+        rows = []
+        for name, location in runtime.POINTS:
+            pc = targets[location.slot] if isinstance(location, runtime.ImportEntry) else base + location
+            rows.append((name, runtime.Stop(pc, *(0,) * 11, targets[runtime.RAISE_SLOT])))
+        for index, (name, original) in enumerate(rows):
+            if name not in ("first_return", "raise_continue", "filter_continue"):
+                continue
+            changed = rows.copy()
+            changed[index] = (name, replace(original, raise_target=targets[0x80f8]))
+            with self.subTest(stop=name), self.assertRaisesRegex(ValueError, f"RaiseException binding at {name}"):
+                runtime.check_points(changed, base, targets)
+
     @staticmethod
     def stop(label):
-        return "NDX stop " + label + " " + " ".join(["0"] * 9 + ["c0000095", "0", "0"])
+        return "NDX stop " + label + " " + " ".join(["0"] * 9 + ["c0000095", "0", "0", "74001000"])
 
     def test_both_debuggers_require_the_guest_exception_before_the_filter(self):
         for native in (False, True):
