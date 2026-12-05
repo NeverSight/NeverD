@@ -262,11 +262,10 @@ std::optional<uint32_t> checkedCRTStreamIndex(const BinaryImage &Image,
   return Index && *Index < 3 ? Index : std::nullopt;
 }
 
-bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
-                                     const LowBlock &Block, const LowOp &Op,
-                                     va_t Slot, size_t &Work,
-                                     std::optional<RegistrationStandardStream> *Stream,
-                                     const ExceptionAddressRange *Preserved) {
+bool hasBindingPreservingCRTArgument(
+    const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
+    size_t &Work, std::optional<RegistrationStandardStream> *Stream,
+    const ExceptionAddressRange *Preserved) {
   if (Stream)
     Stream->reset();
   const auto *Import = Image.findImportAt(Slot);
