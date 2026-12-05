@@ -23297,6 +23297,10 @@ The UCRT math-handler installer retains the current import bindings on ordinary
 return when the caller pushes a relocated pointer into immutable image code.
 The CRT stores the callback for a later math error. Dispatch at that later call
 requires its own evidence. [Microsoft CRT math-handler installation](https://learn.microsoft.com/en-us/cpp/c-runtime-library/setusermatherr)
+On PE32 the UCRT startup can query the current thread’s locale mode. An
+authenticated `_configthreadlocale` call preserves its live bindings when
+the outgoing scalar is zero. The returned mode remains a runtime value.
+[Microsoft CRT locale query](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/configthreadlocale)
 The Windows CRT startup also installs a top-level filter. Its returning
 `SetUnhandledExceptionFilter` call preserves import bindings when the
 argument is a relocated pointer into immutable code. A later exception

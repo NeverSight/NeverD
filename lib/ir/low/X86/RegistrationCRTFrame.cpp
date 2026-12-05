@@ -281,7 +281,9 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
   const bool ExitTable = Name == "_initialize_onexit_table";
   const bool MathHandler = Name == "__setusermatherr" &&
                            coff_loader::isUCRTMathProvider(Import->Module);
-  if ((!ExitTable && !MathHandler && Name != "_set_app_type" &&
+  const bool LocaleQuery = Name == "_configthreadlocale" &&
+                           coff_loader::isUCRTLocaleProvider(Import->Module);
+  if ((!ExitTable && !MathHandler && !LocaleQuery && Name != "_set_app_type" &&
        Name != "_set_fmode" && Name != "_set_new_mode") ||
       !registration_abi::checkedRegistrationImportStackPop(Image, Slot) ||
       checkedCallSlot(Image, Op, Work, ExitTable || MathHandler) != Slot)
@@ -306,6 +308,9 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
   const auto Value = pushedScalarArgument(Image, Block, Op.Addr, true, Work);
   if (!Value)
     return false;
+  if (LocaleQuery)
+    // Zero queries the current thread. The returned setting is a runtime value.
+    return *Value == 0;
   if (Name == "_set_fmode")
     // _O_TEXT, _O_BINARY, _O_WTEXT. Invalid modes can invoke application code.
     return *Value == 0x4000 || *Value == 0x8000 || *Value == 0x10000;

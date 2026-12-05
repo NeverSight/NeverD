@@ -1020,9 +1020,11 @@ TEST(RegistrationCRTFrame, XCPT4StartupModesRequireTheirActualArgument) {
     va_t Entry, Call, ValueInstruction;
     const char *Name;
   };
-  const Invocation Cases[] = {{0x406b88, 0x406b8b, 0x406b89, "_set_app_type"},
-                              {0x406b88, 0x406b96, 0x407268, "_set_fmode"},
-                              {0x406c3b, 0x406c46, 0x40726e, "_set_new_mode"}};
+  const Invocation Cases[] = {
+      {0x406b88, 0x406b8b, 0x406b89, "_set_app_type"},
+      {0x406b88, 0x406b96, 0x407268, "_set_fmode"},
+      {0x406c3b, 0x406c46, 0x40726e, "_set_new_mode"},
+      {0x406b88, 0x406c08, 0x407271, "_configthreadlocale"}};
   for (const bool Selected : {false, true}) {
     auto Image = loadXCPT4(Selected);
     ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
