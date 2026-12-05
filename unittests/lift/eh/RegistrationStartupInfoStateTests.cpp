@@ -7,6 +7,7 @@
 /// Reject partial overlaps between a startup output and frame administration.
 
 #include "../../../lib/ir/low/X86/RegistrationStateSolver.h"
+#include "RegistrationFilterTestUtils.h"
 #include "RegistrationStateTestUtils.h"
 #include "gtest/gtest.h"
 
@@ -280,6 +281,78 @@ TEST(RegistrationCRTCall, StandardStreamRequiresItsLiveArgumentAndImport) {
     RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
                                    nullptr, nullptr, nullptr, &Runtime);
     EXPECT_EQ(Solver.run().Complete, C.Complete);
+  }
+}
+
+TEST(RegistrationFilterState, ParentRaiseWrapperNeedsAClosedLocalSearch) {
+  enum class Change {
+    None,
+    ExternalSearch,
+    MissingDispatch,
+    WiderRead,
+    StaleImport
+  };
+  for (Change C :
+       {Change::None, Change::ExternalSearch, Change::MissingDispatch,
+        Change::WiderRead, Change::StaleImport}) {
+    SCOPED_TRACE(int(C));
+    auto F = makeStartupFrame(0);
+    auto &Chain = *F.ExceptionMetadata->Registration;
+    Chain.Scopes = {{-1, 0x1800, 0x1120, false}};
+    auto &Setup = F.Blocks[1];
+    constexpr uint32_t Code = 0xc0000095;
+    Setup.Ops.back().Inputs[1] = NdVar::cst(Code, 4);
+    if (C == Change::StaleImport) {
+      emitOp(Setup, 0x1086, NdOp::STORE, {},
+             {NdVar::cst(0x4203, 4), NdVar::cst(0, 1)});
+      ++Setup.InstructionBoundaries.back().OpCount;
+    }
+    registration_filter_test::addStateStore(Setup, 0x1088, 0, Chain);
+    Setup.EndAddr = 0x108f;
+    auto &Call = F.Blocks[2];
+    Call.Ops.front().Opcode = NdOp::CALL;
+    Call.Ops.front().Inputs[0] = NdVar::cst(0x3000, 4);
+    Call.InstructionBoundaries.front().Immediate = 0x3000;
+    Call.InstructionBoundaries.front().ControlFlags =
+        LowInstructionControlFlag::Call;
+    F.Blocks[3].Ops.front().Inputs[1] = NdVar::cst(16, 4);
+    appendImportedStackStore(F);
+
+    auto &Filter = F.Blocks.emplace_back();
+    Filter.Id = 11;
+    Filter.StartAddr = 0x1800;
+    Filter.EndAddr = 0x1806;
+    emitOp(Filter, 0x1800, NdOp::COPY, NdVar::reg(x86reg::RAX, 4),
+           {NdVar::cst(C == Change::ExternalSearch ? 0 : UINT32_MAX, 4)});
+    emitOp(Filter, 0x1805, NdOp::RETURN, {}, {});
+    Filter.InstructionBoundaries = {{0x1800, 5, 0, 1}, {0x1805, 1, 1, 1}};
+    Filter.InstructionBoundaries.back().Control = LowInstructionControl::Return;
+    Filter.InstructionBoundaries.back().ControlFlags =
+        LowInstructionControlFlag::Return;
+
+    std::vector<RegistrationCalleeStackContract> Stacks{{0x3000, 0, false},
+                                                        {0x4300, 4, true}};
+    Stacks.front().RequiredImports = {0x4200};
+    Stacks.front().StackPopRequiresCallerWord = true;
+    SEHJumpRuntime Runtime;
+    Runtime.ImportSlots.insert(0x4200);
+    Runtime.RaiseWrapper = [C](const LowOp &Op, va_t Slot,
+                               const FrameState &Frame,
+                               const std::set<int32_t> &,
+                               ConditionalCallResult &Invocation, size_t &) {
+      if (Op.Addr != 0x1100 || Slot != 0x4200 ||
+          Frame.load(-192, 4) != FrameValue::constant(Code))
+        return false;
+      Invocation.StackPopBytes = 0;
+      if (C != Change::MissingDispatch)
+        Invocation.Dispatch =
+            ConditionalDispatch{SEHExceptionOrigin{0x3010, 0, Code},
+                                C == Change::WiderRead ? 16 : 12};
+      return true;
+    };
+    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
+                                   nullptr, nullptr, nullptr, &Runtime);
+    EXPECT_EQ(Solver.run().Complete, C == Change::None);
   }
 }
 

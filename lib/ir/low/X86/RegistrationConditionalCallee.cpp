@@ -657,10 +657,21 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
       };
   SEHPrivateCallProof PrivateCalls(Image, Function);
   auto Jumps = registrationJumpRuntime(Image, Function, PrivateCalls);
-  if (CheckBoundCalls)
+  if (CheckBoundCalls) {
     Jumps.PrivateCall = [&](const LowOp &Op, size_t &Work) {
       return PrivateCalls.preservesFrame(Op, Work);
     };
+    Jumps.RaiseWrapper = [&Image](const LowOp &Op, va_t Slot,
+                                  const FrameState &State,
+                                  const std::set<int32_t> &Initialized,
+                                  ConditionalCallResult &Invocation,
+                                  size_t &Work) {
+      return registration_abi::isCheckedRegistrationRaiseSlot(Image, Slot) &&
+             registration_abi::hasConditionalCallFrame(
+                 Image, Op, State, Work, &Initialized, nullptr, nullptr,
+                 nullptr, &Invocation);
+    };
+  }
   Jumps.Capture = [&](const LowOp &Op, const FrameState &State, bool Installed,
                       size_t &Work) {
     return prepareSEHJumpCapture(Image, Function, Op, State, Installed, Work);

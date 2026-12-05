@@ -22099,6 +22099,11 @@ The image tests check the original xcpt4
 imports, caller cleanup and refusals for a changed provider, delayed binding
 or conflicting slot.
 
+The PE32 registration tests follow a one-word raise wrapper with a second
+import call. They vary the filter disposition, the helper's argument extent,
+the raise receipt and an overlapping import-slot write. The original xcpt4
+test also checks the callee index and the direct call inside `main`.
+
 The PE32 startup ABI test covers the argument, environment, on-exit, math and
 locale routines used by the original MSVC program. It checks direct imports
 and their jump veneers against the owning API set and both UCRT DLLs. A

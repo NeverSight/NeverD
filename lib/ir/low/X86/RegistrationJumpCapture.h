@@ -26,6 +26,8 @@ struct RegistrationChainInfo;
 
 namespace registration_state {
 
+struct ConditionalCallResult;
+
 struct SEHJumpCapture {
   static constexpr uint16_t BufferBytes =
       RegistrationSEHJumpCapture::BufferBytes;
@@ -71,6 +73,12 @@ struct SEHJumpRuntime {
   std::function<std::optional<uint32_t>(const LowBlock &, const LowOp &, va_t,
                                         size_t &)>
       StandardStreamIndex;
+  /// Recheck a plain helper that raises using one private caller DWORD. The
+  /// parent still has to close its own filter search and local unwind.
+  std::function<bool(const LowOp &, va_t, const FrameState &,
+                     const std::set<int32_t> &, ConditionalCallResult &,
+                     size_t &)>
+      RaiseWrapper;
 };
 
 /// EH3 initializes ten DWORDs; EH4 also saves its cookie address at offset 40.

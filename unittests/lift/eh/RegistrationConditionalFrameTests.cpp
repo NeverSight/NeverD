@@ -1789,11 +1789,34 @@ TEST(RegistrationConditionalFrame, BoundRaiseWrapperRetainsOnlyLocalProofs) {
   using namespace registration_state;
   auto Image = loadXCPT4();
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
-  LowOp Call;
-  Call.Opcode = NdOp::CALL;
-  Call.Addr = 0x401288;
-  Call.Seq = 0;
-  Call.addInput(NdVar::cst(0x401030, 4));
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto Main =
+      CFGBuilder().buildIntegerFrameProof(*Image, Dec, 0x401580, "main");
+  size_t Work = 0;
+  RegistrationCallCalleeIndex Index(*Image, &Work);
+  const auto Stacks = Index.stackContracts(Main);
+  ASSERT_TRUE(Stacks);
+  const auto Wrapper = llvm::find_if(*Stacks, [](const auto &Callee) {
+    return Callee.Target == 0x401030 && !Callee.Indirect;
+  });
+  ASSERT_NE(Wrapper, Stacks->end());
+  EXPECT_EQ(Wrapper->StackPopBytes, 0u);
+  EXPECT_TRUE(Wrapper->StackPopRequiresCallerWord);
+  EXPECT_EQ(Wrapper->RequiredImports, (std::vector<va_t>{0x408000}));
+  EXPECT_FALSE(Wrapper->PreservesImportBindings);
+  const LowOp *Call = nullptr;
+  for (const auto &Block : Main.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Addr == 0x4019d6 && Op.Opcode == NdOp::CALL) {
+        ASSERT_EQ(Call, nullptr);
+        Call = &Op;
+      }
+  ASSERT_NE(Call, nullptr);
+  ASSERT_EQ(Call->NumInputs, 1u);
+  ASSERT_TRUE(Call->Inputs[0].isConst());
+  ASSERT_EQ(Call->Inputs[0].Size, 4u);
+  ASSERT_EQ(Call->Inputs[0].Offset, Wrapper->Target);
   FrameState Parent;
   Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
       FrameValue::frame(-64);
@@ -1801,11 +1824,10 @@ TEST(RegistrationConditionalFrame, BoundRaiseWrapperRetainsOnlyLocalProofs) {
   const std::set<int32_t> Initialized{-64, -63, -62, -61};
   // The independent query cannot assume this cdecl argument is accessible.
   EXPECT_FALSE(getCheckedX86CalleeStackPop(*Image, 0x401030));
-  size_t Work = 0;
   std::optional<FrameValue> Returned;
   ConditionalCallResult Invocation;
   EXPECT_TRUE(registration_abi::hasConditionalCallFrame(
-      *Image, Call, Parent, Work, &Initialized, &Returned, nullptr, nullptr,
+      *Image, *Call, Parent, Work, &Initialized, &Returned, nullptr, nullptr,
       &Invocation));
   ASSERT_TRUE(Invocation.Dispatch);
   ASSERT_TRUE(Invocation.Dispatch->Raise);
@@ -1818,9 +1840,10 @@ TEST(RegistrationConditionalFrame, BoundRaiseWrapperRetainsOnlyLocalProofs) {
   // solver still owns RaiseException's callback and runtime binding proofs.
   BoundPlainCalleeEffect Effect;
   EXPECT_FALSE(registration_abi::hasConditionalCallFrame(
-      *Image, Call, Parent, Work, &Initialized, &Returned, &Effect));
+      *Image, *Call, Parent, Work, &Initialized, &Returned, &Effect));
   EXPECT_FALSE(Returned);
   EXPECT_FALSE(getCheckedX86CalleeStackPop(*Image, 0x401030));
+  EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
 }
 
 TEST(RegistrationConditionalFrame,

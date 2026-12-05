@@ -23701,6 +23701,10 @@ search, state-changing filters, nonlocal exits and writes into the suspended
 helper or its arguments refuse this route. Callback writes retain alias taint
 from all checked exits and discard scalar facts on ordinary and exceptional
 paths. Only this complete composition can preserve still-live import bindings.
+An installed EH3/EH4 parent can also request the receipt for a direct
+caller-cleanup wrapper whose single private DWORD and sole raise import are
+live at the call. It checks the same local filter and unwind paths before
+using the result in the parent.
 The same cumulative work budget bounds both parts; target-only ABI caches and
 native publication receive no additional authority.
 

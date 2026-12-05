@@ -689,9 +689,13 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       break;
     if (!CallSP && !JumpCapture && !JumpResume)
       CallSP = transferPrivateSEHCall(After, Op, Facts);
-    if (!CallSP && ConditionalResult)
+    if (!CallSP && (ConditionalResult ||
+                    (!Conditional && JumpRuntime && JumpRuntime->RaiseWrapper &&
+                     Op.Opcode == NdOp::CALL)))
       if (auto ConditionalSP = transferConditionalDispatch(
-              I, Before, After, Op, Facts, *ConditionalResult, CallException)) {
+              I, Before, After, Op, Facts,
+              ConditionalResult ? &*ConditionalResult : nullptr,
+              CallException)) {
         CallSP = *ConditionalSP;
         CallPreservesImportBindings = true;
       }
