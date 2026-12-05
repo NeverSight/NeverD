@@ -348,8 +348,10 @@ def verify(image: Path, ucrt: Path, wine: Path | None, debugger: Path | None,
     base = modules[image.name.lower()].base
     targets = {slot: check.export_target(modules, *key) for slot, key in check.IMPORTS.items()}
     proof = check.check_points(points, base, targets)
-    formatter = check.check_stdio(stdio, base, targets, points[0][1], dict(points)["first_return"])
     printf = check.check_calls(calls, sites, base, points[0][1].bp, targets)
+    returned = dict(points)["first_return"]
+    _, literal = sites[calls[0][1].return_pc - base]
+    formatter = check.check_stdio(stdio, base, targets, points[0][1], returned, literal, output)
     previous_chain = struct.unpack_from("<I", calls[0][1].frame, check.LOCAL_BYTES - 16)[0]
     caller_bp, caller_pc = struct.unpack_from("<II", calls[0][1].frame, check.LOCAL_BYTES)
     check.require((points[-1][1].chain, points[-1][1].bp, points[-1][1].arg0)

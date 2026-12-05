@@ -79,11 +79,20 @@ class XCPT4StdioChecks(unittest.TestCase):
             runtime.StdioStop(base + 0x45e5, sp - 64, sp - 40, 24, (0,) * 7, options),
         ]
         names = [name for name, _ in runtime.STDIO_POINTS]
+        header = "Start of exception test\n"
 
-        def verify(current):
-            return runtime.check_stdio(list(zip(names, current)), base, targets, first, returned)
+        def verify(current, result=returned, stdout=header, literal=header.encode() + b"\0"):
+            return runtime.check_stdio(list(zip(names, current)), base, targets, first,
+                                       result, literal, stdout)
 
         self.assertEqual(verify(rows)["va_list_frame_offset"], -300)
+        for count in (0, len(header) - 1, len(header) + 1, runtime.MASK):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "character count"):
+                verify([*rows[:3], replace(rows[3], ax=count)], replace(returned, ax=count))
+        with self.assertRaisesRegex(ValueError, "first printf output"):
+            verify(rows, stdout=header[1:])
+        with self.assertRaisesRegex(ValueError, "without conversions"):
+            verify(rows, literal=b"%s\n\0")
         for index, change in ((0, {"pc": targets[0x80f8]}), (1, {"ax": stream + 4}),
                               (2, {"options": (0, 0)}), (2, {"bp": sp - 8}),
                               (3, {"sp": sp - 68}), (3, {"ax": 0})):

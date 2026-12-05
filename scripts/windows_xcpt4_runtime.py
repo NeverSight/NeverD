@@ -195,7 +195,7 @@ class StdioStop:
 
 
 def check_stdio(stops: list[tuple[str, StdioStop]], base: int, targets: dict[int, int],
-                first: Stop, returned: Stop) -> dict:
+                first: Stop, returned: Stop, literal: bytes, stdout: str) -> dict:
     require([name for name, _ in stops] == [name for name, _ in STDIO_POINTS],
             "missing or reordered first printf UCRT call")
     lookup, stream, output, done = (row for _, row in stops)
@@ -214,6 +214,12 @@ def check_stdio(stops: list[tuple[str, StdioStop]], base: int, targets: dict[int
             "incorrect UCRT format arguments, options, stream or va_list")
     require(done.bp == output.bp and done.sp == output.sp + 4 and done.ax == returned.ax,
             "formatter result or cdecl return stack changed")
+    header, nul, rest = literal.partition(b"\0")
+    require(nul and not rest and header and b"%" not in header,
+            "first printf needs a literal without conversions")
+    # stdout has normalized newlines. The UCRT counts the source LF once.
+    require(stdout.startswith(header.decode("ascii")) and done.ax == len(header),
+            "first printf output or returned character count differs from the image literal")
     return {"stream_index": lookup.stack[1], "format_rva": first.arg0 - base,
             "va_list_frame_offset": output.stack[6] - first.bp,
             "options": list(output.options), "return_value": done.ax}
