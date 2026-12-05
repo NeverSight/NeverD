@@ -71,6 +71,25 @@ TEST(GoPclnTab, PublishesOnlyMappedFunctionsWithoutAssumingARuntimeABI) {
   }
 }
 
+TEST(GoPclnTab, FindsAlignedHeadersInMappedData) {
+  for (Arch A : {Arch::AArch64, Arch::PPC32}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    for (unsigned Lane = 0; Lane != 4; ++Lane) {
+      SCOPED_TRACE(Lane);
+      GoTestImage T(A);
+      T.Img.Bits = A == Arch::PPC32 ? Bitness::Bits32 : Bitness::Bits64;
+      const unsigned Word = T.Img.getPointerSize();
+      const auto Table = modernTable(Word, archLittleEndian(A));
+      ASSERT_TRUE(T.Img.writeVA(kPclnVA + 1, Table.data(), Table.size()));
+      EXPECT_FALSE(hasGoRuntimeMetadata(T.Img));
+
+      const va_t AlignedHeader = kPclnVA + 0x200 + Lane * Word;
+      ASSERT_TRUE(T.Img.writeVA(AlignedHeader, Table.data(), Table.size()));
+      EXPECT_TRUE(hasGoRuntimeMetadata(T.Img));
+    }
+  }
+}
+
 TEST(GoPclnTab, OnlyCompilerFramesSupplyMissingARMEntryMode) {
   for (bool Assembly : {false, true}) {
     GoTestImage T(Arch::ARM);
