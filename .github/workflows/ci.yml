@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - label: parent-raise
-          revision: 515ca97836fb2788114f6a7237d741034aa91bab
+        - label: tracked-raise
+          revision: 6b45366eb0a81ced06f8d1762935aaaa4accf8dc
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -86,13 +86,16 @@ jobs:
           -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
           "${compiler_args[@]}"
     - name: Build registration-state and PE32 runtime-memory tests
-      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests
+      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests
       id: build
     - name: Verify registration-state transitions
       run: |
         mkdir -p evidence
         git rev-parse HEAD | tee evidence/revision.txt
         build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:evidence/registration-state.xml
+    - name: Verify the returning stack and import contracts
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: build-windows-eh/bin/NeverDRegistrationCalleeStackTests --gtest_output=xml:evidence/callee-stack.xml
     - name: Run all original PE32 runtime-memory assertions
       run: |-
         mkdir -p evidence
