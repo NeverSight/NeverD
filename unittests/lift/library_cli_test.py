@@ -17,7 +17,19 @@ def run(executable, fixture, pack, compiler, mode="compile"):
         assert result.returncode == 0, result.stderr
         return result.stdout
 
-    functions = json.loads(cli("funcs", "--sig-file", pack, "--json"))
+    function_json = cli("funcs", "--sig-file", pack, "--json")
+    assert function_json.endswith("\n")
+    functions = json.loads(function_json)
+    # Streaming the function list retains its complete original per-row schema
+    # and address order, including naming and signature-recognition evidence.
+    fields = {
+        "addr", "display_name", "display_origin", "library_annotations",
+        "linkage_name", "linkage_origin", "name", "name_origin",
+        "recognition_state", "size", "type",
+    }
+    assert all(set(f) == fields and f["type"] == "function" for f in functions)
+    entries = [int(f["addr"], 16) for f in functions]
+    assert entries == sorted(entries)
     supported = [f for f in functions if any(
         a["scope"] == "whole-function" for a in f["library_annotations"]
     )]
