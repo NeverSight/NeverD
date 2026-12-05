@@ -188,6 +188,11 @@ sources are identical to r23.
 
 The r25 fork links both Linux and bare-metal n32 bitcode as ELF32. It emits GP64 o32 doubleword returns and combines the ISA and floating-point ABI flags of selected archive members across native, Full LTO and ThinLTO inputs. The o32 linker uses floating-point adapters for calls between classic and MIPS16 functions. The same compatibility checks apply when relinking an existing static ELF from its original inputs. [MIPS fork changes](https://github.com/NeverSight/llvm-project/pull/39) · [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r25).
 
+The r26 assembler and LLD emit and resolve the general-dynamic and local-dynamic
+TLS relocations used by MIPS16 o32 shared libraries in both byte orders.
+[MIPS16 TLS change](https://github.com/NeverSight/llvm-project/pull/40) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r26).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
@@ -676,7 +681,7 @@ range change and preserved the previous output. Keeping the original TLS
 model allowed an `inplace` update of the same entry.
 
 The published r25 LLD can link an initial-exec MIPS16 object produced by the
-r26 candidate compiler in either mode. The library's general-dynamic and
+r26 compiler in either mode. The library's general-dynamic and
 local-dynamic TLS accesses use four relocations that r25 LLD reports as
 unknown (106–109). Both modes
 preserve the previous file when this link fails. To update an r25 original

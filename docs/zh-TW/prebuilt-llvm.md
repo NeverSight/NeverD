@@ -13,7 +13,7 @@ NeverD 預設從原始碼建置其 LLVM fork（`third_party/llvm-project`），�
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
 cmake --build build
 ```
 
@@ -35,18 +35,18 @@ CMake 會依執行它的主機選擇發行資產：
 
 ## 套件修訂
 
-- 預設版本是 `neverd-llvm-v23.0.0-r25`。它的 Git 標籤、發行目標、原始碼提交和三個封存檔摘要共同構成一個不可變、帶修訂號的原始碼固定項；每個修訂都有自己的快取目錄。
-- 快取了舊版基礎標籤，或 `neverd-llvm-v23.0.0-r1` 至 `neverd-llvm-v23.0.0-r24` 其中任何一個的建置目錄，會自動遷移到 `r25`，除非它們還明確設定了 `NEVERD_LLVM_PREBUILT_SHA256`。
+- 預設版本是 `neverd-llvm-v23.0.0-r26`。它的 Git 標籤、發行目標、原始碼提交和三個封存檔摘要共同構成一個不可變、帶修訂號的原始碼固定項；每個修訂都有自己的快取目錄。
+- 快取了舊版基礎標籤，或 `neverd-llvm-v23.0.0-r1` 至 `neverd-llvm-v23.0.0-r25` 其中任何一個的建置目錄，會自動遷移到 `r26`，除非它們還明確設定了 `NEVERD_LLVM_PREBUILT_SHA256`。
 
 ## 發布新修訂
 
-如果 LLVM fork 有變動而 LLVM 仍回報 `23.0.0`，請發布下一個修訂（`neverd-llvm-v23.0.0-r26`，然後是 `-r27`），不要覆寫既有發行版，也不要自創 LLVM 版本 `23.0.1`：
+如果 LLVM fork 有變動而 LLVM 仍回報 `23.0.0`，請發布下一個修訂（`neverd-llvm-v23.0.0-r27`，然後是 `-r28`），不要覆寫既有發行版，也不要自創 LLVM 版本 `23.0.1`：
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r26 \
+  -f release_tag=neverd-llvm-v23.0.0-r27 \
   -f overwrite_existing_assets=false
 ```
 

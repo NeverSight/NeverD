@@ -13,7 +13,7 @@
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
 cmake --build build
 ```
 
@@ -35,18 +35,18 @@ cmake --build build
 
 ## مراجعات الحزمة
 
-- الافتراضي هو `neverd-llvm-v23.0.0-r25`. ويشكّل وسم Git وهدف الإصدار والتزام المصدر وملخصات الأرشيفات الثلاثة تثبيتًا واحدًا غير قابل للتغيير للمصدر برقم مراجعة؛ ولكل مراجعة دليل ذاكرة مؤقتة خاص بها.
-- تنتقل أدلة البناء التي تخزّن الوسم الأساسي القديم، أو أيًّا من `neverd-llvm-v23.0.0-r1` إلى `neverd-llvm-v23.0.0-r24`، إلى `r25` تلقائيًا ما لم تحدد أيضًا قيمة `NEVERD_LLVM_PREBUILT_SHA256` صراحةً.
+- الافتراضي هو `neverd-llvm-v23.0.0-r26`. ويشكّل وسم Git وهدف الإصدار والتزام المصدر وملخصات الأرشيفات الثلاثة تثبيتًا واحدًا غير قابل للتغيير للمصدر برقم مراجعة؛ ولكل مراجعة دليل ذاكرة مؤقتة خاص بها.
+- تنتقل أدلة البناء التي تخزّن الوسم الأساسي القديم، أو أيًّا من `neverd-llvm-v23.0.0-r1` إلى `neverd-llvm-v23.0.0-r25`، إلى `r26` تلقائيًا ما لم تحدد أيضًا قيمة `NEVERD_LLVM_PREBUILT_SHA256` صراحةً.
 
 ## نشر مراجعة جديدة
 
-إذا تغيّر fork LLVM بينما لا يزال LLVM يُبلغ عن `23.0.0`، فانشر المراجعة التالية (`neverd-llvm-v23.0.0-r26` ثم `-r27`) بدلًا من الكتابة فوق إصدار موجود أو اختلاق إصدار LLVM `23.0.1`:
+إذا تغيّر fork LLVM بينما لا يزال LLVM يُبلغ عن `23.0.0`، فانشر المراجعة التالية (`neverd-llvm-v23.0.0-r27` ثم `-r28`) بدلًا من الكتابة فوق إصدار موجود أو اختلاق إصدار LLVM `23.0.1`:
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r26 \
+  -f release_tag=neverd-llvm-v23.0.0-r27 \
   -f overwrite_existing_assets=false
 ```
 
