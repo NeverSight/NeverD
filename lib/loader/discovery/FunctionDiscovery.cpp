@@ -719,6 +719,9 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
     const uint64_t Misalignment = Cur % PtrSize;
     if (Misalignment != 0)
       Cur += PtrSize - Misalignment;
+    // Slots are visited in address order within this range. A relocation
+    // need not be pointer-aligned, so advance past every intervening slot.
+    auto NextReloc = Img.CodePtrRelocSlots.lower_bound(Cur);
     std::optional<va_t> OwnerEnd;
     Progress.check();
     for (; Cur <= End && End - Cur >= PtrSize; Cur += PtrSize) {
@@ -737,15 +740,18 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
                                Img.Arch, Img.Mode);
       // Only an authenticated JMP reader supplies case-label evidence.
       // A CALL through the same slot independently requires a function entry.
-      if (Img.CodePtrRelocSlots.count(Cur) &&
-          Img.JumpDispatchTableSources.count(Cur) &&
+      while (NextReloc != Img.CodePtrRelocSlots.end() && *NextReloc < Cur)
+        ++NextReloc;
+      const bool Relocated =
+          NextReloc != Img.CodePtrRelocSlots.end() && *NextReloc == Cur;
+      if (Relocated && Img.JumpDispatchTableSources.count(Cur) &&
           !Img.CallDispatchRelocSlots.count(Cur))
         continue;
-      if (const auto Guess = Guesses.find(Val);
-          Guess != Guesses.end() && Img.CodePtrRelocSlots.count(Cur)) {
-        Img.Symbols[Guess->second].IsBoundaryGuess = false;
-        Guesses.erase(Guess);
-      }
+      if (Relocated)
+        if (const auto Guess = Guesses.find(Val); Guess != Guesses.end()) {
+          Img.Symbols[Guess->second].IsBoundaryGuess = false;
+          Guesses.erase(Guess);
+        }
       if (!InExecutableSegment(Val) || insideInterval(Known, Val) ||
           Symbols.contains(Val))
         continue;
@@ -757,7 +763,7 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
           (Literals && Literals->at(*ESeg, Off)))
         continue;
       auto Candidate = Symbol::makeFunc(Val);
-      Candidate.IsBoundaryGuess = !Img.CodePtrRelocSlots.count(Cur);
+      Candidate.IsBoundaryGuess = !Relocated;
       if (Candidate.IsBoundaryGuess && !Img.CodePtrRelocSlots.empty())
         Guesses.emplace(Val, Img.Symbols.size());
       Symbols.append(std::move(Candidate));

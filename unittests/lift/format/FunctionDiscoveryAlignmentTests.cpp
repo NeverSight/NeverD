@@ -1178,6 +1178,8 @@ TEST(FunctionDiscoveryAlignment, RawDataPointerCandidatesRemainGuesses) {
           }
           if (RelocatedSlot)
             Img.CodePtrRelocSlots.insert(0x2000 + (RelocatedSlot - 1) * Width);
+          if (RelocatedSlot == 2)
+            Img.CodePtrRelocSlots.insert(0x2001); // Between the scanned slots.
 
           scanDataFuncPointers(Img);
 
