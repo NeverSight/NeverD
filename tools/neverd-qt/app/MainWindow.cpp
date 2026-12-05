@@ -1181,9 +1181,10 @@ MainWindow::Dock *MainWindow::chooserDock(ChooserKind kind) {
           [this](Address address) { navigate(address); });
   auto *dock = makeDock(id, nullptr, view->model().iconName(), view);
   dock->setTitle(view->model().title());
-  if (kind == ChooserKind::Strings || kind == ChooserKind::StringReferences) {
-    // Restoring a desktop also constructs its hidden tabs. Scan the image
-    // when the user can see the results, including a restored current tab.
+  if (kind == ChooserKind::Imports || kind == ChooserKind::Exports ||
+      kind == ChooserKind::Strings || kind == ChooserKind::StringReferences) {
+    // The default and restored layouts create hidden tabs. Request their
+    // inventories when first shown, including a restored current tab.
     const auto updateVisibility = [dock, view] {
       view->model().setPageVisible(dock->isOpen() &&
                                    dock->dockWidget()->isCurrentTab());

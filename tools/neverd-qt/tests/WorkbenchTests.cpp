@@ -19071,12 +19071,21 @@ private slots:
     bench.window->openFile(input);
     QTRY_VERIFY_WITH_TIMEOUT(
         bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    const auto chooser = [&]() -> ChooserView * {
+      for (auto *view : bench.window->findChildren<ChooserView *>())
+        if (view->model().kind() == ChooserKind(kind))
+          return view;
+      return nullptr;
+    };
+    if (ChooserKind(kind) == ChooserKind::Imports ||
+        ChooserKind(kind) == ChooserKind::Exports) {
+      auto *hidden = chooser();
+      QVERIFY(hidden);
+      QCOMPARE(hidden->model().total(), 0);
+    }
     QVERIFY(bench.action(ActionId(action))->isEnabled());
     bench.action(ActionId(action))->trigger();
-    ChooserView *list = nullptr;
-    for (auto *candidate : bench.window->findChildren<ChooserView *>())
-      if (candidate->model().kind() == ChooserKind(kind))
-        list = candidate;
+    auto *list = chooser();
     QVERIFY(list);
     QTRY_VERIFY_WITH_TIMEOUT(list->model().total() > 0 &&
                                  list->model().addressAt(0).has_value(),
