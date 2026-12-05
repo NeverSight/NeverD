@@ -19,7 +19,7 @@ from command_time import Clock
 from release_clients import bind
 from cost_inputs import FORKS, TOOLS, prepare
 
-CLIENTS = ("46d43caadf5809d9d6ea50643035f5f37055f0fb", "08703c6132a459f43e369a2bf21a52cddf82b36f")
+CLIENTS = ("21e538ce7a14bf46bf77a7c58b2c63cb7a9fdc4c", "6ff86748cc1b99c152c56ff0441382beda0a423d")
 EPOCHS = 16
 CYCLES = 4
 
@@ -53,7 +53,7 @@ def effect(rows, metric, contrast):
         epochs = [rng.choice(group) for group in groups for _ in group]
         samples.append(statistics.median(values[e*CYCLES+c] for e in epochs for c in range(CYCLES)))
     samples.sort()
-    return dict(ms=statistics.median(values), ci95_ms=[samples[300],samples[11699]], phases=values)
+    return dict(ms=statistics.median(values), ci95_ms=[samples[300],samples[11699]], family98_75_ms=[samples[75],samples[-76]], phases=values)
 
 def measure(work, tasks, args):
     slots = [work/("slot-"+str(i)) for i in range(4)]
@@ -102,11 +102,11 @@ def measure(work, tasks, args):
     effects={f"{kind}/{mode}/{metric}/{contrast}":effect(
                  [row for row in rows if row["key"][1:]==(kind,mode)],metric,contrast)
              for kind in ("versioned","table-mixed") for mode in ("section","inplace") for metric in ("cpu","wall") for contrast in ("release","same-base","same-current")}
-    save(args.out/"measured.json",dict(controller=os.environ["GITHUB_SHA"],primary="versioned/inplace/wall/release",effects=effects,
+    save(args.out/"measured.json",dict(controller=os.environ["GITHUB_SHA"],primary=json.loads((HERE/"design.json").read_bytes())["primary"],effects=effects,
         calibration=calibration,workload=sha(HERE/"workload.json"),timings=sha(args.out/"timings.json"),
         startup=sha(args.out/"startup.json"),identities=identities,source=CLIENTS,tools=TOOLS,
         measured=6144,warmups=warmups,startups=512))
-    print("Primary elapsed time (ms)",effects["versioned/inplace/wall/release"],flush=True)
+    print("Primary elapsed and CPU effects (ms)", {key: effects[key]["ms"] for key in json.loads((HERE/"design.json").read_bytes())["primary"]}, flush=True)
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
