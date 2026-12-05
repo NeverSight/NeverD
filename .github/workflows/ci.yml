@@ -16,7 +16,7 @@ jobs:
       with:
         submodules: false
         persist-credentials: false
-        ref: 05443288fdbc6454f8c83dee34b89cd994d2c87e
+        ref: 26af6edd7d56c77fdbb4383ac75709bbe4dffd74
     - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
       with:
         python-version: '3.12'
