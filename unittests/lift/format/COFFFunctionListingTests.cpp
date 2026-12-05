@@ -382,6 +382,55 @@ TEST_F(COFFFunctionListingTest, ARMUnwindFaultOwnershipRequiresAKnownRange) {
     }
 }
 
+TEST_F(COFFFunctionListingTest, SharedARM64UnwindBytesKeepEachScopeStart) {
+  constexpr Arch A = Arch::AArch64;
+  constexpr size_t Directories = 0x98 + 112;
+  constexpr size_t Sections = 0x98 + 240;
+  constexpr uint32_t BodyWords = 8;
+  constexpr uint32_t BodyBytes = 4 * BodyWords;
+  constexpr uint32_t Codes = 0xe3e3e401; // alloc_s #16, end, nop, nop.
+  auto Bytes = makePE(A, false, false, true);
+  put32(Bytes, Directories + 3 * 8 + 4, 16);
+  put32(Bytes, Sections + 8, 2 * BodyBytes);
+  put32(Bytes, Sections + 40 + 8, 16);
+  put32(Bytes, Sections + 2 * 40 + 8, 24);
+  putCode(Bytes, TextOffset + BodyBytes, A);
+
+  put32(Bytes, PDataOffset + 4, 0x3000);
+  put32(Bytes, PDataOffset + 8, TextRVA + BodyBytes);
+  put32(Bytes, PDataOffset + 12, 0x3010);
+  put32(Bytes, XDataOffset, BodyWords | (2u << 22) | (1u << 27));
+  put32(Bytes, XDataOffset + 4, 4);              // code index 0.
+  put32(Bytes, XDataOffset + 8, 6 | (1u << 22)); // code index 1.
+  put32(Bytes, XDataOffset + 12, Codes);
+  // The same bytes cannot make a scope past the end valid.
+  put32(Bytes, XDataOffset + 16,
+        BodyWords | (1u << 21) | (4u << 22) | (1u << 27));
+  put32(Bytes, XDataOffset + 20, Codes);
+
+  auto Image = loadBinary(writeFixture(Bytes));
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  const auto &Frames = Image->ExceptionMetadata.Functions;
+  ASSERT_EQ(Frames.size(), 2u);
+  const auto &First = Frames[0];
+  const auto &Second = Frames[1];
+  EXPECT_EQ(First.ParseStatus, ExceptionParseStatus::Complete);
+  ASSERT_EQ(First.Epilogs.size(), 2u);
+  for (const auto &Epilog : First.Epilogs)
+    ASSERT_FALSE(Epilog.Operations.empty());
+  EXPECT_EQ(First.Epilogs[0].FirstOperationOffset, 0u);
+  EXPECT_EQ(First.Epilogs[0].Operations.front().Kind,
+            UnwindOperationKind::AllocateStack);
+  EXPECT_EQ(First.Epilogs[0].Operations.front().StackOffset, 16u);
+  EXPECT_EQ(First.Epilogs[1].FirstOperationOffset, 1u);
+  EXPECT_EQ(First.Epilogs[1].Operations.front().Kind, UnwindOperationKind::End);
+  EXPECT_EQ(Second.UnwindInfoRVA, 0x3010u);
+  EXPECT_EQ(Second.ParseStatus, ExceptionParseStatus::Partial);
+  ASSERT_EQ(Second.Epilogs.size(), 1u);
+  EXPECT_TRUE(Second.Epilogs.front().Operations.empty());
+  EXPECT_FALSE(Second.Diagnostics.empty());
+}
+
 TEST_F(COFFFunctionListingTest,
        LoadOnlyFunctionEntriesSkipsUnrelatedPdataBodies) {
   const auto Bytes = makeTwoFunctionX64PE();
