@@ -620,12 +620,15 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
     Jumps.PrivateCall = [&](const LowOp &Op, size_t &Work) {
       return PrivateCalls.preservesFrame(Op, Work);
     };
-  bool HasInterlocked = false, HasSleep = false;
+  bool HasInterlocked = false, HasSleep = false, HasRaise = false;
   for (const auto &Imported : Image.Imports) {
     const bool Atomic = registration_abi::isCheckedRegistrationInterlockedSlot(
         Image, Imported.IATAddr);
     const bool Sleep = registration_abi::isCheckedRegistrationSleepSlot(
         Image, Imported.IATAddr);
+    const bool Raise = registration_abi::isCheckedRegistrationRaiseSlot(
+        Image, Imported.IATAddr);
+    HasRaise |= Raise;
     HasInterlocked |= Atomic;
     HasSleep |= Sleep;
     if (checkedJumpRuntime(Image, Imported.IATAddr, true) ||
@@ -634,9 +637,7 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
             Image, Imported.IATAddr) ||
         registration_abi::isCheckedRegistrationHeapTerminationSlot(
             Image, Imported.IATAddr) ||
-        Atomic || Sleep ||
-        registration_abi::isCheckedRegistrationRaiseSlot(Image,
-                                                         Imported.IATAddr))
+        Atomic || Sleep || Raise)
       Jumps.ImportSlots.insert(Imported.IATAddr);
   }
   Jumps.Capture = [&](const LowOp &Op, const FrameState &State, bool Installed,
@@ -651,6 +652,20 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
     return registration_abi::hasClosedRegistrationRaise(Image, Op, State) &&
            registration_abi::chargeCalleeWork(Work, 10);
   };
+  if (HasRaise && CheckBoundCalls && !ScopedProver)
+    Jumps.PlainRaise = [&](const LowOp &Op, va_t Slot, const FrameState &Frame,
+                           const std::set<int32_t> &Initialized, size_t &Work,
+                           ConditionalCallResult &Invocation) {
+      if (!registration_abi::isCheckedRegistrationRaiseSlot(Image, Slot) ||
+          !registration_abi::hasConditionalCallFrame(
+              Image, Op, Frame, Work, &Initialized, nullptr, nullptr, nullptr,
+              &Invocation) ||
+          !Invocation.Dispatch || !Invocation.Dispatch->Raise)
+        return false;
+      return registration_abi::chargeCalleeWork(Work, 6) &&
+             registration_abi::hasRegistrationRaiseOperand(
+                 Image, Invocation.Dispatch->Raise->Address, Slot);
+    };
   Jumps.ControlFP = [&](const LowOp &Op, size_t &Work) {
     return isCheckedControlFPCall(Image, Op, Work);
   };

@@ -8,19 +8,19 @@
 
 #include "neverd/lift/X86/X86Regs.h"
 
+#include <bit>
 #include <utility>
 
 namespace neverd::registration_state {
 
 std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
     size_t I, const Domain &Before, Domain &After, const LowOp &Op,
-    const BlockFacts &Facts, const ConditionalCallResult &Invocation,
+    const BlockFacts &Facts, const ConditionalCallResult *Invocation,
     std::optional<Domain> &CallException) {
-  if (!Conditional || KnownCxx || !Invocation.Dispatch ||
-      !Invocation.StackPopBytes || After.Unknown || Facts.Invalid ||
-      !After.Parent || After.Callback || !After.Installed ||
-      After.Uninstalled || !After.JumpBindingsIntact ||
-      !After.Frame.ImportBindingsIntact || Chain.RealignedFrame ||
+  if (KnownCxx || After.Unknown || Facts.Invalid || !After.Parent ||
+      After.Callback || !After.Installed || After.Uninstalled ||
+      !After.JumpBindingsIntact || Chain.RealignedFrame ||
+      (Conditional && (!After.Frame.ImportBindingsIntact || !Invocation)) ||
       Chain.RegistrationOffset != -16 || Chain.TryLevelOffset != -4 ||
       (EH4 && (!CompleteCookies || !cookiesReady(After.Frame))) ||
       !Function.hasCompleteLiftCoverage())
@@ -42,12 +42,36 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
       Insn.Immediate != Op.Inputs[0].Offset)
     return std::nullopt;
   const auto SP = parentStackOffset(After);
-  if (!SP ||
-      int64_t(*SP) + *Invocation.StackPopBytes >
-          *Chain.RegistrationOffset - 8 ||
-      After.Levels.empty() || !charge(After.snapshotWork()))
+  if (!SP || After.Levels.empty() || *SP > *Chain.RegistrationOffset - 8)
     return std::nullopt;
-  const auto &Dispatch = *Invocation.Dispatch;
+  ConditionalCallResult Plain;
+  if (!Conditional) {
+    if (!JumpRuntime || !JumpRuntime->PlainRaise || CheckCalls ||
+        After.Frame.CallbackEntry || *After.Levels.begin() < 0 ||
+        After.Frame.Registers[x86reg::RBP / x86reg::GeneralRegStride] !=
+            FrameValue::frame(0))
+      return std::nullopt;
+    const auto It = StackContracts.find({Op.Inputs[0].Offset, false});
+    if (It == StackContracts.end() || It->second->ImportVeneer ||
+        It->second->RequiredImports.size() != 1)
+      return std::nullopt;
+    const va_t Slot = It->second->RequiredImports.front();
+    if (!charge(1 + std::bit_width(JumpRuntime->ImportSlots.size())) ||
+        !JumpRuntime->ImportSlots.count(Slot) ||
+        !JumpRuntime->PlainRaise(Op, Slot, After.Frame,
+                                 After.InitializedFrameBytes, WorkUsed,
+                                 Plain) ||
+        !Plain.Dispatch || !Plain.Dispatch->Raise ||
+        Plain.StackPopBytes != It->second->StackPopBytes)
+      return std::nullopt;
+    Invocation = &Plain;
+  }
+  if (!Invocation->Dispatch || !Invocation->StackPopBytes ||
+      int64_t(*SP) + *Invocation->StackPopBytes >
+          *Chain.RegistrationOffset - 8 ||
+      !charge(After.snapshotWork()))
+    return std::nullopt;
+  const auto &Dispatch = *Invocation->Dispatch;
   FrameState Effects = After.Frame;
   std::vector<RegistrationObjectExtent> Writes;
   auto Join = [&](const FrameState &Frame) {
@@ -113,7 +137,7 @@ std::optional<FrameValue> RegistrationStateSolver::transferConditionalDispatch(
     invalidateJumpCaptures(*CallException, FrameValue::frame(Write.Begin),
                            Width);
   }
-  return FrameValue::frame(int32_t(int64_t(*SP) + *Invocation.StackPopBytes));
+  return FrameValue::frame(int32_t(int64_t(*SP) + *Invocation->StackPopBytes));
 }
 
 bool RegistrationStateSolver::applySEHContinueFilters(size_t I, Domain &State,

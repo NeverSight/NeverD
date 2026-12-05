@@ -697,11 +697,17 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       break;
     if (!CallSP && !JumpCapture && !JumpResume)
       CallSP = transferPrivateSEHCall(After, Op, Facts);
-    if (!CallSP && ConditionalResult)
+    if (!CallSP && (ConditionalResult ||
+                    (!Conditional && Op.Opcode == NdOp::CALL && JumpRuntime &&
+                     JumpRuntime->PlainRaise && After.JumpBindingsIntact)))
       if (auto ConditionalSP = transferConditionalDispatch(
-              I, Before, After, Op, Facts, *ConditionalResult, CallException)) {
+              I, Before, After, Op, Facts,
+              ConditionalResult ? &*ConditionalResult : nullptr,
+              CallException)) {
         CallSP = *ConditionalSP;
-        CallPreservesImportBindings = true;
+        // A plain nested raise retains only the checked SEH runtime bindings,
+        // just like a direct raise in this parent.
+        CallPreservesImportBindings = Conditional != nullptr;
       }
     const bool UnprovedCallEffects =
         !JumpCapture && !JumpResume && !CallSP && !Facts.InvocationAtExit &&

@@ -408,7 +408,7 @@ private:
   std::optional<FrameValue>
   transferConditionalDispatch(size_t I, const Domain &Before, Domain &After,
                               const LowOp &Op, const BlockFacts &Facts,
-                              const ConditionalCallResult &Invocation,
+                              const ConditionalCallResult *Invocation,
                               std::optional<Domain> &CallException);
   void
   recordCatchReturn(size_t I, const Domain &After, const LowOp &Op,

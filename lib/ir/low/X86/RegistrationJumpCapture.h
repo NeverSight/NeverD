@@ -25,6 +25,8 @@ struct RegistrationChainInfo;
 
 namespace registration_state {
 
+struct ConditionalCallResult;
+
 struct SEHJumpCapture {
   static constexpr uint16_t BufferBytes =
       RegistrationSEHJumpCapture::BufferBytes;
@@ -67,6 +69,12 @@ struct SEHJumpRuntime {
   std::function<bool(va_t, uint16_t, bool, size_t &)> ImageMemory;
   /// Physical returning ESP of a direct call with unavailable import bindings.
   std::function<std::optional<uint32_t>(const LowOp &, size_t &)> OpaqueStack;
+  /// A source-only plain helper with exactly one live RaiseException import.
+  /// The caller must close the actual local filter search and unwind.
+  std::function<bool(const LowOp &, va_t, const FrameState &,
+                     const std::set<int32_t> &, size_t &,
+                     ConditionalCallResult &)>
+      PlainRaise;
 };
 
 /// EH3 initializes ten DWORDs; EH4 also saves its cookie address at offset 40.

@@ -125,10 +125,15 @@ bool RegistrationStateSolver::initializeContracts() {
            Stack.PreservesImportBindings ||
            Stack.PreservesImportBindingsWithCallerWord))
         return false;
-      if (!KnownCxx && !Conditional &&
-          (Stack.StackPopRequiresCallerWord ||
-           Stack.PreservesImportBindingsWithCallerWord))
-        TrackRuntimeArguments = true;
+      if (!KnownCxx && !Conditional && !TrackRuntimeArguments) {
+        const bool MayRaise =
+            JumpRuntime && JumpRuntime->PlainRaise && !Stack.Indirect &&
+            !Stack.ImportVeneer && Stack.RequiredImports.size() == 1 &&
+            JumpRuntime->ImportSlots.count(Stack.RequiredImports.front());
+        TrackRuntimeArguments = Stack.StackPopRequiresCallerWord ||
+                                Stack.PreservesImportBindingsWithCallerWord ||
+                                MayRaise;
+      }
       if (Stack.Indirect) {
         if (!Stack.RequiredImports.empty())
           return false;

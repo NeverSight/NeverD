@@ -1828,6 +1828,13 @@ TEST(RegistrationConditionalFrame, BoundRaiseWrapperRetainsOnlyLocalProofs) {
   ASSERT_TRUE(Invocation.Dispatch->Raise);
   EXPECT_EQ(Invocation.Dispatch->Raise->Code, 0xc0000005u);
   EXPECT_EQ(Invocation.Dispatch->ArgumentEnd, 12);
+  const auto RaiseVA = Invocation.Dispatch->Raise->Address;
+  EXPECT_TRUE(
+      registration_abi::hasRegistrationRaiseOperand(*Image, RaiseVA, 0x408000));
+  EXPECT_FALSE(
+      registration_abi::hasRegistrationRaiseOperand(*Image, RaiseVA, 0x408004));
+  EXPECT_FALSE(registration_abi::hasRegistrationRaiseOperand(
+      *Image, RaiseVA + 1, 0x408000));
   ASSERT_TRUE(Returned);
   EXPECT_FALSE(Returned->Constant);
   EXPECT_TRUE(Returned->FrameOnlyFromCall);
