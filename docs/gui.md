@@ -240,7 +240,8 @@ The workbench opens with the default desktop:
   icon, Segments, Imports, Exports (an export, or an entry point the loader
   names) and Type libraries theirs, and a list whose rows have no icon of
   their own, such as String references, Cross references, Search results,
-  Bookmarks and Patched bytes, its own icon on each row;
+  Bookmarks and Patched bytes, its own icon on each row. In the dark theme,
+  selected Functions rows use a muted blue in the pane and focus-mode sidebar.
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and
@@ -880,7 +881,8 @@ source reload, source-pane close or project close retires it.
 The output window's command line evaluates expressions in hexadecimal by
 default (`#10` is decimal) and runs `g`, `x`, `n`, `c`, `d`, `f`, `graph`,
 `hex`, `strref`, `analyze` and `save`; `help` lists them. **Options → Show command palette**
-(Ctrl+Shift+P) searches every command.
+(Ctrl+Shift+P) searches every command. Its current result uses sRGB
+`#307E9F` in the standard light and dark themes.
 
 ## Links
 

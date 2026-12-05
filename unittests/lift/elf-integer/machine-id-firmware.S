@@ -1,7 +1,8 @@
 // The second hart distinguishes mhartid from a zero configuration pointer.
 // Each original or rebuilt leaf reads the same CSR as the machine-mode oracle.
-// Every discarded read must then trap exactly once in user mode.
+// Counter writes must preserve other views and trap exactly once in user mode.
 #include "machine-csrs.inc"
+#include "machine-counter-writes.inc"
 
 #if __riscv_xlen == 64
 #define REG_S sd
@@ -21,6 +22,53 @@
   csrw \csr, t0
   csrr t1, \csr
   bne t0, t1, fail
+.endm
+
+// Run the native instruction, save the complete counter bank, restore the
+// original selector, and compare the leaf on identical inputs.
+.macro check_write name,csr,op,rd,src
+  csrr s0, \csr
+  mv a0, s7
+  counter_instruction \op,\rd,\csr,\src
+  mv s1, a0
+  csrr s2, mcycle
+  csrr s3, minstret
+#if __riscv_xlen == 32
+  csrr s4, mcycleh
+  csrr s5, minstreth
+#endif
+  csrw \csr, s0
+  mv a0, s7
+  call \name\()_\csr
+  .ifc \rd,a0
+  bne a0, s1, fail
+  .endif
+  csrr t0, mcycle
+  bne t0, s2, fail
+  csrr t0, cycle
+  bne t0, s2, fail
+  csrr t0, minstret
+  bne t0, s3, fail
+  csrr t0, instret
+  bne t0, s3, fail
+#if __riscv_xlen == 32
+  csrr t0, mcycleh
+  bne t0, s4, fail
+  csrr t0, cycleh
+  bne t0, s4, fail
+  csrr t0, minstreth
+  bne t0, s5, fail
+  csrr t0, instreth
+  bne t0, s5, fail
+#endif
+  csrw \csr, s0
+.endm
+
+.macro denied_write name,csr,op,rd,src
+  call \name\()_\csr
+.endm
+.macro expected_write name,csr,op,rd,src
+  \op \rd,\csr,\src
 .endm
 
 .section .text.boot,"ax"
@@ -50,6 +98,14 @@ _start:
   .endr
   .endr
 
+  .irp csr, MACHINE_COUNTERS
+  // A non-x0 source containing zero still requests a write on CSRRS/CSRRC.
+  li s7, 0
+  counter_forms check_write,\csr
+  li s7, -1597
+  counter_forms check_write,\csr
+  .endr
+
   li t0, -1
   csrw pmpaddr0, t0
   li t0, 0x0f
@@ -77,16 +133,21 @@ user_checks:
   call discard_\csr\()_\form
   .endr
   .endr
+  .irp csr, MACHINE_COUNTERS
+  counter_forms denied_write,\csr
+  .endr
   ecall
   j fail
 
 .balign 4
 trap:
   // A rebuilt leaf can be using its frame pointer or temporaries at the trap.
-  addi sp, sp, -4 * SZREG
+  addi sp, sp, -8 * SZREG
   REG_S t0, 0(sp)
   REG_S t1, SZREG(sp)
   REG_S t2, 2 * SZREG(sp)
+  REG_S t3, 3 * SZREG(sp)
+  REG_S t4, 4 * SZREG(sp)
   csrr t0, mcause
   li t1, 8                 // U-mode ECALL after all denied reads
   beq t0, t1, done
@@ -96,18 +157,42 @@ trap:
   INSN_L t2, 0(t1)
   csrr t0, mscratch
   INSN_L t1, 0(t0)
-  xor t1, t1, t2
-  srli t1, t1, 20           // rebuilt code may use a different destination
-  bnez t1, fail
+  xor t3, t1, t2
+  srli t4, t3, 20           // same CSR
+  bnez t4, fail
+  la t4, expected_writes
+  bltu t0, t4, advance
+  srli t4, t3, 12
+  andi t4, t4, 3            // same swap/set/clear action
+  bnez t4, fail
+  srli t4, t1, 12
+  andi t4, t4, 3
+  li t3, 1
+  bne t4, t3, modify
+  srli t1, t1, 7            // CSRRW reads exactly when rd is nonzero
+  andi t1, t1, 31
+  snez t1, t1
+  srli t2, t2, 7
+  andi t2, t2, 31
+  snez t2, t2
+  bne t1, t2, fail
+  j advance
+modify:
+  srli t2, t2, 15           // a zero rs1/uimm would suppress the write
+  andi t2, t2, 31
+  beqz t2, fail
+advance:
   csrr t1, mepc
   addi t0, t0, 4
   csrw mscratch, t0
   addi t1, t1, 4
   csrw mepc, t1
+  REG_L t4, 4 * SZREG(sp)
+  REG_L t3, 3 * SZREG(sp)
   REG_L t2, 2 * SZREG(sp)
   REG_L t1, SZREG(sp)
   REG_L t0, 0(sp)
-  addi sp, sp, 4 * SZREG
+  addi sp, sp, 8 * SZREG
   mret
 
 done:
@@ -131,5 +216,9 @@ expected_reads:
   .rept 4
   csrr zero, \csr
   .endr
+  .endr
+expected_writes:
+  .irp csr, MACHINE_COUNTERS
+  counter_forms expected_write,\csr
   .endr
 expected_end:

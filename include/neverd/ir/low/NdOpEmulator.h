@@ -123,17 +123,22 @@ public:
   /// Observe a machine ID CSR by number. An inaccessible register has no value.
   void setRISCVMachineIDReader(
       std::function<std::optional<uint64_t>(unsigned)> Read) {
-    RISCVMachineCSRReader = std::move(Read);
-    CSRAccess = MachineCSRAccess::IDs;
+    replaceMachineCSRReader(std::move(Read), MachineCSRAccess::IDs);
   }
   /// Sample a supported machine CSR at the current privilege on each read.
   /// RV32 high-half selectors request the value of that CSR (bits 63:32).
   /// This replaces the reader installed by either machine CSR setter.
   void setRISCVMachineCSRReader(
       std::function<std::optional<uint64_t>(unsigned)> Read) {
-    RISCVMachineCSRReader = std::move(Read);
-    CSRAccess = MachineCSRAccess::All;
+    replaceMachineCSRReader(std::move(Read), MachineCSRAccess::All);
   }
+  /// Perform one atomic machine-counter access on the supplied hart. Return
+  /// the previous full counter if ReadOld, any value for a successful
+  /// write-only access, or nullopt without changing the hart if denied.
+  /// Machine and user counter readers may observe the same backing counter.
+  using MachineCounterUpdater =
+      std::function<std::optional<uint64_t>(riscv::MachineCounterWrite)>;
+  void setRISCVMachineCounterUpdater(MachineCounterUpdater Update);
   /// Seed an accessible hart's misa. Legalize proposes its WARL configuration
   /// without committing it, or returns nullopt for a denied write. The emulator
   /// checks the following PC before committing. A seeded value also serves
@@ -400,6 +405,18 @@ private:
   MachineCSRAccess CSRAccess = MachineCSRAccess::IDs;
   using MachineCSRReader = std::function<std::optional<uint64_t>(unsigned)>;
   MachineCSRReader RISCVMachineCSRReader;
+  // A configured counter writer travels with the ordinary machine CSR reader.
+  // An independently configured misa forwards other selectors to this reader.
+  struct WritableCounters {
+    MachineCSRReader Read;
+    MachineCounterUpdater Update;
+
+    std::optional<uint64_t> operator()(unsigned CSR) const {
+      return Read ? Read(CSR) : std::nullopt;
+    }
+  };
+  MachineCSRReader &counterCSRReader();
+  void replaceMachineCSRReader(MachineCSRReader Read, MachineCSRAccess Access);
 
   // A writable hart is itself a CSR reader. Only configuring one gives an
   // emulator this additional state; ordinary reads use their original callback.
@@ -511,6 +528,7 @@ private:
   bool executeMisc(const LowOp &Op);
   bool executeRISCVCounter(const LowOp &Op, const riscv::CounterRead &Read);
   bool executeMISAUpdate(const LowOp &Op, Intrinsic Id);
+  bool executeMachineCounterUpdate(const LowOp &Op, Intrinsic Id);
   bool executeRISCVHPMCounter(const LowOp &Op);
   template <Intrinsic Read>
   LLVM_LIBRARY_VISIBILITY bool executeRISCVMachineCSR(const LowOp &Op);

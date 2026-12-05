@@ -272,6 +272,25 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
              llvm::ConstantAsMetadata::get(Builder.getInt32(Selector))}));
     return Builder.CreateBitCast(Call, Builder.getIntNTy(Op.Output.Size * 8));
   }
+  if (const auto *Asm = riscv::machineCounterAssembly(IC)) {
+    const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;
+    if (PortableBody || Op.NumInputs != 3 || Op.Inputs[1].Size != Bytes ||
+        !Op.Inputs[2].isConst() || Op.Inputs[2].Size != sizeof(uint16_t) ||
+        !riscv::machineCounter(Op.Inputs[2].ConstVal, TargetArch) ||
+        Op.Output.Size != (Asm->readsOld() ? Bytes : 0))
+      return refuseUnhandled();
+    auto *Word = Builder.getIntNTy(Bytes * 8);
+    auto *Selector = Builder.getInt16(Op.Inputs[2].ConstVal);
+    llvm::Type *Result =
+        Asm->readsOld() ? static_cast<llvm::Type *>(Word) : Builder.getVoidTy();
+    auto *FT =
+        llvm::FunctionType::get(Result, {Word, Selector->getType()}, false);
+    auto *Input = getVar(Op.Inputs[1], Builder);
+    if (Input->getType()->isPointerTy())
+      Input = Builder.CreatePtrToInt(Input, Word);
+    auto *Native = llvm::InlineAsm::get(FT, Asm->Text, Asm->Constraints, true);
+    return Builder.CreateCall(Native, {Input, Selector});
+  }
   if (riscv::isMISAUpdate(IC)) {
     const auto &Asm = *riscv::misaAssembly(IC);
     const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;

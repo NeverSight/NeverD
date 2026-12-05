@@ -67,7 +67,6 @@ set_target_properties(neverd-plugin-runtime-test-support PROPERTIES
 if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
   target_compile_definitions(neverd-plugin-runtime-test-support PRIVATE
     NEVERD_ENABLE_PYTHON_PLUGINS=1
-    NEVERD_PYTHON_SDK_SOURCE_DIR="${CMAKE_SOURCE_DIR}/pluginsdk/python"
     NEVERD_PYTHON_SDK_VERSION="${PROJECT_VERSION}")
 endif()
 
@@ -80,6 +79,9 @@ add_dependencies(NeverDPluginRuntimeTests
   neverd-no-export-plugin-fixture
   neverd-null-name-plugin-fixture
   neverd-lifecycle-probe-plugin-fixture)
+if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
+  add_dependencies(NeverDPluginRuntimeTests neverd-python-plugin-sdk)
+endif()
 target_compile_definitions(NeverDPluginRuntimeTests PRIVATE
   NEVERD_NATIVE_PLUGIN_FIXTURE="$<TARGET_FILE:neverd-native-plugin-fixture>"
   NEVERD_NO_EXPORT_PLUGIN_FIXTURE="$<TARGET_FILE:neverd-no-export-plugin-fixture>"

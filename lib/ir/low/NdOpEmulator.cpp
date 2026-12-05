@@ -404,82 +404,6 @@ NdOpEmulator::resolveMemoryAddress(const LowOp &Op, uint64_t Offset) const {
 
 namespace {
 
-uint64_t mergedScalarValue(const NdVar &Output, uint64_t Value, uint64_t Old) {
-  if (Output.Size >= sizeof(Value))
-    return Value;
-  const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(Output.Size * 8);
-  return (Value & Mask) | (Output.isReg() ? Old & ~Mask : 0);
-}
-
-using ScalarRegisterMap = std::map<uint64_t, uint64_t>;
-
-LLVM_ATTRIBUTE_NOINLINE void
-insertScalarRegister(ScalarRegisterMap &Registers,
-                     ScalarRegisterMap::iterator Position, uint64_t Offset,
-                     uint64_t Value) {
-  Registers.emplace_hint(Position, Offset, Value);
-}
-
-void storeScalarRegister(ScalarRegisterMap &Registers, const NdVar &Output,
-                         uint64_t Value) {
-  // Repeated scalar writes use the existing register slot. A first write can
-  // insert at the position established by the same tree search.
-  auto Position = Registers.lower_bound(Output.Offset);
-  if (Position == Registers.end() || Position->first != Output.Offset) {
-    insertScalarRegister(Registers, Position, Output.Offset,
-                         mergedScalarValue(Output, Value, 0));
-    return;
-  }
-  Position->second = mergedScalarValue(Output, Value, Position->second);
-}
-
-} // namespace
-
-void NdOpEmulator::writeOutput(const NdVar &Output, uint64_t Value,
-                               uint64_t Unknown) {
-  if (!Output.isReg() && !Output.isTemp())
-    return;
-  if (Unknown || !UnknownBits.empty() || Output.Size > sizeof(Value) ||
-      !WideRegisters.empty())
-    return writeOutputWithState(Output, Value, Unknown);
-  storeScalarRegister(Registers, Output, Value);
-}
-
-void NdOpEmulator::writeScalarOutput(const NdVar &Output, uint64_t Value) {
-  if (Output.isReg() || Output.isTemp())
-    storeScalarRegister(Registers, Output, Value);
-}
-
-LLVM_ATTRIBUTE_NOINLINE void
-NdOpEmulator::writeOutputWithState(const NdVar &Output, uint64_t Value,
-                                   uint64_t Unknown) {
-  if (!UnknownBits.empty() || Unknown)
-    setOutputUnknownBits(Output, Unknown);
-  uint64_t &Stored = Registers[Output.Offset];
-  const uint64_t Result = mergedScalarValue(Output, Value, Stored);
-  Stored = Result;
-  if (Output.Size > sizeof(Value)) {
-    std::vector<uint8_t> Bytes(Output.Size, 0);
-    std::memcpy(Bytes.data(), &Value, sizeof(Value));
-    WideRegisters[Output.Offset] = std::move(Bytes);
-  } else if (!WideRegisters.empty()) {
-    auto Existing = WideRegisters.find(Output.Offset);
-    if (Existing == WideRegisters.end())
-      return;
-    if (Output.isReg() && Existing->second.size() > Output.Size) {
-      std::memcpy(Existing->second.data(), &Result, Output.Size);
-      uint64_t Low = 0;
-      std::memcpy(&Low, Existing->second.data(),
-                  std::min(Existing->second.size(), sizeof(Low)));
-      Stored = Low;
-    } else {
-      WideRegisters.erase(Existing);
-    }
-  }
-}
-
-namespace {
-
 // Update the bytes of an existing view and return its scalar mirror.
 template <size_t Extent>
 uint64_t updateWideRegisterView(std::vector<uint8_t> &Bytes,
@@ -740,20 +664,27 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   // These register-only executors validate their operands and memory tags.
   if (Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-    if (const auto *Read = riscv::counterRead(Id))
-      return executeRISCVCounter(Op, *Read);
-    if (Id == Intrinsic::RISCVHPMRead)
-      return executeRISCVHPMCounter(Op);
     switch (Id) {
+    case Intrinsic::RISCVHPMRead:
+      return executeRISCVHPMCounter(Op);
+#define NEVERD_RISCV_COUNTER(Name, ...)                                        \
+  case Intrinsic::Name:                                                        \
+    return executeRISCVCounter(Op, *riscv::counterRead(Intrinsic::Name));
+#include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
 #define NEVERD_RISCV_MACHINE_READ(Name, Value, Text)                           \
   case Intrinsic::Name:                                                        \
     return executeRISCVMachineCSR<Intrinsic::Name>(Op);
+#define NEVERD_RISCV_COUNTER_UPDATE(Name, ...)                                 \
+  case Intrinsic::Name:                                                        \
+    return executeMachineCounterUpdate(Op, Id);
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+#define NEVERD_PPC_VMX(Name, ...)                                              \
+  case Intrinsic::Name:                                                        \
+    return executePowerPCVMX(Op, *ppc::vmxBinaryForm(Intrinsic::Name));
+#include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
     default:
       break;
     }
-    if (const auto Form = ppc::vmxBinaryForm(Id))
-      return executePowerPCVMX(Op, *Form);
   }
   if (isLowRawAnalysisOperation(Op) || isLowArchitecturalValue(Op))
     return false;

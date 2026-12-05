@@ -178,7 +178,10 @@ A joint CMake install with Agent enabled places `NeverD Agent.app` and
 `NeverD.app` under the same prefix, with helpers in `bin` and the chat
 plugin inside the workbench bundle. The public `bin/neverd-agent` loads Qt
 from `NeverD Agent.app/Contents/Frameworks`. The engine CLI, worker and MCP
-load the same `bin/libneverd.dylib`. Move the whole directory together.
+load the shared engine from `NeverD.app/Contents/Frameworks`. Its Python
+plugin SDK lives in `NeverD.app/Contents/Resources/sdk/python`. Move the whole directory
+together. The distribution audit checks the installed files for embedded build
+paths and records runtime dependencies relative to the application.
 From the new prefix, run
 `bin/neverd-agent --help` and `codesign --verify --deep --strict "NeverD Agent.app"`
 to check the CLI and its bundled runtime.

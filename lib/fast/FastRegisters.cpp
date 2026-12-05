@@ -127,28 +127,10 @@ namespace {
 /// The model of the image's machine, as each machine's file makes it.
 RegisterModel machineModel(const BinaryImage &Image) {
   switch (Image.Arch) {
-  case Arch::X64:
-  case Arch::X86:
-    return x86RegisterModel(Image);
-  case Arch::AArch64:
-    return aarch64RegisterModel(Image);
-  case Arch::ARM:
-    return armRegisterModel(Image);
-  case Arch::MIPS32:
-  case Arch::MIPS64:
-  case Arch::MIPS32EL:
-  case Arch::MIPS64EL:
-    return mipsRegisterModel(Image);
-  case Arch::PPC32:
-  case Arch::PPC32LE:
-  case Arch::PPC64:
-  case Arch::PPC64LE:
-    return powerPCRegisterModel(Image);
-  case Arch::RISCV32:
-  case Arch::RISCV32D:
-  case Arch::RISCV64:
-  case Arch::RISCV64D:
-    return riscvRegisterModel(Image);
+#define NEVERD_FAST_TARGET(Id, Name, Model, Formats)                           \
+  case Arch::Id:                                                               \
+    return Model(Image);
+#include "FastTargets.def"
   default:
     break;
   }

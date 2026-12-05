@@ -130,19 +130,23 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     MACOSX_BUNDLE_GUI_IDENTIFIER "dev.neversight.neverd")
 endif()
 target_link_libraries(neverd-qt PRIVATE neverd_gui_app)
+set(_gui_build_notices "$<TARGET_FILE_DIR:neverd-qt>/licenses")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set(_gui_build_notices "$<TARGET_BUNDLE_CONTENT_DIR:neverd-qt>/Resources/licenses")
+endif()
 add_custom_command(TARGET neverd-qt POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:neverd-qt>/licenses/sqlite"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_gui_build_notices}/sqlite"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "${CMAKE_CURRENT_SOURCE_DIR}/../../LICENSES/sqlite/SOURCE.md"
-    "$<TARGET_FILE_DIR:neverd-qt>/licenses/sqlite")
+    "${_gui_build_notices}/sqlite")
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 file(GLOB NEVERD_GUI_FONT_NOTICES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/*-OFL.txt"
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/README.md")
 add_custom_command(TARGET neverd-qt POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:neverd-qt>/licenses/fonts"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_gui_build_notices}/fonts"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NEVERD_GUI_FONT_NOTICES}
-    "$<TARGET_FILE_DIR:neverd-qt>/licenses/fonts")
+    "${_gui_build_notices}/fonts")
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   install(FILES ${NEVERD_GUI_FONT_NOTICES} DESTINATION "NeverD.app/Contents/Resources/licenses/fonts")
 elseif(APPLE)
@@ -188,20 +192,13 @@ if(NEVERD_AGENT_ENABLED)
   add_dependencies(neverd-qt neverd-agent-qt neverd-agent-ui)
   target_compile_definitions(neverd-qt PRIVATE
     NEVERD_GUI_BUNDLES_AGENT
-    NEVERD_GUI_BUILD_DIR="$<TARGET_FILE_DIR:neverd-qt>"
-    NEVERD_BUNDLED_AGENT_BUILD_DIR="$<TARGET_FILE_DIR:neverd-agent-ui>"
     NEVERD_BUNDLED_AGENT_PACKAGE_DIR="$<TARGET_PROPERTY:neverd-agent-ui,NEVERD_PLUGIN_PACKAGE_DIR>")
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   qt_generate_deploy_script(TARGET neverd-qt OUTPUT_SCRIPT deploy_script
     CONTENT [[qt6_deploy_runtime_dependencies(EXECUTABLE "NeverD.app")]])
-  # A prefix install places its worker in bin. The portable packaging helper
-  # instead embeds a private copy in Contents/MacOS.
-  install(CODE [[
-    set(prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
-    file(CREATE_LINK "../../../bin/neverd-worker"
-      "${prefix}/NeverD.app/Contents/MacOS/neverd-worker" SYMBOLIC)
-  ]])
+  install(PROGRAMS "$<TARGET_FILE:neverd-worker>" "$<TARGET_FILE:neverd-mcp>"
+    DESTINATION "NeverD.app/Contents/MacOS")
 else()
   qt_generate_deploy_app_script(TARGET neverd-qt OUTPUT_SCRIPT deploy_script
     NO_UNSUPPORTED_PLATFORM_ERROR)

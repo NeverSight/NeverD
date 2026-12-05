@@ -133,11 +133,13 @@ struct RegisterModel {
   /// call puts it on the stack, at the stack pointer the callee starts
   /// with.
   uint32_t LinkRegister = UINT32_MAX;
-  /// The cell of the register a function is called with its own address
-  /// in, where the convention has one; UINT32_MAX where it has none. A
-  /// function nothing jumps back to the start of then starts with that
-  /// register holding its entry.
+  /// Register initialized from the entry address or descriptor by the caller.
+  /// UINT32_MAX where the convention has no such register.
   uint32_t EntryAddress = UINT32_MAX;
+  /// Override the code address for an ABI that supplies a descriptor's
+  /// static chain in its entry register. An ambiguous chain stays unknown.
+  std::optional<va_t> (*EntryRegisterAddress)(const BinaryImage &,
+                                              va_t) = nullptr;
   /// Where a direct call or jump to \p Target goes, for a machine whose
   /// functions have more than one way in or are reached through linkage
   /// code the loader knows the end of; null where a destination is itself.

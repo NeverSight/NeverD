@@ -92,6 +92,16 @@ include("@MODULE@")
         self.assertIn("NEVERD_DESKTOP_CLI", result.stdout)
         self.assertFalse(list(self.dist.glob("*.tar.xz")))
 
+    def test_build_paths_stop_publication(self):
+        self.configure("Windows")
+        for codec in ("utf-8", "utf-16le", "utf-16be"):
+            with self.subTest(codec=codec):
+                (self.root / "program").write_bytes(str(self.build / "private.cpp").encode(codec))
+                result = self.package(check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Build-machine path in", result.stdout)
+                self.assertFalse(list(self.dist.glob("*.zip")))
+
     def check_installed_entries(self, stage):
         for name in ("neverd", "neverd-agent", "neverd-qt", "neverd-agent-qt"):
             entry = stage / "usr/bin" / name
@@ -150,6 +160,8 @@ neverd_install_mac_product(neverd-agent-qt "NeverD Agent")
             (dev / "Info.plist").chmod(0o444)
             (dev / "Resources").mkdir(exist_ok=True)
             (dev / "Resources/qt.conf").write_text(f"[Paths]\nQmlImports = {build}\n")
+            (dev / "MacOS/licenses").mkdir()
+            (dev / "MacOS/licenses/old-build.txt").touch()
             subprocess.run(["cmake", "--install", build, "--prefix", stage], check=True, stdout=subprocess.PIPE)
             app, = stage.glob("*.app")
             self.assertEqual(app.name, "NeverD Agent.app")

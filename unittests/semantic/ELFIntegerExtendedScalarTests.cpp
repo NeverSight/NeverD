@@ -591,6 +591,164 @@ TEST(RISCVCSR, MachineCSRsObserveOneAccessibleValueAtXLEN) {
   }
 }
 
+TEST(RISCVCSR, MachineCounterWritesUpdateOneViewAndReturnTheOldValue) {
+  constexpr uint64_t Initial = UINT64_C(0xabcdef0183456789);
+  const auto A0 = integerreg::gpr(10);
+  for (Arch A :
+       {Arch::RISCV32, Arch::RISCV64, Arch::RISCV32D, Arch::RISCV64D}) {
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = isRISCV64(A) ? Bitness::Bits64 : Bitness::Bits32;
+    Img.RISCV.Zicsr = true;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    const uint64_t Field = isRISCV32(A) ? UINT32_MAX : UINT64_MAX;
+    for (const auto &Counter : cycle_fixture::MachineCounters) {
+      if (Counter.High && isRISCV64(A))
+        continue;
+      const unsigned Shift = Counter.High ? 32 : 0;
+      const uint64_t OldField = (Initial >> Shift) & Field;
+      for (const auto &Form : cycle_fixture::CounterUpdates) {
+        const uint32_t Word =
+            (Counter.CSR << cycle_fixture::CSRBit) | Form.Word;
+        SCOPED_TRACE(::testing::Message()
+                     << unsigned(A) << " " << std::hex << Word);
+        uint8_t Code[4];
+        llvm::support::endian::write32le(Code, Word);
+        DecodedInsn Insn;
+        ASSERT_EQ(D.decodeOneForLift(Code, sizeof(Code), 0x1000, Insn), 4);
+        std::vector<LowOp> Ops;
+        ASSERT_NO_THROW(D.liftToLow(Insn, Ops));
+        ASSERT_EQ(Ops.size(), 1u);
+        const auto &Op = Ops.front();
+        ASSERT_EQ(Op.Inputs[0].Offset, unsigned(Form.Id));
+        const bool Read = Form.Id != Intrinsic::RISCVWriteMachineCounter;
+        EXPECT_EQ(Op.Output.Size != 0, Read);
+        EXPECT_EQ(Op.Output.isReg(), Form.ReturnsA0);
+        for (uint64_t Input :
+             {UINT64_C(0), UINT64_C(0x8000567880030012) & Field}) {
+          NdOpEmulator Emu(Img);
+          Emu.setStrictMode(true);
+          Emu.setRegister(A0, Input);
+          uint64_t Value = Initial;
+          Emu.setRISCVMachineCSRReader([&](unsigned) {
+            ADD_FAILURE() << "An update must be a single transaction";
+            return Value;
+          });
+          EXPECT_FALSE(Emu.step(Op));
+          bool Denied = true;
+          unsigned Calls = 0;
+          Emu.setRISCVMachineCounterUpdater(
+              [&](riscv::MachineCounterWrite Change)
+                  -> std::optional<uint64_t> {
+                ++Calls;
+                EXPECT_EQ(Change.Kind, Counter.Kind);
+                EXPECT_EQ(Change.ReadOld, Read);
+                if (Denied)
+                  return std::nullopt;
+                Value = Change.apply(Value);
+                return Read ? Initial : 0;
+              });
+          LowOp Bad = Op;
+          Bad.Inputs[2].Offset = cycle_fixture::MISA.CSR;
+          EXPECT_FALSE(Emu.step(Bad));
+          Bad = Op;
+          Bad.Inputs[1].Size = 1;
+          EXPECT_FALSE(Emu.step(Bad));
+          Bad = Op;
+          Bad.Inputs[1] = NdVar::tmp(0x10000, Op.Inputs[1].Size);
+          EXPECT_FALSE(Emu.step(Bad));
+          Bad = Op;
+          Bad.Inputs[0].Offset |= UINT64_C(1) << 32;
+          EXPECT_FALSE(Emu.step(Bad));
+          EXPECT_EQ(Calls, 0u);
+          EXPECT_FALSE(Emu.step(Op));
+          EXPECT_EQ(Value, Initial);
+          EXPECT_EQ(Emu.getRegister(A0), Input);
+          Denied = false;
+          ASSERT_TRUE(Emu.step(Op));
+          EXPECT_EQ(Calls, 2u);
+          const uint64_t Operand =
+              Form.Operand < 0 ? Input : uint64_t(Form.Operand);
+          const uint64_t NewField =
+              Form.Id == Intrinsic::RISCVSetMachineCounter ? OldField | Operand
+              : Form.Id == Intrinsic::RISCVClearMachineCounter
+                  ? OldField & ~Operand
+                  : Operand;
+          EXPECT_EQ(Value, (Initial & ~(Field << Shift)) | (NewField << Shift));
+          EXPECT_EQ(Emu.getRegister(A0), Form.ReturnsA0 ? OldField : Input);
+        }
+      }
+    }
+  }
+}
+
+static LowOp liftCSRWord(Decoder &D, uint32_t Word, va_t PC) {
+  uint8_t Code[4];
+  llvm::support::endian::write32le(Code, Word);
+  DecodedInsn Insn;
+  EXPECT_EQ(D.decodeOneForLift(Code, sizeof(Code), PC, Insn), 4);
+  std::vector<LowOp> Ops;
+  D.liftToLow(Insn, Ops);
+  EXPECT_EQ(Ops.size(), 1u);
+  return Ops.at(0);
+}
+
+TEST(RISCVCSR, CounterWriterAndMachineReadersKeepIndependentLifetimes) {
+  BinaryImage Img;
+  Img.Arch = Arch::RISCV64;
+  Img.Bits = Bitness::Bits64;
+  Img.RISCV.Zicsr = true;
+  Decoder D;
+  ASSERT_TRUE(D.init(Img));
+  const LowOp Write = liftCSRWord(
+      D,
+      (cycle_fixture::MachineCounters[0].CSR << cycle_fixture::CSRBit) |
+          cycle_fixture::CounterUpdates[0].Word,
+      0);
+  const LowOp Read = liftCSRWord(D, cycle_fixture::MISA.Word, 0);
+  const LowOp ReadID = liftCSRWord(D, cycle_fixture::MachineCSRs[1].Word, 0);
+  const auto A0 = integerreg::gpr(10);
+  const riscv::MISAValue MISA{37, false};
+  for (bool WriterFirst : {false, true}) {
+    NdOpEmulator Emu(Img);
+    Emu.setStrictMode(true);
+    unsigned Writes = 0;
+    auto Update = [&](riscv::MachineCounterWrite) { return ++Writes; };
+    if (WriterFirst)
+      Emu.setRISCVMachineCounterUpdater(Update);
+    Emu.setRISCVMISA(MISA, {});
+    if (!WriterFirst)
+      Emu.setRISCVMachineCounterUpdater(Update);
+    EXPECT_TRUE(Emu.step(Write));
+    EXPECT_TRUE(Emu.step(Read));
+    EXPECT_EQ(Emu.getRegister(A0), MISA.Bits);
+
+    NdOpEmulator Copy = Emu;
+    Copy.setRISCVMachineCounterUpdater({});
+    EXPECT_FALSE(Copy.step(Write));
+    EXPECT_TRUE(Copy.step(Read));
+    EXPECT_TRUE(Emu.step(Write));
+    EXPECT_EQ(Writes, 2u);
+
+    auto Observe = [](unsigned CSR) { return CSR; };
+    Emu.setRISCVMachineIDReader(Observe);
+    EXPECT_FALSE(Emu.step(Read));
+    EXPECT_TRUE(Emu.step(ReadID));
+    EXPECT_TRUE(Emu.step(Write));
+    Emu.setRISCVMISA(MISA, {});
+    Emu.reset();
+    EXPECT_FALSE(Emu.step(Read));
+    EXPECT_TRUE(Emu.step(Write));
+    Emu.setRISCVMachineCSRReader(Observe);
+    Emu.setRISCVMachineCounterUpdater({});
+    EXPECT_FALSE(Emu.step(Write));
+    EXPECT_EQ(Writes, 4u);
+    EXPECT_TRUE(Emu.step(Read));
+    EXPECT_EQ(Emu.getRegister(A0), cycle_fixture::MISA.CSR);
+  }
+}
+
 TEST(RISCVCSR, MISAUpdatesRespectWARLAndTheFollowingInstructionAlignment) {
   for (Arch A : {Arch::RISCV32, Arch::RISCV64}) {
     BinaryImage Img;
@@ -599,19 +757,9 @@ TEST(RISCVCSR, MISAUpdatesRespectWARLAndTheFollowingInstructionAlignment) {
     Img.RISCV.Zicsr = Img.RISCV.Compressed = true;
     Decoder D;
     ASSERT_TRUE(D.init(Img));
-    auto Lift = [&](uint32_t Word, va_t PC) {
-      uint8_t Code[4];
-      llvm::support::endian::write32le(Code, Word);
-      DecodedInsn Insn;
-      EXPECT_EQ(D.decodeOneForLift(Code, sizeof(Code), PC, Insn), 4);
-      std::vector<LowOp> Ops;
-      D.liftToLow(Insn, Ops);
-      EXPECT_EQ(Ops.size(), 1u);
-      return Ops.at(0);
-    };
     const uint64_t MXL = isRISCV32(A) ? UINT64_C(1) << 30 : UINT64_C(2) << 62;
     const riscv::MISAValue Old{MXL | 0x25, false};
-    const LowOp Read = Lift(cycle_fixture::MISA.Word, 0x1000);
+    const LowOp Read = liftCSRWord(D, cycle_fixture::MISA.Word, 0x1000);
     const auto A0 = integerreg::gpr(10);
     for (const auto &Form : cycle_fixture::MISAUpdates) {
       for (va_t PC : {0x1000, 0x1002}) {
@@ -619,7 +767,7 @@ TEST(RISCVCSR, MISAUpdatesRespectWARLAndTheFollowingInstructionAlignment) {
                                           << Form.Word << " at " << PC);
         NdOpEmulator Emu(Img);
         Emu.setStrictMode(true);
-        LowOp Op = Lift(Form.Word, PC);
+        LowOp Op = liftCSRWord(D, Form.Word, PC);
         ASSERT_EQ(Op.Inputs[0].Offset, unsigned(Form.Id));
         // A reader can observe misa but has no authority to change it.
         unsigned Reads = 0;
@@ -668,7 +816,7 @@ TEST(RISCVCSR, MISAUpdatesRespectWARLAndTheFollowingInstructionAlignment) {
       ++Writes;
       return riscv::MISAValue{Requested, false};
     });
-    const LowOp Clear = Lift(cycle_fixture::ClearMISAMask, 0x1002);
+    const LowOp Clear = liftCSRWord(D, cycle_fixture::ClearMISAMask, 0x1002);
     EXPECT_FALSE(Emu.step(Clear)); // unknown source
     EXPECT_EQ(Writes, 0u);
     for (unsigned Mask : {0, 4}) {
@@ -714,7 +862,7 @@ TEST(RISCVCSR, MISAUpdatesRespectWARLAndTheFollowingInstructionAlignment) {
     EXPECT_FALSE(Emu.step(Read));
 
     const auto &ID = cycle_fixture::MachineCSRs[1];
-    const LowOp ReadID = Lift(ID.Word, 0x1000);
+    const LowOp ReadID = liftCSRWord(D, ID.Word, 0x1000);
     for (bool IDsOnly : {false, true}) {
       unsigned Observations = 0;
       auto Observe = [&](unsigned CSR) {

@@ -124,6 +124,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   # sibling before searching CMake's original build directories.
   set_property(TARGET neverd APPEND PROPERTY BUILD_RPATH "@loader_path")
   set_property(TARGET neverd APPEND PROPERTY INSTALL_RPATH "@loader_path")
+  set_property(TARGET neverd PROPERTY BUILD_WITH_INSTALL_RPATH TRUE)
 endif()
 
 # Symbol downloads go through the system's HTTP client: WinHTTP on Windows,

@@ -7,13 +7,35 @@ include(GNUInstallDirs)
 if(MSVC)
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
   include(InstallRequiredSystemLibraries)
+  foreach(program neverd neverd-qt neverd-agent neverd-agent-qt neverd-worker neverd-mcp
+                  neverd-plugin-host neverd-agent-ui neverd_shared)
+    if(TARGET ${program})
+      get_target_property(imported ${program} IMPORTED)
+      if(NOT imported)
+        target_link_options(${program} PRIVATE "LINKER:/PDBALTPATH:%_PDB%")
+      endif()
+    endif()
+  endforeach()
 endif()
 get_target_property(_neverd_engine_imported neverd_shared IMPORTED)
+if(NOT TARGET neverd)
+  set(NEVERD_DESKTOP_CLI "" CACHE FILEPATH "Matching CLI executable to include in the desktop package")
+endif()
 set(_neverd_engine_libdir "${CMAKE_INSTALL_LIBDIR}")
 if(APPLE)
-  # The macOS engine CLI looks beside itself, also when supplied by an SDK.
-  set(_neverd_engine_libdir bin)
-  set_target_properties(neverd-worker neverd-mcp PROPERTIES INSTALL_RPATH "@loader_path")
+  set(_neverd_engine_libdir "NeverD.app/Contents/Frameworks")
+  # Both build executables and packaged commands resolve the matching engine locally.
+  set_target_properties(neverd-worker neverd-mcp PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
+    INSTALL_RPATH "@loader_path;@loader_path/../NeverD.app/Contents/Frameworks")
+  if(_neverd_engine_imported)
+    add_custom_target(neverd-desktop-build-engine
+      COMMAND "${CMAKE_COMMAND}" "-Dengine=$<TARGET_FILE:neverd_shared>" "-Dcli=${NEVERD_DESKTOP_CLI}"
+        "-Ddestination=$<TARGET_FILE_DIR:neverd-worker>"
+        -P "${CMAKE_CURRENT_LIST_DIR}/NeverDStageMacEngine.cmake"
+      VERBATIM)
+    add_dependencies(neverd-worker neverd-desktop-build-engine)
+    add_dependencies(neverd-mcp neverd-desktop-build-engine)
+  endif()
 endif()
 if(_neverd_engine_imported)
   install(IMPORTED_RUNTIME_ARTIFACTS neverd_shared
@@ -21,10 +43,18 @@ if(_neverd_engine_imported)
 else()
   install(TARGETS neverd_shared RUNTIME DESTINATION bin LIBRARY DESTINATION "${_neverd_engine_libdir}")
 endif()
+if(WIN32)
+  set(_neverd_sdk_dir bin/sdk)
+elseif(APPLE)
+  set(_neverd_sdk_dir "NeverD.app/Contents/Resources/sdk")
+else()
+  set(_neverd_sdk_dir "${_neverd_engine_libdir}/sdk")
+endif()
+install(DIRECTORY "$<TARGET_FILE_DIR:neverd_shared>/sdk/python/" DESTINATION "${_neverd_sdk_dir}/python"
+  OPTIONAL PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
 if(TARGET neverd)
   install(TARGETS neverd RUNTIME DESTINATION bin)
 else()
-  set(NEVERD_DESKTOP_CLI "" CACHE FILEPATH "Matching CLI executable to include in the desktop package")
   if(NEVERD_DESKTOP_CLI)
     if(NOT EXISTS "${NEVERD_DESKTOP_CLI}")
       message(FATAL_ERROR "NEVERD_DESKTOP_CLI does not exist")
@@ -81,6 +111,12 @@ foreach(_kind QT EXTRA)
   endif()
 endforeach()
 if(APPLE)
+  find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+  install(CODE "
+    execute_process(COMMAND \"${Python3_EXECUTABLE}\" \"${_neverd_root}/tools/neverd-qt/deploy_macos_prefix.py\"
+      \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\" \"${QT6_INSTALL_PREFIX}\" \"${_neverd_root}\" \"${CMAKE_BINARY_DIR}\"
+      COMMAND_ERROR_IS_FATAL ANY)
+  ")
   return()
 endif()
 # These libraries can be opened by name instead of appearing in ELF imports:

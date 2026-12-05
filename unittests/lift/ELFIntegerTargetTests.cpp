@@ -701,6 +701,23 @@ TEST_P(ELFIntegerTarget, PhysicalWidthsStrictFailureAndDirectCalls) {
   }
 }
 
+TEST_P(ELFIntegerTarget, PhysicalDecodeEntriesRespectGuestPCWidth) {
+  const Arch A = GetParam();
+  LinkedImage File(A);
+  File.put(0x100, isRISCV(A) ? 0x008000ef : 0x48000009, 4);
+  const uint8_t *Code = File.Bytes.data() + 0x100;
+  Decoder D;
+  ASSERT_TRUE(D.init(A));
+  DecodedInsn I;
+  for (auto Decode : {&Decoder::decodeOne, &Decoder::decodeOneLight,
+                      &Decoder::decodeOneForLift}) {
+    EXPECT_EQ((D.*Decode)(Code, 4, UINT32_MAX - 3, I), 4);
+    EXPECT_EQ((D.*Decode)(Code, 4, va_t(UINT32_MAX) + 1, I), File.Wide ? 4 : 0);
+    EXPECT_EQ((D.*Decode)(Code, 4, File.Entry + 2, I), 0);
+    EXPECT_EQ((D.*Decode)(Code, 1, File.Entry, I), 0);
+  }
+}
+
 TEST_P(ELFIntegerTarget, LinkedCallHasARelocatableContinuation) {
   const Arch A = GetParam();
   LinkedImage File(A);
@@ -1241,7 +1258,11 @@ TEST(RISCVProfile, ReusedDecoderTracksExtensionEvidenceAndHalfwordBoundaries) {
   for (bool Extended : {true, false, true}) {
     Img.RISCV = {.Multiply = Extended, .Compressed = Extended};
     ASSERT_TRUE(D.selectMode(Img, 0x1000));
-    EXPECT_EQ(D.decodeOne(Addi, 2, 0x1002, I), Extended ? 2 : 0);
+    for (auto Decode : {&Decoder::decodeOne, &Decoder::decodeOneLight,
+                        &Decoder::decodeOneForLift}) {
+      EXPECT_EQ((D.*Decode)(Addi, 2, 0x1000, I), Extended ? 2 : 0);
+      EXPECT_EQ((D.*Decode)(Mul, 4, 0x1002, I), Extended ? 4 : 0);
+    }
     ASSERT_EQ(D.decodeOneForLift(Mul, 4, 0x1000, I), 4);
     std::vector<LowOp> Ops;
     if (Extended)
@@ -1425,6 +1446,11 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
         }
       for (const auto &Update : cycle_fixture::MISAUpdates)
         Check(Update.Word, C.Zicsr || C.Zicntr || C.Zihpm);
+      for (const auto &Counter : cycle_fixture::MachineCounters)
+        for (const auto &Form : cycle_fixture::CounterUpdates)
+          Check((Counter.CSR << cycle_fixture::CSRBit) | Form.Word,
+                (C.Zicsr || C.Zicntr || C.Zihpm) &&
+                    (!Counter.High || isRISCV32(A)));
       for (uint32_t Word : cycle_fixture::Other)
         Check(Word, false);
       Check(zicond_fixture::Eqz, C.Zicond);

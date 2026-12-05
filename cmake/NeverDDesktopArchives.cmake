@@ -28,6 +28,10 @@ set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
 set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${CMAKE_PROJECT_NAME};NeverDDesktop;/")
 set(CPACK_PRE_BUILD_SCRIPTS "${CMAKE_CURRENT_LIST_DIR}/NeverDCheckDesktopArchive.cmake")
 set(CPACK_NEVERD_EXECUTABLE_SUFFIX "${CMAKE_EXECUTABLE_SUFFIX}")
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+set(CPACK_NEVERD_PYTHON "${Python3_EXECUTABLE}")
+set(CPACK_NEVERD_SOURCE "${CMAKE_SOURCE_DIR}")
+set(CPACK_NEVERD_BUILD "${CMAKE_BINARY_DIR}")
 set(CPACK_VERBATIM_VARIABLES ON)
 set(_neverd_linux_archive "${CPACK_PACKAGE_DIRECTORY}/${CPACK_PACKAGE_FILE_NAME}.tar.xz")
 include(CPack)
@@ -38,7 +42,7 @@ add_custom_target(neverd-desktop-archive
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
   foreach(format deb arch)
     add_custom_target(neverd-desktop-${format}
-      COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/../tools/neverd-qt/package_linux.py"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../tools/neverd-qt/package_linux.py"
         "${format}" "${_neverd_linux_archive}"
         --version "${CPACK_PACKAGE_VERSION}" --arch "${arch}"
       DEPENDS neverd-desktop-archive USES_TERMINAL VERBATIM)
