@@ -1,37 +1,29 @@
 name: CI
-'on':
-  workflow_dispatch: {}
+on:
+  workflow_dispatch:
 permissions:
   contents: read
-  actions: read
+
 jobs:
-  static:
-    name: PE32 registration assertions / ${{ matrix.label }}
+  inventory:
+    name: Linux hosted CPU capability inventory
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - label: registered-initializer-bindings
-          revision: 2f685c9a9d3cdc85c7e473c7f8e4dfc039339861
-    env:
-      SCCACHE_GHA_ENABLED: 'true'
+    timeout-minutes: 5
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        submodules: false
+        ref: 93ddef5e5cd6559a0cf4110344dcd0f72aaf7925
         persist-credentials: false
-        ref: ${{ matrix.revision }}
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-      with:
-        python-version: '3.12'
-    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-      with:
-        version: v0.16.0
+        sparse-checkout: |
+          scripts/prepare_kvm_ci.py
+          lib/emulation/backends/kvm/KvmProtocol.def
+        sparse-checkout-cone-mode: false
+    - name: Prepare the same hosted account access as repository CI
+      run: python3 scripts/prepare_kvm_ci.py --output evidence/device-access.json
     - name: Record runner CPU and KVM address-width capabilities
       run: |
         mkdir -p evidence
+        git rev-parse HEAD > evidence/revision.txt
         uname -r > evidence/kernel.txt
         lscpu --json > evidence/cpu.json
         for setting in ept allow_smaller_maxphyaddr; do
@@ -58,6 +50,7 @@ jobs:
             printf("open_kvm=%s\n", strerror(errno));
             return 0;
           }
+          printf("kvm_api_version=%d\n", ioctl(fd, KVM_GET_API_VERSION, 0));
           printf("smaller_maxphyaddr_cap=%d\n",
                  ioctl(fd, KVM_CHECK_EXTENSION, KVM_CAP_SMALLER_MAXPHYADDR));
           const unsigned capacity = 512;
@@ -78,126 +71,13 @@ jobs:
         C
         cc -Wall -Wextra -Werror -O2 "$RUNNER_TEMP/cpu-widths.c" -o "$RUNNER_TEMP/cpu-widths"
         "$RUNNER_TEMP/cpu-widths" | tee evidence/cpu-widths.txt
-    - name: Initialize pinned compiler, decoder, signatures and binary corpus
-      run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone signatures unittests/corpus
-    - name: Fetch the exact compiler build for native registration reconstruction
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        python - <<'PY'
-        import hashlib, json, os, re, subprocess, tarfile
-        from pathlib import Path
-        repo = 'NeverSight/llvm-project'
-        tag = 'neverd-llvm-v23.0.0-r26'
-        revision = subprocess.check_output([
-            'git', '-C', 'third_party/llvm-project', 'rev-parse', 'HEAD'], text=True).strip()
-        release = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/releases/tags/{tag}']))
-        assert release['target_commitish'] == revision, 'release does not match the compiler gitlink'
-        destination = Path(os.environ['RUNNER_TEMP']) / 'registration-llvm'
-        destination.mkdir()
-        subprocess.run(['gh', 'release', 'download', tag, '--repo', repo,
-                        '--pattern', 'neverd-llvm-linux-x86_64.tar.xz*',
-                        '--dir', str(destination)], check=True)
-        archive = destination / 'neverd-llvm-linux-x86_64.tar.xz'
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        expected = archive.with_suffix('.xz.sha256').read_text().split()[0]
-        assert digest == '0f9d2676c70b976e03ff5e60e84dd0277fcdb1b69c26d4d47e5cfc1e9a7859a1'
-        assert digest == expected, 'compiler archive hash differs'
-        with tarfile.open(archive) as package:
-            buildinfo = package.extractfile('neverd-llvm-linux-x86_64/BUILDINFO.txt').read().decode()
-            assert re.findall(r'^llvm_commit: (.+)$', buildinfo, re.M) == [revision], buildinfo
-            header = package.extractfile('neverd-llvm-linux-x86_64/include/llvm/MC/BinaryRewrite.h').read()
-            assert b'#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in header
-            assert b'#define LLVM_NEVERD_X86_REGISTRATION_COOKIES 1' in header
-            assert b'#define LLVM_NEVERD_X86_REGISTRATION_GS 1' in header
-            assert b'#define LLVM_NEVERD_X86_CXX_HANDLER_RECEIPTS 1' in header
-        with open(os.environ['GITHUB_ENV'], 'a') as output:
-            output.write(f'REGISTRATION_LLVM_ARCHIVE_DIR={destination}\n')
-            output.write(f'REGISTRATION_LLVM_ARCHIVE_SHA256={digest}\n')
-        PY
-    - name: Configure focused loader, IR and rewrite checks
-      run: |
-        compiler_args=()
-        if [[ -n "${REGISTRATION_LLVM_ARCHIVE_DIR:-}" ]]; then
-          compiler_args+=(
-            "-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-${GITHUB_RUN_ID}"
-            "-DNEVERD_LLVM_PREBUILT_BASE_URL=file://${REGISTRATION_LLVM_ARCHIVE_DIR}"
-            "-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}"
-            "-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache")
-        fi
-        cmake -S . -B build-windows-eh -G Ninja \
-          -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-          -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-          -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF \
-          -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
-          -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF \
-          -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
-          "${compiler_args[@]}"
-    - name: Build registration-state and PE32 runtime-memory tests
-      run: python scripts/build.py build-windows-eh --parallel 4 --target NeverDSEHRuntimeMemoryTests NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests
-      id: build
-    - name: Verify registration-state transitions
-      run: |
-        mkdir -p evidence
-        git rev-parse HEAD | tee evidence/revision.txt
-        build-windows-eh/bin/NeverDRegistrationStateTests --gtest_output=xml:evidence/registration-state.xml
-    - name: Verify the returning stack and import contracts
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      run: build-windows-eh/bin/NeverDRegistrationCalleeStackTests --gtest_output=xml:evidence/callee-stack.xml
-    - name: Run all original PE32 runtime-memory assertions
-      run: |-
-        mkdir -p evidence
-        git rev-parse HEAD | tee evidence/revision.txt
-        build-windows-eh/bin/NeverDSEHRuntimeMemoryTests --gtest_output=xml:evidence/runtime-memory.xml
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-    - name: Check out the pinned diagnostic controller
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        ref: ${{ github.sha }}
-        path: qualification-controller
-        sparse-checkout: scripts/ci
-        persist-credentials: false
-    - name: Compare the original image and isolated formatter hypothesis
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      run: python qualification-controller/scripts/ci/trace_registration_fixture.py build-windows-eh evidence/formatter-trace
-    - name: Save per-case results
+        grep -Ex 'supported_80000008_eax=[0-9a-f]{8}' evidence/cpu-widths.txt
+        grep -Fx kvm_api_version=12 evidence/cpu-widths.txt
+    - name: Save the runner's inventory
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
-        name: pe32-static-${{ matrix.label }}
+        name: linux-host-cpu-inventory
         path: evidence/
-        if-no-files-found: error
-        retention-days: 14
-
-  inherited-stdout:
-    name: Native x86 UCRT stdout modes across process creation
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-        sparse-checkout: scripts/ci
-    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
-      with:
-        arch: x86
-    - name: Compile and verify the native x86 UCRT consumer
-      shell: cmd
-      run: |
-        mkdir stdout-evidence
-        cl /nologo /W4 /WX /MD /TC scripts\ci\pe32_stdout_inheritance.c /Fe:stdout-inheritance.exe || exit /b 1
-        dumpbin /headers stdout-inheritance.exe > stdout-evidence\headers.txt || exit /b 1
-        dumpbin /imports stdout-inheritance.exe > stdout-evidence\imports.txt || exit /b 1
-        findstr /C:"__stdio_common_vfprintf" stdout-evidence\imports.txt >nul || exit /b 1
-        findstr /C:"(x86)" stdout-evidence\headers.txt >nul || exit /b 1
-        git rev-parse HEAD > stdout-evidence\source.txt
-        python scripts\ci\check_pe32_stdout_inheritance.py stdout-inheritance.exe stdout-evidence
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      if: ${{ !cancelled() }}
-      with:
-        name: inherited-stdout-x86
-        path: stdout-evidence
         if-no-files-found: error
         retention-days: 14
