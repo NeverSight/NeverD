@@ -12,7 +12,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
-        ref: 1bafcead2774d3daf067f0cb1fe44836805d1e6a
+        ref: c3fdf44c53694887edb96a7ca38418565b9e1098
     - name: Read the source tree's binary corpus revision
       id: corpus
       shell: pwsh
@@ -31,125 +31,57 @@ jobs:
         persist-credentials: false
         sparse-checkout-cone-mode: false
         sparse-checkout: /corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
-    - name: Calibrate invalid-parameter handlers and read storage at the first format
-        call
+    - name: Compare the original PE32 first output under inherited CRT translation
+        modes
       shell: pwsh
       run: "$ErrorActionPreference = 'Stop'\n$vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))\
         \ 'Microsoft Visual Studio\\Installer\\vswhere.exe'\n$vs = & $vswhere -latest\
         \ -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64\
         \ -property installationPath\n$devcmd = Join-Path $vs 'Common7\\Tools\\VsDevCmd.bat'\n\
-        @'\n#include <stdint.h>\n#include <stdlib.h>\n#include <wchar.h>\n\n#define\
-        \ MARK(fn, value) __declspec(dllexport) __declspec(noinline) int fn(void)\
-        \ { \\\n    volatile int result = value; return result; }\nMARK(fresh, 1)\n\
-        MARK(global_set, 2)\nMARK(thread_set, 3)\nMARK(restored, 4)\nstatic volatile\
-        \ int called;\n#define HANDLER(name, id) __declspec(dllexport) void __cdecl\
-        \ name(const wchar_t *e, \\\n    const wchar_t *f, const wchar_t *file, unsigned\
-        \ l, uintptr_t p) { \\\n    (void)e; (void)f; (void)file; (void)l; (void)p;\
-        \ called = id; }\nHANDLER(global_handler, 1)\nHANDLER(thread_handler, 2)\n\
-        \nint main(void) {\n    if (_get_invalid_parameter_handler() || _get_thread_local_invalid_parameter_handler()\
-        \ || fresh()!=1) return 1;\n    if (_set_invalid_parameter_handler(global_handler)\
-        \ || _get_invalid_parameter_handler()!=global_handler ||\n        _get_thread_local_invalid_parameter_handler()\
-        \ || global_set()!=2) return 2;\n    if (_set_thread_local_invalid_parameter_handler(thread_handler)\
-        \ ||\n        _get_thread_local_invalid_parameter_handler()!=thread_handler\
-        \ || thread_set()!=3) return 3;\n    if (_set_thread_local_invalid_parameter_handler(NULL)!=thread_handler\
-        \ ||\n        _set_invalid_parameter_handler(NULL)!=global_handler ||\n  \
-        \      _get_thread_local_invalid_parameter_handler() || restored()!=4) return\
-        \ 4;\n    return called;\n}\n\n'@ | Set-Content handlercal.c -Encoding ascii\n\
-        cmd /c \"`\"$devcmd`\" -arch=x86 -host_arch=x64 > nul && cl /nologo /MD /Od\
-        \ /W4 /WX handlercal.c /link /out:handlercal.exe\"\nif ($LASTEXITCODE) {exit\
-        \ $LASTEXITCODE}\n@'\n\"\"\"Read the CRT handler storage used by this Windows\
-        \ x86 provider.\"\"\"\nimport hashlib,json,os,re,shutil,struct,subprocess,sys,tempfile\n\
-        from pathlib import Path\nfrom scripts.windows_xcpt4_runtime import Module,\
-        \ PE32, IMAGE_SHA256, export_target\nout=Path(\"observed-handlers\").resolve();\
-        \ out.mkdir(exist_ok=True)\ndll=Path(os.environ[\"SystemRoot\"])/\"SysWOW64/ucrtbase.dll\"\
-        \nlib=Module.load(0,dll); pe=lib.pe\ncdb=Path(os.environ[\"ProgramFiles(x86)\"\
-        ])/\"Windows Kits/10/Debuggers/x86/cdb.exe\"\nobjdump=shutil.which('llvm-objdump')\
-        \ or r'C:\\Program Files\\LLVM\\bin\\llvm-objdump.exe'\ndef dis(rva,size):\n\
-        \    data=subprocess.check_output([objdump,'-d','--x86-asm-syntax=intel','--print-imm-hex','--no-show-raw-insn',\n\
-        \           f'--start-address={pe.base+rva:#x}',f'--stop-address={pe.base+rva+size:#x}',str(dll)],text=True).lower()\n\
-        \    return [(int(m[1],16)-pe.base,m[2],(m[3] or '').split(' <')[0].strip())\
-        \ for m in\n            re.finditer(r'^\\s*([0-9a-f]+):\\s+(\\w+)(?:[ \\t]+([^\\\
-        n]+))?$',data,re.M)]\ndef before_ret(items):\n    end=next(i for i,ins in\
-        \ enumerate(items) if ins[1]=='ret')\n    return items[:end+1]\nglobal_get=before_ret(dis(pe.entry(b'_get_invalid_parameter_handler'),130))\n\
-        thread_get=dis(pe.entry(b'_get_thread_local_invalid_parameter_handler'),40)\n\
-        def one_hex(op):\n    values=re.findall(r'0x[0-9a-f]+',op)\n    assert len(values)==1,op\n\
-        \    return int(values[0],16)\nassert [op for _,op,_ in global_get]==['call','mov','and','lea','mov','xor','ror','ret'],global_get\n\
-        assert global_get[2][2]=='ecx, 0x1f' and global_get[6][2]=='eax, cl' and global_get[4][2]=='eax,\
-        \ dword ptr [eax]'\ncookie=one_hex(global_get[1][2])-pe.base\nassert global_get[1][2].startswith('ecx,\
-        \ dword ptr [') and global_get[5][2]==f'eax, dword ptr [{pe.base+cookie:#x}]'\n\
-        assert re.match(r'eax, \\[(?:4\\*eax|eax\\*4) \\+ 0x[\\da-f]+\\]',global_get[3][2]),global_get\n\
-        table=one_hex(global_get[3][2])-pe.base\nassert [op for _,op,_ in thread_get[:6]]==['call','test','jne','ret','mov','ret'],thread_get\n\
-        assert thread_get[1][2]=='eax, eax' and one_hex(thread_get[2][2])==pe.base+thread_get[4][0]\n\
-        offset=one_hex(thread_get[4][2]);assert thread_get[4][2]==f'eax, dword ptr\
-        \ [eax + {offset:#x}]'\nptd_get=one_hex(thread_get[0][2])-pe.base\nptd=before_ret(dis(ptd_get,290));\
-        \ assert [op for _,op,_ in ptd[-3:]]==['mov','call','ret'] and ptd[-3][2]=='eax,\
-        \ edi',ptd\nptd_return=ptd[-1][0]\n(out/'layout.json').write_text(json.dumps(dict(digest=lib.digest,global_get=global_get,thread_get=thread_get,ptd=ptd),indent=2))\n\
-        def read_slot(exe,name):\n    start,size=exe.directory(1)\n    for i in range(0,size,20):\n\
-        \        oft,_,_,mod,ft=struct.unpack_from('<5I',exe.data,exe.raw(start+i,20))\n\
-        \        if not (oft or ft):break\n        for j in range(1024):\n       \
-        \     p=exe.u32(exe.raw((oft or ft)+4*j))\n            if not p:break\n  \
-        \          if p&0x80000000:continue\n            k=exe.raw(p+2)\n        \
-        \    if exe.data[k:exe.data.index(0,k)]==name:return ft+4*j\n    raise ValueError(name)\n\
-        def exported(exe,name):\n    try:return exe.entry(name.encode())\n    except\
-        \ ValueError:return exe.entry(('_'+name).encode())\ndef observe(binary,control):\n\
-        \    exe=PE32(binary.read_bytes())\n    name=b'_set_invalid_parameter_handler'\
-        \ if control else b'__stdio_common_vfprintf'\n    slot=read_slot(exe,name)\n\
-        \    points=([(n,exported(exe,n)) for n in ['fresh','global_set','thread_set','restored']]\
-        \ if control else\n            [('caller',0x15b5),('format',0x45df),('inner',0x45e5),('returned',0x15ba),('raise',0x16f0)])\n\
-        \    lines=['.expr /s masm','sxn *','bp /1 @$exentry','g',\n           f'r\
-        \ $t0 = @$exentry-{exe.u32(exe.optional+16):#x}',f'r $t1 = dwo(@$t0+{slot:#x})-{pe.entry(name):#x}',\n\
-        \           'r $t4 = @$tid','r $t5 = 0','r $t6 = 0',\n           f'bp @$t1+{ptd_return:#x}\
-        \ \".if (@$tid == @$t4) {{ r $t5 = @eax; r $t6 = @$t6+1 }}; gc\"',\n     \
-        \      '.echo NDMODULES','lmf','.echo END_MODULES']\n    for name,rva in points:\n\
-        \        fields=['@eip-@$t0','@$t0','@$t1','@$tid','@$t4','@$t6','@$t5',\n\
-        \                f'dwo(@$t1+{cookie:#x})',f'dwo(@$t1+{table:#x})',f'dwo(@$t1+{table+4:#x})']\n\
-        \        if not control:fields+=['dwo(@$t0+0x8000)']\n        lines.extend([f'bp\
-        \ /1 @$t0+{rva:#x}','g','.printf \"NDGLOBAL '+name+' '+' '.join('%08x' for\
-        \ _ in fields)+r'\\n\", '+', '.join(fields),\n                      f'.if\
-        \ (@$t5 != 0) {{ .printf \"NDTHREAD {name} %08x\\\\n\", dwo(@$t5+{offset:#x})\
-        \ }}'])\n    lines+=['qd']\n    tag='control' if control else 'original'\n\
-        \    with tempfile.TemporaryDirectory() as tmp:\n        work=Path(tmp); script=work/'trace.txt';script.write_text('\\\
-        n'.join(lines)+'\\n')\n        with (out/(tag+'.stdout')).open('wb') as stdout,(out/(tag+'.log')).open('wb')\
-        \ as log:\n            child=subprocess.Popen([str(binary)],cwd=binary.parent,creationflags=4,stdin=subprocess.DEVNULL,stdout=stdout,stderr=subprocess.DEVNULL)\n\
-        \            try:\n                debug=subprocess.run([str(cdb),'-hd','-y',tmp,'-cf',str(script),'-pb','-pr','-p',str(child.pid)],cwd=tmp,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=60)\n\
-        \                assert child.wait(timeout=20)==debug.returncode==0\n    \
-        \        finally:\n                if child.poll() is None:child.kill()\n\
-        \                child.wait()\n    trace=(out/(tag+'.log')).read_text(errors='replace')\n\
-        \    rows=[(m[1],[int(x,16) for x in m[2].split()]) for m in re.finditer(r'^NDGLOBAL\
-        \ (\\w+) ([a-f0-9 ]+)\\s*$',trace,re.M|re.I)]\n    thread={m[1]:int(m[2],16)\
-        \ for m in re.finditer(r'^NDTHREAD (\\w+) ([0-9a-f]{8})\\s*$',trace,re.M|re.I)}\n\
-        \    assert [n for n,v in rows]==[n for n,rva in points], (tag,rows)\n   \
-        \ mods={}\n    modules=re.search(r'^NDMODULES\\s*$(.+?)^END_MODULES\\s*$',trace,re.M|re.S)[1]\n\
-        \    for line in modules.splitlines():\n        m=re.match(r'^\\s*([a-f0-9]+)\\\
-        s+[a-f0-9]+\\s+\\w+\\s+(.+?\\.dll)\\s*$',line,re.I)\n        if m:\n     \
-        \       path=Path(m[2].strip()); key=path.name.lower()\n            if key\
-        \ in {'kernel32.dll','kernelbase.dll','ucrtbase.dll'}:\n                if\
-        \ 'system32' in str(path).lower():path=Path(os.environ['SystemRoot'])/'SysWOW64'/path.name\n\
-        \                mods[key]=Module.load(int(m[1],16),path)\n    digest=mods['ucrtbase.dll'].digest;\
-        \ assert digest==lib.digest\n    data={}\n    for (point,v),(_,rva) in zip(rows,points,strict=True):\n\
-        \        assert v[0]==rva and v[2]==mods['ucrtbase.dll'].base and v[3]==v[4]\
-        \ and (not v[6] or point in thread)\n        mask=v[7]&31\n        def decode(bits):\n\
-        \            n=bits^v[7];return ((n>>mask)|(n<<((32-mask)&31)))&0xffffffff\n\
-        \        globals_=[decode(x) for x in v[8:10]]\n        if control:\n    \
-        \        assert globals_[0]==(v[1]+exported(exe,'global_handler') if point\
-        \ in ('global_set','thread_set') else 0)\n            assert v[5] and v[6]\
-        \ and thread[point]==(v[1]+exported(exe,'thread_handler') if point=='thread_set'\
-        \ else 0),(point,v,thread)\n        else:\n            assert v[10]==export_target(mods,'kernel32.dll','RaiseException')\n\
-        \        secondary=globals_[1]-v[2]\n        start=pe.raw(secondary,3)\n \
-        \       assert pe.data[start:start+3]==b'\\xc2\\0\\0',(tag,point,globals_)\n\
-        \        data[point]=dict(current_thread_ptd_returns=v[5],observed_ptd=hex(v[6]),last_thread_handler=thread.get(point),\n\
-        \                         application_global=globals_[0],secondary_global_rva=hex(secondary))\n\
-        \    return data\ncontrol=observe(Path('handlercal.exe').resolve(),True)\n\
-        image=Path(sys.argv[1]).resolve()\nassert hashlib.sha256(image.read_bytes()).hexdigest()==IMAGE_SHA256\n\
-        original=observe(image,False)\nresult=dict(digest=lib.digest,control=control,original=original)\n\
-        (out/'handlers.json').write_text(json.dumps(result,indent=2))\nprint(json.dumps(result))\n\
-        \n'@ | Set-Content observe_handlers.py -Encoding ascii\npython observe_handlers.py\
-        \ xcpt4-corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe\n\
+        @'\n/* Run an unmodified x86 executable with the actual UCRT descriptor inheritance\n\
+        \ * emitted by _spawnv. The observer runs as a separate, fresh child process.\
+        \ */\n#include <fcntl.h>\n#include <io.h>\n#include <process.h>\n#include\
+        \ <stdint.h>\n#include <stdio.h>\n#include <string.h>\n\nint main(int argc,\
+        \ char **argv) {\n    if (argc == 2 && strcmp(argv[1], \"observe\") == 0)\
+        \ {\n        const int previous = _setmode(_fileno(stdout), _O_BINARY);\n\
+        \        if (previous == -1 || _setmode(_fileno(stdout), previous) == -1)\n\
+        \            return 100;\n        if (previous == _O_TEXT) return 20;\n  \
+        \      if (previous == _O_BINARY) return 21;\n        return 22;\n    }\n\
+        \    if (argc != 3) return 98;\n    const int mode = strcmp(argv[1], \"text\"\
+        ) == 0 ? _O_TEXT :\n                     strcmp(argv[1], \"binary\") == 0\
+        \ ? _O_BINARY :\n                     strcmp(argv[1], \"unicode\") == 0 ?\
+        \ _O_U16TEXT : 0;\n    if (!mode || _setmode(_fileno(stdout), mode) == -1)\
+        \ return 97;\n    const char *observer[] = {argv[0], \"observe\", NULL};\n\
+        \    const intptr_t result = _spawnv(_P_WAIT, argv[0], observer);\n    if\
+        \ (result != 20 && result != 21 && result != 22) return 96;\n    fprintf(stderr,\
+        \ \"fresh-child-mode=%ld\\n\", (long)result);\n    const char *target[] =\
+        \ {argv[2], NULL};\n    const intptr_t original = _spawnv(_P_WAIT, argv[2],\
+        \ target);\n    return original < 0 || original > 255 ? 95 : (int)original;\n\
+        }\n\n'@ | Set-Content inherit.c -Encoding ascii\ncmd /c \"`\"$devcmd`\" -arch=x86\
+        \ -host_arch=x64 > nul && cl /nologo /MD /Od /W4 /WX inherit.c /link /out:inherit.exe\"\
+        \nif ($LASTEXITCODE) {exit $LASTEXITCODE}\n@'\nfrom pathlib import Path\n\
+        import hashlib,json,subprocess,sys\nfrom scripts.windows_xcpt4_runtime import\
+        \ IMAGE_SHA256\nfrom scripts.check_windows_xcpt4_source import check_runtime\n\
+        out=Path('inherited-stdout');out.mkdir()\nimage=Path(sys.argv[1]).resolve()\n\
+        launcher=Path('inherit.exe').resolve()\nassert hashlib.sha256(image.read_bytes()).hexdigest()==IMAGE_SHA256\n\
+        rows={}\nfor mode in ('text','binary','unicode'):\n    output=out/(mode+'.stdout')\n\
+        \    with output.open('wb') as stream:\n        run=subprocess.run([str(launcher),mode,str(image)],stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.PIPE,timeout=90)\n\
+        \    assert run.returncode==0,(mode,run.returncode,run.stderr)\n    data=output.read_bytes()\n\
+        \    header=data[:data.index(b'\\n')+1]\n    assert header in (b'Start of\
+        \ exception test\\r\\n',b'Start of exception test\\n'),(mode,header,run.stderr)\n\
+        \    observed=run.stderr.decode('ascii').strip()\n    expected=21 if mode=='binary'\
+        \ else 20\n    assert observed=='fresh-child-mode='+str(expected),(mode,observed)\n\
+        \    assert header.endswith(b'\\r\\n')==(expected==20),(mode,header)\n   \
+        \ cases=check_runtime(dict(stdout=data.decode('ascii').replace('\\r\\n','\\\
+        n'),stderr='',exit_code=0),pe32=True)\n    rows[mode]=dict(fresh_child_translation=observed,first_line_hex=header.hex(),cases=cases)\n\
+        assert hashlib.sha256(image.read_bytes()).hexdigest()==IMAGE_SHA256\n(out/'result.json').write_text(json.dumps(dict(image=IMAGE_SHA256,observations=rows),indent=2))\n\
+        print(json.dumps(rows))\n\n'@ | Set-Content observe.py -Encoding ascii\npython\
+        \ observe.py xcpt4-corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe\n\
         exit $LASTEXITCODE\n"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: ${{ always() }}
       with:
-        name: original-handler-selection
-        path: observed-handlers/
+        name: original-inherited-output
+        path: inherited-stdout/
         if-no-files-found: error
         retention-days: 14

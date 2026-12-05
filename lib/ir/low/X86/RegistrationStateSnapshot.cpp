@@ -32,6 +32,10 @@ static hash_code hash_value(const SEHThreadAddress &Address) {
   return hash_combine(Address.RootAddress, Address.RootOpSeq, Address.Offset);
 }
 
+static hash_code hash_value(const CRTStandardStream &Stream) {
+  return hash_combine(Stream.GetterSlot, Stream.Index);
+}
+
 static hash_code hash_value(const FrameValue &Value) {
   return hash_combine(
       Value.Offset, Value.Constant, Value.PreviousChain, Value.MayBeFrame,
@@ -40,7 +44,7 @@ static hash_code hash_value(const FrameValue &Value) {
       Value.CookieXOR, Value.EntryOffset, Value.CallbackAddress,
       Value.ExceptionObject, Value.SEHException, Value.JumpCapture,
       Value.FrameOnlyFromSEHScalar, Value.ImageAddress, Value.CookieImageXOR,
-      Value.ImportTarget, Value.ThreadAddress);
+      Value.ImportTarget, Value.ThreadAddress, Value.StandardStream);
 }
 
 static hash_code hash_value(const FrameState &Frame) {

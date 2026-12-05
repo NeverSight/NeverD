@@ -248,12 +248,11 @@ std::optional<uint32_t> pushedScalarArgument(const BinaryImage &Image,
 }
 } // namespace
 
-bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
-                                     const LowBlock &Block, const LowOp &Op,
-                                     va_t Slot, size_t &Work,
-                                     bool *StandardStream) {
+bool hasBindingPreservingCRTArgument(
+    const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
+    size_t &Work, std::optional<CRTStandardStream> *StandardStream) {
   if (StandardStream)
-    *StandardStream = false;
+    StandardStream->reset();
   const auto *Import = Image.findImportAt(Slot);
   if (!Import)
     return false;
@@ -293,8 +292,9 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
   if (Name == "_set_new_mode")
     return *Value <= 1;
   // Standard FILE indices and the documented _crt_app_type enumerators.
-  if (StandardStream)
-    *StandardStream = Stream && *Value <= 2;
+  if (StandardStream && Stream && *Value <= 2)
+    *StandardStream = CRTStandardStream{static_cast<uint32_t>(Slot),
+                                        static_cast<uint8_t>(*Value)};
   return *Value <= 2;
 }
 

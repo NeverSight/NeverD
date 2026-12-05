@@ -35,6 +35,8 @@ bool isX86VolatileFrameRegister(unsigned Index) {
 FrameValue projectX86CallReturnValue(const FrameValue &Value) {
   if (Value == FrameValue{} ||
       (Value.Constant && Value == FrameValue::constant(*Value.Constant)) ||
+      (Value.StandardStream &&
+       Value == FrameValue::standardStream(*Value.StandardStream)) ||
       (Value.ImageAddress &&
        Value == FrameValue::imageAddress(*Value.ImageAddress)))
     return Value;
