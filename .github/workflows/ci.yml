@@ -14,9 +14,9 @@ jobs:
       matrix:
         include:
         - label: candidate
-          revision: 4725891e4d0dac288e78140f583d63eb76e3d544
+          revision: cf3a8dde2425bbac0f86eb00609a6eef16744e7a
         - label: with-dev
-          revision: 17799f094b3d98a65c230dfdd706f18038e68641
+          revision: 3352b7f7fdb6a0515969dbf68573fdabe4047833
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
