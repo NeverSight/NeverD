@@ -25,12 +25,16 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <bit>
+#include <limits>
 #include <optional>
 
 namespace neverd {
 namespace func_detect_detail {
 
 namespace {
+
+constexpr va_t TargetGroupWords = std::numeric_limits<uint64_t>::digits;
 
 std::optional<uint32_t> wordAt(const BinaryImage &Img, va_t Addr) {
   if (!Img.hasExecutableCodeOwnerRange(Addr, 4))
@@ -42,6 +46,28 @@ std::optional<uint32_t> wordAt(const BinaryImage &Img, va_t Addr) {
 }
 
 } // namespace
+
+void AArch64EntryScan::recordConditionalTarget(va_t Target) {
+  const va_t Word = Target / branch::A64InstructionBytes;
+  ConditionalTargets[Word / TargetGroupWords] |= uint64_t{1}
+                                                 << (Word % TargetGroupWords);
+}
+
+va_t AArch64EntryScan::lastConditionalTarget(va_t Marker) const {
+  constexpr va_t WordBytes = branch::A64InstructionBytes;
+  const va_t Word = Marker / WordBytes;
+  const va_t FirstWord =
+      Word - std::min<va_t>(Word, limits::ir::kAArch64EntryFillerWords - 1);
+  va_t Group = Word / TargetGroupWords;
+  const uint64_t ThroughMarker =
+      ~uint64_t{0} >> (TargetGroupWords - 1 - Word % TargetGroupWords);
+  uint64_t Targets = ConditionalTargets.lookup(Group) & ThroughMarker;
+  while (Targets == 0 && Group > FirstWord / TargetGroupWords)
+    Targets = ConditionalTargets.lookup(--Group);
+  return Targets ? (Group * TargetGroupWords + std::bit_width(Targets) - 1) *
+                       WordBytes
+                 : 0;
+}
 
 bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
                                         const InternalNoReturnIndex &NoReturn,
@@ -128,7 +154,7 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
     // Targets from every scan chunk participate before any marker is
     // admitted, including branches into filler before a distant prologue.
     if (Forward)
-      Entries.ConditionalTargets.push_back(Cur + *Displacement);
+      Entries.recordConditionalTarget(Cur + *Displacement);
     if (Marker)
       Entries.EntryCandidates.push_back(Cur);
   }

@@ -18,6 +18,7 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 
 #include <array>
@@ -152,7 +153,11 @@ struct AArch64EntryScan {
   /// Direct calls name four-byte aligned targets, apart from the rejected
   /// InvalidVA result. Neither DenseSet sentinel is an aligned address.
   llvm::DenseSet<va_t> DirectTargets;
-  std::vector<va_t> ConditionalTargets;
+  /// Conditional targets packed into groups of aligned words by the worker
+  /// that finds them. The complete map is the bitwise union of all scans.
+  llvm::DenseMap<va_t, uint64_t> ConditionalTargets;
+  void recordConditionalTarget(va_t Target);
+  va_t lastConditionalTarget(va_t Marker) const;
   /// Marker addresses from every executable scan range.
   std::vector<va_t> EntryCandidates;
 };
