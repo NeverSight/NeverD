@@ -13,11 +13,13 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/BinaryFormat/COFF.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -1697,6 +1699,43 @@ TEST(FastDecompile, UsesThePlatformOfMappedX64Code) {
   const std::string Text = fasttest::decompile(Image, {{AddOne, "add_one"}});
   EXPECT_NE(Text.find("return (uint32_t)(rdi + 1);"), std::string::npos)
       << Text;
+}
+
+TEST(FastDecompile, PE64AbsoluteTableDispatchesToInteriorCases) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  const va_t Table = Image.Base + 0x2000;
+  // cmp rcx, 1; ja default; lea rdx, [rip+table]; jmp [rdx+rcx*8].
+  // The two cases return 10 and 20. The default returns zero.
+  constexpr uint8_t Body[] = {0x48, 0x83, 0xf9, 0x01, 0x77, 0x16, 0x48, 0x8d,
+                              0x15, 0xf3, 0x0f, 0x00, 0x00, 0xff, 0x24, 0xca,
+                              0xb8, 10,   0,    0,    0,    0xc3, 0xb8, 20,
+                              0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  uint8_t Slots[16];
+  writeLE<uint64_t>(Slots, Image.Entry + 16);
+  writeLE<uint64_t>(Slots + 8, Image.Entry + 22);
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Body), std::end(Body));
+  fasttest::mapBytes(Image, ".rdata", Table, SegmentFlags::Readable,
+                     std::begin(Slots), std::end(Slots));
+  Image.CodePtrRelocSlots = {Table, Table + 8};
+  for (va_t Slot : Image.CodePtrRelocSlots)
+    Image.BaseRelocations.push_back({Slot, llvm::COFF::IMAGE_REL_BASED_DIR64});
+  const auto render = [&] {
+    return fasttest::decompile(Image, {{Image.Entry, "classify"}});
+  };
+  std::string Text = render();
+  EXPECT_NE(Text.find("switch ("), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 0:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 1:"), std::string::npos) << Text;
+  Image.BaseRelocations.pop_back();
+  Text = render();
+  EXPECT_NE(Text.find("is left out:"), std::string::npos) << Text;
 }
 
 } // namespace
