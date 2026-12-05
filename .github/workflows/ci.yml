@@ -46,6 +46,7 @@ jobs:
         with:
           version: 'v0.16.0'
       - name: Configure Release source-call tests with MSVC
+        id: configure
         shell: pwsh
         run: |
           $clang = $env:NEVERD_SOURCE_CLANG.Replace('\', '/')
@@ -53,10 +54,13 @@ jobs:
       - name: Verify both native link inputs
         run: python controller/scripts/ci/qualify_shared_source_objects.py product build evidence graph
       - name: Build the focused test executable
+        id: build
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
         shell: pwsh
         working-directory: product
         run: python scripts/build.py ../build --config Release --parallel 4 --target NeverDObjCSourceCallTests
       - name: Run and audit the original focused suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           Copy-Item build/neverd-build-receipt.json evidence/

@@ -39,19 +39,33 @@ revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, tex
 assert revision == "b0de758872f6efa27347a41367fe2adbbae6b6e0", revision
 if "graph" in args.checks:
     rows = json.loads((build / "compile_commands.json").read_bytes())
-    objects = {r["output"].replace("\\", "/"): r["file"] for r in rows
-               if shared + ".dir/" in r["output"].replace("\\", "/")}
-    assert len(objects) == len(set(objects.values())) == 47
+    owner = shared + ".dir/"
+    def path_key(base, name):
+        return os.path.normcase(os.path.abspath(os.path.join(base, name)))
+
+    compilations = [r for r in rows if owner in r["output"].replace("\\", "/")]
+    objects = {path_key(r["directory"], r["output"]): Path(r["file"]).resolve()
+               for r in compilations}
+    save("compile-outputs.json", [{key: row[key] for key in ("file", "output", "directory")}
+                                  for row in compilations])
+    assert len(compilations) == len(objects) == len(set(objects.values())) == 47
     for row in rows:
         output = row["output"].replace("\\", "/")
         if any(target + ".dir/" in output for target in (focused, aggregate)):
-            assert row["file"] not in objects.values(), row
+            assert Path(row["file"]).resolve() not in objects.values(), row
     for target in (focused, aggregate):
         listing = subprocess.check_output(["ninja", "-t", "query", "bin/" + target + suffix],
                                           cwd=build, text=True)
-        linked = [s.strip().replace("\\", "/") for s in listing.splitlines()
-                  if shared + ".dir/" in s.replace("\\", "/")]
-        assert len(linked) == 47 and set(linked) == objects.keys(), (target, linked[:3])
+        (evidence / (target + "-query.txt")).write_text(listing, encoding="utf-8")
+        # Ninja lists consumers below "outputs:" and prefixes non-linker dependencies
+        # with "|", "||" or "|@". Only direct object inputs prove the link here.
+        inputs = listing.split("  outputs:", 1)[0].splitlines()
+        linked = [path_key(build, line.strip()) for line in inputs
+                  if owner in line.replace("\\", "/") and
+                  not line.lstrip().startswith("|") and line.rstrip().endswith((".obj", ".o"))]
+        missing = sorted(objects.keys() - set(linked))
+        extra = sorted(set(linked) - objects.keys())
+        assert len(linked) == 47 and not missing and not extra, (target, len(linked), missing, extra)
     save("objects.json", dict(revision=revision, sources=sorted(Path(s).relative_to(source).as_posix()
                                                                for s in objects.values()), targets=[focused, aggregate]))
 if {"focused", "aggregate"}.intersection(args.checks):
