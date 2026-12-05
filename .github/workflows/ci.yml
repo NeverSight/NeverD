@@ -4,17 +4,22 @@ permissions:
   contents: read
 jobs:
   windows:
-    name: Windows Release MIPS, PE32, AArch64 and loader regression tests
+    name: Time uncached MSVC builds of the shared lift fixture
     runs-on: windows-latest
-    timeout-minutes: 280
-    env:
-      SCCACHE_GHA_ENABLED: 'true'
+    timeout-minutes: 125
     steps:
+      - name: Checkout measurement controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: controller
+          persist-credentials: false
+          sparse-checkout: scripts/ci
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 161ce727786a08307b8f2605f8a03551c718486c
+          ref: 7d2ebee3cc249b047e5ce9b0d69c01edc044cff4
           path: product
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
@@ -22,13 +27,40 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
         with:
           arch: x64
-      - name: Fetch pinned sources and test compilers
+      - name: Checkout NeverSight/capstone at its product gitlink
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/capstone
+          ref: f1453ed41ce7c315438129104bec3cd030a7905b
+          path: product/third_party/capstone
+          persist-credentials: false
+      - name: Checkout NeverSight/unicorn at its product gitlink
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/unicorn
+          ref: 22d444034f65cca412c3f40217df17c40caefe5b
+          path: product/third_party/unicorn
+          persist-credentials: false
+      - name: Checkout NeverSight/signatures at its product gitlink
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/signatures
+          ref: ef1af4c1447bbb38a227335c51e8afc7631772f0
+          path: product/signatures
+          persist-credentials: false
+      - name: Prepare the control source and fixture compilers
         shell: pwsh
         working-directory: product
         run: |
           git config --global core.longpaths true
-          git submodule update --init --depth 1 third_party/capstone third_party/unicorn third_party/llvm-project signatures unittests/corpus
+          $before = Join-Path $env:RUNNER_TEMP 'neverd-lift-before'
+          git worktree add --detach $before 26af6edd7d56c77fdbb4383ac75709bbe4dffd74
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($dep in @('third_party/capstone', 'third_party/unicorn', 'signatures')) {
+            $actual = git -C $dep rev-parse HEAD
+            if ($actual -ne (git rev-parse "HEAD:$dep") -or $actual -ne (git -C $before rev-parse "HEAD:$dep")) { throw "gitlink mismatch for $dep" }
+          }
+          "NEVERD_FIXTURE_BEFORE=$before" >> $env:GITHUB_ENV
           choco install ninja --yes --no-progress
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/ci/Install-WindowsFixtureClang.ps1
@@ -36,105 +68,18 @@ jobs:
         shell: bash
         working-directory: product
         run: bash scripts/ci/install-windows-ir-clang.sh
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: 'v0.16.0'
       - name: Configure Release with the native MSVC toolchain
         id: configure
         shell: pwsh
         run: |
           $clang = $env:NEVERD_SOURCE_CLANG.Replace('\', '/')
-          cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$env:NEVERD_IR_CLANG" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF
-      - name: Compile all three failing objects and the Mach-O loader
+          cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$env:NEVERD_IR_CLANG" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF
+      - name: Compile and time each pair in alternating order
         shell: pwsh
-        working-directory: product
-        run: >-
-          python scripts/build.py ../build --config Release --parallel 4 --target
-          lib/loader/CMakeFiles/NeverDLoader.dir/AArch64LinuxKallsyms.cpp.obj
-          lib/loader/CMakeFiles/NeverDLoader.dir/COFF/COFFLoader.cpp.obj
-          lib/loader/CMakeFiles/NeverDLoader.dir/MachO/MachOLoader.cpp.obj
-          unittests/fast/CMakeFiles/NeverDFastDecompileTests.dir/FastDecompileTests.cpp.obj
-      - name: Build the existing Windows regression suites
-        id: build
-        shell: pwsh
-        working-directory: product
-        run: >-
-          python scripts/build.py ../build --config Release --parallel 4 --target
-          NeverDFastDecompileTests NeverDNativeBufferTests NeverDSupportThreadTests
-          neverd NeverDAArch64SVEPredicateTests NeverDAAPCS64CallContractTests
-          NeverDRegistrationStateTests NeverDRegistrationCalleeStackTests NeverDSEHRuntimeMemoryTests
-          NeverDMIPSObjectTests NeverDMIPSPipelineTests
-      - name: Record the compiled source, SDK and original test fixture
-        shell: bash
-        working-directory: product
-        run: |
-          set -euo pipefail
-          mkdir -p ../evidence
-          git rev-parse HEAD > ../evidence/revision.txt
-          cp ../build/neverd-build-receipt.json ../evidence/build-receipt.json
-          git submodule status third_party/capstone third_party/llvm-project unittests/corpus > ../evidence/submodules.txt
-          sha256sum unittests/corpus/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe > ../evidence/original.sha256
-          python - <<'PYCODE'
-          from pathlib import Path
-          import re
-          revision = '65dfb048a7a42ff153d13800f8ce8448113b4a2a'
-          cache = Path('../build/CMakeCache.txt').read_text()
-          config, = re.findall(r'^LLVM_DIR:PATH=(.+)$', cache, re.M)
-          sdk = Path(config).parents[2]
-          record = (sdk / 'BUILDINFO.txt').read_text()
-          assert re.findall(r'^llvm_commit: (.+)$', record, re.M) == [revision], record
-          clean_header = (sdk / 'include/llvm/MC/BinaryRewrite.h').read_text()
-          assert '#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in clean_header
-          Path('../evidence/sdk.txt').write_text(record, encoding='utf-8')
-          PYCODE
-      - name: Run fast decompilation
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDFastDecompileTests.exe --gtest_output=xml:evidence/fast.xml
-      - name: Run native loaders and cancellation
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDNativeBufferTests.exe --gtest_output=xml:evidence/buffers.xml
-      - name: Run worker-thread policy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDSupportThreadTests.exe --gtest_output=xml:evidence/workers.xml
-      - name: Check symbol lookup through the normal CLI
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ctest --test-dir build --build-config Release --no-tests=error --output-on-failure -R '^NeverDArm64LinuxAlternatives$' --output-junit "$env:GITHUB_WORKSPACE/evidence/arm64-cli.xml"
-      - name: Run AArch64 vector semantics
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDAArch64SVEPredicateTests.exe --gtest_output=xml:evidence/sve.xml
-      - name: Run AArch64 context save
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDAAPCS64CallContractTests.exe --gtest_filter=AAPCS64CallContract.AContextSaveReadsTheVectorRegistersItStores --gtest_output=xml:evidence/context-save.xml
-      - name: Run registration state
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDRegistrationStateTests.exe --gtest_output=xml:evidence/registration-state.xml
-      - name: Run callee stack
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDRegistrationCalleeStackTests.exe --gtest_output=xml:evidence/callee-stack.xml
-      - name: Run MIPS objects
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDMIPSObjectTests.exe --gtest_output=xml:evidence/mips-object.xml
-      - name: Run MIPS pipeline
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDMIPSPipelineTests.exe --gtest_output=xml:evidence/mips-pipeline.xml
-      - name: Run original PE32 runtime assertions
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: ./build/bin/NeverDSEHRuntimeMemoryTests.exe --gtest_output=xml:evidence/runtime-memory.xml
+        run: python controller/scripts/ci/measure_lift_fixture_compile.py $env:NEVERD_FIXTURE_BEFORE product build evidence 4
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: ${{ !cancelled() && hashFiles('evidence/**') != '' }}
         with:
-          name: windows-r26-integrated-regressions
-          path: evidence/
+          name: msvc-lift-fixture-compile-pairs
+          path: evidence/measurements.json
           if-no-files-found: error
           retention-days: 14
