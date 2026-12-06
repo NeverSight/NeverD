@@ -9920,6 +9920,18 @@ bound `eh.sjlj.longjmp`, so a callback's checked register spill reaches its
 parent continuation. The jump grants no preservation to callback allocations,
 unknown transfers or entry capture. Reaching stores and lifetime checks still
 apply; this private-frame fact grants no image or import-binding permission.
+A bound local unwind inside a finally starts at the native state of every
+invocation of that finally: each invoke's unwind destination, or the
+cleanupret of the termination funclet that calls it. Address replay charges it
+with only the enclosing termination funclets and their callbacks, never the
+calling finally; an unrecognized invocation falls back to every callback.
+The whole-callback closure includes all termination funclets when any local
+unwind exists. A parent-owned cell read inside a termination callback holds
+what it held before each IR invocation, so its reaching stores continue there;
+funclets that a local unwind can also run are entered outside their CFG and
+keep the entry unwritten. A bound parent exit's chain-head restore writes no
+frame cell. A bound `RaiseException` without an argument array borrows no
+caller storage; its dispatch effects come from the callback closure.
 `RegistrationSEHRegisters` inserts explicit data-register exchanges before SSA
 for checked ordinary finally calls. These intrinsics keep inputs and outputs in
 the ordinary def-use and partial-register passes. `MedLLVMRegistrationSEHRegisters`
@@ -16324,6 +16336,9 @@ no authenticated table-load or relocation-suppression permission.
 Display registration frames retain original instructions, handler roots and
 loader metadata without running native frame/callback closure. Their state
 receipt remains incomplete with an explicit deferred-proof diagnostic.
+An explicitly selected PE32 function still runs that closure when its
+original C++ try table checks out, or, in a machine-faithful lift only, its
+SEH scope table. Display keeps the analysis view for SEH functions.
 Those frames have no exceptional edges either, so a no-return proof reads a
 scope or try block in one as a handler that may resume the function.
 `PipelineAnalysis.cpp` enumerates checked external PE32 C++ callback and handler

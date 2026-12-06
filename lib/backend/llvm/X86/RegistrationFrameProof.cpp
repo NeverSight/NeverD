@@ -27,6 +27,7 @@
 
 #include "llvm/ADT/BitVector.h"
 #include "llvm/IR/CFG.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
@@ -239,6 +240,8 @@ llvm::Error validateFramePrivacy(
     return llvm::isa<llvm::GlobalVariable>(Where.Root);
   };
   std::function<bool(const Cell &, uint64_t)> SEHCallbacksPreserve;
+  std::function<bool(const llvm::Function &, const Cell &, uint64_t)>
+      LocalUnwindPreserves;
   auto PreservesMemory = [&](const llvm::Instruction &I, const Cell &Slot,
                              uint64_t Bytes) {
     auto Disjoint = [&](const llvm::Value *Root, int64_t Offset,
@@ -356,8 +359,12 @@ llvm::Error validateFramePrivacy(
                SEHCallbacksPreserve && SEHCallbacksPreserve(Slot, Bytes);
       }
     }
-    if ((LocalUnwinds && LocalUnwinds->Calls.count(Call)) ||
-        (Jumps && Jumps->Calls.count(Call)) ||
+    // A bound local unwind runs only enclosing termination funclets and
+    // their callbacks.
+    if (LocalUnwinds && LocalUnwinds->Calls.count(Call))
+      return !Cxx && SEH && LocalUnwindPreserves &&
+             LocalUnwindPreserves(*Call->getFunction(), Slot, Bytes);
+    if ((Jumps && Jumps->Calls.count(Call)) ||
         (ParentExits && ParentExits->Calls.count(Call)))
       return false;
     if (llvm::is_contained(Callbacks, Call->getCalledFunction()))
@@ -378,6 +385,79 @@ llvm::Error validateFramePrivacy(
   auto Locate = [&](const llvm::Value *Value, unsigned Depth) {
     return AddressOwner.locate(Value, Depth);
   };
+  // A bound local unwind runs the parent's termination funclets through the
+  // native scope table; each one calls a callback. Its runtime writes only
+  // the native registration node, which is no IR object.
+  std::vector<const llvm::BasicBlock *> CleanupFunclets;
+  bool CleanupFuncletsKnown = true;
+  if (LocalUnwinds && !LocalUnwinds->Calls.empty())
+    for (const auto &Block : Parent) {
+      const auto *Pad =
+          llvm::dyn_cast<llvm::CleanupPadInst>(&*Block.getFirstNonPHIIt());
+      if (!Pad)
+        continue;
+      const auto *Return =
+          llvm::dyn_cast<llvm::CleanupReturnInst>(Block.getTerminator());
+      CleanupFuncletsKnown &= Return && Return->getCleanupPad() == Pad;
+      CleanupFunclets.push_back(&Block);
+    }
+  std::vector<const llvm::BasicBlock *> CallbackBlocks;
+  for (const auto *Callback : Callbacks)
+    for (const auto &Block : *Callback)
+      CallbackBlocks.push_back(&Block);
+  CallbackBlocks.insert(CallbackBlocks.end(), CleanupFunclets.begin(),
+                        CleanupFunclets.end());
+  // Every instruction a closure of callbacks and termination funclets may run
+  // must preserve the cell. Local unwinds and funclet callback calls are
+  // structural: their callees are members of the same closure.
+  auto ClosurePreserves = [&](llvm::ArrayRef<const llvm::BasicBlock *> Blocks,
+                              const Cell &Slot, uint64_t Bytes) {
+    for (const auto *Block : Blocks)
+      for (const auto &I : *Block) {
+        if (Work >= limits::kMaxRegistrationEHStateWork) {
+          Exhausted = true;
+          return false;
+        }
+        ++Work;
+        if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&I)) {
+          if (LocalUnwinds && LocalUnwinds->Calls.count(Call)) {
+            if (!CleanupFuncletsKnown || Block->getParent() == &Parent)
+              return false;
+            continue;
+          }
+          if (Block->getParent() == &Parent &&
+              llvm::is_contained(Callbacks, Call->getCalledFunction()))
+            continue;
+        }
+        if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&I)) {
+          // A bound parent exit restores the thread's exception list head.
+          if (ParentExits && ParentExits->ChainWrites.count(Store))
+            continue;
+          const auto Destination = Locate(Store->getPointerOperand(), 0);
+          const auto Written =
+              Layout.getTypeStoreSize(Store->getValueOperand()->getType());
+          if (!Destination || Store->isAtomic() || Written.isScalable() ||
+              Written.getFixedValue() > UINT32_MAX || Bytes > UINT32_MAX ||
+              Destination->Offset < -int64_t(UINT32_MAX) ||
+              Destination->Offset > int64_t(UINT32_MAX) ||
+              Slot.Offset < -int64_t(UINT32_MAX) ||
+              Slot.Offset > int64_t(UINT32_MAX))
+            return false;
+          if (Destination->Root == Slot.Root &&
+              Destination->Offset < Slot.Offset + int64_t(Bytes) &&
+              Slot.Offset <
+                  Destination->Offset + int64_t(Written.getFixedValue()))
+            return false;
+        } else if (!llvm::isa<llvm::LoadInst>(I) &&
+                   (llvm::isa<llvm::CallBase, llvm::CatchPadInst>(I) ||
+                    I.mayWriteToMemory())) {
+          if (!llvm::isa<llvm::IntrinsicInst>(I) ||
+              !AddressOwner.preservesMemory(I, Slot, Bytes))
+            return false;
+        }
+      }
+    return true;
+  };
   std::map<std::pair<Cell, uint64_t>, bool> CallbackPreservation;
   SEHCallbacksPreserve = [&](const Cell &Slot, uint64_t Bytes) {
     const auto [Result, New] =
@@ -389,42 +469,169 @@ llvm::Error validateFramePrivacy(
     // The use closure below independently checks the parent-frame call ABI.
     // In-progress queries stay false, so a cyclic memory dependency
     // cannot prove its own preservation. Unknown calls require a separate
-    // transitive callback write contract.
-    for (const auto *Callback : Callbacks)
-      for (const auto &Block : *Callback)
-        for (const auto &I : Block) {
-          if (Work >= limits::kMaxRegistrationEHStateWork) {
-            Exhausted = true;
-            return false;
-          }
-          ++Work;
-          if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&I)) {
-            const auto Destination = Locate(Store->getPointerOperand(), 0);
-            const auto Written =
-                Layout.getTypeStoreSize(Store->getValueOperand()->getType());
-            if (!Destination || Store->isAtomic() || Written.isScalable() ||
-                Written.getFixedValue() > UINT32_MAX || Bytes > UINT32_MAX ||
-                Destination->Offset < -int64_t(UINT32_MAX) ||
-                Destination->Offset > int64_t(UINT32_MAX) ||
-                Slot.Offset < -int64_t(UINT32_MAX) ||
-                Slot.Offset > int64_t(UINT32_MAX))
-              return false;
-            if (Destination->Root == Slot.Root &&
-                Destination->Offset < Slot.Offset + int64_t(Bytes) &&
-                Slot.Offset <
-                    Destination->Offset + int64_t(Written.getFixedValue()))
-              return false;
-          } else if (!llvm::isa<llvm::LoadInst>(I) &&
-                     (llvm::isa<llvm::CallBase, llvm::CatchPadInst>(I) ||
-                      I.mayWriteToMemory())) {
-            if (!llvm::isa<llvm::IntrinsicInst>(I) ||
-                !AddressOwner.preservesMemory(I, Slot, Bytes))
-              return false;
-          }
-        }
+    // transitive callback write contract. A local unwind executes only
+    // members of this same closure: termination funclets and their callbacks.
+    if (!ClosurePreserves(CallbackBlocks, Slot, Bytes))
+      return false;
     Result->second = true;
     return true;
   };
+  // A full native unwind inside a callback starts at the native state of the
+  // callback's invocation, which is the unwind destination of each invoking
+  // site: an invoke, or the termination funclet's cleanupret. It runs every
+  // enclosing termination funclet, skips __except dispatch, and each funclet
+  // calls its callback. Unknown invocation sites fall back to all callbacks.
+  // Retention in llvm.compiler.used keeps a symbol; it never calls it.
+  auto RetainsOnly = [](const llvm::User &User) {
+    const auto *Array = llvm::dyn_cast<llvm::ConstantArray>(&User);
+    return Array && llvm::all_of(Array->users(), [](const llvm::User *Use) {
+             const auto *Used = llvm::dyn_cast<llvm::GlobalVariable>(Use);
+             return Used && Used->getName() == "llvm.compiler.used" &&
+                    Used->hasAppendingLinkage() &&
+                    Used->getSection() == "llvm.metadata";
+           });
+  };
+  std::set<const llvm::Function *> UnwindOwners;
+  if (LocalUnwinds)
+    for (const auto *Call : LocalUnwinds->Calls)
+      UnwindOwners.insert(Call->getFunction());
+  auto UnwindStarts = [&](const llvm::Function &Callback,
+                          std::vector<const llvm::BasicBlock *> &Starts) {
+    for (const auto *User : Callback.users()) {
+      if (++Work > limits::kMaxRegistrationEHStateWork) {
+        Exhausted = true;
+        return false;
+      }
+      if (RetainsOnly(*User))
+        continue;
+      const auto *Site = llvm::dyn_cast<llvm::CallBase>(User);
+      if (!Site || Site->getCalledOperand() != &Callback ||
+          Site->getFunction() != &Parent)
+        return false;
+      if (const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Site)) {
+        Starts.push_back(Invoke->getUnwindDest());
+        continue;
+      }
+      if (!llvm::is_contained(CleanupFunclets, Site->getParent()))
+        return false;
+      Starts.push_back(llvm::cast<llvm::CleanupReturnInst>(
+                           Site->getParent()->getTerminator())
+                           ->getUnwindDest());
+    }
+    return true;
+  };
+  std::map<const llvm::Function *,
+           std::optional<std::vector<const llvm::BasicBlock *>>>
+      UnwindClosures;
+  auto UnwindClosure = [&](const llvm::Function &Owner)
+      -> const std::optional<std::vector<const llvm::BasicBlock *>> & {
+    const auto [Found, New] = UnwindClosures.try_emplace(&Owner);
+    if (!New || !CleanupFuncletsKnown)
+      return Found->second;
+    std::vector<const llvm::BasicBlock *> Blocks;
+    std::set<const llvm::BasicBlock *> Funclets;
+    std::set<const llvm::Function *> Expanded, Entered;
+    std::vector<const llvm::Function *> Pending{&Owner};
+    while (!Pending.empty()) {
+      const auto *Function = Pending.back();
+      Pending.pop_back();
+      if (!Expanded.insert(Function).second)
+        continue;
+      std::vector<const llvm::BasicBlock *> Starts;
+      if (!UnwindStarts(*Function, Starts))
+        return Found->second;
+      for (const auto *Block : Starts)
+        while (Block) {
+          if (++Work > limits::kMaxRegistrationEHStateWork) {
+            Exhausted = true;
+            return Found->second;
+          }
+          const auto *Pad = &*Block->getFirstNonPHIIt();
+          if (const auto *Switch = llvm::dyn_cast<llvm::CatchSwitchInst>(Pad)) {
+            Block = Switch->getUnwindDest();
+            continue;
+          }
+          if (!llvm::is_contained(CleanupFunclets, Block))
+            return Found->second;
+          if (!Funclets.insert(Block).second)
+            break;
+          Blocks.push_back(Block);
+          for (const auto &I : *Block) {
+            const auto *Call = llvm::dyn_cast<llvm::CallBase>(&I);
+            const auto *Callee = Call ? Call->getCalledFunction() : nullptr;
+            if (!Callee || !llvm::is_contained(Callbacks, Callee) ||
+                !Entered.insert(Callee).second)
+              continue;
+            for (const auto &Body : *Callee)
+              Blocks.push_back(&Body);
+            if (UnwindOwners.count(Callee))
+              Pending.push_back(Callee);
+          }
+          Block = llvm::cast<llvm::CleanupReturnInst>(Block->getTerminator())
+                      ->getUnwindDest();
+        }
+    }
+    Found->second = std::move(Blocks);
+    return Found->second;
+  };
+  std::map<std::tuple<const llvm::Function *, Cell, uint64_t>, bool>
+      UnwindPreservation;
+  LocalUnwindPreserves = [&](const llvm::Function &Owner, const Cell &Slot,
+                             uint64_t Bytes) {
+    const auto &Closure = UnwindClosure(Owner);
+    if (!Closure)
+      return SEHCallbacksPreserve(Slot, Bytes);
+    const auto [Result, New] =
+        UnwindPreservation.emplace(std::make_tuple(&Owner, Slot, Bytes), false);
+    if (!New)
+      return Result->second;
+    if (!ClosurePreserves(*Closure, Slot, Bytes))
+      return false;
+    Result->second = true;
+    return true;
+  };
+  // A termination callback runs only at its IR invocations: a parent call and
+  // its termination funclet's call; the native table names the funclet, never
+  // the callback. A parent cell the callback does not own holds at its entry
+  // what it held before that call. A funclet that a local unwind can also
+  // run is entered outside its CFG, so its calls stay unmodeled here.
+  auto CallbackEntries =
+      [&](const llvm::BasicBlock &Entry, const Cell &Slot,
+          llvm::SmallVectorImpl<std::pair<const llvm::BasicBlock *,
+                                          const llvm::Instruction *>> &Sites) {
+        const auto *Callback = Entry.getParent();
+        const auto *Root = llvm::dyn_cast<llvm::AllocaInst>(Slot.Root);
+        if (!SEH || Cxx || !Root || Root->getFunction() != &Parent ||
+            Callback == &Parent || !llvm::is_contained(Callbacks, Callback) ||
+            &Callback->getEntryBlock() != &Entry)
+          return false;
+        for (const auto *User : Callback->users()) {
+          if (++Work > limits::kMaxRegistrationEHStateWork) {
+            Exhausted = true;
+            return false;
+          }
+          if (RetainsOnly(*User))
+            continue;
+          const auto *Site = llvm::dyn_cast<llvm::CallBase>(User);
+          if (!Site || Site->getCalledOperand() != Callback ||
+              Site->getFunction() != &Parent)
+            return false;
+          const auto *Block = Site->getParent();
+          const auto *First = &*Block->getFirstNonPHIIt();
+          if (const auto *Pad = llvm::dyn_cast<llvm::CleanupPadInst>(First)) {
+            const auto *Return =
+                llvm::dyn_cast<llvm::CleanupReturnInst>(Block->getTerminator());
+            if (!Return || Return->getCleanupPad() != Pad ||
+                !llvm::isa<llvm::CallInst>(Site) ||
+                (LocalUnwinds && !LocalUnwinds->Calls.empty()))
+              return false;
+          } else if (First->isEHPad())
+            return false;
+          Sites.emplace_back(Block, Site->getPrevNode());
+        }
+        return true;
+      };
+  AddressOwner.setEntryProjection(CallbackEntries);
   auto LiveAt = [&](const Cell &Where, const llvm::Instruction &Access) {
     const auto *Root = llvm::dyn_cast<llvm::AllocaInst>(Where.Root);
     return !Root || AddressOwner.isAliveAt(*Root, Access);

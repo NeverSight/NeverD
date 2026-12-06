@@ -67,8 +67,18 @@ analysisRegistrationSelection(const BinaryImage &Image,
     std::set<const ExceptionFunction *> Seen;
     for (va_t Entry : Options.OnlyFunctionEntries)
       if (const auto *Owner = Image.ExceptionMetadata.findFunction(Entry);
-          Owner && Owner->CodeRange.Begin == Entry && Seen.insert(Owner).second)
+          Owner && Owner->CodeRange.Begin == Entry &&
+          Seen.insert(Owner).second) {
         Add(*Owner);
+        // Only a machine-faithful source lift natively lowers a scope table;
+        // display keeps its analysis view (frames, registers and traps would
+        // otherwise replace its structured C).
+        size_t Work = 0;
+        if (Options.LiftMode && Owner->Registration && !Owner->Cxx &&
+            !Owner->Registration->Scopes.empty() &&
+            coff_loader::getCheckedX86SEHScopeTableBytes(Image, *Owner, Work))
+          Result.SelectedSEHScopes.insert(Entry);
+      }
   }
   return Result;
 }

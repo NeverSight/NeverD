@@ -56,6 +56,14 @@ public:
   /// This hook does not replace the consumer's complete alias/use closure.
   using MemoryProjection = llvm::function_ref<bool(const llvm::Instruction &,
                                                    const Cell &, uint64_t)>;
+  /// Continuations of a walk that reaches an entry block without a
+  /// definition: each pair names a block and the last instruction to scan
+  /// (null scans none). Only authenticated invocations of a callback that
+  /// does not own the cell qualify; false rejects the entry.
+  using EntryProjection = llvm::function_ref<bool(
+      const llvm::BasicBlock &, const Cell &,
+      llvm::SmallVectorImpl<
+          std::pair<const llvm::BasicBlock *, const llvm::Instruction *>> &)>;
 
   /// Hooks project only separately authenticated runtime roots, resumption
   /// edges and effects. They must outlive this query; the queried IR must stay
@@ -71,6 +79,9 @@ public:
                size_t &Work, bool &Exhausted, LoadProjection ProjectLoad,
                EdgeProjection Predecessors, ObjectBounds Bounds,
                MemoryProjection PreservesMemory);
+
+  /// Install the entry continuation; it must outlive this query.
+  void setEntryProjection(EntryProjection Entries) { this->Entries = Entries; }
 
   std::optional<Cell> locate(const llvm::Value *Value, unsigned Depth = 0);
   bool hasPE32Layout() const;
@@ -119,6 +130,7 @@ private:
   EdgeProjection Predecessors;
   ObjectBounds Bounds;
   MemoryProjection PreservesMemory;
+  EntryProjection Entries;
   std::map<const llvm::Value *, std::optional<Cell>> Located;
   std::map<std::pair<const llvm::AllocaInst *, const llvm::Instruction *>, bool>
       Alive;
