@@ -216,16 +216,22 @@ TEST(RustEH, ClassifiesPanicSitesByWhatTheCheckIs) {
   struct Case {
     const char *Symbol;
     RustPanicKind Kind;
+    const char *TargetName;
   } const Cases[] = {
-      {"_ZN4core9panicking5panic17h0123456789abcdefE", RustPanicKind::Explicit},
+      {"_ZN4core9panicking5panic17h0123456789abcdefE", RustPanicKind::Explicit,
+       "core::panicking::panic"},
       {"_ZN4core9panicking18panic_bounds_check17h0123456789abcdefE",
-       RustPanicKind::BoundsCheck},
+       RustPanicKind::BoundsCheck, "core::panicking::panic_bounds_check"},
       {"_ZN4core9panicking11panic_const23panic_const_div_by_zero17h012345678"
        "9abcdefE",
-       RustPanicKind::Arithmetic},
+       RustPanicKind::Arithmetic,
+       "core::panicking::panic_const::panic_const_div_by_zero"},
       {"_ZN4core9panicking19panic_cannot_unwind17h0123456789abcdefE",
-       RustPanicKind::NoUnwind},
-      {"_Unwind_Resume", RustPanicKind::Resume},
+       RustPanicKind::NoUnwind, "core::panicking::panic_cannot_unwind"},
+      {"_Unwind_Resume", RustPanicKind::Resume, "_Unwind_Resume"},
+      // Only the raw spelling matches here. Keep the readable path.
+      {"_ZN10rust_panic3foo17h0123456789abcdefE", RustPanicKind::Explicit,
+       "rust_panic::foo"},
   };
 
   for (const Case &C : Cases) {
@@ -242,6 +248,7 @@ TEST(RustEH, ClassifiesPanicSitesByWhatTheCheckIs) {
     EXPECT_EQ(F.Rust->Panics[0].Kind, C.Kind) << C.Symbol;
     EXPECT_EQ(F.Rust->Panics[0].CallVA, FuncVA) << C.Symbol;
     EXPECT_EQ(F.Rust->Panics[0].TargetVA, PanicVA) << C.Symbol;
+    EXPECT_EQ(F.Rust->Panics[0].TargetName, C.TargetName) << C.Symbol;
   }
 }
 
