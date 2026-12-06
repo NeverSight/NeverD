@@ -13497,6 +13497,9 @@ partial address clobbers and exhausted shared evidence. Both C routes, including
 optimized and unoptimized LLVMC, execute every byte selector and four table-select
 inputs at O0/O2 with undefined-behavior traps against the fixture formula.
 The existing deep selector-copy refusals remain covered independently.
+`TwoTableSelectorClaimsOnlyItsOwnLoad` follows a two-table dispatch with an
+ordinary switch in one function, once with the table LOAD as the jump's memory
+operand and once through a register; the later switch keeps its own cases.
 
 `ResolverCountLane.*` checks that scalar POPCOUNT/LZCOUNT results and their
 zero-extended low bytes identify the same value on x86, x64 and AArch64 LowIR.

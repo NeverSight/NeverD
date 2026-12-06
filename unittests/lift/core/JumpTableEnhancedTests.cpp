@@ -6897,6 +6897,26 @@ TEST_F(JTE_X86_64, TwoTableSelectorUsesExactCompositeOccurrences) {
   EXPECT_NE(HighBody.find("case 32:"), std::string::npos) << HighBody;
 }
 
+// An earlier two-table dispatch claims only the LOAD that feeds its own jump:
+// the later switch of the same function dispatches on its own index, both
+// when that LOAD is the jump's memory operand and when a register carries it.
+TEST_F(JTE_X86_64, TwoTableSelectorClaimsOnlyItsOwnLoad) {
+  auto High = liftToHighIR(selectorOccurrenceX64Obj());
+  ASSERT_EQ(High.exitCode, 0) << High.err;
+  for (const char *Name : {"jt_selector_twotable_then_switch",
+                           "jt_selector_twotable_register_then_switch"}) {
+    SCOPED_TRACE(Name);
+    const std::string Body = lowFunctionBody(High.out, Name);
+    ASSERT_FALSE(Body.empty()) << High.out;
+    // The merged selector's cases are byte offsets of both tables.
+    EXPECT_NE(Body.find("case 32:"), std::string::npos) << Body;
+    // The later switch's cases are its own index values.
+    EXPECT_NE(Body.find("case 1:"), std::string::npos) << Body;
+    EXPECT_NE(Body.find("case 3:"), std::string::npos) << Body;
+    EXPECT_EQ(Body.find("goto 0xFFFFFFFFFFFFFFFF"), std::string::npos) << Body;
+  }
+}
+
 TEST_F(JTE_X86_64, TwoTableSelectorSharesCandidateGraphBudget) {
   auto ImageOrErr = neverd::loadBinary(selectorOccurrenceX64Obj());
   ASSERT_TRUE(static_cast<bool>(ImageOrErr))

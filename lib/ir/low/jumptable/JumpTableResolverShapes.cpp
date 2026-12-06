@@ -584,6 +584,40 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
     return {};
   };
 
+  // On x86 a LowIR temporary lives in its own instruction. A load into one
+  // that only that instruction's INDIR_BR reads is another jump's table load:
+  // its value reaches no other branch.
+  auto feedsOnlyItsOwnJump = [&](const LowOp &Load) {
+    if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
+        !Load.Output.isTemp() || !consumeWork(orderedLookupWork(Insns.size())))
+      return false;
+    const auto It = Insns.find(Load.Addr);
+    if (It == Insns.end())
+      return false;
+    const NdVar &Out = Load.Output;
+    bool AfterLoad = false;
+    bool Jumps = false;
+    for (const LowOp &Op : It->second.Ops) {
+      if (!consumeWork())
+        return false;
+      if (!AfterLoad) {
+        AfterLoad = Op.Seq == Load.Seq;
+        continue;
+      }
+      for (unsigned In = 0; In < Op.NumInputs; ++In) {
+        const NdVar &Value = Op.Inputs[In];
+        if (Value.Space != Out.Space || Value.Offset >= Out.Offset + Out.Size ||
+            Out.Offset >= Value.Offset + Value.Size)
+          continue;
+        if (Op.Opcode != NdOp::INDIR_BR || In != 0 ||
+            Value.Offset != Out.Offset || Value.Size != Out.Size)
+          return false;
+        Jumps = true;
+      }
+    }
+    return Jumps;
+  };
+
   for (int I = static_cast<int>(Ops.size()) - 1; I >= 0; --I) {
     if (!consumeWork())
       return false;
@@ -796,6 +830,42 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
         return false;
       if (!*HasLoPrefix || !*HasHiPrefix)
         continue;
+
+      // Claim only this dispatch's load. A load whose value never reaches
+      // this branch belongs to another dispatch, and its claim would keep
+      // every other resolver from this one.
+      const JumpTableValueOccurrence LoadAt{L.Output, L.Addr, L.Seq,
+                                            /*DefinedAtPoint=*/true};
+      if (L.Addr != Rec.Addr) {
+        if (feedsOnlyItsOwnJump(L))
+          continue;
+        if (!Complete)
+          return false;
+        // Provisional edges reach the target proof of an absolute table only
+        // for i386 ELF 4-byte entries. Elsewhere the proof below is the one
+        // the claimed candidate meets, in both of its modes.
+        if (W != 4 || Img.Arch != Arch::X86 || !Img.isELF()) {
+          JumpTableInfo Probe;
+          Probe.setBaseAddr(Lo);
+          Probe.EntrySize = W;
+          Probe.TargetLoads.push_back(LoadAt);
+          bool PlainComplete = false;
+          bool RootedComplete = false;
+          const bool Plain = branchTargetDependsOnTableLoad(
+              Rec, Probe, CandidateEvidenceBudget, &PlainComplete);
+          const bool Rooted =
+              !(Plain && PlainComplete) &&
+              branchTargetDependsOnTableLoad(
+                  Rec, Probe, CandidateEvidenceBudget, &RootedComplete,
+                  /*UseDefinedAlternativesAsRoots=*/true);
+          if (*CandidateEvidenceBudget == 0) {
+            Complete = false;
+            return false;
+          }
+          if (PlainComplete && RootedComplete && !Plain && !Rooted)
+            continue;
+        }
+      }
 
       // A SELECT/blend of two relocation-backed table bases is a
       // distinguishing composite shape.  From this point onward, failure of
@@ -1114,8 +1184,7 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
       JumpTableValueOccurrence IndexOccurrence{ExactIndex, IndexUseAddr,
                                                IndexUseSeq,
                                                /*DefinedAtPoint=*/false};
-      JumpTableValueOccurrence LoadOccurrence{L.Output, L.Addr, L.Seq,
-                                              /*DefinedAtPoint=*/true};
+      const JumpTableValueOccurrence &LoadOccurrence = LoadAt;
       // Construct every retained vector only after its allocation, element, and
       // future cleanup work is reserved.  Result remains local until all
       // occurrence checks succeed, so no partial JumpTableInfo escapes.

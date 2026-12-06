@@ -773,13 +773,18 @@ typed call argument printed.
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
 - **Selected PE32 C++ native attempt (`769dbc3693`).** In display a selected
-  C++ try function builds once with native proofs before its analysis build:
-  0.15 to 6.6 ms against 0.05 to 0.33 ms, and all 46 corpus attempts fail
-  because the registration state solve stays incomplete (a masked
-  variable-index frame write such as `and eax, 0x3f` then
-  `mov byte ptr [ebp+eax-0x5c], 5`, unproven catch callback states, an
-  inexact incoming caller frame). Decision: run the attempt only in a
-  machine-faithful lift, as the SEH attempt does, or extend the solver.
+  C++ try function builds once with native proofs before its analysis build.
+  Display needs it: `scripts/check_windows_registration_nested_try.py`
+  validates `neverd decompile --func` output of the object-rewrite fixtures,
+  which accept only through it. All 46 corpus attempts fail because the
+  registration state solve stays incomplete (a masked variable-index frame
+  write such as `and eax, 0x3f` then `mov byte ptr [ebp+eax-0x5c], 5`,
+  unproven catch callback states, an inexact incoming caller frame).
+  `0b35b0f002` cut their total from 98 to 71 ms (slowest 6.6 to 3.8 ms,
+  against 0.6 ms for the analysis build) by sharing leaf callee graphs.
+  What is left is the first callee builds, the solve itself and its rerun
+  after the C++ continuation closure. The remaining lever is a solver that
+  proves these functions.
 - **Restricted source LLVM route.** `neverd_session_restrict_function` and
   then `neverd_decompile_all` with the LLVM route lowers selected SEH
   functions natively (`b7561ac94a`). Of the 722 corpus SEH functions, 78
@@ -788,17 +793,12 @@ typed call argument printed.
   `llvm.seh.scope.end`, and 57 turn from structured C into machine-level C.
   CLI, GUI and HighC routes are unchanged. Decision: keep the analysis view
   for C output of that route, or teach LLVMC the scope markers.
-- **Two-table claims poison later dispatches.** `tryTwoTableSelect` claims
-  the composite shape for the first SELECT or blend table load it meets
-  scanning the whole prefix backward. Confirmed with clang -O2 on an x86-64
-  PIE: a function that first runs `goto *(flag ? A : B)[i & 7]` over two
-  eight-label tables and then an eight-case switch keeps the switch
-  unresolved ("indirect targets not proved"), while the same switch without
-  the computed goto resolves. At the switch the scan recovers the computed
-  goto's two tables from its load; authentication refuses them, and the
-  claim keeps the generic resolvers out. A fix should admit only a load
-  whose value reaches the dispatch; the O0 two-table round trips must still
-  pass.
+- **Two-table claims on i386 ELF.** `tryTwoTableSelect` claims only a load
+  that can feed its dispatch. An i386 ELF candidate with 4-byte entries,
+  whose target proof may use
+  provisional edges, still keeps the claim unless its load is another jump's
+  memory operand: there an earlier register-carried two-table dispatch can
+  still keep a later switch from the generic resolvers.
 - **The O0 Capstone decoder.** It reaches its MedIR refusal (CALL return-slot
   observation budget) in about five minutes. Two thirds of that is prefix
   revalidation and a sixth `rebuildBlocks`. About 2,500 of its 2,900 jumps

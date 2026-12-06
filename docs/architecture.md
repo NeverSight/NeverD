@@ -12726,6 +12726,16 @@ backward scan's, including the copy's growth charges. `build()` releases the
 copy. Other prefix queries build their index once they have visited as many
 operations as the prefix holds (`ResolverExactDefinitions`), so a giant
 function no longer rescans its prefix for every load.
+The recognizer claims the composite shape only for a load that can feed this
+dispatch: the flattened prefix holds every earlier dispatch too, and a claim
+keeps all other resolvers from this branch. On x86 a LowIR temporary lives in
+its own instruction, so a load that only another jump instruction's INDIR_BR
+reads is that jump's own load and is skipped. Another candidate is skipped
+when the target proof the claimed candidate would meet shows, completely and
+in both its plain and rooted modes, that the load never reaches this branch.
+Provisional edges can reach that proof for an absolute table only with i386
+ELF 4-byte entries; such a candidate keeps its claim unless it is another
+jump's own load.
 
 An AArch64 load that scales a register index is kept as one original
 instruction, not a load of a sum. The two-table recognizer takes that form
