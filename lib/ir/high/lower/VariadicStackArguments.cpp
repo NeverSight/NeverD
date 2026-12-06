@@ -14,6 +14,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
+#include "neverd/support/Parallel.h"
 
 #include <algorithm>
 #include <functional>
@@ -394,26 +395,45 @@ void sizeVariadicOverflowFromStores(std::vector<MedFunc> &Funcs, Arch TheArch,
       Callees[F.Entry] = &F;
   if (Callees.empty() || TRI.PointerSize <= 0)
     return;
-  std::map<va_t, int> Widest;
+  // What each caller's calls store, read from the caller alone on the
+  // workers; the widest per callee is the same in any order of merging.
+  std::vector<std::map<va_t, int>> StoredByCaller(Funcs.size());
+  std::vector<uint64_t> Weights;
+  Weights.reserve(Funcs.size());
   for (const MedFunc &Caller : Funcs) {
-    std::optional<detail::HighEntryStackOffsets> Offsets;
+    uint64_t Weight = 1;
     for (const MedBlock &Block : Caller.Blocks)
-      for (size_t I = 0; I < Block.Ops.size(); ++I) {
-        const MedOp &Call = Block.Ops[I];
-        if (Call.Opcode != NdOp::CALL || !Call.NumInputs ||
-            !Call.Inputs[0].isConst() ||
-            !Callees.count(Call.Inputs[0].ConstVal))
-          continue;
-        if (!Offsets)
-          Offsets.emplace(Caller, TheArch);
-        const int Stored =
-            static_cast<int>(detail::storedStackArguments(
-                                 Caller, Block, I, TheArch, Format, *Offsets)
-                                 .size());
-        int &Count = Widest[Call.Inputs[0].ConstVal];
-        Count = std::max(Count, Stored);
-      }
+      Weight += Block.Ops.size();
+    Weights.push_back(Weight);
   }
+  parallelForEachWeighted(Weights, [&](auto Claim, size_t Total) {
+    for (size_t C; (C = Claim()) < Total;) {
+      const MedFunc &Caller = Funcs[C];
+      std::optional<detail::HighEntryStackOffsets> Offsets;
+      for (const MedBlock &Block : Caller.Blocks)
+        for (size_t I = 0; I < Block.Ops.size(); ++I) {
+          const MedOp &Call = Block.Ops[I];
+          if (Call.Opcode != NdOp::CALL || !Call.NumInputs ||
+              !Call.Inputs[0].isConst() ||
+              !Callees.count(Call.Inputs[0].ConstVal))
+            continue;
+          if (!Offsets)
+            Offsets.emplace(Caller, TheArch);
+          const int Stored =
+              static_cast<int>(detail::storedStackArguments(
+                                   Caller, Block, I, TheArch, Format, *Offsets)
+                                   .size());
+          int &Count = StoredByCaller[C][Call.Inputs[0].ConstVal];
+          Count = std::max(Count, Stored);
+        }
+    }
+  });
+  std::map<va_t, int> Widest;
+  for (const std::map<va_t, int> &Stored : StoredByCaller)
+    for (const auto &[Entry, Count] : Stored) {
+      int &Most = Widest[Entry];
+      Most = std::max(Most, Count);
+    }
   // One trailing stack parameter per overflow argument, as
   // finalizeVariadicCallees adds them: the va_arg walk reads memory, so only
   // their position after the register parameters and their width matter.

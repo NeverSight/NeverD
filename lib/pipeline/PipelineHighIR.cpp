@@ -840,9 +840,20 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     sizeVariadicOverflowFromStores(Result.MedFuncs, Img.Arch, Img.abiFormat());
   }
   // With the parameters known, a register that is none and arrives unset
-  // where a branch rules its uses out sets nothing those uses see.
-  for (MedFunc &MF : Result.MedFuncs)
-    foldGuardedUndefinedArms(MF, Img.Arch);
+  // where a branch rules its uses out sets nothing those uses see. Each
+  // function's arms come from its own body alone.
+  std::vector<uint64_t> ArmWeights;
+  ArmWeights.reserve(Result.MedFuncs.size());
+  for (const MedFunc &MF : Result.MedFuncs) {
+    uint64_t Weight = 1;
+    for (const MedBlock &Block : MF.Blocks)
+      Weight += Block.Ops.size();
+    ArmWeights.push_back(Weight);
+  }
+  parallelForEachWeighted(ArmWeights, [&](auto Claim, size_t Count) {
+    for (size_t I; (I = Claim()) < Count;)
+      foldGuardedUndefinedArms(Result.MedFuncs[I], Img.Arch);
+  });
   // A tail call that forwards a multi-register return (`return g(x);`, an
   // import's stub) returns every register its callee returns, as in lift
   // mode; without the remodel the RETURN finds the trailing registers only
