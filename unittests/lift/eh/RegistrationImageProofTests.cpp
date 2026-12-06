@@ -720,4 +720,48 @@ TEST(RegistrationImageProof, TrivialCatchDestructionPreservesPrivateSpills) {
     EXPECT_EQ(Failed, Mutation != 0) << llvm::toString(std::move(Error));
   }
 }
+
+TEST(RegistrationImageProof, CatchAllReturnKeepsOnlyTheSavedParentFrameCell) {
+  // LLVM's realigned x86 frame saves entry EBP before the try and reloads it
+  // at the catch continuation. A catch-all handler has no destruction proof,
+  // so only that exact administration cell survives its catchret.
+  for (unsigned Mutation = 0; Mutation != 7; ++Mutation) {
+    SCOPED_TRACE(Mutation);
+    CatchImageFixture F;
+    F.B.SetInsertPoint(F.Throw);
+    auto *Slot = F.B.CreateGEP(F.B.getInt8Ty(), F.Frame, F.B.getInt32(16));
+    auto *Entry = F.B.CreateGEP(F.B.getInt8Ty(), F.Frame, F.B.getInt32(32));
+    F.B.CreateStore(F.B.getInt32(7), Entry);
+    F.B.CreateStore(F.B.CreatePtrToInt(Entry, F.B.getInt32Ty()), Slot);
+    F.B.SetInsertPoint(F.Return);
+    if (Mutation == 4)
+      F.B.CreateStore(F.B.getInt32(0), Slot);
+    if (Mutation == 5)
+      F.B.CreateStore(F.B.getInt8(0), Slot);
+    F.B.SetInsertPoint(F.Return->getSuccessor()->getTerminator());
+    llvm::Value *Reloaded =
+        Mutation == 6 ? F.B.CreateTrunc(F.B.CreateLoad(F.B.getInt64Ty(), Slot),
+                                        F.B.getInt32Ty())
+                      : F.B.CreateLoad(F.B.getInt32Ty(), Slot);
+    F.B.CreateLoad(F.B.getInt32Ty(),
+                   F.B.CreateIntToPtr(Reloaded, F.B.getPtrTy()))
+        ->setVolatile(true);
+    ASSERT_FALSE(llvm::verifyModule(F.Module, &llvm::errs()));
+    BinaryImage Image;
+    coff_registration::RegistrationCxxFrameContract Contract;
+    Contract.Image = &Image;
+    auto &Catch = Contract.Catches.emplace_back();
+    Catch.Catch = F.Pad;
+    Catch.CallbackBlocks.insert(F.Pad->getParent());
+    Contract.ImageWrites[F.Throw] = {};
+    if (Mutation != 1)
+      Contract.SavedParentFrameOffset = Mutation == 2 ? 20 : 16;
+    if (Mutation != 3)
+      Contract.CatchReturns.insert(F.Return);
+    auto Error = coff_registration::validateFramePrivacy(
+        *F.Function, {}, F.Frame, {}, {}, {}, {}, 0, {}, &Contract);
+    const bool Failed = bool(Error);
+    EXPECT_EQ(Failed, Mutation != 0) << llvm::toString(std::move(Error));
+  }
+}
 } // namespace

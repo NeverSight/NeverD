@@ -10195,6 +10195,12 @@ the shared frame proof retain other private parent-frame spills across the
 catch return. Copies, explicit callback writes and image effects remain
 independently checked; a catch-all or an unproved destructor grants no such
 preservation.
+LLVM's realigned frame keeps entry EBP in its own administration cell beside
+the registration record, and the catch continuation reloads the frame pointer
+from it. Source registration analysis rejects any write to that cell after
+installation and checks it still holds entry EBP when a catch returns, so the
+frame proof keeps exactly that 4-byte cell across every checked catch return,
+a catch-all included.
 CFG construction closes those targets against function and instruction
 ownership and replays the analysis; it does not turn them into independent
 ordinary entries or insert a fabricated IP-to-state map into FuncInfo.

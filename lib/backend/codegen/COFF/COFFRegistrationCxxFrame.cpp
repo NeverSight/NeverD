@@ -44,6 +44,10 @@ llvm::Error validateCOFFRegistrationCxxIR(const llvm::Function &Function,
   }
   Contract.SavedStackOffset = int64_t(Proof->Frame.Establisher) +
                               *Source.Registration->RegistrationOffset - 4;
+  if (const auto &Realigned = Source.Registration->RealignedFrame;
+      Realigned && Realigned->hasSavedParentFrame())
+    Contract.SavedParentFrameOffset =
+        int64_t(Proof->Frame.Establisher) + Realigned->SavedParentFrameOffset;
   auto Ranges = coff_loader::getCheckedX86CxxMetadataRanges(Image, Source);
   auto Runtime = coff_loader::getCheckedX86CxxPersonalityABI(Image, Source);
   if (!Ranges || !Runtime)

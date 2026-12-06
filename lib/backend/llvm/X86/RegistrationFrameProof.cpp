@@ -283,9 +283,17 @@ llvm::Error validateFramePrivacy(
         // A fresh source ThrowInfo proof may separately exclude every
         // destruction callback for this type. Ordinary callback stores and
         // calls are still visited at their actual reaching occurrences.
-        return Found->second->TrivialDestruction ||
-               (Restore && Cxx->SavedStackRestores.count(Restore) &&
-                Slot.Offset == Cxx->SavedStackOffset && Bytes == 4);
+        if (Found->second->TrivialDestruction ||
+            (Restore && Cxx->SavedStackRestores.count(Restore) &&
+             Slot.Offset == Cxx->SavedStackOffset && Bytes == 4))
+          return true;
+        // A realigned continuation reloads entry EBP from this exact
+        // administration cell. Like the registration record, it belongs to
+        // the runtime protocol, not to an exception object; source analysis
+        // rejects later writes to it. Every other cell still needs the
+        // destruction proof above, even when its type is unknown.
+        return Cxx->SavedParentFrameOffset &&
+               Slot.Offset == *Cxx->SavedParentFrameOffset && Bytes == 4;
       }
       // The checked x86 SEH personality lowers this return to a branch.
       // Do not extend that property to C++ exception-object destruction or
