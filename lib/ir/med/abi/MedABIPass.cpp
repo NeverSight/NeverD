@@ -1140,6 +1140,9 @@ void recoverCallAbi(
       SummaryKeysRead->push_back(Key);
   };
   noteRead(Func.Entry);
+  // A function that only passes the arguments it is entered with on through
+  // its one call, an indirect one, passes all it takes (forwardsIndirectly).
+  const bool ForwardsIndirectly = Img && forwardsIndirectly(Func, *Img);
 
   const auto &TRI = getTargetRegInfo(TheArch);
   const AbiSpillContext SpillContext{Func, TRI, FrameLocalLeafCallees};
@@ -1791,9 +1794,14 @@ void recoverCallAbi(
         if (AIt != CalleeRegArity->end())
           CalleeRegArgs = AIt->second;
       }
-      // A variable this image's routine starts at passes that routine's.
-      const va_t VariableEntry =
-          VariableCallee ? VariableCallee->LocalEntry : InvalidVA;
+      // A variable this image's routine starts at passes that routine's.  The
+      // call of a function that only forwards the arguments it is entered
+      // with passes the function's own, which its read summary gives it
+      // (forwarderEntryReads).
+      const va_t VariableEntry = VariableCallee ? VariableCallee->LocalEntry
+                                 : ForwardsIndirectly && CI.IsIndirect
+                                     ? Func.Entry
+                                     : InvalidVA;
       if (VariableEntry != InvalidVA)
         noteRead(VariableEntry);
       if (VariableEntry != InvalidVA && CalleeRegArity)

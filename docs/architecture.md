@@ -6917,7 +6917,31 @@ they are its own entry reads, which its callers bind (`CertainReads` in
 `solveCallRegisterEffects`). `sqlite3DbMallocSize` reads both its arguments
 before it jumps to the allocator's size routine; the function that adds what
 it returns to a counter only hands it both, and a tail jump to that function
-passed the second as an unknown value. An unknown jump that
+passed the second as an unknown value. A System V function whose one call is
+such a jump, through a pointer it loads from an argument register, and that
+writes no argument register passes its callers' arguments on to the routine
+it loads (`LocalRegisterEffect::ForwardsArguments`): sqlite's
+`sqlite3OsRead` is `mov rax,[rdi]; jmp [rax+0x10]`, `sqlite3PagerGet` is
+`jmp [rdi+0x110]`, and `sqlite3OsDelete` jumps only where the pointer it
+loads is set. Its entry reads are what its callers set, which the solve
+takes as a prototype's (`forwarderEntryReads`): the most leading argument
+registers any call sets on every way into it, where a register holding the
+value the caller was entered with counts if the caller reads that value
+itself. Where a call shows the routine of fixed arity by AL
+(`RegisterStep::RunTimeVectorCount`), the first register some way into any
+of its calls leaves holding what an earlier call left there ends them; calls
+of a variadic routine pass different registers. The solve then gives the
+functions that pass their own arguments on to it those reads too, their
+callers bind them, the parameters of each follow its reads
+(`detectRegisterParams`), and call recovery passes the forwarder's all
+through its jump (`forwardsIndirectly`). With the one register each reads,
+its callers passed one: a caller that hands `sqlite3PagerGet` the address
+of its page pointer read that pointer as a local nothing assigns, and
+`btreeGetPage` dropped the flags its callers set. A register a caller sets
+for its own use counts as set: every call of `sqlite3OsSleep`, which takes
+two, loads RDX for a conditional move into ESI, so it takes three. A
+forwarder no call of the run reaches, as one decompiled alone without the
+image's summaries, keeps what it reads. An unknown jump that
 follows a load of the stack pointer from memory in its block resumes state
 saved elsewhere, on that state's stack (`RegisterStep::ResumesContext`,
 `loadsStackPointerBefore`): it reads no register as the routine was entered

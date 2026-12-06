@@ -27,6 +27,8 @@
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/low/CallRegisterBody.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -137,6 +139,11 @@ struct RegisterStep {
   /// (LocalRegisterEffect::SavesVectorArguments) reads the low double of
   /// each of that many as an argument.
   int8_t VectorCount = -1;
+  /// Some way into this direct call leaves in AL a value no compiler knew
+  /// (LowByteConstantsAtCalls::holdsRunTimeValue): a System V call of a
+  /// variadic routine loads its vector count there, so the callee takes a
+  /// fixed number of arguments.
+  bool RunTimeVectorCount = false;
   /// Control leaves for code that no summary describes: an import tail
   /// call or an indirect tail jump.
   bool UnknownTailCall = false;
@@ -242,6 +249,13 @@ struct LocalRegisterEffect {
   /// state (RegisterStep::ResumesContext): what it writes is unknown, what
   /// it reads at its entry is not.
   bool OnlyResumesContext = false;
+  /// The function only passes the integer arguments it is entered with on to
+  /// a routine it loads through one of them: it writes no argument register
+  /// of its convention, and its one call is an indirect tail jump whose
+  /// target comes from an argument register through loads, constant offsets
+  /// and copies (sqlite's `sqlite3OsRead`, `mov rax,[rdi]; jmp [rax+0x10]`).
+  /// What that routine reads its callers show (forwarderEntryReads).
+  bool ForwardsArguments = false;
   /// Independent entries, exceptional edges or malformed successors are not
   /// represented by the ordinary register-flow graph. They forbid an absence
   /// of observations proof without changing the argument-inference contract.
@@ -381,6 +395,23 @@ CallRegisterSummaries solveCallRegisterEffects(
 /// Each function's local effect, by entry, where another owner keeps it (as
 /// a cache of callee effects does).
 using LocalRegisterEffectRefs = std::map<va_t, const LocalRegisterEffect *>;
+
+/// What each function of \p Funcs that forwards its arguments
+/// (LocalRegisterEffect::ForwardsArguments) reads at entry, as the calls of
+/// \p Funcs show it: the integer argument registers \p ArgumentRegisters
+/// names, in order, up to the most leading ones any call sets on every way
+/// into it.  A register holding the value the caller was entered with counts
+/// as set where the caller reads that value itself, as its parameter.  Where
+/// some call shows the routine of fixed arity
+/// (RegisterStep::RunTimeVectorCount), the first register some way into any
+/// of its calls leaves holding only what an earlier call left there (one of
+/// \p VolatileFamilies, which a call clobbers) ends them: calls of a
+/// variadic routine pass different registers.  A forwarder no call of
+/// \p Funcs reaches is left out.
+std::map<va_t, GPRReadWidths>
+forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
+                    llvm::ArrayRef<uint64_t> ArgumentRegisters,
+                    GPRFamilyMask VolatileFamilies);
 
 /// Prove unobserved incoming GPR families from the same register-flow bodies.
 /// Opaque effects, partial writes and exhausted work retain the input. Argument

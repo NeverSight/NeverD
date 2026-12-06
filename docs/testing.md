@@ -10013,6 +10013,23 @@ memory and leaves RSI a leftover on one of its ways, the other call, which
 sets RDI, RSI and RDX on its only way, passes RDI alone too; a second import
 whose calls both load zero into AL keeps the three arguments of its wider
 call.
+`SysVCallContract.AForwarderThroughItsArgumentTakesWhatItsCallersPass`
+runs a routine that loads a pointer through RDI and jumps through it
+(`mov rax,[rdi]; jmp [rax+0x10]`) with four callers: one sets four argument
+registers and passes the address of a local it reads back, one sets four
+after an import's call leaves R8 and R9 leftovers, one sets five, and one
+loads RDI and jumps to the routine with what it was entered with. The
+routine takes four and its call passes them on, every caller passes four,
+and the jumping caller takes four. A routine of the same shape that sets
+ESI before its jump keeps the one argument it reads; one whose callers
+each load zero into AL, as calls of a variadic routine do, takes the five
+the wider call sets, past the other's leftover; one that jumps only
+where the pointer it loads is set takes the three its caller sets; a
+function that calls the first routine and returns, and one that calls that
+function with the four it was entered with, each take four and pass no
+unknown value, though the read summary of the first counted only RDI; and a
+routine whose caller passes it the ESI it reads itself between two it sets
+takes three.
 `SysVCallContract.AFunctionDebugInformationPlacesOutsideTheCodeIsNone`
 runs a whole image whose debug information lists a function at address zero
 beside one in its code: the run takes the second and no entry at zero.

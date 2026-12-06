@@ -2198,6 +2198,66 @@ localRegisterEffect(const BinaryImage &Img, CallRegisterBodyView F,
 }
 
 namespace {
+/// Whether the target of the indirect jump at op \p Jump of block
+/// \p BlockIndex comes from one of the registers \p Arguments names through
+/// loads, constant offsets and copies, in that block or the blocks that alone
+/// lead to it.  The function writes none of those registers, so a read of
+/// one is of the value the function was entered with.
+bool jumpTargetFromArgument(const BinaryImage &Img, CallRegisterBodyView F,
+                            const std::map<int, size_t> &IndexOfId,
+                            size_t BlockIndex, size_t Jump,
+                            GPRFamilyMask Arguments) {
+  NdVar Value = F.Blocks[BlockIndex].Ops[Jump].Inputs[0];
+  size_t Index = BlockIndex, End = Jump;
+  std::set<size_t> Seen{Index};
+  const auto Overlaps = [](const NdVar &Out, const NdVar &V) {
+    return Out.Space == V.Space && Out.Size != 0 &&
+           Out.Offset < V.Offset + V.Size && V.Offset < Out.Offset + Out.Size;
+  };
+  while (true) {
+    if (Value.isConst() || Value.Size == 0)
+      return false;
+    if (Value.isReg())
+      if (const std::optional<unsigned> Family =
+              gprFamilyOf(Img.Arch, Value.Offset);
+          Family && ((Arguments >> *Family) & 1))
+        return true;
+    const LowBlock &Block = F.Blocks[Index];
+    std::optional<size_t> Def;
+    for (size_t I = End; I-- > 0;)
+      if (Overlaps(Block.Ops[I].Output, Value)) {
+        Def = I;
+        break;
+      }
+    if (!Def) {
+      if (Block.Preds.size() != 1 || !Block.ExceptionalPreds.empty())
+        return false;
+      const auto Pred = IndexOfId.find(Block.Preds.front());
+      if (Pred == IndexOfId.end() || !Seen.insert(Pred->second).second)
+        return false;
+      Index = Pred->second;
+      End = F.Blocks[Index].Ops.size();
+      continue;
+    }
+    const LowOp &Op = Block.Ops[*Def];
+    // The definition must give the whole value.
+    if (Op.Output.Offset != Value.Offset || Op.Output.Size < Value.Size)
+      return false;
+    End = *Def;
+    if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::COPY) &&
+        Op.NumInputs >= 1)
+      Value = Op.Inputs[0];
+    else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+             Op.Inputs[1].isConst())
+      Value = Op.Inputs[0];
+    else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+             Op.Inputs[0].isConst())
+      Value = Op.Inputs[1];
+    else
+      return false;
+  }
+}
+
 LocalRegisterEffect
 localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
                           const libc::NoReturnTargetIndex *NoReturnTargets,
@@ -2263,6 +2323,9 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
   // Whether the body leaves for code no summary describes by resuming saved
   // state, and whether it leaves so any other way.
   bool Resumes = false, LeavesOtherwise = false;
+  // The indirect tail jumps that leave for code whose reads are unknown, by
+  // block and op.
+  std::vector<std::pair<size_t, size_t>> UnknownTailJumps;
   for (size_t BI = 0; BI < F.Blocks.size(); ++BI) {
     const LowBlock &Block = F.Blocks[BI];
     Effect.BodyUnknown |=
@@ -2502,6 +2565,8 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
           Step.Callee = Op.Inputs[0].Offset;
           Step.TailCallee = true;
           Step.VectorCount = VectorCountAt(Block, I);
+          Step.RunTimeVectorCount =
+              VectorArguments && VectorCounts.holdsRunTimeValue(Block, I);
           Step.Exits = EntersNoReturnFunction && Op.Opcode == NdOp::BRANCH;
         }
         break;
@@ -2527,6 +2592,8 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
           Step.Callee = Callee;
           Step.TailCallee = TailCall;
           Step.VectorCount = VectorCountAt(Block, I);
+          Step.RunTimeVectorCount =
+              VectorArguments && VectorCounts.holdsRunTimeValue(Block, I);
           if (!NoReturnCall)
             Effect.Callees.insert(Callee);
           else if (!EntersNoReturnFunction || Img.userNoReturnAt(Callee) ||
@@ -2538,15 +2605,51 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
       default:
         break;
       }
-      Effect.UnknownEntryReads |=
+      const bool UnknownEntryReads =
           Step.UnknownTailCall && !Step.ResumesContext &&
           Step.ImportCallee == InvalidVA && Step.ArgumentsFrom == InvalidVA;
+      Effect.UnknownEntryReads |= UnknownEntryReads;
+      if (UnknownEntryReads)
+        UnknownTailJumps.emplace_back(BI, I);
       Resumes |= Step.ResumesContext;
       LeavesOtherwise |=
           Step.UnknownCall || (Step.UnknownTailCall && !Step.ResumesContext);
     }
   }
   Effect.OnlyResumesContext = Resumes && !LeavesOtherwise;
+  // A function whose one call is such a jump, through a pointer it loads from
+  // an argument register, and that writes no argument register, passes every
+  // argument it is entered with on to the routine it loads.
+  if (UnknownTailJumps.size() == 1 && Effect.Callees.empty() &&
+      Effect.NoReturnCallees.empty() && !Effect.CallsFixedContract &&
+      !Effect.UnknownObservers) {
+    GPRFamilyMask Arguments = 0;
+    for (const uint64_t Register : getTargetRegInfo(Img.Arch)
+                                       .integerArgumentLayout(Img.abiFormat())
+                                       .Registers)
+      if (const std::optional<unsigned> Family =
+              gprFamilyOf(Img.Arch, Register))
+        Arguments |= GPRFamilyMask(1) << *Family;
+    const bool Passes =
+        Arguments && llvm::all_of(Effect.Blocks, [&](const RegisterBlock &B) {
+          return llvm::all_of(B.Steps, [&](const RegisterStep &Step) {
+            if (Step.Kills & Arguments)
+              return false;
+            for (unsigned Family = 0; Family < kX64VectorFamilyBase; ++Family)
+              if (((Arguments >> Family) & 1) && Step.LowWrites[Family])
+                return false;
+            // No call but the one jump: no other routine, import or
+            // resumed state reads what the function was entered with.
+            return Step.Callee == InvalidVA && !Step.UnknownCall &&
+                   Step.ImportCallee == InvalidVA &&
+                   Step.ArgumentsFrom == InvalidVA && !Step.ResumesContext;
+          });
+        });
+    Effect.ForwardsArguments =
+        Passes && jumpTargetFromArgument(
+                      Img, F, IndexOfId, UnknownTailJumps.front().first,
+                      UnknownTailJumps.front().second, Arguments);
+  }
   summarizeIncomingStackReads(Img, F, IndexOfId, BlockStarts, ArgumentSources,
                               StackProbes, Effect);
   joinPlainSteps(Effect);
@@ -2756,6 +2859,164 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
   return LiveIn.front();
 }
 } // namespace
+
+std::map<va_t, GPRReadWidths>
+forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
+                    llvm::ArrayRef<uint64_t> ArgumentRegisters,
+                    GPRFamilyMask VolatileFamilies) {
+  std::map<va_t, GPRReadWidths> Reads;
+  std::set<va_t> Forwarders;
+  for (const auto &[Entry, Effect] : Funcs)
+    if (Effect->ForwardsArguments && !Effect->Incomplete)
+      Forwarders.insert(Entry);
+  if (Forwarders.empty())
+    return Reads;
+  // The families of the argument registers, in order.
+  llvm::SmallVector<unsigned, 8> Order;
+  for (const uint64_t Register : ArgumentRegisters) {
+    const std::optional<unsigned> Family = gprFamilyOf(TheArch, Register);
+    if (!Family)
+      return Reads;
+    Order.push_back(*Family);
+  }
+  const size_t Slots = Order.size();
+  // What each argument register may hold on the ways to a point: the value
+  // the function was entered with, one it set, or what a call left there.
+  enum : uint8_t { EntryValue = 1, SetValue = 2, CallLeftover = 4 };
+  using State = llvm::SmallVector<uint8_t, 8>;
+  const auto IsCall = [](const RegisterStep &Step) {
+    return Step.Callee != InvalidVA || Step.UnknownCall ||
+           Step.UnknownTailCall || Step.FixedArguments ||
+           Step.ImportCallee != InvalidVA;
+  };
+  // Runs block \p Steps from state \p S, telling \p Visit each step and the
+  // state before it; the state after, or none where the way ends.
+  const auto Run = [&](const std::vector<RegisterStep> &Steps, State S,
+                       auto &&Visit) -> std::optional<State> {
+    for (const RegisterStep &Step : Steps) {
+      Visit(Step, S);
+      if (Step.Exits || Step.TailCallee || Step.UnknownTailCall ||
+          Step.FixedTailCall)
+        return std::nullopt;
+      for (size_t Slot = 0; Slot < Slots; ++Slot) {
+        const unsigned Family = Order[Slot];
+        if (IsCall(Step) && ((VolatileFamilies >> Family) & 1))
+          S[Slot] = CallLeftover;
+        if (((Step.Kills >> Family) & 1) || Step.LowWrites[Family])
+          S[Slot] = SetValue;
+      }
+    }
+    return S;
+  };
+  // What the calls of each forwarder show: the most leading registers any
+  // sets on every way into it, the first some way into any leaves holding
+  // only what an earlier call left there, and whether any shows the routine
+  // of fixed arity.
+  struct Shown {
+    int Widest;
+    int FirstLeftover;
+    bool Fixed;
+  };
+  std::map<va_t, Shown> Calls;
+  const auto Nothing = [](const RegisterStep &, const State &) {};
+  for (const auto &[Entry, Effect] : Funcs) {
+    const std::vector<RegisterBlock> &Blocks = Effect->Blocks;
+    if (Effect->Incomplete || Blocks.empty() ||
+        llvm::none_of(Blocks, [&](const RegisterBlock &Block) {
+          return llvm::any_of(Block.Steps, [&](const RegisterStep &Step) {
+            return Forwarders.count(Step.Callee) != 0;
+          });
+        }))
+      continue;
+    // The states into each block, to their fixed point.
+    std::vector<std::optional<State>> In(Blocks.size());
+    In.front() = State(Slots, EntryValue);
+    std::deque<size_t> Work{0};
+    std::vector<bool> Queued(Blocks.size(), false);
+    Queued.front() = true;
+    while (!Work.empty()) {
+      const size_t B = Work.front();
+      Work.pop_front();
+      Queued[B] = false;
+      const std::optional<State> Out = Run(Blocks[B].Steps, *In[B], Nothing);
+      if (!Out)
+        continue;
+      for (const size_t Succ : Blocks[B].Succs) {
+        if (Succ >= Blocks.size())
+          continue;
+        bool Changed = !In[Succ];
+        if (!In[Succ])
+          In[Succ] = *Out;
+        else
+          for (size_t Slot = 0; Slot < Slots; ++Slot)
+            if (((*In[Succ])[Slot] | (*Out)[Slot]) != (*In[Succ])[Slot]) {
+              (*In[Succ])[Slot] |= (*Out)[Slot];
+              Changed = true;
+            }
+        if (Changed && !Queued[Succ]) {
+          Queued[Succ] = true;
+          Work.push_back(Succ);
+        }
+      }
+    }
+    // The argument registers the function reads where they may hold the
+    // value it was entered with: its parameters, which it holds to pass on.
+    llvm::SmallVector<bool, 8> Parameter(Slots, false);
+    for (size_t B = 0; B < Blocks.size(); ++B)
+      if (In[B])
+        Run(Blocks[B].Steps, *In[B],
+            [&](const RegisterStep &Step, const State &S) {
+              for (size_t Slot = 0; Slot < Slots; ++Slot)
+                if (Step.Reads[Order[Slot]] && (S[Slot] & EntryValue))
+                  Parameter[Slot] = true;
+            });
+    for (size_t B = 0; B < Blocks.size(); ++B)
+      if (In[B])
+        Run(Blocks[B].Steps, *In[B],
+            [&](const RegisterStep &Step, const State &S) {
+              if (!Forwarders.count(Step.Callee))
+                return;
+              int Set = 0, Leftover = static_cast<int>(Slots);
+              for (size_t Slot = 0; Slot < Slots; ++Slot) {
+                if (S[Slot] & CallLeftover) {
+                  Leftover = std::min(Leftover, static_cast<int>(Slot));
+                  continue;
+                }
+                const bool Held =
+                    S[Slot] == SetValue || (Parameter[Slot] && S[Slot]);
+                if (Held && Set == static_cast<int>(Slot))
+                  Set = static_cast<int>(Slot) + 1;
+              }
+              Shown &Seen =
+                  Calls
+                      .try_emplace(Step.Callee,
+                                   Shown{0, static_cast<int>(Slots), false})
+                      .first->second;
+              Seen.Widest = std::max(Seen.Widest, Set);
+              Seen.FirstLeftover = std::min(Seen.FirstLeftover, Leftover);
+              Seen.Fixed |= Step.RunTimeVectorCount;
+            });
+  }
+  for (const auto &[Callee, Seen] : Calls) {
+    const LocalRegisterEffect &Effect = *Funcs.at(Callee);
+    // What the forwarder reads itself, every argument register below the
+    // last of those, and what its calls pass.
+    GPRReadWidths Widths{};
+    int Arity =
+        Seen.Fixed ? std::min(Seen.Widest, Seen.FirstLeftover) : Seen.Widest;
+    for (const RegisterBlock &Block : Effect.Blocks)
+      for (const RegisterStep &Step : Block.Steps)
+        for (size_t Slot = 0; Slot < Slots; ++Slot)
+          if (const uint8_t Width = Step.Reads[Order[Slot]]) {
+            Widths[Order[Slot]] = std::max(Widths[Order[Slot]], Width);
+            Arity = std::max(Arity, static_cast<int>(Slot) + 1);
+          }
+    for (int Slot = 0; Slot < Arity; ++Slot)
+      Widths[Order[Slot]] = std::max<uint8_t>(Widths[Order[Slot]], 8);
+    Reads.emplace(Callee, Widths);
+  }
+  return Reads;
+}
 
 CallRegisterSummaries
 solveCallRegisterEffects(const std::map<va_t, LocalRegisterEffect> &Funcs,

@@ -76,6 +76,76 @@ static bool callKeepsArgumentRegister(const AbiCallContext &C, const MedOp &Op,
                                     C.Layout.SlotBytes);
 }
 
+namespace {
+/// The shape forwardsIndirectly takes, over the argument registers of
+/// \p Layout: no write to one of them, and one call, an indirect tail call
+/// whose target comes from one through loads, constant offsets and copies.
+bool forwardsThroughArgument(const MedFunc &Func,
+                             const IntegerArgumentLayout &Layout) {
+  if (Func.SourceTypeHint || Func.ExactRegisterParameters)
+    return false;
+  using Key = std::tuple<int, int, int>;
+  const auto KeyOf = [](const MedVar &V) {
+    return Key{static_cast<int>(V.Kind), V.Id, V.SSAVer};
+  };
+  const auto IsArgument = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && Layout.registerIndex(V.RegOff) >= 0;
+  };
+  // Where the function defines each value, and its one call.
+  std::map<Key, const MedOp *> Defs;
+  const MedOp *Call = nullptr;
+  for (const MedBlock &Block : Func.Blocks) {
+    if (llvm::any_of(Block.Phis,
+                     [&](const auto &Phi) { return IsArgument(Phi.Output); }))
+      return false;
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      const MedOp &Op = Block.Ops[I];
+      if (Op.Opcode == NdOp::CALL)
+        return false;
+      if (Op.Opcode == NdOp::INDIR_CALL) {
+        if (Call || Op.NumInputs < 1 || I + 1 == Block.Ops.size() ||
+            Block.Ops[I + 1].Opcode != NdOp::RETURN)
+          return false;
+        Call = &Op;
+        continue;
+      }
+      // Only the entry's copy of an argument register to itself.
+      if (IsArgument(Op.Output) &&
+          !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+            IsArgument(Op.Inputs[0]) &&
+            Op.Inputs[0].RegOff == Op.Output.RegOff))
+        return false;
+      if (Op.Output.Id >= 0)
+        Defs[KeyOf(Op.Output)] = &Op;
+    }
+  }
+  if (!Call)
+    return false;
+  // The target back through loads, constant offsets and copies to the
+  // argument register it comes from, which still holds the value the
+  // function was entered with; each definition is taken at most once.
+  MedVar Value = Call->Inputs[0];
+  for (size_t Steps = Defs.size(); !IsArgument(Value); --Steps) {
+    const auto Def = Defs.find(KeyOf(Value));
+    if (!Steps || Value.isConst() || Def == Defs.end())
+      return false;
+    const MedOp &Op = *Def->second;
+    if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::COPY) &&
+        Op.NumInputs >= 1)
+      Value = Op.Inputs[0];
+    else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+             Op.Inputs[1].isConst())
+      Value = Op.Inputs[0];
+    else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+             Op.Inputs[0].isConst())
+      Value = Op.Inputs[1];
+    else
+      return false;
+  }
+  return true;
+}
+} // namespace
+
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex) {
   if (C.Func.Blocks.empty() || C.CallIdx < 0)
     return false;
@@ -129,6 +199,16 @@ bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex) {
     }
   }
   return ReachedEntry;
+}
+
+bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {
+  if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::ELF ||
+      Img.ExceptionMetadata.GoModule)
+    return false;
+  return forwardsThroughArgument(
+             Func, getTargetRegInfo(Img.Arch).integerArgumentLayout(
+                       BinaryFormat::ELF)) &&
+         !Img.findImportAt(Func.Entry);
 }
 
 std::map<int64_t, MedVar>

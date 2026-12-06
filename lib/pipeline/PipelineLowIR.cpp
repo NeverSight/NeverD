@@ -5431,6 +5431,16 @@ bool computeCallRegisterEffects(
     Result.CallEntryVariadicArguments = std::move(Prototyped.VariadicArguments);
     VariadicStackArgs = std::move(Prototyped.VariadicStackArgs);
   }
+  // A System V function that only passes the arguments it is entered with
+  // on to a routine it loads through one of them reads what its callers set
+  // (forwarderEntryReads), where no prototype says what it reads.
+  if (!Win64 && !Img.ExceptionMetadata.GoModule) {
+    const IntegerArgumentLayout SysV =
+        getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
+    for (auto &[Entry, Reads] :
+         forwarderEntryReads(Effects, Img.Arch, SysV.Registers, Volatile))
+      FixedEntryReads.try_emplace(Entry, Reads);
+  }
   CallRegisterSummaries Summaries = solveCallRegisterEffects(
       Effects, Volatile, Arguments, DispatchThunks, FixedEntryReads,
       FixedEntryStackArgs, VariadicStackArgs);

@@ -208,15 +208,39 @@ typed call argument printed.
     `spellSEHCallbackFrames`, and the image half of
     `collectOutOfLineSEHCallbacks` (`Opts.Image`, which only a view without
     the parent needs).
-- A function that is only an indirect tail call forwards every incoming
-  argument register to its target: sqlite's `sqlite3PagerGet` is
-  `jmpq *0x110(%rdi)`. It is recovered with the one parameter it reads
-  itself, so it passes its target only that, and `sqlite3BackupUpdate`
-  calls it with one argument: the `&page` out-parameter it passes in RDX is
-  dropped, and the caller then reads `var_m48`, which the callee fills,
-  unassigned. The tail call should pass the forwarder's live-in argument
-  registers, and the forwarder's arity should come from what its callers
-  set (call-site records), not from what it reads.
+- A System V function whose one call is an indirect tail call through a
+  pointer it loads from an argument register, and which writes no argument
+  register, reads at entry what its callers set (`forwarderEntryReads` in
+  the call-register solve, `LocalRegisterEffect::ForwardsArguments`):
+  sqlite's `sqlite3PagerGet` (`jmpq *0x110(%rdi)`), `sqlite3OsRead` and 20
+  more now take their prototypes' counts, where each took only the RDI it
+  reads; `btreeGetPage` passes its flags on, its callers pass the ones they
+  set, and `var_m48`, read unassigned after `sqlite3PagerGet`, is gone.
+  Left:
+  - A register a caller sets for its own use counts as set: every call of
+    `sqlite3OsSleep` loads RDX for a conditional move into ESI
+    (`xor edx,edx; cmovs esi,edx`), so it takes three where its prototype
+    names two. The extra value is one the routine never reads; telling it
+    apart would need the routine's own reads (the pointer's targets).
+  - The evidence reads every forwarded register whole, so a function that
+    reads a 32-bit argument itself and passes it on to a forwarder now takes
+    it as 64 bits (`btreeGetPage`'s page number, `sqlite3WalReadFrame`'s
+    `nOut`). The callers' write widths could narrow it.
+  - A forwarder no call of the run reaches keeps the parameter it reads: a
+    forwarder decompiled alone, unless the image's prepared call summaries
+    hold its callers. A caller decompiled alone shows what its own call sets.
+  - Forwarders that set an argument register (sqlite's `sqlite3OsOpen`
+    masks its flags in ECX and drops `pFlagsOut`), call anything else, jump
+    through a pointer read from a fixed address, or end in a call that is no
+    tail call keep what they read; no forwarder passes floating-point or
+    stack arguments on.
+  - Untested guards: in `localRegisterEffect`'s forwarder shape, the
+    partial-write (`LowWrites`) and other-call checks and the
+    target-from-argument walk's refusals (a fixed-address target, a join);
+    `forwarderEntryReads`'s skip of incomplete bodies; in the MedIR shape
+    (`forwardsIndirectly`), the write, phi and second-call checks (later
+    stages keep a non-forwarder's own setup either way), the import-stub
+    exclusion and the x86-64/ELF/Go gate.
 - MSVC x86 C++ catch blocks lie in their parent's code and the runtime
   enters them with the parent's EBP (`_CallSettingFrame`), but HighC prints
   that EBP as an incoming register with no definition (about 1,300 of the
