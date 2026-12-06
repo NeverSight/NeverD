@@ -36,6 +36,9 @@
 #include "neverd/loader/ObjC/ObjCEH.h"
 #include "neverd/loader/Rust/RustEH.h"
 #include "neverd/support/FilePath.h"
+#include "neverd/support/Limits.h"
+#include "neverd/support/Parallel.h"
+#include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -49,6 +52,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
 
+#include <future>
 #include <optional>
 #include <set>
 #include <vector>
@@ -432,7 +436,27 @@ llvm::Error ELFLoader::validateBuffer(llvm::MemoryBufferRef Buffer) {
 llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
                                                   bool ForAnalysis) {
   BinaryImage Img;
-  if (ForAnalysis || Progress) {
+  const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
+  std::future<decltype(sha256(Bytes))> PendingDigest;
+  // The image read, with the digest of its bytes when a worker computed it.
+  const auto Read = [&]() -> BinaryImage {
+    if (PendingDigest.valid()) {
+      Img.InputFileSHA256 = PendingDigest.get();
+      Progress.report("hash", Bytes.size(), Bytes.size());
+    }
+    return std::move(Img);
+  };
+  if (ForAnalysis && !Progress.Stop &&
+      Bytes.size() > limits::support::kLoadByteCheckpointBytes &&
+      workerThreadCount() > 1) {
+    Img.Format = BinaryFormat::ELF;
+    Progress.report("hash", 0, Bytes.size());
+    // The parser and digest read the same immutable buffer. Keep progress on
+    // the caller and join before the borrowed bytes can expire, including on
+    // any parser error. Cancellable loads keep hash checkpoints.
+    PendingDigest = std::async([Bytes] { return sha256(Bytes); });
+    copyImageBytes(Bytes, Img.Raw, Progress);
+  } else if (ForAnalysis || Progress) {
     initializeImage(Buffer, Img, BinaryFormat::ELF, true, Progress);
   } else {
     // validateBuffer discards the image. Its format checks use the raw bytes.
@@ -461,7 +485,7 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
   if (!IsSBF)
     return IsSBF.takeError();
   if (*IsSBF)
-    return Img;
+    return Read();
 
   auto ObjOrErr = llvm::object::ObjectFile::createObjectFile(Buffer);
   if (!ObjOrErr)
@@ -510,7 +534,7 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
   // All MIPS format and ABI checks are complete. The remaining scans recover
   // functions and language metadata for consumers of the analysis image.
   if (!ForAnalysis && isMIPS(Img.Arch))
-    return Img;
+    return Read();
 
   // Frame extents are function boundaries the discovery heuristics must not
   // guess inside, as PE .pdata ranges already are when they run.
@@ -555,7 +579,7 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
   Progress.check();
   objc_eh::parseObjCExceptions(Img);
   Progress.report("parse", 1, 1);
-  return Img;
+  return Read();
 }
 
 void ELFLoader::identify(llvm::MemoryBufferRef Buffer,
