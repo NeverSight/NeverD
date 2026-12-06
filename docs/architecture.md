@@ -26212,6 +26212,25 @@ return. A relocation, an indirect exit or a call invalidates this leaf proof. An
 write to Z8–Z15 reports an ABI error before a compiler can restore D8–D15 over
 the new value.
 
+The same naked-body channel preserves proven AArch64 general-register
+contexts. A save binds the entry x19–x30 bank and the original SP to
+non-frame memory. A restore binds the outgoing bank and the new SP to
+memory loads, including the link consumed by RET. An arm64 Linux system
+context preserves its physical x18 transfer. Declared Linux assembly
+entries include the EFI runtime wrapper, fork, boot and exception
+continuations. Their physical bodies retain the original register views,
+stack transitions and outgoing edges. In a linked physical context, ADRP and
+external transfers use ELF relocations to `__neverd_aarch64_page_<va>`
+and `__neverd_aarch64_code_<va>`. A standalone link resolves these labels
+to the original image pages and code destinations.
+
+For a Linux physical body, the loader reads the intersecting alternatives
+records, including the ones that only change data or system registers. Both
+C projections keep their capabilities, replacement instructions and callback
+references in the ELF patch table. Local replacement branches keep their
+offsets. External references are rebound when the source is linked. A partial
+record or an unsupported PC-relative instruction prevents physical replay.
+
 RDVL and ADDVL use the active vector length in bytes. RDSVL and ADDSVL use
 the streaming vector length. ADDPL and ADDSPL scale their signed immediate
 by one eighth of the corresponding vector length. Scalar CNT, INC and DEC

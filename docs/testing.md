@@ -2781,6 +2781,10 @@ local PTRUE/PFALSE producers, control-flow joins, vector lane updates and
 saturating scalar adjustments with tied W and X operands. A separate encoding
 test distinguishes SME2 predicate counters from ordinary SVE predicates.
 The SME clobber case recompiles a NOP carrying ZA, ZT0 and PN register effects.
+`AArch64PhysicalContext` compares an x19–x30/SP save and restore through
+native LLVM, HighC and LLVMC. It also checks replacement words for a Linux
+system context, a fork continuation's register operands, and the absence of
+physical replay after an incomplete bank or an unsupported alternative.
 `AArch64_SVELength.BothCSourcesUseActiveAndStreamingLengths` exercises signed
 length multiples, predicate offsets and patterned counts with different
 active and streaming lengths across the full architectural range.

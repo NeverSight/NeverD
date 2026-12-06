@@ -24,12 +24,14 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -1281,6 +1283,138 @@ TEST(AArch64SVEVector, CompleteUpperVectorResetKeepsPhysicalEntryAndReturn) {
         << Source;
     compileSource(Source, Words, /*ExactText=*/true);
   }
+}
+
+TEST(AArch64PhysicalContext, SavesAndRestoresGeneralRegistersAtMachineWidth) {
+  std::vector<uint32_t> Words{0xd503245f, 0x910003e8}; // bti c; mov x8,sp
+  for (unsigned Reg = 19; Reg <= 27; Reg += 2)
+    Words.push_back(0xa8810000 | ((Reg + 1) << 10) | Reg);
+  Words.insert(Words.end(), {0xa881201d, 0xf900001e}); // save x29,sp,lr
+  for (unsigned Reg = 19; Reg <= 27; Reg += 2)
+    Words.push_back(0xa8c10020 | ((Reg + 1) << 10) | Reg);
+  Words.insert(Words.end(), {0xa8c1203d, 0xf940003e, 0x9100011f, kCPAReturn});
+  const auto F = liftSVELeaf(sveLeafImage(Words));
+  ASSERT_TRUE(F.AArch64SVEContextRestore);
+  for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)}) {
+    EXPECT_NE(Source.find("mov sp, x8"), std::string::npos);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos);
+    compileSource(Source, Words, /*ExactText=*/true);
+  }
+  Words[2] = Words[9] = 0xd503201f; // skip x19/x20 in both banks
+  EXPECT_FALSE(liftSVELeaf(sveLeafImage(Words)).AArch64SVEContextRestore);
+}
+
+TEST(AArch64PhysicalContext, ReservedRegisterLoadKeepsBothLinuxPatchArms) {
+  constexpr uint32_t LoadX18 = 0xf9400012, ReadTagFaults = 0xd5385622;
+  constexpr uint32_t PatchedRead = 0xd53cd082, Nop = 0xd503201f;
+  constexpr unsigned Word = sizeof(uint32_t);
+  constexpr auto Patch = kEntry + 2 * Word;
+  constexpr auto Replacement = kEntry + 4 * Word;
+  constexpr auto Table = Replacement + Word;
+  auto Image = sveLeafImage(
+      {LoadX18, Nop, ReadTagFaults, kCPAReturn, PatchedRead,
+       static_cast<uint32_t>(Patch - Table),
+       static_cast<uint32_t>(Replacement - (Table + Word)), 0x04040025});
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->TableStart = Table;
+  Kernel->TableSize = 3 * Word;
+  Image.AArch64LinuxKernel = Kernel;
+  const auto F = liftSVELeaf(Image);
+  ASSERT_TRUE(F.AArch64SVEContextRestore);
+  const uint32_t Text[]{LoadX18, Nop, ReadTagFaults, kCPAReturn, PatchedRead};
+  for (const auto &Source : {highSource(F), llvmLeafSource(F, Text)}) {
+    EXPECT_NE(Source.find("ldr x18, [x0]"), std::string::npos);
+    EXPECT_NE(Source.find(".inst 0xd5385622 // mrs x2, TFSRE0_EL1"),
+              std::string::npos);
+    EXPECT_NE(Source.find(".altinstructions"), std::string::npos);
+    EXPECT_NE(Source.find(".hword 37"), std::string::npos);
+    compileSource(Source, Text, /*ExactText=*/true);
+  }
+  writeLE<uint32_t>(
+      Image.Segments.front().Data.data() + 4 * Word,
+      0x58000020); // Linux replacements cannot copy literal loads.
+  EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
+  writeLE<uint32_t>(Image.Segments.front().Data.data() + 4 * Word, kCPAReturn);
+  writeLE<uint32_t>(Image.Segments.front().Data.data() + 7 * Word, 0x0004004c);
+  const auto Callback = liftSVELeaf(Image);
+  ASSERT_TRUE(Callback.AArch64SVEContextRestore);
+  for (const auto &Source : {highSource(Callback), llvmLeafSource(Callback)}) {
+    EXPECT_NE(Source.find(".long __neverd_aarch64_code_"), std::string::npos);
+    EXPECT_NE(Source.find(".byte 4, 0"), std::string::npos);
+    compileSource(Source);
+  }
+  auto *Data = Image.Segments.front().Data.data();
+  writeLE<uint32_t>(Data + 4 * Word, Nop);
+  writeLE<uint32_t>(Data + 5 * Word,
+                    static_cast<uint32_t>(Patch + Word - Table));
+  writeLE<uint32_t>(Data + 7 * Word, 0x04040025);
+  const auto PatchedReturn = liftSVELeaf(Image);
+  ASSERT_TRUE(PatchedReturn.AArch64SVEContextRestore);
+  for (const auto &Source :
+       {highSource(PatchedReturn), llvmLeafSource(PatchedReturn)}) {
+    EXPECT_NE(Source.find("b __neverd_aarch64_code_"), std::string::npos);
+    compileSource(Source);
+  }
+}
+
+TEST(AArch64PhysicalContext, ForkContinuationPreservesPhysicalCallInputs) {
+  constexpr unsigned Word = sizeof(uint32_t);
+  const uint32_t Words[]{0x94000006, // bl entry+24
+                         0xb4000073, // cbz x19, entry+16
+                         0xaa1403e0, // mov x0,x20
+                         0xd63f0260, // blr x19
+                         0x14000004, // b entry+32
+                         0,          kCPAReturn, 0, kCPAReturn};
+  auto Image = sveLeafImage(Words);
+  Image.addSymbol("ret_from_fork", kEntry, 5 * Word, true);
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->RoutineABIs.emplace(kEntry, AArch64LinuxRoutineABI::ForkContinuation);
+  Image.AArch64LinuxKernel = Kernel;
+  const auto F = liftSVELeaf(Image);
+  ASSERT_TRUE(F.AArch64SVEContextRestore);
+  for (const auto &Source : {highSource(F), llvmLeafSource(F)}) {
+    EXPECT_NE(Source.find("cbz x19, .+12"), std::string::npos);
+    EXPECT_NE(Source.find("mov x0, x20"), std::string::npos);
+    EXPECT_NE(Source.find("blr x19"), std::string::npos);
+    EXPECT_NE(Source.find("bl __neverd_aarch64_code_"), std::string::npos);
+    EXPECT_NE(Source.find("b __neverd_aarch64_code_"), std::string::npos);
+    compileSource(Source);
+  }
+  Image.AArch64LinuxKernel.reset();
+  EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
+}
+
+TEST(AArch64PhysicalContext, NonlocalCallDoesNotDonateTheCallersResult) {
+  auto Image = sveLeafImage({kCPAReturn});
+  Decoder Decode;
+  ASSERT_TRUE(Decode.init(Arch::AArch64));
+  const auto Low = CFGBuilder().build(Image, Decode, kEntry, kFunction);
+  const auto Ordinary = localRegisterEffect(Image, Low);
+  ASSERT_FALSE(Ordinary.Unknown);
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->RoutineABIs.emplace(kEntry,
+                              AArch64LinuxRoutineABI::TaskContextSwitch);
+  Image.AArch64LinuxKernel = Kernel;
+  const auto Switch = localRegisterEffect(Image, Low);
+  EXPECT_TRUE(Switch.Unknown);
+  EXPECT_TRUE(Switch.BodyUnknown);
+  EXPECT_TRUE(Switch.ExitConstants.empty());
+}
+
+TEST(AArch64PhysicalContext, ParkedVectorKeepsOnlyItsOwnInstruction) {
+  constexpr uint32_t BranchToEntry = 0x14000000;
+  auto Image = sveLeafImage({BranchToEntry, 0});
+  Image.addSymbol("el1_error_invalid", kEntry, 2 * sizeof(uint32_t), true);
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->RoutineABIs.emplace(kEntry,
+                              AArch64LinuxRoutineABI::MachineContinuation);
+  Image.AArch64LinuxKernel = Kernel;
+  const auto Function = liftSVELeaf(Image);
+  ASSERT_TRUE(Function.AArch64SVEContextRestore);
+  const uint32_t Text[]{BranchToEntry};
+  for (const auto &Source :
+       {highSource(Function), llvmLeafSource(Function, Text)})
+    compileSource(Source, Text, /*ExactText=*/true);
 }
 
 TEST(AArch64SVEVector, ConstantCopyDefinesTheWholePredicate) {

@@ -38,6 +38,8 @@ ADDITIONAL_SYMBOLS = (
     ("conditionally_forward", 0x160, 20),
     ("return_added", 0x180, 12),
     ("optionally_return", 0x1A0, 20),
+    ("notify_caller", 0x290, 20),
+    ("arm64_notify_segfault", 0x2A8, 16),
 )
 
 
@@ -79,7 +81,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     words(software, BTI, 0xD360FC42, 0x0B020000, RET)  # use length bits 63:32
     words(replacement, NOP, branch(replacement + 4, switch + 16),
           branch(replacement + 8, number), NOP)
-    pou, status, sequence, call, trap, transfer, target, early = (
+    pou, status, sequence, call, trap, transfer, target, early, caller, notify = (
         start + offset for _, offset, _ in ADDITIONAL_SYMBOLS
     )
     words(pou, BTI, NOP, NOP, CVAU, DSB, RET)
@@ -92,6 +94,9 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     words(transfer, BTI, NOP, NOP, 0x52800220, RET)
     words(target, BTI, add_w0(12), RET)
     words(early, BTI, 0x52800220, RET, 0x528003A0, RET)
+    words(caller, BTI, PUSH_LR, branch(caller + 8, notify) | 0x80000000,
+          POP_LR, RET)
+    words(notify, BTI, add_w0(12), DSB, RET)
     for name, offset in VOID_HELPERS:
         words(start + offset, BTI, ZVA if name == "clear_page" else CVAU, ADD, RET)
     words(replacement + 16, DSB_ISHST, RET)
@@ -128,6 +133,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     symbols.extend((start + offset, "T" + name) for name, offset in VOID_HELPERS)
     symbols.extend([(table, "R__alt_instructions"),
                     (table + 12 * len(records), "R__alt_instructions_end")])
+    symbols.sort(key=lambda item: item[0])
 
     def align():
         data.extend(bytes(-len(data) % 8))
@@ -310,6 +316,10 @@ def check(neverd, folder, start, base, *, elf=False):
             assert re.search(rf"\bvoid\s+{name}\s*\(", helper), helper
             assert ("dc zva" if name == "clear_page" else "dc cvau") in helper, helper
             assert not re.search(r"\breturn\s+[^;]+;", helper), helper
+        caller = source(start + 0x290, route)
+        assert re.search(r"\bvoid\s+arm64_notify_segfault\(uint64_t(?:\s+\w+)?\)",
+                         caller), caller
+        assert re.search(r"^\s*arm64_notify_segfault\([^,;\n]+\);", caller, re.M), caller
         status = source(start + 0xE0, route)
         assert re.search(r"\bint32_t\s+invalidate_icache_range\s*\(", status), status
         assert "__alternative_applied" in status and "isb" in status.lower(), status

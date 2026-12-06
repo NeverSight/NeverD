@@ -22,6 +22,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 
@@ -2139,6 +2140,21 @@ localRegisterEffect(const BinaryImage &Img, CallRegisterBodyView F,
     }
   LocalRegisterEffect Effect = localRegisterEffectOfBody(
       Img, F, NoReturnTargets, FixedCallReads, ArgumentSources, StackProbes);
+  if (const auto *Kernel = Img.AArch64LinuxKernel.get()) {
+    const auto ABI = Kernel->RoutineABIs.find(Entry);
+    if (ABI != Kernel->RoutineABIs.end() &&
+        (ABI->second == AArch64LinuxRoutineABI::TaskContextSwitch ||
+         ABI->second == AArch64LinuxRoutineABI::SuspendEnter ||
+         ABI->second == AArch64LinuxRoutineABI::KVMGuestEntry)) {
+      // These calls can resume through a saved continuation. The current
+      // body's RET cannot prove its caller's register values or result.
+      Effect.Unknown = true;
+      Effect.BodyUnknown = true;
+      Effect.UnknownObservers = true;
+      Effect.ExitConstants.clear();
+      Effect.RegisterLeaf.reset();
+    }
+  }
   if (Entry == InvalidVA || !isGoCode(Img, Entry))
     return Effect;
   Effect.CallClobbers = goCodeCallClobbers(Img.Arch);

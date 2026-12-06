@@ -402,6 +402,46 @@ bool AArch64LinuxKernelMetadata::isReplacementStorage(va_t Address) const {
   return Past != ReplacementRanges.begin() && Address < std::prev(Past)->second;
 }
 
+std::optional<std::vector<AArch64LinuxPhysicalPatch>>
+aarch64LinuxPhysicalPatches(const BinaryImage &Image, va_t Begin, va_t End) {
+  std::vector<AArch64LinuxPhysicalPatch> Patches;
+  const auto *Kernel = Image.AArch64LinuxKernel.get();
+  if (!Kernel || !Kernel->TableSize)
+    return Patches;
+  const va_t Start = Kernel->TableStart;
+  const auto *Records = fileBytes(Image, Start, Kernel->TableSize);
+  if (!Records)
+    return std::nullopt;
+  for (size_t Offset = 0; Offset != Kernel->TableSize; Offset += RecordSize) {
+    const auto *Record = Records + Offset;
+    const auto Site = relativeAddress(Start + Offset, readLE<int32_t>(Record));
+    const uint8_t Size = Record[10];
+    if (!Site || *Site >= End || (*Site < Begin && Begin - *Site >= Size))
+      continue;
+    const auto Replacement =
+        relativeAddress(Start + Offset + 4, readLE<int32_t>(Record + 4));
+    const uint16_t Cap = readLE<uint16_t>(Record + 8);
+    const bool Callback = Record[11] == 0;
+    if (*Site < Begin || !Size || Size > End - *Site || !Replacement ||
+        ((*Site | *Replacement | Size) & 3))
+      return std::nullopt;
+    if (Callback
+            ? !fileBytes(Image, *Replacement, sizeof(uint32_t), true)
+            : Size != Record[11] || !isAArch64LinuxAlternativeCapability(Cap) ||
+                  !fileBytes(Image, *Replacement, Size))
+      return std::nullopt;
+    Patches.push_back({*Site, *Replacement, Cap, Size, Callback});
+  }
+  llvm::SmallVector<std::pair<va_t, va_t>, 8> Ranges;
+  for (const auto &Patch : Patches)
+    Ranges.emplace_back(Patch.Site, Patch.Site + Patch.Size);
+  llvm::sort(Ranges);
+  for (size_t I = 1; I < Ranges.size(); ++I)
+    if (Ranges[I - 1].second > Ranges[I].first)
+      return std::nullopt;
+  return Patches;
+}
+
 bool isAArch64LinuxKernelImage(const BinaryImage &Image) {
   return Image.Arch == Arch::AArch64 &&
          (Image.Format == BinaryFormat::Raw ||
@@ -492,7 +532,7 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
   for (const auto &[Start, End] : Metadata.ReplacementRanges)
     for (va_t Address = Start; Address != End; Address += 4)
       Image.DataInCode.insert(Address);
-  if (!Metadata.Alternatives.empty() || !Metadata.RoutineABIs.empty())
+  if (Metadata.TableSize || !Metadata.RoutineABIs.empty())
     Image.AArch64LinuxKernel =
         std::make_shared<const AArch64LinuxKernelMetadata>(std::move(Metadata));
 }

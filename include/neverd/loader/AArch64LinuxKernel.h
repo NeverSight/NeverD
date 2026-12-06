@@ -18,6 +18,7 @@
 #include "llvm/ADT/DenseMap.h"
 
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace neverd {
@@ -67,7 +68,34 @@ enum class AArch64LinuxRoutineABI {
   CopyHighPage,
   CopyUserHighPage,
   SwitchMemoryContext,
-  ApplyAlternatives
+  ApplyAlternatives,
+  FPSIMDContext,
+  TaskContextSwitch,
+  SuspendEnter,
+  SuspendRegisters,
+  ForkContinuation,
+  MachineContinuation,
+  KVMGuestEntry,
+  EFIRuntimeWrapper,
+  VoidFunction,
+  NotifySegfault,
+  UserAccessOverride,
+  EnableSpectreV4
+};
+
+constexpr bool aarch64LinuxHasPhysicalEntry(AArch64LinuxRoutineABI ABI) {
+  return ABI == AArch64LinuxRoutineABI::ForkContinuation ||
+         ABI == AArch64LinuxRoutineABI::MachineContinuation ||
+         ABI == AArch64LinuxRoutineABI::KVMGuestEntry ||
+         ABI == AArch64LinuxRoutineABI::EFIRuntimeWrapper;
+}
+
+struct AArch64LinuxPhysicalPatch {
+  va_t Site;
+  va_t Replacement;
+  uint16_t Capability;
+  uint8_t Size;
+  bool Callback;
 };
 
 struct AArch64LinuxKernelMetadata {
@@ -103,6 +131,12 @@ bool isAArch64LinuxKernelImage(const BinaryImage &Image);
 /// ImageBytes starts at the boot header for raw and EFI Image inputs.
 void readAArch64LinuxKernelMetadata(BinaryImage &Image,
                                     llvm::ArrayRef<uint8_t> ImageBytes = {});
+
+/// Read every original patch record intersecting a physical source body. The
+/// CFG index only needs alternatives which change control flow. Exact assembly
+/// also needs the records which update data or system registers.
+std::optional<std::vector<AArch64LinuxPhysicalPatch>>
+aarch64LinuxPhysicalPatches(const BinaryImage &Image, va_t Begin, va_t End);
 
 } // namespace neverd
 

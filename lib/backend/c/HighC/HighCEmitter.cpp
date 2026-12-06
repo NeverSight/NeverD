@@ -829,6 +829,11 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   auto Aliases = std::make_shared<
       std::unordered_map<const HighFunc *, std::map<std::string, int64_t>>>();
   for (const HighFunc &Func : Funcs) {
+    CollectWideType(Func.ReturnType);
+    for (const HighParam &Param : Func.Params)
+      CollectWideType(Param.Type);
+    if (Func.AArch64SVEContextRestore)
+      continue;
     CurrentFunc = &Func;
     // Shared expressions can have different memory spellings in each body.
     Seen.clear();
@@ -837,9 +842,6 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
     // slots again (writeFunctionProjection).
     if (!FrameAliases.empty())
       Aliases->emplace(&Func, FrameAliases);
-    CollectWideType(Func.ReturnType);
-    for (const HighParam &Param : Func.Params)
-      CollectWideType(Param.Type);
     for (const HighLocal &Local : Func.Locals)
       CollectWideType(Local.Type);
     HideEHRuntimeMemory = hidesRegistrationMemory(Func);
@@ -1879,6 +1881,8 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
     CheckType(Function.ReturnType);
     for (const auto &Parameter : Function.Params)
       CheckType(Parameter.Type);
+    if (Function.AArch64SVEContextRestore)
+      continue;
     walkStmts(Function.Body, [&](const HighStmt &Statement) {
       forEachExpr(Statement, CheckExpr);
     });
@@ -1887,8 +1891,9 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
   // supplies the headers. Collect dependencies before the header-only exit.
   std::set<std::string> CallTargets;
   for (const auto &Function : Funcs)
-    if (!Opts.Image || Function.SourceTypeHint ||
-        !x64DispatchFrame(*Opts.Image, Function.Entry))
+    if (!Function.AArch64SVEContextRestore &&
+        (!Opts.Image || Function.SourceTypeHint ||
+         !x64DispatchFrame(*Opts.Image, Function.Entry)))
       collectCallTargets(Function.Body, CallTargets);
   // External declarations can retain a source type that the lowered call
   // expresses only as a machine word, including a pointer to C bool.
@@ -2142,8 +2147,9 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   // the same headers and prototypes.
   for (auto &F : Funcs)
     // A physical dispatch transfer has no ordinary C call signature.
-    if (!Opts.Image || F.SourceTypeHint ||
-        !x64DispatchFrame(*Opts.Image, F.Entry))
+    if (!F.AArch64SVEContextRestore &&
+        (!Opts.Image || F.SourceTypeHint ||
+         !x64DispatchFrame(*Opts.Image, F.Entry)))
       collectCallTargets(F.Body, CallTargets);
   // How many bytes of each callee's result the code reads: a call a
   // statement assigns, its destination's; a call inside an expression, its
@@ -2169,7 +2175,9 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                                 hasCompressedMIPSCode(Opts.Image->Mode);
   bool NeedsExceptionReturn = false;
   const uint16_t RegisterBytes = pointerBytes(Opts.TheArch);
-  for (const HighFunc &F : Funcs)
+  for (const HighFunc &F : Funcs) {
+    if (F.AArch64SVEContextRestore)
+      continue;
     walkStmts(F.Body, [&](const HighStmt &S) {
       const HighExpr *Top =
           S.Kind == StmtKind::Call ? S.CallExpr.get() : S.Val.get();
@@ -2257,6 +2265,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       };
       forEachExpr(S, [&](const ExprPtr &E) { Visit(*E); });
     });
+  }
   // ERET names a runtime boundary, not a compiler builtin supplied by ACLE.
   // Its declaration must retain the terminal contract in compiled C too.
   if (NeedsExceptionReturn)

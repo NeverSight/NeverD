@@ -1,6 +1,6 @@
 ---
 name: neverd-arm64-linux-alternatives
-description: Diagnose lost arm64 Linux alternative paths, early returns or wrong cache-helper prototypes in NeverD HighC and LLVMC. Use for flat or EFI-stub Images, linked vmlinux, B/NOP, conditional calls, multi-instruction replacements and adjacent BTI entries.
+description: Diagnose lost arm64 Linux alternative paths, wrong kernel call signatures, or missing physical register state in NeverD HighC and LLVMC. Use for flat or EFI-stub Images, linked vmlinux, adjacent BTI entries, task switches and CPU suspend/resume.
 ---
 
 # arm64 Linux alternatives and cache routine returns
@@ -51,6 +51,26 @@ Check the memory transfer and the writeback in both C routes. Execute a
 nested control with x18 reserved and verify the cursor seen by the child,
 both saved links and the restored entry cursor. Also check a bare x18 input
 under a generic ABI and under a platform ABI that reserves it.
+
+For a context switch or suspend routine, compare the actual memory operands
+against both C routes. Check the full x19–x30 bank, an SP read before a frame
+change, the restored SP and link, and any x18 save or reload. A source function
+with a compiler-generated frame can hide these effects even when the stores
+look correct. Follow a Linux fork continuation through its indirect call
+using the actual x19 target and x20 argument, then check its terminal branch.
+Bind direct calls to verified kernel declarations before treating a trap on
+x0 or x1 as a physical live-in failure.
+
+Reassemble the physical source at O0 and O2. Check the original instruction
+words, writeback forms, replacement bytes and capability in `.altinstructions`.
+The physical body also needs patch records whose replacements change only
+system registers or data. Keep the continuation when a patch changes a
+terminal instruction to a fallthrough. Test a different entry address and
+a conventional stack save. For bodies with ADRP or external branches,
+check the ELF relocations to the original image page and code labels. A
+standalone link supplies those labels at the corresponding mapped destinations.
+[Linux context switch](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/entry.S) ·
+[Linux suspend and resume](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/sleep.S)
 
 ```sh
 python3 scripts/build.py build-release --target neverd
