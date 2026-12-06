@@ -2769,6 +2769,49 @@ llvm::Error run(const BinaryImage &Image,
           Forwards.push_back({I, &F, Index->second, ArgumentShape{}});
       }
     }
+  const unsigned Integers = Registers.IntegerArguments.size();
+  const auto Takes = [&](ArgumentShape Of, unsigned Position) {
+    sharedArgumentPositions(Registers, Of);
+    return Position < Integers
+               ? Position < Of.Integers && !((Of.Skipped >> Position) & 1)
+               : Position - Integers < Of.Floats &&
+                     !((Of.FloatSkipped >> (Position - Integers)) & 1);
+  };
+  // What the callee of each later pass takes, found once as the forwards'
+  // are: whether it takes the position whatever its shape, or does as the
+  // shape of the function the pass reaches says.
+  struct ResolvedLater {
+    size_t Function;
+    const Summary::LaterPass *L;
+    size_t Callee;
+    bool Always;
+  };
+  std::vector<ResolvedLater> Laters;
+  for (size_t I = 0; I < Count; ++I) {
+    if (SavesAll[I] || Declared[I])
+      continue;
+    for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
+      ResolvedLater Resolved{I, &L, NoFunction, true};
+      const auto Index = DefinedLike.find(L.Target);
+      if (Index != DefinedLike.end() && Summaries[Index->second].Read) {
+        const size_t Callee = Index->second;
+        if (Summaries[Callee].ThunkSlot == InvalidVA) {
+          if (!SavesAll[Callee])
+            Resolved.Callee = Callee;
+        } else if (SameName[Callee] != NoFunction) {
+          if (!SavesAll[SameName[Callee]])
+            Resolved.Callee = Callee;
+        } else {
+          const CalleeFacts *Import =
+              Facts.find(Summaries[Callee].ThunkSlot, true);
+          Resolved.Always = !Import || !Import->ArgumentsKnown ||
+                            Import->Variadic ||
+                            Takes(Import->Arguments, L.Position);
+        }
+      }
+      Laters.push_back(Resolved);
+    }
+  }
   for (bool Changed = true; Changed;) {
     Changed = false;
     // The words on the stack are still there for a function another
@@ -2841,60 +2884,39 @@ llvm::Error run(const BinaryImage &Image,
     // definition as that, one of an import as the import. One left out, a
     // stub of an import nothing is known of, or one that saves its
     // argument registers for a variable list may take any.
-    const unsigned Integers = Registers.IntegerArguments.size();
-    const auto Takes = [&](ArgumentShape Of, unsigned Position) {
-      sharedArgumentPositions(Registers, Of);
-      return Position < Integers
-                 ? Position < Of.Integers && !((Of.Skipped >> Position) & 1)
-                 : Position - Integers < Of.Floats &&
-                       !((Of.FloatSkipped >> (Position - Integers)) & 1);
-    };
-    const auto LaterTakes = [&](va_t Target, unsigned Position) {
-      const auto Index = DefinedLike.find(Target);
-      if (Index == DefinedLike.end() || !Summaries[Index->second].Read)
-        return true;
-      const size_t Callee = Index->second;
-      if (Summaries[Callee].ThunkSlot == InvalidVA)
-        return SavesAll[Callee] || Takes(Shape[Callee], Position);
-      if (SameName[Callee] != NoFunction)
-        return SavesAll[SameName[Callee]] || Takes(Shape[Callee], Position);
-      const CalleeFacts *Import = Facts.find(Summaries[Callee].ThunkSlot, true);
-      return !Import || !Import->ArgumentsKnown || Import->Variadic ||
-             Takes(Import->Arguments, Position);
-    };
-    for (size_t I = 0; I < Count; ++I) {
-      if (SavesAll[I] || Declared[I])
+    for (const ResolvedLater &Resolved : Laters) {
+      const size_t I = Resolved.Function;
+      const Summary::LaterPass &L = *Resolved.L;
+      if (Resolved.Callee == NoFunction
+              ? !Resolved.Always
+              : !Takes(Shape[Resolved.Callee], L.Position))
         continue;
-      for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
-        if (!LaterTakes(L.Target, L.Position))
+      ArgumentShape &Own = Shape[I];
+      for (unsigned P = 0; P < 8; ++P) {
+        if (!((L.From >> P) & 1))
           continue;
-        ArgumentShape &Own = Shape[I];
-        for (unsigned P = 0; P < 8; ++P) {
-          if (!((L.From >> P) & 1))
-            continue;
-          if (Own.Integers < P + 1) {
-            // Where the registers are not filled in order, those between
-            // are not passed.
-            if (Registers.TakesAnyArgumentRegister)
-              for (unsigned Q = Own.Integers; Q < P; ++Q)
-                if (!((L.From >> Q) & 1))
-                  Own.Skipped |= static_cast<uint8_t>(1u << Q);
-            RaiseIntegers(I, P + 1);
-            Changed = true;
-          }
-          Implied[I] &= static_cast<uint8_t>(~(1u << P));
-          if ((Own.Skipped >> P) & 1) {
-            Own.Skipped &= static_cast<uint8_t>(~(1u << P));
-            Changed = true;
-          }
-        }
-        for (unsigned P = 0; P < 8; ++P)
-          if ((L.From >> (8 + P)) & 1)
-            Changed |= TakeFloat(I, P);
-        if (((L.From >> 16) & 1) && !Own.ResultAddress) {
-          Own.ResultAddress = true;
+        if (Own.Integers < P + 1) {
+          // Where the registers are not filled in order, those between
+          // are not passed.
+          if (Registers.TakesAnyArgumentRegister)
+            for (unsigned Q = Own.Integers; Q < P; ++Q)
+              if (!((L.From >> Q) & 1))
+                Own.Skipped |= static_cast<uint8_t>(1u << Q);
+          RaiseIntegers(I, P + 1);
           Changed = true;
         }
+        Implied[I] &= static_cast<uint8_t>(~(1u << P));
+        if ((Own.Skipped >> P) & 1) {
+          Own.Skipped &= static_cast<uint8_t>(~(1u << P));
+          Changed = true;
+        }
+      }
+      for (unsigned P = 0; P < 8; ++P)
+        if ((L.From >> (8 + P)) & 1)
+          Changed |= TakeFloat(I, P);
+      if (((L.From >> 16) & 1) && !Own.ResultAddress) {
+        Own.ResultAddress = true;
+        Changed = true;
       }
     }
     // The positions the integer arguments now take have no floating one.
