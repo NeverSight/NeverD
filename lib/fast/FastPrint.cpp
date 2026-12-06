@@ -3910,6 +3910,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     // What its callers leave out is what the facts say: a cell it passes
     // on to a callee that reads it is not left out.
     Takes.Skipped = Known->Arguments.Skipped;
+    // A prototype says all it takes, whatever else its body reads.
+    if (Known->Declared)
+      Takes = Known->Arguments;
   }
   // The address its result goes to comes first.
   if (Takes.ResultAddress)

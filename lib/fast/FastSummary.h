@@ -55,6 +55,10 @@ struct CalleeFacts {
   bool ResultAddressKnown = false;
   /// Further arguments may follow the ones counted.
   bool Variadic = false;
+  /// Arguments is what a prototype declares, which outranks what the body
+  /// reads: a context capture stores every register, and none of them as
+  /// an argument.
+  bool Declared = false;
   /// Where the convention passes arguments on the stack: Arguments.Stack
   /// counts its arguments, as a catalog does, and one of them may take
   /// more than a word, so a call passes at least that many words.

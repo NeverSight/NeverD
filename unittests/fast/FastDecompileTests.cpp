@@ -1796,6 +1796,67 @@ TEST(FastDecompile, ReadsASignedSwitchThroughATableOfIndices) {
   EXPECT_EQ(Bytes.find("case 5:"), std::string::npos) << Bytes;
 }
 
+// What the Windows headers declare a routine takes outranks what its body
+// reads. RtlCaptureContext stores every register to save it, none of them
+// as an argument: it takes the address of the record. A caller that leaves
+// the other registers as it found them passes that address alone, and does
+// not take them itself. A call of KeSetEvent through its slot passes the
+// three arguments it declares, though the caller also set a fourth
+// register.
+//   RtlCaptureContext: mov [rcx+8], rdx; mov [rcx+0x10], r8;
+//                      mov [rcx+0x18], r9; movups [rcx+0x20], xmm0; ret
+//   captures:          sub rsp, 0x28; call RtlCaptureContext;
+//                      add rsp, 0x28; ret
+//   sets_event:        sub rsp, 0x28; mov ecx, 1; mov edx, 2; mov r8d, 3;
+//                      mov r9d, 4; call [KeSetEvent's slot];
+//                      add rsp, 0x28; ret
+TEST(FastDecompile, AWindowsPrototypeOutranksWhatTheBodyReads) {
+  constexpr uint8_t Body[] = {
+      0x48, 0x89, 0x51, 0x08, 0x4c, 0x89, 0x41, 0x10, 0x4c, 0x89, 0x49,
+      0x18, 0x0f, 0x11, 0x41, 0x20, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x48,
+      0x83, 0xec, 0x28, 0xe8, 0xd7, 0xff, 0xff, 0xff, 0x48, 0x83, 0xc4,
+      0x28, 0xc3, 0xcc, 0xcc, 0x48, 0x83, 0xec, 0x28, 0xb9, 0x01, 0x00,
+      0x00, 0x00, 0xba, 0x02, 0x00, 0x00, 0x00, 0x41, 0xb8, 0x03, 0x00,
+      0x00, 0x00, 0x41, 0xb9, 0x04, 0x00, 0x00, 0x00, 0xff, 0x15, 0xb0,
+      0x1f, 0x00, 0x00, 0x48, 0x83, 0xc4, 0x28, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1020;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Body), std::end(Body));
+  static constexpr uint8_t Slot[8] = {};
+  fasttest::mapBytes(Image, ".idata", Image.Base + 0x3000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slot), std::end(Slot));
+  fasttest::bindImport(Image, "KeSetEvent", Image.Base + 0x3000);
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Base + 0x1000, "RtlCaptureContext"},
+                                  {Image.Base + 0x1020, "captures"},
+                                  {Image.Base + 0x1030, "sets_event"}});
+  const std::string Capture = functionText(Text, "RtlCaptureContext");
+  EXPECT_NE(Capture.find("RtlCaptureContext(uint64_t rcx)\n"),
+            std::string::npos)
+      << Capture;
+  const std::string Captures = functionText(Text, "captures");
+  EXPECT_NE(Captures.find("captures(uint64_t rcx)\n"), std::string::npos)
+      << Captures;
+  EXPECT_NE(Captures.find("RtlCaptureContext(rcx);"), std::string::npos)
+      << Captures;
+  const std::string Sets = functionText(Text, "sets_event");
+  EXPECT_NE(Sets.find("KeSetEvent(1, 2, 3)"), std::string::npos) << Sets;
+  // The routine still stores the register it does not take.
+  EXPECT_NE(Capture.find("= (uint128_t)xmm0_1 << 64 | xmm0_0;"),
+            std::string::npos)
+      << Capture;
+  for (const std::string *Function : {&Captures, &Sets})
+    EXPECT_EQ(Function->find("xmm"), std::string::npos) << *Function;
+}
+
 // The catalog says __libc_start_main takes seven integer arguments; the
 // convention passes six in registers and the seventh on the stack. A call
 // through the routine's slot passes the six: a floating register that

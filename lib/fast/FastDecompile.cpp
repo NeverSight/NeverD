@@ -1753,6 +1753,25 @@ bool refineArguments(ArgumentShape &Told, const ArgumentShape &Reads) {
   return true;
 }
 
+/// What a routine the Windows headers declare (WindowsKernelRoutines.inc)
+/// takes in registers, by its name: the prototype outranks what its body
+/// reads. The parameters past the registers go on the stack after the home
+/// area, where this route places none.
+std::optional<ArgumentShape> declaredArguments(const BinaryImage &Image,
+                                               const RegisterModel &Registers,
+                                               llvm::StringRef Name) {
+  if (Image.Format != BinaryFormat::COFF || Image.Arch != Arch::X64)
+    return std::nullopt;
+  const libc::WindowsKernelPrototype *Prototype =
+      libc::windowsKernelPrototype(std::string_view(Name.data(), Name.size()));
+  if (!Prototype)
+    return std::nullopt;
+  ArgumentShape Shape;
+  Shape.Integers = std::min<unsigned>(Prototype->ArgCount,
+                                      Registers.IntegerArguments.size());
+  return Shape;
+}
+
 /// What the C library catalog says a routine of this name takes.
 std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
                                         libc::LibCVariant Variant) {
@@ -2142,6 +2161,13 @@ llvm::Error run(const BinaryImage &Image,
   // floating one takes the catalog does not say either, so a routine with
   // one is passed what the call shows.
   const auto Catalog = [&](llvm::StringRef Name) {
+    if (const std::optional<ArgumentShape> Declared =
+            declaredArguments(Image, Registers, Name)) {
+      CalleeFacts Known;
+      Known.Arguments = *Declared;
+      Known.Declared = true;
+      return std::optional<CalleeFacts>(Known);
+    }
     std::optional<CalleeFacts> Known = catalogFacts(Name, Variant);
     if (Known && Registers.ArgumentsOnStack) {
       if (Known->Arguments.Floats != 0)
@@ -2599,6 +2625,9 @@ llvm::Error run(const BinaryImage &Image,
   // list takes the cells it names; past them, what it is passed is what
   // each call sets, and no floating cell is passed on to it by position.
   std::vector<uint8_t> SavesAll(Count);
+  // A function a prototype declares takes what it declares, whatever its
+  // body reads or passes on.
+  std::vector<uint8_t> Declared(Count);
   for (size_t I = 0; I < Count; ++I) {
     SavesAll[I] = Summaries[I].Variadic;
     Shape[I] = Summaries[I].Arguments;
@@ -2606,6 +2635,14 @@ llvm::Error run(const BinaryImage &Image,
       Shape[I] = ArgumentShape{Summaries[I].Named, 0,
                                Summaries[I].Arguments.ResultAddress, 0,
                                Summaries[I].Arguments.Stack};
+    if (const auto Name = Names.Functions.find(Entries[I]);
+        Name != Names.Functions.end())
+      if (const std::optional<ArgumentShape> Prototype =
+              declaredArguments(Image, Registers, Name->second)) {
+        Shape[I] = *Prototype;
+        SavesAll[I] = 0;
+        Declared[I] = 1;
+      }
   }
   // What each forward's callee takes, found once: the facts and the
   // definitions it is looked up in do not change below, only Shape does.
@@ -2642,7 +2679,7 @@ llvm::Error run(const BinaryImage &Image,
             Changed = true;
           }
     for (size_t I = 0; I < Count; ++I)
-      if (SameName[I] != NoFunction) {
+      if (SameName[I] != NoFunction && !Declared[I]) {
         const ArgumentShape &Own = Shape[SameName[I]];
         if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
             Shape[I].ResultAddress < Own.ResultAddress ||
@@ -2659,6 +2696,8 @@ llvm::Error run(const BinaryImage &Image,
       }
     for (const ResolvedForward &Resolved : Forwards) {
       const size_t I = Resolved.Function;
+      if (Declared[I])
+        continue;
       const Summary::Forward &F = *Resolved.F;
       const ArgumentShape Callee = Resolved.Definition == NoFunction
                                        ? Resolved.Known
@@ -2717,7 +2756,7 @@ llvm::Error run(const BinaryImage &Image,
              Takes(Import->Arguments, Position);
     };
     for (size_t I = 0; I < Count; ++I) {
-      if (SavesAll[I])
+      if (SavesAll[I] || Declared[I])
         continue;
       for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
         if (!LaterTakes(L.Target, L.Position))
@@ -2782,6 +2821,7 @@ llvm::Error run(const BinaryImage &Image,
         Known.Arguments = Shape[I];
         Known.ResultAddressKnown = true;
         Known.Variadic = SavesAll[I];
+        Known.Declared = Declared[I];
       } else if (SameName[I] != NoFunction) {
         Known.Arguments = Shape[I];
         Known.ResultAddressKnown = true;
@@ -2947,7 +2987,7 @@ llvm::Error run(const BinaryImage &Image,
     // argument of two registers does: its callers are told so before they
     // are written.
     for (size_t I = 0; I < Count; ++I) {
-      if (!Pair[I] || SavesAll[I] || !Summaries[I].HighArguments)
+      if (!Pair[I] || SavesAll[I] || Declared[I] || !Summaries[I].HighArguments)
         continue;
       const unsigned Takes =
           16 -
@@ -3172,7 +3212,7 @@ llvm::Error run(const BinaryImage &Image,
                   Read[I].push_back(Insn.Address);
               }
               Taken[I] = W.takes();
-              if (CalledFunctions && !Emit && !SavesAll[I] &&
+              if (CalledFunctions && !Emit && !SavesAll[I] && !Declared[I] &&
                   Summaries[I].Read && Summaries[I].ThunkSlot == InvalidVA &&
                   !CannotInferVoid(Entries[I], Summaries[I])) {
                 // Outside callers may decide whether this body returns void.
@@ -3216,7 +3256,7 @@ llvm::Error run(const BinaryImage &Image,
       }
     };
     for (size_t I : Todo) {
-      if (!Summaries[I].Read || SavesAll[I] ||
+      if (!Summaries[I].Read || SavesAll[I] || Declared[I] ||
           Summaries[I].ThunkSlot != InvalidVA)
         continue;
       const ArgumentShape &Reads = Taken[I];
