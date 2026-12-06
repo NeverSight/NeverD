@@ -23094,7 +23094,9 @@ pointer's slot at [ebp-0x10] with `push ecx` before its allocation, as MSVC's
 node as the `sub` does, and nothing of the chain reads the word it writes. A
 frame that holds a buffer stores the guard value in its allocation below that
 slot (`mov [ebp-0x14], eax`) before saving registers, and pushes the same value
-as its EH guard after them (`push eax`); that order proves the layout too.
+as its EH guard after them (`push eax`); that order proves the layout too. A
+frame whose FuncInfo has no try block catches nothing and keeps no saved stack
+pointer, so its guard may lie at [ebp-0x10].
 
 The decompile view reads such a frame's catch returns from the catches' own
 code (`CFGBuilder::closeAnalysisCxxContinuations`). A catch returns in EAX the

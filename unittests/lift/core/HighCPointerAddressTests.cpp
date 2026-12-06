@@ -39183,6 +39183,30 @@ TEST(HighCPointerAddresses, AnX86UnwindActionReadsItsParentsFrame) {
             std::string::npos);
 }
 
+TEST(HighCPointerAddresses, AnX86FrameWithNoTryKeepsItsGuardAtTheSavedSlot) {
+  // vs2026's /GS frame of xcpt4's `sub_406D30` has no try block, so it keeps
+  // no saved stack pointer and stores its buffer's guard at [ebp-0x10].  Its
+  // layout proof takes that, so its unwind actions read its frame.
+  const auto FunctionAt = [](const std::string &Unit, const char *Entry) {
+    const size_t Start = Unit.find(Entry);
+    return Start == std::string::npos
+               ? std::string()
+               : Unit.substr(Start,
+                             Unit.find("/* neverd.entry:", Start + 1) - Start);
+  };
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/vs2026/x86/native/gs/o0/windows-seh-tests/"
+                          "xcpt4-msvc-x86-native-gs-o0.exe");
+  if (Unit.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  const std::string Guarded = FunctionAt(Unit, "/* neverd.entry: 0x408440 */");
+  ASSERT_FALSE(Guarded.empty());
+  EXPECT_NE(Guarded.find("__neverd_x86_callback_ebp(0x406d30u, 0x408440u) - "
+                         "0x60"),
+            std::string::npos)
+      << Guarded;
+}
+
 TEST(HighCPointerAddresses, AnX86CookieCheckKeepsWhatItsCallerReturns) {
   // MSVC's x86 `__security_check_cookie` compares ECX with the image's
   // cookie and returns touching no register but the flags; on a mismatch it

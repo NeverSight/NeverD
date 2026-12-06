@@ -285,8 +285,13 @@ typed call argument printed.
       (`SavesOnce`), a catch reaching the parent's code, two catches
       reading one return differently, and the withdrawal of roots a later
       round no longer reads.
-  - Unwind actions printed alone (`lea ecx,[ebp-N]; jmp dtor`, 48
-    placeholders) read the parent's frame through an EBP nothing sets.
+  - Unwind actions printed alone read their parent's frame through
+    `__neverd_x86_callback_ebp` now. Left: clang-cl's actions (their
+    frames are not direct, and the loader attributes their FuncInfo to the
+    funclet before the parent: `cxx_eh_probe` clang-cl /O0 hangs the
+    FuncInfo of `sub_4013A0` on the catch funclet at 0x401380 of the
+    function before it). Untested guards: an action two frames share, an
+    action of a frame that is not direct.
   - Untested guard: the no-predecessor check in `isCxxCatchEntry`.
 - Compile the rendered C. clang `-fsyntax-only` with `-Wuninitialized
   -Wsometimes-uninitialized` (Windows outputs against MinGW headers with

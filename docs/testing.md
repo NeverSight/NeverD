@@ -23424,6 +23424,9 @@ returns -200.
 /O0 `cxx_eh_probe` unwind action `sub_402870` destroying the object at its
 parent's [ebp-0x14] through `__neverd_x86_callback_ebp(0x4011b0u, 0x402870u)`,
 with the intrinsic declared and nothing unknown.
+`HighCPointerAddresses.AnX86FrameWithNoTryKeepsItsGuardAtTheSavedSlot` prints
+vs2026 /GS /O0 xcpt4's action `sub_408440` reading its parent `sub_406D30`'s
+frame: that frame has no try block and keeps its buffer's guard at [ebp-0x10].
 `HighCPointerAddresses.AnX86CookieCheckKeepsWhatItsCallerReturns` prints the
 vs2019 and vs2026 /GS `cxx_eh_probe` `sub_4013F0` returning the sum its catch
 stored at [ebp-0x60] past the cookie check its continuation makes, and the
