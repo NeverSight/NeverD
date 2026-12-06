@@ -19582,7 +19582,10 @@ Whose runtime an image carries is pinned the same way. A name with a v0 path
 tag after `_R` is Rust's only where the Rust demangler reads it whole: on
 Mach-O, OpenSSL's C names `_RC2_set_key` and `_RIPEMD160.m` start with such a
 tag, and `OpenSSLNamesOnMachOAreNotTheRustRuntime` requires an image that
-links them, as Node.js does, not to carry the Rust runtime.
+links them, as Node.js does, not to carry the Rust runtime. The prefix probes
+are read in one walk over the symbols, imports and exports, and
+`AnyNameTableHoldsAPrefixWhole` requires a name in any of the three to start
+with the whole prefix.
 
 ### Unicorn differential roundtrips
 
