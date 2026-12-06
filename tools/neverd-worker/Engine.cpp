@@ -732,6 +732,19 @@ Json page(const Json &items, const Json &payload,
   return result;
 }
 
+TableSortKey tableValueSortKey(const Json &row, const std::string &field) {
+  const auto it = row.find(field);
+  if (it == row.end())
+    return {};
+  if (it->is_number_unsigned())
+    return {it->get<std::uint64_t>(), {}};
+  if (it->is_number_integer())
+    return {static_cast<std::uint64_t>(it->get<std::int64_t>()), {}};
+  if (it->is_string())
+    return tableTextSortKey(it->get_ref<const std::string &>());
+  return {};
+}
+
 /// Sort table rows by {"sort": field, "descending": bool}.  Hex address
 /// strings compare numerically; other strings case-insensitively.
 void sortItems(Json &items, const Json &payload) {
@@ -741,25 +754,10 @@ void sortItems(Json &items, const Json &payload) {
   if (field.empty() || !items.is_array())
     return;
   const bool descending = payload.value("descending", false);
-  const auto key =
-      [&](const Json &item) -> std::pair<std::uint64_t, std::string> {
-    const auto it = item.find(field);
-    if (it == item.end())
-      return {0, {}};
-    if (it->is_number_unsigned())
-      return {it->get<std::uint64_t>(), {}};
-    if (it->is_number_integer())
-      return {static_cast<std::uint64_t>(it->get<std::int64_t>()), {}};
-    if (it->is_string()) {
-      const auto &text = it->get_ref<const std::string &>();
-      return tableTextSortKey(text);
-    }
-    return {0, {}};
-  };
-  std::vector<std::pair<std::pair<std::uint64_t, std::string>, Json>> keyed;
+  std::vector<std::pair<TableSortKey, Json>> keyed;
   keyed.reserve(items.size());
   for (auto &item : items)
-    keyed.emplace_back(key(item), std::move(item));
+    keyed.emplace_back(tableValueSortKey(item, field), std::move(item));
   std::stable_sort(keyed.begin(), keyed.end(),
                    [&](const auto &a, const auto &b) {
                      return descending ? b.first < a.first : a.first < b.first;
@@ -6539,17 +6537,22 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                 std::string::npos)
           functionOrder_.push_back(i);
       }
-      if (!sort.empty()) {
-        Json keyed = Json::array();
+      if (!sort.empty() && p.contains("sort")) {
+        std::vector<std::pair<TableSortKey, std::size_t>> keyed;
+        keyed.reserve(functionOrder_.size());
         for (const auto i : functionOrder_) {
-          Json item = rows[i];
-          item["\x01index"] = i;
-          keyed.push_back(std::move(item));
+          // The old synthetic index field replaced any row field of this name.
+          auto key = sort == "\x01index" ? TableSortKey{i, {}}
+                                        : tableValueSortKey(rows[i], sort);
+          keyed.emplace_back(std::move(key), i);
         }
-        sortItems(keyed, p);
-        functionOrder_.clear();
-        for (const auto &item : keyed)
-          functionOrder_.push_back(item["\x01index"].get<std::size_t>());
+        std::stable_sort(keyed.begin(), keyed.end(),
+                         [&](const auto &a, const auto &b) {
+                           return descending ? b.first < a.first
+                                             : a.first < b.first;
+                         });
+        for (std::size_t i = 0; i < keyed.size(); ++i)
+          functionOrder_[i] = keyed[i].second;
       }
       functionOrderKey_ = std::move(key);
     }
