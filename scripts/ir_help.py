@@ -232,6 +232,9 @@ def check_topics(report, topics, operations, languages):
             report.error(at, "keys are lower-case letters, digits and '_'")
         if key.upper() in operations:
             report.error(at, "a topic must not share its name with an operation")
+        if not isinstance(topic, dict):
+            report.error(at, "a topic must be an object")
+            continue
         unknown = set(topic) - TOPIC_KEYS
         if unknown:
             report.error(at, f"unknown fields {sorted(unknown)}")
@@ -344,7 +347,10 @@ def check_entries(report, doc, common, languages, final):
     last = -1
     seen_groups = []
     for opcode in order:
-        group = entries.get(opcode, {}).get("group")
+        entry = entries[opcode]
+        if not isinstance(entry, dict):
+            continue
+        group = entry.get("group")
         if group not in group_order:
             continue
         position = group_order.index(group)
@@ -360,6 +366,9 @@ def check_entries(report, doc, common, languages, final):
         at = f"{where} {key}"
         if not OPCODE.match(key):
             report.error(at, "keys are upper-case opcode names")
+        if not isinstance(entry, dict):
+            report.error(at, "an operation entry must be an object")
+            continue
         unknown = set(entry) - ENTRY_KEYS
         if unknown:
             report.error(at, f"unknown fields {sorted(unknown)}")
