@@ -9,6 +9,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "FastSessionLoad.h"
 #include "FastView.h"
 #include "InstructionFlow.h"
 #include "LLVMFunctionView.h"
@@ -3822,6 +3823,37 @@ TEST_F(SessionCAPITest, FastViewPagesTheFastRouteWithoutAnalysis) {
   EXPECT_EQ(Left->getAsObject()->getString("left_out"),
             "it returns a value on the x87 register stack, which the text "
             "does not write");
+}
+
+TEST_F(SessionCAPITest, FastTextWriterGivesTheWholeTextInPieces) {
+  struct Received {
+    std::string Text;
+    size_t Pieces = 0;
+  };
+  const auto Collect = [](void *Context, const char *Bytes, size_t Size) {
+    auto &Into = *static_cast<Received *>(Context);
+    Into.Text.append(Bytes, Size);
+    ++Into.Pieces;
+  };
+
+  // Without an image the route reads nothing and writes nothing.
+  Received None;
+  EXPECT_EQ(neverd::sdk::writeFastDecompile(Session, Collect, &None), -1);
+  EXPECT_EQ(takeString(neverd_last_error(Session)), "no binary loaded");
+  EXPECT_EQ(None.Pieces, 0u);
+
+  // The pieces make the text neverd_fast_decompile() gives in one string.
+  const auto Input = write("fast-written.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  Received Whole;
+  ASSERT_EQ(neverd::sdk::writeFastDecompile(Session, Collect, &Whole), 0)
+      << takeString(neverd_last_error(Session));
+  const std::string Expected = takeString(neverd_fast_decompile(Session));
+  ASSERT_FALSE(Expected.empty());
+  EXPECT_NE(Expected.find("return 7;"), std::string::npos) << Expected;
+  EXPECT_EQ(Whole.Text, Expected);
+  EXPECT_GE(Whole.Pieces, 1u);
 }
 
 TEST_F(SessionCAPITest, BoundedFastMissLeavesTheWholeImageReadAvailable) {

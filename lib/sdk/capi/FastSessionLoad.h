@@ -5,13 +5,16 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Internal bridge for the CLI's ARM64 PE export preselection.
+/// Internal bridges for the CLI's FAST command: the ARM64 PE export
+/// preselection, and the whole image's text written as the route gives it.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LIB_SDK_CAPI_FASTSESSIONLOAD_H
 #define NEVERD_LIB_SDK_CAPI_FASTSESSIONLOAD_H
 
 #include "neverd/sdk/NeverDCAPITypes.h"
+
+#include <cstddef>
 
 namespace neverd::sdk {
 
@@ -22,6 +25,18 @@ namespace neverd::sdk {
 NEVERD_API const char *
 tryReadFastPEExport(neverd_session_t Sess, const char *Path, const char *Name,
                     bool (*HasAnalysisSections)(neverd_session_t));
+
+/// Receives a piece of text. It is called synchronously and must not keep
+/// the buffer, throw, or reenter the session.
+using FastTextWrite = void (*)(void *Context, const char *Bytes,
+                               std::size_t Size);
+
+/// Write the whole image's FAST text, as neverd_fast_decompile() gives it,
+/// through \p Write in pieces, without holding the whole text in one string.
+/// Returns 0, or -1 with the session's last error set when the route cannot
+/// read the image; nothing has been written then.
+NEVERD_API int writeFastDecompile(neverd_session_t Sess, FastTextWrite Write,
+                                  void *Context);
 
 } // namespace neverd::sdk
 
