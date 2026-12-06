@@ -1987,21 +1987,36 @@ private slots:
              qPrintable(QStringLiteral("%1").arg(ink)));
   }
 
-  void currentItemKeepsItsFocusFrame_data() {
+  void currentItemIsFramedInHighContrastOnly_data() {
     QTest::addColumn<bool>("table");
     QTest::addColumn<bool>("selected");
-    // A table's cell is framed selected or not; a tree's row at rest.  The
-    // style sheet paints a tree's selected row itself, fill and no frame.
-    QTest::newRow("table-cell") << true << false;
-    QTest::newRow("table-selected-cell") << true << true;
-    QTest::newRow("tree-row") << false << false;
+    QTest::addColumn<bool>("highContrast");
+    // A table's cell selected or not, and a tree's row at rest.  The style
+    // sheet paints a tree's selected row itself, fill and no frame.  A
+    // high-contrast theme frames the current item; the others show it by
+    // its selection or hover fill alone.
+    for (const bool highContrast : {true, false}) {
+      const char *theme = highContrast ? "high-contrast" : "dark";
+      QTest::addRow("%s-table-cell", theme) << true << false << highContrast;
+      QTest::addRow("%s-table-selected-cell", theme)
+          << true << true << highContrast;
+      QTest::addRow("%s-tree-row", theme) << false << false << highContrast;
+    }
   }
 
-  void currentItemKeepsItsFocusFrame() {
+  void currentItemIsFramedInHighContrastOnly() {
     QFETCH(bool, table);
     QFETCH(bool, selected);
-    Theme::instance().setMode(Theme::Mode::Dark);
-    Theme::instance().apply();
+    QFETCH(bool, highContrast);
+    auto &theme = Theme::instance();
+    const auto mode = theme.mode();
+    const auto restore = qScopeGuard([&] {
+      theme.setMode(mode);
+      theme.apply();
+    });
+    theme.setMode(highContrast ? Theme::Mode::HighContrastDark
+                               : Theme::Mode::Dark);
+    theme.apply();
     std::unique_ptr<QAbstractItemView> view;
     if (table)
       view = std::make_unique<QTableView>();
@@ -2026,6 +2041,16 @@ private slots:
       QPainter painter(&image);
       view->style()->drawControl(QStyle::CE_ItemViewItem, &item, &painter,
                                  view.get());
+      // A tree outlines its current row itself, as QTreeView::drawRow does:
+      // the frame of the whole row, with the view as its style object and
+      // no widget.
+      if (!table) {
+        QStyleOptionFocusRect row;
+        row.QStyleOption::operator=(item);
+        row.state |= QStyle::State_KeyboardFocusChange;
+        row.styleObject = view.get();
+        view->style()->drawPrimitive(QStyle::PE_FrameFocusRect, &row, &painter);
+      }
     }
     const QColor focus = Theme::instance().chrome(QStringLiteral("Focus"));
     int framed = 0;
@@ -2034,8 +2059,11 @@ private slots:
         if (image.pixelColor(x, y) == focus)
           ++framed;
     // The straight runs of the four sides, short of the rounded corners.
-    QVERIFY2(framed >= 2 * (item.rect.width() + item.rect.height()) - 24,
-             qPrintable(QString::number(framed)));
+    if (highContrast)
+      QVERIFY2(framed >= 2 * (item.rect.width() + item.rect.height()) - 24,
+               qPrintable(QString::number(framed)));
+    else
+      QCOMPARE(framed, 0);
   }
 
   void bundledFontsCoverInterfaceLanguages() {
