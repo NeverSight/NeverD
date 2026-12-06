@@ -5433,8 +5433,10 @@ bool computeCallRegisterEffects(
   }
   // A System V function that only passes the arguments it is entered with
   // on to a routine it loads through one of them reads what its callers set
-  // (forwarderEntryReads), where no prototype says what it reads.
-  if (!Win64 && !Img.ExceptionMetadata.GoModule) {
+  // (forwarderEntryReads), where no prototype says what it reads.  Call
+  // recovery passes them through its jump on ELF images alone
+  // (forwardsIndirectly), so only there may its callers pass them.
+  if (Img.abiFormat() == BinaryFormat::ELF && !Img.ExceptionMetadata.GoModule) {
     const IntegerArgumentLayout SysV =
         getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
     for (auto &[Entry, Reads] :

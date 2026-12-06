@@ -240,7 +240,9 @@ typed call argument printed.
     `forwarderEntryReads`'s skip of incomplete bodies; in the MedIR shape
     (`forwardsIndirectly`), the write, phi and second-call checks (later
     stages keep a non-forwarder's own setup either way), the import-stub
-    exclusion and the x86-64/ELF/Go gate.
+    exclusion and the x86-64/ELF/Go gate, and the same ELF/Go gate on
+    `forwarderEntryReads` in the LowIR solve (no Mach-O image with such a
+    forwarder is in the corpus).
 - MSVC x86 C++ catch blocks lie in their parent's code and the runtime
   enters them with the parent's EBP (`_CallSettingFrame`), but HighC prints
   that EBP as an incoming register with no definition (about 1,300 of the
