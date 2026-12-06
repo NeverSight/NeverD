@@ -73,6 +73,15 @@ most time. Each step is an instruction, its reason and the case it comes from.
   over-represented: a loop moved to the workers seemed to halve the whole
   cost of the function it calls. Read a serial step from a one-thread
   profile, or as a count of samples.
+- **Lap-time a pass driver instead of reading its sampled callees.** When a
+  driver runs dozens of passes (`eliminateDeadStmts`, `HighCWriter::writeAll`),
+  copy `lib/` and `include/` aside, add a steady-clock lap after each
+  top-level statement of the driver with totals in atomics printed at exit,
+  and build a private library of the changed file against the build's
+  archives. On bash this put the dead-statement cleanup at 9.8 s over 6,329
+  runs and ranked its passes where `NEVERD_HIGHIR_DETAIL`'s whole-millisecond
+  phase times summed to half of it. Keep the copy's headers at the build's
+  revision.
 - **For an effect near 1% on a busy host, pin one thread and compare the best
   of several alternating runs, and check the function's own share.** With
   other builds running, the medians of seven alternating runs scattered by a

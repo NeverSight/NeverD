@@ -37,6 +37,21 @@ symbol when one no longer matches.
 | mimalloc | `NEVERD_ENABLE_MIMALLOC` | `cmake/NeverDMimalloc.cmake`, `tools/neverd-worker/main.cpp:405-424` | Executables only. The worker tunes purge delay and collects. |
 | LLVM ADT/Support | none | everywhere | `SmallVector`, `DenseMap`/`DenseSet`, `StringMap`, `BitVector`, `xxh3_64bits`, `MemoryBuffer` |
 
+## Landed 2026-12-06
+
+- `HighCWriter::callIdentifier` keeps its answers per call address, target,
+  indirectness and argument count while definitions are written
+  (`CallIdentifiers`); before `writeForwardDecls` the identifier maps still
+  grow, so the unit passes compute each answer. Bash CPU -3.2%.
+- `foldGuardedUndefinedArms` and the System V variadic store scan of the
+  source MedIR preparation run per function on the workers.
+- The forwarder fixed point probes the run's own bodies on the workers with
+  the kept ones and takes a probe only where `SummaryView::holds` its reads
+  (bash: 330 to 70 ms serial). Tests reach that path only with eight or more
+  bodies and a link the fixed point raises; on x64 and AArch64 the call
+  register summaries settle forwarders first, and i386's second regparm pass
+  redoes their arities, so `ARM32_CallAbiChain` uses Thumb.
+
 ## In-house fast paths
 
 - **C declaration lexer**: punctuation retains literal lengths and rejects a

@@ -34,6 +34,19 @@ A/B with identical output.
    `prepareFunctionIdentifiers`, `collectImageObjects`, `collectMemoryTypes`,
    `writeIncludes` and `writeForwardDecls`. On the whole-image libsqlite3 run
    that was about a third of `writeAll`'s CPU samples.
+   - Measured 2026-12-06 on bash at eight threads (10.1 s wall): the unit
+     passes take about 2.1 s on the caller's thread, `writeIncludes` 0.46 s,
+     `collectImageObjects` 0.44 s, `prepareRecordDefinitions` 0.35 s,
+     `writeForwardDecls` 0.28 s, `collectMemoryTypes` 0.21 s and
+     `prepareFunctionIdentifiers` 0.12 s, against 1.1 s of wall time for all
+     definitions. `collectImageObjects` already walks cursor storage per
+     function on the workers (`ReadCursorStorage`). The other walks call
+     writer helpers that fill unlocked memo maps (`ResolvedCallTargets`,
+     `ImportSlotIdentifierAt`, `ReferenceIdentifiers`,
+     `ListedFunctionNames`), and `collectCallTargets` runs in both
+     `writeIncludes` and `writeForwardDecls` with side effects
+     (`noteDebugExtern` appends alternatives, `GlobalIdentifierAllocator`
+     allocates) that a second run repeats.
    - Those passes walk every expression of every function. Collecting per
      function on workers and merging in function order must reproduce the
      serial walk, including the allocation order of
