@@ -34,9 +34,9 @@
 namespace neverd {
 namespace func_detect_detail {
 
-std::map<va_t, va_t> checkedUnwindTailTargetsX64(const BinaryImage &Img,
-                                                 const std::set<va_t> &Entries,
-                                                 const Cancellation *Control) {
+std::map<va_t, va_t> checkedUnwindTailTargetsX64(
+    const BinaryImage &Img, const std::set<va_t> &Entries,
+    const libc::NoReturnTargetIndex *Names, const Cancellation *Control) {
   std::map<va_t, va_t> Targets;
   if (Img.Arch != Arch::X64 || Img.Format != BinaryFormat::COFF ||
       Img.IsRelocatable)
@@ -105,7 +105,7 @@ std::map<va_t, va_t> checkedUnwindTailTargetsX64(const BinaryImage &Img,
         // Win64 requires 32 bytes of home space and a 16-byte-aligned call
         // stack; the incoming return address occupies eight bytes.
         if (StackSize < 32 || (StackSize + 8) % 16 || !Entries.count(Callee) ||
-            libc::isNoReturnTarget(Img, Callee))
+            libc::isNoReturnTarget(Img, Callee, Names))
           break;
         Pos += 5;
         continue;
@@ -615,7 +615,7 @@ bool readsX86TableAmongCode(const BinaryImage &Img, va_t Addr, va_t Next) {
 template <typename TakeFn>
 bool walkX86OwnCode(const BinaryImage &Img, Decoder &Dec, va_t Entry, va_t End,
                     llvm::ArrayRef<va_t> Cases, std::set<va_t> &Visited,
-                    TakeFn Take,
+                    TakeFn Take, const libc::NoReturnTargetIndex *Names,
                     const func_detect_detail::Cancellation *Control,
                     std::map<va_t, va_t> *DecodedSpans = nullptr) {
   bool Computed = false;
@@ -677,8 +677,8 @@ bool walkX86OwnCode(const BinaryImage &Img, Decoder &Dec, va_t Entry, va_t End,
         Callee =
             static_cast<va_t>(static_cast<uint32_t>(X86.operands[0].mem.disp));
       if (Callee == InvalidVA ||
-          !(ThroughSlot ? libc::isNoReturnLoadedTarget(Img, Callee)
-                        : libc::isNoReturnTarget(Img, Callee)))
+          !(ThroughSlot ? libc::isNoReturnLoadedTarget(Img, Callee, Names)
+                        : libc::isNoReturnTarget(Img, Callee, Names)))
         Work.emplace_back(Next, X86Reach::AfterCall);
       continue;
     }
@@ -696,7 +696,8 @@ bool walkX86OwnCode(const BinaryImage &Img, Decoder &Dec, va_t Entry, va_t End,
 std::set<va_t> FuncDetector::rejectX86InteriorEntries(
     const BinaryImage &Img, Decoder &Dec, const std::set<va_t> &Evidenced,
     const std::set<va_t> &Guessed,
-    const std::vector<std::pair<va_t, va_t>> &TableCases) {
+    const std::vector<std::pair<va_t, va_t>> &TableCases,
+    const libc::NoReturnTargetIndex *Names) {
   std::set<va_t> Candidates;
   for (va_t Addr : UnsymbolizedX86Entries)
     if (!Evidenced.count(Addr) && Entries.count(Addr))
@@ -757,7 +758,7 @@ std::set<va_t> FuncDetector::rejectX86InteriorEntries(
           Interior.insert(Addr);
           return true;
         },
-        Cancellation, &DecodedSpans);
+        Names, Cancellation, &DecodedSpans);
     // An unresolved computed transfer may enter an overlapping instruction
     // stream that the walk has not observed.
     if (Computed)
@@ -790,18 +791,18 @@ std::set<va_t> FuncDetector::rejectX86InteriorEntries(
   return Interior;
 }
 
-std::set<va_t> FuncDetector::x86OwnCodeReached(const BinaryImage &Img,
-                                               Decoder &Dec, va_t Entry,
-                                               va_t End,
-                                               llvm::ArrayRef<va_t> Cases,
-                                               bool &Computed) {
+std::set<va_t>
+FuncDetector::x86OwnCodeReached(const BinaryImage &Img, Decoder &Dec,
+                                va_t Entry, va_t End,
+                                llvm::ArrayRef<va_t> Cases, bool &Computed,
+                                const libc::NoReturnTargetIndex *Names) {
   std::set<va_t> Visited;
   const bool KeptDetail = Dec.detailEnabled(), KeptText = Dec.textEnabled();
   Dec.setText(true);
   Dec.setDetail(true);
   Computed = walkX86OwnCode(
       Img, Dec, Entry, End, Cases, Visited,
-      [](va_t, X86Reach, llvm::ArrayRef<uint8_t>) { return true; },
+      [](va_t, X86Reach, llvm::ArrayRef<uint8_t>) { return true; }, Names,
       Cancellation);
   Dec.setDetail(KeptDetail);
   Dec.setText(KeptText);

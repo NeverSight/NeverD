@@ -799,8 +799,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     for (va_t Entry : EvidencedX86Entries)
       if (Entries.count(Entry) && !Guessed.count(Entry))
         Evidenced.insert(Entry);
-    const std::set<va_t> Interior =
-        rejectX86InteriorEntries(Img, Dec, Evidenced, Guessed, CodeNamedByCode);
+    const std::set<va_t> Interior = rejectX86InteriorEntries(
+        Img, Dec, Evidenced, Guessed, CodeNamedByCode, Names);
     if (!Interior.empty())
       llvm::erase_if(Results, [&](const std::pair<va_t, std::string> &R) {
         return Interior.count(R.first) != 0;
@@ -871,7 +871,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
             Img, Dec, Function->first, Function->second,
             Cases == FunctionCases.end() ? llvm::ArrayRef<va_t>()
                                          : llvm::ArrayRef<va_t>(Cases->second),
-            Computed);
+            Computed, Names);
         if (!Computed)
           It->second = std::move(Code);
       }
@@ -1104,7 +1104,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       for (const auto &R : Results)
         Starts.insert(R.first);
       const auto UnwindTails = func_detect_detail::checkedUnwindTailTargetsX64(
-          Img, Starts, Cancellation);
+          Img, Starts, Names, Cancellation);
       const bool PreviousDetail = Dec.detailEnabled();
       // Every target is a new start, so a chain of forwarders ends.
       std::vector<va_t> Forwarders(Starts.begin(), Starts.end());
@@ -1244,7 +1244,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
         Evidenced.insert(Addr);
     }
     const auto Interior =
-        rejectX86InteriorEntries(Img, Dec, Evidenced, Guessed, {});
+        rejectX86InteriorEntries(Img, Dec, Evidenced, Guessed, {}, Names);
     if (!Interior.empty())
       llvm::erase_if(
           Results, [&](const auto &R) { return Interior.count(R.first) != 0; });
