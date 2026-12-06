@@ -179,16 +179,26 @@ def check_text(report, where, texts, languages, **options):
     isa_help.check_text(report, where, texts, languages, placeholders=("name",), **options)
 
 
+def is_string_order(order, keys):
+    return (isinstance(order, list) and len(order) == len(keys) and
+            all(isinstance(item, str) for item in order) and set(order) == set(keys))
+
+
 def check_see(report, where, see, operations, topics, own):
     if not isinstance(see, list):
         report.error(where, "see must be a list")
         return
+    names = []
     for target in see:
+        if not isinstance(target, str):
+            report.error(where, "see must contain only names")
+            continue
+        names.append(target)
         if target not in operations and target not in topics:
             report.error(where, f"see {target!r} is neither an operation nor a topic")
         if target == own:
             report.error(where, "an entry cannot refer to itself")
-    if len(set(see)) != len(see):
+    if len(set(names)) != len(names):
         report.error(where, "see names an entry twice")
 
 
@@ -212,15 +222,13 @@ def check_common(report, common, languages):
         if label not in common.get("labels", {}):
             report.error(where, f"labels.{label} is missing")
     groups = set(common.get("groups", {}))
-    if sorted(common.get("group_order", [])) != sorted(groups) or \
-            len(set(common.get("group_order", []))) != len(common.get("group_order", [])):
+    if not is_string_order(common.get("group_order"), groups):
         report.error(where, "group_order must list every group once")
     topics = common.get("topics")
     if not isinstance(topics, dict) or not topics:
         report.error(where, "missing topics")
         topics = {}
-    if sorted(common.get("topic_order", [])) != sorted(topics) or \
-            len(set(common.get("topic_order", []))) != len(common.get("topic_order", [])):
+    if not is_string_order(common.get("topic_order"), topics):
         report.error(where, "topic_order must list every topic once")
     return groups, topics
 
@@ -245,7 +253,11 @@ def check_topics(report, topics, operations, languages):
         else:
             for index, paragraph in enumerate(body):
                 check_text(report, f"{at} paragraph {index + 1}", paragraph, languages)
-        for index, item in enumerate(topic.get("items", [])):
+        items = topic.get("items", [])
+        if not isinstance(items, list):
+            report.error(at, "items must be a list")
+            items = []
+        for index, item in enumerate(items):
             where = f"{at} item {index + 1}"
             if not isinstance(item, dict) or set(item) != {"term", "text"}:
                 report.error(where, "an item holds a term and a text")
@@ -340,10 +352,12 @@ def check_entries(report, doc, common, languages, final):
         report.error(where, f"entry {opcode} is not an operation of NdOps.h")
 
     order = doc.get("order")
-    if not isinstance(order, list) or sorted(order) != sorted(entries) or len(set(order)) != len(order):
+    if not is_string_order(order, entries):
         report.error(where, "order must list every entry once")
-        order = sorted(entries)
+        order = []
     group_order = common.get("group_order", [])
+    if not isinstance(group_order, list):
+        group_order = []
     last = -1
     seen_groups = []
     for opcode in order:
@@ -372,21 +386,29 @@ def check_entries(report, doc, common, languages, final):
         unknown = set(entry) - ENTRY_KEYS
         if unknown:
             report.error(at, f"unknown fields {sorted(unknown)}")
-        if entry.get("group") not in groups:
+        if not isinstance(entry.get("group"), str) or entry["group"] not in groups:
             report.error(at, f"unknown group {entry.get('group')!r}")
         levels = entry.get("levels", list(LEVELS))
-        if (not isinstance(levels, list) or not levels or len(set(levels)) != len(levels) or
-                any(level not in LEVELS for level in levels) or levels != sorted(levels, key=LEVELS.index)):
+        if (not isinstance(levels, list) or not levels or any(level not in LEVELS for level in levels) or
+                len(set(levels)) != len(levels) or levels != sorted(levels, key=LEVELS.index)):
             report.error(at, "levels must be a non-empty subset of ['low', 'med'], in that order")
         check_text(report, f"{at} summary", entry.get("summary"), languages)
         names = check_inputs(report, at, entry, operands, languages)
         check_formula(report, at, entry, names)
         if entry.get("output") is not None:
             shared_text(report, at, entry["output"], operands, languages, "output")
-        for index, note in enumerate(entry.get("notes", [])):
+        notes = entry.get("notes", [])
+        if not isinstance(notes, list):
+            report.error(at, "notes must be a list")
+            notes = []
+        for index, note in enumerate(notes):
             shared_text(report, f"{at} note {index + 1}", note, shared_notes, languages, "note")
         check_see(report, at, entry.get("see", []), entries, topics, key)
-        for index, example in enumerate(entry.get("examples", [])):
+        entry_examples = entry.get("examples", [])
+        if not isinstance(entry_examples, list):
+            report.error(at, "examples must be a list")
+            entry_examples = []
+        for index, example in enumerate(entry_examples):
             examples += 1
             runnable += check_example(report, f"{at} example {index + 1}", key, entry, example, languages, final)
     return len(entries), examples, runnable
