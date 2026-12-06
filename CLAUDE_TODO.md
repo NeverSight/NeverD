@@ -245,12 +245,29 @@ typed call argument printed.
     forwarder is in the corpus).
 - MSVC x86 C++ catch blocks lie in their parent's code and the runtime
   enters them with the parent's EBP (`_CallSettingFrame`), but HighC prints
-  that EBP as an incoming register with no definition (about 1,300 of the
-  2,000 placeholders of the x86 Windows images): MedSSA marks a Direct
-  registration frame's handler-root EBP (`RegistrationRoots::initialize`,
-  `RegistrationRootKind::EstablishedFramePointer`) for the LLVM backend
-  only, and the protected-range resolution that gives x86 SEH and ARM roots
-  their registers' values skips C++ frames (`HasX86SEHFrame` only).
+  that EBP as an incoming register with no definition. Measured on the
+  corpus list's x86 MSVC outputs: 180 such placeholders inside catch blocks
+  and 48 in unwind actions printed alone (`lea ecx,[ebp-N]; jmp dtor`), of
+  about 1,600 x86 placeholders. Located cause, for `cxx_eh_probe` x86 o0
+  `sub_4011B0` (GS and no-GS builds alike): the catch roots reach MedSSA with
+  no exceptional predecessors, so `RegistrationRoots::isCxxHandler` is false
+  and they get neither the EBP seed (`EstablishedFramePointer`, which
+  `lowerX86RegistrationRoot` would lower to entry ESP - 4 and so name the
+  parent's slots) nor the ESP one (`CallbackStackPointer`). The CFG
+  builder's registration state facts do list dispatching blocks and C++
+  catch searches (18 and 85), but the states are incomplete ("C++ catch
+  continuation or restored stack is not proven", "registration state has
+  an unproven transition" and five more), and the `CxxCatch` edges are gone
+  by MedSSA; where they are dropped is still to find (candidates:
+  `RegistrationReachability`'s dead intervals, the LowToMed C++ prologue
+  and physical frame projections, an incomplete-state fallback). The same
+  missing seed makes each catch block's own pushes print as stores to the
+  parent's slots (`stack_storage.var_m4 = 0xB` for an argument push): wrong
+  code. Separately, the GS build has no direct registration layout at all:
+  `directCxxCookiePublication` rejects the `push ecx` MSVC uses to reserve
+  the saved-ESP slot at [ebp-0x10] before `sub esp, N`. Fix in the
+  authoritative layers (edges and layout), not in HighC; an active x86 C++
+  EH change on the LLVM side shares the seeds.
 - Compile the rendered C. clang `-fsyntax-only` with `-Wuninitialized
   -Wsometimes-uninitialized` (Windows outputs against MinGW headers with
   `-fasm-blocks`, `__try`/`__except` approximated as `if`/`else if` and
