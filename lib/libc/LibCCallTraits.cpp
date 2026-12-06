@@ -17,6 +17,7 @@
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/libc/WindowsCRT.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -575,6 +576,11 @@ bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
     return *Stated;
   if (Img.functionHasBytePatch(Target))
     return false;
+  if (const auto &Kernel = Img.AArch64LinuxKernel)
+    if (const auto ABI = Kernel->RoutineABIs.find(Target);
+        ABI != Kernel->RoutineABIs.end() &&
+        ABI->second == AArch64LinuxRoutineABI::NoReturnVoidFunction)
+      return true;
   // A Go runtime routine Go's compiler gives no continuation.
   if (const auto &Go = Img.ExceptionMetadata.GoModule;
       Go && std::binary_search(Go->NoReturnEntries.begin(),
@@ -694,6 +700,10 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
   // The routines a PE32's checked cookie checks report a mismatch through.
   Targets.insert(Img.DynInfo.SecurityFailureVAs.begin(),
                  Img.DynInfo.SecurityFailureVAs.end());
+  if (const auto &Kernel = Img.AArch64LinuxKernel)
+    for (const auto &[Entry, ABI] : Kernel->RoutineABIs)
+      if (ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction)
+        Targets.insert(Entry);
   Targets.erase(InvalidVA);
 }
 

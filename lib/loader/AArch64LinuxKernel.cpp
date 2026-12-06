@@ -23,6 +23,8 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
 #include <iterator>
@@ -200,6 +202,168 @@ LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
   return {true,
           Flavor && llvm::StringRef(reinterpret_cast<const char *>(Flavor),
                                     Android.size()) == Android};
+}
+
+struct KVMHostService {
+  llvm::StringLiteral Name;
+  uint8_t Inputs;
+};
+
+// Android common android12-5.10, arch/arm64/include/asm/kvm_asm.h and
+// arch/arm64/kvm/hyp/nvhe/hyp-main.c. Stripped Images identify this ABI by
+// their kernel banner. Linked kernels resolve the names at their own slots.
+constexpr KVMHostService Android12HostServices[] = {
+    {"__kvm_hyp_init", 2},           {"__kvm_vcpu_run", 2},
+    {"__kvm_flush_vm_context", 1},   {"__kvm_tlb_flush_vmid_ipa", 4},
+    {"__kvm_tlb_flush_vmid", 2},     {"__kvm_flush_cpu_context", 2},
+    {"__kvm_timer_set_cntvoff", 2},  {"__kvm_enable_ssbs", 1},
+    {"__vgic_v3_get_gic_config", 1}, {"__vgic_v3_read_vmcr", 1},
+    {"__vgic_v3_write_vmcr", 2},     {"__vgic_v3_init_lrs", 1},
+    {"__kvm_get_mdcr_el2", 1},       {"__vgic_v3_save_aprs", 2},
+    {"__vgic_v3_restore_aprs", 2},   {"__pkvm_init", 6},
+    {"__pkvm_create_mappings", 5},   {"__pkvm_create_private_mapping", 4},
+    {"__pkvm_cpu_set_vector", 2},    {"__pkvm_prot_finalize", 1},
+    {"__pkvm_mark_hyp", 3},
+};
+
+// Additional contracts verified in Linux v6.12's nVHE dispatch handlers.
+constexpr KVMHostService KVMHostServices[] = {
+    {"__kvm_adjust_pc", 2},
+    {"__kvm_tlb_flush_vmid_ipa_nsh", 4},
+    {"__kvm_tlb_flush_vmid_range", 4},
+    {"__vgic_v3_save_vmcr_aprs", 2},
+    {"__vgic_v3_restore_vmcr_aprs", 2},
+    {"__pkvm_host_share_hyp", 2},
+    {"__pkvm_host_unshare_hyp", 2},
+};
+
+constexpr uint64_t KVMHostCallBase = 0xc6000000;
+constexpr uint64_t KVMHostCallSlots = 1 << 16;
+
+llvm::StringRef nvheSymbolName(llvm::StringRef Name) {
+  Name.consume_front("__kvm_nvhe_");
+  const auto [Base, Suffix] = Name.rsplit('$');
+  if (!Base.empty() && Suffix.size() == 32 &&
+      llvm::all_of(Suffix, llvm::isHexDigit))
+    return Base;
+  return Name;
+}
+
+constexpr unsigned RelaSize = 24;
+
+std::optional<va_t>
+relocatedKVMHostLinkText(const linux_arm64::KernelSymbols &Embedded,
+                         llvm::ArrayRef<uint8_t> Relas) {
+  if (Embedded.RelativeBase || Relas.empty())
+    return Embedded.LinkText;
+  // A position-independent Image can leave kallsyms_relative_base zero.
+  // Its RELATIVE relocation targets the field and adds the linked base.
+  // Their distance is known from the validated kallsyms offsets.
+  const va_t Delta = Embedded.LinkText - Embedded.RelativeBase;
+  if (Embedded.RelativeBaseField < Delta)
+    return std::nullopt;
+  const va_t Distance = Embedded.RelativeBaseField - Delta;
+  std::optional<va_t> LinkText;
+  for (size_t Offset = 0; Offset < Relas.size(); Offset += RelaSize) {
+    const va_t Field = readLE<uint64_t>(&Relas[Offset]);
+    const va_t Addend = readLE<uint64_t>(&Relas[Offset + 16]);
+    if (readLE<uint64_t>(&Relas[Offset + 8]) != llvm::ELF::R_AARCH64_RELATIVE ||
+        Field < Addend || Field - Addend != Distance ||
+        Addend > InvalidVA - Delta || (Addend + Delta) % 4096)
+      continue;
+    if (LinkText)
+      return std::nullopt;
+    LinkText = Addend + Delta;
+  }
+  return LinkText;
+}
+
+void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
+                      llvm::ArrayRef<Symbol> Symbols,
+                      AArch64LinuxKernelMetadata &Metadata,
+                      const linux_arm64::KernelSymbols *Embedded = nullptr) {
+  if (Table.IsFunc || !Table.Size || Table.Size % 8 ||
+      Table.Size / 8 > KVMHostCallSlots)
+    return;
+  const uint8_t *Bytes = fileBytes(Image, Table.Addr, Table.Size);
+  if (!Bytes)
+    return;
+  llvm::DenseMap<va_t, unsigned> HandlerInputs;
+  va_t HypInit = InvalidVA;
+  for (const Symbol &Sym : Symbols) {
+    if (Sym.Origin != NameOrigin::Stated || !Sym.IsFunc)
+      continue;
+    llvm::StringRef Name = nvheSymbolName(Sym.Name);
+    if (Name == "__kvm_hyp_init" && fileBytes(Image, Sym.Addr, 4, true))
+      HypInit = Sym.Addr;
+    if (!Name.consume_front("handle_") || !Name.starts_with("__") ||
+        !fileBytes(Image, Sym.Addr, 4, true))
+      continue;
+    for (const llvm::ArrayRef<KVMHostService> Services :
+         {llvm::ArrayRef(Android12HostServices),
+          llvm::ArrayRef(KVMHostServices)})
+      for (const auto &Service : Services)
+        if (Service.Name == Name) {
+          const auto [It, Inserted] =
+              HandlerInputs.try_emplace(Sym.Addr, Service.Inputs);
+          if (!Inserted && It->second != Service.Inputs)
+            It->second = 0;
+        }
+  }
+  llvm::ArrayRef<uint8_t> Relas;
+  if (Embedded && Embedded->RelaStart && Embedded->RelaEnd &&
+      *Embedded->RelaStart < *Embedded->RelaEnd) {
+    const uint64_t Length = *Embedded->RelaEnd - *Embedded->RelaStart;
+    if (Length % RelaSize == 0)
+      if (const uint8_t *Data = fileBytes(Image, *Embedded->RelaStart, Length))
+        Relas = llvm::ArrayRef(Data, Length);
+  }
+  std::optional<va_t> LinkText;
+  if (Embedded) {
+    LinkText = relocatedKVMHostLinkText(*Embedded, Relas);
+    if (!LinkText)
+      return;
+  }
+  const auto loadedTarget = [&](va_t Target) -> va_t {
+    if (!Target)
+      return InvalidVA;
+    if (!LinkText)
+      return Target;
+    if (Target < *LinkText || Target - *LinkText > InvalidVA - Image.Base)
+      return InvalidVA;
+    return Image.Base + (Target - *LinkText);
+  };
+  llvm::SmallVector<va_t, 32> Targets(Table.Size / 8);
+  for (size_t Slot = 0; Slot < Targets.size(); ++Slot)
+    Targets[Slot] = loadedTarget(readLE<uint64_t>(Bytes + Slot * 8));
+  if (!Relas.empty()) {
+    for (size_t Offset = 0; Offset < Relas.size(); Offset += RelaSize) {
+      const va_t Field = loadedTarget(readLE<uint64_t>(&Relas[Offset]));
+      if (Field < Table.Addr || Field - Table.Addr >= Table.Size ||
+          (Field - Table.Addr) % 8)
+        continue;
+      Targets[(Field - Table.Addr) / 8] =
+          readLE<uint64_t>(&Relas[Offset + 8]) == llvm::ELF::R_AARCH64_RELATIVE
+              ? loadedTarget(readLE<uint64_t>(&Relas[Offset + 16]))
+              : InvalidVA;
+    }
+    Metadata.KVMHostCallRelocations = {*Embedded->RelaStart, Relas.size()};
+  }
+  Metadata.KVMHostCallTable = Table.Addr;
+  auto &Calls = Metadata.KVMHostCalls;
+  Calls.resize(Targets.size());
+  // Slot zero is dispatched by the setup vector before the table is in use.
+  if (Targets.front() == InvalidVA && HypInit != InvalidVA)
+    Calls.front() = {HypInit, Android12HostServices[0].Inputs};
+  for (size_t Slot = 0; Slot < Targets.size(); ++Slot) {
+    const va_t Target = Targets[Slot];
+    if (const unsigned Inputs = HandlerInputs.lookup(Target))
+      Calls[Slot] = {Target, static_cast<uint8_t>(Inputs)};
+    else if (Embedded && Slot && !fileBytes(Image, Target, 4, true))
+      // Embedded symbols give a bound from the next symbol, including
+      // padding. The host call array has consecutive handlers after slot 0.
+      break;
+  }
 }
 
 // The kernel keeps offsets to labels in the replacement sequence, including
@@ -661,6 +825,27 @@ bool aarch64LinuxExceptionReturnToCaller(const BinaryImage &Image, va_t Entry) {
          !Image.functionHasBytePatch(Entry);
 }
 
+unsigned
+AArch64LinuxKernelMetadata::kvmHostCallInputCount(const BinaryImage &Image,
+                                                  uint64_t FunctionId) const {
+  const uint64_t Slot = FunctionId - KVMHostCallBase;
+  if (!KVMHostCalls.empty()) {
+    if (Slot >= KVMHostCalls.size() || !KVMHostCalls[Slot].Inputs)
+      return 0;
+    const auto &Call = KVMHostCalls[Slot];
+    const va_t Field = KVMHostCallTable + Slot * 8;
+    const auto [RelaStart, RelaSize] = KVMHostCallRelocations;
+    if (Image.hasBytePatchIn(Field, 8) ||
+        Image.hasBytePatchIn(RelaStart, RelaSize) ||
+        Image.functionHasBytePatch(Call.Handler))
+      return 0;
+    return Call.Inputs;
+  }
+  return Android12 && Slot < std::size(Android12HostServices)
+             ? Android12HostServices[Slot].Inputs
+             : 0;
+}
+
 void readAArch64LinuxKernelMetadata(BinaryImage &Image,
                                     llvm::ArrayRef<uint8_t> ImageBytes) {
   if (Image.Arch != Arch::AArch64 || Image.IsRelocatable)
@@ -729,6 +914,7 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       return;
     std::optional<va_t> Start, End, BugStart, BugEnd;
     std::optional<va_t> JumpStart, JumpEnd;
+    const Symbol *HostCalls = nullptr;
     for (const Symbol &Sym : Image.Symbols) {
       if (Sym.Origin != NameOrigin::Stated)
         continue;
@@ -748,6 +934,8 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
         JumpEnd = Sym.Addr;
       else if (Sym.Name == "linux_banner" && !Sym.IsFunc)
         Release = linuxReleaseAt(Image, Sym.Addr);
+      else if (Sym.Size && nvheSymbolName(Sym.Name) == "host_hcall")
+        HostCalls = &Sym;
     }
     if (BootImage && Start && End && *Start <= *End) {
       if (*Start != *End)
@@ -755,6 +943,8 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     } else if (Alt)
       readAlternatives(Image, Alt->VA, Alt->Size, Metadata);
     if (BootImage) {
+      if (HostCalls)
+        readKVMHostCalls(Image, *HostCalls, Image.Symbols, Metadata);
       if (BugStart && BugEnd)
         readBugTable(Image, *BugStart, *BugEnd, Metadata);
       else if (Bugs && Bugs->Size <= InvalidVA - Bugs->VA)
@@ -779,6 +969,9 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       return;
     if (Symbols->VersionBanner)
       Release = linuxReleaseAt(Image, *Symbols->VersionBanner);
+    if (Symbols->KVMHostTable)
+      readKVMHostCalls(Image, *Symbols->KVMHostTable, Symbols->KVMHostHandlers,
+                       Metadata, &*Symbols);
     if (Symbols->Alternatives && Symbols->AlternativesEnd &&
         *Symbols->Alternatives < *Symbols->AlternativesEnd)
       readAlternatives(Image, *Symbols->Alternatives,
@@ -827,8 +1020,9 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       Hint = std::next(Image.DataInCode.emplace_hint(Hint, Address));
   }
   if (Metadata.TableSize || !Metadata.RoutineABIs.empty() ||
-      !Metadata.EmbeddedData.empty() || !Metadata.EmbeddedTextStarts.empty() ||
-      !Metadata.FatalBugSites.empty() || !Metadata.JumpLabels.empty())
+      !Metadata.KVMHostCalls.empty() || !Metadata.EmbeddedData.empty() ||
+      !Metadata.EmbeddedTextStarts.empty() || !Metadata.FatalBugSites.empty() ||
+      !Metadata.JumpLabels.empty())
     Image.AArch64LinuxKernel =
         std::make_shared<const AArch64LinuxKernelMetadata>(std::move(Metadata));
 }

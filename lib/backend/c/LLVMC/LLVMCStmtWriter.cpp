@@ -92,6 +92,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/loader/BinaryImage.h"
@@ -5843,37 +5844,41 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
       (AsmStr == "smc #0x0" || AsmStr == "hvc #0x0")) {
     const bool AArch64 = Opts.TheArch == Arch::AArch64;
     const std::string Prefix = AArch64 ? "x" : "r";
-    const unsigned Arguments = AArch64 ? 8 : 4;
-    std::string Expected;
-    for (unsigned Index = 0; Index < 4; ++Index)
-      Expected += "={" + Prefix + std::to_string(Index) + "},";
-    Expected += "0,1,2,3";
-    for (unsigned Index = 4; Index < Arguments; ++Index)
-      Expected += ",{" + Prefix + std::to_string(Index) + "}";
-    Expected += ",~{memory}";
-    if (Call.arg_size() == Arguments && Call.getType()->isStructTy() &&
-        IA->getConstraintString() == Expected) {
+    const unsigned Arguments = Call.arg_size();
+    const auto *Result = llvm::dyn_cast<llvm::StructType>(Call.getType());
+    if (smcccInputCountIsValid(Opts.TheArch, Arguments) && Result &&
+        Result->getNumElements() == kSmcccResultCount &&
+        IA->getConstraintString() ==
+            smcccInlineAsmConstraints(Opts.TheArch, Arguments)) {
       const char *Type = AArch64 ? "uint64_t" : "uint32_t";
-      std::vector<std::string> Names;
-      for (unsigned Index = 0; Index < Arguments; ++Index)
-        Names.push_back(freshVar("smccc_" + Prefix + std::to_string(Index)));
       emitIndent(Indent);
       OS << "{\n";
-      for (unsigned Index = 0; Index < Arguments; ++Index) {
+      llvm::SmallVector<std::string, 8> Names;
+      for (unsigned Index = 0; Index < std::max(Arguments, kSmcccResultCount);
+           ++Index) {
+        Names.push_back(freshVar("smccc_" + Prefix + std::to_string(Index)));
         emitIndent(Indent + 1);
         OS << "register " << Type << " " << Names[Index] << " __asm__(\""
-           << Prefix << Index << "\") = " << valueStr(Call.getArgOperand(Index))
-           << ";\n";
+           << Prefix << Index << "\")";
+        if (Index < Arguments)
+          OS << " = " << valueStr(Call.getArgOperand(Index));
+        OS << ";\n";
       }
       emitIndent(Indent + 1);
-      OS << "__asm__ volatile(\"" << AsmStr << "\" : \"+r\"(" << Names[0]
-         << "), \"+r\"(" << Names[1] << "), \"+r\"(" << Names[2] << "), \"+r\"("
-         << Names[3] << ") :";
-      for (unsigned Index = 4; Index < Arguments; ++Index)
-        OS << (Index == 4 ? " \"r\"(" : ", \"r\"(") << Names[Index] << ")";
+      OS << "__asm__ volatile(\"" << AsmStr << "\" : ";
+      for (unsigned Index = 0; Index < kSmcccResultCount; ++Index) {
+        if (Index)
+          OS << ", ";
+        OS << (Index < Arguments ? "\"+r\"(" : "\"=r\"(") << Names[Index]
+           << ")";
+      }
+      OS << " :";
+      for (unsigned Index = kSmcccResultCount; Index < Arguments; ++Index)
+        OS << (Index == kSmcccResultCount ? " \"r\"(" : ", \"r\"(")
+           << Names[Index] << ")";
       OS << " : \"memory\");\n";
       if (ResultLive)
-        for (unsigned Index = 0; Index < 4; ++Index) {
+        for (unsigned Index = 0; Index < kSmcccResultCount; ++Index) {
           emitIndent(Indent + 1);
           OS << Name << ".field_" << Index << " = " << Names[Index] << ";\n";
         }

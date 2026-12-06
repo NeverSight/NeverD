@@ -14,8 +14,9 @@ the adjacent entry and any external target present only in replacement code.
 For a linked kernel, locate the alternatives section or its linker bounds.
 For a flat Image or its EFI wrapper, check the kallsyms address encoding,
 symbol length encoding and marker offsets before rebasing from the boot header.
-The current reader handles base-relative offsets preceding one-byte-length
-names, including complemented offsets for absolute per-CPU tables.
+The reader handles base-relative offsets before the names or after the token
+index, including complemented offsets for absolute per-CPU tables and the
+extended two-byte name lengths.
 Decode each signed displacement from its own field in the 12-byte record.
 Check both lengths, the capability and every control instruction. Follow the
 original and relocated replacement CFG separately before checking their
@@ -115,10 +116,27 @@ post-call x6 used by the Qualcomm quirk path. A regenerated store of the
 incoming x6 can look correct when the test firmware leaves x6 untouched.
 Use an instruction-level comparison or a controlled stub that changes x6.
 [Linux SMCCC wrappers](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/smccc-call.S)
-In Android common 5.10's CPU reinitialization path, resolve the private
-host-call selector at the HVC before requiring inputs. The nVHE init and
-vector-selection calls consume x1. The enable-SSBS call consumes the
-selector alone. Keep the original register contract for unproved selectors.
+Resolve the selector before requiring SMC/HVC inputs. Follow the direct
+predecessors of both conduits when the caller sets a selector before
+branching. Proved SMCCC architecture and PV-time services take their documented W
+register inputs. Keep x0–x3 available as outputs and check a result register
+outside the input prefix. Linux can patch in `__arm_smccc_sve_check` before
+the instruction. Keep its runtime x0 result and use the service ID shared by
+the direct and patched paths to recover arity. For private KVM calls, inspect the actual
+`host_hcall` table and its named nVHE handlers. Resolve linked pointers or
+relative relocations, then compare how the handlers read the saved host
+registers. The Android common 5.10 ordinal table is a fallback for that
+release. Exercise a newer layout with the same ordinal referring to a
+different handler. Keep the existing raw-call contract for an unproved
+selector. Check declarations and callers of `cpu_idle_poll` for no
+parameters, and check separately whether each build still returns a value.
+[Arm SMCCC](https://developer.arm.com/documentation/den0028/latest) ·
+[Linux 6.12 nVHE dispatch](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/kvm/hyp/nvhe/hyp-main.c)
+
+When GCC shrink-wraps a register save, inspect the stack-check failure edge
+for a second spill into the same frame slot immediately before the fatal
+zero-argument call. Verify the saves and restores along the returning paths
+before attributing a missing incoming register value to the function ABI.
 
 Reassemble the physical source at O0 and O2. Check the original instruction
 words, writeback forms, replacement bytes and capability in `.altinstructions`.

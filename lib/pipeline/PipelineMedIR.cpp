@@ -387,6 +387,11 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
   } else if (ABI == AArch64LinuxRoutineABI::SpectreBHBLoops) {
     Hint.ReturnType = NdType::makeInt(1, false);
     Hint.Parameters = {{"scope", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::SpectreBHBHasFirmwareMitigation) {
+    Hint.ReturnType = NdType::makeInt(1, false);
+  } else if (ABI == AArch64LinuxRoutineABI::SmcccSVECheck) {
+    Hint.ReturnType = Word;
+    Hint.Parameters = {{"function_id", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::SCMIReadHeader) {
     Hint.ReturnType = U32;
     Hint.Parameters = {
@@ -420,6 +425,7 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
              ABI == AArch64LinuxRoutineABI::UserReturnWork ||
              ABI == AArch64LinuxRoutineABI::ExceptionTrampoline ||
              ABI == AArch64LinuxRoutineABI::KVMCPUReinit ||
+             ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ||
              ABI == AArch64LinuxRoutineABI::VoidFunction) {
     Hint.ReturnType = NdType::makeVoid();
   } else if (ABI == AArch64LinuxRoutineABI::FPSIMDContext ||
@@ -1437,6 +1443,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   }
 
   std::map<va_t, SourceFunctionTypeHint> SourceEntryHints;
+  std::map<va_t, FixedIntegerCallArguments> KernelEntryArguments;
   for (const auto &[Entry, Hint] : SourceHints)
     SourceEntryHints.emplace(Entry, *Hint);
   if (Opts.usesSourceDeclarations() && Img.AArch64LinuxKernel) {
@@ -1447,6 +1454,14 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         if (const auto Decl = Dbg->resolveFunction(Entry);
             Decl && Decl->ReturnType)
           continue;
+      if (ABI == AArch64LinuxRoutineABI::CPUIdlePoll) {
+        // The source has a void parameter list. A build may keep the return
+        // value or optimize it away, so leave result recovery to the body.
+        KernelEntryArguments.try_emplace(Entry);
+        Result.CallEntryIntegerArguments.mutate().try_emplace(Entry);
+        Result.CallPrototypeArguments.insert(Entry);
+        continue;
+      }
       if (auto Hint = linuxKernelRoutineSignature(ABI)) {
         const auto It = SourceEntryHints.emplace(Entry, std::move(*Hint)).first;
         SourceHints.emplace(Entry, &It->second);
@@ -1707,7 +1722,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       }
       const auto &Low = Projected ? *Projected : Result.LowFuncs[I];
       const FixedIntegerCallArguments *BoundEntry = nullptr;
-      if (llvm::binary_search(BoundEntries, Low.Entry))
+      if (const auto KernelEntry = KernelEntryArguments.find(Low.Entry);
+          KernelEntry != KernelEntryArguments.end())
+        BoundEntry = &KernelEntry->second;
+      else if (llvm::binary_search(BoundEntries, Low.Entry))
         if (auto It = BoundArguments.find(Low.Entry);
             It != BoundArguments.end())
           BoundEntry = &It->second;

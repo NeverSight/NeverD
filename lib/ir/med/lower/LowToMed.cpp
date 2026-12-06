@@ -1502,17 +1502,7 @@ MedFunc LowToMedConverter::convertFunction(
   // routine writes, besides its SMC and HVC #0 calls and the results each
   // binds at its own address.
   std::optional<std::set<uint64_t>> WrittenSmcccArguments;
-  std::map<const LowOp *, uint64_t> KVMReinitCalls;
-  if (SourceCallHintsEnabled && Image && Image->AArch64LinuxKernel &&
-      Image->AArch64LinuxKernel->Android12 &&
-      !Image->functionHasBytePatch(Low.Entry)) {
-    const auto &ABIs = Image->AArch64LinuxKernel->RoutineABIs;
-    const auto Entry = ABIs.find(Low.Entry);
-    if (Entry != ABIs.end() &&
-        Entry->second == AArch64LinuxRoutineABI::KVMCPUReinit)
-      KVMReinitCalls = lowBlockIntrinsicRegisterConstants(
-          Low.Blocks, Intrinsic::Hvc, 0, NdVar::reg(a64reg::X0, 8));
-  }
+  std::optional<std::map<const LowOp *, uint64_t>> SmcccSelectors;
   const auto writtenSmcccArguments = [&]() -> const std::set<uint64_t> & {
     if (WrittenSmcccArguments)
       return *WrittenSmcccArguments;
@@ -1938,43 +1928,75 @@ MedFunc LowToMedConverter::convertFunction(
                   break;
                 }
             }
-      // An SMC or HVC #0 reads the registers of the SMC Calling Convention;
-      // the lift binds its results.  Where the block sets the function
-      // identifier just before the call, the call takes the arguments the
-      // routine sets: a register it never writes holds only what its caller
-      // left there (`__hyp_reset_vectors`, `mov x0, #2; hvc #0`), and passes
-      // zero, as an unread syscall argument does.
+      // A known SMCCC service reads its declared input prefix. The lift's
+      // four result bindings are independent of that prefix.
       if (LOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs == 2 &&
           LOp.Inputs[0].isConst() && LOp.Inputs[1].isConst()) {
-        const llvm::ArrayRef<uint64_t> Registers = smcccArgumentRegisters(
-            TheArch, static_cast<Intrinsic>(LOp.Inputs[0].Offset),
-            LOp.Inputs[1].Offset);
-        const uint16_t Size = TheArch == Arch::AArch64 ? 8 : 4;
-        const bool SetsIdentifier =
-            TheArch == Arch::AArch64 && !Registers.empty() &&
-            blockRegisterConstant(LB.Ops, LowOpIndex, Registers.front(), Size);
-        size_t KVMArguments = Registers.size();
-        if (const auto Call = KVMReinitCalls.find(&LOp);
-            Call != KVMReinitCalls.end()) {
-          // Android common 5.10 kvm_asm.h and the nVHE entry handlers.
-          constexpr uint64_t HostCall = 0xc6000000;
-          switch (Call->second) {
-          case HostCall:      // __kvm_hyp_init takes the init-parameters PA.
-          case HostCall + 18: // __pkvm_cpu_set_vector takes a vector slot.
-            KVMArguments = 2;
-            break;
-          case HostCall + 7: // __kvm_enable_ssbs takes no parameter.
-            KVMArguments = 1;
-            break;
+        const auto Id = static_cast<Intrinsic>(LOp.Inputs[0].Offset);
+        const llvm::ArrayRef<uint64_t> Registers =
+            smcccArgumentRegisters(TheArch, Id, LOp.Inputs[1].Offset);
+        uint16_t Size = TheArch == Arch::AArch64 ? 8 : 4;
+        unsigned Inputs = 0;
+        if (TheArch == Arch::AArch64 && !Registers.empty()) {
+          if (!SmcccSelectors)
+            SmcccSelectors = lowIntrinsicRegisterConstants(
+                Low, NdVar::reg(a64reg::X0, 8),
+                [](const LowOp &Op) {
+                  return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+                         Op.Inputs[0].isConst() &&
+                         (Op.Inputs[0].Offset == unsigned(Intrinsic::Smc) ||
+                          Op.Inputs[0].Offset == unsigned(Intrinsic::Hvc)) &&
+                         Op.Inputs[1].isConst() && !Op.Inputs[1].Offset;
+                },
+                [&](const LowBlock &Detour) {
+                  // arm_smccc_1_1 can patch in a call which sets only the
+                  // selector's SVE hint. Keep the runtime result in x0.
+                  if (!Image || !Image->AArch64LinuxKernel ||
+                      Detour.Ops.size() != 2)
+                    return false;
+                  const auto &Link = Detour.Ops.front();
+                  const auto &Call = Detour.Ops.back();
+                  if (Link.Opcode != NdOp::COPY || !Link.Output.isReg() ||
+                      Link.Output.Offset != a64reg::X30 ||
+                      Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
+                      !Call.Inputs[0].isConst())
+                    return false;
+                  const va_t Target = Call.Inputs[0].Offset;
+                  const auto &ABIs = Image->AArch64LinuxKernel->RoutineABIs;
+                  const auto ABI = ABIs.find(Target);
+                  return ABI != ABIs.end() &&
+                         ABI->second == AArch64LinuxRoutineABI::SmcccSVECheck &&
+                         !Image->functionHasBytePatch(Target);
+                });
+          if (const auto Selector = SmcccSelectors->find(&LOp);
+              Selector != SmcccSelectors->end()) {
+            Inputs = aarch64Smccc32BitInputCount(
+                static_cast<uint32_t>(Selector->second));
+            if (Inputs)
+              Size = 4;
+            else if (Id == Intrinsic::Hvc && SourceCallHintsEnabled && Image &&
+                     Image->AArch64LinuxKernel &&
+                     !Image->functionHasBytePatch(Low.Entry))
+              Inputs = Image->AArch64LinuxKernel->kvmHostCallInputCount(
+                  *Image, Selector->second);
           }
         }
-        for (const auto [Index, Register] : llvm::enumerate(Registers))
-          MOp.addInput(Index >= KVMArguments ||
-                               (SetsIdentifier && Index != 0 &&
-                                !writtenSmcccArguments().count(Register))
-                           ? MedVar::makeConst(
-                                 0, Size, ConstantAddressProvenance::Scalar)
-                           : ndVarToMedVar(NdVar::reg(Register, Size)));
+        if (Inputs) {
+          for (const auto Register : Registers.take_front(Inputs))
+            MOp.addInput(ndVarToMedVar(NdVar::reg(Register, Size)));
+        } else {
+          // Legacy raw-call fallback for a locally assigned selector.
+          const bool SetsIdentifier =
+              TheArch == Arch::AArch64 && !Registers.empty() &&
+              blockRegisterConstant(LB.Ops, LowOpIndex, Registers.front(),
+                                    Size);
+          for (const auto [Index, Register] : llvm::enumerate(Registers))
+            MOp.addInput(SetsIdentifier && Index != 0 &&
+                                 !writtenSmcccArguments().count(Register)
+                             ? MedVar::makeConst(
+                                   0, Size, ConstantAddressProvenance::Scalar)
+                             : ndVarToMedVar(NdVar::reg(Register, Size)));
+        }
       }
       DispatchCallDefinedArgs = DispatchDefined;
       // A register an indirect call goes through, loaded from an import's

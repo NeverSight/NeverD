@@ -82,7 +82,8 @@ def branch(site, target):
 
 
 def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=False,
-               version="5.10.0", contexts=False, recovery=False):
+               version="5.10.0", contexts=False, recovery=False,
+               modern_kallsyms=False, extra_symbols=()):
     """Write a flat Image with base-relative kallsyms and linked alt_instr records."""
     table_offset = (RECOVERY_TABLE_OFFSET if recovery else
                     CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
@@ -306,6 +307,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
                         (jumps, "D__start___jump_table"), (jumps + 32, "D__stop___jump_table")))
     symbols.extend([(table, "R__alt_instructions"),
                     (table + 12 * len(records), "R__alt_instructions_end")])
+    symbols.extend(extra_symbols)
     symbols.sort(key=lambda item: item[0])
 
     def align():
@@ -314,18 +316,28 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     if percpu:
         symbols[1:1] = [(0, f"talias{i}") for i in range(256)]
         symbols.insert(0, (0x40, "Apercpu_slot"))
+    def relative_offsets():
+        for offset, name in symbols:
+            encoded = ~offset & 0xFFFFFFFF if percpu and name[0] != "A" else offset
+            data.extend(struct.pack("<I", encoded))
+        align()
+        data.extend(struct.pack("<Q", 0xFFFF800012000000))
+
     align()
-    for offset, name in symbols:
-        encoded = ~offset & 0xFFFFFFFF if percpu and name[0] != "A" else offset
-        data.extend(struct.pack("<I", encoded))
-    align()
-    data.extend(struct.pack("<QQ", 0xFFFF800012000000, len(symbols)))
+    if not modern_kallsyms:
+        relative_offsets()
+    data.extend(struct.pack("<Q", len(symbols)))
     names = len(data)
     markers = []
     for i, (_, name) in enumerate(symbols):
         if i % 256 == 0:
             markers.append(len(data) - names)
-        data.extend(bytes([len(name)]) + name.encode())
+        length = len(name)
+        if modern_kallsyms and length >= 128:
+            data.extend(bytes([(length & 127) | 128, length >> 7]))
+        else:
+            data.append(length)
+        data.extend(name.encode())
     align()
     data.extend(struct.pack(f"<{len(markers)}I", *markers))
     align()
@@ -339,10 +351,13 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     if bad_index:
         offsets[82] = offsets[81]
     data.extend(struct.pack("<256H", *offsets))
+    if modern_kallsyms:
+        relative_offsets()
     return data
 
 
-def linked_elf(data, start, base, *, merge_table=False, contexts=False):
+def linked_elf(data, start, base, *, merge_table=False, contexts=False,
+               extra_symbols=()):
     """Map the same instructions in ET_EXEC, with linker bounds and ELF symbols."""
     table = start + (CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
     text_offset, table_size = 0x1000, (1 if contexts else RECORD_COUNT) * 12
@@ -364,6 +379,7 @@ def linked_elf(data, start, base, *, merge_table=False, contexts=False):
     context_names = {name for name, _, _ in CONTEXT_SYMBOLS}
     context_names.update(("_text", "linux_banner", "__alt_instructions",
                           "__alt_instructions_end"))
+    context_names.update(name for name, *_ in extra_symbols)
     for name, info, shndx, offset, size in [
         ("_text", 0x10, 1, 0, 0),
         ("linux_banner", 0x11, 1, BANNER_OFFSET, 0),
@@ -384,6 +400,7 @@ def linked_elf(data, start, base, *, merge_table=False, contexts=False):
           for name, offset, size in (CONTEXT_SYMBOLS if contexts else ())),
         ("__alt_instructions", 0x10, 2, table, 0),
         ("__alt_instructions_end", 0x10, 2, table + table_size, 0),
+        *extra_symbols,
     ]:
         if contexts and name not in context_names:
             continue
@@ -703,9 +720,130 @@ def check_embedded_address_and_call(neverd, folder, start, base):
         hyp = source(0x790, *route)
         assert re.search(r"\bvoid cpu_hyp_reinit\((?:void)?\)", hyp), hyp
         assert "hvc #0x0" in hyp and "__builtin_trap" not in hyp, hyp
+        assert hyp.count('"+r"') == 1 and hyp.count('"=r"') == 3, hyp
         void = source(0x7A8, *route)
         assert re.search(r"\bvoid (?:call_void|sub_\w+)\(", void), void
         assert "__builtin_trap" not in void, void
+
+
+def check_smccc(neverd, folder, start, base, *, elf=False, rela=False):
+    path = folder / ("smccc.vmlinux" if elf else "smccc.Image")
+    features, private, unknown = (start + n for n in (0xC0, 0xF0, 0x110))
+    idle, idle_caller, flush, unlisted = (start + n for n in (0x130, 0x150, 0x178, 0x188))
+    table, relocations = start + 0x1E0, start + 0x210
+    idle_name = "cpu_idle_poll" if elf else "cpu_idle_poll.isra.0"
+    hinted, hint = start + 0x1A0, start + 0x1C8
+    guarded = start + 0x2D8
+    offline, offline_caller = start + 0x308, start + 0x260
+    symbols = [
+        (features, "Tfeatures", 40),
+        (private, "Tprivate_hvc", 20),
+        (unknown, "Tunknown_hvc", 20),
+        (idle, "t" + idle_name, 8),
+        (idle_caller, "Tidle_caller", 24),
+        (flush, "t__kvm_nvhe_handle___kvm_flush_vm_context", 4),
+        (unlisted, "t__kvm_nvhe_handle___unlisted", 4),
+        (hinted, "Thinted_service", 40),
+        (hint, "T__arm_smccc_sve_check", 12),
+        (guarded, "Tshrink_wrapped_save", 40),
+        (offline, "Tarch_cpu_idle_dead", 8),
+        (offline_caller, "Tcall_cpu_idle_dead", 20),
+        (table, "d__kvm_nvhe_host_hcall", 24),
+        (table + 24, "d" + "padding" * 22, 8),  # Two-byte compressed length.
+    ]
+    if rela:
+        symbols.extend(((relocations, "r__pi_rela_start", 72),
+                        (relocations + 72, "r__pi_rela_end", 0)))
+    data = make_image(start, contexts=True, version="6.12.0", modern_kallsyms=True,
+                      extra_symbols=[(address, typed) for address, typed, _ in symbols])
+
+    def words(offset, *instructions):
+        struct.pack_into("<" + "I" * len(instructions), data, offset, *instructions)
+
+    # The selector and feature are set before choosing the conduit. The
+    # common exit stores the output-only x3 through the output-only x2.
+    words(features, BTI, 0x52800020, 0x72B00000, 0x528000E1,
+          (cbz_w1(features + 16, features + 28) & ~31) | 2,
+          0xD4000003, branch(features + 24, features + 32), 0xD4000002,
+          0xF9000043, RET)
+    # The old slot 1 took x1. This kernel's slot 1 returns with only x0
+    # supplied. Slot 2 points outside the catalog and keeps the raw shape.
+    words(private, BTI, 0x52800020, 0x72B8C000, 0xD4000002, RET)
+    words(unknown, BTI, 0x52800040, 0x72B8C000, 0xD4000002, RET)
+    words(idle, 0x52800020, RET)  # The integer return survives this build.
+    words(idle_caller, BTI, PUSH_LR, 0x52800920,
+          branch(idle_caller + 12, idle) | 1 << 31, POP_LR, RET)
+    words(flush, RET)
+    words(unlisted, RET)
+    # Both routes reach SMC with the same service ID. The detour can attach
+    # the SVE hint to the selector without changing its arguments.
+    words(hinted, BTI, PUSH_LR, 0x52800020, 0x72B00000, 0x528000E1,
+          (cbz_w1(hinted + 20, hinted + 28) & ~31) | 2,
+          branch(hinted + 24, hint) | 1 << 31, 0xD4000003, POP_LR, RET)
+    words(hint, BTI, 0xB2700000, RET)
+    # One returning arm saves and restores x23/x24. The failing arm
+    # spills them again immediately before the terminal stack-check call.
+    words(guarded, BTI, 0xA9BE7BFD,
+          cbz_w1(guarded + 8, guarded + 20) & ~31, 0xA90163F7, 0xA94163F7,
+          cbz_w1(guarded + 20, guarded + 32), 0xA8C27BFD, RET,
+          0xA90163F7, branch(guarded + 36, start + 0x540) | 1 << 31)
+    words(offline, BTI, 0xD61F0200)  # br x16 into the platform shutdown path
+    words(offline_caller, BTI, PUSH_LR,
+          branch(offline_caller + 8, offline) | 1 << 31, 0x52800560, RET)
+    linked = base if elf else 0xFFFF800012000000
+    if rela:
+        relative_base = len(data) - 8
+        struct.pack_into("<Q", data, relative_base, 0)
+        for i, (field, addend) in enumerate(((relative_base, 0),
+                                              (table + 8, flush),
+                                              (table + 16, unlisted))):
+            struct.pack_into("<QQQ", data, relocations + i * 24,
+                             linked + field, 1027, linked + addend)
+    else:
+        struct.pack_into("<QQQ", data, table, 0, linked + flush, linked + unlisted)
+    if elf:
+        path.write_bytes(linked_elf(data, start, base, contexts=True, extra_symbols=[
+            (typed[1:], 0x12 if typed[0] in "tT" else 0x11, 1, offset, size)
+            for offset, typed, size in symbols]))
+    else:
+        path.write_bytes(data)
+    options = [] if elf else ["--loader=binary", "--processor=aarch64",
+                              f"--load-base={base:#x}"]
+
+    for route in ([], ["--llvm"]):
+        def source(offset):
+            output = folder / "smccc.c"
+            proc = subprocess.run([neverd, "decompile", str(path), *options, *route,
+                                   f"--func={base + offset:#x}", "-o", str(output)],
+                                  capture_output=True, text=True)
+            assert proc.returncode == 0, proc.stderr
+            return output.read_text()
+
+        public = source(features)
+        assert "smc #0x0" in public and "hvc #0x0" in public, public
+        assert public.count('"+r"') == 4 and public.count('"=r"') == 4, public
+        assert re.search(r"=\s*(?:_nd_)?smccc_x3\w*;", public), public
+        known = source(private)
+        assert known.count('"+r"') == 1 and known.count('"=r"') == 3, known
+        assert "__builtin_trap" not in public + known, public + known
+        with_hint = source(hinted)
+        assert "__arm_smccc_sve_check(" in with_hint, with_hint
+        assert with_hint.count('"+r"') == 2 and with_hint.count('"=r"') == 2, with_hint
+        raw = source(unknown)
+        assert raw.count('"+r"') == 4 and ' __asm__("x7")' in raw, raw
+        signature = r"cpu_idle_poll(?:[._]isra[._]0)?\((?:void)?\)"
+        poll = source(idle)
+        assert re.search(r"\b(?:u?int\d+_t|int)\s+" + signature, poll), poll
+        assert re.search(r"\breturn\s+(?:0x)?1[UuLl]*\s*;", poll), poll
+        caller = source(idle_caller)
+        assert re.search(signature.replace("(?:void)?", "") + ";", caller), caller
+        saved = source(guarded)
+        assert "__stack_chk_fail();" in saved, saved
+        assert "__builtin_trap" not in saved, saved
+        dead = source(offline_caller)
+        assert "arch_cpu_idle_dead();" in dead, dead
+        assert "_Noreturn" in dead or "__builtin_unreachable()" in dead, dead
+        assert not re.search(r"\breturn\s+(?:43|0x2b)\b", dead, re.I), dead
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -716,9 +854,11 @@ def main():
             check(args.neverd, Path(directory), start, base)
             check_context_registers(args.neverd, Path(directory), start, base)
             check_embedded_address_and_call(args.neverd, Path(directory), start, base)
+            check_smccc(args.neverd, Path(directory), start, base, rela=bool(base))
         with tempfile.TemporaryDirectory() as directory:
             check(args.neverd, Path(directory), start, base + 0x10000, elf=True)
             check_context_registers(args.neverd, Path(directory), start, base + 0x10000, elf=True)
+            check_smccc(args.neverd, Path(directory), start, base + 0x10000, elf=True)
 
 
 if __name__ == "__main__":

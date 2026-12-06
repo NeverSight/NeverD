@@ -38,6 +38,9 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       llvm::all_of(Hash, llvm::isHexDigit))
     Name = Base;
   using ABI = AArch64LinuxRoutineABI;
+  if (auto Clone = Name; Clone.consume_front("cpu_idle_poll.isra.") &&
+                         !Clone.empty() && llvm::all_of(Clone, llvm::isDigit))
+    return ABI::CPUIdlePoll;
   return llvm::StringSwitch<std::optional<ABI>>(Name)
       .Cases({"crc32_le", "crc32_le_base", "__crc32c_le", "__crc32c_le_base"},
              ABI::CRC32)
@@ -68,6 +71,9 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("get_timer_map", ABI::KVMTimerMap)
       .Case("create_hyp_mappings", ABI::KVMHypMappings)
       .Case("cpu_hyp_reinit", ABI::KVMCPUReinit)
+      .Case("cpu_idle_poll", ABI::CPUIdlePoll)
+      // include/linux/cpu.h declares the terminal CPU hotplug hook.
+      .Case("arch_cpu_idle_dead", ABI::NoReturnVoidFunction)
       .Case("kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg)
       .Case("kvm_arm_timer_write_sysreg", ABI::KVMTimerWriteSysreg)
       .Case("work_pending", ABI::UserReturnWork)
@@ -75,6 +81,9 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
              ABI::ExceptionTrampoline)
       .Cases({"init_kernel_el", "init_el1", "init_el2"}, ABI::BootModeInit)
       .Cases({"__arm_smccc_smc", "__arm_smccc_hvc"}, ABI::SmcccQuirk)
+      .Case("__arm_smccc_sve_check", ABI::SmcccSVECheck)
+      .Case("has_spectre_bhb_fw_mitigation",
+            ABI::SpectreBHBHasFirmwareMitigation)
       .Cases({"__secondary_switched",
               "__bad_stack",
               "kretprobe_trampoline",
@@ -159,10 +168,27 @@ namespace {
 
 using Tokens = std::array<llvm::StringRef, 256>;
 constexpr size_t MarkerStride = 256;
-// KSYM_NAME_LEN in the one-byte-length kallsyms layout. The name stream
+// KSYM_NAME_LEN in the extended kallsyms layout. The name stream
 // prefixes the symbol type in place of the output buffer's trailing NUL.
-constexpr size_t KernelNameLength = 128;
-using KernelName = llvm::SmallString<KernelNameLength>;
+constexpr size_t KernelNameLength = 512;
+using KernelName = llvm::SmallString<128>;
+
+llvm::ArrayRef<uint8_t> nextEncodedName(llvm::ArrayRef<uint8_t> Bytes,
+                                        size_t &Position, bool Extended) {
+  if (Position >= Bytes.size())
+    return {};
+  unsigned Length = Bytes[Position++];
+  if (Extended && (Length & 0x80)) {
+    if (Position == Bytes.size() || !Bytes[Position] || Bytes[Position] & 0x80)
+      return {};
+    Length = (Length & 0x7f) | (unsigned(Bytes[Position++]) << 7);
+  }
+  if (!Length || Length > Bytes.size() - Position)
+    return {};
+  const auto Encoded = Bytes.slice(Position, Length);
+  Position += Length;
+  return Encoded;
+}
 
 bool expandName(llvm::ArrayRef<uint8_t> Encoded, const Tokens &Dictionary,
                 KernelName &Name) {
@@ -221,11 +247,26 @@ std::optional<size_t> readTokens(llvm::StringRef File, size_t Index,
 // count. All addresses are interpreted only after locating the _text symbol.
 std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
                                        const Tokens &Dictionary, size_t CountAt,
-                                       size_t Markers, va_t ImageBase) {
+                                       size_t Markers, va_t ImageBase,
+                                       bool Extended,
+                                       std::optional<size_t> TrailingOffsets) {
   const size_t Count = readLE<uint64_t>(&Bytes[CountAt]);
-  if (CountAt < 8 || Count > (CountAt - 8) / 4)
+  if (CountAt < 8 || Count > Bytes.size() / 4)
     return std::nullopt;
-  const size_t Addresses = CountAt - 8 - llvm::alignTo(Count * 4, 8);
+  const size_t OffsetBytes = llvm::alignTo(Count * 4, 8);
+  size_t Addresses, RelativeBaseAt;
+  if (TrailingOffsets) {
+    Addresses = *TrailingOffsets;
+    if (OffsetBytes > Bytes.size() - Addresses ||
+        Bytes.size() - Addresses - OffsetBytes < 8)
+      return std::nullopt;
+    RelativeBaseAt = Addresses + OffsetBytes;
+  } else {
+    if (OffsetBytes > CountAt - 8)
+      return std::nullopt;
+    RelativeBaseAt = CountAt - 8;
+    Addresses = RelativeBaseAt - OffsetBytes;
+  }
   const auto offset = [&](size_t I) {
     return readLE<uint32_t>(&Bytes[Addresses + I * 4]);
   };
@@ -239,6 +280,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
   std::optional<size_t> JumpStart, JumpEnd;
   std::vector<NamedRoutine> Routines;
+  std::optional<size_t> KVMHostTable, RelaStart, RelaEnd;
+  std::vector<std::pair<size_t, std::string>> HostHandlers;
   size_t Position = CountAt + 8;
   const size_t Names = Position;
   for (size_t I = 0; I < Count; ++I) {
@@ -247,11 +290,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
          readLE<uint32_t>(&Bytes[Markers + I / MarkerStride * 4]) !=
              Position - Names))
       return std::nullopt;
-    const unsigned Length = Bytes[Position++];
-    if (!Length || Length > Markers - Position)
+    const auto Encoded =
+        nextEncodedName(Bytes.take_front(Markers), Position, Extended);
+    if (Encoded.empty())
       return std::nullopt;
-    const auto Encoded = Bytes.slice(Position, Length);
-    Position += Length;
     // Most symbols can be excluded from their first token or two. The
     // remaining names are the only ones whose expansion we need to inspect.
     const llvm::StringRef First = Dictionary[Encoded.front()];
@@ -276,7 +318,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'a':
-          if (!matches("arm64_notify_") && !matches("abort_guest_exit_"))
+          if (!matches("arm64_notify_") && !matches("abort_guest_exit_") &&
+              !matches("arch_cpu_idle_dead"))
             continue;
           break;
         case 'b':
@@ -299,6 +342,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'g':
           if (!matches("get_timer_map"))
+            continue;
+          break;
+        case 'h':
+          if (!matches("has_spectre_bhb_fw_mitigation"))
             continue;
           break;
         case 'k':
@@ -364,6 +411,9 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     if (llvm::StringRef("TtWw").contains(Type)) {
       if (Symbol == "_text")
         Text = I;
+      if (Symbol.starts_with("__kvm_nvhe_handle___") ||
+          Symbol == "__kvm_nvhe___kvm_hyp_init")
+        HostHandlers.emplace_back(I, Symbol.str());
       if (auto ABI = routineABI(Symbol))
         Routines.push_back({Symbol.str(), I, *ABI});
     } else if (Type == 'R' || Type == 'r' || Type == 'D' || Type == 'd') {
@@ -381,6 +431,12 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         JumpEnd = I;
       else if (Symbol == "linux_banner")
         Banner = I;
+      else if (Symbol == "__kvm_nvhe_host_hcall")
+        KVMHostTable = I;
+      else if (Symbol == "__pi_rela_start")
+        RelaStart = I;
+      else if (Symbol == "__pi_rela_end")
+        RelaEnd = I;
     }
   }
   if (!Text || llvm::alignTo(Position, 8) != Markers ||
@@ -389,7 +445,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     return std::nullopt;
   const uint32_t TextOffset = offset(*Text);
   const bool PerCPU = int32_t(TextOffset) < 0;
-  const uint64_t RelativeBase = readLE<uint64_t>(&Bytes[CountAt - 8]);
+  const uint64_t RelativeBase = readLE<uint64_t>(&Bytes[RelativeBaseAt]);
   const uint64_t TextDelta = PerCPU ? ~TextOffset : TextOffset;
   if (TextDelta > InvalidVA - RelativeBase || (RelativeBase + TextDelta) % 4096)
     return std::nullopt;
@@ -401,8 +457,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   Symbols.Tokens = Dictionary;
   Symbols.ImageBase = ImageBase;
   Symbols.RelativeBase = RelativeBase;
+  Symbols.RelativeBaseField = RelativeBaseAt;
   Symbols.LinkText = RelativeBase + TextDelta;
   Symbols.AbsolutePerCPU = PerCPU;
+  Symbols.ExtendedNameLengths = Extended;
   // Relative offsets are address ordered. An absolute-address table can have
   // the same compressed name layout, but its interleaved address halves do
   // not establish relative symbol offsets.
@@ -441,26 +499,40 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     Symbols.JumpTableEnd = address(*JumpEnd);
   if (Banner)
     Symbols.VersionBanner = address(*Banner);
-  Symbols.Routines.reserve(Routines.size());
-  for (auto &Routine : Routines) {
-    const size_t I = Routine.Index;
+  if (RelaStart)
+    Symbols.RelaStart = address(*RelaStart);
+  if (RelaEnd)
+    Symbols.RelaEnd = address(*RelaEnd);
+  const auto bounds = [&](size_t I) -> std::pair<va_t, uint64_t> {
     const auto Begin = address(I);
     if (!Begin)
-      continue;
+      return {InvalidVA, 0};
     size_t Next = I + 1;
     while (Next < Count && offset(Next) == offset(I))
       ++Next;
     const auto End = Next < Count ? address(Next) : std::nullopt;
-    const uint64_t Size = End && *End > *Begin ? *End - *Begin : 0;
-    Symbols.Routines.push_back(
-        {std::move(Routine.Name), *Begin, Size, Routine.ABI});
+    return {*Begin, End && *End > *Begin ? *End - *Begin : 0};
+  };
+  if (KVMHostTable) {
+    const auto [Addr, Size] = bounds(*KVMHostTable);
+    if (Size)
+      Symbols.KVMHostTable = Symbol{"__kvm_nvhe_host_hcall", Addr, Size};
+    for (auto &[Index, Name] : HostHandlers)
+      if (const auto [Entry, Size] = bounds(Index); Entry != InvalidVA)
+        Symbols.KVMHostHandlers.push_back({std::move(Name), Entry, Size, true});
+  }
+  Symbols.Routines.reserve(Routines.size());
+  for (auto &Routine : Routines) {
+    if (const auto [Entry, Size] = bounds(Routine.Index); Entry != InvalidVA)
+      Symbols.Routines.push_back(
+          {std::move(Routine.Name), Entry, Size, Routine.ABI});
   }
   return Symbols;
 }
 
 std::optional<KernelSymbols> readMarkers(llvm::ArrayRef<uint8_t> Bytes,
                                          size_t End, const Tokens &Dictionary,
-                                         va_t ImageBase) {
+                                         va_t ImageBase, size_t TokenIndexEnd) {
   if (End < 8)
     return std::nullopt;
   size_t Start = End - 4;
@@ -478,16 +550,29 @@ std::optional<KernelSymbols> readMarkers(llvm::ArrayRef<uint8_t> Bytes,
   const size_t NumMarkers = (End - Start) / 4;
   const size_t MinCount = (NumMarkers - 1) * MarkerStride + 1;
   // The last marker points at the final group of at most 256 names, each
-  // with a one-byte length. Only this interval can contain the symbol count.
+  // with a one- or two-byte length. Only this interval can contain the count.
   const size_t BeforeGroup = Start - Last;
+  const size_t LegacyNameBytes = MarkerStride * 256 + 15;
   const size_t Min =
-      BeforeGroup - std::min(BeforeGroup, MarkerStride * 256 + 15);
+      BeforeGroup -
+      std::min(BeforeGroup, MarkerStride * (KernelNameLength + 2) + 15);
   for (size_t At = llvm::alignDown(BeforeGroup - 8, 8); At >= 8 && At >= Min;
        At -= 8) {
     const uint64_t Count = readLE<uint64_t>(&Bytes[At]);
-    if (Count >= MinCount && Count - MinCount < MarkerStride)
-      if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase))
+    if (Count >= MinCount && Count - MinCount < MarkerStride) {
+      if (BeforeGroup - At <= LegacyNameBytes)
+        if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase,
+                                   /*Extended=*/false, std::nullopt))
+          return Found;
+      // Modern kernels write relative offsets and their base after the
+      // token index, with the name count and stream first.
+      if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase,
+                                 /*Extended=*/true, TokenIndexEnd))
         return Found;
+      if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase,
+                                 /*Extended=*/true, std::nullopt))
+        return Found;
+    }
   }
   return std::nullopt;
 }
@@ -509,8 +594,7 @@ void KernelSymbols::forEachAddress(
     const va_t Start = linkedAddress(I);
     KernelAddressKind Kind = KernelAddressKind::Other;
     do {
-      const unsigned Length = Names[Pos++];
-      for (uint8_t Token : Names.slice(Pos, Length)) {
+      for (uint8_t Token : nextEncodedName(Names, Pos, ExtendedNameLengths)) {
         const llvm::StringRef Bytes = Tokens[Token];
         if (Bytes.empty())
           continue;
@@ -522,7 +606,6 @@ void KernelSymbols::forEachAddress(
           Kind = KernelAddressKind::Data;
         break;
       }
-      Pos += Length;
     } while (++I < Count && linkedAddress(I) == Start);
     if (Kind == KernelAddressKind::Other || Start < LinkText ||
         Start - LinkText >= InvalidVA - ImageBase)
@@ -561,9 +644,7 @@ std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
   const size_t Group = First / MarkerStride;
   size_t Pos = readLE<uint32_t>(&Markers[Group * 4]);
   for (size_t I = Group * MarkerStride; I < Next; ++I) {
-    const unsigned Length = Names[Pos++];
-    const auto Encoded = Names.slice(Pos, Length);
-    Pos += Length;
+    const auto Encoded = nextEncodedName(Names, Pos, ExtendedNameLengths);
     if (I < First)
       continue;
     KernelName Name;
@@ -590,11 +671,12 @@ std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
     const auto Start = readTokens(File, I, Dictionary);
     if (!Start || *Start < 8)
       continue;
-    if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase))
+    if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase, I + 512))
       return Found;
     // An odd number of u32 markers leaves four alignment bytes.
     if (readLE<uint32_t>(&Bytes[*Start - 4]) == 0)
-      if (auto Found = readMarkers(Bytes, *Start - 4, Dictionary, ImageBase))
+      if (auto Found =
+              readMarkers(Bytes, *Start - 4, Dictionary, ImageBase, I + 512))
         return Found;
   }
   return std::nullopt;

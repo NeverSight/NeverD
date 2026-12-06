@@ -22221,8 +22221,9 @@ equal-width records and reserves their replacement storage. Sequences with a
 control transfer also enter the CFG index, which rejects overlapping owners and
 resolves replacement branches and ADRP at their runtime addresses. Internal
 branches keep their offsets within the replacement, including a branch to its
-end. The raw and EFI Image loaders use base-relative kallsyms with
-one-byte-length compressed names to recover linker bounds and text entries.
+end. The raw and EFI Image loaders use base-relative kallsyms to recover
+linker bounds and text entries. They read both address-table orders and
+one- and two-byte compressed name lengths.
 
 The embedded table also supplies ordered data bounds and direct-call target
 starts. HighC uses the mapped span up to the next distinct symbol for an
@@ -22253,6 +22254,17 @@ framed source function.
 The PSCI suspend callback's declaration keeps the first argument at 32 bits
 when a Clang CFI slow path spills and restores that lane. Its type ID and
 the checked continuation bind the declaration to the original indirect call.
+
+For SMC and HVC #0, LowIR proves constant selectors locally or along a
+unique direct predecessor chain. Arm architecture and paravirtualized-time
+services use their documented 32-bit operands. For Linux nVHE private calls,
+the named handler in the image's host-call table determines the input count.
+Linked pointers and AArch64 relative relocations identify the same handlers
+in boot Images. Android common 5.10 uses a version-scoped fallback for Images
+without table symbols. Both C routes pin the proven input prefix and keep the
+first four result registers available. The zero-argument declaration for
+`cpu_idle_poll` supplies only the parameter contract. Its body determines
+whether the compiled function still returns a value.
 
 Linux static jump records give a relative patch site, a branch target and a
 tagged key. The CFG follows both the recorded branch and the NOP fallthrough.

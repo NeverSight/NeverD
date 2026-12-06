@@ -74,6 +74,7 @@
 #include "neverd/ir/NdMemoryNames.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/MachO/DarwinRuntimeCalls.h"
@@ -4272,8 +4273,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   const auto NoteEscapingStorage = [&](va_t Addr) {
     if (NoteWhole(Addr, nullptr, false))
       return;
-    if (Opts.AllowMappedImageReferences && !Opts.Image->IsRelocatable &&
-        isImageDataAddress(Addr)) {
+    const auto KernelSpan =
+        Opts.Image->AArch64LinuxKernel
+            ? Opts.Image->AArch64LinuxKernel->embeddedDataAt(Addr)
+            : std::nullopt;
+    const bool LargeKernelSpan =
+        KernelSpan && KernelSpan->second > limits::kMaxSingleGlobalEmbedLen;
+    if ((Opts.AllowMappedImageReferences || LargeKernelSpan) &&
+        !Opts.Image->IsRelocatable && isImageDataAddress(Addr)) {
       noteImageAddress(Addr);
       ImageObjects[Addr].UsesOriginalAddress = true;
     } else {

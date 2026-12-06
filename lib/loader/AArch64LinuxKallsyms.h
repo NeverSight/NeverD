@@ -43,6 +43,10 @@ struct KernelSymbols {
   std::optional<va_t> JumpTableEnd;
   std::optional<va_t> VersionBanner;
   std::vector<KernelRoutine> Routines;
+  std::optional<Symbol> KVMHostTable;
+  std::vector<Symbol> KVMHostHandlers;
+  std::optional<va_t> RelaStart, RelaEnd;
+  size_t RelativeBaseField = 0;
 
   /// The candidate text symbol containing an alternatives site or target.
   /// These validated views borrow the file bytes only during loading.
@@ -56,6 +60,7 @@ struct KernelSymbols {
   std::array<llvm::StringRef, 256> Tokens;
   va_t ImageBase = 0, LinkText = 0, RelativeBase = 0;
   bool AbsolutePerCPU = false;
+  bool ExtendedNameLengths = false;
 };
 
 std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);

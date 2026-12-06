@@ -180,6 +180,8 @@ struct ValueReads {
         return false;
       if (const auto It = Ops.find(Key); It != Ops.end())
         for (const MedOp *Read : It->second) {
+          if (Read->PrologueSave)
+            continue;
           if (Read == SavedAgainBy && Read->Opcode == NdOp::STORE &&
               Read->NumInputs >= 2 && keyOf(Read->Inputs[1]) == Key &&
               keyOf(Read->Inputs[0]) != Key)
@@ -671,6 +673,54 @@ void forwardCalleeSaveReads(llvm::ArrayRef<CalleeSaveRead> BodyReads) {
   }
 }
 
+void markKernelFailureSaves(MedFunc &Func, const BinaryImage &Image,
+                            const TargetRegInfo &TRI,
+                            const IntegerArgumentLayout &Layout,
+                            llvm::ArrayRef<FrameAccess> Stores) {
+  for (MedBlock &Block : Func.Blocks) {
+    if (!Block.Succs.empty() || !Block.ExceptionalSuccs.empty() ||
+        !Block.ExceptionalPreds.empty())
+      continue;
+    const auto Failure = llvm::find_if(Block.Ops, [&](const MedOp &Op) {
+      if (!Op.DoesNotReturn)
+        return false;
+      if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+          Op.Inputs[0].isConst() &&
+          Op.Inputs[0].ConstVal == unsigned(Intrinsic::Brk))
+        return true;
+      return Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+             Op.Inputs[0].isConst() &&
+             Image.statedFunctionNameAt(Op.Inputs[0].ConstVal) ==
+                 "__stack_chk_fail" &&
+             !Image.functionHasBytePatch(Op.Inputs[0].ConstVal);
+    });
+    if (Failure == Block.Ops.end())
+      continue;
+    // Shrink-wrapped functions can save registers on the terminal BUG or
+    // stack-check edge. Keep any earlier effects on the edge.
+    for (auto It = Failure; It != Block.Ops.begin();) {
+      MedOp &Op = *--It;
+      if (Op.Dead || Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ADD ||
+          Op.Opcode == NdOp::INT_SUB)
+        continue;
+      if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None)
+        break;
+      const MedVar &Value = Op.Inputs[1];
+      if (Value.Kind != MedVar::Reg ||
+          !TRI.isCallPreserved(Value.RegOff, Value.Size))
+        break;
+      const auto Slot = llvm::find_if(
+          Stores, [&](const FrameAccess &Access) { return Access.Op == &Op; });
+      if (Slot == Stores.end() ||
+          !isPrivateFrameAccess(Func, Layout, Slot->Offset, Slot->Size))
+        break;
+      Op.PrologueSave = true;
+    }
+  }
+}
+
 void markCalleeSavePrologueSaves(
     MedFunc &Func, Arch Architecture, BinaryFormat Format, StackEntryKind Entry,
     std::vector<FrameAccess> &Loads, std::vector<FrameAccess> &Stores,
@@ -687,6 +737,8 @@ void markCalleeSavePrologueSaves(
 
   frameAccessesOf(Func, Architecture, Format, Entry, Loads, Stores,
                   NeutralAtomics);
+  if (Architecture == Arch::AArch64 && Image && Image->AArch64LinuxKernel)
+    markKernelFailureSaves(Func, *Image, TRI, Layout, Stores);
 
   // A save in an entry block nothing re-enters runs before every other block,
   // unless an exceptional edge brings in another frame context.
@@ -726,7 +778,7 @@ void markCalleeSavePrologueSaves(
   const bool KeepsOnlyFrame = Image && isGoCode(*Image, Func.Entry);
   for (const FrameAccess &Save : Stores) {
     const MedVar &Saved = Save.Op->Inputs[1];
-    if (Saved.Kind != MedVar::Reg || !Saved.Size ||
+    if (Save.Op->PrologueSave || Saved.Kind != MedVar::Reg || !Saved.Size ||
         !isEntryLiveInValue(Func, Saved, Saved.RegOff) ||
         !((!KeepsOnlyFrame &&
            TRI.isCallPreserved(Saved.RegOff, Saved.Size, Convention)) ||
@@ -735,9 +787,13 @@ void markCalleeSavePrologueSaves(
     if (!isPrivateFrameAccess(Func, Layout, Save.Offset, Saved.Size))
       continue;
     const int64_t End = Save.Offset + Saved.Size;
-    // A later store into the same bytes makes them storage the body uses.
+    // Another branch may save the same incoming register in the same slot.
+    // Stores of any other value make the bytes storage the body uses.
     if (llvm::any_of(Stores, [&](const FrameAccess &Other) {
-          return Other.Op != Save.Op && Other.overlaps(Save.Offset, End);
+          return Other.Op != Save.Op && !Other.Op->PrologueSave &&
+                 Other.overlaps(Save.Offset, End) &&
+                 (Other.Offset != Save.Offset || Other.Size != Save.Size ||
+                  Other.Op->Inputs[1] != Saved);
         }))
       continue;
     auto SameRegister = [&](const MedVar &V) {

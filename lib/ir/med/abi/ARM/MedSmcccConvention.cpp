@@ -39,4 +39,48 @@ llvm::ArrayRef<uint64_t> smcccArgumentRegisters(Arch TheArch, Intrinsic Lifted,
   return {};
 }
 
+unsigned aarch64Smccc32BitInputCount(uint32_t FunctionId) {
+  // DEN0028 architecture services and the uint32_t operands of DEN0057A.
+  // SMCCC 1.3 uses bit 16 as an SVE hint independently of the service.
+  switch (FunctionId & ~0x10000u) {
+  case 0x80000000: // SMCCC_VERSION
+  case 0x80008000: // SMCCC_ARCH_WORKAROUND_1
+  case 0x80003fff: // SMCCC_ARCH_WORKAROUND_3
+  case 0x81000010: // ARM_SMCCC_CPU_WORKAROUND_4193714 (Linux arm-smccc.h)
+  case 0xc5000021: // PV_TIME_ST
+    return 1;
+  case 0x80000001: // SMCCC_ARCH_FEATURES
+  case 0x80000002: // SMCCC_ARCH_SOC_ID
+  case 0x80007fff: // SMCCC_ARCH_WORKAROUND_2
+  case 0xc5000020: // PV_TIME_FEATURES
+    return 2;
+  default:
+    return 0;
+  }
+}
+
+bool smcccInputCountIsValid(Arch TheArch, unsigned Count) {
+  return (TheArch == Arch::AArch64 && Count &&
+          Count <= std::size(AArch64Arguments)) ||
+         (TheArch == Arch::ARM && Count == std::size(ARMArguments));
+}
+
+std::string smcccInlineAsmConstraints(Arch TheArch, unsigned Count) {
+  std::string Constraints = TheArch == Arch::AArch64
+                                ? "={x0},={x1},={x2},={x3}"
+                                : "={r0},={r1},={r2},={r3}";
+  for (unsigned Index = 0; Index < Count; ++Index) {
+    if (Index < kSmcccResultCount) {
+      Constraints += ',';
+      Constraints += static_cast<char>('0' + Index);
+    } else {
+      Constraints += ",{x";
+      Constraints += static_cast<char>('0' + Index);
+      Constraints += '}';
+    }
+  }
+  Constraints += ",~{memory}";
+  return Constraints;
+}
+
 } // namespace neverd
