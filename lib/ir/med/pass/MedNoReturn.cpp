@@ -33,11 +33,13 @@ bool isArchitecturalNoReturn(const MedOp &Op) {
   if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs < 1 ||
       !Op.Inputs[0].isConst())
     return false;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+  if (Id == Intrinsic::Brk && Op.DoesNotReturn)
+    return true;
   return intrinsicNeverReturns(
-      static_cast<Intrinsic>(Op.Inputs[0].ConstVal),
-      Op.NumInputs >= 2 && Op.Inputs[1].isConst()
-          ? std::optional<uint64_t>(Op.Inputs[1].ConstVal)
-          : std::nullopt);
+      Id, Op.NumInputs >= 2 && Op.Inputs[1].isConst()
+              ? std::optional<uint64_t>(Op.Inputs[1].ConstVal)
+              : std::nullopt);
 }
 
 namespace {

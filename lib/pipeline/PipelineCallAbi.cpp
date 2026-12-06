@@ -36,6 +36,7 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
@@ -748,6 +749,8 @@ public:
     return Img.isFunctionEntryCandidateAt(Target) &&
            !Img.findImportAt(Target) && !Img.isImportStubAt(Target) &&
            (Entries->count(Target) || Img.hasKnownFunctionEntryAt(Target) ||
+            (Img.AArch64LinuxKernel &&
+             Img.AArch64LinuxKernel->hasEmbeddedTextStart(Target)) ||
             Img.hasFunctionSymbolAt(Target,
                                     Memo ? &Memo->codeOwners() : nullptr)) &&
            Img.hasExecutableCodeOwnerAt(Target);

@@ -73,11 +73,52 @@ Boot-mode initialization writes the caller's link to ELR and returns the
 mode in w0. Its caller's fallthrough must survive the LowIR and MedIR
 no-return proofs. [Linux exception entry](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/entry.S)
 
+For an escaped image address that HighC cannot materialize, look up the address
+and the next distinct kallsyms address in a readable mapping. Test a pointer
+starting inside the object and compare the original bytes and offset. LLVM C
+uses the live image span, so check the matching address there. A text start may
+bound a direct callee's ABI proof even when the leaf has no entry marker. Verify
+unchanged argument registers in the caller and the callee's actual reads.
+After BRK #0x800, check whether the nearby instructions are stored alternative
+bytes or a separately named entry before extending the CFG. A replacement load
+or system register operation still occupies storage. [Linux kallsyms lookup](https://github.com/torvalds/linux/blob/v5.10/kernel/kallsyms.c)
+
+Read the relative kernel bug table when nearby instructions still look
+reachable. The same BRK immediate serves both BUG and WARN. Check the
+warning flag and retain the immediate in both C projections. Use paired
+fixtures with matching BRK encodings and different flags. Check that the
+BUG path cannot lend argument reads to the next basic block and that the
+WARN path still resumes. [arm64 BUG and WARN definitions](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/bug.h)
+When the original Image branches unconditionally into a BUG, look for a
+`__jump_table` record for that branch before proving the callee cannot return.
+Kernel patching can replace the branch with a NOP. Reassemble both C routes
+and check the instruction, target and tagged static-key relocations.
+[arm64 static jump records](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/jump_label.h)
+
+Follow untouched x0 through x7 across the shadow stack push before an
+ordinary C call. Use the callee's declared prototype for zero-argument
+kernel APIs and check the source argument count even when x0 remains live
+for the caller. Recompile both projections to check opaque pointee
+declarations and casts when a call takes the address of a stack slot.
+For the PSCI suspend callback, check the CFI type ID, the preserved target,
+and both paths to the indirect call. Its first argument uses w0 on the fast
+path and after the slow path reload.
+
+Use the declared result width when a wrapper returns after a typed call.
+Check the low W0 value on both routes when the other bytes of X0 are
+unavailable. Trace a void call's clobber through the exit before treating
+it as a result. A frameless pointer authentication pair still needs the
+same entry stack base at the signing and authentication sites.
+
 For the Linux SMCCC wrappers, check the first four result registers and the
 post-call x6 used by the Qualcomm quirk path. A regenerated store of the
 incoming x6 can look correct when the test firmware leaves x6 untouched.
 Use an instruction-level comparison or a controlled stub that changes x6.
 [Linux SMCCC wrappers](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/smccc-call.S)
+In Android common 5.10's CPU reinitialization path, resolve the private
+host-call selector at the HVC before requiring inputs. The nVHE init and
+vector-selection calls consume x1. The enable-SSBS call consumes the
+selector alone. Keep the original register contract for unproved selectors.
 
 Reassemble the physical source at O0 and O2. Check the original instruction
 words, writeback forms, replacement bytes and capability in `.altinstructions`.

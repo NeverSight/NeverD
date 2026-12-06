@@ -303,7 +303,8 @@ bool isTerminatingHighCall(const ExprPtr &Expression) {
   if (Expression->Operands.size() != 1 || !Code ||
       Code->Kind != ExprKind::Const)
     return false;
-  return intrinsicNeverReturns(Id, Code->ConstVal);
+  return (Id == Intrinsic::Brk && Expression->DoesNotReturn) ||
+         intrinsicNeverReturns(Id, Code->ConstVal);
 }
 
 ExprPtr withMergedCallSites(const ExprPtr &Kept, const ExprPtr &Dropped) {

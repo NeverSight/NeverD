@@ -130,7 +130,7 @@ bool MedLLVMEmitter::emitAArch64Exception(const MedOp &Op, Intrinsic IC,
       const auto Code = instructionOperand(Op);
       if (Op.NumInputs != 2 || !Code || *Code > UINT16_MAX)
         throw std::invalid_argument("AArch64 BRK requires an imm16");
-      if (intrinsicNeverReturns(IC, Code)) {
+      if (Op.DoesNotReturn || intrinsicNeverReturns(IC, Code)) {
         Builder.CreateIntrinsic(Builder.getVoidTy(),
                                 llvm::Intrinsic::aarch64_break,
                                 {Builder.getInt32(*Code)});

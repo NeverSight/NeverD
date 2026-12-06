@@ -375,8 +375,9 @@ struct MedOp {
   /// Positional arguments implied by the incoming stack slots that same
   /// summarized callee reads (0 when it reads none); -1 when unbounded.
   int8_t CalleeStackArgs = -1;
-  /// The source instruction is a proven no-return call.  This is explicit MedIR
-  /// control provenance: consumers must not infer it again from a mutable name.
+  /// The source instruction is a proven no-return call or AArch64 BRK.
+  /// Consumers use this control provenance even when the name or immediate
+  /// alone cannot establish the effect.
   bool DoesNotReturn = false;
 
   /// This CALL/INDIR_CALL or its paired RETURN comes from an independently

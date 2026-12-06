@@ -291,11 +291,13 @@ void MedToHighConverter::lowerIntrinsic(HighFunc &Func,
     CoArgs.push_back(medvarToExpr(CurOp.Inputs[AI]));
   auto CallExpr = HighExpr::makeCall(Name, 0, std::move(CoArgs));
   CallExpr->IntrinsicId = IID;
+  CallExpr->DoesNotReturn = CurOp.DoesNotReturn;
   CallExpr->MemoryOrdering = CurOp.MemoryOrdering;
   CallExpr->MemoryAddressSpace = CurOp.MemoryAddressSpace;
   // A terminating instruction has no observable return value, even when
   // the generic intrinsic carrier contains a synthetic output temporary.
-  const bool Terminates = isUnconditionalTrapIntrinsic(IID, Code);
+  const bool Terminates =
+      CurOp.DoesNotReturn || isUnconditionalTrapIntrinsic(IID, Code);
   const bool HasResult = CurOp.Output.Size > 0 && !Terminates;
   if (HasResult)
     CallExpr->Type = NdType::makeInt(CurOp.Output.Size, false);

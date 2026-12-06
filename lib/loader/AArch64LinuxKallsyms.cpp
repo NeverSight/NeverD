@@ -15,6 +15,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -30,6 +31,12 @@ namespace neverd::linux_arm64 {
 // The CRC entries and software fallbacks use linux/crc32.h.
 std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   Name.consume_front("__pi_");
+  // Local linkage can append a 32-digit hash. Only recognize the exact
+  // suffix so derived symbols such as CFI jump entries keep their own ABI.
+  if (const auto [Base, Hash] = Name.rsplit('$');
+      !Base.empty() && Hash.size() == 32 &&
+      llvm::all_of(Hash, llvm::isHexDigit))
+    Name = Base;
   using ABI = AArch64LinuxRoutineABI;
   return llvm::StringSwitch<std::optional<ABI>>(Name)
       .Cases({"crc32_le", "crc32_le_base", "__crc32c_le", "__crc32c_le_base"},
@@ -55,6 +62,14 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("__guest_enter", ABI::KVMGuestEntry)
       .Case("__hyp_handle_fpsimd", ABI::KVMLoadFPSIMD)
       .Case("kvm_skip_instr32", ABI::KVMSkipInstruction32)
+      .Cases({"kvm_vgic_load", "kvm_vgic_put", "vgic_v3_load", "vgic_v3_put",
+              "kvm_timer_vcpu_load", "kvm_timer_vcpu_put"},
+             ABI::KVMVCPUOperation)
+      .Case("get_timer_map", ABI::KVMTimerMap)
+      .Case("create_hyp_mappings", ABI::KVMHypMappings)
+      .Case("cpu_hyp_reinit", ABI::KVMCPUReinit)
+      .Case("kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg)
+      .Case("kvm_arm_timer_write_sysreg", ABI::KVMTimerWriteSysreg)
       .Case("work_pending", ABI::UserReturnWork)
       .Cases({"tramp_exit_native", "tramp_exit_compat"},
              ABI::ExceptionTrampoline)
@@ -101,8 +116,18 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
               "switch_to_vhe"},
              ABI::MachineContinuation)
       .Cases({"__cpu_suspend_exit", "__stack_chk_fail", "rcu_irq_enter_irqson",
-              "rcu_irq_exit_irqson"},
+              "rcu_irq_exit_irqson", "schedule", "task_work_run",
+              "fpsimd_restore_current_state", "fpsimd_save_and_flush_cpu_state",
+              "mem_cgroup_handle_over_high", "blkcg_maybe_throttle_current",
+              "mte_suspend_enter", "rcu_idle_enter", "rcu_idle_exit",
+              "kvm_arm_init_debug", "kvm_vgic_init_cpu_hardware",
+              "preempt_schedule_notrace"},
              ABI::VoidFunction)
+      .Cases({"cpu_pm_enter", "cpu_pm_exit", "smccc_soc_init"},
+             ABI::IntFunction)
+      .Case("psci_0_2_get_version", ABI::UnsignedFunction)
+      .Case("psci_cpu_suspend_enter", ABI::PSCICpuSuspendEnter)
+      .Case("__get_free_pages", ABI::AllocatePages)
       .Case("arm64_notify_segfault", ABI::NotifySegfault)
       .Case("do_notify_resume", ABI::NotifyResume)
       .Case("cpu_logical_map", ABI::LogicalCPUMap)
@@ -211,7 +236,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     size_t Index;
     AArch64LinuxRoutineABI ABI;
   };
-  std::optional<size_t> Text, AltStart, AltEnd, Banner;
+  std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
+  std::optional<size_t> JumpStart, JumpEnd;
   std::vector<NamedRoutine> Routines;
   size_t Position = CountAt + 8;
   const size_t Names = Position;
@@ -245,11 +271,16 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'c':
           if (!matches("crc32_") && !matches("copy_") && !matches("cpu_") &&
-              !matches("clear_page") && !matches("check_and_switch_context"))
+              !matches("clear_page") && !matches("check_and_switch_context") &&
+              !matches("create_hyp_mappings"))
             continue;
           break;
         case 'a':
           if (!matches("arm64_notify_") && !matches("abort_guest_exit_"))
+            continue;
+          break;
+        case 'b':
+          if (!matches("blkcg_maybe_throttle_current"))
             continue;
           break;
         case 'f':
@@ -258,7 +289,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'r':
           if (!matches("ret_") && !matches("rcu_irq_") &&
-              !matches("read_sanitised_ftr_reg"))
+              !matches("rcu_idle_") && !matches("read_sanitised_ftr_reg"))
             continue;
           break;
         case 'e':
@@ -266,8 +297,19 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
               !matches("enter_vhe"))
             continue;
           break;
+        case 'g':
+          if (!matches("get_timer_map"))
+            continue;
+          break;
         case 'k':
-          if (!matches("kretprobe_trampoline") && !matches("kvm_skip_instr32"))
+          if (!matches("kretprobe_trampoline") &&
+              !matches("kvm_skip_instr32") && !matches("kvm_vgic_") &&
+              !matches("kvm_timer_vcpu_") && !matches("kvm_arm_init_debug") &&
+              !matches("kvm_arm_timer_"))
+            continue;
+          break;
+        case 'v':
+          if (!matches("vgic_v3_"))
             continue;
           break;
         case 'u':
@@ -281,15 +323,24 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 's':
           if (!matches("sync_icache_aliases") && !matches("spectre_") &&
               !matches("switch_to_vhe") && !matches("secondary_") &&
-              !matches("shmem_read_header"))
+              !matches("shmem_read_header") && !matches("schedule") &&
+              !matches("smccc_soc_init"))
             continue;
           break;
         case 'm':
-          if (!matches("mutate_to_vhe"))
+          if (!matches("mutate_to_vhe") &&
+              !matches("mem_cgroup_handle_over_high") &&
+              !matches("mte_suspend_enter"))
+            continue;
+          break;
+        case 'p':
+          if (!matches("psci_0_2_get_version") &&
+              !matches("psci_cpu_suspend_enter") &&
+              !matches("preempt_schedule_notrace"))
             continue;
           break;
         case 't':
-          if (!matches("tramp_exit_"))
+          if (!matches("tramp_exit_") && !matches("task_work_run"))
             continue;
           break;
         case 'w':
@@ -320,6 +371,14 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         AltStart = I;
       else if (Symbol == "__alt_instructions_end")
         AltEnd = I;
+      else if (Symbol == "__start___bug_table")
+        BugStart = I;
+      else if (Symbol == "__stop___bug_table")
+        BugEnd = I;
+      else if (Symbol == "__start___jump_table")
+        JumpStart = I;
+      else if (Symbol == "__stop___jump_table")
+        JumpEnd = I;
       else if (Symbol == "linux_banner")
         Banner = I;
     }
@@ -372,6 +431,14 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     Symbols.Alternatives = address(*AltStart);
   if (AltEnd)
     Symbols.AlternativesEnd = address(*AltEnd);
+  if (BugStart)
+    Symbols.BugTable = address(*BugStart);
+  if (BugEnd)
+    Symbols.BugTableEnd = address(*BugEnd);
+  if (JumpStart)
+    Symbols.JumpTable = address(*JumpStart);
+  if (JumpEnd)
+    Symbols.JumpTableEnd = address(*JumpEnd);
   if (Banner)
     Symbols.VersionBanner = address(*Banner);
   Symbols.Routines.reserve(Routines.size());
@@ -432,6 +499,40 @@ va_t KernelSymbols::linkedAddress(size_t Index) const {
   if (AbsolutePerCPU && int32_t(Encoded) >= 0)
     return Encoded;
   return RelativeBase + (AbsolutePerCPU ? ~Encoded : Encoded);
+}
+
+void KernelSymbols::forEachAddress(
+    llvm::function_ref<void(va_t, va_t, KernelAddressKind)> Visit) const {
+  const size_t Count = Offsets.size() / 4;
+  size_t Pos = 0;
+  for (size_t I = 0; I < Count;) {
+    const va_t Start = linkedAddress(I);
+    KernelAddressKind Kind = KernelAddressKind::Other;
+    do {
+      const unsigned Length = Names[Pos++];
+      for (uint8_t Token : Names.slice(Pos, Length)) {
+        const llvm::StringRef Bytes = Tokens[Token];
+        if (Bytes.empty())
+          continue;
+        const char Type = Bytes.front();
+        if (llvm::StringRef("TtWw").contains(Type))
+          Kind = KernelAddressKind::Text;
+        else if (Kind == KernelAddressKind::Other &&
+                 llvm::StringRef("BbDdRrVv").contains(Type))
+          Kind = KernelAddressKind::Data;
+        break;
+      }
+      Pos += Length;
+    } while (++I < Count && linkedAddress(I) == Start);
+    if (Kind == KernelAddressKind::Other || Start < LinkText ||
+        Start - LinkText >= InvalidVA - ImageBase)
+      continue;
+    const va_t Next = I < Count ? linkedAddress(I) : Start;
+    const va_t End = Next - LinkText <= InvalidVA - ImageBase
+                         ? ImageBase + (Next - LinkText)
+                         : InvalidVA;
+    Visit(ImageBase + (Start - LinkText), End, Kind);
+  }
 }
 
 std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {

@@ -48,6 +48,12 @@ constantRegisterValueAtCall(const LowFunc &Function,
                             const SourceCallOccurrenceKey &Site,
                             const NdVar &Register);
 
+/// Values at matching intrinsics proved in their own block, before they run.
+std::map<const LowOp *, uint64_t>
+lowBlockIntrinsicRegisterConstants(llvm::ArrayRef<LowBlock> Blocks,
+                                   Intrinsic Id, uint64_t Immediate,
+                                   const NdVar &Register);
+
 /// Exact register-call values established locally or along a bounded unique
 /// direct-predecessor chain. The keys retain the original indirect occurrences.
 /// Joins, independent roots, exceptional edges and cycles provide no inherited

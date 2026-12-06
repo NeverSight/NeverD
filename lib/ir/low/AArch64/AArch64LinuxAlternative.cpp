@@ -68,6 +68,37 @@ void liftLinuxAlternative(const AArch64LinuxAlternative &Alt,
   Ops = std::move(Guard);
 }
 
+llvm::ArrayRef<AArch64LinuxJumpLabel>
+aarch64LinuxJumpLabelsFrom(const BinaryImage &Image, va_t Address) {
+  if (!Image.AArch64LinuxKernel)
+    return {};
+  const auto Labels = llvm::ArrayRef(Image.AArch64LinuxKernel->JumpLabels);
+  const auto It =
+      std::lower_bound(Labels.begin(), Labels.end(), Address,
+                       [](const auto &L, va_t VA) { return L.Site < VA; });
+  return llvm::ArrayRef(It, Labels.end());
+}
+
+bool aarch64LinuxJumpLabelIsCurrent(const BinaryImage &Image,
+                                    const AArch64LinuxJumpLabel &Label) {
+  return Image.BytePatchRanges.empty() ||
+         (!Image.hasBytePatchIn(Label.Site, 4) &&
+          !Image.hasBytePatchIn(Label.Record, 16));
+}
+
+void liftLinuxJumpLabel(const AArch64LinuxJumpLabel &Label,
+                        std::vector<LowOp> &Ops) {
+  Ops.clear();
+  LiftStateBase Lift(Label.Site, 4, Ops);
+  const NdVar Selected = Lift.makeTemp(4);
+  Lift.emitIntrinsic(Intrinsic::A64_LinuxAlternativeApplied, Selected,
+                     {NdVar::dataAddress(Label.KeyAndFlags, 8),
+                      NdVar::scalar(Label.InitiallyTaken, 1)});
+  const NdVar Take = Lift.makeTemp(1);
+  Lift.emit(NdOp::INT_NOTEQUAL, Take, {Selected, NdVar::scalar(0, 4)});
+  Lift.emit(NdOp::COND_BR, {}, {NdVar::cst(Label.Target, 8), Take});
+}
+
 void bindLinuxAlternativeInstruction(const AArch64LinuxAlternative &Alt,
                                      va_t Storage, std::vector<LowOp> &Ops) {
   for (auto &Op : Ops) {
@@ -87,8 +118,14 @@ void liftLinuxAlternativeBranch(const BinaryImage &Image, va_t Site,
   const auto Alts = aarch64LinuxAlternativesFrom(Image, Site);
   if (!Alts.empty() && Alts.front().Site == Site &&
       Alts.front().DirectTarget != InvalidVA &&
-      aarch64LinuxAlternativeIsCurrent(Image, Alts.front()))
+      aarch64LinuxAlternativeIsCurrent(Image, Alts.front())) {
     liftLinuxAlternative(Alts.front(), Ops);
+    return;
+  }
+  const auto Labels = aarch64LinuxJumpLabelsFrom(Image, Site);
+  if (!Labels.empty() && Labels.front().Site == Site &&
+      aarch64LinuxJumpLabelIsCurrent(Image, Labels.front()))
+    liftLinuxJumpLabel(Labels.front(), Ops);
 }
 
 } // namespace neverd

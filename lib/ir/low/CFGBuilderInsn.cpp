@@ -260,6 +260,13 @@ CFGBuilder::makeInstructionBoundary(const InsnRecord &Rec,
     Boundary.Control = LowInstructionControl::Terminator;
     Boundary.ControlFlags = LowInstructionControlFlag::Terminator;
     AddFlag(Rec.IsResumableTerminator, LowInstructionControlFlag::Resumable);
+    if (!Rec.IsResumableTerminator && Rec.Ops.size() == 1) {
+      const LowOp &Op = Rec.Ops.front();
+      AddFlag(Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+                  Op.Inputs[0].isConst() &&
+                  Op.Inputs[0].Offset == unsigned(Intrinsic::Brk),
+              LowInstructionControlFlag::NoReturn);
+    }
     return Boundary;
   }
 

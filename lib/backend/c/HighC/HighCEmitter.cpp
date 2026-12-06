@@ -3986,6 +3986,18 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         NoteImmediateStorage(*aarch64WritebackMemoryInstruction(
                                  E.Operands[kWritebackWordOperand]->ConstVal),
                              E.Operands[kWritebackBaseOperand]);
+      if (E.IntrinsicId == Intrinsic::A64_LinuxAlternativeApplied &&
+          E.Operands.size() == 2)
+        if (const auto *Key = peelIntegerViewOps(E.Operands[0].get());
+            Key && Key->Kind == ExprKind::Const &&
+            isDataAddressProvenance(Key->ConstProvenance)) {
+          // The tagged static-key reference uses its low two bits. Give the
+          // backing object the alignment of the original key.
+          const va_t Address = Key->ConstVal & ~va_t(3);
+          NoteWhole(Address, nullptr, false);
+          auto &Alignment = GuardedBaseAlignments[Address];
+          Alignment = std::max<uint16_t>(Alignment, Address % 8 ? 4 : 8);
+        }
     }
     if (OriginalMemoryBases.count({Reading, &E})) {
       for (size_t I = 0; I < E.Operands.size(); ++I)

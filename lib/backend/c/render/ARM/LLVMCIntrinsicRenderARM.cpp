@@ -453,10 +453,17 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
                                    const std::vector<std::string> &Args,
                                    llvm::StringRef Constraints) {
   const bool AArch64 = TheArch == Arch::AArch64;
-  if (AArch64 && AsmStr == aarch64LinuxAlternativeLLVMAsm() &&
-      Constraints == AArch64LinuxAlternativeConstraints && Args.size() == 1) {
-    const std::string Value = aarch64LinuxAlternativeC(Args.front());
-    return {(ResultLive ? ResultName + " = " : "") + Value + ";\n", false};
+  if (AArch64 && Constraints == AArch64LinuxAlternativeConstraints &&
+      Args.size() == 1) {
+    std::string Value;
+    if (AsmStr == aarch64LinuxAlternativeLLVMAsm())
+      Value = aarch64LinuxAlternativeC(Args.front());
+    else if (AsmStr == aarch64LinuxJumpLabelLLVMAsm(true))
+      Value = aarch64LinuxJumpLabelC(Args.front(), true);
+    else if (AsmStr == aarch64LinuxJumpLabelLLVMAsm(false))
+      Value = aarch64LinuxJumpLabelC(Args.front(), false);
+    if (!Value.empty())
+      return {(ResultLive ? ResultName + " = " : "") + Value + ";\n", false};
   }
   if (AArch64 && AsmStr == kAArch64AuthenticatedTargetUseAsm &&
       Args.size() == 1 && !ResultLive)

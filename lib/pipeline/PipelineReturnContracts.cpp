@@ -167,6 +167,8 @@ struct FunctionFacts {
   ValueMap<const MedOp *> Defs;
   /// The intrinsic each bound output of a multi-output intrinsic comes from.
   ValueMap<const MedOp *> IntrinsicOutputDefs;
+  /// The integer result register clobbered by an explicitly void call.
+  std::set<ValueKey> VoidCallClobbers;
   using Join = return_contract::PhiSite;
   ValueMap<Join> Phis;
   /// How this function uses what its calls to one function of this image
@@ -309,6 +311,7 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
   Facts.Format = Img.Format;
   Facts.Func = &Func;
   Facts.StackGuard = MedStackGuard(Func, Target);
+  llvm::SmallDenseSet<uint32_t, 4> VoidSites;
   std::vector<const MedOp *> Calls;
   MedByteDemand Demand(TRI, medLeavesOtherRegisters(Func));
   for (const MedBlock &Block : Func.Blocks) {
@@ -344,11 +347,21 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
         continue;
       }
       Demand.define(Op);
-      if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
-          Op.Output.Size && !Op.Output.isConst())
-        Calls.push_back(&Op);
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+        if (Op.Output.Size && !Op.Output.isConst())
+          Calls.push_back(&Op);
+        if (Target == Arch::AArch64 && Op.CallSiteId && !Op.DoesNotReturn &&
+            Op.SourceCallHint &&
+            Op.SourceCallHint->Signature.ReturnType->Kind == NdTypeKind::Void)
+          VoidSites.insert(Op.CallSiteId);
+      }
     }
   }
+  if (!VoidSites.empty())
+    for (const auto &Clobber : Func.CallClobbers)
+      if (Clobber.Value.RegOff == TRI.IntReturnReg &&
+          !Clobber.PreservedPrefixSize && VoidSites.count(Clobber.CallSiteId))
+        Facts.VoidCallClobbers.insert(keyOf(Clobber.Value));
   Demand.settle();
   // A call's callee is known once every definition is: an indirect call may
   // load its slot in a later block.
@@ -1396,6 +1409,7 @@ private:
     F.UnreadCalls = {};
     F.Defs = ValueMap<const MedOp *>();
     F.IntrinsicOutputDefs = ValueMap<const MedOp *>();
+    F.VoidCallClobbers.clear();
     F.Phis = decltype(F.Phis)();
     F.Returns = {};
   }
@@ -1689,6 +1703,10 @@ private:
     }
     if (Value.Kind == MedVar::Unspecified) {
       Paths.push_back(ReturnedValue::Undefined);
+      return;
+    }
+    if (!F.VoidCallClobbers.empty() && F.VoidCallClobbers.count(keyOf(Value))) {
+      Paths.push_back(ReturnedValue::Nothing);
       return;
     }
     // What a stack protector check leaves in the register shows the

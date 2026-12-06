@@ -21,6 +21,7 @@
 #include "neverd/ir/SourceImageBytes.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
@@ -384,7 +385,9 @@ stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
 }
 
 bool isCodeSectionData(const BinaryImage *Img, va_t Addr) {
-  return Img && Img->DataInCode.count(Addr) != 0;
+  return Img && (Img->DataInCode.count(Addr) != 0 ||
+                 (Img->AArch64LinuxKernel &&
+                  Img->AArch64LinuxKernel->embeddedDataAt(Addr)));
 }
 
 namespace {
