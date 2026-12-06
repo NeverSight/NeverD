@@ -8012,8 +8012,12 @@ lookups for subsequent storage reads. Duplicate, partial and type-zero records
 retain their reader-specific checks; mapping and operand validation still use
 the ordinary readers. Budgeted queries charge the same full logical scans.
 The loader's record ceiling bounds retained storage per worker; larger images
-fall back to ordinary scans. Nested scopes restore the prior thread-local index,
-and no index survives image publication or crosses an image identity.
+fall back to ordinary scans. The records the fast route shares among its
+workers (`ReadOnlyBytesIndex`) are kept once, under their own and much higher
+ceiling (`kMaxSharedReadOnlyVectorFixups`), so a large PE past the per-worker
+ceiling still reads only the records near each read. Nested scopes restore
+the prior thread-local index, and no index survives image publication or
+crosses an image identity.
 Budgeted instruction readers can additionally retain their complete sorted
 fixup inventory within that scope, under the same record ceiling. Every new
 reader still charges the original construction and sorting work before it can
@@ -15612,10 +15616,11 @@ tables of `TargetRegInfo`, the C library catalog and the no-return index. It
 builds no MedIR or HighIR, proves no frame and recovers no types beyond
 widths and floating formats. `lib/fast` owns everything after LowIR, and
 `include/neverd/fast/Limits.h` owns its bounds. Each worker holds a
-`ReadOnlyBytesScope` over the image, whatever its format, so a read of a
-jump table's entries or of other immutable bytes visits only the
-relocations near them; it answers as the ordinary scan of every relocation
-does:
+`ReadOnlyBytesScope` over records that all of them share
+(`ReadOnlyBytesIndex`), whatever the image's format and up to
+`kMaxSharedReadOnlyVectorFixups` relocations, so a read of a jump table's
+entries or of other immutable bytes visits only the relocations near them;
+it answers as the ordinary scan of every relocation does:
 
 | Stage | Files | Owns |
 | --- | --- | --- |

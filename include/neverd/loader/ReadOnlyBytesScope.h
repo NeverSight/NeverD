@@ -26,8 +26,11 @@ struct PE32CodeFixupIndex;
 }
 
 /// Share the fixup records of an unchanged linked image for one analysis.
-/// The first range query builds the sorted records. The image and this
-/// index must outlive every scope that uses it.
+/// The first range query builds the sorted records, once for every scope
+/// that uses the index; being one copy, they are kept up to
+/// limits::loader::kMaxSharedReadOnlyVectorFixups records rather than the
+/// per-worker ceiling. The image and this index must outlive every scope
+/// that uses it.
 class ReadOnlyBytesIndex {
 public:
   explicit ReadOnlyBytesIndex(const BinaryImage &Image);

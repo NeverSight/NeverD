@@ -116,13 +116,14 @@ bool visitVectorFixups(
          visitRuntimeFixups(Image, Visit);
 }
 
-std::optional<size_t> vectorFixupCount(const BinaryImage &Image) {
+std::optional<size_t> vectorFixupCount(const BinaryImage &Image,
+                                       size_t Ceiling) {
   if (Image.IsRelocatable)
     return std::nullopt;
   size_t Count = 0;
   for (size_t Size : {Image.BaseRelocations.size(), Image.Relocations.size(),
                       Image.RuntimeCallablePointerSlots.size()}) {
-    if (Size > limits::loader::kMaxReadOnlyVectorFixups - Count)
+    if (Size > Ceiling - Count)
       return std::nullopt;
     Count += Size;
   }
@@ -150,7 +151,8 @@ read_only_detail::VectorFixupRecords::sorted() const {
 }
 
 ReadOnlyBytesIndex::ReadOnlyBytesIndex(const BinaryImage &Image) {
-  if (const auto Count = vectorFixupCount(Image))
+  if (const auto Count = vectorFixupCount(
+          Image, limits::loader::kMaxSharedReadOnlyVectorFixups))
     Records =
         std::make_unique<read_only_detail::VectorFixupRecords>(Image, *Count);
 }
@@ -164,7 +166,8 @@ ReadOnlyBytesScope::ReadOnlyBytesScope(const BinaryImage &Image, bool AnyFormat)
        (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
         Image.Format != BinaryFormat::COFF)))
     return;
-  if (const auto Count = vectorFixupCount(Image)) {
+  if (const auto Count =
+          vectorFixupCount(Image, limits::loader::kMaxReadOnlyVectorFixups)) {
     Index = std::make_unique<read_only_detail::VectorFixupIndex>(Image, *Count);
     ActiveVectorFixups = Index.get();
   }

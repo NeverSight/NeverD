@@ -611,6 +611,54 @@ TEST(ImmutablePE32Code, OversizedScopedIndexesKeepOrdinaryRefusals) {
   }
 }
 
+// The records one analysis shares among its workers are kept for an image
+// past the per-worker ceiling, where a worker's own scope keeps the ordinary
+// scan of every relocation: a table read under the shared records visits and
+// charges only the relocations near it, and answers as that scan does,
+// whether or not one of them reaches the table.
+TEST(ImmutablePE32Code, SharedIndexesFollowImagesPastTheWorkerCeiling) {
+  constexpr va_t Data = TextVA + 0x1000;
+  constexpr va_t Table = Data + 0x40;
+  const std::vector<uint32_t> Words = {0xccccccccu};
+  const std::vector<uint8_t> Roles = {0};
+  for (bool Reaches : {false, true}) {
+    SCOPED_TRACE(Reaches);
+    auto Image = codeImage();
+    // A read-only data section holds the table.
+    auto Segment = Image.Segments.front();
+    auto Owner = Image.Sections.front();
+    Segment.VA = Owner.VA = Data;
+    Segment.Flags = Owner.Flags = SegmentFlags::Readable;
+    Image.Segments.push_back(std::move(Segment));
+    Image.Sections.push_back(std::move(Owner));
+    Image.BaseRelocations.resize(limits::loader::kMaxReadOnlyVectorFixups + 1,
+                                 {TextVA + 0xf0, 3});
+    if (Reaches)
+      Image.BaseRelocations.back() = {Table + 2, 3};
+    const auto Read = [&](size_t &Work) {
+      Work = 0;
+      return hasImmutablePE32TableWords(Image, Table, Words, Roles, Work,
+                                        SIZE_MAX);
+    };
+    size_t Scanned = 0;
+    const bool Plain = Read(Scanned);
+    EXPECT_EQ(Plain, !Reaches);
+    {
+      ReadOnlyBytesScope Own(Image);
+      size_t Work = 0;
+      EXPECT_EQ(Read(Work), Plain);
+      EXPECT_EQ(Work, Scanned);
+    }
+    const ReadOnlyBytesIndex Prepared(Image);
+    ReadOnlyBytesScope Shared(Prepared);
+    size_t Work = 0;
+    EXPECT_EQ(Read(Work), Plain);
+    // The ordinary scan charges two for each of the 2^18 + 1 records; the
+    // shared records charge only for those near the table.
+    EXPECT_LT(Work + limits::loader::kMaxReadOnlyVectorFixups, Scanned);
+  }
+}
+
 TEST(ImmutableScalar, ScalarBitsDoNotGrantPointerIdentity) {
   auto Image = codeImage();
   Image.BaseRelocations.clear();
