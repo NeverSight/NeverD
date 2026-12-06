@@ -13,9 +13,11 @@
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <regex>
@@ -572,6 +574,79 @@ thumbImage(std::vector<uint8_t> Code,
   return Img;
 }
 } // namespace
+
+namespace {
+/// `bl To` at \p From, as two Thumb halfwords.
+std::vector<uint8_t> thumbBL(va_t From, va_t To) {
+  const uint32_t Offset = static_cast<uint32_t>(To - (From + 4));
+  const uint32_t S = (Offset >> 24) & 1, I1 = (Offset >> 23) & 1,
+                 I2 = (Offset >> 22) & 1;
+  const uint32_t J1 = (~I1 ^ S) & 1, J2 = (~I2 ^ S) & 1;
+  const uint16_t High = 0xF000 | (S << 10) | ((Offset >> 12) & 0x3FF);
+  const uint16_t Low =
+      0xD000 | (J1 << 13) | (J2 << 11) | ((Offset >> 1) & 0x7FF);
+  return {static_cast<uint8_t>(High), static_cast<uint8_t>(High >> 8),
+          static_cast<uint8_t>(Low), static_cast<uint8_t>(Low >> 8)};
+}
+} // namespace
+
+// h takes three arguments; g, f and e pass r0 to r2 on to the next link
+// unread, and no ARM call has a register summary to give them their
+// callee's: forwarder propagation does, one link after another.  The workers
+// probe every body of a unit this large before that fixed point starts, f's
+// while g still takes none, and a probe whose summaries have changed since
+// must not stand: e's call passes what f's summary says f takes, as nothing
+// in e sets those registers.
+//   h: adds r0, r0, r1; adds r0, r0, r2; bx lr
+//   g, f, e: push {r3, lr}; bl <the next link>; pop {r3, pc}
+//   d: push {r3, lr}; movs r0, #1; movs r1, #2; movs r2, #3; bl e;
+//      pop {r3, pc}
+//   three leaves: movs r0, #0; bx lr
+TEST(ARM32_CallAbiChain, AForwarderChainPassesTheArgumentsOfItsLastLink) {
+  constexpr va_t H = 0x401000, G = 0x401010, F = 0x401020, E = 0x401030,
+                 D = 0x401040;
+  std::vector<uint8_t> Code(0x80, 0x00);
+  const auto Put = [&](va_t At, const std::vector<uint8_t> &Bytes) {
+    std::copy(Bytes.begin(), Bytes.end(), Code.begin() + (At - 0x401000));
+  };
+  Put(H, {0x40, 0x18, 0x80, 0x18, 0x70, 0x47});
+  for (const auto &[From, To] :
+       {std::pair{G, H}, std::pair{F, G}, std::pair{E, F}}) {
+    std::vector<uint8_t> Link = {0x08, 0xB5};
+    for (uint8_t B : thumbBL(From + 2, To))
+      Link.push_back(B);
+    Link.insert(Link.end(), {0x08, 0xBD});
+    Put(From, Link);
+  }
+  std::vector<uint8_t> Setup = {0x08, 0xB5, 0x01, 0x20, 0x02, 0x21, 0x03, 0x22};
+  for (uint8_t B : thumbBL(D + 8, E))
+    Setup.push_back(B);
+  Setup.insert(Setup.end(), {0x08, 0xBD});
+  Put(D, Setup);
+  for (va_t Leaf = 0x401050; Leaf < 0x401080; Leaf += 0x10)
+    Put(Leaf, {0x00, 0x20, 0x70, 0x47});
+  const BinaryImage Img = thumbImage(Code, {{H, "h_target"},
+                                            {G, "g_link"},
+                                            {F, "f_link"},
+                                            {E, "e_link"},
+                                            {D, "d_caller"},
+                                            {0x401050, "leaf0"},
+                                            {0x401060, "leaf1"},
+                                            {0x401070, "leaf2"}});
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  const PipelineResult Result = Pipeline().run(Img, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Link = llvm::find_if(
+      Result.MedFuncs, [](const MedFunc &M) { return M.Entry == E; });
+  ASSERT_NE(Link, Result.MedFuncs.end());
+  const auto Call = llvm::find_if(Link->CallInfos, [](const MedCallInfo &I) {
+    return !I.IsIndirect && I.TargetAddr == F;
+  });
+  ASSERT_NE(Call, Link->CallInfos.end());
+  EXPECT_EQ(Call->Args.size(), 3u);
+}
 
 // MSVC ARM pushes r3 beside the registers it saves to keep the stack 8-byte
 // aligned and pops it back unread, and its /Od code homes r0 and r1 unread:

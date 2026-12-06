@@ -1913,9 +1913,24 @@ void propagateForwardedCallArities(
                          CalleeIntRegs,
                          VectorArgumentCallees,
                          PrototypeArgumentCallees};
+  // The probes of the run's own bodies the workers made before the fixed
+  // point, which no memo keeps.
+  std::vector<std::optional<OmittedCalleeMemo::Probe>> OwnProbes(Funcs.size());
+  // What a probe that read what the summaries now hold gives, with the
+  // summaries it wrote at its body's entry.
+  const auto Take = [&](const MedFunc &Body,
+                        const OmittedCalleeMemo::ProbeSignature &Gives) {
+    if (Gives.EntryRegArity)
+      CalleeRegArity[Body.Entry] = *Gives.EntryRegArity;
+    if (Gives.EntryTotalArity)
+      CalleeTotalArity[Body.Entry] = *Gives.EntryTotalArity;
+    if (Gives.EntryIsVariadic)
+      CalleeIsVariadic[Body.Entry] = *Gives.EntryIsVariadic;
+    return Gives;
+  };
   // What recovering a copy of Funcs[I] under the summaries gives, and the
-  // summaries the recovery leaves at its entry, or a kept probe's where
-  // they read the same.
+  // summaries the recovery leaves at its entry, or a kept or speculative
+  // probe's where they read the same.
   auto probe = [&](size_t I) {
     const MedFunc &Body = *Funcs[I];
     OmittedCalleeMemo::Conversion *Holder = I < Kept.size() ? Kept[I] : nullptr;
@@ -1924,16 +1939,10 @@ void propagateForwardedCallArities(
         if (!View.holds(It->Reads))
           continue;
         std::rotate(Holder->Probes.begin(), It, std::next(It));
-        const OmittedCalleeMemo::ProbeSignature &Gives =
-            Holder->Probes.front().Gives;
-        if (Gives.EntryRegArity)
-          CalleeRegArity[Body.Entry] = *Gives.EntryRegArity;
-        if (Gives.EntryTotalArity)
-          CalleeTotalArity[Body.Entry] = *Gives.EntryTotalArity;
-        if (Gives.EntryIsVariadic)
-          CalleeIsVariadic[Body.Entry] = *Gives.EntryIsVariadic;
-        return Gives;
+        return Take(Body, Holder->Probes.front().Gives);
       }
+    if (!Holder && OwnProbes[I] && View.holds(OwnProbes[I]->Reads))
+      return Take(Body, OwnProbes[I]->Gives);
     std::vector<OmittedCalleeMemo::ProbeRead> Reads;
     OmittedCalleeMemo::ProbeSignature Gives = probeSignature(
         Body, Img, TheArch, FuncNames, View, CalleeRegArity, CalleeTotalArity,
@@ -1952,15 +1961,18 @@ void propagateForwardedCallArities(
   // them, as it takes a probe an earlier run kept, and probes the body again
   // where they do not: a recovery gives what it gives from what it reads.
   // Few such bodies gain less than the workers cost to start.
+  // The run's own bodies, which no memo keeps, are probed the same way.
   std::vector<size_t> Missing;
   std::vector<uint64_t> Weights;
-  if (Memo && workerThreadCount() > 1)
-    for (size_t I = 0; I < Funcs.size() && I < Kept.size(); ++I) {
-      const OmittedCalleeMemo::Conversion *Holder = Kept[I];
-      if (!Holder ||
-          llvm::any_of(Holder->Probes, [&](const OmittedCalleeMemo::Probe &P) {
-            return View.holds(P.Reads);
-          }))
+  if (workerThreadCount() > 1)
+    for (size_t I = 0; I < Funcs.size(); ++I) {
+      const OmittedCalleeMemo::Conversion *Holder =
+          I < Kept.size() ? Kept[I] : nullptr;
+      if (Holder &&
+          (!Memo ||
+           llvm::any_of(Holder->Probes, [&](const OmittedCalleeMemo::Probe &P) {
+             return View.holds(P.Reads);
+           })))
         continue;
       Missing.push_back(I);
       uint64_t Weight = 1;
@@ -2027,9 +2039,16 @@ void propagateForwardedCallArities(
           }
         },
         /*MinWorkItems=*/2);
-    for (size_t W = 0; W < Missing.size(); ++W)
-      if (Speculative[W])
-        Memo->keepProbe(*Kept[Missing[W]], std::move(*Speculative[W]));
+    for (size_t W = 0; W < Missing.size(); ++W) {
+      if (!Speculative[W])
+        continue;
+      const size_t I = Missing[W];
+      if (OmittedCalleeMemo::Conversion *Holder =
+              I < Kept.size() ? Kept[I] : nullptr)
+        Memo->keepProbe(*Holder, std::move(*Speculative[W]));
+      else
+        OwnProbes[I] = std::move(*Speculative[W]);
+    }
   }
   while (!Work.empty()) {
     const size_t I = Work.front();
