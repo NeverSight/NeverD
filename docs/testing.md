@@ -9054,6 +9054,7 @@ arguments; the second holds that pointer in RSI across another call first, as
 MSVC's `printf` does. Both C routes take the homed registers as parameters,
 contain no trap, pass all five values to each and return the machine's result
 at -O0 and -O2, and the caller decompiled alone passes all five to each too.
+The test uses the configured GNU-style host compiler, including Clang on Windows.
 `CallExitRegisters.OverwrittenEntrySpillsAreNotValueReads` keeps a function
 whose R9 spill is overwritten before its slot escapes at three parameters: a
 dead spill publishes no variadic position.

@@ -4301,9 +4301,6 @@ TEST_F(SessionCAPITest, TwoLevelSwitchesPublishTheirIndexTable) {
 }
 
 TEST_F(SessionCAPITest, Win64VariadicFunctionsTakeTheirHomedArguments) {
-#if defined(_WIN32)
-  GTEST_SKIP() << "runs the decompiled C with a GNU-style host compiler";
-#else
   if (llvm::StringRef(NEVERD_RUNTIME_FIXTURE_COMPILER).empty())
     GTEST_SKIP() << "needs a GNU-style host C compiler";
   // An MSVC-style variadic function spills its variadic argument registers
@@ -4448,9 +4445,12 @@ TEST_F(SessionCAPITest, Win64VariadicFunctionsTakeTheirHomedArguments) {
                                           Caller + "(100) != 210; }\n");
     for (llvm::StringRef Level : {"-O0", "-O2"}) {
       SCOPED_TRACE(Level.str());
-      const std::string Binary =
+      std::string Binary =
           (Directory / ("variadic-" + std::to_string(Llvm) + Level.str()))
               .string();
+#ifdef _WIN32
+      Binary += ".exe";
+#endif
       std::string Message;
       ASSERT_EQ(llvm::sys::ExecuteAndWait(NEVERD_RUNTIME_FIXTURE_COMPILER,
                                           {NEVERD_RUNTIME_FIXTURE_COMPILER,
@@ -4465,7 +4465,6 @@ TEST_F(SessionCAPITest, Win64VariadicFunctionsTakeTheirHomedArguments) {
           << Message << Unit;
     }
   }
-#endif
 }
 
 TEST(SessionNames, DemanglesAsIdentitiesDo) {
