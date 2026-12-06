@@ -381,11 +381,17 @@ TEST(RegistrationInstructionRange, ClosedBodyWitnessSharesTheFixupIndex) {
   ASSERT_GT(IndexWork, 0u);
   ASSERT_TRUE(checkedRegistrationBodyOwnsInstruction(
       Image, Range, Image.Entry, Image.Entry + 5, Work, CodeBytes));
-  const size_t QueryWork = Work - IndexWork;
-  ASSERT_GT(QueryWork, 0u);
+  const size_t FirstQueryWork = Work - IndexWork;
+  // The first read also validates the mapped section once; later reads reuse
+  // that interval, so every repeated query costs the same smaller amount.
   EXPECT_TRUE(checkedRegistrationBodyOwnsInstruction(
       Image, Range, Image.Entry, Image.Entry + 5, Work, CodeBytes));
-  EXPECT_EQ(Work, IndexWork + 2 * QueryWork);
+  const size_t QueryWork = Work - IndexWork - FirstQueryWork;
+  ASSERT_GT(QueryWork, 0u);
+  EXPECT_LT(QueryWork, FirstQueryWork);
+  EXPECT_TRUE(checkedRegistrationBodyOwnsInstruction(
+      Image, Range, Image.Entry, Image.Entry + 5, Work, CodeBytes));
+  EXPECT_EQ(Work, IndexWork + FirstQueryWork + 2 * QueryWork);
   // The caller has already paid for this immutable index. The remaining
   // allowance needs to fit the body query, not another global index build.
   Work = limits::kMaxRegistrationEHStateWork - QueryWork;
