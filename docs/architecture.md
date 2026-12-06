@@ -17612,7 +17612,7 @@ Its shared identity query binds both normalized header regions to the original h
 
 Windows process and driver admission share `COFFLoader::hasExpectedPEMappingInventory` to validate the real-section count and the optional header's exact bytes, position and read-only identity; each retains its independent execution preflight and creates exactly one guest header region.
 
-`PEHeaderInitialization` bounds the loader write footprint before publishing this read-only mapping. Ordinary import lookup/IAT extents, scalar base relocations and legacy load-configuration cookie destinations must exclude header pages. `PELoaderWriteRanges` shares the metadata-overlap rule with the fixed-image reader, so one write cannot change a later descriptor, terminator or configuration field. On PE32 x86, the loader also accounts for the guard-check and CastGuard storage slots in an extended load configuration. MSVC's volatile-access metadata describes memory ordering. When the image has base relocations, each absolute loader-write destination requires its own complete scalar fixup. TLS, delay/bound imports, additional guard flags and other unmodeled writer protocols retain the refusal. The four-million-unit budget charges visited metadata bytes and section/record queries; fixed-image validation also charges that work to its caller's limits. This proves storage initialization, not a callee's effects or an unreachable control branch.
+`PEHeaderInitialization` bounds the loader write footprint before publishing this read-only mapping. Ordinary import lookup/IAT extents, scalar base relocations and legacy load-configuration cookie destinations must exclude header pages. `PELoaderWriteRanges` shares the metadata-overlap rule with the fixed-image reader, so one write cannot change a later descriptor, terminator or configuration field. On PE32 x86, the loader also accounts for the guard-check and CastGuard storage slots in an extended load configuration. The 192-byte MSVC layout can end with a null `GuardMemcpyFunctionPointer`. A nonzero value requires a model of the corresponding loader write. MSVC's volatile-access metadata describes memory ordering. When the image has base relocations, each absolute loader-write destination requires its own complete scalar fixup. TLS, delay/bound imports, additional guard flags and other unmodeled writer protocols retain the refusal. The four-million-unit budget charges visited metadata bytes and section/record queries; fixed-image validation also charges that work to its caller's limits. This proves storage initialization, not a callee's effects or an unreachable control branch.
 
 The optional-header ImageBase field keeps an absolute data-pointer identity in DataPtrRelocSlots and DataPtrRelocTargetOwners, separately from the file's explicit BaseRelocations. Ordinary immutable-read queries exclude this field; a rebasing loader may replace it. The other header bytes pass ordinary immutable-read and fixup checks, so they stay readable for storage and initialization proofs and for the raw and fixed-image interpreter views. A decompiled route reads them through `__ImageBase` and never folds or copies them, as below. The fixed preferred-base view independently binds both mapped copies to the raw snapshot, and its v5 digest includes the changed mapping contract. Raw-environment evidence and external-exit encodings are unchanged.
 
@@ -23320,6 +23320,9 @@ and on-exit table routines in the runtime API set, including
 API sets supply `__setusermatherr` and `_configthreadlocale`, respectively.
 These call summaries describe the returning stack pointer. Import binding
 and memory effects require evidence for the invocation.
+On PE32 x86, a bound Kernel32 `IsDebuggerPresent` returns with zero
+argument bytes popped. `UnhandledExceptionFilter` pops its one four-byte
+pointer argument.
 For the UCRT startup setters `_set_app_type`, `_set_fmode` and `_set_new_mode`,
 PE32 retains live import bindings when the checked call receives a documented
 mode on the private stack. MSVC can push that value directly or call a linked
@@ -26127,9 +26130,10 @@ at the call boundary. Scalar context arguments keep their recovered types.
 A partial physical transfer can use the same calling convention when the
 original leaf has complete instruction coverage and its branches stay within
 the checked body. This preserves a single load into Z8–Z15 across the return
-and keeps local PTRUE/PFALSE writes visible to physical consumers. A terminal
-predicate initializer or a V self-move also publishes its register at return. A relocation,
-an indirect exit or a call invalidates this leaf proof. An unresolved physical
+and keeps local PTRUE/PFALSE writes visible to physical consumers. An isolated
+fixed-width Q store reads its source through ordinary register recovery. A
+terminal predicate initializer or a V self-move also publishes its register at
+return. A relocation, an indirect exit or a call invalidates this leaf proof. An unresolved physical
 write to Z8–Z15 reports an ABI error before a compiler can restore D8–D15 over
 the new value.
 

@@ -33,6 +33,7 @@ def calc_update_deltas(profile):
 def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_relocs=False, update_tools=None):
     libdir, loader = glibc_loader(profile)
     interp = f"/{libdir}/{loader}"
+    include_dir = sysroots / profile.linux_sysroot / "include"
     runtime = directory / libdir
     runtime.mkdir(parents=True, exist_ok=True)
     compiler = [tools.clang, *c_target_flags(replace(profile, isa="classic")), "-c"]
@@ -55,11 +56,11 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_r
                              SOURCES / "library.c", SHARED, libdir, loader,
                              weight_compiler=function_compiler, isa=profile.isa,
                              gc_sections=gc_sections, emit_relocs=emit_relocs,
-                             include_dir=sysroots / profile.linux_sysroot / "include", update_tools=update_tools)
+                             include_dir=include_dir, update_tools=update_tools)
         if update_tools:
             return
         for source, target in (("app.c", "app.o"), ("library.c", "library.o")):
-            run([*compiler, SOURCES / source, "-o", target], cwd=work)
+            run([*compiler, "-isystem", include_dir, SOURCES / source, "-o", target], cwd=work)
         fitting, larger = calc_update_deltas(profile)
         run([*function_compiler, f"-DDELTA={fitting}", SOURCES / "calc.c", "-o", "updated.o"], cwd=work)
         if larger is not None:
@@ -118,24 +119,26 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_r
             encode(dest / "hashes.json", hashes)
 
 
+def glibc_cpu(profile):
+    if profile.isa == "micromips":
+        if profile.abi == "o32":
+            return "microMIPS32R2-generic" if profile.release == 2 else "mips32r6-generic"
+        return f"microMIPS64R{profile.release}-linux-test"
+    if profile.release == 6:
+        return "mips32r6-generic" if profile.abi == "o32" else "I6400"
+    if profile.isa == "mips16":
+        return "74Kf"
+    return "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
+
+
 def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False, emit_relocs=False, library_upgrades=False):
     from elftools.elf.elffile import ELFFile
 
     libdir, loader = glibc_loader(profile)
     qemu = profile.qemu
-    if profile.isa == "micromips":
-        if micro_qemu_dir is not None:
-            qemu = micro_qemu_dir / qemu
-        if profile.abi == "o32":
-            cpu = "microMIPS32R2-generic" if profile.release == 2 else "mips32r6-generic"
-        else:
-            cpu = f"microMIPS64R{profile.release}-linux-test"
-    elif profile.release == 6:
-        cpu = "mips32r6-generic" if profile.abi == "o32" else "I6400"
-    elif profile.isa == "mips16":
-        cpu = "74Kf"
-    else:
-        cpu = "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
+    if profile.isa == "micromips" and micro_qemu_dir is not None:
+        qemu = micro_qemu_dir / qemu
+    cpu = glibc_cpu(profile)
     interpreter_path = directory / libdir / loader
     interpreter_path.chmod(interpreter_path.stat().st_mode | 0o111)
     results = execute_shared_library(qemu, cpu, directory, SHARED, loader, isa=profile.isa,
@@ -211,13 +214,13 @@ def main():
     builder = sub.add_parser("build")
     builder.add_argument("--tools", required=True, type=Path)
     builder.add_argument("--original-tools", type=Path,
-                         help="build libraries and consumers with this older fork, then update twice with --tools")
+                         help="build with this fork, use --tools for updates, and restore the original library")
     builder.add_argument("--neverd", required=True, type=Path)
     builder.add_argument("--sysroots", required=True, type=Path)
     builder.add_argument("--all-micromips", action="store_true", help="include microMIPS on all three ABIs")
     runner = sub.add_parser("execute")
     runner.add_argument("--library-upgrades", action="store_true",
-                        help="execute all four update sequences produced with --original-tools")
+                        help="execute the update and rollback sequences produced with --original-tools")
     runner.add_argument("--micro-qemu-dir", type=Path,
                         help="run all microMIPS profiles with the supplemental Linux-user interpreters")
     for cmd in (builder, runner):

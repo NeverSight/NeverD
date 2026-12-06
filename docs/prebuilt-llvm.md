@@ -9,7 +9,7 @@ NeverD builds its LLVM fork (`third_party/llvm-project`) from source by default,
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
 cmake --build build
 ```
 
@@ -31,19 +31,19 @@ The release build uses ccache on macOS and Linux. Windows clang-cl builds use sc
 
 ## Package revisions
 
-The default is the package revision `neverd-llvm-v23.0.0-r25`. Unlike the legacy mutable base tag, its Git tag, release target, source commit and three archive digests form one revisioned source pin that NeverD treats as immutable. Each revision has its own cache directory; the current default lives under `.cache/neverd-llvm/neverd-llvm-v23.0.0-r25`.
+The default is the package revision `neverd-llvm-v23.0.0-r26`. Unlike the legacy mutable base tag, its Git tag, release target, source commit and three archive digests form one revisioned source pin that NeverD treats as immutable. Each revision has its own cache directory; the current default lives under `.cache/neverd-llvm/neverd-llvm-v23.0.0-r26`.
 
-Existing build directories that still cache the legacy base tag, or any of `neverd-llvm-v23.0.0-r1` through `neverd-llvm-v23.0.0-r24`, move to `r25` automatically unless they also provide an explicit `NEVERD_LLVM_PREBUILT_SHA256` override.
+Existing build directories that still cache the legacy base tag, or any of `neverd-llvm-v23.0.0-r1` through `neverd-llvm-v23.0.0-r25`, move to `r26` automatically unless they also provide an explicit `NEVERD_LLVM_PREBUILT_SHA256` override.
 
 ## Publish a new revision
 
-If the LLVM fork changes while LLVM still reports `23.0.0`, publish the next package revision—`neverd-llvm-v23.0.0-r26`, then `-r27`—rather than overwriting an existing release or inventing LLVM version `23.0.1`:
+If the LLVM fork changes while LLVM still reports `23.0.0`, publish the next package revision—`neverd-llvm-v23.0.0-r27`, then `-r28`—rather than overwriting an existing release or inventing LLVM version `23.0.1`:
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r26 \
+  -f release_tag=neverd-llvm-v23.0.0-r27 \
   -f overwrite_existing_assets=false
 ```
 

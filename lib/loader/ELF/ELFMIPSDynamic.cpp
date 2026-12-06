@@ -11,6 +11,7 @@
 #include "ELFLoaderDetail.h"
 #include "ELFMIPSInstructionRelocations.h"
 
+#include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ELF/ELFProgramMetadata.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/PointerRelocation.h"
@@ -18,6 +19,36 @@
 #include <cstring>
 #include <map>
 #include <type_traits>
+
+namespace neverd::elf_loader {
+static constexpr uint32_t relativePointerType(unsigned Width) {
+  using namespace llvm::ELF;
+  return Width == 8 ? R_MIPS_REL32 | (R_MIPS_64 << 8) : R_MIPS_REL32;
+}
+
+static bool usesPrimarySymbolValue(unsigned Type) {
+  return Type == llvm::ELF::STT_OBJECT || Type == llvm::ELF::STT_FUNC;
+}
+
+static bool interposableDefinition(unsigned Section, unsigned Binding,
+                                   unsigned Visibility) {
+  using namespace llvm::ELF;
+  return Section != SHN_UNDEF && Section < SHN_LORESERVE &&
+         (Binding == STB_GLOBAL || Binding == STB_WEAK) &&
+         Visibility == STV_DEFAULT;
+}
+
+bool isMIPSRuntimeSymbolPointer(const RelocationEntry &R, unsigned Width) {
+  if (R.Type != relativePointerType(Width) || R.HasExplicitAddend || !R.ELF ||
+      R.ELF->Source != ELFRelocationSource::ProgramDynamicTable ||
+      !R.ELF->Symbol)
+    return false;
+  const auto &Sym = *R.ELF->Symbol;
+  return usesPrimarySymbolValue(Sym.Type) &&
+         (!Sym.isDefined() ||
+          interposableDefinition(Sym.SectionIndex, Sym.Binding, Sym.Other & 3));
+}
+} // namespace neverd::elf_loader
 
 namespace neverd::elf_loader::detail {
 
@@ -122,6 +153,72 @@ static bool readVersionProviders(llvm::ArrayRef<uint8_t> Bytes, uint64_t Count,
   return true;
 }
 
+// A symbolic REL32 adds the resolved primary GOT value to the original
+// word. The glibc loader uses memcpy for this operation, including packed C
+// data fields. One initializer cannot describe two overlapping runtime writes.
+template <typename ELFT>
+static llvm::Error
+bindSymbolPointers(BinaryImage &Img, va_t GOT, uint64_t GOTSize,
+                   uint64_t FirstSymbol, uint64_t SymbolCount,
+                   std::vector<AbsolutePointerRelocation> &Linked) {
+  constexpr unsigned Width = sizeof(typename ELFT::Addr);
+  llvm::SmallVector<const RelocationEntry *, 0> Fields;
+  for (auto &R : Img.Relocations) {
+    if (!isMIPSRuntimeSymbolPointer(R, Width))
+      continue;
+    const auto &Symbol = *R.ELF->Symbol;
+    if (Symbol.isFunction() && (!Symbol.Name || Symbol.Name->empty() ||
+                                (Symbol.Binding != llvm::ELF::STB_GLOBAL &&
+                                 Symbol.Binding != llvm::ELF::STB_WEAK) ||
+                                (Symbol.Other & 3) != llvm::ELF::STV_DEFAULT))
+      return llvm::createStringError(
+          "elf: invalid MIPS external function pointer binding");
+    if (R.SymbolIndex < FirstSymbol || R.SymbolIndex >= SymbolCount)
+      return llvm::createStringError(
+          "elf: MIPS symbol pointer has no primary GOT binding");
+    const auto *Storage = Img.getSegmentFor(R.Address);
+    const auto *Bytes = Img.readVA(R.Address, Width);
+    if (!Storage || !Storage->isWritable() || Storage->isExecutable() || !Bytes)
+      return llvm::createStringError(
+          "elf: invalid MIPS symbol pointer storage");
+    if (R.Address < GOT ? GOT - R.Address < Width : R.Address - GOT < GOTSize)
+      return llvm::createStringError(
+          "elf: MIPS symbol pointer overlaps the primary GOT");
+    using SignedWord = std::conditional_t<ELFT::Is64Bits, int64_t, int32_t>;
+    R.Addend = llvm::support::endian::read<SignedWord>(Bytes, ELFT::Endianness);
+    Fields.push_back(&R);
+  }
+  llvm::sort(Fields, [](const auto *L, const auto *R) {
+    return L->Address < R->Address;
+  });
+  const auto Overlaps = [&](va_t Start, uint64_t Size,
+                            const RelocationEntry *Self) {
+    auto It = llvm::partition_point(Fields, [=](const auto *Field) {
+      return Field->Address < Start && Start - Field->Address >= Width;
+    });
+    if (It != Fields.end() && *It == Self)
+      ++It;
+    return It != Fields.end() &&
+           ((*It)->Address <= Start || (*It)->Address - Start < Size);
+  };
+  for (const auto &R : Img.Relocations) {
+    if (!R.ELF || R.ELF->Source != ELFRelocationSource::ProgramDynamicTable ||
+        R.Type == llvm::ELF::R_MIPS_NONE)
+      continue;
+    const auto Size =
+        R.Type == llvm::ELF::R_MIPS_COPY ? R.ELF->Symbol->Size : Width;
+    if (Overlaps(R.Address, Size, &R))
+      return llvm::createStringError(
+          "elf: overlapping MIPS runtime symbol pointer writes");
+  }
+  // --emit-relocs may also retain the static initializer. Its encoded addend
+  // alone cannot establish a local target once the dynamic loader binds it.
+  llvm::erase_if(Linked, [&](const auto &P) {
+    return Overlaps(P.SlotVA, Width, nullptr);
+  });
+  return llvm::Error::success();
+}
+
 template <typename ELFT>
 llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
                                   llvm::ArrayRef<typename ELFT::Shdr> Sections,
@@ -131,6 +228,25 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   // --emit-relocs records: those describe bytes already fixed in an ET_EXEC.
   std::vector<AbsolutePointerRelocation> LinkedPointers;
   llvm::SmallVector<va_t, 0> TLSSlots;
+  auto Dynamic = readELFProgramDynamicTable(Img);
+  if (!Dynamic)
+    return Dynamic.takeError();
+  std::map<int64_t, uint64_t> Tags;
+  for (const auto &Entry : *Dynamic)
+    Tags[Entry.Tag] = Entry.Value;
+  const auto HasFlag = [&](int64_t Tag, uint64_t Mask) {
+    const auto It = Tags.find(Tag);
+    return It != Tags.end() && (It->second & Mask);
+  };
+  const bool CanPreempt =
+      ELF.getHeader().e_type == ET_DYN && !Tags.contains(DT_SYMBOLIC) &&
+      !HasFlag(DT_FLAGS, DF_SYMBOLIC) && !HasFlag(DT_FLAGS_1, DF_1_PIE);
+  const auto BindsByName = [&](const auto &Sym) {
+    return Sym.st_shndx == SHN_UNDEF ||
+           (CanPreempt && interposableDefinition(Sym.st_shndx, Sym.getBinding(),
+                                                 Sym.getVisibility()));
+  };
+  bool HasSymbolPointers = false;
   for (const auto &Section : Sections) {
     const bool Runtime = Section.sh_flags & SHF_ALLOC;
     if (Runtime &&
@@ -158,7 +274,7 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
         // to the in-place pointer. NeverD maps at the ELF's link addresses.
         // n64 encodes the same operation at pointer width with a second type.
         constexpr unsigned Relative =
-            ELFT::Is64Bits ? R_MIPS_REL32 | (R_MIPS_64 << 8) : R_MIPS_REL32;
+            relativePointerType(sizeof(typename ELFT::Addr));
         if (Runtime && Section.sh_type == SHT_REL && !Index &&
             Type == Relative) {
           typename ELFT::Addr Target;
@@ -168,6 +284,14 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
                 "elf: unmapped MIPS relative relocation");
           std::memcpy(&Target, Bytes, sizeof(Target));
           LinkedPointers.push_back({Entry.r_offset, Target});
+          continue;
+        }
+        if (Runtime && Section.sh_type == SHT_REL && Type == Relative &&
+            Index && Index < Symbols.size() &&
+            Sections[Section.sh_link].sh_type == SHT_DYNSYM &&
+            BindsByName(Symbols[Index]) &&
+            usesPrimarySymbolValue(Symbols[Index].getType())) {
+          HasSymbolPointers = true;
           continue;
         }
         if constexpr (ELFT::Is64Bits)
@@ -258,22 +382,19 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
     } else if (auto Error = Check(ELF.relas(Section)))
       return Error;
   }
-  auto Dynamic = readELFProgramDynamicTable(Img);
-  if (!Dynamic)
-    return Dynamic.takeError();
   if (Dynamic->empty() && Img.MIPS && Img.MIPS->PICGP)
     collectStaticGOTPointers<ELFT>(Img, LinkedPointers);
-  recordAbsolutePointerRelocations(Img, LinkedPointers);
-  std::map<int64_t, uint64_t> Tags;
-  for (const auto &Entry : *Dynamic)
-    Tags[Entry.Tag] = Entry.Value;
   const auto Fail = [](const char *Reason) {
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "elf: MIPS GOT %s", Reason);
   };
   const auto GOT = Tags.find(DT_PLTGOT);
-  if (GOT == Tags.end())
+  if (GOT == Tags.end()) {
+    if (HasSymbolPointers)
+      return Fail("is missing for an external symbol pointer");
+    recordAbsolutePointerRelocations(Img, LinkedPointers);
     return llvm::Error::success();
+  }
   const auto Local = Tags.find(DT_MIPS_LOCAL_GOTNO);
   const auto First = Tags.find(DT_MIPS_GOTSYM);
   const auto Total = Tags.find(DT_MIPS_SYMTABNO);
@@ -294,6 +415,11 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   if (!Owner || !rangeInBounds(GOT->second - Owner->VA, Size, Owner->Size) ||
       !Bytes)
     return Fail("is not mapped");
+  if (HasSymbolPointers)
+    if (auto E = bindSymbolPointers<ELFT>(Img, GOT->second, Size, First->second,
+                                          Total->second, LinkedPointers))
+      return E;
+  recordAbsolutePointerRelocations(Img, LinkedPointers);
   // The primary local and global GOT entries have address or binding
   // semantics. LLD places TLS descriptors after that part of the table.
   for (va_t Slot : TLSSlots)
@@ -371,14 +497,38 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
       if (Symbol.getType() == STT_TLS || Symbol.getType() == STT_GNU_IFUNC ||
           uint64_t(Value) != Expected)
         return Fail("requires unsupported runtime symbol resolution");
-      recordAbsolutePointerRelocation(Img, Slot, Value);
-      continue;
+      if (!usesPrimarySymbolValue(Symbol.getType()) || !BindsByName(Symbol)) {
+        recordAbsolutePointerRelocation(Img, Slot, Value);
+        continue;
+      }
+      // The file holds this definition as a fallback. The dynamic linker can
+      // select the executable's definition instead, even for a strong symbol.
+      // A defined function is neither an import nor a fixed local call target.
+      if (Symbol.getType() == STT_FUNC)
+        continue;
     }
-    if (Symbol.getType() != STT_FUNC && Symbol.getType() != STT_NOTYPE)
-      return Fail("requires unsupported imported data or TLS binding");
+    if (Symbol.getType() != STT_FUNC && Symbol.getType() != STT_NOTYPE &&
+        Symbol.getType() != STT_OBJECT)
+      return Fail("requires an unsupported imported symbol type");
     auto Name = Symbol.getName(Strings);
     if (!Name)
       return Name.takeError();
+    if (Symbol.getType() == STT_OBJECT) {
+      const auto Binding = Symbol.getBinding();
+      if ((Binding != STB_GLOBAL && Binding != STB_WEAK) ||
+          Symbol.getVisibility() != STV_DEFAULT ||
+          !Img.isValidImportStorageSlot(Slot, *Name))
+        return Fail("has an invalid external object binding");
+      if (Img.ImportStorageSlots.contains(Slot) ||
+          Img.ConflictingImportStorageSlots.contains(Slot) ||
+          Img.DataPtrRelocSlots.contains(Slot) ||
+          Img.CodePtrRelocSlots.contains(Slot))
+        return Fail("has a conflicting object cell");
+      Img.MIPS->GOTDataBindings.push_back(
+          {Slot, Name->str(),
+           Binding == STB_WEAK && Symbol.st_shndx == SHN_UNDEF});
+      continue;
+    }
     if (Name->empty())
       continue;
     if (!Img.recordImportStorageSlot(Slot, *Name, 0,

@@ -45,6 +45,7 @@ NeverSight LLVM 포크는 번호가 붙은 SDK 리비전으로 배포되며, 선
 | r20–r23 | MIPS16과 microMIPS의 예외 호출 지점 범위와 랜딩 패드, ISA 비트를 유지하는 DWARF 반환 주소 조회, microMIPS의 좁은 로드와 64비트 부동소수점 레지스터 워드 전송, MIPS ABI 플래그에서 부동소수점 레지스터 폭을 가져오는 ELF 리더 |
 | r24 | x86 부분 로드 코드 생성 수정과 Windows 자식 프로세스 타임아웃 수정을 고정. MIPS 타깃 소스는 r23과 동일 |
 | r25 | n32 bitcode를 Linux와 베어메탈에서 ELF32로 링크, GP64 o32 더블워드 반환, 아카이브 멤버(네이티브, Full LTO, ThinLTO)에 걸친 ISA 및 부동소수점 ABI 플래그 병합, o32 링커의 클래식·MIPS16 함수 간 호출용 부동소수점 어댑터 |
+| r26 | 어셈블러와 LLD가 두 바이트 순서의 MIPS16 o32 공유 라이브러리에서 일반 동적 및 로컬 동적 TLS 재배치를 지원한다. |
 
 이 포크는 `addPassesToEmitBinaryRewrite`로 고정 주소 코드와 데이터도 출력합니다. 함수 범위는 물리 바이트 주소로 보고되고, 압축 함수를 가리키는 포인터에는 태그가 붙습니다. 네이티브 검사는 4 GiB를 넘는 n64 주소도 다룹니다. 직접 호출은 정렬과 PC+4로 선택되는 점프 영역(모드 교환 포함)을 검사합니다. 고정 주소 출력은 veneer가 필요한 점프와, 링커가 소유하는 GOT, GP, TLS 상태가 필요한 참조를 보고합니다. 이미 있는 재배치 가능 객체로 빌드한 실행 파일에는 `neverd patch --relink` 명령이 LLD로 프로그램 전체를 다시 해석합니다. [재링크](#relinking-a-mips-elf-executable)를 참고하세요.
 

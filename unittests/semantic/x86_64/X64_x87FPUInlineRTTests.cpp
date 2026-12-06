@@ -14,6 +14,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "SemanticRoundTripFixture.h"
+#include "UnicornSemanticFixture.h"
 
 class X64x87FPURT : public SemanticRoundTripFixture,
                     public ::testing::WithParamInterface<RoundTripTC> {};

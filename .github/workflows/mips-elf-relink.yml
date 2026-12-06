@@ -92,8 +92,8 @@ jobs:
           - {os: windows-latest, cc: clang-cl, cxx: clang-cl}
     runs-on: ${{ matrix.os }}
     # Switching to r24 rebuilds Clang and LLVM users of DataLayout and Triple.
-    # Cold Linux and macOS jobs need more than 220 minutes through r13.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 220 || 300 }}
+    # Include the artifact upload after each host finishes relinking r13 through r25.
+    timeout-minutes: 300
     env:
       LLVM_FORK_URL: https://github.com/NeverSight/llvm-project
     defaults:
@@ -231,6 +231,9 @@ jobs:
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
+          versioned_runtime=()
+          if [[ "$RUNNER_OS" == Linux ]]; then versioned_runtime+=(--execute-with-sysroots unwind-inputs); fi
+          python scripts/check_mips_relink_symbolic.py --tools build-tools/bin --neverd "build-check/bin/neverd$suffix" "${versioned_runtime[@]}"
           build_dynamic() {
             python scripts/check_mips_relink_dynamic.py build --all-micromips \
               --sysroots unwind-inputs --tools build-tools/bin --neverd "build-check/bin/neverd$suffix" "$@"
@@ -309,6 +312,9 @@ jobs:
               python scripts/check_mips_elf_relink.py upgrade --root "$root-fp" --c-calls fp-compare "${args[@]}"
             fi
             if [[ "$release" == r25 ]]; then
+              versioned_runtime=()
+              if [[ "$RUNNER_OS" == Linux ]]; then versioned_runtime+=(--execute-with-sysroots unwind-inputs); fi
+              python scripts/check_mips_relink_symbolic.py "${args[@]}" "${versioned_runtime[@]}"
               python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs \
                 --upgrade-isas classic micromips mips16 --root "$root-shared-relocs" "${args[@]}"
               python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \

@@ -13,7 +13,7 @@ NeverD 默认从源码构建其 LLVM fork（`third_party/llvm-project`），首�
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
 cmake --build build
 ```
 
@@ -35,18 +35,18 @@ CMake 会按运行它的主机选择发布资产：
 
 ## 包修订
 
-- 默认版本是 `neverd-llvm-v23.0.0-r25`。它的 Git 标签、发布目标、源码提交和三个归档摘要共同构成一个不可变、带修订号的源码固定项；每个修订都有自己的缓存目录。
-- 缓存了旧版基础标签，或 `neverd-llvm-v23.0.0-r1` 至 `neverd-llvm-v23.0.0-r24` 中任意一个的构建目录，会自动迁移到 `r25`，除非它们还显式设置了 `NEVERD_LLVM_PREBUILT_SHA256`。
+- 默认版本是 `neverd-llvm-v23.0.0-r26`。它的 Git 标签、发布目标、源码提交和三个归档摘要共同构成一个不可变、带修订号的源码固定项；每个修订都有自己的缓存目录。
+- 缓存了旧版基础标签，或 `neverd-llvm-v23.0.0-r1` 至 `neverd-llvm-v23.0.0-r25` 中任意一个的构建目录，会自动迁移到 `r26`，除非它们还显式设置了 `NEVERD_LLVM_PREBUILT_SHA256`。
 
 ## 发布新修订
 
-如果 LLVM fork 有变化而 LLVM 仍报告 `23.0.0`，请发布下一个修订（`neverd-llvm-v23.0.0-r26`，然后是 `-r27`），不要覆盖已有发布，也不要自造 LLVM 版本 `23.0.1`：
+如果 LLVM fork 有变化而 LLVM 仍报告 `23.0.0`，请发布下一个修订（`neverd-llvm-v23.0.0-r27`，然后是 `-r28`），不要覆盖已有发布，也不要自造 LLVM 版本 `23.0.1`：
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r26 \
+  -f release_tag=neverd-llvm-v23.0.0-r27 \
   -f overwrite_existing_assets=false
 ```
 
