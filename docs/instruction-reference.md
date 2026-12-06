@@ -115,7 +115,7 @@ the ones a machine ran (see [The data](#the-data)):
 | Family | Entries | Aliases | Examples | Run |
 |--------|--------:|--------:|---------:|----:|
 | x86, x86-64 | 841 | 126 | 546 | 531 |
-| AArch64 | 537 | 7 | 497 | 490 |
+| AArch64 | 548 | 7 | 501 | 494 |
 | ARM (A32/T32) | 328 | 42 | 369 | 354 |
 | MIPS | 221 | 0 | 214 | 193 |
 | RISC-V | 330 | 0 | 347 | 206 |
@@ -127,15 +127,18 @@ the ones a machine ran (see [The data](#the-data)):
 
 Those counts do not say how much real code the tables answer. That was measured
 once, by looking up with the engine's own function every mnemonic that Capstone
-(the engine's disassembler, whose text is what a right-click hands to the
-reference) prints for a sample of code. The last two columns count mnemonics;
-the share in brackets is the share of the sample's instructions they account
-for, and an example counts whether or not a machine ran it:
+prints for a sample of code (its text is what a right-click hands to the
+reference). The x86-64 and AArch64 rows use the Capstone built from
+`third_party/capstone`, the engine's own disassembler; the ARM, MIPS, RISC-V and
+PowerPC rows were measured with the `capstone` 5.0.6 Python package, which can
+print another spelling for an instruction. The last two columns count
+mnemonics; the share in brackets is the share of the sample's instructions they
+account for, and an example counts whether or not a machine ran it:
 
 | Family | Instructions | Mnemonics | With an entry | With an example |
 |--------|-------------:|----------:|--------------:|----------------:|
-| x86-64 | 1,582,092 | 437 | 437 (100%) | 414 (99.98%) |
-| AArch64 | 2,483,495 | 408 | 404 (99.9998%) | 367 (99.95%) |
+| x86-64 | 1,582,131 | 437 | 437 (100%) | 414 (99.98%) |
+| AArch64 | 2,483,500 | 410 | 410 (100%) | 369 (99.95%) |
 | ARM | 24,268 | 291 | 291 (100%) | 291 (100%) |
 | MIPS | 16,131 | 107 | 107 (100%) | 107 (100%) |
 | RISC-V | 14,974 | 118 | 118 (100%) | 118 (100%) |
@@ -148,12 +151,13 @@ third of the compiler-rt builtins and a stress file, compiled for A32 and T32
 (ARMv7-A with NEON), MIPS32r2 and MIPS64r2 (big-endian), RV32GC and RV64GC, and
 PowerPC 32-bit (AltiVec) and 64-bit (POWER8, with VSX). They show that what
 compilers emit is covered, and nothing about hand-written assembly, kernels or
-rarely used extensions. Instructions Capstone could not decode (171 in the
-x86-64 sample, 5 in AArch64, 1 in ARM) are not counted, and neither are the
+rarely used extensions. Instructions Capstone could not decode (132 in the
+x86-64 sample, none in AArch64, 1 in ARM) are not counted, and neither are the
 13,344 byte sequences in the x86-64 tools that `llvm-objdump` itself finds no
-instruction in. The sampling scripts and the samples are not part of the
-repository, so these figures are a measurement to read as such, not something
-`check` keeps true.
+instruction in. Of the 132, 128 are a lone `lock` prefix that `llvm-objdump`
+prints on a line of its own. The sampling scripts and the samples are not part
+of the repository, so these figures are a measurement to read as such, not
+something `check` keeps true.
 
 ## The data
 
@@ -217,22 +221,24 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
   what `jz` does, not whether this `jz` is taken.
 - The examples run in an emulator or evaluator, not on every CPU model. Where
   a flag is architecturally undefined the entry lists it as undefined instead
-  of showing a value. The AArch64 emulator has no pointer-authentication keys,
-  so the example of a signing instruction signs and authenticates again (a
-  round trip) instead of showing the signature.
+  of showing a value. The AArch64 emulator does not insert
+  pointer-authentication codes (`pacdza` leaves its register unchanged), so the
+  example of a signing instruction signs and authenticates again (a round trip)
+  instead of showing the signature.
 - Some examples are worked out by hand because no emulator here runs the
   instruction: they show no recorded state, say so in every language, and
   `check` cannot compare them with a machine. Most of them are PowerPC and
   RISC-V examples.
 - Some entries have no example. Many are instructions that cannot run in an
   emulator here: system and virtualization instructions (`wrmsr`, `lgdt`,
-  `vmcall`, `tlbi`, `mret`, ...), the 32-bit-only decimal-adjust instructions of
-  x86 (`aaa`, `daa`, ...), SHA-NI and GFNI on x86 (neither Unicorn nor the
-  Rosetta 2 oracle runs them), and the EVM opcodes that need a chain state. The
-  rest are not written yet: AArch64 SM3, SM4, I8MM and most of SVE, and a few x87
-  and string-I/O instructions on x86. `python3 scripts/isa_help.py stats` shows
-  the entry counts, and `neverd isa --arch=<name> <mnemonic>` shows whether an
-  entry has an example.
+  `vmcall`, `tlbi`, `mret`, ...), the AArch64 memory-tagging instructions
+  (`addg`, `subg`; Unicorn has no MTE), the 32-bit-only decimal-adjust
+  instructions of x86 (`aaa`, `daa`, ...), SHA-NI and GFNI on x86 (neither
+  Unicorn nor the Rosetta 2 oracle runs them), and the EVM opcodes that need a
+  chain state. The rest are not written yet: AArch64 SM3, SM4, I8MM and most of
+  SVE, and a few x87 and string-I/O instructions on x86.
+  `python3 scripts/isa_help.py stats` shows the entry counts, and
+  `neverd isa --arch=<name> <mnemonic>` shows whether an entry has an example.
 - Families other than EVM and SBF do not document every instruction. The engine
   answers `no_entry` for what is missing, which includes (found by probing, not
   only from the sample):
@@ -242,10 +248,14 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     down-converting moves, scatters and the BF16, VNNI, IFMA and VBMI
     extensions do not), AMX, SGX, MPX, and the AMD and legacy sets 3DNow!, XOP,
     TBM and SSE4a.
-  - AArch64: parts of SVE and SVE2 (`fnmls`, `ldnt1sh`, `uaddwt`), the
-    memory-tagging instructions (`irg`, `addg`, `stg`, `ldg`, ...), the memory
-    copy and set instructions (`cpyfp`, `setp`, ...), and `ldraa`, `ldrab` and
-    `eretaa`.
+  - AArch64: of the 1,421 instruction names Capstone prints, 808 have no entry.
+    Most are SVE, SVE2 and SME instructions. The others include the memory copy
+    and set instructions (120 spellings: `cpyfp`, `setp`, ...), the
+    read-check-write atomics (`rcwcas`, ...), the memory-tagging instructions
+    other than `addg` and `subg` (`irg`, `stg`, `ldg`, ...), the unprivileged
+    loads and stores (`ldtr`, `sttr`), `ldapur` and `stlur`, the 128-bit
+    atomics (`swpp`, `ldsetp`), transactional memory (`tstart`, `tcommit`),
+    `fjcvtzs`, `sb` and `eretaa`.
   - MIPS: the TLB instructions (`tlbp`, `tlbr`, `tlbwi`), `eret`, `wait` and the
     R6 compare and select forms (`cmp.eq.s`, `sel.s`, `maddf.s`).
   - RISC-V: the vector extension, the hypervisor extension (`hlv.w`, `hsv.w`),

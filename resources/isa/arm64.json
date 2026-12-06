@@ -249,6 +249,40 @@
       ],
       "see": ["adds", "sub", "adc", "cmn"]
     },
+    "addg": {
+      "group": "arith",
+      "summary": {
+        "en": "Add with tag (MTE): adds the immediate offset (a multiple of 16, the size of a tag granule) to the address in Xn and replaces the tag in bits 59:56 of the address with a new one, found by counting forward from the old tag by the tag offset and skipping every tag that GCR_EL1.Exclude excludes. Xd and Xn can be sp. No flags are changed.",
+        "zh-CN": "带标签的加法（MTE）：把立即数偏移（16 的倍数，即一个标签粒度的大小）加到 Xn 中的地址上，并把地址位 59:56 中的标签换成新标签；新标签的求法是从旧标签起按标签偏移向前计数，并跳过 GCR_EL1.Exclude 排除的所有标签。Xd 和 Xn 可以是 sp。不影响任何标志位。",
+        "zh-TW": "帶標籤的加法（MTE）：把立即值位移（16 的倍數，即一個標籤粒度的大小）加到 Xn 中的位址上，並把位址的位元 59:56 中的標籤換成新標籤；新標籤的求法是從舊標籤起依標籤位移向前計數，並跳過 GCR_EL1.Exclude 排除的所有標籤。Xd 和 Xn 可以是 sp。不影響任何旗標。",
+        "ja": "タグ付き加算（MTE）です。即値のオフセット（16 の倍数で、タググラニュール 1 つ分のサイズ）を Xn のアドレスに加え、アドレスのビット 59:56 にあるタグを新しいタグに置き換えます。新しいタグは、古いタグからタグオフセットの分だけ数え進め、GCR_EL1.Exclude で除外されているタグを飛ばして求めます。Xd と Xn は sp でも構いません。フラグは変化しません。",
+        "ko": "태그가 있는 덧셈(MTE)입니다. 즉시값 오프셋(16의 배수로, 태그 그래뉼 하나의 크기)을 Xn의 주소에 더하고, 주소의 비트 59:56에 있는 태그를 새 태그로 바꿉니다. 새 태그는 기존 태그에서 태그 오프셋만큼 앞으로 세어 나가되 GCR_EL1.Exclude가 제외한 태그를 건너뛰어 구합니다. Xd와 Xn은 sp일 수 있습니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Addition avec tag (MTE) : ajoute le décalage immédiat (un multiple de 16, la taille d'un granule de tag) à l'adresse de Xn et remplace le tag des bits 59:56 de l'adresse par un nouveau, obtenu en comptant vers l'avant depuis l'ancien tag du décalage de tag et en sautant chaque tag exclu par GCR_EL1.Exclude. Xd et Xn peuvent être sp. Aucun indicateur n'est modifié.",
+        "de": "Addition mit Tag (MTE): addiert den Direktwert-Offset (ein Vielfaches von 16, die Größe eines Tag-Granulats) zur Adresse in Xn und ersetzt das Tag in den Bits 59:56 der Adresse durch ein neues, das man erhält, indem man vom alten Tag um den Tag-Offset vorwärts zählt und jedes durch GCR_EL1.Exclude ausgeschlossene Tag überspringt. Xd und Xn können sp sein. Es werden keine Flags verändert.",
+        "es": "Suma con etiqueta (MTE): suma el desplazamiento inmediato (un múltiplo de 16, el tamaño de un gránulo de etiqueta) a la dirección de Xn y sustituye la etiqueta de los bits 59:56 de la dirección por una nueva, que se obtiene contando hacia delante desde la etiqueta anterior el desplazamiento de etiqueta y saltando cada etiqueta que GCR_EL1.Exclude excluya. Xd y Xn pueden ser sp. No cambia ningún indicador.",
+        "it": "Somma con tag (MTE): somma lo spostamento immediato (un multiplo di 16, la dimensione di un granulo di tag) all'indirizzo in Xn e sostituisce il tag nei bit 59:56 dell'indirizzo con uno nuovo, ottenuto contando in avanti dal vecchio tag dello spostamento del tag e saltando ogni tag escluso da GCR_EL1.Exclude. Xd e Xn possono essere sp. Nessun flag viene modificato.",
+        "ru": "Сложение с тегом (MTE): прибавляет непосредственное смещение (кратное 16, размер одной гранулы тега) к адресу в Xn и заменяет тег в битах 59:56 адреса новым, который находят, отсчитывая от прежнего тега вперёд на смещение тега и пропуская все теги, исключённые в GCR_EL1.Exclude. Xd и Xn могут быть sp. Флаги не изменяются.",
+        "ar": "جمع مع وسم (MTE): يضيف الإزاحة الفورية (من مضاعفات 16، وهي حجم حبيبة وسم واحدة) إلى العنوان في Xn ويستبدل الوسم في البتات 59:56 من العنوان بوسم جديد يُوجد بالعدّ للأمام من الوسم القديم بمقدار إزاحة الوسم مع تخطي كل وسم يستبعده GCR_EL1.Exclude. يمكن أن يكون Xd وXn هو sp. لا تتغير أي أعلام."
+      },
+      "operation": "Xd ← Xn + uimm6 × 16, with bits 59:56 ← next_tag(Xn[59:56], uimm4)",
+      "forms": ["addg Xd|sp, Xn|sp, #uimm6, #uimm4"],
+      "tips": [
+        {
+          "en": "The first immediate is a multiple of 16 from 0 to 1008 and the second, the tag offset, is from 0 to 15.",
+          "zh-CN": "第一个立即数是 16 的倍数，范围 0 到 1008；第二个是标签偏移，范围 0 到 15。",
+          "zh-TW": "第一個立即值是 16 的倍數，範圍 0 到 1008；第二個是標籤位移，範圍 0 到 15。",
+          "ja": "1 つ目の即値は 16 の倍数で 0 から 1008 まで、2 つ目はタグオフセットで 0 から 15 までです。",
+          "ko": "첫 번째 즉시값은 0부터 1008까지의 16의 배수이고, 두 번째는 태그 오프셋으로 0부터 15까지입니다.",
+          "fr": "Le premier immédiat est un multiple de 16 compris entre 0 et 1008, et le second, le décalage de tag, va de 0 à 15.",
+          "de": "Der erste Direktwert ist ein Vielfaches von 16 von 0 bis 1008, der zweite, der Tag-Offset, reicht von 0 bis 15.",
+          "es": "El primer inmediato es un múltiplo de 16 entre 0 y 1008, y el segundo, el desplazamiento de etiqueta, va de 0 a 15.",
+          "it": "Il primo immediato è un multiplo di 16 da 0 a 1008 e il secondo, lo spostamento del tag, va da 0 a 15.",
+          "ru": "Первое непосредственное значение кратно 16 и лежит в диапазоне от 0 до 1008, а второе, смещение тега, — от 0 до 15.",
+          "ar": "القيمة الفورية الأولى من مضاعفات 16 بين 0 و1008، والثانية وهي إزاحة الوسم بين 0 و15."
+        }
+      ],
+      "see": ["subg", "add"]
+    },
     "addhn": {
       "group": "simd",
       "summary": {
@@ -6388,6 +6422,44 @@
       ],
       "see": ["fnmsub", "fmadd", "fmul"]
     },
+    "fnmla": {
+      "group": "float",
+      "summary": {
+        "en": "Negated fused multiply-add on a vector (SVE): for each active element of the governing predicate Pg, multiplies the corresponding elements of Zn and Zm, adds the element of Zda to the product with a single rounding, negates the sum, and writes it to Zda; inactive elements keep their old value.",
+        "zh-CN": "向量的融合取负乘加（SVE）：对控制谓词 Pg 的每个活动元素，把 Zn 和 Zm 的对应元素相乘，用一次舍入把 Zda 的元素加到乘积上，对和取负，并写入 Zda；非活动元素保持原值。",
+        "zh-TW": "向量的融合取負乘加（SVE）：對控制謂詞 Pg 的每個作用中元素，把 Zn 和 Zm 的對應元素相乘，用一次捨入把 Zda 的元素加到乘積上，對和取負，並寫入 Zda；非作用中元素保持原值。",
+        "ja": "ベクタの融合負積和演算（SVE）です。制御プレディケート Pg のアクティブな要素ごとに、Zn と Zm の対応する要素を掛け、その積に Zda の要素を丸め 1 回で加算し、和の符号を反転して Zda に書き込みます。非アクティブな要素は元の値のままです。",
+        "ko": "벡터의 융합 음수 곱셈-덧셈(SVE)입니다. 제어 프레디케이트 Pg의 활성 요소마다 Zn과 Zm의 대응 요소를 곱하고, 그 곱에 Zda의 요소를 한 번의 반올림으로 더한 뒤 합의 부호를 바꿔 Zda에 씁니다. 비활성 요소는 이전 값을 유지합니다.",
+        "fr": "Multiplication-addition fusionnée avec négation sur un vecteur (SVE) : pour chaque élément actif du prédicat de contrôle Pg, multiplie les éléments correspondants de Zn et Zm, ajoute à ce produit l'élément de Zda avec un seul arrondi, prend l'opposé de la somme et l'écrit dans Zda ; les éléments inactifs gardent leur ancienne valeur.",
+        "de": "Fused negiertes Multiply-Add auf einem Vektor (SVE): Für jedes aktive Element des steuernden Prädikats Pg werden die entsprechenden Elemente von Zn und Zm multipliziert, das Element von Zda wird mit einer einzigen Rundung zum Produkt addiert, die Summe wird negiert und nach Zda geschrieben; inaktive Elemente behalten ihren alten Wert.",
+        "es": "Multiplicación-suma fusionada con negación en un vector (SVE): para cada elemento activo del predicado de control Pg, multiplica los elementos correspondientes de Zn y Zm, suma al producto el elemento de Zda con un único redondeo, niega la suma y la escribe en Zda; los elementos inactivos conservan su valor anterior.",
+        "it": "Moltiplicazione-somma fusa con negazione su un vettore (SVE): per ogni elemento attivo del predicato di controllo Pg, moltiplica gli elementi corrispondenti di Zn e Zm, somma al prodotto l'elemento di Zda con un solo arrotondamento, nega la somma e la scrive in Zda; gli elementi inattivi mantengono il vecchio valore.",
+        "ru": "Слитное умножение-сложение с отрицанием для вектора (SVE): для каждого активного элемента управляющего предиката Pg перемножает соответствующие элементы Zn и Zm, прибавляет к произведению элемент Zda с одним округлением, меняет знак суммы и записывает её в Zda; неактивные элементы сохраняют прежнее значение.",
+        "ar": "ضرب وجمع مدمج مع النفي على متجه (SVE): لكل عنصر نشط في المسند المتحكم Pg يضرب العناصر المتناظرة في Zn وZm ويضيف عنصر Zda إلى الناتج بتقريب واحد ثم ينفي المجموع ويكتبه في Zda؛ وتحتفظ العناصر غير النشطة بقيمتها القديمة."
+      },
+      "operation": "Zda[i] ← −(Zda[i] + Zn[i] × Zm[i]) for active i",
+      "forms": ["fnmla Zda.T, Pg/M, Zn.T, Zm.T"],
+      "see": ["fnmls", "fmla", "fnmadd"]
+    },
+    "fnmls": {
+      "group": "float",
+      "summary": {
+        "en": "Negated fused multiply-subtract on a vector (SVE): for each active element of the governing predicate Pg, multiplies the corresponding elements of Zn and Zm, subtracts the element of Zda from the product with a single rounding, and writes the result to Zda; inactive elements keep their old value.",
+        "zh-CN": "向量的融合取负乘减（SVE）：对控制谓词 Pg 的每个活动元素，把 Zn 和 Zm 的对应元素相乘，用一次舍入从乘积中减去 Zda 的元素，并把结果写入 Zda；非活动元素保持原值。",
+        "zh-TW": "向量的融合取負乘減（SVE）：對控制謂詞 Pg 的每個作用中元素，把 Zn 和 Zm 的對應元素相乘，用一次捨入從乘積中減去 Zda 的元素，並把結果寫入 Zda；非作用中元素保持原值。",
+        "ja": "ベクタの融合負積差演算（SVE）です。制御プレディケート Pg のアクティブな要素ごとに、Zn と Zm の対応する要素を掛け、その積から Zda の要素を丸め 1 回で引いて、結果を Zda に書き込みます。非アクティブな要素は元の値のままです。",
+        "ko": "벡터의 융합 음수 곱셈-뺄셈(SVE)입니다. 제어 프레디케이트 Pg의 활성 요소마다 Zn과 Zm의 대응 요소를 곱하고, 그 곱에서 Zda의 요소를 한 번의 반올림으로 빼서 결과를 Zda에 씁니다. 비활성 요소는 이전 값을 유지합니다.",
+        "fr": "Multiplication-soustraction fusionnée avec négation sur un vecteur (SVE) : pour chaque élément actif du prédicat de contrôle Pg, multiplie les éléments correspondants de Zn et Zm, soustrait de ce produit l'élément de Zda avec un seul arrondi et écrit le résultat dans Zda ; les éléments inactifs gardent leur ancienne valeur.",
+        "de": "Fused negiertes Multiply-Subtract auf einem Vektor (SVE): Für jedes aktive Element des steuernden Prädikats Pg werden die entsprechenden Elemente von Zn und Zm multipliziert, das Element von Zda wird mit einer einzigen Rundung vom Produkt abgezogen und das Ergebnis nach Zda geschrieben; inaktive Elemente behalten ihren alten Wert.",
+        "es": "Multiplicación-resta fusionada con negación en un vector (SVE): para cada elemento activo del predicado de control Pg, multiplica los elementos correspondientes de Zn y Zm, resta del producto el elemento de Zda con un único redondeo y escribe el resultado en Zda; los elementos inactivos conservan su valor anterior.",
+        "it": "Moltiplicazione-sottrazione fusa con negazione su un vettore (SVE): per ogni elemento attivo del predicato di controllo Pg, moltiplica gli elementi corrispondenti di Zn e Zm, sottrae dal prodotto l'elemento di Zda con un solo arrotondamento e scrive il risultato in Zda; gli elementi inattivi mantengono il vecchio valore.",
+        "ru": "Слитное умножение-вычитание с отрицанием для вектора (SVE): для каждого активного элемента управляющего предиката Pg перемножает соответствующие элементы Zn и Zm, вычитает из произведения элемент Zda с одним округлением и записывает результат в Zda; неактивные элементы сохраняют прежнее значение.",
+        "ar": "ضرب وطرح مدمج مع النفي على متجه (SVE): لكل عنصر نشط في المسند المتحكم Pg يضرب العناصر المتناظرة في Zn وZm ويطرح عنصر Zda من الناتج بتقريب واحد ويكتب النتيجة في Zda؛ وتحتفظ العناصر غير النشطة بقيمتها القديمة."
+      },
+      "operation": "Zda[i] ← Zn[i] × Zm[i] − Zda[i] for active i",
+      "forms": ["fnmls Zda.T, Pg/M, Zn.T, Zm.T"],
+      "see": ["fnmla", "fmls", "fnmsub"]
+    },
     "fnmsub": {
       "group": "float",
       "summary": {
@@ -8480,6 +8552,63 @@
       ],
       "see": ["stnp", "ldp"]
     },
+    "ldnt1sb": {
+      "group": "simd",
+      "summary": {
+        "en": "Non-temporal gather load with sign extension (SVE2): for each active element of the governing predicate Pg, takes a base address from the matching element of the vector Zn, adds the optional scalar offset Xm, loads one 8-bit value from that address with a non-temporal hint, and sign-extends it into the matching element of Zt; inactive elements become 0.",
+        "zh-CN": "非临时收集加载并符号扩展（SVE2）：对控制谓词 Pg 的每个活动元素，从向量 Zn 的对应元素取基地址，加上可选的标量偏移 Xm，以非临时提示从该地址加载一个 8 位的值，并符号扩展到 Zt 的对应元素；非活动元素变为 0。",
+        "zh-TW": "非暫存收集載入並符號擴展（SVE2）：對控制謂詞 Pg 的每個作用中元素，從向量 Zn 的對應元素取基底位址，加上可選的純量位移 Xm，以非暫存提示從該位址載入一個 8 位元的值，並符號擴展到 Zt 的對應元素；非作用中元素變為 0。",
+        "ja": "非テンポラルなギャザーロードと符号拡張（SVE2）です。制御プレディケート Pg のアクティブな要素ごとに、ベクタ Zn の対応する要素からベースアドレスを取り、任意指定のスカラオフセット Xm を加え、そのアドレスからノンテンポラルヒント付きで 8 ビットの値を 1 つ読み込み、符号拡張して Zt の対応する要素に入れます。非アクティブな要素は 0 になります。",
+        "ko": "비템포럴 수집 로드와 부호 확장(SVE2)입니다. 제어 프레디케이트 Pg의 활성 요소마다 벡터 Zn의 대응 요소에서 기준 주소를 가져와 선택적 스칼라 오프셋 Xm을 더하고, 그 주소에서 비템포럴 힌트와 함께 8비트 값 하나를 읽어 부호 확장해 Zt의 대응 요소에 넣습니다. 비활성 요소는 0이 됩니다.",
+        "fr": "Chargement par collecte non temporel avec extension de signe (SVE2) : pour chaque élément actif du prédicat de contrôle Pg, prend une adresse de base dans l'élément correspondant du vecteur Zn, y ajoute le décalage scalaire facultatif Xm, charge à cette adresse une valeur de 8 bits avec un indice non temporel et l'étend par le signe dans l'élément correspondant de Zt ; les éléments inactifs deviennent 0.",
+        "de": "Nicht-temporales Gather-Laden mit Vorzeichenerweiterung (SVE2): Für jedes aktive Element des steuernden Prädikats Pg wird aus dem entsprechenden Element des Vektors Zn eine Basisadresse genommen, der optionale skalare Offset Xm addiert, von dieser Adresse ein 8-Bit-Wert mit einem Non-Temporal-Hinweis geladen und vorzeichenerweitert in das entsprechende Element von Zt geschrieben; inaktive Elemente werden 0.",
+        "es": "Carga por recolección no temporal con extensión de signo (SVE2): para cada elemento activo del predicado de control Pg, toma una dirección base del elemento correspondiente del vector Zn, le suma el desplazamiento escalar opcional Xm, carga desde esa dirección un valor de 8 bits con una pista no temporal y lo extiende con signo en el elemento correspondiente de Zt; los elementos inactivos pasan a 0.",
+        "it": "Caricamento gather non temporale con estensione del segno (SVE2): per ogni elemento attivo del predicato di controllo Pg, prende un indirizzo base dall'elemento corrispondente del vettore Zn, vi somma lo spostamento scalare facoltativo Xm, carica da quell'indirizzo un valore a 8 bit con un suggerimento non temporale e lo estende con il segno nell'elemento corrispondente di Zt; gli elementi inattivi diventano 0.",
+        "ru": "Невременная загрузка с собиранием и знаковым расширением (SVE2): для каждого активного элемента управляющего предиката Pg берёт базовый адрес из соответствующего элемента вектора Zn, прибавляет необязательное скалярное смещение Xm, загружает по этому адресу одно 8-битное значение с нетемпоральной подсказкой и со знаковым расширением помещает его в соответствующий элемент Zt; неактивные элементы становятся 0.",
+        "ar": "تحميل تجميعي غير مؤقت مع تمديد الإشارة (SVE2): لكل عنصر نشط في المسند المتحكم Pg يأخذ عنوانًا أساسيًا من العنصر المقابل في المتجه Zn ويضيف إليه الإزاحة العددية الاختيارية Xm ويحمّل من ذلك العنوان قيمة واحدة بعرض 8 بتًا مع تلميح غير زمني ويمدّدها بالإشارة إلى العنصر المقابل في Zt؛ وتصبح العناصر غير النشطة 0."
+      },
+      "operation": "Zt[i] ← sign_extend(memory[Zn[i] + Xm]) for active i",
+      "forms": ["ldnt1sb {Zt.S}, Pg/Z, [Zn.S{, Xm}]", "ldnt1sb {Zt.D}, Pg/Z, [Zn.D{, Xm}]"],
+      "see": ["ldnt1sh", "ldnt1sw", "ld1sb"]
+    },
+    "ldnt1sh": {
+      "group": "simd",
+      "summary": {
+        "en": "Non-temporal gather load with sign extension (SVE2): for each active element of the governing predicate Pg, takes a base address from the matching element of the vector Zn, adds the optional scalar offset Xm, loads one 16-bit value from that address with a non-temporal hint, and sign-extends it into the matching element of Zt; inactive elements become 0.",
+        "zh-CN": "非临时收集加载并符号扩展（SVE2）：对控制谓词 Pg 的每个活动元素，从向量 Zn 的对应元素取基地址，加上可选的标量偏移 Xm，以非临时提示从该地址加载一个 16 位的值，并符号扩展到 Zt 的对应元素；非活动元素变为 0。",
+        "zh-TW": "非暫存收集載入並符號擴展（SVE2）：對控制謂詞 Pg 的每個作用中元素，從向量 Zn 的對應元素取基底位址，加上可選的純量位移 Xm，以非暫存提示從該位址載入一個 16 位元的值，並符號擴展到 Zt 的對應元素；非作用中元素變為 0。",
+        "ja": "非テンポラルなギャザーロードと符号拡張（SVE2）です。制御プレディケート Pg のアクティブな要素ごとに、ベクタ Zn の対応する要素からベースアドレスを取り、任意指定のスカラオフセット Xm を加え、そのアドレスからノンテンポラルヒント付きで 16 ビットの値を 1 つ読み込み、符号拡張して Zt の対応する要素に入れます。非アクティブな要素は 0 になります。",
+        "ko": "비템포럴 수집 로드와 부호 확장(SVE2)입니다. 제어 프레디케이트 Pg의 활성 요소마다 벡터 Zn의 대응 요소에서 기준 주소를 가져와 선택적 스칼라 오프셋 Xm을 더하고, 그 주소에서 비템포럴 힌트와 함께 16비트 값 하나를 읽어 부호 확장해 Zt의 대응 요소에 넣습니다. 비활성 요소는 0이 됩니다.",
+        "fr": "Chargement par collecte non temporel avec extension de signe (SVE2) : pour chaque élément actif du prédicat de contrôle Pg, prend une adresse de base dans l'élément correspondant du vecteur Zn, y ajoute le décalage scalaire facultatif Xm, charge à cette adresse une valeur de 16 bits avec un indice non temporel et l'étend par le signe dans l'élément correspondant de Zt ; les éléments inactifs deviennent 0.",
+        "de": "Nicht-temporales Gather-Laden mit Vorzeichenerweiterung (SVE2): Für jedes aktive Element des steuernden Prädikats Pg wird aus dem entsprechenden Element des Vektors Zn eine Basisadresse genommen, der optionale skalare Offset Xm addiert, von dieser Adresse ein 16-Bit-Wert mit einem Non-Temporal-Hinweis geladen und vorzeichenerweitert in das entsprechende Element von Zt geschrieben; inaktive Elemente werden 0.",
+        "es": "Carga por recolección no temporal con extensión de signo (SVE2): para cada elemento activo del predicado de control Pg, toma una dirección base del elemento correspondiente del vector Zn, le suma el desplazamiento escalar opcional Xm, carga desde esa dirección un valor de 16 bits con una pista no temporal y lo extiende con signo en el elemento correspondiente de Zt; los elementos inactivos pasan a 0.",
+        "it": "Caricamento gather non temporale con estensione del segno (SVE2): per ogni elemento attivo del predicato di controllo Pg, prende un indirizzo base dall'elemento corrispondente del vettore Zn, vi somma lo spostamento scalare facoltativo Xm, carica da quell'indirizzo un valore a 16 bit con un suggerimento non temporale e lo estende con il segno nell'elemento corrispondente di Zt; gli elementi inattivi diventano 0.",
+        "ru": "Невременная загрузка с собиранием и знаковым расширением (SVE2): для каждого активного элемента управляющего предиката Pg берёт базовый адрес из соответствующего элемента вектора Zn, прибавляет необязательное скалярное смещение Xm, загружает по этому адресу одно 16-битное значение с нетемпоральной подсказкой и со знаковым расширением помещает его в соответствующий элемент Zt; неактивные элементы становятся 0.",
+        "ar": "تحميل تجميعي غير مؤقت مع تمديد الإشارة (SVE2): لكل عنصر نشط في المسند المتحكم Pg يأخذ عنوانًا أساسيًا من العنصر المقابل في المتجه Zn ويضيف إليه الإزاحة العددية الاختيارية Xm ويحمّل من ذلك العنوان قيمة واحدة بعرض 16 بتًا مع تلميح غير زمني ويمدّدها بالإشارة إلى العنصر المقابل في Zt؛ وتصبح العناصر غير النشطة 0."
+      },
+      "operation": "Zt[i] ← sign_extend(memory[Zn[i] + Xm]) for active i",
+      "forms": ["ldnt1sh {Zt.S}, Pg/Z, [Zn.S{, Xm}]", "ldnt1sh {Zt.D}, Pg/Z, [Zn.D{, Xm}]"],
+      "see": ["ldnt1sb", "ldnt1sw", "ld1sh", "stnt1h"]
+    },
+    "ldnt1sw": {
+      "group": "simd",
+      "summary": {
+        "en": "Non-temporal gather load with sign extension (SVE2): for each active element of the governing predicate Pg, takes a base address from the matching element of the vector Zn, adds the optional scalar offset Xm, loads one 32-bit value from that address with a non-temporal hint, and sign-extends it into the matching element of Zt; inactive elements become 0.",
+        "zh-CN": "非临时收集加载并符号扩展（SVE2）：对控制谓词 Pg 的每个活动元素，从向量 Zn 的对应元素取基地址，加上可选的标量偏移 Xm，以非临时提示从该地址加载一个 32 位的值，并符号扩展到 Zt 的对应元素；非活动元素变为 0。",
+        "zh-TW": "非暫存收集載入並符號擴展（SVE2）：對控制謂詞 Pg 的每個作用中元素，從向量 Zn 的對應元素取基底位址，加上可選的純量位移 Xm，以非暫存提示從該位址載入一個 32 位元的值，並符號擴展到 Zt 的對應元素；非作用中元素變為 0。",
+        "ja": "非テンポラルなギャザーロードと符号拡張（SVE2）です。制御プレディケート Pg のアクティブな要素ごとに、ベクタ Zn の対応する要素からベースアドレスを取り、任意指定のスカラオフセット Xm を加え、そのアドレスからノンテンポラルヒント付きで 32 ビットの値を 1 つ読み込み、符号拡張して Zt の対応する要素に入れます。非アクティブな要素は 0 になります。",
+        "ko": "비템포럴 수집 로드와 부호 확장(SVE2)입니다. 제어 프레디케이트 Pg의 활성 요소마다 벡터 Zn의 대응 요소에서 기준 주소를 가져와 선택적 스칼라 오프셋 Xm을 더하고, 그 주소에서 비템포럴 힌트와 함께 32비트 값 하나를 읽어 부호 확장해 Zt의 대응 요소에 넣습니다. 비활성 요소는 0이 됩니다.",
+        "fr": "Chargement par collecte non temporel avec extension de signe (SVE2) : pour chaque élément actif du prédicat de contrôle Pg, prend une adresse de base dans l'élément correspondant du vecteur Zn, y ajoute le décalage scalaire facultatif Xm, charge à cette adresse une valeur de 32 bits avec un indice non temporel et l'étend par le signe dans l'élément correspondant de Zt ; les éléments inactifs deviennent 0.",
+        "de": "Nicht-temporales Gather-Laden mit Vorzeichenerweiterung (SVE2): Für jedes aktive Element des steuernden Prädikats Pg wird aus dem entsprechenden Element des Vektors Zn eine Basisadresse genommen, der optionale skalare Offset Xm addiert, von dieser Adresse ein 32-Bit-Wert mit einem Non-Temporal-Hinweis geladen und vorzeichenerweitert in das entsprechende Element von Zt geschrieben; inaktive Elemente werden 0.",
+        "es": "Carga por recolección no temporal con extensión de signo (SVE2): para cada elemento activo del predicado de control Pg, toma una dirección base del elemento correspondiente del vector Zn, le suma el desplazamiento escalar opcional Xm, carga desde esa dirección un valor de 32 bits con una pista no temporal y lo extiende con signo en el elemento correspondiente de Zt; los elementos inactivos pasan a 0.",
+        "it": "Caricamento gather non temporale con estensione del segno (SVE2): per ogni elemento attivo del predicato di controllo Pg, prende un indirizzo base dall'elemento corrispondente del vettore Zn, vi somma lo spostamento scalare facoltativo Xm, carica da quell'indirizzo un valore a 32 bit con un suggerimento non temporale e lo estende con il segno nell'elemento corrispondente di Zt; gli elementi inattivi diventano 0.",
+        "ru": "Невременная загрузка с собиранием и знаковым расширением (SVE2): для каждого активного элемента управляющего предиката Pg берёт базовый адрес из соответствующего элемента вектора Zn, прибавляет необязательное скалярное смещение Xm, загружает по этому адресу одно 32-битное значение с нетемпоральной подсказкой и со знаковым расширением помещает его в соответствующий элемент Zt; неактивные элементы становятся 0.",
+        "ar": "تحميل تجميعي غير مؤقت مع تمديد الإشارة (SVE2): لكل عنصر نشط في المسند المتحكم Pg يأخذ عنوانًا أساسيًا من العنصر المقابل في المتجه Zn ويضيف إليه الإزاحة العددية الاختيارية Xm ويحمّل من ذلك العنوان قيمة واحدة بعرض 32 بتًا مع تلميح غير زمني ويمدّدها بالإشارة إلى العنصر المقابل في Zt؛ وتصبح العناصر غير النشطة 0."
+      },
+      "operation": "Zt[i] ← sign_extend(memory[Zn[i] + Xm]) for active i",
+      "forms": ["ldnt1sw {Zt.D}, Pg/Z, [Zn.D{, Xm}]"],
+      "see": ["ldnt1sh", "ldnt1sb", "ld1sw"]
+    },
     "ldp": {
       "group": "memory",
       "summary": {
@@ -8681,6 +8810,154 @@
         }
       ],
       "see": ["str", "ldp", "ldur", "adrp"]
+    },
+    "ldraa": {
+      "group": "memory",
+      "summary": {
+        "en": "Load register with pointer authentication: authenticates the base address in Xn as a data pointer signed with key DA and a zero modifier, adds the signed offset (a multiple of 8), and loads a 64-bit value from the resulting address into Xt. If the code is wrong the load faults. Xn keeps its signed value, except in the pre-indexed form ([Xn, #simm]!), which writes the authenticated address plus the offset back to Xn without a code. No flags are changed.",
+        "zh-CN": "带指针认证的寄存器加载：把 Xn 中的基地址当作用密钥 DA 和零修饰符签名的数据指针来验证，加上有符号偏移（8 的倍数），并从得到的地址加载一个 64 位的值到 Xt。如果代码不对，加载会触发异常。Xn 保持其已签名的值，只有前变址形式（[Xn, #simm]!）会把验证后的地址加偏移写回 Xn，且不带代码。不影响任何标志位。",
+        "zh-TW": "帶指標驗證的暫存器載入：把 Xn 中的基底位址當作用金鑰 DA 和零修飾符簽署的資料指標來驗證，加上有號位移（8 的倍數），並從得到的位址載入一個 64 位元的值到 Xt。如果代碼不對，載入會觸發例外。Xn 保持其已簽署的值，只有前變址形式（[Xn, #simm]!）會把驗證後的位址加位移寫回 Xn，且不帶代碼。不影響任何旗標。",
+        "ja": "ポインタ認証付きのレジスタロードです。Xn のベースアドレスを、キー DA とゼロのモディファイアで署名されたデータポインタとして検証し、符号付きオフセット（8 の倍数）を加えて、得られたアドレスから 64 ビットの値を Xt に読み込みます。コードが正しくなければロードはフォールトになります。Xn は署名されたままの値を保ちますが、プリインデックス形式（[Xn, #simm]!）だけは、検証後のアドレスにオフセットを加えた値をコードなしで Xn に書き戻します。フラグは変化しません。",
+        "ko": "포인터 인증이 있는 레지스터 로드입니다. Xn의 기준 주소를 키 DA와 0 수정자로 서명된 데이터 포인터로 검증하고, 부호 있는 오프셋(8의 배수)을 더해, 얻은 주소에서 64비트 값을 Xt로 읽어 옵니다. 코드가 틀리면 로드에서 폴트가 납니다. Xn은 서명된 값을 그대로 유지하지만, 프리 인덱스 형식([Xn, #simm]!)만은 검증된 주소에 오프셋을 더한 값을 코드 없이 Xn에 다시 씁니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Chargement de registre avec authentification de pointeur : authentifie l'adresse de base de Xn comme un pointeur de données signé avec la clé DA et un modificateur nul, ajoute le décalage signé (multiple de 8) et charge dans Xt une valeur de 64 bits depuis l'adresse obtenue. Si le code est faux, le chargement provoque un défaut. Xn garde sa valeur signée, sauf avec la forme pré-indexée ([Xn, #simm]!), qui réécrit dans Xn l'adresse authentifiée plus le décalage, sans code. Aucun indicateur n'est modifié.",
+        "de": "Registerladen mit Pointer-Authentifizierung: authentifiziert die Basisadresse in Xn als mit Schlüssel DA und einem Null-Modifikator signierten Datenzeiger, addiert den vorzeichenbehafteten Offset (ein Vielfaches von 8) und lädt von der entstandenen Adresse einen 64-Bit-Wert nach Xt. Ist der Code falsch, löst das Laden einen Fehler aus. Xn behält seinen signierten Wert, außer bei der Pre-Index-Form ([Xn, #simm]!), die die authentifizierte Adresse plus Offset ohne Code nach Xn zurückschreibt. Es werden keine Flags verändert.",
+        "es": "Carga de registro con autenticación de puntero: autentica la dirección base de Xn como un puntero de datos firmado con la clave DA y un modificador cero, suma el desplazamiento con signo (múltiplo de 8) y carga en Xt un valor de 64 bits desde la dirección resultante. Si el código es incorrecto, la carga provoca un fallo. Xn conserva su valor firmado, salvo en la forma preindexada ([Xn, #simm]!), que reescribe en Xn la dirección autenticada más el desplazamiento, sin código. No cambia ningún indicador.",
+        "it": "Caricamento di registro con autenticazione del puntatore: autentica l'indirizzo base in Xn come un puntatore di dati firmato con la chiave DA e un modificatore zero, somma lo spostamento con segno (multiplo di 8) e carica in Xt un valore a 64 bit dall'indirizzo risultante. Se il codice è errato, il caricamento causa un errore. Xn mantiene il suo valore firmato, tranne nella forma preindicizzata ([Xn, #simm]!), che riscrive in Xn l'indirizzo autenticato più lo spostamento, senza codice. Nessun flag viene modificato.",
+        "ru": "Загрузка регистра с аутентификацией указателя: проверяет базовый адрес в Xn как указатель данных, подписанный ключом DA и нулевым модификатором, прибавляет знаковое смещение (кратное 8) и загружает 64-битное значение из получившегося адреса в Xt. Если код неверен, загрузка вызывает сбой. Xn сохраняет подписанное значение, кроме преиндексной формы ([Xn, #simm]!), которая записывает обратно в Xn проверенный адрес плюс смещение без кода. Флаги не изменяются.",
+        "ar": "تحميل سجل مع توثيق المؤشر: يوثّق العنوان الأساسي في Xn بوصفه مؤشر بيانات موقّعًا بالمفتاح DA ومعدِّل صفري، ويضيف الإزاحة ذات الإشارة (من مضاعفات 8)، ويحمّل إلى Xt قيمة بعرض 64 بتًا من العنوان الناتج. إذا كان الرمز خاطئًا يسبب التحميل عطلًا. يحتفظ Xn بقيمته الموقّعة، إلا في صيغة الفهرسة المسبقة ([Xn, #simm]!) التي تكتب العنوان الموثَّق مع الإزاحة في Xn من جديد دون رمز. لا تتغير أي أعلام."
+      },
+      "operation": "Xt ← memory[AUT(DA, Xn, 0) + simm]",
+      "forms": ["ldraa Xt, [Xn|sp{, #simm}]", "ldraa Xt, [Xn|sp{, #simm}]!"],
+      "tips": [
+        {
+          "en": "The offset must be a multiple of 8 from −4096 to 4088; leave it out for an offset of 0.",
+          "zh-CN": "偏移必须是 8 的倍数，范围为 −4096 到 4088；省略则偏移为 0。",
+          "zh-TW": "位移必須是 8 的倍數，範圍為 −4096 到 4088；省略則位移為 0。",
+          "ja": "オフセットは 8 の倍数で、−4096 から 4088 の範囲に収まる必要があります。省略すると 0 になります。",
+          "ko": "오프셋은 −4096에서 4088 사이의 8의 배수여야 하며, 생략하면 0입니다.",
+          "fr": "Le décalage doit être un multiple de 8 compris entre −4096 et 4088 ; s'il est omis, il vaut 0.",
+          "de": "Der Offset muss ein Vielfaches von 8 zwischen −4096 und 4088 sein; wird er weggelassen, ist er 0.",
+          "es": "El desplazamiento debe ser un múltiplo de 8 entre −4096 y 4088; si se omite, vale 0.",
+          "it": "Lo spostamento deve essere un multiplo di 8 tra −4096 e 4088; se omesso vale 0.",
+          "ru": "Смещение должно быть кратно 8 и лежать в диапазоне от −4096 до 4088; если его опустить, оно равно 0.",
+          "ar": "يجب أن تكون الإزاحة من مضاعفات 8 بين −4096 و4088؛ وإذا حُذفت فهي 0."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pacdza x1\nldraa x0, [x1, #8]",
+          "before": [["x1", "0x1000"], ["[0x1008]", "0x1122334455667788"]],
+          "report": ["x0"],
+          "after": [["x0", "0x1122334455667788"]],
+          "note": {
+            "en": "Result: x0 = [0x1008] = 0x1122334455667788. pacdza signs x1 with key DA and a zero modifier; ldraa authenticates it again, adds the offset 8 and loads from 0x1008. A wrong code would make the load fault.",
+            "zh-CN": "结果：x0 = [0x1008] = 0x1122334455667788。pacdza 用密钥 DA 和零修饰符给 x1 签名；ldraa 再把它验证回来，加上偏移 8，从 0x1008 加载。代码若不对，加载就会触发异常。",
+            "zh-TW": "結果：x0 = [0x1008] = 0x1122334455667788。pacdza 用金鑰 DA 和零修飾符給 x1 簽署；ldraa 再把它驗證回來，加上位移 8，從 0x1008 載入。代碼若不對，載入就會觸發例外。",
+            "ja": "結果: x0 = [0x1008] = 0x1122334455667788。pacdza がキー DA とゼロのモディファイアで x1 に署名し、ldraa がそれを検証し直してオフセット 8 を加え、0x1008 から読み込みます。コードが正しくなければロードはフォールトになります。",
+            "ko": "결과: x0 = [0x1008] = 0x1122334455667788. pacdza가 키 DA와 0 수정자로 x1에 서명하고, ldraa가 이를 다시 검증한 뒤 오프셋 8을 더해 0x1008에서 읽어 옵니다. 코드가 틀리면 로드에서 폴트가 납니다.",
+            "fr": "Résultat : x0 = [0x1008] = 0x1122334455667788. pacdza signe x1 avec la clé DA et un modificateur nul ; ldraa l'authentifie ensuite, ajoute le décalage 8 et charge depuis 0x1008. Un code faux provoquerait un défaut lors du chargement.",
+            "de": "Ergebnis: x0 = [0x1008] = 0x1122334455667788. pacdza signiert x1 mit Schlüssel DA und einem Null-Modifikator; ldraa authentifiziert es wieder, addiert den Offset 8 und lädt von 0x1008. Ein falscher Code würde beim Laden einen Fehler auslösen.",
+            "es": "Resultado: x0 = [0x1008] = 0x1122334455667788. pacdza firma x1 con la clave DA y un modificador cero; ldraa lo autentica de nuevo, suma el desplazamiento 8 y carga desde 0x1008. Un código incorrecto haría que la carga provocara un fallo.",
+            "it": "Risultato: x0 = [0x1008] = 0x1122334455667788. pacdza firma x1 con la chiave DA e un modificatore zero; ldraa lo autentica di nuovo, somma lo spostamento 8 e carica da 0x1008. Un codice errato causerebbe un errore durante il caricamento.",
+            "ru": "Результат: x0 = [0x1008] = 0x1122334455667788. pacdza подписывает x1 ключом DA и нулевым модификатором; ldraa снова проверяет его, прибавляет смещение 8 и загружает из 0x1008. Неверный код вызвал бы сбой при загрузке.",
+            "ar": "النتيجة: x0 = [0x1008] = 0x1122334455667788. يوقّع pacdza السجل x1 بالمفتاح DA ومعدِّل صفري؛ ثم يوثّقه ldraa من جديد ويضيف الإزاحة 8 ويحمّل من 0x1008. ولو كان الرمز خاطئًا لسبّب التحميل عطلًا."
+          }
+        },
+        {
+          "asm": "pacdza x1\nldraa x0, [x1, #8]!",
+          "before": [["x1", "0x1000"], ["[0x1008]", "0x1122334455667788"]],
+          "report": ["x0", "x1"],
+          "after": [["x0", "0x1122334455667788"], ["x1", "0x1008"]],
+          "note": {
+            "en": "Result: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldraa authenticates x1 and loads from 0x1008; because of the !, it also writes 0x1008 back to x1, without a code.",
+            "zh-CN": "结果：x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008。ldraa 验证 x1 并从 0x1008 加载；由于带 !，它还会把 0x1008 写回 x1，且不带代码。",
+            "zh-TW": "結果：x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008。ldraa 驗證 x1 並從 0x1008 載入；由於帶 !，它還會把 0x1008 寫回 x1，且不帶代碼。",
+            "ja": "結果: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008。ldraa は x1 を検証して 0x1008 から読み込みます。! が付いているため、0x1008 をコードなしで x1 に書き戻します。",
+            "ko": "결과: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldraa가 x1을 검증하고 0x1008에서 읽어 옵니다. !가 있으므로 0x1008을 코드 없이 x1에 다시 씁니다.",
+            "fr": "Résultat : x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldraa authentifie x1 et charge depuis 0x1008 ; à cause du !, il réécrit aussi 0x1008 dans x1, sans code.",
+            "de": "Ergebnis: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldraa authentifiziert x1 und lädt von 0x1008; wegen des ! schreibt es außerdem 0x1008 ohne Code nach x1 zurück.",
+            "es": "Resultado: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldraa autentica x1 y carga desde 0x1008; por el !, también reescribe 0x1008 en x1, sin código.",
+            "it": "Risultato: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldraa autentica x1 e carica da 0x1008; per via del !, riscrive anche 0x1008 in x1, senza codice.",
+            "ru": "Результат: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldraa проверяет x1 и загружает из 0x1008; из-за ! оно также записывает 0x1008 обратно в x1 без кода.",
+            "ar": "النتيجة: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. يوثّق ldraa السجل x1 ويحمّل من 0x1008؛ وبسبب ! يكتب أيضًا 0x1008 في x1 من جديد دون رمز."
+          }
+        }
+      ],
+      "see": ["ldrab", "ldr", "pacdza", "autdza"]
+    },
+    "ldrab": {
+      "group": "memory",
+      "summary": {
+        "en": "Load register with pointer authentication: authenticates the base address in Xn as a data pointer signed with key DB and a zero modifier, adds the signed offset (a multiple of 8), and loads a 64-bit value from the resulting address into Xt. If the code is wrong the load faults. Xn keeps its signed value, except in the pre-indexed form ([Xn, #simm]!), which writes the authenticated address plus the offset back to Xn without a code. No flags are changed.",
+        "zh-CN": "带指针认证的寄存器加载：把 Xn 中的基地址当作用密钥 DB 和零修饰符签名的数据指针来验证，加上有符号偏移（8 的倍数），并从得到的地址加载一个 64 位的值到 Xt。如果代码不对，加载会触发异常。Xn 保持其已签名的值，只有前变址形式（[Xn, #simm]!）会把验证后的地址加偏移写回 Xn，且不带代码。不影响任何标志位。",
+        "zh-TW": "帶指標驗證的暫存器載入：把 Xn 中的基底位址當作用金鑰 DB 和零修飾符簽署的資料指標來驗證，加上有號位移（8 的倍數），並從得到的位址載入一個 64 位元的值到 Xt。如果代碼不對，載入會觸發例外。Xn 保持其已簽署的值，只有前變址形式（[Xn, #simm]!）會把驗證後的位址加位移寫回 Xn，且不帶代碼。不影響任何旗標。",
+        "ja": "ポインタ認証付きのレジスタロードです。Xn のベースアドレスを、キー DB とゼロのモディファイアで署名されたデータポインタとして検証し、符号付きオフセット（8 の倍数）を加えて、得られたアドレスから 64 ビットの値を Xt に読み込みます。コードが正しくなければロードはフォールトになります。Xn は署名されたままの値を保ちますが、プリインデックス形式（[Xn, #simm]!）だけは、検証後のアドレスにオフセットを加えた値をコードなしで Xn に書き戻します。フラグは変化しません。",
+        "ko": "포인터 인증이 있는 레지스터 로드입니다. Xn의 기준 주소를 키 DB와 0 수정자로 서명된 데이터 포인터로 검증하고, 부호 있는 오프셋(8의 배수)을 더해, 얻은 주소에서 64비트 값을 Xt로 읽어 옵니다. 코드가 틀리면 로드에서 폴트가 납니다. Xn은 서명된 값을 그대로 유지하지만, 프리 인덱스 형식([Xn, #simm]!)만은 검증된 주소에 오프셋을 더한 값을 코드 없이 Xn에 다시 씁니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Chargement de registre avec authentification de pointeur : authentifie l'adresse de base de Xn comme un pointeur de données signé avec la clé DB et un modificateur nul, ajoute le décalage signé (multiple de 8) et charge dans Xt une valeur de 64 bits depuis l'adresse obtenue. Si le code est faux, le chargement provoque un défaut. Xn garde sa valeur signée, sauf avec la forme pré-indexée ([Xn, #simm]!), qui réécrit dans Xn l'adresse authentifiée plus le décalage, sans code. Aucun indicateur n'est modifié.",
+        "de": "Registerladen mit Pointer-Authentifizierung: authentifiziert die Basisadresse in Xn als mit Schlüssel DB und einem Null-Modifikator signierten Datenzeiger, addiert den vorzeichenbehafteten Offset (ein Vielfaches von 8) und lädt von der entstandenen Adresse einen 64-Bit-Wert nach Xt. Ist der Code falsch, löst das Laden einen Fehler aus. Xn behält seinen signierten Wert, außer bei der Pre-Index-Form ([Xn, #simm]!), die die authentifizierte Adresse plus Offset ohne Code nach Xn zurückschreibt. Es werden keine Flags verändert.",
+        "es": "Carga de registro con autenticación de puntero: autentica la dirección base de Xn como un puntero de datos firmado con la clave DB y un modificador cero, suma el desplazamiento con signo (múltiplo de 8) y carga en Xt un valor de 64 bits desde la dirección resultante. Si el código es incorrecto, la carga provoca un fallo. Xn conserva su valor firmado, salvo en la forma preindexada ([Xn, #simm]!), que reescribe en Xn la dirección autenticada más el desplazamiento, sin código. No cambia ningún indicador.",
+        "it": "Caricamento di registro con autenticazione del puntatore: autentica l'indirizzo base in Xn come un puntatore di dati firmato con la chiave DB e un modificatore zero, somma lo spostamento con segno (multiplo di 8) e carica in Xt un valore a 64 bit dall'indirizzo risultante. Se il codice è errato, il caricamento causa un errore. Xn mantiene il suo valore firmato, tranne nella forma preindicizzata ([Xn, #simm]!), che riscrive in Xn l'indirizzo autenticato più lo spostamento, senza codice. Nessun flag viene modificato.",
+        "ru": "Загрузка регистра с аутентификацией указателя: проверяет базовый адрес в Xn как указатель данных, подписанный ключом DB и нулевым модификатором, прибавляет знаковое смещение (кратное 8) и загружает 64-битное значение из получившегося адреса в Xt. Если код неверен, загрузка вызывает сбой. Xn сохраняет подписанное значение, кроме преиндексной формы ([Xn, #simm]!), которая записывает обратно в Xn проверенный адрес плюс смещение без кода. Флаги не изменяются.",
+        "ar": "تحميل سجل مع توثيق المؤشر: يوثّق العنوان الأساسي في Xn بوصفه مؤشر بيانات موقّعًا بالمفتاح DB ومعدِّل صفري، ويضيف الإزاحة ذات الإشارة (من مضاعفات 8)، ويحمّل إلى Xt قيمة بعرض 64 بتًا من العنوان الناتج. إذا كان الرمز خاطئًا يسبب التحميل عطلًا. يحتفظ Xn بقيمته الموقّعة، إلا في صيغة الفهرسة المسبقة ([Xn, #simm]!) التي تكتب العنوان الموثَّق مع الإزاحة في Xn من جديد دون رمز. لا تتغير أي أعلام."
+      },
+      "operation": "Xt ← memory[AUT(DB, Xn, 0) + simm]",
+      "forms": ["ldrab Xt, [Xn|sp{, #simm}]", "ldrab Xt, [Xn|sp{, #simm}]!"],
+      "tips": [
+        {
+          "en": "The offset must be a multiple of 8 from −4096 to 4088; leave it out for an offset of 0.",
+          "zh-CN": "偏移必须是 8 的倍数，范围为 −4096 到 4088；省略则偏移为 0。",
+          "zh-TW": "位移必須是 8 的倍數，範圍為 −4096 到 4088；省略則位移為 0。",
+          "ja": "オフセットは 8 の倍数で、−4096 から 4088 の範囲に収まる必要があります。省略すると 0 になります。",
+          "ko": "오프셋은 −4096에서 4088 사이의 8의 배수여야 하며, 생략하면 0입니다.",
+          "fr": "Le décalage doit être un multiple de 8 compris entre −4096 et 4088 ; s'il est omis, il vaut 0.",
+          "de": "Der Offset muss ein Vielfaches von 8 zwischen −4096 und 4088 sein; wird er weggelassen, ist er 0.",
+          "es": "El desplazamiento debe ser un múltiplo de 8 entre −4096 y 4088; si se omite, vale 0.",
+          "it": "Lo spostamento deve essere un multiplo di 8 tra −4096 e 4088; se omesso vale 0.",
+          "ru": "Смещение должно быть кратно 8 и лежать в диапазоне от −4096 до 4088; если его опустить, оно равно 0.",
+          "ar": "يجب أن تكون الإزاحة من مضاعفات 8 بين −4096 و4088؛ وإذا حُذفت فهي 0."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pacdzb x1\nldrab x0, [x1, #8]",
+          "before": [["x1", "0x1000"], ["[0x1008]", "0x1122334455667788"]],
+          "report": ["x0"],
+          "after": [["x0", "0x1122334455667788"]],
+          "note": {
+            "en": "Result: x0 = [0x1008] = 0x1122334455667788. pacdzb signs x1 with key DB and a zero modifier; ldrab authenticates it again, adds the offset 8 and loads from 0x1008. A wrong code would make the load fault.",
+            "zh-CN": "结果：x0 = [0x1008] = 0x1122334455667788。pacdzb 用密钥 DB 和零修饰符给 x1 签名；ldrab 再把它验证回来，加上偏移 8，从 0x1008 加载。代码若不对，加载就会触发异常。",
+            "zh-TW": "結果：x0 = [0x1008] = 0x1122334455667788。pacdzb 用金鑰 DB 和零修飾符給 x1 簽署；ldrab 再把它驗證回來，加上位移 8，從 0x1008 載入。代碼若不對，載入就會觸發例外。",
+            "ja": "結果: x0 = [0x1008] = 0x1122334455667788。pacdzb がキー DB とゼロのモディファイアで x1 に署名し、ldrab がそれを検証し直してオフセット 8 を加え、0x1008 から読み込みます。コードが正しくなければロードはフォールトになります。",
+            "ko": "결과: x0 = [0x1008] = 0x1122334455667788. pacdzb가 키 DB와 0 수정자로 x1에 서명하고, ldrab가 이를 다시 검증한 뒤 오프셋 8을 더해 0x1008에서 읽어 옵니다. 코드가 틀리면 로드에서 폴트가 납니다.",
+            "fr": "Résultat : x0 = [0x1008] = 0x1122334455667788. pacdzb signe x1 avec la clé DB et un modificateur nul ; ldrab l'authentifie ensuite, ajoute le décalage 8 et charge depuis 0x1008. Un code faux provoquerait un défaut lors du chargement.",
+            "de": "Ergebnis: x0 = [0x1008] = 0x1122334455667788. pacdzb signiert x1 mit Schlüssel DB und einem Null-Modifikator; ldrab authentifiziert es wieder, addiert den Offset 8 und lädt von 0x1008. Ein falscher Code würde beim Laden einen Fehler auslösen.",
+            "es": "Resultado: x0 = [0x1008] = 0x1122334455667788. pacdzb firma x1 con la clave DB y un modificador cero; ldrab lo autentica de nuevo, suma el desplazamiento 8 y carga desde 0x1008. Un código incorrecto haría que la carga provocara un fallo.",
+            "it": "Risultato: x0 = [0x1008] = 0x1122334455667788. pacdzb firma x1 con la chiave DB e un modificatore zero; ldrab lo autentica di nuovo, somma lo spostamento 8 e carica da 0x1008. Un codice errato causerebbe un errore durante il caricamento.",
+            "ru": "Результат: x0 = [0x1008] = 0x1122334455667788. pacdzb подписывает x1 ключом DB и нулевым модификатором; ldrab снова проверяет его, прибавляет смещение 8 и загружает из 0x1008. Неверный код вызвал бы сбой при загрузке.",
+            "ar": "النتيجة: x0 = [0x1008] = 0x1122334455667788. يوقّع pacdzb السجل x1 بالمفتاح DB ومعدِّل صفري؛ ثم يوثّقه ldrab من جديد ويضيف الإزاحة 8 ويحمّل من 0x1008. ولو كان الرمز خاطئًا لسبّب التحميل عطلًا."
+          }
+        },
+        {
+          "asm": "pacdzb x1\nldrab x0, [x1, #8]!",
+          "before": [["x1", "0x1000"], ["[0x1008]", "0x1122334455667788"]],
+          "report": ["x0", "x1"],
+          "after": [["x0", "0x1122334455667788"], ["x1", "0x1008"]],
+          "note": {
+            "en": "Result: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldrab authenticates x1 and loads from 0x1008; because of the !, it also writes 0x1008 back to x1, without a code.",
+            "zh-CN": "结果：x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008。ldrab 验证 x1 并从 0x1008 加载；由于带 !，它还会把 0x1008 写回 x1，且不带代码。",
+            "zh-TW": "結果：x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008。ldrab 驗證 x1 並從 0x1008 載入；由於帶 !，它還會把 0x1008 寫回 x1，且不帶代碼。",
+            "ja": "結果: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008。ldrab は x1 を検証して 0x1008 から読み込みます。! が付いているため、0x1008 をコードなしで x1 に書き戻します。",
+            "ko": "결과: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldrab가 x1을 검증하고 0x1008에서 읽어 옵니다. !가 있으므로 0x1008을 코드 없이 x1에 다시 씁니다.",
+            "fr": "Résultat : x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldrab authentifie x1 et charge depuis 0x1008 ; à cause du !, il réécrit aussi 0x1008 dans x1, sans code.",
+            "de": "Ergebnis: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldrab authentifiziert x1 und lädt von 0x1008; wegen des ! schreibt es außerdem 0x1008 ohne Code nach x1 zurück.",
+            "es": "Resultado: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldrab autentica x1 y carga desde 0x1008; por el !, también reescribe 0x1008 en x1, sin código.",
+            "it": "Risultato: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldrab autentica x1 e carica da 0x1008; per via del !, riscrive anche 0x1008 in x1, senza codice.",
+            "ru": "Результат: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. ldrab проверяет x1 и загружает из 0x1008; из-за ! оно также записывает 0x1008 обратно в x1 без кода.",
+            "ar": "النتيجة: x0 = [0x1008] = 0x1122334455667788, x1 = 0x1008. يوثّق ldrab السجل x1 ويحمّل من 0x1008؛ وبسبب ! يكتب أيضًا 0x1008 في x1 من جديد دون رمز."
+          }
+        }
+      ],
+      "see": ["ldraa", "ldr", "pacdzb", "autdzb"]
     },
     "ldrb": {
       "group": "memory",
@@ -18051,6 +18328,40 @@
       ],
       "see": ["subs", "add", "sbc", "neg"]
     },
+    "subg": {
+      "group": "arith",
+      "summary": {
+        "en": "Subtract with tag (MTE): subtracts the immediate offset (a multiple of 16, the size of a tag granule) from the address in Xn and replaces the tag in bits 59:56 of the address with a new one, found by counting forward from the old tag by the tag offset and skipping every tag that GCR_EL1.Exclude excludes. Xd and Xn can be sp. No flags are changed.",
+        "zh-CN": "带标签的减法（MTE）：从 Xn 中的地址减去立即数偏移（16 的倍数，即一个标签粒度的大小），并把地址位 59:56 中的标签换成新标签；新标签的求法是从旧标签起按标签偏移向前计数，并跳过 GCR_EL1.Exclude 排除的所有标签。Xd 和 Xn 可以是 sp。不影响任何标志位。",
+        "zh-TW": "帶標籤的減法（MTE）：從 Xn 中的位址減去立即值位移（16 的倍數，即一個標籤粒度的大小），並把位址的位元 59:56 中的標籤換成新標籤；新標籤的求法是從舊標籤起依標籤位移向前計數，並跳過 GCR_EL1.Exclude 排除的所有標籤。Xd 和 Xn 可以是 sp。不影響任何旗標。",
+        "ja": "タグ付き減算（MTE）です。Xn のアドレスから即値のオフセット（16 の倍数で、タググラニュール 1 つ分のサイズ）を引き、アドレスのビット 59:56 にあるタグを新しいタグに置き換えます。新しいタグは、古いタグからタグオフセットの分だけ数え進め、GCR_EL1.Exclude で除外されているタグを飛ばして求めます。Xd と Xn は sp でも構いません。フラグは変化しません。",
+        "ko": "태그가 있는 뺄셈(MTE)입니다. Xn의 주소에서 즉시값 오프셋(16의 배수로, 태그 그래뉼 하나의 크기)을 빼고, 주소의 비트 59:56에 있는 태그를 새 태그로 바꿉니다. 새 태그는 기존 태그에서 태그 오프셋만큼 앞으로 세어 나가되 GCR_EL1.Exclude가 제외한 태그를 건너뛰어 구합니다. Xd와 Xn은 sp일 수 있습니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Soustraction avec tag (MTE) : soustrait le décalage immédiat (un multiple de 16, la taille d'un granule de tag) de l'adresse de Xn et remplace le tag des bits 59:56 de l'adresse par un nouveau, obtenu en comptant vers l'avant depuis l'ancien tag du décalage de tag et en sautant chaque tag exclu par GCR_EL1.Exclude. Xd et Xn peuvent être sp. Aucun indicateur n'est modifié.",
+        "de": "Subtraktion mit Tag (MTE): subtrahiert den Direktwert-Offset (ein Vielfaches von 16, die Größe eines Tag-Granulats) von der Adresse in Xn und ersetzt das Tag in den Bits 59:56 der Adresse durch ein neues, das man erhält, indem man vom alten Tag um den Tag-Offset vorwärts zählt und jedes durch GCR_EL1.Exclude ausgeschlossene Tag überspringt. Xd und Xn können sp sein. Es werden keine Flags verändert.",
+        "es": "Resta con etiqueta (MTE): resta el desplazamiento inmediato (un múltiplo de 16, el tamaño de un gránulo de etiqueta) de la dirección de Xn y sustituye la etiqueta de los bits 59:56 de la dirección por una nueva, que se obtiene contando hacia delante desde la etiqueta anterior el desplazamiento de etiqueta y saltando cada etiqueta que GCR_EL1.Exclude excluya. Xd y Xn pueden ser sp. No cambia ningún indicador.",
+        "it": "Sottrazione con tag (MTE): sottrae lo spostamento immediato (un multiplo di 16, la dimensione di un granulo di tag) dall'indirizzo in Xn e sostituisce il tag nei bit 59:56 dell'indirizzo con uno nuovo, ottenuto contando in avanti dal vecchio tag dello spostamento del tag e saltando ogni tag escluso da GCR_EL1.Exclude. Xd e Xn possono essere sp. Nessun flag viene modificato.",
+        "ru": "Вычитание с тегом (MTE): вычитает непосредственное смещение (кратное 16, размер одной гранулы тега) из адреса в Xn и заменяет тег в битах 59:56 адреса новым, который находят, отсчитывая от прежнего тега вперёд на смещение тега и пропуская все теги, исключённые в GCR_EL1.Exclude. Xd и Xn могут быть sp. Флаги не изменяются.",
+        "ar": "طرح مع وسم (MTE): يطرح الإزاحة الفورية (من مضاعفات 16، وهي حجم حبيبة وسم واحدة) من العنوان في Xn ويستبدل الوسم في البتات 59:56 من العنوان بوسم جديد يُوجد بالعدّ للأمام من الوسم القديم بمقدار إزاحة الوسم مع تخطي كل وسم يستبعده GCR_EL1.Exclude. يمكن أن يكون Xd وXn هو sp. لا تتغير أي أعلام."
+      },
+      "operation": "Xd ← Xn − uimm6 × 16, with bits 59:56 ← next_tag(Xn[59:56], uimm4)",
+      "forms": ["subg Xd|sp, Xn|sp, #uimm6, #uimm4"],
+      "tips": [
+        {
+          "en": "The first immediate is a multiple of 16 from 0 to 1008 and the second, the tag offset, is from 0 to 15.",
+          "zh-CN": "第一个立即数是 16 的倍数，范围 0 到 1008；第二个是标签偏移，范围 0 到 15。",
+          "zh-TW": "第一個立即值是 16 的倍數，範圍 0 到 1008；第二個是標籤位移，範圍 0 到 15。",
+          "ja": "1 つ目の即値は 16 の倍数で 0 から 1008 まで、2 つ目はタグオフセットで 0 から 15 までです。",
+          "ko": "첫 번째 즉시값은 0부터 1008까지의 16의 배수이고, 두 번째는 태그 오프셋으로 0부터 15까지입니다.",
+          "fr": "Le premier immédiat est un multiple de 16 compris entre 0 et 1008, et le second, le décalage de tag, va de 0 à 15.",
+          "de": "Der erste Direktwert ist ein Vielfaches von 16 von 0 bis 1008, der zweite, der Tag-Offset, reicht von 0 bis 15.",
+          "es": "El primer inmediato es un múltiplo de 16 entre 0 y 1008, y el segundo, el desplazamiento de etiqueta, va de 0 a 15.",
+          "it": "Il primo immediato è un multiplo di 16 da 0 a 1008 e il secondo, lo spostamento del tag, va da 0 a 15.",
+          "ru": "Первое непосредственное значение кратно 16 и лежит в диапазоне от 0 до 1008, а второе, смещение тега, — от 0 до 15.",
+          "ar": "القيمة الفورية الأولى من مضاعفات 16 بين 0 و1008، والثانية وهي إزاحة الوسم بين 0 و15."
+        }
+      ],
+      "see": ["addg", "sub"]
+    },
     "subhn": {
       "group": "simd",
       "summary": {
@@ -19453,6 +19764,44 @@
         }
       ],
       "see": ["uaddw"]
+    },
+    "uaddwb": {
+      "group": "simd",
+      "summary": {
+        "en": "Unsigned add wide, bottom (SVE2): adds each even-numbered (bottom) element of Zm, zero-extended to twice its size, to the element of Zn that is already that wide, and writes the sums to Zd. There is no predicate.",
+        "zh-CN": "无符号宽加法，底部（SVE2）：把 Zm 的每个偶数号（底部）元素零扩展为两倍大小，加到 Zn 中已是该宽度的元素上，并把和写入 Zd。没有谓词。",
+        "zh-TW": "無號寬加法，底部（SVE2）：把 Zm 的每個偶數號（底部）元素零擴展為兩倍大小，加到 Zn 中已是該寬度的元素上，並把和寫入 Zd。沒有謂詞。",
+        "ja": "符号なしワイド加算のボトム（SVE2）です。Zm の偶数番号（ボトム）の要素を 2 倍のサイズにゼロ拡張して、すでにその幅になっている Zn の要素に加算し、和を Zd に書き込みます。プレディケートはありません。",
+        "ko": "부호 없는 와이드 덧셈 바텀(SVE2)입니다. Zm의 짝수 번호(바텀) 요소를 두 배 크기로 0 확장해, 이미 그 너비인 Zn의 요소에 더하고 합을 Zd에 씁니다. 프레디케이트는 없습니다.",
+        "fr": "Addition large non signée, partie basse (SVE2) : ajoute chaque élément de rang pair (bas) de Zm, étendu par des zéros au double de sa taille, à l'élément de Zn, qui a déjà cette largeur, et écrit les sommes dans Zd. Il n'y a pas de prédicat.",
+        "de": "Vorzeichenlose breite Addition, unten (SVE2): addiert jedes geradzahlige (untere) Element von Zm, nullerweitert auf die doppelte Größe, zum Element von Zn, das bereits so breit ist, und schreibt die Summen nach Zd. Es gibt kein Prädikat.",
+        "es": "Suma ancha sin signo, parte inferior (SVE2): suma cada elemento de número par (inferior) de Zm, extendido con ceros al doble de su tamaño, al elemento de Zn, que ya tiene ese ancho, y escribe las sumas en Zd. No hay predicado.",
+        "it": "Somma larga senza segno, parte bassa (SVE2): somma ogni elemento di numero pari (basso) di Zm, esteso a zero al doppio della sua dimensione, all'elemento di Zn, che ha già quella larghezza, e scrive le somme in Zd. Non c'è alcun predicato.",
+        "ru": "Беззнаковое широкое сложение, нижняя часть (SVE2): прибавляет каждый чётный (нижний) элемент Zm, дополненный нулями до удвоенного размера, к элементу Zn, который уже имеет такую ширину, и записывает суммы в Zd. Предиката нет.",
+        "ar": "جمع واسع عديم الإشارة، الجزء السفلي (SVE2): يضيف كل عنصر ذي رقم زوجي (سفلي) من Zm موسّعًا بالأصفار إلى ضعف حجمه إلى عنصر Zn الذي له هذا العرض أصلًا ويكتب المجاميع في Zd. لا يوجد مسند."
+      },
+      "operation": "Zd[i] ← Zn[i] + zero_extend(Zm[2i])",
+      "forms": ["uaddwb Zd.T, Zn.T, Zm.Tb"],
+      "see": ["uaddwt", "uaddw", "uaddw2"]
+    },
+    "uaddwt": {
+      "group": "simd",
+      "summary": {
+        "en": "Unsigned add wide, top (SVE2): adds each odd-numbered (top) element of Zm, zero-extended to twice its size, to the element of Zn that is already that wide, and writes the sums to Zd. There is no predicate.",
+        "zh-CN": "无符号宽加法，顶部（SVE2）：把 Zm 的每个奇数号（顶部）元素零扩展为两倍大小，加到 Zn 中已是该宽度的元素上，并把和写入 Zd。没有谓词。",
+        "zh-TW": "無號寬加法，頂部（SVE2）：把 Zm 的每個奇數號（頂部）元素零擴展為兩倍大小，加到 Zn 中已是該寬度的元素上，並把和寫入 Zd。沒有謂詞。",
+        "ja": "符号なしワイド加算のトップ（SVE2）です。Zm の奇数番号（トップ）の要素を 2 倍のサイズにゼロ拡張して、すでにその幅になっている Zn の要素に加算し、和を Zd に書き込みます。プレディケートはありません。",
+        "ko": "부호 없는 와이드 덧셈 톱(SVE2)입니다. Zm의 홀수 번호(톱) 요소를 두 배 크기로 0 확장해, 이미 그 너비인 Zn의 요소에 더하고 합을 Zd에 씁니다. 프레디케이트는 없습니다.",
+        "fr": "Addition large non signée, partie haute (SVE2) : ajoute chaque élément de rang impair (haut) de Zm, étendu par des zéros au double de sa taille, à l'élément de Zn, qui a déjà cette largeur, et écrit les sommes dans Zd. Il n'y a pas de prédicat.",
+        "de": "Vorzeichenlose breite Addition, oben (SVE2): addiert jedes ungeradzahlige (obere) Element von Zm, nullerweitert auf die doppelte Größe, zum Element von Zn, das bereits so breit ist, und schreibt die Summen nach Zd. Es gibt kein Prädikat.",
+        "es": "Suma ancha sin signo, parte superior (SVE2): suma cada elemento de número impar (superior) de Zm, extendido con ceros al doble de su tamaño, al elemento de Zn, que ya tiene ese ancho, y escribe las sumas en Zd. No hay predicado.",
+        "it": "Somma larga senza segno, parte alta (SVE2): somma ogni elemento di numero dispari (alto) di Zm, esteso a zero al doppio della sua dimensione, all'elemento di Zn, che ha già quella larghezza, e scrive le somme in Zd. Non c'è alcun predicato.",
+        "ru": "Беззнаковое широкое сложение, верхняя часть (SVE2): прибавляет каждый нечётный (верхний) элемент Zm, дополненный нулями до удвоенного размера, к элементу Zn, который уже имеет такую ширину, и записывает суммы в Zd. Предиката нет.",
+        "ar": "جمع واسع عديم الإشارة، الجزء العلوي (SVE2): يضيف كل عنصر ذي رقم فردي (علوي) من Zm موسّعًا بالأصفار إلى ضعف حجمه إلى عنصر Zn الذي له هذا العرض أصلًا ويكتب المجاميع في Zd. لا يوجد مسند."
+      },
+      "operation": "Zd[i] ← Zn[i] + zero_extend(Zm[2i+1])",
+      "forms": ["uaddwt Zd.T, Zn.T, Zm.Tb"],
+      "see": ["uaddwb", "uaddw2", "uaddw"]
     },
     "ubfiz": {
       "group": "bit",
