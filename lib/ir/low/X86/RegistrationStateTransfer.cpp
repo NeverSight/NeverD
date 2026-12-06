@@ -879,8 +879,8 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
     if (TrackRuntimeArguments &&
         (UnprovedCallEffects || JumpCapture || JumpResume))
       After.InitializedFrameBytes.clear();
-    // The checked normal-return effect also applies to an ordinary helper.
-    // Its exceptional continuation keeps the binding loss recorded above.
+    // The original-process proof covers ordinary returns and the callbacks
+    // included at this call site. Keep their exceptional binding state above.
     PreserveImportBindings |= ProcessPreservesImports;
     if (UnprovedCallEffects && !PreserveImportBindings)
       After.JumpBindingsIntact = false;

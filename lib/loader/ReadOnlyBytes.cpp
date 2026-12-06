@@ -591,7 +591,7 @@ readImmutableImageBytes(const BinaryImage &Image, va_t Address, uint32_t Size) {
 std::optional<std::vector<uint8_t>>
 readImmutableImageBytes(const BinaryImage &Image, va_t Address, uint32_t Size,
                         size_t &Work, size_t Limit) {
-  if (!chargeStorageQuery(Image, Size, false, Work, Limit, Address))
+  if (!chargeStorageQuery(Image, Size, false, Work, Limit))
     return std::nullopt;
   return readImmutableImageBytes(Image, Address, Size);
 }
@@ -942,7 +942,7 @@ readBudgetedPE32CodeBytes(const BinaryImage &Image, va_t Address, uint32_t Size,
                           size_t &Work, size_t Limit, bool RequireRelocations) {
   // The scalar storage charge already bounds mapping scans, all vector
   // inventories and the four-byte ordered slot windows used by code queries.
-  if (!chargeStorageQuery(Image, Size, false, Work, Limit, Address))
+  if (!chargeStorageQuery(Image, Size, false, Work, Limit))
     return std::nullopt;
   const auto Charge = [&](size_t Amount) {
     if (Amount > Limit - std::min(Work, Limit)) {
