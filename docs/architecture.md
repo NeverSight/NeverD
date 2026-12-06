@@ -23028,7 +23028,10 @@ no definition, and each argument push as a store to one of the function's
 slots. A /GS frame proves its layout when its prologue reserves the saved stack
 pointer's slot at [ebp-0x10] with `push ecx` before its allocation, as MSVC's
 /O0 frames do (`directCxxCookiePublication`): the push moves ESP below the
-node as the `sub` does, and nothing of the chain reads the word it writes.
+node as the `sub` does, and nothing of the chain reads the word it writes. A
+frame that holds a buffer stores the guard value in its allocation below that
+slot (`mov [ebp-0x14], eax`) before saving registers, and pushes the same value
+as its EH guard after them (`push eax`); that order proves the layout too.
 
 Within this display-frame pass, a finally body with one block uses its extent
 directly; multiple block extents form a sorted, merged union for call-target

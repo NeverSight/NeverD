@@ -39043,6 +39043,25 @@ TEST(HighCPointerAddresses, AnX86CatchBlockReadsItsParentsFrame) {
         << F;
     EXPECT_EQ(Body.find("stack_storage.var_m4 = "), std::string::npos) << F;
   }
+  // `sub_4013F0` of the /GS build holds a buffer, whose guard its prologue
+  // stores at [ebp-0x14] before saving registers; its EH guard is then the
+  // `push eax` of that value.  The frame's layout proof takes that order
+  // too, and its catch reads the buffer index and the thrown pointer from
+  // the function's slots.
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                          "cxx_eh_probe-msvc-x86-native-gs-o0.exe");
+  const size_t Start = Unit.find("/* neverd.entry: 0x4013F0 */");
+  ASSERT_NE(Start, std::string::npos);
+  const std::string F =
+      Unit.substr(Start, Unit.find("/* neverd.entry:", Start + 1) - Start);
+  const size_t At = F.find("L_40147B:");
+  ASSERT_NE(At, std::string::npos) << F;
+  EXPECT_EQ(F.find("incoming register has no definition"), std::string::npos)
+      << F;
+  EXPECT_NE(F.find("(uint32_t)(stack_storage.var_m68)", At), std::string::npos)
+      << F;
+  EXPECT_NE(F.find("stack_storage.var_m64 = ", At), std::string::npos) << F;
 }
 
 TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {
