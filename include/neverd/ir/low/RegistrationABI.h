@@ -192,6 +192,10 @@ struct RegistrationLeafCalleeABI {
   /// from runtime administration. Object callback graphs must bind that borrow
   /// at each verified direct child call.
   bool PreservesBoundDispatchBindings = false;
+  /// Closed effects when this invocation also binds its incoming stack words.
+  /// A copy constructor requires a live source object of its checked extent.
+  /// Verified direct children bind their own outgoing words and subobjects.
+  bool PreservesArgumentBoundDispatchBindings = false;
   std::vector<RegistrationObjectExtent> ECXReads;
   std::vector<RegistrationObjectExtent> ECXWrites;
   std::vector<ExceptionAddressRange> ImageReads;
@@ -278,6 +282,15 @@ struct RegistrationThrowObjectABI {
   /// declared bounds. The caller still proves the live initialized object;
   /// decoding ThrowInfo alone never grants this exceptional-path authority.
   bool PreservesDispatchBindings = false;
+
+  /// The checked throw binds the live, initialized source and the CRT supplies
+  /// its destination. This includes callbacks with verified stack arguments.
+  bool preservesBindingsForLiveThrow() const {
+    for (const auto *Callback : callbacks())
+      if (Callback && !Callback->PreservesArgumentBoundDispatchBindings)
+        return false;
+    return true;
+  }
 
   std::array<const RegistrationLeafCalleeABI *, 2> callbacks() const {
     return {Destructor ? &*Destructor : nullptr,

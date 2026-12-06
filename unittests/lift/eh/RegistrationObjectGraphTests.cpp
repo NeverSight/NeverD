@@ -149,6 +149,7 @@ TEST(RegistrationObjectGraph, ComposesDestructionAndTransitiveCode) {
   const auto Floating = F.prove();
   ASSERT_TRUE(Floating);
   EXPECT_FALSE(Floating->PreservesDispatchBindings);
+  EXPECT_FALSE(Floating->preservesBindingsForLiveThrow());
 }
 
 TEST(RegistrationObjectGraph, TranslatesSubobjectEffectsAndChecksExtent) {
@@ -265,6 +266,7 @@ TEST(RegistrationObjectGraph, BindsPrivateScalarArgumentsAndExactCleanup) {
   const auto Proof = F.prove();
   ASSERT_TRUE(Proof);
   EXPECT_FALSE(Proof->PreservesDispatchBindings);
+  EXPECT_TRUE(Proof->preservesBindingsForLiveThrow());
   EXPECT_EQ(Proof->Destructor->StackPopBytes, 0u);
   EXPECT_EQ(Proof->Destructor->ECXWrites,
             (std::vector<RegistrationObjectExtent>{{0, 4}}));

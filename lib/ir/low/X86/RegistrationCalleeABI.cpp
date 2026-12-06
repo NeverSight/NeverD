@@ -551,11 +551,12 @@ std::optional<RegistrationLeafCalleeABI> registration_abi::checkedLeafCalleeABI(
   Result.Target = Target;
   Result.StackPopBytes = Pop;
   Result.HasIndependentScalarReturn = IndependentScalarReturn;
+  Result.PreservesArgumentBoundDispatchBindings = ClosedIntegerEffects;
   Result.PreservesBoundDispatchBindings = ClosedIntegerEffects &&
                                           !Initializer && !CopyObjectSize &&
                                           !CallbackStackPopBytes;
   Result.PreservesDispatchBindings =
-      !Callbacks && Result.PreservesBoundDispatchBindings &&
+      !Callbacks && !Pop && Result.PreservesBoundDispatchBindings &&
       Effects.ECXReads.empty() && Effects.ECXWrites.empty();
   if (!collectCalleeCodeRanges(Callee, Image, Work, Result.CodeRanges))
     return std::nullopt;
@@ -569,6 +570,8 @@ std::optional<RegistrationLeafCalleeABI> registration_abi::checkedLeafCalleeABI(
       Code.emplace(Range.Begin, Range.End);
   }
   for (const auto &[Site, Nested] : ObjectCallbacks) {
+    Result.PreservesBoundDispatchBindings &=
+        Nested.PreservesBoundDispatchBindings;
     if (!chargeCalleeWork(Work, Nested.CodeRanges.size()))
       return std::nullopt;
     for (const auto &Range : Nested.CodeRanges)
