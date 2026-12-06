@@ -1,4 +1,4 @@
-"""Check function-list JSON framing and identities using data-only ELF fixtures."""
+"""Check function-list text and JSON identities using data-only ELF fixtures."""
 
 from __future__ import annotations
 
@@ -65,7 +65,12 @@ class FunctionListingCLI(unittest.TestCase):
                 [str(self.executable), "funcs", str(fixture), "--json"],
                 capture_output=True, timeout=30,
             )
+            text = subprocess.run(
+                [str(self.executable), "funcs", str(fixture)],
+                capture_output=True, timeout=30,
+            )
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(text.returncode, 0, text.stderr)
         self.assertTrue(result.stdout.endswith(b"\n"))
         functions = json.loads(result.stdout)
         self.assertEqual(len(functions), len(names))
@@ -77,11 +82,23 @@ class FunctionListingCLI(unittest.TestCase):
             self.assertIn("display_name", function)
             self.assertIn("library_annotations", function)
 
+        header = f"Functions ({len(names)}):"
+        lines = text.stdout.decode("utf-8").splitlines()
+        self.assertIn(header, lines)
+        index = lines.index(header)
+        self.assertEqual(lines[index + 3:], [
+            f"  0x{int(f['addr'], 16):<16X} {f['size']:<8} {f['display_name']}"
+            for f in functions
+        ])
+
     def test_empty_array(self) -> None:
         self.check_names([])
 
     def test_single_function(self) -> None:
         self.check_names(["single"])
+
+    def test_demangled_display_name(self) -> None:
+        self.check_names(["_Z3fooi"])
 
     def test_escaping_and_order_across_many_rows(self) -> None:
         self.check_names([f'function_{index}_"\\\t名' for index in range(2048)])

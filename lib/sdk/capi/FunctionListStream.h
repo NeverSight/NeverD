@@ -19,4 +19,11 @@ extern "C" NEVERD_API void
 nd_cli_stream_function_list_json(neverd_session_t Sess,
                                  NeverDFunctionListWrite Write, void *Context);
 
+/// The display name is valid only for the duration of the synchronous call.
+using NeverDFunctionTextRow = void (*)(void *, neverd_va_t, int, const char *);
+
+extern "C" NEVERD_API void
+nd_cli_visit_function_list_text(neverd_session_t Sess, NeverDFunctionTextRow Row,
+                                void *Context);
+
 #endif
