@@ -111,7 +111,7 @@
         }
       ],
       "output": "old_value",
-      "notes": ["wrap", "atomic_size", "ordering"],
+      "notes": ["wrap", "atomic_size", "ordering", "address_space"],
       "examples": [
         {
           "op": "ATOMIC_ADD eax:4 = rbx:8 ecx:4",
@@ -170,7 +170,7 @@
         }
       ],
       "output": "old_value",
-      "notes": ["atomic_size", "ordering"],
+      "notes": ["atomic_size", "ordering", "address_space"],
       "examples": [
         {
           "op": "ATOMIC_CMPXCHG eax:4 = rbx:8 ecx:4 edx:4",
@@ -766,6 +766,7 @@
         }
       ],
       "output": "extracted",
+      "notes": ["unemitted", "low64_field"],
       "examples": [
         {
           "op": "EXTRACT eax:4 = ecx:4 0x8:4 0x8:4",
@@ -926,17 +927,17 @@
         "float_bits",
         "float_nan",
         {
-          "en": "AArch64 FRINTP is expressed with this operation; FCVTPS and FCVTPU use it before the integer conversion.",
-          "zh-CN": "AArch64 的 FRINTP 用这个操作表示；FCVTPS 和 FCVTPU 在整数转换之前先使用它。",
-          "zh-TW": "AArch64 的 FRINTP 用這個操作表示；FCVTPS 和 FCVTPU 在整數轉換之前先使用它。",
-          "ja": "AArch64 の FRINTP はこの操作で表されます。FCVTPS と FCVTPU は整数変換の前にこれを使います。",
-          "ko": "AArch64 FRINTP는 이 연산으로 표현됩니다. FCVTPS와 FCVTPU는 정수 변환 전에 이 연산을 사용합니다.",
-          "fr": "FRINTP d'AArch64 s'exprime avec cette opération ; FCVTPS et FCVTPU l'utilisent avant la conversion en entier.",
-          "de": "AArch64 FRINTP wird mit dieser Operation ausgedrückt; FCVTPS und FCVTPU verwenden sie vor der Ganzzahlumwandlung.",
-          "es": "FRINTP de AArch64 se expresa con esta operación; FCVTPS y FCVTPU la usan antes de la conversión a entero.",
-          "it": "FRINTP di AArch64 si esprime con questa operazione; FCVTPS e FCVTPU la usano prima della conversione a intero.",
-          "ru": "FRINTP на AArch64 выражается этой операцией; FCVTPS и FCVTPU используют её перед преобразованием в целое.",
-          "ar": "تُعبَّر FRINTP في AArch64 بهذه العملية؛ وتستخدمها FCVTPS وFCVTPU قبل التحويل إلى عدد صحيح."
+          "en": "AArch64 FRINTP and ARM VRINTP are expressed with this operation; AArch64 FCVTPS and FCVTPU and ARM VCVTP use it before the integer conversion.",
+          "zh-CN": "AArch64 的 FRINTP 和 ARM 的 VRINTP 用这个操作表示；AArch64 的 FCVTPS、FCVTPU 和 ARM 的 VCVTP 在整数转换之前先使用它。",
+          "zh-TW": "AArch64 的 FRINTP 和 ARM 的 VRINTP 用這個操作表示；AArch64 的 FCVTPS、FCVTPU 和 ARM 的 VCVTP 在整數轉換之前先使用它。",
+          "ja": "AArch64 の FRINTP と ARM の VRINTP はこの操作で表されます。AArch64 の FCVTPS と FCVTPU、ARM の VCVTP は整数変換の前にこれを使います。",
+          "ko": "AArch64 FRINTP와 ARM VRINTP는 이 연산으로 표현됩니다. AArch64 FCVTPS와 FCVTPU, ARM VCVTP는 정수 변환 전에 이 연산을 사용합니다.",
+          "fr": "FRINTP d'AArch64 et VRINTP d'ARM s'expriment avec cette opération ; FCVTPS et FCVTPU d'AArch64 et VCVTP d'ARM l'utilisent avant la conversion en entier.",
+          "de": "AArch64 FRINTP und ARM VRINTP werden mit dieser Operation ausgedrückt; AArch64 FCVTPS und FCVTPU sowie ARM VCVTP verwenden sie vor der Ganzzahlumwandlung.",
+          "es": "FRINTP de AArch64 y VRINTP de ARM se expresan con esta operación; FCVTPS y FCVTPU de AArch64 y VCVTP de ARM la usan antes de la conversión a entero.",
+          "it": "FRINTP di AArch64 e VRINTP di ARM si esprimono con questa operazione; FCVTPS e FCVTPU di AArch64 e VCVTP di ARM la usano prima della conversione a intero.",
+          "ru": "FRINTP на AArch64 и VRINTP на ARM выражаются этой операцией; FCVTPS и FCVTPU на AArch64 и VCVTP на ARM используют её перед преобразованием в целое.",
+          "ar": "تُعبَّر FRINTP في AArch64 وVRINTP في ARM بهذه العملية؛ وتستخدمها FCVTPS وFCVTPU في AArch64 وVCVTP في ARM قبل التحويل إلى عدد صحيح."
         }
       ],
       "examples": [
@@ -1336,17 +1337,17 @@
         "float_bits",
         "float_nan",
         {
-          "en": "AArch64 FRINTM is expressed with this operation; FCVTMS and FCVTMU use it before the integer conversion.",
-          "zh-CN": "AArch64 的 FRINTM 用这个操作表示；FCVTMS 和 FCVTMU 在整数转换之前先使用它。",
-          "zh-TW": "AArch64 的 FRINTM 用這個操作表示；FCVTMS 和 FCVTMU 在整數轉換之前先使用它。",
-          "ja": "AArch64 の FRINTM はこの操作で表されます。FCVTMS と FCVTMU は整数変換の前にこれを使います。",
-          "ko": "AArch64 FRINTM은 이 연산으로 표현됩니다. FCVTMS와 FCVTMU는 정수 변환 전에 이 연산을 사용합니다.",
-          "fr": "FRINTM d'AArch64 s'exprime avec cette opération ; FCVTMS et FCVTMU l'utilisent avant la conversion en entier.",
-          "de": "AArch64 FRINTM wird mit dieser Operation ausgedrückt; FCVTMS und FCVTMU verwenden sie vor der Ganzzahlumwandlung.",
-          "es": "FRINTM de AArch64 se expresa con esta operación; FCVTMS y FCVTMU la usan antes de la conversión a entero.",
-          "it": "FRINTM di AArch64 si esprime con questa operazione; FCVTMS e FCVTMU la usano prima della conversione a intero.",
-          "ru": "FRINTM на AArch64 выражается этой операцией; FCVTMS и FCVTMU используют её перед преобразованием в целое.",
-          "ar": "تُعبَّر FRINTM في AArch64 بهذه العملية؛ وتستخدمها FCVTMS وFCVTMU قبل التحويل إلى عدد صحيح."
+          "en": "AArch64 FRINTM and ARM VRINTM are expressed with this operation; AArch64 FCVTMS and FCVTMU and ARM VCVTM use it before the integer conversion.",
+          "zh-CN": "AArch64 的 FRINTM 和 ARM 的 VRINTM 用这个操作表示；AArch64 的 FCVTMS、FCVTMU 和 ARM 的 VCVTM 在整数转换之前先使用它。",
+          "zh-TW": "AArch64 的 FRINTM 和 ARM 的 VRINTM 用這個操作表示；AArch64 的 FCVTMS、FCVTMU 和 ARM 的 VCVTM 在整數轉換之前先使用它。",
+          "ja": "AArch64 の FRINTM と ARM の VRINTM はこの操作で表されます。AArch64 の FCVTMS と FCVTMU、ARM の VCVTM は整数変換の前にこれを使います。",
+          "ko": "AArch64 FRINTM과 ARM VRINTM은 이 연산으로 표현됩니다. AArch64 FCVTMS와 FCVTMU, ARM VCVTM은 정수 변환 전에 이 연산을 사용합니다.",
+          "fr": "FRINTM d'AArch64 et VRINTM d'ARM s'expriment avec cette opération ; FCVTMS et FCVTMU d'AArch64 et VCVTM d'ARM l'utilisent avant la conversion en entier.",
+          "de": "AArch64 FRINTM und ARM VRINTM werden mit dieser Operation ausgedrückt; AArch64 FCVTMS und FCVTMU sowie ARM VCVTM verwenden sie vor der Ganzzahlumwandlung.",
+          "es": "FRINTM de AArch64 y VRINTM de ARM se expresan con esta operación; FCVTMS y FCVTMU de AArch64 y VCVTM de ARM la usan antes de la conversión a entero.",
+          "it": "FRINTM di AArch64 e VRINTM di ARM si esprimono con questa operazione; FCVTMS e FCVTMU di AArch64 e VCVTM di ARM la usano prima della conversione a intero.",
+          "ru": "FRINTM на AArch64 и VRINTM на ARM выражаются этой операцией; FCVTMS и FCVTMU на AArch64 и VCVTM на ARM используют её перед преобразованием в целое.",
+          "ar": "تُعبَّر FRINTM في AArch64 وVRINTM في ARM بهذه العملية؛ وتستخدمها FCVTMS وFCVTMU في AArch64 وVCVTM في ARM قبل التحويل إلى عدد صحيح."
         }
       ],
       "examples": [
@@ -2135,17 +2136,17 @@
         "float_bits",
         "float_nan",
         {
-          "en": "AArch64 FRINTA is expressed with this operation; FCVTAS and FCVTAU use it before the integer conversion.",
-          "zh-CN": "AArch64 的 FRINTA 用这个操作表示；FCVTAS 和 FCVTAU 在整数转换之前先使用它。",
-          "zh-TW": "AArch64 的 FRINTA 用這個操作表示；FCVTAS 和 FCVTAU 在整數轉換之前先使用它。",
-          "ja": "AArch64 の FRINTA はこの操作で表されます。FCVTAS と FCVTAU は整数変換の前にこれを使います。",
-          "ko": "AArch64 FRINTA는 이 연산으로 표현됩니다. FCVTAS와 FCVTAU는 정수 변환 전에 이 연산을 사용합니다.",
-          "fr": "FRINTA d'AArch64 s'exprime avec cette opération ; FCVTAS et FCVTAU l'utilisent avant la conversion en entier.",
-          "de": "AArch64 FRINTA wird mit dieser Operation ausgedrückt; FCVTAS und FCVTAU verwenden sie vor der Ganzzahlumwandlung.",
-          "es": "FRINTA de AArch64 se expresa con esta operación; FCVTAS y FCVTAU la usan antes de la conversión a entero.",
-          "it": "FRINTA di AArch64 si esprime con questa operazione; FCVTAS e FCVTAU la usano prima della conversione a intero.",
-          "ru": "FRINTA на AArch64 выражается этой операцией; FCVTAS и FCVTAU используют её перед преобразованием в целое.",
-          "ar": "تُعبَّر FRINTA في AArch64 بهذه العملية؛ وتستخدمها FCVTAS وFCVTAU قبل التحويل إلى عدد صحيح."
+          "en": "AArch64 FRINTA and ARM VRINTA are expressed with this operation; AArch64 FCVTAS and FCVTAU and ARM VCVTA use it before the integer conversion.",
+          "zh-CN": "AArch64 的 FRINTA 和 ARM 的 VRINTA 用这个操作表示；AArch64 的 FCVTAS、FCVTAU 和 ARM 的 VCVTA 在整数转换之前先使用它。",
+          "zh-TW": "AArch64 的 FRINTA 和 ARM 的 VRINTA 用這個操作表示；AArch64 的 FCVTAS、FCVTAU 和 ARM 的 VCVTA 在整數轉換之前先使用它。",
+          "ja": "AArch64 の FRINTA と ARM の VRINTA はこの操作で表されます。AArch64 の FCVTAS と FCVTAU、ARM の VCVTA は整数変換の前にこれを使います。",
+          "ko": "AArch64 FRINTA와 ARM VRINTA는 이 연산으로 표현됩니다. AArch64 FCVTAS와 FCVTAU, ARM VCVTA는 정수 변환 전에 이 연산을 사용합니다.",
+          "fr": "FRINTA d'AArch64 et VRINTA d'ARM s'expriment avec cette opération ; FCVTAS et FCVTAU d'AArch64 et VCVTA d'ARM l'utilisent avant la conversion en entier.",
+          "de": "AArch64 FRINTA und ARM VRINTA werden mit dieser Operation ausgedrückt; AArch64 FCVTAS und FCVTAU sowie ARM VCVTA verwenden sie vor der Ganzzahlumwandlung.",
+          "es": "FRINTA de AArch64 y VRINTA de ARM se expresan con esta operación; FCVTAS y FCVTAU de AArch64 y VCVTA de ARM la usan antes de la conversión a entero.",
+          "it": "FRINTA di AArch64 e VRINTA di ARM si esprimono con questa operazione; FCVTAS e FCVTAU di AArch64 e VCVTA di ARM la usano prima della conversione a intero.",
+          "ru": "FRINTA на AArch64 и VRINTA на ARM выражаются этой операцией; FCVTAS и FCVTAU на AArch64 и VCVTA на ARM используют её перед преобразованием в целое.",
+          "ar": "تُعبَّر FRINTA في AArch64 وVRINTA في ARM بهذه العملية؛ وتستخدمها FCVTAS وFCVTAU في AArch64 وVCVTA في ARM قبل التحويل إلى عدد صحيح."
         }
       ],
       "examples": [
@@ -2220,17 +2221,17 @@
         "float_bits",
         "float_nan",
         {
-          "en": "x87 FRNDINT and AArch64 FRINTN are expressed with this operation. Rounding conversions to integer (x87 FIST, x86 CVTPS2PI, AArch64 FCVTNS) apply it before FLOAT_FLOAT2INT.",
-          "zh-CN": "x87 的 FRNDINT 和 AArch64 的 FRINTN 用这个操作表示。舍入式的整数转换（x87 FIST、x86 CVTPS2PI、AArch64 FCVTNS）在 FLOAT_FLOAT2INT 之前先使用它。",
-          "zh-TW": "x87 的 FRNDINT 和 AArch64 的 FRINTN 用這個操作表示。捨入式的整數轉換（x87 FIST、x86 CVTPS2PI、AArch64 FCVTNS）在 FLOAT_FLOAT2INT 之前先使用它。",
-          "ja": "x87 の FRNDINT と AArch64 の FRINTN はこの操作で表されます。丸めを伴う整数変換（x87 FIST、x86 CVTPS2PI、AArch64 FCVTNS）は FLOAT_FLOAT2INT の前にこれを使います。",
-          "ko": "x87 FRNDINT와 AArch64 FRINTN은 이 연산으로 표현됩니다. 반올림을 하는 정수 변환(x87 FIST, x86 CVTPS2PI, AArch64 FCVTNS)은 FLOAT_FLOAT2INT 앞에서 이 연산을 사용합니다.",
-          "fr": "FRNDINT de x87 et FRINTN d'AArch64 s'expriment avec cette opération. Les conversions arrondies vers un entier (FIST de x87, CVTPS2PI de x86, FCVTNS d'AArch64) l'utilisent avant FLOAT_FLOAT2INT.",
-          "de": "x87 FRNDINT und AArch64 FRINTN werden mit dieser Operation ausgedrückt. Rundende Umwandlungen in Ganzzahlen (x87 FIST, x86 CVTPS2PI, AArch64 FCVTNS) verwenden sie vor FLOAT_FLOAT2INT.",
-          "es": "FRNDINT de x87 y FRINTN de AArch64 se expresan con esta operación. Las conversiones redondeadas a entero (FIST de x87, CVTPS2PI de x86, FCVTNS de AArch64) la usan antes de FLOAT_FLOAT2INT.",
-          "it": "FRNDINT di x87 e FRINTN di AArch64 si esprimono con questa operazione. Le conversioni arrotondate a intero (FIST di x87, CVTPS2PI di x86, FCVTNS di AArch64) la usano prima di FLOAT_FLOAT2INT.",
-          "ru": "FRNDINT на x87 и FRINTN на AArch64 выражаются этой операцией. Округляющие преобразования в целое (FIST на x87, CVTPS2PI на x86, FCVTNS на AArch64) используют её перед FLOAT_FLOAT2INT.",
-          "ar": "تُعبَّر FRNDINT في x87 وFRINTN في AArch64 بهذه العملية. وتستخدمها التحويلات المقرَّبة إلى أعداد صحيحة (FIST في x87 وCVTPS2PI في x86 وFCVTNS في AArch64) قبل FLOAT_FLOAT2INT."
+          "en": "x87 FRNDINT, AArch64 FRINTN and ARM VRINTN are expressed with this operation. Rounding conversions to integer (x87 FIST, x86 CVTPS2PI, AArch64 FCVTNS, ARM VCVTN) apply it before FLOAT_FLOAT2INT.",
+          "zh-CN": "x87 的 FRNDINT、AArch64 的 FRINTN 和 ARM 的 VRINTN 用这个操作表示。舍入式的整数转换（x87 FIST、x86 CVTPS2PI、AArch64 FCVTNS、ARM VCVTN）在 FLOAT_FLOAT2INT 之前先使用它。",
+          "zh-TW": "x87 的 FRNDINT、AArch64 的 FRINTN 和 ARM 的 VRINTN 用這個操作表示。捨入式的整數轉換（x87 FIST、x86 CVTPS2PI、AArch64 FCVTNS、ARM VCVTN）在 FLOAT_FLOAT2INT 之前先使用它。",
+          "ja": "x87 の FRNDINT、AArch64 の FRINTN、ARM の VRINTN はこの操作で表されます。丸めを伴う整数変換（x87 FIST、x86 CVTPS2PI、AArch64 FCVTNS、ARM VCVTN）は FLOAT_FLOAT2INT の前にこれを使います。",
+          "ko": "x87 FRNDINT, AArch64 FRINTN, ARM VRINTN은 이 연산으로 표현됩니다. 반올림을 하는 정수 변환(x87 FIST, x86 CVTPS2PI, AArch64 FCVTNS, ARM VCVTN)은 FLOAT_FLOAT2INT 앞에서 이 연산을 사용합니다.",
+          "fr": "FRNDINT de x87, FRINTN d'AArch64 et VRINTN d'ARM s'expriment avec cette opération. Les conversions arrondies vers un entier (FIST de x87, CVTPS2PI de x86, FCVTNS d'AArch64, VCVTN d'ARM) l'utilisent avant FLOAT_FLOAT2INT.",
+          "de": "x87 FRNDINT, AArch64 FRINTN und ARM VRINTN werden mit dieser Operation ausgedrückt. Rundende Umwandlungen in Ganzzahlen (x87 FIST, x86 CVTPS2PI, AArch64 FCVTNS, ARM VCVTN) verwenden sie vor FLOAT_FLOAT2INT.",
+          "es": "FRNDINT de x87, FRINTN de AArch64 y VRINTN de ARM se expresan con esta operación. Las conversiones redondeadas a entero (FIST de x87, CVTPS2PI de x86, FCVTNS de AArch64, VCVTN de ARM) la usan antes de FLOAT_FLOAT2INT.",
+          "it": "FRNDINT di x87, FRINTN di AArch64 e VRINTN di ARM si esprimono con questa operazione. Le conversioni arrotondate a intero (FIST di x87, CVTPS2PI di x86, FCVTNS di AArch64, VCVTN di ARM) la usano prima di FLOAT_FLOAT2INT.",
+          "ru": "FRNDINT на x87, FRINTN на AArch64 и VRINTN на ARM выражаются этой операцией. Округляющие преобразования в целое (FIST на x87, CVTPS2PI на x86, FCVTNS на AArch64, VCVTN на ARM) используют её перед FLOAT_FLOAT2INT.",
+          "ar": "تُعبَّر FRNDINT في x87 وFRINTN في AArch64 وVRINTN في ARM بهذه العملية. وتستخدمها التحويلات المقرَّبة إلى أعداد صحيحة (FIST في x87 وCVTPS2PI في x86 وFCVTNS في AArch64 وVCVTN في ARM) قبل FLOAT_FLOAT2INT."
         }
       ],
       "examples": [
@@ -2613,21 +2614,7 @@
         }
       ],
       "output": "inserted",
-      "notes": [
-        {
-          "en": "The engine evaluates it only for a field inside the low 64 bits.",
-          "zh-CN": "引擎只对位于低 64 位之内的位域求值。",
-          "zh-TW": "引擎只對位於低 64 位元之內的位元欄位求值。",
-          "ja": "エンジンが評価するのは、下位 64 ビットの範囲内にあるフィールドだけです。",
-          "ko": "엔진은 하위 64비트 안에 있는 필드에 대해서만 평가합니다.",
-          "fr": "Le moteur ne l'évalue que pour un champ situé dans les 64 bits de poids faible.",
-          "de": "Die Engine wertet sie nur für ein Feld innerhalb der unteren 64 Bit aus.",
-          "es": "El motor solo la evalúa para un campo dentro de los 64 bits bajos.",
-          "it": "Il motore la valuta solo per un campo all'interno dei 64 bit bassi.",
-          "ru": "Движок вычисляет её только для поля в пределах младших 64 бит.",
-          "ar": "لا يقيّمها المحرّك إلا لحقل يقع ضمن أدنى 64 بت."
-        }
-      ],
+      "notes": ["unemitted", "low64_field"],
       "examples": [
         {
           "op": "INSERT eax:4 = ecx:4 edx:4 0x8:4 0x8:4",
@@ -2678,7 +2665,23 @@
         }
       ],
       "output": "intrinsic_out",
-      "see": ["CALL", "NOP"]
+      "notes": [
+        {
+          "en": "On x86, an intrinsic that touches memory, such as CLFLUSH or a prefetch, takes the address as its first argument, right after the identifier.",
+          "zh-CN": "在 x86 上，访问内存的内建函数（例如 CLFLUSH 或预取）把地址作为第一个参数，紧跟在标识符后面。",
+          "zh-TW": "在 x86 上，存取記憶體的內建函式（例如 CLFLUSH 或預取）把位址作為第一個參數，緊跟在識別碼後面。",
+          "ja": "x86 では、メモリに触れる組み込み関数（CLFLUSH やプリフェッチなど）は、アドレスを識別子のすぐ後の最初の引数として取ります。",
+          "ko": "x86에서 메모리에 접근하는 인트린식(CLFLUSH나 프리페치 등)은 주소를 식별자 바로 뒤의 첫 번째 인자로 받습니다.",
+          "fr": "Sur x86, un intrinsèque qui touche à la mémoire, comme CLFLUSH ou un préchargement, prend l'adresse comme premier argument, juste après l'identifiant.",
+          "de": "Auf x86 erhält ein Intrinsic, das auf den Speicher zugreift, etwa CLFLUSH oder ein Prefetch, die Adresse als erstes Argument, direkt hinter der Kennung.",
+          "es": "En x86, un intrínseco que toca la memoria, como CLFLUSH o una precarga, recibe la dirección como primer argumento, justo después del identificador.",
+          "it": "Su x86, un'intrinseca che accede alla memoria, come CLFLUSH o un prefetch, riceve l'indirizzo come primo argomento, subito dopo l'identificatore.",
+          "ru": "На x86 интринсик, обращающийся к памяти (например, CLFLUSH или предвыборка), получает адрес первым аргументом, сразу после идентификатора.",
+          "ar": "في x86 تأخذ الدالة الداخلية التي تتعامل مع الذاكرة، مثل CLFLUSH أو الجلب المسبق، العنوان وسيطًا أول، مباشرةً بعد المعرّف."
+        },
+        "address_space"
+      ],
+      "see": ["CALL", "NOP", "ordering"]
     },
     "INT_ADD": {
       "group": "arith",
@@ -3293,7 +3296,22 @@
         }
       ],
       "output": "result",
-      "notes": ["neg_vs_not"],
+      "notes": [
+        "neg_vs_not",
+        {
+          "en": "No lifter emits it today: a bitwise NOT is lifted as INT_NOT.",
+          "zh-CN": "目前没有 lifter 会生成它：按位取反会被提升为 INT_NOT。",
+          "zh-TW": "目前沒有 lifter 會生成它：位元取反會被提升為 INT_NOT。",
+          "ja": "現在、これを出力する lifter はありません。ビット単位の NOT は INT_NOT にリフトされます。",
+          "ko": "현재 이를 내보내는 lifter는 없습니다. 비트 단위 NOT은 INT_NOT으로 리프트됩니다.",
+          "fr": "Aucun lifter ne l'émet aujourd'hui : un NOT bit à bit est élevé en INT_NOT.",
+          "de": "Derzeit gibt kein Lifter sie aus: Ein bitweises NOT wird zu INT_NOT geliftet.",
+          "es": "Hoy ningún lifter la emite: un NOT bit a bit se eleva a INT_NOT.",
+          "it": "Oggi nessun lifter la emette: un NOT bit per bit viene sollevato in INT_NOT.",
+          "ru": "Сейчас ни один lifter её не создаёт: побитовое NOT переводится в INT_NOT.",
+          "ar": "لا يصدرها أي lifter حاليًا: يُحوَّل NOT على مستوى البتات إلى INT_NOT."
+        }
+      ],
       "examples": [
         {
           "op": "INT_NEGATE eax:4 = ecx:4",
@@ -4128,17 +4146,17 @@
       "group": "special",
       "levels": ["low"],
       "summary": {
-        "en": "Does nothing. Lifters emit it for instructions with no effect on the program state, such as NOP itself, ENDBR and prefetches, and also as a placeholder for an instruction they cannot translate (strict lifting reports an error instead).",
-        "zh-CN": "什么也不做。lifter 会为对程序状态没有影响的指令生成它（例如 NOP 本身、ENDBR 和预取指令），也会用它作为无法翻译的指令的占位符（严格 lift 模式则会报告错误）。",
-        "zh-TW": "什麼也不做。lifter 會為對程式狀態沒有影響的指令生成它（例如 NOP 本身、ENDBR 和預取指令），也會用它作為無法翻譯的指令的佔位符（嚴格 lift 模式則會報告錯誤）。",
-        "ja": "何もしません。lifter は、プログラムの状態に影響を与えない命令（NOP 自体、ENDBR、プリフェッチなど）に対してこれを出力し、翻訳できない命令のプレースホルダーとしても出力します（厳格な lift ではエラーが報告されます）。",
-        "ko": "아무것도 하지 않습니다. lifter는 프로그램 상태에 영향을 주지 않는 명령어(NOP 자체, ENDBR, 프리페치 등)에 대해 이를 내보내며, 변환할 수 없는 명령어의 자리 표시자로도 내보냅니다(엄격한 lift에서는 대신 오류를 보고합니다).",
-        "fr": "Ne fait rien. Les lifters l'émettent pour les instructions sans effet sur l'état du programme, comme NOP lui-même, ENDBR et les préchargements, et aussi comme marqueur de place pour une instruction qu'ils ne savent pas traduire (le lifting strict signale une erreur à la place).",
-        "de": "Tut nichts. Lifter geben sie für Befehle ohne Wirkung auf den Programmzustand aus, etwa NOP selbst, ENDBR und Prefetches, sowie als Platzhalter für einen Befehl, den sie nicht übersetzen können (striktes Lifting meldet stattdessen einen Fehler).",
-        "es": "No hace nada. Los lifters la emiten para instrucciones sin efecto sobre el estado del programa, como el propio NOP, ENDBR y las precargas, y también como marcador de posición para una instrucción que no saben traducir (el lifting estricto informa de un error en su lugar).",
-        "it": "Non fa nulla. I lifter la emettono per le istruzioni senza effetto sullo stato del programma, come NOP stessa, ENDBR e i prefetch, e anche come segnaposto per un'istruzione che non sanno tradurre (il lifting rigoroso segnala invece un errore).",
-        "ru": "Ничего не делает. Lifter создаёт её для команд, не влияющих на состояние программы (сам NOP, ENDBR, предвыборки), а также как заполнитель для команды, которую не удаётся преобразовать (при строгом lift вместо этого сообщается об ошибке).",
-        "ar": "لا تفعل شيئًا. يصدرها lifter للتعليمات التي لا تؤثر في حالة البرنامج (مثل NOP نفسها وENDBR وعمليات الجلب المسبق)، وكعنصر نائب لتعليمة لا يستطيع ترجمتها (أما lift الصارم فيُبلغ عن خطأ بدلًا من ذلك)."
+        "en": "Does nothing. Lifters emit it for instructions with no effect on the program state, such as NOP itself, ENDBR and the ARM and AArch64 prefetches. The ARM and AArch64 lifters also emit it as a placeholder for an instruction they cannot translate (strict lifting reports an error instead).",
+        "zh-CN": "什么也不做。lifter 会为对程序状态没有影响的指令生成它，例如 NOP 本身、ENDBR 以及 ARM 和 AArch64 的预取指令。ARM 和 AArch64 的 lifter 还会用它作为无法翻译的指令的占位符（严格 lift 模式则会报告错误）。",
+        "zh-TW": "什麼也不做。lifter 會為對程式狀態沒有影響的指令生成它，例如 NOP 本身、ENDBR 以及 ARM 和 AArch64 的預取指令。ARM 和 AArch64 的 lifter 還會用它作為無法翻譯的指令的佔位符（嚴格 lift 模式則會報告錯誤）。",
+        "ja": "何もしません。lifter は、プログラムの状態に影響を与えない命令（NOP 自体、ENDBR、ARM と AArch64 のプリフェッチなど）に対してこれを出力します。ARM と AArch64 の lifter は、翻訳できない命令のプレースホルダーとしても出力します（厳格な lift ではエラーが報告されます）。",
+        "ko": "아무것도 하지 않습니다. lifter는 프로그램 상태에 영향을 주지 않는 명령어(NOP 자체, ENDBR, ARM과 AArch64의 프리페치 등)에 대해 이를 내보냅니다. ARM과 AArch64 lifter는 변환할 수 없는 명령어의 자리 표시자로도 이를 내보냅니다(엄격한 lift에서는 대신 오류를 보고합니다).",
+        "fr": "Ne fait rien. Les lifters l'émettent pour les instructions sans effet sur l'état du programme, comme NOP lui-même, ENDBR et les préchargements d'ARM et d'AArch64. Les lifters d'ARM et d'AArch64 l'émettent aussi comme marqueur de place pour une instruction qu'ils ne savent pas traduire (le lifting strict signale une erreur à la place).",
+        "de": "Tut nichts. Lifter geben sie für Befehle ohne Wirkung auf den Programmzustand aus, etwa NOP selbst, ENDBR und die Prefetches von ARM und AArch64. Die Lifter für ARM und AArch64 geben sie außerdem als Platzhalter für einen Befehl aus, den sie nicht übersetzen können (striktes Lifting meldet stattdessen einen Fehler).",
+        "es": "No hace nada. Los lifters la emiten para instrucciones sin efecto sobre el estado del programa, como el propio NOP, ENDBR y las precargas de ARM y AArch64. Los lifters de ARM y AArch64 también la emiten como marcador de posición para una instrucción que no saben traducir (el lifting estricto informa de un error en su lugar).",
+        "it": "Non fa nulla. I lifter la emettono per le istruzioni senza effetto sullo stato del programma, come NOP stessa, ENDBR e i prefetch di ARM e AArch64. I lifter di ARM e AArch64 la emettono anche come segnaposto per un'istruzione che non sanno tradurre (il lifting rigoroso segnala invece un errore).",
+        "ru": "Ничего не делает. Lifter создаёт её для команд, не влияющих на состояние программы (сам NOP, ENDBR, предвыборки ARM и AArch64). Lifter для ARM и AArch64 создаёт её также как заполнитель для команды, которую не удаётся преобразовать (при строгом lift вместо этого сообщается об ошибке).",
+        "ar": "لا تفعل شيئًا. يصدرها lifter للتعليمات التي لا تؤثر في حالة البرنامج (مثل NOP نفسها وENDBR وعمليات الجلب المسبق في ARM وAArch64). كما يصدرها lifter الخاص بـ ARM وAArch64 كعنصر نائب لتعليمة لا يستطيع ترجمتها (أما lift الصارم فيُبلغ عن خطأ بدلًا من ذلك)."
       },
       "operation": "no effect",
       "see": ["INTRINSIC", "lowir"]
@@ -4279,17 +4297,17 @@
       "output": "chosen",
       "notes": [
         {
-          "en": "The condition is one byte. Conditional moves (x86 cmovcc, AArch64 csel) are lifted to SELECT.",
-          "zh-CN": "条件占一个字节。条件移动（x86 的 cmovcc、AArch64 的 csel）会被提升为 SELECT。",
-          "zh-TW": "條件佔一個位元組。條件移動（x86 的 cmovcc、AArch64 的 csel）會被提升為 SELECT。",
-          "ja": "条件は 1 バイトです。条件付きムーブ（x86 の cmovcc、AArch64 の csel）は SELECT にリフトされます。",
-          "ko": "조건은 1바이트입니다. 조건부 이동(x86의 cmovcc, AArch64의 csel)은 SELECT로 리프트됩니다.",
-          "fr": "La condition tient sur un octet. Les déplacements conditionnels (cmovcc sur x86, csel sur AArch64) sont élevés en SELECT.",
-          "de": "Die Bedingung ist ein Byte groß. Bedingte Moves (cmovcc auf x86, csel auf AArch64) werden zu SELECT geliftet.",
-          "es": "La condición ocupa un byte. Los movimientos condicionales (cmovcc en x86, csel en AArch64) se elevan a SELECT.",
-          "it": "La condizione è di un byte. Gli spostamenti condizionali (cmovcc su x86, csel su AArch64) vengono sollevati in SELECT.",
-          "ru": "Условие занимает один байт. Условные перемещения (cmovcc на x86, csel на AArch64) переводятся в SELECT.",
-          "ar": "الشرط بايت واحد. تُحوَّل عمليات النقل المشروط (cmovcc في x86 وcsel في AArch64) إلى SELECT."
+          "en": "The condition is usually a one-byte flag or comparison result; the two choices have the size of the output. Conditional moves (x86 cmovcc, AArch64 csel) are lifted to SELECT.",
+          "zh-CN": "条件通常是一个字节的标志或比较结果；两个备选值的大小与输出相同。条件移动（x86 的 cmovcc、AArch64 的 csel）会被提升为 SELECT。",
+          "zh-TW": "條件通常是一個位元組的旗標或比較結果；兩個備選值的大小與輸出相同。條件移動（x86 的 cmovcc、AArch64 的 csel）會被提升為 SELECT。",
+          "ja": "条件は通常、1 バイトのフラグまたは比較結果です。2 つの選択肢の大きさは出力と同じです。条件付きムーブ（x86 の cmovcc、AArch64 の csel）は SELECT にリフトされます。",
+          "ko": "조건은 보통 1바이트짜리 플래그나 비교 결과입니다. 두 선택지의 크기는 출력과 같습니다. 조건부 이동(x86의 cmovcc, AArch64의 csel)은 SELECT로 리프트됩니다.",
+          "fr": "La condition est généralement un indicateur ou un résultat de comparaison d'un octet ; les deux choix ont la taille de la sortie. Les déplacements conditionnels (cmovcc sur x86, csel sur AArch64) sont élevés en SELECT.",
+          "de": "Die Bedingung ist meist ein Byte groß (ein Flag oder ein Vergleichsergebnis); die beiden Auswahlwerte haben die Größe der Ausgabe. Bedingte Moves (cmovcc auf x86, csel auf AArch64) werden zu SELECT geliftet.",
+          "es": "La condición suele ser un indicador o un resultado de comparación de un byte; los dos valores posibles tienen el tamaño de la salida. Los movimientos condicionales (cmovcc en x86, csel en AArch64) se elevan a SELECT.",
+          "it": "La condizione è di solito un flag o un risultato di confronto di un byte; le due scelte hanno la dimensione dell'uscita. Gli spostamenti condizionali (cmovcc su x86, csel su AArch64) vengono sollevati in SELECT.",
+          "ru": "Условие обычно представляет собой однобайтовый флаг или результат сравнения; оба варианта имеют размер выхода. Условные перемещения (cmovcc на x86, csel на AArch64) переводятся в SELECT.",
+          "ar": "الشرط عادةً علَم أو نتيجة مقارنة بحجم بايت واحد؛ وللخيارين حجم المُخرَج نفسه. تُحوَّل عمليات النقل المشروط (cmovcc في x86 وcsel في AArch64) إلى SELECT."
         }
       ],
       "examples": [

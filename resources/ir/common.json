@@ -1325,30 +1325,30 @@
   },
   "notes": {
     "address_space": {
-      "en": "On x86 an fs or gs tag next to the opcode means the address is relative to that segment's base.",
-      "zh-CN": "在 x86 上，操作码旁边的 fs 或 gs 标记表示该地址相对于对应段的基址。",
-      "zh-TW": "在 x86 上，運算碼旁邊的 fs 或 gs 標記表示該位址相對於對應段的基址。",
-      "ja": "x86 では、オペコードの横の fs または gs のタグは、アドレスがそのセグメントのベースからの相対であることを意味します。",
-      "ko": "x86에서 오피코드 옆의 fs 또는 gs 태그는 주소가 해당 세그먼트의 베이스를 기준으로 한다는 뜻입니다.",
-      "fr": "Sur x86, un marqueur fs ou gs à côté de l'opcode signifie que l'adresse est relative à la base de ce segment.",
-      "de": "Auf x86 bedeutet eine Markierung fs oder gs neben dem Opcode, dass die Adresse relativ zur Basis dieses Segments ist.",
-      "es": "En x86, una marca fs o gs junto al opcode significa que la dirección es relativa a la base de ese segmento.",
-      "it": "Su x86, un'etichetta fs o gs accanto all'opcode significa che l'indirizzo è relativo alla base di quel segmento.",
-      "ru": "На x86 метка fs или gs рядом с опкодом означает, что адрес отсчитывается от базы этого сегмента.",
-      "ar": "في x86 تعني العلامة fs أو gs بجانب رمز العملية أن العنوان نسبي إلى قاعدة ذلك المقطع."
+      "en": "On x86 an fs or gs tag, which the instruction inspector shows next to the opcode, means the address is relative to that segment's base.",
+      "zh-CN": "在 x86 上，指令检视器显示在操作码旁边的 fs 或 gs 标记表示该地址相对于对应段的基址。",
+      "zh-TW": "在 x86 上，指令檢視器顯示在運算碼旁邊的 fs 或 gs 標記表示該位址相對於對應段的基址。",
+      "ja": "x86 では、命令インスペクターがオペコードの横に表示する fs または gs のタグは、アドレスがそのセグメントのベースからの相対であることを意味します。",
+      "ko": "x86에서 명령어 인스펙터가 오피코드 옆에 표시하는 fs 또는 gs 태그는 주소가 해당 세그먼트의 베이스를 기준으로 한다는 뜻입니다.",
+      "fr": "Sur x86, un marqueur fs ou gs, que l'inspecteur d'instruction affiche à côté de l'opcode, signifie que l'adresse est relative à la base de ce segment.",
+      "de": "Auf x86 bedeutet eine Markierung fs oder gs, die der Befehlsinspektor neben dem Opcode zeigt, dass die Adresse relativ zur Basis dieses Segments ist.",
+      "es": "En x86, una marca fs o gs, que el inspector de instrucciones muestra junto al opcode, significa que la dirección es relativa a la base de ese segmento.",
+      "it": "Su x86, un'etichetta fs o gs, che l'ispettore di istruzioni mostra accanto all'opcode, significa che l'indirizzo è relativo alla base di quel segmento.",
+      "ru": "На x86 метка fs или gs, которую инспектор инструкции показывает рядом с опкодом, означает, что адрес отсчитывается от базы этого сегмента.",
+      "ar": "في x86 تعني العلامة fs أو gs، التي يعرضها فاحص التعليمة بجانب رمز العملية، أن العنوان نسبي إلى قاعدة ذلك المقطع."
     },
     "arm_minmax": {
-      "en": "AArch64 FMIN and FMAX are expressed with FLOAT_MIN and FLOAT_MAX; FMINNM and FMAXNM with FLOAT_MINNUM and FLOAT_MAXNUM.",
-      "zh-CN": "AArch64 的 FMIN 和 FMAX 用 FLOAT_MIN 和 FLOAT_MAX 表示；FMINNM 和 FMAXNM 用 FLOAT_MINNUM 和 FLOAT_MAXNUM 表示。",
-      "zh-TW": "AArch64 的 FMIN 和 FMAX 用 FLOAT_MIN 和 FLOAT_MAX 表示；FMINNM 和 FMAXNM 用 FLOAT_MINNUM 和 FLOAT_MAXNUM 表示。",
-      "ja": "AArch64 の FMIN と FMAX は FLOAT_MIN と FLOAT_MAX で、FMINNM と FMAXNM は FLOAT_MINNUM と FLOAT_MAXNUM で表されます。",
-      "ko": "AArch64 FMIN과 FMAX는 FLOAT_MIN과 FLOAT_MAX로, FMINNM과 FMAXNM은 FLOAT_MINNUM과 FLOAT_MAXNUM으로 표현됩니다.",
-      "fr": "FMIN et FMAX d'AArch64 s'expriment avec FLOAT_MIN et FLOAT_MAX ; FMINNM et FMAXNM avec FLOAT_MINNUM et FLOAT_MAXNUM.",
-      "de": "AArch64 FMIN und FMAX werden mit FLOAT_MIN und FLOAT_MAX ausgedrückt, FMINNM und FMAXNM mit FLOAT_MINNUM und FLOAT_MAXNUM.",
-      "es": "FMIN y FMAX de AArch64 se expresan con FLOAT_MIN y FLOAT_MAX; FMINNM y FMAXNM con FLOAT_MINNUM y FLOAT_MAXNUM.",
-      "it": "FMIN e FMAX di AArch64 si esprimono con FLOAT_MIN e FLOAT_MAX; FMINNM e FMAXNM con FLOAT_MINNUM e FLOAT_MAXNUM.",
-      "ru": "FMIN и FMAX на AArch64 выражаются через FLOAT_MIN и FLOAT_MAX, а FMINNM и FMAXNM — через FLOAT_MINNUM и FLOAT_MAXNUM.",
-      "ar": "تُعبَّر FMIN وFMAX في AArch64 بـ FLOAT_MIN وFLOAT_MAX، وتُعبَّر FMINNM وFMAXNM بـ FLOAT_MINNUM وFLOAT_MAXNUM."
+      "en": "AArch64 FMIN and FMAX (ARM VMIN and VMAX) are expressed with FLOAT_MIN and FLOAT_MAX; FMINNM and FMAXNM (ARM VMINNM and VMAXNM) with FLOAT_MINNUM and FLOAT_MAXNUM.",
+      "zh-CN": "AArch64 的 FMIN 和 FMAX（ARM 的 VMIN 和 VMAX）用 FLOAT_MIN 和 FLOAT_MAX 表示；FMINNM 和 FMAXNM（ARM 的 VMINNM 和 VMAXNM）用 FLOAT_MINNUM 和 FLOAT_MAXNUM 表示。",
+      "zh-TW": "AArch64 的 FMIN 和 FMAX（ARM 的 VMIN 和 VMAX）用 FLOAT_MIN 和 FLOAT_MAX 表示；FMINNM 和 FMAXNM（ARM 的 VMINNM 和 VMAXNM）用 FLOAT_MINNUM 和 FLOAT_MAXNUM 表示。",
+      "ja": "AArch64 の FMIN と FMAX（ARM の VMIN と VMAX）は FLOAT_MIN と FLOAT_MAX で、FMINNM と FMAXNM（ARM の VMINNM と VMAXNM）は FLOAT_MINNUM と FLOAT_MAXNUM で表されます。",
+      "ko": "AArch64 FMIN과 FMAX(ARM VMIN과 VMAX)는 FLOAT_MIN과 FLOAT_MAX로, FMINNM과 FMAXNM(ARM VMINNM과 VMAXNM)은 FLOAT_MINNUM과 FLOAT_MAXNUM으로 표현됩니다.",
+      "fr": "FMIN et FMAX d'AArch64 (VMIN et VMAX d'ARM) s'expriment avec FLOAT_MIN et FLOAT_MAX ; FMINNM et FMAXNM (VMINNM et VMAXNM d'ARM) avec FLOAT_MINNUM et FLOAT_MAXNUM.",
+      "de": "AArch64 FMIN und FMAX (ARM VMIN und VMAX) werden mit FLOAT_MIN und FLOAT_MAX ausgedrückt, FMINNM und FMAXNM (ARM VMINNM und VMAXNM) mit FLOAT_MINNUM und FLOAT_MAXNUM.",
+      "es": "FMIN y FMAX de AArch64 (VMIN y VMAX de ARM) se expresan con FLOAT_MIN y FLOAT_MAX; FMINNM y FMAXNM (VMINNM y VMAXNM de ARM) con FLOAT_MINNUM y FLOAT_MAXNUM.",
+      "it": "FMIN e FMAX di AArch64 (VMIN e VMAX di ARM) si esprimono con FLOAT_MIN e FLOAT_MAX; FMINNM e FMAXNM (VMINNM e VMAXNM di ARM) con FLOAT_MINNUM e FLOAT_MAXNUM.",
+      "ru": "FMIN и FMAX на AArch64 (VMIN и VMAX на ARM) выражаются через FLOAT_MIN и FLOAT_MAX, а FMINNM и FMAXNM (VMINNM и VMAXNM на ARM) — через FLOAT_MINNUM и FLOAT_MAXNUM.",
+      "ar": "تُعبَّر FMIN وFMAX في AArch64 (وVMIN وVMAX في ARM) بـ FLOAT_MIN وFLOAT_MAX، وتُعبَّر FMINNM وFMAXNM (وVMINNM وVMAXNM في ARM) بـ FLOAT_MINNUM وFLOAT_MAXNUM."
     },
     "ashr_wide": {
       "en": "A count of at least the width of the first input fills every bit with the sign bit.",
@@ -1481,17 +1481,30 @@
       "ar": "تتبع القيمة الخارجة عن نطاق المُخرَج المعمارية: يعطي x86 قيمة «العدد الصحيح غير المحدد» (أصغر عدد سالب للنتيجة بإشارة، وكل البتات 1 للنتيجة بدون إشارة) وكذلك لـ NaN؛ وتُشبِع المعماريات الأخرى عند أقرب حد، ويعطي NaN القيمة 0."
     },
     "less_is_borrow": {
-      "en": "a <u b is also the borrow (the carry flag) of the subtraction a - b.",
-      "zh-CN": "a <u b 同时也是减法 a - b 的借位（进位标志）。",
-      "zh-TW": "a <u b 同時也是減法 a - b 的借位（進位旗標）。",
-      "ja": "a <u b は、減算 a - b のボロー（キャリーフラグ）でもあります。",
-      "ko": "a <u b는 뺄셈 a - b의 빌림(캐리 플래그)이기도 합니다.",
-      "fr": "a <u b est aussi l'emprunt (l'indicateur de retenue) de la soustraction a - b.",
-      "de": "a <u b ist zugleich der Borger (das Carry-Flag) der Subtraktion a - b.",
-      "es": "a <u b es también el préstamo (el indicador de acarreo) de la resta a - b.",
-      "it": "a <u b è anche il prestito (il flag di riporto) della sottrazione a - b.",
-      "ru": "a <u b — это также заём (флаг переноса) при вычитании a - b.",
-      "ar": "a <u b هو أيضًا الاستلاف (علم الحمل) في الطرح a - b."
+      "en": "a <u b is also the borrow of the subtraction a - b: the x86 carry flag holds it, while the ARM and AArch64 carry flag holds its inverse.",
+      "zh-CN": "a <u b 同时也是减法 a - b 的借位：x86 的进位标志保存的就是它，而 ARM 和 AArch64 的进位标志保存的是它的反值。",
+      "zh-TW": "a <u b 同時也是減法 a - b 的借位：x86 的進位旗標保存的就是它，而 ARM 和 AArch64 的進位旗標保存的是它的反值。",
+      "ja": "a <u b は、減算 a - b のボローでもあります。x86 のキャリーフラグはこれをそのまま保持しますが、ARM と AArch64 のキャリーフラグはその反転を保持します。",
+      "ko": "a <u b는 뺄셈 a - b의 빌림이기도 합니다. x86의 캐리 플래그는 이를 그대로 담고, ARM과 AArch64의 캐리 플래그는 그 반대 값을 담습니다.",
+      "fr": "a <u b est aussi l'emprunt de la soustraction a - b : l'indicateur de retenue de x86 le contient, tandis que celui d'ARM et d'AArch64 contient son inverse.",
+      "de": "a <u b ist zugleich der Borger der Subtraktion a - b: Das Carry-Flag von x86 enthält ihn, das von ARM und AArch64 dagegen sein Gegenteil.",
+      "es": "a <u b es también el préstamo de la resta a - b: el indicador de acarreo de x86 lo contiene, mientras que el de ARM y AArch64 contiene su inverso.",
+      "it": "a <u b è anche il prestito della sottrazione a - b: il flag di riporto di x86 lo contiene, mentre quello di ARM e AArch64 contiene il suo inverso.",
+      "ru": "a <u b — это также заём при вычитании a - b: флаг переноса x86 хранит его, а флаг переноса ARM и AArch64 хранит его инверсию.",
+      "ar": "a <u b هو أيضًا الاستلاف في الطرح a - b: يحتفظ به علم الحمل في x86، بينما يحتفظ علم الحمل في ARM وAArch64 بعكسه."
+    },
+    "low64_field": {
+      "en": "The engine evaluates it only for a field inside the low 64 bits.",
+      "zh-CN": "引擎只对位于低 64 位之内的位域求值。",
+      "zh-TW": "引擎只對位於低 64 位元之內的位元欄位求值。",
+      "ja": "エンジンが評価するのは、下位 64 ビットの範囲内にあるフィールドだけです。",
+      "ko": "엔진은 하위 64비트 안에 있는 필드에 대해서만 평가합니다.",
+      "fr": "Le moteur ne l'évalue que pour un champ situé dans les 64 bits de poids faible.",
+      "de": "Die Engine wertet sie nur für ein Feld innerhalb der unteren 64 Bit aus.",
+      "es": "El motor solo la evalúa para un campo dentro de los 64 bits bajos.",
+      "it": "Il motore la valuta solo per un campo all'interno dei 64 bit bassi.",
+      "ru": "Движок вычисляет её только для поля в пределах младших 64 бит.",
+      "ar": "لا يقيّمها المحرّك إلا لحقل يقع ضمن أدنى 64 بت."
     },
     "mult_full": {
       "en": "To keep the whole product, widen the inputs first (INT_ZEXT or INT_SEXT) and use an output twice as large.",
@@ -1520,17 +1533,17 @@
       "ar": "الاسمان يسهل الخلط بينهما: INT_NEGATE يقلب كل بت (مثل INT_NOT) وINT_NEG2 هو النفي الحسابي."
     },
     "ordering": {
-      "en": "A memory ordering (relaxed, acquire, release, acq_rel or seq_cst) next to the opcode makes the access atomic and says how it is ordered against other threads; an ordinary access shows none.",
-      "zh-CN": "操作码旁边的内存序（relaxed、acquire、release、acq_rel 或 seq_cst）表示这次访问是原子的，并说明它相对于其他线程的排序方式；普通访问不显示内存序。",
-      "zh-TW": "運算碼旁邊的記憶體序（relaxed、acquire、release、acq_rel 或 seq_cst）表示這次存取是原子的，並說明它相對於其他執行緒的排序方式；普通存取不顯示記憶體序。",
-      "ja": "オペコードの横にメモリオーダー（relaxed、acquire、release、acq_rel、seq_cst）が表示されている場合、そのアクセスはアトミックで、他のスレッドに対する順序づけを表します。通常のアクセスには表示されません。",
-      "ko": "오피코드 옆에 메모리 순서(relaxed, acquire, release, acq_rel, seq_cst)가 표시되면 그 접근은 원자적이며 다른 스레드에 대한 순서를 나타냅니다. 일반 접근에는 표시되지 않습니다.",
-      "fr": "Un ordre mémoire (relaxed, acquire, release, acq_rel ou seq_cst) affiché à côté de l'opcode rend l'accès atomique et indique comment il est ordonné par rapport aux autres threads ; un accès ordinaire n'en affiche aucun.",
-      "de": "Eine Speicherordnung (relaxed, acquire, release, acq_rel oder seq_cst) neben dem Opcode macht den Zugriff atomar und legt fest, wie er gegenüber anderen Threads geordnet ist; ein gewöhnlicher Zugriff zeigt keine.",
-      "es": "Un orden de memoria (relaxed, acquire, release, acq_rel o seq_cst) junto al opcode hace atómico el acceso e indica cómo se ordena respecto a otros hilos; un acceso normal no muestra ninguno.",
-      "it": "Un ordinamento di memoria (relaxed, acquire, release, acq_rel o seq_cst) accanto all'opcode rende atomico l'accesso e indica come è ordinato rispetto agli altri thread; un accesso normale non ne mostra nessuno.",
-      "ru": "Порядок доступа к памяти (relaxed, acquire, release, acq_rel или seq_cst) рядом с опкодом делает обращение атомарным и определяет его упорядоченность относительно других потоков; у обычного обращения порядка нет.",
-      "ar": "ترتيب الذاكرة (relaxed أو acquire أو release أو acq_rel أو seq_cst) بجانب رمز العملية يجعل الوصول ذريًّا ويحدد ترتيبه بالنسبة إلى الخيوط الأخرى؛ أما الوصول العادي فلا يُظهر ترتيبًا."
+      "en": "A memory ordering (relaxed, acquire, release, acq_rel or seq_cst), which the instruction inspector shows next to the opcode, makes the access atomic and says how it is ordered against other threads; an ordinary access shows none.",
+      "zh-CN": "指令检视器显示在操作码旁边的内存序（relaxed、acquire、release、acq_rel 或 seq_cst）表示这次访问是原子的，并说明它相对于其他线程的排序方式；普通访问不显示内存序。",
+      "zh-TW": "指令檢視器顯示在運算碼旁邊的記憶體序（relaxed、acquire、release、acq_rel 或 seq_cst）表示這次存取是原子的，並說明它相對於其他執行緒的排序方式；普通存取不顯示記憶體序。",
+      "ja": "命令インスペクターがオペコードの横に表示するメモリオーダー（relaxed、acquire、release、acq_rel、seq_cst）は、そのアクセスがアトミックであることと、他のスレッドに対する順序づけを表します。通常のアクセスには表示されません。",
+      "ko": "명령어 인스펙터가 오피코드 옆에 표시하는 메모리 순서(relaxed, acquire, release, acq_rel, seq_cst)는 그 접근이 원자적임을 나타내며 다른 스레드에 대한 순서를 알려 줍니다. 일반 접근에는 표시되지 않습니다.",
+      "fr": "Un ordre mémoire (relaxed, acquire, release, acq_rel ou seq_cst), que l'inspecteur d'instruction affiche à côté de l'opcode, rend l'accès atomique et indique comment il est ordonné par rapport aux autres threads ; un accès ordinaire n'en affiche aucun.",
+      "de": "Eine Speicherordnung (relaxed, acquire, release, acq_rel oder seq_cst), die der Befehlsinspektor neben dem Opcode zeigt, macht den Zugriff atomar und legt fest, wie er gegenüber anderen Threads geordnet ist; ein gewöhnlicher Zugriff zeigt keine.",
+      "es": "Un orden de memoria (relaxed, acquire, release, acq_rel o seq_cst), que el inspector de instrucciones muestra junto al opcode, hace atómico el acceso e indica cómo se ordena respecto a otros hilos; un acceso normal no muestra ninguno.",
+      "it": "Un ordinamento di memoria (relaxed, acquire, release, acq_rel o seq_cst), che l'ispettore di istruzioni mostra accanto all'opcode, rende atomico l'accesso e indica come è ordinato rispetto agli altri thread; un accesso normale non ne mostra nessuno.",
+      "ru": "Порядок доступа к памяти (relaxed, acquire, release, acq_rel или seq_cst), который инспектор инструкции показывает рядом с опкодом, делает обращение атомарным и определяет его упорядоченность относительно других потоков; у обычного обращения порядка нет.",
+      "ar": "ترتيب الذاكرة (relaxed أو acquire أو release أو acq_rel أو seq_cst) الذي يعرضه فاحص التعليمة بجانب رمز العملية يجعل الوصول ذريًّا ويحدد ترتيبه بالنسبة إلى الخيوط الأخرى؛ أما الوصول العادي فلا يُظهر ترتيبًا."
     },
     "shift_wide": {
       "en": "A count equal to or larger than the width of the first input gives 0.",
@@ -1559,7 +1572,7 @@
       "ar": "بفضل المتمم الثنائي تكون بتات النتيجة نفسها للمعاملات بإشارة وبدون إشارة."
     },
     "sizes_same": {
-      "en": "The inputs normally have the size of the output; the operation never converts sizes, INT_ZEXT, INT_SEXT and SUBBYTES do that explicitly.",
+      "en": "The inputs normally have the size of the output. The operation never converts sizes: INT_ZEXT, INT_SEXT and SUBBYTES do that explicitly.",
       "zh-CN": "输入的大小通常与输出相同；操作本身不转换大小，转换由 INT_ZEXT、INT_SEXT 和 SUBBYTES 显式完成。",
       "zh-TW": "輸入的大小通常與輸出相同；操作本身不轉換大小，轉換由 INT_ZEXT、INT_SEXT 和 SUBBYTES 顯式完成。",
       "ja": "入力のサイズは通常、出力と同じです。演算自体はサイズを変換せず、INT_ZEXT、INT_SEXT、SUBBYTES が明示的に行います。",
@@ -1583,6 +1596,19 @@
       "it": "Il prestito senza segno di a - b è INT_LESS a b; l'overflow con segno di a - b è INT_SBOR.",
       "ru": "Беззнаковый заём при a - b — это INT_LESS a b; знаковое переполнение при a - b — это INT_SBOR.",
       "ar": "الاستلاف بدون إشارة في a - b هو INT_LESS a b؛ والفيض بإشارة في a - b هو INT_SBOR."
+    },
+    "unemitted": {
+      "en": "No lifter emits it today.",
+      "zh-CN": "目前没有 lifter 会生成它。",
+      "zh-TW": "目前沒有 lifter 會生成它。",
+      "ja": "現在、これを出力する lifter はありません。",
+      "ko": "현재 이를 내보내는 lifter는 없습니다.",
+      "fr": "Aucun lifter ne l'émet aujourd'hui.",
+      "de": "Derzeit gibt kein Lifter sie aus.",
+      "es": "Hoy ningún lifter la emite.",
+      "it": "Oggi nessun lifter la emette.",
+      "ru": "Сейчас ни один lifter её не создаёт.",
+      "ar": "لا يصدرها أي lifter حاليًا."
     },
     "wrap": {
       "en": "A carry out of the top bit is dropped, so the value wraps around modulo 2^bits of the output; the IR has no overflow trap.",
@@ -1629,17 +1655,17 @@
           "ar": "LowIR هو ما ينتجه lifter من تعليمات الآلة: تتحول كل تعليمة إلى عملية بسيطة واحدة أو أكثر على السجلات والمتغيرات المؤقتة والذاكرة، بالترتيب الذي ينفذه المعالج. وتُكتب الآثار الجانبية، مثل الأعلام، كعمليات عادية."
         },
         {
-          "en": "Every operand has a size in bytes: INT_ADD eax:4 = ecx:4 edx:4 adds two 4-byte values. Print the operations of a function with neverd lift --dump-low, or look at the LowIR table of the instruction inspector in the GUI.",
-          "zh-CN": "每个操作数都有以字节为单位的大小：INT_ADD eax:4 = ecx:4 edx:4 表示把两个 4 字节的值相加。可以用 neverd lift --dump-low 打印一个函数的操作，也可以在 GUI 的指令检视器里查看 LowIR 表。",
-          "zh-TW": "每個運算元都有以位元組為單位的大小：INT_ADD eax:4 = ecx:4 edx:4 表示把兩個 4 位元組的值相加。可以用 neverd lift --dump-low 列印一個函式的操作，也可以在 GUI 的指令檢視器裡檢視 LowIR 表。",
-          "ja": "すべてのオペランドにはバイト単位のサイズがあります。INT_ADD eax:4 = ecx:4 edx:4 は 2 つの 4 バイト値を足します。関数の操作は neverd lift --dump-low で表示できます。GUI の命令インスペクターの LowIR 表でも確認できます。",
-          "ko": "모든 피연산자에는 바이트 단위 크기가 있습니다. INT_ADD eax:4 = ecx:4 edx:4는 두 개의 4바이트 값을 더합니다. 함수의 연산은 neverd lift --dump-low로 출력하거나, GUI의 명령어 인스펙터에 있는 LowIR 표에서 볼 수 있습니다.",
-          "fr": "Chaque opérande a une taille en octets : INT_ADD eax:4 = ecx:4 edx:4 additionne deux valeurs de 4 octets. Affichez les opérations d'une fonction avec neverd lift --dump-low, ou consultez le tableau LowIR de l'inspecteur d'instruction dans la GUI.",
-          "de": "Jeder Operand hat eine Größe in Byte: INT_ADD eax:4 = ecx:4 edx:4 addiert zwei 4-Byte-Werte. Die Operationen einer Funktion gibt neverd lift --dump-low aus; alternativ zeigt die LowIR-Tabelle des Befehlsinspektors in der GUI sie an.",
-          "es": "Cada operando tiene un tamaño en bytes: INT_ADD eax:4 = ecx:4 edx:4 suma dos valores de 4 bytes. Las operaciones de una función se imprimen con neverd lift --dump-low, o se ven en la tabla LowIR del inspector de instrucciones de la GUI.",
-          "it": "Ogni operando ha una dimensione in byte: INT_ADD eax:4 = ecx:4 edx:4 somma due valori da 4 byte. Le operazioni di una funzione si stampano con neverd lift --dump-low, oppure si vedono nella tabella LowIR dell'ispettore di istruzioni della GUI.",
-          "ru": "У каждого операнда есть размер в байтах: INT_ADD eax:4 = ecx:4 edx:4 складывает два 4-байтовых значения. Операции функции выводит neverd lift --dump-low; их можно также увидеть в таблице LowIR инспектора инструкции в GUI.",
-          "ar": "لكل معامل حجم بالبايت: INT_ADD eax:4 = ecx:4 edx:4 تجمع قيمتين حجم كل منهما 4 بايت. يمكن طباعة عمليات دالة بالأمر neverd lift --dump-low، أو رؤيتها في جدول LowIR في فاحص التعليمة داخل GUI."
+          "en": "Every operand has a size in bytes: INT_ADD eax:4 = ecx:4 edx:4 adds two 4-byte values. Print the operations of a function with neverd lift --dump-low, open the whole function in the LowIR window, or look at the LowIR table of the instruction inspector in the GUI.",
+          "zh-CN": "每个操作数都有以字节为单位的大小：INT_ADD eax:4 = ecx:4 edx:4 表示把两个 4 字节的值相加。可以用 neverd lift --dump-low 打印一个函数的操作，在 LowIR 窗口里查看整个函数，也可以在 GUI 的指令检视器里查看 LowIR 表。",
+          "zh-TW": "每個運算元都有以位元組為單位的大小：INT_ADD eax:4 = ecx:4 edx:4 表示把兩個 4 位元組的值相加。可以用 neverd lift --dump-low 列印一個函式的操作，在 LowIR 視窗裡檢視整個函式，也可以在 GUI 的指令檢視器裡檢視 LowIR 表。",
+          "ja": "すべてのオペランドにはバイト単位のサイズがあります。INT_ADD eax:4 = ecx:4 edx:4 は 2 つの 4 バイト値を足します。関数の操作は neverd lift --dump-low で表示できます。関数全体は LowIR ウィンドウで、1 つの命令の操作は GUI の命令インスペクターの LowIR 表で確認できます。",
+          "ko": "모든 피연산자에는 바이트 단위 크기가 있습니다. INT_ADD eax:4 = ecx:4 edx:4는 두 개의 4바이트 값을 더합니다. 함수의 연산은 neverd lift --dump-low로 출력하거나, LowIR 창에서 함수 전체를 열어 보거나, GUI의 명령어 인스펙터에 있는 LowIR 표에서 볼 수 있습니다.",
+          "fr": "Chaque opérande a une taille en octets : INT_ADD eax:4 = ecx:4 edx:4 additionne deux valeurs de 4 octets. Affichez les opérations d'une fonction avec neverd lift --dump-low, ouvrez toute la fonction dans la fenêtre LowIR, ou consultez le tableau LowIR de l'inspecteur d'instruction dans la GUI.",
+          "de": "Jeder Operand hat eine Größe in Byte: INT_ADD eax:4 = ecx:4 edx:4 addiert zwei 4-Byte-Werte. Die Operationen einer Funktion gibt neverd lift --dump-low aus; die ganze Funktion zeigt das LowIR-Fenster, und die Operationen eines einzelnen Befehls zeigt die LowIR-Tabelle des Befehlsinspektors in der GUI.",
+          "es": "Cada operando tiene un tamaño en bytes: INT_ADD eax:4 = ecx:4 edx:4 suma dos valores de 4 bytes. Las operaciones de una función se imprimen con neverd lift --dump-low; la función entera se abre en la ventana LowIR, y las de una instrucción se ven en la tabla LowIR del inspector de instrucciones de la GUI.",
+          "it": "Ogni operando ha una dimensione in byte: INT_ADD eax:4 = ecx:4 edx:4 somma due valori da 4 byte. Le operazioni di una funzione si stampano con neverd lift --dump-low; l'intera funzione si apre nella finestra LowIR e quelle di una singola istruzione si vedono nella tabella LowIR dell'ispettore di istruzioni della GUI.",
+          "ru": "У каждого операнда есть размер в байтах: INT_ADD eax:4 = ecx:4 edx:4 складывает два 4-байтовых значения. Операции функции выводит neverd lift --dump-low; всю функцию можно открыть в окне LowIR, а операции одной команды — увидеть в таблице LowIR инспектора инструкции в GUI.",
+          "ar": "لكل معامل حجم بالبايت: INT_ADD eax:4 = ecx:4 edx:4 تجمع قيمتين حجم كل منهما 4 بايت. يمكن طباعة عمليات دالة بالأمر neverd lift --dump-low، أو فتح الدالة كاملةً في نافذة LowIR، أو رؤية عمليات تعليمة واحدة في جدول LowIR في فاحص التعليمة داخل GUI."
         },
         {
           "en": "The analysis then rebuilds this into MedIR, which has basic blocks, SSA register versions and recovered call arguments.",
@@ -1763,6 +1789,54 @@
             "ru": "В столбце вывода операции, ничего не записывающей (запись, переход, возврат), это просто заполнитель.",
             "ar": "في عمود المُخرَج لعملية لا تكتب شيئًا (تخزين أو قفز أو عودة) يكون مجرد عنصر نائب."
           }
+        },
+        {
+          "term": "ZF.9",
+          "text": {
+            "en": "A flag is a variable like any other and has versions too: CF, PF, AF, ZF, SF and OF on x86; N, Z, C and V on AArch64. Comparisons and operations such as INT_CARRY and INT_SOVF write them.",
+            "zh-CN": "标志和其他变量一样，也有版本：x86 上是 CF、PF、AF、ZF、SF 和 OF，AArch64 上是 N、Z、C 和 V。比较操作以及 INT_CARRY、INT_SOVF 之类的操作会写入它们。",
+            "zh-TW": "旗標和其他變數一樣，也有版本：x86 上是 CF、PF、AF、ZF、SF 和 OF，AArch64 上是 N、Z、C 和 V。比較操作以及 INT_CARRY、INT_SOVF 之類的操作會寫入它們。",
+            "ja": "フラグも他の変数と同じようにバージョンを持ちます。x86 では CF、PF、AF、ZF、SF、OF、AArch64 では N、Z、C、V です。比較操作や、INT_CARRY、INT_SOVF のような操作がこれらに書き込みます。",
+            "ko": "플래그도 다른 변수와 마찬가지로 버전이 있습니다. x86에서는 CF, PF, AF, ZF, SF, OF이고 AArch64에서는 N, Z, C, V입니다. 비교 연산과 INT_CARRY, INT_SOVF 같은 연산이 이 값을 씁니다.",
+            "fr": "Un indicateur est une variable comme les autres et a lui aussi des versions : CF, PF, AF, ZF, SF et OF sur x86 ; N, Z, C et V sur AArch64. Les comparaisons et des opérations comme INT_CARRY et INT_SOVF les écrivent.",
+            "de": "Ein Flag ist eine Variable wie jede andere und hat ebenfalls Versionen: CF, PF, AF, ZF, SF und OF auf x86; N, Z, C und V auf AArch64. Vergleiche und Operationen wie INT_CARRY und INT_SOVF schreiben sie.",
+            "es": "Un indicador es una variable como cualquier otra y también tiene versiones: CF, PF, AF, ZF, SF y OF en x86; N, Z, C y V en AArch64. Las comparaciones y operaciones como INT_CARRY e INT_SOVF los escriben.",
+            "it": "Un flag è una variabile come le altre e ha anch'esso delle versioni: CF, PF, AF, ZF, SF e OF su x86; N, Z, C e V su AArch64. Li scrivono i confronti e operazioni come INT_CARRY e INT_SOVF.",
+            "ru": "Флаг — такая же переменная, как и другие, и у него тоже есть версии: CF, PF, AF, ZF, SF и OF на x86; N, Z, C и V на AArch64. Их записывают сравнения и такие операции, как INT_CARRY и INT_SOVF.",
+            "ar": "العلَم متغير مثل أي متغير آخر وله إصدارات أيضًا: CF وPF وAF وZF وSF وOF في x86، وN وZ وC وV في AArch64. تكتبها عمليات المقارنة وعمليات مثل INT_CARRY وINT_SOVF."
+          }
+        },
+        {
+          "term": "; prologue save",
+          "text": {
+            "en": "A note after a STORE that only saves a register the function must preserve (such as the pushes at the start of a function) or a scratch value nothing reads back. The decompiled source leaves that store out.",
+            "zh-CN": "附在 STORE 后面的注释，表示这次存储只是保存函数必须保留的寄存器（例如函数开头的 push），或者保存一个之后不会再被读回的暂存值。反编译出的源码会省略这次存储。",
+            "zh-TW": "附在 STORE 後面的註解，表示這次儲存只是保存函式必須保留的暫存器（例如函式開頭的 push），或是保存一個之後不會再被讀回的暫存值。反編譯出的原始碼會省略這次儲存。",
+            "ja": "STORE の後ろに付く注記です。関数が保持しなければならないレジスタを保存するだけのストア（関数の先頭にある push など）か、後から誰も読み戻さない作業用の値を書くだけのストアであることを示します。逆コンパイルされたソースではこのストアは省かれます。",
+            "ko": "STORE 뒤에 붙는 주석으로, 함수가 보존해야 하는 레지스터를 저장할 뿐인 저장(함수 시작 부분의 push 등)이거나 아무도 다시 읽지 않는 임시 값을 저장한다는 뜻입니다. 디컴파일된 소스에서는 이 저장이 생략됩니다.",
+            "fr": "Une remarque après un STORE qui ne fait que sauvegarder un registre que la fonction doit préserver (comme les push au début d'une fonction) ou une valeur temporaire que personne ne relit. Le code source décompilé omet cette écriture.",
+            "de": "Ein Hinweis hinter einem STORE, der nur ein Register sichert, das die Funktion erhalten muss (etwa die Pushes am Anfang einer Funktion), oder einen Zwischenwert, den niemand zurückliest. Der dekompilierte Quelltext lässt dieses Speichern weg.",
+            "es": "Una nota tras un STORE que solo guarda un registro que la función debe preservar (como los push del comienzo de una función) o un valor temporal que nadie vuelve a leer. El código fuente descompilado omite ese almacenamiento.",
+            "it": "Una nota dopo uno STORE che salva soltanto un registro che la funzione deve preservare (come i push all'inizio di una funzione) o un valore temporaneo che nessuno rilegge. Il codice sorgente decompilato omette quella scrittura.",
+            "ru": "Пометка после STORE, который лишь запоминает регистр, подлежащий восстановлению перед возвратом (например, push в начале функции), либо временное значение, которое никто не читает обратно. В декомпилированном исходном коде эта запись пропускается.",
+            "ar": "ملاحظة تأتي بعد STORE لا يفعل سوى حفظ سجل يجب على الدالة الحفاظ عليه (مثل عمليات push في بداية الدالة) أو قيمة مؤقتة لا يقرؤها أحد لاحقًا. لا يتضمن الكود المصدري الناتج عن فك الترجمة هذا التخزين."
+          }
+        },
+        {
+          "term": "; return address",
+          "text": {
+            "en": "A note after a LOAD that reads the function's own return address, the one the call pushed; C spells it __builtin_return_address(0).",
+            "zh-CN": "附在 LOAD 后面的注释，表示它读取的是本函数自己的返回地址，也就是调用指令压入的那个；C 里写作 __builtin_return_address(0)。",
+            "zh-TW": "附在 LOAD 後面的註解，表示它讀取的是本函式自己的返回位址，也就是呼叫指令推入的那個；C 裡寫作 __builtin_return_address(0)。",
+            "ja": "LOAD の後ろに付く注記で、その関数自身の戻りアドレス（呼び出し命令が積んだもの）を読むことを示します。C では __builtin_return_address(0) と書きます。",
+            "ko": "LOAD 뒤에 붙는 주석으로, 호출이 푸시한 이 함수 자신의 반환 주소를 읽는다는 뜻입니다. C에서는 __builtin_return_address(0)으로 씁니다.",
+            "fr": "Une remarque après un LOAD qui lit l'adresse de retour de la fonction elle-même, celle que l'appel a empilée ; en C, on l'écrit __builtin_return_address(0).",
+            "de": "Ein Hinweis hinter einem LOAD, der die eigene Rücksprungadresse der Funktion liest, also die, die der Aufruf abgelegt hat; in C schreibt man sie __builtin_return_address(0).",
+            "es": "Una nota tras un LOAD que lee la dirección de retorno de la propia función, la que apiló la llamada; en C se escribe __builtin_return_address(0).",
+            "it": "Una nota dopo un LOAD che legge l'indirizzo di ritorno della funzione stessa, quello che la chiamata ha impilato; in C si scrive __builtin_return_address(0).",
+            "ru": "Пометка после LOAD, который читает адрес возврата самой функции — тот, что положил вызов; в C он записывается как __builtin_return_address(0).",
+            "ar": "ملاحظة تأتي بعد LOAD يقرأ عنوان العودة الخاص بالدالة نفسها، أي العنوان الذي دفعه الاستدعاء؛ ويُكتب في C هكذا: __builtin_return_address(0)."
+          }
         }
       ],
       "see": ["lowir", "PHI", "CALL", "operands"]
@@ -1843,6 +1917,22 @@
             "it": "Una costante: il valore 0x8, su 8 byte.",
             "ru": "Константа: значение 0x8 в 8 байтах.",
             "ar": "ثابت: القيمة 0x8 في 8 بايت."
+          }
+        },
+        {
+          "term": "(0:32:8)",
+          "text": {
+            "en": "LowIR window: (space:offset:size), all in decimal. Space 0 is a register, 1 a temporary and 2 a constant, whose offset is its value. An arrow after the opcode introduces the output and the inputs follow; an operation that writes nothing has no arrow. INT_SUB -> (0:32:8) (0:32:8) (2:8:8) is RSP = RSP - 8 on x86-64.",
+            "zh-CN": "LowIR 窗口：(space:offset:size)，全部用十进制。space 为 0 表示寄存器，1 表示临时变量，2 表示常量，常量的 offset 就是它的值。操作码后面的箭头引出输出，其后是输入；不写任何内容的操作没有箭头。INT_SUB -> (0:32:8) (0:32:8) (2:8:8) 在 x86-64 上就是 RSP = RSP - 8。",
+            "zh-TW": "LowIR 視窗：(space:offset:size)，全部用十進位。space 為 0 表示暫存器，1 表示臨時變數，2 表示常數，常數的 offset 就是它的值。運算碼後面的箭頭引出輸出，其後是輸入；不寫任何內容的操作沒有箭頭。INT_SUB -> (0:32:8) (0:32:8) (2:8:8) 在 x86-64 上就是 RSP = RSP - 8。",
+            "ja": "LowIR ウィンドウ：(space:offset:size)。すべて 10 進数です。space が 0 ならレジスタ、1 なら一時変数、2 なら定数で、定数の offset はその値そのものです。オペコードの後ろの矢印は出力の始まりで、その後に入力が続きます。何も書き込まない操作には矢印がありません。INT_SUB -> (0:32:8) (0:32:8) (2:8:8) は x86-64 では RSP = RSP - 8 です。",
+            "ko": "LowIR 창: (space:offset:size), 모두 10진수입니다. space가 0이면 레지스터, 1이면 임시 변수, 2이면 상수이며, 상수의 offset은 그 값입니다. 오피코드 뒤의 화살표는 출력을 시작하고 그 뒤에 입력이 이어집니다. 아무것도 쓰지 않는 연산에는 화살표가 없습니다. INT_SUB -> (0:32:8) (0:32:8) (2:8:8)은 x86-64에서 RSP = RSP - 8입니다.",
+            "fr": "Fenêtre LowIR : (space:offset:size), tout en décimal. space vaut 0 pour un registre, 1 pour un temporaire et 2 pour une constante, dont l'offset est la valeur. Une flèche après l'opcode introduit la sortie, puis viennent les entrées ; une opération qui n'écrit rien n'a pas de flèche. INT_SUB -> (0:32:8) (0:32:8) (2:8:8) est RSP = RSP - 8 sur x86-64.",
+            "de": "LowIR-Fenster: (space:offset:size), alles dezimal. space ist 0 für ein Register, 1 für eine temporäre Variable und 2 für eine Konstante, deren offset ihr Wert ist. Ein Pfeil hinter dem Opcode leitet die Ausgabe ein, danach folgen die Eingaben; eine Operation, die nichts schreibt, hat keinen Pfeil. INT_SUB -> (0:32:8) (0:32:8) (2:8:8) ist auf x86-64 RSP = RSP - 8.",
+            "es": "Ventana LowIR: (space:offset:size), todo en decimal. space vale 0 para un registro, 1 para un temporal y 2 para una constante, cuyo offset es su valor. Una flecha tras el opcode introduce la salida y después van las entradas; una operación que no escribe nada no lleva flecha. INT_SUB -> (0:32:8) (0:32:8) (2:8:8) es RSP = RSP - 8 en x86-64.",
+            "it": "Finestra LowIR: (space:offset:size), tutto in decimale. space vale 0 per un registro, 1 per un temporaneo e 2 per una costante, il cui offset è il suo valore. Una freccia dopo l'opcode introduce l'uscita, poi seguono gli ingressi; un'operazione che non scrive nulla non ha la freccia. INT_SUB -> (0:32:8) (0:32:8) (2:8:8) è RSP = RSP - 8 su x86-64.",
+            "ru": "Окно LowIR: (space:offset:size), всё в десятичной записи. space равен 0 для регистра, 1 для временной переменной и 2 для константы, у которой offset — это её значение. Стрелка после опкода вводит выход, затем идут входы; у операции, ничего не записывающей, стрелки нет. INT_SUB -> (0:32:8) (0:32:8) (2:8:8) на x86-64 означает RSP = RSP - 8.",
+            "ar": "نافذة LowIR: (space:offset:size)، وكلها بالنظام العشري. تكون space مساوية 0 للسجل، و1 للمتغير المؤقت، و2 للثابت الذي يكون offset الخاص به هو قيمته. يقدّم السهم بعد رمز العملية المُخرَج وتليه المُدخَلات؛ والعملية التي لا تكتب شيئًا لا سهم فيها. INT_SUB -> (0:32:8) (0:32:8) (2:8:8) تعني RSP = RSP - 8 في x86-64."
           }
         },
         {
@@ -2022,21 +2112,21 @@
         {
           "term": "fs / gs",
           "text": {
-            "en": "x86 only: a tag after the opcode that makes the address relative to the base of that segment, which is how thread-local data is usually reached.",
-            "zh-CN": "仅 x86：操作码后面的标记，表示地址相对于该段的基址，线程局部数据通常就是这样访问的。",
-            "zh-TW": "僅 x86：運算碼後面的標記，表示位址相對於該段的基址，執行緒區域資料通常就是這樣存取的。",
-            "ja": "x86 のみ。オペコードの後ろに付くタグで、アドレスがそのセグメントのベースからの相対になります。スレッドローカルデータは通常この方法で参照されます。",
-            "ko": "x86에만 있음: 오피코드 뒤에 붙는 태그로, 주소가 해당 세그먼트의 베이스에 상대적임을 뜻합니다. 스레드 로컬 데이터는 보통 이렇게 접근합니다.",
-            "fr": "x86 seulement : une étiquette après l'opcode qui rend l'adresse relative à la base de ce segment, ce qui est la façon habituelle d'atteindre les données locales au thread.",
-            "de": "Nur x86: ein Tag hinter dem Opcode, das die Adresse relativ zur Basis dieses Segments macht; so wird üblicherweise auf threadlokale Daten zugegriffen.",
-            "es": "Solo en x86: una etiqueta tras el opcode que hace la dirección relativa a la base de ese segmento, que es la forma habitual de acceder a los datos locales del hilo.",
-            "it": "Solo su x86: un'etichetta dopo l'opcode che rende l'indirizzo relativo alla base di quel segmento, che è il modo abituale per raggiungere i dati locali al thread.",
-            "ru": "Только x86: метка после опкода, делающая адрес относительным базы этого сегмента; так обычно обращаются к данным потока (thread-local).",
-            "ar": "في x86 فقط: وسم بعد رمز العملية يجعل العنوان نسبيًا إلى قاعدة ذلك المقطع، وهي الطريقة المعتادة للوصول إلى البيانات المحلية للخيط."
+            "en": "x86 only: a tag the instruction inspector shows after the opcode; it makes the address relative to the base of that segment, which is how thread-local data is usually reached.",
+            "zh-CN": "仅 x86：指令检视器显示在操作码后面的标记，表示地址相对于该段的基址，线程局部数据通常就是这样访问的。",
+            "zh-TW": "僅 x86：指令檢視器顯示在運算碼後面的標記，表示位址相對於該段的基址，執行緒區域資料通常就是這樣存取的。",
+            "ja": "x86 のみ。命令インスペクターがオペコードの後ろに表示するタグで、アドレスがそのセグメントのベースからの相対になります。スレッドローカルデータは通常この方法で参照されます。",
+            "ko": "x86에만 있음: 명령어 인스펙터가 오피코드 뒤에 표시하는 태그로, 주소가 해당 세그먼트의 베이스에 상대적임을 뜻합니다. 스레드 로컬 데이터는 보통 이렇게 접근합니다.",
+            "fr": "x86 seulement : une étiquette que l'inspecteur d'instruction affiche après l'opcode et qui rend l'adresse relative à la base de ce segment, ce qui est la façon habituelle d'atteindre les données locales au thread.",
+            "de": "Nur x86: ein Tag, das der Befehlsinspektor hinter dem Opcode zeigt und das die Adresse relativ zur Basis dieses Segments macht; so wird üblicherweise auf threadlokale Daten zugegriffen.",
+            "es": "Solo en x86: una etiqueta que el inspector de instrucciones muestra tras el opcode y que hace la dirección relativa a la base de ese segmento, que es la forma habitual de acceder a los datos locales del hilo.",
+            "it": "Solo su x86: un'etichetta che l'ispettore di istruzioni mostra dopo l'opcode e che rende l'indirizzo relativo alla base di quel segmento, che è il modo abituale per raggiungere i dati locali al thread.",
+            "ru": "Только x86: метка, которую инспектор инструкции показывает после опкода и которая делает адрес относительным базы этого сегмента; так обычно обращаются к данным потока (thread-local).",
+            "ar": "في x86 فقط: وسم يعرضه فاحص التعليمة بعد رمز العملية ويجعل العنوان نسبيًا إلى قاعدة ذلك المقطع، وهي الطريقة المعتادة للوصول إلى البيانات المحلية للخيط."
           }
         }
       ],
-      "see": ["LOAD", "STORE", "ATOMIC_XCHG", "ATOMIC_ADD", "ATOMIC_CMPXCHG"]
+      "see": ["LOAD", "STORE", "ATOMIC_XCHG", "ATOMIC_ADD", "ATOMIC_CMPXCHG", "INTRINSIC"]
     }
   }
 }
