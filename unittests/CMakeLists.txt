@@ -407,6 +407,14 @@ if(TARGET neverd_shared)
     NEVERD_MOBILE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/scripts/tests/fixtures/mobile")
   set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/ObjCRuntimeTestProperties.cmake")
+  if(Python3_EXECUTABLE)
+    add_test(NAME NeverDExportedDisasmCLI
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/exported_disasm_cli_test.py"
+        --neverd $<TARGET_FILE:neverd>)
+    set_tests_properties(NeverDExportedDisasmCLI PROPERTIES
+      TIMEOUT 60 LABELS "NeverDExportedDisasmCLI")
+  endif()
   if(Python3_EXECUTABLE AND NEVERD_TEST_CLANG_EXECUTABLE)
     add_test(NAME NeverDCalleeSourceCLI
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/callee_source_cli_test.py"
