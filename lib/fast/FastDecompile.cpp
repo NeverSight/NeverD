@@ -1776,6 +1776,9 @@ struct NativeFunctionIndex {
 
   ExecutableCodeOwnerIndex Owners;
   libc::NoReturnTargetIndex NoReturn;
+  ReadOnlyBytesIndex Fixups;
+  std::vector<va_t> RelocatedAt;
+  std::vector<va_t> RelativeAt;
   std::vector<va_t> Listed;
   llvm::DenseMap<va_t, std::string> Names;
 };
@@ -1783,7 +1786,12 @@ struct NativeFunctionIndex {
 NativeFunctionIndex::NativeFunctionIndex(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions)
-    : Owners(Image), NoReturn(Image) {
+    : Owners(Image), NoReturn(Image), Fixups(Image),
+      // Mach-O reads use the loader's immutable fixups directly.
+      RelocatedAt(Image.Format == BinaryFormat::MachO || Image.IsRelocatable
+                      ? std::vector<va_t>()
+                      : relocatedAddresses(Image)),
+      RelativeAt(relativeAddresses(Image)) {
   // The functions in address order, one for each entry.
   std::vector<size_t> Order(Functions.size());
   for (size_t I = 0; I < Order.size(); ++I)
@@ -1999,7 +2007,7 @@ llvm::Error run(const BinaryImage &Image,
   const auto &Listed = Prepared->Listed;
   const auto &Owners = Prepared->Owners;
   const auto &NoReturn = Prepared->NoReturn;
-  const ReadOnlyBytesIndex Fixups(Image);
+  const auto &Fixups = Prepared->Fixups;
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
     if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
@@ -2065,10 +2073,10 @@ llvm::Error run(const BinaryImage &Image,
   if (Registers.SharedModuleAddress)
     Names.SharedModule = Registers.SharedModuleAddress(Image);
   Names.ReadsOwnTables = !supportsImmutableImageReads(Image);
-  Names.RelocatedAt = relocatedAddresses(Image);
+  Names.RelocatedAt = Prepared->RelocatedAt;
   // A jump table of addresses in an ELF image is read by what the loader
   // does to each entry.
-  Names.RelativeAt = relativeAddresses(Image);
+  Names.RelativeAt = Prepared->RelativeAt;
   // What the C library declares for the imports. A stub that is not one of
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);

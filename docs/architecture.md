@@ -15991,12 +15991,13 @@ writes, and moves those past the frame-slot declarations it places above the
 body afterwards. For navigation every other instruction is placed on the
 line of the first statement made from an instruction at or after it in
 address order; that need not be a statement the instruction contributes to,
-so a viewer reads the list as where to go, not as what the line computes. The session keeps them for the `fast` representation of
-`neverd_ir_view_json` (`lib/sdk/capi/NeverDCAPIFast.cpp`, `FastView.h`),
-which pages one function's text as the other views page theirs, without
-preparing the function: the first page of any function reads every listed
-function in one run. The texts read the image and the listed entries with
-their names alone. The session reads them again where those change, as
+so a viewer uses the list for navigation. The session keeps the text and
+addresses for the `fast` representation of `neverd_ir_view_json`
+(`lib/sdk/capi/NeverDCAPIFast.cpp`, `FastView.h`). A native page can read the
+requested function with its bounded dependencies when that gives the same
+output as the whole listing. Successive pages share the function inventory
+and immutable fixup indexes. A request that needs more evidence can use the
+whole listing. The session rebuilds the view when its inputs change, as
 `Session::imageChanged()` says of a load, a debug file, an edit of the
 segments or a byte patch, and as a comparison of the entries and names says
 where the function list's revision moves; a selection of another function
