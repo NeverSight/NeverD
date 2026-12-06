@@ -311,19 +311,65 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {{"state", NdType::makePtr(NdType::makeNamedRecord(
                                      "sleep_stack_data"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::BootModeInit) {
+    Hint.ReturnType = U32;
+  } else if (ABI == AArch64LinuxRoutineABI::SmcccQuirk) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"a0", Word},
+        {"a1", Word},
+        {"a2", Word},
+        {"a3", Word},
+        {"a4", Word},
+        {"a5", Word},
+        {"a6", Word},
+        {"a7", Word},
+        {"res", NdType::makePtr(NdType::makeNamedRecord("arm_smccc_res"))},
+        {"quirk", NdType::makePtr(NdType::makeNamedRecord("arm_smccc_quirk"))}};
   } else if (ABI == AArch64LinuxRoutineABI::NotifySegfault) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"addr", Word}};
-  } else if (ABI == AArch64LinuxRoutineABI::KVMGuestEntry) {
+  } else if (ABI == AArch64LinuxRoutineABI::NotifyResume) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"regs", NdType::makePtr(NdType::makeNamedRecord("pt_regs"))},
+        {"thread_flags", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::LogicalCPUMap) {
     Hint.ReturnType = Word;
+    Hint.Parameters = {{"cpu", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::FeatureRegister) {
+    Hint.ReturnType = Word;
+    Hint.Parameters = {{"id", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::SpectreBHBLoops) {
+    Hint.ReturnType = NdType::makeInt(1, false);
+    Hint.Parameters = {{"scope", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::SCMIReadHeader) {
+    Hint.ReturnType = U32;
+    Hint.Parameters = {
+        {"shmem", NdType::makePtr(NdType::makeNamedRecord("scmi_shared_mem"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::CFISlowPath ||
+             ABI == AArch64LinuxRoutineABI::CFISlowPathDiagnostic) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"type_id", Word}, {"target", NdType::makePtr()}};
+    if (ABI == AArch64LinuxRoutineABI::CFISlowPathDiagnostic)
+      Hint.Parameters.push_back({"diag", NdType::makePtr()});
+  } else if (ABI == AArch64LinuxRoutineABI::KVMGuestEntry ||
+             ABI == AArch64LinuxRoutineABI::KVMLoadFPSIMD ||
+             ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::KVMGuestEntry ? Word
+                      : ABI == AArch64LinuxRoutineABI::KVMLoadFPSIMD
+                          ? NdType::makeInt(1, false)
+                          : NdType::makeVoid();
     Hint.Parameters = {
         {"vcpu", NdType::makePtr(NdType::makeNamedRecord("kvm_vcpu"))}};
   } else if (ABI == AArch64LinuxRoutineABI::EFIRuntimeWrapper) {
     // Its physical entry takes the EFI argument registers, including the
     // variadic suffix. Keep ordinary variadic call analysis for that suffix.
     return std::nullopt;
-  } else if (ABI == AArch64LinuxRoutineABI::ForkContinuation ||
+  } else if (ABI == AArch64LinuxRoutineABI::TailBranchContinuation ||
              ABI == AArch64LinuxRoutineABI::MachineContinuation ||
+             ABI == AArch64LinuxRoutineABI::UserReturnWork ||
+             ABI == AArch64LinuxRoutineABI::ExceptionTrampoline ||
              ABI == AArch64LinuxRoutineABI::VoidFunction) {
     Hint.ReturnType = NdType::makeVoid();
   } else if (ABI == AArch64LinuxRoutineABI::FPSIMDContext ||

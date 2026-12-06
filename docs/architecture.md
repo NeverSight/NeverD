@@ -26269,8 +26269,23 @@ entries include the EFI runtime wrapper, fork, boot and exception
 continuations. Their physical bodies retain the original register views,
 stack transitions and outgoing edges. In a linked physical context, ADRP and
 external transfers use ELF relocations to `__neverd_aarch64_page_<va>`
-and `__neverd_aarch64_code_<va>`. A standalone link resolves these labels
-to the original image pages and code destinations.
+and `__neverd_aarch64_code_<va>`. ADR and loads from external literal
+slots use `__neverd_aarch64_addr_<va>`. The tail branch of a boot
+continuation bounds its instructions before any following literal pool.
+A standalone link resolves these labels to the original mapped destinations.
+
+The Linux slow return label is authenticated by its entry from
+`ret_to_user` and its rejoin at `finish_ret_to_user`. Its call uses the
+physical SP and x19, and the post-call reload updates x19 for the shared
+exit. An unlabelled Linux exception body can take the same physical path
+when its complete decoded coverage ends at ERET. Gaps after terminal
+instructions stay outside the replay, and calls across a gap link to
+their original targets. Linux alternative sites inside the retained
+runs move with their instructions. The boot-mode initializer returns through ERET
+using the caller's link as ELR and publishes w0 to that caller. Both
+no-return proofs preserve that edge. The Linux SMC and HVC wrappers
+retain the four normal results and publish the post-call x6 to the
+Qualcomm quirk record.
 
 For a Linux physical body, the loader reads the intersecting alternatives
 records, including the ones that only change data or system registers. Both

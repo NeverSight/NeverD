@@ -2145,9 +2145,10 @@ localRegisterEffect(const BinaryImage &Img, CallRegisterBodyView F,
     if (ABI != Kernel->RoutineABIs.end() &&
         (ABI->second == AArch64LinuxRoutineABI::TaskContextSwitch ||
          ABI->second == AArch64LinuxRoutineABI::SuspendEnter ||
+         ABI->second == AArch64LinuxRoutineABI::BootModeInit ||
          ABI->second == AArch64LinuxRoutineABI::KVMGuestEntry)) {
-      // These calls can resume through a saved continuation. The current
-      // body's RET cannot prove its caller's register values or result.
+      // These calls can resume through a saved continuation or ERET. The
+      // ordinary return paths cannot prove the caller's register values.
       Effect.Unknown = true;
       Effect.BodyUnknown = true;
       Effect.UnknownObservers = true;

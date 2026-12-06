@@ -73,19 +73,36 @@ enum class AArch64LinuxRoutineABI {
   TaskContextSwitch,
   SuspendEnter,
   SuspendRegisters,
-  ForkContinuation,
+  TailBranchContinuation,
   MachineContinuation,
+  UserReturnWork,
+  ExceptionTrampoline,
+  BootModeInit,
+  SmcccQuirk,
   KVMGuestEntry,
+  KVMLoadFPSIMD,
+  KVMSkipInstruction32,
   EFIRuntimeWrapper,
   VoidFunction,
   NotifySegfault,
+  NotifyResume,
+  LogicalCPUMap,
+  FeatureRegister,
+  SpectreBHBLoops,
+  SCMIReadHeader,
+  CFISlowPath,
+  CFISlowPathDiagnostic,
   UserAccessOverride,
   EnableSpectreV4
 };
 
 constexpr bool aarch64LinuxHasPhysicalEntry(AArch64LinuxRoutineABI ABI) {
-  return ABI == AArch64LinuxRoutineABI::ForkContinuation ||
+  return ABI == AArch64LinuxRoutineABI::TailBranchContinuation ||
          ABI == AArch64LinuxRoutineABI::MachineContinuation ||
+         ABI == AArch64LinuxRoutineABI::UserReturnWork ||
+         ABI == AArch64LinuxRoutineABI::ExceptionTrampoline ||
+         ABI == AArch64LinuxRoutineABI::BootModeInit ||
+         ABI == AArch64LinuxRoutineABI::SmcccQuirk ||
          ABI == AArch64LinuxRoutineABI::KVMGuestEntry ||
          ABI == AArch64LinuxRoutineABI::EFIRuntimeWrapper;
 }
@@ -126,6 +143,10 @@ struct AArch64LinuxKernelMetadata {
 };
 
 bool isAArch64LinuxKernelImage(const BinaryImage &Image);
+
+/// Linux boot-mode initialization returns through ERET to the link supplied
+/// by BL. Its w0 result is available at the original caller's continuation.
+bool aarch64LinuxExceptionReturnToCaller(const BinaryImage &Image, va_t Entry);
 
 /// Read linked ELF alternatives or the embedded symbols in a flat Linux Image.
 /// ImageBytes starts at the boot header for raw and EFI Image inputs.

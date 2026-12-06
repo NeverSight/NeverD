@@ -1377,8 +1377,8 @@ private:
       // Use the shared proof, which includes exceptional edges and missing
       // handlers.
       if (F.Paths.empty())
-        F.NeverReturns =
-            S.Func->DoesNotReturn || hasProvenNoReturnExit(*S.Func, Img.Arch);
+        F.NeverReturns = S.Func->DoesNotReturn ||
+                         hasProvenNoReturnExit(*S.Func, Img.Arch, &Img);
       // Asked only where it decides an answer: of a function without
       // stack results in an image whose compiled code follows the stack ABI.
       if (const auto &Go = Img.ExceptionMetadata.GoModule;

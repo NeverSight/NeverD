@@ -17,6 +17,7 @@
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
@@ -82,7 +83,8 @@ void InternalNoReturnIndex::trimMemoizedProofs(size_t MaxAnswers) {
 bool InternalNoReturnIndex::neverReturns(va_t Target, unsigned Depth) const {
   if (const auto Stated = Img.userNoReturnAt(Target))
     return *Stated;
-  if (Depth >= limits::kMaxNoReturnProofDepth ||
+  if (aarch64LinuxExceptionReturnToCaller(Img, Target) ||
+      Depth >= limits::kMaxNoReturnProofDepth ||
       !Img.hasExecutableCodeOwnerAt(Target))
     return false;
   const auto Key = std::make_pair(Target, Depth);
@@ -123,8 +125,9 @@ bool InternalNoReturnIndex::mayNeverReturn(va_t Target) const {
   // the proof: it still holds those returns, but no path reaches them, as
   // where its compiler did not know its callee never returns (DMD's
   // druntime `_d_arraybounds_indexp` keeps its epilogue after the raiser).
-  return nothingReturns(Target) ||
-         returnsFollowNoReturnCalls(Target, limits::kMaxNoReturnProofDepth);
+  return !aarch64LinuxExceptionReturnToCaller(Img, Target) &&
+         (nothingReturns(Target) ||
+          returnsFollowNoReturnCalls(Target, limits::kMaxNoReturnProofDepth));
 }
 
 va_t InternalNoReturnIndex::screenedEnd(va_t Target) const {

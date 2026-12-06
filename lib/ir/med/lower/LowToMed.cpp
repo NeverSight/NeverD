@@ -1053,6 +1053,7 @@ MedFunc LowToMedConverter::convertFunction(
   bool MIPSReturnsQualified = !QualifyMIPSReturns;
   bool MayTransferQ = false, HasPhysicalSVE = false;
   bool CopiesAArch64ContextSP = false, HasAArch64SystemRegister = false;
+  bool HasAArch64ExceptionReturn = false;
   bool TransfersAArch64PlatformRegister = false;
   bool HasMIPSScalarValues = false;
   bool HasMIPSAccumulatorTransport = false;
@@ -1169,6 +1170,7 @@ MedFunc LowToMedConverter::convertFunction(
             !aarch64ExceptionReturnShapeIsValid(Id, Op.NumInputs,
                                                 Op.Output.Size))
           throw LowToMedConversionError(kAArch64ExceptionReturnMalformed);
+        HasAArch64ExceptionReturn |= Id == Intrinsic::Eret;
         if (const char *Reason = x86NonlocalControlTransferReason(Id))
           throw LowToMedConversionError(Reason);
         if (isX86BoundedLeafPending(Id))
@@ -2336,7 +2338,8 @@ MedFunc LowToMedConverter::convertFunction(
             aarch64LinuxHasPhysicalEntry(ABI->second))
           PhysicalEntryABI = ABI->second;
       }
-      if (GeneralBank || SystemContext || PhysicalEntryABI)
+      if (GeneralBank || SystemContext || PhysicalEntryABI ||
+          (HasAArch64ExceptionReturn && Image->AArch64LinuxKernel))
         Func.AArch64SVEContextRestore =
             recoverAArch64GeneralRegisterContext(Low, *Image, PhysicalEntryABI);
     }
