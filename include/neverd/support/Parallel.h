@@ -13,7 +13,6 @@
 #define NEVERD_SUPPORT_PARALLEL_H
 
 #include "neverd/Limits.h"
-#include "neverd/support/StackSizeMain.h"
 
 #include <algorithm>
 #include <atomic>

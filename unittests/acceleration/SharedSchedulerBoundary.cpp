@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/support/Parallel.h"
+#include "neverd/support/StackSizeMain.h"
 
 extern "C"
 #if defined(_WIN32) && defined(NEVERD_TEST_SHARED_BOUNDARY)

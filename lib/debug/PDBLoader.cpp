@@ -66,6 +66,7 @@
 // Parallel.h includes the Windows SDK for worker stacks. Its IMAGE_SYM_*
 // macros must not precede LLVM's COFF declarations and inline definitions.
 #include "neverd/support/Parallel.h"
+#include "neverd/support/StackSizeMain.h"
 
 #include <algorithm>
 #include <atomic>

@@ -12,6 +12,8 @@
 
 #include "neverd/support/Parallel.h"
 
+#include "neverd/support/StackSizeMain.h"
+
 #if NEVERD_USE_TBB
 #include "oneapi/tbb/global_control.h"
 #include "oneapi/tbb/task_arena.h"

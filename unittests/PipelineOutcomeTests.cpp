@@ -34,6 +34,7 @@
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/Parallel.h"
+#include "neverd/support/StackSizeMain.h"
 
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
