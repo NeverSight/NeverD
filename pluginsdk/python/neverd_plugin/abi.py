@@ -2686,6 +2686,18 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_instruction_help_json",
+    "const char *",
+    ["neverd_session_t", "const char *", "const char *", "const char *"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_instruction_help_list_json",
+    "const char *",
+    ["neverd_session_t", "const char *", "const char *"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_translate_error_code_name",
     "const char *",
     ["neverd_translate_error_code_t"],
