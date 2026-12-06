@@ -1739,6 +1739,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   convertIndirectTailCalls(Func);
   dispatchUnprovedBranchesByValue(Img, Func);
   closeRegistrationCxxContinuations(Img, Dec, Func);
+  closeAnalysisCxxContinuations(Img, Dec, Func);
 
   std::set<va_t> ReachableInsnAddrs;
   for (const LowBlock &Block : Func.Blocks)

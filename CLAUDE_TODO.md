@@ -255,16 +255,27 @@ typed call argument printed.
   changed `cxx_eh_probe` x86 builds, placeholders 389 to 282 (incoming
   registers 240 to 115; each catch's own stack pointer is an honest unknown
   now). Left:
-  - The code a catch resumes at is not lifted in the analysis view: the
-    native route enters it through `CxxContinuationEntries`, which the
-    deferred proof never fills, and nothing branches there, so the blocks
-    at the addresses the catches return (`mov eax, 0x4012BB; ret`) do not
-    exist: `cxx_eh_probe`'s continuation that resets the try level,
-    destroys the object at [ebp-0x14] and returns [ebp-0x28] is missing
-    from the output. The constants a catch block returns name them; they
-    resume on the frame's saved stack ([ebp-0x10]). A catch's own stack
-    pointer is unknown in this view too (SEH handlers print on the frame's
-    post-prologue stack through `RestoredStacks`).
+  - Catch continuations are rooted in the analysis view now
+    (`closeAnalysisCxxContinuations`): catch returns printed as `return`
+    of an address 70 to 10 on the corpus list. Left:
+    - clang-cl's x86 C++ frames (the 10 left) are not direct MSVC frames;
+      their catches keep `return <address>;`.
+    - A catch's own stack pointer is unknown in this view, so a nested
+      catch's return restores the saved slot with an unknown value (one
+      placeholder per nested catch return, +13 on the list).
+    - Returning through the image's `__security_check_cookie` gives
+      `return sub_4015E1(...)` where `__report_gsfailure` has no name
+      (vs2019 static CRT): the check is not void because its failure jump
+      is not known not to return. 3 of these are new continuations; xcpt4
+      /O2 `sub_401530` had one before. The failure target of a checked
+      cookie check (`getCheckedX86CookieCheckSuccessPath`) is the
+      `report_gsfailure` the no-return names list.
+    - Untested guards: a return at a depth other than the catch's entry, a
+      `ret imm16`, a continuation at a catch handler or outside the
+      function's owned code, the parent writing the saved slot twice
+      (`SavesOnce`), a catch reaching the parent's code, two catches
+      reading one return differently, and the withdrawal of roots a later
+      round no longer reads.
   - Unwind actions printed alone (`lea ecx,[ebp-N]; jmp dtor`, 48
     placeholders) read the parent's frame through an EBP nothing sets.
   - Untested guard: the no-predecessor check in `isCxxCatchEntry`.

@@ -492,6 +492,13 @@ struct RegistrationStateAnalysis {
   bool RegistrationLifetimeComplete = false;
   bool CxxContinuationsComplete = true;
   std::vector<RegistrationCxxContinuation> CxxContinuations;
+  /// What the catches of a direct MSVC C++ frame return to the runtime in the
+  /// decompile view, which has none of the native proofs (LowFunc's
+  /// AnalysisOnly): each continuation a catch's own code returns in EAX, and
+  /// the stack the runtime resumes it on, as CxxContinuations records them.
+  /// They say what to print; they grant nothing to a native reconstruction,
+  /// which reads CxxContinuations alone.  Sorted by (Address, OpSeq).
+  std::vector<RegistrationCxxContinuation> AnalysisCxxContinuations;
   bool SEHInvocationExitsComplete = true;
   /// Direct parent exits do not expose a stale CRT unwind guard to another
   /// call or faulting access. Logical source-state analysis can remain complete
@@ -579,16 +586,12 @@ struct RegistrationStateAnalysis {
 
   const RegistrationCxxContinuation *cxxContinuation(va_t Address,
                                                      int Seq) const {
-    const auto Key = std::make_pair(Address, Seq);
-    auto It = std::lower_bound(CxxContinuations.begin(), CxxContinuations.end(),
-                               Key, [](const auto &Resume, auto Identity) {
-                                 return std::make_pair(Resume.Address,
-                                                       Resume.OpSeq) < Identity;
-                               });
-    return It != CxxContinuations.end() &&
-                   std::make_pair(It->Address, It->OpSeq) == Key
-               ? &*It
-               : nullptr;
+    return findContinuation(CxxContinuations, Address, Seq);
+  }
+
+  const RegistrationCxxContinuation *analysisCxxContinuation(va_t Address,
+                                                             int Seq) const {
+    return findContinuation(AnalysisCxxContinuations, Address, Seq);
   }
 
   const RegistrationCookieCheck *cookieCheck(va_t Address, int Seq) const {
@@ -614,6 +617,21 @@ struct RegistrationStateAnalysis {
         });
     return It != IncomingFrameAccesses.end() &&
                    std::make_pair(It->Address, It->OpSeq) == Key
+               ? &*It
+               : nullptr;
+  }
+
+private:
+  static const RegistrationCxxContinuation *
+  findContinuation(const std::vector<RegistrationCxxContinuation> &Resumes,
+                   va_t Address, int Seq) {
+    const auto Key = std::make_pair(Address, Seq);
+    auto It = std::lower_bound(Resumes.begin(), Resumes.end(), Key,
+                               [](const auto &Resume, auto Identity) {
+                                 return std::make_pair(Resume.Address,
+                                                       Resume.OpSeq) < Identity;
+                               });
+    return It != Resumes.end() && std::make_pair(It->Address, It->OpSeq) == Key
                ? &*It
                : nullptr;
   }

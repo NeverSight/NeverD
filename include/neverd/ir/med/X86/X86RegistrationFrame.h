@@ -45,6 +45,12 @@ cxxRegistrationFrameCoordinate(const MedFunc &Function);
 /// `__finally` body, not out of the function.
 bool isRegistrationDisplayRuntimeReturn(const MedFunc &Func, va_t Address);
 
+/// The continuation the C++ catch return \p Op of \p Func transfers to, as a
+/// native proof records it or, in the decompile view, as the catch's own code
+/// names it; null when \p Op returns from no catch.
+const RegistrationCxxContinuation *registrationCatchReturn(const MedFunc &Func,
+                                                           const MedOp &Op);
+
 /// Coordinate of a source-frame runtime definition. Callback ESP is a
 /// separate invocation's stack and deliberately has no parent coordinate.
 std::optional<RegistrationFrameCoordinate>

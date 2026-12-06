@@ -21,11 +21,10 @@ bool MedToHighConverter::lowerX86RegistrationCatchReturn(
       !Med.ExceptionMetadata->Registration ||
       !Med.ExceptionMetadata->Registration->cxxRuntimeFrameOffset() ||
       !Med.ExceptionMetadata->Cxx || !Med.RegistrationStates ||
-      !Med.RegistrationStates->CxxContinuationsComplete ||
       CurOp.NumInputs != 1 || CurOp.Inputs[0].Size != 4 || CurOp.OriginSeq < 0)
     return false;
-  const auto *Resume =
-      Med.RegistrationStates->cxxContinuation(CurOp.Addr, CurOp.OriginSeq);
+  const auto &States = *Med.RegistrationStates;
+  const auto *Resume = registrationCatchReturn(Med, CurOp);
   if (!Resume || Resume->EndAddress != CurBlock.EndAddr ||
       (Resume->SavedCallbackVA
            ? Resume->SavedStackOffset > 0
@@ -55,7 +54,11 @@ bool MedToHighConverter::lowerX86RegistrationCatchReturn(
   auto Slot = x86RegistrationFrameAddress(
       *Frame, *Med.ExceptionMetadata->Registration->RegistrationOffset - 4);
   auto Saved = x86RegistrationFrameAddress(*Frame, Resume->SavedStackOffset);
-  if (Resume->SavedCallbackVA) {
+  if (Resume->SavedCallbackVA && !States.CxxContinuationsComplete) {
+    // The decompile view has no binding of a catch's own stack pointer: the
+    // runtime puts back a value it does not know.
+    Saved = HighExpr::makeUndef(4);
+  } else if (Resume->SavedCallbackVA) {
     MedVar SP;
     SP.Kind = MedVar::Reg;
     SP.TheArch = Arch::X86;

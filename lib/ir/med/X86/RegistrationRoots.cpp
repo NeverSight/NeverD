@@ -83,11 +83,17 @@ RegistrationRoots::RegistrationRoots(const LowFunc &Low, Arch Architecture,
           RestoredStacks.emplace(
               Root,
               std::make_pair(va_t(0), *State->Display->StackFromEntry + 4));
-  if (!(Direct || Realigned) || !HasCxxFrame || !State ||
-      !State->CxxContinuationsComplete ||
-      State->CxxContinuations.size() > limits::kMaxRegistrationEHRecords)
+  if (!(Direct || Realigned) || !HasCxxFrame || !State)
     return;
-  for (const auto &Resume : State->CxxContinuations) {
+  // The decompile view reads a direct frame's continuations from its catches'
+  // own code; they resume where the runtime puts them as proved ones do.
+  const auto *Resumes =
+      State->CxxContinuationsComplete ? &State->CxxContinuations
+      : Low.AnalysisOnly && Direct    ? &State->AnalysisCxxContinuations
+                                      : nullptr;
+  if (!Resumes || Resumes->size() > limits::kMaxRegistrationEHRecords)
+    return;
+  for (const auto &Resume : *Resumes) {
     const bool Valid =
         EH.ownsCode(Resume.TargetVA) &&
         (Resume.SavedCallbackVA ? EH.ownsCode(Resume.SavedCallbackVA) &&

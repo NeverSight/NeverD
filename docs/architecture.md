@@ -23033,6 +23033,23 @@ frame that holds a buffer stores the guard value in its allocation below that
 slot (`mov [ebp-0x14], eax`) before saving registers, and pushes the same value
 as its EH guard after them (`push eax`); that order proves the layout too.
 
+The decompile view reads such a frame's catch returns from the catches' own
+code (`CFGBuilder::closeAnalysisCxxContinuations`). A catch returns in EAX the
+address the runtime resumes the function at, `mov eax, imm32; ret` at the depth
+the runtime called the catch at, and the runtime resumes it with the frame's EBP
+and the stack pointer the slot at [ebp-0x10] holds. For a try whose own code,
+its levels but for the catches of the tries inside it, runs in the function,
+that is the prologue's save: an exception that leaves a catch for an outer one
+puts back the slot that catch found. For a try inside a catch it is the catch's
+own save where it starts. Each continuation becomes a CFG root with that stack
+(`RegistrationStateAnalysis::AnalysisCxxContinuations`, which grants nothing to
+a native reconstruction), each catch return lowers to the slot's restore and a
+jump (`registrationCatchReturn`), and a jump to a block holding only a catch
+return keeps the jump rather than folding into a `return` of its constant
+(`inlineGotoReturns`). Before, each catch printed `return 0x4012BB;` and the
+code after it, which destroys the try's objects and returns what the catch
+stored, was missing.
+
 Within this display-frame pass, a finally body with one block uses its extent
 directly; multiple block extents form a sorted, merged union for call-target
 lookup. Half-open endpoints, gaps and overlapping
