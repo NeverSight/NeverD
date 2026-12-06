@@ -7,6 +7,7 @@
 #include "RegistrationStateSolver.h"
 
 #include "neverd/Limits.h"
+#include "neverd/lift/X86/X86Regs.h"
 
 #include "llvm/ADT/STLExtras.h"
 
@@ -111,6 +112,20 @@ bool RegistrationStateSolver::realignedMemoryIsDisjoint(
     return int64_t(*Address.Offset) + Width <= AlignedTop;
   }
   return true;
+}
+
+bool RegistrationStateSolver::realignedEntryCellIsAllocated(
+    const Domain &State, int32_t EntryOffset) const {
+  if (!Chain.RealignedFrame)
+    return false;
+  const auto &SP =
+      State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride];
+  if (SP.EntryOffset)
+    return EntryOffset >= *SP.EntryOffset;
+  // The aligned allocation lies below the alignment padding and the saved
+  // registers, so a stack pointer inside it leaves every entry cell live.
+  const auto Aligned = parentStackOffset(State);
+  return Aligned && realignedMemoryIsDisjoint(FrameValue::frame(*Aligned), 0);
 }
 
 } // namespace neverd::registration_state

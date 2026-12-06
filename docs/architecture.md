@@ -11232,8 +11232,10 @@ rechecks handler and table identity, and independently proves each exact
 private or direct runtime throw. Ordinary leaves additionally require closed
 integer effects with no nested calls. Fixed-frame cleanup relays may call
 scalar leaves with declared ECX extents only after fresh code and effects
-match their contracts. Every unwind origin must independently prove these
-objects allocated, initialized where read, and disjoint from administration.
+match their contracts. A realigned relay must also match the parent's aligned
+base and saved entry-EBP cell. Every unwind origin must independently prove
+these objects allocated, initialized where read, and disjoint from
+administration.
 An ordinary scalar object leaf, including a direct catch-copy destructor,
 must independently match fresh effects and bind its own frame object. Its
 presence outside the unwind map neither grants nor withdraws that authority.
@@ -11241,8 +11243,8 @@ presence outside the unwind map neither grants nor withdraws that authority.
 closed effects with the exact ThrowInfo object bounds. Private helpers and
 direct CRT throws consume that same proof only after establishing initialized,
 pointer-free exception storage. Scalar destructor leaves may retain bindings;
-initializers, copy constructors, general object graphs, exception specifications
-and realigned frames do not acquire this proof.
+initializers, copy constructors, general object graphs and exception
+specifications do not acquire this proof.
 `RegistrationMemoryPermissions` owns the shared closed integer policy;
 mapped image accesses require permissions and exclude writes to any IAT slot.
 The state solver tracks this exceptional-path fact separately from ordinary
@@ -11252,6 +11254,15 @@ projection cannot supply the fact to its catch. Exact live
 exception-object accesses retain their distinct allocation authority. Catch
 entry preserves only already-live bindings; it never reloads initial image
 values or restores a binding lost on another predecessor.
+Such an access only ends inheritance on the parent path: bindings live since
+entry keep the ordinary-return rules, so the proof never withdraws what the
+parent holds without it. A binding carried into a catch, and from there into
+its continuation, exists only through the proof, and any unproved access or
+call there withdraws it. Closed parent frame accesses lie between the stack
+pointer and the saved EBP, with the caller PC readable, never arguments. A
+realigned frame also ends its aligned allocation at the aligned top, and its
+prologue and epilogue reach the saved registers, saved EBP and caller PC
+through entry EBP under the same bounds while ESP is not above them.
 C++ catch homes are seeded only from a matching checked thrown type and
 object width. Reference catches carry a separate runtime-object address domain;
 private frame spills preserve that identity without treating it as an image or

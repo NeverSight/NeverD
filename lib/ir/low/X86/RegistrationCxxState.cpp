@@ -136,8 +136,7 @@ void proveScalarCxxDispatch(
     return;
   const auto &EH = *Function.ExceptionMetadata;
   const auto &Cxx = *EH.Cxx;
-  if (EH.Registration->RealignedFrame || !Cxx.IsSynchronous || Cxx.IsNoExcept ||
-      Cxx.hasExceptionSpecification() ||
+  if (!Cxx.IsSynchronous || Cxx.IsNoExcept || Cxx.hasExceptionSpecification() ||
       !registration_abi::chargeCalleeWork(Work, Cxx.UnwindMap.size() + 1) ||
       !coff_loader::getCheckedX86CxxHandlerABI(Image, EH) ||
       !coff_loader::getCheckedX86CxxMetadataRanges(Image, EH) ||
@@ -157,7 +156,7 @@ void proveScalarCxxDispatch(
         *Cleanups, [&](const auto &C) { return C.ActionState == State; });
     const auto Relay =
         getCheckedX86RegistrationCleanupRelayABI(Image, Action.ActionVA, &Work);
-    if (Contract == Cleanups->end() || !Relay || Relay->RealignedParent ||
+    if (Contract == Cleanups->end() || !Relay ||
         Contract->RelayTarget != Relay->Target ||
         Contract->Calls.size() != Relay->Calls.size() ||
         !Relay->matchesParentFrame(*EH.Registration))
