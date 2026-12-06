@@ -24706,7 +24706,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastAArch64Tests.cpp",
-          "filter": "FastAArch64.ReadsItsCodeInELFImagesOnly",
+          "filter": "FastAArch64.ReadsTheSameEntryInLinkedImagesAndMappedCode",
           "platforms": [
             "darwin",
             "linux",
@@ -24871,7 +24871,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastRISCVTests.cpp",
-          "filter": "FastRISCV.ReadsItsCodeInELFImagesOnly",
+          "filter": "FastRISCV.AcceptsTheRegisterModelOfTheLoadedImage",
           "platforms": [
             "darwin",
             "linux",
@@ -25047,7 +25047,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastARMTests.cpp",
-          "filter": "FastARM.ReadsItsCodeInELFImagesOnly",
+          "filter": "FastARM.ReadsARMAndThumbInEachLinkedImageFormat",
           "platforms": [
             "darwin",
             "linux",
@@ -25124,7 +25124,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastMIPSTests.cpp",
-          "filter": "FastMIPS.ReadsItsCodeInELFImagesOnly",
+          "filter": "FastMIPS.AcceptsTheRegisterModelOfTheLoadedImage",
           "platforms": [
             "darwin",
             "linux",
@@ -25278,7 +25278,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastPowerPCTests.cpp",
-          "filter": "FastPowerPC.ReadsItsCodeInELFImagesOnly",
+          "filter": "FastPowerPC.AcceptsTheRegisterModelOfTheLoadedImage",
           "platforms": [
             "darwin",
             "linux",
@@ -25476,7 +25476,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
-          "filter": "FastX86.ReadsItsCodeInELFAndPEImagesOnly",
+          "filter": "FastX86.ReadsStackArgumentsInEachLinkedImageFormat",
           "platforms": [
             "darwin",
             "linux",
@@ -26428,7 +26428,14 @@
         "cli": [
           "neverd fast-decompile",
           "neverd fast-decompile --func",
-          "neverd fast-decompile --o"
+          "neverd fast-decompile --load-base",
+          "neverd fast-decompile --load-entry",
+          "neverd fast-decompile --load-offset",
+          "neverd fast-decompile --load-size",
+          "neverd fast-decompile --loader",
+          "neverd fast-decompile --o",
+          "neverd fast-decompile --platform",
+          "neverd fast-decompile --processor"
         ],
         "json": []
       }
