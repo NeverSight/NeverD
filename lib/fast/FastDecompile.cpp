@@ -193,6 +193,31 @@ struct Summary {
   bool ReturnsOnlyThroughItself = false;
 };
 
+/// The walks of the workers of one reading, handed from those of one pass
+/// to those of the next: a worker starts with the room the walks before it
+/// grew, instead of growing its operations again from nothing each pass. Only
+/// room is handed on; each walk starts empty.
+class WalkStorage {
+public:
+  ExploredFunction take() {
+    std::lock_guard<std::mutex> Hold(Lock);
+    if (Free.empty())
+      return ExploredFunction();
+    ExploredFunction Kept = std::move(Free.back());
+    Free.pop_back();
+    return Kept;
+  }
+  void give(ExploredFunction &&Function) {
+    Function.clear();
+    std::lock_guard<std::mutex> Hold(Lock);
+    Free.push_back(std::move(Function));
+  }
+
+private:
+  std::mutex Lock;
+  std::vector<ExploredFunction> Free;
+};
+
 /// What one worker thread holds: everything is reused from one function to
 /// the next.
 class Worker {
@@ -202,12 +227,14 @@ public:
          const libc::NoReturnTargetIndex &NoReturn,
          const ReadOnlyBytesIndex &Fixups, const RegisterModel &Registers,
          const ImageNames &Names, const llvm::DenseSet<va_t> &NeverReturns,
-         size_t *InstructionBudget = nullptr)
+         size_t *InstructionBudget = nullptr, WalkStorage *Storage = nullptr)
       : Image(Image), Reads(Fixups), Entries(Entries), Registers(Registers),
-        Names(Names), NeverReturns(NeverReturns),
+        Names(Names), NeverReturns(NeverReturns), Storage(Storage),
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values),
         Printer(Image, Registers, Values, Names) {
+    if (Storage)
+      Function = Storage->take();
     // A code address held as a value may carry the low bits a jump
     // through it clears.
     if (!Entries.empty())
@@ -241,6 +268,12 @@ public:
     Explorer.setUnfollowedRegisters(Registers.UnfollowedBegin,
                                     Registers.UnfollowedEnd);
   }
+  ~Worker() {
+    if (Storage)
+      Storage->give(std::move(Function));
+  }
+  Worker(const Worker &) = delete;
+  Worker &operator=(const Worker &) = delete;
 
   /// What was assumed for a function's computed jumps and found not to
   /// hold: register cells, and frame slots by their offset.
@@ -321,6 +354,7 @@ private:
   const RegisterModel &Registers;
   const ImageNames &Names;
   const llvm::DenseSet<va_t> &NeverReturns;
+  WalkStorage *Storage;
   FunctionExplorer Explorer;
   ExploredFunction Function;
   FunctionGraph Graph;
@@ -2096,6 +2130,7 @@ llvm::Error run(const BinaryImage &Image,
   const auto &Owners = Prepared->Owners;
   const auto &NoReturn = Prepared->NoReturn;
   const auto &Fixups = Prepared->Fixups;
+  WalkStorage Walks;
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
     if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
@@ -2351,7 +2386,7 @@ llvm::Error run(const BinaryImage &Image,
     Follow(*Only, true);
     llvm::DenseSet<va_t> NoInferredReturns;
     Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
-             NoInferredReturns, Budget);
+             NoInferredReturns, Budget, &Walks);
     const size_t Before = RemainingInstructions;
     for (size_t I = 0; I < Selected.size(); ++I) {
       auto &First = FirstSummaries.emplace_back();
@@ -2435,7 +2470,7 @@ llvm::Error run(const BinaryImage &Image,
           TodoWeight,
           [&](auto Claim, size_t Total) {
             Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
-                     NeverReturns, Budget);
+                     NeverReturns, Budget, &Walks);
             for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
               const size_t I = Todo[Slot];
               const bool Read = W.readSummary(Entries[I], Facts, Summaries[I]);
@@ -3336,7 +3371,7 @@ llvm::Error run(const BinaryImage &Image,
         TodoWeight,
         [&](auto Claim, size_t Total) {
           Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
-                   NeverReturns, Budget);
+                   NeverReturns, Budget, &Walks);
           size_t Left = 0;
           uint64_t Insns = 0, Ops = 0, Seen = 0;
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
