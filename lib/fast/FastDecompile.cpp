@@ -47,12 +47,12 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
-#include "llvm/ADT/StringMap.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -1791,9 +1791,36 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
 
 namespace neverd::fast {
 
+using DefinitionIndex = llvm::DenseMap<llvm::StringRef, va_t>;
+
+/// Match each spelling to its first listed entry. Export aliases only fill
+/// names the listing did not claim.
+static DefinitionIndex
+indexDefinitions(llvm::ArrayRef<va_t> Entries,
+                 const llvm::DenseMap<va_t, std::string> &Names,
+                 llvm::ArrayRef<Export> Exports) {
+  DefinitionIndex Definitions;
+  Definitions.reserve(Entries.size());
+  for (va_t Entry : Entries)
+    Definitions.try_emplace(Names.find(Entry)->second, Entry);
+  for (const Export &Exported : Exports)
+    if (!Exported.Name.empty() &&
+        std::binary_search(Entries.begin(), Entries.end(), Exported.Addr))
+      Definitions.try_emplace(Exported.Name, Exported.Addr);
+  return Definitions;
+}
+
 struct NativeFunctionIndex {
   NativeFunctionIndex(const BinaryImage &Image,
                       llvm::ArrayRef<std::pair<va_t, std::string>> Functions);
+
+  /// Bounded pages match import slots against the complete inventory.
+  const DefinitionIndex &definitions() const {
+    std::call_once(DefinitionsOnce, [&] {
+      Definitions = indexDefinitions(Listed, Names, Exports);
+    });
+    return Definitions;
+  }
 
   ExecutableCodeOwnerIndex Owners;
   libc::NoReturnTargetIndex NoReturn;
@@ -1802,6 +1829,12 @@ struct NativeFunctionIndex {
   std::vector<va_t> RelativeAt;
   std::vector<va_t> Listed;
   llvm::DenseMap<va_t, std::string> Names;
+
+private:
+  // Keys borrow the stable spellings of the inventory and its image.
+  llvm::ArrayRef<Export> Exports;
+  mutable std::once_flag DefinitionsOnce;
+  mutable DefinitionIndex Definitions;
 };
 
 NativeFunctionIndex::NativeFunctionIndex(
@@ -1812,7 +1845,7 @@ NativeFunctionIndex::NativeFunctionIndex(
       RelocatedAt(Image.Format == BinaryFormat::MachO || Image.IsRelocatable
                       ? std::vector<va_t>()
                       : relocatedAddresses(Image)),
-      RelativeAt(relativeAddresses(Image)) {
+      RelativeAt(relativeAddresses(Image)), Exports(Image.Exports) {
   // The functions in address order, one for each entry.
   std::vector<size_t> Order(Functions.size());
   for (size_t I = 0; I < Order.size(); ++I)
@@ -2162,20 +2195,17 @@ llvm::Error run(const BinaryImage &Image,
   // The functions of the image by name, with the further names they are
   // exported under: made when a stub is first matched with one.
   const llvm::ArrayRef<va_t> NamedEntries = Entries;
-  llvm::StringMap<va_t> ByName;
+  std::optional<DefinitionIndex> LocalDefinitions;
+  const DefinitionIndex *ByName = nullptr;
   const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<va_t> {
-    if (ByName.empty()) {
-      for (va_t Entry : NamedEntries)
-        ByName.try_emplace(Names.Functions.find(Entry)->second, Entry);
-      for (const Export &Exported : Image.Exports)
-        if (!Exported.Name.empty() &&
-            std::binary_search(NamedEntries.begin(), NamedEntries.end(),
-                               Exported.Addr))
-          ByName.try_emplace(Exported.Name, Exported.Addr);
-    }
-    const auto Own = ByName.find(Name);
-    return Own == ByName.end() ? std::nullopt
-                               : std::optional<va_t>(Own->second);
+    if (!ByName)
+      ByName = CalledFunctions
+                   ? &Prepared->definitions()
+                   : &LocalDefinitions.emplace(indexDefinitions(
+                         NamedEntries, Names.Functions, Image.Exports));
+    const auto Own = ByName->find(Name);
+    return Own == ByName->end() ? std::nullopt
+                                : std::optional<va_t>(Own->second);
   };
   // A stub that is not one of the functions written, of an import nothing
   // is known of that the image itself defines: the slot is filled with

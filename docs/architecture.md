@@ -15996,8 +15996,12 @@ addresses for the `fast` representation of `neverd_ir_view_json`
 (`lib/sdk/capi/NeverDCAPIFast.cpp`, `FastView.h`). A native page can read the
 requested function with its bounded dependencies when that gives the same
 output as the whole listing. Successive pages share the function inventory
-and immutable fixup indexes. A request that needs more evidence can use the
-whole listing. The session rebuilds the view when its inputs change, as
+and immutable fixup indexes. Import names are matched against the listed
+definitions through an index shared by these pages. Walking the dependency
+closure also supplies the initial function summaries. Inferred non-returning
+calls can still change the reachable paths and cause those callers to be
+read again. A request that needs more evidence can use the whole listing.
+The session rebuilds the view when its inputs change, as
 `Session::imageChanged()` says of a load, a debug file, an edit of the
 segments or a byte patch, and as a comparison of the entries and names says
 where the function list's revision moves; a selection of another function
