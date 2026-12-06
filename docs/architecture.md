@@ -26169,9 +26169,10 @@ at the call boundary. Scalar context arguments keep their recovered types.
 A partial physical transfer can use the same calling convention when the
 original leaf has complete instruction coverage and its branches stay within
 the checked body. This preserves a single load into Z8–Z15 across the return
-and keeps local PTRUE/PFALSE writes visible to physical consumers. A terminal
-predicate initializer or a V self-move also publishes its register at return. A relocation,
-an indirect exit or a call invalidates this leaf proof. An unresolved physical
+and keeps local PTRUE/PFALSE writes visible to physical consumers. An isolated
+fixed-width Q store reads its source through ordinary register recovery. A
+terminal predicate initializer or a V self-move also publishes its register at
+return. A relocation, an indirect exit or a call invalidates this leaf proof. An unresolved physical
 write to Z8–Z15 reports an ABI error before a compiler can restore D8–D15 over
 the new value.
 
