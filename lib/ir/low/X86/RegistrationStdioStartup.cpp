@@ -14,10 +14,10 @@
 #include "RegistrationCRTFrame.h"
 #include "RegistrationFrame.h"
 #include "RegistrationMemoryPermissions.h"
+#include "RegistrationProcessCode.h"
 #include "RegistrationSEHPrivateCall.h"
 
 #include "neverd/Limits.h"
-#include "neverd/decode/InstructionRelocations.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/RegistrationCRTControl.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -26,11 +26,12 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
+#include "neverd/loader/COFF/COFFSEH4Entry.h"
 #include "neverd/loader/COFF/PEProcessEntry.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ReadOnlyBytes.h"
-#include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/loader/RegistrationScopeGraph.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
 #include <deque>
@@ -65,6 +66,7 @@ struct StartupState {
   // Set only while following the direct call first reached from the PE entry.
   std::optional<int32_t> PrintStack;
   bool Formatted = false;
+  bool FrozenCookie = false;
   uint32_t PrintReturn = 0;
   uint32_t PrintFormat = 0;
   uint64_t PrintOptions = 0;
@@ -76,19 +78,21 @@ class StartupWalk {
   const BinaryImage &Image;
   const coff_loader::PE32ProcessEntryData &Entry;
   size_t &Work;
-  IndexedPE32CodeBytes Code;
+  RegistrationProcessCode Code;
   const StdioInvocation &Invocation;
   const std::optional<va_t> ReturningSlot;
   std::optional<uint32_t> ReturnAddress;
   bool SawReturn = false;
   bool CollectPrefix = false;
+  std::optional<StdioProcessStart> *Start = nullptr;
+  bool StartAgrees = true;
   bool FollowingReturns = false;
   std::optional<uint32_t> Wrapper;
   const ExceptionFunction *ParentEH = nullptr;
   va_t PersonalitySlot = InvalidVA;
+  std::set<uint32_t> CheckedScopeRows;
   std::optional<StartupStdioPrefix> Prefix;
   std::map<va_t, StartupStdioOccurrence> Calls;
-  Decoder Dec;
   std::optional<StartupStdioStorage> Result;
   struct Instruction {
     uint16_t Size;
@@ -204,6 +208,10 @@ class StartupWalk {
       Changed = true;
       Joined.CRTCell = nullptr;
     }
+    if (State.FrozenCookie && !Joined.FrozenCookie) {
+      Changed = true;
+      Joined.FrozenCookie = true;
+    }
     if (Joined.UnhandledFilter &&
         Joined.UnhandledFilter != State.UnhandledFilter) {
       Changed = true;
@@ -219,31 +227,14 @@ class StartupWalk {
       return nullptr;
     if (const auto It = Instructions.find(PC); It != Instructions.end())
       return &It->second;
-    const auto *Seg = Image.getSegmentFor(PC);
-    if (!Seg || !Seg->isExecutable() || PC - Seg->VA >= Seg->Data.size() ||
-        !charge(Image.Segments.size() + Image.Sections.size() + 1))
-      return nullptr;
-    const auto Span = llvm::ArrayRef(Seg->Data).drop_front(PC - Seg->VA);
     DecodedInsn Insn;
-    if (!Dec.decodeOne(Span.data(),
-                       std::min(Span.size(), x86::kMaxInstructionLen), PC,
-                       Insn) ||
-        !Insn.Raw || !Insn.Raw->detail || !Insn.Size ||
-        PC > UINT32_MAX - Insn.Size)
-      return nullptr;
-    const auto Relocs = instructionRelocations(Image, Insn);
-    std::vector<va_t> Fields;
-    for (const auto &Operand : Relocs.Addresses) {
-      if (Operand.Width != 4 || Operand.PCRelativeFromInstructionEnd ||
-          !isExactAddressProvenance(Operand.Provenance))
-        return nullptr;
-      Fields.push_back(Operand.FieldVA);
-    }
-    if (!Code.read(PC, Insn.Size, Fields, true))
+    const auto Relocs = Code.read(PC, Insn);
+    if (!Relocs)
       return nullptr;
     Instruction Next{Insn.Size, Insn.Id, {}};
     try {
-      Dec.liftToLow(Insn, Next.Ops, Relocs.Addresses, Relocs.Scalars);
+      Code.decoder().liftToLow(Insn, Next.Ops, Relocs->Addresses,
+                               Relocs->Scalars);
     } catch (const UnliftedInstruction &) {
       return nullptr;
     }
@@ -268,6 +259,83 @@ class StartupWalk {
         It->second = Bits;
       }
     return It->second;
+  }
+
+  // MSVC can implement a scalar filter entirely with MOVs and a near RET.
+  // At its independent entry only EBP identifies the suspended establisher.
+  // Read initialized scalar locals above the suspended call, and keep the
+  // filter's EAX and instruction temporaries separate from the parent.
+  std::optional<int32_t> scalarFilter(const StartupState &State, va_t Target,
+                                      int32_t SuspendedTop) {
+    FrameState Filter;
+    Filter.Registers[x86reg::RBP / x86reg::GeneralRegStride] =
+        FrameValue::frame(*State.ParentBP);
+    FrameTransfer Transfer(Filter, 0);
+    while (ParentEH->ownsCode(Target) && Target <= UINT32_MAX && charge(1)) {
+      const auto *Insn = instruction(uint32_t(Target));
+      if (!Insn || !ParentEH->ownsCode(Target + Insn->Size - 1))
+        return std::nullopt;
+      if (Insn->Id == X86_INS_RET) {
+        const auto &Value = Filter.Registers[AX];
+        if (registration_abi::checkedNearReturnStackPop(Image, Target) != 0 ||
+            !Value.Constant || Value != FrameValue::constant(*Value.Constant))
+          return std::nullopt;
+        return int32_t(*Value.Constant);
+      }
+      if (Insn->Id != X86_INS_MOV)
+        return std::nullopt;
+      Transfer.beginInstruction(Target);
+      for (const auto &Op : Insn->Ops) {
+        if (!charge(1) ||
+            (!Op.Output.isTemp() && Op.Output != NdVar::reg(x86reg::RAX, 4)) ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None)
+          return std::nullopt;
+        FrameValue Value = Transfer.evaluate(Op, false);
+        if (Op.Opcode == NdOp::LOAD) {
+          const auto Mem = lowMemoryOperands(Op);
+          if (!Mem.Complete || !Mem.Address || Mem.AccessSize != 4)
+            return std::nullopt;
+          const auto Address = Transfer.read(*Mem.Address);
+          if (!Address.Offset ||
+              Address != FrameValue::frame(*Address.Offset) ||
+              *Address.Offset < SuspendedTop ||
+              int64_t(*Address.Offset) + 4 > int64_t(*State.ParentBP) - 24)
+            return std::nullopt;
+          Value = State.Frame.load(*Address.Offset, 4);
+          if (!Value.Constant || Value != FrameValue::constant(*Value.Constant))
+            return std::nullopt;
+        } else if (!registration_abi::hasClosedRegistrationIntegerEffect(Op))
+          return std::nullopt;
+        Transfer.write(Op, Value);
+      }
+      Target += Insn->Size;
+    }
+    return std::nullopt;
+  }
+
+  std::optional<StartupFilterReturn>
+  localFilter(const StartupState &State, int32_t Level, int32_t SuspendedTop) {
+    const auto &Chain = *ParentEH->Registration;
+    while (Level >= 0 && size_t(Level) < Chain.Scopes.size() && charge(1)) {
+      if (!CheckedScopeRows.contains(Level)) {
+        if (!coff_loader::hasCheckedX86EH3ScopeRow(Image, *ParentEH, Level,
+                                                   Work))
+          return std::nullopt;
+        CheckedScopeRows.insert(Level);
+      }
+      const auto &Scope = Chain.Scopes[Level];
+      if (!Scope.IsFinally) {
+        const auto Disposition =
+            scalarFilter(State, Scope.FilterVA, SuspendedTop);
+        if (!Disposition)
+          return std::nullopt;
+        if (*Disposition)
+          return StartupFilterReturn{Scope.FilterVA, *Disposition};
+      }
+      Level = Scope.EnclosingLevel;
+    }
+    return std::nullopt;
   }
 
   std::optional<uint32_t> data(const StartupState &State, uint32_t At,
@@ -314,6 +382,96 @@ class StartupWalk {
       Current.Format.push_back(char(*Byte));
     }
     return std::nullopt;
+  }
+
+  va_t cookieVA() const {
+    if (!Image.DynInfo.SecurityCookieRVA || Image.Base > UINT32_MAX - 3 ||
+        Image.DynInfo.SecurityCookieRVA > UINT32_MAX - 3 - Image.Base)
+      return 0;
+    return Image.Base + Image.DynInfo.SecurityCookieRVA;
+  }
+  bool writesFrozenCookie(const StartupState &State, va_t VA,
+                          unsigned Size) const {
+    return State.FrozenCookie && VA < cookieVA() + 4 && cookieVA() < VA + Size;
+  }
+  bool prologueCookie(const StartupState &State, va_t PC, va_t VA) const {
+    if (!Start || VA != cookieVA() || State.Returns.empty() ||
+        State.Returns.back() < 5)
+      return false;
+    const auto *EH =
+        Image.ExceptionMetadata.findFunction(State.Returns.back() - 5);
+    if (!EH || EH->Personality != ExceptionPersonality::ExceptHandler4)
+      return false;
+    const auto Prologue =
+        coff_loader::getCheckedX86SEH4PrologueCall(Image, *EH);
+    return Prologue && Prologue->CallVA + 5 == State.Returns.back() &&
+           Prologue->Helper.contains(PC) && Prologue->SecurityCookieVA == VA;
+  }
+
+  // The enclosing CRT filter reads EXCEPTION_POINTERS and passes the code
+  // and pointer to _seh_filter_exe. Selecting its outer handler abandons
+  // this application activation. A returning filter writes only its own LONG.
+  bool enclosingSearch(const StartupState &State) {
+    if (!State.ParentBP || *State.ParentBP < INT32_MIN + 16)
+      return false;
+    auto Previous = State.Frame.load(*State.ParentBP - 16, 4);
+    if (Previous == FrameValue::previousChain())
+      return true;
+    if (!Previous.Offset || Previous != FrameValue::frame(*Previous.Offset) ||
+        *Previous.Offset > INT32_MAX - 16 || State.Returns.empty() ||
+        State.Returns.back() < 5)
+      return false;
+    const auto *EH =
+        Image.ExceptionMetadata.findFunction(State.Returns.back() - 5);
+    if (!EH || EH->Personality != ExceptionPersonality::ExceptHandler4 ||
+        !EH->Registration || EH->Registration->Scopes.size() != 1 ||
+        !State.FrozenCookie ||
+        !coff_loader::hasCheckedX86SEHScopeTableStorage(Image, *EH, Work))
+      return false;
+    const auto Prologue =
+        coff_loader::getCheckedX86SEH4PrologueCall(Image, *EH);
+    const auto Runtime =
+        coff_loader::getCheckedX86EH4PersonalityABI(Image, EH->PersonalityVA);
+    const int32_t R = *Previous.Offset;
+    if (!Prologue || !Runtime || Runtime->SecurityCookieVA != cookieVA() ||
+        !coff_loader::hasCheckedX86CookieCheckSuccessPath(
+            Image, Runtime->CookieCheckVA) ||
+        Prologue->SecurityCookieVA != cookieVA() ||
+        State.Frame.load(R, 4) != FrameValue::previousChain() ||
+        State.Frame.load(R + 4, 4) !=
+            FrameValue::imageAddress(Prologue->HandlerVA) ||
+        State.Frame.load(R + 8, 4).cookieAddress() != Prologue->ScopeTableVA ||
+        State.Frame.load(R + 12, 4) != FrameValue::constant(0))
+      return false;
+    const auto &Row = EH->Registration->Scopes.front();
+    if (Row.EnclosingLevel != -2 || !Row.FilterVA ||
+        Row.FilterVA > UINT32_MAX - 20)
+      return false;
+    const auto Code = readImmutablePE32CodeBytes(Image, Row.FilterVA, 20, {});
+    static constexpr uint8_t Prefix[] = {0x8b, 0x4d, 0xec, 0x8b, 0x01,
+                                         0x8b, 0x00, 0x89, 0x45};
+    static constexpr uint8_t Call[] = {0x51, 0x50, 0xe8};
+    static constexpr uint8_t Return[] = {0x59, 0x59, 0xc3};
+    if (!Code ||
+        !std::equal(std::begin(Prefix), std::end(Prefix), Code->begin()) ||
+        !std::equal(std::begin(Call), std::end(Call), Code->begin() + 10) ||
+        !std::equal(std::begin(Return), std::end(Return), Code->begin() + 17))
+      return false;
+    const int32_t Local = int8_t((*Code)[9]);
+    // The helper allocates locals below the four-word EH4 header, then
+    // pushes callee saves and the live cookie.
+    if (Local < -16 - int64_t(Prologue->AllocationBytes) || Local + 4 > -24)
+      return false;
+    const va_t Target = uint32_t(Row.FilterVA + 17 +
+                                 int64_t(readLE<int32_t>(Code->data() + 13)));
+    auto Stub = readImmutablePE32CodeBytes(Image, Target, 6, {Target + 2});
+    if (!Stub || (*Stub)[0] != 0xff || (*Stub)[1] != 0x25)
+      return false;
+    const auto Slot = readLE<uint32_t>(Stub->data() + 2);
+    const auto *I = Image.findImportAt(Slot);
+    return I && !I->IsDelayImport && I->Name == "_seh_filter_exe" &&
+           coff_loader::isUCRTRuntimeProvider(I->Module) &&
+           isFileBackedPEImportSlot(Image, Slot);
   }
 
   bool memory(StartupState &State, FrameTransfer &Transfer, const LowOp &Op,
@@ -385,13 +543,18 @@ class StartupWalk {
       return false;
     const uint32_t At = *Address.ImageAddress;
     if (Mem.StoredValue) {
-      if (State.PrintStack || !isMappedWritablePE32DataRange(Image, At, Width))
+      if (State.PrintStack || writesFrozenCookie(State, At, Width) ||
+          !isMappedWritablePE32DataRange(Image, At, Width))
         return false;
       for (unsigned I = 0; I < Width; ++I)
         State.Data[At + I] =
             Stored.Constant
                 ? std::optional<uint8_t>(*Stored.Constant >> (8 * I))
                 : std::nullopt;
+    } else if (Width == 4 && prologueCookie(State, Op.Addr, At)) {
+      State.FrozenCookie = true;
+      Value = {};
+      Value.SecurityCookie = true;
     } else if (const auto Bits = data(State, At, Width))
       Value = FrameValue::constant(*Bits);
     else if (isMappedWritablePE32DataRange(Image, At, Width))
@@ -492,8 +655,14 @@ class StartupWalk {
       // A formatter fault can enter the installed SEH frame before either
       // wrapper returns. An active local filter can change application memory
       // and resume the formatter. Such a return needs that filter's effects.
-      if (parentLevel(State) != registrationOutsideTryLevel(false))
+      const auto Level = parentLevel(State);
+      if (!Level)
         return false;
+      if (*Level != registrationOutsideTryLevel(false)) {
+        const auto Search = localFilter(State, *Level, *State.PrintStack);
+        if (!Search || Search->Disposition >= 0)
+          return false;
+      }
       // Narrow ASCII literals have no conversions, destination arguments or
       // locale-dependent multibyte sequences. The startup prefix admits only
       // calls with known CRT ownership. In particular it cannot install a FILE
@@ -545,6 +714,7 @@ class StartupWalk {
       } else if (*Kind == KernelStartupCall::InitializeSList) {
         const auto P = Arg(0);
         if (!P.ImageAddress || *P.ImageAddress % 8 ||
+            writesFrozenCookie(State, *P.ImageAddress, 8) ||
             !isMappedWritablePE32DataRange(Image, *P.ImageAddress, 8))
           return false;
         for (unsigned I = 0; I < 8; ++I)
@@ -616,8 +786,8 @@ class StartupWalk {
         Op.Output.Size != 4 || Op.NumInputs != (Compare ? 3 : 2))
       return false;
     const auto P = Transfer.read(Op.Inputs[0]);
-    if (!P.ImageAddress || P != FrameValue::imageAddress(*P.ImageAddress) ||
-        *P.ImageAddress % 4 ||
+    if (!P.ImageAddress || writesFrozenCookie(State, *P.ImageAddress, 4) ||
+        P != FrameValue::imageAddress(*P.ImageAddress) || *P.ImageAddress % 4 ||
         !isMappedWritablePE32DataRange(Image, *P.ImageAddress, 4))
       return false;
     const auto Old = data(State, *P.ImageAddress, 4);
@@ -637,10 +807,17 @@ class StartupWalk {
   }
 
   bool walk(uint32_t PC, StartupState &State, uint32_t Stop) {
+    bool AtEntry = true;
     for (;;) {
-      const auto Visit = enter(PC, State);
-      if (!Visit || !*Visit)
-        return Visit.has_value();
+      // Separate fallthrough paths may be interpreted independently. Every
+      // cycle has a non-fallthrough edge, so its target still joins at the
+      // same PC, matched return stack and ESP. Avoid retaining a copy of the
+      // process globals and stack bytes at each straight-line instruction.
+      if (AtEntry) {
+        const auto Visit = enter(PC, State);
+        if (!Visit || !*Visit)
+          return Visit.has_value();
+      }
       const auto *Insn = instruction(PC);
       if (!Insn)
         return false;
@@ -723,10 +900,13 @@ class StartupWalk {
           if (State.Frame.load(*EntrySP + I * 4, 4) != FrameValue::constant(0))
             return false;
         const auto Level = parentLevel(State);
-        if (Prefix && Prefix->RaiseLevel != Level)
+        const auto Search =
+            Level ? localFilter(State, *Level, *EntrySP + 16) : std::nullopt;
+        if (Prefix &&
+            (Prefix->RaiseLevel != Level || Prefix->LocalFilter != Search))
           return false;
-        Prefix =
-            StartupStdioPrefix{PC, *ReturningSlot, *Status.Constant, {}, Level};
+        Prefix = StartupStdioPrefix{PC, *ReturningSlot, *Status.Constant,
+                                    {}, Level,          Search};
         return true;
       }
       PC = Next;
@@ -738,7 +918,15 @@ class StartupWalk {
                 (V.isTemp() && CRTTemps.contains({V.Offset, V.Size})));
       };
       for (const auto &Op : Insn->Ops) {
-        if (!charge(State.Frame.cellCount() + 1))
+        // Integer ALU, flag and register transfers do not visit stored frame
+        // words. Charge memory, call and return operations for their possible
+        // frame lookup or copy-on-write detachment.
+        const bool UsesFrame =
+            Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE ||
+            Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+            Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::ATOMIC_CMPXCHG ||
+            Op.Opcode == NdOp::ATOMIC_XCHG;
+        if (!charge(1 + (UsesFrame ? State.Frame.cellCount() : 0)))
           return false;
         const auto BeforeSP = State.Frame.Registers[SP].Offset;
         if (!BeforeSP)
@@ -801,6 +989,26 @@ class StartupWalk {
             State.PrintStack.reset();
             if (!FollowingReturns) {
               SawReturn = true;
+              if (Start && StartAgrees) {
+                if (!State.UnhandledFilter || !ParentEH ||
+                    !enclosingSearch(State) ||
+                    (*Start &&
+                     ((*Start)->Parent != ParentEH->CodeRange.Begin ||
+                      (*Start)->UnhandledFilter != *State.UnhandledFilter))) {
+                  Start->reset();
+                  StartAgrees = false;
+                } else {
+                  if (!charge(State.Data.size() + 1))
+                    return false;
+                  if (!*Start)
+                    Start->emplace(StdioProcessStart{
+                        ParentEH->CodeRange.Begin, *State.UnhandledFilter, {}});
+                  for (const auto &Cell : State.Data)
+                    (*Start)->WrittenBytes.insert(Cell.first);
+                  if (State.FrozenCookie)
+                    (*Start)->SecurityCookie = cookieVA();
+                }
+              }
               if (CollectPrefix) {
                 if (!charge(stateWork(State)))
                   return false;
@@ -898,6 +1106,7 @@ class StartupWalk {
         State.StackBytes.erase(State.StackBytes.begin(),
                                State.StackBytes.lower_bound(*NewSP));
       }
+      AtEntry = PC != Next;
     }
   }
 
@@ -906,15 +1115,16 @@ public:
               const coff_loader::PE32ProcessEntryData &Entry,
               const StdioInvocation &Invocation,
               std::optional<va_t> ReturningSlot, size_t &Work)
-      : Image(Image), Entry(Entry), Work(Work),
-        Code(Image, Work, limits::kMaxRegistrationEHStateWork),
+      : Image(Image), Entry(Entry), Work(Work), Code(Image, Work),
         Invocation(Invocation), ReturningSlot(ReturningSlot) {}
 
-  std::optional<StartupStdioStorage> run(uint32_t Stop, bool Collect = false) {
+  std::optional<StartupStdioStorage>
+  run(uint32_t Stop, bool Collect = false,
+      std::optional<StdioProcessStart> *Conditions = nullptr) {
     CollectPrefix = Collect;
-    if (!Dec.init(Image))
+    Start = Conditions;
+    if (!Code.init())
       return std::nullopt;
-    Dec.setStrict(true);
     StartupState State;
     State.Frame.Registers[SP] = FrameValue::frame(0);
     FrameValue Return;
@@ -954,6 +1164,7 @@ readStdioStorageAtFirstVisit(const BinaryImage &Image, va_t Call,
                              const StdioInvocation &Invocation, size_t &Work) {
   if (Call > UINT32_MAX)
     return std::nullopt;
+  ReadOnlyBytesScope Bytes(Image);
   auto Entry = coff_loader::PE32ProcessEntryData::open(
       Image, Work, limits::kMaxRegistrationEHStateWork);
   if (!Entry)
@@ -965,22 +1176,30 @@ readStdioStorageAtFirstVisit(const BinaryImage &Image, va_t Call,
 std::optional<StartupStdioReturn>
 checkFirstStdioReturn(const BinaryImage &Image, va_t Call,
                       const StdioInvocation &Invocation, va_t Slot,
-                      size_t &Work, std::optional<StartupStdioPrefix> *Prefix) {
+                      size_t &Work, std::optional<StartupStdioPrefix> *Prefix,
+                      std::optional<StdioProcessStart> *Start) {
   if (Prefix)
     Prefix->reset();
+  if (Start)
+    Start->reset();
   if (Call > UINT32_MAX || Slot > UINT32_MAX - 3 ||
       !isFileBackedPEImportSlot(Image, Slot))
     return std::nullopt;
+  ReadOnlyBytesScope Bytes(Image);
   auto Entry = coff_loader::PE32ProcessEntryData::open(
       Image, Work, limits::kMaxRegistrationEHStateWork);
   if (!Entry)
     return std::nullopt;
   StartupWalk Walk(Image, *Entry, Invocation, Slot, Work);
-  auto Data = Walk.run(uint32_t(Call), Prefix != nullptr);
+  std::optional<StdioProcessStart> Conditions;
+  auto Data = Walk.run(uint32_t(Call), Prefix != nullptr,
+                       Start ? &Conditions : nullptr);
   if (!Data || !Walk.returnAddress())
     return std::nullopt;
   if (Prefix)
     *Prefix = Walk.followToRaise(uint32_t(Call));
+  if (Start)
+    *Start = std::move(Conditions);
   return StartupStdioReturn{*Walk.returnAddress(), Slot, std::move(*Data)};
 }
 } // namespace neverd::registration_state

@@ -165,7 +165,8 @@ namespace {
 // Keep the cost model beside the storage readers it bounds. No index is
 // cached across image changes, and an exhausted query grants no partial read.
 bool chargeStorageQuery(const BinaryImage &Image, uint32_t Size,
-                        bool CodePointer, size_t &Work, size_t Limit) {
+                        bool CodePointer, size_t &Work, size_t Limit,
+                        std::optional<va_t> IndexedAddress = std::nullopt) {
   if (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
       Image.Format != BinaryFormat::COFF || Image.IsRelocatable)
     return false;
@@ -207,6 +208,19 @@ bool chargeStorageQuery(const BinaryImage &Image, uint32_t Size,
           Image.CodeAddressRelocOperands.size()})
       if (!Lookup(Count, Window))
         return false;
+    if (IndexedAddress && *IndexedAddress <= InvalidVA - Extent) {
+      // Use the same range visitor as the read. It keeps overlapping tails
+      // and duplicate fixups, and falls back to the complete vector scan
+      // when this thread has no index for the image.
+      for (size_t Count :
+           {Image.Relocations.size(), Image.BaseRelocations.size(),
+            Image.RuntimeCallablePointerSlots.size()})
+        if (!Charge(2 * std::bit_width(Count) + 1))
+          return false;
+      return visitVectorFixups(
+          Image, [&](const auto &) { return Charge(2); },
+          ExceptionAddressRange{*IndexedAddress, *IndexedAddress + Extent});
+    }
     for (size_t Count : {Image.Relocations.size(), Image.BaseRelocations.size(),
                          Image.RuntimeCallablePointerSlots.size()})
       if (!Charge(Count) || !Charge(1))
@@ -323,22 +337,40 @@ const uint8_t *mappedBytes(const BinaryImage &Image, va_t Address,
   return Image.readVA(Address, Extent);
 }
 
+struct PE32TableFixups {
+  va_t Begin;
+  const std::vector<uint8_t> &CodeFields;
+  std::vector<uint8_t> BaseFixups;
+  size_t Normalized = 0;
+
+  bool isCodeField(va_t Slot) const {
+    return Slot >= Begin && (Slot - Begin) % 4 == 0 &&
+           (Slot - Begin) / 4 < CodeFields.size() &&
+           CodeFields[(Slot - Begin) / 4];
+  }
+};
+
 // Byte copies admit no fixup. Each pointer reader admits only its exact
 // normalized slot kind, with independently checked resolution and target.
 bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
                           uint64_t Extent, bool Pointer, bool Import = false,
                           bool ObjCReference = false, bool CodePointer = false,
-                          bool ExactPEPointer = false) {
+                          bool ExactPEPointer = false,
+                          PE32TableFixups *Table = nullptr) {
   const uint64_t PointerWidth = Image.getPointerSize();
-  auto Touches = [&](const auto &Slots, auto Key, bool AllowExact = false) {
+  auto Touches = [&](const auto &Slots, auto Key, bool AllowExact = false,
+                     bool CodeFields = false) {
     auto It = Slots.lower_bound(
         Address >= PointerWidth - 1 ? Address - (PointerWidth - 1) : 0);
     for (; It != Slots.end() &&
            (Key(*It) < Address || Key(*It) - Address < Extent);
          ++It)
       if (overlaps(Address, Extent, Key(*It), PointerWidth) &&
-          !(AllowExact && Key(*It) == Address))
-        return true;
+          !(AllowExact && Key(*It) == Address)) {
+        if (!CodeFields || !Table || !Table->isCodeField(Key(*It)))
+          return true;
+        ++Table->Normalized;
+      }
     return false;
   };
   auto Set = [](va_t Slot) { return Slot; };
@@ -359,7 +391,7 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
         return true;
     return false;
   };
-  if (Touches(Image.CodePtrRelocSlots, Set, CodePointer) ||
+  if (Touches(Image.CodePtrRelocSlots, Set, CodePointer, Table != nullptr) ||
       Touches(Image.MachOAuthenticatedPointers, Map) ||
       Touches(Image.DataPtrRelocSlots, Set, Pointer) ||
       Touches(Image.DataPtrRelocTargetOwners, Map, Pointer) ||
@@ -381,6 +413,17 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
   return !visitVectorFixups(
       Image,
       [&](const read_only_detail::PE32CodeFixup &Fixup) {
+        if (Table && Table->isCodeField(Fixup.Address)) {
+          if (Fixup.Type != read_only_detail::PE32CodeFixup::Kind::Base ||
+              Fixup.Width != 4 ||
+              Fixup.BaseType != llvm::COFF::IMAGE_REL_BASED_HIGHLOW)
+            return false;
+          auto &Seen = Table->BaseFixups[(Fixup.Address - Table->Begin) / 4];
+          if (Seen)
+            return false;
+          Seen = 1;
+          return true;
+        }
         if (!overlaps(Address, Extent, Fixup.Address, Fixup.Width))
           return true;
         return Fixup.Type == read_only_detail::PE32CodeFixup::Kind::Base &&
@@ -481,9 +524,53 @@ readImmutableImageBytes(const BinaryImage &Image, va_t Address, uint32_t Size) {
 std::optional<std::vector<uint8_t>>
 readImmutableImageBytes(const BinaryImage &Image, va_t Address, uint32_t Size,
                         size_t &Work, size_t Limit) {
-  if (!chargeStorageQuery(Image, Size, false, Work, Limit))
+  if (!chargeStorageQuery(Image, Size, false, Work, Limit, Address))
     return std::nullopt;
   return readImmutableImageBytes(Image, Address, Size);
+}
+
+bool hasImmutablePE32TableWords(const BinaryImage &Image, va_t Address,
+                                const std::vector<uint32_t> &Words,
+                                const std::vector<uint8_t> &CodeFields,
+                                size_t &Work, size_t Limit) {
+  if (Words.empty() || Words.size() != CodeFields.size() ||
+      Words.size() > limits::loader::kMaxImageReadBytes / 4 ||
+      Address > UINT32_MAX ||
+      Words.size() > (uint64_t(UINT32_MAX) + 1 - Address) / 4)
+    return false;
+  const auto Size = uint32_t(Words.size() * 4);
+  if (!chargeStorageQuery(Image, Size, false, Work, Limit, Address))
+    return false;
+  // Operand records can be wider than a pointer. Include their full
+  // predecessor window in addition to the ordinary data-slot scans.
+  const size_t Extra =
+      Words.size() * 3 +
+      std::min<size_t>(Image.DataAddressRelocOperands.size(), UINT8_MAX) +
+      std::min<size_t>(Image.CodeAddressRelocOperands.size(), UINT8_MAX) +
+      2 * std::bit_width(Image.MachOAuthenticatedPointers.size()) + 1 +
+      std::min<size_t>(Image.MachOAuthenticatedPointers.size(),
+                       uint64_t(Size) + 3);
+  if (Extra > Limit - std::min(Work, Limit)) {
+    Work = Limit;
+    return false;
+  }
+  Work += Extra;
+  const auto *Bytes = mappedBytes(Image, Address, Size, true);
+  if (!Bytes)
+    return false;
+  PE32TableFixups Table{Address, CodeFields,
+                        std::vector<uint8_t>(Words.size())};
+  if (hasConflictingFixups(Image, Address, Size, false, false, false, false,
+                           false, &Table) ||
+      Table.BaseFixups != CodeFields)
+    return false;
+  size_t Pointers = 0;
+  for (size_t I = 0; I < Words.size(); ++I) {
+    if (llvm::support::endian::read32le(Bytes + I * 4) != Words[I])
+      return false;
+    Pointers += CodeFields[I];
+  }
+  return Pointers == Table.Normalized;
 }
 
 std::optional<std::vector<uint8_t>>
@@ -517,7 +604,7 @@ coff_loader::PE32ProcessEntryData::read(va_t Address, uint32_t Size,
       Writes.begin(), Writes.end(), RVA,
       [](const auto &Range, uint64_t Begin) { return Range.second <= Begin; });
   if ((It != Writes.end() && It->first < RVA + Size) ||
-      !chargeStorageQuery(*Image, Size, false, Work, Limit) ||
+      !chargeStorageQuery(*Image, Size, false, Work, Limit, Address) ||
       llvm::any_of(Image->Imports,
                    [&](const Import &I) {
                      return overlaps(Address, Size, I.IATAddr, 4);
@@ -714,13 +801,15 @@ template <typename FixupQuery>
 std::optional<std::vector<uint8_t>>
 readPE32CodeBytes(const BinaryImage &Image, va_t Address, uint32_t Size,
                   const std::vector<va_t> &AbsoluteOperands, FixupQuery Query,
-                  bool RequireRelocations = false) {
+                  bool RequireRelocations = false,
+                  const uint8_t *Mapped = nullptr) {
   if (Image.Format != BinaryFormat::COFF || Image.IsRelocatable ||
       Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 || !Size ||
       Size > ::neverd::limits::loader::kMaxImageReadBytes ||
       Address > UINT32_MAX || Size > uint64_t(UINT32_MAX) + 1 - Address)
     return std::nullopt;
-  const auto *Bytes = mappedBytes(Image, Address, Size, true, true);
+  const auto *Bytes =
+      Mapped ? Mapped : mappedBytes(Image, Address, Size, true, true);
   if (!Bytes)
     return std::nullopt;
   std::set<va_t> Operands;
@@ -786,7 +875,7 @@ readBudgetedPE32CodeBytes(const BinaryImage &Image, va_t Address, uint32_t Size,
                           size_t &Work, size_t Limit, bool RequireRelocations) {
   // The scalar storage charge already bounds mapping scans, all vector
   // inventories and the four-byte ordered slot windows used by code queries.
-  if (!chargeStorageQuery(Image, Size, false, Work, Limit))
+  if (!chargeStorageQuery(Image, Size, false, Work, Limit, Address))
     return std::nullopt;
   const auto Charge = [&](size_t Amount) {
     if (Amount > Limit - std::min(Work, Limit)) {
@@ -897,13 +986,37 @@ std::optional<std::vector<uint8_t>>
 IndexedPE32CodeBytes::read(va_t Address, uint32_t Size,
                            const std::vector<va_t> &AbsoluteOperands,
                            bool RequireRelocations) {
-  size_t LookupWork = 1;
-  for (size_t N = Index ? Index->Entries.size() : 0; N > 1; N = N / 2 + N % 2)
-    ++LookupWork;
-  if (!Valid ||
-      !charge(LookupWork + Size + AbsoluteOperands.size() +
-              2 * (Image.Segments.size() + Image.Sections.size()) + 1))
+  if (!Valid || !Size || Address > UINT32_MAX ||
+      Size > uint64_t(UINT32_MAX) + 1 - Address ||
+      !charge(1 + Size + AbsoluteOperands.size()))
     return std::nullopt;
+  const uint8_t *Mapped = nullptr;
+  if (MappedData && Address >= MappedBegin && Address + Size <= MappedEnd)
+    Mapped = MappedData + (Address - MappedBegin);
+  else {
+    if (!charge(3 * (Image.Segments.size() + Image.Sections.size()) + 1))
+      return std::nullopt;
+    const auto *Section = Image.getSectionFor(Address);
+    if (Section) {
+      const uint64_t Extent = std::min(Section->Size, Section->FileSz);
+      if (Extent && Extent <= UINT32_MAX && Section->VA <= UINT32_MAX &&
+          Extent <= uint64_t(UINT32_MAX) + 1 - Section->VA &&
+          Address >= Section->VA && Address + Size <= Section->VA + Extent) {
+        // Validate the complete mapped interval once. Ambiguous or partial
+        // mappings fall back to the same per-instruction ownership checks.
+        if (const auto *Data =
+                mappedBytes(Image, Section->VA, uint32_t(Extent), true, true)) {
+          MappedData = Data;
+          MappedBegin = Section->VA;
+          MappedEnd = MappedBegin + Extent;
+          Mapped = Data + (Address - MappedBegin);
+        }
+      }
+    }
+    if (!Mapped &&
+        !charge(2 * (Image.Segments.size() + Image.Sections.size()) + 1))
+      return std::nullopt;
+  }
   return readPE32CodeBytes(
       Image, Address, Size, AbsoluteOperands,
       [&](auto Visit) {
@@ -911,15 +1024,30 @@ IndexedPE32CodeBytes::read(va_t Address, uint32_t Size,
         const uint8_t MaximumWidth = Index->MaximumWidth;
         const va_t First =
             Address >= MaximumWidth - 1 ? Address - (MaximumWidth - 1) : 0;
-        auto It = std::lower_bound(
-            Fixups.begin(), Fixups.end(), First,
-            [](const auto &F, va_t A) { return F.Address < A; });
+        // Sequential and nearby instructions usually share a fixup-free
+        // interval. Verify both bounds of the cached lower_bound.
+        if (FixupCursor < Fixups.size() && Fixups[FixupCursor].Address < First)
+          ++FixupCursor;
+        if ((FixupCursor && Fixups[FixupCursor - 1].Address >= First) ||
+            (FixupCursor < Fixups.size() &&
+             Fixups[FixupCursor].Address < First)) {
+          if (!charge(std::bit_width(Fixups.size()) + 1))
+            return false;
+          FixupCursor =
+              size_t(std::lower_bound(
+                         Fixups.begin(), Fixups.end(), First,
+                         [](const auto &F, va_t A) { return F.Address < A; }) -
+                     Fixups.begin());
+        }
+        if (!charge(3))
+          return false;
+        auto It = Fixups.begin() + FixupCursor;
         for (; It != Fixups.end() && It->Address < Address + Size; ++It)
           if (!charge(1) || !Visit(*It))
             return false;
         return true;
       },
-      RequireRelocations);
+      RequireRelocations, Mapped);
 }
 
 std::optional<uint64_t> readImmutableChainedImageValue(const BinaryImage &Image,

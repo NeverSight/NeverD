@@ -169,6 +169,10 @@ llvm::Error validateCOFFRegistrationIR(const llvm::Function &Function,
                                                      &SourceCallerPCWrites))
     return rejectIR(
         "source or preserved callee has an unproved x86 stack cleanup ABI");
+  if (Replay.RegistrationStates &&
+      Replay.RegistrationStates->RequiresOriginalProcess)
+    return rejectIR(
+        "source import bindings depend on the original process initialization");
   if (!Replay.RegistrationStates || !Replay.RegistrationStates->Complete ||
       !Replay.RegistrationStates->CallbackStatesComplete ||
       !Replay.RegistrationStates->RegistrationLifetimeComplete ||

@@ -188,6 +188,77 @@ std::optional<uint32_t> getCheckedX86IndependentIndexedCallStackPop(
 
 namespace registration_state {
 
+namespace {
+thread_local RegistrationSourceCallScope *ActiveCalls = nullptr;
+bool validCallBlock(const LowBlock &Block) {
+  if (auto Error = validateLowInstructionBoundaries(
+          Block, LowInstructionBoundaryRequirement::Required)) {
+    llvm::consumeError(std::move(Error));
+    return false;
+  }
+  return true;
+}
+const LowInstructionBoundary *matchCall(const BinaryImage &Image,
+                                        const LowBlock &Block, const LowOp &Op,
+                                        size_t I, size_t &Work) {
+  for (const auto &Insn : Block.InstructionBoundaries) {
+    if (!registration_abi::chargeCalleeWork(Work, 1))
+      return nullptr;
+    if (Insn.Address != Op.Addr || I < Insn.FirstOp ||
+        I - Insn.FirstOp >= Insn.OpCount)
+      continue;
+    if (Insn.Size != 5 || Insn.Control != LowInstructionControl::Call ||
+        Insn.Immediate != Op.Inputs[0].Offset ||
+        Insn.Mode != InstructionMode::Default ||
+        Insn.TargetMode != LowInstructionTargetMode::Preserve ||
+        hasLowInstructionControlFlag(Insn.ControlFlags,
+                                     LowInstructionControlFlag::Conditional) ||
+        hasLowInstructionControlFlag(
+            Insn.ControlFlags, LowInstructionControlFlag::InstructionGuard))
+      return nullptr;
+    if (!hasCheckedX86RegistrationDirectCallBytes(Image, Op.Addr,
+                                                  Op.Inputs[0].Offset))
+      return nullptr;
+    return &Insn;
+  }
+  return nullptr;
+}
+} // namespace
+
+RegistrationSourceCallScope::RegistrationSourceCallScope(const BinaryImage &I,
+                                                         const LowFunc &F)
+    : Image(I), Function(F), Previous(ActiveCalls) {
+  ActiveCalls = this;
+}
+RegistrationSourceCallScope::~RegistrationSourceCallScope() {
+  ActiveCalls = Previous;
+}
+std::pair<const LowBlock *, size_t>
+RegistrationSourceCallScope::find(const LowOp &Op, size_t &Work) {
+  if (!Indexed) {
+    for (const auto &B : Function.Blocks) {
+      if (!registration_abi::chargeCalleeWork(Work, 1 + B.Ops.size()))
+        return {};
+      for (size_t I = 0; I < B.Ops.size(); ++I)
+        if (B.Ops[I].Opcode == NdOp::CALL && B.StartAddr <= B.Ops[I].Addr &&
+            B.Ops[I].Addr < B.EndAddr)
+          Sites.emplace(&B.Ops[I], std::pair{&B, I});
+    }
+    Indexed = true;
+  }
+  const auto It = Sites.find(&Op);
+  return It == Sites.end() ? std::pair<const LowBlock *, size_t>{} : It->second;
+}
+bool RegistrationSourceCallScope::valid(const LowBlock &B, size_t &Work) {
+  const auto I = Valid.find(&B);
+  if (I != Valid.end())
+    return I->second;
+  if (!registration_abi::chargeCalleeWork(
+          Work, 1 + B.Ops.size() + B.InstructionBoundaries.size()))
+    return false;
+  return Valid.emplace(&B, validCallBlock(B)).first->second;
+}
+
 const LowInstructionBoundary *
 checkedRegistrationDirectCall(const BinaryImage &Image, const LowFunc &Function,
                               const LowOp &Op, size_t &Work) {
@@ -199,6 +270,12 @@ checkedRegistrationDirectCall(const BinaryImage &Image, const LowFunc &Function,
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
       !registration_abi::chargeCalleeWork(Work, 16))
     return nullptr;
+  if (ActiveCalls && &ActiveCalls->Function == &Function &&
+      &ActiveCalls->Image == &Image) {
+    const auto [B, I] = ActiveCalls->find(Op, Work);
+    return B && ActiveCalls->valid(*B, Work) ? matchCall(Image, *B, Op, I, Work)
+                                             : nullptr;
+  }
   for (const auto &Block : Function.Blocks) {
     if (!registration_abi::chargeCalleeWork(Work, 1))
       return nullptr;
@@ -211,32 +288,8 @@ checkedRegistrationDirectCall(const BinaryImage &Image, const LowFunc &Function,
     for (size_t I = 0; I != Block.Ops.size(); ++I) {
       if (&Block.Ops[I] != &Op)
         continue;
-      if (auto Error = validateLowInstructionBoundaries(
-              Block, LowInstructionBoundaryRequirement::Required)) {
-        llvm::consumeError(std::move(Error));
-        return nullptr;
-      }
-      for (const auto &Insn : Block.InstructionBoundaries) {
-        if (!registration_abi::chargeCalleeWork(Work, 1))
-          return nullptr;
-        if (Insn.Address != Op.Addr || I < Insn.FirstOp ||
-            I - Insn.FirstOp >= Insn.OpCount)
-          continue;
-        if (Insn.Size != 5 || Insn.Control != LowInstructionControl::Call ||
-            Insn.Immediate != Op.Inputs[0].Offset ||
-            Insn.Mode != InstructionMode::Default ||
-            Insn.TargetMode != LowInstructionTargetMode::Preserve ||
-            hasLowInstructionControlFlag(
-                Insn.ControlFlags, LowInstructionControlFlag::Conditional) ||
-            hasLowInstructionControlFlag(
-                Insn.ControlFlags, LowInstructionControlFlag::InstructionGuard))
-          return nullptr;
-        if (!hasCheckedX86RegistrationDirectCallBytes(Image, Op.Addr,
-                                                      Op.Inputs[0].Offset))
-          return nullptr;
-        return &Insn;
-      }
-      return nullptr;
+      return validCallBlock(Block) ? matchCall(Image, Block, Op, I, Work)
+                                   : nullptr;
     }
   }
   return nullptr;

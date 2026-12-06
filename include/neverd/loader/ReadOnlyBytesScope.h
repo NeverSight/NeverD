@@ -61,6 +61,10 @@ private:
   size_t &Work;
   size_t Limit;
   bool Valid = false;
+  va_t MappedBegin = 0;
+  va_t MappedEnd = 0;
+  const uint8_t *MappedData = nullptr;
+  size_t FixupCursor = 0;
   std::shared_ptr<const read_only_detail::PE32CodeFixupIndex> Index;
 };
 } // namespace neverd

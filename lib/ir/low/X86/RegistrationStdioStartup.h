@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 
 namespace neverd {
@@ -38,10 +39,27 @@ struct StartupStdioReturn {
   StartupStdioStorage Storage;
 };
 
+/// Conditions on the original ordinary return from executable startup. A
+/// disjoint data interval still has its loader bytes. Later calls and writes
+/// must separately preserve it.
+struct StdioProcessStart {
+  va_t Parent;
+  va_t UnhandledFilter;
+  std::set<va_t> WrittenBytes;
+  va_t SecurityCookie = 0;
+};
+
 struct StartupStdioOccurrence {
   StdioInvocation Arguments;
   va_t ReturnPC;
   bool operator==(const StartupStdioOccurrence &) const = default;
+};
+
+/// The checked local filter returned without changing its establisher.
+struct StartupFilterReturn {
+  va_t Filter;
+  int32_t Disposition;
+  bool operator==(const StartupFilterReturn &) const = default;
 };
 
 /// The first continuing RaiseException invocation on ordinary execution after
@@ -53,6 +71,9 @@ struct StartupStdioPrefix {
   std::map<va_t, StartupStdioOccurrence> Calls;
   /// Active EH3 scope when the exception reaches the physical import.
   std::optional<int32_t> RaiseLevel;
+  /// The first local filter which continued execution or selected a handler.
+  /// Handler execution and an outer frame's search are separate transfers.
+  std::optional<StartupFilterReturn> LocalFilter;
 };
 
 std::optional<StartupStdioStorage>
@@ -62,7 +83,8 @@ std::optional<StartupStdioReturn>
 checkFirstStdioReturn(const BinaryImage &Image, va_t Call,
                       const StdioInvocation &Invocation, va_t Slot,
                       size_t &Work,
-                      std::optional<StartupStdioPrefix> *Prefix = nullptr);
+                      std::optional<StartupStdioPrefix> *Prefix = nullptr,
+                      std::optional<StdioProcessStart> *Start = nullptr);
 } // namespace registration_state
 } // namespace neverd
 #endif

@@ -12,6 +12,7 @@
 #include "RegistrationJumpRuntime.h"
 #include "RegistrationOrdinaryGraph.h"
 #include "RegistrationOriginalImage.h"
+#include "RegistrationProcessEffects.h"
 #include "RegistrationSEHPrivateCall.h"
 #include "RegistrationSourceCall.h"
 #include "RegistrationStateSolver.h"
@@ -688,6 +689,10 @@ unsigned x86SEHStateAnalysisLevel() {
 }
 
 namespace {
+std::vector<const LowOp *> entryPrefixStdioCalls(const LowFunc &Function,
+                                                 const std::set<va_t> &Targets,
+                                                 size_t &Work);
+
 RegistrationStateAnalysis solveCheckedX86SEHStates(
     const BinaryImage &Image, const LowFunc &Function,
     const std::vector<RegistrationCalleeStackContract> *Stacks,
@@ -816,13 +821,74 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
     return registration_abi::hasSEHCallbackImageMemory(Image, Address, Width,
                                                        Write, Work);
   };
+  // Start the process-specific proof only at the first reached, ordinary
+  // formatter. Its receipt and physical call inventory belong to this solve.
+  const LowOp *Anchor = nullptr;
+  size_t Admission = 0;
+  std::optional<ProcessImportEffects> Process;
+  bool Tried = false;
+  std::map<const LowOp *, bool> Matched;
+  if (Index && !ScopedProver && Stacks && CheckBoundCalls && HasRaise &&
+      Function.ExceptionMetadata &&
+      Function.ExceptionMetadata->Personality ==
+          ExceptionPersonality::ExceptHandler3) {
+    std::set<va_t> Targets;
+    for (const auto &Stack : *Stacks)
+      if (isStdioForwardingCandidate(Image, Stack))
+        Targets.insert(Stack.Target);
+    const auto Prefix = entryPrefixStdioCalls(Function, Targets, Admission);
+    if (!Prefix.empty())
+      Anchor = Prefix.front();
+  }
+  std::optional<RegistrationSourceCallScope> SourceCalls;
+  if (Anchor) {
+    SourceCalls.emplace(Image, Function);
+    Jumps.ProcessImports = [&](const LowOp &Op, const FrameState &Frame,
+                               bool Ordinary, size_t &Used) {
+      if (!registration_abi::chargeCalleeWork(Used, 1))
+        return false;
+      if (!Tried && Ordinary && &Op == Anchor) {
+        Tried = true;
+        const auto Args =
+            PrivateCalls.stdioInvocation(Op, Frame, nullptr, Used);
+        if (Args) {
+          for (const auto &I : Image.Imports) {
+            if (!registration_abi::chargeCalleeWork(Used, 1))
+              return false;
+            if (!registration_abi::isCheckedRegistrationRaiseSlot(Image,
+                                                                  I.IATAddr))
+              continue;
+            std::optional<StdioProcessStart> Start;
+            const auto Return = checkFirstStdioReturn(
+                Image, Op.Addr, *Args, I.IATAddr, Used, nullptr, &Start);
+            if (Return && Return->Address == Op.Addr + 5 && Start &&
+                Start->Parent == Function.Entry)
+              Process = checkPE32ProcessImportEffects(
+                  Image, *Start, Op.Inputs[0].Offset, *Args, Used);
+            break;
+          }
+        }
+      }
+      if (!Process || Op.NumInputs != 1 || !Op.Inputs[0].isConst() ||
+          Op.Inputs[0].Size != 4)
+        return false;
+      const auto It = Process->Calls.find(Op.Addr);
+      if (It == Process->Calls.end() || Op.Inputs[0].Offset != It->second)
+        return false;
+      auto [M, New] = Matched.try_emplace(&Op, false);
+      if (New)
+        M->second =
+            checkedRegistrationDirectCall(Image, Function, Op, Used) != nullptr;
+      return M->second;
+    };
+  }
   const auto Cookies =
       Function.ExceptionMetadata
           ? getSEHCookieInputs(Image, *Function.ExceptionMetadata)
           : SEHCookieInputs{};
   const SEH4EntryCalls Shared(Image, Function);
-  if (CumulativeWork &&
-      !registration_abi::chargeCalleeWork(*CumulativeWork, Shared.WorkUsed))
+  if (CumulativeWork && !registration_abi::chargeCalleeWork(
+                            *CumulativeWork, Shared.WorkUsed + Admission))
     return {};
   RegistrationStateSolver Solver(
       Function, Cookies.CookieVA, Cookies.CheckVA, nullptr, nullptr, Stacks,
@@ -835,7 +901,7 @@ RegistrationStateAnalysis solveCheckedX86SEHStates(
     *CumulativeWork = Solver.workUsed();
     return States;
   }
-  if (Index && (!Index->chargeStateWork(Shared.WorkUsed) ||
+  if (Index && (!Index->chargeStateWork(Shared.WorkUsed + Admission) ||
                 !Index->chargeStateWork(Solver.workUsed()))) {
     States.Complete = States.CallbackStatesComplete =
         States.RegistrationLifetimeComplete = false;

@@ -170,6 +170,11 @@ add_neverd_component_library(NeverDIRLow
   X86/RegistrationSEHPrivateCall.cpp
   X86/RegistrationCallFault.cpp
   X86/RegistrationStdioCall.cpp
+  X86/RegistrationProcessCode.cpp
+  X86/RegistrationProcessEffects.cpp
+  X86/RegistrationProcessFrames.cpp
+  X86/RegistrationProcessGraph.cpp
+  X86/RegistrationProcessStorage.cpp
   X86/RegistrationStdioStartup.cpp
   X86/RegistrationSourceCall.cpp
   X86/RegistrationJumpRuntime.cpp

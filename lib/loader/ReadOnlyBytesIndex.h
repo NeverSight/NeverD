@@ -33,6 +33,14 @@ std::optional<va_t>
 readImmutablePE32CodePointerStorage(const BinaryImage &Image, va_t Address,
                                     size_t &Work, size_t Limit);
 
+/// Validate one contiguous, immutable PE32 data table. Nonzero roles denote
+/// exact, normalized HIGHLOW code-pointer fields. The consumer checks the
+/// executable destinations independently when visiting them.
+bool hasImmutablePE32TableWords(const BinaryImage &Image, va_t Address,
+                                const std::vector<uint32_t> &Words,
+                                const std::vector<uint8_t> &CodeFields,
+                                size_t &Work, size_t Limit);
+
 /// Stronger PE32 instruction storage: every supplied absolute operand must
 /// have exactly one HIGHLOW relocation. Uses the ordinary code validator and
 /// bounds fresh ordered lookups without constructing or caching an index.

@@ -79,6 +79,11 @@ struct SEHJumpRuntime {
   using StdioReturnProver =
       std::function<bool(const LowOp &, va_t, const FrameState &, size_t &)>;
   StdioReturnProver StdioReturn;
+  /// Propagates existing import bindings through a checked physical call in
+  /// the original executable process. Ordinary and exceptional effects on
+  /// frames, captures, registers and return values are still independent.
+  std::function<bool(const LowOp &, const FrameState &, bool, size_t &)>
+      ProcessImports;
   /// A source-only plain helper with exactly one live RaiseException import.
   /// The caller must close the actual local filter search and unwind.
   std::function<bool(const LowOp &, va_t, const FrameState &,

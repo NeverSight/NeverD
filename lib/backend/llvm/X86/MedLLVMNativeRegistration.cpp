@@ -132,8 +132,8 @@ bool MedLLVMEmitter::emitNativeX86RegistrationSEH(
           return false;
       }
   }
-  if (!States.Complete || !States.CallbackStatesComplete ||
-      !States.IncomingFrameAccessesComplete ||
+  if (States.RequiresOriginalProcess || !States.Complete ||
+      !States.CallbackStatesComplete || !States.IncomingFrameAccessesComplete ||
       !States.RegistrationLifetimeComplete || !States.ChainOperationsComplete ||
       States.ChainAccesses.empty() ||
       States.ChainAccesses.size() != RegistrationChainIR.size() ||

@@ -745,12 +745,21 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
         !JumpCapture && !JumpResume && !CallSP && !Facts.InvocationAtExit &&
         (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
          (Op.Opcode == NdOp::INTRINSIC && !isFramePreservingIntrinsic(Op)));
+    const bool ProcessPreservesImports =
+        UnprovedCallEffects && After.JumpBindingsIntact && JumpRuntime &&
+        JumpRuntime->ProcessImports && Op.Opcode == NdOp::CALL &&
+        JumpRuntime->ProcessImports(Op, After.Frame,
+                                    After.Parent && !After.Callback &&
+                                        !After.Unknown && !Facts.Invalid,
+                                    WorkUsed);
+    if (ProcessPreservesImports)
+      Result.RequiresOriginalProcess = true;
     if (UnprovedCallEffects) {
       if (After.Callback)
         for (const auto &[Offset, Capture] : After.JumpCaptures)
           ModifiedCallbackCaptures.insert(Capture.Call);
       After.JumpCaptures.clear();
-      UnprovedExceptionalBindings = true;
+      UnprovedExceptionalBindings |= !ProcessPreservesImports;
     }
     if (!JumpResume && !CallSP && !Facts.InvocationAtExit && SEHControls &&
         !KnownCxx && Before.Callback && Before.Activation.Entry &&
@@ -872,6 +881,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       After.InitializedFrameBytes.clear();
     // The checked normal-return effect also applies to an ordinary helper.
     // Its exceptional continuation keeps the binding loss recorded above.
+    PreserveImportBindings |= ProcessPreservesImports;
     if (UnprovedCallEffects && !PreserveImportBindings)
       After.JumpBindingsIntact = false;
     recordSEHStackRestore(Op, After, Transfer, Value);

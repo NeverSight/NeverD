@@ -11,6 +11,10 @@
 #include "../../../lib/ir/low/X86/RegistrationFrame.h"
 #include "../../../lib/ir/low/X86/RegistrationOpaqueStack.h"
 #include "../../../lib/ir/low/X86/RegistrationOriginalImage.h"
+#include "../../../lib/ir/low/X86/RegistrationProcessEffects.h"
+#include "../../../lib/ir/low/X86/RegistrationProcessFrames.h"
+#include "../../../lib/ir/low/X86/RegistrationProcessGraph.h"
+#include "../../../lib/ir/low/X86/RegistrationProcessStorage.h"
 #include "../../../lib/ir/low/X86/RegistrationSEHPrivateCall.h"
 #include "../../../lib/ir/low/X86/RegistrationStdioStartup.h"
 #include "gtest/gtest.h"
@@ -201,9 +205,157 @@ TEST(RegistrationStdioFrame, CapturesTheFirstFormatFromTheLiveParent) {
   EXPECT_EQ(Proof.StdioPrefix->Slot, 0x408000u);
   EXPECT_EQ(Proof.StdioPrefix->Code, 0xc0000095u);
   EXPECT_EQ(Proof.StdioPrefix->RaiseLevel, 2);
+  ASSERT_TRUE(Proof.StdioPrefix->LocalFilter);
+  EXPECT_EQ(Proof.StdioPrefix->LocalFilter->Filter, 0x401700u);
+  EXPECT_EQ(Proof.StdioPrefix->LocalFilter->Disposition, -1);
   ASSERT_EQ(Proof.StdioPrefix->Calls.size(), 6u);
   EXPECT_EQ(Proof.StdioPrefix->Calls.at(0x4015e1).Arguments, *Second->second);
   EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+}
+
+TEST(RegistrationStdioFrame, ProcessGraphIncludesColdUnwindsAndGuardedCases) {
+  COFFLoader Loader;
+  Loader.restrictFunctions({0x401580});
+  auto Image = Loader.load(Path);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  size_t Work = 0;
+  const auto Graph = buildPE32ProcessGraph(*Image, {0x401580, 0x407497}, Work);
+  ASSERT_TRUE(Graph) << Work;
+  EXPECT_EQ(Graph->Code.at(0x4045df).ImportSlot, 0x4080f8u);
+  EXPECT_EQ(Graph->Code.at(0x4016f0).ImportSlot, 0x408000u);
+  EXPECT_EQ(Graph->Code.at(0x401700).Owner, 0x401580u);
+  EXPECT_TRUE(Graph->Callbacks.at(0x406a40).contains(0x407e50));
+  EXPECT_TRUE(Graph->Callbacks.at(0x406a40).contains(0x407e58));
+  EXPECT_EQ(Graph->Code.at(0x406972).Successors.size(), 6u);
+  EXPECT_FALSE(Graph->Code.contains(0x406a24));
+  auto Frames = checkPE32ProcessFrames(*Image, *Graph, Work);
+  ASSERT_TRUE(Frames);
+  EXPECT_TRUE(Frames->privateObject(0x401580, -28, 4));
+  EXPECT_FALSE(Frames->privateObject(0x401580, -24, 4));
+  ProcessPointerOrigins Origins(*Image, *Graph, Work);
+  EXPECT_EQ(Origins.reg(0x40101d, X86_REG_ECX),
+            (ProcessPointers{{ProcessPointer::Frame, 0x401580, -28}}));
+  EXPECT_EQ(Origins.reg(0x4017ec, X86_REG_EAX),
+            (ProcessPointers{{ProcessPointer::Frame, 0x401580, -28}}));
+  EXPECT_EQ(Origins.reg(0x4074db, X86_REG_EAX),
+            (ProcessPointers{{ProcessPointer::CRTThreadWord, 0x408050, 0}}));
+  for (const auto &[PC, N] : Graph->Code)
+    for (const auto &Op : N.Operands)
+      if (Op.type == X86_OP_MEM && (Op.access & CS_AC_WRITE) && Op.mem.base &&
+          Op.mem.base != X86_REG_EBP && Op.mem.base != X86_REG_ESP &&
+          !Op.mem.segment) {
+        const auto Pointers = Origins.address(PC, Op);
+        ASSERT_TRUE(Pointers) << std::hex << PC;
+        for (const auto &P : *Pointers)
+          EXPECT_TRUE(P.Storage == ProcessPointer::Frame ||
+                      P.Storage == ProcessPointer::CRTThreadWord ||
+                      (P.Storage == ProcessPointer::Scalar && P.Offset == 0))
+              << std::hex << PC;
+      }
+  EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+}
+
+TEST(RegistrationStdioFrame,
+     OriginalProcessBindsFormatterAndFaultingHelperWrites) {
+  COFFLoader Loader;
+  Loader.restrictFunctions({0x401580});
+  auto Image = Loader.load(Path);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  size_t Work = 0;
+  const StdioInvocation Args{
+      {0x4045df, 0x4080f8, 0x40b558, {0x4080fc, 1}}, 0x40a000, -300};
+  std::optional<StdioProcessStart> Start;
+  ASSERT_TRUE(checkFirstStdioReturn(*Image, 0x4015b5, Args, 0x408000, Work,
+                                    nullptr, &Start));
+  ASSERT_TRUE(Start);
+  EXPECT_EQ(Start->Parent, 0x401580u);
+  EXPECT_EQ(Start->UnhandledFilter, 0x407497u);
+  const auto Effects =
+      checkPE32ProcessImportEffects(*Image, *Start, 0x4045f0, Args, Work);
+  ASSERT_TRUE(Effects) << Work;
+  EXPECT_EQ(Effects->Calls.at(0x4015b5), 0x4045f0u);
+  EXPECT_EQ(Effects->Calls.at(0x4028d0), 0x401000u);
+  EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+}
+
+TEST(RegistrationStdioFrame, RequiresIntactFormatStorageFramesAndCaptureOrder) {
+  COFFLoader Loader;
+  Loader.restrictFunctions({0x401580});
+  auto Original = llvm::MemoryBuffer::getFile(Path);
+  ASSERT_TRUE(bool(Original));
+  auto Loaded = Loader.load(Path);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  struct Mutation {
+    va_t Address;
+    llvm::StringRef Before, After;
+    bool Binds;
+  };
+  using namespace std::string_view_literals;
+  for (const auto &Change :
+       {// An ordinary change of literal text retains the same word ABI.
+        Mutation{0x40a01c, "  "sv, " +"sv, true},
+        Mutation{0x40a01c, "  "sv, "%n"sv, false},
+        // Redirect a physical data store to the formatter options.
+        Mutation{0x4059c5, "\x54"sv, "\x58"sv, false},
+        // The outer CRT frame would overwrite its active state instead.
+        Mutation{0x406d87, "\xe0"sv, "\xfc"sv, false},
+        // The first buffer pointer now goes to the options getter. Later
+        // captures of the same frame word cannot supply this activation.
+        Mutation{0x40223d, "\x3d\x5a\x00\x00"sv, "\x6f\x23\x00\x00"sv, false},
+        // A write into the saved registration chain cannot be private.
+        Mutation{0x4015ab, "\xd4"sv, "\xf0"sv, false}}) {
+    SCOPED_TRACE(::testing::Message() << std::hex << Change.Address);
+    auto Bytes = (*Original)->getBuffer().str();
+    auto Offset = Loaded->vaToFileOffset(Change.Address);
+    ASSERT_EQ(llvm::StringRef(Bytes).substr(Offset, Change.Before.size()),
+              Change.Before);
+    Bytes.replace(Offset, Change.Before.size(), Change.After.str());
+    auto Image = Loader.loadBuffer({Bytes, Path});
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    const StdioInvocation Args{
+        {0x4045df, 0x4080f8, 0x40b558, {0x4080fc, 1}}, 0x40a000, -300};
+    std::optional<StdioProcessStart> Start;
+    size_t Work = 0;
+    checkFirstStdioReturn(*Image, 0x4015b5, Args, 0x408000, Work, nullptr,
+                          &Start);
+    EXPECT_EQ(bool(Start && checkPE32ProcessImportEffects(
+                                *Image, *Start, 0x4045f0, Args, Work)),
+              Change.Binds);
+    EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+  }
+}
+
+TEST(RegistrationStdioFrame, TheLocalFilterReadsTheReachingScalar) {
+  COFFLoader Loader;
+  auto Original = llvm::MemoryBuffer::getFile(Path);
+  ASSERT_TRUE(bool(Original));
+  auto Loaded = Loader.load(Path);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  const StdioInvocation Args{
+      {0x4045df, 0x4080f8, 0x40b558, {0x4080fc, 1}}, 0x40a000, -300};
+  // Seed two before DEC, or make the filter load SavedESP instead of a LONG.
+  for (const auto &[VA, Old, New] :
+       {std::tuple{0x4016d0u, 0u, 2u}, std::tuple{0x401702u, 0xe4u, 0xe8u}}) {
+    SCOPED_TRACE(VA);
+    auto Bytes = (*Original)->getBuffer().str();
+    const auto At = Loaded->vaToFileOffset(VA);
+    ASSERT_EQ(uint8_t(Bytes.at(At)), Old);
+    Bytes[At] = char(New);
+    auto Image = Loader.loadBuffer({Bytes, Path});
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    std::optional<StartupStdioPrefix> Prefix;
+    size_t Work = 0;
+    ASSERT_TRUE(
+        checkFirstStdioReturn(*Image, 0x4015b5, Args, 0x408000, Work, &Prefix));
+    ASSERT_TRUE(Prefix);
+    EXPECT_EQ(Prefix->RaiseLevel, 2);
+    if (VA == 0x4016d0) {
+      ASSERT_TRUE(Prefix->LocalFilter);
+      EXPECT_EQ(Prefix->LocalFilter->Disposition, 1);
+    } else
+      EXPECT_FALSE(Prefix->LocalFilter);
+    EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+  }
 }
 
 TEST(RegistrationStdioFrame, CallbackCapableFormatDoesNotBindTheNextCall) {
