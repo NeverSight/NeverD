@@ -16,6 +16,8 @@ jobs:
     name: Compare both MIPS relink modes on the same macOS arm64 runner
     runs-on: macos-15
     timeout-minutes: 240
+    outputs:
+      current: ${{ steps.clients.outputs.current }}
     env:
       SCCACHE_GHA_ENABLED: 'true'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -25,6 +27,17 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/mips-write-permission-cost
+      - name: Read the preregistered source revisions
+        id: clients
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          base, current = json.loads(Path(".github/scripts/mips-write-permission-cost/design.json").read_bytes())["source"]
+          assert base != current and all(re.fullmatch("[0-9a-f]{40}", v) for v in (base, current))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"base={base}", f"current={current}", sep="\n", file=output)
+          PY
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
@@ -35,7 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 3b9ccd0403df3b248bed73bbaca72e9ed677ec5e
+          ref: ${{ steps.clients.outputs.base }}
           path: product
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,16 +99,19 @@ jobs:
           done
       - name: Build each public CLI with the SDK pinned by its source
         working-directory: product
+        env:
+          BASE_REVISION: ${{ steps.clients.outputs.base }}
+          CURRENT_REVISION: ${{ steps.clients.outputs.current }}
         run: |
           set -euo pipefail
-          git fetch --depth=1 --no-tags origin 8fb71a1028758aeb833fb4f1d42211db951b0687
+          git fetch --depth=1 --no-tags origin "$CURRENT_REVISION"
           for variant in base current; do
-            revision=3b9ccd0403df3b248bed73bbaca72e9ed677ec5e
+            revision="$BASE_REVISION"
             llvm_revision=a18ac53d7f062522d6667c2f6afc2236764e8c29
             release=r25
             checksum=c8c2af5f7cbf64854a89c6d217db259d47305f0e0aa79ec726fc81cb771b07b7
             if [[ "$variant" == current ]]; then
-              revision=8fb71a1028758aeb833fb4f1d42211db951b0687
+              revision="$CURRENT_REVISION"
               llvm_revision=65dfb048a7a42ff153d13800f8ce8448113b4a2a
               release=r26
               checksum=2fbc533d0cca99e4170341bad532f86723cfe4e7961ba5b19f3aaa69dfaeb890
@@ -179,7 +195,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: 8fb71a1028758aeb833fb4f1d42211db951b0687
+          ref: ${{ needs.paired.outputs.current }}
           path: product
           sparse-checkout: scripts
           persist-credentials: false

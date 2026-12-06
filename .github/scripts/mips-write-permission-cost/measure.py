@@ -19,7 +19,7 @@ from command_time import Clock
 from release_clients import bind
 from cost_inputs import FORKS, TOOLS, prepare
 
-CLIENTS = ("ee936a1d8509ef6347b7c500eaee0acbf8f9a38a", "26af6edd7d56c77fdbb4383ac75709bbe4dffd74")
+DESIGN = json.loads((HERE / "design.json").read_bytes())
 EPOCHS = 16
 CYCLES = 4
 
@@ -55,15 +55,21 @@ def effect(rows, metric, contrast):
     samples.sort()
     return dict(ms=statistics.median(values), ci95_ms=[samples[300],samples[11699]], family98_75_ms=[samples[75],samples[-76]], phases=values)
 
+def validate_clients(base, current):
+    for directory, revision, llvm in zip((base, current), DESIGN["source"], FORKS, strict=True):
+        actual = (directory / "revision").read_text().strip()
+        if actual != revision:
+            raise ValueError(f"{directory}: expected source {revision}, found {actual}")
+        if llvm not in (directory / "sdk-buildinfo.txt").read_text():
+            raise ValueError(f"{directory}: missing SDK revision {llvm}")
+
+
 def measure(work, tasks, args):
     slots = [work/("slot-"+str(i)) for i in range(4)]
     for slot in slots:
         slot.mkdir()
     labels = dict(a=args.base, c=args.base, b=args.current, d=args.current)
     identities = {key:{n:sha(path/n) for n in ("neverd","libneverd.dylib")} for key,path in labels.items()}
-    for directory, revision, llvm in zip((args.base, args.current), CLIENTS, FORKS, strict=True):
-        assert (directory / "revision").read_text().strip() == revision
-        assert llvm in (directory / "sdk-buildinfo.txt").read_text()
     assert identities["a"] == identities["c"] and identities["b"] == identities["d"]
     assert identities["a"]["neverd"] != identities["b"]["neverd"]
     clock = Clock()
@@ -106,11 +112,11 @@ def measure(work, tasks, args):
     effects={f"{kind}/{mode}/{metric}/{contrast}":effect(
                  [row for row in rows if row["key"][1:]==(kind,mode)],metric,contrast)
              for kind in ("versioned","table-mixed") for mode in ("section","inplace") for metric in ("cpu","wall") for contrast in ("release","same-base","same-current")}
-    save(args.out/"measured.json",dict(controller=os.environ["GITHUB_SHA"],primary=json.loads((HERE/"design.json").read_bytes())["primary"],effects=effects,
+    save(args.out/"measured.json",dict(controller=os.environ["GITHUB_SHA"],primary=DESIGN["primary"],effects=effects,
         calibration=calibration,workload=sha(HERE/"workload.json"),timings=sha(args.out/"timings.json"),
-        startup=sha(args.out/"startup.json"),identities=identities,source=CLIENTS,tools=TOOLS,
+        startup=sha(args.out/"startup.json"),identities=identities,source=DESIGN["source"],tools=TOOLS,
         measured=6144,warmups=warmups,startups=512))
-    print("Primary elapsed and CPU effects (ms)", {key: effects[key]["ms"] for key in json.loads((HERE/"design.json").read_bytes())["primary"]}, flush=True)
+    print("Primary elapsed and CPU effects (ms)", {key: effects[key]["ms"] for key in DESIGN["primary"]}, flush=True)
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
@@ -120,6 +126,8 @@ if __name__=="__main__":
     parser.add_argument("--prepare-only",action="store_true")
     args=parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)
+    if not args.prepare_only:
+        validate_clients(args.base, args.current)
     with tempfile.TemporaryDirectory(prefix="mips-public-writes-") as temp:
         work=Path(temp)
         tasks=prepare(work,args)
