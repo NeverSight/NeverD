@@ -67,6 +67,9 @@ namespace {
 struct Summary {
   /// The argument cells it reads as passed.
   ArgumentShape Arguments;
+  /// Of the integer positions Arguments counts, those whose cells it
+  /// reads: the others are counted because ones after them are read.
+  uint8_t IntegerReads = 0;
   /// Whether it saves the argument registers for a variable argument
   /// list, and then how many leading integer argument cells it takes by
   /// name.
@@ -887,6 +890,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   Out = Summary();
   Out.Read = true;
   Out.Arguments = Flow.parameters(Graph);
+  Out.IntegerReads = Flow.integerReads(Graph);
   // The convention with a register save area in the callee's frame.
   if (unsigned Named = 0;
       !Registers.CallerHomesArguments && savesArguments(Named)) {
@@ -1737,19 +1741,30 @@ void Worker::walk(std::string &Text) const {
 }
 
 /// Add the incoming cells read with settled call facts to the first pass.
-bool refineArguments(ArgumentShape &Told, const ArgumentShape &Reads) {
+bool refineArguments(const RegisterModel &Registers, ArgumentShape &Told,
+                     const ArgumentShape &Reads) {
   // A cell its callers leave out as padding stays left out only
   // while the text does not read it.
   const uint8_t Skipped =
       Told.Skipped &
       (Reads.Skipped | static_cast<uint8_t>(~((1u << Reads.Integers) - 1)));
-  if (Reads.Integers <= Told.Integers && Reads.Floats <= Told.Floats &&
-      (Told.ResultAddress || !Reads.ResultAddress) && Skipped == Told.Skipped)
+  // So does the floating cell of a position an integer argument takes.
+  const uint8_t FloatSkipped =
+      Told.FloatSkipped &
+      (Reads.FloatSkipped | static_cast<uint8_t>(~((1u << Reads.Floats) - 1)));
+  ArgumentShape Refined = Told;
+  Refined.Integers = std::max(Told.Integers, Reads.Integers);
+  Refined.Floats = std::max(Told.Floats, Reads.Floats);
+  Refined.ResultAddress |= Reads.ResultAddress;
+  Refined.Skipped = Skipped;
+  Refined.FloatSkipped = FloatSkipped;
+  sharedArgumentPositions(Registers, Refined);
+  if (Refined.Integers == Told.Integers && Refined.Floats == Told.Floats &&
+      Refined.ResultAddress == Told.ResultAddress &&
+      Refined.Skipped == Told.Skipped &&
+      Refined.FloatSkipped == Told.FloatSkipped)
     return false;
-  Told.Integers = std::max(Told.Integers, Reads.Integers);
-  Told.Floats = std::max(Told.Floats, Reads.Floats);
-  Told.ResultAddress |= Reads.ResultAddress;
-  Told.Skipped = Skipped;
+  Told = Refined;
   return true;
 }
 
@@ -2644,6 +2659,63 @@ llvm::Error run(const BinaryImage &Image,
         Declared[I] = 1;
       }
   }
+  // The integer positions counted only because ones after them are taken,
+  // whose cells the function neither reads nor passes on itself: a floating
+  // argument at such a position takes it.
+  std::vector<uint8_t> Implied(Count);
+  if (Registers.SharesArgumentPositions)
+    for (size_t I = 0; I < Count; ++I)
+      if (!SavesAll[I] && !Declared[I])
+        Implied[I] = static_cast<uint8_t>(
+            ((1u << std::min(Shape[I].Integers, 8u)) - 1) &
+            ~unsigned(Shape[I].Skipped) & ~unsigned(Summaries[I].IntegerReads));
+  // Where each argument position has one register, a function that takes
+  // an integer at a position takes no floating argument there.
+  const auto TakesIntegerAt = [&](size_t I, unsigned P) {
+    return Registers.SharesArgumentPositions && P < Shape[I].Integers &&
+           !((Shape[I].Skipped >> P) & 1) && !((Implied[I] >> P) & 1);
+  };
+  // Counting integer arguments up to one at position \p To - 1 counts the
+  // positions below it too: where the function takes the floating cell of
+  // such a position the integer cell there is not passed, and otherwise it
+  // is counted only.
+  const auto RaiseIntegers = [&](size_t I, unsigned To) {
+    ArgumentShape &Of = Shape[I];
+    if (Registers.SharesArgumentPositions)
+      for (unsigned K = Of.Integers; K + 1 < To && K < 8; ++K) {
+        if (K < Of.Floats && !((Of.FloatSkipped >> K) & 1))
+          Of.Skipped |= static_cast<uint8_t>(1u << K);
+        else
+          Implied[I] |= static_cast<uint8_t>(1u << K);
+      }
+    Of.Integers = To;
+  };
+  // The floating cell at position \p P is one the function takes, unless an
+  // integer it reads or passes on takes the position; one only counted
+  // there is not passed then. True where that changes what it takes.
+  const auto TakeFloat = [&](size_t I, unsigned P) {
+    if (TakesIntegerAt(I, P))
+      return false;
+    ArgumentShape &Of = Shape[I];
+    bool Grew = false;
+    if (Registers.SharesArgumentPositions && P < Of.Integers &&
+        !((Of.Skipped >> P) & 1)) {
+      Of.Skipped |= static_cast<uint8_t>(1u << P);
+      Implied[I] &= static_cast<uint8_t>(~(1u << P));
+      Grew = true;
+    }
+    if ((Of.FloatSkipped >> P) & 1) {
+      Of.FloatSkipped &= static_cast<uint8_t>(~(1u << P));
+      Grew = true;
+    }
+    if (Of.Floats < P + 1) {
+      Of.Floats = P + 1;
+      Grew = true;
+    }
+    return Grew;
+  };
+  for (ArgumentShape &Of : Shape)
+    sharedArgumentPositions(Registers, Of);
   // What each forward's callee takes, found once: the facts and the
   // definitions it is looked up in do not change below, only Shape does.
   // A callee is a definition whose Shape is read as it stands, or one whose
@@ -2688,6 +2760,7 @@ llvm::Error run(const BinaryImage &Image,
           // The stub only jumps there: what the definition leaves out it
           // leaves out.
           Shape[I].Skipped = Own.Skipped;
+          Shape[I].FloatSkipped = Own.FloatSkipped;
           Shape[I].Integers = std::max(Shape[I].Integers, Own.Integers);
           Shape[I].Floats = std::max(Shape[I].Floats, Own.Floats);
           Shape[I].ResultAddress |= Own.ResultAddress;
@@ -2699,9 +2772,10 @@ llvm::Error run(const BinaryImage &Image,
       if (Declared[I])
         continue;
       const Summary::Forward &F = *Resolved.F;
-      const ArgumentShape Callee = Resolved.Definition == NoFunction
-                                       ? Resolved.Known
-                                       : Shape[Resolved.Definition];
+      ArgumentShape Callee = Resolved.Definition == NoFunction
+                                 ? Resolved.Known
+                                 : Shape[Resolved.Definition];
+      sharedArgumentPositions(Registers, Callee);
       if (F.ResultAddress && Callee.ResultAddress && !Shape[I].ResultAddress) {
         Shape[I].ResultAddress = true;
         Changed = true;
@@ -2716,19 +2790,18 @@ llvm::Error run(const BinaryImage &Image,
         if (!((F.Positions >> P) & 1) || ((Callee.Skipped >> P) & 1))
           continue;
         if (Shape[I].Integers < P + 1) {
-          Shape[I].Integers = P + 1;
+          RaiseIntegers(I, P + 1);
           Changed = true;
         }
+        Implied[I] &= static_cast<uint8_t>(~(1u << P));
         if ((Shape[I].Skipped >> P) & 1) {
           Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
           Changed = true;
         }
       }
       for (unsigned P = 0; P < Callee.Floats && P < 8; ++P)
-        if (((F.Positions >> (8 + P)) & 1) && Shape[I].Floats < P + 1) {
-          Shape[I].Floats = P + 1;
-          Changed = true;
-        }
+        if (((F.Positions >> (8 + P)) & 1) && !((Callee.FloatSkipped >> P) & 1))
+          Changed |= TakeFloat(I, P);
     }
     // What it passes a function whose facts came later, made from what it
     // was passed, it reads where that function takes the argument, as the
@@ -2737,10 +2810,12 @@ llvm::Error run(const BinaryImage &Image,
     // stub of an import nothing is known of, or one that saves its
     // argument registers for a variable list may take any.
     const unsigned Integers = Registers.IntegerArguments.size();
-    const auto Takes = [&](const ArgumentShape &Of, unsigned Position) {
+    const auto Takes = [&](ArgumentShape Of, unsigned Position) {
+      sharedArgumentPositions(Registers, Of);
       return Position < Integers
                  ? Position < Of.Integers && !((Of.Skipped >> Position) & 1)
-                 : Position - Integers < Of.Floats;
+                 : Position - Integers < Of.Floats &&
+                       !((Of.FloatSkipped >> (Position - Integers)) & 1);
     };
     const auto LaterTakes = [&](va_t Target, unsigned Position) {
       const auto Index = DefinedLike.find(Target);
@@ -2772,24 +2847,29 @@ llvm::Error run(const BinaryImage &Image,
               for (unsigned Q = Own.Integers; Q < P; ++Q)
                 if (!((L.From >> Q) & 1))
                   Own.Skipped |= static_cast<uint8_t>(1u << Q);
-            Own.Integers = P + 1;
+            RaiseIntegers(I, P + 1);
             Changed = true;
           }
+          Implied[I] &= static_cast<uint8_t>(~(1u << P));
           if ((Own.Skipped >> P) & 1) {
             Own.Skipped &= static_cast<uint8_t>(~(1u << P));
             Changed = true;
           }
         }
         for (unsigned P = 0; P < 8; ++P)
-          if (((L.From >> (8 + P)) & 1) && Own.Floats < P + 1) {
-            Own.Floats = P + 1;
-            Changed = true;
-          }
+          if ((L.From >> (8 + P)) & 1)
+            Changed |= TakeFloat(I, P);
         if (((L.From >> 16) & 1) && !Own.ResultAddress) {
           Own.ResultAddress = true;
           Changed = true;
         }
       }
+    }
+    // The positions the integer arguments now take have no floating one.
+    for (ArgumentShape &Of : Shape) {
+      const uint8_t Before = Of.FloatSkipped;
+      sharedArgumentPositions(Registers, Of);
+      Changed |= Of.FloatSkipped != Before;
     }
   }
   // What a function writes includes what its callees write; a callee that
@@ -2860,11 +2940,13 @@ llvm::Error run(const BinaryImage &Image,
           continue;
         const ArgumentShape &Takes = Callee->Arguments;
         const unsigned Integers = Registers.IntegerArguments.size();
-        const bool Taken = P.Stack ? P.Position < Takes.Stack
-                           : P.Position < Integers
-                               ? P.Position < Takes.Integers &&
-                                     !((Takes.Skipped >> P.Position) & 1)
-                               : P.Position - Integers < Takes.Floats;
+        const bool Taken =
+            P.Stack ? P.Position < Takes.Stack
+            : P.Position < Integers
+                ? P.Position < Takes.Integers &&
+                      !((Takes.Skipped >> P.Position) & 1)
+                : P.Position - Integers < Takes.Floats &&
+                      !((Takes.FloatSkipped >> (P.Position - Integers)) & 1);
         if (Taken)
           (P.FromSlot ? SlotRead : Read).insert(P.From);
       }
@@ -3220,11 +3302,12 @@ llvm::Error run(const BinaryImage &Image,
                 // both choices refine it identically before publishing.
                 W.analyzeReturns(Facts, true);
                 ArgumentShape WithValue = Shape[I], WithoutValue = Shape[I];
-                refineArguments(WithValue, Taken[I]);
-                refineArguments(WithoutValue, W.takes());
+                refineArguments(Registers, WithValue, Taken[I]);
+                refineArguments(Registers, WithoutValue, W.takes());
                 CallerDependent |=
                     WithValue.Integers != WithoutValue.Integers ||
                     WithValue.Floats != WithoutValue.Floats ||
+                    WithValue.FloatSkipped != WithoutValue.FloatSkipped ||
                     WithValue.Skipped != WithoutValue.Skipped ||
                     WithValue.ResultAddress != WithoutValue.ResultAddress;
                 W.analyzeReturns(Facts, false);
@@ -3261,7 +3344,7 @@ llvm::Error run(const BinaryImage &Image,
         continue;
       const ArgumentShape &Reads = Taken[I];
       ArgumentShape &Told = Shape[I];
-      if (!refineArguments(Told, Reads))
+      if (!refineArguments(Registers, Told, Reads))
         continue;
       Tell(I);
       // A stub that only jumps to it takes what it takes.

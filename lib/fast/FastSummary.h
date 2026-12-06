@@ -42,6 +42,11 @@ struct ArgumentShape {
   /// it is passed there, each as wide as an address, the first right above
   /// the address the call returns to.
   uint8_t Stack = 0;
+  /// The floating cells among the counted ones that are not passed, where
+  /// each argument position has one register, an integer or a floating
+  /// one (RegisterModel::SharesArgumentPositions): the floating cell of a
+  /// position an integer argument takes. Bit N is the cell at position N.
+  uint8_t FloatSkipped = 0;
 };
 
 struct CalleeFacts {

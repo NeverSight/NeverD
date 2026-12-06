@@ -31,6 +31,18 @@
 
 namespace neverd::fast {
 
+/// \p Shape where each argument position has one register
+/// (RegisterModel::SharesArgumentPositions): the floating cell of a position
+/// an integer argument takes is not passed.
+inline void sharedArgumentPositions(const RegisterModel &Registers,
+                                    ArgumentShape &Shape) {
+  if (!Registers.SharesArgumentPositions)
+    return;
+  for (unsigned P = 0; P < Shape.Floats && P < Shape.Integers && P < 8; ++P)
+    if (!((Shape.Skipped >> P) & 1))
+      Shape.FloatSkipped |= static_cast<uint8_t>(1u << P);
+}
+
 class FunctionFlow {
 public:
   FunctionFlow(const RegisterModel &Registers, const ValueGraph &Values)
@@ -46,6 +58,9 @@ public:
   /// are still to come, what it passes one of those is left out: it reads
   /// that only where the function called takes it (laterFrom()).
   ArgumentShape parameters(const FunctionGraph &Graph) const;
+  /// The integer argument positions whose cells the function itself reads
+  /// as passed, as parameters() finds them: it counts up to the last one.
+  uint8_t integerReads(const FunctionGraph &Graph) const;
   /// Whether the transfer \p S goes to a function of the image whose facts
   /// are still to come, as they are in the first pass.
   bool later(const Statement &S) const;

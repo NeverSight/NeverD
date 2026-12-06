@@ -58,15 +58,19 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
   if (Callee && Callee->ArgumentsKnown) {
     Shape = Callee->Arguments;
     Shape.ResultAddress = Address;
-    if (!Callee->Variadic)
+    if (!Callee->Variadic) {
+      sharedArgumentPositions(Registers, Shape);
       return Shape;
+    }
   }
   Shape.ResultAddress = Address;
   // Where the convention passes arguments on the stack, a register
   // carries one only to a function of the image whose own code reads it:
   // nothing else is passed one, whatever the block left in a register.
-  if (Registers.ArgumentsOnStack && !Later)
+  if (Registers.ArgumentsOnStack && !Later) {
+    sharedArgumentPositions(Registers, Shape);
     return Shape;
+  }
   // Otherwise the cells set for it. The leading cells the block wrote
   // are. So is a value the block wrote to an argument cell and nothing
   // read before the call: no other path leaves the block between the two,
@@ -129,6 +133,7 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
     for (unsigned I = 1; I < Shape.Integers; I += 2)
       if (Padding(I))
         Shape.Skipped |= uint8_t(1) << I;
+  sharedArgumentPositions(Registers, Shape);
   return Shape;
 }
 
@@ -136,7 +141,8 @@ uint16_t FunctionFlow::listed(const Statement &S) const {
   const ArgumentShape Shape = arguments(S);
   return static_cast<uint16_t>(
       (((1u << Shape.Integers) - 1) & ~unsigned(Shape.Skipped)) |
-      (((1u << Shape.Floats) - 1) << Registers.IntegerArguments.size()));
+      ((((1u << Shape.Floats) - 1) & ~unsigned(Shape.FloatSkipped))
+       << Registers.IntegerArguments.size()));
 }
 
 uint16_t FunctionFlow::passed(const Statement &S) const {
@@ -197,7 +203,32 @@ ArgumentShape FunctionFlow::parameters(const FunctionGraph &Graph) const {
   for (unsigned I = 0; I < Registers.FloatArguments.size(); ++I)
     if (Reads(Registers.FloatArguments[I], Position(I, 8)))
       Shape.Floats = I + 1;
+  // Where each position has one register, the one it reads is the argument
+  // there: an integer cell below the last it reads that it does not read is
+  // not passed where it reads the floating cell of that position.
+  if (Registers.SharesArgumentPositions)
+    for (unsigned I = 0; I + 1 < Shape.Integers && I < Shape.Floats && I < 8;
+         ++I)
+      if (!Reads(Registers.IntegerArguments[I], Position(I, 0)) &&
+          Reads(Registers.FloatArguments[I], Position(I, 8)))
+        Shape.Skipped |= uint8_t(1) << I;
+  sharedArgumentPositions(Registers, Shape);
   return Shape;
+}
+
+uint8_t FunctionFlow::integerReads(const FunctionGraph &Graph) const {
+  uint8_t Mask = 0;
+  if (Graph.Entry == NoBlock)
+    return Mask;
+  for (unsigned I = 0; I < Registers.IntegerArguments.size() && I < 8; ++I) {
+    const uint32_t Cell = Registers.IntegerArguments[I];
+    const bool Read = Deferred && CellIndex[Cell] < 64
+                          ? ((OwnReads >> I) & 1) != 0
+                          : liveIn(Graph.Entry, Cell);
+    if (Read)
+      Mask |= static_cast<uint8_t>(1u << I);
+  }
+  return Mask;
 }
 
 bool FunctionFlow::later(const Statement &S) const {

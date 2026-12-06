@@ -1849,6 +1849,48 @@ TEST(FastDecompile, BoundsAnIndexWidenedWithItsSignOnlyBelowTheSign) {
     EXPECT_NE(Words.find(Cases), std::string::npos) << Cases << "\n" << Words;
 }
 
+// Win64 gives each of the first four argument positions one register, an
+// integer one or a floating one. int_double(int, double) reads RCX and
+// XMM1 and takes no XMM0; double_int(double, int) reads XMM0 and RDX and
+// takes no RCX. forwards reads R9 and jumps to int_double with RCX and
+// XMM1 as it found them: the XMM1 it passes on takes position 1, where
+// it reads no RDX. calls_it passes int_double the two it takes.
+//   int_double: cvttsd2si eax, xmm1; add eax, ecx; ret
+//   double_int: cvttsd2si eax, xmm0; add eax, edx; ret
+//   forwards:   mov dword [r9], 0; jmp int_double
+//   calls_it:   sub rsp, 0x28; mov ecx, 5; xorps xmm1, xmm1;
+//               call int_double; add rsp, 0x28; ret
+TEST(FastDecompile, AWin64PositionTakesAnIntegerOrAFloatingArgument) {
+  constexpr uint8_t Body[] = {
+      0xf2, 0x0f, 0x2c, 0xc1, 0x01, 0xc8, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0xf2, 0x0f, 0x2c, 0xc0, 0x01, 0xd0, 0xc3, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x41, 0xc7, 0x01, 0x00,
+      0x00, 0x00, 0x00, 0xe9, 0xd4, 0xff, 0xff, 0xff, 0xcc, 0xcc, 0xcc, 0xcc,
+      0x48, 0x83, 0xec, 0x28, 0xb9, 0x05, 0x00, 0x00, 0x00, 0x0f, 0x57, 0xc9,
+      0xe8, 0xbf, 0xff, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x28, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1030;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Body), std::end(Body));
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Base + 0x1000, "int_double"},
+                                  {Image.Base + 0x1010, "double_int"},
+                                  {Image.Base + 0x1020, "forwards"},
+                                  {Image.Base + 0x1030, "calls_it"}});
+  for (const char *Heading :
+       {"int_double(uint64_t rcx, double xmm1_0)\n",
+        "double_int(uint64_t rdx, double xmm0_0)\n",
+        "forwards(uint64_t rcx, uint64_t r8, uint64_t r9, uint64_t xmm1_0)\n"})
+    EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
+  const std::string Calls = functionText(Text, "calls_it");
+  EXPECT_NE(Calls.find("int_double(5, 0);"), std::string::npos) << Calls;
+}
+
 // What the Windows headers declare a routine takes outranks what its body
 // reads. RtlCaptureContext stores every register to save it, none of them
 // as an argument: it takes the address of the record. A caller that leaves
