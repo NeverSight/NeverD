@@ -273,4 +273,46 @@ TEST(FastARM, ReadsARMAndThumbInEachLinkedImageFormat) {
   }
 }
 
+// The catalog says __libc_start_main takes seven integer arguments, and
+// the convention passes four in registers. A stub that jumps through the
+// routine's slot takes what the routine takes: no more arguments than
+// there are registers to name, and a call of the stub passes those four
+// to the routine.
+TEST(FastARM, AStubOfAnImportTakesNoMoreArgumentsThanTheRegisters) {
+  //   stub:   adr ip, #0; add ip, ip, #0x1000; ldr pc, [ip, #0xff8]!
+  //   caller: push {r4, lr}; mov r0, #1; mov r1, #2; mov r2, #3;
+  //           mov r3, #4; bl stub; pop {r4, pc}
+  constexpr uint8_t Bytes[] = {
+      0x00, 0xc0, 0x8f, 0xe2, 0x01, 0xca, 0x8c, 0xe2, 0xf8, 0xff, 0xbc,
+      0xe5, 0x00, 0xf0, 0x20, 0xe3, 0x10, 0x40, 0x2d, 0xe9, 0x01, 0x00,
+      0xa0, 0xe3, 0x02, 0x10, 0xa0, 0xe3, 0x03, 0x20, 0xa0, 0xe3, 0x04,
+      0x30, 0xa0, 0xe3, 0xf5, 0xff, 0xff, 0xeb, 0x10, 0x80, 0xbd, 0xe8};
+  constexpr va_t Stub = 0x401000, Caller = 0x401010, Slot = 0x403000;
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::ARM;
+  Image.Base = 0x400000;
+  Image.Entry = Caller;
+  fasttest::mapBytes(Image, ".text", Stub,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  static constexpr uint8_t Got[4] = {};
+  fasttest::mapBytes(Image, ".got", Slot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Got), std::end(Got));
+  fasttest::bindImport(Image, "__libc_start_main", Slot);
+  const std::string Text = fasttest::decompile(
+      Image, {{Stub, "start_main_stub"}, {Caller, "caller"}});
+  const std::string Callee = functionText(Text, "start_main_stub");
+  ASSERT_FALSE(Callee.empty()) << Text;
+  const std::string Heading = Callee.substr(0, Callee.find('\n'));
+  EXPECT_NE(Heading.find("r3"), std::string::npos) << Heading;
+  EXPECT_EQ(Heading.find("r4"), std::string::npos) << Heading;
+  const std::string Calls = functionText(Text, "caller");
+  EXPECT_NE(Calls.find("__libc_start_main(1, 2, 3, 4)"), std::string::npos)
+      << Calls;
+}
+
 } // namespace

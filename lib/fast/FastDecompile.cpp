@@ -2150,6 +2150,15 @@ llvm::Error run(const BinaryImage &Image,
           Known->Arguments.Integers, fast::limits::kMaxStackArguments));
       Known->Arguments.Integers = 0;
       Known->Counted = true;
+    } else if (Known) {
+      // Where it passes them in registers, the ones past the registers go
+      // on the stack, at places the convention sets and the catalog's
+      // counts do not give: the routine is told to take the registers'
+      // worth, as there are cells to name them.
+      Known->Arguments.Integers = std::min<unsigned>(
+          Known->Arguments.Integers, Registers.IntegerArguments.size());
+      Known->Arguments.Floats = std::min<unsigned>(
+          Known->Arguments.Floats, Registers.FloatArguments.size());
     }
     return Known;
   };

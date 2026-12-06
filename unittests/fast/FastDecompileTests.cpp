@@ -1738,4 +1738,39 @@ TEST(FastDecompile, PE64AbsoluteTableDispatchesToInteriorCases) {
   EXPECT_NE(Text.find("is left out:"), std::string::npos) << Text;
 }
 
+// The catalog says __libc_start_main takes seven integer arguments; the
+// convention passes six in registers and the seventh on the stack. A call
+// through the routine's slot passes the six: a floating register that
+// carries no argument of it is no seventh.
+TEST(FastDecompile, ACatalogRoutinePassesNoMoreArgumentsThanTheRegisters) {
+  //   start: mov edi, 1; mov esi, 2; mov edx, 3; mov ecx, 4; mov r8d, 5;
+  //          mov r9d, 6; call [rip + slot]; ret
+  constexpr uint8_t Bytes[] = {0xbf, 0x01, 0x00, 0x00, 0x00, 0xbe, 0x02, 0x00,
+                               0x00, 0x00, 0xba, 0x03, 0x00, 0x00, 0x00, 0xb9,
+                               0x04, 0x00, 0x00, 0x00, 0x41, 0xb8, 0x05, 0x00,
+                               0x00, 0x00, 0x41, 0xb9, 0x06, 0x00, 0x00, 0x00,
+                               0xff, 0x15, 0xda, 0x1f, 0x00, 0x00, 0xc3};
+  constexpr va_t Start = 0x401000, Slot = 0x403000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Start;
+  fasttest::mapBytes(Image, ".text", Start,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  static constexpr uint8_t Got[8] = {};
+  fasttest::mapBytes(Image, ".got", Slot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Got), std::end(Got));
+  fasttest::bindImport(Image, "__libc_start_main", Slot);
+  const std::string Function =
+      functionText(fasttest::decompile(Image, {{Start, "start"}}), "start");
+  EXPECT_NE(Function.find("__libc_start_main(1, 2, 3, 4, 5, 6)"),
+            std::string::npos)
+      << Function;
+  EXPECT_EQ(Function.find("xmm"), std::string::npos) << Function;
+}
+
 } // namespace
