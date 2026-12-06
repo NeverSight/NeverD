@@ -500,9 +500,9 @@ jt_selector_twotable_diamond:
         selector_copy_chain jt_selector_twotable_address_clobber, 0, 10, 1
         .purgem selector_copy_chain
 
-// An earlier two-table dispatch claims only the LOAD that feeds its own jump.
-// The later switch of the same function keeps its own table, whether that
-// LOAD is the jump's memory operand or a register the jump reads afterwards.
+// An earlier two-table dispatch whose LOAD is its jump's memory operand claims
+// only that jump, and the later switch of the same function keeps its own
+// table. A LOAD that a register carries to the jump keeps its claim.
         .macro  selector_then_switch name, separate
         .text
         .globl  \name

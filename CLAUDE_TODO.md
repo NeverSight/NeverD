@@ -775,8 +775,9 @@ typed call argument printed.
 - **Selected PE32 C++ native attempt (`769dbc3693`).** In display a selected
   C++ try function builds once with native proofs before its analysis build.
   Display needs it: `scripts/check_windows_registration_nested_try.py`
-  validates `neverd decompile --func` output of the object-rewrite fixtures,
-  which accept only through it. All 46 corpus attempts fail because the
+  validates `neverd decompile --func` output of the object-rewrite fixtures;
+  limited to machine-faithful lifts, all 32 fixture outputs (16 cases, C and
+  C++) fail that validator. All 46 corpus attempts fail because the
   registration state solve stays incomplete (a masked variable-index frame
   write such as `and eax, 0x3f` then `mov byte ptr [ebp+eax-0x5c], 5`,
   unproven catch callback states, an inexact incoming caller frame).
@@ -793,12 +794,14 @@ typed call argument printed.
   `llvm.seh.scope.end`, and 57 turn from structured C into machine-level C.
   CLI, GUI and HighC routes are unchanged. Decision: keep the analysis view
   for C output of that route, or teach LLVMC the scope markers.
-- **Two-table claims on i386 ELF.** `tryTwoTableSelect` claims only a load
-  that can feed its dispatch. An i386 ELF candidate with 4-byte entries,
-  whose target proof may use
-  provisional edges, still keeps the claim unless its load is another jump's
-  memory operand: there an earlier register-carried two-table dispatch can
-  still keep a later switch from the generic resolvers.
+- **Register-carried two-table loads.** `tryTwoTableSelect` skips another
+  jump's memory-operand load, so a switch after a `jmp *(base,idx)` two-table
+  dispatch resolves. A load that a register carries to its jump
+  (`mov rax, [base+idx]; jmp rax`, or AArch64 `ldr; br`) keeps its claim and
+  still leaves a later switch of the same function unresolved. Releasing it
+  needs a dataflow proof that the value never reaches the later branch: a
+  target proof's refusal also covers loads that do reach it in a form the
+  proof rejects, and those must not leave one arm to a generic resolver.
 - **The O0 Capstone decoder.** It reaches its MedIR refusal (CALL return-slot
   observation budget) in about five minutes. Two thirds of that is prefix
   revalidation and a sixth `rebuildBlocks`. About 2,500 of its 2,900 jumps

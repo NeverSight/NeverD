@@ -831,41 +831,17 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
       if (!*HasLoPrefix || !*HasHiPrefix)
         continue;
 
-      // Claim only this dispatch's load. A load whose value never reaches
-      // this branch belongs to another dispatch, and its claim would keep
-      // every other resolver from this one.
+      // Claim only this dispatch's load. Another jump instruction's own load
+      // never reaches this branch, and its claim would keep every other
+      // resolver from this one. A target proof's refusal is no such evidence:
+      // a load feeding this branch in a form the proof rejects keeps the
+      // claim, so no resolver folds one arm of its select.
       const JumpTableValueOccurrence LoadAt{L.Output, L.Addr, L.Seq,
                                             /*DefinedAtPoint=*/true};
-      if (L.Addr != Rec.Addr) {
-        if (feedsOnlyItsOwnJump(L))
-          continue;
-        if (!Complete)
-          return false;
-        // Provisional edges reach the target proof of an absolute table only
-        // for i386 ELF 4-byte entries. Elsewhere the proof below is the one
-        // the claimed candidate meets, in both of its modes.
-        if (W != 4 || Img.Arch != Arch::X86 || !Img.isELF()) {
-          JumpTableInfo Probe;
-          Probe.setBaseAddr(Lo);
-          Probe.EntrySize = W;
-          Probe.TargetLoads.push_back(LoadAt);
-          bool PlainComplete = false;
-          bool RootedComplete = false;
-          const bool Plain = branchTargetDependsOnTableLoad(
-              Rec, Probe, CandidateEvidenceBudget, &PlainComplete);
-          const bool Rooted =
-              !(Plain && PlainComplete) &&
-              branchTargetDependsOnTableLoad(
-                  Rec, Probe, CandidateEvidenceBudget, &RootedComplete,
-                  /*UseDefinedAlternativesAsRoots=*/true);
-          if (*CandidateEvidenceBudget == 0) {
-            Complete = false;
-            return false;
-          }
-          if (PlainComplete && RootedComplete && !Plain && !Rooted)
-            continue;
-        }
-      }
+      if (L.Addr != Rec.Addr && feedsOnlyItsOwnJump(L))
+        continue;
+      if (!Complete)
+        return false;
 
       // A SELECT/blend of two relocation-backed table bases is a
       // distinguishing composite shape.  From this point onward, failure of
