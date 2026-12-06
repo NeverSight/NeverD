@@ -255,10 +255,16 @@ typed call argument printed.
   changed `cxx_eh_probe` x86 builds, placeholders 389 to 282 (incoming
   registers 240 to 115; each catch's own stack pointer is an honest unknown
   now). Left:
-  - The code a catch resumes at (its continuation, which the native route
-    roots through `CxxContinuations`) is not printed in the analysis view,
-    and a catch's own stack pointer is unknown there (SEH handlers print
-    on the frame's post-prologue stack through `RestoredStacks`).
+  - The code a catch resumes at is not lifted in the analysis view: the
+    native route enters it through `CxxContinuationEntries`, which the
+    deferred proof never fills, and nothing branches there, so the blocks
+    at the addresses the catches return (`mov eax, 0x4012BB; ret`) do not
+    exist: `cxx_eh_probe`'s continuation that resets the try level,
+    destroys the object at [ebp-0x14] and returns [ebp-0x28] is missing
+    from the output. The constants a catch block returns name them; they
+    resume on the frame's saved stack ([ebp-0x10]). A catch's own stack
+    pointer is unknown in this view too (SEH handlers print on the frame's
+    post-prologue stack through `RestoredStacks`).
   - Unwind actions printed alone (`lea ecx,[ebp-N]; jmp dtor`, 48
     placeholders) read the parent's frame through an EBP nothing sets.
   - Untested guard: the no-predecessor check in `isCxxCatchEntry`.
