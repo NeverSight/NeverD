@@ -255,6 +255,60 @@ TEST(FastDecompile, ReadsAFunctionWhoseLastJumpHoldsAnotherEntry) {
       << Out;
 }
 
+// The two largest addresses are the ones a hash map of addresses keeps for
+// its own empty and erased slots, and a lookup of either finds such a slot,
+// whose name was never made: the text named a store to address -1 with
+// whatever that memory held, or the route crashed (Node.js 24's
+// ossl_aes_gcm_encrypt_avx512 has one such store).
+TEST(FastDecompile, WritesAStoreToAnAddressHashMapsKeepForThemselves) {
+  constexpr va_t Text = 0x401000;
+  constexpr uint8_t Code[] = {
+      0x48, 0x8d, 0x05, 0xf9, 0xff, 0xff, 0xff, // 0x401000 lea rax, [rip-7]
+      0x48, 0x2d, 0x01, 0x10, 0x40, 0x00,       // 0x401007 sub rax, 0x401001
+      0x48, 0xc7, 0x00, 0x00, 0x00, 0x00, 0x00, // 0x40100d mov qword [rax], 0
+      0xc3,                                     // 0x401014 ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Out = fasttest::decompile(Image, {{Text, "stores"}});
+  const std::string Stores = fasttest::functionText(Out, "stores");
+  EXPECT_NE(Stores.find("ffffffffffffffff = 0;"), std::string::npos) << Out;
+  EXPECT_EQ(Stores.find("*(uint64_t *) ="), std::string::npos) << Out;
+}
+
+// A call of either of those addresses is no call of the image's code: the
+// function is left out for it, not read with what a slot of a map holds.
+TEST(FastDecompile, LeavesOutACallOfAnAddressHashMapsKeepForThemselves) {
+  constexpr va_t Text = 0x401000;
+  constexpr uint8_t Code[] = {
+      0x31, 0xc0,                   // 0x401000 xor eax, eax
+      0xe8, 0xf8, 0xef, 0xbf, 0xff, // 0x401002 call 0xffffffffffffffff
+      0xc3,                         // 0x401007 ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Out = fasttest::decompile(Image, {{Text, "calls"}});
+  EXPECT_NE(Out.find("calls at 0x401000 is left out: the transfer at 0x401002 "
+                     "names 0xFFFFFFFFFFFFFFFF, which is not an address of the "
+                     "image"),
+            std::string::npos)
+      << Out;
+}
+
 TEST(FastDecompile, WritesALoopWithoutGotos) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "sum_list");

@@ -11,6 +11,7 @@
 
 #include "FastExplore.h"
 
+#include "FastKeys.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 
 #include "neverd/decode/InstructionRelocations.h"
@@ -261,6 +262,8 @@ bool FunctionExplorer::enterCode(va_t Address) {
 }
 
 bool FunctionExplorer::neverReturnsFrom(va_t Target, bool BoundModuleImport) {
+  if (!isAddressKey(Target))
+    return false;
   // The import may be noreturn only under a particular binding. Until the
   // evaluator proves it at this call, the walk must keep the fallthrough.
   if (!BoundModuleImport && descriptorImportTOC(Image, Target))
@@ -275,6 +278,8 @@ bool FunctionExplorer::neverReturnsFrom(va_t Target, bool BoundModuleImport) {
 }
 
 bool FunctionExplorer::neverReturnsThrough(va_t Slot) {
+  if (!isAddressKey(Slot))
+    return false;
   const auto [Answer, New] = NoReturnSlots.try_emplace(Slot, false);
   if (New)
     Answer->second = libc::isNoReturnLoadedTarget(Image, Slot, &NoReturn);
@@ -365,7 +370,7 @@ void FunctionExplorer::extend(ExploredFunction &Function,
                          ", where another function starts";
       return;
     }
-    if (!Seen.count(Target))
+    if (!isAddressKey(Target) || !Seen.count(Target))
       Pending.push_back({Target, std::nullopt});
   }
   if (!Pending.empty())
@@ -415,6 +420,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Instructions.back().FallsIntoEntry = true;
         break;
       }
+      // No image maps code at an address the walk's own map keeps for
+      // itself, which it could not tell from one it has seen.
+      if (!isAddressKey(Cur))
+        return Refuse("the path reaches " + hex(Cur) + ", which is not code");
       if (ModeByAddress && !Dec.selectMode(Image, Cur, Incoming))
         return Refuse("the instruction mode at " + hex(Cur) +
                       (Incoming
@@ -626,6 +635,20 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
              ++I) {
           const LowOp &Op = Ops[I];
           const bool Direct = Op.NumInputs >= 1 && Op.Inputs[0].isConst();
+          // A transfer to, or through a slot at, an address that the
+          // route's maps of addresses keep for themselves goes where no
+          // image maps code or data.
+          if (Direct &&
+              (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR ||
+               Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+               Op.Opcode == NdOp::INDIR_BR) &&
+              !isAddressKey(Op.Inputs[0].Offset)) {
+            Refuse("the transfer at " + hex(Part.Address) + " names " +
+                   hex(Op.Inputs[0].Offset) +
+                   ", which is not an address of the image");
+            Refused = true;
+            return;
+          }
           if (!Function.UsesUnfollowed && UnfollowedBegin != UnfollowedEnd) {
             const auto Unfollowed = [&](const NdVar &Var) {
               return Var.isReg() && Var.Offset >= UnfollowedBegin &&

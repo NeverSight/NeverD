@@ -259,9 +259,8 @@ bool FunctionPrinter::isCheap(Value V) const {
 }
 
 void FunctionPrinter::address(uint64_t Address, bool Whole) {
-  if (const auto Function = Names.Functions.find(Address);
-      Function != Names.Functions.end()) {
-    Out->append(Function->second);
+  if (const std::string *Function = Names.functionAt(Address)) {
+    Out->append(*Function);
     return;
   }
   if (const std::string *Import = Names.importAt(Address)) {
@@ -283,6 +282,9 @@ void FunctionPrinter::address(uint64_t Address, bool Whole) {
 }
 
 const std::string &FunctionPrinter::quoted(uint64_t Address) {
+  static const std::string None;
+  if (!isAddressKey(Address))
+    return None;
   const auto [Known, New] = Quoted.try_emplace(Address);
   std::string &Text = Known->second;
   if (!New)

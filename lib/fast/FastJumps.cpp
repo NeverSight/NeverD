@@ -707,7 +707,7 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
   case ValueKind::Constant:
     // The address of another function.
     return Values.constantBits(V) != FunctionEntry &&
-           Names.Functions.count(Values.constantBits(V)) != 0;
+           Names.functionAt(Values.constantBits(V));
   case ValueKind::Load: {
     if (N.Aux != 0 || scalesIndex(N.A, 0))
       return false;

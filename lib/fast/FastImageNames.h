@@ -12,6 +12,8 @@
 #ifndef NEVERD_LIB_FAST_FASTIMAGENAMES_H
 #define NEVERD_LIB_FAST_FASTIMAGENAMES_H
 
+#include "FastKeys.h"
+
 #include "neverd/Common.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -37,10 +39,19 @@ struct ImageNames {
   /// A slice that tests such an address for an import needs that body.
   llvm::DenseSet<va_t> *ImportReads = nullptr;
   const std::string *importAt(va_t Address) const {
+    if (!isAddressKey(Address))
+      return nullptr;
     if (ImportReads)
       ImportReads->insert(Address);
     const auto Found = Imports.find(Address);
     return Found == Imports.end() ? nullptr : &Found->second;
+  }
+  /// The name of the listed function at \p Address, or null.
+  const std::string *functionAt(va_t Address) const {
+    if (!isAddressKey(Address))
+      return nullptr;
+    const auto Found = Functions.find(Address);
+    return Found == Functions.end() ? nullptr : &Found->second;
   }
   /// The stubs of imports, ascending: a jump to one leaves the function
   /// whether or not the stub is one of the functions written.

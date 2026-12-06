@@ -181,7 +181,7 @@ void BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
 }
 
 bool BlockEvaluator::startsAnother(va_t Address) const {
-  if (Address == Function->Entry)
+  if (Address == Function->Entry || !isAddressKey(Address))
     return false;
   return (FunctionEntries && FunctionEntries->count(Address)) ||
          std::binary_search(ImportStubs.begin(), ImportStubs.end(), Address);
@@ -1300,7 +1300,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       else if (Destination != NoValue)
         if (const Value Target = jumpTarget(Values, Registers, Destination);
             Values.isConstant(Target) &&
-            Values.node(Target).Size == Registers.AddressBytes)
+            Values.node(Target).Size == Registers.AddressBytes &&
+            isAddressKey(Values.constantBits(Target)))
           Named = Values.constantBits(Target);
       // A call of linkage code that goes on through a slot at a register
       // of this function's is a call through that slot, where the register

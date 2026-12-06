@@ -16,6 +16,8 @@
 #ifndef NEVERD_LIB_FAST_FASTSUMMARY_H
 #define NEVERD_LIB_FAST_FASTSUMMARY_H
 
+#include "FastKeys.h"
+
 #include "neverd/Common.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -125,6 +127,8 @@ struct CallFacts {
   FunctionDependencies *Dependencies = nullptr;
 
   const CalleeFacts *find(va_t Target, bool ThroughSlot) const {
+    if (!isAddressKey(Target))
+      return nullptr;
     if (Dependencies)
       (ThroughSlot ? Dependencies->Slots : Dependencies->Functions)
           .insert(Target);
