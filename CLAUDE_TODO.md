@@ -823,15 +823,41 @@ typed call argument printed.
 
 ## 7. Performance: where a whole-image decompile spends its time
 
-- `neverd decompile bash`, two threads, sampled with the CPU-time sampler
-  (2026-12-06, after `493560c108`): HighIR conversion 39% of CPU, C
-  emission 15% (on one thread: 17% of the wall time), MedIR 12%, LowIR 5%
-  plus 4% in `tableValuesMatchAtUses`. `eliminateDeadStmts` runs once in
-  `convertOnce` (7%) and again after each of up to five
-  `reduceLateGotos` phases that rewrote something (13%), each time with
-  all of its passes. A lighter cleanup between those phases would need an
-  identity proof over the corpus in both orders; the serial C-emission
-  preparation is remaining-work item 1 of the performance skill.
+- `neverd decompile bash` on one thread, CPU-time sampler (2026-12-06):
+  43.6 s. MedToHigh conversion 42.6%, C emission 21%, source MedIR
+  preparation 13.5%, MedIR 12.8%, LowIR 4.9%, `tableValuesMatchAtUses`
+  3.8%. The sampler loses samples when several threads run (one ITIMER_PROF
+  signal per tick), so read thread-parallel shares from a one-thread run
+  and serial stretches from the "<= 2 sampled threads" table.
+- At eight threads the run takes 10.1 s. Serial parts: the HighC writer's
+  unit passes about 2.1 s (`writeIncludes` 0.46, `collectImageObjects`
+  0.44, `prepareRecordDefinitions` 0.35, `writeForwardDecls` 0.28,
+  `collectMemoryTypes` 0.21, `prepareFunctionIdentifiers` 0.12), the source
+  MedIR preparation about 1.15 s (`recoverModuleCallAbi` and its serial
+  `recoverCallAbi` loop, `prepareRecoveredSourceStackAccesses`,
+  `foldGuardedUndefinedArms`), and a 0.5 s jump-table tail in LowIR. The
+  per-definition writing is parallel: 8.8 s of CPU, 1.1 s of wall time.
+  `collectImageObjects` already runs its cursor-storage walk per function
+  on the workers with an ordered merge (`ReadCursorStorage`); the other
+  unit passes call writer helpers with unlocked memo maps
+  (`ResolvedCallTargets`, `ImportSlotIdentifierAt`, `ReferenceIdentifiers`)
+  and allocate identifiers in walk order, so a parallel split must keep
+  both in an ordered merge.
+- `eliminateDeadStmts` (4 threads, lap timers): 9.8 s over 6,329 runs, 2.4
+  per function. One third runs in `convertOnce`, two thirds after
+  `reduceLateGotos` phases. Largest: `iterativeDCE` 1.74 s,
+  `forwardPrivateFrameLoads` 1.56 s (its across-join writebacks ran 3,673
+  times and changed 42 functions for 0.38 s, 0.18 s of that building the
+  flow graph), `zeroUndemandedUnknownBytes` 0.94 s, `preDCE` 0.77 s,
+  `stripPrologueEpilogue` 0.47 s, the closing dead-assignment loop 0.45 s.
+  A lighter cleanup between the late-goto phases would need an identity
+  proof; none of the passes is idempotent by construction.
+- Done: `callIdentifier` answers are kept per call address while the
+  definitions are written (bash CPU -3.2%, 608-image A/B identical);
+  `foldGuardedUndefinedArms` and the System V variadic store scan run per
+  function on the workers (A/B identical).
+- Not a lever: mimalloc's purge delay (`MIMALLOC_PURGE_DELAY=-1` halves
+  minor faults, same time).
 - i386 calls have no register summaries: `buildLowIR` publishes
   `CallMayWriteGPRs` for x64 and AArch64 only, so every x86 call clobbers
   EAX, ECX and EDX. MSVC /O2 code that relies on a local callee leaving
