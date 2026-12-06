@@ -573,6 +573,13 @@ NEVERD_VIEW_ACTION(
     QT_TRANSLATE_NOOP("Actions",
                       "Explain the selected instruction and show its LowIR and "
                       "MedIR operations"))
+// What Inspect instruction is to the disassembly this is to a LowIR or MedIR
+// window: the operation on the cursor's line, from the engine's IR reference.
+NEVERD_ACTION(ViewExplainOperation,
+              QT_TRANSLATE_NOOP("Actions", "Explain &operation…"), "", "ir",
+              QT_TRANSLATE_NOOP("Actions",
+                                "Explain the LowIR or MedIR operation on the "
+                                "cursor line, with examples"))
 NEVERD_ACTION(ViewMedIR, QT_TRANSLATE_NOOP("Actions", "Generate &MedIR"),
               "Ctrl+Shift+F8", "ir_med",
               QT_TRANSLATE_NOOP("Actions", "Show the current function's MedIR"))
@@ -812,6 +819,11 @@ NEVERD_ACTION(HelpInstruction,
               QT_TRANSLATE_NOOP("Actions",
                                 "Explain what the instruction under the "
                                 "cursor does, with examples"))
+NEVERD_ACTION(HelpIRReference, QT_TRANSLATE_NOOP("Actions", "IR &reference…"),
+              "", "help",
+              QT_TRANSLATE_NOOP("Actions",
+                                "Browse what every LowIR and MedIR operation "
+                                "does, with examples"))
 NEVERD_ACTION(HelpAbout, QT_TRANSLATE_NOOP("Actions", "&About NeverD"), "",
               "about",
               QT_TRANSLATE_NOOP("Actions", "Version and license information"))

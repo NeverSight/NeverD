@@ -58,7 +58,13 @@ private slots:
             // The unwind dialog keeps its texts in a .def table; they once
             // missed every catalog.
             std::pair{"UnwindInfoDialog", "Unwind information at %1"},
-            std::pair{"UnwindInfoDialog", "Refresh"}}) {
+            std::pair{"UnwindInfoDialog", "Refresh"},
+            // The IR reference: its two actions, its window and its views.
+            std::pair{"Actions", "Explain &operation…"},
+            std::pair{"Actions", "IR &reference…"},
+            std::pair{"neverd::gui::IRReferenceDialog", "IR reference"},
+            std::pair{"neverd::gui::IRHelpView",
+                      "Select an operation to see what it does."}}) {
         const auto text = translator.translate(context, source);
         QVERIFY2(!text.isEmpty(),
                  qPrintable(language.code + QStringLiteral(": ") +

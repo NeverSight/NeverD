@@ -1399,6 +1399,22 @@
         <source>Explain what the instruction under the cursor does, with examples</source>
         <translation>커서 위치 명령어의 동작을 예제와 함께 설명합니다</translation>
     </message>
+    <message>
+        <source>Explain &amp;operation…</source>
+        <translation>연산 설명(&amp;O)…</translation>
+    </message>
+    <message>
+        <source>Explain the LowIR or MedIR operation on the cursor line, with examples</source>
+        <translation>커서가 있는 줄의 LowIR 또는 MedIR 연산을 예제와 함께 설명합니다</translation>
+    </message>
+    <message>
+        <source>IR &amp;reference…</source>
+        <translation>IR 참조(&amp;R)…</translation>
+    </message>
+    <message>
+        <source>Browse what every LowIR and MedIR operation does, with examples</source>
+        <translation>모든 LowIR 및 MedIR 연산의 동작을 예제와 함께 살펴봅니다</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11962,6 +11978,52 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>LowIR 연산 없음</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRHelpView</name>
+    <message>
+        <source>Select an operation to see what it does.</source>
+        <translation>연산을 선택하면 그 동작이 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the IR reference.</source>
+        <translation>이 엔진은 IR 참조를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Could not load the IR reference: %1</source>
+        <translation>IR 참조를 불러올 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid IR reference reply.</source>
+        <translation>엔진이 잘못된 IR 참조 응답을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>The IR reference has no entry for this operation.</source>
+        <translation>IR 참조에 이 연산의 항목이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Operation explanation</source>
+        <translation>연산 설명</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRReferenceDialog</name>
+    <message>
+        <source>IR reference</source>
+        <translation>IR 참조</translation>
+    </message>
+    <message>
+        <source>Filter operations</source>
+        <translation>연산 필터</translation>
+    </message>
+    <message>
+        <source>IR operations</source>
+        <translation>IR 연산</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>복사</translation>
     </message>
 </context>
 </TS>

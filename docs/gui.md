@@ -318,6 +318,13 @@ inspector follows the cursor in its listing or graph. The
 [instruction navigation guide](gui-instruction-navigation.md#inspect-one-instruction)
 describes execution units, delay slots and the complete JSON report.
 
+In a LowIR or MedIR window, right-click a line and choose **Explain
+operation…** (also under **View → Intermediate representations**) to see what
+that operation does, with examples, in the interface language; **Help → IR
+reference…** browses every operation. The inspector's LowIR and MedIR pages
+explain the selected row the same way. See the
+[IR reference](ir-reference.md).
+
 An instruction that other code refers to, whether a branch reaches it or an
 address is taken (as a C++ catch funclet returns the address its parent
 continues at), lists under its `loc_` label with those references.

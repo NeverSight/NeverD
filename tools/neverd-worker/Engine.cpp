@@ -293,6 +293,16 @@ using InstructionHelpFunction = const char *(*)(neverd_session_t, const char *,
 InstructionHelpFunction instructionHelpFunction() {
   return engineSymbol<InstructionHelpFunction>("neverd_instruction_help_json");
 }
+// Additive C ABI capability: the built-in LowIR and MedIR operation reference.
+using IRHelpFunction = const char *(*)(neverd_session_t, const char *,
+                                       const char *);
+IRHelpFunction irHelpFunction() {
+  return engineSymbol<IRHelpFunction>("neverd_ir_help_json");
+}
+using IRHelpListFunction = const char *(*)(neverd_session_t, const char *);
+IRHelpListFunction irHelpListFunction() {
+  return engineSymbol<IRHelpListFunction>("neverd_ir_help_list_json");
+}
 // Additive C ABI capabilities for strings in more than ASCII.
 /// The engine's string encodings, or an empty array from an older engine.
 const Json &stringEncodings() {
@@ -1008,6 +1018,9 @@ bool Engine::reportsX87Capabilities() {
 }
 bool Engine::reportsInstructionHelp() {
   return instructionHelpFunction() != nullptr;
+}
+bool Engine::reportsIRHelp() {
+  return irHelpFunction() != nullptr && irHelpListFunction() != nullptr;
 }
 bool Engine::recoversInterpreterSource() {
   return interpreter_recovery::function() != nullptr;
@@ -5193,6 +5206,25 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         query(session_, architecture.empty() ? nullptr : architecture.c_str(),
               mnemonic.c_str(), language.empty() ? nullptr : language.c_str()),
         true));
+  }
+  if (operation == "ir_help") {
+    // What a LowIR or MedIR operation does, from the engine's built-in
+    // reference. It needs no loaded binary and no model at all. A name asks
+    // for one operation or topic; no name asks for the list of them all.
+    if (!p.is_object())
+      throw Error("invalid_request", "ir_help takes an object");
+    const auto query = irHelpFunction();
+    const auto listing = irHelpListFunction();
+    if (!query || !listing)
+      throw Error("unsupported", "This engine does not carry the IR reference");
+    const auto name = stringField(p, "name");
+    const auto language = stringField(p, "language");
+    const char *code = language.empty() ? nullptr : language.c_str();
+    // The reference's reply is versioned; keep it verbatim.
+    return transport::parseBackendJson(
+        backendText(name.empty() ? listing(session_, code)
+                                 : query(session_, name.c_str(), code),
+                    true));
   }
   if (operation.starts_with("comparison_")) {
     if (!comparison_)

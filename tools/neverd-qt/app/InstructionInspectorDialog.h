@@ -8,7 +8,9 @@
 /// a page for each thing the workbench knows of it: what it does (the
 /// engine's built-in instruction reference, in the interface language, with
 /// no model asked), the LowIR operations the engine lifts it to, the MedIR
-/// operations that descend from those, and the engine's report as JSON.
+/// operations that descend from those, and the engine's report as JSON. Under
+/// the LowIR and MedIR pages the engine's IR reference explains the operation
+/// of the row selected, in the same way.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_GUI_APP_INSTRUCTIONINSPECTORDIALOG_H
@@ -24,6 +26,7 @@
 #include <QList>
 #include <QMetaObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 #include <optional>
 
@@ -37,6 +40,7 @@ class QTreeWidget;
 
 namespace neverd::gui {
 class DisassemblyView;
+class IRHelpView;
 class Session;
 
 class InstructionInspectorDialog final : public QDialog {
@@ -89,6 +93,7 @@ private:
     int block = -1;  ///< The block it is in.
     int origin = -1; ///< The LowIR step it descends from.
     QString opcode, output, inputs, note, text;
+    QStringList arguments; ///< The words \c inputs joins.
   };
 
   /// What the MedIR of one function says of its instructions, read page by
@@ -111,6 +116,11 @@ private:
   void showHeading();
   void pageChanged(int index);
   void updateButtons();
+  /// Shows what the operation selected on the LowIR or MedIR page does, under
+  /// the table, and nothing under the other pages.
+  void explainOperation();
+  /// Opens the IR reference on \p name, which an explanation linked to.
+  void openIRReference(const QString &name);
   std::optional<Notice> unreadable(const Target &target) const;
   QString noticeText(const Status &status) const;
 
@@ -142,6 +152,7 @@ private:
   QLabel *instruction_;
   QLabel *details_;
   QTabWidget *tabs_;
+  IRHelpView *irHelp_ = nullptr;
   QTextBrowser *explanation_;
   QTreeWidget *operations_;
   QTreeWidget *medOperations_;
@@ -172,6 +183,9 @@ private:
   MedIndex med_;
   quint64 medGeneration_ = 0;
   Status medStatus_;
+  /// The MedIR rows the page shows, as text, to tell a page read again from a
+  /// page of other operations.
+  QString medShown_;
 };
 } // namespace neverd::gui
 

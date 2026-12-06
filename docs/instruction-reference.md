@@ -22,7 +22,9 @@ engine function:
 
 The explanation is the first page of the modeless instruction inspector, which
 also shows the instruction's LowIR and MedIR (see
-[Inspect one instruction](gui-instruction-navigation.md#inspect-one-instruction)).
+[Inspect one instruction](gui-instruction-navigation.md#inspect-one-instruction));
+what each of those operations does is explained by the
+[IR reference](ir-reference.md).
 It explains the instruction under the cursor of the disassembly view, in the
 interface language, and keeps following the cursor while **Follow the selected
 instruction** is ticked; clear it to keep one explanation open while you read

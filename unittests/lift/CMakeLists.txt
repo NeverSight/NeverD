@@ -131,7 +131,32 @@ if(TARGET neverd_shared AND TARGET neverd)
     target_link_libraries(NeverDInstructionHelpTests PRIVATE LLVMSupport)
   endif()
   add_dependencies(NeverDInstructionHelpTests neverd)
+
+  # The built-in IR reference (what each LowIR and MedIR operation does), the
+  # same way: the C API and the CLI answer from one embedded database.
+  add_neverd_unittest(NeverDIRHelpTests
+    sdk/IRHelpTests.cpp
+    LINK_LIBS neverd_shared)
+  target_include_directories(NeverDIRHelpTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS})
+  target_compile_definitions(NeverDIRHelpTests PRIVATE
+    NEVERD_IR_CLI="$<TARGET_FILE:neverd>")
+  if(NOT APPLE)
+    target_link_libraries(NeverDIRHelpTests PRIVATE LLVMSupport)
+  endif()
+  add_dependencies(NeverDIRHelpTests neverd)
 endif()
+
+# The worked examples of the IR reference record what a Python evaluator
+# computed. This runs each of them through the engine's own concrete executor
+# and requires the same answer.
+add_neverd_unittest(NeverDIRReferenceExampleTests
+  sdk/IRReferenceExampleTests.cpp
+  LINK_COMPONENTS IRLow Support Decode)
+target_include_directories(NeverDIRReferenceExampleTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS})
+target_compile_definitions(NeverDIRReferenceExampleTests PRIVATE
+  NEVERD_IR_OPS_JSON="${CMAKE_SOURCE_DIR}/resources/ir/ops.json")
 
 add_neverd_unittest(NeverDCOFFExceptionV2Tests
   eh/COFFExceptionV2Tests.cpp

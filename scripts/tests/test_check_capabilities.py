@@ -3226,6 +3226,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "analysis.external-bytecode-recovery": "experimental",
                 "analysis.interpreter-source-recovery": "experimental",
                 "analysis.instruction-reference": "experimental",
+                "analysis.ir-reference": "experimental",
                 "analysis.x86-legacy-source": "experimental",
                 "debug.hardware": "unsupported",
                 "debug.local": "unsupported",
@@ -3619,6 +3620,23 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "json": [
                     "neverd_instruction_help_json",
                     "neverd_instruction_help_list_json",
+                ],
+            },
+            "analysis.ir-reference": {
+                "c": [
+                    "neverd_ir_help_json",
+                    "neverd_ir_help_list_json",
+                ],
+                "python": [],
+                "cli": [
+                    "neverd ir",
+                    "neverd ir --json",
+                    "neverd ir --lang",
+                    "neverd ir --list",
+                ],
+                "json": [
+                    "neverd_ir_help_json",
+                    "neverd_ir_help_list_json",
                 ],
             },
             "debug.hardware": no_surfaces,

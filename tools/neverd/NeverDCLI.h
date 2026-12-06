@@ -264,6 +264,7 @@ extern llvm::cl::opt<std::string> ModulesAction, ModulesConfiguration,
 extern llvm::cl::SubCommand CPUCapabilitiesCmd;
 extern llvm::cl::SubCommand X87CapabilitiesCmd;
 extern llvm::cl::SubCommand IsaCmd;
+extern llvm::cl::SubCommand IrCmd;
 extern llvm::cl::SubCommand EmulateProcessCmd;
 extern llvm::cl::SubCommand UnpackCmd;
 extern llvm::cl::SubCommand ScanCmd;
@@ -679,6 +680,12 @@ extern llvm::cl::opt<std::string> IsaLanguage;
 extern llvm::cl::opt<bool> IsaList;
 extern llvm::cl::opt<bool> IsaJson;
 
+// IR reference.
+extern llvm::cl::list<std::string> IrNames;
+extern llvm::cl::opt<std::string> IrLanguage;
+extern llvm::cl::opt<bool> IrList;
+extern llvm::cl::opt<bool> IrJson;
+
 // Simplify.
 extern llvm::cl::opt<std::string> SimplifyExpr;
 extern llvm::cl::opt<std::string> SimplifyFile;
@@ -876,6 +883,10 @@ int runX87Capabilities();
 // NeverDCmdIsa.cpp — what an instruction does, from the built-in reference.
 // Takes no session load: its input is a mnemonic, not a binary.
 int runIsa();
+
+// NeverDCmdIr.cpp — what a LowIR or MedIR operation does, from the built-in
+// reference. Takes no session load: its input is an operation, not a binary.
+int runIr();
 int runEmulateProcess();
 int runUnpack();
 

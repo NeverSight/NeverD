@@ -18,6 +18,10 @@
 ///    reads the function's MedIR once, as the MedIR window does, and picks the
 ///    rows the engine anchors to the instruction's address;
 ///  - the engine's report as JSON.
+///
+/// Under the LowIR and MedIR pages the operation of the row selected is
+/// explained by the engine's IR reference (an IRHelpView), the way the
+/// explanation page explains the instruction.
 //===----------------------------------------------------------------------===//
 
 #include "InstructionInspectorDialog.h"
@@ -26,9 +30,13 @@
 #include "../ResourceLimits.h"
 #include "DialogReturnKey.h"
 #include "DisassemblyView.h"
+#include "IRHelpText.h"
+#include "IRHelpView.h"
+#include "IRReferenceDialog.h"
 #include "Icons.h"
 #include "Language.h"
 #include "ListingView.h"
+#include "ModelessDialog.h"
 #include "Session.h"
 #include "Theme.h"
 
@@ -46,13 +54,18 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
+#include <QSignalBlocker>
+#include <QSplitter>
 #include <QStyledItemDelegate>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QVariant>
+#include <functional>
 
 namespace neverd::gui {
 namespace {
@@ -62,6 +75,27 @@ constexpr char PageKey[] = "inspector/page";
 // which the delegate relies on.
 enum Column { Step, Opcode, Output, Inputs, SourceAddress };
 enum MedColumn { MedStep, MedOpcode, MedOutput, MedInputs, MedBlock };
+// What a row of operations says of itself, on its opcode cell: the opcode,
+// and the operands the IR reference writes its formula for. Rows that only
+// carry a notice or head a group have neither.
+constexpr int OperationRole = Qt::UserRole + 1;
+constexpr int RowRole = Qt::UserRole + 2;
+
+/// The first row of \p tree that is an operation, if it has one.
+QTreeWidgetItem *firstOperation(const QTreeWidget &tree) {
+  const std::function<QTreeWidgetItem *(QTreeWidgetItem *)> search =
+      [&](QTreeWidgetItem *parent) -> QTreeWidgetItem * {
+    for (int index = 0; index < parent->childCount(); ++index) {
+      auto *item = parent->child(index);
+      if (!item->data(Opcode, OperationRole).toString().isEmpty())
+        return item;
+      if (auto *found = search(item))
+        return found;
+    }
+    return nullptr;
+  };
+  return search(tree.invisibleRootItem());
+}
 
 // Keep the workbench's row, selection and focus painting. Only instruction
 // data uses the disassembly font and its mnemonic color.
@@ -237,7 +271,18 @@ InstructionInspectorDialog::InstructionInspectorDialog(Session &session,
   tabs_->addTab(operations_, QString());
   tabs_->addTab(medOperations_, QString());
   tabs_->addTab(json_, QStringLiteral("JSON"));
-  layout->addWidget(tabs_, 1);
+  // Under the LowIR and MedIR pages, what the operation selected does.
+  irHelp_ = new IRHelpView(session_, this);
+  irHelp_->setObjectName(QStringLiteral("instructionIRExplanation"));
+  irHelp_->hide();
+  auto *body = new QSplitter(Qt::Vertical, this);
+  body->setObjectName(QStringLiteral("instructionInspectorBody"));
+  body->setChildrenCollapsible(false);
+  body->addWidget(tabs_);
+  body->addWidget(irHelp_);
+  body->setStretchFactor(0, 3);
+  body->setStretchFactor(1, 2);
+  layout->addWidget(body, 1);
   follow_->setObjectName(QStringLiteral("instructionInspectorFollow"));
   follow_->setChecked(true);
   copy_->setObjectName(QStringLiteral("copyInstructionInspector"));
@@ -266,6 +311,11 @@ InstructionInspectorDialog::InstructionInspectorDialog(Session &session,
   retranslate();
   connect(tabs_, &QTabWidget::currentChanged, this,
           &InstructionInspectorDialog::pageChanged);
+  for (auto *table : {operations_, medOperations_})
+    connect(table, &QTreeWidget::currentItemChanged, this,
+            [this] { explainOperation(); });
+  connect(irHelp_, &IRHelpView::entryActivated, this,
+          &InstructionInspectorDialog::openIRReference);
   connect(follow_, &QCheckBox::toggled, this, [this] { refresh(); });
   const auto follow = [this](const auto *sender, auto signal) {
     followed_ << connect(sender, signal, this, [this] { refresh(); });
@@ -275,6 +325,7 @@ InstructionInspectorDialog::InstructionInspectorDialog(Session &session,
   follow(source.listing(), &ListingView::cursorChanged);
   follow(&session.queries(), &QueryService::contextChanged);
   follow(&session, &Session::stateChanged);
+  explainOperation();
   refresh();
 }
 
@@ -332,22 +383,9 @@ void InstructionInspectorDialog::applyStyle() {
   operations_->doItemsLayout();
   medOperations_->doItemsLayout();
   // The explanation is rich text, so its look comes from a style sheet of the
-  // workbench's colors and the disassembly font, not from fixed values.
-  explanation_->document()->setDefaultStyleSheet(
-      QStringLiteral("h2 { margin-top: 0px; margin-bottom: 2px; }"
-                     "h3 { margin-top: 14px; margin-bottom: 3px; }"
-                     "p { margin-top: 2px; margin-bottom: 2px; }"
-                     "ul { margin-top: 2px; margin-bottom: 2px; }"
-                     "pre { font-family: '%1'; margin-top: 3px;"
-                     " margin-bottom: 3px; }"
-                     "code { font-family: '%1'; }"
-                     ".asm { color: %2; font-weight: 600; margin-bottom: 0px; }"
-                     ".family, .meta, .note, .state, .fallback { color: %3; }"
-                     ".family { font-weight: normal; }"
-                     ".fallback { margin-top: 12px; }")
-          .arg(theme.codeFont().family(),
-               theme.color(ColorRole::ListingMnemonic).name(),
-               theme.chrome("SecondaryText").name()));
+  // workbench's colors and the disassembly font, not from fixed values; the IR
+  // explanation under the tables has the same look.
+  explanation_->document()->setDefaultStyleSheet(IRHelpView::styleSheet());
   if (document_.found)
     renderHelp();
 }
@@ -395,6 +433,29 @@ void InstructionInspectorDialog::pageChanged(int index) {
   QSettings().setValue(PageKey, index);
   // The MedIR of a function is read when its page first shows.
   refresh();
+  explainOperation();
+}
+
+void InstructionInspectorDialog::explainOperation() {
+  const auto *page = tabs_->currentWidget();
+  const bool lowPage = page == operations_;
+  irHelp_->setVisible(lowPage || page == medOperations_);
+  if (!irHelp_->isVisibleTo(this))
+    return;
+  const auto *item = (lowPage ? operations_ : medOperations_)->currentItem();
+  // Both pages keep the opcode in the same column.
+  const auto opcode =
+      item ? item->data(Opcode, OperationRole).toString() : QString();
+  if (opcode.isEmpty()) {
+    irHelp_->showHint();
+    return;
+  }
+  irHelp_->showEntry(opcode, item->data(Opcode, RowRole).value<IRHelpRow>());
+}
+
+void InstructionInspectorDialog::openIRReference(const QString &name) {
+  auto *dialog = new IRReferenceDialog(session_, &source_, name);
+  showModelessDialog(dialog, &source_, &session_);
 }
 
 void InstructionInspectorDialog::updateButtons() {
@@ -579,6 +640,10 @@ void InstructionInspectorDialog::presentReport(const QJsonObject &report) {
 }
 
 void InstructionInspectorDialog::renderLow() {
+  // The table is rebuilt in one go; the explanation under it follows the row
+  // selected once it has been.
+  const QSignalBlocker quiet(operations_);
+  const auto explain = qScopeGuard([this] { explainOperation(); });
   if (!report_.isEmpty()) {
     renderReport();
     return;
@@ -652,6 +717,15 @@ void InstructionInspectorDialog::renderReport() {
       for (const char *key : {"intrinsic", "ordering", "address_space"})
         if (op.contains(key))
           opcode << op.value(key).toString();
+      // The reference explains the operation for these operands, whose
+      // sizes the report gives.
+      IRHelpRow operands;
+      operands.output = operandText(op.value("output"));
+      operands.sizes << op.value("output").toObject().value("size").toInt();
+      for (const auto &input : op.value("inputs").toArray()) {
+        operands.inputs << operandText(input);
+        operands.sizes << input.toObject().value("size").toInt();
+      }
       const auto source = op.value("addr").toString();
       showSource |= source != address;
       auto *line = new QTreeWidgetItem(
@@ -660,6 +734,8 @@ void InstructionInspectorDialog::renderReport() {
            opcode.join(QLatin1Char(' ')), operandText(op.value("output")),
            inputs.join(QStringLiteral(", ")), source});
       line->setIcon(Step, operationIcon);
+      line->setData(Opcode, OperationRole, op.value("opcode").toString());
+      line->setData(Opcode, RowRole, QVariant::fromValue(operands));
       line->setToolTip(Output, operandDetails(op.value("output")));
       line->setToolTip(Inputs, inputDetails.join(QLatin1Char('\n')));
       for (int column : {Output, Inputs})
@@ -670,6 +746,9 @@ void InstructionInspectorDialog::renderReport() {
       group->setExpanded(true);
   }
   operations_->setColumnHidden(SourceAddress, !showSource);
+  // Something is explained as the page opens.
+  if (auto *first = firstOperation(*operations_))
+    operations_->setCurrentItem(first);
   details_->setText(context.join(separator));
   tabs_->setTabText(
       static_cast<int>(Page::LowIR),
@@ -801,7 +880,8 @@ void InstructionInspectorDialog::takeMedPage(const QJsonObject &page,
         operation.output = words.at(1);
         input = 3;
       }
-      operation.inputs = words.mid(input).join(QStringLiteral(", "));
+      operation.arguments = words.mid(input);
+      operation.inputs = operation.arguments.join(QStringLiteral(", "));
     }
     med_.operations[*pc].append(std::move(operation));
   }
@@ -820,9 +900,14 @@ void InstructionInspectorDialog::finishMed(const Status &status) {
 }
 
 void InstructionInspectorDialog::renderMed() {
+  // As for LowIR, the table is rebuilt in one go, and the row the user
+  // selected stays selected while the operations are the same.
+  const QSignalBlocker quiet(medOperations_);
+  const auto explain = qScopeGuard([this] { explainOperation(); });
   tabs_->setTabText(static_cast<int>(Page::MedIR), tr("MedIR"));
   // Not read yet: the page is not showing.
   if (medStatus_.notice == Notice::None && !med_.started) {
+    medShown_.clear();
     showNotice(*medOperations_, {});
     return;
   }
@@ -835,9 +920,12 @@ void InstructionInspectorDialog::renderMed() {
   }
   medOperations_->setColumnHidden(MedBlock, true);
   if (status.notice != Notice::None) {
+    medShown_.clear();
     showNotice(*medOperations_, noticeText(status));
     return;
   }
+  const auto previous =
+      medOperations_->indexOfTopLevelItem(medOperations_->currentItem());
   medOperations_->clear();
   medOperations_->setRootIsDecorated(false);
   const auto operationIcon = icon(QStringLiteral("ir_med"));
@@ -853,8 +941,26 @@ void InstructionInspectorDialog::renderMed() {
          opcode, operation.output, operation.inputs,
          operation.block >= 0 ? QString::number(operation.block) : QString()});
     line->setIcon(MedStep, operationIcon);
+    // The reference explains the operation for these operands, which the
+    // MedIR text gives without sizes.
+    IRHelpRow operands;
+    operands.output = operation.output;
+    operands.inputs = operation.arguments;
+    line->setData(MedOpcode, OperationRole, operation.opcode);
+    line->setData(MedOpcode, RowRole, QVariant::fromValue(operands));
   }
   medOperations_->setColumnHidden(MedBlock, !showBlock);
+  QStringList texts;
+  for (const auto &operation : operations)
+    texts << operation.text;
+  const auto shown = texts.join(QLatin1Char('\n'));
+  auto *selected = shown == medShown_ && previous >= 0 &&
+                           previous < medOperations_->topLevelItemCount()
+                       ? medOperations_->topLevelItem(previous)
+                       : firstOperation(*medOperations_);
+  medShown_ = shown;
+  if (selected)
+    medOperations_->setCurrentItem(selected);
   tabs_->setTabText(static_cast<int>(Page::MedIR),
                     QStringLiteral("%1 (%2)").arg(
                         tr("MedIR"), locale().toString(operations.size())));

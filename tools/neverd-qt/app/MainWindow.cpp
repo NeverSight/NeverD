@@ -23,6 +23,8 @@
 #include "GuiPluginUiHost.h"
 #include "HexView.h"
 #include "HighlightLocks.h"
+#include "IRHelpText.h"
+#include "IRReferenceDialog.h"
 #include "Icons.h"
 #include "InstructionInspectorDialog.h"
 #include "ItemViewActivation.h"
@@ -2695,6 +2697,30 @@ void MainWindow::connectActions() {
   on(ActionId::HelpInstruction, [inspectInstruction] {
     inspectInstruction(InstructionInspectorDialog::Page::Explanation);
   });
+  // The IR reference explains the operation on the cursor's line of a LowIR or
+  // MedIR window, with the formula written for the operands on that line; on
+  // a line that holds no operation it opens on the notation of the window's
+  // IR, and from anywhere else on LowIR.
+  const auto explainOperation = [this] {
+    QString name = QStringLiteral("lowir");
+    std::optional<IRHelpRow> row;
+    if (const auto *code = focusedCodeView()) {
+      const auto representation = code->representation();
+      if (const auto topic = irTopicOf(representation); !topic.isEmpty()) {
+        name = topic;
+        if (const auto line =
+                parseIRLine(representation, code->text()->cursorLineText())) {
+          name = line->opcode;
+          row = line->row;
+        }
+      }
+    }
+    auto *view = commandView();
+    auto *dialog = new IRReferenceDialog(session_, view, name, row);
+    showModelessDialog(dialog, view, &session_);
+  };
+  on(ActionId::ViewExplainOperation, explainOperation);
+  on(ActionId::HelpIRReference, explainOperation);
   on(ActionId::ViewUnwindInfo, [this] {
     const auto PC = currentAddress();
     if (!PC || !session_.loaded() || !session_.reportsUnwindFrames() ||
@@ -2908,6 +2934,13 @@ void MainWindow::updateActions() {
       disassembly_->onInstruction() && currentFunction().has_value();
   enable(ActionId::ViewInstructionIR, explainsInstruction || liftsInstruction);
   enable(ActionId::HelpInstruction, explainsInstruction);
+  // The IR reference explains the operations of a LowIR or MedIR window. Help
+  // opens it from anywhere (HelpIRReference), where a missing reference is
+  // said in its window.
+  const auto *irWindow = focusedCodeView();
+  enable(ActionId::ViewExplainOperation,
+         irWindow && !irTopicOf(irWindow->representation()).isEmpty() &&
+             session_.reportsIRHelp());
   const bool loadsDebugFile = loaded && !session_.opening();
   enable(ActionId::FileLoadPdb, loadsDebugFile &&
                                     format == QLatin1String("PE") &&
@@ -5235,6 +5268,11 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
   if (auto *inspect = actions_.action(ActionId::ViewInstructionIR);
       inspect->isEnabled())
     menu.addAction(inspect);
+  // A LowIR or MedIR window has operations where the disassembly has
+  // instructions, and the IR reference explains them the same way.
+  if (auto *explain = actions_.action(ActionId::ViewExplainOperation);
+      explain->isEnabled())
+    menu.addAction(explain);
   // IDA offers the function's own dialog after its cross references.
   if (auto *edit = actions_.action(ActionId::EditFunction); edit->isEnabled())
     menu.addAction(edit);

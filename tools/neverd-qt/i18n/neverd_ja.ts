@@ -1399,6 +1399,22 @@
         <source>Explain what the instruction under the cursor does, with examples</source>
         <translation>カーソル位置の命令の動作を例付きで説明します</translation>
     </message>
+    <message>
+        <source>Explain &amp;operation…</source>
+        <translation>操作の説明(&amp;O)…</translation>
+    </message>
+    <message>
+        <source>Explain the LowIR or MedIR operation on the cursor line, with examples</source>
+        <translation>カーソル行の LowIR または MedIR の操作を例付きで説明します</translation>
+    </message>
+    <message>
+        <source>IR &amp;reference…</source>
+        <translation>IR リファレンス(&amp;R)…</translation>
+    </message>
+    <message>
+        <source>Browse what every LowIR and MedIR operation does, with examples</source>
+        <translation>すべての LowIR と MedIR の操作の動作を例付きで調べます</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11962,6 +11978,52 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>LowIR 操作なし</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRHelpView</name>
+    <message>
+        <source>Select an operation to see what it does.</source>
+        <translation>操作を選択すると、その動作が表示されます。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the IR reference.</source>
+        <translation>このエンジンは IR リファレンスを提供していません。</translation>
+    </message>
+    <message>
+        <source>Could not load the IR reference: %1</source>
+        <translation>IR リファレンスを読み込めませんでした: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid IR reference reply.</source>
+        <translation>エンジンが無効な IR リファレンスの応答を返しました。</translation>
+    </message>
+    <message>
+        <source>The IR reference has no entry for this operation.</source>
+        <translation>IR リファレンスにこの操作の項目はありません。</translation>
+    </message>
+    <message>
+        <source>Operation explanation</source>
+        <translation>操作の説明</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRReferenceDialog</name>
+    <message>
+        <source>IR reference</source>
+        <translation>IR リファレンス</translation>
+    </message>
+    <message>
+        <source>Filter operations</source>
+        <translation>操作を絞り込む</translation>
+    </message>
+    <message>
+        <source>IR operations</source>
+        <translation>IR の操作</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>コピー</translation>
     </message>
 </context>
 </TS>

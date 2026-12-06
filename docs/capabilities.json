@@ -26651,6 +26651,203 @@
           "neverd_instruction_help_list_json"
         ]
       }
+    },
+    {
+      "id": "analysis.ir-reference",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "sdk",
+      "targets": [
+        "x86_64",
+        "x86",
+        "aarch64",
+        "arm",
+        "mips",
+        "riscv",
+        "powerpc"
+      ],
+      "docs": [
+        "docs/ir-reference.md"
+      ],
+      "limitations": [
+        "The reference explains what an operation does, not what a program does: it reads no program and answers from an operation's name, so it says what INT_SDIV does, never whether a given INT_SDIV faults. The workbench also writes the formula for a row's own operands where its source spells them (MedIR window lines and the inspector's LowIR and MedIR rows); a LowIR window line spells its operands as (space:offset:size) numbers, so it explains the operation alone. An intrinsic is explained as a kind of operation, not one named intrinsic at a time. It calls no model and executes no input code.",
+        "Every opcode of include/neverd/ir/NdOps.h has an entry in all 11 interface languages, plus MedIR's PHI, checked against the header, and four topics explain the notation (81 operations, 151 worked examples). CALL, INDIR_CALL, RETURN, NOP, INTRINSIC, CAST and PHI have no example, and the examples of BRANCH, COND_BR and INDIR_BR show only the program counter. The sizes and flags a lifter produces are the lifter's choice; the entries describe the operation for any operands.",
+        "A worked example is computed by the reference evaluator in scripts/ir_help.py, which was written from the operation definitions, and never typed in. NeverDIRReferenceExampleTests replays the examples through the engine's own concrete executor (NdOpEmulator) and requires the same answer: 112 of the 151 agree. The examples of BRANCH, COND_BR and INDIR_BR are not replayed because the executor reports no program counter, and the executor has no model of 14 floating-point operations (FLOAT_CEIL, FLOAT_EQUAL, FLOAT_FLOAT2FLOAT, FLOAT_FLOOR, FLOAT_ISNAN, FLOAT_LESSEQUAL, FLOAT_MAX, FLOAT_MAXNUM, FLOAT_MIN, FLOAT_MINNUM, FLOAT_NOTEQUAL, FLOAT_ROUND, FLOAT_ROUNDEVEN, FLOAT_TRUNC), whose 35 examples rest on the evaluator alone.",
+        "Translations are written into the data ahead of time; the validator checks structure, scripts and preserved literals, not translation quality, so wording may need review by native speakers. A text without a translation is returned in English and the reply sets fallback. The workbench panes were exercised only on an offscreen Qt platform: how they lay out in each language, and how the right-to-left Arabic reads on screen, have not been reviewed by a person."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDIRHelpTests",
+          "source": "unittests/lift/sdk/IRHelpTests.cpp",
+          "filter": "IRHelp.AnswersWithoutALoadedBinary",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDIRHelpTests",
+          "source": "unittests/lift/sdk/IRHelpTests.cpp",
+          "filter": "IRHelp.EveryInterfaceLanguageHasItsOwnText",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDIRHelpTests",
+          "source": "unittests/lift/sdk/IRHelpTests.cpp",
+          "filter": "IRHelp.ReadsTheSpellingATableWrites",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDIRHelpTests",
+          "source": "unittests/lift/sdk/IRHelpTests.cpp",
+          "filter": "IRHelp.EveryOperationOfTheEngineIsDocumentedInEveryLanguage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDIRHelpTests",
+          "source": "unittests/lift/sdk/IRHelpTests.cpp",
+          "filter": "IRHelp.UnknownInputsAreAnsweredNotGuessed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDIRHelpTests",
+          "source": "unittests/lift/sdk/IRHelpTests.cpp",
+          "filter": "IRHelpPublic.CLIAndCUseIdenticalReplies",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDIRReferenceExampleTests",
+          "source": "unittests/lift/sdk/IRReferenceExampleTests.cpp",
+          "filter": "IRReferenceExamples.TheEngineComputesWhatEveryExampleRecords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDIRReferenceData",
+          "source": "scripts/tests/test_ir_help.py",
+          "filter": "ReferenceData.test_every_document_passes_the_validator",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDIRReferenceData",
+          "source": "scripts/tests/test_ir_help.py",
+          "filter": "ReferenceData.test_every_operation_of_the_engine_has_an_entry",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDIRReferenceData",
+          "source": "scripts/tests/test_ir_help.py",
+          "filter": "ReferenceData.test_every_language_of_the_engine_is_documented",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDIRReferenceData",
+          "source": "scripts/tests/test_ir_help.py",
+          "filter": "ReferenceData.test_the_recorded_examples_are_what_the_evaluator_reaches",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDIRReferenceData",
+          "source": "scripts/tests/test_ir_help.py",
+          "filter": "Validator.test_an_untranslated_text_is_an_error",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDIRReferenceData",
+          "source": "scripts/tests/test_ir_help.py",
+          "filter": "Validator.test_a_lost_literal_is_an_error",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDIRReferenceData",
+          "source": "scripts/tests/test_ir_help.py",
+          "filter": "Validator.test_a_formula_must_show_every_input",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_ir_help_json",
+          "neverd_ir_help_list_json"
+        ],
+        "python": [],
+        "cli": [
+          "neverd ir",
+          "neverd ir --json",
+          "neverd ir --lang",
+          "neverd ir --list"
+        ],
+        "json": [
+          "neverd_ir_help_json",
+          "neverd_ir_help_list_json"
+        ]
+      }
     }
   ]
 }

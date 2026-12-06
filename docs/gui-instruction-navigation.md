@@ -78,7 +78,9 @@ the one you last left it on:
 - **LowIR** lists each step, opcode, output and inputs of the operations the
   instruction lifts to. Hover an operand to see its storage and byte width. A
   delay slot can add a source address column, and instructions recovered in
-  several blocks have an expandable group for each occurrence.
+  several blocks have an expandable group for each occurrence. Select a row
+  and the pane under the table explains its operation, with the formula
+  written for that row's operands (see the [IR reference](ir-reference.md)).
 - **MedIR** lists the operations of the optimized function that descend from
   the instruction. Each row names the LowIR step it descends from and, when the
   operations are in more than one block, the block. The optimizer folds, merges
@@ -86,7 +88,8 @@ the one you last left it on:
   and what it adds, such as phi nodes, belongs to no instruction. The page
   reads the function's MedIR when it first shows, as the MedIR window does, and
   keeps it for the other instructions of the function; a function with a very
-  long MedIR is left to that window.
+  long MedIR is left to that window. Select a row to have its operation
+  explained under the table, as on the LowIR page.
 - **JSON** shows the complete LowIR report.
 
 **Copy** copies the explanation or the MedIR operations as text. **Copy JSON**

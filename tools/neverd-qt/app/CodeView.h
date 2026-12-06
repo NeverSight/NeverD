@@ -218,6 +218,8 @@ public:
   /// The displayed line the cursor is on.
   int cursorLine() const { return cursorLine_; }
   int cursorColumn() const { return cursorColumn_; }
+  /// The text of that line as it is shown; empty where there is no line.
+  QString cursorLineText() const;
   /// The bracket the cursor is on and the one it pairs with, as shown lines
   /// and columns, which Hex-Rays marks together; none off a bracket, for one
   /// in a string or comment, or while its partner is not in the text.

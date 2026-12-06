@@ -122,6 +122,8 @@ static int realMain(int Argc, char *Argv[]) {
     return runX87Capabilities();
   if (IsaCmd)
     return runIsa();
+  if (IrCmd)
+    return runIr();
   if (ModulesCmd)
     return runModules();
   if (ExecutionCmd)
@@ -306,8 +308,8 @@ static int realMain(int Argc, char *Argv[]) {
   // exception ranges and relocations, just as a worker's single-function
   // query does. Select the body after loading that inventory.
   const bool NeedsSourceInventory =
-      DecompileCmd || (ExportCmd && (ExportFmt == FmtDecompile ||
-                                     ExportFmt == FmtIR));
+      DecompileCmd ||
+      (ExportCmd && (ExportFmt == FmtDecompile || ExportFmt == FmtIR));
   // A FAST read of one function takes a restricted load only where that
   // load gives the text the full one does.
   if (!ExportFunc.empty() && !NeedsSourceInventory && !Devirtualize &&

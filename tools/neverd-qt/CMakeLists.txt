@@ -410,6 +410,22 @@ if(BUILD_TESTING)
   add_test(NAME NeverDGuiInstructionHelp COMMAND neverd-qt-instruction-help-tests)
   set_tests_properties(NeverDGuiInstructionHelp PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+  qt_add_executable(neverd-qt-ir-help-tests tests/IRHelpTests.cpp)
+  target_link_libraries(neverd-qt-ir-help-tests PRIVATE neverd_gui_app Qt6::Test)
+  set_target_properties(neverd-qt-ir-help-tests PROPERTIES WIN32_EXECUTABLE FALSE)
+  # The explanation asks the engine in the interface language, and the window
+  # around it must read in that language as well.
+  if(NEVERD_TRANSLATIONS)
+    qt_add_resources(neverd-qt-ir-help-tests "ir_help_test_translations" PREFIX /i18n
+      BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${NEVERD_QM_FILES})
+  endif()
+  if(NEVERD_WORKER_REAL_ENGINE_TESTS)
+    target_compile_definitions(neverd-qt-ir-help-tests PRIVATE TEST_REAL_WORKER="$<TARGET_FILE:neverd-worker>")
+    add_dependencies(neverd-qt-ir-help-tests neverd-worker)
+  endif()
+  add_test(NAME NeverDGuiIRHelp COMMAND neverd-qt-ir-help-tests)
+  set_tests_properties(NeverDGuiIRHelp PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 240)
   qt_add_executable(neverd-qt-unwind-tests tests/UnwindInfoTests.cpp)
   target_link_libraries(neverd-qt-unwind-tests PRIVATE neverd_gui_app Qt6::Test)
   set_target_properties(neverd-qt-unwind-tests PROPERTIES WIN32_EXECUTABLE FALSE)

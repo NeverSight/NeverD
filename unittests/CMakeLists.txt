@@ -657,6 +657,19 @@ set_tests_properties(NeverDInstructionReferenceData PROPERTIES
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 
+# The built-in IR reference's data: what every LowIR and MedIR operation does
+# in every language, and the examples its evaluator reproduces.
+add_test(
+  NAME NeverDIRReferenceData
+  COMMAND "${Python3_EXECUTABLE}" -m unittest
+          scripts.tests.test_ir_help -v
+)
+set_tests_properties(NeverDIRReferenceData PROPERTIES
+  LABELS NeverDIRReferenceData
+  TIMEOUT 300
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+
 add_subdirectory(symbolic)
 add_subdirectory(devirtualization)
 

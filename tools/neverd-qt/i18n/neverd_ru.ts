@@ -1399,6 +1399,22 @@
         <source>Explain what the instruction under the cursor does, with examples</source>
         <translation>Объясняет с примерами, что делает инструкция под курсором</translation>
     </message>
+    <message>
+        <source>Explain &amp;operation…</source>
+        <translation>&amp;Объяснить операцию…</translation>
+    </message>
+    <message>
+        <source>Explain the LowIR or MedIR operation on the cursor line, with examples</source>
+        <translation>Объясняет с примерами операцию LowIR или MedIR в строке под курсором</translation>
+    </message>
+    <message>
+        <source>IR &amp;reference…</source>
+        <translation>Справо&amp;чник по IR…</translation>
+    </message>
+    <message>
+        <source>Browse what every LowIR and MedIR operation does, with examples</source>
+        <translation>Просмотр того, что делает каждая операция LowIR и MedIR, с примерами</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -12034,6 +12050,52 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>Нет операций LowIR</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRHelpView</name>
+    <message>
+        <source>Select an operation to see what it does.</source>
+        <translation>Выберите операцию, чтобы увидеть, что она делает.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the IR reference.</source>
+        <translation>Этот движок не предоставляет справочник по IR.</translation>
+    </message>
+    <message>
+        <source>Could not load the IR reference: %1</source>
+        <translation>Не удалось загрузить справочник по IR: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid IR reference reply.</source>
+        <translation>Движок вернул недопустимый ответ справочника по IR.</translation>
+    </message>
+    <message>
+        <source>The IR reference has no entry for this operation.</source>
+        <translation>В справочнике по IR нет записи для этой операции.</translation>
+    </message>
+    <message>
+        <source>Operation explanation</source>
+        <translation>Описание операции</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRReferenceDialog</name>
+    <message>
+        <source>IR reference</source>
+        <translation>Справочник по IR</translation>
+    </message>
+    <message>
+        <source>Filter operations</source>
+        <translation>Фильтр операций</translation>
+    </message>
+    <message>
+        <source>IR operations</source>
+        <translation>Операции IR</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Копировать</translation>
     </message>
 </context>
 </TS>

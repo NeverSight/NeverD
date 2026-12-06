@@ -1399,6 +1399,22 @@
         <source>Explain what the instruction under the cursor does, with examples</source>
         <translation>说明光标处指令的作用，并给出示例</translation>
     </message>
+    <message>
+        <source>Explain &amp;operation…</source>
+        <translation>说明操作(&amp;O)…</translation>
+    </message>
+    <message>
+        <source>Explain the LowIR or MedIR operation on the cursor line, with examples</source>
+        <translation>说明光标所在行的 LowIR 或 MedIR 操作，并给出示例</translation>
+    </message>
+    <message>
+        <source>IR &amp;reference…</source>
+        <translation>IR 参考(&amp;R)…</translation>
+    </message>
+    <message>
+        <source>Browse what every LowIR and MedIR operation does, with examples</source>
+        <translation>浏览每个 LowIR 和 MedIR 操作的作用，并给出示例</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11962,6 +11978,52 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>没有 LowIR 操作</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRHelpView</name>
+    <message>
+        <source>Select an operation to see what it does.</source>
+        <translation>选择一个操作，查看它的作用。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the IR reference.</source>
+        <translation>此引擎不提供 IR 参考。</translation>
+    </message>
+    <message>
+        <source>Could not load the IR reference: %1</source>
+        <translation>无法加载 IR 参考：%1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid IR reference reply.</source>
+        <translation>引擎返回的 IR 参考应答无效。</translation>
+    </message>
+    <message>
+        <source>The IR reference has no entry for this operation.</source>
+        <translation>IR 参考中没有这个操作的条目。</translation>
+    </message>
+    <message>
+        <source>Operation explanation</source>
+        <translation>操作说明</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRReferenceDialog</name>
+    <message>
+        <source>IR reference</source>
+        <translation>IR 参考</translation>
+    </message>
+    <message>
+        <source>Filter operations</source>
+        <translation>筛选操作</translation>
+    </message>
+    <message>
+        <source>IR operations</source>
+        <translation>IR 操作</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>复制</translation>
     </message>
 </context>
 </TS>

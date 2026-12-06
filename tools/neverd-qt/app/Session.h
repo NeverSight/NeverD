@@ -146,6 +146,9 @@ public:
   bool reportsInstructionHelp() const {
     return capabilities_.contains(QStringLiteral("instruction_help"));
   }
+  bool reportsIRHelp() const {
+    return capabilities_.contains(QStringLiteral("ir_help"));
+  }
   bool recoversInterpreterSource() const {
     return capabilities_.contains(QStringLiteral("interpreter_recovery"));
   }

@@ -1399,6 +1399,22 @@
         <source>Explain what the instruction under the cursor does, with examples</source>
         <translation>Erklärt mit Beispielen, was der Befehl unter dem Cursor tut</translation>
     </message>
+    <message>
+        <source>Explain &amp;operation…</source>
+        <translation>Operation er&amp;klären…</translation>
+    </message>
+    <message>
+        <source>Explain the LowIR or MedIR operation on the cursor line, with examples</source>
+        <translation>Erklärt mit Beispielen die LowIR- oder MedIR-Operation in der Cursorzeile</translation>
+    </message>
+    <message>
+        <source>IR &amp;reference…</source>
+        <translation>IR-&amp;Referenz…</translation>
+    </message>
+    <message>
+        <source>Browse what every LowIR and MedIR operation does, with examples</source>
+        <translation>Zeigt mit Beispielen, was jede LowIR- und MedIR-Operation tut</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11998,6 +12014,52 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
     <message>
         <source>No LowIR operations</source>
         <translation>Keine LowIR-Operationen</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRHelpView</name>
+    <message>
+        <source>Select an operation to see what it does.</source>
+        <translation>Wählen Sie eine Operation aus, um zu sehen, was sie tut.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the IR reference.</source>
+        <translation>Diese Engine stellt die IR-Referenz nicht bereit.</translation>
+    </message>
+    <message>
+        <source>Could not load the IR reference: %1</source>
+        <translation>Die IR-Referenz konnte nicht geladen werden: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid IR reference reply.</source>
+        <translation>Die Engine hat eine ungültige Antwort der IR-Referenz geliefert.</translation>
+    </message>
+    <message>
+        <source>The IR reference has no entry for this operation.</source>
+        <translation>Die IR-Referenz enthält keinen Eintrag für diese Operation.</translation>
+    </message>
+    <message>
+        <source>Operation explanation</source>
+        <translation>Operationserklärung</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRReferenceDialog</name>
+    <message>
+        <source>IR reference</source>
+        <translation>IR-Referenz</translation>
+    </message>
+    <message>
+        <source>Filter operations</source>
+        <translation>Operationen filtern</translation>
+    </message>
+    <message>
+        <source>IR operations</source>
+        <translation>IR-Operationen</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Kopieren</translation>
     </message>
 </context>
 </TS>

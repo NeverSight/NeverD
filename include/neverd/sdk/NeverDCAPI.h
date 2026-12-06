@@ -32,6 +32,7 @@
 ///   - NeverDCAPICPU.h     -- CPU configuration and capability queries
 ///   - NeverDCAPIX87.h     -- scoped x87 capability inventory
 ///   - NeverDCAPIInstructionHelp.h -- built-in instruction reference
+///   - NeverDCAPIIRHelp.h  -- built-in LowIR and MedIR operation reference
 ///   - NeverDCAPIProcess.h -- explicit guest process workloads
 ///   - NeverDCAPIUnpack.h -- packed executable recovery
 ///   - NeverDCAPIBytecode.h -- external-profile bytecode source recovery
@@ -51,6 +52,7 @@
 #include "neverd/sdk/NeverDCAPIEmulation.h"
 #include "neverd/sdk/NeverDCAPIExecution.h"
 #include "neverd/sdk/NeverDCAPIFast.h"
+#include "neverd/sdk/NeverDCAPIIRHelp.h"
 #include "neverd/sdk/NeverDCAPIInstructionHelp.h"
 #include "neverd/sdk/NeverDCAPILineage.h"
 #include "neverd/sdk/NeverDCAPILocalTypes.h"

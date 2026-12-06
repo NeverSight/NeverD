@@ -101,6 +101,8 @@ public:
   static bool reportsX87Capabilities();
   /// Whether the engine carries the built-in instruction reference.
   static bool reportsInstructionHelp();
+  /// Whether the engine carries the built-in LowIR and MedIR reference.
+  static bool reportsIRHelp();
   static bool reportsInstructionIR();
   static bool reportsComputedStrings();
   /// Whether versioned machine-source recovery is available for source views.

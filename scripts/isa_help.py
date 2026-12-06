@@ -170,10 +170,15 @@ class Report:
         self.warnings.append(f"{where}: {text}")
 
 
-def check_text(report, where, texts, languages, english_only_ok=False, prose_scan=False):
+PLACEHOLDERS = ("n", "target", "mnemonic", "family", "architecture")
+
+
+def check_text(report, where, texts, languages, english_only_ok=False, prose_scan=False,
+               placeholders=PLACEHOLDERS):
     """One text in every language, each in its own script, keeping the
     literals of the English. With \p prose_scan a text in a language that is
-    not written in Latin letters must not carry English sentences either."""
+    not written in Latin letters must not carry English sentences either.
+    \p placeholders are the `{names}` a text may hold."""
     if not isinstance(texts, dict):
         report.error(where, "a text must map language codes to strings")
         return
@@ -196,7 +201,7 @@ def check_text(report, where, texts, languages, english_only_ok=False, prose_sca
         if text.count("{") != text.count("}"):
             report.error(where, f"{code}: unbalanced braces")
         for placeholder in re.findall(r"\{([^}]*)\}", text):
-            if placeholder not in ("n", "target", "mnemonic", "family", "architecture"):
+            if placeholder not in placeholders:
                 report.error(where, f"{code}: unknown placeholder {{{placeholder}}}")
         if code == "en":
             if re.search(r"[^\x00-\x7f\u00b7\u2014\u2013\u2192\u2190\u2026\u2018\u2019\u201c\u201d\u00d7\u2260\u2264\u2265\u2212\u00f7]", text):

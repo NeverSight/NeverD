@@ -1615,7 +1615,11 @@ private slots:
   if (!shared.contains(registry.action(ActionId::Id)))                         \
     ++patchOnly;
 #include "PatchMenu.def"
-    QVERIFY(shared.size() > (int(ActionId::Count) - patchOnly) * 3 / 4);
+    // NeverD has commands IDA has no counterpart of (the IR windows and their
+    // references, recovery from other languages, comparison). The table must
+    // still cover the great majority, so that a lost include or a dropped row
+    // is noticed, without every new NeverD-only command moving the bound.
+    QVERIFY(shared.size() > (int(ActionId::Count) - patchOnly) * 7 / 10);
     for (auto *action : registry.allActions())
       if (!shared.contains(action) && !action->shortcut().isEmpty())
         QVERIFY2(!idaCommands.contains(action->shortcut()),

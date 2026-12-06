@@ -1399,6 +1399,22 @@
         <source>Explain what the instruction under the cursor does, with examples</source>
         <translation>يشرح مع أمثلة ما تفعله التعليمة الموجودة تحت المؤشر</translation>
     </message>
+    <message>
+        <source>Explain &amp;operation…</source>
+        <translation>شرح العملية(&amp;O)…</translation>
+    </message>
+    <message>
+        <source>Explain the LowIR or MedIR operation on the cursor line, with examples</source>
+        <translation>يشرح مع أمثلة عملية LowIR أو MedIR الموجودة في سطر المؤشر</translation>
+    </message>
+    <message>
+        <source>IR &amp;reference…</source>
+        <translation>مرجع IR(&amp;R)…</translation>
+    </message>
+    <message>
+        <source>Browse what every LowIR and MedIR operation does, with examples</source>
+        <translation>تصفّح ما تفعله كل عملية من عمليات LowIR وMedIR مع أمثلة</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -12142,6 +12158,52 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>لا توجد عمليات LowIR</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRHelpView</name>
+    <message>
+        <source>Select an operation to see what it does.</source>
+        <translation>اختر عملية لترى ما تفعله.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the IR reference.</source>
+        <translation>لا يوفّر هذا المحرك مرجع IR.</translation>
+    </message>
+    <message>
+        <source>Could not load the IR reference: %1</source>
+        <translation>تعذّر تحميل مرجع IR: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid IR reference reply.</source>
+        <translation>أعاد المحرك ردًّا غير صالح من مرجع IR.</translation>
+    </message>
+    <message>
+        <source>The IR reference has no entry for this operation.</source>
+        <translation>لا يحتوي مرجع IR على مدخل لهذه العملية.</translation>
+    </message>
+    <message>
+        <source>Operation explanation</source>
+        <translation>شرح العملية</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::IRReferenceDialog</name>
+    <message>
+        <source>IR reference</source>
+        <translation>مرجع IR</translation>
+    </message>
+    <message>
+        <source>Filter operations</source>
+        <translation>تصفية العمليات</translation>
+    </message>
+    <message>
+        <source>IR operations</source>
+        <translation>عمليات IR</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>نسخ</translation>
     </message>
 </context>
 </TS>

@@ -2748,6 +2748,12 @@ QString CodeText::currentToken() const {
   return lines_[cursorLine_].styled.tokenAt(cursorColumn_, tokenDots());
 }
 
+QString CodeText::cursorLineText() const {
+  if (cursorLine_ < 0 || cursorLine_ >= lines_.size())
+    return {};
+  return lines_[cursorLine_].styled.text;
+}
+
 QJsonObject CodeText::targetOf(const EditName &name) {
   QJsonObject target = name.target;
   target["name"] = name.name;

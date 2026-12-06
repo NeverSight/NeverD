@@ -297,6 +297,11 @@ cl::SubCommand X87CapabilitiesCmd("x87-capabilities",
 cl::SubCommand IsaCmd("isa",
                       "Explain what an instruction does, in your language, "
                       "from the built-in instruction reference");
+// Takes an operation of the intermediate representation rather than a binary,
+// and reads libneverd's built-in reference: no model and no input file.
+cl::SubCommand IrCmd("ir",
+                     "Explain what a LowIR or MedIR operation does, in your "
+                     "language, from the built-in IR reference");
 cl::SubCommand EmulateProcessCmd(process_cli::Command, process_cli::Help);
 cl::SubCommand
     ModulesCmd("modules",
@@ -2469,6 +2474,27 @@ cl::opt<bool> IsaList("list",
 
 cl::opt<bool> IsaJson("json", cl::desc("Print the reply as JSON"),
                       cl::sub(IsaCmd));
+
+//===----------------------------------------------------------------------===//
+// IR-reference options
+//===----------------------------------------------------------------------===//
+
+cl::list<std::string> IrNames(cl::Positional, cl::desc("<operation|topic>..."),
+                              cl::ZeroOrMore, cl::sub(IrCmd));
+
+cl::opt<std::string> IrLanguage(
+    "lang",
+    cl::desc("Language of the text: en, zh-CN, zh-TW, ja, ko, fr, de, es, it, "
+             "ru or ar (default: from LC_ALL, LC_MESSAGES or LANG)"),
+    cl::value_desc("code"), cl::init(""), cl::sub(IrCmd));
+
+cl::opt<bool> IrList("list",
+                     cl::desc("List the operations and topics the reference "
+                              "documents instead of explaining one"),
+                     cl::sub(IrCmd));
+
+cl::opt<bool> IrJson("json", cl::desc("Print the reply as JSON"),
+                     cl::sub(IrCmd));
 
 //===----------------------------------------------------------------------===//
 // Simplify-specific options
