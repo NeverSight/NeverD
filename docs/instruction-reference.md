@@ -253,3 +253,6 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
   - PowerPC: newer Power ISA additions such as `setb`.
 - The reference needs the architecture to be named or a binary loaded. It does
   not guess an architecture from a mnemonic.
+
+The known defects and the open work are kept with the maintenance guide in
+[the instruction reference skill](../.agents/skills/neverd-instruction-reference/references/state.md).
