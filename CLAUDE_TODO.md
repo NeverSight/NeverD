@@ -838,6 +838,11 @@ typed call argument printed.
   ECX alone prints unknowns: vs2019 /GS /O2 `cxx_eh_probe` at 0x4012B3
   does `mov eax, ecx` after `sub_401000`, which never writes ECX, to pass
   the thrown object to `_CxxThrowException`. Letting the AArch64 branch
-  run for x86 with EAX, ECX and EDX volatile changes no output, so either
-  the shared effect collection builds no x86 effects or MedIR's x86 call
-  lowering ignores `CallPreservedGPRs`; find which before widening it.
+  run for x86 with EAX, ECX and EDX volatile changes no output: the cause
+  is `gprFamilyOf` (CallRegisterEffects.cpp), which gives families for x64
+  and AArch64 only, so for i386 no register has a family, no summary
+  names one and `callPreservesRegisterBytes` preserves nothing. Families
+  0 to 7 for EAX to EDI (and x86's eight vector registers) would open the
+  whole machinery to i386; its effect collection then needs checking
+  against cdecl, stdcall, thiscall and fastcall callees and a full x86
+  corpus A/B.
