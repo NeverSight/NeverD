@@ -1796,6 +1796,59 @@ TEST(FastDecompile, ReadsASignedSwitchThroughATableOfIndices) {
   EXPECT_EQ(Bytes.find("case 5:"), std::string::npos) << Bytes;
 }
 
+// A guard that lets through values past the sign of what the index is
+// widened from bounds no index: signed_byte tests its byte against 200, and
+// 128 to 200 widen with their sign to numbers no table reaches. A table of
+// indices may hold two bytes for each value: word_switch's picks the cases
+// 1, 0 and 1.
+//   signed_byte: cmp cl, 200; ja default; movsx rax, cl; lea rdx, [base];
+//                mov ecx, [rdx + rax*4 + 0x2000]; add rcx, rdx; jmp rcx
+//   word_switch: cmp ecx, 2; ja default; movsxd rax, ecx; lea rdx, [base];
+//                movzx eax, word [rdx + rax*2 + 0x2010];
+//                mov ecx, [rdx + rax*4 + 0x2020]; add rcx, rdx; jmp rcx
+TEST(FastDecompile, BoundsAnIndexWidenedWithItsSignOnlyBelowTheSign) {
+  constexpr uint8_t Body[] = {
+      0x80, 0xf9, 0xc8, 0x77, 0x1d, 0x48, 0x0f, 0xbe, 0xc1, 0x48, 0x8d,
+      0x15, 0xf0, 0xef, 0xff, 0xff, 0x8b, 0x8c, 0x82, 0x00, 0x20, 0x00,
+      0x00, 0x48, 0x01, 0xd1, 0xff, 0xe1, 0xb8, 0x0a, 0x00, 0x00, 0x00,
+      0xc3, 0x31, 0xc0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0x83, 0xf9, 0x02, 0x77, 0x2a, 0x48, 0x63,
+      0xc1, 0x48, 0x8d, 0x15, 0xc1, 0xef, 0xff, 0xff, 0x0f, 0xb7, 0x84,
+      0x42, 0x10, 0x20, 0x00, 0x00, 0x8b, 0x8c, 0x82, 0x20, 0x20, 0x00,
+      0x00, 0x48, 0x01, 0xd1, 0xff, 0xe1, 0xb8, 0x0a, 0x00, 0x00, 0x00,
+      0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3};
+  // signed_byte's one case; word_switch's indices and its two cases.
+  constexpr uint8_t Tables[] = {0x1c, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                0x53, 0x10, 0x00, 0x00, 0x59, 0x10, 0x00, 0x00};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Body), std::end(Body));
+  fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                     SegmentFlags::Readable, std::begin(Tables),
+                     std::end(Tables));
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Base + 0x1000, "signed_byte"},
+                                  {Image.Base + 0x1030, "word_switch"}});
+  EXPECT_NE(Text.find("signed_byte at 0x140001000 is left out: the computed "
+                      "jump at 0x14000101A: no guard bounds the index of "
+                      "its jump table"),
+            std::string::npos)
+      << Text;
+  const std::string Words = functionText(Text, "word_switch");
+  for (const char *Cases : {"case 0:\n    case 2:\n        return 0x14;",
+                            "case 1:\n        return 0xa;"})
+    EXPECT_NE(Words.find(Cases), std::string::npos) << Cases << "\n" << Words;
+}
+
 // What the Windows headers declare a routine takes outranks what its body
 // reads. RtlCaptureContext stores every register to save it, none of them
 // as an argument: it takes the address of the record. A caller that leaves
