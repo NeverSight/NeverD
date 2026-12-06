@@ -1849,16 +1849,29 @@ def parse_python_unittest_result(output: str) -> ExecutedTestResult:
     if disposition == "FAILED" and failures == 0 and counts.get("errors", 0) == 0:
         failures = 1
 
-    runtime_names = frozenset(
-        match.group(1)
-        for match in re.finditer(
-            r"(?m)^[^\r\n]*\(([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\) "
-            r"\.\.\. (?:ok|FAIL|ERROR|skipped\b[^\r\n]*)\r?$",
-            output,
-        )
+    result_status = r"(?:ok|FAIL|ERROR|skipped\b[^\r\n]*)"
+    test_line = re.compile(
+        r"[^\r\n]*\(([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\)"
+        rf"(?: \.\.\. ({result_status}))?"
     )
+    description_result = re.compile(rf" \.\.\. {result_status}$")
+    runtime_names: set[str] = set()
+    pending_name: str | None = None
+    for line in output.splitlines():
+        match = test_line.fullmatch(line)
+        if match is not None:
+            name, completion = match.groups()
+            if completion is not None:
+                runtime_names.add(name)
+            # Verbose unittest can print the docstring and result on the next line.
+            pending_name = name if completion is None else None
+            continue
+        if pending_name is not None and description_result.search(line):
+            runtime_names.add(pending_name)
+        pending_name = None
+
     return ExecutedTestResult(
-        runtime_names=runtime_names,
+        runtime_names=frozenset(runtime_names),
         tests=tests,
         failures=failures,
         errors=counts.get("errors", 0),
