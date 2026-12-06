@@ -100,6 +100,14 @@ struct DynamicInfo {
   /// PE/COFF: security cookie RVA from Load Configuration directory.
   va_t SecurityCookieRVA = 0;
 
+  /// PE32: the image's checked `__security_check_cookie` routines, which
+  /// return only when their argument is that cookie and then touch no
+  /// register but the flags, and the routines they jump to otherwise:
+  /// `__report_gsfailure`, which never returns
+  /// (coff_loader::getX86SecurityCookieChecks).  Each sorted.
+  std::vector<va_t> SecurityCookieCheckVAs;
+  std::vector<va_t> SecurityFailureVAs;
+
   /// PE/COFF: CF Guard check function pointer RVA.
   va_t GuardCFCheckFunctionRVA = 0;
 

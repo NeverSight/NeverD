@@ -9033,6 +9033,9 @@ After changing viewport demand, run the GUI controller's
 
 ## Source dialects and DWARF ingestion
 
+`IsNoReturnTarget.ACookieCheckReportsAMismatchThroughNoReturn` checks that the
+live lookup and the index both read the target of a checked cookie check's
+failure jump, which the loader records, as no-return.
 `IsNoReturnTarget.*` checks cached/live lookup parity for exact IAT precedence,
 invalid veneer ownership, continuation/data boundaries, alignment, tagged
 Thumb addresses, unregistered x86 veneers and section-symbol aliases.
@@ -23407,6 +23410,11 @@ catch-all's -300 is returned. The /GS build, whose prologue reserves the slot
 with `push ecx`, returns no address either, and the /GS /O2 build's outer catch,
 whose return block is `mov eax, 0x401241; ret` alone, destroys the object and
 returns -200.
+`HighCPointerAddresses.AnX86CookieCheckKeepsWhatItsCallerReturns` prints the
+vs2019 and vs2026 /GS `cxx_eh_probe` `sub_4013F0` returning the sum its catch
+stored at [ebp-0x60] past the cookie check its continuation makes, and the
+vs2019 check `sub_4015E1`, whose CRT names neither it nor its failure target, as
+`void` with no `return` of that target's result.
 `HighCPointerAddresses.APlatformRegisterAddressesNoFrameSlot` reads
 `[x18 + 8]` in a function with a frame through `__getReg(18)`, with no
 `var_8`. `ARMSEHCallbackFrame.*` prints the handler

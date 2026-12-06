@@ -32,8 +32,11 @@ inline constexpr auto kExceptionRuntimeArity = std::to_array<LibCArityEntry>({
     {"objc_exception_extract", {1, 0}},
     {"objc_exception_match", {2, 0}},
 
-    // Microsoft C++/SEH throw and unwind entry points.
+    // Microsoft C++/SEH throw and unwind entry points.  The frame handler
+    // takes the dispatcher's four arguments; an x86 one takes its FuncInfo in
+    // EAX besides, which a C call has no place for.
     {"CxxThrowException", {2, 0}},
+    {"CxxFrameHandler3", {4, 0}},
     {"RaiseException", {4, 0}},
     {"RtlRaiseException", {1, 0}},
     {"RtlUnwindEx", {6, 0}},

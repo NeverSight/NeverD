@@ -26516,7 +26516,8 @@ TEST(HighCPointerAddresses, EmptyIfCallReturnDoesNotLeaveUninitOrUnknownArgs) {
   // have to return their own defined value, and only one path calls out.
   compileAndRunCallOrdering(Source + R"(
 static int calls, bad, result;
-int64_t CxxFrameHandler3(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
+/* The frame handler takes the dispatcher's four integer arguments. */
+int64_t CxxFrameHandler3(int64_t a, int64_t b, int64_t c, int64_t d) {
     ++calls;
     if (a != 13 || b != 17 || c != 19 || d != 23) bad = 1;
     return result;
@@ -39140,6 +39141,77 @@ TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
                       {"L_4011F3:", "_CxxThrowException(",
                        "&stack_storage.var_m18", "return -200;", "L_401204:"}))
       << Optimized;
+}
+
+TEST(HighCPointerAddresses, AnX86CookieCheckKeepsWhatItsCallerReturns) {
+  // MSVC's x86 `__security_check_cookie` compares ECX with the image's
+  // cookie and returns touching no register but the flags; on a mismatch it
+  // jumps to `__report_gsfailure`, which never returns.  The vs2019 static
+  // CRT names neither, so the check read as returning whatever that jump's
+  // target returned (`return sub_4018FE();`), and a function that loads its
+  // result before checking its cookie returned the check's.  Found from the
+  // load configuration's cookie and the check's own bytes, the check returns
+  // nothing, its failure path ends, and the caller keeps EAX across it.
+  const auto FunctionAt = [](const std::string &Unit, const char *Entry) {
+    const size_t Start = Unit.find(Entry);
+    return Start == std::string::npos
+               ? std::string()
+               : Unit.substr(Start,
+                             Unit.find("/* neverd.entry:", Start + 1) - Start);
+  };
+  const auto InOrder = [](const std::string &F,
+                          std::initializer_list<const char *> Texts) {
+    size_t At = 0;
+    for (const char *Text : Texts) {
+      At = F.find(Text, At);
+      if (At == std::string::npos)
+        return false;
+      At += std::char_traits<char>::length(Text);
+    }
+    return true;
+  };
+  for (const auto &[Probe, Check] :
+       {std::pair{"msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                  "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
+                  "sub_4015E1("},
+        std::pair{"msvc/vs2026/x86/native/gs/o0/abi-probe/"
+                  "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
+                  "sub_4015F0("}}) {
+    SCOPED_TRACE(Probe);
+    const std::string Unit = windowsEHCorpusUnit(Probe);
+    if (Unit.empty())
+      GTEST_SKIP() << "windows-eh corpus is not available";
+    // `sub_4013F0` returns the sum its catch stored at [ebp-0x60] after its
+    // continuation checks the frame's cookie.
+    const std::string F = FunctionAt(Unit, "/* neverd.entry: 0x4013F0 */");
+    ASSERT_FALSE(F.empty());
+    EXPECT_EQ(F.find(std::string("return ") + Check), std::string::npos) << F;
+    EXPECT_EQ(F.find("no recovered semantics at 0x4014C"), std::string::npos)
+        << F;
+    EXPECT_TRUE(InOrder(F, {"= stack_storage.var_m64;", Check, "return "}))
+        << F;
+  }
+  const std::string Check =
+      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe"),
+                 "/* neverd.entry: 0x4015E1 */");
+  ASSERT_FALSE(Check.empty());
+  EXPECT_NE(Check.find("void sub_4015E1(int32_t arg0) {"), std::string::npos)
+      << Check;
+  EXPECT_EQ(Check.find("return sub_4018FE"), std::string::npos) << Check;
+  // Its tail call into the failure target ends its path: no `return` follows.
+  EXPECT_NE(Check.find("    sub_4018FE();\n}"), std::string::npos) << Check;
+  // The frame's handler thunk checks both cookies and hands the dispatcher's
+  // four arguments on to `__CxxFrameHandler3`, not the registers the checks
+  // keep.
+  const std::string Thunk =
+      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe"),
+                 "/* neverd.entry: 0x4028FC */");
+  ASSERT_FALSE(Thunk.empty());
+  EXPECT_NE(Thunk.find("__CxxFrameHandler3(arg0, (uintptr_t)arg1, arg2, arg3)"),
+            std::string::npos)
+      << Thunk;
 }
 
 TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {

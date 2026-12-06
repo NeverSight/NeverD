@@ -5891,6 +5891,26 @@ writer, take only such names (`isNoReturnWhereverDefined`); for the others
 the call's own proof (`MedOp::DoesNotReturn`) decides. By err's name, HighC
 still dropped the store each of gawk's `warning` callers makes after the
 call, and LLVM C printed `__builtin_unreachable()` there.
+A PE32's `__security_check_cookie` compares ECX with the load configuration's
+cookie and returns touching no register but the flags; on a mismatch it jumps
+to `__report_gsfailure`, which never returns. The COFF loader finds each such
+check from that cookie and the check's exact bytes
+(`getX86SecurityCookieChecks` over `getCheckedX86CookieCheckSuccessPath`), so
+the image holds the checks and the targets of their failure jumps even where a
+static CRT names neither (`SecurityCookieCheckVAs`, `SecurityFailureVAs`). The
+live lookup and `NoReturnTargetIndex` read those targets as they read the
+`report_gsfailure` name, and a tail call into one ends its path at the call
+(`rewriteAsTailCall`). Other tail calls into routines that never return keep
+the return they stand for: return-contract inference still reads it, and
+without it read the remaining returns alone (Lua's `luaL_checkstack` returned
+`lua_checkstack`'s result). A call of a check has no result and keeps every
+register (`LowToMed`), as a check the native route proves does. Before, the
+vs2019 check read as an int function returning what its failure target
+returned, a call of it as clobbering EAX, and a function that loads its result
+before checking its cookie returned the check's (`return sub_4015E1(...)`) or an
+unknown value. `__CxxFrameHandler3` takes the dispatcher's four arguments
+(`kExceptionRuntimeArity`), so an x86 handler thunk forwards its own rather
+than the registers the checks it makes now keep.
 The local-type provider can reject missing or returning declarations directly
 from its immutable library, without converting and caching every image symbol's
 parameter/return graph. Positive declarations still pass full prototype

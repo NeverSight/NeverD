@@ -508,6 +508,18 @@ void CFGBuilder::rewriteAsTailCall(InsnRecord &Rec) {
   // RETURN(retReg), mirroring a real `call target; ret`.  Downstream ABI
   // recovery then recovers the call arguments set up before the branch.
   auto Transfer = directTailCallOperations(CurrentImg->Arch, Rec.Addr, Target);
+  // A tail call into the routine a checked cookie check reports a mismatch
+  // through ends its path at the call, as a direct call of it does: that
+  // routine never returns (BinaryImage's SecurityFailureVAs), so nothing
+  // returns through the tail call.  It stays a tail call, whose callee finds
+  // its arguments where its caller was entered with them.  Other tail calls
+  // into routines that never return keep the return they stand for, which
+  // return-contract inference still reads.
+  const auto &Failures = CurrentImg->DynInfo.SecurityFailureVAs;
+  const bool NeverReturns =
+      std::binary_search(Failures.begin(), Failures.end(), Target);
+  if (NeverReturns)
+    Transfer.pop_back();
   if (Rec.DelaySlot) {
     // A delayed tail jump still performs every prefix and slot effect. Only
     // its final transfer is replaced; physical-member slices stay stable.
@@ -526,6 +538,7 @@ void CFGBuilder::rewriteAsTailCall(InsnRecord &Rec) {
   Rec.IsIndirect = false;
   Rec.IsCall = true;
   Rec.IsRet = true;
+  Rec.IsNoReturnCall = NeverReturns;
   // Synthetic fallthrough stubs have no decoded immediate to preserve.
   Rec.Immediate = Target;
   Rec.BranchTarget = InvalidVA;

@@ -263,13 +263,17 @@ typed call argument printed.
     - A catch's own stack pointer is unknown in this view, so a nested
       catch's return restores the saved slot with an unknown value (one
       placeholder per nested catch return, +13 on the list).
-    - Returning through the image's `__security_check_cookie` gives
-      `return sub_4015E1(...)` where `__report_gsfailure` has no name
-      (vs2019 static CRT): the check is not void because its failure jump
-      is not known not to return. 3 of these are new continuations; xcpt4
-      /O2 `sub_401530` had one before. The failure target of a checked
-      cookie check (`getCheckedX86CookieCheckSuccessPath`) is the
-      `report_gsfailure` the no-return names list.
+    - Returning through the image's `__security_check_cookie`: done
+      (the loader records checked cookie checks and their failure
+      targets). Left: tail calls into other routines that never return
+      keep their `return` (`rewriteAsTailCall`). Ending them all changed
+      107 corpus images: libjq's `_Noreturn __int128 sub_94D3` became
+      void, but return-contract inference then read the remaining
+      returns alone (liblua `luaL_checkstack` turned `int64_t`, returning
+      `lua_checkstack`'s result), and in libjq an indirect tail call
+      beside one became an unproved indirect target. Fix those readers
+      first. Untested guards: a failure `jmp rel8`, a failure target
+      inside the check, a relocated failure `jmp`.
     - Untested guards: a return at a depth other than the catch's entry, a
       `ret imm16`, a continuation at a catch handler or outside the
       function's owned code, the parent writing the saved slot twice
