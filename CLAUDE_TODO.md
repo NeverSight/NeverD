@@ -257,10 +257,17 @@ typed call argument printed.
   builder's registration state facts do list dispatching blocks and C++
   catch searches (18 and 85), but the states are incomplete ("C++ catch
   continuation or restored stack is not proven", "registration state has
-  an unproven transition" and five more), and the `CxxCatch` edges are gone
-  by MedSSA; where they are dropped is still to find (candidates:
-  `RegistrationReachability`'s dead intervals, the LowToMed C++ prologue
-  and physical frame projections, an incomplete-state fallback). The same
+  an unproven transition" and five more), so the function is rebuilt in the
+  analysis view, where `CFGBuilder::linkExceptionalSuccessors` clears every
+  exceptional edge of a registration frame and returns ("native
+  registration-frame proof deferred"): LowToMed receives no edge at all.
+  x86 SEH frames print through the display facts instead
+  (`prepareRegistrationDisplayFrame`, SEH only); C++ frames have no such
+  path. A way forward: let `isCxxHandler` take the FuncInfo's catch
+  handler addresses as runtime roots in the analysis view (the seeds then
+  name the parent's frame for HighC), and give the catch's own stack the
+  frame's post-prologue stack as SEH handlers get (`RestoredStacks`), or
+  leave it unknown rather than the entry stack pointer. The same
   missing seed makes each catch block's own pushes print as stores to the
   parent's slots (`stack_storage.var_m4 = 0xB` for an argument push): wrong
   code. Separately, the GS build has no direct registration layout at all:
