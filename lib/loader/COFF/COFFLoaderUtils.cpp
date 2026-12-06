@@ -14,6 +14,7 @@
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
+#include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
@@ -25,6 +26,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <functional>
@@ -920,6 +922,115 @@ private:
 
   std::vector<Region> Regions;
 };
+
+/// Decodes the instruction at \p Cur as the walk of
+/// recordIndexedTableBasesInCode() takes it up: its size, or 0 where the walk
+/// takes up nothing there.
+int decodeWalkInstruction(const BinaryImage &Img, Decoder &Dec,
+                          LayoutPieces &Layout, va_t Cur, DecodedInsn &Insn) {
+  if (Img.DataInCode.count(Cur))
+    return 0;
+  const auto Piece = Layout.pieceOf(Cur);
+  const Section *Sec = Piece ? Layout.section(*Piece) : Img.getSectionFor(Cur);
+  if (!Sec || !Sec->isExecutable() || Sec->isWritable() ||
+      Sec->Size > InvalidVA - Sec->VA)
+    return 0;
+  size_t Available =
+      std::min<va_t>(x86::kMaxInstructionLen, Sec->VA + Sec->Size - Cur);
+  const uint8_t *Bytes = nullptr;
+  while (Available && !(Bytes = Piece ? Layout.readVA(*Piece, Cur, Available)
+                                      : Img.readVA(Cur, Available)))
+    --Available;
+  const int Len = Bytes && Dec.selectMode(Img, Cur)
+                      ? Dec.decodeOne(Bytes, Available, Cur, Insn)
+                      : 0;
+  if (Len <= 0 || !Insn.Raw || !Insn.Raw->detail ||
+      !Layout.fileBackedCode(Cur, Len))
+    return 0;
+  return Len;
+}
+
+/// Whether the walk of recordIndexedTableBasesInCode() from \p Starts must
+/// run out of its \p Remaining steps. It takes a step for every address it
+/// takes up, and it takes up every instruction it reaches by running on from
+/// a start; a walk that runs out publishes nothing, as one whose instructions
+/// conflict does. So when more such instructions decode than there are steps
+/// left, the walk need not be taken. They are decoded as the walk decodes
+/// them and each is counted once, on worker threads, until the count passes
+/// \p Remaining.
+bool indexedTableWalkRunsOut(const BinaryImage &Img,
+                             llvm::ArrayRef<va_t> Starts, size_t Remaining) {
+  // One mark for each address of the executable sections, merged as the
+  // walk's flags merge them: an instruction start counted once.
+  struct Region {
+    va_t Begin;
+    va_t End;
+    std::unique_ptr<std::atomic<uint64_t>[]> Marks;
+  };
+  std::vector<std::pair<va_t, va_t>> Ranges;
+  for (const Section &Sec : Img.Sections)
+    if (Sec.isExecutable() && Sec.Size && Sec.Size <= InvalidVA - Sec.VA)
+      Ranges.emplace_back(Sec.VA, Sec.VA + Sec.Size);
+  std::sort(Ranges.begin(), Ranges.end());
+  std::vector<Region> Regions;
+  uint64_t CodeBytes = 0;
+  for (const auto &[Begin, End] : Ranges) {
+    if (!Regions.empty() && Begin <= Regions.back().End) {
+      Regions.back().End = std::max(Regions.back().End, End);
+      continue;
+    }
+    Regions.push_back({Begin, End, nullptr});
+  }
+  for (const Region &Each : Regions)
+    CodeBytes += Each.End - Each.Begin;
+  // Every instruction takes at least a byte. On one thread the count would
+  // cost what the walk does.
+  if (CodeBytes <= Remaining || workerThreadCount() < 2)
+    return false;
+  for (Region &Each : Regions)
+    Each.Marks = std::make_unique<std::atomic<uint64_t>[]>(
+        (Each.End - Each.Begin + 63) / 64);
+  // Whether \p Addr lies in a region, unmarked until now.
+  const auto MarkFirst = [&](va_t Addr) {
+    const auto It = std::upper_bound(
+        Regions.begin(), Regions.end(), Addr,
+        [](va_t Value, const Region &Each) { return Value < Each.Begin; });
+    if (It == Regions.begin() || Addr >= std::prev(It)->End)
+      return false;
+    const Region &In = *std::prev(It);
+    const uint64_t Offset = Addr - In.Begin;
+    const uint64_t Bit = uint64_t(1) << (Offset % 64);
+    return !(In.Marks[Offset / 64].fetch_or(Bit, std::memory_order_relaxed) &
+             Bit);
+  };
+  std::atomic<size_t> Counted{0};
+  std::atomic<bool> RunsOut{false};
+  std::atomic<bool> Undecided{false};
+  parallelForEach(Starts.size(), [&](auto Claim, size_t Total) {
+    Decoder Dec;
+    if (!Dec.init(Img)) {
+      Undecided = true;
+      return;
+    }
+    LayoutPieces Layout(Img);
+    for (size_t I = Claim();
+         I < Total && !RunsOut.load(std::memory_order_relaxed); I = Claim())
+      for (va_t Cur = Starts[I]; MarkFirst(Cur);) {
+        DecodedInsn Insn{};
+        const int Len = decodeWalkInstruction(Img, Dec, Layout, Cur, Insn);
+        if (Len <= 0)
+          break;
+        if (Counted.fetch_add(1, std::memory_order_relaxed) >= Remaining) {
+          RunsOut = true;
+          break;
+        }
+        if (Dec.isFunctionTerminator(Insn))
+          break;
+        Cur += static_cast<va_t>(Len);
+      }
+  });
+  return RunsOut && !Undecided;
+}
 } // namespace
 
 void recordIndexedTableBasesInCode(BinaryImage &Img) {
@@ -1045,6 +1156,10 @@ void recordIndexedTableBasesInCode(BinaryImage &Img) {
     }
     return &Slots;
   };
+  // A large image's code holds several times the steps: the walk would end
+  // as it does when they run out, having published nothing.
+  if (indexedTableWalkRunsOut(Img, Work, Remaining))
+    return;
   while (!Work.empty()) {
     if (!Remaining--)
       return; // Publish no partial evidence after exhausting the walk.
@@ -1062,26 +1177,9 @@ void recordIndexedTableBasesInCode(BinaryImage &Img) {
     if (Marks & CodeAddressFlags::Seen)
       continue;
     Flags.set(Cur, CodeAddressFlags::Seen);
-    if (Img.DataInCode.count(Cur))
-      continue;
-    const auto Piece = Layout.pieceOf(Cur);
-    const Section *Sec =
-        Piece ? Layout.section(*Piece) : Img.getSectionFor(Cur);
-    if (!Sec || !Sec->isExecutable() || Sec->isWritable() ||
-        Sec->Size > InvalidVA - Sec->VA)
-      continue;
-    size_t Available =
-        std::min<va_t>(x86::kMaxInstructionLen, Sec->VA + Sec->Size - Cur);
-    const uint8_t *Bytes = nullptr;
-    while (Available && !(Bytes = Piece ? Layout.readVA(*Piece, Cur, Available)
-                                        : Img.readVA(Cur, Available)))
-      --Available;
     DecodedInsn Insn{};
-    const int Len = Bytes && Dec.selectMode(Img, Cur)
-                        ? Dec.decodeOne(Bytes, Available, Cur, Insn)
-                        : 0;
-    if (Len <= 0 || !Insn.Raw || !Insn.Raw->detail ||
-        !Layout.fileBackedCode(Cur, Len))
+    const int Len = decodeWalkInstruction(Img, Dec, Layout, Cur, Insn);
+    if (Len <= 0)
       continue;
     const va_t End = Cur + Len;
     // Reached instructions never overlap, so another one meets this one only
