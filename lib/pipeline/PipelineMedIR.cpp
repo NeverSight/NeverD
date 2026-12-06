@@ -1492,7 +1492,14 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     Local.setSourceCalleeTypeHints(&SourceCalleeHints);
     Local.setSourceCalleeFunctions(&SourceCalleeFunctions);
     Local.setSEHFrameCallees(&SourceCalleeFunctions);
-    Local.setSEHSourceProjectionEnabled(!Opts.usesMachineMedIR());
+    const bool AnalysisFrame =
+        Opts.MedAnalysisOnly || (Opts.LiftMode && !Opts.EmitLiftedLLVM &&
+                                 !Opts.PatchMode && !Opts.SourceProjection);
+    Local.setSEHFrameUse(!Opts.usesMachineMedIR()
+                             ? LowSEHFrameUse::SourceProjection
+                             : (AnalysisFrame
+                                    ? LowSEHFrameUse::AnalysisIdentity
+                                    : LowSEHFrameUse::InvocationIdentity));
     Local.setSourceReturnProjectionEnabled(Opts.usesSourceDeclarations());
     Local.setSEHRuntimeMemory(&SEHRuntimeMemory);
     Local.setObjCBlockCaptureCallFields(&Opts.ObjCBlockCaptureFields);

@@ -691,7 +691,10 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         auto FrameBytes = proveSEHEstablisherFrame(
             Low, Func, Func.Blocks[B].StartAddr, TRI, !IsRoot[B],
             /*LocalUnwindDigest=*/{}, /*CxxContinuation=*/true, &Protected,
-            &Calls);
+            &Calls,
+            SEHFrameUse == LowSEHFrameUse::AnalysisIdentity
+                ? SEHFrameUse
+                : LowSEHFrameUse::InvocationIdentity);
         if (!IsRoot[B])
           continue;
         CxxContinuationRoots.insert(B);
@@ -779,8 +782,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         const auto FrameBytes = proveSEHEstablisherFrame(
             Low, Func, Func.Blocks[B].StartAddr, TRI,
             /*OrdinaryEntry=*/!IsRoot[B] || DecodedEntry, LocalUnwindDigest,
-            /*CxxContinuation=*/false, nullptr, nullptr,
-            SEHSourceProjectionEnabled, &UnresolvedEntries);
+            /*CxxContinuation=*/false, nullptr, nullptr, SEHFrameUse,
+            &UnresolvedEntries);
         Func.HasUnresolvedSEHFrame |= UnresolvedEntries;
         if (!IsRoot[B]) {
           if (UnresolvedEntries)
