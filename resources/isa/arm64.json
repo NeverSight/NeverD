@@ -945,7 +945,7 @@
         "de": "Authentifiziert einen mit Schlüssel DA und dem Modifikator in einem Register signierten Datenzeiger: Ist der Code richtig, werden die oberen Bits wiederhergestellt, andernfalls wird der Zeiger beschädigt, sodass seine Verwendung einen Fehler auslöst. Es werden keine Flags verändert.",
         "es": "Autentica un puntero de datos firmado con la clave DA y el modificador de un registro: si el código es correcto se restauran los bits superiores; si no, el puntero se corrompe y usarlo provoca un fallo. No cambia ningún indicador.",
         "it": "Autentica un puntatore di dati firmato con la chiave DA e il modificatore in un registro: se il codice è corretto i bit alti vengono ripristinati, altrimenti il puntatore viene corrotto e il suo uso causa un errore. Nessun flag viene modificato.",
-        "ru": "Проверяет указатель данных, подписанный ключом DA и использованием «модификатор из регистра»: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
+        "ru": "Проверяет указатель данных, подписанный ключом DA и модификатором из регистра: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
         "ar": "يوثّق مؤشر بيانات موقّعًا بالمفتاح DA والمعدِّل الموجود في سجل: إذا كان الرمز صحيحًا تُستعاد البتات العليا وإلا يُفسد المؤشر فيسبب استخدامه عطلًا. لا تتغير أي أعلام."
       },
       "operation": "Xd ← AUT(DA, Xd, Xn)",
@@ -985,7 +985,7 @@
         "de": "Authentifiziert einen mit Schlüssel DB und dem Modifikator in einem Register signierten Datenzeiger: Ist der Code richtig, werden die oberen Bits wiederhergestellt, andernfalls wird der Zeiger beschädigt, sodass seine Verwendung einen Fehler auslöst. Es werden keine Flags verändert.",
         "es": "Autentica un puntero de datos firmado con la clave DB y el modificador de un registro: si el código es correcto se restauran los bits superiores; si no, el puntero se corrompe y usarlo provoca un fallo. No cambia ningún indicador.",
         "it": "Autentica un puntatore di dati firmato con la chiave DB e il modificatore in un registro: se il codice è corretto i bit alti vengono ripristinati, altrimenti il puntatore viene corrotto e il suo uso causa un errore. Nessun flag viene modificato.",
-        "ru": "Проверяет указатель данных, подписанный ключом DB и использованием «модификатор из регистра»: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
+        "ru": "Проверяет указатель данных, подписанный ключом DB и модификатором из регистра: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
         "ar": "يوثّق مؤشر بيانات موقّعًا بالمفتاح DB والمعدِّل الموجود في سجل: إذا كان الرمز صحيحًا تُستعاد البتات العليا وإلا يُفسد المؤشر فيسبب استخدامه عطلًا. لا تتغير أي أعلام."
       },
       "operation": "Xd ← AUT(DB, Xd, Xn)",
@@ -1025,7 +1025,7 @@
         "de": "Authentifiziert einen mit Schlüssel DA und einem Null-Modifikator signierten Datenzeiger: Ist der Code richtig, werden die oberen Bits wiederhergestellt, andernfalls wird der Zeiger beschädigt, sodass seine Verwendung einen Fehler auslöst. Es werden keine Flags verändert.",
         "es": "Autentica un puntero de datos firmado con la clave DA y un modificador cero: si el código es correcto se restauran los bits superiores; si no, el puntero se corrompe y usarlo provoca un fallo. No cambia ningún indicador.",
         "it": "Autentica un puntatore di dati firmato con la chiave DA e un modificatore zero: se il codice è corretto i bit alti vengono ripristinati, altrimenti il puntatore viene corrotto e il suo uso causa un errore. Nessun flag viene modificato.",
-        "ru": "Проверяет указатель данных, подписанный ключом DA и использованием «нулевой модификатор»: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
+        "ru": "Проверяет указатель данных, подписанный ключом DA и нулевым модификатором: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
         "ar": "يوثّق مؤشر بيانات موقّعًا بالمفتاح DA ومعدِّل صفري: إذا كان الرمز صحيحًا تُستعاد البتات العليا وإلا يُفسد المؤشر فيسبب استخدامه عطلًا. لا تتغير أي أعلام."
       },
       "operation": "Xd ← AUT(DA, Xd, 0)",
@@ -1065,7 +1065,7 @@
         "de": "Authentifiziert einen mit Schlüssel DB und einem Null-Modifikator signierten Datenzeiger: Ist der Code richtig, werden die oberen Bits wiederhergestellt, andernfalls wird der Zeiger beschädigt, sodass seine Verwendung einen Fehler auslöst. Es werden keine Flags verändert.",
         "es": "Autentica un puntero de datos firmado con la clave DB y un modificador cero: si el código es correcto se restauran los bits superiores; si no, el puntero se corrompe y usarlo provoca un fallo. No cambia ningún indicador.",
         "it": "Autentica un puntatore di dati firmato con la chiave DB e un modificatore zero: se il codice è corretto i bit alti vengono ripristinati, altrimenti il puntatore viene corrotto e il suo uso causa un errore. Nessun flag viene modificato.",
-        "ru": "Проверяет указатель данных, подписанный ключом DB и использованием «нулевой модификатор»: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
+        "ru": "Проверяет указатель данных, подписанный ключом DB и нулевым модификатором: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
         "ar": "يوثّق مؤشر بيانات موقّعًا بالمفتاح DB ومعدِّل صفري: إذا كان الرمز صحيحًا تُستعاد البتات العليا وإلا يُفسد المؤشر فيسبب استخدامه عطلًا. لا تتغير أي أعلام."
       },
       "operation": "Xd ← AUT(DB, Xd, 0)",
@@ -1105,7 +1105,7 @@
         "de": "Authentifiziert einen mit Schlüssel IA und dem Modifikator in einem Register signierten Befehlszeiger: Ist der Code richtig, werden die oberen Bits wiederhergestellt, andernfalls wird der Zeiger beschädigt, sodass seine Verwendung einen Fehler auslöst. Es werden keine Flags verändert.",
         "es": "Autentica un puntero de instrucciones firmado con la clave IA y el modificador de un registro: si el código es correcto se restauran los bits superiores; si no, el puntero se corrompe y usarlo provoca un fallo. No cambia ningún indicador.",
         "it": "Autentica un puntatore di istruzione firmato con la chiave IA e il modificatore in un registro: se il codice è corretto i bit alti vengono ripristinati, altrimenti il puntatore viene corrotto e il suo uso causa un errore. Nessun flag viene modificato.",
-        "ru": "Проверяет указатель инструкций, подписанный ключом IA и использованием «модификатор из регистра»: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
+        "ru": "Проверяет указатель инструкций, подписанный ключом IA и модификатором из регистра: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
         "ar": "يوثّق مؤشر تعليمات موقّعًا بالمفتاح IA والمعدِّل الموجود في سجل: إذا كان الرمز صحيحًا تُستعاد البتات العليا وإلا يُفسد المؤشر فيسبب استخدامه عطلًا. لا تتغير أي أعلام."
       },
       "operation": "Xd ← AUT(IA, Xd, Xn)",
@@ -1185,7 +1185,7 @@
         "de": "Authentifiziert einen mit Schlüssel IB und dem Modifikator in einem Register signierten Befehlszeiger: Ist der Code richtig, werden die oberen Bits wiederhergestellt, andernfalls wird der Zeiger beschädigt, sodass seine Verwendung einen Fehler auslöst. Es werden keine Flags verändert.",
         "es": "Autentica un puntero de instrucciones firmado con la clave IB y el modificador de un registro: si el código es correcto se restauran los bits superiores; si no, el puntero se corrompe y usarlo provoca un fallo. No cambia ningún indicador.",
         "it": "Autentica un puntatore di istruzione firmato con la chiave IB e il modificatore in un registro: se il codice è corretto i bit alti vengono ripristinati, altrimenti il puntatore viene corrotto e il suo uso causa un errore. Nessun flag viene modificato.",
-        "ru": "Проверяет указатель инструкций, подписанный ключом IB и использованием «модификатор из регистра»: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
+        "ru": "Проверяет указатель инструкций, подписанный ключом IB и модификатором из регистра: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
         "ar": "يوثّق مؤشر تعليمات موقّعًا بالمفتاح IB والمعدِّل الموجود في سجل: إذا كان الرمز صحيحًا تُستعاد البتات العليا وإلا يُفسد المؤشر فيسبب استخدامه عطلًا. لا تتغير أي أعلام."
       },
       "operation": "Xd ← AUT(IB, Xd, Xn)",
@@ -1265,7 +1265,7 @@
         "de": "Authentifiziert einen mit Schlüssel IA und einem Null-Modifikator signierten Befehlszeiger: Ist der Code richtig, werden die oberen Bits wiederhergestellt, andernfalls wird der Zeiger beschädigt, sodass seine Verwendung einen Fehler auslöst. Es werden keine Flags verändert.",
         "es": "Autentica un puntero de instrucciones firmado con la clave IA y un modificador cero: si el código es correcto se restauran los bits superiores; si no, el puntero se corrompe y usarlo provoca un fallo. No cambia ningún indicador.",
         "it": "Autentica un puntatore di istruzione firmato con la chiave IA e un modificatore zero: se il codice è corretto i bit alti vengono ripristinati, altrimenti il puntatore viene corrotto e il suo uso causa un errore. Nessun flag viene modificato.",
-        "ru": "Проверяет указатель инструкций, подписанный ключом IA и использованием «нулевой модификатор»: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
+        "ru": "Проверяет указатель инструкций, подписанный ключом IA и нулевым модификатором: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
         "ar": "يوثّق مؤشر تعليمات موقّعًا بالمفتاح IA ومعدِّل صفري: إذا كان الرمز صحيحًا تُستعاد البتات العليا وإلا يُفسد المؤشر فيسبب استخدامه عطلًا. لا تتغير أي أعلام."
       },
       "operation": "Xd ← AUT(IA, Xd, 0)",
@@ -1305,7 +1305,7 @@
         "de": "Authentifiziert einen mit Schlüssel IB und einem Null-Modifikator signierten Befehlszeiger: Ist der Code richtig, werden die oberen Bits wiederhergestellt, andernfalls wird der Zeiger beschädigt, sodass seine Verwendung einen Fehler auslöst. Es werden keine Flags verändert.",
         "es": "Autentica un puntero de instrucciones firmado con la clave IB y un modificador cero: si el código es correcto se restauran los bits superiores; si no, el puntero se corrompe y usarlo provoca un fallo. No cambia ningún indicador.",
         "it": "Autentica un puntatore di istruzione firmato con la chiave IB e un modificatore zero: se il codice è corretto i bit alti vengono ripristinati, altrimenti il puntatore viene corrotto e il suo uso causa un errore. Nessun flag viene modificato.",
-        "ru": "Проверяет указатель инструкций, подписанный ключом IB и использованием «нулевой модификатор»: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
+        "ru": "Проверяет указатель инструкций, подписанный ключом IB и нулевым модификатором: если код верен, старшие биты восстанавливаются, иначе указатель портится, и его использование вызывает сбой. Флаги не изменяются.",
         "ar": "يوثّق مؤشر تعليمات موقّعًا بالمفتاح IB ومعدِّل صفري: إذا كان الرمز صحيحًا تُستعاد البتات العليا وإلا يُفسد المؤشر فيسبب استخدامه عطلًا. لا تتغير أي أعلام."
       },
       "operation": "Xd ← AUT(IB, Xd, 0)",
@@ -1965,7 +1965,7 @@
         "de": "Authentifiziert die Zieladresse in einem Register mit Schlüssel IA und dem Modifikator in einem Register und ruft es auf und speichert die Rücksprungadresse in x30 anschließend. Es werden keine Flags verändert.",
         "es": "Autentica la dirección de destino de un registro con la clave IA y el modificador de un registro y luego la llama guardando la dirección de retorno en x30. No cambia ningún indicador.",
         "it": "Autentica l'indirizzo di destinazione in un registro con la chiave IA e il modificatore in un registro, poi la chiama salvando l'indirizzo di ritorno in x30. Nessun flag viene modificato.",
-        "ru": "Проверяет целевой адрес в регистре с ключом IA и использованием «модификатор из регистра», затем вызывает его, сохраняя адрес возврата в x30. Флаги не изменяются.",
+        "ru": "Проверяет целевой адрес в регистре с ключом IA и модификатором из регистра, затем вызывает его, сохраняя адрес возврата в x30. Флаги не изменяются.",
         "ar": "يوثّق عنوان الهدف في سجل بالمفتاح IA والمعدِّل الموجود في سجل ثم يستدعيه ويحفظ عنوان العودة في x30. لا تتغير أي أعلام."
       },
       "operation": "x30 ← PC + 4; PC ← AUT(IA, Xn, Xm|sp)",
@@ -2005,7 +2005,7 @@
         "de": "Authentifiziert die Zieladresse in einem Register mit Schlüssel IA und einem Null-Modifikator und ruft es auf und speichert die Rücksprungadresse in x30 anschließend. Es werden keine Flags verändert.",
         "es": "Autentica la dirección de destino de un registro con la clave IA y un modificador cero y luego la llama guardando la dirección de retorno en x30. No cambia ningún indicador.",
         "it": "Autentica l'indirizzo di destinazione in un registro con la chiave IA e un modificatore zero, poi la chiama salvando l'indirizzo di ritorno in x30. Nessun flag viene modificato.",
-        "ru": "Проверяет целевой адрес в регистре с ключом IA и использованием «нулевой модификатор», затем вызывает его, сохраняя адрес возврата в x30. Флаги не изменяются.",
+        "ru": "Проверяет целевой адрес в регистре с ключом IA и нулевым модификатором, затем вызывает его, сохраняя адрес возврата в x30. Флаги не изменяются.",
         "ar": "يوثّق عنوان الهدف في سجل بالمفتاح IA ومعدِّل صفري ثم يستدعيه ويحفظ عنوان العودة في x30. لا تتغير أي أعلام."
       },
       "operation": "x30 ← PC + 4; PC ← AUT(IA, Xn, 0)",
@@ -2045,7 +2045,7 @@
         "de": "Authentifiziert die Zieladresse in einem Register mit Schlüssel IB und dem Modifikator in einem Register und ruft es auf und speichert die Rücksprungadresse in x30 anschließend. Es werden keine Flags verändert.",
         "es": "Autentica la dirección de destino de un registro con la clave IB y el modificador de un registro y luego la llama guardando la dirección de retorno en x30. No cambia ningún indicador.",
         "it": "Autentica l'indirizzo di destinazione in un registro con la chiave IB e il modificatore in un registro, poi la chiama salvando l'indirizzo di ritorno in x30. Nessun flag viene modificato.",
-        "ru": "Проверяет целевой адрес в регистре с ключом IB и использованием «модификатор из регистра», затем вызывает его, сохраняя адрес возврата в x30. Флаги не изменяются.",
+        "ru": "Проверяет целевой адрес в регистре с ключом IB и модификатором из регистра, затем вызывает его, сохраняя адрес возврата в x30. Флаги не изменяются.",
         "ar": "يوثّق عنوان الهدف في سجل بالمفتاح IB والمعدِّل الموجود في سجل ثم يستدعيه ويحفظ عنوان العودة في x30. لا تتغير أي أعلام."
       },
       "operation": "x30 ← PC + 4; PC ← AUT(IB, Xn, Xm|sp)",
@@ -2085,7 +2085,7 @@
         "de": "Authentifiziert die Zieladresse in einem Register mit Schlüssel IB und einem Null-Modifikator und ruft es auf und speichert die Rücksprungadresse in x30 anschließend. Es werden keine Flags verändert.",
         "es": "Autentica la dirección de destino de un registro con la clave IB y un modificador cero y luego la llama guardando la dirección de retorno en x30. No cambia ningún indicador.",
         "it": "Autentica l'indirizzo di destinazione in un registro con la chiave IB e un modificatore zero, poi la chiama salvando l'indirizzo di ritorno in x30. Nessun flag viene modificato.",
-        "ru": "Проверяет целевой адрес в регистре с ключом IB и использованием «нулевой модификатор», затем вызывает его, сохраняя адрес возврата в x30. Флаги не изменяются.",
+        "ru": "Проверяет целевой адрес в регистре с ключом IB и нулевым модификатором, затем вызывает его, сохраняя адрес возврата в x30. Флаги не изменяются.",
         "ar": "يوثّق عنوان الهدف في سجل بالمفتاح IB ومعدِّل صفري ثم يستدعيه ويحفظ عنوان العودة في x30. لا تتغير أي أعلام."
       },
       "operation": "x30 ← PC + 4; PC ← AUT(IB, Xn, 0)",
@@ -2165,7 +2165,7 @@
         "de": "Authentifiziert die Zieladresse in einem Register mit Schlüssel IA und dem Modifikator in einem Register und springt dorthin anschließend. Es werden keine Flags verändert.",
         "es": "Autentica la dirección de destino de un registro con la clave IA y el modificador de un registro y luego salta a ella. No cambia ningún indicador.",
         "it": "Autentica l'indirizzo di destinazione in un registro con la chiave IA e il modificatore in un registro, poi vi salta. Nessun flag viene modificato.",
-        "ru": "Проверяет целевой адрес в регистре с ключом IA и использованием «модификатор из регистра», затем переходит по нему. Флаги не изменяются.",
+        "ru": "Проверяет целевой адрес в регистре с ключом IA и модификатором из регистра, затем переходит по нему. Флаги не изменяются.",
         "ar": "يوثّق عنوان الهدف في سجل بالمفتاح IA والمعدِّل الموجود في سجل ثم يقفز إليه. لا تتغير أي أعلام."
       },
       "operation": "PC ← AUT(IA, Xn, Xm|sp)",
@@ -2205,7 +2205,7 @@
         "de": "Authentifiziert die Zieladresse in einem Register mit Schlüssel IA und einem Null-Modifikator und springt dorthin anschließend. Es werden keine Flags verändert.",
         "es": "Autentica la dirección de destino de un registro con la clave IA y un modificador cero y luego salta a ella. No cambia ningún indicador.",
         "it": "Autentica l'indirizzo di destinazione in un registro con la chiave IA e un modificatore zero, poi vi salta. Nessun flag viene modificato.",
-        "ru": "Проверяет целевой адрес в регистре с ключом IA и использованием «нулевой модификатор», затем переходит по нему. Флаги не изменяются.",
+        "ru": "Проверяет целевой адрес в регистре с ключом IA и нулевым модификатором, затем переходит по нему. Флаги не изменяются.",
         "ar": "يوثّق عنوان الهدف في سجل بالمفتاح IA ومعدِّل صفري ثم يقفز إليه. لا تتغير أي أعلام."
       },
       "operation": "PC ← AUT(IA, Xn, 0)",
@@ -2245,7 +2245,7 @@
         "de": "Authentifiziert die Zieladresse in einem Register mit Schlüssel IB und dem Modifikator in einem Register und springt dorthin anschließend. Es werden keine Flags verändert.",
         "es": "Autentica la dirección de destino de un registro con la clave IB y el modificador de un registro y luego salta a ella. No cambia ningún indicador.",
         "it": "Autentica l'indirizzo di destinazione in un registro con la chiave IB e il modificatore in un registro, poi vi salta. Nessun flag viene modificato.",
-        "ru": "Проверяет целевой адрес в регистре с ключом IB и использованием «модификатор из регистра», затем переходит по нему. Флаги не изменяются.",
+        "ru": "Проверяет целевой адрес в регистре с ключом IB и модификатором из регистра, затем переходит по нему. Флаги не изменяются.",
         "ar": "يوثّق عنوان الهدف في سجل بالمفتاح IB والمعدِّل الموجود في سجل ثم يقفز إليه. لا تتغير أي أعلام."
       },
       "operation": "PC ← AUT(IB, Xn, Xm|sp)",
@@ -2285,7 +2285,7 @@
         "de": "Authentifiziert die Zieladresse in einem Register mit Schlüssel IB und einem Null-Modifikator und springt dorthin anschließend. Es werden keine Flags verändert.",
         "es": "Autentica la dirección de destino de un registro con la clave IB y un modificador cero y luego salta a ella. No cambia ningún indicador.",
         "it": "Autentica l'indirizzo di destinazione in un registro con la chiave IB e un modificatore zero, poi vi salta. Nessun flag viene modificato.",
-        "ru": "Проверяет целевой адрес в регистре с ключом IB и использованием «нулевой модификатор», затем переходит по нему. Флаги не изменяются.",
+        "ru": "Проверяет целевой адрес в регистре с ключом IB и нулевым модификатором, затем переходит по нему. Флаги не изменяются.",
         "ar": "يوثّق عنوان الهدف في سجل بالمفتاح IB ومعدِّل صفري ثم يقفز إليه. لا تتغير أي أعلام."
       },
       "operation": "PC ← AUT(IB, Xn, 0)",
@@ -11111,7 +11111,7 @@
         "de": "Signiert einen Datenzeiger: berechnet mit Schlüssel DA und dem Modifikator in einem Register einen Pointer-Authentication-Code (PAC) und legt ihn in die ungenutzten oberen Bits des Zeigers. Es werden keine Flags verändert.",
         "es": "Firma un puntero de datos: calcula un código de autenticación de puntero (PAC) con la clave DA y el modificador de un registro y lo coloca en los bits superiores no usados del puntero. No cambia ningún indicador.",
         "it": "Firma un puntatore di dati: calcola un codice di autenticazione del puntatore (PAC) con la chiave DA e il modificatore in un registro e lo inserisce nei bit alti inutilizzati del puntatore. Nessun flag viene modificato.",
-        "ru": "Подписывает указатель данных: вычисляет код аутентификации указателя (PAC) с ключом DA и использованием «модификатор из регистра» и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
+        "ru": "Подписывает указатель данных: вычисляет код аутентификации указателя (PAC) с ключом DA и модификатором из регистра и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
         "ar": "يوقّع مؤشر بيانات: يحسب رمز توثيق المؤشر (PAC) بالمفتاح DA والمعدِّل الموجود في سجل ويضعه في البتات العليا غير المستخدمة من المؤشر. لا تتغير أي أعلام."
       },
       "operation": "Xd ← PAC(DA, Xd, Xn)",
@@ -11151,7 +11151,7 @@
         "de": "Signiert einen Datenzeiger: berechnet mit Schlüssel DB und dem Modifikator in einem Register einen Pointer-Authentication-Code (PAC) und legt ihn in die ungenutzten oberen Bits des Zeigers. Es werden keine Flags verändert.",
         "es": "Firma un puntero de datos: calcula un código de autenticación de puntero (PAC) con la clave DB y el modificador de un registro y lo coloca en los bits superiores no usados del puntero. No cambia ningún indicador.",
         "it": "Firma un puntatore di dati: calcola un codice di autenticazione del puntatore (PAC) con la chiave DB e il modificatore in un registro e lo inserisce nei bit alti inutilizzati del puntatore. Nessun flag viene modificato.",
-        "ru": "Подписывает указатель данных: вычисляет код аутентификации указателя (PAC) с ключом DB и использованием «модификатор из регистра» и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
+        "ru": "Подписывает указатель данных: вычисляет код аутентификации указателя (PAC) с ключом DB и модификатором из регистра и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
         "ar": "يوقّع مؤشر بيانات: يحسب رمز توثيق المؤشر (PAC) بالمفتاح DB والمعدِّل الموجود في سجل ويضعه في البتات العليا غير المستخدمة من المؤشر. لا تتغير أي أعلام."
       },
       "operation": "Xd ← PAC(DB, Xd, Xn)",
@@ -11191,7 +11191,7 @@
         "de": "Signiert einen Datenzeiger: berechnet mit Schlüssel DA und einem Null-Modifikator einen Pointer-Authentication-Code (PAC) und legt ihn in die ungenutzten oberen Bits des Zeigers. Es werden keine Flags verändert.",
         "es": "Firma un puntero de datos: calcula un código de autenticación de puntero (PAC) con la clave DA y un modificador cero y lo coloca en los bits superiores no usados del puntero. No cambia ningún indicador.",
         "it": "Firma un puntatore di dati: calcola un codice di autenticazione del puntatore (PAC) con la chiave DA e un modificatore zero e lo inserisce nei bit alti inutilizzati del puntatore. Nessun flag viene modificato.",
-        "ru": "Подписывает указатель данных: вычисляет код аутентификации указателя (PAC) с ключом DA и использованием «нулевой модификатор» и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
+        "ru": "Подписывает указатель данных: вычисляет код аутентификации указателя (PAC) с ключом DA и нулевым модификатором и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
         "ar": "يوقّع مؤشر بيانات: يحسب رمز توثيق المؤشر (PAC) بالمفتاح DA ومعدِّل صفري ويضعه في البتات العليا غير المستخدمة من المؤشر. لا تتغير أي أعلام."
       },
       "operation": "Xd ← PAC(DA, Xd, 0)",
@@ -11231,7 +11231,7 @@
         "de": "Signiert einen Datenzeiger: berechnet mit Schlüssel DB und einem Null-Modifikator einen Pointer-Authentication-Code (PAC) und legt ihn in die ungenutzten oberen Bits des Zeigers. Es werden keine Flags verändert.",
         "es": "Firma un puntero de datos: calcula un código de autenticación de puntero (PAC) con la clave DB y un modificador cero y lo coloca en los bits superiores no usados del puntero. No cambia ningún indicador.",
         "it": "Firma un puntatore di dati: calcola un codice di autenticazione del puntatore (PAC) con la chiave DB e un modificatore zero e lo inserisce nei bit alti inutilizzati del puntatore. Nessun flag viene modificato.",
-        "ru": "Подписывает указатель данных: вычисляет код аутентификации указателя (PAC) с ключом DB и использованием «нулевой модификатор» и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
+        "ru": "Подписывает указатель данных: вычисляет код аутентификации указателя (PAC) с ключом DB и нулевым модификатором и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
         "ar": "يوقّع مؤشر بيانات: يحسب رمز توثيق المؤشر (PAC) بالمفتاح DB ومعدِّل صفري ويضعه في البتات العليا غير المستخدمة من المؤشر. لا تتغير أي أعلام."
       },
       "operation": "Xd ← PAC(DB, Xd, 0)",
@@ -11308,7 +11308,7 @@
         "de": "Signiert einen Befehlszeiger: berechnet mit Schlüssel IA und dem Modifikator in einem Register einen Pointer-Authentication-Code (PAC) und legt ihn in die ungenutzten oberen Bits des Zeigers. Es werden keine Flags verändert.",
         "es": "Firma un puntero de instrucciones: calcula un código de autenticación de puntero (PAC) con la clave IA y el modificador de un registro y lo coloca en los bits superiores no usados del puntero. No cambia ningún indicador.",
         "it": "Firma un puntatore di istruzione: calcola un codice di autenticazione del puntatore (PAC) con la chiave IA e il modificatore in un registro e lo inserisce nei bit alti inutilizzati del puntatore. Nessun flag viene modificato.",
-        "ru": "Подписывает указатель инструкций: вычисляет код аутентификации указателя (PAC) с ключом IA и использованием «модификатор из регистра» и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
+        "ru": "Подписывает указатель инструкций: вычисляет код аутентификации указателя (PAC) с ключом IA и модификатором из регистра и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
         "ar": "يوقّع مؤشر تعليمات: يحسب رمز توثيق المؤشر (PAC) بالمفتاح IA والمعدِّل الموجود في سجل ويضعه في البتات العليا غير المستخدمة من المؤشر. لا تتغير أي أعلام."
       },
       "operation": "Xd ← PAC(IA, Xd, Xn)",
@@ -11403,7 +11403,7 @@
         "de": "Signiert einen Befehlszeiger: berechnet mit Schlüssel IB und dem Modifikator in einem Register einen Pointer-Authentication-Code (PAC) und legt ihn in die ungenutzten oberen Bits des Zeigers. Es werden keine Flags verändert.",
         "es": "Firma un puntero de instrucciones: calcula un código de autenticación de puntero (PAC) con la clave IB y el modificador de un registro y lo coloca en los bits superiores no usados del puntero. No cambia ningún indicador.",
         "it": "Firma un puntatore di istruzione: calcola un codice di autenticazione del puntatore (PAC) con la chiave IB e il modificatore in un registro e lo inserisce nei bit alti inutilizzati del puntatore. Nessun flag viene modificato.",
-        "ru": "Подписывает указатель инструкций: вычисляет код аутентификации указателя (PAC) с ключом IB и использованием «модификатор из регистра» и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
+        "ru": "Подписывает указатель инструкций: вычисляет код аутентификации указателя (PAC) с ключом IB и модификатором из регистра и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
         "ar": "يوقّع مؤشر تعليمات: يحسب رمز توثيق المؤشر (PAC) بالمفتاح IB والمعدِّل الموجود في سجل ويضعه في البتات العليا غير المستخدمة من المؤشر. لا تتغير أي أعلام."
       },
       "operation": "Xd ← PAC(IB, Xd, Xn)",
@@ -11498,7 +11498,7 @@
         "de": "Signiert einen Befehlszeiger: berechnet mit Schlüssel IA und einem Null-Modifikator einen Pointer-Authentication-Code (PAC) und legt ihn in die ungenutzten oberen Bits des Zeigers. Es werden keine Flags verändert.",
         "es": "Firma un puntero de instrucciones: calcula un código de autenticación de puntero (PAC) con la clave IA y un modificador cero y lo coloca en los bits superiores no usados del puntero. No cambia ningún indicador.",
         "it": "Firma un puntatore di istruzione: calcola un codice di autenticazione del puntatore (PAC) con la chiave IA e un modificatore zero e lo inserisce nei bit alti inutilizzati del puntatore. Nessun flag viene modificato.",
-        "ru": "Подписывает указатель инструкций: вычисляет код аутентификации указателя (PAC) с ключом IA и использованием «нулевой модификатор» и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
+        "ru": "Подписывает указатель инструкций: вычисляет код аутентификации указателя (PAC) с ключом IA и нулевым модификатором и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
         "ar": "يوقّع مؤشر تعليمات: يحسب رمز توثيق المؤشر (PAC) بالمفتاح IA ومعدِّل صفري ويضعه في البتات العليا غير المستخدمة من المؤشر. لا تتغير أي أعلام."
       },
       "operation": "Xd ← PAC(IA, Xd, 0)",
@@ -11538,7 +11538,7 @@
         "de": "Signiert einen Befehlszeiger: berechnet mit Schlüssel IB und einem Null-Modifikator einen Pointer-Authentication-Code (PAC) und legt ihn in die ungenutzten oberen Bits des Zeigers. Es werden keine Flags verändert.",
         "es": "Firma un puntero de instrucciones: calcula un código de autenticación de puntero (PAC) con la clave IB y un modificador cero y lo coloca en los bits superiores no usados del puntero. No cambia ningún indicador.",
         "it": "Firma un puntatore di istruzione: calcola un codice di autenticazione del puntatore (PAC) con la chiave IB e un modificatore zero e lo inserisce nei bit alti inutilizzati del puntatore. Nessun flag viene modificato.",
-        "ru": "Подписывает указатель инструкций: вычисляет код аутентификации указателя (PAC) с ключом IB и использованием «нулевой модификатор» и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
+        "ru": "Подписывает указатель инструкций: вычисляет код аутентификации указателя (PAC) с ключом IB и нулевым модификатором и помещает его в неиспользуемые старшие биты указателя. Флаги не изменяются.",
         "ar": "يوقّع مؤشر تعليمات: يحسب رمز توثيق المؤشر (PAC) بالمفتاح IB ومعدِّل صفري ويضعه في البتات العليا غير المستخدمة من المؤشر. لا تتغير أي أعلام."
       },
       "operation": "Xd ← PAC(IB, Xd, 0)",
