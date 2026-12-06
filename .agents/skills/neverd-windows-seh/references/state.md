@@ -83,6 +83,11 @@ entry point without requesting native output.
 
 ## Open
 
+- The x64 kernel scan advances past the checked-switch/x87 frame, but a later
+  function still fails invocation identity when `sub rsp, rax` changes SP
+  through a protected scope after the prologue. The instruction lifts
+  completely; the relation between its dynamic allocation and the handler's
+  frame is not yet proved. Scanning retains `UNKNOWN` at this gate.
 - In the original vs2019 PE32 `xcpt4`, the `FWAIT` at `0x401679` can
   deliver a pending x87 exception before `main` resets its try level.
   The LowIR and MedIR display ranges keep that instruction under filter 1.
