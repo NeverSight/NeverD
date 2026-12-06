@@ -46,6 +46,7 @@
 #include "neverd/libc/LibCVariadicArguments.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/DataSymbolBinding.h"
@@ -6737,7 +6738,17 @@ void Pipeline::buildLowIR(
     if (Dbg && Dbg->hasInfo())
       annotateDebugInfo(Low, *Dbg);
     if (Low.OriginalSize == 0) {
-      Low.OriginalSize = Low.computedSize();
+      if (const auto &Kernel = Img.AArch64LinuxKernel;
+          Kernel && !Kernel->ReplacementRanges.empty()) {
+        va_t End = Low.Entry;
+        for (const auto &Block : Low.Blocks)
+          if (Block.EndAddr > End &&
+              !Kernel->isReplacementStorage(Block.StartAddr))
+            End = Block.EndAddr;
+        Low.OriginalSize = End - Low.Entry;
+      } else {
+        Low.OriginalSize = Low.computedSize();
+      }
       Low.SizeFromBlocks = true;
     }
     // A `bsr` the code reaches only with a nonzero source writes its result:

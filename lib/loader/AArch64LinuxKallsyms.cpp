@@ -20,28 +20,40 @@
 
 #include <algorithm>
 #include <array>
-#include <ranges>
+#include <iterator>
 
 namespace neverd::linux_arm64 {
 
-// The data-cache range interfaces in arch/arm64/include/asm/cacheflush.h
-// and their DMA entry points in arch/arm64/mm/cache.S. The user-access cache
-// routines can return a fault and have distinct contracts. The CRC entries
-// and their software fallbacks take the signature in linux/crc32.h.
+// The cache and page interfaces are defined in arch/arm64/include/asm,
+// with the cache wrappers in arch/arm64/mm/flush.c. The version-specific
+// context switch and alternatives contracts are admitted by the loader.
+// The CRC entries and software fallbacks use linux/crc32.h.
 std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   Name.consume_front("__pi_");
   using ABI = AArch64LinuxRoutineABI;
   return llvm::StringSwitch<std::optional<ABI>>(Name)
       .Cases({"crc32_le", "crc32_le_base", "__crc32c_le", "__crc32c_le_base"},
              ABI::CRC32)
-      .Cases({"__flush_dcache_area", "__inval_dcache_area"},
-             ABI::AddressAndSize)
+      .Cases(
+          {"__flush_dcache_area", "__inval_dcache_area", "sync_icache_aliases"},
+          ABI::AddressAndSize)
+      .Case("__sync_icache_dcache", ABI::PageTableEntry)
+      .Case("copy_to_user_page", ABI::CopyToUserPage)
+      .Case("clear_page", ABI::ClearPage)
+      .Case("copy_page", ABI::CopyPage)
+      .Case("copy_highpage", ABI::CopyHighPage)
+      .Case("copy_user_highpage", ABI::CopyUserHighPage)
+      .Case("check_and_switch_context", ABI::SwitchMemoryContext)
+      .Case("__apply_alternatives", ABI::ApplyAlternatives)
       .Cases({"__clean_dcache_area_poc", "__clean_dcache_area_pop",
               "__clean_dcache_area_pou"},
              ABI::AddressAndSize)
       .Cases({"__dma_inv_area", "__dma_clean_area", "__dma_flush_area"},
              ABI::AddressAndSize)
       .Cases({"__dma_map_area", "__dma_unmap_area"}, ABI::DMAWithDirection)
+      .Case("__flush_icache_range", ABI::StartAndEnd)
+      .Case("__flush_cache_user_range", ABI::RangeReturnsLong)
+      .Case("invalidate_icache_range", ABI::RangeReturnsInt)
       .Cases({"dcache_clean_inval_poc", "dcache_inval_poc", "dcache_clean_poc",
               "dcache_clean_pop", "dcache_clean_pou"},
              ABI::StartAndEnd)
@@ -129,7 +141,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     size_t Index;
     AArch64LinuxRoutineABI ABI;
   };
-  std::optional<size_t> Text, AltStart, AltEnd;
+  std::optional<size_t> Text, AltStart, AltEnd, Banner;
   std::vector<NamedRoutine> Routines;
   size_t Position = CountAt + 8;
   const size_t Names = Position;
@@ -153,10 +165,35 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       const llvm::StringRef Prefix = First.size() == 1 && Encoded.size() > 1
                                          ? Dictionary[Encoded[1]]
                                          : First.drop_front();
-      if (!Prefix.empty() && Prefix.front() != '_' && Prefix.front() != 'd' &&
-          !(Prefix.starts_with("crc32_") ||
-            llvm::StringRef("crc32_").starts_with(Prefix)))
-        continue;
+      const auto matches = [&](llvm::StringRef Start) {
+        return Prefix.starts_with(Start) || Start.starts_with(Prefix);
+      };
+      if (!Prefix.empty()) {
+        switch (Prefix.front()) {
+        case '_':
+        case 'd':
+          break;
+        case 'c':
+          if (!matches("crc32_") && !matches("copy_") &&
+              !matches("clear_page") && !matches("check_and_switch_context"))
+            continue;
+          break;
+        case 'i':
+          if (!matches("invalidate_icache_range"))
+            continue;
+          break;
+        case 's':
+          if (!matches("sync_icache_aliases"))
+            continue;
+          break;
+        case 'l':
+          if (!matches("linux_banner"))
+            continue;
+          break;
+        default:
+          continue;
+        }
+      }
     }
     KernelName Name;
     if (!expandName(Encoded, Dictionary, Name))
@@ -173,6 +210,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         AltStart = I;
       else if (Symbol == "__alt_instructions_end")
         AltEnd = I;
+      else if (Symbol == "linux_banner")
+        Banner = I;
     }
   }
   if (!Text || llvm::alignTo(Position, 8) != Markers ||
@@ -223,6 +262,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     Symbols.Alternatives = address(*AltStart);
   if (AltEnd)
     Symbols.AlternativesEnd = address(*AltEnd);
+  if (Banner)
+    Symbols.VersionBanner = address(*Banner);
   Symbols.Routines.reserve(Routines.size());
   for (auto &Routine : Routines) {
     const size_t I = Routine.Index;
@@ -286,16 +327,21 @@ va_t KernelSymbols::linkedAddress(size_t Index) const {
 std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
   if (Address < ImageBase || Address - ImageBase > InvalidVA - LinkText)
     return std::nullopt;
-  const auto Indices = std::views::iota(size_t{0}, Offsets.size() / 4);
+  const size_t Count = Offsets.size() / 4;
   const va_t LinkAddress = LinkText + (Address - ImageBase);
-  auto Past = llvm::partition_point(
-      Indices, [&](size_t I) { return linkedAddress(I) <= LinkAddress; });
-  if (Past == Indices.begin())
+  // Search by index so the time bound and integer type are independent of
+  // a standard library's numeric iterator category and difference type.
+  size_t Next = 0, End = Count;
+  while (Next < End) {
+    const size_t Middle = Next + (End - Next) / 2;
+    if (linkedAddress(Middle) <= LinkAddress)
+      Next = Middle + 1;
+    else
+      End = Middle;
+  }
+  if (!Next)
     return std::nullopt;
-  // Step the iota iterator without narrowing its implementation-defined distance.
-  --Past;
-  size_t First = *Past;
-  const size_t Next = First + 1;
+  size_t First = Next - 1;
   const va_t Begin = linkedAddress(First);
   if (Begin < LinkText)
     return std::nullopt;
@@ -315,7 +361,7 @@ std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
       Symbol S;
       S.Name = llvm::StringRef(Name).drop_front().str();
       S.Addr = ImageBase + (Begin - LinkText);
-      S.Size = Next < Indices.size() ? linkedAddress(Next) - Begin : 0;
+      S.Size = Next < Count ? linkedAddress(Next) - Begin : 0;
       S.IsFunc = true;
       return S;
     }

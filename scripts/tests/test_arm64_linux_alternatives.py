@@ -12,24 +12,62 @@ import tempfile
 
 NOP, BTI, RET, DSB = 0xD503201F, 0xD503245F, 0xD65F03C0, 0xD5033F9F
 CVAC, CVAP, ADD = 0xD50B7A20, 0xD50B7C20, 0x8B010000
+TABLE_OFFSET, REPLACEMENT_OFFSET, RECORD_COUNT = 0x340, 0x2C0, 11
+DSB_ISHST, ISB, CVAU, ZVA = 0xD5033A9F, 0xD5033FDF, 0xD50B7B20, 0xD50B7420
+PUSH_LR, POP_LR = 0xA9BF7BFD, 0xA8C17BFD
+BANNER_OFFSET, LAST_HELPER_OFFSET = 0x80, 0x280
+
+VOID_HELPERS = (
+    ("sync_icache_aliases", 0x1C0),
+    ("__sync_icache_dcache", 0x1E0),
+    ("clear_page", 0x200),
+    ("copy_page", 0x210),
+    ("copy_highpage", 0x220),
+    ("copy_user_highpage", 0x230),
+    ("check_and_switch_context", 0x240),
+    ("__apply_alternatives", 0x250),
+    ("copy_to_user_page", LAST_HELPER_OFFSET),
+)
+
+ADDITIONAL_SYMBOLS = (
+    ("__clean_dcache_area_pou", 0xC0, 24),
+    ("invalidate_icache_range", 0xE0, 24),
+    ("pick_sequence", 0x100, 24),
+    ("optionally_call", 0x120, 24),
+    ("barrier_break", 0x140, 16),
+    ("conditionally_forward", 0x160, 20),
+    ("return_added", 0x180, 12),
+    ("optionally_return", 0x1A0, 20),
+)
+
+
+def cbz_w1(site, target):
+    return 0x34000001 | ((((target - site) // 4) & 0x7FFFF) << 5)
+
+
+def add_w0(value):
+    return 0x11000000 | (value << 10)
 
 
 def branch(site, target):
     return 0x14000000 | (((target - site) // 4) & 0x3FFFFFF)
 
 
-def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=False):
+def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=False,
+               version="5.10.0"):
     """Write a flat Image with base-relative kallsyms and linked alt_instr records."""
-    data = bytearray(start + 0x180)
+    data = bytearray(start + 0x400)
     if magic:
         struct.pack_into("<I", data, 0x38, 0x644D5241)
+    banner = f"Linux version {version} (fixture)\n\0".encode()
+    data[BANNER_OFFSET:BANNER_OFFSET + len(banner)] = banner
 
     def words(offset, *instructions):
         struct.pack_into("<" + "I" * len(instructions), data, offset, *instructions)
 
     entry, fallback, owner = start, start + 4, start + 0x20
     number, switch, dispatch = start + 0x40, start + 0x60, start + 0x80
-    table, replacement = start + 0x100, start + 0xC0
+    table, replacement = start + TABLE_OFFSET, start + REPLACEMENT_OFFSET
     words(entry, BTI, BTI, CVAC, ADD, DSB, RET)
     words(owner, BTI, branch(owner + 4, fallback), CVAP, ADD, DSB, RET)
     # Identical register and cache effects with a different, value-producing ABI.
@@ -41,23 +79,55 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     words(software, BTI, 0xD360FC42, 0x0B020000, RET)  # use length bits 63:32
     words(replacement, NOP, branch(replacement + 4, switch + 16),
           branch(replacement + 8, number), NOP)
-    records = [(owner + 4, replacement, 37), (switch + 4, replacement + 4, 9),
-               (dispatch + 4, replacement + 8, 13), (crc + 4, replacement + 12, 11)]
+    pou, status, sequence, call, trap, transfer, target, early = (
+        start + offset for _, offset, _ in ADDITIONAL_SYMBOLS
+    )
+    words(pou, BTI, NOP, NOP, CVAU, DSB, RET)
+    words(status, BTI, NOP, NOP, NOP, 0x128001A0, RET)  # mov w0, #-14
+    words(sequence, BTI, add_w0(1), cbz_w1(sequence + 8, sequence + 16), add_w0(3),
+          add_w0(4), RET)
+    words(call, BTI, PUSH_LR, 0x52800220,
+          branch(call + 12, target) | 0x80000000, POP_LR, RET)
+    words(trap, BTI, 0xD4210000, add_w0(1), RET)  # brk #0x800
+    words(transfer, BTI, NOP, NOP, 0x52800220, RET)
+    words(target, BTI, add_w0(12), RET)
+    words(early, BTI, 0x52800220, RET, 0x528003A0, RET)
+    for name, offset in VOID_HELPERS:
+        words(start + offset, BTI, ZVA if name == "clear_page" else CVAU, ADD, RET)
+    words(replacement + 16, DSB_ISHST, RET)
+    words(replacement + 24, 0x52800000, ISB, RET)  # mov w0, #0
+    words(replacement + 36, add_w0(8), cbz_w1(replacement + 40, replacement + 48),
+          add_w0(16))
+    words(replacement + 48, NOP, NOP, 0x52800220,
+          branch(replacement + 60, target), NOP)
+    records = [
+        (owner + 4, replacement, 37, 4), (switch + 4, replacement + 4, 9, 4),
+        (dispatch + 4, replacement + 8, 13, 4), (crc + 4, replacement + 12, 11, 4),
+        (pou + 4, replacement + 16, 27, 8), (status + 4, replacement + 24, 28, 12),
+        (sequence + 4, replacement + 36, 5, 12), (call + 12, replacement + 48, 4, 4),
+        (trap + 4, replacement + 52, 60, 4), (transfer + 4, replacement + 56, 57, 8),
+        (early + 8, replacement + 64, 21, 4),
+    ]
+    assert len(records) == RECORD_COUNT
     if overlap:
         records.append(records[0])
-    for i, (site, repl, feature) in enumerate(records):
+        records.append((sequence + 8, replacement + 64, 99, 4))
+    for i, (site, repl, feature, width) in enumerate(records):
         field = table + 12 * i
         struct.pack_into("<iiHBB", data, field, site - field, repl - (field + 4),
-                         feature, 4, 4)
+                         feature, width, width)
 
-    symbols = [(0, "T_text"), (entry, "t__dma_clean_area"),
+    symbols = [(0, "T_text"), (BANNER_OFFSET, "Rlinux_banner"),
+               (entry, "t__dma_clean_area"),
                (fallback, "T__clean_dcache_area_poc"),
                (fallback, "T__pi___clean_dcache_area_poc"),
                (owner, "T__clean_dcache_area_pop"), (number, "Treturn_cursor"),
                (switch, "Tchoose_number"), (dispatch, "Tdispatch_number"),
-               (crc, "Tcrc32_le"), (software, "Wcrc32_le_base"),
-               (table, "R__alt_instructions"),
-               (table + 12 * len(records), "R__alt_instructions_end")]
+               (crc, "Tcrc32_le"), (software, "Wcrc32_le_base")]
+    symbols.extend((start + offset, "T" + name) for name, offset, _ in ADDITIONAL_SYMBOLS)
+    symbols.extend((start + offset, "T" + name) for name, offset in VOID_HELPERS)
+    symbols.extend([(table, "R__alt_instructions"),
+                    (table + 12 * len(records), "R__alt_instructions_end")])
 
     def align():
         data.extend(bytes(-len(data) % 8))
@@ -95,7 +165,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
 
 def linked_elf(data, start, base, *, merge_table=False):
     """Map the same instructions in ET_EXEC, with linker bounds and ELF symbols."""
-    text_offset, table, table_size = 0x1000, start + 0x100, 4 * 12
+    text_offset, table, table_size = 0x1000, start + TABLE_OFFSET, RECORD_COUNT * 12
     image = bytearray(text_offset)
     image.extend(data[:table + table_size])
     names, section_names = bytearray(b"\0"), bytearray(b"\0")
@@ -113,6 +183,7 @@ def linked_elf(data, start, base, *, merge_table=False):
     symbols = bytearray(24)
     for name, info, shndx, offset, size in [
         ("_text", 0x10, 1, 0, 0),
+        ("linux_banner", 0x11, 1, BANNER_OFFSET, 0),
         ("__dma_clean_area", 0x12, 1, start, 4),
         ("__clean_dcache_area_poc", 0x12, 1, start + 4, 20),
         ("__clean_dcache_area_pop", 0x12, 1, start + 0x20, 24),
@@ -121,6 +192,8 @@ def linked_elf(data, start, base, *, merge_table=False):
         ("dispatch_number", 0x12, 1, start + 0x80, 16),
         ("crc32_le", 0x12, 1, start + 0xA0, 16),
         ("crc32_le_base", 0x12, 1, start + 0xB0, 16),
+        *((name, 0x12, 1, start + offset, size) for name, offset, size in ADDITIONAL_SYMBOLS),
+        *((name, 0x12, 1, start + offset, 16) for name, offset in VOID_HELPERS),
         ("__alt_instructions", 0x10, 2, table, 0),
         ("__alt_instructions_end", 0x10, 2, table + table_size, 0),
     ]:
@@ -179,10 +252,23 @@ def check(neverd, folder, start, base, *, elf=False):
     assert any(int(n["end"], 16) == base + owner + 24 for n in blocks.values()), graph
     assert all(int(n["end"], 16) <= base + owner + 24 for n in blocks.values()), graph
 
+    if not elf:
+        functions = subprocess.check_output([neverd, "funcs", str(path), *common, "--json"], text=True)
+        by_name = {entry["name"]: entry for entry in json.loads(functions)}
+        # Kallsyms' next symbol can sit after the out-of-line stores.
+        assert by_name["copy_to_user_page"]["size"] <= REPLACEMENT_OFFSET - LAST_HELPER_OFFSET, by_name["copy_to_user_page"]
+
+    sequence, replacement = start + 0x100, start + REPLACEMENT_OFFSET
+    graph = json.loads(command("cfg", sequence, "--json"))
+    blocks = {int(n["start"], 16): n["id"] for n in graph["nodes"]}
+    edges = {(e["from"], e["to"]) for e in graph["edges"]}
+    assert (blocks[base + replacement + 36], blocks[base + sequence + 16]) in edges, graph
+    assert (blocks[base + replacement + 44], blocks[base + sequence + 16]) in edges, graph
+
     # The byte-level call tree follows separately owned BTI fallthroughs and
     # external targets reached only by the installed replacement instruction.
     for caller, callee in ((start, start + 4), (owner, start + 4),
-                           (start + 0x80, number)):
+                           (start + 0x80, number), (start + 0x160, start + 0x180)):
         tree = json.loads(command("calltree", caller, "--json"))
         assert base + callee in {int(a, 16) for a in tree["bottom_up"]}, tree
     unit = source(start, [], "--callees")
@@ -215,11 +301,43 @@ def check(neverd, folder, start, base, *, elf=False):
         assert re.search(r"\buint32_t\s+crc32_le\(uint32_t\s+\w+,\s*uint8_t\s*\*\s*\w+,\s*uint64_t\s+\w+\)", crc), crc
         assert re.search(r"\buint32_t\s+crc32_le_base\(uint32_t(?:\s+\w+)?,\s*uint8_t\s*\*(?:\s*\w+)?,\s*uint64_t(?:\s+\w+)?\)", crc), crc
         assert "__alternative_applied" in crc, crc
+        pou = source(start + 0xC0, route)
+        for effect in ("__alternative_applied", "dc cvau", "ishst"):
+            assert effect in pou.lower(), pou
+        assert re.search(r"\bvoid\s+__clean_dcache_area_pou\s*\(", pou), pou
+        for name, offset in VOID_HELPERS:
+            helper = source(start + offset, route)
+            assert re.search(rf"\bvoid\s+{name}\s*\(", helper), helper
+            assert ("dc zva" if name == "clear_page" else "dc cvau") in helper, helper
+            assert not re.search(r"\breturn\s+[^;]+;", helper), helper
+        status = source(start + 0xE0, route)
+        assert re.search(r"\bint32_t\s+invalidate_icache_range\s*\(", status), status
+        assert "__alternative_applied" in status and "isb" in status.lower(), status
+        assert re.search(r"\breturn\s+[^;]+;", status), status
+        call = source(start + 0x120, route)
+        assert "__alternative_applied" in call and "return_added(" in call, call
+        assert re.search(r"\bif\s*\(", call), call
+        trap = source(start + 0x140, route)
+        assert "__alternative_applied" in trap and "0x800" in trap, trap
+        transfer = source(start + 0x160, route)
+        assert "__alternative_applied" in transfer and "return_added(" in transfer, transfer
+        early = source(start + 0x1A0, route)
+        assert "__alternative_applied" in early and re.search(r"\breturn\s+[^;]+;", early), early
         selection = source(switch, route)
         assert "__alternative_applied" in selection, selection
         assert re.search(r'"i"\(\s*(?:9|0x0*9)[uUlL]*\s*\)', selection, re.I), selection
         for value in ("(?:17|0x11)", "(?:29|0x1d)"):
             assert re.search(r"\b" + value + r"\b", selection, re.I), selection
+
+    if start == 0x140:
+        original = path.read_bytes()
+        other = make_image(start, version="6.12.0", percpu=bool(base))
+        path.write_bytes(linked_elf(other, start, base) if elf else other)
+        for route in ([], ["--llvm"]):
+            for offset in (0x240, 0x250):
+                inferred = source(start + offset, route)
+                assert re.search(r"\breturn\s+[^;]+;", inferred), inferred
+        path.write_bytes(original)
 
     if elf:
         low = subprocess.run([neverd, "lift", str(path), "--dump-low"],
@@ -254,7 +372,10 @@ def check(neverd, folder, start, base, *, elf=False):
             ordinary = source(owner, route)
             assert "__alternative_applied" not in ordinary, ordinary
             assert "dc cvap" not in ordinary, ordinary
-            if "overlap" not in kwargs:
+            if "overlap" in kwargs:
+                sequence_body = source(start + 0x100, route)
+                assert "__alternative_applied" not in sequence_body, sequence_body
+            else:
                 assert re.search(r"\breturn\s+[^;]+;", ordinary), ordinary
 
 

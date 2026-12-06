@@ -1227,11 +1227,15 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         auto *Declaration = llvm::Function::Create(
             DeclarationType, llvm::GlobalValue::ExternalLinkage, Name, Mod);
         Declaration->setCallingConv(Convention);
-        if (KernelDeclaration && !Analyst && DeclarationType == FT)
+        if (KernelDeclaration && !Analyst && DeclarationType == FT) {
+          const auto &Result = Hint.Signature.ReturnType;
+          if (Result->Kind == NdTypeKind::Int && Result->IsSigned)
+            Declaration->addFnAttr(LLVMSourceSignedResult);
           for (auto &Argument : Declaration->args())
             if (Argument.getType()->isPointerTy())
               writeLLVMSourcePointerParameter(
                   Argument, Bindings[Argument.getArgNo()].Type);
+        }
         Callable = Declaration;
       }
       if (auto *Function = llvm::dyn_cast<llvm::Function>(Callable))

@@ -15,6 +15,7 @@
 #include "neverd/Common.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 
 #include <map>
 #include <vector>
@@ -28,27 +29,70 @@ constexpr bool isAArch64LinuxAlternativeCapability(uint64_t Value) {
   return Value < (1u << 15);
 }
 
-struct AArch64LinuxAlternativeBranch {
+struct AArch64LinuxAlternative {
   va_t Site;
-  va_t Target;
   va_t Replacement;
+  va_t DirectTarget = InvalidVA;
+  size_t CodeOffset = 0;
   uint16_t Capability;
-  bool BranchWhenApplied;
+  uint8_t Size;
+  bool BranchWhenApplied = false;
+  bool ReplacementNops = false;
+
+  va_t continuation() const { return Site + Size; }
+  bool containsReplacement(va_t Address) const {
+    return Address - Replacement < Size;
+  }
 };
 
-/// Source contracts of named arm64 Linux cache and CRC routines.
+struct AArch64LinuxAlternativeTransfer {
+  va_t Site;
+  va_t Instruction;
+  va_t Target;
+  bool IsCall;
+};
+
+/// Source contracts of named arm64 Linux routines.
 enum class AArch64LinuxRoutineABI {
   AddressAndSize,
   StartAndEnd,
   DMAWithDirection,
-  CRC32
+  CRC32,
+  RangeReturnsInt,
+  RangeReturnsLong,
+  PageTableEntry,
+  CopyToUserPage,
+  ClearPage,
+  CopyPage,
+  CopyHighPage,
+  CopyUserHighPage,
+  SwitchMemoryContext,
+  ApplyAlternatives
 };
 
 struct AArch64LinuxKernelMetadata {
   va_t TableStart = 0;
   uint64_t TableSize = 0;
-  /// Sorted by patch site. Only alternatives that change a direct edge.
-  std::vector<AArch64LinuxAlternativeBranch> Branches;
+  /// Sorted by patch site. Records contain a control transfer in either arm.
+  std::vector<AArch64LinuxAlternative> Alternatives;
+  /// Replacement instructions encoded for their runtime PCs in the Image.
+  std::vector<uint8_t> ReplacementCode;
+  /// Replacement transfers to addresses outside the selected byte range.
+  std::vector<AArch64LinuxAlternativeTransfer> ReplacementTransfers;
+  /// Sorted disjoint file locations used to store replacement instructions.
+  std::vector<std::pair<va_t, va_t>> ReplacementRanges;
+
+  bool isReplacementStorage(va_t Address) const;
+  /// Ordinary edges from stored replacement ends rejoin the runtime stream.
+  llvm::DenseMap<va_t, va_t> ReplacementContinuations;
+
+  llvm::ArrayRef<AArch64LinuxAlternativeTransfer>
+  replacementTransfersAt(va_t Site) const;
+
+  llvm::ArrayRef<uint8_t>
+  replacementBytes(const AArch64LinuxAlternative &Alt) const {
+    return llvm::ArrayRef(ReplacementCode).slice(Alt.CodeOffset, Alt.Size);
+  }
   /// Kernel-declared source ABIs, keyed by entry.
   std::map<va_t, AArch64LinuxRoutineABI> RoutineABIs;
 };

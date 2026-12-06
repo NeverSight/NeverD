@@ -1,6 +1,6 @@
 ---
 name: neverd-arm64-linux-alternatives
-description: Diagnose an early function end at an arm64 Linux alternatives branch, or an invented cache-helper return in NeverD HighC and LLVMC. Use for flat kernel Images, EFI-stub Images, linked vmlinux, B/NOP patch sites and adjacent BTI entries sharing a cache loop.
+description: Diagnose lost arm64 Linux alternative paths, early returns or wrong cache-helper prototypes in NeverD HighC and LLVMC. Use for flat or EFI-stub Images, linked vmlinux, B/NOP, conditional calls, multi-instruction replacements and adjacent BTI entries.
 ---
 
 # arm64 Linux alternatives and cache routine returns
@@ -16,15 +16,27 @@ For a flat Image or its EFI wrapper, check the kallsyms address encoding,
 symbol length encoding and marker offsets before rebasing from the boot header.
 The current reader handles base-relative offsets preceding one-byte-length
 names, including complemented offsets for absolute per-CPU tables.
-Decode each signed displacement from its own field in the 12-byte record. Check both lengths, the capability
-and the referenced instructions. A single B that can become NOP has both a
-target and a fallthrough. The replacement of a callback or a longer sequence
-needs its own semantics. [Linux alternatives format](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/alternative.h)
+Decode each signed displacement from its own field in the 12-byte record.
+Check both lengths, the capability and every control instruction. Follow the
+original and relocated replacement CFG separately before checking their
+combined graph. Internal replacement branches include the end label in their
+local range. External branches and ADRP keep their destinations after copying.
+A replacement with a normal exit rejoins the instruction after the original
+patch range. Check that storage bytes never claim an independent entry or
+contribute to the function's contiguous extent. A callback record requires
+its callback's patch behavior. [Linux patch application](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/alternative.c)
 
-Use the kernel declaration to decide what a data-cache helper returns. The
-line-stepping loop leaves a cursor in x0. A differently declared routine can
-return those same bits, and user-access cache routines can return an error.
-Inspect the definition and the tail caller on both C routes. [Kernel cache declarations](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/cacheflush.h)
+Use the kernel declaration to decide what a cache helper returns. A data-cache
+loop leaves a cursor in x0. Keep the void wrappers and the error-returning
+entries distinct, including a signed int result for invalidate_icache_range
+and a signed long result for __flush_cache_user_range. Check that conditionally
+skipping a call leaves the incoming value available on that path. Inspect
+the definition and the tail caller on both C routes. [Kernel cache declarations](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/cacheflush.h)
+
+Check page clear and copy routines for the same cursor issue. Confirm the
+kernel release from its named `linux_banner` when an internal declaration
+varies between versions. The switches to check include the argument count of
+`check_and_switch_context` and the result of `__apply_alternatives`. [Kernel page declarations](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/page.h)
 
 Run the address-relocated regression from the repository root. On an available
 kernel Image, inspect the CFG from the public entry, then decompile that entry
@@ -38,8 +50,10 @@ python3 scripts/build.py build-release --target neverd
 ctest --test-dir build-release -R '^NeverDArm64LinuxAlternatives$' --output-on-failure
 ```
 
-For a new branch form, reassemble a scalar example and execute both the
-original and relocated replacement on two separately patched copies. Exercise
+Reassemble a scalar example and execute both the original and relocated
+replacement on separately patched copies. Include a conditional branch
+within a replacement, a branch to its end, a skipped call and an early return.
+Compare the original machine code with both C routes at O0 and O2. Exercise
 an ordinary tail branch at another address and a function that returns its cursor.
 Check a CRC dispatcher against its software fallback. The default tail call
 forwards a 32-bit checksum, a buffer and a full-width length. Use a length

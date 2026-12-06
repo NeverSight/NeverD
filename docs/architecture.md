@@ -22093,26 +22093,34 @@ CoreText `CTFontGetSize` and `CTFramesetterCreateWithAttributedString` use the e
 ## arm64 Linux alternatives
 
 A linked arm64 Linux alternatives record gives the patch site and replacement
-as separate signed field-relative displacements. The loader indexes direct
-branches that switch between B and NOP. For raw and EFI boot Images, the
-loader reads the kallsyms layout with base-relative offsets before the
-one-byte-length compressed names to recover linker bounds and cache routine
-names. At a patch site it also looks up the enclosing text symbol and any
-exact branch-target symbol. An entry marker at that symbol keeps a named
-fallback in its own function, including the software CRC implementations.
-The CFG and the SDK instruction-flow summary consume the same indexed edge
-before following its target or fallthrough. The call tree also follows a
-one-word BTI landing pad into an adjacent declared kernel routine. Both C routes emit the capability selector as a Linux
-alternative so reassembly for arm64 Linux ELF retains the default and patched
-paths. An in-place binary rewrite of such a function requires relocating its
-linked alternatives table. The patch writer reports this at admission.
+as separate signed field-relative displacements. The loader indexes equal-width
+sequences that contain a control transfer. It validates their original and
+replacement ranges, rejects overlapping owners, and resolves replacement
+branches and ADRP at their runtime addresses. Internal branches keep their
+offsets within the replacement, including a branch to its end. The raw and EFI
+Image loaders use base-relative kallsyms with one-byte-length compressed names
+to recover the linker bounds and relevant text entries.
 
-The source ABI for a named data-cache routine binds its parameters and void
-result, including at a tail call into a shared implementation. The Linux CRC
-dispatchers and software fallbacks take a 32-bit checksum, a byte pointer
-and a full-width length, and return a 32-bit checksum. Both C routes use
-those declarations at the caller and callee. Ordinary arithmetic returns
-use the existing return analysis. See the
+The CFG follows both instruction sequences from a single capability selector.
+It decodes the replacement with the original PCs and keeps the stored
+instructions' identities as out-of-line blocks. Their ordinary exits rejoin
+the original code after the patch range. The stored bytes do not extend the
+function's contiguous size. MedIR materializes the default instruction's
+guarded effects before SSA so a removed call or write does not clobber the
+patched path. The call tree also includes replacement transfers across
+function boundaries and separately named adjacent BTI entries. Both C routes
+emit the capability selector as a Linux alternative. Native in-place rewriting
+requires the linked table to be relocated along with the function.
+
+The source ABI for a named cache routine covers its parameters and its declared
+result. Void maintenance wrappers, the signed 32-bit instruction-cache status
+and the signed 64-bit user-range status have distinct declarations. The page
+clear and copy routines have void results as well. The loader reads the named
+`linux_banner` before applying the Linux 5.10 declarations for
+`check_and_switch_context` and `__apply_alternatives`. CRC
+dispatchers and software fallbacks take a 32-bit checksum, a byte pointer and
+a full-width length, and return a 32-bit checksum. Both C routes use those
+declarations at entries and calls. See the
 [Linux alternatives skill](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md).
 
 ## macOS HVF backend

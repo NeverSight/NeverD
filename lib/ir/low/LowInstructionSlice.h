@@ -7,6 +7,7 @@
 #ifndef NEVERD_IR_LOW_LOWINSTRUCTIONSLICE_H
 #define NEVERD_IR_LOW_LOWINSTRUCTIONSLICE_H
 
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -15,11 +16,23 @@
 
 namespace neverd::detail {
 
+/// The Linux selector precedes the original instruction's effects. A plain
+/// selector without effects is an ordinary conditional branch.
+inline bool isLinuxAlternativeGuard(llvm::ArrayRef<LowOp> Ops) {
+  return Ops.size() > 3 && Ops[0].Opcode == NdOp::INTRINSIC &&
+         Ops[0].NumInputs == 2 && Ops[0].Inputs[0].isConst() &&
+         Ops[0].Inputs[0].Offset ==
+             static_cast<uint64_t>(Intrinsic::A64_LinuxAlternativeApplied) &&
+         Ops[1].Opcode == NdOp::INT_NOTEQUAL && Ops[2].Opcode == NdOp::COND_BR;
+}
+
 /// Recognize a guard that skips the remainder of an execution unit. Ordinary
 /// ARM branches keep their existing CFG interpretation; delayed branches also
 /// guard register-only slot effects and their final transfer.
 inline bool hasInstructionGuard(llvm::ArrayRef<LowOp> Ops, va_t NextAddress,
                                 bool Delayed) {
+  if (isLinuxAlternativeGuard(Ops))
+    return true;
   std::optional<size_t> Guard;
   for (size_t I = 0; I < Ops.size(); ++I) {
     const auto &Op = Ops[I];
