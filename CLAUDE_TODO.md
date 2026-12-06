@@ -786,11 +786,14 @@ typed call argument printed.
   `llvm.seh.scope.end`, and 57 turn from structured C into machine-level C.
   CLI, GUI and HighC routes are unchanged. Decision: keep the analysis view
   for C output of that route, or teach LLVMC the scope markers.
-- **Two-table claims (code reading, unconfirmed).** `tryTwoTableSelect`
-  claims the composite shape for the first SELECT or blend table load it
-  meets scanning the whole prefix backward, so an earlier two-table switch
-  may make a later, unrelated dispatch of the same function hard-fail. A
-  fixture with two switches would confirm it.
+- **Two-table claims poison later dispatches.** `tryTwoTableSelect` claims
+  the composite shape for the first SELECT or blend table load it meets
+  scanning the whole prefix backward. Confirmed with clang -O2 on an x86-64
+  PIE: a function that first runs `goto *(flag ? A : B)[i & 7]` over two
+  eight-label tables and then an eight-case switch keeps the switch
+  unresolved ("indirect targets not proved"), while the same switch without
+  the computed goto resolves. A fix should admit only a load whose value
+  reaches the dispatch; the O0 two-table round trips must still pass.
 - **The O0 Capstone decoder.** It reaches its MedIR refusal (CALL return-slot
   observation budget) in about five minutes. Two thirds of that is prefix
   revalidation and a sixth `rebuildBlocks`. About 2,500 of its 2,900 jumps
