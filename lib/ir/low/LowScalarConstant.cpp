@@ -534,6 +534,27 @@ constantRegisterValueAtCall(const LowFunc &Function,
   return Result;
 }
 
+std::map<const LowOp *, uint64_t>
+lowBlockIntrinsicRegisterConstants(llvm::ArrayRef<LowBlock> Blocks,
+                                   Intrinsic Id, uint64_t Immediate,
+                                   const NdVar &Register) {
+  std::map<const LowOp *, uint64_t> Result;
+  size_t Remaining = limits::ir::kConstantRegisterCallOperations;
+  const bool Complete = visitScalarBlockValues(
+      Blocks,
+      [&](const LowOp &Op) {
+        return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+               Op.Inputs[0].isConst() && Op.Inputs[0].Offset == unsigned(Id) &&
+               Op.Inputs[1].isConst() && Op.Inputs[1].Offset == Immediate;
+      },
+      [&](const LowOp &Op, ValueLookup ValueOf) {
+        if (const auto Value = ValueOf(Register))
+          Result.try_emplace(&Op, *Value);
+      },
+      Remaining, /*NumericOnly=*/true);
+  return Complete ? std::move(Result) : std::map<const LowOp *, uint64_t>();
+}
+
 std::set<const LowOp *>
 lowBlockAbsorbingConstants(llvm::ArrayRef<LowBlock> Blocks, size_t &Remaining) {
   std::set<const LowOp *> Result;

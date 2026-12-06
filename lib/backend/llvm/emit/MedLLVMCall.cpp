@@ -1006,10 +1006,19 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       llvm::consumeError(std::move(Error));
   };
 
-  const bool KernelDeclaration =
-      PreserveUnknownSourceValues && Img && Img->AArch64LinuxKernel &&
-      Op.Opcode == NdOp::CALL &&
-      Img->AArch64LinuxKernel->RoutineABIs.contains(CallAddr);
+  bool KernelDeclaration = false;
+  if (PreserveUnknownSourceValues && Img && Img->AArch64LinuxKernel && CI &&
+      CI->SourceCallHint) {
+    const auto &ABIs = Img->AArch64LinuxKernel->RoutineABIs;
+    if (Op.Opcode == NdOp::CALL) {
+      KernelDeclaration = ABIs.contains(CallAddr);
+    } else if (CurMedFunc) {
+      const auto Entry = ABIs.find(CurMedFunc->Entry);
+      KernelDeclaration =
+          Entry != ABIs.end() &&
+          Entry->second == AArch64LinuxRoutineABI::PSCICpuSuspendEnter;
+    }
+  }
   const bool NativeValueCall =
       CI && CI->SourceCallHint &&
       CI->SourceCallHint->CallKind == SourceCallTypeHint::Kind::Native &&

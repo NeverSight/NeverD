@@ -13,9 +13,11 @@ import tempfile
 NOP, BTI, RET, DSB = 0xD503201F, 0xD503245F, 0xD65F03C0, 0xD5033F9F
 CVAC, CVAP, ADD = 0xD50B7A20, 0xD50B7C20, 0x8B010000
 TABLE_OFFSET, REPLACEMENT_OFFSET, RECORD_COUNT = 0x340, 0x2C0, 11
-CONTEXT_TABLE_OFFSET = 0x580
+CONTEXT_TABLE_OFFSET, RECOVERY_TABLE_OFFSET = 0x580, 0x640
 DSB_ISHST, ISB, CVAU, ZVA = 0xD5033A9F, 0xD5033FDF, 0xD50B7B20, 0xD50B7420
 PUSH_LR, POP_LR = 0xA9BF7BFD, 0xA8C17BFD
+PACIASP, AUTIASP = 0xD503233F, 0xD50323BF
+PUSH_SCS, POP_SCS = 0xF800865E, 0xF85F8E5E
 BANNER_OFFSET, LAST_HELPER_OFFSET = 0x80, 0x280
 
 VOID_HELPERS = (
@@ -56,13 +58,14 @@ CONTEXT_SYMBOLS = (
     ("exception_helper", 0x444, 4),
     ("init_kernel_el", 0x460, 16),
     ("boot_mode_caller", 0x480, 24),
-    ("cpu_logical_map", 0x4A0, 12),
+    ("cpu_logical_map", 0x4A0, 20),
     ("cpu_resume", 0x4C0, 24),
     ("kvm_skip_instr32", 0x4E0, 12),
     ("smccc_status", 0x500, 56),
     ("__stack_chk_fail", 0x540, 4),
     ("guarded_caller", 0x544, 16),
     ("after_guarded_caller", 0x554, 8),
+    ("calls_skip_instr32", 0x560, 32),
 )
 
 
@@ -79,10 +82,11 @@ def branch(site, target):
 
 
 def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=False,
-               version="5.10.0", contexts=False):
+               version="5.10.0", contexts=False, recovery=False):
     """Write a flat Image with base-relative kallsyms and linked alt_instr records."""
-    table_offset = CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET
-    data = bytearray(start + table_offset + 0xC0)
+    table_offset = (RECOVERY_TABLE_OFFSET if recovery else
+                    CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
+    data = bytearray(start + table_offset + (0x1A0 if recovery else 0xC0))
     if magic:
         struct.pack_into("<I", data, 0x38, 0x644D5241)
     banner = f"Linux version {version} (fixture)\n\0".encode()
@@ -126,7 +130,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     if contexts:
         (resume, finish, work, other_work, trampoline, smc, hvc, context_end,
          restore, helper, init_el, boot_caller, cpu_map, cpu_resume, skip_instr,
-         smccc_status, stack_failure, guarded, after_guarded) = (
+         smccc_status, stack_failure, guarded, after_guarded, calls_skip) = (
              start + offset for _, offset, _ in CONTEXT_SYMBOLS)
         eret = 0xD69F03E0
         # cbnz w1, work; both entries use the same exception frame.
@@ -154,7 +158,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         words(init_el, BTI, 0xD518403E, 0x5281C220, eret)  # msr elr_el1,x30
         words(boot_caller, BTI, PUSH_LR, branch(boot_caller + 8, init_el) | 1 << 31,
               add_w0(1), POP_LR, RET)
-        words(cpu_map, BTI, 0x2A0003E0, RET)
+        words(cpu_map, BTI, PACIASP, 0x2A0003E0, AUTIASP, RET)
         # A literal data slot after the indirect tail branch is not code.
         words(cpu_resume, BTI, branch(cpu_resume + 4, init_el) | 1 << 31,
               0x58000048, 0xD61F0100, 0xFEDCBA98, 0x76543210)
@@ -172,6 +176,9 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         words(guarded, BTI, cbz_w1(guarded + 4, guarded + 12), RET,
               branch(guarded + 12, stack_failure) | 1 << 31)
         words(after_guarded, BTI, RET)
+        words(calls_skip, BTI, 0xA9BE7BFD, 0xF9000BE1, 0x910043E0,
+              branch(calls_skip + 16, skip_instr) | 1 << 31, 0x52800000,
+              0xA8C27BFD, RET)
     words(replacement + 16, DSB_ISHST, RET)
     words(replacement + 24, 0x52800000, ISB, RET)  # mov w0, #0
     words(replacement + 36, add_w0(8), cbz_w1(replacement + 40, replacement + 48),
@@ -187,6 +194,13 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         (early + 8, replacement + 64, 21, 4),
     ]
     assert len(records) == RECORD_COUNT
+    if recovery:
+        trap_helper = start + 0x5A0
+        stored_load = trap_helper + 12
+        words(trap_helper, BTI, NOP, 0xD4210000, 0xF940000B)  # brk; ldr x11,[x0]
+        words(stored_load + 4, BTI, add_w0(7), RET)
+        words(trap_helper + 0x20, 0xD4210000, PACIASP, ADD, RET)  # brk; paciasp
+        records.append((trap_helper + 4, stored_load, 59, 4))
     if contexts:
         words(replacement + 80, 0xF94003F4)  # ldr x20,[sp]
         records = [(restore + 0x20, replacement + 80, 27, 4)]
@@ -210,6 +224,86 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     if contexts:
         symbols = symbols[:2]
         symbols.extend((start + offset, "t" + name) for name, offset, _ in CONTEXT_SYMBOLS)
+    if recovery:
+        pointer, scalar, caller, leaf = (
+            start + offset for offset in (0x500, 0x510, 0x520, 0x54C)
+        )
+        blob = leaf + 8
+        displacement = (blob + 4 - pointer) & 0x1FFFFF
+        adr_x0 = 0x10000000 | (displacement & 3) << 29 | (displacement >> 2) << 5
+        words(pointer, adr_x0, RET)
+        words(scalar, 0xD2800000 | (blob + 4) << 5, RET)  # mov x0, #blob+4
+        # No prologue or padding cue at the two-argument callee. Its x1
+        # crosses the shadow stack push unchanged, alongside a new x0.
+        words(caller, PACIASP, PUSH_SCS, PUSH_LR, 0xD28000E0,
+              branch(caller + 16, leaf) | 1 << 31, POP_LR, POP_SCS, AUTIASP, RET)
+        words(leaf - 4, RET)
+        words(leaf, ADD, RET)
+        words(blob, 0xDEADBEEF, 0x01020304, 0xAABBCCDD)
+        schedule_caller, schedule = start + 0x570, start + 0x590
+        # The existing x0 before this void call is not an argument.
+        words(schedule_caller, BTI, PUSH_LR, 0xD2800320,
+              branch(schedule_caller + 12, schedule) | 1 << 31,
+              0xD28000E0, POP_LR, RET)
+        words(schedule, RET)
+        schedule_name = ("schedule$0123456789abcdef0123456789abcdef"
+                         if percpu else "schedule")
+        fatal, warning, bugs = start + 0x5D0, start + 0x5E0, start + 0x610
+        words(fatal, BTI, 0xD4210000, 0xD2800520, RET)  # brk; mov x0, #41
+        words(warning, BTI, 0xD4210000, 0xD2800560, RET)  # brk; mov x0, #43
+        jump, jump_target, jumps = start + 0x5F0, start + 0x604, start + 0x6E0
+        words(jump, BTI, branch(jump + 4, jump_target), NOP,
+              0xD2800660, RET, 0xD4210000, 0xD28007A0, RET)  # 51 / BUG / 61
+        for index, (site, key) in enumerate(((jump + 4, blob + 1), (jump + 8, blob + 8))):
+            record = jumps + index * 16
+            struct.pack_into("<iiq", data, record, site - record,
+                             jump_target - (record + 4), key - (record + 8))
+        suspend, cfi = start + 0x700, start + 0x760
+        invoke, slow = suspend + 20, suspend + 36
+        # Forward w0 on the fast path and spill/reload it on the CFI path.
+        words(suspend, BTI, 0xA9BE7BFD, 0xD538D088, 0xF9400108,
+              cbz_w1(suspend + 16, slow) & ~1, 0xAA1F03E1, 0xD63F0100,
+              0xA8C27BFD, RET)
+        # Clang's type ID for int (*)(unsigned int, unsigned long).
+        words(slow, 0xB90013E0, 0xF9000FE8, 0xD282D540, 0xF2BDED40,
+              0xF2D6D280, 0xF2E02560, 0xAA0803E1,
+              branch(slow + 28, cfi) | 1 << 31, 0xF9400FE8, 0xB94013E0,
+              branch(slow + 40, invoke))
+        words(cfi, RET)
+        version_call, version_info = start + 0x768, start + 0x780
+        words(version_call, BTI, PUSH_LR,
+              branch(version_call + 8, version_info) | 1 << 31, POP_LR, RET)
+        words(version_info, BTI, 0x528001A0, RET)  # mov w0, #13
+        reinit, call_void = start + 0x790, start + 0x7A8
+        words(reinit, BTI, 0x528000E0, 0x72B8C000, 0xD4000002, RET)
+        words(call_void, BTI, PUSH_LR,
+              branch(call_void + 8, schedule) | 1 << 31, POP_LR, RET)
+        bug_end = bugs
+        for site, flags in ((fatal + 4, 0), (jump_target, 0), (warning + 4, 1)):
+            if percpu:
+                struct.pack_into("<iiHH", data, bug_end, site - bug_end,
+                                 BANNER_OFFSET - bug_end, 99, flags)
+                bug_end += 12
+            else:
+                struct.pack_into("<iH", data, bug_end, site - bug_end, flags)
+                bug_end += 6 if flags else 8
+        symbols.extend(((pointer, "Trecover_data_pointer"), (scalar, "Tscalar_value"),
+                        (caller, "Trecover_forwarded_arg"),
+                        (leaf, "tcallee_without_prologue"), (blob, "Dfixture_blob"),
+                        (blob, "dfixture_blob_alias"),
+                        (blob + 8, "Dfixture_neighbor"),
+                        (schedule_caller, "Tcall_schedule"), (schedule, "T" + schedule_name),
+                        (trap_helper, "Ttrap_helper"),
+                        (stored_load + 4, "Tafter_trap_helper"),
+                        (trap_helper + 0x20, "Ttrap_end"),
+                        (trap_helper + 0x24, "Tunlisted_pac_entry"),
+                        (fatal, "Tlinux_bug"), (warning, "Tlinux_warn"),
+                        (jump, "Tlinux_static_branch"),
+                        (suspend, "Tpsci_cpu_suspend_enter"), (cfi, "T__cfi_slowpath"),
+                        (version_call, "Tforward_version"), (version_info, "Tpsci_0_2_get_version"),
+                        (reinit, "Tcpu_hyp_reinit"), (call_void, "Tcall_void"),
+                        (bugs, "D__start___bug_table"), (bug_end, "D__stop___bug_table"),
+                        (jumps, "D__start___jump_table"), (jumps + 32, "D__stop___jump_table")))
     symbols.extend([(table, "R__alt_instructions"),
                     (table + 12 * len(records), "R__alt_instructions_end")])
     symbols.sort(key=lambda item: item[0])
@@ -532,11 +626,16 @@ def check_context_registers(neverd, folder, start, base, *, elf=False):
         assert "return " in caller and "__builtin_unreachable" not in caller, caller
         cpu_map = source(0x4A0, route)
         assert re.search(r"\buint64_t\s+cpu_logical_map\(u?int32_t\s+\w+\)", cpu_map), cpu_map
+        assert "pacia" in cpu_map and "autia" in cpu_map and "__builtin_trap" not in cpu_map, cpu_map
         resume = source(0x4C0, route)
         assert f"ldr x8, __neverd_aarch64_addr_{base + start + 0x4D0:x}" in resume, resume
         assert "naked" in resume and "br x8" in resume and "fedcba98" not in resume, resume
         skip = source(0x4E0, route)
         assert re.search(r"\bvoid\s+kvm_skip_instr32\((?:struct )?kvm_vcpu\s*\*\s*\w+\)", skip), skip
+        calls_skip = source(0x560, route)
+        assert re.search(r"typedef struct kvm_vcpu kvm_vcpu;[\s\S]*"
+                         r"void kvm_skip_instr32\(kvm_vcpu\s*\*\s*\);", calls_skip), calls_skip
+        assert re.search(r"kvm_skip_instr32\(\(kvm_vcpu\s*\*\)", calls_skip), calls_skip
         status = source(0x500, route)
         assert all(effect in status for effect in ("smc #0x0", "hvc #0x0", "return ")), status
         assert "__builtin_trap" not in status, status
@@ -549,6 +648,65 @@ def check_context_registers(neverd, folder, start, base, *, elf=False):
         assert re.search(r"\b(?:kvm_skip_instr32|sub_[\da-fA-F]+)\([^,)]+,[^,)]+\)", skip), skip
 
 
+
+def check_embedded_address_and_call(neverd, folder, start, base):
+    path = folder / "recovery.Image"
+    path.write_bytes(make_image(start, percpu=bool(base), recovery=True,
+                                version="5.10.209-android12-9-fixture"))
+
+    def source(offset, *route):
+        output = folder / "recovery.c"
+        subprocess.run([neverd, "decompile", str(path), "--loader=binary",
+                        "--processor=aarch64", f"--load-base={base:#x}",
+                        f"--func={base + start + offset:#x}", *route,
+                        "-o", str(output)], capture_output=True, text=True, check=True)
+        return output.read_text()
+
+    high = source(0x500)
+    assert "0xEF" in high or "0xDEADBEEF" in high, high
+    assert "0xAABBCCDD" not in high, high
+    llvm = source(0x500, "--llvm")
+    assert "original loaded image storage" in llvm, llvm
+    for route in ([], ["--llvm"]):
+        scalar = source(0x510, *route)
+        assert re.search(rf"\breturn\s+0x{start + 0x558:x}\s*;", scalar, re.I), scalar
+        caller = source(0x520, *route)
+        assert "__builtin_trap" not in caller, caller
+        target = rf"(?:sub_{base + start + 0x54C:x}|callee_without_prologue)"
+        assert re.search(rf"\b{target}\([^,;\n]+,\s*[^,;\n]*\barg1\b[^,;\n]*\);",
+                         caller, re.I), caller
+        assert "str %0, [x18], #8" in caller, caller
+        scheduled = source(0x570, *route)
+        declared = re.search(r"\bvoid (schedule[\w$]*)\(void\)", scheduled)
+        assert declared and f"{declared[1]}();" in scheduled, scheduled
+        trap = source(0x5A0, *route)
+        assert "brk #0x800" in trap and "__builtin_trap()" in trap, trap
+        assert "after_trap_helper" not in trap and "no recovered" not in trap, trap
+        unnamed = source(0x5C0, *route)
+        assert "brk #0x800" in unnamed and "pacia" not in unnamed, unnamed
+        fatal = source(0x5D0, *route)
+        assert "brk #0x800" in fatal and "__builtin_unreachable()" in fatal, fatal
+        assert not re.search(r"\breturn\s+(?:41|0x29)\b", fatal, re.I), fatal
+        warning = source(0x5E0, *route)
+        assert "brk #0x800" in warning and "__builtin_unreachable()" not in warning, warning
+        assert re.search(r"\breturn\s+(?:43|0x2B)\b", warning, re.I), warning
+        jump = source(0x5F0, *route)
+        assert "__jump_table" in jump and "661: b 662f" in jump and "661: nop" in jump, jump
+        assert "brk #0x800" in jump and "__builtin_unreachable()" in jump, jump
+        assert re.search(r"\breturn\s+(?:51|0x33)\b", jump, re.I), jump
+        callback = source(0x700, *route)
+        assert "__cfi_slowpath(" in callback and "no recovered" not in callback, callback
+        assert re.search(r"\(\*\)\(uint32_t,\s*uint64_t\)", callback), callback
+        forward = source(0x768, *route)
+        assert re.search(r"\bu?int32_t\s+(?:forward_version|sub_\w+)\(", forward), forward
+        assert "psci_0_2_get_version()" in forward and "__builtin_trap" not in forward, forward
+        hyp = source(0x790, *route)
+        assert re.search(r"\bvoid cpu_hyp_reinit\((?:void)?\)", hyp), hyp
+        assert "hvc #0x0" in hyp and "__builtin_trap" not in hyp, hyp
+        void = source(0x7A8, *route)
+        assert re.search(r"\bvoid (?:call_void|sub_\w+)\(", void), void
+        assert "__builtin_trap" not in void, void
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", required=True)
@@ -557,6 +715,7 @@ def main():
         with tempfile.TemporaryDirectory() as directory:
             check(args.neverd, Path(directory), start, base)
             check_context_registers(args.neverd, Path(directory), start, base)
+            check_embedded_address_and_call(args.neverd, Path(directory), start, base)
         with tempfile.TemporaryDirectory() as directory:
             check(args.neverd, Path(directory), start, base + 0x10000, elf=True)
             check_context_registers(args.neverd, Path(directory), start, base + 0x10000, elf=True)

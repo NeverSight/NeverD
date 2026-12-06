@@ -47,6 +47,7 @@
 #include "neverd/loader/X86/X86FaultFetch.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Debug.h"
@@ -635,6 +636,14 @@ bool CFGBuilder::codeFollowsTrap(const Decoder &Dec, va_t Next, va_t *Table) {
     if (Offset >= Seg->Data.size())
       return Fail(/*Truncated=*/true);
     size_t Available = Seg->Data.size() - Offset;
+    // A trap at the end of a flat Linux routine can precede an entry which
+    // is named only by embedded kallsyms. Verify the entry instruction before
+    // allowing a debugger continuation to cross into that routine.
+    if (!Owned && Img.AArch64LinuxKernel && Available >= sizeof(uint32_t) &&
+        isFunctionEntryMarkerWordAArch64(
+            readLE<uint32_t>(Seg->Data.data() + Offset)) &&
+        Img.AArch64LinuxKernel->hasEmbeddedTextStart(Next))
+      return false;
     // Give the resolver a chance to prove an inline RVA table before a
     // speculative debugger continuation decodes its entries as instructions.
     // These bytes only defer the edge. They cannot themselves suppress it.
@@ -2722,6 +2731,9 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
     auto Alternatives = Img.AArch64LinuxKernel && !Replacement
                             ? aarch64LinuxAlternativesFrom(Img, Cur)
                             : llvm::ArrayRef<AArch64LinuxAlternative>();
+    auto JumpLabels = Img.AArch64LinuxKernel && !Replacement
+                          ? aarch64LinuxJumpLabelsFrom(Img, Cur)
+                          : llvm::ArrayRef<AArch64LinuxJumpLabel>();
     const auto replacementFor = [&](va_t Target) {
       return Replacement && Replacement->containsReplacement(Target)
                  ? Replacement
@@ -3036,6 +3048,12 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
           if (Alt.DirectTarget == InvalidVA && !Alt.ReplacementNops)
             PatchBranch = &Alt;
           liftLinuxAlternative(Alt, Rec.Ops);
+        } else {
+          while (!JumpLabels.empty() && JumpLabels.front().Site < Cur)
+            JumpLabels = JumpLabels.drop_front();
+          if (!JumpLabels.empty() && JumpLabels.front().Site == Cur &&
+              aarch64LinuxJumpLabelIsCurrent(Img, JumpLabels.front()))
+            liftLinuxJumpLabel(JumpLabels.front(), Rec.Ops);
         }
       }
       classifyInsn(Rec);
@@ -3067,9 +3085,24 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       if (!Rec.IsBranch && !Rec.IsRet && Dec.isFunctionTerminator(DI)) {
         Rec.IsOpaqueTerminator = true;
         Rec.IsResumableTerminator = Dec.isResumableTrap(DI);
+        if (Rec.IsResumableTerminator && !Replacement &&
+            Img.AArch64LinuxKernel && Rec.Ops.size() == 1) {
+          const LowOp &Trap = Rec.Ops.front();
+          if (Trap.Opcode == NdOp::INTRINSIC && Trap.NumInputs == 2 &&
+              Trap.Inputs[0].isConst() &&
+              Trap.Inputs[0].Offset == unsigned(Intrinsic::Brk) &&
+              Trap.Inputs[1].isConst() &&
+              Trap.Inputs[1].Offset == kAArch64LinuxBugBreakCode &&
+              Img.AArch64LinuxKernel->isFatalBugAt(Cur, Img))
+            Rec.IsResumableTerminator = false;
+        }
         va_t Table = InvalidVA;
+        const bool StoredReplacement =
+            !Replacement && Img.AArch64LinuxKernel &&
+            Img.AArch64LinuxKernel->isReplacementStorage(Next);
         Rec.IsRet =
             !Rec.IsResumableTerminator || codeRangeEndsAt(Rec.Addr, Next) ||
+            StoredReplacement ||
             !codeFollowsTrap(Dec, Next, DeferTrapTables ? &Table : nullptr);
         if (Table != InvalidVA) {
           Rec.HasDeferredResume = true;

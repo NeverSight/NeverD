@@ -15,6 +15,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/MachO/CFunctionParameterCalls.h"
@@ -30,6 +31,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallBitVector.h"
+#include "llvm/Support/MD5.h"
 
 #include <algorithm>
 #include <optional>
@@ -38,6 +40,67 @@
 namespace neverd {
 
 namespace {
+/// Linux 5.10's psci_cpu_suspend_enter has one indirect call, to
+/// psci_ops.cpu_suspend. Match Clang's CFI type ID before assigning its
+/// declared register widths to the preserved machine target.
+std::optional<std::pair<va_t, SourceCallTypeHint>>
+linuxPSCISuspendCall(const LowFunc &Low, const BinaryImage &Image) {
+  const auto &ABIs = Image.AArch64LinuxKernel->RoutineABIs;
+  const auto Entry = ABIs.find(Low.Entry);
+  if (Entry == ABIs.end() ||
+      Entry->second != AArch64LinuxRoutineABI::PSCICpuSuspendEnter ||
+      Image.functionHasBytePatch(Low.Entry) || !Low.hasCompleteLiftCoverage() ||
+      !Low.UnsafeIndirectBranchAddresses.empty())
+    return std::nullopt;
+
+  std::optional<SourceCallOccurrenceKey> Indirect, CFI;
+  const LowBlock *IndirectBlock = nullptr, *CFIBlock = nullptr;
+  for (const auto &Block : Low.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+        continue;
+      const auto Site = sourceCallOccurrenceKey(Op, Arch::AArch64);
+      if (!Site)
+        return std::nullopt;
+      if (Op.Opcode == NdOp::INDIR_CALL) {
+        if (Indirect || Site->StaticTarget)
+          return std::nullopt;
+        Indirect = Site;
+        IndirectBlock = &Block;
+        continue;
+      }
+      if (!Site->StaticTarget)
+        return std::nullopt;
+      const auto ABI = ABIs.find(*Site->StaticTarget);
+      if (ABI == ABIs.end() ||
+          (ABI->second != AArch64LinuxRoutineABI::CFISlowPath &&
+           ABI->second != AArch64LinuxRoutineABI::CFISlowPathDiagnostic))
+        continue;
+      if (CFI)
+        return std::nullopt;
+      CFI = Site;
+      CFIBlock = &Block;
+    }
+  if (!Indirect || !CFI || CFIBlock->Succs.size() != 1 ||
+      CFIBlock->Succs.front() != IndirectBlock->Id ||
+      CFIBlock->Preds.size() != 1 ||
+      !llvm::is_contained(IndirectBlock->Preds, CFIBlock->Preds.front()))
+    return std::nullopt;
+  // Clang Cross-DSO CFI hashes the canonical name of the callback type.
+  static const uint64_t SuspendTypeID = llvm::MD5Hash("_ZTSFijmE");
+  if (constantRegisterValueAtCall(Low, *CFI, NdVar::reg(a64reg::X0, 8)).Value !=
+      SuspendTypeID)
+    return std::nullopt;
+  SourceCallTypeHint Hint;
+  Hint.Signature.ReturnType = NdType::makeInt(4, true);
+  Hint.Signature.Parameters = {{"state", NdType::makeInt(4, false)},
+                               {"entry_point", NdType::makeInt(8, false)}};
+  std::string Error;
+  if (!assignAnalystCallABI(Hint, Arch::AArch64, BinaryFormat::ELF, Error))
+    return std::nullopt;
+  return std::make_pair(Indirect->Instruction, std::move(Hint));
+}
+
 /// A partial result defines one end of a physical register. The other bytes
 /// come from the call's unknown clobber. Keep that dependency visible to SSA.
 void appendPartialReturnRegister(std::vector<MedOp> &Ops, va_t Address,
@@ -254,6 +317,9 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
           ? buildObjCSourceCallHints(*Image, Low, BlockParameters,
                                      BlockCaptures, SourceCalleeTypeHints)
           : std::map<va_t, SourceCallTypeHint>();
+  if (Kernel && ExplicitEntry)
+    if (auto PSCI = linuxPSCISuspendCall(Low, *Image))
+      Hints.insert(std::move(*PSCI));
   if (RuntimeHints) {
     auto SwiftHints = buildSwiftValueWitnessCallHints(*Image, Low);
     for (auto &[Address, Hint] : SwiftHints) {

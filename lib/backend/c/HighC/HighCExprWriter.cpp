@@ -78,6 +78,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/libc/LibCResult.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
@@ -2599,8 +2600,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (Opts.TheArch != Arch::AArch64 || E.Operands.size() != 1 || !Code ||
           Code->Kind != ExprKind::Const)
         throw std::invalid_argument("AArch64 BRK requires an imm16");
-      return aarch64BreakC(Code->ConstVal, isUnconditionalTrapIntrinsic(
-                                               Intrinsic::Brk, Code->ConstVal));
+      return aarch64BreakC(
+          Code->ConstVal,
+          E.DoesNotReturn ||
+              isUnconditionalTrapIntrinsic(Intrinsic::Brk, Code->ConstVal));
     }
 
     // A trap or a breakpoint whose code the intrinsic keeps spells as its
@@ -9902,6 +9905,11 @@ HighCWriter::sizedObjectAt(va_t Addr) const {
        I > 0 && SizedObjectReach[I - 1] > Addr; --I)
     if (Addr - SizedObjects[I - 1].first < SizedObjects[I - 1].second)
       Outermost = SizedObjects[I - 1];
+  if (!Outermost && Opts.Image && Opts.Image->AArch64LinuxKernel)
+    if (const auto Object =
+            Opts.Image->AArch64LinuxKernel->embeddedDataAt(Addr);
+        Object && Object->second <= limits::kMaxSingleGlobalEmbedLen)
+      return Object;
   return Outermost;
 }
 

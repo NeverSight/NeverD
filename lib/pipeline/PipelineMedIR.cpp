@@ -30,6 +30,7 @@
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -189,6 +190,24 @@ void prepareMedStackAccesses(MedFunc &Func, const LowFunc &Source,
         ": a CALL return-slot proof waits for callee return ranges");
   markSourceStackAccesses(Func, Image.Arch, Image.abiFormat(), Func.EntryKind,
                           &Image);
+  if (Image.Arch == Arch::AArch64 && !Func.FrameSize && !Func.FrameHeadroom) {
+    const auto &Registers = getTargetRegInfo(Image.Arch);
+    const bool AuthenticatesWithSP =
+        llvm::any_of(Func.Blocks, [&](const auto &Block) {
+          return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+            if (!hasValidMedIntrinsicId(Op) || Op.NumInputs != 3 ||
+                !isAArch64PAuthIntrinsic(
+                    static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
+              return false;
+            const MedVar &Modifier = Op.Inputs[2];
+            return Modifier.Kind == MedVar::Reg && Modifier.SSAVer == 0 &&
+                   Modifier.RegOff == Registers.StackPointer;
+          });
+        });
+    // Even a frameless sign/authenticate pair needs the source stack base.
+    if (AuthenticatesWithSP)
+      Func.FrameHeadroom = Registers.PointerSize;
+  }
 }
 
 MedCallReturnRanges sourceCallReturnRanges(const BinaryImage &Image,
@@ -313,6 +332,31 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
                                      "sleep_stack_data"))}};
   } else if (ABI == AArch64LinuxRoutineABI::BootModeInit) {
     Hint.ReturnType = U32;
+  } else if (ABI == AArch64LinuxRoutineABI::IntFunction ||
+             ABI == AArch64LinuxRoutineABI::UnsignedFunction) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::IntFunction
+                          ? NdType::makeInt(4, true)
+                          : U32;
+  } else if (ABI == AArch64LinuxRoutineABI::AllocatePages) {
+    Hint.ReturnType = Word;
+    Hint.Parameters = {{"gfp_mask", U32}, {"order", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::PSCICpuSuspendEnter) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {{"state", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMHypMappings) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    const auto Pointer = NdType::makePtr();
+    Hint.Parameters = {{"from", Pointer}, {"to", Pointer}, {"prot", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMTimerReadSysreg ||
+             ABI == AArch64LinuxRoutineABI::KVMTimerWriteSysreg) {
+    const auto VCPU = NdType::makePtr(NdType::makeNamedRecord("kvm_vcpu"));
+    Hint.Parameters = {{"vcpu", VCPU}, {"tmr", U32}, {"treg", U32}};
+    if (ABI == AArch64LinuxRoutineABI::KVMTimerWriteSysreg) {
+      Hint.ReturnType = NdType::makeVoid();
+      Hint.Parameters.push_back({"val", Word});
+    } else {
+      Hint.ReturnType = Word;
+    }
   } else if (ABI == AArch64LinuxRoutineABI::SmcccQuirk) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {
@@ -355,13 +399,18 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
       Hint.Parameters.push_back({"diag", NdType::makePtr()});
   } else if (ABI == AArch64LinuxRoutineABI::KVMGuestEntry ||
              ABI == AArch64LinuxRoutineABI::KVMLoadFPSIMD ||
-             ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32) {
+             ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32 ||
+             ABI == AArch64LinuxRoutineABI::KVMVCPUOperation ||
+             ABI == AArch64LinuxRoutineABI::KVMTimerMap) {
     Hint.ReturnType = ABI == AArch64LinuxRoutineABI::KVMGuestEntry ? Word
                       : ABI == AArch64LinuxRoutineABI::KVMLoadFPSIMD
                           ? NdType::makeInt(1, false)
                           : NdType::makeVoid();
     Hint.Parameters = {
         {"vcpu", NdType::makePtr(NdType::makeNamedRecord("kvm_vcpu"))}};
+    if (ABI == AArch64LinuxRoutineABI::KVMTimerMap)
+      Hint.Parameters.push_back(
+          {"map", NdType::makePtr(NdType::makeNamedRecord("timer_map"))});
   } else if (ABI == AArch64LinuxRoutineABI::EFIRuntimeWrapper) {
     // Its physical entry takes the EFI argument registers, including the
     // variadic suffix. Keep ordinary variadic call analysis for that suffix.
@@ -370,6 +419,7 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
              ABI == AArch64LinuxRoutineABI::MachineContinuation ||
              ABI == AArch64LinuxRoutineABI::UserReturnWork ||
              ABI == AArch64LinuxRoutineABI::ExceptionTrampoline ||
+             ABI == AArch64LinuxRoutineABI::KVMCPUReinit ||
              ABI == AArch64LinuxRoutineABI::VoidFunction) {
     Hint.ReturnType = NdType::makeVoid();
   } else if (ABI == AArch64LinuxRoutineABI::FPSIMDContext ||

@@ -19,8 +19,8 @@
 namespace neverd {
 
 inline constexpr char kMalformedAArch64LinuxAlternative[] =
-    "arm64 Linux alternative selector requires a 32-bit result and a constant "
-    "CPU capability";
+    "arm64 Linux patch selector requires a 32-bit result and a constant "
+    "CPU capability or a relocatable static key and an initial branch state";
 
 // Emit the selector itself as an arm64 Linux alternative. This preserves the
 // unpatched value, capability number and patched value when recompiling, even
@@ -39,6 +39,27 @@ inline llvm::StringRef aarch64LinuxAlternativeLLVMAsm() {
   static const std::string Assembly =
       aarch64LinuxAlternativeAssembly("${0:w}", "${1:c}");
   return Assembly;
+}
+
+// Preserve a static key's tagged relocation and the original NOP/B choice.
+// The installable branch selects a temporary just as an alternative does.
+inline std::string aarch64LinuxJumpLabelAssembly(llvm::StringRef Result,
+                                                 llvm::StringRef Key,
+                                                 bool InitiallyTaken) {
+  return (llvm::Twine("661: ") + (InitiallyTaken ? "b 662f" : "nop") +
+          "\nmov " + Result + ", #0\nb 663f\n662: mov " + Result +
+          ", #1\n663:\n.pushsection __jump_table,\"aw\"\n.balign 8\n"
+          ".long 661b - .\n.long 662b - .\n.quad " +
+          Key + " - .\n.popsection")
+      .str();
+}
+
+inline llvm::StringRef aarch64LinuxJumpLabelLLVMAsm(bool InitiallyTaken) {
+  static const std::string Branch =
+      aarch64LinuxJumpLabelAssembly("${0:w}", "${1:c}", true);
+  static const std::string Nop =
+      aarch64LinuxJumpLabelAssembly("${0:w}", "${1:c}", false);
+  return InitiallyTaken ? Branch : Nop;
 }
 inline constexpr llvm::StringLiteral AArch64LinuxAlternativeConstraints =
     "=r,i";

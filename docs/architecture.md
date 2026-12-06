@@ -22209,13 +22209,49 @@ CoreText `CTFontGetSize` and `CTFramesetterCreateWithAttributedString` use the e
 ## arm64 Linux alternatives
 
 A linked arm64 Linux alternatives record gives the patch site and replacement
-as separate signed field-relative displacements. The loader indexes equal-width
-sequences that contain a control transfer. It validates their original and
-replacement ranges, rejects overlapping owners, and resolves replacement
-branches and ADRP at their runtime addresses. Internal branches keep their
-offsets within the replacement, including a branch to its end. The raw and EFI
-Image loaders use base-relative kallsyms with one-byte-length compressed names
-to recover the linker bounds and relevant text entries.
+as separate signed field-relative displacements. The loader validates
+equal-width records and reserves their replacement storage. Sequences with a
+control transfer also enter the CFG index, which rejects overlapping owners and
+resolves replacement branches and ADRP at their runtime addresses. Internal
+branches keep their offsets within the replacement, including a branch to its
+end. The raw and EFI Image loaders use base-relative kallsyms with
+one-byte-length compressed names to recover linker bounds and text entries.
+
+The embedded table also supplies ordered data bounds and direct-call target
+starts. HighC uses the mapped span up to the next distinct symbol for an
+escaped data address and retains the offset of an interior pointer. LLVM C
+recognizes the same data in an executable mapping and uses original image
+storage. A direct call to an embedded text start can request the ordinary
+callee ABI proof, including a leaf with no prologue. An embedded text start
+with a call-entry instruction also bounds a speculative trap continuation.
+Both C routes stop a trap's linear continuation at alternative storage,
+including when the replacement contains only a system or memory operation.
+
+The kernel bug table distinguishes terminal BUG entries from resumable WARN
+entries using a flag even though both encode BRK with the same immediate.
+The loader validates the relative records and their instruction words. LowIR
+carries the resulting no-return effect through MedIR, and both C projections
+retain the original immediate. Register argument recovery keeps incoming
+AAPCS64 arguments live across shadow stack accesses, which update x18 and can
+define the link register. Kernel ABI hints use verified symbol names for
+source declarations whose arity cannot be determined from the instruction
+bytes alone. LLVM C uses a typed declaration's pointee in its argument
+conversion when the operand names stack or image storage.
+When a wrapper forwards a proved narrow result, its source return exposes
+the defined lane. The return-contract pass also recognizes when an explicitly
+void call clobbers the result register. A frameless AArch64 sign or
+authenticate operation can use the same synthetic entry stack base as a
+framed source function.
+
+The PSCI suspend callback's declaration keeps the first argument at 32 bits
+when a Clang CFI slow path spills and restores that lane. Its type ID and
+the checked continuation bind the declaration to the original indirect call.
+
+Linux static jump records give a relative patch site, a branch target and a
+tagged key. The CFG follows both the recorded branch and the NOP fallthrough.
+The emitted selector keeps the key relocation and the original patch word's
+branch state in a `__jump_table` record. This keeps paths that skip a BUG
+after the kernel changes the static key.
 
 The CFG follows both instruction sequences from a single capability selector.
 It decodes the replacement with the original PCs and keeps the stored

@@ -41,6 +41,7 @@
 #include "neverd/ir/med/X86/X86RegistrationSEHJump.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHLocalUnwind.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/ObjC/ObjCCallHints.h"
@@ -82,15 +83,23 @@ std::optional<size_t> formatIntegerArguments(const BinaryImage &Img,
   const Section *Sec = Img.getSectionFor(Address);
   const bool Raw = Img.Format == BinaryFormat::Raw;
   if (!Address || !Seg || !Seg->isReadable() || Seg->isWritable() ||
-      (Sec && Sec->isWritable()) || (!Raw && Img.isCodeAddress(Address)))
+      (Sec && Sec->isWritable()))
     return std::nullopt;
+  uint64_t Limit =
+      limits::loader::kObjCFormattedCallsObjcFormatArgumentTypesFormatSizeLimit;
+  if (!Raw && Img.isCodeAddress(Address)) {
+    // An EFI Image can place format strings inside its executable section.
+    // Read only the part of the proven data object at and after the format.
+    const auto Data = Img.AArch64LinuxKernel
+                          ? Img.AArch64LinuxKernel->embeddedDataAt(Address)
+                          : std::nullopt;
+    if (!Data)
+      return std::nullopt;
+    Limit = std::min(Limit, Data->second - (Address - Data->first));
+  }
   std::vector<uint16_t> Units;
   for (;;) {
-    if (Units.size() >=
-            static_cast<size_t>(
-                limits::loader::
-                    kObjCFormattedCallsObjcFormatArgumentTypesFormatSizeLimit) ||
-        Address > InvalidVA - Units.size())
+    if (Units.size() >= Limit || Address > InvalidVA - Units.size())
       return std::nullopt;
     const uint8_t *Byte = Img.readVA(Address + Units.size(), 1);
     if (!Byte)

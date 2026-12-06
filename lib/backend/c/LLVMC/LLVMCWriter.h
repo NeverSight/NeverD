@@ -142,9 +142,8 @@ public:
     std::map<unsigned, TypeRef> NarrowIntegers;
     SourcePointerType Result;
   };
-  /// Source types bound to the definition's original entry. Pointer bridges
-  /// apply to selected definitions. A proved integer word also types a direct
-  /// declaration when only its caller is selected.
+  /// Source types for selected definitions and typed declaration parameters.
+  /// A proved integer word also types a direct call to an unselected body.
   const DefinitionSourceTypes &
   definitionSourceTypes(const llvm::Function &Fn) const;
   mutable std::map<const llvm::Function *, DefinitionSourceTypes>
@@ -168,9 +167,10 @@ public:
                                         const NdType &Declared);
   /// \p Fn's C declaration of \p Declarator; with \p Params, of its first
   /// that many parameters only.
-  std::string sourceFunctionDeclaration(
-      const llvm::Function &Fn, llvm::StringRef Declarator,
-      std::optional<unsigned> Params = std::nullopt) const;
+  std::string
+  sourceFunctionDeclaration(const llvm::Function &Fn,
+                            llvm::StringRef Declarator,
+                            std::optional<unsigned> Params = std::nullopt);
   /// The C name of global \p Name: the module names a global by its symbol
   /// (cNameOfLLVMName), but a declaration of an import by the name its
   /// import entry lists, which is already the C name on some formats.
@@ -186,6 +186,8 @@ public:
   /// A pointer to \p Record, by its tag, which the unit then declares; empty
   /// when the record has no C name.
   std::string recordPointerSpelling(const NdType &Record);
+  /// Record the types required by a named C declaration.
+  void noteDeclarationType(const TypeRef &Type);
   /// Records whose size is required by an emitted object, including arrays.
   void noteRecordValue(TypeRef Type) const;
   void writeStructDefs(llvm::Module &Mod);

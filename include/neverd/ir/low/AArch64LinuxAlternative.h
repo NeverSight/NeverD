@@ -16,6 +16,7 @@
 
 namespace neverd {
 struct AArch64LinuxAlternative;
+struct AArch64LinuxJumpLabel;
 struct BinaryImage;
 struct LowOp;
 
@@ -29,6 +30,15 @@ bool aarch64LinuxAlternativeIsCurrent(const BinaryImage &Image,
 /// same execution unit and are materialized before SSA.
 void liftLinuxAlternative(const AArch64LinuxAlternative &Alt,
                           std::vector<LowOp> &Ops);
+
+llvm::ArrayRef<AArch64LinuxJumpLabel>
+aarch64LinuxJumpLabelsFrom(const BinaryImage &Image, va_t Address);
+
+bool aarch64LinuxJumpLabelIsCurrent(const BinaryImage &Image,
+                                    const AArch64LinuxJumpLabel &Label);
+
+void liftLinuxJumpLabel(const AArch64LinuxJumpLabel &Label,
+                        std::vector<LowOp> &Ops);
 
 /// Keep replacement instruction provenance and map local transfers to the
 /// stored copy. The decoder has already evaluated PC-relative values and LR

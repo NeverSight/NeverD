@@ -7233,6 +7233,13 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   // debug lookup cannot name their loaded LLVM operand. Use that same
   // declaration for record arguments and results, as for scalar conversions.
   const auto *SourceImport = sourceImportCallee(Call);
+  const auto *DirectCallee = Call.getCalledFunction();
+  llvm::ArrayRef<SourcePointerType> SourceParameters;
+  if (!Opts.PreserveLLVMFunctionTypes && DirectCallee &&
+      !needsCallSiteCType(Call) &&
+      (!DirectCallee->isDeclaration() ||
+       (!Library && !SourceImport && !msvcCallee(CalleeName, Opts.Format))))
+    SourceParameters = definitionSourceTypes(*DirectCallee).Parameters;
   const auto DebugFunction = SourceImport ? std::nullopt : debugCallee(Call);
   const auto *Function = SourceImport    ? SourceImport
                          : DebugFunction ? &*DebugFunction
@@ -7372,15 +7379,11 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
                           : std::move(Projected);
       continue;
     }
-    if (const auto *Callee = Call.getCalledFunction();
-        Callee && !needsCallSiteCType(Call)) {
-      const auto &Parameters = definitionSourceTypes(*Callee).Parameters;
-      if (ArgIdx < Parameters.size() && Parameters[ArgIdx].Type) {
-        Expr += imagePointerArgument(Operand,
-                                     "(" + Parameters[ArgIdx].declaration() +
-                                         ")(uintptr_t)(" + Argument + ")");
-        continue;
-      }
+    if (ArgIdx < SourceParameters.size() && SourceParameters[ArgIdx].Type) {
+      Expr += imagePointerArgument(
+          Operand, "(" + SourceParameters[ArgIdx].declaration() +
+                       ")(uintptr_t)(" + Argument + ")");
+      continue;
     }
     const bool HeaderInteger = Library && !Library.Prototype && Integer;
     const libc::LibCPrototype *Prototype =

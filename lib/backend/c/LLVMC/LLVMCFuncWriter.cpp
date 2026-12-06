@@ -3413,8 +3413,19 @@ const LLVMCWriter::DefinitionSourceTypes &
 LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
   auto [It, Inserted] = DefinitionTypesByFunction.try_emplace(&Fn);
   auto &Types = It->second;
-  if (!Inserted || Opts.PreserveLLVMFunctionTypes || Fn.isDeclaration())
+  if (!Inserted || Opts.PreserveLLVMFunctionTypes)
     return Types;
+  if (Fn.isDeclaration()) {
+    for (const auto &Argument : Fn.args()) {
+      if (!Argument.getType()->isPointerTy())
+        continue;
+      if (auto Type = readLLVMSourcePointerParameter(Argument)) {
+        Types.Parameters.resize(Fn.arg_size());
+        Types.Parameters[Argument.getArgNo()].Type = std::move(Type);
+      }
+    }
+    return Types;
+  }
   const bool Selected = SelectedFunctions.contains(Fn);
   // setupFunction admits a definition's signature only at its original entry.
   // Symbol-name fallback is for external declarations, not this projection.

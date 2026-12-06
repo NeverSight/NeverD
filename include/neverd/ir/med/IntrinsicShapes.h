@@ -25,6 +25,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuthLoad.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
@@ -735,9 +736,17 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   // A resumed BRK keeps the register arguments. Its handler can observe or
   // change memory, so outgoing stack slots still need fresh evidence.
   if (Id == Intrinsic::Brk)
-    return !RegistersOnly || Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
-           Op.Output.Size || !Op.IntrinsicOutputs.empty() ||
+    return !RegistersOnly || Op.DoesNotReturn || Op.NumInputs != 2 ||
+           !Op.Inputs[1].isConst() || Op.Output.Size ||
+           !Op.IntrinsicOutputs.empty() ||
            !isAArch64ResumableBreakCode(Op.Inputs[1].ConstVal);
+  // Shadow stack access writes the reserved x18 cursor and can define x30.
+  // The argument registers remain live; outgoing stack slots still need proof.
+  if (isAArch64ShadowCallStackAccess(Id))
+    return !RegistersOnly;
+  // Both Linux patch selectors define only their explicit temporary.
+  if (Id == Intrinsic::A64_LinuxAlternativeApplied)
+    return false;
   return !preservesCallSetup(Id) && !onlyChecksForAFault(Id) &&
          !(mipsScalarMedShapeIsValid(Op) &&
            (RegistersOnly || !mips::scalarMayWriteMemory(Id))) &&

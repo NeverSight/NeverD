@@ -25,6 +25,18 @@ inline std::string aarch64LinuxAlternativeC(llvm::StringRef Capability) {
          ")); __alternative_applied; })";
 }
 
+inline std::string aarch64LinuxJumpLabelC(llvm::StringRef Key,
+                                          bool InitiallyTaken) {
+  static const std::string Branch =
+      escapeCString(aarch64LinuxJumpLabelAssembly("%w0", "%c1", true));
+  static const std::string Nop =
+      escapeCString(aarch64LinuxJumpLabelAssembly("%w0", "%c1", false));
+  return "({ uint32_t __branch_taken; __asm__ volatile(\"" +
+         (InitiallyTaken ? Branch : Nop) +
+         "\" : \"=r\"(__branch_taken) : \"i\"(" + Key.str() +
+         ")); __branch_taken; })";
+}
+
 } // namespace neverd
 
 #endif // NEVERD_BACKEND_C_RENDER_AARCH64_AARCH64LINUXALTERNATIVEC_H

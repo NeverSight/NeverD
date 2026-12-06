@@ -57,11 +57,111 @@ const uint8_t *fileBytes(const BinaryImage &Image, va_t Address, uint64_t Size,
   return Segment->Data.data() + Offset;
 }
 
-std::optional<va_t> relativeAddress(va_t Field, int32_t Offset) {
-  if (Offset < 0 ? Field < uint64_t(-int64_t(Offset))
-                 : Field > InvalidVA - uint32_t(Offset))
+std::optional<va_t> relativeAddress(va_t Field, int64_t Offset) {
+  const auto Bits = static_cast<uint64_t>(Offset);
+  if (Offset < 0 ? Field < uint64_t(0) - Bits : Field > InvalidVA - Bits)
     return std::nullopt;
-  return Field + Offset;
+  return Field + Bits;
+}
+
+void readJumpTable(const BinaryImage &Image, va_t Start, va_t End,
+                   AArch64LinuxKernelMetadata &Metadata) {
+  constexpr unsigned EntrySize = 16;
+  const uint64_t Size = End - Start;
+  if (Start >= End || Start % 8 || Size % EntrySize)
+    return;
+  const uint8_t *Records = fileBytes(Image, Start, Size);
+  if (!Records)
+    return;
+  auto &Jumps = Metadata.JumpLabels;
+  Jumps.reserve(Size / EntrySize);
+  for (uint64_t I = 0; I < Size; I += EntrySize) {
+    const uint8_t *Bytes = Records + I;
+    const va_t Record = Start + I;
+    const auto Site = relativeAddress(Record, readLE<int32_t>(Bytes));
+    const auto Target = relativeAddress(Record + 4, readLE<int32_t>(Bytes + 4));
+    const auto Key = relativeAddress(Record + 8, readLE<int64_t>(Bytes + 8));
+    if (!Site || !Target || !Key || ((*Site | *Target) & 3) ||
+        *Target == *Site || *Target == *Site + 4 ||
+        !Image.getSegmentFor(*Key & ~va_t(3)) ||
+        !fileBytes(Image, *Target, 4, true) ||
+        Metadata.isReplacementStorage(*Site) ||
+        Metadata.isReplacementStorage(*Target))
+      continue;
+    const uint8_t *Code = fileBytes(Image, *Site, 4, true);
+    if (!Code)
+      continue;
+    const uint32_t Word = readLE<uint32_t>(Code);
+    const bool Taken = branch::A64BranchOrLink.matches(Word) && !(Word >> 31);
+    const auto Delta = aarch64::addressDisplacement<28>(*Site, *Target);
+    if (!Delta || (Taken ? branch::a64BranchDisplacement(Word) != *Delta
+                         : Word != 0xd503201f))
+      continue;
+    Jumps.push_back({*Site, *Target, *Key, Record, Taken});
+  }
+  llvm::sort(Jumps,
+             [](const auto &L, const auto &R) { return L.Site < R.Site; });
+  size_t Kept = 0;
+  for (size_t I = 0; I < Jumps.size();) {
+    size_t Next = I + 1;
+    while (Next < Jumps.size() && Jumps[Next].Site == Jumps[I].Site)
+      ++Next;
+    if (Next == I + 1)
+      Jumps[Kept++] = Jumps[I];
+    I = Next;
+  }
+  Jumps.resize(Kept);
+}
+
+void readBugTable(const BinaryImage &Image, va_t Start, va_t End,
+                  AArch64LinuxKernelMetadata &Metadata) {
+  if (Start >= End || Start % 4)
+    return;
+  const uint64_t Size = End - Start;
+  const uint8_t *Records = fileBytes(Image, Start, Size);
+  if (!Records)
+    return;
+  using Sites = std::vector<std::pair<va_t, bool>>;
+  const auto read = [&](unsigned Stride,
+                        unsigned FlagsAt) -> std::optional<Sites> {
+    const unsigned Used = FlagsAt + sizeof(uint16_t);
+    // Each record starts aligned. The last compact record can omit its pad.
+    if (Size % Stride && Size % Stride != Used)
+      return std::nullopt;
+    Sites Found;
+    Found.reserve(llvm::divideCeil(Size, Stride));
+    constexpr uint32_t BugInstruction =
+        0xd4200000 | (uint32_t(kAArch64LinuxBugBreakCode) << 5);
+    constexpr uint16_t Warning = 1;
+    for (uint64_t Offset = 0; Offset < Size; Offset += Stride) {
+      const auto Site =
+          relativeAddress(Start + Offset, readLE<int32_t>(Records + Offset));
+      const auto *Code =
+          Site && *Site % 4 == 0 ? fileBytes(Image, *Site, 4, true) : nullptr;
+      if (!Code || readLE<uint32_t>(Code) != BugInstruction)
+        return std::nullopt;
+      const uint16_t Flags = readLE<uint16_t>(Records + Offset + FlagsAt);
+      Found.emplace_back(*Site, !(Flags & Warning));
+    }
+    return Found;
+  };
+  // CONFIG_DEBUG_BUGVERBOSE adds a four-byte file delta and a two-byte line.
+  // Admit exactly one layout, with every target matching a BRK instruction.
+  auto Compact = read(8, 4);
+  auto Verbose = read(12, 10);
+  if (Compact.has_value() == Verbose.has_value())
+    return;
+  Metadata.BugTableStart = Start;
+  Metadata.BugTableSize = Size;
+  auto &Found = Compact ? *Compact : *Verbose;
+  llvm::sort(Found);
+  va_t Previous = InvalidVA;
+  for (const auto &[Site, Fatal] : Found) {
+    // A warning sorts first at a shared site and keeps the possible resume.
+    if (Site != Previous && Fatal)
+      Metadata.FatalBugSites.push_back(Site);
+    Previous = Site;
+  }
 }
 
 std::optional<int64_t> branchDisplacement(uint32_t Word) {
@@ -148,6 +248,7 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
   }
   Metadata.TableStart = Start;
   Metadata.TableSize = Size;
+  auto &Storage = Metadata.ReplacementRanges;
   unsigned Unsupported = 0;
   for (size_t I = 0; I < Size; I += RecordSize) {
     const uint8_t *Record = Records + I;
@@ -166,6 +267,11 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
     const uint8_t *New = fileBytes(Image, *Replacement, Bytes);
     if (!Old || !New)
       continue;
+    // The table establishes where the replacement is stored even if the
+    // instructions have no control transfer and need no CFG selector.
+    if (*Site < *Replacement + Bytes && *Replacement < *Site + Bytes)
+      continue;
+    Storage.emplace_back(*Replacement, *Replacement + Bytes);
     bool Controls = false, Nops = true;
     for (unsigned At = 0; At < Bytes; At += 4) {
       const uint32_t Installed = readLE<uint32_t>(New + At);
@@ -234,6 +340,16 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
     }
     Alternatives.push_back(Alt);
   }
+  llvm::sort(Storage);
+  size_t Ranges = 0;
+  for (const auto &Span : Storage) {
+    if (Ranges && Span.first <= Storage[Ranges - 1].second)
+      Storage[Ranges - 1].second =
+          std::max(Storage[Ranges - 1].second, Span.second);
+    else
+      Storage[Ranges++] = Span;
+  }
+  Storage.resize(Ranges);
   if (Unsupported)
     Image.addLoadDiagnostic("linux.arm64.unsupported_alternatives_control",
                             std::to_string(Unsupported) +
@@ -294,16 +410,9 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
   }
   for (size_t Index : ByStorage) {
     const auto &Alt = Alternatives[Index];
-    if (SharedStorage[Index])
-      continue;
-    const va_t End = Alt.Replacement + Alt.Size;
-    auto &Ranges = Metadata.ReplacementRanges;
-    if (!Ranges.empty() && Alt.Replacement <= Ranges.back().second)
-      Ranges.back().second = std::max(Ranges.back().second, End);
-    else
-      Ranges.emplace_back(Alt.Replacement, End);
-    if (DecodesStorage(Alt))
-      Metadata.ReplacementContinuations.try_emplace(End, Alt.continuation());
+    if (!SharedStorage[Index] && DecodesStorage(Alt))
+      Metadata.ReplacementContinuations.try_emplace(Alt.Replacement + Alt.Size,
+                                                    Alt.continuation());
   }
   I = 0;
   llvm::erase_if(Alternatives,
@@ -468,6 +577,33 @@ bool AArch64LinuxKernelMetadata::isReplacementStorage(va_t Address) const {
   return Past != ReplacementRanges.begin() && Address < std::prev(Past)->second;
 }
 
+std::optional<std::pair<va_t, uint64_t>>
+AArch64LinuxKernelMetadata::embeddedDataAt(va_t Address) const {
+  const auto After =
+      llvm::upper_bound(EmbeddedData, Address, [](va_t VA, const auto &Span) {
+        return VA < Span.first;
+      });
+  if (After != EmbeddedData.begin()) {
+    const auto &Span = *std::prev(After);
+    if (Address - Span.first < Span.second)
+      return Span;
+  }
+  return std::nullopt;
+}
+
+bool AArch64LinuxKernelMetadata::hasEmbeddedTextStart(va_t Address) const {
+  return std::binary_search(EmbeddedTextStarts.begin(),
+                            EmbeddedTextStarts.end(), Address);
+}
+
+bool AArch64LinuxKernelMetadata::isFatalBugAt(va_t Address,
+                                              const BinaryImage &Image) const {
+  return std::binary_search(FatalBugSites.begin(), FatalBugSites.end(),
+                            Address) &&
+         (Image.BytePatchRanges.empty() ||
+          !Image.hasBytePatchIn(BugTableStart, BugTableSize));
+}
+
 std::optional<std::vector<AArch64LinuxPhysicalPatch>>
 aarch64LinuxPhysicalPatches(const BinaryImage &Image, va_t Begin, va_t End) {
   std::vector<AArch64LinuxPhysicalPatch> Patches;
@@ -535,11 +671,15 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     // Android common 5.10 derives the instruction width from the vCPU.
     if (ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32)
       return Release.Android12;
-    // The context-switch arity and the alternatives helper's return type
-    // differ across Linux releases. The banner admits their 5.10 forms.
+    // These signatures differ across Linux releases. Bind their 5.10 forms
+    // when the banner identifies that ABI.
     return Release.Linux510 ||
            (ABI != AArch64LinuxRoutineABI::SwitchMemoryContext &&
-            ABI != AArch64LinuxRoutineABI::ApplyAlternatives);
+            ABI != AArch64LinuxRoutineABI::ApplyAlternatives &&
+            ABI != AArch64LinuxRoutineABI::PSCICpuSuspendEnter &&
+            ABI != AArch64LinuxRoutineABI::KVMHypMappings &&
+            ABI != AArch64LinuxRoutineABI::KVMTimerReadSysreg &&
+            ABI != AArch64LinuxRoutineABI::KVMTimerWriteSysreg);
   };
   std::optional<Symbol> UserReturn, UserReturnFinish;
   llvm::SmallVector<Symbol, 2> UserReturnWork;
@@ -576,6 +716,8 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
   };
   if (Image.Format == BinaryFormat::ELF) {
     const Section *Alt = Image.getSectionByName(".altinstructions");
+    const Section *Bugs = Image.getSectionByName("__bug_table");
+    const Section *Jumps = Image.getSectionByName("__jump_table");
     // vmlinux linker scripts may collect the records into a larger output
     // section. In that case the linker symbols bound them inside that section.
     const auto headerIn = [&](llvm::StringRef Name) {
@@ -583,9 +725,10 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       return Section && hasImageMagic(Image, Section->VA);
     };
     bool BootImage = headerIn(".head.text") || headerIn(".text");
-    if (!Alt && !BootImage)
+    if (!Alt && !Bugs && !Jumps && !BootImage)
       return;
-    std::optional<va_t> Start, End;
+    std::optional<va_t> Start, End, BugStart, BugEnd;
+    std::optional<va_t> JumpStart, JumpEnd;
     for (const Symbol &Sym : Image.Symbols) {
       if (Sym.Origin != NameOrigin::Stated)
         continue;
@@ -595,6 +738,14 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
         Start = Sym.Addr;
       else if (Sym.Name == "__alt_instructions_end")
         End = Sym.Addr;
+      else if (Sym.Name == "__start___bug_table")
+        BugStart = Sym.Addr;
+      else if (Sym.Name == "__stop___bug_table")
+        BugEnd = Sym.Addr;
+      else if (Sym.Name == "__start___jump_table")
+        JumpStart = Sym.Addr;
+      else if (Sym.Name == "__stop___jump_table")
+        JumpEnd = Sym.Addr;
       else if (Sym.Name == "linux_banner" && !Sym.IsFunc)
         Release = linuxReleaseAt(Image, Sym.Addr);
     }
@@ -604,6 +755,14 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     } else if (Alt)
       readAlternatives(Image, Alt->VA, Alt->Size, Metadata);
     if (BootImage) {
+      if (BugStart && BugEnd)
+        readBugTable(Image, *BugStart, *BugEnd, Metadata);
+      else if (Bugs && Bugs->Size <= InvalidVA - Bugs->VA)
+        readBugTable(Image, Bugs->VA, Bugs->VA + Bugs->Size, Metadata);
+      if (JumpStart && JumpEnd)
+        readJumpTable(Image, *JumpStart, *JumpEnd, Metadata);
+      else if (Jumps && Jumps->Size <= InvalidVA - Jumps->VA)
+        readJumpTable(Image, Jumps->VA, Jumps->VA + Jumps->Size, Metadata);
       for (Symbol &Sym : Image.Symbols)
         if (!Sym.IsSection && Sym.Origin == NameOrigin::Stated)
           if (const auto ABI = linux_arm64::routineABI(Sym.Name);
@@ -625,6 +784,11 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       readAlternatives(Image, *Symbols->Alternatives,
                        *Symbols->AlternativesEnd - *Symbols->Alternatives,
                        Metadata);
+    if (Symbols->BugTable && Symbols->BugTableEnd)
+      readBugTable(Image, *Symbols->BugTable, *Symbols->BugTableEnd, Metadata);
+    if (Symbols->JumpTable && Symbols->JumpTableEnd)
+      readJumpTable(Image, *Symbols->JumpTable, *Symbols->JumpTableEnd,
+                    Metadata);
     for (const auto &Routine : Symbols->Routines) {
       const uint64_t Size =
           kernelTextSize(Metadata, Routine.Entry, Routine.Size);
@@ -633,9 +797,22 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     }
     publishUserReturnWork();
     publishAlternativeEntries(Image, *Symbols, Metadata);
+    Symbols->forEachAddress(
+        [&](va_t Begin, va_t End, linux_arm64::KernelAddressKind Kind) {
+          if (Kind == linux_arm64::KernelAddressKind::Text) {
+            if (Begin % 4 == 0 && fileBytes(Image, Begin, 4, true) &&
+                !Metadata.isReplacementStorage(Begin))
+              Metadata.EmbeddedTextStarts.push_back(Begin);
+          } else if (Begin < End && !Image.imageBaseOffset(Begin)) {
+            const Segment *Segment = Image.getSegmentFor(Begin);
+            if (Segment && Segment->isReadable() && Segment->contains(End - 1))
+              Metadata.EmbeddedData.emplace_back(Begin, End - Begin);
+          }
+        });
   }
   // Use the displayed declared name at a shared entry. Some kernel builds
   // put the void icache wrapper and the error-returning entry at the same VA.
+  Metadata.Android12 = Release.Android12;
   for (auto &[Entry, ABI] : Metadata.RoutineABIs)
     if (const auto Chosen =
             linux_arm64::routineABI(Image.statedFunctionNameAt(Entry));
@@ -644,10 +821,14 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       ABI = *Chosen;
   // The stored bytes become code only when copied to a selected patch site.
   // An executable output section alone does not give them function entries.
-  for (const auto &[Start, End] : Metadata.ReplacementRanges)
+  for (const auto &[Start, End] : Metadata.ReplacementRanges) {
+    auto Hint = Image.DataInCode.lower_bound(Start);
     for (va_t Address = Start; Address != End; Address += 4)
-      Image.DataInCode.insert(Address);
-  if (Metadata.TableSize || !Metadata.RoutineABIs.empty())
+      Hint = std::next(Image.DataInCode.emplace_hint(Hint, Address));
+  }
+  if (Metadata.TableSize || !Metadata.RoutineABIs.empty() ||
+      !Metadata.EmbeddedData.empty() || !Metadata.EmbeddedTextStarts.empty() ||
+      !Metadata.FatalBugSites.empty() || !Metadata.JumpLabels.empty())
     Image.AArch64LinuxKernel =
         std::make_shared<const AArch64LinuxKernelMetadata>(std::move(Metadata));
 }

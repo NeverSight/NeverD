@@ -660,6 +660,15 @@ std::string LLVMCWriter::recordPointerSpelling(const NdType &Record) {
   return Tag + "*";
 }
 
+void LLVMCWriter::noteDeclarationType(const TypeRef &Type) {
+  noteRecordValue(Type);
+  const NdType *Target = Type.get();
+  while (Target && Target->Kind == NdTypeKind::Ptr)
+    Target = Target->Pointee.get();
+  if (Target && Target->Kind == NdTypeKind::Struct && !Target->IsEnum)
+    recordPointerSpelling(*Target);
+}
+
 void LLVMCWriter::noteRecordValue(TypeRef Type) const {
   while (Type && Type->Kind == NdTypeKind::Array)
     Type = Type->ElemType;
@@ -2735,20 +2744,12 @@ LLVMCWriter::mipsRecordDeclaration(const llvm::Function &Function) const {
 
 std::string LLVMCWriter::sourceImportDeclaration(const FunctionSym &Function,
                                                  llvm::StringRef Name) {
-  const auto NotePointers = [&](const TypeRef &Type) {
-    noteRecordValue(Type);
-    const NdType *Target = Type.get();
-    while (Target && Target->Kind == NdTypeKind::Ptr)
-      Target = Target->Pointee.get();
-    if (Target && Target->Kind == NdTypeKind::Struct && !Target->IsEnum)
-      recordPointerSpelling(*Target);
-  };
   std::string Params;
   CProjectionIdentifierAllocator Names;
   for (const auto &[ParamName, Type] : Function.Params) {
     if (!Params.empty())
       Params += ", ";
-    NotePointers(Type);
+    noteDeclarationType(Type);
     const std::string ParameterName = Names.allocate(ParamName, "arg");
     Params += Type->Kind == NdTypeKind::Struct && !Type->IsEnum &&
                       c_library::standaloneIntegerRecord(Function, Opts)
@@ -2757,7 +2758,7 @@ std::string LLVMCWriter::sourceImportDeclaration(const FunctionSym &Function,
   }
   if (Function.IsVariadic)
     Params += Params.empty() ? "..." : ", ...";
-  NotePointers(Function.ReturnType);
+  noteDeclarationType(Function.ReturnType);
   const std::string Convention =
       c_library::headerConvention(Function, Opts.TheArch).str();
   if (const auto Declaration =
@@ -3077,7 +3078,7 @@ LLVMCWriter::definitionConvention(const llvm::Function &Fn) const {
 std::string
 LLVMCWriter::sourceFunctionDeclaration(const llvm::Function &Fn,
                                        llvm::StringRef Declarator,
-                                       std::optional<unsigned> Params) const {
+                                       std::optional<unsigned> Params) {
   auto *FT = Fn.getFunctionType();
   const unsigned Count =
       Params ? std::min(*Params, FT->getNumParams()) : FT->getNumParams();
@@ -3087,17 +3088,18 @@ LLVMCWriter::sourceFunctionDeclaration(const llvm::Function &Fn,
   if (Count == 0 && !FT->isVarArg()) {
     Result += "void";
   } else if (Count) {
-    const auto &Integers = definitionSourceTypes(Fn).NarrowIntegers;
+    const auto &Types = definitionSourceTypes(Fn);
     for (unsigned I = 0; I < Count; ++I) {
       if (I)
         Result += ", ";
-      if (Fn.isDeclaration() && !Opts.PreserveLLVMFunctionTypes &&
-          FT->getParamType(I)->isPointerTy())
-        if (auto Pointer = readLLVMSourcePointerParameter(*Fn.getArg(I))) {
-          Result += typeToC(Pointer);
-          continue;
-        }
-      if (auto It = Integers.find(I); It != Integers.end())
+      if (Fn.isDeclaration() && I < Types.Parameters.size() &&
+          Types.Parameters[I].Type) {
+        noteDeclarationType(Types.Parameters[I].Type);
+        Result += Types.Parameters[I].declaration();
+        continue;
+      }
+      if (auto It = Types.NarrowIntegers.find(I);
+          It != Types.NarrowIntegers.end())
         Result += typeToC(It->second);
       else
         Result += sourceScalarType(

@@ -45,6 +45,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/LowRawEnvironment.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
@@ -1501,6 +1502,17 @@ MedFunc LowToMedConverter::convertFunction(
   // routine writes, besides its SMC and HVC #0 calls and the results each
   // binds at its own address.
   std::optional<std::set<uint64_t>> WrittenSmcccArguments;
+  std::map<const LowOp *, uint64_t> KVMReinitCalls;
+  if (SourceCallHintsEnabled && Image && Image->AArch64LinuxKernel &&
+      Image->AArch64LinuxKernel->Android12 &&
+      !Image->functionHasBytePatch(Low.Entry)) {
+    const auto &ABIs = Image->AArch64LinuxKernel->RoutineABIs;
+    const auto Entry = ABIs.find(Low.Entry);
+    if (Entry != ABIs.end() &&
+        Entry->second == AArch64LinuxRoutineABI::KVMCPUReinit)
+      KVMReinitCalls = lowBlockIntrinsicRegisterConstants(
+          Low.Blocks, Intrinsic::Hvc, 0, NdVar::reg(a64reg::X0, 8));
+  }
   const auto writtenSmcccArguments = [&]() -> const std::set<uint64_t> & {
     if (WrittenSmcccArguments)
       return *WrittenSmcccArguments;
@@ -1758,6 +1770,14 @@ MedFunc LowToMedConverter::convertFunction(
       MOp.IsTailCall = TailCall && (MOp.Opcode == NdOp::CALL ||
                                     MOp.Opcode == NdOp::INDIR_CALL ||
                                     MOp.Opcode == NdOp::RETURN);
+      if (MOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs == 2 &&
+          LOp.Inputs[0].isConst() &&
+          LOp.Inputs[0].Offset == unsigned(Intrinsic::Brk) &&
+          BoundaryIndex < LB.InstructionBoundaries.size()) {
+        const auto &Boundary = LB.InstructionBoundaries[BoundaryIndex];
+        if (Boundary.FirstOp == LowOpIndex)
+          MOp.DoesNotReturn = isUnconditionalNoReturn(Boundary);
+      }
       if (MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) {
         MOp.CallSiteId = NextCallSiteId++;
         if (Image)
@@ -1933,9 +1953,25 @@ MedFunc LowToMedConverter::convertFunction(
         const bool SetsIdentifier =
             TheArch == Arch::AArch64 && !Registers.empty() &&
             blockRegisterConstant(LB.Ops, LowOpIndex, Registers.front(), Size);
-        for (const uint64_t Register : Registers)
-          MOp.addInput(SetsIdentifier && Register != Registers.front() &&
-                               !writtenSmcccArguments().count(Register)
+        size_t KVMArguments = Registers.size();
+        if (const auto Call = KVMReinitCalls.find(&LOp);
+            Call != KVMReinitCalls.end()) {
+          // Android common 5.10 kvm_asm.h and the nVHE entry handlers.
+          constexpr uint64_t HostCall = 0xc6000000;
+          switch (Call->second) {
+          case HostCall:      // __kvm_hyp_init takes the init-parameters PA.
+          case HostCall + 18: // __pkvm_cpu_set_vector takes a vector slot.
+            KVMArguments = 2;
+            break;
+          case HostCall + 7: // __kvm_enable_ssbs takes no parameter.
+            KVMArguments = 1;
+            break;
+          }
+        }
+        for (const auto [Index, Register] : llvm::enumerate(Registers))
+          MOp.addInput(Index >= KVMArguments ||
+                               (SetsIdentifier && Index != 0 &&
+                                !writtenSmcccArguments().count(Register))
                            ? MedVar::makeConst(
                                  0, Size, ConstantAddressProvenance::Scalar)
                            : ndVarToMedVar(NdVar::reg(Register, Size)));

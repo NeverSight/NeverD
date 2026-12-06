@@ -22,6 +22,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 
 #include "llvm/ADT/DenseSet.h"
@@ -92,10 +93,12 @@ bool MedLLVMEmitter::resolveMaterializableDataAddress(const MedVar &V,
       isCodeAddressProvenance(Cur.Provenance))
     return false;
   // A role-neutral address inside executable bytes is not enough to choose a
-  // data representation. Literal-pool producers use DataAddress explicitly;
-  // generic ADR/LEA values stay deferred until a use-site owns their role.
+  // data representation. Embedded Linux data bounds supply that role for
+  // the original-image projection, even in an executable EFI/flat mapping.
   if (Cur.Provenance == ConstantAddressProvenance::Address &&
-      Img->isCodeAddress(Cur.ConstVal))
+      Img->isCodeAddress(Cur.ConstVal) &&
+      !(usesOriginalImageStorage() && Img->AArch64LinuxKernel &&
+        Img->AArch64LinuxKernel->embeddedDataAt(Cur.ConstVal)))
     return false;
   bool HasOwnedRoute = false;
   if (Cur.AddressOwnerVA != InvalidVA) {

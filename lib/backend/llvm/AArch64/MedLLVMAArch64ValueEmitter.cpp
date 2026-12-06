@@ -55,16 +55,28 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
   using I = Intrinsic;
 
   if (IC == I::A64_LinuxAlternativeApplied) {
-    if (Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
-        !isAArch64LinuxAlternativeCapability(Op.Inputs[1].ConstVal) ||
-        Op.Output.Size != 4)
+    if (Op.Output.Size != 4 || Op.NumInputs < 2 || !Op.Inputs[1].isConst())
+      throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
+    llvm::Value *Argument = nullptr;
+    llvm::StringRef Assembly;
+    if (Op.NumInputs == 2 &&
+        isAArch64LinuxAlternativeCapability(Op.Inputs[1].ConstVal)) {
+      Argument = Builder.getInt32(Op.Inputs[1].ConstVal);
+      Assembly = aarch64LinuxAlternativeLLVMAsm();
+    } else if (Op.NumInputs == 3 && Op.Inputs[1].Size == 8 &&
+               isDataAddressProvenance(Op.Inputs[1].Provenance) &&
+               Op.Inputs[2].isConst() && Op.Inputs[2].ConstVal <= 1) {
+      Argument = getVar(Op.Inputs[1], Builder);
+      Assembly = aarch64LinuxJumpLabelLLVMAsm(Op.Inputs[2].ConstVal != 0);
+    }
+    if (!llvm::isa_and_nonnull<llvm::Constant>(Argument))
       throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
     auto *Type = llvm::FunctionType::get(Builder.getInt32Ty(),
-                                         {Builder.getInt32Ty()}, false);
+                                         {Argument->getType()}, false);
     return Builder.CreateCall(
-        llvm::InlineAsm::get(Type, aarch64LinuxAlternativeLLVMAsm(),
-                             AArch64LinuxAlternativeConstraints, true),
-        {Builder.getInt32(Op.Inputs[1].ConstVal)}, "alternative.applied");
+        llvm::InlineAsm::get(Type, Assembly, AArch64LinuxAlternativeConstraints,
+                             true),
+        {Argument}, "patch.selected");
   }
 
   if (isAArch64ShadowCallStackAccess(IC)) {

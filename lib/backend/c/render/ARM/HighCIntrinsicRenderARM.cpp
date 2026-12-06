@@ -1404,6 +1404,10 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
            BitCastArg(Ops[0]) + ", " + BitCastArg(Ops[1]) + "))";
   }
   case I::A64_LinuxAlternativeApplied: {
+    if (Ops.size() == 2 && ResultBytes == 4 && OperandBytes.size() == 2 &&
+        OperandBytes[0] == 8)
+      if (const auto Taken = constantOperand(Ops[1]); Taken && *Taken <= 1)
+        return aarch64LinuxJumpLabelC(Ops[0], *Taken != 0);
     const auto Cap = Ops.size() == 1 ? constantOperand(Ops[0]) : std::nullopt;
     if (!Cap || !isAArch64LinuxAlternativeCapability(*Cap) || ResultBytes != 4)
       throw std::invalid_argument(kMalformedAArch64LinuxAlternative);

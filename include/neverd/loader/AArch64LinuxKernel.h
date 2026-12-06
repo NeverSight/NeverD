@@ -53,6 +53,14 @@ struct AArch64LinuxAlternativeTransfer {
   bool IsCall;
 };
 
+struct AArch64LinuxJumpLabel {
+  va_t Site;
+  va_t Target;
+  va_t KeyAndFlags;
+  va_t Record;
+  bool InitiallyTaken;
+};
+
 /// Source contracts of named arm64 Linux routines.
 enum class AArch64LinuxRoutineABI {
   AddressAndSize,
@@ -84,6 +92,9 @@ enum class AArch64LinuxRoutineABI {
   KVMSkipInstruction32,
   EFIRuntimeWrapper,
   VoidFunction,
+  IntFunction,
+  UnsignedFunction,
+  AllocatePages,
   NotifySegfault,
   NotifyResume,
   LogicalCPUMap,
@@ -93,7 +104,14 @@ enum class AArch64LinuxRoutineABI {
   CFISlowPath,
   CFISlowPathDiagnostic,
   UserAccessOverride,
-  EnableSpectreV4
+  EnableSpectreV4,
+  PSCICpuSuspendEnter,
+  KVMVCPUOperation,
+  KVMTimerMap,
+  KVMHypMappings,
+  KVMTimerReadSysreg,
+  KVMTimerWriteSysreg,
+  KVMCPUReinit
 };
 
 constexpr bool aarch64LinuxHasPhysicalEntry(AArch64LinuxRoutineABI ABI) {
@@ -118,8 +136,11 @@ struct AArch64LinuxPhysicalPatch {
 struct AArch64LinuxKernelMetadata {
   va_t TableStart = 0;
   uint64_t TableSize = 0;
+  bool Android12 = false;
   /// Sorted by patch site. Records contain a control transfer in either arm.
   std::vector<AArch64LinuxAlternative> Alternatives;
+  /// Sorted by patch site. Each NOP or B can be installed by its static key.
+  std::vector<AArch64LinuxJumpLabel> JumpLabels;
   /// Replacement instructions encoded for their runtime PCs in the Image.
   std::vector<uint8_t> ReplacementCode;
   /// Replacement transfers to addresses outside the selected byte range.
@@ -140,7 +161,21 @@ struct AArch64LinuxKernelMetadata {
   }
   /// Kernel-declared source ABIs, keyed by entry.
   std::map<va_t, AArch64LinuxRoutineABI> RoutineABIs;
+
+  /// Address-ordered bounds from embedded kallsyms. Text starts supplement
+  /// an actual call target without promoting internal labels to functions.
+  std::vector<std::pair<va_t, uint64_t>> EmbeddedData;
+  std::vector<va_t> EmbeddedTextStarts;
+  /// Non-warning BRK sites established by the image's Linux bug table.
+  std::vector<va_t> FatalBugSites;
+  va_t BugTableStart = 0;
+  uint64_t BugTableSize = 0;
+  std::optional<std::pair<va_t, uint64_t>> embeddedDataAt(va_t Address) const;
+  bool hasEmbeddedTextStart(va_t Address) const;
+  bool isFatalBugAt(va_t Address, const BinaryImage &Image) const;
 };
+
+inline constexpr uint16_t kAArch64LinuxBugBreakCode = 0x800;
 
 bool isAArch64LinuxKernelImage(const BinaryImage &Image);
 

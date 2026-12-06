@@ -15,6 +15,7 @@
 
 #include "neverd/loader/AArch64LinuxKernel.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <array>
@@ -31,15 +32,25 @@ struct KernelRoutine {
   AArch64LinuxRoutineABI ABI;
 };
 
+enum class KernelAddressKind { Other, Text, Data };
+
 struct KernelSymbols {
   std::optional<va_t> Alternatives;
   std::optional<va_t> AlternativesEnd;
+  std::optional<va_t> BugTable;
+  std::optional<va_t> BugTableEnd;
+  std::optional<va_t> JumpTable;
+  std::optional<va_t> JumpTableEnd;
   std::optional<va_t> VersionBanner;
   std::vector<KernelRoutine> Routines;
 
   /// The candidate text symbol containing an alternatives site or target.
   /// These validated views borrow the file bytes only during loading.
   std::optional<Symbol> textSymbolAtOrBefore(va_t Address) const;
+  /// Visit distinct rebased addresses in order, using the next symbol as the
+  /// upper bound. The last address has no bound.
+  void forEachAddress(
+      llvm::function_ref<void(va_t, va_t, KernelAddressKind)> Visit) const;
   va_t linkedAddress(size_t Index) const;
   llvm::ArrayRef<uint8_t> Offsets, Names, Markers;
   std::array<llvm::StringRef, 256> Tokens;
