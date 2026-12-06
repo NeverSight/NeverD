@@ -792,8 +792,11 @@ typed call argument printed.
   PIE: a function that first runs `goto *(flag ? A : B)[i & 7]` over two
   eight-label tables and then an eight-case switch keeps the switch
   unresolved ("indirect targets not proved"), while the same switch without
-  the computed goto resolves. A fix should admit only a load whose value
-  reaches the dispatch; the O0 two-table round trips must still pass.
+  the computed goto resolves. At the switch the scan recovers the computed
+  goto's two tables from its load; authentication refuses them, and the
+  claim keeps the generic resolvers out. A fix should admit only a load
+  whose value reaches the dispatch; the O0 two-table round trips must still
+  pass.
 - **The O0 Capstone decoder.** It reaches its MedIR refusal (CALL return-slot
   observation budget) in about five minutes. Two thirds of that is prefix
   revalidation and a sixth `rebuildBlocks`. About 2,500 of its 2,900 jumps
