@@ -322,6 +322,23 @@ TEST(RustEH, WindowsImportsAreNotTheRustRuntime) {
   EXPECT_FALSE(rust_eh::hasRustRuntime(Img));
 }
 
+TEST(RustEH, OpenSSLNamesOnMachOAreNotTheRustRuntime) {
+  // A C image linking OpenSSL, as Node.js does, spells `_RC2_set_key` and
+  // `_RIPEMD160.m` with a v0 tag after `_R`; read as Rust, they made the
+  // whole image Rust's.
+  BinaryImage Img = makeImage();
+  for (const char *Name : {"_RC2_set_key", "_RC4", "_RIPEMD160.m"}) {
+    Symbol C;
+    C.Name = Name;
+    C.Addr = kTextVA + 0x900;
+    C.IsFunc = true;
+    Img.Symbols.push_back(std::move(C));
+  }
+  EXPECT_FALSE(rust_eh::hasRustRuntime(Img));
+  rust_eh::parseRustExceptions(Img);
+  EXPECT_FALSE(Img.ExceptionMetadata.RustRuntime.has_value());
+}
+
 // A PE executable keeps its names in a PDB, so a Rust image built for MSVC
 // reaches this pass with no Rust symbol to find -- and MSVC is the target
 // where Rust needs recognizing most, because its frames use the same

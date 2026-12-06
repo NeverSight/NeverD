@@ -19578,6 +19578,12 @@ forwarding to another, so all four spellings have to land on Ada. D is the
 mirror image: three compilers, three names for one routine, one set of tables
 behind them.
 
+Whose runtime an image carries is pinned the same way. A name with a v0 path
+tag after `_R` is Rust's only where the Rust demangler reads it whole: on
+Mach-O, OpenSSL's C names `_RC2_set_key` and `_RIPEMD160.m` start with such a
+tag, and `OpenSSLNamesOnMachOAreNotTheRustRuntime` requires an image that
+links them, as Node.js does, not to carry the Rust runtime.
+
 ### Unicorn differential roundtrips
 
 The semantic fixture tests behavior rather than textual shape:

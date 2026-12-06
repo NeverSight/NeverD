@@ -26,6 +26,7 @@
 #include "llvm/Demangle/Demangle.h"
 #include "llvm/Support/ConvertUTF.h"
 
+#include <cstdlib>
 #include <optional>
 #include <vector>
 
@@ -246,7 +247,14 @@ bool symbol_spelling::claimsRustV0Name(llvm::StringRef Name) {
   // generic arguments or back reference.  `_RTC_CheckEsp` is MSVC's.
   llvm::StringRef Rest = Name.drop_front(2);
   Rest = Rest.drop_while(llvm::isDigit);
-  return !Rest.empty() && llvm::StringRef("CMXYNIB").contains(Rest.front());
+  if (Rest.empty() || !llvm::StringRef("CMXYNIB").contains(Rest.front()))
+    return false;
+  // A C name on Mach-O can start the same way, as OpenSSL's `_RC2_set_key`
+  // and `_RIPEMD160` do: only a name the grammar reads whole is Rust's.
+  char *Demangled = llvm::rustDemangle(Name);
+  const bool Whole = Demangled != nullptr;
+  std::free(Demangled);
+  return Whole;
 }
 
 std::string symbol_spelling::readableRustV0Name(llvm::StringRef Name) {
