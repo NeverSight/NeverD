@@ -473,6 +473,12 @@ std::vector<TrapCase> siblingTraps() {
                    {0x77, 0, 0, 0xe1},
                    {42, 0, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1},
                    true});
+  Cases.push_back({"a64 warn",
+                   Arch::AArch64,
+                   InstructionMode::Default,
+                   {0, 0, 0x21, 0xd4}, // brk #0x800
+                   {0x40, 0x05, 0x80, 0x52, 0xc0, 3, 0x5f, 0xd6},
+                   true});
   Cases.push_back({"a64 debugbreak",
                    Arch::AArch64,
                    InstructionMode::Default,
@@ -1417,6 +1423,37 @@ TEST(ResumableTrapBoundary, ResumableTrapsDoNotDefineReturnRegisters) {
   }
 }
 
+TEST(ResumableTrapBoundary, LLVMKeepsDistinctFatalBreakImmediates) {
+  auto Image = image(Arch::AArch64, BinaryFormat::ELF);
+  Image.Bits = Bitness::Bits64;
+  auto &Text = Image.Segments.front();
+  Text.Data = {0x40, 0x00, 0x00, 0x34,  // cbz w0, +8
+               0x80, 0x46, 0x22, 0xd4,  // brk #0x1234
+               0xa0, 0x79, 0x35, 0xd4}; // brk #0xabcd
+  Text.Size = Text.Data.size();
+  addSymbol(Image, Entry, Text.Size, "two_breaks");
+
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.OnlyFunctionEntries.insert(Entry);
+  Options.LiftMode = true;
+  Options.SourceProjection = true;
+  auto Result = Pipeline().run(Image, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  ASSERT_TRUE(Result.LlvmModule);
+  ASSERT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions COptions;
+  COptions.TheArch = Image.Arch;
+  COptions.Format = Image.Format;
+  ASSERT_TRUE(
+      LLVMCEmitter().emit(*Result.LlvmModule, Out, COptions, nullptr, &Image));
+  EXPECT_NE(Source.find("brk #0x1234"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("brk #0xABCD"), std::string::npos) << Source;
+}
+
 TEST(ResumableTrapBoundary,
      BothSourceRoutesPreserveLiveValuesAndRepeatedBreaks) {
   for (const auto &Case : siblingTraps()) {
@@ -1508,7 +1545,8 @@ TEST(ResumableTrapBoundary,
                   ? "__asm__ volatile(\"hlt #"
               : Case.Architecture == Arch::X86 || Case.Architecture == Arch::X64
                   ? "__debugbreak()"
-                  : "__builtin_debugtrap()";
+              : std::string(Case.Name) == "a64 warn" ? "brk #0x800"
+                                                     : "brk #0xF000";
           unsigned Breaks = 0;
           for (size_t Position = 0;
                (Position = Source.find(Trap, Position)) != std::string::npos;

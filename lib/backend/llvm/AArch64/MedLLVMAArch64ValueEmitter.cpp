@@ -21,10 +21,13 @@
 
 #define DEBUG_TYPE "neverd-med-llvm-aarch64-value"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LinuxAlternative.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Attributes.h"
@@ -36,6 +39,7 @@
 #include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <vector>
 
 namespace neverd {
@@ -48,6 +52,19 @@ llvm::Value *
 MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
                                           llvm::IRBuilder<> &Builder) {
   using I = Intrinsic;
+
+  if (IC == I::A64_LinuxAlternativeApplied) {
+    if (Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
+        !isAArch64LinuxAlternativeCapability(Op.Inputs[1].ConstVal) ||
+        Op.Output.Size != 4)
+      throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
+    auto *Type = llvm::FunctionType::get(Builder.getInt32Ty(),
+                                         {Builder.getInt32Ty()}, false);
+    return Builder.CreateCall(
+        llvm::InlineAsm::get(Type, aarch64LinuxAlternativeLLVMAsm(),
+                             AArch64LinuxAlternativeConstraints, true),
+        {Builder.getInt32(Op.Inputs[1].ConstVal)}, "alternative.applied");
+  }
 
   if (isAArch64AddressMemoryIntrinsic(IC)) {
     if (!aarch64AddressMemoryMedShapeIsValid(Op))
@@ -533,6 +550,49 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
     return Builder.CreateZExt(Value, Builder.getInt64Ty(), "wsp.value");
   }
 
+  if (IC == I::A64_SveScalarCount || IC == I::A64_SveVectorCount) {
+    const auto Count = Op.NumInputs >= 2 && Op.Inputs[1].isConst()
+                           ? aarch64_sve::decodeCount(Op.Inputs[1].ConstVal)
+                           : std::nullopt;
+    if (!Count || !Op.IntrinsicOutputs.empty() ||
+        !Count->hasShape(IC == I::A64_SveVectorCount, Op.NumInputs - 1,
+                         Op.Output.Size, Op.Inputs[1].Size,
+                         Op.NumInputs == 3 ? Op.Inputs[2].Size : 0))
+      llvm::report_fatal_error(aarch64_sve::kMalformedCount);
+    aarch64_sve::requireFeature(
+        Builder, Count->Form == aarch64_sve::CountForm::CounterPopulation
+                     ? "+sme2"
+                     : "+sve");
+    auto *RegisterTy = Count->Narrow && Count->Unsigned ? Builder.getInt32Ty()
+                                                        : Builder.getInt64Ty();
+    llvm::SmallVector<llvm::Type *, 1> Types;
+    llvm::SmallVector<llvm::Value *, 1> Args;
+    std::string Constraints;
+    if (Count->Vector) {
+      Constraints = "~{z" + std::to_string(Count->reg()) + "}";
+    } else {
+      Constraints = "=r";
+      if (Count->readsScalar()) {
+        auto *Input = getVar(Op.Inputs[2], Builder);
+        Args.push_back(Input->getType()->isPointerTy()
+                           ? Builder.CreatePtrToInt(Input, RegisterTy)
+                           : Builder.CreateZExtOrTrunc(Input, RegisterTy));
+        Types.push_back(RegisterTy);
+        Constraints += ",0";
+      }
+    }
+    Constraints += ",~{memory}";
+    llvm::Type *ResultTy = RegisterTy;
+    if (Count->Vector)
+      ResultTy = Builder.getVoidTy();
+    auto *Type = llvm::FunctionType::get(ResultTy, Types, false);
+    auto *Call = Builder.CreateCall(
+        llvm::InlineAsm::get(Type, Count->assembly(), Constraints, true), Args);
+    return RegisterTy->isIntegerTy(32)
+               ? Builder.CreateZExt(Call, Builder.getInt64Ty())
+               : Call;
+  }
+
   if (aarch64_sve::vectorOperation(IC) && !aarch64VectorMedShapeIsValid(Op))
     llvm::report_fatal_error(aarch64_sve::kMalformedVector);
   auto scalableToState = [&](llvm::Value *Value, unsigned StateBytes,
@@ -664,9 +724,17 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
                                     : Builder.CreateZExtOrTrunc(Last, OutTy);
   }
 
+  if (IC == I::A64_SmeCntsb) {
+    aarch64_sve::requireFeature(Builder, "+sme");
+    auto *Fn = llvm::Intrinsic::getOrInsertDeclaration(
+        Mod, llvm::Intrinsic::aarch64_sme_cntsd);
+    return Builder.CreateShl(Builder.CreateCall(Fn), 3, "svl.bytes");
+  }
+
   const bool IsSVECount = IC == I::A64_SveCntb || IC == I::A64_SveCnth ||
                           IC == I::A64_SveCntw || IC == I::A64_SveCntd;
   if (IsSVECount && Op.Output.Size > 0 && Op.NumInputs >= 2) {
+    aarch64_sve::requireFeature(Builder, "+sve");
     llvm::Intrinsic::ID LLVMID = llvm::Intrinsic::aarch64_sve_cntb;
     if (IC == I::A64_SveCnth)
       LLVMID = llvm::Intrinsic::aarch64_sve_cnth;

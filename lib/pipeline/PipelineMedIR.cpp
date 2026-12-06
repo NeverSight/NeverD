@@ -40,6 +40,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -262,6 +263,32 @@ prepareSourceStackBody(const MedFunc &Source, const BinaryImage &Image,
 }
 
 namespace {
+
+std::optional<SourceFunctionTypeHint>
+linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
+  SourceCallTypeHint Call;
+  auto &Hint = Call.Signature;
+  const auto Word = NdType::makeInt(8, false);
+  const auto U32 = NdType::makeInt(4, false);
+  if (ABI == AArch64LinuxRoutineABI::CRC32) {
+    Hint.ReturnType = U32;
+    Hint.Parameters = {{"crc", U32},
+                       {"buf", NdType::makePtr(NdType::makeInt(1, false))},
+                       {"len", Word}};
+  } else {
+    Hint.ReturnType = NdType::makeVoid();
+    const bool Range = ABI == AArch64LinuxRoutineABI::StartAndEnd;
+    Hint.Parameters = {{Range ? "start" : "addr",
+                        Range ? Word : NdType::makePtr(NdType::makeVoid())},
+                       {Range ? "end" : "size", Word}};
+    if (ABI == AArch64LinuxRoutineABI::DMAWithDirection)
+      Hint.Parameters.push_back({"direction", U32});
+  }
+  std::string Error;
+  if (!assignAnalystCallABI(Call, Arch::AArch64, BinaryFormat::ELF, Error))
+    return std::nullopt;
+  return std::move(Hint);
+}
 
 using SourceValueKey = std::tuple<int, int, int>;
 
@@ -1237,6 +1264,20 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::map<va_t, SourceFunctionTypeHint> SourceEntryHints;
   for (const auto &[Entry, Hint] : SourceHints)
     SourceEntryHints.emplace(Entry, *Hint);
+  if (Opts.usesSourceDeclarations() && Img.AArch64LinuxKernel) {
+    for (const auto &[Entry, ABI] : Img.AArch64LinuxKernel->RoutineABIs) {
+      if (SourceEntryHints.contains(Entry) || Img.functionHasBytePatch(Entry))
+        continue;
+      if (Dbg)
+        if (const auto Decl = Dbg->resolveFunction(Entry);
+            Decl && Decl->ReturnType)
+          continue;
+      if (auto Hint = linuxKernelRoutineSignature(ABI)) {
+        const auto It = SourceEntryHints.emplace(Entry, std::move(*Hint)).first;
+        SourceHints.emplace(Entry, &It->second);
+      }
+    }
+  }
   auto SourceCalleeHints = SourceEntryHints;
   std::map<va_t, std::vector<MedReturnReg>> RecordResults;
   if (Opts.usesSourceDeclarations() && Img.MIPS && Dbg &&

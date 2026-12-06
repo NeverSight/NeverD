@@ -192,25 +192,26 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
   // is a GS wrapper: every frame that installs an unnamed handler asks, and a
   // stripped image's CxxFrameHandler3 is one that thousands of frames share.
   std::unordered_map<va_t, std::optional<ExceptionPersonality>> GSWrapperBase;
-  // The loop below acts only on records whose tables are still undecoded;
-  // after a full load there are none, and the image-wide scans that serve
-  // their decoding would be built for nothing on every call.
-  const bool Undecoded = llvm::any_of(
-      Img.ExceptionMetadata.Functions,
-      [](const ExceptionFunction &F) { return !F.LanguageTablesResolved; });
+  // Only a selected frame with a pending handler uses these image-wide
+  // indexes. More frames can become wanted only through a decoded handler.
+  const bool HasPendingHandler = llvm::any_of(
+      Img.ExceptionMetadata.Functions, [&](const ExceptionFunction &F) {
+        return !F.LanguageTablesResolved && F.PersonalityVA != 0 &&
+               functionOverlapsWanted(F, Wanted);
+      });
   const std::set<va_t> UnnamedMinGW =
-      Undecoded ? findUnnamedMinGWPersonalities(Img, PersonalityCache)
-                : std::set<va_t>();
+      HasPendingHandler ? findUnnamedMinGWPersonalities(Img, PersonalityCache)
+                        : std::set<va_t>();
   const bool DecodeAll = Wanted.empty();
   detail::CxxFuncInfoGroups CxxGroups;
   const detail::CxxFuncInfoGroups *CxxGroupPtr = nullptr;
-  if (DecodeAll && Undecoded) {
+  if (DecodeAll && HasPendingHandler) {
     CxxGroups = detail::buildCxxFuncInfoGroups(Img);
     CxxGroupPtr = &CxxGroups;
   }
   const detail::PrimaryFunctionByBegin PrimaryByBegin =
-      Undecoded ? detail::indexPrimaryFunctionsByBegin(Img)
-                : detail::PrimaryFunctionByBegin();
+      HasPendingHandler ? detail::indexPrimaryFunctionsByBegin(Img)
+                        : detail::PrimaryFunctionByBegin();
 
   bool Progress = true;
   while (Progress) {

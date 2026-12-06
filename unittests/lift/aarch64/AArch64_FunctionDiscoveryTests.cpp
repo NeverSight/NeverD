@@ -201,12 +201,13 @@ uint32_t bl(va_t From, va_t To) {
 }
 
 /// The entries detection finds in AArch64 code a raw image loads at zero.
-std::set<va_t> rawEntries(const std::vector<uint32_t> &Words) {
+std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0) {
   BinaryImage Img;
   Img.Arch = Arch::AArch64;
   Img.Bits = Bitness::Bits64;
   Img.Format = BinaryFormat::Raw;
-  Img.Base = Img.Entry = 0;
+  Img.Base = 0;
+  Img.Entry = Entry;
   Segment Text;
   Text.VA = 0;
   Text.Size = 4 * Words.size();
@@ -221,6 +222,34 @@ std::set<va_t> rawEntries(const std::vector<uint32_t> &Words) {
   for (const auto &Function : FuncDetector().detect(Img, Dec))
     Entries.insert(Function.first);
   return Entries;
+}
+
+TEST(AArch64FunctionDiscovery, SplitRangesMustEachContainTheWholeCall) {
+  // A sectionless image splits the scan at its entry. Only the second BL
+  // remains complete when the split falls inside the first one.
+  const std::vector<uint32_t> Words{bl(0, 16), bl(4, 24), kRet,      kRet,
+                                    kMovX0One, kRet,      kAddX0One, kRet};
+  for (va_t Entry : {0u, 2u, 4u}) {
+    const auto Found = rawEntries(Words, Entry);
+    EXPECT_EQ(Found.count(16), Entry != 2) << Entry;
+    EXPECT_TRUE(Found.count(24)) << Entry;
+  }
+}
+
+TEST(AArch64FunctionDiscovery, HonorsBranchTargetsAcrossWordGroups) {
+  constexpr size_t Marker = 65;
+  std::vector<uint32_t> Words(Marker + 3, kNop);
+  Words[1] = kRet;
+  Words[Marker] = kPaciasp;
+  Words[Marker + 1] = kAutiasp;
+  Words[Marker + 2] = kRet;
+  // The earlier branch lands after the return, in the previous word group
+  // from the marker. A target after the marker cannot cut off its proof.
+  for (const auto &[Target, IsEntry] :
+       {std::pair{Marker - 2, false}, std::pair{Marker + 1, true}}) {
+    Words[0] = 0xB4000000u | (static_cast<uint32_t>(Target) << 5); // cbz x0
+    EXPECT_EQ(rawEntries(Words).count(4 * Marker) != 0, IsEntry) << Target;
+  }
 }
 
 TEST(AArch64FunctionDiscovery,

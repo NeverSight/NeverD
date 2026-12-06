@@ -7,9 +7,13 @@
 #include "GoRuntimeDetail.h"
 
 #include "neverd/object/SectionNames.h"
-#include "neverd/support/BinaryEncoding.h"
+
+#include "llvm/ADT/bit.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
+#include <bit>
+#include <iterator>
 #include <optional>
 
 namespace neverd::go_loader::detail {
@@ -31,9 +35,19 @@ const char *getMagicVersionName(uint32_t Magic) {
 
 namespace {
 
+constexpr uint32_t PclnMagics[] = {Go12Magic, Go116Magic, Go118Magic,
+                                   Go120Magic};
+constexpr uint32_t PclnMagicMask = [] {
+  uint32_t Mask = ~uint32_t{0};
+  for (uint32_t Magic : PclnMagics)
+    Mask &= ~(PclnMagics[0] ^ Magic);
+  return Mask;
+}();
+constexpr uint32_t PclnMagicPattern = PclnMagics[0] & PclnMagicMask;
+
 bool isKnownMagic(uint32_t Magic) {
-  return Magic == Go12Magic || Magic == Go116Magic || Magic == Go118Magic ||
-         Magic == Go120Magic;
+  return std::find(std::begin(PclnMagics), std::end(PclnMagics), Magic) !=
+         std::end(PclnMagics);
 }
 
 /// Check the invariants `runtime.moduledataverify1` checks, which is what lets
@@ -140,12 +154,36 @@ std::optional<PcHeader> decodePcHeader(const ImageReader &R, va_t VA) {
   return H;
 }
 
+// Check four naturally spaced candidates together. These fixed-width reads
+// give the compiler independent lanes to compare without scanning unaligned
+// byte positions or invoking the header reader for partial magic matches.
+template <size_t Step>
+size_t findPcHeaderMagic(const uint8_t *Data, size_t Count, uint32_t Mask,
+                         uint32_t Pattern) {
+  constexpr size_t Batch = 4;
+  size_t I = 0;
+  while (Count - I >= Batch) {
+    unsigned Hits = 0;
+    for (unsigned Lane = 0; Lane < Batch; ++Lane)
+      Hits |=
+          unsigned((llvm::support::endian::read32le(Data + (I + Lane) * Step) &
+                    Mask) == Pattern)
+          << Lane;
+    if (Hits)
+      return I + std::countr_zero(Hits);
+    I += Batch;
+  }
+  for (; I < Count; ++I)
+    if ((llvm::support::endian::read32le(Data + I * Step) & Mask) == Pattern)
+      return I;
+  return Count;
+}
+
 } // namespace
 
 /// Find the `pcHeader`.  ELF and Mach-O linkers give the table its own
 /// section, but the PE linker folds it into `.rdata`, so a scan of the mapped
-/// data is the only way to find it there.  The scan is cheap because the
-/// header is pointer aligned and the magic is checked before anything else.
+/// data is the only way to find it there.
 std::optional<PcHeader> findPcHeader(const ImageReader &R,
                                      const BinaryImage &Img) {
   static constexpr const char *SectionNames[] = {
@@ -163,14 +201,31 @@ std::optional<PcHeader> findPcHeader(const ImageReader &R,
   // `__TEXT`, so on that format the table lives in a segment an
   // ELF-shaped assumption would skip.
   const unsigned Step = R.pointerSize();
+  // The supported magic words differ only in a few bits. Match the shared
+  // bits in file byte order, then validate the exact word and mapped header.
+  const bool Little = archLittleEndian(Img.Arch);
+  const uint32_t Mask = Little ? PclnMagicMask : llvm::byteswap(PclnMagicMask);
+  const uint32_t Pattern =
+      Little ? PclnMagicPattern : llvm::byteswap(PclnMagicPattern);
   for (const Segment &Seg : Img.Segments) {
-    if (Seg.Data.empty())
+    constexpr size_t PrefixBytes = 8;
+    const size_t Limit = std::min<uint64_t>(Seg.Size, Seg.Data.size());
+    if (Limit < PrefixBytes)
       continue;
-    const uint64_t Limit = std::min<uint64_t>(Seg.Size, Seg.Data.size());
-    if (Limit < 8)
-      continue;
-    for (uint64_t Off = 0; Off + 8 <= Limit; Off += Step) {
-      if (!isKnownMagic(readLE<uint32_t>(Seg.Data.data() + Off)))
+    const size_t Count = (Limit - PrefixBytes) / Step + 1;
+    for (size_t Next = 0; Next < Count;) {
+      const uint8_t *Start = Seg.Data.data() + Next * Step;
+      const size_t Remaining = Count - Next;
+      const size_t Match = Step == sizeof(uint64_t)
+                               ? findPcHeaderMagic<sizeof(uint64_t)>(
+                                     Start, Remaining, Mask, Pattern)
+                               : findPcHeaderMagic<sizeof(uint32_t)>(
+                                     Start, Remaining, Mask, Pattern);
+      if (Match == Remaining)
+        break;
+      const size_t Off = (Next + Match) * Step;
+      Next += Match + 1;
+      if (!isKnownMagic(R.readU32(Seg.Data.data() + Off)))
         continue;
       const va_t VA = Seg.VA + Off;
       if (!isPlausibleHeaderAt(R, Img, VA))

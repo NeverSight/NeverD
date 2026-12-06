@@ -9,6 +9,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "FastView.h"
 #include "InstructionFlow.h"
 #include "LLVMFunctionView.h"
 #include "NativeMobileSession.h"
@@ -16,6 +17,7 @@
 #include "SessionTestAccess.h"
 
 #include "neverd/Limits.h"
+#include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFException.h"
 #include "neverd/sdk/NeverDCAPI.h"
@@ -3820,6 +3822,87 @@ TEST_F(SessionCAPITest, FastViewPagesTheFastRouteWithoutAnalysis) {
   EXPECT_EQ(Left->getAsObject()->getString("left_out"),
             "it returns a value on the x87 register stack, which the text "
             "does not write");
+}
+
+TEST_F(SessionCAPITest, BoundedFastMissLeavesTheWholeImageReadAvailable) {
+  const auto Input = write("fast-page.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const uint64_t Entry = 0x400000 + sizeof(llvm::object::ELF64LE::Ehdr) +
+                         sizeof(llvm::object::ELF64LE::Phdr);
+  ASSERT_EQ(neverd_prepare_function_view(Session, Entry, "fast-bounded"), 1);
+  auto Miss = llvm::json::parse(
+      takeString(neverd_ir_view_json(Session, Entry, "fast-bounded", 0, 8)));
+  ASSERT_TRUE(bool(Miss));
+  EXPECT_EQ(Miss->getAsObject()->getString("mapping_status"),
+            "needs_full_fast_analysis");
+  ASSERT_TRUE(neverd::sdk::toSession(Session)->FastView);
+  EXPECT_FALSE(neverd::sdk::toSession(Session)->FastView->Complete);
+  const auto Whole =
+      takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8));
+  EXPECT_EQ(
+      takeString(neverd_ir_view_json(Session, Entry, "fast-bounded", 0, 8)),
+      Whole);
+}
+
+TEST_F(SessionCAPITest, BoundedFastPagesRemainAvailableAfterCacheEviction) {
+  constexpr size_t Capacity =
+      neverd::fast::limits::kMaxIndependentViewFunctions;
+  // mov w0, #7; ret, at consecutive, explicitly listed entries.
+  const std::string Leaf("\xe0\x00\x80\x52\xc0\x03\x5f\xd6", 8);
+  std::string Bodies;
+  for (size_t I = 0; I <= Capacity; ++I)
+    Bodies += Leaf;
+  const auto Input =
+      write("fast-pages.elf", makeNativeELF(true, 0x400000, {}, Bodies));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  const uint64_t First = neverd_session_entry_addr(Session);
+  for (size_t I = 0; I <= Capacity; ++I) {
+    const uint64_t Entry = First + I * Leaf.size();
+    if (neverd_func_find_by_addr(Session, Entry) < 0)
+      ASSERT_EQ(neverd_func_create(Session, Entry), 0);
+  }
+  const auto page = [&](uint64_t Entry) {
+    return takeString(
+        neverd_ir_view_json(Session, Entry, "fast-bounded", 0, 16));
+  };
+  const std::string FirstPage = page(First);
+  for (size_t I = 1; I <= Capacity; ++I)
+    ASSERT_NE(page(First + I * Leaf.size()).find("return 7;"),
+              std::string::npos);
+  const auto &View = *neverd::sdk::toSession(Session)->FastView;
+  EXPECT_FALSE(View.Complete);
+  EXPECT_EQ(View.ByEntry.size(), Capacity);
+  EXPECT_FALSE(View.ByEntry.count(First));
+  EXPECT_EQ(page(First), FirstPage);
+}
+
+TEST_F(SessionCAPITest, FastViewTracksWhetherACalleeReturns) {
+  // Save lr, call a leaf, add one to its result, restore lr and return.
+  const std::string Caller("\xfd\x7b\xbf\xa9\x04\x00\x00\x94\x00\x04\x00\x11"
+                           "\xfd\x7b\xc1\xa8\xc0\x03\x5f\xd6",
+                           20);
+  const std::string Leaf("\xe0\x00\x80\x52\xc0\x03\x5f\xd6", 8);
+  const auto Input =
+      write("fast-callee.elf", makeNativeELF(true, 0x400000, Leaf, Caller));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  const uint64_t Entry = neverd_session_entry_addr(Session);
+  const uint64_t Callee = Entry + Caller.size();
+  if (neverd_func_find_by_addr(Session, Callee) < 0)
+    ASSERT_EQ(neverd_func_create(Session, Callee), 0);
+  const auto page = [&] {
+    return takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 32));
+  };
+  const auto Returning = page();
+  ASSERT_NE(Returning.find(" + 1;"), std::string::npos);
+  ASSERT_EQ(neverd_func_edit(Session, Callee, R"({"noreturn":true})"), 0);
+  const auto Stopping = page();
+  EXPECT_NE(Stopping.find("does not return"), std::string::npos);
+  EXPECT_EQ(Stopping.find(" + 1;"), std::string::npos);
+  EXPECT_EQ(Stopping.find("0x400080"), std::string::npos);
+  ASSERT_EQ(neverd_func_edit(Session, Callee, R"({"noreturn":null})"), 0);
+  EXPECT_EQ(page(), Returning);
 }
 
 TEST_F(SessionCAPITest, FastViewKeepsItsTextUntilTheBytesOrNamesChange) {

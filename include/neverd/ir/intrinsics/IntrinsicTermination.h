@@ -15,10 +15,15 @@
 
 namespace neverd {
 
-/// LLVM's AArch64 debugtrap / __debugbreak encoding. Other BRK codes retain
-/// the terminating-trap contract (including Clang's #1 and GCC's #0x3E8).
+/// LLVM's AArch64 debugtrap / __debugbreak encoding.
 inline bool isAArch64DebugBreakCode(std::optional<uint64_t> Code) {
   return Code && *Code == 0xF000;
+}
+
+/// Linux shares #0x800 between BUG and WARN. The WARN handler can resume
+/// at the next instruction. The immediate alone does not prove a fatal trap.
+inline bool isAArch64ResumableBreakCode(std::optional<uint64_t> Code) {
+  return Code == 0x800 || isAArch64DebugBreakCode(Code);
 }
 
 /// Architectural termination, shared by LowIR and MedIR. This grants no
@@ -27,7 +32,7 @@ inline bool intrinsicNeverReturns(Intrinsic Id,
                                   std::optional<uint64_t> Operand) {
   switch (Id) {
   case Intrinsic::Brk:
-    return !isAArch64DebugBreakCode(Operand);
+    return !isAArch64ResumableBreakCode(Operand);
   case Intrinsic::Hlt_A64:
   case Intrinsic::Udf_A64:
   case Intrinsic::Ud0:

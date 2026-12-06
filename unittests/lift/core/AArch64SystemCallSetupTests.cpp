@@ -12,6 +12,7 @@
 
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 
@@ -155,10 +156,12 @@ TEST(AArch64SystemCallSetup, SystemInstructionsKeepRegisterArguments) {
     uint32_t Word;
     bool SetsThird;
   } Cases[] = {
-      {"mrs", 0xD53BD042u, true},  // mrs x2, tpidr_el0
-      {"msr", 0xD51BD040u, false}, // msr tpidr_el0, x0
-      {"isb", 0xD5033FDFu, false},
-      {"dmb", 0xD5033BBFu, false}, // dmb ish
+      {"mrs", 0xD53BD042u, true},        // mrs x2, tpidr_el0
+      {"msr", 0xD51BD040u, false},       // msr tpidr_el0, x0
+      {"isb", 0xD5033FDFu, false},       // isb
+      {"dmb", 0xD5033BBFu, false},       // dmb ish
+      {"brk warn", 0xD4210000u, false},  // brk #0x800
+      {"brk debug", 0xD43E0000u, false}, // brk #0xf000
   };
   for (const auto &Case : Cases) {
     SCOPED_TRACE(Case.Name);
@@ -180,6 +183,21 @@ TEST(AArch64SystemCallSetup, SystemInstructionsKeepRegisterArguments) {
     if (!Case.SetsThird)
       EXPECT_EQ(Arguments[2], "7") << Source;
   }
+}
+
+TEST(AArch64SystemCallSetup, ResumableBreakKeepsOnlyRegisterSetup) {
+  MedOp Break;
+  Break.Opcode = NdOp::INTRINSIC;
+  Break.NumInputs = 2;
+  Break.Inputs[0] = MedVar::makeConst(static_cast<uint64_t>(Intrinsic::Brk), 2);
+  for (const uint16_t Code : {0x800, 0xf000, 0x3e8}) {
+    Break.Inputs[1] = MedVar::makeConst(Code, 2);
+    EXPECT_TRUE(endsCallStackSetup(Break));
+    EXPECT_EQ(endsCallArgumentSetup(Break, /*RegistersOnly=*/true),
+              Code == 0x3e8);
+  }
+  Break.NumInputs = 1;
+  EXPECT_TRUE(endsCallArgumentSetup(Break, /*RegistersOnly=*/true));
 }
 
 TEST(AArch64SystemCallSetup, VariadicCallTakesTheArgumentsItsFormatNames) {

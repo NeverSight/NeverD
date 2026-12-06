@@ -6,12 +6,15 @@
 #include "neverd/loader/COFF/PEProgramExports.h"
 
 #include "neverd/object/PELayout.h"
+#include "neverd/support/BranchEncoding.h"
 
 #include "llvm/Object/COFF.h"
 #include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
+#include <limits>
 
 namespace neverd {
 namespace {
@@ -27,6 +30,13 @@ llvm::Error invalid(llvm::StringRef Reason) {
 }
 struct Section {
   uint64_t RVA, ContentSize, Offset, FileSize;
+  uint32_t Characteristics;
+
+  bool coversFileRange(uint64_t Start, uint64_t Size) const {
+    const uint64_t Delta = Start - RVA;
+    return Delta < ContentSize && Size <= ContentSize - Delta &&
+           Delta < FileSize && Size <= FileSize - Delta;
+  }
 };
 class Reader {
   llvm::ArrayRef<uint8_t> File;
@@ -34,6 +44,37 @@ class Reader {
   uint64_t Bytes = 0, Records = 0;
   uint64_t Headers = 0;
   std::vector<Section> Sections;
+
+  const Section *sectionAtOrBefore(uint64_t RVA) const {
+    const auto I = std::upper_bound(
+        Sections.begin(), Sections.end(), RVA,
+        [](uint64_t Address, const Section &S) { return Address < S.RVA; });
+    return I == Sections.begin() ? nullptr : &*std::prev(I);
+  }
+
+  /// One original file-backed mapping, starting at the requested RVA.
+  llvm::ArrayRef<uint8_t> mappedBytes(uint64_t RVA) const {
+    if (RVA < Headers)
+      return File.slice(RVA, Headers - RVA);
+    const Section *S = sectionAtOrBefore(RVA);
+    if (!S || !S->coversFileRange(RVA, 1))
+      return {};
+    const uint64_t Delta = RVA - S->RVA;
+    return File.slice(S->Offset + Delta,
+                      std::min(S->ContentSize, S->FileSize) - Delta);
+  }
+
+  llvm::Error recordRead(uint64_t RVA, uint64_t Size) {
+    if (auto E = charge(Size))
+      return E;
+    if (!Metadata.empty() && RVA >= Metadata.back().RVA &&
+        RVA <= Metadata.back().RVA + Metadata.back().Size)
+      Metadata.back().Size =
+          std::max(Metadata.back().Size, RVA + Size - Metadata.back().RVA);
+    else
+      Metadata.push_back({RVA, Size});
+    return llvm::Error::success();
+  }
 
   template <class T> llvm::Expected<T> fileRecord(uint64_t Offset) {
     if (Offset > File.size() || sizeof(T) > File.size() - Offset)
@@ -53,6 +94,7 @@ class Reader {
       return Header.takeError();
     Headers = Header->SizeOfHeaders;
     ImageSize = Header->SizeOfImage;
+    ImageBase = Header->ImageBase;
     if (Header->NumberOfRvaAndSize >
         (Size - sizeof(T)) / sizeof(data_directory))
       return invalid(text::Header);
@@ -69,7 +111,15 @@ class Reader {
 
 public:
   std::vector<PEMetadataRange> Metadata;
-  uint64_t ImageSize = 0;
+  uint64_t ImageSize = 0, ImageBase = 0;
+  uint16_t Machine = 0;
+  bool IsPE32Plus = false;
+
+  bool isExecutableFileRange(uint64_t RVA, uint64_t Size) const {
+    const Section *S = sectionAtOrBefore(RVA);
+    return S && (S->Characteristics & llvm::COFF::IMAGE_SCN_MEM_EXECUTE) &&
+           S->coversFileRange(RVA, Size);
+  }
   void finish(PEProgramExports &Out) {
     Out.Metadata = std::move(Metadata);
     Out.BytesRead = Bytes;
@@ -111,8 +161,10 @@ public:
     auto Magic = fileRecord<llvm::support::ulittle16_t>(Offset);
     if (!Magic)
       return Magic.takeError();
+    Machine = COFF->Machine;
+    IsPE32Plus = *Magic == llvm::COFF::PE32Header::PE32_PLUS;
     auto End = [&]() -> llvm::Expected<uint64_t> {
-      if (*Magic == llvm::COFF::PE32Header::PE32_PLUS)
+      if (IsPE32Plus)
         return optionalHeader<pe32plus_header>(Offset, Size);
       if (*Magic == llvm::COFF::PE32Header::PE32)
         return optionalHeader<pe32_header>(Offset, Size);
@@ -133,7 +185,7 @@ public:
         return H.takeError();
       Section S{H->VirtualAddress,
                 getPESectionContentSize(H->VirtualSize, H->SizeOfRawData),
-                H->PointerToRawData, H->SizeOfRawData};
+                H->PointerToRawData, H->SizeOfRawData, H->Characteristics};
       if (S.RVA > ImageSize || S.ContentSize > ImageSize - S.RVA ||
           (S.FileSize &&
            (S.Offset > File.size() || S.FileSize > File.size() - S.Offset)))
@@ -159,56 +211,47 @@ public:
     return llvm::Error::success();
   }
   llvm::Expected<llvm::ArrayRef<uint8_t>> read(uint64_t RVA, uint64_t Size) {
-    if (!Size || RVA >= ImageSize || Size > ImageSize - RVA)
+    const auto Data = mappedBytes(RVA);
+    if (!Size || Size > Data.size())
       return invalid(text::Mapping);
-    uint64_t Offset = RVA;
-    if (RVA >= Headers || Size > Headers - RVA) {
-      auto I = std::upper_bound(
-          Sections.begin(), Sections.end(), RVA,
-          [](uint64_t Address, const auto &S) { return Address < S.RVA; });
-      if (I == Sections.begin())
-        return invalid(text::Mapping);
-      --I;
-      const uint64_t Delta = RVA - I->RVA;
-      if (Delta >= I->ContentSize || Size > I->ContentSize - Delta ||
-          Delta >= I->FileSize || Size > I->FileSize - Delta)
-        return invalid(text::Mapping);
-      Offset = I->Offset + Delta;
-    }
-    if (auto E = charge(Size))
+    if (auto E = recordRead(RVA, Size))
       return std::move(E);
-    if (!Metadata.empty() && RVA >= Metadata.back().RVA &&
-        RVA <= Metadata.back().RVA + Metadata.back().Size)
-      Metadata.back().Size =
-          std::max(Metadata.back().Size, RVA + Size - Metadata.back().RVA);
-    else
-      Metadata.push_back({RVA, Size});
-    return File.slice(Offset, Size);
+    return Data.take_front(Size);
   }
+
   llvm::Expected<std::string> string(uint64_t RVA, uint64_t End) {
+    if (RVA >= End)
+      return invalid(text::Name);
+    uint64_t Remaining = std::min(Limits.StringBytes, End - RVA);
     std::string Result;
-    for (uint64_t I = 0; I < Limits.StringBytes && RVA + I < End; ++I) {
-      auto B = read(RVA + I, 1);
-      if (!B)
-        return B.takeError();
-      if (!B->front()) {
+    while (Remaining) {
+      const auto Data = mappedBytes(RVA);
+      if (Data.empty())
+        return invalid(text::Mapping);
+      const size_t Available =
+          std::min({uint64_t(Data.size()), Remaining, Limits.Bytes - Bytes});
+      if (!Available)
+        return invalid(text::Budget);
+      const llvm::StringRef Piece(reinterpret_cast<const char *>(Data.data()),
+                                  Available);
+      const size_t Length = std::min(Piece.find('\0'), Available);
+      const bool Terminated = Length < Available;
+      if (auto E = recordRead(RVA, Length + Terminated))
+        return std::move(E);
+      Result.append(Piece.data(), Length);
+      if (Terminated) {
         if (Result.empty())
           return invalid(text::Name);
         return Result;
       }
-      Result += static_cast<char>(B->front());
+      RVA += Length;
+      Remaining -= Length;
     }
     return invalid(text::Name);
   }
 };
-} // namespace
 
-llvm::Expected<PEProgramExports>
-readPEProgramExports(llvm::ArrayRef<uint8_t> File,
-                     const PEExportLimits &Limits) {
-  Reader R(File, Limits);
-  if (auto E = R.initialize())
-    return std::move(E);
+llvm::Expected<PEProgramExports> readExports(Reader &R) {
   const uint64_t Begin = R.Directory.RelativeVirtualAddress;
   const uint64_t Size = R.Directory.Size;
   if (!Begin && !Size) {
@@ -293,5 +336,46 @@ readPEProgramExports(llvm::ArrayRef<uint8_t> File,
   }
   R.finish(Out);
   return Out;
+}
+} // namespace
+
+llvm::Expected<PEProgramExports>
+readPEProgramExports(llvm::ArrayRef<uint8_t> File,
+                     const PEExportLimits &Limits) {
+  Reader R(File, Limits);
+  if (auto E = R.initialize())
+    return std::move(E);
+  return readExports(R);
+}
+
+std::optional<uint64_t> findARM64PEExportVA(llvm::ArrayRef<uint8_t> File,
+                                            llvm::StringRef Name,
+                                            const PEExportLimits &Limits) {
+  Reader R(File, Limits);
+  if (auto E = R.initialize()) {
+    llvm::consumeError(std::move(E));
+    return std::nullopt;
+  }
+  if (R.Machine != llvm::COFF::IMAGE_FILE_MACHINE_ARM64 || !R.IsPE32Plus)
+    return std::nullopt;
+
+  auto Exports = readExports(R);
+  if (!Exports) {
+    llvm::consumeError(Exports.takeError());
+    return std::nullopt;
+  }
+  constexpr uint64_t Width = branch::A64InstructionBytes;
+  for (const auto &Entry : Exports->Entries) {
+    // The image loader lists the first spelling for each address-table row.
+    if (Entry.Names.empty() || Entry.Names.front() != Name ||
+        Entry.Kind != PEExportKind::Address ||
+        Entry.RVA > std::numeric_limits<uint64_t>::max() - R.ImageBase ||
+        !R.isExecutableFileRange(Entry.RVA, Width))
+      continue;
+    const uint64_t VA = R.ImageBase + Entry.RVA;
+    if (VA % Width == 0)
+      return VA;
+  }
+  return std::nullopt;
 }
 } // namespace neverd

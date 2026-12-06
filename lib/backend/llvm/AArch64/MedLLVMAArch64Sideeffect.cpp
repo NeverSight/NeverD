@@ -17,6 +17,7 @@
 
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -32,19 +33,6 @@
 #include <stdexcept>
 
 namespace neverd {
-
-namespace {
-void requireSVE(llvm::IRBuilder<> &Builder) {
-  llvm::Function *Function = Builder.GetInsertBlock()->getParent();
-  std::string Features =
-      Function->getFnAttribute("target-features").getValueAsString().str();
-  if (!llvm::StringRef(Features).contains("+sve")) {
-    if (!Features.empty())
-      Features += ',';
-    Function->addFnAttr("target-features", Features + "+sve");
-  }
-}
-} // namespace
 
 //===----------------------------------------------------------------------===//
 // Memory barriers (DMB, DSB, ISB)
@@ -77,7 +65,7 @@ bool MedLLVMEmitter::emitAArch64Barrier(const MedOp &Op, Intrinsic IC,
   case I::A64_Wrffr:
   case I::A64_Rdffr:
   case I::A64_Setffr: {
-    requireSVE(Builder);
+    aarch64_sve::requireFeature(Builder, "+sve");
     // The FFR transfers run as their instructions (`wrffr p0.b`), as HighC
     // prints them.
     const bool Set = IC == I::A64_Setffr;
@@ -138,16 +126,29 @@ bool MedLLVMEmitter::emitAArch64Exception(const MedOp &Op, Intrinsic IC,
   using I = Intrinsic;
   switch (IC) {
   case I::Brk:
+    if (Op.NumInputs != 1) {
+      const auto Code = instructionOperand(Op);
+      if (Op.NumInputs != 2 || !Code || *Code > UINT16_MAX)
+        throw std::invalid_argument("AArch64 BRK requires an imm16");
+      if (intrinsicNeverReturns(IC, Code)) {
+        Builder.CreateIntrinsic(Builder.getVoidTy(),
+                                llvm::Intrinsic::aarch64_break,
+                                {Builder.getInt32(*Code)});
+        Builder.CreateUnreachable();
+      } else {
+        auto *Ty = llvm::FunctionType::get(Builder.getVoidTy(), false);
+        Builder.CreateCall(llvm::InlineAsm::get(
+            Ty, intrinsicInstructionText(IC, Code), "~{memory}", true));
+      }
+      return true;
+    }
+    // Older IR without an encoded operand carries only a generic trap.
+    [[fallthrough]];
   case I::Hlt_A64:
   case I::Udf_A64: {
-    // A compiler debug break resumes without defining X0. Fatal traps retain
-    // noreturn emission; all IR stages use the same instruction-code policy.
-    const auto Kind = intrinsicNeverReturns(IC, instructionOperand(Op))
-                          ? llvm::Intrinsic::trap
-                          : llvm::Intrinsic::debugtrap;
-    markInstructionText(
-        *Builder.CreateIntrinsic(llvm::Type::getVoidTy(*Ctx), Kind, {}), Op,
-        IC);
+    markInstructionText(*Builder.CreateIntrinsic(Builder.getVoidTy(),
+                                                 llvm::Intrinsic::trap, {}),
+                        Op, IC);
     return true;
   }
   case I::Eret: {
@@ -202,9 +203,9 @@ bool MedLLVMEmitter::emitAArch64Exception(const MedOp &Op, Intrinsic IC,
 
 bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
                                            llvm::IRBuilder<> &Builder) {
-  if (isAArch64AddressStoreIntrinsic(IC)) {
-    // Original memory shares one validated machine contract. A void store
-    // must reach it before the generic dispatcher refuses unknown effects.
+  if (isAArch64AddressStoreIntrinsic(IC) ||
+      IC == Intrinsic::A64_SveVectorCount) {
+    // Void machine operations use the same validation as value operations.
     (void)emitAArch64IntrinsicValue(Op, IC, Builder);
     return true;
   }
@@ -227,7 +228,10 @@ bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
           false);
       std::string Constraints = HasRegister ? "r,~{memory}" : "~{memory}";
       if (IC == Intrinsic::A64_SveRegisterTransfer) {
-        requireSVE(Builder);
+        aarch64_sve::requireFeature(
+            Builder, aarch64_sve::isPtrueCounter(Op.Inputs[1].ConstVal)
+                         ? "+sme2"
+                         : "+sve");
         const std::string Clobber =
             aarch64SveRegisterTransferClobber(Op.Inputs[1].ConstVal);
         if (!Clobber.empty())

@@ -240,8 +240,7 @@ struct RegisterModel {
   /// have four bytes.
   bool returnsPairs() const {
     return IntegerResult != UINT32_MAX && IntegerResultHigh != UINT32_MAX &&
-           AddressBytes == 4 && cellBytes(IntegerResult) == 4 &&
-           cellBytes(IntegerResultHigh) == 4;
+           cellBytes(IntegerResult) == 4 && cellBytes(IntegerResultHigh) == 4;
   }
   /// A run of the register file the route does not follow, with what it
   /// holds; empty when it follows all of it. On x86 the x87 register

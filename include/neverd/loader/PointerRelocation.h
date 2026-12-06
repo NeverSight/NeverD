@@ -93,7 +93,8 @@ struct PointerRelocationAddressClass {
 /// section, the segment; in no segment, the image's own headers) that owns
 /// it.
 inline PointerRelocationAddressClass
-classifyPointerRelocationAddress(const BinaryImage &Img, va_t Addr) {
+classifyPointerRelocationAddress(const BinaryImage &Img, va_t Addr,
+                                 const ExecutableCodeOwnerIndex *Owners) {
   PointerRelocationAddressClass C;
   const Segment *Seg = Img.getSegmentFor(Addr);
   if (!Seg) {
@@ -114,7 +115,7 @@ classifyPointerRelocationAddress(const BinaryImage &Img, va_t Addr) {
     // __TEXT,__cstring appears executable in Section::Flags. Its instruction
     // attributes are the exact authority. ELF/COFF sections carry their own
     // execute bit and can likewise override a coarse executable load segment.
-    C.Executable = Img.hasExecutableCodeOwnerAt(Addr);
+    C.Executable = Img.hasExecutableCodeOwnerAt(Addr, Owners);
     if (Sec->Size <= InvalidVA - Sec->VA) {
       C.HasOwnerRange = true;
       C.OwnerBegin = Sec->VA;
@@ -127,7 +128,7 @@ classifyPointerRelocationAddress(const BinaryImage &Img, va_t Addr) {
     // format-aware code classifier. In particular, a mapped header or
     // alignment gap is relocatable data identity when section metadata
     // exists.
-    C.Executable = Img.hasExecutableCodeOwnerAt(Addr);
+    C.Executable = Img.hasExecutableCodeOwnerAt(Addr, Owners);
     if (Seg->Size <= InvalidVA - Seg->VA) {
       C.HasOwnerRange = true;
       C.OwnerBegin = Seg->VA;
@@ -135,6 +136,11 @@ classifyPointerRelocationAddress(const BinaryImage &Img, va_t Addr) {
     }
   }
   return C;
+}
+
+inline PointerRelocationAddressClass
+classifyPointerRelocationAddress(const BinaryImage &Img, va_t Addr) {
+  return classifyPointerRelocationAddress(Img, Addr, nullptr);
 }
 
 /// Decide what recording one full-width absolute pointer relocation does.

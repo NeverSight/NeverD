@@ -11,8 +11,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
+#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64CPAC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
+#include "neverd/backend/c/render/AArch64/AArch64LinuxAlternativeC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64SVECPAC.h"
@@ -22,9 +24,11 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/support/IntegerLiterals.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -141,15 +145,13 @@ std::string renderA64SystemInstruction(Intrinsic Id,
   if (HasOutput)
     return "({ uint64_t __result; __asm__ volatile(\"" + Template +
            "\" : \"=r\"(__result) : : \"memory\"); __result; })";
-  if (HasRegister) {
-    const std::string Clobber = Id == Intrinsic::A64_SveRegisterTransfer
-                                    ? aarch64SveRegisterTransferClobber(*Field)
-                                    : std::string();
-    return "__asm__ volatile(\"" + Template + "\" : : \"r\"(" + Ops[1] +
-           ") : \"memory\"" + (Clobber.empty() ? "" : ", \"" + Clobber + "\"") +
-           ")";
-  }
-  return "__asm__ volatile(\"" + Template + "\" ::: \"memory\")";
+  const std::string Clobber = Id == Intrinsic::A64_SveRegisterTransfer
+                                  ? aarch64SveRegisterTransferClobber(*Field)
+                                  : std::string();
+  const std::string Inputs =
+      HasRegister ? " : : \"r\"(" + Ops[1] + ") :" : " :::";
+  return "__asm__ volatile(\"" + Template + "\"" + Inputs + " \"memory\"" +
+         (Clobber.empty() ? "" : ", \"" + Clobber + "\"") + ")";
 }
 
 /// An ARM status register instruction the lift kept the field of as
@@ -868,8 +870,33 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
                                    uint16_t ResultBytes, bool &HasCIntrinsics,
                                    llvm::ArrayRef<uint16_t> OperandBytes) {
   using I = Intrinsic;
+  if (Id == I::Brk && !Ops.empty()) {
+    const auto Code = constantOperand(Ops.front());
+    if (Ops.size() != 1 || ResultBytes || !Code)
+      throw std::invalid_argument("AArch64 BRK requires an imm16");
+    return aarch64BreakC(*Code, isUnconditionalTrapIntrinsic(Id, Code));
+  }
   if (!aarch64ExceptionReturnShapeIsValid(Id, Ops.size() + 1, ResultBytes))
     throw std::invalid_argument(kAArch64ExceptionReturnMalformed);
+  if (Id == I::A64_SveScalarCount || Id == I::A64_SveVectorCount) {
+    const auto Word = Ops.empty() ? std::nullopt : constantOperand(Ops[0]);
+    const auto Count = Word ? aarch64_sve::decodeCount(*Word) : std::nullopt;
+    if (!Count || OperandBytes.size() != Ops.size() ||
+        !Count->hasShape(Id == I::A64_SveVectorCount, Ops.size(), ResultBytes,
+                         OperandBytes[0],
+                         Ops.size() == 2 ? OperandBytes[1] : 0))
+      throw std::invalid_argument(aarch64_sve::kMalformedCount);
+    const auto Asm = "__asm__ volatile(\"" + Count->assembly(true) + "\"";
+    if (Count->Vector)
+      return Asm + " ::: \"memory\", \"z" + std::to_string(Count->reg()) +
+             "\")";
+    const std::string RegType =
+        Count->Narrow && Count->Unsigned ? "uint32_t" : "uint64_t";
+    const auto Input =
+        Count->readsScalar() ? "\"0\"((" + RegType + ")(" + Ops[1] + "))" : "";
+    return "({ " + RegType + " __result; " + Asm +
+           " : \"=r\"(__result) : " + Input + " : \"memory\"); __result; })";
+  }
   if (Id == I::A64_Wrffr || Id == I::A64_Rdffr || Id == I::A64_Setffr) {
     const bool Set = Id == I::A64_Setffr;
     const auto Predicate = Ops.empty() ? std::nullopt : constantOperand(Ops[0]);
@@ -1116,13 +1143,23 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
                          Value)
         .str();
   }
+  case I::A64_SmeCntsb:
+    return "svcntsb()";
   case I::A64_SveCntb:
   case I::A64_SveCnth:
   case I::A64_SveCntw:
   case I::A64_SveCntd: {
     HasCIntrinsics = true;
     const char *Name = intrinsicCName(Id);
-    return Name ? std::string(Name) + "()" : std::string();
+    if (Ops.size() != 1)
+      return {};
+    const auto Pattern = constantOperand(Ops.front());
+    if (!Pattern || *Pattern > aarch64_sve::kPtruePatternMask)
+      return {};
+    return std::string(Name) +
+           (*Pattern == aarch64_sve::kPtruePatternAll
+                ? "()"
+                : "_pat((enum svpattern)" + std::to_string(*Pattern) + ")");
   }
   case I::A64_AtomicAnd:
   case I::A64_AtomicOr:
@@ -1352,6 +1389,12 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
     };
     return std::string("__builtin_bit_cast(") + RawTy + ", " + Fn + "(" +
            BitCastArg(Ops[0]) + ", " + BitCastArg(Ops[1]) + "))";
+  }
+  case I::A64_LinuxAlternativeApplied: {
+    const auto Cap = Ops.size() == 1 ? constantOperand(Ops[0]) : std::nullopt;
+    if (!Cap || !isAArch64LinuxAlternativeCapability(*Cap) || ResultBytes != 4)
+      throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
+    return aarch64LinuxAlternativeC(Ops[0]);
   }
   case I::Mrs:
   case I::Msr:

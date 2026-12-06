@@ -12,9 +12,15 @@
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/BitVector.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <map>
@@ -63,9 +69,22 @@ std::optional<Intrinsic> intrinsic(const MedOp &Op) {
   return static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
 }
 
-bool stateIntrinsic(const MedOp &Op) {
-  const auto Id = intrinsic(Op);
-  return Id && (*Id == Intrinsic::A64_SvePtrue || vectorOperation(*Id));
+bool writesCalleeSavedZ(const MedOp &Op, Intrinsic Id) {
+  if (Id != Intrinsic::A64_SveRegisterTransfer &&
+      Id != Intrinsic::A64_SveVectorCount)
+    return false;
+  if (Op.NumInputs < 2 || !Op.Inputs[1].isConst())
+    return false;
+  const auto Word = Op.Inputs[1].ConstVal;
+  const unsigned Reg = Word & 31;
+  if (Reg < 8 || Reg > 15)
+    return false;
+  if (Id == Intrinsic::A64_SveVectorCount) {
+    const auto Count = decodeCount(Word);
+    return Count && Count->Vector;
+  }
+  return Word <= UINT32_MAX && isAArch64SveRegisterTransferWord(Word) &&
+         aarch64SveTransferIsVector(Word) && aarch64SveTransferIsLoad(Word);
 }
 
 bool scalarStateIntrinsic(Intrinsic Id) {
@@ -97,6 +116,14 @@ bool independentOfVectorState(const MedOp &Op, Intrinsic Id) {
   case Intrinsic::Hlt_A64:
   case Intrinsic::Udf_A64:
     return true;
+  case Intrinsic::A64_SveScalarCount: {
+    const auto Count = Op.NumInputs == 3 && Op.Inputs[1].isConst()
+                           ? decodeCount(Op.Inputs[1].ConstVal)
+                           : std::nullopt;
+    return Count && !Count->usesPhysicalState() &&
+           Count->hasShape(false, 2, Op.Output.Size, Op.Inputs[1].Size,
+                           Op.Inputs[2].Size);
+  }
   case Intrinsic::Msr:
     return Op.NumInputs == 3 && Op.Inputs[1].isConst() &&
            Op.Inputs[1].ConstVal >> 14 != 0 &&
@@ -124,7 +151,94 @@ bool sameStorage(const MedVar &Left, const MedVar &Right) {
 
 } // namespace
 
+void recoverAArch64SVERegisterClears(MedFunc &Func, MedBlock &Block,
+                                     const LowFunc &Low,
+                                     const BinaryImage &Image) {
+  // A physical WRFFR observes the preceding predicate write, including when
+  // SSA has no consumer for it. At a return these final writes also publish
+  // architectural state. Keep their individual instructions and ordering.
+  auto &Ops = Block.Ops;
+  if (Ops.size() < 3 || Ops.back().Opcode != NdOp::RETURN ||
+      !Block.Succs.empty() || !Block.ExceptionalSuccs.empty())
+    return;
+  const auto &Write = Ops[Ops.size() - 2];
+  if (intrinsic(Write) != Intrinsic::A64_Wrffr || Write.NumInputs != 2 ||
+      !Write.Inputs[1].isConst() ||
+      Write.Inputs[1].ConstVal >= kPredicateRegisterCount)
+    return;
+  const unsigned Predicate = Write.Inputs[1].ConstVal;
+  const auto Return = Ops.back().Addr;
+  if (Return <= Write.Addr || Return - Write.Addr != sizeof(uint32_t))
+    return;
+  const auto *Tail = Image.readVA(Write.Addr, 2 * sizeof(uint32_t));
+  if (!Tail || wrffrPredicate(readLE<uint32_t>(Tail)) != Predicate ||
+      readLE<uint32_t>(Tail + sizeof(uint32_t)) != kAArch64ContextReturnLR)
+    return;
+  llvm::SmallVector<uint32_t> Words;
+  bool DefinesSource = false;
+  va_t Next = Write.Addr;
+  for (size_t I = Ops.size() - 2; I != 0; --I) {
+    const MedOp &Op = Ops[I - 1];
+    if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+        Op.Output.Kind != MedVar::Reg || Op.Addr >= Next ||
+        Next - Op.Addr != sizeof(uint32_t))
+      break;
+    const uint8_t *Bytes = Image.readVA(Op.Addr, sizeof(uint32_t));
+    if (!Bytes)
+      break;
+    const uint32_t Word = readLE<uint32_t>(Bytes);
+    const MedVar &Source = Op.Inputs[0];
+    if (isAArch64PfalseWord(Word) && Source.isConst() && !Source.ConstVal &&
+        Op.Output.Size == kPredicateStorageBytes &&
+        Source.Size == Op.Output.Size &&
+        Op.Output.RegOff ==
+            kPredicateRegisterBase + (Word & 15) * kPredicateStorageBytes) {
+      DefinesSource |= (Word & 15) == Predicate;
+    } else if (!(isAArch64VectorSelfMoveWord(Word) &&
+                 Op.Output.Size == kNeonStorageBytes &&
+                 Op.Output.RegOff ==
+                     kNeonRegisterBase + (Word & 31) * kNeonStorageBytes &&
+                 Source.Kind == MedVar::Reg &&
+                 sameStorage(Op.Output, Source))) {
+      break;
+    }
+    Words.push_back(Word);
+    Next = Op.Addr;
+  }
+  if (!DefinesSource || !Low.hasCompleteLiftCoverage())
+    return;
+  const auto Prefix = llvm::ArrayRef(Ops).drop_back(Words.size() + 2);
+  const bool Isolated =
+      Low.Blocks.size() == 1 && llvm::all_of(Prefix, [](const MedOp &O) {
+        return O.Opcode == NdOp::NOP;
+      });
+  const bool ClearsUpper = llvm::any_of(Words, isAArch64VectorSelfMoveWord);
+  // A compiler clobber cannot describe just the upper bits of Zn while
+  // preserving all 128 low bits. Keep that physical entry out of its allocator.
+  if (ClearsUpper || !Isolated) {
+    auto Restore = recoverAArch64SVEContextRestore(
+        Low, Image, Return,
+        Isolated ? std::optional<va_t>(Next) : std::nullopt);
+    if (!Restore)
+      return;
+    Func.AArch64SVEContextRestore = std::move(Restore);
+  }
+  for (size_t I = 0; I != Words.size(); ++I) {
+    auto &Op = Ops[Ops.size() - 3 - I];
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.Output = {};
+    Op.Inputs[0] = MedVar::makeConst(
+        static_cast<unsigned>(Intrinsic::A64_SveRegisterTransfer),
+        kLowIntrinsicIdentifierBytes);
+    Op.addInput(MedVar::makeConst(Words[I], sizeof(uint32_t),
+                                  ConstantAddressProvenance::Scalar));
+  }
+}
+
 const char *validateAArch64SVEState(const MedFunc &Func, Arch Architecture) {
+  // Both projections emit the proven original body as one physical operation.
+  if (Architecture == Arch::AArch64 && Func.AArch64SVEContextRestore)
+    return nullptr;
   bool HasState = false;
   for (const MedBlock &Block : Func.Blocks) {
     if (HasState)
@@ -142,7 +256,11 @@ const char *validateAArch64SVEState(const MedFunc &Func, Arch Architecture) {
     for (const MedOp &Op : Block.Ops) {
       if (HasState)
         break;
-      HasState |= stateIntrinsic(Op);
+      const auto Id = intrinsic(Op);
+      if (Id && Architecture == Arch::AArch64 && writesCalleeSavedZ(Op, *Id))
+        return kStatePhysicalReturn;
+      HasState |=
+          Id && (*Id == Intrinsic::A64_SvePtrue || vectorOperation(*Id));
       if (Architecture != Arch::AArch64)
         continue;
       HasState |= physicalState(Op.Output);

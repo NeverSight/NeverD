@@ -9,8 +9,7 @@
 /// AArch64 MRS, MSR or SYS and an ARM coprocessor transfer keep their
 /// instruction's operand through the lift (the code of `brk #0x3e8`, the
 /// option of `dmb ishld`, the register of `msr tpidr_el0, x1`, the numbers
-/// of `mrc p15, #0, r0, c13, c0, #3`), and both C routes print it: beside a
-/// builtin that leaves it out (`__builtin_trap(); /* brk #0x3E8 */`), as the
+/// of `mrc p15, #0, r0, c13, c0, #3`), and both C routes preserve it as the
 /// ACLE intrinsic that names it (`__arm_rsr64("cntvct_el0")`,
 /// `__arm_mrc(15, 0, 13, 0, 3)`), or as the instruction an `asm` statement
 /// runs.
@@ -97,6 +96,7 @@ TEST(MachineInstructionText, AArch64KeepsTrapCodesAndBarrierOptions) {
   A64({0x20, 0x00, 0x20, 0xd4}, Intrinsic::Brk, 0x1, "brk #0x1");
   A64({0x00, 0x7d, 0x20, 0xd4}, Intrinsic::Brk, 0x3E8, "brk #0x3E8");
   A64({0x00, 0x00, 0x3e, 0xd4}, Intrinsic::Brk, 0xF000, "brk #0xF000");
+  A64({0x00, 0x00, 0x21, 0xd4}, Intrinsic::Brk, 0x800, "brk #0x800");
   // An undefined instruction is not a breakpoint.
   A64({0x34, 0x12, 0x00, 0x00}, Intrinsic::Udf_A64, 0x1234, "udf #0x1234");
   A64({0x00, 0x00, 0x40, 0xd4}, Intrinsic::Hlt_A64, 0x0, "hlt #0x0");
@@ -619,15 +619,19 @@ std::string highC(Arch TheArch, Intrinsic Id, uint64_t Operand,
 }
 
 TEST(MachineInstructionText, HighCPrintsTheInstruction) {
-  // A trap's builtin takes no code; the instruction goes beside it.
-  std::string C = highC(Arch::AArch64, Intrinsic::Brk, 0x3E8, 2);
-  EXPECT_NE(C.find("__builtin_trap(); /* brk #0x3E8 */"), std::string::npos)
-      << C;
-  C = highC(Arch::AArch64, Intrinsic::Brk, 0xF000, 2);
-  EXPECT_NE(C.find("__builtin_debugtrap(); /* brk #0xF000 */"),
-            std::string::npos)
-      << C;
-  C = highC(Arch::ARM, Intrinsic::ArmBkpt, 0x1, 2);
+  for (uint64_t Code : {0u, 1u, 0x3e8u, 0x800u, 0xf000u, 0xffffu}) {
+    const std::string C = highC(Arch::AArch64, Intrinsic::Brk, Code, 2);
+    const auto Instruction = intrinsicInstructionText(Intrinsic::Brk, Code);
+    EXPECT_NE(
+        C.find("__asm__ volatile(\"" + Instruction + "\" ::: \"memory\")"),
+        std::string::npos)
+        << C;
+    EXPECT_EQ(C.find("__builtin_unreachable()") == std::string::npos,
+              Code == 0x800 || Code == 0xf000)
+        << C;
+    EXPECT_EQ(C.find("/* brk"), std::string::npos) << C;
+  }
+  std::string C = highC(Arch::ARM, Intrinsic::ArmBkpt, 0x1, 2);
   EXPECT_NE(C.find("__asm__ volatile(\"bkpt #0x1\" ::: \"memory\")"),
             std::string::npos)
       << C;
@@ -695,6 +699,7 @@ TEST(MachineInstructionText, TrapsEndTheFlowWithTheirCode) {
   EXPECT_TRUE(Terminates(Intrinsic::Brk, 0x1));
   EXPECT_TRUE(Terminates(Intrinsic::Brk, 0x3E8));
   EXPECT_TRUE(Terminates(Intrinsic::Brk, 0xEFFF));
+  EXPECT_FALSE(Terminates(Intrinsic::Brk, 0x800));
   EXPECT_FALSE(Terminates(Intrinsic::Brk, 0xF000));
   EXPECT_TRUE(Terminates(Intrinsic::Brk, 0xF001));
   EXPECT_TRUE(Terminates(Intrinsic::Udf_A64, 0x0));
@@ -702,8 +707,10 @@ TEST(MachineInstructionText, TrapsEndTheFlowWithTheirCode) {
   EXPECT_FALSE(Terminates(Intrinsic::ArmBkpt, 0x1));
   EXPECT_FALSE(Terminates(Intrinsic::ArmHlt, 0x1));
   EXPECT_TRUE(isTerminatingHighCall(intrinsicCall(
-      Intrinsic::Ud0, {HighExpr::makeConst(3, 4), HighExpr::makeConst(0xc0ff0f, 8),
-                       HighExpr::makeConst(0, 8)}, NdType::makeVoid())));
+      Intrinsic::Ud0,
+      {HighExpr::makeConst(3, 4), HighExpr::makeConst(0xc0ff0f, 8),
+       HighExpr::makeConst(0, 8)},
+      NdType::makeVoid())));
   // Without its code, as before.
   EXPECT_TRUE(isTerminatingHighCall(
       intrinsicCall(Intrinsic::Brk, {}, NdType::makeVoid())));
@@ -974,7 +981,8 @@ entry:
 !1 = !{!"dmb ishld"}
 )",
                               Arch::AArch64);
-  EXPECT_NE(C.find("__builtin_trap(); /* brk #0x3E8 */"), std::string::npos)
+  EXPECT_NE(C.find("__asm__ volatile(\"brk #0x3E8\" ::: \"memory\");"),
+            std::string::npos)
       << C;
   // The fence orders at least what the barrier did; the barrier is beside.
   EXPECT_NE(C.find("; /* dmb ishld */"), std::string::npos) << C;
@@ -986,6 +994,38 @@ entry:
   EXPECT_NE(C.find("__asm__ volatile(\"hlt #1\" ::: \"memory\");"),
             std::string::npos)
       << C;
+}
+
+TEST(MachineInstructionText, LLVMCExecutesTypedAndLegacyBreakPayloads) {
+  const auto C = llvmC(R"(
+declare void @llvm.aarch64.break(i32 immarg)
+declare void @llvm.debugtrap()
+define void @fatal() {
+  call void @llvm.aarch64.break(i32 65535)
+  unreachable
+}
+define i32 @resumes() {
+  call void @llvm.debugtrap(), !neverd.instruction !0
+  ret i32 7
+}
+!0 = !{!"brk #0x800"}
+)",
+                       Arch::AArch64);
+  EXPECT_NE(C.find("__asm__ volatile(\"brk #0xFFFF\" ::: \"memory\");"),
+            std::string::npos)
+      << C;
+  EXPECT_NE(C.find("__asm__ volatile(\"brk #0x800\" ::: \"memory\");"),
+            std::string::npos)
+      << C;
+  EXPECT_NE(C.find("return 7;"), std::string::npos) << C;
+  EXPECT_EQ(C.find("/* brk"), std::string::npos) << C;
+  bool Includes = false;
+  EXPECT_THROW(renderIntrinsicCall(Intrinsic::Brk, Arch::AArch64, {"65536"}, 0,
+                                   Includes),
+               std::invalid_argument);
+  EXPECT_THROW(renderIntrinsicCall(Intrinsic::Brk, Arch::AArch64, {"input"}, 0,
+                                   Includes),
+               std::invalid_argument);
 }
 
 TEST(MachineInstructionText, LLVMCPrintsSystemInstructions) {

@@ -22,6 +22,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <cstring>
+#include <tuple>
 
 namespace neverd {
 namespace {
@@ -33,6 +34,66 @@ llvm::Expected<BinaryImage> load(const std::string &Bytes, bool Restricted) {
   if (Restricted)
     Loader.restrictFunctions({0x401000});
   return Loader.loadBuffer(llvm::MemoryBufferRef(Bytes, "header-fixture.exe"));
+}
+
+TEST(PEHeaderMapping, ExportNameIndexKeepsSparseOrdinalsAndAliasOrder) {
+  for (const auto [Is64, Machine] :
+       {std::pair{false, uint16_t(IMAGE_FILE_MACHINE_I386)},
+        {true, uint16_t(IMAGE_FILE_MACHINE_AMD64)},
+        {false, uint16_t(IMAGE_FILE_MACHINE_ARMNT)},
+        {true, uint16_t(IMAGE_FILE_MACHINE_ARM64)}}) {
+    SCOPED_TRACE(Machine);
+    auto Bytes = test::peHeaderImage(Is64, Machine);
+    constexpr uint32_t TableFile = 0x400, TableRVA = 0x2000;
+    Bytes.resize(TableFile + 0x200, '\0');
+    auto *Data = reinterpret_cast<uint8_t *>(Bytes.data());
+    auto PE = locatePEHeaders(Data, Bytes.size());
+    auto *Sections = reinterpret_cast<coff_section *>(PE.SectionTable);
+    PE.FileHeader->NumberOfSections = 2;
+    auto &Section = Sections[1];
+    std::memcpy(Section.Name, ".rdata", 6);
+    Section.VirtualAddress = TableRVA;
+    Section.VirtualSize = 0x200;
+    Section.PointerToRawData = TableFile;
+    Section.SizeOfRawData = 0x200;
+    Section.Characteristics =
+        IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
+    setPESizeOfImage(PE, 0x3000);
+    setPEDataDirectory(PE, EXPORT_TABLE, TableRVA, 0x100);
+
+    auto *Raw = Data + TableFile;
+    auto &Table = *reinterpret_cast<export_directory_table_entry *>(Raw);
+    Table.NameRVA = TableRVA + 0x70;
+    Table.OrdinalBase = 29;
+    Table.AddressTableEntries = 4;
+    Table.NumberOfNamePointers = 3;
+    Table.ExportAddressTableRVA = TableRVA + 0x30;
+    Table.NamePointerRVA = TableRVA + 0x40;
+    Table.OrdinalTableRVA = TableRVA + 0x50;
+    for (unsigned I = 0; I != 4; ++I)
+      writeLE<uint32_t>(Raw + 0x30 + I * 4, 0x1000);
+    for (const auto [I, Slot, Name] :
+         {std::tuple{0u, 2u, llvm::StringRef("alpha")},
+          std::tuple{1u, 2u, llvm::StringRef("beta")},
+          std::tuple{2u, 0u, llvm::StringRef("gamma")}}) {
+      writeLE<uint32_t>(Raw + 0x40 + I * 4, TableRVA + 0x80 + I * 8);
+      writeLE<uint16_t>(Raw + 0x50 + I * 2, Slot);
+      std::memcpy(Raw + 0x80 + I * 8, Name.data(), Name.size());
+    }
+    std::memcpy(Raw + 0x70, "fixture.dll", 11);
+
+    auto Image = load(Bytes, false);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    ASSERT_EQ(Image->Exports.size(), 4u);
+    EXPECT_EQ(Image->Exports[0].Name, "gamma");
+    EXPECT_EQ(Image->Exports[1].Name, "");
+    EXPECT_EQ(Image->Exports[2].Name, "alpha");
+    EXPECT_EQ(Image->Exports[3].Name, "");
+    for (unsigned I = 0; I != 4; ++I) {
+      EXPECT_EQ(Image->Exports[I].Ordinal, 29u + I);
+      EXPECT_EQ(Image->Exports[I].Addr, getPEImageBase(PE) + 0x1000);
+    }
+  }
 }
 
 // Three HIGHLOW fields in the same executable section: code naming a literal,

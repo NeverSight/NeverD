@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 0dfffda07016e60679399dee76088aa8fe5a9a8e0162ab9d869ea20253bc9ec1 -->
+<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
 
 <div align="center" dir="rtl">
 
@@ -65,7 +65,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 | الهدف | النطاق | الدليل |
 |-------|--------|--------|
 | **MIPS** ELF | التفكيك واستعادة CFG ومخرجات C وLLVM. تُعاد ترجمة الدوال المقبولة إلى ELF قابل لإعادة التموضع، ويعيد `neverd patch --relink` بناء الملفات التنفيذية ذات العنوان الثابت وملفات PIE والمكتبات المشتركة. | [MIPS](mips.md) |
-| **RISC-V** ELF | تجريبي. RV32 (ILP32 وILP32D) وRV64 (LP64 وLP64D) صغيرتا النهاية، مع امتدادات M وA وC وميزات مختارة هي Zba وZbb وZbs وZbkb وZcb وZicond وZicntr وZihpm وZicsr. | [RISC-V وPowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF, UEFI PE | تجريبي. يدعم ELF كلاً من RV32 (ILP32 وILP32D) وRV64 (LP64 وLP64D) بترتيب بايتات صغير النهاية، مع امتدادات M وA وC وميزات مختارة هي Zba وZbb وZbs وZbkb وZcb وZicond وZicntr وZihpm وZicsr. تستخدم صور EFI المرتبطة لنمطي RV32 وRV64 واجهة ABI للأعداد الصحيحة مع امتدادات M وA وC وZicsr. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والتعليمات ذات البادئة في POWER10، وجزء من VMX. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **EVM** | كل رموز العمليات (opcodes) المخصصة وعددها 150 حتى Fusaka → LLVM `i256` وC23 `_BitInt(256)` وSolidity. | [EVM](evm.md) |
 | **Solana SBF** | برامج ELF بالإصدارات v0–v4 → LLVM وC11 المحمول وRust الآمن. | [Solana SBF](sbf.md) |
@@ -176,6 +176,8 @@ cmake --build build --target check-neverd
 ## بيئة العمل المكتبية
 
 تتبع [بيئة العمل المكتبية](gui.md) الاختيارية تخطيط أدوات التفكيك التفاعلية الكلاسيكية واختصاراتها، مع عروض التفكيك والمخطط والشيفرة الزائفة وIR وhex والقوائم، وسمة بأسلوب Visual Studio Code، و11 لغة للواجهة، وقواعد بيانات المشاريع `.nddb`. يعمل التحليل في عملية عامل (worker) منفصلة لا تعتمد على Qt، فتظل عمليات البناء المقتصرة على CLI مستقلة عنها. ويسرد [سجل التحقق](gui-qualification.md) مسارات العمل المدعومة والتحقق من المنصات المطلوب قبل الإصدار.
+
+![بيئة العمل المكتبية في NeverD بالسمة الداكنة: قائمة الدوال وتفكيك AArch64 والشيفرة الزائفة ونافذة المخرجات](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

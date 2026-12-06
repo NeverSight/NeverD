@@ -711,8 +711,11 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
   // legal under the i32 ABI but diverging from the original's zero-extended X0.
   // Widen to the GPR width so the return is explicitly zero-extended.  (x86-64
   // needs no such fix: its 32-bit writes auto-zero the upper EAX→RAX bits.)
+  // A source projection with a bound declaration exposes its declared width.
   if (TargetArch == Arch::AArch64 && RetType->isIntegerTy() &&
-      RetType->getIntegerBitWidth() < 64)
+      RetType->getIntegerBitWidth() < 64 &&
+      !(PreserveUnknownSourceValues && Func.SourceParametersBound &&
+        Func.SourceTypeHint))
     RetType = llvm::Type::getInt64Ty(*Ctx);
 
   auto ParamIRType = [&](uint16_t Size) -> llvm::Type * {
@@ -1734,6 +1737,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
       continue;
     llvm::Function *LLVMFunc = declareFunc(Func);
     for (const MedBlock &Block : Func.Blocks) {
+      // The interior of a naked register-file restore is a single asm body.
+      if (Func.AArch64SVEContextRestore && Block.Id != Func.Blocks.front().Id)
+        continue;
       auto *BB = llvm::BasicBlock::Create(
           *Ctx, "bb_" + std::to_string(Block.Id), LLVMFunc);
       PreparedFuncBlocks[{Func.Entry, Block.Id}] = BB;

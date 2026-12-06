@@ -67,6 +67,8 @@
 #include <QBackingStore>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QColorSpace>
+#include <QColorTransform>
 #include <QComboBox>
 #include <QCompleter>
 #include <QContextMenuEvent>
@@ -2893,12 +2895,13 @@ private slots:
         QVERIFY(activateTestWindow(palette));
         QTRY_COMPARE(QGuiApplication::focusWindow(), palette->windowHandle());
       }
-      auto *input = palette->findChild<QLineEdit *>();
+      QPointer<QLineEdit> input = palette->findChild<QLineEdit *>();
       QVERIFY(input);
-      QTRY_VERIFY(input->hasFocus());
+      QTRY_VERIFY(input && input->hasFocus());
       QVERIFY(QGuiApplication::focusWindow());
       QTest::keyClick(QGuiApplication::focusWindow(), 'a');
-      QTRY_COMPARE(input->text(), QStringLiteral("a"));
+      QTRY_VERIFY2(input && input->text() == QStringLiteral("a"),
+                   "The command palette must stay open and receive the key");
       input->setText(bench.action(ActionId::JumpAnywhere)->text().remove('&'));
       QSignalSpy operand(bench.action(ActionId::JumpOperand),
                          &QAction::triggered);
@@ -2917,6 +2920,50 @@ private slots:
         QVERIFY(!visibleDialog("jumpDialog"));
       }
     }
+  }
+
+  void commandPaletteSelectionIsLocal_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("dark") << true;
+    QTest::newRow("light") << false;
+  }
+
+  void commandPaletteSelectionIsLocal() {
+    QFETCH(bool, dark);
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    theme.apply();
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "command-palette.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.action(ActionId::OptionsPalette)->trigger();
+    QPointer<QDialog> dialog = visibleDialog("commandPalette");
+    QVERIFY(dialog);
+    auto *commands = dialog->findChild<QListWidget *>();
+    QVERIFY(commands && commands->currentIndex().isValid());
+    const auto row = commands->visualRect(commands->currentIndex());
+    const auto image = commands->viewport()->grab().toImage();
+    const QPoint point(row.left() + 3 * row.width() / 4, row.center().y());
+    QColor fill = image.pixelColor(point * image.devicePixelRatio());
+#ifdef Q_OS_MACOS
+    const auto space = dialog->windowHandle()->format().colorSpace();
+    if (space.isValid())
+      fill = space.transformationToColorSpace(QColorSpace::SRgb).map(fill);
+#endif
+    // Reversing an 8-bit display conversion can round a channel by one.
+    QVERIFY2(std::abs(fill.red() - 48) <= 1 &&
+                 std::abs(fill.green() - 126) <= 1 &&
+                 std::abs(fill.blue() - 159) <= 1,
+             qPrintable(fill.name()));
+    QCOMPARE(qApp->palette().color(QPalette::Highlight),
+             QColor(dark ? "#04395E" : "#0060C0"));
+    QCOMPARE(theme.chrome("QuickStartSelection"),
+             QColor(dark ? "#2A4461" : "#E6EEF5"));
+    dialog->reject();
   }
 
   void commandPaletteDropsFromTheCommandCenter() {
@@ -5361,6 +5408,124 @@ private slots:
     QCOMPARE(view->text()->representation(), QStringLiteral("low"));
   }
 
+#ifdef TEST_REAL_WORKER
+  void fastOnUnmarkedArmMachO() {
+    QTemporaryDir directory;
+    const auto path = directory.filePath(QStringLiteral("add7.o"));
+    const auto assembler = QString::fromLocal8Bit(TEST_FAST_LLVM_MC);
+    if (!QFileInfo::exists(assembler))
+      QSKIP("llvm-mc is required to assemble the AArch32 Mach-O fixture");
+    QProcess mc;
+    mc.start(assembler,
+             {QStringLiteral("-triple=armv7-apple-ios"),
+              QStringLiteral("-filetype=obj"), QStringLiteral("-o"), path});
+    QVERIFY(mc.waitForStarted());
+    mc.write(".text\n.arm\n.globl _add7\n_add7:\n add r0, r0, #7\n bx lr\n");
+    mc.closeWriteChannel();
+    QVERIFY(mc.waitForFinished());
+    QVERIFY2(mc.exitCode() == 0, mc.readAllStandardError().constData());
+
+    LoadFileDialog dialog(path, QJsonArray{QJsonObject {
+                            {"loader", "macho"},
+                            {"processor", "arm"},
+                            { "loadable",
+                              true }
+                          }});
+    auto *modes =
+        dialog.findChild<QLineEdit *>(QStringLiteral("armFunctionModes"));
+    auto *ok = dialog.findChild<QPushButton *>(QStringLiteral("ok"));
+    QVERIFY(modes && !modes->isHidden() && ok);
+    modes->setText(QStringLiteral("0:arm,0x0:thumb"));
+    QVERIFY(!ok->isEnabled());
+    modes->setText(QStringLiteral("0:arm"));
+    QVERIFY(ok->isEnabled());
+
+    SourceDefaults::instance().setFast(false);
+    const QScopeGuard full([] { SourceDefaults::instance().setFast(false); });
+    Workbench bench(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    bench.window->setAsksForDebugInfo(false);
+    bench.session.open(path, dialog.options());
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QCOMPARE(bench.session.loadOptionsJson()
+                 .value("arm_function_modes")
+                 .toObject()
+                 .value("0x0")
+                 .toString(),
+             QStringLiteral("arm"));
+    bench.window->disassembly()->navigate(0);
+    QTRY_COMPARE_WITH_TIMEOUT(bench.window->disassembly()->currentFunction(),
+                              std::optional<Address>(0), OpenTimeoutMs);
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(bench.codeView(QStringLiteral("source")),
+                             OpenTimeoutMs);
+    auto *view = bench.codeView(QStringLiteral("source"));
+    auto *fast = view->findChild<QToolButton *>(QStringLiteral("codeFastMode"));
+    QVERIFY(fast);
+    QTest::mouseClick(fast, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(view->text()->complete() &&
+                                 view->text()->representation() ==
+                                     QLatin1String("fast"),
+                             OpenTimeoutMs);
+    QVERIFY2(view->text()->allText().contains(QStringLiteral("+ 7")),
+             qPrintable(view->text()->allText()));
+    QCOMPARE(view->text()->function(), std::optional<Address>(0));
+  }
+
+  void fastToggleOnLinkedArm64_data() {
+    QTest::addColumn<QString>("fixture");
+    QTest::addColumn<quint64>("function");
+    QTest::newRow("ELF") << QStringLiteral(
+                                "neverc-linux/arm64/original-callback.elf")
+                         << quint64(0x40092c);
+    QTest::newRow("Mach-O")
+        << QStringLiteral(
+               "additional-processes/originals/macos-arm64-abi.macho")
+        << quint64(0x100001328);
+    QTest::newRow("PE")
+        << QStringLiteral(
+               "additional-processes/originals/windows-arm64-original-eh.exe")
+        << quint64(0x140001044);
+  }
+
+  void fastToggleOnLinkedArm64() {
+    QFETCH(QString, fixture);
+    QFETCH(quint64, function);
+    SourceDefaults::instance().setFast(false);
+    const QScopeGuard full([] { SourceDefaults::instance().setFast(false); });
+    Workbench bench(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    bench.window->setAsksForDebugInfo(false);
+    QTemporaryDir directory;
+    const auto path = directory.filePath(QFileInfo(fixture).fileName());
+    QVERIFY(QFile::copy(
+        QDir(QString::fromUtf8(TEST_SOURCE_PATCH_INPUTS)).filePath(fixture),
+        path));
+    bench.session.open(path);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.window->disassembly()->navigate(function);
+    QTRY_COMPARE(bench.window->disassembly()->currentFunction(),
+                 std::optional<Address>(function));
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    auto *view = bench.codeView(QStringLiteral("source"));
+    QVERIFY(view);
+    auto *fast = view->findChild<QToolButton *>(QStringLiteral("codeFastMode"));
+    QVERIFY(fast);
+    QTest::mouseClick(fast, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(view->text()->complete() &&
+                                 view->text()->representation() ==
+                                     QLatin1String("fast"),
+                             OpenTimeoutMs);
+    QVERIFY2(view->text()->allText().contains(QStringLiteral("+ 1")),
+             qPrintable(view->text()->allText()));
+    QVERIFY(fast->isEnabled() && fast->isChecked());
+    QTest::mouseClick(fast, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(view->text()->complete() &&
+                                 view->text()->representation() ==
+                                     QLatin1String("source"),
+                             OpenTimeoutMs);
+    QCOMPARE(view->text()->function(), std::optional<Address>(function));
+  }
+#endif
+
   void optionsSayWhetherEachStartIsFast() {
     // Each start begins as Options > General says, with the full
     // decompilation unless it says otherwise; a window's toggle changes the
@@ -5500,8 +5665,15 @@ private slots:
           view->findChild<QToolButton *>(QStringLiteral("codeFastMode"));
       QVERIFY(fast);
       QTRY_VERIFY(!fast->isEnabled());
+      QVERIFY(!fast->isChecked());
+      QVERIFY(SourceDefaults::instance().fast());
       QVERIFY(fast->toolTip().contains(
           QStringLiteral("fast decompile reads x86-64 code only")));
+      const auto labels = view->findChildren<QLabel *>();
+      QVERIFY(std::any_of(labels.cbegin(), labels.cend(),
+                          [fast](const QLabel *label) {
+                            return label->text().contains(fast->toolTip());
+                          }));
       QCOMPARE(view->shownRepresentation(), QStringLiteral("source"));
     }
   }
@@ -18899,12 +19071,21 @@ private slots:
     bench.window->openFile(input);
     QTRY_VERIFY_WITH_TIMEOUT(
         bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    const auto chooser = [&]() -> ChooserView * {
+      for (auto *view : bench.window->findChildren<ChooserView *>())
+        if (view->model().kind() == ChooserKind(kind))
+          return view;
+      return nullptr;
+    };
+    if (ChooserKind(kind) == ChooserKind::Imports ||
+        ChooserKind(kind) == ChooserKind::Exports) {
+      auto *hidden = chooser();
+      QVERIFY(hidden);
+      QCOMPARE(hidden->model().total(), 0);
+    }
     QVERIFY(bench.action(ActionId(action))->isEnabled());
     bench.action(ActionId(action))->trigger();
-    ChooserView *list = nullptr;
-    for (auto *candidate : bench.window->findChildren<ChooserView *>())
-      if (candidate->model().kind() == ChooserKind(kind))
-        list = candidate;
+    auto *list = chooser();
     QVERIFY(list);
     QTRY_VERIFY_WITH_TIMEOUT(list->model().total() > 0 &&
                                  list->model().addressAt(0).has_value(),

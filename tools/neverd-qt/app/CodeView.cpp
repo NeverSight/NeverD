@@ -685,6 +685,8 @@ void CodeText::cancel(bool finishRunning) {
   // Cancelling hidden-pane work leaves the displayed document and its exact
   // instruction selection intact. A replacement document clears it below.
   statusNote_.clear();
+  if (boundedFastRead_)
+    session_.queries().unsubscribe(std::exchange(boundedFastRead_, 0));
   session_.cancelAnalysisReads(this, finishRunning);
   if (loading_) {
     sourceOptions_ = renderedOptions_;
@@ -1035,7 +1037,7 @@ void CodeText::makeReadyFor(Address address, const QString &name, int most) {
 }
 
 void CodeText::request(int offset, quint64 serial, bool refresh,
-                       bool allowWholeSource) {
+                       bool allowWholeSource, bool tryBoundedFast) {
   if (!function_)
     return;
   QJsonObject payload{{"address", hexAddress(*function_)},
@@ -1052,23 +1054,37 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
         ::neverd::limits::gui::kCodeViewWholeSourceLines;
   if (refresh)
     payload["refresh"] = true;
-  session_.read(
+  const bool boundedFast = tryBoundedFast && !refresh &&
+                           representation_ == CodeView::fastRepresentation() &&
+                           session_.reportsBoundedFastView();
+  if (boundedFast)
+    payload["bounded_fast"] = true;
+  const auto read = session_.read(
       QStringLiteral("decompile"), payload, this,
-      [this, offset, serial](const QJsonObject &payload) {
+      [this, offset, serial, boundedFast](const QJsonObject &payload) {
         if (serial != serial_)
           return;
+        if (boundedFast)
+          boundedFastRead_ = 0;
         if (const auto next = takePage(payload, offset))
-          request(*next, serial);
+          request(*next, serial, false, true, boundedFast);
       },
-      [this, offset, serial, refresh, wholeSource](const QString &code,
-                                                   const QString &message) {
+      [this, offset, serial, refresh, wholeSource,
+       boundedFast](const QString &code, const QString &message) {
         if (serial != serial_)
           return;
+        if (boundedFast) {
+          boundedFastRead_ = 0;
+          if (code == QLatin1String("needs_full_fast_analysis")) {
+            request(offset, serial, refresh, wholeSource, false);
+            return;
+          }
+        }
         if (code == QLatin1String("budget_exceeded") &&
             (wholeSource ||
              pageLines_ > ::neverd::limits::gui::kCodeViewPageLines)) {
           pageLines_ = ::neverd::limits::gui::kCodeViewPageLines;
-          request(offset, serial, refresh, false);
+          request(offset, serial, refresh, false, boundedFast);
           return;
         }
         // Fast pseudocode that cannot be had gives way to another view of
@@ -1124,7 +1140,11 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
         updateRange();
         updateView();
         emit statusChanged();
-      });
+      },
+      boundedFast ? QueryService::QuerySpec::Visible
+                  : QueryService::QuerySpec::Normal);
+  if (boundedFast)
+    boundedFastRead_ = read;
 }
 
 std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
@@ -3855,7 +3875,6 @@ CodeView::CodeView(Session &session, const QString &representation,
   fast_->setIcon(icon(QStringLiteral("source_fast")));
   fast_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   fast_->setText(tr("Fast"));
-  fast_->setChecked(SourceDefaults::instance().fast());
   bar->addWidget(fast_);
   fold_->setCheckable(true);
   fold_->setAutoRaise(true);
@@ -3915,8 +3934,6 @@ CodeView::CodeView(Session &session, const QString &representation,
           [](bool on) { SourceDefaults::instance().setFast(on); });
   connect(&SourceDefaults::instance(), &SourceDefaults::fastChanged, this,
           [this] {
-            const QSignalBlocker blocker(fast_);
-            fast_->setChecked(SourceDefaults::instance().fast());
             fastLeftOut_.reset();
             fastNote_.clear();
             if (offersFast(this->representation()))
@@ -4184,6 +4201,10 @@ QString CodeView::representation() const {
 void CodeView::updateStatus() {
   fast_->setVisible(offersFast(representation()));
   fast_->setEnabled(fastReads_);
+  {
+    const QSignalBlocker blocker(fast_);
+    fast_->setChecked(fastReads_ && SourceDefaults::instance().fast());
+  }
   fast_->setToolTip(
       fastReads_
           ? tr("Fast pseudocode for reading, ready for every function at "
@@ -4192,10 +4213,13 @@ void CodeView::updateStatus() {
           : tr("Fast pseudocode does not read this program: %1")
                 .arg(fastRefusal_));
   const QString status = text_->status();
-  status_->setText(fastNote_.isEmpty() ? status
-                   : status.isEmpty()
-                       ? fastNote_
-                       : fastNote_ + QStringLiteral(" · ") + status);
+  const QString note = !fastReads_ && offersFast(representation()) &&
+                               SourceDefaults::instance().fast()
+                           ? fast_->toolTip()
+                           : fastNote_;
+  status_->setText(note.isEmpty()     ? status
+                   : status.isEmpty() ? note
+                                      : note + QStringLiteral(" · ") + status);
   // The transformations work on the full decompilation.
   optimize_->setVisible(isSource(shownRepresentation()));
   optimize_->setEnabled(text_->function().has_value());

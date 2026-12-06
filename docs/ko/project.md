@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0dfffda07016e60679399dee76088aa8fe5a9a8e0162ab9d869ea20253bc9ec1 -->
+<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
 
 <div align="center">
 
@@ -65,7 +65,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 | 타깃 | 범위 | 가이드 |
 |------|------|--------|
 | **MIPS** ELF | 디스어셈블, CFG 복원, C 및 LLVM 출력을 지원합니다. 허용 기준을 통과한 함수는 재배치 가능 ELF로 다시 컴파일되며, `neverd patch --relink` 명령으로 고정 주소 실행 파일, PIE, 공유 라이브러리를 다시 빌드할 수 있습니다. | [MIPS](mips.md) |
-| **RISC-V** ELF | 실험적. 리틀 엔디언 RV32(ILP32, ILP32D)와 RV64(LP64, LP64D)를 지원하며, M, A, C 확장과 Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm, Zicsr 기능 중 일부를 다룹니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF, UEFI PE | 실험적. ELF는 리틀 엔디언 RV32(ILP32, ILP32D)와 RV64(LP64, LP64D)를 지원하며, M, A, C 확장과 Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm, Zicsr 기능 중 일부를 다룹니다. 링크된 RV32 및 RV64 EFI 이미지는 정수 ABI와 M, A, C, Zicsr 확장을 사용합니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | 실험적. PPC32 System V와 PPC64 ELFv1 / ELFv2를 빅 엔디언과 리틀 엔디언 모두 지원합니다. 스칼라 정수 하위 집합, POWER10 접두 명령어, VMX 일부를 다룹니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
 | **EVM** | Fusaka까지 할당된 150개 옵코드 전체 → LLVM `i256`, C23 `_BitInt(256)`, Solidity. | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 프로그램 → LLVM, 이식 가능한 C11, 안전한 Rust. | [Solana SBF](sbf.md) |
@@ -176,6 +176,8 @@ cmake --build build --target check-neverd
 ## 데스크톱 워크벤치
 
 선택 사항인 [데스크톱 워크벤치](gui.md)는 고전적인 대화형 디스어셈블러의 레이아웃과 단축키를 따르며, 디스어셈블리·그래프·의사 코드·IR·16진수·목록 뷰, Visual Studio Code 스타일 테마, 11개 UI 언어, `.nddb` 프로젝트 데이터베이스를 제공합니다. 분석은 Qt에 의존하지 않는 별도의 워커 프로세스에서 실행되므로, CLI만 빌드할 때는 Qt가 필요하지 않습니다. [검증 기록](gui-qualification.md)에는 지원되는 워크플로와 릴리스 전에 필요한 플랫폼 검증이 정리되어 있습니다.
+
+![NeverD 데스크톱 워크벤치(다크 테마): 함수 목록, AArch64 디스어셈블리, 의사 코드, 출력 창](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

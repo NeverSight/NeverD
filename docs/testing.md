@@ -2760,6 +2760,30 @@ budgets, scalable ABI escape, opaque calls and unmodelled V/Z overlap through
 both Med-to-High and masked/unmasked LLVM emission. Run the existing
 `AArch64_SVEState`, `AArch64_SVEStore`, `AArch64_SVELength` and ordinary NEON/FP
 cases in `NeverDLiftTests` after changing these shared boundaries.
+`PhysicalPredicateAndUpperVectorClearsReachBothCSources` lifts a register
+clear sequence, compiles both C outputs at O0 and O2, and checks the register
+fields in the generated objects. Its negative case changes the WRFFR source
+to a predicate the sequence did not clear.
+`CompleteRegisterFileRestoreRoundTripsBothCSources` compares the entire
+recompiled text section against the original instructions, including a
+conditional system-register update and a pre-indexed Q-register pair load.
+A missing pair and a branch into the sequence retain the admission error.
+The full upper-vector reset also round-trips its entry instruction and return
+through native LLVM and both C outputs.
+`FixedAndScalableBankTransfersKeepTheirPhysicalRegisters` compares native
+LLVM and both recompiled C bodies to the complete Q/Z save and restore
+instructions. Its counterexamples change one transfer direction, enter the
+middle of the bank, or add a relocation. The standalone transfer case also
+checks ARM STR and the physical P/Z clobbers in LLVM-to-C.
+Partial Q/Z loads, predicate stores and conditional transfers also compare
+the complete native and recompiled bodies. Predicate-count controls cover
+local PTRUE/PFALSE producers, control-flow joins, vector lane updates and
+saturating scalar adjustments with tied W and X operands. A separate encoding
+test distinguishes SME2 predicate counters from ordinary SVE predicates.
+The SME clobber case recompiles a NOP carrying ZA, ZT0 and PN register effects.
+`AArch64_SVELength.BothCSourcesUseActiveAndStreamingLengths` exercises signed
+length multiples, predicate offsets and patterned counts with different
+active and streaming lengths across the full architectural range.
 `AArch64SVECPA` covers all six checked-pointer vector forms with independent
 raw words, high/aliased Z registers, merging P0/P7 operands and distinct
 multiply input roles through both decoders. LLVM verification and O2 retain
@@ -10937,8 +10961,9 @@ owned runs, and x86 trap/NOP padding before a distinct entry. Live-return fixtur
 place the return value before each resumable breakpoint, so a synthetic
 RAX/R0/X0 definition cannot hide behind a later overwrite. Both C routes run
 with and without optimization, retaining each repeated break and the returned
-constant. AArch64 `brk #0xF000` participates in the detailed/light decode,
-function-boundary and source tests; fatal BRK codes remain negative controls.
+constant. The AArch64 cases include debugger BRK #0xF000 and Linux BUG/WARN
+BRK #0x800 in detailed/light decode, function boundaries and both C routes.
+Fatal BRK codes serve as negative controls.
 `ResumableTrapIdentity` distinguishes INT1 from INT3 across both C routes,
 x86/x64 and normalized COFF/ELF/Mach-O images. On Linux x64, emitted C at O0/O2
 runs against independent raw bytes, checking return values, exception vectors,
@@ -10966,6 +10991,12 @@ Live and indexed symbol queries distinguish padding guesses from confirmed
 names, independent aliases, code ranges and discovered call targets. Full and
 selected pipeline runs absorb a guessed entry actually reached after repeated
 breaks; a reached cold block can continue beyond its primary range.
+`NeverDMachineInstructionTextTests` checks executable AArch64 BRK immediates
+in both C routes and in older annotated LLVM traps. The boundary suite also
+checks that LLVM optimization retains distinct fatal BRK payloads on divergent
+paths. `AArch64SystemCallSetup` places register arguments before a WARN or
+debugger breakpoint and checks the later call, including its stack boundary.
+
 `NeverDNoReturnTests` checks that only fatal BRK codes propagate no-return to
 callers. `NeverDMachineInstructionTextTests` preserves raw UDF/HLT inline
 assembly without replacing its continuation with a non-returning C builtin.
@@ -16092,6 +16123,13 @@ Legacy cancellation tests retain the API continuation across cancellation, neste
 
 ## Fast decompile checks
 
+`NeverDGuiController` clicks Fast on linked ARM64 ELF, Mach-O and PE
+fixtures using the real worker. It checks the resulting arithmetic and
+switches back to the full pseudocode at the same function.
+For a named ARM64 PE export, the FAST CLI can preselect the entry from the
+original export table. `NeverDPEProgramExportsTests` covers exact spellings,
+aliases, non-code targets and malformed tables. Compare named and address
+exports on the same file when checking CLI load performance.
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and
 instructions are listed in the tests. On the x86-64 image it asserts the text

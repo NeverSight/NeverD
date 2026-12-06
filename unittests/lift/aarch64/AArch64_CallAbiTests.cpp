@@ -367,7 +367,9 @@ TEST_F(AArch64_CallAbi, InternalNoReturnCallTerminatesFailingEdge) {
   size_t Call = Caller.find("@neverd_fail()");
   ASSERT_NE(Call, std::string::npos) << Caller;
   EXPECT_NE(Caller.find("unreachable", Call), std::string::npos) << Caller;
-  EXPECT_NE(Callee.find("call void @llvm.trap()"), std::string::npos) << Callee;
+  EXPECT_NE(Callee.find("call void @llvm.aarch64.break(i32 1)"),
+            std::string::npos)
+      << Callee;
   EXPECT_NE(Callee.find("unreachable"), std::string::npos) << Callee;
   EXPECT_EQ(Callee.find("ret i64"), std::string::npos) << Callee;
 }

@@ -39,6 +39,7 @@
 #include "neverd/backend/llvm/X86/X86SystemStateNative.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/AArch64/AArch64AuthenticatedCall.h"
+#include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/MedMutableSource.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 #include "neverd/loader/X86/X86GetPcThunk.h"
@@ -434,6 +435,19 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
 
   if (Func.ReturnsNoValue)
     llvm_value_provenance::markReturnsNoValue(*LLVMFunc);
+  if (Func.AArch64SVEContextRestore) {
+    LLVMFunc->addFnAttr(llvm::Attribute::Naked);
+    LLVMFunc->addFnAttr(llvm::Attribute::NoInline);
+    LLVMFunc->addFnAttr(AArch64SVEContextRestoreAttribute);
+    llvm::IRBuilder<> Builder(&LLVMFunc->getEntryBlock());
+    auto *Type = llvm::FunctionType::get(Builder.getVoidTy(), false);
+    Builder.CreateCall(llvm::InlineAsm::get(
+        Type, *Func.AArch64SVEContextRestore, "~{memory}", true));
+    Builder.CreateUnreachable();
+    if (SourceMap)
+      SourceMap->Functions[Func.Entry] = LLVMFunc;
+    return LLVMFunc;
+  }
   // PUSHF/POPF assembly writes below the compiler's stack pointer. A memory
   // clobber does not reserve that footprint: SysV spills must use a real frame.
   if (TargetArch == Arch::X86 || TargetArch == Arch::X64)

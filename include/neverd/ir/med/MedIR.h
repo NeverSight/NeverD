@@ -630,6 +630,8 @@ struct SEHFuncletRegisterValue {
 };
 
 struct MedFunc {
+  /// Physical Q/P/FFR restore with an architectural register-file result.
+  std::shared_ptr<const std::string> AArch64SVEContextRestore;
   /// Display observations of the original machine bytes; never rewrite facts.
   std::vector<SourceFrameBytes> FrameBytes;
   SourceImageByteObservations ImageBytes;

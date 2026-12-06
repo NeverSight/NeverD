@@ -35,22 +35,32 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   // the first cell of its slot; the floating registers are the low halves
   // of vector registers of sixteen bytes. The lifter writes the register
   // that is always zero as the number.
-  const unsigned Width = Model.Target->PointerSize;
+  const uint8_t Width = Model.Target->FullRegWidth;
+  const unsigned ABIWord = Model.Target->integerReturnWordBytes();
   const uint64_t IntegerEnd = mipsreg::AC0Pending + mipsreg::SlotBytes;
-  Model.Ranges.push_back({0, IntegerEnd, 0, static_cast<uint8_t>(Width)});
-  Model.Ranges.push_back({mipsreg::VectorBase, mipsreg::w(mipsreg::VectorCount),
-                          static_cast<uint32_t>(IntegerEnd / Width), 8});
+  // Wide-GPR o32 passes and returns words in the low halves of its argument
+  // and result registers, and preserves only the low halves of s0 through s7.
+  // Read a full-width operation on those registers across the two cells.
+  const uint64_t SplitEnd = ABIWord < Width ? mipsreg::r(24) : 0;
+  const uint32_t SplitCells = SplitEnd / ABIWord;
+  if (SplitEnd)
+    Model.Ranges.push_back({0, SplitEnd, 0, static_cast<uint8_t>(ABIWord)});
+  Model.Ranges.push_back({SplitEnd, IntegerEnd, SplitCells, Width});
+  const uint32_t IntegerCells = SplitCells + (IntegerEnd - SplitEnd) / Width;
+  Model.Ranges.push_back(
+      {mipsreg::VectorBase, mipsreg::w(mipsreg::VectorCount), IntegerCells, 8});
   // COP1's condition codes, which the lifter keeps inside its comparisons
   // and its reads of FCCR: the reader writes and reads them here.
   static_assert(mipsreg::w(mipsreg::VectorCount) <= MIPSConditionCodes,
                 "the condition codes follow the vector registers");
   const uint32_t FirstCode = static_cast<uint32_t>(
-      IntegerEnd / Width +
+      IntegerCells +
       (mipsreg::w(mipsreg::VectorCount) - mipsreg::VectorBase) / 8);
   Model.Ranges.push_back({MIPSConditionCodes,
                           MIPSConditionCodes + MIPSConditionCodeCount,
                           FirstCode, 1});
   Model.MatchJumpTable = matchMIPSJumpTable;
+  Model.ModeByAddress = Image.Mode == InstructionMode::MixedMIPS;
   // Release 6 code uses the 2008 NaN encoding, and so does code whose
   // image says so, which the kernel runs with FCSR's NAN2008 set.
   Model.ReadIntrinsic =
@@ -61,8 +71,8 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   Model.TouchesFloatingEnvironment = touchesMIPSFloatingEnvironment;
   // With registers of four bytes an argument of 64 bits is two of them
   // and starts at an even one, named or not.
-  Model.PadsArgumentPairs = Width == 4;
-  Model.PadsNamedArgumentPairs = Width == 4;
+  Model.PadsArgumentPairs = ABIWord == 4;
+  Model.PadsNamedArgumentPairs = ABIWord == 4;
   // A call under a condition is lifted as a jump over the call.
   Model.GuardsInstructions = true;
   // Every memory access traps on an address that is not aligned, and

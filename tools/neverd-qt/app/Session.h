@@ -46,6 +46,8 @@ struct LoadOptions {
   /// The platform whose conventions a binary file's code follows: "sysv",
   /// "windows" or "darwin"; empty reads it from the code.
   QString platform;
+  /// An empty map clears previously saved ARM/Thumb entry assertions.
+  std::optional<QJsonObject> armFunctionModes;
   /// A manually selected PDB, with its import mode and file stamp, or
   /// {"mode":"none"} for a PE the user opened without the PDB it names.
   QJsonObject pdb;
@@ -122,6 +124,9 @@ public:
   }
 
   bool connected() const { return connected_; }
+  bool reportsBoundedFastView() const {
+    return capabilities_.contains(QStringLiteral("bounded_fast_view"));
+  }
   bool reportsInstructionIR() const {
     return capabilities_.contains(QStringLiteral("instruction_ir"));
   }
@@ -181,6 +186,9 @@ public:
     return metadata_.value("architecture").toString();
   }
   QString format() const { return metadata_.value("format").toString(); }
+  QString formatDisplayName() const {
+    return metadata_.value("format_display").toString();
+  }
   /// The platform whose conventions a binary file's code follows, as the
   /// user reads it; empty for a file that names its own format.
   QString platformName() const;

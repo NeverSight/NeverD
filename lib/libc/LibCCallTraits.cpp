@@ -616,7 +616,16 @@ bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
 NoReturnTargetIndex::NoReturnTargetIndex(const BinaryImage &Img,
                                          NameResolver ResolveName,
                                          DeclaredNoReturn Declared)
-    : Image(&Img), SymbolsIndexed(Img.LoadOnlyFunctionEntries.empty()),
+    : NoReturnTargetIndex(QueryScope::LoadSelection, Img,
+                          std::move(ResolveName), std::move(Declared)) {}
+
+NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
+                                         const BinaryImage &Img,
+                                         NameResolver ResolveName,
+                                         DeclaredNoReturn Declared)
+    : Image(&Img), SymbolsIndexed(Img.LoadOnlyFunctionEntries.empty() ||
+                                  (Scope == QueryScope::AllFunctions &&
+                                   !ResolveName && !Declared)),
       ResolveName(std::move(ResolveName)), Declared(std::move(Declared)) {
   const auto NoReturn = [&](llvm::StringRef Name) {
     return isNoReturnFunction(Name) ||

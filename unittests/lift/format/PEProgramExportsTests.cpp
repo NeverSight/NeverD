@@ -7,6 +7,7 @@
 
 #include "neverd/loader/COFF/COFFLoader.h"
 #include "neverd/loader/COFF/PEProgramExports.h"
+#include "neverd/support/BranchEncoding.h"
 
 #include "llvm/Object/COFF.h"
 #include "llvm/Support/Endian.h"
@@ -109,6 +110,15 @@ protected:
     }
   }
   void SetUp() override { build<pe32plus_header>(PE32Header::PE32_PLUS); }
+  void setARM64ExportVA(uint64_t Base) {
+    put16(CoffOffset + offsetof(coff_file_header, Machine),
+          IMAGE_FILE_MACHINE_ARM64);
+    llvm::support::endian::write64le(File.data() + OptionalOffset +
+                                         offsetof(pe32plus_header, ImageBase),
+                                     Base);
+    put32(Sections + offsetof(coff_section, Characteristics),
+          IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE);
+  }
   void rejects() {
     auto R = readPEProgramExports(File);
     EXPECT_FALSE(bool(R));
@@ -149,6 +159,44 @@ TEST_F(PEProgramExportsTest, ForwardersInExecutableSectionsAreData) {
   EXPECT_TRUE(Image->isCodeAddress(Forward->Addr));
   EXPECT_FALSE(Image->isFunctionEntryCandidateAt(Forward->Addr));
   EXPECT_TRUE(Image->isFunctionEntryCandidateAt(Image->Base + CodeRVA));
+}
+
+TEST_F(PEProgramExportsTest, FindsExactExecutableARM64ExportVA) {
+  constexpr uint64_t Base = 0x180000000;
+  EXPECT_FALSE(findARM64PEExportVA(File, AliasName));
+  setARM64ExportVA(Base);
+  EXPECT_EQ(findARM64PEExportVA(File, AliasName), Base + CodeRVA);
+  EXPECT_FALSE(findARM64PEExportVA(File, "alias"));
+  // The loader chooses the first name attached to the address-table row.
+  EXPECT_FALSE(findARM64PEExportVA(File, CodeName));
+  EXPECT_FALSE(findARM64PEExportVA(File, HoleName));
+  EXPECT_FALSE(findARM64PEExportVA(File, DataName));
+  put32(Sections + sizeof(coff_section) +
+            offsetof(coff_section, Characteristics),
+        IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE);
+  EXPECT_FALSE(findARM64PEExportVA(File, ForwardName));
+}
+
+TEST_F(PEProgramExportsTest, DeclinesUnmappedUnalignedOrMalformedHints) {
+  constexpr uint64_t Base = 0x180000000;
+  setARM64ExportVA(Base);
+  const auto Original = File;
+  const auto Address = ExportOffset + AddressesOffset;
+  put32(Address, CodeRVA + 1);
+  EXPECT_FALSE(findARM64PEExportVA(File, AliasName));
+  put32(Address, DataRVA + branch::A64InstructionBytes);
+  EXPECT_FALSE(findARM64PEExportVA(File, AliasName));
+  put32(Address, ExportRVA + ExportSize);
+  EXPECT_FALSE(findARM64PEExportVA(File, AliasName));
+  File = Original;
+  put32(ExportOffset + PointersOffset + sizeof(uint32_t),
+        ExportRVA + NamesOffset);
+  EXPECT_FALSE(findARM64PEExportVA(File, AliasName));
+
+  File = Original;
+  PEExportLimits Limits;
+  Limits.Records = 1;
+  EXPECT_FALSE(findARM64PEExportVA(File, AliasName, Limits));
 }
 
 TEST_F(PEProgramExportsTest, DecodesPE32WithoutUsingPE32PlusOffsets) {
@@ -193,6 +241,34 @@ TEST_F(PEProgramExportsTest,
   auto Short = readPEProgramExports(File, Exact);
   EXPECT_FALSE(bool(Short));
   llvm::consumeError(Short.takeError());
+}
+TEST_F(PEProgramExportsTest, ExportNameCanSpanNonadjacentFileMappings) {
+  auto Normal = readPEProgramExports(File);
+  ASSERT_TRUE(bool(Normal)) << llvm::toString(Normal.takeError());
+
+  constexpr size_t Split = sizeof(ModuleName) / 2;
+  constexpr uint64_t NameRVA = HeaderBytes - Split;
+  const size_t RawOffset = File.size();
+  File.resize(RawOffset + SectionBytes);
+  put32(Sections + offsetof(coff_section, VirtualAddress), HeaderBytes);
+  put32(Sections + offsetof(coff_section, PointerToRawData), RawOffset);
+  std::memcpy(File.data() + NameRVA, ModuleName, Split);
+  text(RawOffset, llvm::StringRef(ModuleName).drop_front(Split));
+  exportField(offsetof(export_directory_table_entry, NameRVA), NameRVA);
+
+  PEExportLimits Limits{Normal->BytesRead, Normal->RecordsRead};
+  auto SplitName = readPEProgramExports(File, Limits);
+  ASSERT_TRUE(bool(SplitName)) << llvm::toString(SplitName.takeError());
+  EXPECT_EQ(SplitName->Module, ModuleName);
+  EXPECT_EQ(SplitName->BytesRead, Normal->BytesRead);
+  const auto Footprint =
+      std::find_if(SplitName->Metadata.begin(), SplitName->Metadata.end(),
+                   [&](const PEMetadataRange &R) { return R.RVA == NameRVA; });
+  ASSERT_NE(Footprint, SplitName->Metadata.end());
+  EXPECT_EQ(Footprint->Size, sizeof(ModuleName));
+
+  put32(Sections + offsetof(coff_section, VirtualAddress), HeaderBytes + 1);
+  rejects();
 }
 TEST_F(PEProgramExportsTest, RejectsEveryTruncatedHeaderAndSectionTable) {
   const auto Original = File;

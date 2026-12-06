@@ -62,6 +62,7 @@
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
+#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/NativeVectorCall.h"
@@ -144,7 +145,7 @@ std::string retainCallSiteCType(const llvm::CallBase &Call,
   return "((" + Type.str() + "){" + Cast + "})";
 }
 
-/// ` /* brk #0x3E8 */` for a call or fence that carries the instruction it
+/// ` /* dmb ishld */` for a call or fence that carries the instruction it
 /// was lifted from, where its C leaves out that instruction's operand.
 std::string instructionComment(const llvm::Instruction &I) {
   const std::string Text = machine_instruction_text::get(I);
@@ -4970,6 +4971,40 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   if (IID == llvm::Intrinsic::lifetime_start ||
       IID == llvm::Intrinsic::lifetime_end)
     return true;
+  std::optional<uint64_t> BreakCode;
+  if (IID == llvm::Intrinsic::aarch64_break) {
+    const auto *Imm = llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(0));
+    if (Opts.TheArch != Arch::AArch64 || !Imm)
+      throw std::invalid_argument("AArch64 BRK requires an imm16");
+    BreakCode = Imm->getZExtValue();
+  } else if (Opts.TheArch == Arch::AArch64 &&
+             (IID == llvm::Intrinsic::trap ||
+              IID == llvm::Intrinsic::debugtrap)) {
+    // Older lifted IR carried the payload only on a generic trap. Parse the
+    // immediate before using it in assembly. Synthetic failure sites keep
+    // their own reason and address.
+    const std::string Text = machine_instruction_text::get(Call);
+    llvm::StringRef Operand(Text);
+    if (Operand.consume_front("brk #") &&
+        !llvm_control_flow_failure::get(Call)) {
+      uint16_t Code;
+      if (Operand.getAsInteger(0, Code))
+        throw std::invalid_argument("AArch64 BRK requires an imm16");
+      BreakCode = Code;
+    }
+  }
+  if (BreakCode) {
+    if (!AfterCxxThrow) {
+      emitIndent(Indent);
+      OS << aarch64BreakC(*BreakCode) << ";\n";
+      if (IID != llvm::Intrinsic::debugtrap &&
+          !llvm::isa_and_nonnull<llvm::UnreachableInst>(Call.getNextNode())) {
+        emitIndent(Indent);
+        OS << "__builtin_unreachable();\n";
+      }
+    }
+    return true;
+  }
   if (IID == llvm::Intrinsic::debugtrap) {
     if (AfterCxxThrow)
       return true;
@@ -4991,7 +5026,7 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
                  : "jump-table default outside proved cases")
          << " at 0x" << llvm::utohexstr(Site->Address) << " */";
     else
-      // The instruction a trap was lifted from, with its code (`brk #0x3E8`).
+      // Preserve the listing for other machine traps with an encoded operand.
       OS << instructionComment(Call);
     OS << "\n";
     AfterCxxThrow = false;
@@ -6445,7 +6480,7 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
 
   auto Render =
       renderInlineAsm(Opts.TheArch, AsmStr, Call.getType()->isStructTy(), Name,
-                      ResultLive, ArgStrs);
+                      ResultLive, ArgStrs, IA->getConstraintString());
 
   emitIndent(Indent);
   OS << Render.Code;

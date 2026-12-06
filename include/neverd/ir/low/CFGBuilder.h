@@ -1472,6 +1472,10 @@ private:
   /// its callers expect the call to change only the registers the body writes.
   void rewriteGoInlinedRoutineCall(const BinaryImage &Img, InsnRecord &Rec,
                                    va_t Next);
+  friend class InternalNoReturnIndex;
+  void
+  setMachineOutlinedRoutines(const BinaryImage &Img,
+                             std::vector<std::pair<va_t, uint64_t>> Routines);
   /// A direct call of a routine LLVM's machine outliner synthesized is
   /// lifted as the call's own link write and the routine's body
   /// (machineOutlinedRoutineBody), then the call the routine ends in, if it

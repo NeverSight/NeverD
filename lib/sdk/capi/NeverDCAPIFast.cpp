@@ -9,14 +9,22 @@
 
 #include "neverd/sdk/NeverDCAPIFast.h"
 
+#include "FastSessionLoad.h"
 #include "FastView.h"
 #include "SessionImpl.h"
 
+#include "neverd/Common.h"
 #include "neverd/Limits.h"
+#include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/FastDecompile.h"
+#include "neverd/fast/Limits.h"
+#include "neverd/loader/COFF/PEProgramExports.h"
+#include "neverd/loader/Go/GoRuntimeEH.h"
 
 #include "llvm/Support/Error.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -30,6 +38,43 @@ using namespace neverd;
 using namespace neverd::sdk;
 
 namespace {
+std::optional<va_t> probeFastPEExport(const char *Path, llvm::StringRef Name) {
+  if (!llvm::sys::fs::is_regular_file(Path))
+    return std::nullopt;
+  // No trailing NUL is needed. The probe need only page in PE metadata.
+  auto File = llvm::MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                          /*RequiresNullTerminator=*/false);
+  if (!File)
+    return std::nullopt;
+  return findARM64PEExportVA(llvm::arrayRefFromStringRef((*File)->getBuffer()),
+                             Name);
+}
+
+bool canReadFastPEExport(const Session &S, va_t Entry, llvm::StringRef Name) {
+  // Go and project/debug metadata can change the function inventory. Those
+  // inputs go through the ordinary load and lookup.
+  const auto *Export = S.Img.findExport(Name);
+  return S.Img.isCOFF() && S.Img.Arch == Arch::AArch64 &&
+         !S.Img.IsRelocatable && Export && Export->Addr == Entry &&
+         S.Img.isFunctionEntryCandidateAt(Entry) && !S.PackedProject &&
+         S.DbgKind == DebugInfoKind::None && S.DbgFiles.empty() &&
+         S.Renames.empty() && S.FunctionEdits.empty() &&
+         S.FunctionAttributeEdits.empty() && S.DataItems.empty() &&
+         S.BytePatches.empty() && !go_loader::hasGoRuntimeMetadata(S.Img);
+}
+
+std::optional<fast::FastBytecodeOptions> bytecodeOptions(const Session &S) {
+  if (S.Img.Arch != Arch::EVM && S.Img.Arch != Arch::SBF)
+    return std::nullopt;
+  fast::FastBytecodeOptions Settings;
+  Settings.EVM.Fork = S.EVMFork;
+  Settings.EVM.Strict = S.EVMStrict;
+  Settings.SBF.VersionOverride = S.SBFVersion;
+  Settings.SBF.Strict = S.SBFStrict;
+  Settings.SBF.Profile = S.SBFProfile;
+  return Settings;
+}
+
 /// The session's functions with their names, as the route takes them.
 std::vector<std::pair<va_t, std::string>> listedFunctions(const Session &S) {
   std::vector<std::pair<va_t, std::string>> Functions;
@@ -60,10 +105,12 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
       return nullptr;
     S->clearError();
     const auto Functions = listedFunctions(*S);
+    const auto Settings = bytecodeOptions(*S);
     if (Only) {
       fast::FastDecompileOutput View;
-      if (auto Failure =
-              fast::fastDecompileFunction(S->Img, Functions, *Only, View)) {
+      if (auto Failure = fast::fastDecompileFunction(
+              S->Img, Functions, *Only, View, nullptr,
+              Settings ? &*Settings : nullptr)) {
         S->setError(llvm::toString(std::move(Failure)));
         return nullptr;
       }
@@ -76,7 +123,8 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
     }
     std::string Text;
     llvm::raw_string_ostream OS(Text);
-    if (llvm::Error Failure = fast::fastDecompile(S->Img, Functions, OS)) {
+    if (llvm::Error Failure = fast::fastDecompile(
+            S->Img, Functions, OS, nullptr, Settings ? &*Settings : nullptr)) {
       S->setError(llvm::toString(std::move(Failure)));
       return nullptr;
     }
@@ -89,6 +137,36 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
 
 } // namespace
 
+const char *neverd::sdk::tryReadFastPEExport(
+    neverd_session_t Sess, const char *Path, const char *Name,
+    bool (*HasAnalysisSections)(neverd_session_t)) {
+  auto *S = toSession(Sess);
+  if (!S || S->Loaded || S->RequestedLoad ||
+      !S->RestrictedFunctionEntries.empty() || !HasAnalysisSections || !Path ||
+      !*Path || !Name || !*Name ||
+      llvm::StringRef(Name).starts_with(kAutoFuncPrefix))
+    return nullptr;
+  const auto Entry = probeFastPEExport(Path, Name);
+  if (!Entry)
+    return nullptr;
+
+  neverd_session_restrict_function(Sess, *Entry);
+  if (neverd_session_load(Sess, Path) &&
+      canReadFastPEExport(*S, *Entry, Name) && !HasAnalysisSections(Sess) &&
+      neverd_session_discover_functions(Sess) >= 0) {
+    const int Found = neverd_func_find_by_name(Sess, Name);
+    // Discovery can prove an exported entry before its first unwind range,
+    // as happens with shrink-wrapped ARM64 prologues, or with no unwind row.
+    if (Found >= 0 && neverd_func_entry(Sess, Found) == *Entry &&
+        S->Img.hasAuthenticatedFunctionEntryAt(*Entry))
+      if (const char *Text = neverd_fast_decompile_function(Sess, *Entry))
+        return Text;
+  }
+
+  neverd_session_restrict_function(Sess, 0);
+  return nullptr;
+}
+
 const char *neverd_fast_decompile(neverd_session_t Sess) {
   return fastDecompileText(Sess, std::nullopt);
 }
@@ -100,7 +178,7 @@ const char *neverd_fast_decompile_function(neverd_session_t Sess,
 
 const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
                                       va_t Entry, size_t Offset, size_t Limit,
-                                      bool Local) {
+                                      bool Local, bool Bounded) {
   llvm::json::Object Result;
   Result["schema_version"] = 1;
   Result["address"] = vaHex(Entry);
@@ -137,20 +215,63 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     View->Only = Only;
     View->Revision = S.FunctionListRevision;
     View->Listed = listedFunctions(S);
-    if (llvm::Error Failure =
-            Local ? fast::fastDecompileFunction(S.Img, View->Listed, Entry,
-                                                View->Output)
-                  : fast::fastDecompileFunctions(S.Img, View->Listed,
-                                                 View->Output)) {
-      S.setError(llvm::toString(std::move(Failure)));
-      return nullptr;
-    }
-    for (size_t I = 0; I < View->Output.Functions.size(); ++I)
-      View->ByEntry.try_emplace(View->Output.Functions[I].Entry, I);
-    View->LineStarts.resize(View->Output.Functions.size());
     S.FastView = std::move(View);
   }
   FastFunctionsView &View = *S.FastView;
+  if (!View.Complete && !View.ByEntry.count(Entry)) {
+    if (!Local && View.Listed.size() > 1 &&
+        (Bounded ||
+         View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
+      if (!View.Reader)
+        View.Reader.emplace(S.Img, View.Listed);
+      auto Single = View.Reader->read(Entry);
+      if (!Single) {
+        S.setError(llvm::toString(Single.takeError()));
+        return nullptr;
+      }
+      if (*Single) {
+        auto &Pages = View.Output.Functions;
+        if (Pages.size() == fast::limits::kMaxIndependentViewFunctions) {
+          const size_t I = View.NextPage;
+          View.NextPage = (I + 1) % Pages.size();
+          View.ByEntry.erase(Pages[I].Entry);
+          View.ByEntry.try_emplace(Entry, I);
+          Pages[I] = std::move(**Single);
+          View.LineStarts[I].clear();
+        } else {
+          View.ByEntry.try_emplace(Entry, Pages.size());
+          Pages.push_back(std::move(**Single));
+          View.LineStarts.emplace_back();
+        }
+      }
+    }
+    if (!View.ByEntry.count(Entry)) {
+      if (Bounded) {
+        Result["mapping_status"] = "needs_full_fast_analysis";
+        return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
+      }
+      View.Reader.reset();
+      const auto Settings = bytecodeOptions(S);
+      fast::FastDecompileOutput Output;
+      if (llvm::Error Failure =
+              Local ? fast::fastDecompileFunction(
+                          S.Img, View.Listed, Entry, Output, nullptr,
+                          Settings ? &*Settings : nullptr)
+                    : fast::fastDecompileFunctions(
+                          S.Img, View.Listed, Output, nullptr,
+                          Settings ? &*Settings : nullptr)) {
+        S.setError(llvm::toString(std::move(Failure)));
+        return nullptr;
+      }
+      View.Output = std::move(Output);
+      View.ByEntry.clear();
+      View.LineStarts.clear();
+      for (size_t I = 0; I < View.Output.Functions.size(); ++I)
+        View.ByEntry.try_emplace(View.Output.Functions[I].Entry, I);
+      View.LineStarts.resize(View.Output.Functions.size());
+      View.Complete = true;
+    }
+  }
   const auto Found = View.ByEntry.find(Entry);
   if (Found == View.ByEntry.end()) {
     S.setError("no listed function starts at this address");

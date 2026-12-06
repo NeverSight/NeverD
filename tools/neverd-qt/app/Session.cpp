@@ -440,7 +440,12 @@ QueryService::SubscriptionId
 Session::read(const QString &operation, const QJsonObject &payload,
               QObject *owner, Reply done, Failure failed,
               QueryService::QuerySpec::Priority priority) {
-  auto &service = AnalysisService::handles(operation)
+  // A bounded FAST read can use the loaded owner while the analysis worker
+  // finishes a Full request. The owner returns a miss before a whole-image
+  // read.
+  const bool boundedFast = operation == QLatin1String("decompile") &&
+                           payload.value("bounded_fast").toBool();
+  auto &service = !boundedFast && AnalysisService::handles(operation)
                       ? analysis_.queries(payload, owner ? owner : &reads_)
                       : queries_;
   return service.subscribe(
@@ -822,6 +827,9 @@ void Session::sendOpen(const QString &requested, const QString &path,
     payload.insert(QStringLiteral("map"), options.map);
   if (!options.symbols.isEmpty())
     payload.insert(QStringLiteral("symbols"), options.symbols);
+  if (options.armFunctionModes)
+    payload.insert(QStringLiteral("arm_function_modes"),
+                   *options.armFunctionModes);
   if (!options.loader.isEmpty())
     payload.insert(QStringLiteral("loader"), options.loader);
   if (options.loader == QLatin1String("binary")) {
@@ -889,11 +897,17 @@ void Session::sendOpen(const QString &requested, const QString &path,
         store.setValue(settings::RecentOpened, openedAt);
         for (const auto &warning : payload.value("warnings").toArray())
           emit message(warning.toString(), 1);
-        emit message(
-            tr("%1: %2 %3, %4 functions")
-                .arg(QFileInfo(requested).fileName(), format(), architecture())
-                .arg(payload.value("function_count").toInt()),
-            0);
+        const QString fileName = QFileInfo(requested).fileName();
+        const QString displayName = formatDisplayName();
+        const int functionCount = payload.value("function_count").toInt();
+        emit message(displayName.isEmpty()
+                         ? tr("%1: %2 %3, %4 functions")
+                               .arg(fileName, format(), architecture())
+                               .arg(functionCount)
+                         : tr("%1: %2, %3 functions")
+                               .arg(fileName, displayName)
+                               .arg(functionCount),
+                     0);
         // A binary file's platform, and what detection read it from.
         if (const auto platform = platformName(); !platform.isEmpty()) {
           const auto load = payload.value("load_options").toObject();

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 import pathlib
@@ -99,7 +100,8 @@ def resolve_embedded(dependency: str, image: Path, bundle: Path) -> Path | None:
     if dependency.startswith("@loader_path/"):
         candidate = image.parent / dependency.removeprefix("@loader_path/")
     elif dependency.startswith("@executable_path/"):
-        candidate = bundle / "Contents/MacOS" / dependency.removeprefix("@executable_path/")
+        executable_dir = bundle / "Contents/MacOS" if image.is_relative_to(bundle) else image.parent
+        candidate = executable_dir / dependency.removeprefix("@executable_path/")
     elif dependency.startswith("@rpath/"):
         candidate = frameworks / dependency.removeprefix("@rpath/")
     else:
@@ -145,7 +147,7 @@ def validate_and_prune_sql_drivers(bundle: Path) -> None:
             entry.unlink()
 
 
-def repair_dependencies(bundle: Path, qt: Path, origins: set[Path]) -> None:
+def repair_dependencies(bundle: Path, qt: Path, origins: set[Path], executables=()) -> None:
     frameworks = bundle / "Contents/Frameworks"
     qt_libs = Path(output(qt / "bin/qmake", "-query", "QT_INSTALL_LIBS").strip())
     qt_qml = Path(output(qt / "bin/qmake", "-query", "QT_INSTALL_QML").strip())
@@ -154,7 +156,8 @@ def repair_dependencies(bundle: Path, qt: Path, origins: set[Path]) -> None:
     brew_lib = brew_formula.parents[2] / "lib" if brew_formula else qt_libs
     inspected: set[Path] = set()
     while True:
-        candidates = [path for path in bundle.rglob("*") if path not in inspected and macho(path)]
+        candidates = [path for path in itertools.chain(executables, bundle.rglob("*"))
+                      if path not in inspected and macho(path)]
         if not candidates:
             break
         for image in candidates:
@@ -179,7 +182,11 @@ def repair_dependencies(bundle: Path, qt: Path, origins: set[Path]) -> None:
             for dependency in dependencies(image):
                 if dependency == identity or dependency.startswith(SYSTEM_PREFIXES):
                     continue
-                if resolve_embedded(dependency, image, bundle):
+                embedded = resolve_embedded(dependency, image, bundle)
+                if embedded:
+                    if image in executables and dependency.startswith("@rpath/"):
+                        loader_path = "@loader_path/" + os.path.relpath(embedded, image.parent)
+                        run("install_name_tool", "-change", dependency, loader_path, image)
                     continue
                 if dependency.startswith("/"):
                     origin = Path(dependency)
@@ -236,6 +243,24 @@ def audit_bundle(bundle: Path) -> dict:
     return {"minimum_macos": ".".join(map(str, minimum)), "images": images}
 
 
+def copy_runtime_notices(licenses: Path, origins: set[Path], root: Path) -> None:
+    components = []
+    for prefix in sorted({prefix for origin in origins if (prefix := homebrew_prefix(origin))}):
+        destination = licenses / (prefix.parent.name + "-" + prefix.name)
+        destination.mkdir(exist_ok=True)
+        files = [path for path in prefix.iterdir() if path.is_file() and LICENSE_PATTERN.search(path.name)]
+        sbom = prefix / "sbom.spdx.json"
+        if sbom.is_file():
+            files.append(sbom)
+        for path in files:
+            shutil.copy2(path, destination / path.name)
+        for path in (prefix / "share/qt/sbom").glob("*.spdx"):
+            shutil.copy2(path, destination / path.name)
+        components.append({"component": prefix.parent.name, "version": prefix.name,
+                           "notices": str(destination.relative_to(root))})
+    (licenses / "COMPONENTS.json").write_text(json.dumps(components, indent=2) + "\n")
+
+
 def copy_notices(bundle: Path, source: Path, origins: set[Path], qt_version: str,
                  qt_licenses: Path, kddw_source: Path, json_license: Path,
                  engine_notices: Path) -> None:
@@ -255,21 +280,7 @@ def copy_notices(bundle: Path, source: Path, origins: set[Path], qt_version: str
     for name in ("LICENSE.txt", "3RDPARTY.md"):
         shutil.copy2(kddw_source / name, licenses / "KDDockWidgets-2.4.1" / name)
     shutil.copy2(json_license, licenses / "nlohmann-json-LICENSE.MIT")
-    components = []
-    for prefix in sorted({prefix for origin in origins if (prefix := homebrew_prefix(origin))}):
-        destination = licenses / (prefix.parent.name + "-" + prefix.name)
-        destination.mkdir(exist_ok=True)
-        files = [path for path in prefix.iterdir() if path.is_file() and LICENSE_PATTERN.search(path.name)]
-        sbom = prefix / "sbom.spdx.json"
-        if sbom.is_file():
-            files.append(sbom)
-        for path in files:
-            shutil.copy2(path, destination / path.name)
-        for path in (prefix / "share/qt/sbom").glob("*.spdx"):
-            shutil.copy2(path, destination / path.name)
-        components.append({"component": prefix.parent.name, "version": prefix.name,
-                           "notices": str(destination.relative_to(bundle)), "source": str(prefix)})
-    (licenses / "COMPONENTS.json").write_text(json.dumps(components, indent=2) + "\n")
+    copy_runtime_notices(licenses, origins, bundle)
     (licenses / "README.txt").write_text(
         "NeverD is AGPL-3.0-only; see its complete license and notices here.\n"
         "KDDockWidgets 2.4.1 is included under GPL-3.0-only; upstream alternative notices are preserved.\n"
@@ -307,7 +318,9 @@ def agent_inputs(build: Path, bundle: Path) -> list[tuple[str, Path, Path]]:
             options, flags=re.MULTILINE | re.IGNORECASE):
         return []
     desktop = build / "tools/neverd-qt" if "CMAKE_PROJECT_NAME:STATIC=NeverD" in options.splitlines() else build
-    package = desktop / "agent-ui"
+    package = build / "bin/neverd-qt.app/Contents/PlugIns/neverd-agent-ui"
+    if not package.is_dir():
+        package = desktop / "agent-ui"
     manifest = package / "plugin.json"
     declaration = json.loads(manifest.read_text(encoding="utf-8"))
     library = declaration["components"][0]["entry"]["library"]
@@ -322,9 +335,9 @@ def agent_inputs(build: Path, bundle: Path) -> list[tuple[str, Path, Path]]:
     ]
 
 
-def sign_bundle(bundle: Path, entitlements: Path) -> None:
+def sign_bundle(bundle: Path, entitlements: Path | None) -> None:
     """Sign leaves, retain the engine hosts' HVF entitlement, then audit it."""
-    hosts = [bundle / "Contents/MacOS" / name for name in ENGINE_HOSTS]
+    hosts = [bundle / "Contents/MacOS" / name for name in ENGINE_HOSTS] if entitlements else []
     for image in sorted((path for path in bundle.rglob("*") if macho(path)),
                         key=lambda path: len(path.parts), reverse=True):
         flags = ["--entitlements", entitlements] if image in hosts else []
@@ -370,10 +383,14 @@ def main() -> None:
     for name, origin, copied in inputs:
         copied.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(origin, copied)
-    build_inputs = [{"name": name, "source": str(origin.resolve()),
+    build_inputs = [{"name": name, "path": str(copied.relative_to(bundle)),
                      "sha256": hashlib.sha256(copied.read_bytes()).hexdigest()}
                     for name, origin, copied in inputs]
     origins = {args.engine.resolve()}
+    python_sdk = args.engine.parent / "sdk/python"
+    if python_sdk.is_dir():
+        shutil.copytree(python_sdk, resources / "sdk/python",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for dependency in dependencies(args.engine):
         if dependency.startswith("/") and "/Python.framework/" in dependency:
             relative = Path(framework_relative(dependency))
@@ -422,7 +439,7 @@ def main() -> None:
         shutil.copy2(args.qt_platform_plugin, destination)
         origins.add(args.qt_platform_plugin.resolve())
         build_inputs.append({"name": "libqcocoa.dylib",
-                             "source": str(args.qt_platform_plugin.resolve()),
+                             "path": str(destination.relative_to(bundle)),
                              "sha256": hashlib.sha256(destination.read_bytes()).hexdigest()})
     validate_and_prune_sql_drivers(bundle)
     repair_dependencies(bundle, args.qt_dir, origins)
@@ -440,6 +457,7 @@ def main() -> None:
     # Dependency repair invalidates Mach-O signatures. Preserve entitlements
     # when the final recursive bundle signing revisits the engine hosts.
     sign_bundle(bundle, source.parents[1] / "resources/macos/neverd-hypervisor.entitlements")
+    run(sys.executable, source / "check_release_paths.py", bundle, source.parents[1], args.build_dir, args.engine.parent)
     print(json.dumps({"bundle": str(bundle), "minimum_macos": report["minimum_macos"], "macho_images": len(report["images"])}))
 
 

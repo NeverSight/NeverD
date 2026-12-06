@@ -113,6 +113,37 @@ std::optional<GoWriteBarrier> writeBarrierAt(Arch A, va_t Entry,
   return std::nullopt;
 }
 
+/// Publish the linker's function inventory independently of runtime frame
+/// and calling-convention support. Preserve names stated by the container.
+void publishGoSymbols(BinaryImage &Img, llvm::ArrayRef<GoFunction> Funcs) {
+  llvm::DenseMap<va_t, const GoFunction *> ByEntry;
+  for (const GoFunction &G : Funcs)
+    if (!G.Name.empty() && G.CodeRange.isValid())
+      ByEntry.try_emplace(G.CodeRange.Begin, &G);
+  for (Symbol &S : Img.Symbols) {
+    auto It = ByEntry.find(S.Addr);
+    if (It == ByEntry.end())
+      continue;
+    if (S.Origin < NameOrigin::Stated) {
+      S.Name = It->second->Name;
+      S.Origin = NameOrigin::Stated;
+      S.IsFunc = true;
+      if (S.Size == 0)
+        S.Size = It->second->CodeRange.size();
+    }
+    ByEntry.erase(It);
+  }
+  for (const GoFunction &G : Funcs) {
+    if (G.Name.empty() || !G.CodeRange.isValid() ||
+        !ByEntry.count(G.CodeRange.Begin))
+      continue;
+    Symbol S = Symbol::makeFunc(G.CodeRange.Begin, G.CodeRange.size());
+    S.Name = G.Name;
+    S.Origin = NameOrigin::Stated;
+    Img.Symbols.push_back(std::move(S));
+  }
+}
+
 } // namespace
 
 bool hasGoRuntimeMetadata(const BinaryImage &Img) {
@@ -123,8 +154,11 @@ bool hasGoRuntimeMetadata(const BinaryImage &Img) {
 void parseGoExceptions(BinaryImage &Img) {
   if (!Img.LoadOnlyFunctionEntries.empty())
     return;
-  if (Img.Arch != Arch::X64 && Img.Arch != Arch::X86 &&
-      Img.Arch != Arch::AArch64 && Img.Arch != Arch::ARM)
+  const bool FramesSupported = Img.Arch == Arch::X64 || Img.Arch == Arch::X86 ||
+                               Img.Arch == Arch::AArch64 ||
+                               Img.Arch == Arch::ARM;
+  if (!FramesSupported && !isMIPS(Img.Arch) && !isPowerPC(Img.Arch) &&
+      !isRISCV(Img.Arch))
     return;
 
   const ImageReader R(Img);
@@ -288,6 +322,21 @@ void parseGoExceptions(BinaryImage &Img) {
     Funcs.push_back(std::move(G));
   }
 
+  const bool TextBaseProven =
+      !Layout.EntryIsOffset || MD.TextBase != 0 || Header->TextStart != 0;
+  if (!FramesSupported) {
+    if (TextBaseProven) {
+      llvm::erase_if(Funcs, [&](const GoFunction &G) {
+        return !G.CodeRange.isValid() ||
+               !Img.isFunctionEntryCandidateAt(G.CodeRange.Begin) ||
+               !Img.hasExecutableCodeOwnerRange(G.CodeRange.Begin,
+                                                G.CodeRange.size());
+      });
+      publishGoSymbols(Img, Funcs);
+    }
+    return;
+  }
+
   // The code Go's register contract governs, and the write barriers that
   // depart from it (GoModuleInfo::GoCode, GoModuleInfo::WriteBarriers).
   for (const GoFunction &G : Funcs)
@@ -303,8 +352,6 @@ void parseGoExceptions(BinaryImage &Img) {
     else
       Merged.push_back(Range);
   Module.GoCode = std::move(Merged);
-  const bool TextBaseProven =
-      !Layout.EntryIsOffset || MD.TextBase != 0 || Header->TextStart != 0;
   if (TextBaseProven)
     for (const GoFunction &G : Funcs)
       if (G.Raw.PcSP != 0 && G.CodeRange.isValid())
@@ -325,6 +372,20 @@ void parseGoExceptions(BinaryImage &Img) {
              });
   // `FuncFlagAsm` (internal/abi/symtab.go) exists from Go 1.18 on.
   constexpr uint8_t FuncFlagAsm = 1u << 2;
+  // The Go ARM compiler emits A32 words. In stripped mixed-mode ELF, a
+  // compiler frame with four-byte PC quanta identifies its own entry mode.
+  // Assembly, foreign code and contradicting loader evidence stay separate.
+  if (Img.Arch == Arch::ARM && TextBaseProven && Header->MinLC == 4 &&
+      (Header->Magic == Go118Magic || Header->Magic == Go120Magic))
+    for (const GoFunction &G : Funcs) {
+      const va_t Entry = G.CodeRange.Begin;
+      if (G.Raw.PcSP && !(G.Raw.Flag & FuncFlagAsm) && !G.Name.empty() &&
+          G.CodeRange.isValid() && Entry % Header->MinLC == 0 &&
+          Img.hasExecutableCodeOwnerRange(Entry, Header->MinLC) &&
+          Img.instructionModeAt(Entry, InstructionMode::ARM) ==
+              InstructionMode::ARM)
+        Img.ARMCodeModeEntries.try_emplace(Entry, InstructionMode::ARM);
+    }
   if (Header->Magic == Go118Magic || Header->Magic == Go120Magic) {
     Module.RegisterArguments =
         Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64;
@@ -498,46 +559,7 @@ void parseGoExceptions(BinaryImage &Img) {
   Module.StackMapPCDataIndex = Layout.StackMapPCDataIndex;
   Module.UsesPreGo112FuncLayout = Layout.PreGo112Record;
 
-  // The pclntab is a symbol table.  It names every function the Go linker
-  // kept, and it survives in a binary stripped of everything the container
-  // format could carry, which is the normal shape of a shipped Go program.
-  // Publishing those names is what lets the rest of the pipeline work from
-  // Go's own naming instead of from nothing -- personality resolution among
-  // it, since the one routine Go installs on windows/amd64 is named here and
-  // nowhere else in the image.
-  //
-  // Function discovery has already run, so many of these addresses carry a
-  // placeholder symbol it invented.  A placeholder is exactly what the pclntab
-  // name should replace; a name that came from the container is not, because
-  // that one was written by the linker rather than derived from an address.
-  {
-    llvm::DenseMap<va_t, const GoFunction *> ByEntry;
-    for (const GoFunction &G : Funcs)
-      if (!G.Name.empty() && G.CodeRange.isValid())
-        ByEntry.try_emplace(G.CodeRange.Begin, &G);
-    for (Symbol &S : Img.Symbols) {
-      auto It = ByEntry.find(S.Addr);
-      if (It == ByEntry.end())
-        continue;
-      if (S.Origin < NameOrigin::Stated) {
-        S.Name = It->second->Name;
-        S.Origin = NameOrigin::Stated;
-        S.IsFunc = true;
-        if (S.Size == 0)
-          S.Size = It->second->CodeRange.size();
-      }
-      ByEntry.erase(It);
-    }
-    for (const GoFunction &G : Funcs) {
-      if (G.Name.empty() || !G.CodeRange.isValid() ||
-          !ByEntry.count(G.CodeRange.Begin))
-        continue;
-      Symbol S = Symbol::makeFunc(G.CodeRange.Begin, G.CodeRange.size());
-      S.Name = G.Name;
-      S.Origin = NameOrigin::Stated;
-      Img.Symbols.push_back(std::move(S));
-    }
-  }
+  publishGoSymbols(Img, Funcs);
 
   // The runtime entry points this image actually links, keyed by entry
   // address.  Only a branch that lands on one of these is treated as an edge.

@@ -40,6 +40,12 @@ inline int64_t a64BranchDisplacement(uint32_t Word) {
          A64InstructionBytes;
 }
 
+/// A first word shared by the two A64 long-branch forms in the thunk reader.
+inline bool a64CanStartLongBranch(uint32_t Word) {
+  return A64PageAddressX16.matches(Word) ||
+         A64LoadX16FromThunkEnd.matches(Word);
+}
+
 /// How far an A64 conditional branch \p Word -- B.cond, BC.cond, CBZ, CBNZ,
 /// TBZ or TBNZ -- branches, in bytes from itself, or std::nullopt when
 /// \p Word is no conditional branch.

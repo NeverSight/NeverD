@@ -214,9 +214,11 @@ NEVERD_API const char *neverd_symbol_table_reference_json(const char *Path);
 /// address-bearing project files by image. A cache path without a selected
 /// image fails. {"loader":"auto"} reads as its header or contents say, even
 /// when `<input>.neverd/load.json` says otherwise; NULL drops the request, so a
-/// new load reads that file when there is one. Reloading an already selected
-/// cache image retains the session's selection. Returns 0, or -1 with
-/// neverd_last_error.
+/// new load reads that file when there is one. A native AArch32 image also
+/// accepts "arm_function_modes", for example {"0x0":"arm","0x18":"thumb"}.
+/// The loader validates the states at the specified entries. Reloading an
+/// already selected cache image retains the session's selection. Returns 0, or
+/// -1 with neverd_last_error.
 NEVERD_API int neverd_session_set_load_options(neverd_session_t Sess,
                                                const char *OptionsJson);
 /// How the loaded image was read, in neverd_session_set_load_options JSON;

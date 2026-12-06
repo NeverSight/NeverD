@@ -1963,7 +1963,8 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     // named ones, they carry the floating arguments a caller passes, each
     // promoted to double, and va_arg reads them from the area.
     // Go's stack ABI passes floating arguments on the stack too.
-    if (!BoundRegisters && !Func.IsVariadic && !Func.StackArgumentsOnly) {
+    if (!BoundRegisters && !Func.IsVariadic && !Func.StackArgumentsOnly &&
+        !Func.AArch64SVEContextRestore) {
       // Code that takes Go's integer registers, or operands of its own in a
       // Go image that passes arguments in registers, takes floating ones in
       // Go's: `runtime.spillArgs` stores X0 to X14.  On arm64 the platform's

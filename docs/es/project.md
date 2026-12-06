@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0dfffda07016e60679399dee76088aa8fe5a9a8e0162ab9d869ea20253bc9ec1 -->
+<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
 
 <div align="center">
 
@@ -65,7 +65,7 @@ Los demás objetivos tienen cada uno su propia guía:
 | Objetivo | Alcance | Guía |
 |----------|---------|------|
 | **MIPS** ELF | Desensamblado, recuperación del CFG y salida en C y LLVM. Las funciones admitidas se recompilan a ELF reubicable, y `neverd patch --relink` reconstruye ejecutables de dirección fija, PIE y bibliotecas compartidas. | [MIPS](mips.md) |
-| **RISC-V** ELF | Experimental. RV32 (ILP32, ILP32D) y RV64 (LP64, LP64D) little-endian con las extensiones M, A y C, más funciones seleccionadas de Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm y Zicsr. | [RISC-V y PowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF, UEFI PE | Experimental. ELF admite RV32 (ILP32, ILP32D) y RV64 (LP64, LP64D) little-endian con las extensiones M, A y C, más funciones seleccionadas de Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm y Zicsr. Las imágenes EFI enlazadas para RV32 y RV64 utilizan la ABI de enteros con M, A, C y Zicsr. | [RISC-V y PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Experimental. PPC32 System V y PPC64 ELFv1 / ELFv2, big-endian y little-endian: un subconjunto de instrucciones escalares de enteros, instrucciones con prefijo de POWER10 y parte de VMX. | [RISC-V y PowerPC](riscv-powerpc.md) |
 | **EVM** | Los 150 opcodes asignados hasta Fusaka → LLVM `i256`, C23 `_BitInt(256)` y Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programas ELF v0–v4 → LLVM, C11 portable y Rust seguro. | [Solana SBF](sbf.md) |
@@ -176,6 +176,8 @@ cmake --build build --target check-neverd
 ## Banco de trabajo de escritorio
 
 El [banco de trabajo de escritorio](gui.md) opcional sigue la disposición y los atajos de los desensambladores interactivos clásicos, con vistas de desensamblado, grafo, pseudocódigo, IR, hexadecimal y listas, un tema al estilo de Visual Studio Code, 11 idiomas de interfaz y bases de datos de proyecto `.nddb`. El análisis se ejecuta en un proceso worker independiente que no depende de Qt, de modo que las compilaciones solo con CLI siguen sin necesitarlo. El [registro de validación](gui-qualification.md) enumera los flujos de trabajo admitidos y las validaciones de plataforma que aún se requieren antes de publicar.
+
+![Banco de trabajo de escritorio de NeverD con tema oscuro: lista de funciones, desensamblado AArch64, pseudocódigo y ventana Salida](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

@@ -41,8 +41,10 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -72,6 +74,81 @@ constexpr std::size_t MaxAnalysisSectionBytes =
     neverd::sdk::kMaxAnalysisSectionBytes;
 constexpr std::size_t MaxAnalysisSectionState =
     neverd::sdk::kMaxAnalysisSectionStateBytes;
+
+std::string_view peDisplayProcessor(std::string_view processor) {
+  if (processor == "aarch64")
+    return "ARM64";
+  if (processor == "x86_64")
+    return "AMD64";
+  if (processor == "x86")
+    return "80386";
+  if (processor == "riscv32")
+    return "RISC-V 32";
+  if (processor == "riscv64")
+    return "RISC-V 64";
+  return processor;
+}
+
+// Describe a file the engine has identified as PE from its EFI subsystem and,
+// for a Linux boot image, the architecture's Image magic in the DOS header.
+std::string efiImageDisplayName(std::string_view processor,
+                                const fs::path &path) {
+  std::ifstream input(path, std::ios::binary);
+  const auto read = [&input](std::uint32_t offset,
+                             std::span<unsigned char> bytes) {
+    input.seekg(offset);
+    return static_cast<bool>(
+        input.read(reinterpret_cast<char *>(bytes.data()),
+                   static_cast<std::streamsize>(bytes.size())));
+  };
+  constexpr std::size_t optionalHeaderOffset = 24;
+  constexpr std::size_t subsystemOffset = 68;
+  const auto word = [](const unsigned char *bytes) {
+    return static_cast<std::uint16_t>(bytes[0] | (unsigned(bytes[1]) << 8));
+  };
+  std::array<unsigned char, 64> dos{};
+  if (!read(0, dos) || std::memcmp(dos.data(), "MZ", 2) != 0)
+    return {};
+  const std::uint32_t peOffset =
+      word(dos.data() + 0x3c) | (std::uint32_t(word(dos.data() + 0x3e)) << 16);
+
+  std::array<unsigned char, optionalHeaderOffset + subsystemOffset + 2> pe{};
+  if (peOffset < dos.size() || !read(peOffset, pe) ||
+      std::memcmp(pe.data(), "PE\0\0", 4) != 0 ||
+      word(pe.data() + 20) < subsystemOffset + 2)
+    return {};
+  const auto magic = word(pe.data() + optionalHeaderOffset);
+  if (magic != 0x10b && magic != 0x20b)
+    return {};
+
+  const auto machine = word(pe.data() + 4);
+  std::string_view kind;
+  switch (word(pe.data() + optionalHeaderOffset + subsystemOffset)) {
+  case 10: // EFI application
+    if (processor == "aarch64" && magic == 0x20b && machine == 0xaa64 &&
+        std::memcmp(dos.data() + 0x38, "ARM\x64", 4) == 0)
+      return "Linux ARM64 Image (EFI)";
+    if (((processor == "riscv32" && magic == 0x10b && machine == 0x5032) ||
+         (processor == "riscv64" && magic == 0x20b && machine == 0x5064)) &&
+        std::memcmp(dos.data() + 0x38, "RSC\x05", 4) == 0)
+      return "Linux RISC-V Image (EFI)";
+    kind = "UEFI Application";
+    break;
+  case 11:
+    kind = "UEFI Boot Service Driver";
+    break;
+  case 12:
+    kind = "UEFI Runtime Driver";
+    break;
+  case 13:
+    kind = "UEFI ROM";
+    break;
+  default:
+    return {};
+  }
+  return std::string(kind) + " (" + std::string(peDisplayProcessor(processor)) +
+         ")";
+}
 
 int cancellationRequested(void *context) {
   const auto &probe = *static_cast<const std::function<bool()> *>(context);
@@ -394,18 +471,19 @@ void lowercaseAddresses(Json &value) {
 /// Engine code text under workbench function names: every identifier token
 /// that is an engine name with a display alias, outside string and character
 /// literals.  \p shift receives (old byte offset, delta) for each edit.
-std::string
+template <typename Lookup>
+std::optional<std::string>
 renameIdentifiers(const std::string &text,
-                  const std::unordered_map<std::string, std::string> &aliases,
-                  std::vector<std::pair<std::size_t, std::ptrdiff_t>> &shift) {
+                  std::vector<std::pair<std::size_t, std::ptrdiff_t>> &shift,
+                  Lookup lookup) {
   const auto identifierStart = [](unsigned char c) {
     return std::isalpha(c) || c == '_';
   };
   const auto identifierPart = [](unsigned char c) {
     return std::isalnum(c) || c == '_';
   };
-  std::string out;
-  out.reserve(text.size());
+  std::optional<std::string> out;
+  std::size_t copied = 0;
   std::size_t i = 0;
   while (i < text.size()) {
     const unsigned char c = static_cast<unsigned char>(text[i]);
@@ -414,9 +492,7 @@ renameIdentifiers(const std::string &text,
       while (j < text.size() && text[j] != static_cast<char>(c) &&
              text[j] != '\n')
         j += text[j] == '\\' ? 2 : 1;
-      j = std::min(text.size(), j + 1);
-      out.append(text, i, j - i);
-      i = j;
+      i = std::min(text.size(), j + 1);
       continue;
     }
     if (identifierStart(c) &&
@@ -426,21 +502,41 @@ renameIdentifiers(const std::string &text,
              identifierPart(static_cast<unsigned char>(text[j])))
         ++j;
       const std::string_view word(text.data() + i, j - i);
-      if (const auto it = aliases.find(std::string(word));
-          it != aliases.end()) {
-        out += it->second;
-        shift.emplace_back(i, static_cast<std::ptrdiff_t>(it->second.size()) -
+      if (const auto *alias = lookup(word)) {
+        if (!out) {
+          out.emplace();
+          out->reserve(text.size());
+        }
+        out->append(text, copied, i - copied);
+        out->append(*alias);
+        copied = j;
+        shift.emplace_back(i, static_cast<std::ptrdiff_t>(alias->size()) -
                                   static_cast<std::ptrdiff_t>(word.size()));
-      } else {
-        out.append(word);
       }
       i = j;
       continue;
     }
-    out += static_cast<char>(c);
     ++i;
   }
+  if (out)
+    out->append(text, copied, text.size() - copied);
   return out;
+}
+
+const std::string *findAlias(const CodeEdits::FunctionAliases &aliases,
+                             std::string_view word) {
+  const auto it = aliases.find(std::string(word));
+  return it == aliases.end() ? nullptr : &it->second;
+}
+
+std::string
+renameIdentifiers(const std::string &text,
+                  const CodeEdits::FunctionAliases &aliases,
+                  std::vector<std::pair<std::size_t, std::ptrdiff_t>> &shift) {
+  if (auto renamed = renameIdentifiers(
+          text, shift, [&](auto word) { return findAlias(aliases, word); }))
+    return std::move(*renamed);
+  return text;
 }
 
 /// A byte offset of the original text in the renamed text.
@@ -2812,9 +2908,8 @@ void Engine::analyze() {
 }
 void Engine::prepareFunction(std::uint64_t address,
                              std::string_view representation) {
-  // The fast route reads every function in one run of its own when its
-  // view is first asked for: nothing of the function's analysis precedes
-  // it, and the summaries kept waiting for another view keep waiting.
+  // FAST owns its function facts. Preparing the full pipeline here would
+  // make even an independently rendered leaf wait for unrelated analysis.
   if (representation == "fast")
     return;
   // Kept renders do not answer this request.  A graph reads the function's
@@ -3363,9 +3458,19 @@ Json Engine::metadata() const {
   const bool mayDownload = debug.value("enabled", false) &&
                            debug.value("kind", "none") != "pdb" &&
                            pdbInput_.is_null() && loadsPdbFiles();
+  const auto format = ownedString(neverd_session_format_name(session_));
+  std::string formatDisplay;
+  if (format == "PE" &&
+      headers.value("target_profile", Json::object()).value("system", "") ==
+          "uefi") {
+    formatDisplay = loadedEfiDisplay_;
+    if (formatDisplay.empty())
+      formatDisplay = "UEFI (" + std::string(peDisplayProcessor(arch)) + ")";
+  }
   return {{"path", ownedString(neverd_session_file_path(session_))},
           {"architecture", arch},
-          {"format", ownedString(neverd_session_format_name(session_))},
+          {"format", format},
+          {"format_display", std::move(formatDisplay)},
           {"bitness", neverd_session_bitness(session_)},
           {"file_size", std::to_string(neverd_session_file_size(session_))},
           // The input's identity, which links name it by.
@@ -3623,6 +3728,8 @@ Json Engine::analysisSnapshot(Json state, const Json *declared) {
   if (loadOptions()) {
     const auto actual = backendJson(loadOptions().json(session_));
     const auto loader = actual.value("loader", std::string());
+    if (actual.contains("arm_function_modes"))
+      options["arm_function_modes"] = actual.at("arm_function_modes");
     if (loader == "binary" || loader == "evm")
       for (const char *key : {"loader", "processor", "base", "offset", "size",
                               "entry", "platform"})
@@ -5107,6 +5214,14 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     auto result = backendJson(identify(path.c_str()));
     if (result.contains("error"))
       throw Error("invalid_request", result.value("error", std::string()));
+    for (auto &row : result["rows"]) {
+      if (row.value("loader", "") != "pe" || !row.value("loadable", false))
+        continue;
+      auto displayName = efiImageDisplayName(
+          row.value("processor", std::string()), utf8Path(path));
+      if (!displayName.empty())
+        row["format_display"] = std::move(displayName);
+    }
     return result;
   }
   if (operation == "pdb_reference") {
@@ -5379,6 +5494,14 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       }
       chosenLoader = options.dump();
     }
+    if (p.contains("arm_function_modes")) {
+      if (!chosenLoader.empty() || !loadOptions())
+        throw Error("invalid_request",
+                    "ARM function modes require a native image loader");
+      chosenLoader = Json{{"loader", "auto"},
+                          {"arm_function_modes", p.at("arm_function_modes")}}
+                         .dump();
+    }
     auto currentPath =
         utf8Path(ownedString(neverd_session_file_path(session_)));
     const bool reuseLock = !readOnly && lock_ && currentPath == path;
@@ -5462,6 +5585,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                   ownedString(neverd_last_error(next.get())));
     if (!neverd_session_load(next.get(), loadPath.c_str()))
       throw Error("load_failed", ownedString(neverd_last_error(next.get())));
+    // Compact EFI images can put their headers and code in the same page.
+    // Read the file headers before the input stamp check so the label belongs
+    // to the same image as this session.
+    std::string efiDisplay;
+    if (ownedString(neverd_session_format_name(next.get())) == "PE")
+      efiDisplay = efiImageDisplayName(
+          ownedString(neverd_session_arch_name(next.get())), path);
     if (fs::file_size(path) != fileSize ||
         fs::last_write_time(path) != fileTime)
       throw Error(
@@ -5510,6 +5640,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     analyzed_ = false;
     loadedSize_ = fileSize;
     loadedTime_ = fileTime;
+    loadedEfiDisplay_ = std::move(efiDisplay);
     history_.reset();
     preparedFunction_.reset();
     newListing();
@@ -8564,8 +8695,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       // A client that applies what changed to the page it keeps asks for
       // that (page_delta).
       const bool deltas = etags && p.value("page_delta", false);
-      // The engine keeps the fast text of every function and pages it from
-      // there: no document of it is kept here.
+      // The SDK caches and pages FAST text.
       if (representation != "fast")
         if (auto named = namedViewPage(entry, representation, offset, limit,
                                        wholeDocumentLimit, options,
@@ -8581,13 +8711,22 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       if (const auto view = irViewFunction()) {
         const bool fastLocal =
             representation == "fast" && p.value("function_only", false);
-        auto result =
-            backendJson(view(session_, entry,
-                             fastLocal ? "fast-local" : representation.c_str(),
-                             offset, limit),
-                        true);
+        const bool boundedFast =
+            representation == "fast" && p.value("bounded_fast", false);
+        const char *stage = boundedFast ? "fast-bounded"
+                            : fastLocal ? "fast-local"
+                                        : representation.c_str();
+        const char *raw = view(session_, entry, stage, offset, limit);
+        if (!raw && boundedFast)
+          throw Error("needs_full_fast_analysis",
+                      "This engine needs its ordinary FAST reader");
+        auto result = backendJson(raw, true);
         mappingStatus =
             result.value("mapping_status", std::string("unavailable"));
+        if (boundedFast && (mappingStatus == "needs_full_fast_analysis" ||
+                            mappingStatus == "unsupported_representation"))
+          throw Error("needs_full_fast_analysis",
+                      "This FAST page needs the full analysis worker");
         if (result.contains("reason") && result["reason"].is_string())
           reason = result["reason"].get<std::string>();
         if (result.contains("text")) {
@@ -8598,16 +8737,23 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
               result["rows"].size() > limit)
             throw Error("invalid_engine_result",
                         "Invalid bounded IR view page");
-          // The fast text spells the engine's names; the listing's own
-          // names of functions replace them, line for line.
-          if (representation == "fast")
-            if (const auto &aliases = listing().functionAliases();
-                !aliases.empty()) {
-              std::vector<std::pair<std::size_t, std::ptrdiff_t>> shift;
-              result["text"] = renameIdentifiers(
-                  result["text"].get_ref<const std::string &>(), aliases,
-                  shift);
-            }
+          if (representation == "fast") {
+            // The listing gives display aliases to dummy engine names. Load
+            // the aliases only when one of those identifiers occurs here.
+            const CodeEdits::FunctionAliases *aliases = nullptr;
+            std::vector<std::pair<std::size_t, std::ptrdiff_t>> shift;
+            auto renamed = renameIdentifiers(
+                result["text"].get_ref<const std::string &>(), shift,
+                [&](std::string_view word) -> const std::string * {
+                  if (!parseDummyName(word))
+                    return nullptr;
+                  if (!aliases)
+                    aliases = &listing().functionAliases();
+                  return findAlias(*aliases, word);
+                });
+            if (renamed)
+              result["text"] = std::move(*renamed);
+          }
           result["project_id"] = projectId_;
           result["revision"] = revision();
           return result;

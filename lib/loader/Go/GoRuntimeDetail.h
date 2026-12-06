@@ -106,9 +106,16 @@ inline constexpr unsigned FuncLayoutVoteTarget = 256;
 class ImageReader {
 public:
   explicit ImageReader(const BinaryImage &Img)
-      : Img(Img), Is64(Img.is64Bit()), PtrSize(Img.is64Bit() ? 8 : 4) {}
+      : Img(Img), Is64(Img.is64Bit()), Little(archLittleEndian(Img.Arch)),
+        PtrSize(Img.is64Bit() ? 8 : 4) {}
 
   unsigned pointerSize() const { return PtrSize; }
+  uint32_t readU32(const uint8_t *Bytes) const {
+    return readTargetEndian<uint32_t>(Bytes, Little);
+  }
+  uint64_t readWord(const uint8_t *Bytes) const {
+    return readPtr(Bytes, Is64, Little);
+  }
 
   std::optional<uint8_t> u8(va_t VA) const {
     if (const uint8_t *P = Img.readVA(VA, 1))
@@ -118,7 +125,7 @@ public:
 
   std::optional<uint32_t> u32(va_t VA) const {
     if (const uint8_t *P = Img.readVA(VA, 4))
-      return readLE<uint32_t>(P);
+      return readU32(P);
     return std::nullopt;
   }
 
@@ -132,7 +139,7 @@ public:
   /// offset and base is spelled.
   std::optional<uint64_t> word(va_t VA) const {
     if (const uint8_t *P = Img.readVA(VA, PtrSize))
-      return readPtr(P, Is64);
+      return readWord(P);
     return std::nullopt;
   }
 
@@ -208,6 +215,7 @@ public:
 private:
   const BinaryImage &Img;
   bool Is64 = true;
+  bool Little = true;
   unsigned PtrSize = 8;
 };
 

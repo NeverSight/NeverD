@@ -594,6 +594,19 @@ TEST(RelocatedFunctionEntries, RejectsUnprovedInvalidAndInteriorTargets) {
   EXPECT_FALSE(Img.VerifiedFunctionEntries.count(0x1041));
 }
 
+TEST(RelocatedFunctionEntries, ProvesLeafAtLastMappableAddress) {
+  auto Img = pointerImage(Arch::X64, BinaryFormat::ELF);
+  constexpr va_t Entry = InvalidVA - 1;
+  Segment Text;
+  Text.VA = Entry;
+  Text.Size = 1;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data = {0xc3}; // ret
+  Img.Segments.push_back(std::move(Text));
+  writeLE<uint64_t>(Img.Segments[1].Data.data(), Entry);
+  EXPECT_TRUE(RelocatedFunctionEntryVerifier(Img).accepts(Entry));
+}
+
 TEST(RelocatedFunctionEntries, CallableProofDoesNotTreatBudgetAsSuccess) {
   for (unsigned Count : {80u, 400u}) {
     auto Img = pointerImage(Arch::X64, BinaryFormat::COFF);

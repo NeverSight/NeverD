@@ -264,12 +264,11 @@ void FunctionPrinter::address(uint64_t Address, bool Whole) {
     Out->append(Function->second);
     return;
   }
-  if (const auto Import = Names.Imports.find(Address);
-      Import != Names.Imports.end()) {
+  if (const std::string *Import = Names.importAt(Address)) {
     // A stub of an import stands for the import. The slot the loader puts
     // the import's address in is a pointer of its own.
     Out->append(isImportSlot(Address) ? "&__imp_" : "&");
-    Out->append(Import->second);
+    Out->append(*Import);
     return;
   }
   // A string is quoted where its address is the whole operand; inside an
@@ -385,9 +384,8 @@ const std::string *FunctionPrinter::importReadAt(const ValueNode &Read) const {
   const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
   if (!Slot)
     return nullptr;
-  const auto Import = Names.Imports.find(*Slot);
-  return Import != Names.Imports.end() && isImportSlot(*Slot) ? &Import->second
-                                                              : nullptr;
+  const std::string *Import = Names.importAt(*Slot);
+  return Import && isImportSlot(*Slot) ? Import : nullptr;
 }
 
 FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
@@ -2096,9 +2094,8 @@ void FunctionPrinter::callee(const Statement &S) {
     Out->append(Image.findImportStubAt(S.Target)->Name);
     return;
   }
-  if (const auto Import = Names.Imports.find(S.Target);
-      Import != Names.Imports.end()) {
-    Out->append(Import->second);
+  if (const std::string *Import = Names.importAt(S.Target)) {
+    Out->append(*Import);
     return;
   }
   if (S.ThroughSlot) {
@@ -3325,9 +3322,8 @@ void FunctionPrinter::findProtector() {
     const std::optional<uint64_t> Slot = Values.asConstant(N.A);
     if (!Slot)
       return false;
-    const auto Name = Names.Imports.find(*Slot);
-    return Name != Names.Imports.end() &&
-           Name->second == Registers.ProtectorVariable;
+    const std::string *Name = Names.importAt(*Slot);
+    return Name && *Name == Registers.ProtectorVariable;
   };
   // A function that writes the register the guard is found by reads it
   // elsewhere than this follows.
@@ -3443,9 +3439,8 @@ void FunctionPrinter::findProtector() {
         Statements.front().Kind != StatementKind::Call ||
         !Statements.front().NeverReturns || Statements.front().A != NoValue)
       return false;
-    const auto Name = Names.Imports.find(Statements.front().Target);
-    if (Name != Names.Imports.end())
-      return Name->second == Registers.ProtectorFailure;
+    if (const std::string *Name = Names.importAt(Statements.front().Target))
+      return *Name == Registers.ProtectorFailure;
     // Or the routine of the image itself that stands in for it.
     const auto Own = Names.Functions.find(Statements.front().Target);
     return Registers.ProtectorFailureOwn && Own != Names.Functions.end() &&

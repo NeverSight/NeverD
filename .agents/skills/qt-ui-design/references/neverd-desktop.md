@@ -42,7 +42,10 @@ states").
 | `Text`, `SecondaryText`, `DisabledText` | `#CCCCCC`, `#9D9D9D`, `#6E6E6E` | `#3B3B3B`, `#717171`, `#A0A0A0` | Text that acts, text that describes, text that cannot act |
 | `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state; a selected tab's top line (`TabActiveBorder`) repeats it |
 | `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames and a focused field's outline |
-| `ListSelection`, `MenuSelection` | `#04395E` | `#0060C0` | Selected rows and highlighted menu items, under white text |
+| `ListSelection` | `#04395E` | `#0060C0` | Selected rows in analysis tables and combo box lists |
+| `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted items in menus and selected Functions rows |
+| `MenuSelectionText` | `#FFFFFF` | `#292929` | Text in highlighted menu items and selected Functions rows |
+| `CommandPaletteSelection` | `#307E9F` | `#307E9F` | Current command in the command palette, with its shortcut in white |
 | `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window; a checked box (`CheckboxChecked`) has the same blue |
 | `Button`, hover `ButtonHover` | `#3A3D41`, `#45494E` | `#E7E7E7`, `#CCCCCC` | Every other push button |
 | `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
@@ -354,6 +357,16 @@ a role in `ChromeColors.def` or `ThemeColors.def` with light and dark values;
 style sheets and paint code read roles, never color literals.
 
 ## Lists, fields, and states
+
+Pair the neutral gray `MenuSelection` with `MenuSelectionText` in drop-down
+menus, submenus, context menus, and selected rows in the main Functions pane
+and its focus-mode sidebar. Segments, Imports, Exports, other analysis tables,
+and combo box lists share `ListSelection`. In Dark+ and Light+, the current
+item in a list or table uses its selection or hover fill. High contrast
+themes also use a keyboard focus outline on the current item. The menu bar
+marks an open menu with `MenuBarSelection`. The command palette and
+Quick Start's recent files use `CommandPaletteSelection` and
+`QuickStartSelection`, respectively.
 
 A review on 2026-10-25 measured these in captures of the real window; each
 looked unfinished to the user once pointed out.

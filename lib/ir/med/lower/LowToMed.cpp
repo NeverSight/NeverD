@@ -29,6 +29,8 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/RuntimeRoutineIntrinsics.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
@@ -51,6 +53,7 @@
 #include "neverd/ir/low/X86/X86CompactShape.h"
 #include "neverd/ir/low/X86/X86FourSourceShape.h"
 #include "neverd/ir/low/X86ArithmeticFlags.h"
+#include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSMergeValues.h"
@@ -1046,6 +1049,7 @@ MedFunc LowToMedConverter::convertFunction(
                    });
              }));
   bool MIPSReturnsQualified = !QualifyMIPSReturns;
+  bool MayTransferQ = false, HasPhysicalSVE = false;
   bool HasMIPSScalarValues = false;
   bool HasMIPSAccumulatorTransport = false;
   for (const LowBlock &Block : Low.Blocks)
@@ -1060,10 +1064,13 @@ MedFunc LowToMedConverter::convertFunction(
       if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
           Op.Inputs[0].isConst() &&
           isAArch64AddressMemoryIntrinsic(
-              static_cast<Intrinsic>(Op.Inputs[0].Offset)) &&
-          (TheArch != Arch::AArch64 ||
-           !lowAArch64AddressMemoryShapeIsValid(Op)))
-        throw LowToMedConversionError(kAddressMemoryMalformed);
+              static_cast<Intrinsic>(Op.Inputs[0].Offset))) {
+        if (TheArch != Arch::AArch64 ||
+            !lowAArch64AddressMemoryShapeIsValid(Op))
+          throw LowToMedConversionError(kAddressMemoryMalformed);
+        MayTransferQ |= isAArch64AddressVectorIntrinsic(
+            static_cast<Intrinsic>(Op.Inputs[0].Offset));
+      }
       if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
           Op.Inputs[0].isConst() &&
           isAArch64WritebackMemoryIntrinsic(
@@ -1076,6 +1083,27 @@ MedFunc LowToMedConverter::convertFunction(
                                          llvm::ArrayRef(Block.Ops).drop_front(
                                              &Op - Block.Ops.data() + 1))))
           throw LowToMedConversionError(kWritebackMalformed);
+        MayTransferQ = true; // The original word owns the access width.
+      }
+      // A Q load may first target a temporary before reaching its register.
+      // Record the access while the converter already visits every memory op.
+      if (TheArch == Arch::AArch64)
+        MayTransferQ |= (Op.Opcode == NdOp::LOAD &&
+                         Op.Output.Size == aarch64_sve::kNeonStorageBytes) ||
+                        (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+                         Op.Inputs[1].Size == aarch64_sve::kNeonStorageBytes);
+      // A PFALSE or a V self-move can publish state without any subsequent
+      // SSA read. The original instruction decides whether the COPY does so.
+      if (TheArch == Arch::AArch64 && Op.Opcode == NdOp::COPY &&
+          Op.NumInputs == 1 && Op.Output.isReg()) {
+        const auto &Dst = Op.Output;
+        const auto &Src = Op.Inputs[0];
+        HasPhysicalSVE |=
+            (Dst.Size == a64reg::PSize && Dst.Offset >= a64reg::P0 &&
+             Dst.Offset <= a64reg::P(15) && Src.isConst() && !Src.Offset) ||
+            (Dst.Size == aarch64_sve::kNeonStorageBytes &&
+             Dst.Offset >= a64reg::V0 && Dst.Offset <= a64reg::V(31) &&
+             Src == Dst);
       }
       if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
         llvm::report_fatal_error(
@@ -1100,6 +1128,22 @@ MedFunc LowToMedConverter::convertFunction(
         HasMIPSScalarValues |= mips::isScalarIntrinsic(Id);
         HasMIPSAccumulatorTransport |=
             Id == Intrinsic::MIPSAccumulatorAfterWrite;
+        if (Id == Intrinsic::A64_SveRegisterTransfer ||
+            Id == Intrinsic::A64_SvePtrue)
+          HasPhysicalSVE = true;
+        if (Id == Intrinsic::A64_SveScalarCount ||
+            Id == Intrinsic::A64_SveVectorCount) {
+          const auto Count = Op.NumInputs >= 2 && Op.Inputs[1].isConst()
+                                 ? aarch64_sve::decodeCount(Op.Inputs[1].Offset)
+                                 : std::nullopt;
+          if (TheArch != Arch::AArch64 || !Count ||
+              !Count->hasShape(Id == Intrinsic::A64_SveVectorCount,
+                               Op.NumInputs - 1, Op.Output.Size,
+                               Op.Inputs[1].Size,
+                               Op.NumInputs == 3 ? Op.Inputs[2].Size : 0))
+            throw LowToMedConversionError(aarch64_sve::kMalformedCount);
+          HasPhysicalSVE |= Count->Vector;
+        }
         if ((Id == Intrinsic::Eret && TheArch != Arch::AArch64) ||
             !aarch64ExceptionReturnShapeIsValid(Id, Op.NumInputs,
                                                 Op.Output.Size))
@@ -2212,7 +2256,28 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
 
+    if (TheArch == Arch::AArch64 && Image)
+      recoverAArch64SVERegisterClears(Func, MB, Low, *Image);
     Func.Blocks.push_back(std::move(MB));
+  }
+
+  // Only inspect original instructions when the lift names physical SVE state
+  // or contains a fixed vector register that could participate in a transfer.
+  if (TheArch == Arch::AArch64 && Image && !Func.AArch64SVEContextRestore) {
+    const auto hasVectorCandidate = [&] {
+      if (!MayTransferQ || RegVarMap.empty() ||
+          RegVarMap.rbegin()->first.first < a64reg::V(8))
+        return false;
+      auto V =
+          RegVarMap.lower_bound({a64reg::V(8), aarch64_sve::kNeonStorageBytes});
+      for (; V != RegVarMap.end() && V->first.first <= a64reg::V(31); ++V)
+        if (V->first.second == aarch64_sve::kNeonStorageBytes)
+          return true;
+      return false;
+    };
+    if (HasPhysicalSVE || hasVectorCandidate())
+      Func.AArch64SVEContextRestore =
+          recoverAArch64SVEContextRestore(Low, *Image);
   }
 
   // Reconstruct loader-authenticated symbolic operands only in the source

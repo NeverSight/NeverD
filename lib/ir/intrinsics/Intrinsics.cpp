@@ -130,8 +130,8 @@ const char *intrinsicAsmMnemonic(Intrinsic Id) {
 }
 
 const char *intrinsicCName(Intrinsic Id, std::optional<uint64_t> Operand) {
-  if (Id == Intrinsic::Brk && isAArch64DebugBreakCode(Operand))
-    return "__builtin_debugtrap";
+  if (Id == Intrinsic::Brk && isAArch64ResumableBreakCode(Operand))
+    return isAArch64DebugBreakCode(Operand) ? "__builtin_debugtrap" : nullptr;
   auto Idx = static_cast<size_t>(Id);
   if (Idx >= kCount)
     return nullptr;
@@ -140,6 +140,8 @@ const char *intrinsicCName(Intrinsic Id, std::optional<uint64_t> Operand) {
 
 bool isUnconditionalTrapIntrinsic(Intrinsic Id,
                                   std::optional<uint64_t> Operand) {
+  if (Id == Intrinsic::Brk)
+    return intrinsicNeverReturns(Id, Operand);
   const auto *Name = intrinsicCName(Id, Operand);
   return Name &&
          (!std::strcmp(Name, "__builtin_trap") || !std::strcmp(Name, "__ud2"));

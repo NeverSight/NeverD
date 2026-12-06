@@ -600,18 +600,46 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent) {
     return true;
   }
   const DeferredAssignment Transfer = deferredAssignment(*Stmt.Val);
+  const auto Width = DeferredPartialWidths.find(Name);
+  const unsigned Bytes =
+      Width != DeferredPartialWidths.end() ? Width->second : 0;
   if (Transfer.Availability == c_availability::FlagWrite::Unknown) {
+    unsigned Known = 0;
+    if (const HighExpr *Low = Bytes ? deferredLowPart(*Stmt.Val) : nullptr;
+        Low && Low->Type && Low->Type->Kind == NdTypeKind::Int &&
+        Low->Type->Size && Low->Type->Size < Bytes) {
+      Known = Low->Type->Size;
+      emitIndent(Indent);
+      OS << Name << " = " << integerView(*Low, NdType::makeInt(Known, false), 0)
+         << ";\n";
+    }
     emitIndent(Indent);
-    OS << Flag->second << " = 0;\n";
+    OS << Flag->second << " = " << Known << ";\n";
     noteDeferredFlag(Flag->second, "0");
     return true;
   }
   std::string Available = "1";
-  if (Transfer.Availability == c_availability::FlagWrite::Copy)
-    Available = DeferredUnknownFlags.at(Transfer.Source);
-  // A copy of a flag already printed as 1 is that same constant.
-  if (Available != "1" && DeferredFlagsProvedOne.count(Available))
-    Available = "1";
+  std::string Written = Bytes ? std::to_string(Bytes) : "1";
+  if (Transfer.Availability == c_availability::FlagWrite::Copy) {
+    const std::string &InputFlag = DeferredUnknownFlags.at(Transfer.Source);
+    if (!DeferredFlagsProvedOne.count(InputFlag)) {
+      const auto InputWidth = DeferredPartialWidths.find(Transfer.Source);
+      Available = deferredReadTest(Transfer.Source);
+      Written = Bytes ? Available + " ? " + std::to_string(Bytes) + " : 0"
+                      : Available;
+      if (Bytes && InputWidth != DeferredPartialWidths.end() &&
+          Transfer.PrefixDemand) {
+        // Integer copies, low views and XOR with a literal preserve each
+        // available low byte. A complete input also defines an extension.
+        Available = InputFlag;
+        const unsigned Need = std::min(Bytes, Transfer.PrefixDemand);
+        Written = Bytes == Need && Need == InputWidth->second
+                      ? InputFlag
+                      : deferredReadTest(Transfer.Source, Need) + " ? " +
+                            std::to_string(Bytes) + " : " + InputFlag;
+      }
+    }
+  }
   std::string Payload;
   {
     llvm::SaveAndRestore<bool> Transport(ReadingDeferredPayload,
@@ -633,7 +661,7 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent) {
     OS << Payload;
   OS << ";\n";
   emitIndent(Indent);
-  OS << Flag->second << " = " << Available << ";\n";
+  OS << Flag->second << " = " << Written << ";\n";
   noteDeferredFlag(Flag->second, Available);
   return true;
 }

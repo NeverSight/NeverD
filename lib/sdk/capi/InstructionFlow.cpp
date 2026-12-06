@@ -10,6 +10,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/decode/InstructionRelocations.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/LowAlignmentGuard.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
@@ -546,6 +547,8 @@ InstructionFlow InstructionFlowScratch::summarize(
     Ops.clear();
     return Flow;
   }
+  if (Img.AArch64LinuxKernel && isLinuxAlternativeBranchOpcode(DI.Id))
+    liftLinuxAlternativeBranch(Img, DI.Addr, Ops);
   ReferenceValues Values;
   const auto DelaySlotBytes = Flow.DelaySlotBytes;
   Flow = summarizeLowFlow(Img, Ops, DI.Addr + DI.Size + DelaySlotBytes,

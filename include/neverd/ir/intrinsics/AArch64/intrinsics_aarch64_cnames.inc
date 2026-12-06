@@ -180,6 +180,9 @@ C(Intrinsic::A64_SveCntb, "svcntb");
 C(Intrinsic::A64_SveCnth, "svcnth");
 C(Intrinsic::A64_SveCntw, "svcntw");
 C(Intrinsic::A64_SveCntd, "svcntd");
+C(Intrinsic::A64_SmeCntsb, "svcntsb");
+C(Intrinsic::A64_SveScalarCount, "__neverd_aarch64_sve_scalar_count");
+C(Intrinsic::A64_SveVectorCount, "__neverd_aarch64_sve_vector_count");
 C(Intrinsic::A64_SvePtrue, "svptrue_b8");
 C(Intrinsic::A64_SveDup, "svdup_n_u8");
 C(Intrinsic::A64_SveLastb, "svlastb_u8");
@@ -188,6 +191,7 @@ C(Intrinsic::A64_SveStnt1, "svstnt1_u8");
 C(Intrinsic::A64_WspWrite, "__builtin_arm_wsp_write");
 C(Intrinsic::A64_WspZeroExtend, "__builtin_arm_wsp_zero_extend");
 C(Intrinsic::A64_SveIndex, "svindex_u8");
+C(Intrinsic::A64_LinuxAlternativeApplied, "neverd_arm64_alternative_applied");
 C(Intrinsic::A64LinuxSyscall, "neverd_a64_linux_syscall");
 
 #define NEVERD_A64_PAUTH_LR_OPERATION(Id, Mnemonic, ...)                       \

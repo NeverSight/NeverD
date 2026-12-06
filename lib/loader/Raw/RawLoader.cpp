@@ -6,6 +6,7 @@
 
 #include "neverd/loader/Raw/RawLoader.h"
 
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/support/FilePath.h"
 
@@ -128,6 +129,7 @@ llvm::Expected<BinaryImage> RawLoader::load(const std::filesystem::path &Path) {
   copyImageBytes(Bytes, CodeSection.Data, Progress);
   Img.Sections.push_back(std::move(CodeSection));
   Img.addSymbol(kEntryName, Entry, 0, /*IsFunc=*/true);
+  readAArch64LinuxKernelMetadata(Img, Bytes);
   runPostLoadDiscovery(Img, "binary: loaded " + pathToUTF8(Path.filename()),
                        Progress);
   return Img;

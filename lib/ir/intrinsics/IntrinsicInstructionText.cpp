@@ -6,6 +6,8 @@
 
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 
+#include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
+
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
@@ -164,14 +166,50 @@ std::string aarch64SystemRegisterName(uint64_t Encoding, bool Write) {
          std::to_string(F.Op2);
 }
 
+std::string aarch64_sve::CountInstruction::assembly(bool GNU) const {
+  const unsigned Element = (Word >> 22) & 3;
+  const std::string Lane = std::string(".") + "bhsd"[Element];
+  const char *X = GNU ? "%x0" : "$0";
+  const char *W = GNU ? "%w0" : "${0:w}";
+  const std::string P = "p" + std::to_string((Word >> 5) & 15) + Lane;
+  if (Form == CountForm::PredicatePopulation)
+    return std::string("cntp ") + X + ", p" +
+           std::to_string((Word >> 10) & 15) + ", " + P;
+  if (Form == CountForm::CounterPopulation)
+    return std::string("cntp ") + X + ", pn" +
+           std::to_string(8 + ((Word >> 5) & 7)) + Lane +
+           ((Word & (1u << 10)) ? ", vlx4" : ", vlx2");
+
+  std::string Text = Saturating ? (Unsigned ? "uq" : "sq") : "";
+  Text += Decrement ? "dec" : "inc";
+  Text += Form == CountForm::PredicateAdjustment ? 'p' : "bhwd"[Element];
+  Text += ' ';
+  Text += Vector ? "z" + std::to_string(reg()) + Lane
+                 : std::string(Narrow && Unsigned ? W : X);
+  if (Form == CountForm::PredicateAdjustment) {
+    Text += ", " + P;
+    if (Narrow && !Unsigned)
+      Text += std::string(", ") + W;
+    return Text;
+  }
+  if (Narrow && !Unsigned)
+    Text += std::string(", ") + W;
+  const unsigned Pattern = (Word >> 5) & 31;
+  Text += Pattern == 31 ? ", all" : ", #" + std::to_string(Pattern);
+  const unsigned Multiplier = 1 + ((Word >> 16) & 15);
+  if (Multiplier != 1)
+    Text += ", mul #" + std::to_string(Multiplier);
+  return Text;
+}
+
 std::string aarch64SveRegisterTransferAsm(uint64_t Word) {
   // LDR and STR of a whole Z or P register at the base plus a multiple of
   // the vector or predicate length, with their imm9h:imm9l multiple.
   if (Word > 0xFFFFFFFF ||
       !isAArch64SveRegisterTransferWord(static_cast<uint32_t>(Word)))
     return {};
-  const bool Load = (Word & 0x40000000) == 0;
-  const char Register = (Word & 0x4000) ? 'z' : 'p';
+  const bool Load = aarch64SveTransferIsLoad(Word);
+  const char Register = aarch64SveTransferIsVector(Word) ? 'z' : 'p';
   int Multiple =
       static_cast<int>(((Word >> 16) & 0x3F) << 3 | ((Word >> 10) & 0x7));
   if (Multiple & 0x100)
@@ -184,20 +222,38 @@ std::string aarch64SveRegisterTransferAsm(uint64_t Word) {
 }
 
 std::string aarch64SveRegisterTransferClobber(uint64_t Word) {
+  if (aarch64_sve::isPtrueCounter(Word))
+    return "p" + std::to_string(8 + (Word & 7));
+  if (isAArch64PfalseWord(Word))
+    return "p" + std::to_string(Word & 15);
   if (Word > 0xFFFFFFFF ||
       !isAArch64SveRegisterTransferWord(static_cast<uint32_t>(Word)) ||
-      (Word & 0x40000000))
+      !aarch64SveTransferIsLoad(Word))
     return {};
-  return std::string((Word & 0x4000) ? "z" : "p") + std::to_string(Word & 0x1F);
+  return std::string(aarch64SveTransferIsVector(Word) ? "z" : "p") +
+         std::to_string(Word & 0x1F);
 }
 
 std::string aarch64SystemInstructionAsm(Intrinsic Id, uint64_t Field,
                                         bool HasOutput, bool HasRegister) {
   // A whole-register transfer names its registers in its instruction word,
   // and reads its base from its register operand.
-  if (Id == Intrinsic::A64_SveRegisterTransfer)
-    return HasOutput || !HasRegister ? std::string()
-                                     : aarch64SveRegisterTransferAsm(Field);
+  if (Id == Intrinsic::A64_SveRegisterTransfer) {
+    if (HasOutput)
+      return {};
+    if (HasRegister)
+      return aarch64SveRegisterTransferAsm(Field);
+    if (aarch64_sve::isPtrueCounter(Field))
+      return "ptrue pn" + std::to_string(8 + (Field & 7)) + "." +
+             "bhsd"[(Field >> 22) & 3];
+    if (isAArch64PfalseWord(Field))
+      return "pfalse p" + std::to_string(Field & 15) + ".b";
+    if (isAArch64VectorSelfMoveWord(Field)) {
+      const auto Vector = "v" + std::to_string(Field & 31) + ".16b";
+      return "mov " + Vector + ", " + Vector;
+    }
+    return {};
+  }
   if (Field > 0xFFFF)
     return {};
   const SystemField F(Field);

@@ -196,6 +196,50 @@ TEST_F(SessionFunctionDiscovery, CallsAtTheEntryAreSweptInStep) {
     EXPECT_GE(neverd_func_find_by_addr(Session, Entry + Offset), 0) << Offset;
 }
 
+TEST_F(SessionFunctionDiscovery, ExtendingTheListMatchesARebuild) {
+  using namespace neverd;
+  const std::string EntryCode("\xe8\x01\x00\x00\x00\xc3", 6);
+  const std::string CalleeCode("\xb8\x07\x00\x00\x00\xc3", 6);
+  const auto Path = write(
+      "extend.elf", makeNativeELF(false, 0x400000, CalleeCode, EntryCode));
+  for (bool Async : {false, true}) {
+    SCOPED_TRACE(Async);
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+    auto &State = *sdk::toSession(Session);
+    const va_t Entry = neverd_session_entry_addr(Session);
+    Symbol Stated = Symbol::makeFunc(Entry, EntryCode.size());
+    Stated.Name = "entry_symbol";
+    Stated.Origin = NameOrigin::Stated;
+    State.Img.Symbols.push_back(std::move(Stated));
+    State.Renames[Entry] = "analyst_entry";
+    sdk::SessionTestAccess::resetFunctions(State);
+    ASSERT_TRUE(State.functionListCurrent());
+    ASSERT_EQ(State.Functions.size(), 1u);
+    const auto Original = State.Functions.front();
+    EXPECT_EQ(Original.LinkageName, "entry_symbol");
+    EXPECT_EQ(Original.Name, "analyst_entry");
+    EXPECT_EQ(Original.Size, EntryCode.size());
+
+    if (Async) {
+      ASSERT_EQ(neverd_session_discover_functions_step(Session), 0);
+      ASSERT_TRUE(State.FunctionDiscovery);
+      State.FunctionDiscovery->Result.wait();
+      ASSERT_EQ(neverd_session_discover_functions_step(Session), 1);
+    } else {
+      ASSERT_EQ(neverd_session_discover_functions(Session), 2);
+    }
+    ASSERT_TRUE(State.functionListCurrent());
+    ASSERT_EQ(State.Functions.size(), 2u);
+    EXPECT_EQ(State.Functions.front(), Original);
+    EXPECT_EQ(State.Functions.back().Entry, Entry + EntryCode.size());
+    const auto Extended = State.Functions;
+    const auto OriginalNames = State.OriginalNames;
+    sdk::SessionTestAccess::resetFunctions(State);
+    EXPECT_EQ(State.Functions, Extended);
+    EXPECT_EQ(State.OriginalNames, OriginalNames);
+  }
+}
+
 TEST_F(SessionFunctionDiscovery, SourcePagesBoundThePageNotTheFunction) {
   const auto Path = write("source-pages.elf", makeNativeELF(true));
   ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);

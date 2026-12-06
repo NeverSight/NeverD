@@ -21,6 +21,17 @@
 
 namespace neverd::aarch64_sve {
 
+inline void requireFeature(llvm::IRBuilder<> &Builder,
+                           llvm::StringRef Feature) {
+  llvm::Function *F = Builder.GetInsertBlock()->getParent();
+  const llvm::StringRef Features =
+      F->getFnAttribute("target-features").getValueAsString();
+  if (!Features.contains(Feature))
+    F->addFnAttr("target-features", Features.empty()
+                                        ? Feature.str()
+                                        : (Features + "," + Feature).str());
+}
+
 inline llvm::ScalableVectorType *svboolType(llvm::LLVMContext &Context) {
   return llvm::ScalableVectorType::get(llvm::Type::getInt1Ty(Context),
                                        kMinimumPredicateLanes);

@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0dfffda07016e60679399dee76088aa8fe5a9a8e0162ab9d869ea20253bc9ec1 -->
+<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
 
 <div align="center">
 
@@ -65,7 +65,7 @@ Die übrigen Ziele haben jeweils eine eigene Anleitung:
 | Ziel | Umfang | Anleitung |
 |------|--------|-----------|
 | **MIPS** ELF | Disassemblierung, CFG-Rekonstruktion, C- und LLVM-Ausgabe. Zugelassene Funktionen lassen sich zu verschiebbarem ELF neu kompilieren, und `neverd patch --relink` baut ausführbare Dateien mit fester Adresse, PIEs und Shared Libraries neu auf. | [MIPS](mips.md) |
-| **RISC-V** ELF | Experimentell. Little-Endian-RV32 (ILP32, ILP32D) und -RV64 (LP64, LP64D) mit den Erweiterungen M, A, C und ausgewählten Zba-, Zbb-, Zbs-, Zbkb-, Zcb-, Zicond-, Zicntr-, Zihpm- und Zicsr-Funktionen. | [RISC-V und PowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF, UEFI PE | Experimentell. ELF unterstützt Little-Endian-RV32 (ILP32, ILP32D) und -RV64 (LP64, LP64D) mit den Erweiterungen M, A, C und ausgewählten Zba-, Zbb-, Zbs-, Zbkb-, Zcb-, Zicond-, Zicntr-, Zihpm- und Zicsr-Funktionen. Gelinkte EFI-Images für RV32 und RV64 verwenden das Integer-ABI mit M, A, C und Zicsr. | [RISC-V und PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Experimentell. PPC32 System V und PPC64 ELFv1 / ELFv2, Big- und Little-Endian: eine skalare Ganzzahl-Teilmenge, POWER10-Präfixinstruktionen und ein Teil von VMX. | [RISC-V und PowerPC](riscv-powerpc.md) |
 | **EVM** | Alle 150 bis Fusaka vergebenen Opcodes → LLVM `i256`, C23 `_BitInt(256)` und Solidity. | [EVM](evm.md) |
 | **Solana SBF** | ELF-Programme v0–v4 → LLVM, portables C11 und sicheres Rust. | [Solana SBF](sbf.md) |
@@ -176,6 +176,8 @@ cmake --build build --target check-neverd
 ## Desktop-Arbeitsumgebung
 
 Die optionale [Desktop-Arbeitsumgebung](gui.md) folgt Layout und Tastenkürzeln klassischer interaktiver Disassembler und bietet Ansichten für Disassembly, Graph, Pseudocode, IR, Hex und Listen, ein Theme im Stil von Visual Studio Code, 11 Oberflächensprachen und `.nddb`-Projektdatenbanken. Die Analyse läuft in einem separaten Worker-Prozess ohne Qt-Abhängigkeit, sodass reine CLI-Builds unabhängig von Qt bleiben. Der [Validierungsnachweis](gui-qualification.md) listet die unterstützten Workflows und die vor einem Release noch nötigen Plattformprüfungen auf.
+
+![Desktop-Arbeitsumgebung von NeverD im dunklen Theme: Funktionsliste, AArch64-Disassembly, Pseudocode und Ausgabefenster](../assets/neverd-workbench.jpg)
 
 <!-- i18n-section: cli -->
 

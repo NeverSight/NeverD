@@ -77,6 +77,8 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QColorSpace>
+#include <QColorTransform>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDesktopServices>
@@ -132,6 +134,7 @@
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <array>
@@ -218,6 +221,29 @@ protected:
     return QDialog::event(event);
   }
 };
+
+void applyCommandPaletteSelection(QListWidget &commands) {
+  const auto &theme = Theme::instance();
+  if (theme.highContrast()) {
+    commands.setStyleSheet({});
+    return;
+  }
+  QColor fill = theme.chrome(QStringLiteral("CommandPaletteSelection"));
+#ifdef Q_OS_MACOS
+  // Cocoa's raster surface can be tagged with the display profile. Express
+  // this sRGB swatch in that space before painting the selected row.
+  if (auto *surface = commands.window()->windowHandle()) {
+    const auto space = surface->format().colorSpace();
+    if (space.isValid())
+      fill = QColorSpace(QColorSpace::SRgb)
+                 .transformationToColorSpace(space)
+                 .map(fill);
+  }
+#endif
+  commands.setStyleSheet(
+      QStringLiteral("QListWidget::item:selected { background: %1; }")
+          .arg(fill.name()));
+}
 
 /// Browse references while keeping the originating analysis pane usable.
 /// The buttons of a dialog that states one correction: Reset, then Cancel and
@@ -1155,9 +1181,10 @@ MainWindow::Dock *MainWindow::chooserDock(ChooserKind kind) {
           [this](Address address) { navigate(address); });
   auto *dock = makeDock(id, nullptr, view->model().iconName(), view);
   dock->setTitle(view->model().title());
-  if (kind == ChooserKind::Strings || kind == ChooserKind::StringReferences) {
-    // Restoring a desktop also constructs its hidden tabs. Scan the image
-    // when the user can see the results, including a restored current tab.
+  if (kind == ChooserKind::Imports || kind == ChooserKind::Exports ||
+      kind == ChooserKind::Strings || kind == ChooserKind::StringReferences) {
+    // The default and restored layouts create hidden tabs. Request their
+    // inventories when first shown, including a restored current tab.
     const auto updateVisibility = [dock, view] {
       view->model().setPageVisible(dock->isOpen() &&
                                    dock->dockWidget()->isCurrentTab());
@@ -1930,9 +1957,11 @@ void MainWindow::navigateCodeFunction(CodeView *view, Address address,
   // Back returns the code to the place it leaves, at the stop it leaves.
   if (const auto origin = from ? from : disassembly_->currentAddress())
     view->text()->keepPlace(*origin);
-  disassembly_->navigate(address, true, from);
+  // Fetch the visible document before the listing. Both FAST and listing
+  // reads use the owner worker, and a cold listing page may need recovery.
   if (view->text()->function() != function)
     view->showFunction(function);
+  disassembly_->navigate(address, true, from);
   for (auto *dock : std::as_const(docks_))
     if (dock && dock->widget() == view) {
       dock->raise();
@@ -3025,15 +3054,19 @@ void MainWindow::updateStatusBar() {
     watcher->setFuture(QtConcurrent::run(
         [path] { return QStorageInfo(path).bytesAvailable(); }));
   }
-  fileLabel_->setText(
-      session_.loaded()
-          ? QStringLiteral("%1 · %2%3%4")
-                .arg(session_.architecture(), session_.format(),
-                     session_.platformName().isEmpty()
-                         ? QString()
-                         : QStringLiteral(" · ") + session_.platformName(),
-                     session_.readOnly() ? tr(" · read-only") : QString())
-          : QString());
+  if (!session_.loaded()) {
+    fileLabel_->clear();
+    return;
+  }
+  QString displayName = session_.formatDisplayName();
+  if (displayName.isEmpty())
+    displayName = QStringLiteral("%1 · %2").arg(session_.architecture(),
+                                                session_.format());
+  const QString platform = session_.platformName();
+  fileLabel_->setText(QStringLiteral("%1%2%3").arg(
+      displayName,
+      platform.isEmpty() ? QString() : QStringLiteral(" · ") + platform,
+      session_.readOnly() ? tr(" · read-only") : QString()));
 }
 
 //===----------------------------------------------------------------------===//
@@ -3385,7 +3418,8 @@ void MainWindow::reloadInput() {
   // chose, which IDA asks for when it loads one: reloading asks again,
   // starting from the choice the file was loaded with.
   const QJsonObject load = session_.loadOptionsJson();
-  if (load.value("loader").toString() != QLatin1String("binary") ||
+  if ((load.value("loader").toString() != QLatin1String("binary") &&
+       session_.architecture() != QLatin1String("arm")) ||
       !session_.identifiesFiles()) {
     session_.reload();
     return;
@@ -3402,7 +3436,12 @@ void MainWindow::reloadInput() {
         dialog.setWindowTitle(tr("Reload the input file"));
         dialog.setIndicator(
             QSettings().value(AnalysisIndicatorKey, true).toBool());
-        dialog.setOptions(load);
+        dialog.setOptions(load, session_.idleAnalysis(),
+                          session_.metadata()
+                              .value("debug_info")
+                              .toObject()
+                              .value("enabled")
+                              .toBool(true));
         if (dialog.exec() != QDialog::Accepted || dialog.row() < 0)
           return;
         QSettings().setValue(AnalysisIndicatorKey, dialog.indicator());
@@ -4921,7 +4960,8 @@ void MainWindow::showCommandPalette() {
   auto *list = new QListWidget(dialog);
   activateOnReturn(*list);
   // Shortcuts line up at the right of their commands.
-  list->setItemDelegate(new SecondaryTextDelegate(std::nullopt, list));
+  list->setItemDelegate(new SecondaryTextDelegate(
+      std::nullopt, list, SecondaryTextDelegate::SelectedHint::FullContrast));
   layout->addWidget(filter);
   layout->addWidget(list, 1);
   const auto populate = [this, list](const QString &text) {
@@ -4978,6 +5018,11 @@ void MainWindow::showCommandPalette() {
     });
   });
   showModelessDialog(dialog, owner, &session_);
+  const auto updateSelection = [list] { applyCommandPaletteSelection(*list); };
+  connect(&Theme::instance(), &Theme::changed, list, updateSelection);
+  connect(dialog->windowHandle(), &QWindow::screenChanged, list,
+          updateSelection);
+  updateSelection();
   filter->setFocus();
 }
 

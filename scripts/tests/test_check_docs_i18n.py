@@ -3,6 +3,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path, PureWindowsPath
 import re
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -520,6 +522,24 @@ class LocalizedSiblingLinkTests(unittest.TestCase):
         self.assertEqual(self.check({path: changed}, hidden=(Path("docs/de/gui.md"),)), [])
 
 
+class RepositoryViewIndexTests(unittest.TestCase):
+    def test_a_binary_asset_in_the_index_exists_without_being_decoded(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(("git", "init", "-q"), cwd=root, check=True)
+            asset = root / "docs" / "assets" / "workbench.jpg"
+            asset.parent.mkdir(parents=True)
+            asset.write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00")
+            subprocess.run(("git", "add", "--", "docs/assets/workbench.jpg"),
+                           cwd=root, check=True)
+            with patch.object(i18n, "REPO_ROOT", root):
+                view = i18n.RepositoryView(use_index=True)
+                self.assertTrue(view.exists(Path("docs/assets/workbench.jpg")))
+                self.assertTrue(view.exists(Path("docs/assets")))
+                self.assertFalse(view.exists(Path("docs/assets/missing.jpg")))
+                self.assertFalse(view.exists(Path("docs/assets/*.jpg")))
+
+
 class LocalizedDocumentationMatrixTests(unittest.TestCase):
     def test_macos_guides_have_reviewed_examples_and_local_navigation(self) -> None:
         errors: list[str] = []
@@ -651,6 +671,13 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
         path = Path("docs/zh-CN/project.md")
         text = path.read_text(encoding="utf-8").replace("../assets/neverd-logo-light.svg", "../assets/missing-logo.svg")
         self.assert_readme_rejected(path, text, "missing README HTML asset")
+
+    def test_readme_markdown_image_target_must_exist(self) -> None:
+        path = Path("docs/zh-CN/project.md")
+        original = path.read_text(encoding="utf-8")
+        self.assertIn("../assets/neverd-workbench.jpg", original)
+        text = original.replace("../assets/neverd-workbench.jpg", "../assets/missing-workbench.jpg")
+        self.assert_readme_rejected(path, text, "missing README link target")
 
     def test_readme_reference_link_target_must_exist(self) -> None:
         path = Path("docs/zh-CN/project.md")

@@ -554,21 +554,19 @@ TEST(FastPowerPC, BindsELFv1PLTCallsAtTheirLiveTOC) {
   }
 }
 
-TEST(FastPowerPC, ReadsItsCodeInELFImagesOnly) {
+TEST(FastPowerPC, AcceptsTheRegisterModelOfTheLoadedImage) {
   EXPECT_EQ(fast::fastDecompileRefusal(image64()), std::nullopt);
   EXPECT_EQ(fast::fastDecompileRefusal(image32()), std::nullopt);
   EXPECT_EQ(fast::fastDecompileRefusal(image32(/*Little=*/true)), std::nullopt);
   BinaryImage Other = image64();
   Other.Format = BinaryFormat::COFF;
-  EXPECT_EQ(fast::fastDecompileRefusal(Other),
-            std::optional<std::string>(
-                "fast decompile reads PowerPC code in ELF images only"));
+  EXPECT_EQ(fast::fastDecompileRefusal(Other), std::nullopt);
   for (Arch A : {Arch::PPC64ELFv1, Arch::PPC64LEELFv1}) {
     BinaryImage Descriptors = image64();
     Descriptors.Arch = A;
     EXPECT_EQ(fast::fastDecompileRefusal(Descriptors), std::nullopt);
     Descriptors.IsRelocatable = true;
-    EXPECT_TRUE(fast::fastDecompileRefusal(Descriptors));
+    EXPECT_EQ(fast::fastDecompileRefusal(Descriptors), std::nullopt);
   }
 }
 

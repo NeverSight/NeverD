@@ -193,13 +193,15 @@ renderX86DescriptorStateCall(Arch TheArch, BinaryFormat Format,
         return Reject();
     }
   } else if (Asm) {
-    const auto Text = Asm->getAsmString();
-    // The mnemonic filter avoids walking the inventory for unrelated asm.
-    bool Known = false;
-    for (const auto Id : X86DescriptorStateInventory)
-      Known |= llvm::StringRef(Text).starts_with(
-          std::string(intrinsicAsmMnemonic(Id)) + " ");
-    if (!Known)
+    // STR also names an ordinary store on ARM. Only x86 asm names a selector.
+    if (TheArch != Arch::X86 && TheArch != Arch::X64)
+      return std::nullopt;
+    const llvm::StringRef Text = Asm->getAsmString();
+    const llvm::StringRef Mnemonic = Text.split(' ').first;
+    if (Mnemonic == Text ||
+        llvm::none_of(X86DescriptorStateInventory, [&](Intrinsic Id) {
+          return Mnemonic == intrinsicAsmMnemonic(Id);
+        }))
       return std::nullopt;
     const unsigned WordBits = TheArch == Arch::X64 ? 64 : 32;
     for (const auto Id : X86DescriptorStateInventory)

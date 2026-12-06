@@ -14,6 +14,7 @@
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
 
@@ -37,13 +38,19 @@ std::optional<uint64_t>
 neverd::fast::unrelocatedBytes(const BinaryImage &Image,
                                llvm::ArrayRef<va_t> RelocatedAt, va_t At,
                                unsigned Bytes, bool AmongCode, bool Writable) {
-  if (Bytes == 0 || Bytes > sizeof(uint64_t))
+  if (Image.IsRelocatable || Bytes == 0 || Bytes > sizeof(uint64_t))
     return std::nullopt;
   const Segment *Seg = Image.getSegmentFor(At);
   if (!Seg || (Seg->isWritable() && !Writable) ||
       (AmongCode && !Seg->isExecutable()) || At - Seg->VA > Seg->Data.size() ||
       Bytes > Seg->Data.size() - (At - Seg->VA))
     return std::nullopt;
+  // Dyld binds and chained rebases are separate from ordinary relocations.
+  if (Image.Format == BinaryFormat::MachO) {
+    if (!Image.MachOChainedFixupsError.empty())
+      return std::nullopt;
+    return readImmutableImageScalar(Image, At, Bytes);
+  }
   // A relocation writes no more than a register holds.
   constexpr va_t Widest = sizeof(uint64_t);
   const auto *Near = std::lower_bound(RelocatedAt.begin(), RelocatedAt.end(),

@@ -14,6 +14,8 @@
 #include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/CachedHashString.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/ARMWinEH.h"
@@ -26,9 +28,9 @@
 #include <limits>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #define DEBUG_TYPE "neverd-coff-loader"
@@ -42,6 +44,8 @@ using namespace llvm::object;
 namespace {
 
 using FunctionSymbolIndex = std::map<va_t, std::vector<size_t>>;
+// The tag keeps the entire virtual address space available for symbol keys.
+using SeenFunctionStarts = llvm::DenseSet<std::pair<va_t, unsigned>>;
 
 void diagnoseDirectory(BinaryImage &Img, llvm::StringRef Message) {
   auto &State = *Img.ExceptionMetadata.StructuralDecode;
@@ -72,8 +76,8 @@ void completeFunctionSizes(BinaryImage &Img, const FunctionSymbolIndex &Index,
 
 void commitPrimaryFunctionSymbol(BinaryImage &Img, va_t Addr, va_t End,
                                  const FunctionSymbolIndex &FunctionSymbols,
-                                 std::set<va_t> &Seen, size_t &Added) {
-  const bool AlreadySeen = !Seen.insert(Addr).second;
+                                 SeenFunctionStarts &Seen, size_t &Added) {
+  const bool AlreadySeen = !Seen.insert({Addr, 0}).second;
   const auto *SegPtr = Img.getSegmentFor(Addr);
   if (!SegPtr || !SegPtr->isExecutable())
     return;
@@ -134,7 +138,8 @@ bool hasChainedUnwindInfo(const BinaryImage &Img, uint64_t ImageBase,
 }
 
 void commitKnownCodeRanges(BinaryImage &Img) {
-  std::sort(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end());
+  if (!std::is_sorted(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end()))
+    std::sort(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end());
   Img.KnownCodeRanges.erase(
       std::unique(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end()),
       Img.KnownCodeRanges.end());
@@ -201,9 +206,9 @@ void parseX64Exceptions(const COFFObjectFile &Obj, BinaryImage &Img,
   const auto *RFBytes = reinterpret_cast<const uint8_t *>(ExcPtr);
 
   const auto FunctionSymbols = indexFunctionSymbols(Img);
-  std::set<va_t> Seen;
+  SeenFunctionStarts Seen;
   for (const auto &Entry : FunctionSymbols)
-    Seen.insert(Entry.first);
+    Seen.insert({Entry.first, 0});
 
   const bool Restrict = !Img.LoadOnlyFunctionEntries.empty();
   if (Restrict)
@@ -331,15 +336,40 @@ void recordFrameRegister(ExceptionFunction &EF) {
   }
 }
 
-/// Attach a decoded prologue sequence to \p EF.
-void applyPackedUnwind(ExceptionFunction &EF, ARMUnwindDecode Decoded) {
-  EF.PrologueSize = Decoded.PrologueSize;
-  EF.UnwindOperations = std::move(Decoded.Operations);
+uint32_t attachUnwindOperations(ExceptionFunction &EF,
+                                std::vector<UnwindOperation> &Operations,
+                                ARMUnwindDecode Decoded) {
+  Operations = std::move(Decoded.Operations);
   EF.ParseStatus = mergeExceptionParseStatus(EF.ParseStatus, Decoded.Status);
   for (std::string &Message : Decoded.Diagnostics)
     EF.Diagnostics.push_back(std::move(Message));
+  return Decoded.PrologueSize;
+}
+
+/// Attach a decoded prologue sequence to \p EF.
+void applyPackedUnwind(ExceptionFunction &EF, ARMUnwindDecode Decoded) {
+  EF.PrologueSize =
+      attachUnwindOperations(EF, EF.UnwindOperations, std::move(Decoded));
   recordFrameRegister(EF);
 }
+
+struct ARMUnwindProgram {
+  llvm::ArrayRef<UnwindOperation> Operations;
+  uint32_t PhysicalSize;
+};
+
+// Each image's format selects one decoder. The cache borrows the validated
+// bytes and the successful operations already stored in that image's records.
+struct ARMUnwindPrograms {
+  explicit ARMUnwindPrograms(size_t Count) : DirectoryRows(Count) {}
+
+  // A row may name many epilogue scopes. Limit retention to the number of
+  // directory rows, independent of their scope counts.
+  size_t DirectoryRows;
+  llvm::DenseMap<std::pair<llvm::CachedHashStringRef, uint32_t>,
+                 ARMUnwindProgram>
+      Entries;
+};
 
 /// Decode the prologue and every epilogue an unpacked `.xdata` record holds.
 ///
@@ -350,31 +380,45 @@ void applyPackedUnwind(ExceptionFunction &EF, ARMUnwindDecode Decoded) {
 void applyUnwindCodes(ExceptionFunction &EF, bool IsAArch64,
                       llvm::ArrayRef<uint8_t> Codes,
                       llvm::ArrayRef<llvm::support::ulittle32_t> Scopes,
-                      std::optional<uint32_t> SingleEpilogue) {
-  applyPackedUnwind(EF, IsAArch64 ? decodeARM64UnwindCodes(Codes)
-                                  : decodeARM32UnwindCodes(Codes));
+                      std::optional<uint32_t> SingleEpilogue,
+                      ARMUnwindPrograms &Programs) {
+  const llvm::CachedHashStringRef Bytes(llvm::toStringRef(Codes));
+  const auto Decode = [&](uint32_t Start,
+                          std::vector<UnwindOperation> &Operations) {
+    const auto Key = std::pair{Bytes, Start};
+    if (const auto It = Programs.Entries.find(Key);
+        It != Programs.Entries.end()) {
+      const auto &Program = It->second;
+      Operations.assign(Program.Operations.begin(), Program.Operations.end());
+      return Program.PhysicalSize;
+    }
+    ARMUnwindDecode Decoded = IsAArch64 ? decodeARM64UnwindCodes(Codes, Start)
+                                        : decodeARM32UnwindCodes(Codes, Start);
+    const bool Complete = Decoded.Status == ExceptionParseStatus::Complete &&
+                          !Decoded.Operations.empty();
+    const uint32_t Size =
+        attachUnwindOperations(EF, Operations, std::move(Decoded));
+    if (Complete && Programs.Entries.size() < Programs.DirectoryRows)
+      Programs.Entries.try_emplace(Key, ARMUnwindProgram{Operations, Size});
+    return Size;
+  };
+  EF.PrologueSize = Decode(0, EF.UnwindOperations);
+  recordFrameRegister(EF);
 
   // An epilogue's offset is stored in instruction units, which differ between
   // the two instruction sets: ARM64 counts words, Thumb-2 halfwords.
   const uint32_t OffsetScale = IsAArch64 ? 4 : 2;
+  EF.Epilogs.reserve(SingleEpilogue ? 1 : Scopes.size());
   auto decodeEpilogue = [&](uint32_t StartOffset, uint32_t StartIndex,
                             uint8_t Condition) {
-    UnwindEpilog Epilog;
+    UnwindEpilog &Epilog = EF.Epilogs.emplace_back();
     Epilog.StartOffset = int64_t(StartOffset) * OffsetScale;
     Epilog.Flags = Condition;
     Epilog.FirstOperationOffset = StartIndex;
-    ARMUnwindDecode Decoded = IsAArch64
-                                  ? decodeARM64UnwindCodes(Codes, StartIndex)
-                                  : decodeARM32UnwindCodes(Codes, StartIndex);
     // The epilogue's own length is the span of the instructions its codes
     // stand against, measured from where the scope says it starts.
-    Epilog.LastInstructionOffset =
-        static_cast<uint32_t>(Epilog.StartOffset) + Decoded.PrologueSize;
-    Epilog.Operations = std::move(Decoded.Operations);
-    EF.ParseStatus = mergeExceptionParseStatus(EF.ParseStatus, Decoded.Status);
-    for (std::string &Message : Decoded.Diagnostics)
-      EF.Diagnostics.push_back(std::move(Message));
-    EF.Epilogs.push_back(std::move(Epilog));
+    Epilog.LastInstructionOffset = static_cast<uint32_t>(Epilog.StartOffset) +
+                                   Decode(StartIndex, Epilog.Operations);
   };
 
   if (SingleEpilogue) {
@@ -418,11 +462,14 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
   }
   const auto *RFBytes = reinterpret_cast<const uint8_t *>(ExcPtr);
   Img.ExceptionMetadata.Functions.reserve(Count);
+  Img.KnownCodeRanges.reserve(Img.KnownCodeRanges.size() + Count);
   const auto FunctionSymbols = indexFunctionSymbols(Img);
-  std::set<va_t> Seen;
+  SeenFunctionStarts Seen;
+  Seen.reserve(Count);
   for (const auto &Entry : FunctionSymbols)
-    Seen.insert(Entry.first);
+    Seen.insert({Entry.first, 0});
   const bool IsAArch64 = Img.Arch == Arch::AArch64;
+  ARMUnwindPrograms Programs(Count);
   [[maybe_unused]] const char *ArchName = IsAArch64 ? "ARM64" : "ARM32";
   auto DiagnoseEntry = [&](size_t Index, llvm::StringRef Message) {
     diagnoseDirectory(Img, std::string(ArchName) + " pdata entry " +
@@ -638,7 +685,9 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
       continue;
     }
 
-    ExceptionFunction EF;
+    // Validation has admitted the range. Build the record directly in its
+    // reserved slot so moving it cannot touch every optional language table.
+    ExceptionFunction &EF = Img.ExceptionMetadata.Functions.emplace_back();
     uint64_t RecordRVA64 =
         uint64_t(ExcDir->RelativeVirtualAddress) + uint64_t(I) * EntrySize;
     EF.RuntimeFunctionRVA = RecordRVA64 <= std::numeric_limits<uint32_t>::max()
@@ -664,7 +713,7 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
               Structural.data() + EpilogueScopeOffset + S * 4));
         applyUnwindCodes(EF, IsAArch64,
                          Structural.slice(UnwindCodeOffset, UnwindCodeLength),
-                         Scopes, SingleEpilogueIndex);
+                         Scopes, SingleEpilogueIndex, Programs);
         if (IsAArch64 &&
             std::any_of(EF.UnwindOperations.begin(), EF.UnwindOperations.end(),
                         [](const UnwindOperation &Op) {
@@ -705,7 +754,6 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
         Img.ExceptionMetadata.ParseStatus, EF.ParseStatus);
     const bool IsSymbolEligible =
         EF.ParseStatus == ExceptionParseStatus::Complete;
-    Img.ExceptionMetadata.Functions.push_back(std::move(EF));
 
     Img.KnownCodeRanges.emplace_back(Addr, End);
     if (IsFragment || !IsSymbolEligible)
@@ -713,10 +761,7 @@ void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
     commitPrimaryFunctionSymbol(Img, Addr, End, FunctionSymbols, Seen, Added);
   }
 
-  std::sort(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end());
-  Img.KnownCodeRanges.erase(
-      std::unique(Img.KnownCodeRanges.begin(), Img.KnownCodeRanges.end()),
-      Img.KnownCodeRanges.end());
+  commitKnownCodeRanges(Img);
   Img.ExceptionMetadata.rebuildIndex();
   LLVM_DEBUG(llvm::dbgs() << "coff: parsed " << Count << " " << ArchName
                           << " RUNTIME_FUNCTION entries (" << Added
@@ -948,9 +993,9 @@ bool ensureX64RuntimeFunction(BinaryImage &Img, va_t Address) {
     commitKnownCodeRanges(Img);
     if (!IsChained) {
       const auto FunctionSymbols = indexFunctionSymbols(Img);
-      std::set<va_t> Seen;
+      SeenFunctionStarts Seen;
       for (const auto &Entry : FunctionSymbols)
-        Seen.insert(Entry.first);
+        Seen.insert({Entry.first, 0});
       size_t Added = 0;
       commitPrimaryFunctionSymbol(Img, Stored.CodeRange.Begin,
                                   Stored.CodeRange.End, FunctionSymbols, Seen,

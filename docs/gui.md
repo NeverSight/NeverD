@@ -240,7 +240,8 @@ The workbench opens with the default desktop:
   icon, Segments, Imports, Exports (an export, or an entry point the loader
   names) and Type libraries theirs, and a list whose rows have no icon of
   their own, such as String references, Cross references, Search results,
-  Bookmarks and Patched bytes, its own icon on each row;
+  Bookmarks and Patched bytes, its own icon on each row. Selected Functions
+  rows use the neutral menu highlight in the pane and focus-mode sidebar.
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and
@@ -689,9 +690,16 @@ pseudocode** makes every start begin with it on. The padlock that keeps the
 window on its function stands at the end of the row.
 A function the fast route leaves out shows its full decompilation, and the
 status line says why the fast route left it out. For a program the fast
-route does not read, the toggle cannot act and its tooltip says why; the
-window shows the full decompilation. The toggle applies to Pseudocode and C;
+route does not read, the window shows the full decompilation and unchecks
+the disabled toggle. Its tooltip and the status line give the reason. Opening
+another program honors the selected mode again. The toggle applies to Pseudocode and C;
 LLVM C and the IR views hide it.
+
+For a 32-bit ARM file missing ARM/Thumb entry markers, **Load a new file** and
+**Reload the input file** offer **ARM/Thumb function modes**. Enter each known
+address and state, for example `0x0:arm, 0x18:thumb`. The loader checks the
+selection against the image and saves it with the project. FAST and the full
+view both use those states.
 
 **Pseudocode** reads in the language the function was written in: a C++
 function as C++, a Rust function as Rust, a Go function as Go and any other as C. The choice is made
@@ -880,7 +888,8 @@ source reload, source-pane close or project close retires it.
 The output window's command line evaluates expressions in hexadecimal by
 default (`#10` is decimal) and runs `g`, `x`, `n`, `c`, `d`, `f`, `graph`,
 `hex`, `strref`, `analyze` and `save`; `help` lists them. **Options → Show command palette**
-(Ctrl+Shift+P) searches every command.
+(Ctrl+Shift+P) searches every command. Its current result uses sRGB
+`#307E9F` in the standard light and dark themes.
 
 ## Links
 
@@ -1160,6 +1169,11 @@ not bytecode) is listed but never chosen by default: the engine reads such a
 file as EVM bytecode only when that row is chosen, and refuses to guess when
 nothing is. **Processor type** shows the processor the header states; it cannot
 be changed, since every loader takes it from the header.
+
+ARM64 and RISC-V Linux boot images with EFI stubs appear as
+`Linux ARM64 Image (EFI)` and `Linux RISC-V Image (EFI)` in the load dialog,
+Output, and the status bar. EFI applications and drivers show their UEFI type
+and processor. These images use the PE loader.
 
 **Binary file** reads any file as one processor's code, as firmware and memory
 dumps need. Its processor list reads **Processor type (double-click to set)**

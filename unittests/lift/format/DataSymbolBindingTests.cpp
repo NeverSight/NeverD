@@ -1383,6 +1383,19 @@ nests:
         assembledLibrary("x86_64-linux-gnu", Name, Assembly,
                          {"--no-relax", "-z", Relro ? "relro" : "norelro"}));
     ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    const auto &Slots = Loaded->ConstantCodeSlots;
+    ASSERT_EQ(Slots.size(), Relro ? 2u : 0u);
+    if (Relro) {
+      for (const char *TargetName : {"pairfn", "readsrsi"}) {
+        const auto *Target = Loaded->findSymbol(TargetName);
+        ASSERT_NE(Target, nullptr);
+        EXPECT_EQ(std::count_if(Slots.begin(), Slots.end(),
+                                [&](const auto &Slot) {
+                                  return Slot.second == Target->Addr;
+                                }),
+                  1);
+      }
+    }
     for (const bool LLVM : {false, true}) {
       SCOPED_TRACE(LLVM);
       const auto C =

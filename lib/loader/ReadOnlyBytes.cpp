@@ -26,14 +26,40 @@
 
 #include <algorithm>
 #include <bit>
+#include <mutex>
 #include <set>
 
 namespace neverd {
 
 namespace read_only_detail {
-struct VectorFixupIndex {
+struct VectorFixupRecords {
+  VectorFixupRecords(const BinaryImage &Image, size_t Count)
+      : Image(Image), Count(Count) {}
+
+  llvm::ArrayRef<PE32CodeFixup> sorted() const;
+
   const BinaryImage &Image;
-  std::vector<PE32CodeFixup> Fixups;
+  const size_t Count;
+  mutable std::once_flag Init;
+  mutable std::vector<PE32CodeFixup> Fixups;
+};
+
+struct VectorFixupIndex {
+  VectorFixupIndex(const BinaryImage &Image, size_t Count)
+      : Owned(std::in_place, Image, Count), Records(*Owned) {}
+  explicit VectorFixupIndex(const VectorFixupRecords &Records)
+      : Records(Records) {}
+
+  llvm::ArrayRef<PE32CodeFixup> sorted() const {
+    if (!View)
+      View = Records.sorted();
+    return *View;
+  }
+
+  std::optional<VectorFixupRecords> Owned;
+  const VectorFixupRecords &Records;
+  mutable std::optional<llvm::ArrayRef<PE32CodeFixup>> View;
+  // The PE32 instruction index remains local to this thread and scope.
   mutable std::shared_ptr<const PE32CodeFixupIndex> CodeFixups;
 };
 } // namespace read_only_detail
@@ -72,11 +98,12 @@ template <typename Visitor>
 bool visitVectorFixups(
     const BinaryImage &Image, Visitor Visit,
     const std::optional<ExceptionAddressRange> &Range = std::nullopt) {
-  if (Range && ActiveVectorFixups && &ActiveVectorFixups->Image == &Image) {
+  if (Range && ActiveVectorFixups &&
+      &ActiveVectorFixups->Records.Image == &Image) {
     // Vector records occupy at most eight bytes. Keep partial overlaps and
     // duplicate records; the reader still decides whether either is allowed.
     const va_t First = Range->Begin >= 7 ? Range->Begin - 7 : 0;
-    const auto &Fixups = ActiveVectorFixups->Fixups;
+    const auto Fixups = ActiveVectorFixups->sorted();
     auto It = std::lower_bound(
         Fixups.begin(), Fixups.end(), First,
         [](const auto &F, va_t Address) { return F.Address < Address; });
@@ -88,33 +115,68 @@ bool visitVectorFixups(
   return visitStaticVectorFixups(Image, Visit) &&
          visitRuntimeFixups(Image, Visit);
 }
-} // namespace
 
-ReadOnlyBytesScope::ReadOnlyBytesScope(const BinaryImage &Image, bool AnyFormat)
-    : Previous(ActiveVectorFixups) {
-  if (Previous && &Previous->Image == &Image)
-    return;
-  if (Image.IsRelocatable ||
-      (!AnyFormat &&
-       (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
-        Image.Format != BinaryFormat::COFF)))
-    return;
+std::optional<size_t> vectorFixupCount(const BinaryImage &Image) {
+  if (Image.IsRelocatable)
+    return std::nullopt;
   size_t Count = 0;
   for (size_t Size : {Image.BaseRelocations.size(), Image.Relocations.size(),
                       Image.RuntimeCallablePointerSlots.size()}) {
     if (Size > limits::loader::kMaxReadOnlyVectorFixups - Count)
-      return;
+      return std::nullopt;
     Count += Size;
   }
-  Index = std::make_unique<read_only_detail::VectorFixupIndex>(
-      read_only_detail::VectorFixupIndex{Image, {}, {}});
-  Index->Fixups.reserve(Count);
-  visitVectorFixups(Image, [&](const auto &Fixup) {
-    Index->Fixups.push_back(Fixup);
-    return true;
+  return Count;
+}
+} // namespace
+
+llvm::ArrayRef<read_only_detail::PE32CodeFixup>
+read_only_detail::VectorFixupRecords::sorted() const {
+  std::call_once(Init, [&] {
+    std::vector<PE32CodeFixup> Ordered;
+    Ordered.reserve(Count);
+    const auto Append = [&](const PE32CodeFixup &Fixup) {
+      Ordered.push_back(Fixup);
+      return true;
+    };
+    visitStaticVectorFixups(Image, Append);
+    visitRuntimeFixups(Image, Append);
+    std::sort(Ordered.begin(), Ordered.end(), [](const auto &A, const auto &B) {
+      return A.Address < B.Address;
+    });
+    Fixups = std::move(Ordered);
   });
-  std::sort(Index->Fixups.begin(), Index->Fixups.end(),
-            [](const auto &A, const auto &B) { return A.Address < B.Address; });
+  return Fixups;
+}
+
+ReadOnlyBytesIndex::ReadOnlyBytesIndex(const BinaryImage &Image) {
+  if (const auto Count = vectorFixupCount(Image))
+    Records =
+        std::make_unique<read_only_detail::VectorFixupRecords>(Image, *Count);
+}
+
+ReadOnlyBytesIndex::~ReadOnlyBytesIndex() = default;
+
+ReadOnlyBytesScope::ReadOnlyBytesScope(const BinaryImage &Image, bool AnyFormat)
+    : Previous(ActiveVectorFixups) {
+  if ((Previous && &Previous->Records.Image == &Image) ||
+      (!AnyFormat &&
+       (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
+        Image.Format != BinaryFormat::COFF)))
+    return;
+  if (const auto Count = vectorFixupCount(Image)) {
+    Index = std::make_unique<read_only_detail::VectorFixupIndex>(Image, *Count);
+    ActiveVectorFixups = Index.get();
+  }
+}
+
+ReadOnlyBytesScope::ReadOnlyBytesScope(const ReadOnlyBytesIndex &Prepared)
+    : Previous(ActiveVectorFixups) {
+  if (!Prepared.Records ||
+      (Previous && &Previous->Records.Image == &Prepared.Records->Image))
+    return;
+  Index =
+      std::make_unique<read_only_detail::VectorFixupIndex>(*Prepared.Records);
   ActiveVectorFixups = Index.get();
 }
 
@@ -410,7 +472,8 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
       TouchesOperands(Image.DataAddressRelocOperands) ||
       TouchesOperands(Image.CodeAddressRelocOperands))
     return true;
-  return !visitVectorFixups(
+  bool SawExact = false;
+  const bool Compatible = visitVectorFixups(
       Image,
       [&](const read_only_detail::PE32CodeFixup &Fixup) {
         if (Table && Table->isCodeField(Fixup.Address)) {
@@ -426,13 +489,17 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
         }
         if (!overlaps(Address, Extent, Fixup.Address, Fixup.Width))
           return true;
-        return Fixup.Type == read_only_detail::PE32CodeFixup::Kind::Base &&
-               ExactPEPointer && Fixup.Address == Address &&
-               Fixup.Width == PointerWidth &&
-               (Fixup.BaseType == llvm::COFF::IMAGE_REL_BASED_HIGHLOW ||
-                Fixup.BaseType == llvm::COFF::IMAGE_REL_BASED_DIR64);
+        if (!ExactPEPointer || SawExact ||
+            Fixup.Type != read_only_detail::PE32CodeFixup::Kind::Base ||
+            Fixup.Address != Address || Fixup.Width != PointerWidth ||
+            (Fixup.BaseType != llvm::COFF::IMAGE_REL_BASED_HIGHLOW &&
+             Fixup.BaseType != llvm::COFF::IMAGE_REL_BASED_DIR64))
+          return false;
+        SawExact = true;
+        return true;
       },
       ExceptionAddressRange{Address, Address + Extent});
+  return !Compatible || (ExactPEPointer && !SawExact);
 }
 
 std::optional<va_t> linkedELFReadOnlyDataOwner(const BinaryImage &Image,
@@ -960,7 +1027,7 @@ IndexedPE32CodeBytes::IndexedPE32CodeBytes(const BinaryImage &Image,
   if (!charge(Count * SortWork))
     return;
   const bool Retain = ActiveVectorFixups &&
-                      &ActiveVectorFixups->Image == &Image &&
+                      &ActiveVectorFixups->Records.Image == &Image &&
                       Count <= limits::loader::kMaxReadOnlyVectorFixups;
   if (Retain && ActiveVectorFixups->CodeFixups) {
     Index = ActiveVectorFixups->CodeFixups;
@@ -1132,16 +1199,6 @@ std::optional<va_t> readImmutablePEPointerStorage(const BinaryImage &Image,
         Code ? Image.CodePtrRelocSlots : Image.DataPtrRelocSlots;
     if ((Width != 4 && Width != 8) || !Slots.count(Address))
       return std::nullopt;
-    const unsigned Type = Width == 8 ? llvm::COFF::IMAGE_REL_BASED_DIR64
-                                     : llvm::COFF::IMAGE_REL_BASED_HIGHLOW;
-    unsigned ExactRelocations = 0;
-    for (const auto &Relocation : Image.BaseRelocations)
-      if (Relocation.Address == Address) {
-        if (Relocation.Type != Type || ++ExactRelocations != 1)
-          return std::nullopt;
-      }
-    if (ExactRelocations != 1)
-      return std::nullopt;
     const auto *Bytes =
         mappedBytes(Image, Address, Width, true, ExecutableSlot);
     const auto Owner = Image.DataPtrRelocTargetOwners.find(Address);
@@ -1157,6 +1214,17 @@ std::optional<va_t> readImmutablePEPointerStorage(const BinaryImage &Image,
     return Target;
   }
   return std::nullopt;
+}
+
+std::optional<va_t> readPEJumpTableStorage(const BinaryImage &Image,
+                                           va_t Address) {
+  const auto Target = readImmutablePEPointerStorage(
+      Image, Address, true, Image.isCodeAddress(Address));
+  const unsigned InstructionBytes = Image.Arch == Arch::AArch64 ? 4 : 1;
+  if (!Target || *Target % InstructionBytes ||
+      !readImmutableCodeBytes(Image, *Target, InstructionBytes))
+    return std::nullopt;
+  return Target;
 }
 } // namespace
 
@@ -1196,10 +1264,14 @@ std::optional<va_t> readImmutablePE32JumpTableTarget(const BinaryImage &Image,
     }
   // Select the storage role without relaxing either reader's mapping/fixup
   // policy; the additional owner lookup is prepaid above.
-  const auto Target = readImmutablePEPointerStorage(
-      Image, Address, true, Image.isCodeAddress(Address));
-  return Target && readImmutableCodeBytes(Image, *Target, 1) ? Target
-                                                             : std::nullopt;
+  return readPEJumpTableStorage(Image, Address);
+}
+
+std::optional<va_t> readImmutablePE64JumpTableTarget(const BinaryImage &Image,
+                                                     va_t Address) {
+  if (Image.Bits != Bitness::Bits64 || !supportedPEImage(Image))
+    return std::nullopt;
+  return readPEJumpTableStorage(Image, Address);
 }
 
 std::optional<va_t> readImmutableImagePointer(const BinaryImage &Image,

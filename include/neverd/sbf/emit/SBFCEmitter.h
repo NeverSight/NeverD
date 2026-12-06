@@ -26,6 +26,12 @@ struct CEmitterOptions {
 llvm::Expected<std::string> emitC(const SBFProgram &Program,
                                   const CEmitterOptions &Options = {});
 
+/// Write the dispatch case for one lowered instruction, including its
+/// transfers.
+void emitCInstructionBody(llvm::raw_ostream &OS,
+                          const MedInstruction &Instruction,
+                          const SBFProgram &Program);
+
 } // namespace neverd::sbf
 
 #endif // NEVERD_SBF_EMIT_SBFCEMITTER_H

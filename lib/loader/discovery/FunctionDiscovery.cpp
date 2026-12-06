@@ -12,6 +12,7 @@
 #include "neverd/loader/LinkerThunk.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/Limits.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -184,6 +185,24 @@ bool ImportThunkCandidates::allows(va_t Start, uint64_t Size) const {
   return Next == Bodies.begin() || std::prev(Next)->second <= Start;
 }
 
+static bool areDisjoint(llvm::MutableArrayRef<std::pair<va_t, va_t>> Ranges) {
+  llvm::sort(Ranges);
+  for (size_t I = 1; I < Ranges.size(); ++I)
+    if (Ranges[I].first < Ranges[I - 1].second)
+      return false;
+  return true;
+}
+
+static bool hasDisjointSegmentMappings(const BinaryImage &Img) {
+  std::vector<std::pair<va_t, va_t>> Ranges;
+  for (const Segment &Seg : Img.Segments) {
+    if (Seg.Size > InvalidVA - Seg.VA)
+      return false;
+    Ranges.emplace_back(Seg.VA, Seg.VA + Seg.Size);
+  }
+  return areDisjoint(Ranges);
+}
+
 /// Pair each long-branch or interworking thunk a linker wrote that jumps to
 /// an import's stub with that import: a Thumb tail call reaches an ARM PLT
 /// entry through `__ThumbV7PILongThunk_puts`, a distant A64 call through
@@ -198,11 +217,19 @@ pairLinkerThunksWithImports(BinaryImage &Img, std::set<va_t> &Existing,
   // A Thumb thunk may start at any halfword, an ARM or A64 one at a word.
   const size_t Step =
       Img.Arch == Arch::ARM ? arm::kThumbInsnSize : aarch64::kInsnSize;
+  const bool DirectA64Bytes =
+      Img.Arch == Arch::AArch64 && hasDisjointSegmentMappings(Img);
   size_t Added = 0;
   for (const Segment &Seg : Img.Segments) {
     if (!Seg.isExecutable())
       continue;
+    // With one mapping for each address, test the first word directly.
+    // Overlapping mappings must still use the image's first-owner lookup.
+    const bool Filter = DirectA64Bytes && Seg.Data.size() <= Seg.Size;
     for (size_t Offset = 0; Offset + Step <= Seg.Data.size(); Offset += Step) {
+      if (Filter && !branch::a64CanStartLongBranch(
+                        readLE<uint32_t>(Seg.Data.data() + Offset)))
+        continue;
       const va_t VA = Seg.VA + Offset;
       for (const InstructionMode Mode :
            {InstructionMode::Thumb, InstructionMode::ARM}) {
@@ -329,19 +356,9 @@ static bool checkCodePrologueAtOffset(const BinaryImage &Img,
 /// Whether no two segments, and no two readable sections, of \p Img overlap:
 /// an address then lies in at most one of each.
 static bool hasDisjointOwners(const BinaryImage &Img) {
-  auto Disjoint = [](std::vector<std::pair<va_t, va_t>> Ranges) {
-    llvm::sort(Ranges);
-    for (size_t I = 1; I < Ranges.size(); ++I)
-      if (Ranges[I].first < Ranges[I - 1].second)
-        return false;
-    return true;
-  };
-  std::vector<std::pair<va_t, va_t>> Segments, Sections;
-  for (const Segment &Seg : Img.Segments) {
-    if (Seg.Size > InvalidVA - Seg.VA)
-      return false;
-    Segments.emplace_back(Seg.VA, Seg.VA + Seg.Size);
-  }
+  if (!hasDisjointSegmentMappings(Img))
+    return false;
+  std::vector<std::pair<va_t, va_t>> Sections;
   for (const Section &Sec : Img.Sections) {
     if (!Sec.isReadable())
       continue;
@@ -349,7 +366,7 @@ static bool hasDisjointOwners(const BinaryImage &Img) {
       return false;
     Sections.emplace_back(Sec.VA, Sec.VA + Sec.Size);
   }
-  return Disjoint(std::move(Segments)) && Disjoint(std::move(Sections));
+  return areDisjoint(Sections);
 }
 
 static std::vector<std::pair<va_t, va_t>>
@@ -649,7 +666,7 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
   // This scan only appends zero-sized symbols at already-owned addresses
   // and confirms boundary guesses. Neither changes the ownership predicate,
   // so its metadata index remains valid while Symbols grows.
-  const ExecutableCodeOwnerIndex CodeOwners(Img);
+  std::optional<ExecutableCodeOwnerIndex> CodeOwners;
   auto InExecSeg = [&](va_t Addr) -> const Segment * {
     const auto *S = Img.getSegmentFor(Addr);
     // Most read-only data values are not prologue addresses. Reject their
@@ -657,15 +674,26 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
     if (!S || !S->isExecutable() ||
         !checkPrologueAtOffset(*S, static_cast<size_t>(Addr - S->VA), Img.Arch))
       return nullptr;
-    return Img.hasExecutableCodeOwnerAt(Addr, &CodeOwners) ? S : nullptr;
+    if (Img.isCodeAddress(Addr))
+      return S;
+    // Exact instruction storage already answers the common case. The index
+    // handles targets owned by symbols, stubs or unwind ranges outside it.
+    if (!CodeOwners)
+      CodeOwners.emplace(Img);
+    return Img.hasExecutableCodeOwnerAt(Addr, &*CodeOwners) ? S : nullptr;
   };
 
   // A value is a code pointer only if it lies in an executable segment; most
   // read-only data does not, and is rejected before any lookup.
   std::vector<const Segment *> ExecutableSegments;
+  va_t FirstEvidence = InvalidVA, LastEvidence = 0;
   for (const Segment &Seg : Img.Segments)
-    if (Seg.isExecutable())
+    if (Seg.isExecutable() && Seg.Size) {
       ExecutableSegments.push_back(&Seg);
+      FirstEvidence = std::min(FirstEvidence, Seg.VA);
+      LastEvidence = std::max(
+          LastEvidence, Seg.VA + std::min(Seg.Size - 1, InvalidVA - Seg.VA));
+    }
   auto InExecutableSegment = [&](va_t Addr) {
     return llvm::any_of(ExecutableSegments, [&](const Segment *Seg) {
       return Seg->contains(Addr);
@@ -690,6 +718,10 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
     for (size_t I = 0; I < Img.Symbols.size(); ++I)
       if (Img.Symbols[I].IsFunc && Img.Symbols[I].IsBoundaryGuess)
         Guesses.emplace(Img.Symbols[I].Addr, I);
+  if (!Guesses.empty()) {
+    FirstEvidence = std::min(FirstEvidence, Guesses.begin()->first);
+    LastEvidence = std::max(LastEvidence, Guesses.rbegin()->first);
+  }
 
   [[maybe_unused]] size_t Added = 0;
   auto ScanRange = [&](const Segment *Seg, va_t Start, uint64_t RequestedLen) {
@@ -719,6 +751,9 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
     const uint64_t Misalignment = Cur % PtrSize;
     if (Misalignment != 0)
       Cur += PtrSize - Misalignment;
+    // Slots are visited in address order within this range. A relocation
+    // need not be pointer-aligned, so advance past every intervening slot.
+    auto NextReloc = Img.CodePtrRelocSlots.lower_bound(Cur);
     std::optional<va_t> OwnerEnd;
     Progress.check();
     for (; Cur <= End && End - Cur >= PtrSize; Cur += PtrSize) {
@@ -735,17 +770,24 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
           normalizeCodeAddress(readPtr(Seg->Data.data() + I, Img.is64Bit(),
                                        archLittleEndian(Img.Arch)),
                                Img.Arch, Img.Mode);
+      // Only a value inside executable memory or naming an existing guess
+      // can affect this scan. New guesses also start in executable memory.
+      if (Val < FirstEvidence || Val > LastEvidence)
+        continue;
       // Only an authenticated JMP reader supplies case-label evidence.
       // A CALL through the same slot independently requires a function entry.
-      if (Img.CodePtrRelocSlots.count(Cur) &&
-          Img.JumpDispatchTableSources.count(Cur) &&
+      while (NextReloc != Img.CodePtrRelocSlots.end() && *NextReloc < Cur)
+        ++NextReloc;
+      const bool Relocated =
+          NextReloc != Img.CodePtrRelocSlots.end() && *NextReloc == Cur;
+      if (Relocated && Img.JumpDispatchTableSources.count(Cur) &&
           !Img.CallDispatchRelocSlots.count(Cur))
         continue;
-      if (const auto Guess = Guesses.find(Val);
-          Guess != Guesses.end() && Img.CodePtrRelocSlots.count(Cur)) {
-        Img.Symbols[Guess->second].IsBoundaryGuess = false;
-        Guesses.erase(Guess);
-      }
+      if (Relocated)
+        if (const auto Guess = Guesses.find(Val); Guess != Guesses.end()) {
+          Img.Symbols[Guess->second].IsBoundaryGuess = false;
+          Guesses.erase(Guess);
+        }
       if (!InExecutableSegment(Val) || insideInterval(Known, Val) ||
           Symbols.contains(Val))
         continue;
@@ -757,7 +799,7 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
           (Literals && Literals->at(*ESeg, Off)))
         continue;
       auto Candidate = Symbol::makeFunc(Val);
-      Candidate.IsBoundaryGuess = !Img.CodePtrRelocSlots.count(Cur);
+      Candidate.IsBoundaryGuess = !Relocated;
       if (Candidate.IsBoundaryGuess && !Img.CodePtrRelocSlots.empty())
         Guesses.emplace(Val, Img.Symbols.size());
       Symbols.append(std::move(Candidate));

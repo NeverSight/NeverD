@@ -1,6 +1,7 @@
 add_neverd_unittest(NeverDFastDecompileTests
   FastAArch64Tests.cpp
   FastARMTests.cpp
+  FastBytecodeTests.cpp
   FastDecompileTests.cpp
   FastFloatTests.cpp
   FastMIPSTests.cpp

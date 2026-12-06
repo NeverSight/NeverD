@@ -150,7 +150,8 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
                                    const std::string &Mnemonic,
                                    const std::string &ResultName,
                                    bool ResultLive,
-                                   const std::vector<std::string> &Args);
+                                   const std::vector<std::string> &Args,
+                                   llvm::StringRef Constraints = {});
 std::string renderARMFence(llvm::AtomicOrdering Ordering);
 const char *renderARMDebugBreak();
 
@@ -158,7 +159,8 @@ const char *renderARMDebugBreak();
 InlineAsmRender renderInlineAsm(Arch TheArch, const std::string &AsmStr,
                                 bool IsStructReturn,
                                 const std::string &ResultName, bool ResultLive,
-                                const std::vector<std::string> &Args);
+                                const std::vector<std::string> &Args,
+                                llvm::StringRef Constraints = {});
 
 std::string renderFence(Arch TheArch, llvm::AtomicOrdering Ordering);
 

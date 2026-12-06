@@ -6,11 +6,12 @@
 ///
 /// \file
 /// The fast decompile route: whole-image pseudocode from one pass over each
-/// function's lifted instructions. It shares the loader, the function
-/// detector, the decoder and the lifters with the default pipeline and
-/// nothing after them. Its text is for reading: it is not recompilable, and
-/// no patch can be made from it. A function the route cannot render whole is
-/// left out with a note that says why; nothing is guessed in its place.
+/// function's lifted instructions. Native functions share the loader,
+/// detector, decoder and lifters with the default pipeline. VM functions
+/// use their instruction decoder and C emitter. Its text is for reading: it is
+/// not recompilable, and no patch can be made from it. A function the route
+/// cannot render whole is left out with a note that says why; nothing is
+/// guessed in its place.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -24,6 +25,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -104,6 +106,37 @@ fastDecompileFunction(const BinaryImage &Image,
                       llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                       va_t Entry, FastDecompileOutput &Output,
                       FastDecompileStats *Stats = nullptr);
+
+/// Give the whole-image text and instruction map when this body alone proves
+/// them. An empty optional asks the viewer to read the whole program.
+llvm::Expected<std::optional<FastFunctionText>>
+fastDecompileIndependentFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry);
+
+/// Give an exact view page when the requested function and its bounded
+/// callee dependencies suffice. Otherwise the caller needs a whole-image read.
+llvm::Expected<std::optional<FastFunctionText>> fastDecompileViewFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry);
+
+struct NativeFunctionIndex;
+
+/// Read exact FAST pages for successive entries of the same unchanged image
+/// and function inventory. The image must outlive the reader. Inferred call
+/// facts and instruction mappings belong to each individual read.
+class FastViewReader {
+public:
+  FastViewReader(const BinaryImage &Image,
+                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions);
+  ~FastViewReader();
+
+  llvm::Expected<std::optional<FastFunctionText>> read(va_t Entry) const;
+
+private:
+  const BinaryImage &Image;
+  std::unique_ptr<const NativeFunctionIndex> Index;
+};
 
 } // namespace fast
 } // namespace neverd

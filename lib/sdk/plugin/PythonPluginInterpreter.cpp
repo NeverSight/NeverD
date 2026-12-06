@@ -83,13 +83,15 @@ bool addSDKPaths() {
   if (!Library.empty()) {
     const std::u8string UTF8Path(
         reinterpret_cast<const char8_t *>(Library.data()), Library.size());
-    if (!prependPythonPath(fs::path(UTF8Path).parent_path() / "sdk" / "python"))
+    fs::path SDKParent = fs::path(UTF8Path).parent_path();
+#ifdef __APPLE__
+    if (SDKParent.filename() == "Frameworks" &&
+        SDKParent.parent_path().filename() == "Contents")
+      SDKParent = SDKParent.parent_path() / "Resources";
+#endif
+    if (!prependPythonPath(SDKParent / "sdk" / "python"))
       return false;
   }
-#ifdef NEVERD_PYTHON_SDK_SOURCE_DIR
-  if (!prependPythonPath(fs::path(NEVERD_PYTHON_SDK_SOURCE_DIR)))
-    return false;
-#endif
   return true;
 }
 

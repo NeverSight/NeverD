@@ -19,6 +19,7 @@
 #include "PEHeaderMapping.h"
 
 #include "neverd/Limits.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/COFFDelphiEH.h"
 #include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
@@ -36,6 +37,9 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/FilePath.h"
+#include "neverd/support/Limits.h"
+#include "neverd/support/Parallel.h"
+#include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
@@ -47,6 +51,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <optional>
 #include <vector>
 
@@ -59,8 +64,14 @@ namespace {
 using namespace llvm::COFF;
 using namespace llvm::object;
 
-Arch machineToArch(uint16_t Machine) {
-  switch (Machine) {
+bool isEFILoadableSubsystem(uint16_t Subsystem) {
+  return Subsystem == IMAGE_SUBSYSTEM_EFI_APPLICATION ||
+         Subsystem == IMAGE_SUBSYSTEM_EFI_BOOT_SERVICE_DRIVER ||
+         Subsystem == IMAGE_SUBSYSTEM_EFI_RUNTIME_DRIVER;
+}
+
+Arch objectToArch(const COFFObjectFile &Obj) {
+  switch (Obj.getMachine()) {
   case IMAGE_FILE_MACHINE_AMD64:
     return Arch::X64;
   case IMAGE_FILE_MACHINE_I386:
@@ -69,10 +80,88 @@ Arch machineToArch(uint16_t Machine) {
     return Arch::AArch64;
   case IMAGE_FILE_MACHINE_ARMNT:
     return Arch::ARM;
+  case IMAGE_FILE_MACHINE_RISCV32:
+    if (const auto *PE = Obj.getPE32Header();
+        PE && isEFILoadableSubsystem(PE->Subsystem))
+      return Arch::RISCV32;
+    return Arch::Unknown;
+  case IMAGE_FILE_MACHINE_RISCV64:
+    if (const auto *PE = Obj.getPE32PlusHeader();
+        PE && isEFILoadableSubsystem(PE->Subsystem))
+      return Arch::RISCV64;
+    return Arch::Unknown;
   default:
     return Arch::Unknown;
   }
 }
+
+// LLVM's per-export lookup scans the whole name ordinal table. Invert it
+// once while retaining the first name-table row for a repeated ordinal.
+class PEExportNameIndex {
+  static constexpr uint32_t Unnamed = UINT32_MAX;
+  std::vector<uint32_t> NameRows;
+  llvm::ArrayRef<uint8_t> NamePointers;
+
+public:
+  static std::optional<PEExportNameIndex> create(const COFFObjectFile &Obj) {
+    const auto *Table = Obj.getExportTable();
+    if (!Table || Table->NumberOfNamePointers < 2)
+      return std::nullopt;
+    const llvm::StringRef File = Obj.getData();
+    const auto Base = reinterpret_cast<uintptr_t>(File.data());
+    auto TableBytes = [&](uint32_t RVA, uint64_t Size,
+                          llvm::ArrayRef<uint8_t> &Bytes) {
+      if (Size > UINT32_MAX)
+        return false;
+      if (auto Err = Obj.getRvaAndSizeAsBytes(RVA, uint32_t(Size), Bytes)) {
+        llvm::consumeError(std::move(Err));
+        return false;
+      }
+      const auto Ptr = reinterpret_cast<uintptr_t>(Bytes.data());
+      return Ptr >= Base && Ptr - Base <= File.size() &&
+             Size <= File.size() - (Ptr - Base);
+    };
+    PEExportNameIndex Index;
+    llvm::ArrayRef<uint8_t> Ordinals;
+    const uint64_t Count = Table->NumberOfNamePointers;
+    if (!TableBytes(Table->OrdinalTableRVA, Count * sizeof(uint16_t),
+                    Ordinals) ||
+        !TableBytes(Table->NamePointerRVA, Count * sizeof(uint32_t),
+                    Index.NamePointers))
+      return std::nullopt;
+    Index.NameRows.assign(
+        std::min<uint32_t>(Table->AddressTableEntries, uint32_t(UINT16_MAX) + 1),
+        Unnamed);
+    for (size_t I = 0; I < Count; ++I) {
+      const auto Ordinal = readLE<uint16_t>(Ordinals.data() + I * 2);
+      if (Ordinal < Index.NameRows.size() && Index.NameRows[Ordinal] == Unnamed)
+        Index.NameRows[Ordinal] = uint32_t(I);
+    }
+    return Index;
+  }
+
+  std::optional<llvm::StringRef> name(const COFFObjectFile &Obj,
+                                      uint32_t ExportIndex) const {
+    if (ExportIndex >= NameRows.size() || NameRows[ExportIndex] == Unnamed)
+      return llvm::StringRef();
+    const auto RVA =
+        readLE<uint32_t>(NamePointers.data() + size_t(NameRows[ExportIndex]) * 4);
+    uintptr_t Ptr = 0;
+    if (auto Err = Obj.getRvaPtr(RVA, Ptr, "export symbol name")) {
+      llvm::consumeError(std::move(Err));
+      return std::nullopt;
+    }
+    const llvm::StringRef File = Obj.getData();
+    const auto Base = reinterpret_cast<uintptr_t>(File.data());
+    if (Ptr < Base || Ptr - Base >= File.size())
+      return std::nullopt;
+    const auto Tail = File.drop_front(Ptr - Base);
+    const auto End = Tail.find('\0');
+    if (End == llvm::StringRef::npos)
+      return std::nullopt;
+    return Tail.take_front(End);
+  }
+};
 
 /// How the load dialog names a COFF Machine value.
 std::string machineName(uint16_t Machine) {
@@ -122,8 +211,23 @@ COFFLoader::load(const std::filesystem::path &Path) {
 llvm::Expected<BinaryImage>
 COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   BinaryImage Img;
-  initializeImage(Buffer, Img, BinaryFormat::COFF,
-                  /*CopyRaw=*/RestrictFunctionEntries.empty(), Progress);
+  const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
+  const bool CopyRaw = RestrictFunctionEntries.empty();
+  std::future<decltype(sha256(Bytes))> PendingDigest;
+  if (!CopyRaw && !Progress.Stop &&
+      Bytes.size() > limits::support::kLoadByteCheckpointBytes &&
+      workerThreadCount() > 1 &&
+      llvm::identify_magic(Buffer.getBuffer()) ==
+          llvm::file_magic::pecoff_executable) {
+    Img.Format = BinaryFormat::COFF;
+    Progress.report("hash", 0, Bytes.size());
+    // The restricted parser and digest read the same immutable buffer. Keep
+    // progress on the caller and join before the borrowed bytes can expire,
+    // including on any parser error. Cancellable loads keep hash checkpoints.
+    PendingDigest = std::async([Bytes] { return sha256(Bytes); });
+  } else {
+    initializeImage(Buffer, Img, BinaryFormat::COFF, CopyRaw, Progress);
+  }
   Img.ReadsStaticSymbols = ReadsStaticSymbols;
 
   Progress.report("parse", 0, 1, "PE/COFF tables");
@@ -132,7 +236,7 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
     return ObjOrErr.takeError();
   const auto &Obj = ObjOrErr->object();
 
-  Img.Arch = machineToArch(Obj.getMachine());
+  Img.Arch = objectToArch(Obj);
   if (Img.Arch == Arch::Unknown)
     return llvm::make_error<llvm::StringError>(
         "coff: unsupported machine 0x" + llvm::utohexstr(Obj.getMachine()),
@@ -140,6 +244,13 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   if (Img.Arch == Arch::ARM) {
     Img.Mode = InstructionMode::Thumb;
     Img.ARMRequiredMode = InstructionMode::Thumb;
+  } else if (isRISCV(Img.Arch)) {
+    // The RISC-V UEFI binding requires these extensions and uses the native
+    // integer calling convention at its interfaces.
+    Img.RISCV.Multiply = true;
+    Img.RISCV.Atomic = true;
+    Img.RISCV.Compressed = true;
+    Img.RISCV.Zicsr = true;
   }
 
   uint64_t ImageBase = Obj.getImageBase();
@@ -312,7 +423,6 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   }
 
   if (!IsRelocatable) {
-    const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
     // Where the headers are does not depend on whether they can be mapped:
     // base relocations and the emitters use the extent either way.
     Img.PEHeaderBytes = coff_loader::getPEHeaderBytes(Bytes);
@@ -999,10 +1109,17 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
 
   Progress.check();
   // --- Exports ---
+  const auto ExportNames = PEExportNameIndex::create(Obj);
+  uint32_t ExportIndex = 0;
   for (auto I = Obj.export_directory_begin(), E = Obj.export_directory_end();
-       I != E; ++I) {
+       I != E; ++I, ++ExportIndex) {
     llvm::StringRef Name;
-    if (auto Err = I->getSymbolName(Name)) {
+    if (ExportNames) {
+      const auto Found = ExportNames->name(Obj, ExportIndex);
+      if (!Found)
+        continue;
+      Name = *Found;
+    } else if (auto Err = I->getSymbolName(Name)) {
       llvm::consumeError(std::move(Err));
       continue;
     }
@@ -1101,6 +1218,8 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   coff_loader::recordSymbolTableDataInCode(Img);
   coff_loader::recordRelocatedPointerRunsInCode(Img);
   coff_loader::recordIndexedTableBasesInCode(Img);
+  readAArch64LinuxKernelMetadata(
+      Img, llvm::arrayRefFromStringRef(Buffer.getBuffer()));
   runPostLoadDiscovery(
       Img,
       "coff: loaded " +
@@ -1152,6 +1271,10 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   Progress.check();
   objc_eh::parseObjCExceptions(Img);
   Progress.report("parse", 1, 1);
+  if (PendingDigest.valid()) {
+    Img.InputFileSHA256 = PendingDigest.get();
+    Progress.report("hash", Bytes.size(), Bytes.size());
+  }
   return Img;
 }
 
@@ -1186,11 +1309,13 @@ void COFFLoader::identify(llvm::MemoryBufferRef Buffer,
   Row.Description =
       llvm::formatv(getLoadRowText(Row.Row).data(), machineName(Machine)).str();
   // The processor load() reads the image as.
-  Row.TheArch = machineToArch(Machine);
+  Row.TheArch = objectToArch(**Obj);
   Row.Loadable = Row.TheArch != Arch::Unknown;
   if (Row.Loadable)
-    Row.Bits =
-        Row.TheArch == Arch::X64 || Row.TheArch == Arch::AArch64 ? 64 : 32;
+    Row.Bits = Row.TheArch == Arch::X64 || Row.TheArch == Arch::AArch64 ||
+                       isRISCV64(Row.TheArch)
+                   ? 64
+                   : 32;
   else
     Row.Reason = llvm::formatv(getLoadReasonText(LoadReason::Processor).data(),
                                machineName(Machine))

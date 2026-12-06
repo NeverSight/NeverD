@@ -711,6 +711,13 @@ TEST(X86_32_FunctionDiscovery, DropsCallTargetsInsideSizedFunctionSymbol) {
   auto LeafIR = CFG.build(Img, Dec, 0x401000, "covering");
   EXPECT_GE(LeafIR.DecodedInstructionCount, 2u)
       << "CFG must not stop at a dropped interior start 5 bytes in";
+
+  // An overlapping symbol ends before the call target. The outer range
+  // still owns the target even though the shorter range begins later.
+  Img.Symbols.insert(Img.Symbols.begin(), Symbol::makeFunc(0x401001, 1));
+  const auto OverlappingFunctions = Detector.detect(Img, Dec);
+  EXPECT_TRUE(hasEntry(OverlappingFunctions, 0x401001));
+  EXPECT_FALSE(hasEntry(OverlappingFunctions, 0x401005));
 }
 
 TEST(X86_32_FunctionDiscovery, RecoversAlignedThiscallVtableStoreThunk) {

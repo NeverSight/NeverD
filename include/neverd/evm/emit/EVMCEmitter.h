@@ -14,6 +14,8 @@
 
 #include "neverd/evm/EVMIR.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/Support/Error.h"
 
 #include <string>
@@ -31,6 +33,17 @@ struct CEmitterOptions {
 /// the documented host callback.
 llvm::Expected<std::string> emitC(const EVMProgram &Program,
                                   const CEmitterOptions &Options = {});
+
+enum class CJumpDispatch { Inline, Shared };
+/// Emit a switch on the popped destination. Only decoded JUMPDESTs are valid.
+void emitCJumpDispatch(llvm::raw_ostream &OS,
+                       llvm::ArrayRef<uint64_t> Destinations);
+
+/// Emit each instruction's C block to the stream selected by its bytecode PC.
+void emitCInstructionBodies(
+    const EVMLowIR &Low,
+    llvm::function_ref<llvm::raw_ostream &(uint64_t)> StreamAt,
+    bool EmitTraceHooks = false, CJumpDispatch Jumps = CJumpDispatch::Inline);
 
 } // namespace neverd::evm
 

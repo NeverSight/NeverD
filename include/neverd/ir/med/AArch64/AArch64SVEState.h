@@ -13,8 +13,32 @@
 
 #include "neverd/Common.h"
 
+#include <memory>
+#include <optional>
+#include <string>
+
 namespace neverd {
+struct BinaryImage;
+struct LowFunc;
+struct MedBlock;
 struct MedFunc;
+
+inline constexpr uint32_t kAArch64ContextReturnLR = 0xd65f03c0;
+
+/// Materialize physical register clears observed by a terminal WRFFR.
+void recoverAArch64SVERegisterClears(MedFunc &Func, MedBlock &Block,
+                                     const LowFunc &Low,
+                                     const BinaryImage &Image);
+
+/// Recover a complete physical register bank, a WRFFR tail that clears upper
+/// Z bits, or a relocatable leaf with physical Q/Z/P transfers and counts.
+std::shared_ptr<const std::string>
+recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
+                                std::optional<va_t> PredicateClearReturn = {},
+                                std::optional<va_t> IsolatedUpperClears = {});
+
+inline constexpr char AArch64SVEContextRestoreAttribute[] =
+    "neverd.aarch64.sve-context-restore";
 
 /// Null means that no unsupported local scalable state was found. Both source
 /// conversion and native LLVM emission must check before consuming MedIR.
