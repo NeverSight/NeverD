@@ -2598,6 +2598,27 @@ llvm::Error run(const BinaryImage &Image,
                                Summaries[I].Arguments.ResultAddress, 0,
                                Summaries[I].Arguments.Stack};
   }
+  // What each forward's callee takes, found once: the facts and the
+  // definitions it is looked up in do not change below, only Shape does.
+  // A callee is a definition whose Shape is read as it stands, or one whose
+  // facts are known; a callee nothing is known of is left out.
+  struct ResolvedForward {
+    size_t Function;
+    const Summary::Forward *F;
+    size_t Definition;
+    ArgumentShape Known;
+  };
+  std::vector<ResolvedForward> Forwards;
+  for (size_t I = 0; I < Count; ++I)
+    for (const Summary::Forward &F : Summaries[I].Forwards) {
+      if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
+        Forwards.push_back({I, &F, NoFunction, Known->Arguments});
+      } else if (!F.ThroughSlot) {
+        const auto Index = DefinedLike.find(F.Target);
+        if (Index != DefinedLike.end() && Summaries[Index->second].Read)
+          Forwards.push_back({I, &F, Index->second, ArgumentShape{}});
+      }
+    }
   for (bool Changed = true; Changed;) {
     Changed = false;
     // The words on the stack are still there for a function another
@@ -2627,48 +2648,40 @@ llvm::Error run(const BinaryImage &Image,
           Changed = true;
         }
       }
-    for (size_t I = 0; I < Count; ++I)
-      for (const Summary::Forward &F : Summaries[I].Forwards) {
-        ArgumentShape Callee;
-        if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
-          Callee = Known->Arguments;
-        } else if (!F.ThroughSlot) {
-          const auto Index = DefinedLike.find(F.Target);
-          if (Index == DefinedLike.end() || !Summaries[Index->second].Read)
-            continue;
-          Callee = Shape[Index->second];
-        } else {
+    for (const ResolvedForward &Resolved : Forwards) {
+      const size_t I = Resolved.Function;
+      const Summary::Forward &F = *Resolved.F;
+      const ArgumentShape Callee = Resolved.Definition == NoFunction
+                                       ? Resolved.Known
+                                       : Shape[Resolved.Definition];
+      if (F.ResultAddress && Callee.ResultAddress && !Shape[I].ResultAddress) {
+        Shape[I].ResultAddress = true;
+        Changed = true;
+      }
+      // The cells past the named ones are the variable arguments.
+      if (SavesAll[I])
+        continue;
+      // A cell the callee reads and the function passes on as it was
+      // passed is one the function takes, also where its own reads
+      // left it out as padding.
+      for (unsigned P = 0; P < Callee.Integers && P < 8; ++P) {
+        if (!((F.Positions >> P) & 1) || ((Callee.Skipped >> P) & 1))
           continue;
-        }
-        if (F.ResultAddress && Callee.ResultAddress &&
-            !Shape[I].ResultAddress) {
-          Shape[I].ResultAddress = true;
+        if (Shape[I].Integers < P + 1) {
+          Shape[I].Integers = P + 1;
           Changed = true;
         }
-        // The cells past the named ones are the variable arguments.
-        if (SavesAll[I])
-          continue;
-        // A cell the callee reads and the function passes on as it was
-        // passed is one the function takes, also where its own reads
-        // left it out as padding.
-        for (unsigned P = 0; P < Callee.Integers && P < 8; ++P) {
-          if (!((F.Positions >> P) & 1) || ((Callee.Skipped >> P) & 1))
-            continue;
-          if (Shape[I].Integers < P + 1) {
-            Shape[I].Integers = P + 1;
-            Changed = true;
-          }
-          if ((Shape[I].Skipped >> P) & 1) {
-            Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
-            Changed = true;
-          }
+        if ((Shape[I].Skipped >> P) & 1) {
+          Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
+          Changed = true;
         }
-        for (unsigned P = 0; P < Callee.Floats && P < 8; ++P)
-          if (((F.Positions >> (8 + P)) & 1) && Shape[I].Floats < P + 1) {
-            Shape[I].Floats = P + 1;
-            Changed = true;
-          }
       }
+      for (unsigned P = 0; P < Callee.Floats && P < 8; ++P)
+        if (((F.Positions >> (8 + P)) & 1) && Shape[I].Floats < P + 1) {
+          Shape[I].Floats = P + 1;
+          Changed = true;
+        }
+    }
     // What it passes a function whose facts came later, made from what it
     // was passed, it reads where that function takes the argument, as the
     // second pass will tell its callers: a stub of the image's own
