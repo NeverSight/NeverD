@@ -431,7 +431,7 @@ bool AddressProof::visitReachingStoresAt(
       llvm::SmallVector<
           std::pair<const llvm::BasicBlock *, const llvm::Instruction *>, 4>
           Sites;
-      if (!Entries || !Entries(*Block, *Slot, Sites) || Sites.empty())
+      if (!Entries || !Entries(*Block, *Slot, Bytes, Sites) || Sites.empty())
         return false;
       for (const auto &Site : Sites)
         Pending.push_back(Site);

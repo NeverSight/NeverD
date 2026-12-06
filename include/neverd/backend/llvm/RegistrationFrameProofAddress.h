@@ -56,12 +56,12 @@ public:
   /// This hook does not replace the consumer's complete alias/use closure.
   using MemoryProjection = llvm::function_ref<bool(const llvm::Instruction &,
                                                    const Cell &, uint64_t)>;
-  /// Continuations of a walk that reaches an entry block without a
-  /// definition: each pair names a block and the last instruction to scan
-  /// (null scans none). Only authenticated invocations of a callback that
-  /// does not own the cell qualify; false rejects the entry.
+  /// Continuations of a walk for a cell of the given width that reaches an
+  /// entry block without a definition: each pair names a block and the last
+  /// instruction to scan (null scans none). Only authenticated invocations of
+  /// a callback that does not own the cell qualify; false rejects the entry.
   using EntryProjection = llvm::function_ref<bool(
-      const llvm::BasicBlock &, const Cell &,
+      const llvm::BasicBlock &, const Cell &, uint64_t,
       llvm::SmallVectorImpl<
           std::pair<const llvm::BasicBlock *, const llvm::Instruction *>> &)>;
 

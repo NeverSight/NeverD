@@ -9927,11 +9927,14 @@ with only the enclosing termination funclets and their callbacks, never the
 calling finally; an unrecognized invocation falls back to every callback.
 The whole-callback closure includes all termination funclets when any local
 unwind exists. A parent-owned cell read inside a termination callback holds
-what it held before each IR invocation, so its reaching stores continue there;
-funclets that a local unwind can also run are entered outside their CFG and
-keep the entry unwritten. A bound parent exit's chain-head restore writes no
-frame cell. A bound `RaiseException` without an argument array borrows no
-caller storage; its dispatch effects come from the callback closure.
+what it held before each IR invocation, so its reaching stores continue there.
+At a termination funclet's call every `__except` filter must also preserve
+the cell: the search pass runs them before the unwind, outside the funclet's
+CFG edge. Funclets that a local unwind can also run are entered outside their
+CFG and keep the entry unwritten. A bound parent exit's chain-head restore
+writes no frame cell. A bound `RaiseException` without an argument array
+borrows no caller storage; its dispatch effects come from the callback
+closure.
 `RegistrationSEHRegisters` inserts explicit data-register exchanges before SSA
 for checked ordinary finally calls. These intrinsics keep inputs and outputs in
 the ordinary def-use and partial-register passes. `MedLLVMRegistrationSEHRegisters`

@@ -590,13 +590,52 @@ llvm::Error validateFramePrivacy(
     Result->second = true;
     return true;
   };
+  // The search pass runs the parent's __except filters before an unwind
+  // reaches any termination funclet, outside the CFG edge into that funclet.
+  std::vector<const llvm::BasicBlock *> FilterBlocks;
+  bool FiltersKnown = true;
+  {
+    std::set<const llvm::Function *> Filters;
+    for (const auto &Block : Parent)
+      for (const auto &I : Block)
+        if (const auto *Pad = llvm::dyn_cast<llvm::CatchPadInst>(&I))
+          for (const llvm::Value *Operand : Pad->arg_operands()) {
+            if (llvm::isa<llvm::Constant>(Operand) &&
+                !llvm::isa<llvm::Function>(Operand))
+              continue;
+            const auto *Filter = llvm::dyn_cast<llvm::Function>(Operand);
+            if (!Filter || !llvm::is_contained(Callbacks, Filter) ||
+                UnwindOwners.count(Filter)) {
+              FiltersKnown = false;
+              continue;
+            }
+            if (Filters.insert(Filter).second)
+              for (const auto &Body : *Filter)
+                FilterBlocks.push_back(&Body);
+          }
+  }
+  std::map<std::pair<Cell, uint64_t>, bool> FilterPreservation;
+  auto FiltersPreserve = [&](const Cell &Slot, uint64_t Bytes) {
+    if (!FiltersKnown)
+      return false;
+    const auto [Result, New] =
+        FilterPreservation.emplace(std::make_pair(Slot, Bytes), false);
+    if (!New)
+      return Result->second;
+    if (!ClosurePreserves(FilterBlocks, Slot, Bytes))
+      return false;
+    Result->second = true;
+    return true;
+  };
   // A termination callback runs only at its IR invocations: a parent call and
   // its termination funclet's call; the native table names the funclet, never
   // the callback. A parent cell the callback does not own holds at its entry
-  // what it held before that call. A funclet that a local unwind can also
-  // run is entered outside its CFG, so its calls stay unmodeled here.
+  // what it held before that call, and at a funclet's call only if every
+  // filter of the search pass also preserved it. A funclet that a local
+  // unwind can also run is entered outside its CFG, so its calls stay
+  // unmodeled here.
   auto CallbackEntries =
-      [&](const llvm::BasicBlock &Entry, const Cell &Slot,
+      [&](const llvm::BasicBlock &Entry, const Cell &Slot, uint64_t Bytes,
           llvm::SmallVectorImpl<std::pair<const llvm::BasicBlock *,
                                           const llvm::Instruction *>> &Sites) {
         const auto *Callback = Entry.getParent();
@@ -623,7 +662,8 @@ llvm::Error validateFramePrivacy(
                 llvm::dyn_cast<llvm::CleanupReturnInst>(Block->getTerminator());
             if (!Return || Return->getCleanupPad() != Pad ||
                 !llvm::isa<llvm::CallInst>(Site) ||
-                (LocalUnwinds && !LocalUnwinds->Calls.empty()))
+                (LocalUnwinds && !LocalUnwinds->Calls.empty()) ||
+                !FiltersPreserve(Slot, Bytes))
               return false;
           } else if (First->isEHPad())
             return false;

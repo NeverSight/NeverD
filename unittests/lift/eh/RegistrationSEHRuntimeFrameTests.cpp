@@ -259,7 +259,7 @@ TEST(RegistrationSEHRuntimeFrame, LocalUnwindRunsOnlyEnclosingTerminations) {
 // reads holds what each invocation site saw. Unknown or late definitions and
 // funclets that a local unwind can also enter keep the entry unwritten.
 TEST(RegistrationSEHRuntimeFrame, CallbackEntryReadsParentCellsAtItsCalls) {
-  for (unsigned Mutation = 0; Mutation != 5; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 7; ++Mutation) {
     SCOPED_TRACE(Mutation);
     llvm::LLVMContext Context;
     llvm::Module Module("callback-entry", Context);
@@ -277,10 +277,17 @@ TEST(RegistrationSEHRuntimeFrame, CallbackEntryReadsParentCellsAtItsCalls) {
         B.getVoidTy(), {B.getInt8Ty(), B.getPtrTy()}, false);
     auto *Finally = llvm::Function::Create(
         CallbackType, llvm::GlobalValue::InternalLinkage, "finally", Module);
+    // An enclosing __except filter runs in the search pass, before the
+    // termination funclet that the unwind then reaches.
+    auto *Filter = llvm::Function::Create(
+        llvm::FunctionType::get(B.getInt32Ty(), false),
+        llvm::GlobalValue::InternalLinkage, "filter", Module);
     auto *Entry = llvm::BasicBlock::Create(Context, "entry", Parent);
     auto *Normal = llvm::BasicBlock::Create(Context, "normal", Parent);
     auto *Done = llvm::BasicBlock::Create(Context, "done", Parent);
     auto *Pad = llvm::BasicBlock::Create(Context, "pad", Parent);
+    auto *Dispatch = llvm::BasicBlock::Create(Context, "dispatch", Parent);
+    auto *Catch = llvm::BasicBlock::Create(Context, "catch", Parent);
     auto Intrinsic = [&](llvm::Intrinsic::ID ID) {
       return llvm::Intrinsic::getOrInsertDeclaration(&Module, ID);
     };
@@ -311,7 +318,14 @@ TEST(RegistrationSEHRuntimeFrame, CallbackEntryReadsParentCellsAtItsCalls) {
     auto *PadLocal = B.CreateCall(Intrinsic(llvm::Intrinsic::localaddress));
     B.CreateCall(Finally, {B.getInt8(1), PadLocal},
                  {llvm::OperandBundleDef("funclet", Token)});
-    B.CreateCleanupRet(Token, nullptr);
+    B.CreateCleanupRet(Token, Mutation >= 5 ? Dispatch : nullptr);
+    B.SetInsertPoint(Dispatch);
+    auto *Switch =
+        B.CreateCatchSwitch(llvm::ConstantTokenNone::get(Context), nullptr, 1);
+    Switch->addHandler(Catch);
+    B.SetInsertPoint(Catch);
+    auto *Handler = B.CreateCatchPad(Switch, {Filter});
+    B.CreateCatchRet(Handler, Done);
     B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Finally));
     auto *Recovered = B.CreateCall(Intrinsic(llvm::Intrinsic::localrecover),
                                    {Parent, Finally->getArg(1), B.getInt32(0)});
@@ -335,13 +349,31 @@ TEST(RegistrationSEHRuntimeFrame, CallbackEntryReadsParentCellsAtItsCalls) {
                              llvm::ConstantPointerNull::get(B.getPtrTy())});
       B.CreateRetVoid();
     }
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Filter));
+    auto *ParentFrame = B.CreateCall(
+        Intrinsic(llvm::Intrinsic::eh_recoverfp),
+        {Parent, B.CreateCall(llvm::Intrinsic::getOrInsertDeclaration(
+                                  &Module, llvm::Intrinsic::frameaddress,
+                                  {B.getPtrTy()}),
+                              {B.getInt32(1)})});
+    auto *FilterFrame = B.CreateCall(Intrinsic(llvm::Intrinsic::localrecover),
+                                     {Parent, ParentFrame, B.getInt32(0)});
+    if (Mutation >= 5)
+      B.CreateStore(B.getInt32(0),
+                    B.CreateGEP(B.getInt8Ty(), FilterFrame,
+                                B.getInt32(Mutation == 5 ? 32 : 48)));
+    B.CreateRet(B.getInt32(1));
     ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
     RegistrationSEHExceptionContract SEH;
-    auto Error = validateFramePrivacy(*Parent, {Finally}, Frame, {}, {}, {}, {},
-                                      0, {}, nullptr, &SEH, nullptr, nullptr,
-                                      nullptr, &LocalUnwinds);
+    RegistrationSEHScopeState Scopes;
+    Scopes.CatchReturns[Handler] =
+        llvm::cast<llvm::CatchReturnInst>(Catch->getTerminator());
+    auto Error = validateFramePrivacy(*Parent, {Finally, Filter}, Frame, {}, {},
+                                      {}, {}, 0, {}, nullptr, &SEH, nullptr,
+                                      &Scopes, nullptr, &LocalUnwinds);
     const bool Failed = bool(Error);
-    EXPECT_EQ(Failed, Mutation != 0) << llvm::toString(std::move(Error));
+    EXPECT_EQ(Failed, Mutation != 0 && Mutation != 6)
+        << llvm::toString(std::move(Error));
     llvm::consumeError(std::move(Error));
   }
 }
