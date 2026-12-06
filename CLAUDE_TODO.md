@@ -767,3 +767,33 @@ typed call argument printed.
   builder the function entries the way the lift pipeline does), and the round
   trips `x64swx_enumbyte{0,3,5}` and `x64swx_enumload` in
   `NeverDSwitchXformTests`.
+
+## 6. Open after the 2026-12-06 EH and jump-table fixes
+
+- **Selected PE32 C++ native attempt (`769dbc3693`).** In display a selected
+  C++ try function builds once with native proofs before its analysis build:
+  0.15 to 6.6 ms against 0.05 to 0.33 ms, and all 46 corpus attempts fail
+  because the registration state solve stays incomplete (a masked
+  variable-index frame write such as `and eax, 0x3f` then
+  `mov byte ptr [ebp+eax-0x5c], 5`, unproven catch callback states, an
+  inexact incoming caller frame). Decision: run the attempt only in a
+  machine-faithful lift, as the SEH attempt does, or extend the solver.
+- **Restricted source LLVM route.** `neverd_session_restrict_function` and
+  then `neverd_decompile_all` with the LLVM route lowers selected SEH
+  functions natively (`b7561ac94a`). Of the 722 corpus SEH functions, 78
+  change against the analysis view there: 12 that were refused are emitted,
+  9 that were emitted are refused because LLVMC has no C spelling for
+  `llvm.seh.scope.end`, and 57 turn from structured C into machine-level C.
+  CLI, GUI and HighC routes are unchanged. Decision: keep the analysis view
+  for C output of that route, or teach LLVMC the scope markers.
+- **Two-table claims (code reading, unconfirmed).** `tryTwoTableSelect`
+  claims the composite shape for the first SELECT or blend table load it
+  meets scanning the whole prefix backward, so an earlier two-table switch
+  may make a later, unrelated dispatch of the same function hard-fail. A
+  fixture with two switches would confirm it.
+- **The O0 Capstone decoder.** It reaches its MedIR refusal (CALL return-slot
+  observation budget) in about five minutes. Two thirds of that is prefix
+  revalidation and a sixth `rebuildBlocks`. About 2,500 of its 2,900 jumps
+  stay unresolved because the two-table scan charges each constant-operand
+  query the distance to the function start and exhausts its candidate
+  evidence.

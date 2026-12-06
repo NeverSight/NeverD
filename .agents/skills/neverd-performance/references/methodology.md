@@ -203,6 +203,17 @@ most time. Each step is an instruction, its reason and the case it comes from.
   from 2.5 to 0.3 million visits and every arbitration inventory of the corpus
   by 70%, all 548 outputs identical, so a factor of 2 covers every image with
   a 2.7x margin.
+- **A copy of a growing prefix per query is quadratic; keep it and replay its
+  evidence.** In an O0 x86 Capstone DLL one decoder function resolves about
+  2,900 indirect jumps while its prefix grows past two million operations.
+  The two-table scan copied and indexed the whole prefix for every query, and
+  the exact-definition index fell back to linear scans above 65,536
+  operations, so the function did not finish. Keeping the prefix and a
+  per-key index between queries, revalidated by content and charged as a
+  fresh copy (`0381743778`), brought it to its MedIR refusal in about five
+  minutes with identical outputs elsewhere. Two thirds of what is left is
+  the revalidation itself: a cheaper check needs every in-place mutation of
+  the instruction map tracked, not assumed.
 - **Let a limit for a linear analysis grow with its input.** Fixed module caps
   (400,000 operations, 65,536 visits) refuse large modules however ordinary:
   a 403,896-operation Go image whose inventory needs 0.73 visits per
