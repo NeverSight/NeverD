@@ -170,6 +170,38 @@ TEST(SortedSearch, ReadOnlyInputEndsAtAnInaccessiblePage) {
   });
 }
 
+TEST(SortedSearch, ASearchFromAKnownStartFindsTheSameRank) {
+  checkTargets([] {
+    // Starts a caller may pass, the keys before each all being less than the
+    // key, for runs long enough to take several doubled steps and to reach
+    // the SIMD search at their end.
+    const size_t Minimum =
+        neverd::limits::support::kSortedSearchMinimumSIMDEntries;
+    for (const size_t Size : {size_t{0}, size_t{1}, size_t{2}, size_t{9},
+                              Minimum + 1, 4 * Minimum + 3}) {
+      for (const size_t Repeats : {1u, 3u}) {
+        std::vector<uint64_t> Keys(Size);
+        for (size_t I = 0; I != Size; ++I)
+          Keys[I] = (uint64_t{1} << 63) + 2 * (I / Repeats);
+        for (size_t Offset = 0; Offset <= 2 * Size + 1; ++Offset) {
+          const uint64_t Key = (uint64_t{1} << 63) + Offset - 1;
+          const size_t Expected = static_cast<size_t>(
+              std::lower_bound(Keys.begin(), Keys.end(), Key) - Keys.begin());
+          for (const size_t From : {size_t{0}, size_t{1}, Expected / 3,
+                                    Expected / 2, Expected - 1, Expected}) {
+            if (From > Expected)
+              continue;
+            ASSERT_EQ(
+                neverd::sorted::lowerBound64From(Keys.data(), Size, From, Key),
+                Expected)
+                << Size << ' ' << Offset << ' ' << Repeats << ' ' << From;
+          }
+        }
+      }
+    }
+  });
+}
+
 TEST(SortedSearch, EveryInsertionPointAcrossNarrowedTails) {
   checkTargets([] {
     std::vector<uint64_t> Keys(257);

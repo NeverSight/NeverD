@@ -2006,17 +2006,28 @@ void FuncDetector::scanCallTargets(
   for (va_t Target : Found)
     Hint = std::next(Out.insert(Hint, Target));
 
+  // The chunks mostly come in address order, so each search in a range's
+  // steps goes on from where the one for the chunk before it ended.
+  std::vector<std::pair<va_t, size_t>> PreviousSearch(SplitRanges.size(),
+                                                      {0, 0});
   for (const Deferred &Item : DeferredChunks) {
     func_detect_detail::checkCancellation(Cancellation);
     const auto &Taken = RangeSteps[Item.Range];
     const ScanChunk &Chunk = Item.Chunk;
     va_t From = Chunk.Start;
-    const auto Start =
-        std::lower_bound(Taken.begin(), Taken.end(), Chunk.Start);
+    auto &[PreviousStart, PreviousIndex] = PreviousSearch[Item.Range];
+    const size_t StartIndex = sorted::lowerBound64From(
+        Taken.data(), Taken.size(),
+        Chunk.Start >= PreviousStart ? PreviousIndex : 0, Chunk.Start);
+    PreviousStart = Chunk.Start;
+    PreviousIndex = StartIndex;
+    const auto Start = Taken.begin() + StartIndex;
     if (Chunk.Start == SplitRanges[Item.Range].Start ||
         (Start != Taken.end() && *Start == Chunk.Start)) {
       // The last step the long sweep takes before the chunk's end.
-      const auto Last = std::lower_bound(Start, Taken.end(), Chunk.End);
+      const auto Last =
+          Taken.begin() + sorted::lowerBound64From(Taken.data(), Taken.size(),
+                                                   StartIndex, Chunk.End);
       if (Last == Taken.end() || *Last <= Chunk.End)
         continue;
       From = Last == Taken.begin() ? SplitRanges[Item.Range].Start
