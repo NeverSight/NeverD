@@ -26,6 +26,13 @@ NEVERD_API const char *
 tryReadFastPEExport(neverd_session_t Sess, const char *Path, const char *Name,
                     bool (*HasAnalysisSections)(neverd_session_t));
 
+/// Whether a FAST read of one function of the file at \p Path may load the
+/// image restricted to that function. Of the PE images, only an ARM64 one
+/// gives the full load's text from a restricted load: an x86 one loses the
+/// import thunks its callers' arguments come from. Another file keeps what
+/// its loader does with a restriction.
+NEVERD_API bool fastReadMayRestrictLoad(const char *Path);
+
 /// Receives a piece of text. It is called synchronously and must not keep
 /// the buffer, throw, or reenter the session.
 using FastTextWrite = void (*)(void *Context, const char *Bytes,

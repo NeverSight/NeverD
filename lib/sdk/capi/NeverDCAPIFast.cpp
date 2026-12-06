@@ -22,6 +22,7 @@
 #include "neverd/loader/Go/GoRuntimeEH.h"
 #include "neverd/sdk/Limits.h"
 
+#include "llvm/BinaryFormat/COFF.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
@@ -50,6 +51,12 @@ std::optional<va_t> probeFastPEExport(const char *Path, llvm::StringRef Name) {
     return std::nullopt;
   return findARM64PEExportVA(llvm::arrayRefFromStringRef((*File)->getBuffer()),
                              Name);
+}
+
+/// The PE images a restricted load reads one function of as the full load
+/// does; see fastReadMayRestrictLoad().
+bool restrictedReadIsExact(uint16_t Machine) {
+  return Machine == llvm::COFF::IMAGE_FILE_MACHINE_ARM64;
 }
 
 bool canReadFastPEExport(const Session &S, va_t Entry, llvm::StringRef Name) {
@@ -224,6 +231,18 @@ int neverd::sdk::writeFastDecompile(neverd_session_t Sess, FastTextWrite Write,
     S->setError(std::string("fast decompile failed: ") + E.what());
     return -1;
   }
+}
+
+bool neverd::sdk::fastReadMayRestrictLoad(const char *Path) {
+  if (!Path || !*Path || !llvm::sys::fs::is_regular_file(Path))
+    return true;
+  auto File = llvm::MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                          /*RequiresNullTerminator=*/false);
+  if (!File)
+    return true;
+  const std::optional<uint16_t> Machine =
+      peImageMachine(llvm::arrayRefFromStringRef((*File)->getBuffer()));
+  return !Machine || restrictedReadIsExact(*Machine);
 }
 
 const char *neverd_fast_decompile(neverd_session_t Sess) {

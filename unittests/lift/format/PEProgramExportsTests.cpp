@@ -199,6 +199,32 @@ TEST_F(PEProgramExportsTest, DeclinesUnmappedUnalignedOrMalformedHints) {
   EXPECT_FALSE(findARM64PEExportVA(File, AliasName, Limits));
 }
 
+TEST_F(PEProgramExportsTest, ReadsTheMachineFromThePEHeadersAlone) {
+  EXPECT_EQ(peImageMachine(File), IMAGE_FILE_MACHINE_AMD64);
+  setARM64ExportVA(0x180000000);
+  EXPECT_EQ(peImageMachine(File), IMAGE_FILE_MACHINE_ARM64);
+  build<pe32_header>(PE32Header::PE32);
+  EXPECT_EQ(peImageMachine(File), IMAGE_FILE_MACHINE_I386);
+  // Only the signature and the file header are read: a section table the
+  // export reader rejects still has its machine.
+  put16(CoffOffset + offsetof(coff_file_header, NumberOfSections), 0xffff);
+  EXPECT_FALSE(bool(readPEProgramExports(File)));
+  EXPECT_EQ(peImageMachine(File), IMAGE_FILE_MACHINE_I386);
+  // What is no PE image has none.
+  const std::vector<uint8_t> PE = File;
+  File[0] = 'X';
+  EXPECT_FALSE(peImageMachine(File));
+  File = PE;
+  File[PEOffset] = 'X';
+  EXPECT_FALSE(peImageMachine(File));
+  File = PE;
+  File.resize(CoffOffset + offsetof(coff_file_header, Machine) + 1);
+  EXPECT_FALSE(peImageMachine(File));
+  File = PE;
+  put32(offsetof(dos_header, AddressOfNewExeHeader), 0xfffffff0);
+  EXPECT_FALSE(peImageMachine(File));
+}
+
 TEST_F(PEProgramExportsTest, DecodesPE32WithoutUsingPE32PlusOffsets) {
   build<pe32_header>(PE32Header::PE32);
   auto R = readPEProgramExports(File);
