@@ -1796,8 +1796,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // components fit the integer registers (goRegisterArgumentBound).
   bool GoRegisterArgumentsOnly = false;
   std::optional<size_t> BoundRegisters;
-  if (BoundEntry && SourceCallHintsEnabled && TargetArch == Arch::AArch64 &&
-      Fmt == BinaryFormat::COFF) {
+  if (BoundEntry && SourceCallHintsEnabled && TargetArch == Arch::AArch64) {
     const auto &Parameters = BoundEntry->Parameters;
     if (Parameters.size() <= IntegerRegs.size() &&
         llvm::all_of(llvm::enumerate(Parameters), [&](const auto &Item) {

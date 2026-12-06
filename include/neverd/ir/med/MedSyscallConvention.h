@@ -22,6 +22,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 namespace neverd {
 
@@ -62,6 +63,14 @@ llvm::ArrayRef<const SyscallConvention *> syscallConventions();
 /// intrinsic or immediate.
 llvm::ArrayRef<uint64_t> smcccArgumentRegisters(Arch TheArch, Intrinsic Lifted,
                                                 uint64_t Immediate);
+
+inline constexpr unsigned kSmcccResultCount = 4;
+
+/// A known service whose operands use W-register views. The count includes w0.
+unsigned aarch64Smccc32BitInputCount(uint32_t FunctionId);
+
+bool smcccInputCountIsValid(Arch TheArch, unsigned Count);
+std::string smcccInlineAsmConstraints(Arch TheArch, unsigned Count);
 
 } // namespace neverd
 

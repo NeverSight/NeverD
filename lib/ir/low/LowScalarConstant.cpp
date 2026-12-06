@@ -16,6 +16,10 @@
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <map>
@@ -274,110 +278,234 @@ public:
   }
 };
 
-bool visitScalarBlockValues(
-    llvm::ArrayRef<LowBlock> Blocks,
-    llvm::function_ref<bool(const LowOp &)> Select,
-    llvm::function_ref<void(const LowOp &, ValueLookup)> Observe,
-    size_t &Remaining, bool NumericOnly = false) {
+using ScalarSelection = llvm::function_ref<bool(const LowOp &)>;
+using ScalarObservation = llvm::function_ref<void(const LowOp &, ValueLookup)>;
+
+void visitScalarValues(const LowBlock &Block, RegisterConstants &Registers,
+                       ScalarSelection Select, ScalarObservation Observe,
+                       bool NumericOnly) {
+  std::map<uint64_t, std::pair<uint16_t, uint64_t>> Temps;
+  va_t Instruction = InvalidVA;
+  auto ValueOf = [&](const NdVar &Value) -> std::optional<uint64_t> {
+    if (!Value.Size || Value.Size > sizeof(uint64_t))
+      return {};
+    if (Value.isConst() &&
+        (!NumericOnly || !isAddressProvenance(Value.Provenance)))
+      return Value.Offset & (UINT64_MAX >> ((8 - Value.Size) * 8));
+    if (Value.isTemp()) {
+      const auto It = Temps.find(Value.Offset);
+      if (It != Temps.end() && It->second.first == Value.Size)
+        return It->second.second;
+      return {};
+    }
+    if (!Value.isReg() || Value.Offset > UINT64_MAX - Value.Size)
+      return {};
+    return Registers.read(Value.Offset, Value.Size);
+  };
+  size_t BoundaryIndex = 0;
+  for (size_t Index = 0; Index < Block.Ops.size(); ++Index) {
+    const auto &Op = Block.Ops[Index];
+    while (BoundaryIndex < Block.InstructionBoundaries.size() &&
+           Block.InstructionBoundaries[BoundaryIndex].FirstOp +
+                   Block.InstructionBoundaries[BoundaryIndex].OpCount <=
+               Index)
+      ++BoundaryIndex;
+    // Temporaries belong to an execution unit. A delayed transfer captures
+    // its target before the slot and reads that same temporary afterwards,
+    // although its operations retain the two physical instruction addresses.
+    const va_t Owner =
+        BoundaryIndex < Block.InstructionBoundaries.size() &&
+                Block.InstructionBoundaries[BoundaryIndex].FirstOp <= Index
+            ? Block.InstructionBoundaries[BoundaryIndex].Address
+            : Op.Addr;
+    if (Owner != Instruction) {
+      Temps.clear();
+      Instruction = Owner;
+    }
+    if (Select(Op))
+      Observe(Op, ValueOf);
+    const auto IntrinsicId =
+        Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+                Op.Inputs[0].isConst() &&
+                Op.Inputs[0].Size == sizeof(Intrinsic) &&
+                Op.Inputs[0].Offset < static_cast<uint64_t>(Intrinsic::_Count)
+            ? static_cast<Intrinsic>(Op.Inputs[0].Offset)
+            : Intrinsic::None;
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        (Op.Opcode == NdOp::INTRINSIC && !mipsScalarLowShapeIsValid(Op) &&
+         !onlyChecksForAFault(IntrinsicId) &&
+         !intrinsicWritesOnlyItsOutput(IntrinsicId))) {
+      Registers.clear();
+      Temps.clear();
+      continue;
+    }
+    const auto &Output = Op.Output;
+    if (!Output.Size || (!Output.isReg() && !Output.isTemp()))
+      continue;
+    const auto Result =
+        Op.MemoryOrdering == NdMemoryOrdering::None &&
+                Op.MemoryAddressSpace == NdMemoryAddressSpace::Default
+            ? lowScalarConstantResult(Op, ValueOf)
+            : std::nullopt;
+    if (Output.isTemp()) {
+      if (Output.Offset > UINT64_MAX - Output.Size) {
+        Temps.clear();
+        continue;
+      }
+      // Known temporaries hold at most one scalar word. Visit just the
+      // overlapping range, including a prior word's partial tail.
+      const uint64_t Back = sizeof(uint64_t) - 1;
+      for (auto It = Temps.lower_bound(
+               Output.Offset > Back ? Output.Offset - Back : 0);
+           It != Temps.end() && It->first < Output.Offset + Output.Size;) {
+        if (Output.Offset < It->first + It->second.first)
+          It = Temps.erase(It);
+        else
+          ++It;
+      }
+      if (Result)
+        Temps[Output.Offset] = {Output.Size, *Result};
+    } else if (Output.Offset <= UINT64_MAX - Output.Size) {
+      // Erase overlapping byte facts even for a wide unknown result. Never
+      // interpret an architectural subregister write as a whole GPR write.
+      if (Result)
+        Registers.write(Output.Offset, Output.Size, *Result);
+      else
+        Registers.forget(Output.Offset, Output.Size);
+    } else
+      Registers.clear();
+  }
+}
+
+bool visitScalarBlockValues(llvm::ArrayRef<LowBlock> Blocks,
+                            ScalarSelection Select, ScalarObservation Observe,
+                            size_t &Remaining, bool NumericOnly = false) {
   for (const auto &Block : Blocks) {
     if (Block.Ops.size() > Remaining) {
       Remaining = 0;
       return false;
     }
     Remaining -= Block.Ops.size();
-    if (std::none_of(Block.Ops.begin(), Block.Ops.end(), Select))
+    if (llvm::none_of(Block.Ops, Select))
       continue;
     RegisterConstants Registers;
-    std::map<uint64_t, std::pair<uint16_t, uint64_t>> Temps;
-    va_t Instruction = InvalidVA;
-    auto ValueOf = [&](const NdVar &Value) -> std::optional<uint64_t> {
-      if (!Value.Size || Value.Size > sizeof(uint64_t))
-        return {};
-      if (Value.isConst() &&
-          (!NumericOnly || !isAddressProvenance(Value.Provenance)))
-        return Value.Offset & (UINT64_MAX >> ((8 - Value.Size) * 8));
-      if (Value.isTemp()) {
-        const auto It = Temps.find(Value.Offset);
-        if (It != Temps.end() && It->second.first == Value.Size)
-          return It->second.second;
-        return {};
-      }
-      if (!Value.isReg() || Value.Offset > UINT64_MAX - Value.Size)
-        return {};
-      return Registers.read(Value.Offset, Value.Size);
-    };
-    size_t BoundaryIndex = 0;
-    for (size_t Index = 0; Index < Block.Ops.size(); ++Index) {
-      const auto &Op = Block.Ops[Index];
-      while (BoundaryIndex < Block.InstructionBoundaries.size() &&
-             Block.InstructionBoundaries[BoundaryIndex].FirstOp +
-                     Block.InstructionBoundaries[BoundaryIndex].OpCount <=
-                 Index)
-        ++BoundaryIndex;
-      // Temporaries belong to an execution unit. A delayed transfer captures
-      // its target before the slot and reads that same temporary afterwards,
-      // although its operations retain the two physical instruction addresses.
-      const va_t Owner =
-          BoundaryIndex < Block.InstructionBoundaries.size() &&
-                  Block.InstructionBoundaries[BoundaryIndex].FirstOp <= Index
-              ? Block.InstructionBoundaries[BoundaryIndex].Address
-              : Op.Addr;
-      if (Owner != Instruction) {
-        Temps.clear();
-        Instruction = Owner;
-      }
-      if (Select(Op))
-        Observe(Op, ValueOf);
-      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-          (Op.Opcode == NdOp::INTRINSIC && !mipsScalarLowShapeIsValid(Op) &&
-           !(Op.NumInputs && Op.Inputs[0].isConst() &&
-             Op.Inputs[0].Size == sizeof(Intrinsic) &&
-             Op.Inputs[0].Offset < static_cast<uint64_t>(Intrinsic::_Count) &&
-             onlyChecksForAFault(
-                 static_cast<Intrinsic>(Op.Inputs[0].Offset))))) {
-        Registers.clear();
-        Temps.clear();
-        continue;
-      }
-      const auto &Output = Op.Output;
-      if (!Output.Size || (!Output.isReg() && !Output.isTemp()))
-        continue;
-      const auto Result =
-          Op.MemoryOrdering == NdMemoryOrdering::None &&
-                  Op.MemoryAddressSpace == NdMemoryAddressSpace::Default
-              ? lowScalarConstantResult(Op, ValueOf)
-              : std::nullopt;
-      if (Output.isTemp()) {
-        if (Output.Offset > UINT64_MAX - Output.Size) {
-          Temps.clear();
+    visitScalarValues(Block, Registers, Select, Observe, NumericOnly);
+  }
+  return true;
+}
+
+bool visitInheritedScalarValues(
+    const CallRegisterBodyView &Function, ScalarSelection Pending,
+    ScalarObservation Observe, size_t &Remaining, bool ConditionalEdges = false,
+    bool NumericOnly = false,
+    llvm::function_ref<bool(const LowBlock &)> EquivalentDetour = {}) {
+  if (!lowBlocksShowEveryEntry(Function))
+    return true;
+  const auto Spend = [&](size_t Count) {
+    if (Count > Remaining) {
+      Remaining = 0;
+      return false;
+    }
+    Remaining -= Count;
+    return true;
+  };
+  if (!Spend(Function.Blocks.size()))
+    return false;
+  llvm::DenseMap<int, const LowBlock *> Blocks;
+  Blocks.reserve(Function.Blocks.size());
+  for (const auto &Block : Function.Blocks)
+    if (!Blocks.try_emplace(Block.Id, &Block).second)
+      return true;
+  const auto EquivalentPredecessor = [&](const LowBlock &Join) {
+    const LowBlock *First = Blocks.lookup(Join.Preds[0]);
+    const LowBlock *Second = Blocks.lookup(Join.Preds[1]);
+    if (!First || !Second || First == Second)
+      return static_cast<const LowBlock *>(nullptr);
+    for (const auto [Head, Detour] :
+         {std::pair{First, Second}, std::pair{Second, First}})
+      if (Head->Succs.size() == 2 && llvm::is_contained(Head->Succs, Join.Id) &&
+          llvm::is_contained(Head->Succs, Detour->Id) &&
+          Head->ExceptionalSuccs.empty() && Head->ExceptionalPreds.empty() &&
+          Detour->Preds.size() == 1 && Detour->Preds.front() == Head->Id &&
+          Detour->Succs.size() == 1 && Detour->Succs.front() == Join.Id &&
+          Detour->ExceptionalPreds.empty() &&
+          Detour->ExceptionalSuccs.empty() && EquivalentDetour(*Detour))
+        return Head;
+    return static_cast<const LowBlock *>(nullptr);
+  };
+  for (const auto &Block : Function.Blocks) {
+    if (llvm::none_of(Block.Ops, Pending))
+      continue;
+    llvm::SmallVector<const LowBlock *, 8> Path{&Block};
+    llvm::SmallDenseSet<int, 8> Visited{Block.Id};
+    bool Cyclic = false;
+    while (Path.back() != &Function.Blocks.front()) {
+      const auto &Current = *Path.back();
+      if (!Spend(1))
+        return false;
+      if (!Current.ExceptionalPreds.empty())
+        break;
+      if (EquivalentDetour && Current.Preds.size() == 2)
+        if (const LowBlock *Head = EquivalentPredecessor(Current)) {
+          if (!Visited.insert(Head->Id).second) {
+            Cyclic = true;
+            break;
+          }
+          Path.push_back(Head);
           continue;
         }
-        // Known temporaries hold at most one scalar word. Visit just the
-        // overlapping range, including a prior word's partial tail.
-        const uint64_t Back = sizeof(uint64_t) - 1;
-        for (auto It = Temps.lower_bound(
-                 Output.Offset > Back ? Output.Offset - Back : 0);
-             It != Temps.end() && It->first < Output.Offset + Output.Size;) {
-          if (Output.Offset < It->first + It->second.first)
-            It = Temps.erase(It);
-          else
-            ++It;
-        }
-        if (Result)
-          Temps[Output.Offset] = {Output.Size, *Result};
-      } else if (Output.Offset <= UINT64_MAX - Output.Size) {
-        // Erase overlapping byte facts even for a wide unknown result. Never
-        // interpret an architectural subregister write as a whole GPR write.
-        if (Result)
-          Registers.write(Output.Offset, Output.Size, *Result);
-        else
-          Registers.forget(Output.Offset, Output.Size);
-      } else
-        Registers.clear();
+      if (Current.Preds.size() != 1)
+        break;
+      const auto Found = Blocks.find(Current.Preds.front());
+      if (Found == Blocks.end())
+        break;
+      const auto &Pred = *Found->second;
+      if ((!ConditionalEdges && Pred.Succs.size() != 1) ||
+          !llvm::is_contained(Pred.Succs, Current.Id) ||
+          !Pred.ExceptionalSuccs.empty() || !Pred.ExceptionalPreds.empty() ||
+          Pred.InstructionBoundaries.empty())
+        break;
+      const auto &Edge = Pred.InstructionBoundaries.back();
+      if (!Edge.Size || Edge.Address < Pred.StartAddr ||
+          Edge.Address >= Pred.EndAddr ||
+          Edge.Size != Pred.EndAddr - Edge.Address ||
+          Edge.FirstOp > Pred.Ops.size() ||
+          Edge.OpCount != Pred.Ops.size() - Edge.FirstOp)
+        break;
+      const bool Conditional = hasLowInstructionControlFlag(
+          Edge.ControlFlags, LowInstructionControlFlag::Conditional);
+      const bool Direct =
+          Edge.Control == LowInstructionControl::Branch && Edge.Immediate &&
+          !hasLowInstructionControlFlag(Edge.ControlFlags,
+                                        LowInstructionControlFlag::Indirect) &&
+          (ConditionalEdges || !Conditional);
+      const bool Taken = Direct && *Edge.Immediate == Current.StartAddr;
+      const bool Fallthrough = (Edge.Control == LowInstructionControl::None ||
+                                (Direct && Conditional)) &&
+                               Pred.EndAddr == Current.StartAddr;
+      if (!Taken && !Fallthrough)
+        break;
+      if (!Visited.insert(Pred.Id).second) {
+        Cyclic = true;
+        break;
+      }
+      Path.push_back(&Pred);
+    }
+    if (Cyclic || Path.size() == 1)
+      continue;
+    RegisterConstants Registers;
+    for (const LowBlock *Part : llvm::reverse(Path)) {
+      if (!Spend(Part->Ops.size()))
+        return false;
+      visitScalarValues(
+          *Part, Registers,
+          [&](const LowOp &Op) { return Part == &Block && Pending(Op); },
+          Observe, NumericOnly);
     }
   }
   return true;
 }
+
 } // namespace
 
 std::map<SourceCallOccurrenceKey, va_t>
@@ -408,102 +536,22 @@ constantRegisterCallTargets(const CallRegisterBodyView &Function) {
       Remaining);
   if (!Complete)
     return {};
-  // Local proofs need no predecessor state. Only unresolved occurrences pay
-  // for the bounded graph walk, and incomplete/multi-entry bodies inherit none.
-  if (Targets.size() + Repeated.size() == Seen.size() || !Function.Complete ||
-      Function.HasIndependentRoots || Function.UnsafeIndirectBranches)
+  if (Targets.size() + Repeated.size() == Seen.size())
     return Targets;
-  const auto Spend = [&](size_t Count) {
-    if (Count > Remaining) {
-      Remaining = 0;
-      return false;
-    }
-    Remaining -= Count;
-    return true;
-  };
-  if (!Spend(Function.Blocks.size()))
+  if (!visitInheritedScalarValues(
+          Function,
+          [&](const LowOp &Op) {
+            if (Select(Op))
+              if (const auto Site = sourceCallOccurrenceKey(Op))
+                return !Targets.count(*Site) && !Repeated.count(*Site);
+            return false;
+          },
+          [&](const LowOp &Op, ValueLookup ValueOf) {
+            if (const auto Target = ValueOf(Op.Inputs[0]))
+              Targets.emplace(*sourceCallOccurrenceKey(Op), *Target);
+          },
+          Remaining))
     return {};
-  std::map<int, const LowBlock *> Blocks;
-  for (const auto &Block : Function.Blocks)
-    if (!Blocks.emplace(Block.Id, &Block).second)
-      return Targets;
-  for (const auto &Block : Function.Blocks) {
-    std::set<SourceCallOccurrenceKey> Pending;
-    for (const auto &Op : Block.Ops)
-      if (Select(Op))
-        if (const auto Site = sourceCallOccurrenceKey(Op);
-            Site && !Targets.count(*Site) && !Repeated.count(*Site))
-          Pending.insert(*Site);
-    if (Pending.empty())
-      continue;
-    std::vector<const LowBlock *> Path{&Block};
-    std::set<int> Visited{Block.Id};
-    bool Cyclic = false;
-    while (Path.back() != &Function.Blocks.front()) {
-      const auto &Current = *Path.back();
-      if (!Spend(1))
-        return {};
-      if (Current.Preds.size() != 1 || !Current.ExceptionalPreds.empty())
-        break;
-      const auto Found = Blocks.find(Current.Preds.front());
-      if (Found == Blocks.end())
-        break;
-      const auto &Pred = *Found->second;
-      if (Pred.Succs.size() != 1 || Pred.Succs.front() != Current.Id ||
-          !Pred.ExceptionalSuccs.empty() || !Pred.ExceptionalPreds.empty() ||
-          Pred.InstructionBoundaries.empty())
-        break;
-      const auto &Edge = Pred.InstructionBoundaries.back();
-      if (!Edge.Size || Edge.Address < Pred.StartAddr ||
-          Edge.Address >= Pred.EndAddr ||
-          Edge.Size != Pred.EndAddr - Edge.Address ||
-          Edge.FirstOp > Pred.Ops.size() ||
-          Edge.OpCount != Pred.Ops.size() - Edge.FirstOp)
-        break;
-      const bool Direct =
-          Edge.Control == LowInstructionControl::Branch && Edge.Immediate &&
-          *Edge.Immediate == Current.StartAddr &&
-          !hasLowInstructionControlFlag(Edge.ControlFlags,
-                                        LowInstructionControlFlag::Indirect) &&
-          !hasLowInstructionControlFlag(Edge.ControlFlags,
-                                        LowInstructionControlFlag::Conditional);
-      const bool Fallthrough = Edge.Control == LowInstructionControl::None &&
-                               Pred.EndAddr == Current.StartAddr;
-      if (!Direct && !Fallthrough)
-        break;
-      if (!Visited.insert(Pred.Id).second) {
-        Cyclic = true;
-        break;
-      }
-      Path.push_back(&Pred);
-    }
-    if (Cyclic || Path.size() == 1)
-      continue;
-    LowBlock Prefix;
-    for (auto It = Path.rbegin(); It != Path.rend(); ++It) {
-      // Copying and evaluating the prefix both consume the same work cap.
-      if (!Spend((*It)->Ops.size()))
-        return {};
-      const auto Base = Prefix.Ops.size();
-      for (auto Boundary : (*It)->InstructionBoundaries) {
-        Boundary.FirstOp += Base;
-        Prefix.InstructionBoundaries.push_back(std::move(Boundary));
-      }
-      Prefix.Ops.insert(Prefix.Ops.end(), (*It)->Ops.begin(), (*It)->Ops.end());
-    }
-    if (!visitScalarBlockValues(
-            llvm::ArrayRef(&Prefix, 1),
-            [&](const LowOp &Op) {
-              const auto Site = sourceCallOccurrenceKey(Op);
-              return Site && Pending.count(*Site);
-            },
-            [&](const LowOp &Op, ValueLookup ValueOf) {
-              if (const auto Target = ValueOf(Op.Inputs[0]))
-                Targets.emplace(*sourceCallOccurrenceKey(Op), *Target);
-            },
-            Remaining))
-      return {};
-  }
   return Targets;
 }
 
@@ -534,25 +582,33 @@ constantRegisterValueAtCall(const LowFunc &Function,
   return Result;
 }
 
-std::map<const LowOp *, uint64_t>
-lowBlockIntrinsicRegisterConstants(llvm::ArrayRef<LowBlock> Blocks,
-                                   Intrinsic Id, uint64_t Immediate,
-                                   const NdVar &Register) {
+std::map<const LowOp *, uint64_t> lowIntrinsicRegisterConstants(
+    const LowFunc &Function, const NdVar &Register,
+    llvm::function_ref<bool(const LowOp &)> Select,
+    llvm::function_ref<bool(const LowBlock &)> EquivalentDetour) {
   std::map<const LowOp *, uint64_t> Result;
+  size_t Matching = 0;
   size_t Remaining = limits::ir::kConstantRegisterCallOperations;
-  const bool Complete = visitScalarBlockValues(
-      Blocks,
-      [&](const LowOp &Op) {
-        return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
-               Op.Inputs[0].isConst() && Op.Inputs[0].Offset == unsigned(Id) &&
-               Op.Inputs[1].isConst() && Op.Inputs[1].Offset == Immediate;
-      },
-      [&](const LowOp &Op, ValueLookup ValueOf) {
-        if (const auto Value = ValueOf(Register))
-          Result.try_emplace(&Op, *Value);
-      },
-      Remaining, /*NumericOnly=*/true);
-  return Complete ? std::move(Result) : std::map<const LowOp *, uint64_t>();
+  const auto Observe = [&](const LowOp &Op, ValueLookup ValueOf) {
+    if (const auto Value = ValueOf(Register))
+      Result.try_emplace(&Op, *Value);
+  };
+  if (!visitScalarBlockValues(
+          Function.Blocks, Select,
+          [&](const LowOp &Op, ValueLookup ValueOf) {
+            ++Matching;
+            Observe(Op, ValueOf);
+          },
+          Remaining, /*NumericOnly=*/true))
+    return {};
+  if (Result.size() != Matching &&
+      !visitInheritedScalarValues(
+          CallRegisterBodyView(Function),
+          [&](const LowOp &Op) { return Select(Op) && !Result.count(&Op); },
+          Observe, Remaining, /*ConditionalEdges=*/true, /*NumericOnly=*/true,
+          EquivalentDetour))
+    return {};
+  return Result;
 }
 
 std::set<const LowOp *>

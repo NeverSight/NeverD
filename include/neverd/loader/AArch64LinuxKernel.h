@@ -111,7 +111,11 @@ enum class AArch64LinuxRoutineABI {
   KVMHypMappings,
   KVMTimerReadSysreg,
   KVMTimerWriteSysreg,
-  KVMCPUReinit
+  KVMCPUReinit,
+  CPUIdlePoll,
+  SmcccSVECheck,
+  SpectreBHBHasFirmwareMitigation,
+  NoReturnVoidFunction
 };
 
 constexpr bool aarch64LinuxHasPhysicalEntry(AArch64LinuxRoutineABI ABI) {
@@ -161,6 +165,17 @@ struct AArch64LinuxKernelMetadata {
   }
   /// Kernel-declared source ABIs, keyed by entry.
   std::map<va_t, AArch64LinuxRoutineABI> RoutineABIs;
+
+  /// Input prefix (including x0) for each named nVHE dispatch table slot.
+  struct KVMHostCall {
+    va_t Handler = InvalidVA;
+    uint8_t Inputs = 0;
+  };
+  va_t KVMHostCallTable = 0;
+  std::pair<va_t, uint64_t> KVMHostCallRelocations{};
+  std::vector<KVMHostCall> KVMHostCalls;
+  unsigned kvmHostCallInputCount(const BinaryImage &Image,
+                                 uint64_t FunctionId) const;
 
   /// Address-ordered bounds from embedded kallsyms. Text starts supplement
   /// an actual call target without promoting internal labels to functions.

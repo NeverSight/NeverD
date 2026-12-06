@@ -723,44 +723,37 @@ bool MedLLVMEmitter::emitSideeffectIntrinsic(const MedOp &Op, Intrinsic IC,
     return true;
   }
   // An SMC or HVC #0 runs under the SMC Calling Convention with its registers
-  // pinned: the function identifier and arguments in x0-x7 (r0-r7), the
-  // results out of x0-x3, which bind the outputs the lift gave it.
+  // pinned. Only the input prefix is read; all four results remain available.
   if (Op.NumInputs >= 2 && Op.Inputs[1].isConst())
-    if (const llvm::ArrayRef<uint64_t> Arguments =
-            smcccArgumentRegisters(TargetArch, IC, Op.Inputs[1].ConstVal);
-        !Arguments.empty() && Op.NumInputs == 2 + Arguments.size()) {
+    if (const unsigned Arguments = Op.NumInputs - 2;
+        smcccInputCountIsValid(TargetArch, Arguments) &&
+        !smcccArgumentRegisters(TargetArch, IC, Op.Inputs[1].ConstVal)
+             .empty()) {
       const bool AArch64 = TargetArch == Arch::AArch64;
       auto *RegisterTy = AArch64 ? Builder.getInt64Ty() : Builder.getInt32Ty();
-      const std::string Prefix = AArch64 ? "x" : "r";
-      std::vector<llvm::Value *> Values;
-      for (unsigned Index = 0; Index < Arguments.size(); ++Index) {
+      llvm::SmallVector<llvm::Value *, 8> Values;
+      for (unsigned Index = 0; Index < Arguments; ++Index) {
         llvm::Value *Value = getVar(Op.Inputs[2 + Index], Builder);
         Values.push_back(Value->getType()->isPointerTy()
                              ? Builder.CreatePtrToInt(Value, RegisterTy)
                              : Builder.CreateZExtOrTrunc(Value, RegisterTy));
       }
-      std::string Constraints;
-      for (unsigned Index = 0; Index < 4; ++Index)
-        Constraints += "={" + Prefix + std::to_string(Index) + "},";
-      Constraints += "0,1,2,3";
-      for (unsigned Index = 4; Index < Arguments.size(); ++Index)
-        Constraints += ",{" + Prefix + std::to_string(Index) + "}";
-      Constraints += ",~{memory}";
       auto *ResultTy = llvm::StructType::get(
           *Ctx, {RegisterTy, RegisterTy, RegisterTy, RegisterTy});
-      std::vector<llvm::Type *> Types(Values.size(), RegisterTy);
+      llvm::SmallVector<llvm::Type *, 8> Types(Arguments, RegisterTy);
       auto *Call = Builder.CreateCall(
           llvm::InlineAsm::get(llvm::FunctionType::get(ResultTy, Types, false),
-                               intrinsicInstructionText(IC, 0), Constraints,
+                               intrinsicInstructionText(IC, 0),
+                               smcccInlineAsmConstraints(TargetArch, Arguments),
                                /*hasSideEffects=*/true),
           Values, "smccc");
       // On return each fixed register contains a concrete machine value.
       // Preserve that fact when LLVM merges results from SMC and HVC arms.
       Call->addRetAttr(llvm::Attribute::NoUndef);
-      for (unsigned Index = 0; Index < 4; ++Index)
+      for (unsigned Index = 0; Index < kSmcccResultCount; ++Index)
         PendingIntrinsicOutputs[Index] =
             Builder.CreateExtractValue(Call, {Index}, "smccc.result");
-      PendingIntrinsicCount = 4;
+      PendingIntrinsicCount = kSmcccResultCount;
       if (Op.Output.Size > 0)
         setVar(Op.Output,
                Builder.CreateZExtOrTrunc(PendingIntrinsicOutputs[0],

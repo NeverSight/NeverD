@@ -29,6 +29,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/support/IntegerLiterals.h"
 
@@ -720,30 +721,40 @@ std::string renderSmcccCall(Intrinsic IID, const std::vector<MedVar> &Outputs,
                             std::function<std::string(const HighExpr &)> ExprFn,
                             std::function<std::string(const MedVar &)> VarFn,
                             const IsAliveFn &IsAlive) {
-  const size_t Arguments = Operands.empty() ? 0 : Operands.size() - 1;
-  if (Outputs.size() != 4 || (Arguments != 4 && Arguments != 8))
-    return {};
   const bool AArch64 = IID == Intrinsic::Smc || IID == Intrinsic::Hvc;
+  const unsigned Arguments = Operands.empty() ? 0 : Operands.size() - 1;
+  if (Outputs.size() != kSmcccResultCount ||
+      !smcccInputCountIsValid(AArch64 ? Arch::AArch64 : Arch::ARM, Arguments))
+    return {};
   const std::string Type = AArch64 ? "uint64_t" : "uint32_t";
   const std::string Register = AArch64 ? "x" : "r";
   const auto Name = [&](size_t Index) {
     return "_nd_smccc_" + Register + std::to_string(Index);
   };
   std::string Result = "{\n";
-  for (size_t Index = 0; Index < Arguments; ++Index)
+  for (unsigned Index = 0; Index < std::max(Arguments, kSmcccResultCount);
+       ++Index) {
     Result += "    register " + Type + " " + Name(Index) + " __asm__(\"" +
-              Register + std::to_string(Index) + "\") = (" + Type + ")(" +
-              ExprFn(*Operands[Index + 1]) + ");\n";
+              Register + std::to_string(Index) + "\")";
+    if (Index < Arguments)
+      Result += " = (" + Type + ")(" + ExprFn(*Operands[Index + 1]) + ")";
+    Result += ";\n";
+  }
   Result +=
       "    __asm__ volatile(\"" + intrinsicInstructionText(IID, 0) + "\"\n";
-  Result += "        : \"+r\"(" + Name(0) + "), \"+r\"(" + Name(1) +
-            "), \"+r\"(" + Name(2) + "), \"+r\"(" + Name(3) + ")\n";
-  std::string Inputs;
-  for (size_t Index = 4; Index < Arguments; ++Index)
-    Inputs += (Inputs.empty() ? "\"r\"(" : ", \"r\"(") + Name(Index) + ")";
-  Result += "        : " + Inputs + "\n";
+  Result += "        : ";
+  for (unsigned Index = 0; Index < kSmcccResultCount; ++Index) {
+    if (Index)
+      Result += ", ";
+    Result += (Index < Arguments ? "\"+r\"(" : "\"=r\"(") + Name(Index) + ")";
+  }
+  Result += "\n        : ";
+  for (unsigned Index = kSmcccResultCount; Index < Arguments; ++Index)
+    Result += (Index == kSmcccResultCount ? "\"r\"(" : ", \"r\"(") +
+              Name(Index) + ")";
+  Result += "\n";
   Result += "        : \"memory\");\n";
-  for (size_t Index = 0; Index < 4; ++Index)
+  for (unsigned Index = 0; Index < kSmcccResultCount; ++Index)
     if (isAlive(Outputs[Index], IsAlive))
       Result += "    " + VarFn(Outputs[Index]) + " = " + Name(Index) + ";\n";
   Result += "}\n";
