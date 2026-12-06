@@ -12691,6 +12691,14 @@ Each reaching-definition lookup starts strictly before the previous one and
 debits the candidate evidence account, so the finite prefix itself bounds
 these walks. Recursive expression and selector proofs retain their separate
 depth limits; longer copies grant no address, target or domain authority.
+The recognizer keeps its flattened prefix and an exact definition index
+(`ResolverPrefixCache`) between one builder's queries. Each query compares the
+cached operations with the current instructions by content and rebuilds from
+the first difference; its answers and evidence equal a fresh copy's and a
+backward scan's, including the copy's growth charges. `build()` releases the
+copy. Other prefix queries build their index once they have visited as many
+operations as the prefix holds (`ResolverExactDefinitions`), so a giant
+function no longer rescans its prefix for every load.
 
 An AArch64 load that scales a register index is kept as one original
 instruction, not a load of a sum. The two-table recognizer takes that form

@@ -76,6 +76,7 @@ bool calleeNeverReturns(const BinaryImage &Img, va_t Target,
 
 namespace detail {
 struct ResolverGraphCacheTestAccess;
+class ResolverPrefixCache;
 struct RegistrationFrameQueryTestAccess;
 struct X87CallGraphCacheTestAccess;
 struct NoReturnProofTestAccess;
@@ -1246,6 +1247,9 @@ private:
   // charge, so no metered query reads them.
   mutable std::shared_ptr<const ResolverGraphCache>
       CachedUnmeteredResolverGraph;
+  // The two-table scan's flattened function prefix and definition index.
+  // Its queries revalidate the copy by content; build() releases it.
+  mutable std::shared_ptr<detail::ResolverPrefixCache> TwoTablePrefix;
   // The image's R_ARM_REL32 relocations as (field address, position in
   // Relocations), sorted, which the resolver's relocated-literal reads look
   // up.  Built on the first read, and again once the image or its relocation

@@ -10,9 +10,12 @@
 #include "gtest/gtest.h"
 #include "jumptable/ResolverDefinitionCache.h"
 #include "jumptable/ResolverExactDefinitions.h"
+#include "jumptable/ResolverPrefixCache.h"
 
 #include <algorithm>
 #include <array>
+#include <limits>
+#include <map>
 #include <tuple>
 #include <vector>
 
@@ -152,7 +155,8 @@ TEST(ResolverDefinitionCache,
   EXPECT_EQ(search(Cache, Blocks[0], 32, NdVar::tmp(0, 8), 100).Position, 1);
 }
 
-TEST(ResolverExactDefinitions, EveryColdAndWarmScanBoundaryMatchesLinearSearch) {
+TEST(ResolverExactDefinitions,
+     EveryColdAndWarmScanBoundaryMatchesLinearSearch) {
   std::vector<LowOp> Ops(9);
   Ops[1].Output = NdVar::reg(0, 1);
   Ops[3].Output = NdVar::tmp(0, 8);
@@ -162,9 +166,9 @@ TEST(ResolverExactDefinitions, EveryColdAndWarmScanBoundaryMatchesLinearSearch) 
     const llvm::ArrayRef<LowOp> Prefix(Ops.data(), Size);
     detail::ResolverExactDefinitions Warm;
     detail::ResolverExactDefinitions Fallback(0);
-    for (const auto Value : {NdVar{}, NdVar::reg(0, 1), NdVar::reg(0, 8),
-                             NdVar::reg(1, 1), NdVar::tmp(0, 8),
-                             NdVar::reg(16, 8)}) {
+    for (const auto Value :
+         {NdVar{}, NdVar::reg(0, 1), NdVar::reg(0, 8), NdVar::reg(1, 1),
+          NdVar::tmp(0, 8), NdVar::reg(16, 8)}) {
       for (int From = -2; From <= static_cast<int>(Size) + 1; ++From) {
         for (size_t Budget = 0; Budget <= Size + 1; ++Budget) {
           SCOPED_TRACE(::testing::Message()
@@ -204,6 +208,139 @@ TEST(ResolverExactDefinitions, EveryColdAndWarmScanBoundaryMatchesLinearSearch) 
                       Expected);
         }
       }
+    }
+  }
+}
+
+namespace {
+struct PrefixRecord {
+  std::vector<LowOp> Ops;
+};
+
+LowOp defining(NdVar Output, NdOp Opcode = NdOp::COPY) {
+  LowOp Op;
+  Op.Opcode = Opcode;
+  Op.Output = Output;
+  return Op;
+}
+
+// The prefix a fresh copy holds, and the answer and evidence of the linear
+// scan the index replaces.
+void expectSameAsFreshCopy(detail::ResolverPrefixCache &Cache,
+                           const std::map<va_t, PrefixRecord> &Records,
+                           va_t Entry, va_t Last) {
+  std::vector<LowOp> Fresh;
+  size_t Instructions = 0;
+  for (auto It = Records.lower_bound(Entry);
+       It != Records.end() && It->first <= Last; ++It, ++Instructions)
+    Fresh.insert(Fresh.end(), It->second.Ops.begin(), It->second.Ops.end());
+  const auto Extent = Cache.update(Records, Entry, Last);
+  EXPECT_EQ(Extent.Instructions, Instructions);
+  ASSERT_EQ(Extent.Operations, Fresh.size());
+  const auto Prefix = Cache.operations(Extent);
+  for (size_t I = 0; I != Fresh.size(); ++I)
+    ASSERT_EQ(Prefix[I], Fresh[I]) << I;
+  for (const auto Value :
+       {NdVar{}, NdVar::reg(0, 4), NdVar::reg(1, 4), NdVar::tmp(0, 4),
+        NdVar::tmp(1, 4), NdVar::cst(8, 4), NdVar::reg(5, 4)}) {
+    for (int From = -1; From <= static_cast<int>(Fresh.size()); ++From) {
+      for (size_t Budget = 0; Budget <= Fresh.size() + 1; ++Budget) {
+        auto Run = [&](auto &&Search) {
+          size_t Remaining = Budget;
+          bool Complete = true;
+          auto Consume = [&](size_t Work) {
+            if (Work > Remaining) {
+              Remaining = 0;
+              Complete = false;
+              return false;
+            }
+            Remaining -= Work;
+            return true;
+          };
+          const int Position = Search(Consume);
+          return std::make_tuple(Position, Remaining, Complete);
+        };
+        const auto Expected = Run([&](auto &Consume) {
+          for (int I = std::min(From, static_cast<int>(Fresh.size()) - 1);
+               I >= 0; --I) {
+            if (!Consume(1))
+              return -1;
+            if (Fresh[I].Output.Space == Value.Space &&
+                Fresh[I].Output.Offset == Value.Offset)
+              return I;
+          }
+          return -1;
+        });
+        ASSERT_EQ(Run([&](auto &Consume) {
+                    return Cache.previous(Prefix, From, Value, Consume);
+                  }),
+                  Expected)
+            << From << ':' << Budget << ':' << Value.Offset;
+      }
+    }
+  }
+}
+} // namespace
+
+TEST(ResolverPrefixCache, EveryRevalidationMatchesAFreshCopyAndLinearScan) {
+  std::map<va_t, PrefixRecord> Records;
+  Records[0x10].Ops = {defining(NdVar::reg(0, 4)), defining(NdVar::tmp(0, 4))};
+  Records[0x14].Ops = {LowOp{}, defining(NdVar::reg(1, 4))};
+  Records[0x18].Ops = {defining(NdVar::tmp(0, 4)), defining(NdVar::reg(0, 4))};
+  Records[0x20].Ops = {defining(NdVar::tmp(1, 4))};
+  Records[0x24].Ops = {};
+  Records[0x28].Ops = {defining(NdVar::reg(1, 4)), LowOp{}};
+  detail::ResolverPrefixCache Cache;
+  expectSameAsFreshCopy(Cache, Records, 0x10, 0x28);
+  // A shorter query keeps the copy past its end unvalidated and unused.
+  expectSameAsFreshCopy(Cache, Records, 0x10, 0x18);
+  expectSameAsFreshCopy(Cache, Records, 0x10, 0x28);
+  // An instruction decoded between two cached ones.
+  Records[0x1c].Ops = {defining(NdVar::reg(0, 4)), defining(NdVar::reg(5, 4))};
+  expectSameAsFreshCopy(Cache, Records, 0x10, 0x28);
+  // The same number of operations rewritten in place.
+  Records[0x14].Ops[1] = defining(NdVar::tmp(1, 4), NdOp::LOAD);
+  expectSameAsFreshCopy(Cache, Records, 0x10, 0x28);
+  // An operation count change and an erased instruction.
+  Records[0x18].Ops.push_back(defining(NdVar::reg(1, 4)));
+  Records.erase(0x20);
+  expectSameAsFreshCopy(Cache, Records, 0x10, 0x28);
+  // Instructions past the earlier extent, then another function's prefix.
+  Records[0x30].Ops = {defining(NdVar::cst(8, 4)), defining(NdVar::reg(0, 4))};
+  expectSameAsFreshCopy(Cache, Records, 0x10, 0x30);
+  expectSameAsFreshCopy(Cache, Records, 0x14, 0x30);
+  expectSameAsFreshCopy(Cache, Records, 0x10, 0x30);
+  // A query that covers no instruction.
+  expectSameAsFreshCopy(Cache, Records, 0x10, 0x0f);
+}
+
+TEST(ResolverPrefixCache, AppendChargeReplaysTheGrowingCopy) {
+  for (size_t Instructions = 0; Instructions != 6; ++Instructions) {
+    for (size_t Operations = 0; Operations != 300; ++Operations) {
+      // The two-table scan's copy: one unit per instruction, then per
+      // operation one unit, the growth reservation and one more unit.
+      uint64_t Charge = Instructions;
+      std::vector<LowOp> Values;
+      for (size_t I = 0; I != Operations; ++I) {
+        Charge += 1;
+        const size_t Max = std::numeric_limits<size_t>::max();
+        const size_t Required = Values.size() + 1;
+        if (Required > Values.capacity()) {
+          const size_t Doubled =
+              Values.capacity() == 0
+                  ? size_t{1}
+                  : (Values.capacity() > Max / 2 ? Max : Values.capacity() * 2);
+          const size_t NewCapacity = std::max(Required, Doubled);
+          Charge += uint64_t(NewCapacity) * 2 + Values.size();
+          Values.reserve(NewCapacity);
+        }
+        Charge += 1;
+        Values.push_back(LowOp{});
+      }
+      EXPECT_EQ(
+          detail::ResolverPrefixCache::appendCharge(Instructions, Operations),
+          Charge)
+          << Instructions << ':' << Operations;
     }
   }
 }

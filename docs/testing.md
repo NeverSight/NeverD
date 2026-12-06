@@ -13477,6 +13477,12 @@ query, and that repeated expanded queries preserve results and work charges.
 `PipelineOutcome.ParallelCalleeFrontiersPreserveEveryRegisterSummary` compares
 serial and parallel summaries across two 40-function callee frontiers.
 
+`ResolverPrefixCache.*` in the same target revalidates a cached prefix after
+inserted, rewritten, resized and erased instructions, shorter and longer
+queries and another function's prefix. Every operation, answer, remaining
+budget and completeness must match a fresh copy and the linear scan, and the
+copy's growth charges must replay the original growing vector.
+
 `ResolverLaneViews.*` in the same target checks query-local register metadata
 caching across widths, high-byte registers, architectures, temporary values
 and deliberate cache collisions. Shuffled architectural views must retain

@@ -19,7 +19,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "JumpTableResolverDetail.h"
-#include "ResolverExactDefinitions.h"
+#include "ResolverPrefixCache.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -113,32 +113,6 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
       ++Work;
     return Work;
   };
-  auto ensureAppendCapacity = [&](auto &Values, size_t Additional = 1) {
-    const size_t Max = std::numeric_limits<size_t>::max();
-    if (Additional > Max - Values.size()) {
-      *CandidateEvidenceBudget = 0;
-      Complete = false;
-      return false;
-    }
-    const size_t Required = Values.size() + Additional;
-    if (Required <= Values.capacity())
-      return true;
-    const size_t Doubled =
-        Values.capacity() == 0
-            ? size_t{1}
-            : (Values.capacity() > Max / 2 ? Max : Values.capacity() * 2);
-    const size_t NewCapacity = std::max(Required, Doubled);
-    if (NewCapacity == Max || !consumeProduct(NewCapacity, 2) ||
-        !consumeWork(Values.size())) {
-      if (NewCapacity == Max) {
-        *CandidateEvidenceBudget = 0;
-        Complete = false;
-      }
-      return false;
-    }
-    Values.reserve(NewCapacity);
-    return true;
-  };
 
   bool HasIndBranch = false;
   for (auto &Op : Rec.Ops) {
@@ -157,21 +131,18 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
   // table base (i386 `cmov (%esp),...`) are both in scope.
   if (!consumeWork(2) || !consumeWork(orderedLookupWork(Insns.size())))
     return false;
-  std::vector<LowOp> Ops;
-  for (auto It = Insns.lower_bound(CurrentFuncEntry);
-       It != Insns.end() && It->first <= Rec.Addr; ++It) {
-    if (!consumeWork())
-      return false;
-    for (auto &Op : It->second.Ops) {
-      if (!consumeWork() || !ensureAppendCapacity(Ops) || !consumeWork())
-        return false;
-      Ops.push_back(Op);
-    }
-  }
-
-  detail::ResolverExactDefinitions Definitions;
+  // The prefix and its definition index persist between this builder's
+  // queries; each one revalidates the copy against the current instructions.
+  // Its evidence is that of copying the prefix into a fresh vector.
+  if (!TwoTablePrefix || TwoTablePrefix.use_count() > 1)
+    TwoTablePrefix = std::make_shared<detail::ResolverPrefixCache>();
+  const auto Extent = TwoTablePrefix->update(Insns, CurrentFuncEntry, Rec.Addr);
+  if (!consumeWork(detail::ResolverPrefixCache::appendCharge(
+          Extent.Instructions, Extent.Operations)))
+    return false;
+  const llvm::ArrayRef<LowOp> Ops = TwoTablePrefix->operations(Extent);
   auto budgetedReachingDefIdx = [&](int FromIdx, const NdVar &Value) {
-    return Definitions.previous(Ops, FromIdx, Value, consumeWork);
+    return TwoTablePrefix->previous(Ops, FromIdx, Value, consumeWork);
   };
   auto budgetedTraceIndexToRegister = [&](int FromIdx, NdVar Value) {
     for (int Depth = 0; Depth < limits::kMaxQuasiCopyDepth; ++Depth) {
