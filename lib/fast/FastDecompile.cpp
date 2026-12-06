@@ -254,10 +254,8 @@ public:
   /// What the last reading assumed and found not to hold.
   const Refused &refused() const { return NotHeld; }
   const std::string &refusal() const { return Function.Refusal; }
-  /// Whether the last read failed in the walk, before any value was
-  /// derived.
-  bool walkFailed() const { return WalkFailed; }
-  void summarize(const CallFacts &Facts, Summary &Out);
+  /// Read the function and retain its first-pass facts.
+  bool readSummary(va_t Entry, const CallFacts &Facts, Summary &Out);
   /// Whether no path of the function returns once a call of itself is
   /// taken to end its path, and it has such a call.
   bool returnsOnlyThroughItself();
@@ -312,6 +310,7 @@ public:
   uint64_t seenOperations() const { return Evaluator.seenOperations(); }
 
 private:
+  void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
   /// Use the analysis's fixup records for immutable reads on this thread.
   ReadOnlyBytesScope Reads;
@@ -544,6 +543,28 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
     if (Function.Refusal.empty() && Function.UsesUnfollowed &&
         !Registers.RebaseStack)
       Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
+  }
+  return false;
+}
+
+bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out) {
+  if (read(Entry, Facts)) {
+    summarize(Facts, Out);
+    stackEffect(Out, true);
+    pairEvidence(Out);
+    resultEvidence(Out);
+    resultSources(Out);
+    return true;
+  }
+  Out = Summary();
+  Out.WalkFailed = WalkFailed;
+  // A function the evaluator left out may still show what it calls or takes
+  // off the stack. A failed walk supplies no such first-pass facts.
+  if (WalkFailed) {
+    Out.OwnPops = CallFacts::UnknownPops;
+  } else {
+    stackEffect(Out, false);
+    walkedCallees(Out);
   }
   return false;
 }
@@ -2236,6 +2257,12 @@ llvm::Error run(const BinaryImage &Image,
     Dependencies.Slots.clear();
     return Selected.size() <= fast::limits::kMaxViewDependencies;
   };
+  struct FirstSummary {
+    va_t Entry;
+    Summary Result;
+    Worker::Refused Refused;
+  };
+  std::vector<FirstSummary> FirstSummaries;
   if (CalledFunctions) {
     AllStubOwners = std::move(DefinedLike);
     Facts.Later = ListedDefinition;
@@ -2245,11 +2272,15 @@ llvm::Error run(const BinaryImage &Image,
     llvm::DenseSet<va_t> NoInferredReturns;
     Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
              NoInferredReturns, Budget);
+    const size_t Before = RemainingInstructions;
     for (size_t I = 0; I < Selected.size(); ++I) {
-      Summary S;
-      if (W.read(Selected[I], Facts))
-        W.summarize(Facts, S);
-      else
+      auto &First = FirstSummaries.emplace_back();
+      First.Entry = Selected[I];
+      Summary &S = First.Result;
+      W.readSummary(First.Entry, Facts, S);
+      First.Refused = W.refused();
+      // A partial walk can still name dependencies for the closure.
+      if (S.WalkFailed)
         W.walkedCallees(S);
       for (va_t Address : S.Callees)
         Follow(Address, true);
@@ -2257,7 +2288,17 @@ llvm::Error run(const BinaryImage &Image,
         Dependencies.Slots.insert(Slot);
       if (!CheckReads(true))
         return llvm::Error::success();
+      if (S.WalkFailed)
+        S.Callees.clear();
     }
+    // The first pass starts with the same call facts and no inferred
+    // nonreturning functions. Keep its previous budget charge so that
+    // the bounded view yields to whole-image analysis at the same limit.
+    const size_t FirstPassCost = Before - RemainingInstructions;
+    if (FirstPassCost >= RemainingInstructions)
+      return llvm::Error::success();
+    RemainingInstructions -= FirstPassCost;
+
     llvm::sort(Selected);
     Entries = Selected;
     IndexOf.reserve(Entries.size());
@@ -2297,29 +2338,29 @@ llvm::Error run(const BinaryImage &Image,
   // found not to hold: the second pass does not try it again, so it reads
   // no function this pass left out for it.
   std::vector<Worker::Refused> NotHeld(Count);
+  for (FirstSummary &First : FirstSummaries) {
+    const size_t I = IndexOf.find(First.Entry)->second;
+    Summaries[I] = std::move(First.Result);
+    NotHeld[I] = std::move(First.Refused);
+  }
   llvm::DenseSet<va_t> NeverReturns;
   std::vector<size_t> Todo(Count);
   for (size_t I = 0; I < Count; ++I)
     Todo[I] = I;
   std::vector<uint64_t> TodoWeight = Weight;
   bool Independent = false;
-  while (!Todo.empty()) {
-    parallelForEachWeighted(
-        TodoWeight,
-        [&](auto Claim, size_t Total) {
-          Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
-                   NeverReturns, Budget);
-          for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
-            const size_t I = Todo[Slot];
-            const bool Read = W.read(Entries[I], Facts);
-            NotHeld[I] = W.refused();
-            if (Read) {
-              W.summarize(Facts, Summaries[I]);
-              W.stackEffect(Summaries[I], true);
-              W.pairEvidence(Summaries[I]);
-              W.resultEvidence(Summaries[I]);
-              W.resultSources(Summaries[I]);
-              if (IndependentOnly) {
+  for (bool Reuse = CalledFunctions; !Todo.empty(); Reuse = false) {
+    if (!Reuse)
+      parallelForEachWeighted(
+          TodoWeight,
+          [&](auto Claim, size_t Total) {
+            Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
+                     NeverReturns, Budget);
+            for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
+              const size_t I = Todo[Slot];
+              const bool Read = W.readSummary(Entries[I], Facts, Summaries[I]);
+              NotHeld[I] = W.refused();
+              if (Read && IndependentOnly) {
                 // A visible leaf or one with an explicit scalar result on every
                 // return cannot be inferred void from callers. Exclude
                 // possible pair results and check the original transfers too,
@@ -2344,23 +2385,9 @@ llvm::Error run(const BinaryImage &Image,
                                                Transfer::IndirectJump;
                                   });
               }
-            } else {
-              Summaries[I] = Summary();
-              Summaries[I].WalkFailed = W.walkFailed();
-              // A function that was walked and is left out for what it
-              // does still shows what its returns take off the stack, and
-              // what it calls: it is read again when more is known of one
-              // of those.
-              if (Summaries[I].WalkFailed) {
-                Summaries[I].OwnPops = CallFacts::UnknownPops;
-              } else {
-                W.stackEffect(Summaries[I], false);
-                W.walkedCallees(Summaries[I]);
-              }
             }
-          }
-        },
-        fast::limits::kMinParallelFunctions, Threads);
+          },
+          fast::limits::kMinParallelFunctions, Threads);
     if (CalledFunctions) {
       for (size_t I : Todo) {
         const Summary &S = Summaries[I];
