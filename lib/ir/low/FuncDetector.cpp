@@ -2001,7 +2001,10 @@ void FuncDetector::scanCallTargets(
       Scan = {};
     }
   }
+  // A target is called from many places. Each copy after the first would
+  // miss the hint below and search the whole set for itself.
   llvm::sort(Found);
+  Found.erase(std::unique(Found.begin(), Found.end()), Found.end());
   auto Hint = Out.begin();
   for (va_t Target : Found)
     Hint = std::next(Out.insert(Hint, Target));
