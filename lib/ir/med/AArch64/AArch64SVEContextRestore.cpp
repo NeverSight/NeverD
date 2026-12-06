@@ -101,9 +101,12 @@ struct PhysicalLeaf {
           D.op_count >= 3 && D.operands[2].type == AARCH64_OP_MEM ? 2 : 1;
       if (D.op_count <= Base || D.operands[Base].type != AARCH64_OP_MEM)
         return false;
+      // A fixed-width store consumes its source through the ordinary ABI.
+      // A load can publish a new physical register at return.
       if (D.operands[Base].mem.base != AARCH64_REG_SP)
         for (unsigned N = 0; N != Base; ++N)
           Transfer |= D.operands[N].type == AARCH64_OP_REG &&
+                      (D.operands[N].access & CS_AC_WRITE) &&
                       D.operands[N].reg >= AARCH64_REG_Q8 &&
                       D.operands[N].reg <= AARCH64_REG_Q31;
       return true;
