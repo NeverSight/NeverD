@@ -2633,6 +2633,38 @@ llvm::Error run(const BinaryImage &Image,
           SameName[I] = J->second;
       }
     }
+  // The stubs that stand for each function, found once, in the order the
+  // passes below that tell them what it takes go through them: those that
+  // only jump to it by its name, by entry, and the stubs of its own.
+  std::vector<size_t> NamedStubFrom(Count + 1, 0), OwnStubFrom(Count + 1, 0);
+  for (size_t T = 0; T < Count; ++T)
+    if (SameName[T] != NoFunction)
+      ++NamedStubFrom[SameName[T] + 1];
+  for (const auto &[Stub, Own] : StubsOfOwn)
+    ++OwnStubFrom[Own + 1];
+  for (size_t I = 0; I < Count; ++I) {
+    NamedStubFrom[I + 1] += NamedStubFrom[I];
+    OwnStubFrom[I + 1] += OwnStubFrom[I];
+  }
+  std::vector<size_t> NamedStubs(NamedStubFrom[Count]);
+  std::vector<va_t> OwnStubs(OwnStubFrom[Count]);
+  {
+    std::vector<size_t> Next(NamedStubFrom.begin(), NamedStubFrom.end() - 1);
+    for (size_t T = 0; T < Count; ++T)
+      if (SameName[T] != NoFunction)
+        NamedStubs[Next[SameName[T]]++] = T;
+    Next.assign(OwnStubFrom.begin(), OwnStubFrom.end() - 1);
+    for (const auto &[Stub, Own] : StubsOfOwn)
+      OwnStubs[Next[Own]++] = Stub;
+  }
+  const auto NamedStubsOf = [&](size_t I) {
+    return llvm::ArrayRef<size_t>(NamedStubs)
+        .slice(NamedStubFrom[I], NamedStubFrom[I + 1] - NamedStubFrom[I]);
+  };
+  const auto OwnStubsOf = [&](size_t I) {
+    return llvm::ArrayRef<va_t>(OwnStubs).slice(
+        OwnStubFrom[I], OwnStubFrom[I + 1] - OwnStubFrom[I]);
+  };
   // What a function passes on to a callee it reads as passed if the callee
   // does: to a fixed point.
   std::vector<ArgumentShape> Shape(Count);
@@ -3079,16 +3111,14 @@ llvm::Error run(const BinaryImage &Image,
         continue;
       Told.Integers = Takes;
       Facts.Functions[Entries[I]].Arguments = Told;
-      for (size_t T = 0; T < Count; ++T)
-        if (SameName[T] == I) {
-          Shape[T] = Told;
-          Facts.Functions[Entries[T]].Arguments = Told;
-          if (Summaries[T].ThunkSlot != InvalidVA)
-            Facts.Slots[Summaries[T].ThunkSlot].Arguments = Told;
-        }
-      for (const auto &[Stub, Own] : StubsOfOwn)
-        if (Own == I)
-          Facts.Functions[Stub].Arguments = Told;
+      for (size_t T : NamedStubsOf(I)) {
+        Shape[T] = Told;
+        Facts.Functions[Entries[T]].Arguments = Told;
+        if (Summaries[T].ThunkSlot != InvalidVA)
+          Facts.Slots[Summaries[T].ThunkSlot].Arguments = Told;
+      }
+      for (va_t Stub : OwnStubsOf(I))
+        Facts.Functions[Stub].Arguments = Told;
     }
   }
 
@@ -3348,16 +3378,14 @@ llvm::Error run(const BinaryImage &Image,
         continue;
       Tell(I);
       // A stub that only jumps to it takes what it takes.
-      for (size_t T = 0; T < Count; ++T)
-        if (SameName[T] == I) {
-          Shape[T] = Told;
-          Tell(T);
-        }
-      for (const auto &[Stub, Own] : StubsOfOwn)
-        if (Own == I) {
-          Facts.Functions[Stub].Arguments = Told;
-          Grown.push_back(Stub);
-        }
+      for (size_t T : NamedStubsOf(I)) {
+        Shape[T] = Told;
+        Tell(T);
+      }
+      for (va_t Stub : OwnStubsOf(I)) {
+        Facts.Functions[Stub].Arguments = Told;
+        Grown.push_back(Stub);
+      }
     }
     Todo.clear();
     TodoWeight.clear();
