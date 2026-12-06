@@ -118,6 +118,31 @@ TEST(SymbolSpelling, V0RustPathsName) {
   EXPECT_EQ(symbolIdentifierStem(DropGlue), "core_ptr_drop_glue");
 }
 
+TEST(SymbolSpelling, ASchemeClaimsOnlyNamesWithItsPrefix) {
+  // symbolMayHaveScheme() lets a search skip names symbolScheme() could not
+  // give the scheme for, so it holds wherever symbolScheme() gives it,
+  // including the spelling without Mach-O's underscore.
+  const SymbolScheme Schemes[] = {
+#define NEVERD_SYMBOL_SCHEME(Id, Language) SymbolScheme::Id,
+#include "neverd/loader/SymbolSchemes.def"
+  };
+  for (const char *Name :
+       {"_ZN3foo3barEv", "__ZN3foo3barEv", "?foo@@YAXXZ", "_?foo@@YAXXZ",
+        "_RNvCs1234_7mycrate3foo", "__RNvCs1234_7mycrate3foo",
+        "_ZN4core3fmt5write17h0123456789abcdefE", "$s4main3fooyyF",
+        "_$s4main3fooyyF", "_D3foo3barFZv", "-[NSObject init]",
+        "+[NSString string]", "printf", "_printf", "", "_"}) {
+    const SymbolScheme Scheme = symbolScheme(Name);
+    for (const SymbolScheme Each : Schemes)
+      if (Each == Scheme)
+        EXPECT_TRUE(symbolMayHaveScheme(Name, Each)) << Name;
+  }
+  EXPECT_TRUE(symbolMayHaveScheme("__ZN3foo3barEv", SymbolScheme::Itanium));
+  EXPECT_FALSE(symbolMayHaveScheme("__ZN3foo3barEv", SymbolScheme::Microsoft));
+  EXPECT_TRUE(symbolMayHaveScheme("_?foo@@YAXXZ", SymbolScheme::Microsoft));
+  EXPECT_FALSE(symbolMayHaveScheme("_printf", SymbolScheme::Itanium));
+}
+
 TEST(SymbolSpelling, NamesStartingWithRAreNotRust) {
   // A v0 path starts with a tag; MSVC's run-time checks and Windows APIs
   // spell no such tag. OpenSSL's C names on Mach-O do start with one, but

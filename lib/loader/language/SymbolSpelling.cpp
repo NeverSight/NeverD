@@ -73,6 +73,12 @@ SymbolScheme neverd::symbolScheme(llvm::StringRef Name) {
   return classify(Name).first;
 }
 
+bool neverd::symbolMayHaveScheme(llvm::StringRef Name, SymbolScheme Scheme) {
+  // The spellings classify() tries.
+  return hasSchemePrefix(Scheme, Name) ||
+         (Name.starts_with("_") && hasSchemePrefix(Scheme, Name.drop_front()));
+}
+
 llvm::StringRef neverd::symbolSchemeLanguage(SymbolScheme Scheme) {
 #define NEVERD_SYMBOL_SCHEME(Id, Language)                                     \
   if (Scheme == SymbolScheme::Id)                                              \

@@ -318,7 +318,8 @@ bool probeHolds(const BinaryImage &Img, const Probe &P,
     const auto Scheme = P.Kind == ProbeKind::Itanium ? SymbolScheme::Itanium
                                                      : SymbolScheme::Microsoft;
     const auto Matches = [Scheme](const auto &Symbol) {
-      return symbolScheme(Symbol.Name) == Scheme &&
+      return symbolMayHaveScheme(Symbol.Name, Scheme) &&
+             symbolScheme(Symbol.Name) == Scheme &&
              !cxxSourceName(Symbol.Name).empty();
     };
     return llvm::any_of(Img.Symbols, Matches) ||

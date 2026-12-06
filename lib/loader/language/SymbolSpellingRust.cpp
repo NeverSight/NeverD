@@ -219,6 +219,12 @@ std::string rustPathStem(llvm::StringRef Path) {
 } // namespace
 
 bool symbol_spelling::claimsRustLegacyName(llvm::StringRef Name) {
+  // The hash ends every legacy path, length-prefixed before the `E` that
+  // closes it. Most `_ZN` names are C++ ones, which need not be parsed.
+  llvm::StringRef Hash = Name;
+  if (!Hash.consume_back("E") || Hash.size() < LegacyHashSize ||
+      !isLegacyHash(Hash.take_back(LegacyHashSize)))
+    return false;
   return legacyComponents(Name).has_value();
 }
 
