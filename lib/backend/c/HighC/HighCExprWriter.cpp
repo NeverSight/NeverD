@@ -1737,6 +1737,25 @@ std::string HighCWriter::useX87Helper(X87CHelper Helper) const {
 /// the call would run the wrong code (`SMKM_STORE_MGR<...>::SmPageRead` and
 /// `SmPageRead` are both `SmPageRead`).
 std::string HighCWriter::callIdentifier(const HighExpr &E) const {
+  // Of the call, an answer reads only its address, its target and whether
+  // it is indirect (resolvedCallTarget, importSlotIdentifier), and its
+  // argument count. A call with no address or to an intrinsic takes the
+  // name of its target as it is.
+  if (!CallIdentifiers || !E.CallAddr || E.CallAddr == InvalidVA ||
+      E.IntrinsicId != Intrinsic::None)
+    return computeCallIdentifier(E);
+  auto &Answers = (*CallIdentifiers)[E.CallAddr];
+  for (const CallIdentifierAnswer &Each : Answers)
+    if (Each.Indirect == E.IsIndirectCall &&
+        Each.Arguments == E.Operands.size() && Each.Target == E.CallTarget)
+      return Each.Identifier;
+  std::string Identifier = computeCallIdentifier(E);
+  Answers.push_back(
+      {E.IsIndirectCall, E.Operands.size(), E.CallTarget, Identifier});
+  return Identifier;
+}
+
+std::string HighCWriter::computeCallIdentifier(const HighExpr &E) const {
   std::string Name = functionIdentifier(resolvedCallTarget(E));
   if (!E.CallAddr || E.CallAddr == InvalidVA ||
       E.IntrinsicId != Intrinsic::None)

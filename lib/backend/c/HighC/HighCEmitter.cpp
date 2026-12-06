@@ -85,6 +85,7 @@
 
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Demangle/Demangle.h"
@@ -5644,6 +5645,12 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   writeForwardDecls(Funcs);
   writeImageObjects();
 
+  // Every identifier a call can take is declared: the definitions, and each
+  // copy of this writer that prints some of them, reuse callIdentifier's
+  // answers.
+  CallIdentifiers.emplace();
+  const auto ForgetCallIdentifiers =
+      llvm::make_scope_exit([this] { CallIdentifiers.reset(); });
   if (!writeFunctionsInParallel(Funcs))
     for (size_t I = 0; I < Funcs.size(); ++I) {
       if (Funcs[I].Name.empty())

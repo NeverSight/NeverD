@@ -1512,6 +1512,95 @@ TEST(CSymbolNames, AStubOfALibraryDeclaredRoutineCallsTheRoutine) {
   EXPECT_LT(Declared, Caller) << Source;
 }
 
+TEST(CSymbolNames, EachCallOfAStubNamesTheCalleeItsArgumentsFit) {
+  // A call of a stub to a variadic routine its headers declare calls the
+  // routine when it passes the routine's fixed arguments, and the stub when
+  // it passes fewer. Two calls of one stub in one definition differ only in
+  // that count; the writer answers each call's identifier once, and its
+  // answer to the first must not name the second's callee.
+  class LibraryDebug : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      return Address == 0x1000 ? std::optional(declaration(Address))
+                               : std::nullopt;
+    }
+    std::optional<FunctionSym>
+    resolvePrototype(llvm::StringRef Routine) const override {
+      return Routine == "__isoc23_sscanf" ? std::optional(declaration(0))
+                                          : std::nullopt;
+    }
+    bool hasInfo() const override { return true; }
+
+  private:
+    static FunctionSym declaration(va_t Address) {
+      FunctionSym F;
+      F.Name = "__isoc23_sscanf";
+      F.Addr = Address;
+      F.ReturnType = NdType::makeInt(4);
+      const auto Text = NdType::makePtr(NdType::makeInt(1));
+      F.Params = {{"__s", Text}, {"__format", Text}};
+      F.IsVariadic = true;
+      F.PrototypeFromCLibrary = true;
+      return F;
+    }
+  };
+  LibraryDebug Debug;
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::ELF;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = 0x1000;
+  Text.Size = 0x300;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(0x300, 0xC3);
+  Img.Segments.push_back(std::move(Text));
+  Import Imp;
+  Imp.Name = "__isoc23_sscanf";
+  Imp.IATAddr = 0x4000;
+  Img.Imports.push_back(std::move(Imp));
+  ASSERT_TRUE(Img.recordImportStub(0x1000, 0));
+  const auto Arguments = [](unsigned Count) {
+    std::vector<ExprPtr> Values;
+    for (uint64_t I = 1; I <= Count; ++I)
+      Values.push_back(HighExpr::makeConst(I, 8));
+    return Values;
+  };
+  for (const bool FullFirst : {true, false}) {
+    std::vector<HighStmt> Calls = {
+        callStatement("__isoc23_sscanf", 0x1000, Arguments(3)),
+        callStatement("__isoc23_sscanf", 0x1000, Arguments(1))};
+    if (!FullFirst)
+      std::swap(Calls[0], Calls[1]);
+    const std::vector<HighFunc> Funcs = {
+        function("__isoc23_sscanf", 0x1000, {}),
+        function("caller", 0x1200, std::move(Calls))};
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    Options.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit(Funcs, OS, Options, &Debug));
+    OS.flush();
+    const size_t Caller = Source.find(" caller(");
+    ASSERT_NE(Caller, NotFound) << Source;
+    const std::string Body = Source.substr(Caller);
+    // The stub's own identifier steps aside from the routine's name.
+    const size_t Routine = Body.find("    __isoc23_sscanf(");
+    const size_t Stub = Body.find("    __isoc23_sscanf_");
+    ASSERT_NE(Routine, NotFound) << Source;
+    ASSERT_NE(Stub, NotFound) << Source;
+    EXPECT_EQ(Routine < Stub, FullFirst) << Source;
+    const auto CallLine = [&](size_t At) {
+      return Body.substr(At, Body.find('\n', At) - At);
+    };
+    const std::string Full = CallLine(Routine);
+    EXPECT_EQ(std::count(Full.begin(), Full.end(), ','), 2) << Source;
+    EXPECT_NE(Full.find("3)"), NotFound) << Source;
+  }
+}
+
 TEST(CSymbolNames, ACloneStubPassesItsThreadArgumentsOn) {
   // A stub that jumps to clone passes on its four fixed arguments and the
   // thread-id pointers and TLS descriptor clone reads after them; its

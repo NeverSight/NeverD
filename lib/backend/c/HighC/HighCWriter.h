@@ -530,6 +530,7 @@ public:
   const Symbol *imageSymbolAt(va_t Addr) const;
   /// The C identifier a direct call names; see HighCExprWriter.cpp.
   std::string callIdentifier(const HighExpr &E) const;
+  std::string computeCallIdentifier(const HighExpr &E) const;
   /// The C name of the import slot call \p E goes through, itself or by the
   /// stub that jumps through it: a function pointer (`__imp_calloc`), or
   /// empty when it calls no import or the format names no slot.
@@ -1803,6 +1804,19 @@ public:
   };
   mutable std::unordered_map<va_t, llvm::SmallVector<ResolvedCallTarget, 1>>
       ResolvedCallTargets;
+  /// callIdentifier's answers while the unit's definitions are written, by
+  /// call address. Every identifier it reads is declared once the forward
+  /// declarations are written (writeForwardDecls) and no definition adds
+  /// one; the passes before them still do, so they compute each answer.
+  struct CallIdentifierAnswer {
+    bool Indirect;
+    size_t Arguments;
+    std::string Target;
+    std::string Identifier;
+  };
+  mutable std::optional<
+      std::unordered_map<va_t, llvm::SmallVector<CallIdentifierAnswer, 1>>>
+      CallIdentifiers;
   /// Multi-use MSVC ctor dests print as the this operand (`&var`), not `v21`.
   std::map<std::string, const HighExpr *> CtorThisForward;
   /// Assigned call results that stay as temps take a Get* stem (`FontColor`).
