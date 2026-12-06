@@ -1368,7 +1368,8 @@ TEST(AArch64PhysicalContext, ForkContinuationPreservesPhysicalCallInputs) {
   auto Image = sveLeafImage(Words);
   Image.addSymbol("ret_from_fork", kEntry, 5 * Word, true);
   auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
-  Kernel->RoutineABIs.emplace(kEntry, AArch64LinuxRoutineABI::ForkContinuation);
+  Kernel->RoutineABIs.emplace(kEntry,
+                              AArch64LinuxRoutineABI::TailBranchContinuation);
   Image.AArch64LinuxKernel = Kernel;
   const auto F = liftSVELeaf(Image);
   ASSERT_TRUE(F.AArch64SVEContextRestore);

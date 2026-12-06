@@ -109,6 +109,7 @@ std::optional<va_t> exactImmutableDataSpanOwner(const BinaryImage &Img,
 std::vector<uint64_t> callPreservedRegs(const BinaryImage &Img);
 
 namespace detail {
+class ResolverExactDefinitions;
 
 /// True only for an integer mask whose two operands are unowned scalar
 /// constants.  Such lifter-generated shift-count masks cannot authenticate a
@@ -233,6 +234,12 @@ int reachingDefIdx(const std::vector<LowOp> &Ops, int FromIdx, const NdVar &V);
 /// signed extensions do not preserve that coordinate.
 int jumpTableAddressDef(const std::vector<LowOp> &Ops, int FromIdx,
                         const NdVar &Address, uint16_t PointerSize);
+/// The same definition, read through \p Definitions, an exact-definition index
+/// over these \p Ops: every answer is the scan's, without rescanning the
+/// prefix for each LOAD of a large function.
+int jumpTableAddressDef(const std::vector<LowOp> &Ops, int FromIdx,
+                        const NdVar &Address, uint16_t PointerSize,
+                        detail::ResolverExactDefinitions &Definitions);
 
 /// Trace a nd-var backward through COPY chains to a plain register (InvalidVA
 /// if it does not resolve to one).

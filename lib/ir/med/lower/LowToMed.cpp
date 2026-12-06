@@ -1053,6 +1053,7 @@ MedFunc LowToMedConverter::convertFunction(
   bool MIPSReturnsQualified = !QualifyMIPSReturns;
   bool MayTransferQ = false, HasPhysicalSVE = false;
   bool CopiesAArch64ContextSP = false, HasAArch64SystemRegister = false;
+  bool HasAArch64ExceptionReturn = false;
   bool TransfersAArch64PlatformRegister = false;
   bool HasMIPSScalarValues = false;
   bool HasMIPSAccumulatorTransport = false;
@@ -1169,6 +1170,7 @@ MedFunc LowToMedConverter::convertFunction(
             !aarch64ExceptionReturnShapeIsValid(Id, Op.NumInputs,
                                                 Op.Output.Size))
           throw LowToMedConversionError(kAArch64ExceptionReturnMalformed);
+        HasAArch64ExceptionReturn |= Id == Intrinsic::Eret;
         if (const char *Reason = x86NonlocalControlTransferReason(Id))
           throw LowToMedConversionError(Reason);
         if (isX86BoundedLeafPending(Id))
@@ -2052,14 +2054,23 @@ MedFunc LowToMedConverter::convertFunction(
         for (unsigned K = 0; K <= LOp.X87ScratchSlots; ++K)
           MOp.X87ClobberedSlots |= uint8_t(1u << ((Slot + 8 - K) & 7));
       }
-      const bool CookieCall =
+      const bool ImmediateCall =
           TheArch == Arch::X86 && Fmt == BinaryFormat::COFF &&
           LOp.Opcode == NdOp::CALL && LOp.NumInputs == 1 &&
-          LOp.Inputs[0].isConst() && LOp.Inputs[0].Size == 4 &&
-          Low.RegistrationStates &&
-          Low.RegistrationStates->SecurityCookiesComplete &&
-          LOp.Inputs[0].Offset == Low.RegistrationStates->CookieCheckVA &&
-          Low.RegistrationStates->cookieCheck(LOp.Addr, LOp.Seq);
+          LOp.Inputs[0].isConst() && LOp.Inputs[0].Size == 4;
+      // The image's checked cookie check returns only on its success path,
+      // where it touches no register but the flags; what it jumps to
+      // otherwise never returns (BinaryImage's SecurityCookieCheckVAs).
+      const bool CookieCall =
+          ImmediateCall &&
+          ((Low.RegistrationStates &&
+            Low.RegistrationStates->SecurityCookiesComplete &&
+            LOp.Inputs[0].Offset == Low.RegistrationStates->CookieCheckVA &&
+            Low.RegistrationStates->cookieCheck(LOp.Addr, LOp.Seq)) ||
+           (Image &&
+            std::binary_search(Image->DynInfo.SecurityCookieCheckVAs.begin(),
+                               Image->DynInfo.SecurityCookieCheckVAs.end(),
+                               LOp.Inputs[0].Offset)));
       if (CookieCall) {
         MOp.Output = MedVar{};
         MOp.Output.Id = -1;
@@ -2336,7 +2347,8 @@ MedFunc LowToMedConverter::convertFunction(
             aarch64LinuxHasPhysicalEntry(ABI->second))
           PhysicalEntryABI = ABI->second;
       }
-      if (GeneralBank || SystemContext || PhysicalEntryABI)
+      if (GeneralBank || SystemContext || PhysicalEntryABI ||
+          (HasAArch64ExceptionReturn && Image->AArch64LinuxKernel))
         Func.AArch64SVEContextRestore =
             recoverAArch64GeneralRegisterContext(Low, *Image, PhysicalEntryABI);
     }

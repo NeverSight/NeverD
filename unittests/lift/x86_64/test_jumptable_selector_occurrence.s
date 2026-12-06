@@ -499,3 +499,89 @@ jt_selector_twotable_diamond:
         selector_copy_chain jt_selector_twotable_base_copies, 10, 0
         selector_copy_chain jt_selector_twotable_address_clobber, 0, 10, 1
         .purgem selector_copy_chain
+
+// An earlier two-table dispatch whose LOAD is its jump's memory operand claims
+// only that jump, and the later switch of the same function keeps its own
+// table. A LOAD that a register carries to the jump keeps its claim.
+        .macro  selector_then_switch name, separate
+        .text
+        .globl  \name
+        .type   \name,@function
+\name:
+        movl    %edi, %r10d
+        shll    $3, %r10d
+        andl    $24, %r10d
+        leaq    .Lthen_a\@(%rip), %r8
+        leaq    .Lthen_b\@(%rip), %r9
+        testl   %esi, %esi
+        cmovneq %r9, %r8
+        .if \separate
+        movq    (%r8,%r10), %rax
+        jmpq    *%rax
+        .else
+        jmpq    *(%r8,%r10)
+        .endif
+.Lthen_a0\@:
+        movl    $7300, %eax
+        jmp     .Lthen_join\@
+.Lthen_a1\@:
+        movl    $7301, %eax
+        jmp     .Lthen_join\@
+.Lthen_a2\@:
+        movl    $7302, %eax
+        jmp     .Lthen_join\@
+.Lthen_a3\@:
+        movl    $7303, %eax
+        jmp     .Lthen_join\@
+.Lthen_b0\@:
+        movl    $7400, %eax
+        jmp     .Lthen_join\@
+.Lthen_b1\@:
+        movl    $7401, %eax
+        jmp     .Lthen_join\@
+.Lthen_b2\@:
+        movl    $7402, %eax
+        jmp     .Lthen_join\@
+.Lthen_b3\@:
+        movl    $7403, %eax
+.Lthen_join\@:
+        cmpl    $3, %edx
+        ja      .Lthen_default\@
+        movl    %edx, %edx
+        leaq    .Lthen_switch\@(%rip), %rcx
+        movslq  (%rcx,%rdx,4), %rdx
+        addq    %rcx, %rdx
+        jmpq    *%rdx
+.Lthen_case0\@:
+        addl    $10, %eax
+        retq
+.Lthen_case1\@:
+        addl    $11, %eax
+        retq
+.Lthen_case2\@:
+        addl    $12, %eax
+        retq
+.Lthen_case3\@:
+        addl    $13, %eax
+        retq
+.Lthen_default\@:
+        retq
+        .size   \name, .-\name
+        .section .data.rel.ro.\name,"aw",@progbits
+        .p2align 3
+.Lthen_a\@:
+        .quad   .Lthen_a0\@, .Lthen_a1\@, .Lthen_a2\@, .Lthen_a3\@
+.Lthen_b\@:
+        .quad   .Lthen_b0\@, .Lthen_b1\@, .Lthen_b2\@, .Lthen_b3\@
+        .section .rodata.\name,"a",@progbits
+        .p2align 2
+.Lthen_switch\@:
+        .long   .Lthen_case0\@-.Lthen_switch\@
+        .long   .Lthen_case1\@-.Lthen_switch\@
+        .long   .Lthen_case2\@-.Lthen_switch\@
+        .long   .Lthen_case3\@-.Lthen_switch\@
+        .endm
+
+        selector_then_switch jt_selector_twotable_then_switch, 0
+        selector_then_switch jt_selector_twotable_register_then_switch, 1
+        .purgem selector_then_switch

@@ -1201,6 +1201,11 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   Progress.check();
   // --- Load Configuration (security cookie, CF Guard) ---
   coff_loader::parseLoadConfiguration(Obj, Img, ImageBase);
+  // A checked cookie check returns only when its argument is the cookie, and
+  // what it jumps to otherwise never returns, named or not.
+  auto CookieChecks = coff_loader::getX86SecurityCookieChecks(Img);
+  Img.DynInfo.SecurityCookieCheckVAs = std::move(CookieChecks.Checks);
+  Img.DynInfo.SecurityFailureVAs = std::move(CookieChecks.Failures);
 
   if (!IsRelocatable && Img.Entry != 0)
     Img.recordRuntimeFunction(Img.Entry);

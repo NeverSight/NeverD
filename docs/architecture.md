@@ -5891,6 +5891,26 @@ writer, take only such names (`isNoReturnWhereverDefined`); for the others
 the call's own proof (`MedOp::DoesNotReturn`) decides. By err's name, HighC
 still dropped the store each of gawk's `warning` callers makes after the
 call, and LLVM C printed `__builtin_unreachable()` there.
+A PE32's `__security_check_cookie` compares ECX with the load configuration's
+cookie and returns touching no register but the flags; on a mismatch it jumps
+to `__report_gsfailure`, which never returns. The COFF loader finds each such
+check from that cookie and the check's exact bytes
+(`getX86SecurityCookieChecks` over `getCheckedX86CookieCheckSuccessPath`), so
+the image holds the checks and the targets of their failure jumps even where a
+static CRT names neither (`SecurityCookieCheckVAs`, `SecurityFailureVAs`). The
+live lookup and `NoReturnTargetIndex` read those targets as they read the
+`report_gsfailure` name, and a tail call into one ends its path at the call
+(`rewriteAsTailCall`). Other tail calls into routines that never return keep
+the return they stand for: return-contract inference still reads it, and
+without it read the remaining returns alone (Lua's `luaL_checkstack` returned
+`lua_checkstack`'s result). A call of a check has no result and keeps every
+register (`LowToMed`), as a check the native route proves does. Before, the
+vs2019 check read as an int function returning what its failure target
+returned, a call of it as clobbering EAX, and a function that loads its result
+before checking its cookie returned the check's (`return sub_4015E1(...)`) or an
+unknown value. `__CxxFrameHandler3` takes the dispatcher's four arguments
+(`kExceptionRuntimeArity`), so an x86 handler thunk forwards its own rather
+than the registers the checks it makes now keep.
 The local-type provider can reject missing or returning declarations directly
 from its immutable library, without converting and caching every image symbol's
 parameter/return graph. Positive declarations still pass full prototype
@@ -7969,6 +7989,10 @@ dependencies and cumulative work. No caller-dependent answer enters the raw
 graph store. The scope belongs to one unchanged image and ends before image
 publication or edits; a nested scope restores its predecessor. Storage refusal
 falls back to the ordinary fresh builder without changing proof budgets.
+Leaf object, member, initializer and relay ABI queries read and fill the same
+store: one state solve asks a leaf many times. Each query still runs its own
+checks and charges on the copy, which carries the querying proof's own graph
+name, so its answer and work are those of a fresh build.
 
 Leaf-prefix refusals have a separate bounded memo for the same unchanged-image
 operation. A key includes the entry, required return cleanup, closed-call-graph
@@ -9920,6 +9944,21 @@ bound `eh.sjlj.longjmp`, so a callback's checked register spill reaches its
 parent continuation. The jump grants no preservation to callback allocations,
 unknown transfers or entry capture. Reaching stores and lifetime checks still
 apply; this private-frame fact grants no image or import-binding permission.
+A bound local unwind inside a finally starts at the native state of every
+invocation of that finally: each invoke's unwind destination, or the
+cleanupret of the termination funclet that calls it. Address replay charges it
+with only the enclosing termination funclets and their callbacks, never the
+calling finally; an unrecognized invocation falls back to every callback.
+The whole-callback closure includes all termination funclets when any local
+unwind exists. A parent-owned cell read inside a termination callback holds
+what it held before each IR invocation, so its reaching stores continue there.
+At a termination funclet's call every `__except` filter must also preserve
+the cell: the search pass runs them before the unwind, outside the funclet's
+CFG edge. Funclets that a local unwind can also run are entered outside their
+CFG and keep the entry unwritten. A bound parent exit's chain-head restore
+writes no frame cell. A bound `RaiseException` without an argument array
+borrows no caller storage; its dispatch effects come from the callback
+closure.
 `RegistrationSEHRegisters` inserts explicit data-register exchanges before SSA
 for checked ordinary finally calls. These intrinsics keep inputs and outputs in
 the ordinary def-use and partial-register passes. `MedLLVMRegistrationSEHRegisters`
@@ -12679,6 +12718,21 @@ Each reaching-definition lookup starts strictly before the previous one and
 debits the candidate evidence account, so the finite prefix itself bounds
 these walks. Recursive expression and selector proofs retain their separate
 depth limits; longer copies grant no address, target or domain authority.
+The recognizer keeps its flattened prefix and an exact definition index
+(`ResolverPrefixCache`) between one builder's queries. Each query compares the
+cached operations with the current instructions by content and rebuilds from
+the first difference; its answers and evidence equal a fresh copy's and a
+backward scan's, including the copy's growth charges. `build()` releases the
+copy. Other prefix queries build their index once they have visited as many
+operations as the prefix holds (`ResolverExactDefinitions`), so a giant
+function no longer rescans its prefix for every load.
+The flattened prefix holds every earlier dispatch too, and a claim keeps all
+other resolvers from this branch. On x86 a LowIR temporary lives in its own
+instruction, so a load that only another jump instruction's INDIR_BR reads is
+that jump's own load: the recognizer skips it. Any other load keeps the claim.
+A target proof's refusal does not show that the load never reaches this
+branch, and a load that does reach it in a form the proof rejects must not
+leave one arm of its select to a generic resolver.
 
 An AArch64 load that scales a register index is kept as one original
 instruction, not a load of a sum. The two-table recognizer takes that form
@@ -15686,7 +15740,13 @@ by selecting the mode. The disassembler reads the instructions after a Thumb
 IT instruction in its light and keeps that state between calls: the walk
 decodes those instructions right after it and in order, refuses a function
 whose paths would not, and starts the decoder afresh after a walk that
-stopped among them. An instruction that runs under a condition is lifted as
+stopped among them. An instruction whose bytes reach past the next listed
+function's start leaves the function out where control goes on after it,
+and is read where it does not, as after a jump or a return: MSVC ends a
+function with a tail jump through the import table, `rex.W jmp [rip+X]`,
+whose last six bytes discovery lists as a thunk of their own. One that runs
+under a condition, under another instruction or in a delay slot is refused
+as it is decoded. An instruction that runs under a condition is lifted as
 a jump over the rest of its own operations; the walk makes it two entries,
 the jump and what runs, and folds a jump under a condition into one
 conditional jump. Instructions right after one another under one condition
@@ -16324,6 +16384,9 @@ no authenticated table-load or relocation-suppression permission.
 Display registration frames retain original instructions, handler roots and
 loader metadata without running native frame/callback closure. Their state
 receipt remains incomplete with an explicit deferred-proof diagnostic.
+An explicitly selected PE32 function still runs that closure when its
+original C++ try table checks out, or, in a machine-faithful lift only, its
+SEH scope table. Display keeps the analysis view for SEH functions.
 Those frames have no exceptional edges either, so a no-return proof reads a
 scope or try block in one as a handler that may resume the function.
 `PipelineAnalysis.cpp` enumerates checked external PE32 C++ callback and handler
@@ -23031,7 +23094,9 @@ pointer's slot at [ebp-0x10] with `push ecx` before its allocation, as MSVC's
 node as the `sub` does, and nothing of the chain reads the word it writes. A
 frame that holds a buffer stores the guard value in its allocation below that
 slot (`mov [ebp-0x14], eax`) before saving registers, and pushes the same value
-as its EH guard after them (`push eax`); that order proves the layout too.
+as its EH guard after them (`push eax`); that order proves the layout too. A
+frame whose FuncInfo has no try block catches nothing and keeps no saved stack
+pointer, so its guard may lie at [ebp-0x10].
 
 The decompile view reads such a frame's catch returns from the catches' own
 code (`CFGBuilder::closeAnalysisCxxContinuations`). A catch returns in EAX the
@@ -23048,7 +23113,17 @@ jump (`registrationCatchReturn`), and a jump to a block holding only a catch
 return keeps the jump rather than folding into a `return` of its constant
 (`inlineGotoReturns`). Before, each catch printed `return 0x4012BB;` and the
 code after it, which destroys the try's objects and returns what the catch
-stored, was missing.
+stored, was missing. A catch's own stack pointer in that view is the runtime's
+for the invocation, as in a proved frame (`registrationCallbackStackCoordinate`
+admits the view's catch entries and its read continuations), so it prints as
+`__neverd_x86_callback_esp(parent, catch)` rather than an unknown value, and a
+nested catch's return restores the slot with the outer catch's, where that
+catch binds it (`hasRegistrationCallbackEntry`). Such a frame's unwind actions
+lie outside it, each a function of its own (`lea ecx, [ebp-0x14]; jmp dtor`)
+the runtime calls through `_CallSettingFrame` with the frame's EBP; where one
+direct frame's unwind map alone names an action, the action's entry EBP prints
+as `__neverd_x86_callback_ebp(parent, action)` rather than an incoming register
+with no definition (`HighCWriter::X86UnwindActionParents`).
 
 Within this display-frame pass, a finally body with one block uses its extent
 directly; multiple block extents form a sorted, merged union for call-target
@@ -26272,8 +26347,23 @@ entries include the EFI runtime wrapper, fork, boot and exception
 continuations. Their physical bodies retain the original register views,
 stack transitions and outgoing edges. In a linked physical context, ADRP and
 external transfers use ELF relocations to `__neverd_aarch64_page_<va>`
-and `__neverd_aarch64_code_<va>`. A standalone link resolves these labels
-to the original image pages and code destinations.
+and `__neverd_aarch64_code_<va>`. ADR and loads from external literal
+slots use `__neverd_aarch64_addr_<va>`. The tail branch of a boot
+continuation bounds its instructions before any following literal pool.
+A standalone link resolves these labels to the original mapped destinations.
+
+The Linux slow return label is authenticated by its entry from
+`ret_to_user` and its rejoin at `finish_ret_to_user`. Its call uses the
+physical SP and x19, and the post-call reload updates x19 for the shared
+exit. An unlabelled Linux exception body can take the same physical path
+when its complete decoded coverage ends at ERET. Gaps after terminal
+instructions stay outside the replay, and calls across a gap link to
+their original targets. Linux alternative sites inside the retained
+runs move with their instructions. The boot-mode initializer returns through ERET
+using the caller's link as ELR and publishes w0 to that caller. Both
+no-return proofs preserve that edge. The Linux SMC and HVC wrappers
+retain the four normal results and publish the post-call x6 to the
+Qualcomm quirk record.
 
 For a Linux physical body, the loader reads the intersecting alternatives
 records, including the ones that only change data or system registers. Both

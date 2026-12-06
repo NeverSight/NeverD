@@ -3697,6 +3697,93 @@ private slots:
              QColor(0x1e, 0x1e, 0x1e));
   }
 
+  void aFastViewStartsTheReplicaOnceTheOwnerHasAProject() {
+    QStringList sent, wires;
+    QueryService owner(
+        [&](const QString &operation, const QJsonObject &, const QString &) {
+          sent.append(operation);
+          wires.append(QString::number(wires.size() + 1));
+          return wires.back();
+        });
+    owner.setAvailable(true);
+    const auto snapshots = [&] {
+      return sent.count(QStringLiteral("analysis_snapshot"));
+    };
+    AnalysisService analysis(owner, QStringLiteral("/nonexistent/worker"));
+    // Before a project there is nothing to read ahead.
+    analysis.setFastViews(true);
+    QTest::qWait(20);
+    QCOMPARE(snapshots(), 0);
+    QVERIFY(!analysis.replicaStarted());
+    analysis.setFastViews(false);
+    QObject reader;
+    owner.enqueueCommand("open", {{"path", "fixture-one"}}, &reader, {});
+    QTRY_COMPARE(sent.size(), 1);
+    owner.receive({{"type", "response"},
+                   {"request_id", wires.at(0)},
+                   {"operation", sent.at(0)},
+                   {"project_id", "project-one"},
+                   {"revision", "1"},
+                   {"status", "ok"}});
+    QTRY_COMPARE(owner.projectId(), QStringLiteral("project-one"));
+    // Out of fast pseudocode no replica starts for it.
+    QTest::qWait(20);
+    QCOMPARE(snapshots(), 0);
+    QVERIFY(!analysis.replicaStarted());
+    // Nor while a large image's discovery holds replicas back, until it
+    // lets them start.
+    analysis.setSnapshotBlocked(true);
+    analysis.setFastViews(true);
+    QTest::qWait(20);
+    QCOMPARE(snapshots(), 0);
+    QVERIFY(!analysis.replicaStarted());
+    analysis.setSnapshotBlocked(false);
+    QVERIFY(analysis.replicaStarted());
+    QTRY_COMPARE(snapshots(), 1);
+    // A replica free to start starts when fast pseudocode is turned on; the
+    // owner answers both with the one snapshot it is asked for.
+    AnalysisService other(owner, QStringLiteral("/nonexistent/worker"));
+    QVERIFY(!other.replicaStarted());
+    other.setFastViews(true);
+    QVERIFY(other.replicaStarted());
+  }
+
+  void everyFastPageComesFromTheReplicaThatReadsTheFastText() {
+    QStringList sent, wires;
+    QueryService owner(
+        [&](const QString &operation, const QJsonObject &, const QString &) {
+          sent.append(operation);
+          wires.append(QString::number(wires.size() + 1));
+          return wires.back();
+        });
+    owner.setAvailable(true);
+    QObject reader;
+    owner.enqueueCommand("open", {{"path", "fixture-one"}}, &reader, {});
+    QTRY_COMPARE(sent.size(), 1);
+    owner.receive({{"type", "response"},
+                   {"request_id", wires.at(0)},
+                   {"operation", sent.at(0)},
+                   {"project_id", "project-one"},
+                   {"revision", "1"},
+                   {"status", "ok"}});
+    QTRY_COMPARE(owner.projectId(), QStringLiteral("project-one"));
+    AnalysisPool pool(owner, QStringLiteral("/nonexistent/worker"));
+    QObject first, second;
+    const auto ignore = [](const QJsonObject &) {};
+    const QJsonObject one{{"address", "0x1000"}, {"representation", "source"}};
+    auto &lane = pool.queries(one, &first);
+    QCOMPARE(&lane, &pool.externalQueries());
+    lane.subscribe({"decompile", one}, &first, ignore);
+    QTRY_COMPARE(lane.pendingReadCount(), 1);
+    // While the first replica is busy, another function's source goes to the
+    // other one...
+    const QJsonObject two{{"address", "0x2000"}, {"representation", "source"}};
+    QVERIFY(&pool.queries(two, &second) != &pool.externalQueries());
+    // ...but its fast page comes from the first, which holds the fast text.
+    const QJsonObject fast{{"address", "0x2000"}, {"representation", "fast"}};
+    QCOMPARE(&pool.queries(fast, &second), &pool.externalQueries());
+  }
+
   void analysisReadsGoAheadOfTheOwnersOrdinaryReads() {
     QStringList sent, wires;
     QueryService owner(

@@ -10,9 +10,11 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   embedded documents: `common.json` and one file per family. Every front end
   asks it: the C API (`neverd_instruction_help_json`,
   `neverd_instruction_help_list_json`), `neverd isa`, the worker operation
-  `instruction_help`, and the workbench dialog (right-click in the disassembly,
-  graph or list, or the Help menu). The dialog follows the cursor, copies as
-  plain text and answers in the interface language.
+  `instruction_help`, and the workbench's instruction inspector, whose first
+  page explains (right-click in the disassembly, graph or list and choose
+  "Inspect instruction…", or "Explain instruction…" in the Help menu). It
+  follows the cursor, copies as plain text and answers in the interface
+  language.
 - 8 families, 11 languages. Entries / aliases / examples / run, from `stats`:
 
   | Family | Entries | Aliases | Examples | Run |
@@ -33,7 +35,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   counts (`stats`) and normalizes layout (`format`). Tests: ctest
   `NeverDInstructionReferenceData` (the validator and the shipped data),
   `NeverDInstructionHelpTests` (engine, C API and CLI), `NeverDWorkerInstructionHelp`
-  (worker operation) and `NeverDGuiInstructionHelp` (the text the dialog shows).
+  (worker operation) and `NeverDGuiInstructionHelp` (the text the inspector's Explanation page shows).
 
 ## Known defects
 
@@ -81,7 +83,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    are gone, so that row cannot be re-run as it was.
 7. **`stop` is a dead schema key.** `check` accepts it and `format` orders it,
    but no runner reads it and no example uses it.
-8. **The dialog's layout was not reviewed on screen in all 11 languages.** Tests
+8. **The inspector's layout was not reviewed on screen in all 11 languages.** Tests
    cover the text it shows and an offscreen start-up covers launch. Arabic is
    right to left, and the German and Russian texts are long.
 
@@ -143,7 +145,7 @@ Ordered by what protects the data first, then what widens it.
 9. **Have native speakers review the 11 texts** of the most-read entries first
    (the 100 most frequent mnemonics of each family), and add a per-language
    glossary that `check` enforces so terms stay consistent.
-10. **Check the dialog on screen** in every language and both themes; fix what
+10. **Check the inspector on screen** in every language and both themes; fix what
     overflows or reads wrong right to left.
 11. **Announce the feature where users look.** The README's CLI table, the docs
     index and `docs/testing.md` do not mention `neverd isa`, the guide or the

@@ -565,12 +565,14 @@ NEVERD_ACTION(ViewPseudocode,
 NEVERD_ACTION(ViewLowIR, QT_TRANSLATE_NOOP("Actions", "Generate &LowIR"), "",
               "ir_low",
               QT_TRANSLATE_NOOP("Actions", "Show the current function's LowIR"))
+// The id keeps the name it had when this showed only the instruction's LowIR,
+// since the shortcut a user chose is saved under it.
 NEVERD_VIEW_ACTION(
-    ViewInstructionIR,
-    QT_TRANSLATE_NOOP("Actions", "Inspect instruction LowIR…"), "Shift+V",
-    "ir_low",
+    ViewInstructionIR, QT_TRANSLATE_NOOP("Actions", "Inspect instruction…"),
+    "Shift+V", "ir",
     QT_TRANSLATE_NOOP("Actions",
-                      "Show the selected instruction's LowIR operations"))
+                      "Explain the selected instruction and show its LowIR and "
+                      "MedIR operations"))
 NEVERD_ACTION(ViewMedIR, QT_TRANSLATE_NOOP("Actions", "Generate &MedIR"),
               "Ctrl+Shift+F8", "ir_med",
               QT_TRANSLATE_NOOP("Actions", "Show the current function's MedIR"))

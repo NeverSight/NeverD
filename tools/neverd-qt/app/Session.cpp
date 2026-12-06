@@ -436,6 +436,14 @@ QString Session::platformName() const {
   return {};
 }
 
+void Session::setFastViews(bool fast) {
+  fastViews_ = fast;
+  // A replica starts for it only once the owner has a project; each open
+  // says again whether its worker reads ahead.
+  analysis_.setFastViews(
+      fast && capabilities_.contains(QStringLiteral("prepare_fast_view")));
+}
+
 QueryService::SubscriptionId
 Session::read(const QString &operation, const QJsonObject &payload,
               QObject *owner, Reply done, Failure failed,
@@ -977,6 +985,9 @@ void Session::sendOpen(const QString &requested, const QString &path,
         analysis_.setRendersAhead(options.analysis);
         analysis_.setOwnerReadsKept(
             capabilities_.contains(QStringLiteral("kept_renders")));
+        analysis_.setFastViews(
+            fastViews_ &&
+            capabilities_.contains(QStringLiteral("prepare_fast_view")));
         const bool prefetchEntry =
             functionCount_ >=
             ::neverd::limits::gui::kSessionSendOpenFunctionCountLimit;

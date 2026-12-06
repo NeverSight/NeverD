@@ -59,18 +59,38 @@ branch disagreement, partial writes and zero extension, temporary lifetimes,
 independent roots, calls, BSF undefined results, signed immediates, multiple
 operands per instruction, reverse paging, long scans and CLI/worker agreement.
 
-## Inspect the LowIR of one native instruction
+## Inspect one instruction
 
 In the desktop workbench, select an instruction in the disassembly listing or
-graph and press **Shift+V**. Its context menu also has **Inspect instruction
-LowIR…**. The same command is under
-**View → Intermediate representations**. The inspector follows the selection in
-the view that opened it. Its heading shows the assembly, address, bytes and
-function. **Operations** lists each step, opcode, output and inputs. Hover an
-operand to see its storage and byte width. A delay slot can add a source
-address column, and instructions recovered in several blocks have an
-expandable group for each occurrence. **JSON** shows the complete report.
-**Copy JSON** copies it directly from either tab.
+graph and press **Shift+V**, or right-click it and choose **Inspect
+instruction…**. The same command is under
+**View → Intermediate representations**, and **Help → Explain instruction…**
+opens the same window on its first page. The inspector follows the selection in
+the view that opened it; clear **Follow the selected instruction** to keep one
+instruction on show while you read on. Its heading shows the assembly, and the
+line under it the address, bytes and function. It has four pages and opens on
+the one you last left it on:
+
+- **Explanation** says what the instruction does, with its forms, flags and
+  worked examples, in the interface language
+  (see the [instruction reference](instruction-reference.md)). It needs no
+  analysis and works for every instruction set, in a function or not.
+- **LowIR** lists each step, opcode, output and inputs of the operations the
+  instruction lifts to. Hover an operand to see its storage and byte width. A
+  delay slot can add a source address column, and instructions recovered in
+  several blocks have an expandable group for each occurrence.
+- **MedIR** lists the operations of the optimized function that descend from
+  the instruction. Each row names the LowIR step it descends from and, when the
+  operations are in more than one block, the block. The optimizer folds, merges
+  and removes operations, so an instruction can have none (the page says so),
+  and what it adds, such as phi nodes, belongs to no instruction. The page
+  reads the function's MedIR when it first shows, as the MedIR window does, and
+  keeps it for the other instructions of the function; a function with a very
+  long MedIR is left to that window.
+- **JSON** shows the complete LowIR report.
+
+**Copy** copies the explanation or the MedIR operations as text. **Copy JSON**
+copies the report from the LowIR and JSON pages.
 
 ```console
 neverd disasm program.elf --func main --instruction 0x401024 --json

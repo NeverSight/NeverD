@@ -22,11 +22,14 @@ namespace neverd::detail {
 
 /// Query-local index over an immutable, already admitted operation prefix.
 /// This preserves exact Space/Offset matching, not register-lane semantics.
+/// Queries scan backward until they have visited as many operations as the
+/// prefix holds; only then does sorting the index pay for itself.
 class ResolverExactDefinitions {
   using Entry = std::tuple<VnodeSpace, uint64_t, int>;
   static_assert(sizeof(Entry) <= 32);
   std::vector<Entry> Positions;
   const size_t MaxOps;
+  size_t Scanned = 0;
 
 public:
   explicit ResolverExactDefinitions(
@@ -49,8 +52,9 @@ public:
     };
     if (Matches(Last))
       return Last;
-    if (Ops.size() > MaxOps) {
+    if (Positions.empty() && (Ops.size() > MaxOps || Scanned < Ops.size())) {
       for (int I = Last - 1; I >= 0; --I) {
+        ++Scanned;
         if (!ConsumeWork(1))
           return -1;
         if (Matches(I))
@@ -64,9 +68,8 @@ public:
         Positions.emplace_back(Ops[I].Output.Space, Ops[I].Output.Offset, I);
       std::sort(Positions.begin(), Positions.end());
     }
-    const auto After =
-        std::upper_bound(Positions.begin(), Positions.end(),
-                         Entry{Value.Space, Value.Offset, Last});
+    const auto After = std::upper_bound(Positions.begin(), Positions.end(),
+                                        Entry{Value.Space, Value.Offset, Last});
     int Position = -1;
     if (After != Positions.begin()) {
       const auto &[Space, Offset, Index] = After[-1];

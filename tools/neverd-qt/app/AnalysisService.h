@@ -51,6 +51,12 @@ public:
   /// it reports none.
   const QString &renderAheadState() const { return renderAheadState_; }
   void setPrepareViews(bool prepare) { prepareViews_ = prepare; }
+  /// Whether the code windows show fast pseudocode.  The replica then reads
+  /// the whole program's fast text whenever it holds a state it has not read
+  /// it for and answers no read (prepare_fast_view), and starts for that once
+  /// the owner has a project, so that no fast page waits for the read, which
+  /// a large program's first page otherwise does for seconds.
+  void setFastViews(bool fast);
   static bool handles(const QString &operation);
 
 signals:
@@ -67,6 +73,11 @@ private:
   void startReplica();
   void restoreSnapshot(QJsonObject snapshot);
   void sendPreparedRead();
+  /// Asks the replica to read the whole program's fast text (setFastViews).
+  void prepareFastView();
+  /// Restarts the replica \p read was let go of in, once it has run past
+  /// its grace (abandonRunningRead).
+  void restartAfterAbandonedRead(const QString &read);
   /// Asks the owner for the running read from what is kept, and starts the
   /// replica for what is not.
   void readKept();
@@ -155,6 +166,12 @@ private:
   /// nothing ahead from then on.
   std::optional<QString> renderCrashProject_;
   bool prepareViews_ = false;
+  bool fastViews_ = false, preparesFastView_ = false;
+  /// Whether the replica was asked to read the fast text for the state it
+  /// holds, and the request that reads it while it runs, for that state or
+  /// one a change has left since.
+  bool fastPrepared_ = false;
+  QString fastPreparing_;
 };
 
 /// Bounded independent replicas. A function's pages and graph transaction stay
@@ -209,6 +226,9 @@ public:
   void setRendersAhead(bool renders) {
     lanes_.front().service->setRendersAhead(renders);
   }
+  /// AnalysisService::setFastViews, in the replica that reads every fast
+  /// page (queries).
+  void setFastViews(bool fast) { lanes_.front().service->setFastViews(fast); }
   void startIdleRenders(const QJsonObject &openingSnapshot = {}) {
     lanes_.front().service->startIdleRenders(openingSnapshot);
   }

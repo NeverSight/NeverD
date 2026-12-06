@@ -75,15 +75,31 @@ bool hasControlTransfer(uint32_t Word) {
          (Word & 0xfe000000u) == 0xd6000000u;
 }
 
-bool hasLinux510Banner(const BinaryImage &Image, va_t Address) {
+struct LinuxRelease {
+  bool Linux510 = false;
+  bool Android12 = false;
+};
+
+LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
   constexpr llvm::StringLiteral Prefix("Linux version 5.10.");
   const auto *Bytes = fileBytes(Image, Address, Prefix.size() + 1);
   if (!Bytes)
-    return false;
+    return {};
   const llvm::StringRef Banner(reinterpret_cast<const char *>(Bytes),
                                Prefix.size() + 1);
-  return Banner.starts_with(Prefix) && Banner.back() >= '0' &&
-         Banner.back() <= '9';
+  if (!Banner.starts_with(Prefix) || Banner.back() < '0' || Banner.back() > '9')
+    return {};
+  va_t Suffix = Address + Prefix.size();
+  while (const auto *Byte = fileBytes(Image, Suffix, 1)) {
+    if (*Byte < '0' || *Byte > '9')
+      break;
+    ++Suffix;
+  }
+  constexpr llvm::StringLiteral Android("-android12-");
+  const auto *Flavor = fileBytes(Image, Suffix, Android.size());
+  return {true,
+          Flavor && llvm::StringRef(reinterpret_cast<const char *>(Flavor),
+                                    Android.size()) == Android};
 }
 
 // The kernel keeps offsets to labels in the replacement sequence, including
@@ -325,6 +341,56 @@ uint64_t kernelTextSize(const AArch64LinuxKernelMetadata &Metadata, va_t Entry,
   return First == Ranges.end() ? Size : std::min(Size, First->first - Entry);
 }
 
+// work_pending is also used as an ordinary name elsewhere in the kernel.
+// The return-to-user path branches over its fast exit to this label and
+// the slow path rejoins at finish_ret_to_user.
+std::optional<uint64_t> userReturnWorkSize(const BinaryImage &Image,
+                                           const Symbol &Start,
+                                           const Symbol &Finish,
+                                           const Symbol &Work) {
+  if (Start.Addr >= Finish.Addr || Finish.Addr >= Work.Addr ||
+      (Work.Addr - Start.Addr) % 4 || (Finish.Addr - Start.Addr) % 4)
+    return std::nullopt;
+  const uint64_t PrefixSize = Finish.Addr - Start.Addr;
+  if (PrefixSize > Start.Size)
+    return std::nullopt;
+  const auto *Prefix = fileBytes(Image, Start.Addr, PrefixSize, true);
+  if (!Prefix)
+    return std::nullopt;
+  bool HasEntry = false;
+  for (uint64_t Offset = 0; Offset != PrefixSize; Offset += 4)
+    if (const auto Displacement = branch::a64ConditionalBranchDisplacement(
+            readLE<uint32_t>(Prefix + Offset));
+        Displacement &&
+        relativeAddress(Start.Addr + Offset, *Displacement) == Work.Addr) {
+      HasEntry = true;
+      break;
+    }
+  if (!HasEntry)
+    return std::nullopt;
+
+  // In vmlinux, the local label may have no size of its own. The enclosing
+  // ret_to_user declaration then bounds the scan of its slow path.
+  const uint64_t WorkOffset = Work.Addr - Start.Addr;
+  const uint64_t Bound = Work.Size                 ? Work.Size
+                         : WorkOffset < Start.Size ? Start.Size - WorkOffset
+                                                   : 0;
+  if (!Bound || Bound % 4)
+    return std::nullopt;
+  const auto *Body = fileBytes(Image, Work.Addr, Bound, true);
+  if (!Body)
+    return std::nullopt;
+  for (uint64_t Offset = 0; Offset != Bound; Offset += 4) {
+    const uint32_t Word = readLE<uint32_t>(Body + Offset);
+    if (branch::A64Branch.matches(Word) &&
+        branch::a64BranchTarget(Word, Work.Addr + Offset) == Finish.Addr)
+      return Offset + 4;
+    if (isAArch64BlockEndWord(Word))
+      break;
+  }
+  return std::nullopt;
+}
+
 void publishAlternativeEntries(BinaryImage &Image,
                                const linux_arm64::KernelSymbols &Symbols,
                                const AArch64LinuxKernelMetadata &Metadata) {
@@ -449,17 +515,64 @@ bool isAArch64LinuxKernelImage(const BinaryImage &Image) {
          hasImageMagic(Image, Image.Base);
 }
 
+bool aarch64LinuxExceptionReturnToCaller(const BinaryImage &Image, va_t Entry) {
+  const auto *Kernel = Image.AArch64LinuxKernel.get();
+  if (!Kernel)
+    return false;
+  const auto ABI = Kernel->RoutineABIs.find(Entry);
+  return ABI != Kernel->RoutineABIs.end() &&
+         ABI->second == AArch64LinuxRoutineABI::BootModeInit &&
+         !Image.functionHasBytePatch(Entry);
+}
+
 void readAArch64LinuxKernelMetadata(BinaryImage &Image,
                                     llvm::ArrayRef<uint8_t> ImageBytes) {
   if (Image.Arch != Arch::AArch64 || Image.IsRelocatable)
     return;
   AArch64LinuxKernelMetadata Metadata;
-  bool Linux510 = false;
+  LinuxRelease Release;
   const auto knownABI = [&](AArch64LinuxRoutineABI ABI) {
+    // Android common 5.10 derives the instruction width from the vCPU.
+    if (ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32)
+      return Release.Android12;
     // The context-switch arity and the alternatives helper's return type
     // differ across Linux releases. The banner admits their 5.10 forms.
-    return Linux510 || (ABI != AArch64LinuxRoutineABI::SwitchMemoryContext &&
-                        ABI != AArch64LinuxRoutineABI::ApplyAlternatives);
+    return Release.Linux510 ||
+           (ABI != AArch64LinuxRoutineABI::SwitchMemoryContext &&
+            ABI != AArch64LinuxRoutineABI::ApplyAlternatives);
+  };
+  std::optional<Symbol> UserReturn, UserReturnFinish;
+  llvm::SmallVector<Symbol, 2> UserReturnWork;
+  const auto registerRoutine = [&](llvm::StringRef Name, va_t Entry,
+                                   uint64_t Size, AArch64LinuxRoutineABI ABI) {
+    if (!knownABI(ABI) || !fileBytes(Image, Entry, 4, true) ||
+        Metadata.isReplacementStorage(Entry))
+      return false;
+    if (ABI == AArch64LinuxRoutineABI::UserReturnWork) {
+      UserReturnWork.push_back({Name.str(), Entry, Size});
+      return false;
+    }
+    if (Name == "ret_to_user")
+      UserReturn = Symbol{Name.str(), Entry, Size};
+    else if (Name == "finish_ret_to_user")
+      UserReturnFinish = Symbol{Name.str(), Entry, Size};
+    Metadata.RoutineABIs.emplace(Entry, ABI);
+    return true;
+  };
+  const auto publishUserReturnWork = [&] {
+    if (!UserReturn || !UserReturnFinish)
+      return;
+    for (const auto &Work : UserReturnWork)
+      if (const auto Size =
+              userReturnWorkSize(Image, *UserReturn, *UserReturnFinish, Work)) {
+        Metadata.RoutineABIs.emplace(Work.Addr,
+                                     AArch64LinuxRoutineABI::UserReturnWork);
+        Image.addSymbol(Work.Name, Work.Addr, *Size, true);
+        if (!UserReturnFinish->Size)
+          Image.addSymbol(UserReturnFinish->Name, UserReturnFinish->Addr,
+                          Work.Addr - UserReturnFinish->Addr, true);
+        break;
+      }
   };
   if (Image.Format == BinaryFormat::ELF) {
     const Section *Alt = Image.getSectionByName(".altinstructions");
@@ -483,41 +596,42 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       else if (Sym.Name == "__alt_instructions_end")
         End = Sym.Addr;
       else if (Sym.Name == "linux_banner" && !Sym.IsFunc)
-        Linux510 = hasLinux510Banner(Image, Sym.Addr);
+        Release = linuxReleaseAt(Image, Sym.Addr);
     }
     if (BootImage && Start && End && *Start <= *End) {
       if (*Start != *End)
         readAlternatives(Image, *Start, *End - *Start, Metadata);
     } else if (Alt)
       readAlternatives(Image, Alt->VA, Alt->Size, Metadata);
-    if (BootImage)
-      for (const Symbol &Sym : Image.Symbols)
-        if (Sym.IsFunc && Sym.Origin == NameOrigin::Stated)
+    if (BootImage) {
+      for (Symbol &Sym : Image.Symbols)
+        if (!Sym.IsSection && Sym.Origin == NameOrigin::Stated)
           if (const auto ABI = linux_arm64::routineABI(Sym.Name);
-              ABI && knownABI(*ABI))
-            Metadata.RoutineABIs.emplace(Sym.Addr, *ABI);
+              ABI && (Sym.IsFunc || aarch64LinuxHasPhysicalEntry(*ABI)) &&
+              registerRoutine(Sym.Name, Sym.Addr, Sym.Size, *ABI) && Sym.Size)
+            Sym.IsFunc = true;
+      publishUserReturnWork();
+    }
   } else {
     if (!isAArch64LinuxKernelImage(Image))
       return;
     const auto Symbols = linux_arm64::readKallsyms(ImageBytes, Image.Base);
     if (!Symbols)
       return;
-    Linux510 = Symbols->VersionBanner &&
-               hasLinux510Banner(Image, *Symbols->VersionBanner);
+    if (Symbols->VersionBanner)
+      Release = linuxReleaseAt(Image, *Symbols->VersionBanner);
     if (Symbols->Alternatives && Symbols->AlternativesEnd &&
         *Symbols->Alternatives < *Symbols->AlternativesEnd)
       readAlternatives(Image, *Symbols->Alternatives,
                        *Symbols->AlternativesEnd - *Symbols->Alternatives,
                        Metadata);
     for (const auto &Routine : Symbols->Routines) {
-      if (!knownABI(Routine.ABI) || !fileBytes(Image, Routine.Entry, 4, true) ||
-          Metadata.isReplacementStorage(Routine.Entry))
-        continue;
-      Metadata.RoutineABIs.emplace(Routine.Entry, Routine.ABI);
-      Image.addSymbol(Routine.Name, Routine.Entry,
-                      kernelTextSize(Metadata, Routine.Entry, Routine.Size),
-                      true);
+      const uint64_t Size =
+          kernelTextSize(Metadata, Routine.Entry, Routine.Size);
+      if (registerRoutine(Routine.Name, Routine.Entry, Size, Routine.ABI))
+        Image.addSymbol(Routine.Name, Routine.Entry, Size, true);
     }
+    publishUserReturnWork();
     publishAlternativeEntries(Image, *Symbols, Metadata);
   }
   // Use the displayed declared name at a shared entry. Some kernel builds
@@ -525,7 +639,8 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
   for (auto &[Entry, ABI] : Metadata.RoutineABIs)
     if (const auto Chosen =
             linux_arm64::routineABI(Image.statedFunctionNameAt(Entry));
-        Chosen && knownABI(*Chosen))
+        Chosen && knownABI(*Chosen) &&
+        (*Chosen != AArch64LinuxRoutineABI::UserReturnWork || *Chosen == ABI))
       ABI = *Chosen;
   // The stored bytes become code only when copied to a selected patch site.
   // An executable output section alone does not give them function entries.

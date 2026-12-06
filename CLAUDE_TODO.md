@@ -5,13 +5,11 @@ Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
-- CI run `46256630824` (on `9b4bfb53f0`) failed 8 Linux tests: the five
-  disabled-CET undefined-independence tests that `f8c81d4ce3` broke by
-  lifting INCSSP with no result (fixed by `b52c70a3d9`, which relifts the
-  bytes) and the documented `XCPT4` three. macOS failed linking with
-  `ld: write() failed, errno=28` (the runner's disk), and Windows was
-  cancelled. Run `46391527097` was dispatched on `8a6d392525`; when it ends,
-  read its results and dispatch once more on the dev head.
+- CI run `47646343996` (on `8ac5a088c9`, 2026-12-06): Linux failed to link
+  `neverd` against the Capstone x86 printer wrappers (`undefined reference
+  to X86_postprinter`, `X86_get_op_access`; the Capstone fork's owner is
+  another session), so its tests did not run. When it ends, read the
+  Windows and macOS results and dispatch once more on the dev head.
 - Dispatch with:
   `git push -f origin <head>:refs/heads/ci/return-contracts`, then
   `gh workflow run ci.yml --repo NeverSight/NeverD --ref ci/return-contracts -f use_prebuilt_llvm=true`.
@@ -260,24 +258,40 @@ typed call argument printed.
     of an address 70 to 10 on the corpus list. Left:
     - clang-cl's x86 C++ frames (the 10 left) are not direct MSVC frames;
       their catches keep `return <address>;`.
-    - A catch's own stack pointer is unknown in this view, so a nested
-      catch's return restores the saved slot with an unknown value (one
-      placeholder per nested catch return, +13 on the list).
-    - Returning through the image's `__security_check_cookie` gives
-      `return sub_4015E1(...)` where `__report_gsfailure` has no name
-      (vs2019 static CRT): the check is not void because its failure jump
-      is not known not to return. 3 of these are new continuations; xcpt4
-      /O2 `sub_401530` had one before. The failure target of a checked
-      cookie check (`getCheckedX86CookieCheckSuccessPath`) is the
-      `report_gsfailure` the no-return names list.
+    - A catch's own stack pointer prints as `__neverd_x86_callback_esp`
+      now (placeholders 380 to 338 on the changed images). Left: the
+      argument pushes of a call inside a catch print as stores through
+      that pointer next to the call that takes them (a rethrow's
+      `push 0; push 0` shows two stores before `_CxxThrowException(0,
+      0)`), since stack slots off a callback's own stack are no outgoing
+      argument slots of the function. Untested guards: a nested resume of
+      a catch that binds no stack pointer (`hasRegistrationCallbackEntry`
+      false), a catch two tries share, and a catch entry with an
+      exceptional edge in this view.
+    - Returning through the image's `__security_check_cookie`: done
+      (the loader records checked cookie checks and their failure
+      targets). Left: tail calls into other routines that never return
+      keep their `return` (`rewriteAsTailCall`). Ending them all changed
+      107 corpus images: libjq's `_Noreturn __int128 sub_94D3` became
+      void, but return-contract inference then read the remaining
+      returns alone (liblua `luaL_checkstack` turned `int64_t`, returning
+      `lua_checkstack`'s result), and in libjq an indirect tail call
+      beside one became an unproved indirect target. Fix those readers
+      first. Untested guards: a failure `jmp rel8`, a failure target
+      inside the check, a relocated failure `jmp`.
     - Untested guards: a return at a depth other than the catch's entry, a
       `ret imm16`, a continuation at a catch handler or outside the
       function's owned code, the parent writing the saved slot twice
       (`SavesOnce`), a catch reaching the parent's code, two catches
       reading one return differently, and the withdrawal of roots a later
       round no longer reads.
-  - Unwind actions printed alone (`lea ecx,[ebp-N]; jmp dtor`, 48
-    placeholders) read the parent's frame through an EBP nothing sets.
+  - Unwind actions printed alone read their parent's frame through
+    `__neverd_x86_callback_ebp` now. Left: clang-cl's actions (their
+    frames are not direct, and the loader attributes their FuncInfo to the
+    funclet before the parent: `cxx_eh_probe` clang-cl /O0 hangs the
+    FuncInfo of `sub_4013A0` on the catch funclet at 0x401380 of the
+    function before it). Untested guards: an action two frames share, an
+    action of a frame that is not direct.
   - Untested guard: the no-predecessor check in `isCxxCatchEntry`.
 - Compile the rendered C. clang `-fsyntax-only` with `-Wuninitialized
   -Wsometimes-uninitialized` (Windows outputs against MinGW headers with
@@ -767,3 +781,76 @@ typed call argument printed.
   builder the function entries the way the lift pipeline does), and the round
   trips `x64swx_enumbyte{0,3,5}` and `x64swx_enumload` in
   `NeverDSwitchXformTests`.
+
+## 6. Open after the 2026-12-06 EH and jump-table fixes
+
+- **Selected PE32 C++ native attempt (`769dbc3693`).** In display a selected
+  C++ try function builds once with native proofs before its analysis build.
+  Display needs it: `scripts/check_windows_registration_nested_try.py`
+  validates `neverd decompile --func` output of the object-rewrite fixtures;
+  limited to machine-faithful lifts, all 32 fixture outputs (16 cases, C and
+  C++) fail that validator. All 46 corpus attempts fail because the
+  registration state solve stays incomplete (a masked variable-index frame
+  write such as `and eax, 0x3f` then `mov byte ptr [ebp+eax-0x5c], 5`,
+  unproven catch callback states, an inexact incoming caller frame).
+  `0b35b0f002` cut their total from 98 to 71 ms (slowest 6.6 to 3.8 ms,
+  against 0.6 ms for the analysis build) by sharing leaf callee graphs.
+  What is left is the first callee builds, the solve itself and its rerun
+  after the C++ continuation closure. The remaining lever is a solver that
+  proves these functions.
+- **Restricted source LLVM route.** `neverd_session_restrict_function` and
+  then `neverd_decompile_all` with the LLVM route lowers selected SEH
+  functions natively (`b7561ac94a`). Of the 722 corpus SEH functions, 78
+  change against the analysis view there: 12 that were refused are emitted,
+  9 that were emitted are refused because LLVMC has no C spelling for
+  `llvm.seh.scope.end`, and 57 turn from structured C into machine-level C.
+  CLI, GUI and HighC routes are unchanged. Decision: keep the analysis view
+  for C output of that route, or teach LLVMC the scope markers.
+- **Register-carried two-table loads.** `tryTwoTableSelect` skips another
+  jump's memory-operand load, so a switch after a `jmp *(base,idx)` two-table
+  dispatch resolves. A load that a register carries to its jump
+  (`mov rax, [base+idx]; jmp rax`, or AArch64 `ldr; br`) keeps its claim and
+  still leaves a later switch of the same function unresolved. Releasing it
+  needs a dataflow proof that the value never reaches the later branch: a
+  target proof's refusal also covers loads that do reach it in a form the
+  proof rejects, and those must not leave one arm to a generic resolver.
+- **The O0 Capstone decoder.** It reaches its MedIR refusal (CALL return-slot
+  observation budget) in about five minutes. Two thirds of that is prefix
+  revalidation and a sixth `rebuildBlocks`. About 2,500 of its 2,900 jumps
+  stay unresolved because the two-table scan charges each constant-operand
+  query the distance to the function start and exhausts its candidate
+  evidence.
+
+## 7. Performance: where a whole-image decompile spends its time
+
+- `neverd decompile bash`, two threads, sampled with the CPU-time sampler
+  (2026-12-06, after `493560c108`): HighIR conversion 39% of CPU, C
+  emission 15% (on one thread: 17% of the wall time), MedIR 12%, LowIR 5%
+  plus 4% in `tableValuesMatchAtUses`. `eliminateDeadStmts` runs once in
+  `convertOnce` (7%) and again after each of up to five
+  `reduceLateGotos` phases that rewrote something (13%), each time with
+  all of its passes. A lighter cleanup between those phases would need an
+  identity proof over the corpus in both orders; the serial C-emission
+  preparation is remaining-work item 1 of the performance skill.
+- i386 calls have no register summaries: `buildLowIR` publishes
+  `CallMayWriteGPRs` for x64 and AArch64 only, so every x86 call clobbers
+  EAX, ECX and EDX. MSVC /O2 code that relies on a local callee leaving
+  ECX alone prints unknowns: vs2019 /GS /O2 `cxx_eh_probe` at 0x4012B3
+  does `mov eax, ecx` after `sub_401000`, which never writes ECX, to pass
+  the thrown object to `_CxxThrowException`. Letting the AArch64 branch
+  run for x86 with EAX, ECX and EDX volatile changes no output: the cause
+  is `gprFamilyOf` (CallRegisterEffects.cpp), which gives families for x64
+  and AArch64 only, so for i386 no register has a family, no summary
+  names one and `callPreservesRegisterBytes` preserves nothing. Families
+  0 to 7 for EAX to EDI (and x86's eight vector registers) would open the
+  whole machinery to i386; its effect collection then needs checking
+  against cdecl, stdcall, thiscall and fastcall callees and a full x86
+  corpus A/B. Experiment (families 0 to 7 for x86, the AArch64 summary
+  branch run for x86 with EAX, ECX and EDX volatile): all 84 x86 PE images
+  of the corpus list change, placeholders 2027 to 1967, CPU +1.9%. Gains:
+  thiscall `this` becomes the first parameter (`sub_401070` stores its
+  vtable through `arg0` and returns it instead of trapping) and each
+  throw passes the object its constructor left in ECX. Suspect: xcpt4
+  /O2 SEH helpers such as `sub_403CE0` turn from `void` into `int32_t`
+  returning the argument EAX last held; check what their callers read
+  before keeping that.

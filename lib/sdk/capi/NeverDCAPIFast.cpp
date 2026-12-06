@@ -114,6 +114,56 @@ bool readyForRoute(Session &S, neverd_session_t Sess) {
   return true;
 }
 
+/// The session's fast view of \p Only (every listed function when empty),
+/// a view read for other functions, names or scope dropped first.
+FastFunctionsView &currentFastView(Session &S, std::optional<va_t> Only) {
+  if (S.FastView && S.FastView->Only != Only)
+    S.FastView.reset();
+  if (S.FastView && S.FastView->Revision != S.FunctionListRevision) {
+    std::vector<std::pair<va_t, std::string>> Listed = listedFunctions(S);
+    if (Listed == S.FastView->Listed)
+      // Only what the route does not read changed.
+      S.FastView->Revision = S.FunctionListRevision;
+    else
+      S.FastView.reset();
+  }
+  if (!S.FastView) {
+    auto View = std::make_shared<FastFunctionsView>();
+    View->Only = Only;
+    View->Revision = S.FunctionListRevision;
+    View->Listed = listedFunctions(S);
+    S.FastView = std::move(View);
+  }
+  return *S.FastView;
+}
+
+/// Reads the whole scope of \p View, which then pages every function in it.
+/// False with the session's error when the read fails.
+bool readWholeFastView(Session &S, FastFunctionsView &View) {
+  View.Reader.reset();
+  const auto Settings = bytecodeOptions(S);
+  fast::FastDecompileOutput Output;
+  if (llvm::Error Failure =
+          View.Only
+              ? fast::fastDecompileFunction(S.Img, View.Listed, *View.Only,
+                                            Output, nullptr,
+                                            Settings ? &*Settings : nullptr)
+              : fast::fastDecompileFunctions(S.Img, View.Listed, Output,
+                                             nullptr,
+                                             Settings ? &*Settings : nullptr)) {
+    S.setError(llvm::toString(std::move(Failure)));
+    return false;
+  }
+  View.Output = std::move(Output);
+  View.ByEntry.clear();
+  View.LineStarts.clear();
+  for (size_t I = 0; I < View.Output.Functions.size(); ++I)
+    View.ByEntry.try_emplace(View.Output.Functions[I].Entry, I);
+  View.LineStarts.resize(View.Output.Functions.size());
+  View.Complete = true;
+  return true;
+}
+
 /// Gives what is written to it to a caller's writer, in pieces.
 class TextWriterStream final : public llvm::raw_ostream {
 public:
@@ -277,25 +327,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   if (neverd_session_discover_functions(Handle) < 0)
     return nullptr;
   S.clearError();
-  const auto Only = Local ? std::optional<va_t>(Entry) : std::nullopt;
-  if (S.FastView && S.FastView->Only != Only)
-    S.FastView.reset();
-  if (S.FastView && S.FastView->Revision != S.FunctionListRevision) {
-    std::vector<std::pair<va_t, std::string>> Listed = listedFunctions(S);
-    if (Listed == S.FastView->Listed)
-      // Only what the route does not read changed.
-      S.FastView->Revision = S.FunctionListRevision;
-    else
-      S.FastView.reset();
-  }
-  if (!S.FastView) {
-    auto View = std::make_shared<FastFunctionsView>();
-    View->Only = Only;
-    View->Revision = S.FunctionListRevision;
-    View->Listed = listedFunctions(S);
-    S.FastView = std::move(View);
-  }
-  FastFunctionsView &View = *S.FastView;
+  FastFunctionsView &View =
+      currentFastView(S, Local ? std::optional<va_t>(Entry) : std::nullopt);
   if (!View.Complete && !View.ByEntry.count(Entry)) {
     if (!Local && View.Listed.size() > 1 &&
         (Bounded ||
@@ -328,26 +361,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
         Result["mapping_status"] = "needs_full_fast_analysis";
         return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
       }
-      View.Reader.reset();
-      const auto Settings = bytecodeOptions(S);
-      fast::FastDecompileOutput Output;
-      if (llvm::Error Failure =
-              Local ? fast::fastDecompileFunction(
-                          S.Img, View.Listed, Entry, Output, nullptr,
-                          Settings ? &*Settings : nullptr)
-                    : fast::fastDecompileFunctions(
-                          S.Img, View.Listed, Output, nullptr,
-                          Settings ? &*Settings : nullptr)) {
-        S.setError(llvm::toString(std::move(Failure)));
+      if (!readWholeFastView(S, View))
         return nullptr;
-      }
-      View.Output = std::move(Output);
-      View.ByEntry.clear();
-      View.LineStarts.clear();
-      for (size_t I = 0; I < View.Output.Functions.size(); ++I)
-        View.ByEntry.try_emplace(View.Output.Functions[I].Entry, I);
-      View.LineStarts.resize(View.Output.Functions.size());
-      View.Complete = true;
     }
   }
   const auto Found = View.ByEntry.find(Entry);
@@ -429,4 +444,19 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   else
     Result["next_offset"] = static_cast<int64_t>(End);
   return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
+}
+
+int neverd_prepare_fast_view(neverd_session_t Sess) {
+  auto *S = toSession(Sess);
+  if (!S)
+    return 0;
+  try {
+    if (!readyForRoute(*S, Sess))
+      return 0;
+    FastFunctionsView &View = currentFastView(*S, std::nullopt);
+    return View.Complete || readWholeFastView(*S, View) ? 1 : 0;
+  } catch (const std::exception &E) {
+    S->setError(std::string("fast decompile failed: ") + E.what());
+    return 0;
+  }
 }

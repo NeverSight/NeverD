@@ -326,6 +326,18 @@ std::optional<X86CookieCheckSuccessPath>
 getCheckedX86CookieCheckSuccessPath(const BinaryImage &Img, va_t CheckVA);
 bool hasCheckedX86CookieCheckSuccessPath(const BinaryImage &Img, va_t CheckVA);
 
+/// The image's checked cookie checks whose failure code is an immutable `jmp`,
+/// and the routines those jump to: the static CRT's `__report_gsfailure`,
+/// which the CRT declares no-return and which ends the process by
+/// `__fastfail` or by terminating it.  A call of such a check returns only on
+/// its success path, touching no register but the flags.  Each sorted,
+/// without duplicates.
+struct X86SecurityCookieChecks {
+  std::vector<va_t> Checks;
+  std::vector<va_t> Failures;
+};
+X86SecurityCookieChecks getX86SecurityCookieChecks(const BinaryImage &Img);
+
 /// The instructions ordinary flow runs from \p Function's entry and each
 /// runtime entry its table names, in the code it owns: what is no function of
 /// its own, whatever its bytes look like, as a `push ecx` that lands on a

@@ -425,8 +425,18 @@ bool AddressProof::visitReachingStoresAt(
     }
     if (Definition)
       continue;
-    if (llvm::pred_empty(Block))
-      return false;
+    if (llvm::pred_empty(Block)) {
+      // An entry is unwritten unless the consumer authenticates the
+      // invocations that reach it.
+      llvm::SmallVector<
+          std::pair<const llvm::BasicBlock *, const llvm::Instruction *>, 4>
+          Sites;
+      if (!Entries || !Entries(*Block, *Slot, Bytes, Sites) || Sites.empty())
+        return false;
+      for (const auto &Site : Sites)
+        Pending.push_back(Site);
+      continue;
+    }
     for (const auto *Pred : llvm::predecessors(Block)) {
       llvm::SmallVector<const llvm::BasicBlock *, 4> Edges;
       if (Predecessors) {

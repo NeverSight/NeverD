@@ -26,8 +26,9 @@ SCHEMA_VERSION = 2
 BUILD_COMPLETION_STAMP = ".neverd-capability-build-complete"
 EVIDENCE_OUTPUT_LIMIT = 4 * 1024 * 1024
 BUILD_OUTPUT_LIMIT = 64 * 1024 * 1024
-# Full CI inventories reach 155 MiB with their registered test metadata.
-CTEST_INVENTORY_OUTPUT_LIMIT = 256 * 1024 * 1024
+# The JSON inventory of every CTest test: 154 MiB for the 63,622 tests of a
+# macOS build on 2026-12-06, about 2.5 KiB each.
+CTEST_INVENTORY_OUTPUT_LIMIT = 512 * 1024 * 1024
 CTEST_INVENTORY_TIMEOUT = 10 * 60
 GTEST_XML_OUTPUT_LIMIT = EVIDENCE_OUTPUT_LIMIT
 CMAKE_GTEST_SKIP_PATTERNS = frozenset(

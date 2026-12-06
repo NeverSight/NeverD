@@ -19,6 +19,7 @@
 #include "neverd/ir/SourceCallTypeHint.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 
 #include <map>
 #include <optional>
@@ -79,8 +80,10 @@ bool endsItsPath(const MedBlock &Block, const MedOp &Op) {
 }
 
 bool provesNoReturn(const MedFunc &Func, Arch TheArch,
-                    const std::set<va_t> &KnownNoReturn) {
+                    const std::set<va_t> &KnownNoReturn,
+                    const BinaryImage *Image) {
   if (Func.Blocks.empty() ||
+      (Image && aarch64LinuxExceptionReturnToCaller(*Image, Func.Entry)) ||
       hasUnmodeledRegistrationResumption(Func.ExceptionMetadata,
                                          Func.RegistrationStates))
     return false;
@@ -155,13 +158,15 @@ bool provesNoReturn(const MedFunc &Func, Arch TheArch,
 
 } // namespace
 
-bool hasProvenNoReturnExit(const MedFunc &Func, Arch TheArch) {
-  return provesNoReturn(Func, TheArch, {});
+bool hasProvenNoReturnExit(const MedFunc &Func, Arch TheArch,
+                           const BinaryImage *Image) {
+  return provesNoReturn(Func, TheArch, {}, Image);
 }
 
 void propagateInternalNoReturn(std::vector<MedFunc> &Funcs, Arch TheArch,
                                const std::map<va_t, bool> &Stated,
-                               const std::set<va_t> &ImportVeneers) {
+                               const std::set<va_t> &ImportVeneers,
+                               const BinaryImage *Image) {
   std::set<va_t> InternalEntries;
   for (const MedFunc &Func : Funcs)
     if (!Func.Blocks.empty() && !ImportVeneers.count(Func.Entry))
@@ -215,7 +220,7 @@ void propagateInternalNoReturn(std::vector<MedFunc> &Funcs, Arch TheArch,
     Queued[FuncIndex] = false;
     const MedFunc &Func = Funcs[FuncIndex];
     if (ProvenEntries.count(Func.Entry) != 0 ||
-        !provesNoReturn(Func, TheArch, NoReturnEntries))
+        !provesNoReturn(Func, TheArch, NoReturnEntries, Image))
       continue;
 
     ProvenEntries.insert(Func.Entry);

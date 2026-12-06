@@ -374,9 +374,11 @@ inline constexpr size_t kJumpTableResolverSliceMaxFiniteSetSolverQueries = 512;
 inline constexpr size_t kResolverDefinitionCacheCapacity = 4096;
 
 // lib/ir/low/jumptable/ResolverExactDefinitions.h
-// Bound the query-local index to at most 2 MiB of position storage. Larger
-// prefixes keep the original metered scan; this never limits proof coverage.
-inline constexpr size_t kResolverExactDefinitionIndexMaxOps = 65536;
+// Bound the query-local index to 4 Mi positions. A position costs a few times
+// less than the copied LowOp prefix it indexes, so the bound only stops truly
+// enormous prefixes; those keep the original metered scan. Either way the
+// answers and the evidence charged are the same: this never limits coverage.
+inline constexpr size_t kResolverExactDefinitionIndexMaxOps = 4194304;
 
 // lib/ir/low/jumptable/ResolverMemoryDefinitionCache.h
 inline constexpr size_t kResolverMemoryDefinitionCacheCapacity = 1024;

@@ -82,6 +82,63 @@ bool hasCheckedX86CookieCheckSuccessPath(const BinaryImage &Img, va_t CheckVA) {
   return getCheckedX86CookieCheckSuccessPath(Img, CheckVA).has_value();
 }
 
+X86SecurityCookieChecks getX86SecurityCookieChecks(const BinaryImage &Img) {
+  X86SecurityCookieChecks Found;
+  if (Img.Arch != Arch::X86 || Img.Format != BinaryFormat::COFF ||
+      Img.Bits != Bitness::Bits32 || Img.Base > UINT32_MAX ||
+      !Img.DynInfo.SecurityCookieRVA ||
+      Img.DynInfo.SecurityCookieRVA > UINT32_MAX - Img.Base)
+    return Found;
+  const uint32_t Cookie = uint32_t(Img.Base + Img.DynInfo.SecurityCookieRVA);
+  // `cmp ecx, [__security_cookie]`, where each cookie check starts.
+  const uint8_t Compare[] = {0x3b,
+                             0x0d,
+                             uint8_t(Cookie),
+                             uint8_t(Cookie >> 8),
+                             uint8_t(Cookie >> 16),
+                             uint8_t(Cookie >> 24)};
+  for (const Segment &Seg : Img.Segments) {
+    if (!Seg.isExecutable() || Seg.Data.size() < sizeof(Compare))
+      continue;
+    const uint8_t *Begin = Seg.Data.data();
+    const uint8_t *End = Begin + Seg.Data.size();
+    for (const uint8_t *At =
+             std::search(Begin, End, std::begin(Compare), std::end(Compare));
+         At != End; At = std::search(At + 1, End, std::begin(Compare),
+                                     std::end(Compare))) {
+      const va_t Check = Seg.VA + (At - Begin);
+      const auto Path = getCheckedX86CookieCheckSuccessPath(Img, Check);
+      if (!Path)
+        continue;
+      // The failure code reports the failure through a `jmp` of its own.
+      int64_t Target = 0;
+      uint32_t Size = 0;
+      if (const uint8_t *Jump = Img.readVA(Path->FailureVA, 5);
+          Jump && Jump[0] == 0xe9) {
+        Size = 5;
+        Target = int64_t(Path->FailureVA) + Size + readLE<int32_t>(Jump + 1);
+      } else if (const uint8_t *Short = Img.readVA(Path->FailureVA, 2);
+                 Short && Short[0] == 0xeb) {
+        Size = 2;
+        Target = int64_t(Path->FailureVA) + Size + int8_t(Short[1]);
+      }
+      if (!Size || Target <= 0 || Target > UINT32_MAX ||
+          !Img.isCodeAddress(va_t(Target)) ||
+          Path->CodeRange.contains(va_t(Target)) ||
+          !readImmutablePE32CodeBytes(Img, Path->FailureVA, Size, {}) ||
+          !Img.hasExecutableCodeOwnerRange(Path->FailureVA, Size))
+        continue;
+      Found.Checks.push_back(Check);
+      Found.Failures.push_back(va_t(Target));
+    }
+  }
+  for (std::vector<va_t> *List : {&Found.Checks, &Found.Failures}) {
+    std::sort(List->begin(), List->end());
+    List->erase(std::unique(List->begin(), List->end()), List->end());
+  }
+  return Found;
+}
+
 namespace {
 std::optional<X86SEHPersonalityABI>
 getSEH3Personality(const BinaryImage &Img, va_t HandlerVA, bool Immutable) {

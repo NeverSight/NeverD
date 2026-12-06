@@ -754,6 +754,9 @@ bool MedLLVMEmitter::emitSideeffectIntrinsic(const MedOp &Op, Intrinsic IC,
                                intrinsicInstructionText(IC, 0), Constraints,
                                /*hasSideEffects=*/true),
           Values, "smccc");
+      // On return each fixed register contains a concrete machine value.
+      // Preserve that fact when LLVM merges results from SMC and HVC arms.
+      Call->addRetAttr(llvm::Attribute::NoUndef);
       for (unsigned Index = 0; Index < 4; ++Index)
         PendingIntrinsicOutputs[Index] =
             Builder.CreateExtractValue(Call, {Index}, "smccc.result");

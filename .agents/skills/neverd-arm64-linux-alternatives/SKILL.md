@@ -1,6 +1,6 @@
 ---
 name: neverd-arm64-linux-alternatives
-description: Diagnose lost arm64 Linux alternative paths, wrong kernel call signatures, or missing physical register state in NeverD HighC and LLVMC. Use for flat or EFI-stub Images, linked vmlinux, adjacent BTI entries, task switches and CPU suspend/resume.
+description: Diagnose lost arm64 Linux alternative paths, wrong kernel call signatures, or missing physical register state across calls and exception returns in NeverD HighC and LLVMC. Use for flat or EFI-stub Images and linked vmlinux.
 ---
 
 # arm64 Linux alternatives and cache routine returns
@@ -59,15 +59,34 @@ with a compiler-generated frame can hide these effects even when the stores
 look correct. Follow a Linux fork continuation through its indirect call
 using the actual x19 target and x20 argument, then check its terminal branch.
 Bind direct calls to verified kernel declarations before treating a trap on
-x0 or x1 as a physical live-in failure.
+x0 or x1 as a physical live-in failure. Android common 5.10 and upstream
+5.10 disagree on the second argument of `kvm_skip_instr32`. Check the
+named release banner and the actual reads at the destination.
+
+For a kernel exception exit, trace GPR loads, SP changes and system-register
+writes through the instruction that consumes them. A call before ERET may
+preserve a private link or use an existing exception frame. Check both the
+source definition and its callers for these effects. Authenticate
+`work_pending` by the conditional edge from `ret_to_user` and the rejoin at
+`finish_ret_to_user`. Check similarly named routines outside the path.
+Boot-mode initialization writes the caller's link to ELR and returns the
+mode in w0. Its caller's fallthrough must survive the LowIR and MedIR
+no-return proofs. [Linux exception entry](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/entry.S)
+
+For the Linux SMCCC wrappers, check the first four result registers and the
+post-call x6 used by the Qualcomm quirk path. A regenerated store of the
+incoming x6 can look correct when the test firmware leaves x6 untouched.
+Use an instruction-level comparison or a controlled stub that changes x6.
+[Linux SMCCC wrappers](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/smccc-call.S)
 
 Reassemble the physical source at O0 and O2. Check the original instruction
 words, writeback forms, replacement bytes and capability in `.altinstructions`.
 The physical body also needs patch records whose replacements change only
 system registers or data. Keep the continuation when a patch changes a
 terminal instruction to a fallthrough. Test a different entry address and
-a conventional stack save. For bodies with ADRP or external branches,
-check the ELF relocations to the original image page and code labels. A
+a conventional stack save. For bodies with ADR, ADRP, literal loads or
+external branches, check the ELF relocations to the original mapped addresses.
+The boot trampoline's literal pool begins after its tail transfer. A
 standalone link supplies those labels at the corresponding mapped destinations.
 [Linux context switch](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/entry.S) ·
 [Linux suspend and resume](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/sleep.S)

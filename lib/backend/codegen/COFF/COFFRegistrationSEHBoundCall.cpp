@@ -193,8 +193,14 @@ llvm::Expected<RegistrationSEHJumpContract> bindSEHBoundCalls(
               Call, RegistrationSEHJumpContract::Output{
                         Storage, Base + Receipt.Arguments.front().Offset,
                         Receipt.borrowedObjectBytes()});
+        // RaiseException reads its scalar words and has no argument array;
+        // only the exception dispatch it starts can write caller storage.
         if (Receipt.CalleeKind ==
                 RegistrationSEHBoundCall::Kind::HeapTermination ||
+            (Receipt.CalleeKind ==
+                 RegistrationSEHBoundCall::Kind::RaiseException &&
+             Receipt.Arguments.back().ArgumentKind ==
+                 RegistrationSEHBoundArgument::Kind::NullPointer) ||
             Receipt.CalleeKind ==
                 RegistrationSEHBoundCall::Kind::InterlockedCompareExchange ||
             Receipt.CalleeKind == RegistrationSEHBoundCall::Kind::Sleep ||

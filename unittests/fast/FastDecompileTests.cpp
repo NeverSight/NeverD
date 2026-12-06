@@ -195,6 +195,66 @@ TEST(FastDecompile, WritesStraightCodeAsAnExpression) {
       << Function;
 }
 
+TEST(FastDecompile, ReadsAFunctionWhoseLastJumpHoldsAnotherEntry) {
+  // ends: mov ecx, 0x4000; rex.W jmp [rip+X] through the slot of puts, as
+  // MSVC ends a function with a tail jump through the import table; the
+  // jump's last six bytes, jmp [rip+X] alone, are listed as a function.
+  // lea_over: lea rdx, [rip]; ret, with an entry in the lea, and
+  // test_over: test edi, edi; je (rel32) to the ret after it, with an entry
+  // in the je: control goes on past both of those starts.
+  constexpr va_t Text = 0x401000, Slot = 0x403000;
+  constexpr uint8_t Code[] = {
+      0xb9, 0x00, 0x40, 0x00, 0x00,             // 0x401000 mov ecx, 0x4000
+      0x48, 0xff, 0x25, 0xf4, 0x1f, 0x00, 0x00, // 0x401005 rex.W jmp [rip+X]
+      0xcc, 0xcc, 0xcc, 0xcc,                   // 0x40100c
+      0x48, 0x8d, 0x15, 0x00, 0x00, 0x00, 0x00, // 0x401010 lea rdx, [rip]
+      0xc3,                                     // 0x401017 ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // 0x401018
+      0x85, 0xff,                                     // 0x401020 test edi, edi
+      0x0f, 0x84, 0x00, 0x00, 0x00, 0x00,             // 0x401022 je 0x401028
+      0xc3,                                           // 0x401028 ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  static constexpr uint8_t Empty[8] = {};
+  fasttest::mapBytes(Image, ".got", Slot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Empty), std::end(Empty));
+  fasttest::bindImport(Image, "puts", Slot);
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "ends"},
+                                  {0x401006, "inner_jump"},
+                                  {0x401010, "lea_over"},
+                                  {0x401011, "inner_lea"},
+                                  {0x401020, "test_over"},
+                                  {0x401023, "inner_test"}});
+  // The jump leaves where it goes: the function it ends is read, and the
+  // entry inside it is the same jump.
+  EXPECT_EQ(Out.find("ends at 0x401000 is left out"), std::string::npos) << Out;
+  EXPECT_NE(fasttest::functionText(Out, "ends").find("puts("),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(fasttest::functionText(Out, "inner_jump").find("puts("),
+            std::string::npos)
+      << Out;
+  // Past the lea and the je control goes on, into the other functions.
+  EXPECT_NE(Out.find("lea_over at 0x401010 is left out: the instruction at "
+                     "0x401010 runs into the function at 0x401011"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("test_over at 0x401020 is left out: the instruction at "
+                     "0x401022 runs into the function at 0x401023"),
+            std::string::npos)
+      << Out;
+}
+
 TEST(FastDecompile, WritesALoopWithoutGotos) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "sum_list");

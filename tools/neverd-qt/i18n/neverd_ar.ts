@@ -4,12 +4,12 @@
 <context>
     <name>Actions</name>
     <message>
-        <source>Inspect instruction LowIR…</source>
-        <translation>فحص LowIR للتعليمة…</translation>
+        <source>Inspect instruction…</source>
+        <translation>فحص التعليمة…</translation>
     </message>
     <message>
-        <source>Show the selected instruction&apos;s LowIR operations</source>
-        <translation>عرض عمليات LowIR للتعليمة المحددة</translation>
+        <source>Explain the selected instruction and show its LowIR and MedIR operations</source>
+        <translation>يشرح التعليمة المحددة ويعرض عمليات LowIR وMedIR الخاصة بها</translation>
     </message>
     <message>
         <source>Model Security Scan...</source>
@@ -3940,6 +3940,10 @@ After:
         <translation>الملف %1: %2 %3، عدد الدوال: %4</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>الملف %1: %2، عدد الدوال: %3</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>أُعيد تحميل ملف الإدخال</translation>
     </message>
@@ -4300,6 +4304,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>أقرب ما تشبهه الشيفرة هو %1، لكن ليس بوضوح؛ اختر المعالج الذي تعمل عليه شيفرته</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>حالات تعليمات اختيارية لمداخل الدوال التي ينقصها وضع ARM أو Thumb.</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>أوضاع دوال ARM/Thumb</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>أدخل كل عنوان دالة بالنظام السداسي عشر مرة واحدة متبوعًا بـ :arm أو :thumb. افصل بين الإدخالات بفواصل.</translation>
     </message>
 </context>
 <context>
@@ -11982,22 +12002,54 @@ Your previous graph is still available.</source>
     </message>
 </context>
 <context>
-    <name>neverd::gui::InstructionIRDialog</name>
+    <name>neverd::gui::InstructionInspectorDialog</name>
     <message>
-        <source>Step</source>
-        <translation>الخطوة</translation>
+        <source>Instruction inspector</source>
+        <translation>فاحص التعليمة</translation>
+    </message>
+    <message>
+        <source>Explanation</source>
+        <translation>الشرح</translation>
+    </message>
+    <message>
+        <source>LowIR</source>
+        <translation>LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR</source>
+        <translation>MedIR</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>تتبّع التعليمة المحددة</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>نسخ</translation>
     </message>
     <message>
         <source>Copy JSON</source>
         <translation>نسخ JSON</translation>
     </message>
     <message>
-        <source>Instruction LowIR</source>
-        <translation>LowIR للتعليمة</translation>
+        <source>Instruction explanation</source>
+        <translation>شرح التعليمة</translation>
     </message>
     <message>
-        <source>Source address</source>
-        <translation>عنوان المصدر</translation>
+        <source>LowIR operations</source>
+        <translation>عمليات LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR operations</source>
+        <translation>عمليات MedIR</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>الخطوة</translation>
+    </message>
+    <message>
+        <source>LowIR step</source>
+        <translation>خطوة LowIR</translation>
     </message>
     <message>
         <source>Operation</source>
@@ -12012,20 +12064,60 @@ Your previous graph is still available.</source>
         <translation>المدخلات</translation>
     </message>
     <message>
-        <source>Operations</source>
-        <translation>العمليات</translation>
+        <source>Source address</source>
+        <translation>عنوان المصدر</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>الكتلة</translation>
     </message>
     <message>
         <source>Select an instruction in the disassembly.</source>
         <translation>اختر تعليمة من عرض التفكيك.</translation>
     </message>
     <message>
-        <source>Loading instruction LowIR…</source>
-        <translation>جارٍ تحميل LowIR للتعليمة…</translation>
+        <source>Loading…</source>
+        <translation>جارٍ التحميل…</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>لا يوفّر هذا المحرك مرجع التعليمات.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>تعذّر تحميل مرجع التعليمات: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>أعاد المحرك ردًّا غير صالح من مرجع التعليمات.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>لا يحتوي مرجع التعليمات على مدخل لهذه التعليمة.</translation>
     </message>
     <message>
         <source>The engine returned an invalid instruction report.</source>
         <translation>أعاد المحرك تقرير تعليمة غير صالح.</translation>
+    </message>
+    <message>
+        <source>This instruction is not in a function, so it has no LowIR or MedIR.</source>
+        <translation>هذه التعليمة ليست ضمن دالة، لذا لا تملك LowIR ولا MedIR.</translation>
+    </message>
+    <message>
+        <source>LowIR and MedIR are not available for this kind of program.</source>
+        <translation>LowIR وMedIR غير متاحين لهذا النوع من البرامج.</translation>
+    </message>
+    <message>
+        <source>This engine does not link IR operations to instructions.</source>
+        <translation>لا يربط هذا المحرك عمليات IR بالتعليمات.</translation>
+    </message>
+    <message>
+        <source>No MedIR operation is linked to this instruction; optimization may have removed it.</source>
+        <translation>لا توجد عملية MedIR مرتبطة بهذه التعليمة؛ ربما أزالها التحسين.</translation>
+    </message>
+    <message>
+        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>يحتوي MedIR لهذه الدالة على %1 سطرًا، أكثر مما يُقرأ هنا. افتحه عبر «توليد MedIR».</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -12050,45 +12142,6 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>لا توجد عمليات LowIR</translation>
-    </message>
-</context>
-<context>
-    <name>neverd::gui::InstructionHelpDialog</name>
-    <message>
-        <source>Instruction reference</source>
-        <translation>مرجع التعليمات</translation>
-    </message>
-    <message>
-        <source>Follow the selected instruction</source>
-        <translation>تتبّع التعليمة المحددة</translation>
-    </message>
-    <message>
-        <source>Copy</source>
-        <translation>نسخ</translation>
-    </message>
-    <message>
-        <source>Instruction explanation</source>
-        <translation>شرح التعليمة</translation>
-    </message>
-    <message>
-        <source>Select an instruction in the disassembly.</source>
-        <translation>اختر تعليمة من عرض التفكيك.</translation>
-    </message>
-    <message>
-        <source>This engine does not provide the instruction reference.</source>
-        <translation>لا يوفّر هذا المحرك مرجع التعليمات.</translation>
-    </message>
-    <message>
-        <source>Could not load the instruction reference: %1</source>
-        <translation>تعذّر تحميل مرجع التعليمات: %1</translation>
-    </message>
-    <message>
-        <source>The engine returned an invalid instruction reference reply.</source>
-        <translation>أعاد المحرك ردًّا غير صالح من مرجع التعليمات.</translation>
-    </message>
-    <message>
-        <source>The instruction reference has no entry for this instruction.</source>
-        <translation>لا يحتوي مرجع التعليمات على مدخل لهذه التعليمة.</translation>
     </message>
 </context>
 </TS>

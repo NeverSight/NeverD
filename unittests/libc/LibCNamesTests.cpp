@@ -1253,6 +1253,27 @@ TEST(IsNoReturnTarget, ResolvesImportVeneerAndStaticSymbol) {
   EXPECT_FALSE(isNoReturnTarget(Img, InvalidVA));
 }
 
+TEST(IsNoReturnTarget, ACookieCheckReportsAMismatchThroughNoReturn) {
+  // A static CRT's `__report_gsfailure` often has no name; the loader finds
+  // it as what the image's checked `__security_check_cookie` jumps to on a
+  // mismatch.  Both the live lookup and the index read it as no-return.
+  constexpr va_t FailureVA = 0x1040;
+  BinaryImage Img;
+  Segment Text;
+  Text.VA = 0x1000;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  Img.Segments.push_back(std::move(Text));
+  Img.DynInfo.SecurityFailureVAs = {FailureVA};
+
+  EXPECT_TRUE(isNoReturnTarget(Img, FailureVA));
+  EXPECT_FALSE(isNoReturnTarget(Img, FailureVA + 0x10));
+  const NoReturnTargetIndex Index(Img);
+  EXPECT_TRUE(Index.contains(Img, FailureVA));
+  EXPECT_FALSE(Index.contains(Img, FailureVA + 0x10));
+}
+
 TEST(IsNoReturnTarget, IndexPreservesFirstNamesAndImportPrecedence) {
   BinaryImage Img;
   Segment Text;

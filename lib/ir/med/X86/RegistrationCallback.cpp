@@ -39,6 +39,31 @@ bool hasCallbackContract(const MedFunc &Func) {
   return cxxRegistrationFrameCoordinate(Func).has_value();
 }
 
+/// The decompile view of a direct MSVC C++ frame, which has none of the
+/// native proofs: its catch entries are runtime roots there too
+/// (RegistrationRoots::isCxxCatchEntry), and the continuations its catches
+/// return are read from their code (AnalysisCxxContinuations).
+bool hasAnalysisCallbackView(const MedFunc &Func) {
+  if (!Func.AnalysisOnly || !Func.ExceptionMetadata ||
+      !Func.RegistrationStates || Func.SkippedSSA)
+    return false;
+  const auto &EH = *Func.ExceptionMetadata;
+  return Func.Entry == EH.CodeRange.Begin &&
+         EH.ParseStatus == ExceptionParseStatus::Complete && EH.Registration &&
+         EH.Encoding == ExceptionEncoding::X86CxxFuncInfo && EH.Cxx &&
+         EH.Cxx->TryBlocks.size() <= limits::kMaxRegistrationEHRecords &&
+         EH.Cxx->hasValidStateGraph() &&
+         (EH.Personality == ExceptionPersonality::CxxFrameHandler3 ||
+          EH.Personality == ExceptionPersonality::CxxFrameHandlerX86) &&
+         !EH.Registration->RealignedFrame &&
+         EH.Registration->RegistrationOffset == -12 &&
+         EH.Registration->TryLevelOffset == -4 &&
+         EH.Registration->cxxRuntimeFrameOffset() == 0 &&
+         Func.Blocks.size() <= limits::kMaxRegistrationEHRecords &&
+         Func.RegistrationStates->AnalysisCxxContinuations.size() <=
+             limits::kMaxRegistrationEHRecords;
+}
+
 std::optional<std::pair<uint32_t, uint32_t>>
 catchIdentity(const CxxExceptionInfo &Cxx, va_t Entry) {
   std::optional<std::pair<uint32_t, uint32_t>> Result;
@@ -63,7 +88,8 @@ registrationCallbackStackCoordinate(const MedFunc &Func, const MedOp &Op) {
   const bool Restored =
       Op.RegistrationRoot ==
       MedOp::RegistrationRootKind::RestoredCallbackStackPointer;
-  if (!hasCallbackContract(Func) ||
+  const bool Analysis = !hasCallbackContract(Func);
+  if ((Analysis && !hasAnalysisCallbackView(Func)) ||
       (!Restored && Op.RegistrationRoot !=
                         MedOp::RegistrationRootKind::CallbackStackPointer) ||
       !hasValidRegistrationRootShape(Op) || Op.Dead || Op.Output.Id < 0 ||
@@ -71,7 +97,9 @@ registrationCallbackStackCoordinate(const MedFunc &Func, const MedOp &Op) {
     return std::nullopt;
   va_t Entry = Restored ? InvalidVA : Op.Addr;
   if (Restored)
-    for (const auto &Resume : Func.RegistrationStates->CxxContinuations)
+    for (const auto &Resume :
+         Analysis ? Func.RegistrationStates->AnalysisCxxContinuations
+                  : Func.RegistrationStates->CxxContinuations)
       if (Resume.TargetVA == Op.Addr) {
         if (!Resume.SavedCallbackVA ||
             Resume.SavedStackOffset != Op.RegistrationStackOffset ||
@@ -90,9 +118,11 @@ registrationCallbackStackCoordinate(const MedFunc &Func, const MedOp &Op) {
       if (Other.Output.Id != Op.Output.Id ||
           Other.Output.SSAVer != Op.Output.SSAVer)
         continue;
+      // The decompile view links no exceptional edge to a catch entry.
       if (&Other != &Op || Found || Block.StartAddr != Op.Addr ||
           !Block.Preds.empty() ||
-          (!Restored &&
+          (!Restored && Analysis && !Block.ExceptionalPreds.empty()) ||
+          (!Restored && !Analysis &&
            (Block.ExceptionalPreds.empty() ||
             !llvm::all_of(Block.ExceptionalPreds, [&](const auto &Edge) {
               return Edge.Kind == ExceptionalEdgeKind::CxxCatch &&
@@ -116,6 +146,25 @@ registrationCallbackStackCoordinate(const MedFunc &Func, const MedOp &Op) {
 
 bool isRegistrationCallbackStackRoot(const MedFunc &Func, const MedOp &Op) {
   return registrationCallbackStackCoordinate(Func, Op).has_value();
+}
+
+bool hasRegistrationCallbackEntry(const MedFunc &Func, va_t Entry) {
+  size_t Work = 0;
+  for (const auto &Block : Func.Blocks) {
+    if (Block.StartAddr != Entry)
+      continue;
+    for (const auto &Op : Block.Ops) {
+      if (++Work > limits::kMaxRegistrationEHStateWork)
+        return false;
+      if (Op.RegistrationRoot ==
+              MedOp::RegistrationRootKind::CallbackStackPointer &&
+          Op.Addr == Entry) {
+        const auto Stack = registrationCallbackStackCoordinate(Func, Op);
+        return Stack && Stack->Entry == Entry && Stack->Offset == 0;
+      }
+    }
+  }
+  return false;
 }
 
 std::optional<RegistrationCallbackRegion>

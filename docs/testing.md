@@ -9033,6 +9033,9 @@ After changing viewport demand, run the GUI controller's
 
 ## Source dialects and DWARF ingestion
 
+`IsNoReturnTarget.ACookieCheckReportsAMismatchThroughNoReturn` checks that the
+live lookup and the index both read the target of a checked cookie check's
+failure jump, which the loader records, as no-return.
 `IsNoReturnTarget.*` checks cached/live lookup parity for exact IAT precedence,
 invalid veneer ownership, continuation/data boundaries, alignment, tagged
 Thumb addresses, unregistered x86 veneers and section-symbol aliases.
@@ -13478,6 +13481,12 @@ query, and that repeated expanded queries preserve results and work charges.
 `PipelineOutcome.ParallelCalleeFrontiersPreserveEveryRegisterSummary` compares
 serial and parallel summaries across two 40-function callee frontiers.
 
+`ResolverPrefixCache.*` in the same target revalidates a cached prefix after
+inserted, rewritten, resized and erased instructions, shorter and longer
+queries and another function's prefix. Every operation, answer, remaining
+budget and completeness must match a fresh copy and the linear scan, and the
+copy's growth charges must replay the original growing vector.
+
 `ResolverLaneViews.*` in the same target checks query-local register metadata
 caching across widths, high-byte registers, architectures, temporary values
 and deliberate cache collisions. Shuffled architectural views must retain
@@ -13489,6 +13498,10 @@ partial address clobbers and exhausted shared evidence. Both C routes, including
 optimized and unoptimized LLVMC, execute every byte selector and four table-select
 inputs at O0/O2 with undefined-behavior traps against the fixture formula.
 The existing deep selector-copy refusals remain covered independently.
+`TwoTableSelectorClaimsOnlyItsOwnLoad` follows a two-table dispatch with an
+ordinary switch in one function. With the table LOAD as the jump's memory
+operand the later switch keeps its own cases; with a register carrying the
+LOAD the claim stays and the later switch stays unresolved.
 
 `ResolverCountLane.*` checks that scalar POPCOUNT/LZCOUNT results and their
 zero-extended low bytes identify the same value on x86, x64 and AArch64 LowIR.
@@ -17700,7 +17713,10 @@ and insufficient storage, nested scopes, separate images at the same address,
 and changed bytes after scope retirement. `RawGraphsExcludeExceptionProofState`
 keeps EH metadata, states and exceptional edges outside this store.
 `SharedRawGraphsKeepWorkerBudgetsSeparate` shares a graph store across two
-workers with different proof allowances. Run the callee-stack, x87 call-graph,
+workers with different proof allowances. `LeafQueriesShareRawGraphs` checks
+that leaf ABI and stack queries share that store in either order with fresh
+answers and work, and that a kept graph answers a leaf query.
+Run the callee-stack, x87 call-graph,
 jump-table and registration-state owners when
 changing raw graph retention; whole-image timing and IR identity are separate
 integration checks.
@@ -23404,10 +23420,25 @@ same value as its EH guard after them.
 same `sub_4011B0` with no `return` of an address: its outer catch stores -200,
 puts back the saved stack pointer, destroys the object at `var_m18` and returns
 the -200; its inner catch's sum comes back through the outer catch; its
-catch-all's -300 is returned. The /GS build, whose prologue reserves the slot
+catch-all's -300 is returned. Nothing in it is unknown: the outer catch saves
+its own stack pointer, `__neverd_x86_callback_esp(0x4011b0u, 0x401248u)`, at
+[ebp-0x10], and the inner catch's return puts that value back. The /GS build,
+whose prologue reserves the slot
 with `push ecx`, returns no address either, and the /GS /O2 build's outer catch,
 whose return block is `mov eax, 0x401241; ret` alone, destroys the object and
 returns -200.
+`HighCPointerAddresses.AnX86UnwindActionReadsItsParentsFrame` prints the vs2019
+/O0 `cxx_eh_probe` unwind action `sub_402870` destroying the object at its
+parent's [ebp-0x14] through `__neverd_x86_callback_ebp(0x4011b0u, 0x402870u)`,
+with the intrinsic declared and nothing unknown.
+`HighCPointerAddresses.AnX86FrameWithNoTryKeepsItsGuardAtTheSavedSlot` prints
+vs2026 /GS /O0 xcpt4's action `sub_408440` reading its parent `sub_406D30`'s
+frame: that frame has no try block and keeps its buffer's guard at [ebp-0x10].
+`HighCPointerAddresses.AnX86CookieCheckKeepsWhatItsCallerReturns` prints the
+vs2019 and vs2026 /GS `cxx_eh_probe` `sub_4013F0` returning the sum its catch
+stored at [ebp-0x60] past the cookie check its continuation makes, and the
+vs2019 check `sub_4015E1`, whose CRT names neither it nor its failure target, as
+`void` with no `return` of that target's result.
 `HighCPointerAddresses.APlatformRegisterAddressesNoFrameSlot` reads
 `[x18 + 8]` in a function with a frame through `__getReg(18)`, with no
 `var_8`. `ARMSEHCallbackFrame.*` prints the handler

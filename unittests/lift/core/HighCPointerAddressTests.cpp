@@ -26516,7 +26516,8 @@ TEST(HighCPointerAddresses, EmptyIfCallReturnDoesNotLeaveUninitOrUnknownArgs) {
   // have to return their own defined value, and only one path calls out.
   compileAndRunCallOrdering(Source + R"(
 static int calls, bad, result;
-int64_t CxxFrameHandler3(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
+/* The frame handler takes the dispatcher's four integer arguments. */
+int64_t CxxFrameHandler3(int64_t a, int64_t b, int64_t c, int64_t d) {
     ++calls;
     if (a != 13 || b != 17 || c != 19 || d != 23) bad = 1;
     return result;
@@ -39120,6 +39121,16 @@ TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
   EXPECT_TRUE(InOrder(F, {"L_4012F3:", "stack_storage.var_m34 = 0xFFFFFED4;",
                           "= stack_storage.var_m34;"}))
       << F;
+  // A catch's own stack pointer is the runtime's for that invocation: the
+  // outer catch saves it at [ebp-0x10], and the runtime puts it back there
+  // when the inner catch resumes the outer one.  Nothing is left unknown.
+  EXPECT_EQ(F.find("__builtin_trap"), std::string::npos) << F;
+  EXPECT_TRUE(InOrder(
+      F, {"L_401248:", "= __neverd_x86_callback_esp(0x4011b0u, 0x401248u);",
+          "L_40126F:",
+          "stack_storage.var_m14 = "
+          "__neverd_x86_callback_esp(0x4011b0u, 0x401248u);"}))
+      << F;
   // The /GS build reserves the saved stack pointer's slot with `push ecx`
   // before its prologue saves the stack pointer there.
   const std::string Guarded =
@@ -39140,6 +39151,131 @@ TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
                       {"L_4011F3:", "_CxxThrowException(",
                        "&stack_storage.var_m18", "return -200;", "L_401204:"}))
       << Optimized;
+}
+
+TEST(HighCPointerAddresses, AnX86UnwindActionReadsItsParentsFrame) {
+  // An MSVC x86 C++ frame's unwind actions lie outside it, each a function of
+  // its own (`lea ecx, [ebp-0x14]; jmp dtor`) that the runtime calls with
+  // the frame's EBP.  Printed alone, its EBP read as an incoming register
+  // with no definition.  The frame's unwind map names it, so it reads the
+  // runtime's frame pointer of that parent.
+  const auto FunctionAt = [](const std::string &Unit, const char *Entry) {
+    const size_t Start = Unit.find(Entry);
+    return Start == std::string::npos
+               ? std::string()
+               : Unit.substr(Start,
+                             Unit.find("/* neverd.entry:", Start + 1) - Start);
+  };
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
+                          "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
+  if (Unit.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  const std::string Action = FunctionAt(Unit, "/* neverd.entry: 0x402870 */");
+  ASSERT_FALSE(Action.empty());
+  EXPECT_NE(
+      Action.find(
+          "sub_401020(__neverd_x86_callback_ebp(0x4011b0u, 0x402870u) - 0x14)"),
+      std::string::npos)
+      << Action;
+  EXPECT_EQ(Action.find("__builtin_trap"), std::string::npos) << Action;
+  EXPECT_NE(Unit.find("extern uint32_t __neverd_x86_callback_ebp("),
+            std::string::npos);
+}
+
+TEST(HighCPointerAddresses, AnX86FrameWithNoTryKeepsItsGuardAtTheSavedSlot) {
+  // vs2026's /GS frame of xcpt4's `sub_406D30` has no try block, so it keeps
+  // no saved stack pointer and stores its buffer's guard at [ebp-0x10].  Its
+  // layout proof takes that, so its unwind actions read its frame.
+  const auto FunctionAt = [](const std::string &Unit, const char *Entry) {
+    const size_t Start = Unit.find(Entry);
+    return Start == std::string::npos
+               ? std::string()
+               : Unit.substr(Start,
+                             Unit.find("/* neverd.entry:", Start + 1) - Start);
+  };
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/vs2026/x86/native/gs/o0/windows-seh-tests/"
+                          "xcpt4-msvc-x86-native-gs-o0.exe");
+  if (Unit.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  const std::string Guarded = FunctionAt(Unit, "/* neverd.entry: 0x408440 */");
+  ASSERT_FALSE(Guarded.empty());
+  EXPECT_NE(Guarded.find("__neverd_x86_callback_ebp(0x406d30u, 0x408440u) - "
+                         "0x60"),
+            std::string::npos)
+      << Guarded;
+}
+
+TEST(HighCPointerAddresses, AnX86CookieCheckKeepsWhatItsCallerReturns) {
+  // MSVC's x86 `__security_check_cookie` compares ECX with the image's
+  // cookie and returns touching no register but the flags; on a mismatch it
+  // jumps to `__report_gsfailure`, which never returns.  The vs2019 static
+  // CRT names neither, so the check read as returning whatever that jump's
+  // target returned (`return sub_4018FE();`), and a function that loads its
+  // result before checking its cookie returned the check's.  Found from the
+  // load configuration's cookie and the check's own bytes, the check returns
+  // nothing, its failure path ends, and the caller keeps EAX across it.
+  const auto FunctionAt = [](const std::string &Unit, const char *Entry) {
+    const size_t Start = Unit.find(Entry);
+    return Start == std::string::npos
+               ? std::string()
+               : Unit.substr(Start,
+                             Unit.find("/* neverd.entry:", Start + 1) - Start);
+  };
+  const auto InOrder = [](const std::string &F,
+                          std::initializer_list<const char *> Texts) {
+    size_t At = 0;
+    for (const char *Text : Texts) {
+      At = F.find(Text, At);
+      if (At == std::string::npos)
+        return false;
+      At += std::char_traits<char>::length(Text);
+    }
+    return true;
+  };
+  for (const auto &[Probe, Check] :
+       {std::pair{"msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                  "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
+                  "sub_4015E1("},
+        std::pair{"msvc/vs2026/x86/native/gs/o0/abi-probe/"
+                  "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
+                  "sub_4015F0("}}) {
+    SCOPED_TRACE(Probe);
+    const std::string Unit = windowsEHCorpusUnit(Probe);
+    if (Unit.empty())
+      GTEST_SKIP() << "windows-eh corpus is not available";
+    // `sub_4013F0` returns the sum its catch stored at [ebp-0x60] after its
+    // continuation checks the frame's cookie.
+    const std::string F = FunctionAt(Unit, "/* neverd.entry: 0x4013F0 */");
+    ASSERT_FALSE(F.empty());
+    EXPECT_EQ(F.find(std::string("return ") + Check), std::string::npos) << F;
+    EXPECT_EQ(F.find("no recovered semantics at 0x4014C"), std::string::npos)
+        << F;
+    EXPECT_TRUE(InOrder(F, {"= stack_storage.var_m64;", Check, "return "}))
+        << F;
+  }
+  const std::string Check =
+      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe"),
+                 "/* neverd.entry: 0x4015E1 */");
+  ASSERT_FALSE(Check.empty());
+  EXPECT_NE(Check.find("void sub_4015E1(int32_t arg0) {"), std::string::npos)
+      << Check;
+  EXPECT_EQ(Check.find("return sub_4018FE"), std::string::npos) << Check;
+  // Its tail call into the failure target ends its path: no `return` follows.
+  EXPECT_NE(Check.find("    sub_4018FE();\n}"), std::string::npos) << Check;
+  // The frame's handler thunk checks both cookies and hands the dispatcher's
+  // four arguments on to `__CxxFrameHandler3`, not the registers the checks
+  // keep.
+  const std::string Thunk =
+      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe"),
+                 "/* neverd.entry: 0x4028FC */");
+  ASSERT_FALSE(Thunk.empty());
+  EXPECT_NE(Thunk.find("__CxxFrameHandler3(arg0, (uintptr_t)arg1, arg2, arg3)"),
+            std::string::npos)
+      << Thunk;
 }
 
 TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {

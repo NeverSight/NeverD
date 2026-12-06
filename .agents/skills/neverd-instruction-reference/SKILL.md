@@ -5,12 +5,12 @@ description: >
   database in resources/isa that explains what a machine instruction does in
   the 11 interface languages, with machine-verified worked examples, and its
   front ends (`neverd isa`, the C API `neverd_instruction_help_json`, the
-  worker `instruction_help` operation, the workbench "Explain instruction..."
-  dialog). Use when adding or fixing an instruction entry, example,
+  worker `instruction_help` operation, the workbench instruction inspector's
+  Explanation page). Use when adding or fixing an instruction entry, example,
   translation or language; when `neverd isa` answers `no_entry`, a wrong
   explanation or the wrong language; when `scripts/isa_help.py check` or `run`
   fails; or when changing the reply, the mnemonic spellings the engine reads,
-  or the dialog.
+  or the inspector.
 ---
 
 # NeverD instruction reference
@@ -39,7 +39,7 @@ this skill is how to change it without breaking what keeps it honest.
 4. **Fix at the owning layer.** A wrong explanation is fixed in
    `resources/isa/<family>.json`. A spelling the listing prints and the engine
    does not read is fixed in the family's reading rules in `InstructionHelp.cpp`
-   (or by an alias entry), never in the CLI or the dialog.
+   (or by an alias entry), never in the CLI or the inspector.
 5. **Look up what the listing prints.** The workbench hands Capstone's mnemonic
    text to the engine. Check `neverd isa --arch=<arch> <text>` with the
    spelling a listing shows (`jz`, `retn`, `b.eq`, `ldaddalb`, `rep movsb`),
@@ -58,7 +58,7 @@ this skill is how to change it without breaking what keeps it honest.
 | C API | [NeverDCAPIInstructionHelp.h](../../../include/neverd/sdk/NeverDCAPIInstructionHelp.h), [NeverDCAPIInstructionHelp.cpp](../../../lib/sdk/capi/NeverDCAPIInstructionHelp.cpp) |
 | CLI | [NeverDCmdIsa.cpp](../../../tools/neverd/cmd/NeverDCmdIsa.cpp) |
 | Worker operation | `instruction_help` in [tools/neverd-worker](../../../tools/neverd-worker/PROTOCOL.md); the workbench side routes it in `QueryService.cpp` |
-| Workbench | `InstructionHelpDialog.*` and `InstructionHelpText.*` (reply to text) in [tools/neverd-qt/app](../../../tools/neverd-qt/app); action `HelpInstruction` in `Actions.def` and `Menus.def`; `currentInstruction()` of the listing, graph and disassembly views |
+| Workbench | the Explanation page of `InstructionInspectorDialog.*` (which also shows the instruction's LowIR and MedIR) and `InstructionHelpText.*` (reply to text) in [tools/neverd-qt/app](../../../tools/neverd-qt/app); actions `ViewInstructionIR` ("Inspect instruction…", Shift+V, the context menu) and `HelpInstruction` ("Explain instruction…", Help menu, opens the Explanation page) in `Actions.def` and `Menus.def`; `currentInstruction()` of the listing, graph and disassembly views |
 | Validator and example runners | [scripts/isa_help.py](../../../scripts/isa_help.py), tested by [test_isa_help.py](../../../scripts/tests/test_isa_help.py) |
 | Capability ledger | entry `analysis.instruction-reference` in [docs/capabilities.json](../../../docs/capabilities.json), mirrored by the expected statuses and surfaces in [test_check_capabilities.py](../../../scripts/tests/test_check_capabilities.py) |
 | Python SDK | the two `_declare` entries in [abi.py](../../../pluginsdk/python/neverd_plugin/abi.py); `session.raw` reaches them, there is no wrapper method yet |
@@ -120,7 +120,7 @@ this skill is how to change it without breaking what keeps it honest.
 ## Change the reply or a front end
 
 The reply has `schema_version` 1. A change of its shape touches the engine, the
-C API header comments, `PROTOCOL.md`, the CLI's text output, the dialog's
+C API header comments, `PROTOCOL.md`, the CLI's text output, the inspector's
 `InstructionHelpText.cpp` and the tests of each; keep old fields unless every
 reader changes in the same commit. A new workbench string needs its translation
 in each of the 11 `tools/neverd-qt/i18n/neverd_*.ts` files, checked by

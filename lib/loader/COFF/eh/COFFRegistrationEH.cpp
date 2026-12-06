@@ -206,13 +206,17 @@ std::optional<size_t> directCxxCookiePublication(const BinaryImage &Img,
            ((P[At + 5] == 0x31 && P[At + 6] == 0xe8) ||
             (P[At + 5] == 0x33 && P[At + 6] == 0xc5));
   };
-  // A buffer's guard, `mov [ebp+disp8], eax`, below the saved stack
-  // pointer's slot and inside the allocation.
+  // A buffer's guard, `mov [ebp+disp8], eax`, inside the allocation and
+  // below the saved stack pointer's slot at [ebp-0x10]. A frame whose
+  // FuncInfo has no try block catches nothing, keeps no such slot, and
+  // may keep its guard there.
   std::optional<size_t> CookieRead;
   if (GuardValue(Cursor) && Cursor + 10 <= Size && P[Cursor + 7] == 0x89 &&
       P[Cursor + 8] == 0x45) {
     const int64_t Slot = int8_t(P[Cursor + 9]);
-    if (Slot >= -0x10 || Slot % 4 != 0 || Slot < -(12 + Allocation))
+    const uint8_t *Tries = Img.readVA(Site.Identity.CxxFuncInfoVA + 12, 4);
+    const int64_t Highest = Tries && !readLE<uint32_t>(Tries) ? -0x10 : -0x14;
+    if (Slot > Highest || Slot % 4 != 0 || Slot < -(12 + Allocation))
       return std::nullopt;
     CookieRead = Cursor;
     Cursor += 10;

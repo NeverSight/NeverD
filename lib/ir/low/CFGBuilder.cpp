@@ -1247,6 +1247,11 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
   OwnInteriorTailReturns.clear();
   RegistrationCallees.reset();
   X87CallEffects.reset();
+  // A giant function's prefix copy is not kept past its build.
+  struct PrefixRelease {
+    std::shared_ptr<detail::ResolverPrefixCache> &Prefix;
+    ~PrefixRelease() { Prefix.reset(); }
+  } ReleasePrefix{TwoTablePrefix};
   // A `bsr` the code reaches only with a nonzero source writes its result:
   // the kept destination is no read of it.  Every body a build gives is
   // folded so (foldGuardedZeroSelects), the published functions' and those

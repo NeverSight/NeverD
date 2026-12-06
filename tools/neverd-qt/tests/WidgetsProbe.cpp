@@ -14,6 +14,7 @@
 #include "DisassemblyView.h"
 #include "GraphView.h"
 #include "HexView.h"
+#include "InstructionInspectorDialog.h"
 #include "JumpDialog.h"
 #include "Language.h"
 #include "ListingView.h"
@@ -36,10 +37,13 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QSettings>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <algorithm>
 #include <functional>
 #include <kddockwidgets/LayoutSaver.h>
@@ -238,7 +242,7 @@ private:
     // The visual probe captures the optional instruction inspector with a
     // matching engine. Normal navigation also runs against older engines.
     if (realEngine() && !captureDirectory_.isEmpty())
-      addInstructionIRStages();
+      addInstructionInspectorStages();
     // Esc returns to the previous position.
     stages_.push_back(focusDisassembly("back-focus"));
     stages_.push_back(
@@ -419,47 +423,88 @@ private:
     window_.close();
   }
 
-  void addInstructionIRStages() {
-    stages_.push_back(focusDisassembly("instruction-ir-focus"));
+  void addInstructionInspectorStages() {
+    using Page = InstructionInspectorDialog::Page;
+    // The tab the inspector shows, by its place among its pages.
+    const auto showPage = [this](Page page) {
+      if (auto *tabs =
+              inspector_ ? inspector_->findChild<QTabWidget *>() : nullptr)
+        tabs->setCurrentIndex(static_cast<int>(page));
+    };
+    stages_.push_back(focusDisassembly("instruction-inspector-focus"));
     stages_.push_back(
-        {"instruction-ir",
+        {"instruction-inspector",
          [this] {
            auto *inspect = action(ActionId::ViewInstructionIR);
            if (inspect->icon().pixmap(16).isNull() ||
                !inspect->isIconVisibleInMenu()) {
-             fail(QStringLiteral("Instruction LowIR has no visible menu icon"));
+             fail(QStringLiteral(
+                 "Inspect instruction has no visible menu icon"));
              return;
            }
+           QSettings().remove(QStringLiteral("inspector/page"));
            press(Qt::Key_V, Qt::ShiftModifier);
-           inspector_ =
-               disassembly()->findChild<QDialog *>("instructionIRDialog");
+           inspector_ = disassembly()->findChild<QDialog *>(
+               "instructionInspectorDialog");
+         },
+         [this] {
+           // The explanation is on show once the reference has answered.
+           auto *copy = inspector_ ? inspector_->findChild<QPushButton *>(
+                                         "copyInstructionInspector")
+                                   : nullptr;
+           return copy && copy->isEnabled() && inspector_->isVisible() &&
+                  capture("instruction-explanation", inspector_);
+         }});
+    stages_.push_back(
+        {"instruction-inspector-lowir", [showPage] { showPage(Page::LowIR); },
+         [this] {
+           auto *copy =
+               inspector_
+                   ? inspector_->findChild<QPushButton *>("copyInstructionIR")
+                   : nullptr;
+           return copy && copy->isEnabled() &&
+                  capture("instruction-lowir", inspector_);
+         }});
+    stages_.push_back(
+        {"instruction-inspector-medir", [showPage] { showPage(Page::MedIR); },
+         [this] {
+           // The page has rows, or says why it has none, once it is read.
+           auto *med =
+               inspector_
+                   ? inspector_->findChild<QTreeWidget *>("instructionMedIR")
+                   : nullptr;
+           return med && med->topLevelItemCount() > 0 &&
+                  !med->topLevelItem(0)->text(0).startsWith(
+                      QStringLiteral("Loading")) &&
+                  capture("instruction-medir", inspector_);
+         }});
+    stages_.push_back(
+        {"instruction-inspector-language",
+         [showPage] {
+           showPage(Page::LowIR);
+           applyLanguage(QStringLiteral("zh-CN"));
          },
          [this] {
            auto *copy =
                inspector_
                    ? inspector_->findChild<QPushButton *>("copyInstructionIR")
                    : nullptr;
-           return copy && copy->isEnabled() && inspector_->isVisible() &&
-                  capture("instruction-lowir", inspector_);
-         }});
-    stages_.push_back(
-        {"instruction-ir-language",
-         [] { applyLanguage(QStringLiteral("zh-CN")); },
-         [this] {
-           auto *copy =
-               inspector_
-                   ? inspector_->findChild<QPushButton *>("copyInstructionIR")
-                   : nullptr;
-           return copy && copy->text() == QStringLiteral("复制 JSON") &&
-                  capture("instruction-lowir-zh", inspector_);
+           auto *tabs =
+               inspector_ ? inspector_->findChild<QTabWidget *>() : nullptr;
+           return copy && tabs && copy->text() == QStringLiteral("复制 JSON") &&
+                  tabs->tabText(static_cast<int>(Page::Explanation)) ==
+                      QStringLiteral("说明") &&
+                  capture("instruction-inspector-zh", inspector_);
          }});
     const auto theme = Theme::instance().choice();
+    stages_.push_back({"instruction-inspector-light",
+                       [] { Theme::instance().setMode(Theme::Mode::Light); },
+                       [this] {
+                         return capture("instruction-inspector-light",
+                                        inspector_);
+                       }});
     stages_.push_back(
-        {"instruction-ir-light",
-         [] { Theme::instance().setMode(Theme::Mode::Light); },
-         [this] { return capture("instruction-lowir-light", inspector_); }});
-    stages_.push_back(
-        {"instruction-ir-close",
+        {"instruction-inspector-close",
          [this, theme] {
            inspector_->close();
            Theme::instance().setChoice(theme);

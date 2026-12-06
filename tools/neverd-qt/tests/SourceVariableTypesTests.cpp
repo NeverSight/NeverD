@@ -41,6 +41,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBrowser>
 #include <QTimer>
 #include <QTreeWidget>
 
@@ -155,11 +156,14 @@ private slots:
                        Settings.path());
     configureDocking();
   }
-  void instructionIRFollowsTheDisassemblySelection() {
+  void instructionInspectorFollowsTheDisassemblySelection() {
     QTemporaryDir Directory;
     const auto Path = createdFunctionFixture(
         Directory, QByteArray::fromHex("b82a00000083c007b803000000c3"));
     QVERIFY(!Path.isEmpty());
+    // An inspector opens on the page the user left the last one on, and on
+    // the explanation where there was none.
+    QSettings().remove(QStringLiteral("inspector/page"));
     Session Session(QString::fromLocal8Bit(TEST_REAL_WORKER));
     McpConnectionManager Mcp;
     GuiSessionBroker Broker;
@@ -169,9 +173,12 @@ private slots:
     Window.initializeLayout();
     Window.show();
     auto *Action = Window.actions().action(ActionId::ViewInstructionIR);
+    auto *Explain = Window.actions().action(ActionId::HelpInstruction);
     QCOMPARE(Action->shortcut(), QKeySequence(QStringLiteral("Shift+V")));
     QCOMPARE(Action->shortcutContext(), Qt::WidgetWithChildrenShortcut);
-    QVERIFY(!Action->isEnabled());
+    // The one entry for what is known of an instruction no longer says LowIR.
+    QCOMPARE(Action->text(), QStringLiteral("Inspect instruction…"));
+    QVERIFY(!Action->isEnabled() && !Explain->isEnabled());
     Session.open(Path);
     QTRY_VERIFY_WITH_TIMEOUT(Session.loaded(), 30000);
     auto *View = Window.disassembly();
@@ -179,18 +186,22 @@ private slots:
     View->listing()->setFocus();
     QTRY_VERIFY_WITH_TIMEOUT(View->onInstruction() &&
                                  View->currentAddress() == 0x40007d &&
-                                 Action->isEnabled(),
+                                 Action->isEnabled() && Explain->isEnabled(),
                              30000);
+    // The context menu has the inspector, and no second entry that explains.
     bool InContextMenu = false;
+    bool ExplainInContextMenu = true;
     QTimer::singleShot(0, this, [&] {
       if (auto *Menu =
               qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
         InContextMenu = Menu->actions().contains(Action);
+        ExplainInContextMenu = Menu->actions().contains(Explain);
         Menu->close();
       }
     });
     View->contextMenuRequested(View->mapToGlobal(View->rect().center()));
     QVERIFY(InContextMenu);
+    QVERIFY(!ExplainInContextMenu);
     Window.activateWindow();
     Window.actions().action(ActionId::WindowsFocusCommand)->trigger();
     auto *Output = Window.findChild<OutputWindow *>();
@@ -201,19 +212,37 @@ private slots:
     QTRY_VERIFY(Command->hasFocus());
     QTest::keyClick(Command, 'V', Qt::ShiftModifier);
     QCOMPARE(Command->text(), QStringLiteral("V"));
-    QVERIFY(!View->findChild<QDialog *>(QStringLiteral("instructionIRDialog")));
+    const auto InspectorName = QStringLiteral("instructionInspectorDialog");
+    QVERIFY(!View->findChild<QDialog *>(InspectorName));
     Window.activateWindow();
     View->focusContent();
     QTRY_VERIFY(View->listing()->hasFocus());
     QTest::keyClick(View->listing(), Qt::Key_V, Qt::ShiftModifier);
-    auto *Dialog =
-        View->findChild<QDialog *>(QStringLiteral("instructionIRDialog"));
+    auto *Dialog = View->findChild<QDialog *>(InspectorName);
     QVERIFY(Dialog && Dialog->isVisible() && !Dialog->isModal());
-    auto *Operations = Dialog->findChild<QTreeWidget *>();
     auto *Tabs = Dialog->findChild<QTabWidget *>();
+    auto *Body = Dialog->findChild<QTextBrowser *>("instructionExplanation");
+    auto *Operations = Dialog->findChild<QTreeWidget *>("instructionLowIR");
+    auto *Med = Dialog->findChild<QTreeWidget *>("instructionMedIR");
     auto *Json = Dialog->findChild<QPlainTextEdit *>();
-    auto *Copy = Dialog->findChild<QPushButton *>("copyInstructionIR");
-    QVERIFY(Operations && Tabs && Json && Copy);
+    auto *Heading = Dialog->findChild<QLabel *>("instructionInspectorHeading");
+    auto *Follow = Dialog->findChild<QCheckBox *>("instructionInspectorFollow");
+    auto *Copy = Dialog->findChild<QPushButton *>("copyInstructionInspector");
+    auto *CopyJson = Dialog->findChild<QPushButton *>("copyInstructionIR");
+    QVERIFY(Tabs && Body && Operations && Med && Json && Heading && Follow &&
+            Copy && CopyJson);
+    QCOMPARE(Tabs->count(), 4);
+    QCOMPARE(Dialog->windowTitle(), QStringLiteral("Instruction inspector"));
+    // What the instruction does comes first, from the reference.
+    QVERIFY(Tabs->currentWidget() == Body);
+    QVERIFY(Heading->text().startsWith(QStringLiteral("add eax")));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        Body->toPlainText().contains("Adds the source to the destination"),
+        30000);
+    QVERIFY(Copy->isVisibleTo(Dialog) && Copy->isEnabled());
+    QVERIFY(!CopyJson->isVisibleTo(Dialog));
+    // Then the operations the engine lifts it to.
+    Tabs->setCurrentWidget(Operations);
     QTRY_VERIFY_WITH_TIMEOUT(
         !Operations
              ->findItems("INT_ADD", Qt::MatchExactly | Qt::MatchRecursive, 1)
@@ -227,9 +256,11 @@ private slots:
     QCOMPARE(Add->text(3), QStringLiteral("EAX, 0x7"));
     QVERIFY(Add->toolTip(2).contains("4 B"));
     QVERIFY(Operations->isColumnHidden(4));
-    QVERIFY(Copy->isEnabled() && Json->toPlainText().isEmpty());
+    QVERIFY(Tabs->tabText(Tabs->indexOf(Operations)).startsWith("LowIR ("));
+    QVERIFY(CopyJson->isVisibleTo(Dialog) && !Copy->isVisibleTo(Dialog));
+    QVERIFY(CopyJson->isEnabled() && Json->toPlainText().isEmpty());
     if (QApplication::platformName() == QLatin1String("offscreen")) {
-      Copy->click();
+      CopyJson->click();
       const auto Copied =
           QJsonDocument::fromJson(QApplication::clipboard()->text().toUtf8())
               .object();
@@ -237,6 +268,36 @@ private slots:
                std::optional<Address>(0x40007d));
       QVERIFY(Json->toPlainText().isEmpty());
     }
+    // And the operations of the optimized function that descend from it: the
+    // optimizer folded 0x2a + 7, so the add is a copy of 0x31.
+    QVERIFY(Med->topLevelItemCount() == 0);
+    Tabs->setCurrentWidget(Med);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !Med->findItems("COPY", Qt::MatchExactly, 1).isEmpty(), 30000);
+    const auto *Folded = Med->findItems("COPY", Qt::MatchExactly, 1).value(0);
+    QVERIFY(Folded);
+    QVERIFY(!Folded->icon(0).pixmap(Med->iconSize()).isNull());
+    QCOMPARE(Folded->text(3), QStringLiteral("0x31"));
+    QVERIFY(!Folded->text(0).isEmpty());
+    QVERIFY(Med->isColumnHidden(4));
+    QVERIFY(Tabs->tabText(Tabs->indexOf(Med)).startsWith("MedIR ("));
+    QVERIFY(Copy->isVisibleTo(Dialog) && Copy->isEnabled());
+    QVERIFY(!CopyJson->isVisibleTo(Dialog));
+    if (QApplication::platformName() == QLatin1String("offscreen")) {
+      Copy->click();
+      const auto Copied = QApplication::clipboard()->text();
+      QVERIFY(Copied.contains("COPY") && Copied.contains("0x31"));
+    }
+    // The next instruction has its own MedIR; the page follows the cursor.
+    View->navigate(0x400080);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        Med->findItems("0x31", Qt::MatchExactly, 3).isEmpty() &&
+            !Med->findItems("0x3", Qt::MatchExactly, 3).isEmpty(),
+        30000);
+    View->navigate(0x40007d);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !Med->findItems("0x31", Qt::MatchExactly, 3).isEmpty(), 30000);
+    // The engine's report as it is.
     Tabs->setCurrentWidget(Json);
     const auto ReportAddress = [Json] {
       return addressValue(QJsonDocument::fromJson(Json->toPlainText().toUtf8())
@@ -244,6 +305,7 @@ private slots:
                               .value("address"));
     };
     QTRY_COMPARE(ReportAddress(), std::optional<Address>(0x40007d));
+    QVERIFY(CopyJson->isVisibleTo(Dialog) && CopyJson->isEnabled());
     View->navigate(0x400080);
     QTRY_COMPARE_WITH_TIMEOUT(ReportAddress(), std::optional<Address>(0x400080),
                               30000);
@@ -253,6 +315,20 @@ private slots:
     QVERIFY(
         !Operations->findItems("0x3", Qt::MatchContains | Qt::MatchRecursive, 3)
              .isEmpty());
+    // Not following keeps the instruction while the cursor moves on.
+    QVERIFY(Follow->isChecked());
+    Follow->setChecked(false);
+    View->navigate(0x40007d);
+    QTRY_VERIFY_WITH_TIMEOUT(View->currentAddress() == 0x40007d, 30000);
+    QCOMPARE(ReportAddress(), std::optional<Address>(0x400080));
+    QVERIFY(Heading->text().startsWith(QStringLiteral("mov eax")));
+    Follow->setChecked(true);
+    QTRY_COMPARE_WITH_TIMEOUT(ReportAddress(), std::optional<Address>(0x40007d),
+                              30000);
+    QVERIFY(Heading->text().startsWith(QStringLiteral("add eax")));
+    View->navigate(0x400080);
+    QTRY_COMPARE_WITH_TIMEOUT(ReportAddress(), std::optional<Address>(0x400080),
+                              30000);
     View->setGraphMode(true);
     QTRY_VERIFY_WITH_TIMEOUT(View->graphMode() && View->graph()->loaded() &&
                                  View->currentAddress() == 0x400080,
@@ -264,6 +340,18 @@ private slots:
         !Operations
              ->findItems("INT_ADD", Qt::MatchExactly | Qt::MatchRecursive, 1)
              .isEmpty());
+    // An instruction the optimizer left nothing of says so.
+    Tabs->setCurrentWidget(Med);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !Med->findItems("0x31", Qt::MatchExactly, 3).isEmpty(), 30000);
+    QTest::keyClick(View->graph(), Qt::Key_Up);
+    QTRY_VERIFY_WITH_TIMEOUT(View->currentAddress() == 0x400078, 30000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        Med->topLevelItemCount() == 1 &&
+            Med->topLevelItem(0)->text(0).startsWith("No MedIR operation"),
+        30000);
+    QVERIFY(Tabs->tabText(Tabs->indexOf(Med)) == QStringLiteral("MedIR"));
+    QVERIFY(!Copy->isEnabled());
     QPointer<QDialog> Closed = Dialog;
     Dialog->close();
     QTRY_VERIFY(!Closed);
@@ -271,12 +359,33 @@ private slots:
     View->focusContent();
     QTRY_VERIFY(View->graph()->hasFocus());
     QTest::keyClick(View->graph(), Qt::Key_V, Qt::ShiftModifier);
-    QPointer<QDialog> GraphDialog =
-        View->findChild<QDialog *>(QStringLiteral("instructionIRDialog"));
+    QPointer<QDialog> GraphDialog = View->findChild<QDialog *>(InspectorName);
     QVERIFY(GraphDialog && GraphDialog->isVisible());
     QTRY_COMPARE(QApplication::activeWindow(), GraphDialog.data());
+    // The page the last inspector was left on is the one the next opens on.
+    auto *GraphTabs = GraphDialog->findChild<QTabWidget *>();
+    QVERIFY(GraphTabs);
+    QVERIFY(GraphTabs->currentWidget() ==
+            GraphDialog->findChild<QTreeWidget *>("instructionMedIR"));
     QTest::keyClick(GraphDialog.data(), Qt::Key_Escape);
     QTRY_VERIFY(!GraphDialog);
+    // Help > Explain instruction opens the same inspector on its explanation.
+    Window.activateWindow();
+    View->focusContent();
+    QTRY_VERIFY(View->graph()->hasFocus());
+    QTRY_VERIFY(Explain->isEnabled());
+    Explain->trigger();
+    QPointer<QDialog> Explained = View->findChild<QDialog *>(InspectorName);
+    QVERIFY(Explained && Explained->isVisible());
+    QVERIFY(Explained->findChild<QTabWidget *>()->currentWidget() ==
+            Explained->findChild<QTextBrowser *>("instructionExplanation"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        Explained->findChild<QTextBrowser *>("instructionExplanation")
+            ->toPlainText()
+            .contains("Copies the source operand to the destination"),
+        30000);
+    QTest::keyClick(Explained.data(), Qt::Key_Escape);
+    QTRY_VERIFY(!Explained);
   }
 
   void longSourceSearchSurvivesResizing_data() {

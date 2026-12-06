@@ -127,6 +127,10 @@ public:
   bool reportsBoundedFastView() const {
     return capabilities_.contains(QStringLiteral("bounded_fast_view"));
   }
+  /// Whether the code windows show fast pseudocode: the analysis replica then
+  /// reads the whole program's fast text ahead of any page of it, for each
+  /// file opened (AnalysisService::setFastViews).
+  void setFastViews(bool fast);
   bool reportsInstructionIR() const {
     return capabilities_.contains(QStringLiteral("instruction_ir"));
   }
@@ -640,6 +644,7 @@ private:
   /// before any edit sent after them.
   int pendingComments_ = 0;
   bool connected_ = false, loaded_ = false, opening_ = false, dirty_ = false;
+  bool fastViews_ = false;
   /// The project is a database the user opened, and edits since it was
   /// last written are only in its unpacked files.
   bool openedFromDatabase_ = false, databaseDirty_ = false;

@@ -112,6 +112,7 @@ public:
         WritableBase = Seg.VA;
         WritableSpan = Seg.Size;
       }
+    findFlagsLiveOut();
   }
 
   /// Empty when every checked value agreed; otherwise why the block was
@@ -119,6 +120,8 @@ public:
   std::string run(uint32_t Id, uint64_t Seed, bool &Skip, uint64_t &Compared);
 
 private:
+  /// FlagsLiveOut of the function's machine code.
+  void findFlagsLiveOut();
   uint64_t initial(uint32_t Cell) const {
     const uint64_t Bits = mix(Seed ^ (uint64_t(Cell) << 20) ^ 0x1234);
     if (Registers.cellBytes(Cell) == 1)
@@ -159,6 +162,13 @@ private:
   /// Which registers a later block reads: the route keeps no value for
   /// the others, as a flag the next instruction writes again.
   const FunctionFlow &Flow;
+  /// By block, the flags a path on from its end may read before writing
+  /// them, by the operations of the machine code. The evaluator writes no
+  /// flag that every path on writes again first, and the flow over its
+  /// values takes such a flag to pass unwritten through the block whose
+  /// write it left out, as a test before a jump on its zero flag does of
+  /// the carry. Every flag where the function may leave.
+  std::vector<uint64_t> FlagsLiveOut;
   NdOpEmulator Emulator;
   NdOpEmulator Calculator;
   uint64_t Seed = 0;
@@ -178,6 +188,55 @@ private:
   llvm::DenseMap<uint64_t, uint8_t> Seeded;
   std::string Trouble;
 };
+
+void BlockCheck::findFlagsLiveOut() {
+  const size_t Blocks = Graph.Blocks.size();
+  std::vector<uint64_t> Reads(Blocks, 0), Writes(Blocks, 0), LiveIn(Blocks, 0);
+  FlagsLiveOut.assign(Blocks, ~uint64_t(0));
+  const auto flagOf = [&](const NdVar &Var, uint32_t &Cell) {
+    unsigned Within = 0;
+    return Var.isReg() && Registers.locate(Var.Offset, Cell, Within) &&
+           Cell < 64 && Registers.TruthValued[Cell];
+  };
+  for (uint32_t Id = 0; Id < Blocks; ++Id) {
+    const auto &B = Graph.Blocks[Id];
+    for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
+      const ExploredInstruction &Insn = Function.Instructions[I];
+      for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
+        const LowOp &Op = Function.Ops[K];
+        uint32_t Cell = 0;
+        for (uint8_t J = 0; J < Op.NumInputs; ++J)
+          if (flagOf(Op.Inputs[J], Cell) && !((Writes[Id] >> Cell) & 1))
+            Reads[Id] |= uint64_t(1) << Cell;
+        // Only a whole write of a flag's byte takes the place of its value.
+        if (Op.Output.Size == 1 && flagOf(Op.Output, Cell))
+          Writes[Id] |= uint64_t(1) << Cell;
+      }
+    }
+  }
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (uint32_t Id : llvm::reverse(Graph.Order)) {
+      const auto &B = Graph.Blocks[Id];
+      const ExploredInstruction &Last =
+          Function.Instructions[B.First + B.Count - 1];
+      uint64_t Out = 0;
+      bool Follows = false;
+      Graph.forEachSuccessor(B, [&](uint32_t To) {
+        Out |= LiveIn[To];
+        Follows = true;
+      });
+      if (!Follows || Last.LeavesFunction)
+        Out = ~uint64_t(0);
+      const uint64_t In = Reads[Id] | (Out & ~Writes[Id]);
+      if (Out != FlagsLiveOut[Id] || In != LiveIn[Id]) {
+        FlagsLiveOut[Id] = Out;
+        LiveIn[Id] = In;
+        Changed = true;
+      }
+    }
+  }
+}
 
 std::optional<uint8_t> BlockCheck::memoryByte(uint64_t Address,
                                               uint32_t Order) {
@@ -581,6 +640,9 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
       continue;
     }
     if (Registers.cellBytes(Out.Cell) > 8 || !Flow.liveOut(Id, Out.Cell))
+      continue;
+    if (Out.Cell < 64 && Registers.TruthValued[Out.Cell] &&
+        !((FlagsLiveOut[Id] >> Out.Cell) & 1))
       continue;
     const std::string What = "the register at offset " +
                              std::to_string(Registers.cellOffset(Out.Cell)) +

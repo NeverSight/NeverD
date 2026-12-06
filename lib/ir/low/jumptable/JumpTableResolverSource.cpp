@@ -19,6 +19,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "JumpTableResolverDetail.h"
+#include "ResolverExactDefinitions.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -123,6 +124,9 @@ bool CFGBuilder::detectUnscaledRelocTableLoad(
        It != Insns.end() && It->first <= Rec.Addr; ++It)
     for (auto &Op : It->second.Ops)
       Ops.push_back(Op);
+  // Each LOAD below asks for its address definition. An exact index answers
+  // as the backward scan would, without rescanning a large prefix per LOAD.
+  detail::ResolverExactDefinitions Definitions;
 
   for (int I = static_cast<int>(Ops.size()) - 1; I >= 0; --I) {
     const LowOp &L = Ops[I];
@@ -139,8 +143,8 @@ bool CFGBuilder::detectUnscaledRelocTableLoad(
     // defining INT_ADD.  The i386 lifter zero-extends a complete 32-bit guest
     // address to the host address width immediately before LOAD; that is an
     // address-container conversion, not a different provenance root.
-    const int AddIdx =
-        jumpTableAddressDef(Ops, I - 1, AddrV, Img.getPointerSize());
+    const int AddIdx = jumpTableAddressDef(Ops, I - 1, AddrV,
+                                           Img.getPointerSize(), Definitions);
     if (AddIdx < 0 || Ops[AddIdx].Opcode != NdOp::INT_ADD ||
         Ops[AddIdx].NumInputs < 2)
       continue;
@@ -157,8 +161,9 @@ bool CFGBuilder::detectUnscaledRelocTableLoad(
         continue;
       DispSide = Which;
       LocalDisp = Ops[AddIdx].Inputs[Which].Offset;
-      InnerIdx = jumpTableAddressDef(
-          Ops, AddIdx - 1, Ops[AddIdx].Inputs[1 - Which], Img.getPointerSize());
+      InnerIdx =
+          jumpTableAddressDef(Ops, AddIdx - 1, Ops[AddIdx].Inputs[1 - Which],
+                              Img.getPointerSize(), Definitions);
       break;
     }
     if (InnerIdx < 0 || Ops[InnerIdx].Opcode != NdOp::INT_ADD ||

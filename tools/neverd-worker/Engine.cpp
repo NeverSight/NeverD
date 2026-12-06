@@ -1069,6 +1069,9 @@ bool Engine::choosesTypeLibraries() {
          engineSymbol<LocalTypesFunction>("neverd_type_libraries_set") &&
          engineSymbol<SessionLoadFunction>("neverd_type_libraries_load");
 }
+bool Engine::preparesFastView() {
+  return engineSymbol<SessionLoadFunction>("neverd_prepare_fast_view");
+}
 bool Engine::findsPdbFiles() {
   return engineSymbol<PdbReferenceFunction>("neverd_pdb_reference_json") &&
          engineSymbol<PdbSearchFunction>("neverd_session_set_pdb_search");
@@ -5091,6 +5094,7 @@ bool readsNoProjectFile(std::string_view operation) {
                                                     "listing",
                                                     "local_types_declare",
                                                     "metadata",
+                                                    "prepare_fast_view",
                                                     "prepare_function",
                                                     "names",
                                                     "operand_format",
@@ -6828,6 +6832,20 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (const auto syntax = listing().operandSyntax(); !syntax.empty())
       result["syntax"] = std::string(syntax);
     return result;
+  }
+  if (operation == "prepare_fast_view") {
+    // The whole program's fast pseudocode, read now so that no page of it
+    // waits for that read; its pages are paged from what the engine kept.
+    requireLoaded();
+    static const auto prepare =
+        engineSymbol<SessionLoadFunction>("neverd_prepare_fast_view");
+    if (!prepare)
+      throw Error("unsupported", "This engine has no fast pseudocode");
+    if (!prepare(session_))
+      throw Error("unavailable", error().empty()
+                                     ? std::string("No fast pseudocode")
+                                     : error());
+    return {{"prepared", true}};
   }
   if (operation == "type_libraries" || operation == "type_libraries_set") {
     if (!choosesTypeLibraries())

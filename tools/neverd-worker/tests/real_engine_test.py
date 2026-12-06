@@ -61,6 +61,8 @@ def verify_riscv_efi(executable, directory):
             cases = (
                 ("Image", boot_image, "Linux RISC-V Image (EFI)"),
                 ("app.efi", app_image, f"UEFI Application (RISC-V {bits})"),
+                ("boot-driver.efi", pe(code, machine, bits=bits, subsystem=11),
+                 f"UEFI Boot Service Driver (RISC-V {bits})"),
                 ("driver.efi", pe(code, machine, bits=bits, subsystem=12),
                  f"UEFI Runtime Driver (RISC-V {bits})"),
             )
@@ -94,6 +96,15 @@ def verify_riscv_efi(executable, directory):
                 assert [item["mnemonic"] for item in instructions] == ["li", "ret"], disasm
                 assert int(instructions[1]["address"], 16) == int(entry, 16) + 2, disasm
                 assert int(disasm["payload"]["next_address"], 16) == int(entry, 16) + len(code), disasm
+                for representation, expected in (
+                    ("c", "return 7;"),
+                    ("llvm", f"ret i{bits} 7"),
+                ):
+                    source = client.call("decompile", {
+                        "address": entry, "representation": representation, "limit": 32,
+                    })
+                    assert source["status"] == "ok", (processor, name, representation, source)
+                    assert expected in source["payload"]["text"], (processor, name, representation, source)
             other_width = 32 if bits == 64 else 64
             rejected = (
                 ("windows.exe", pe(code, machine, bits=bits)),

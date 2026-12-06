@@ -580,6 +580,11 @@ bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
       Go && std::binary_search(Go->NoReturnEntries.begin(),
                                Go->NoReturnEntries.end(), Target))
     return true;
+  // What a PE32's checked cookie check reports a mismatch through: its
+  // `__report_gsfailure`, named or not.
+  if (std::binary_search(Img.DynInfo.SecurityFailureVAs.begin(),
+                         Img.DynInfo.SecurityFailureVAs.end(), Target))
+    return true;
   const Import *Imp = Img.findImportAt(Target);
   if (Imp)
     if (isNoReturnImport(*Imp))
@@ -686,6 +691,9 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
   // The Go runtime routines Go's compiler gives no continuation.
   if (const auto &Go = Img.ExceptionMetadata.GoModule)
     Targets.insert(Go->NoReturnEntries.begin(), Go->NoReturnEntries.end());
+  // The routines a PE32's checked cookie checks report a mismatch through.
+  Targets.insert(Img.DynInfo.SecurityFailureVAs.begin(),
+                 Img.DynInfo.SecurityFailureVAs.end());
   Targets.erase(InvalidVA);
 }
 

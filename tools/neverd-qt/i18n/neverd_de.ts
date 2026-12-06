@@ -4,12 +4,12 @@
 <context>
     <name>Actions</name>
     <message>
-        <source>Inspect instruction LowIR…</source>
-        <translation>Befehls-LowIR untersuchen…</translation>
+        <source>Inspect instruction…</source>
+        <translation>Befehl untersuchen…</translation>
     </message>
     <message>
-        <source>Show the selected instruction&apos;s LowIR operations</source>
-        <translation>LowIR-Operationen des ausgewählten Befehls anzeigen</translation>
+        <source>Explain the selected instruction and show its LowIR and MedIR operations</source>
+        <translation>Erklärt den ausgewählten Befehl und zeigt seine LowIR- und MedIR-Operationen</translation>
     </message>
     <message>
         <source>Model Security Scan...</source>
@@ -3916,6 +3916,10 @@ Nachher:
         <translation>%1: %2 %3, %4 Funktionen</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>%1: %2, %3 Funktionen</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>Eingabedatei neu geladen</translation>
     </message>
@@ -4272,6 +4276,22 @@ Nachher:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>Der Code ähnelt am ehesten %1, aber nicht eindeutig; wählen Sie den Prozessor, auf dem er läuft</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>Optionale Befehlszustände für Funktionseinstiege, deren ARM- oder Thumb-Modus fehlt.</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb-Funktionsmodi</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>Geben Sie jede hexadezimale Funktionsadresse einmal ein, gefolgt von :arm oder :thumb. Trennen Sie Einträge durch Kommas.</translation>
     </message>
 </context>
 <context>
@@ -11838,22 +11858,54 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
     </message>
 </context>
 <context>
-    <name>neverd::gui::InstructionIRDialog</name>
+    <name>neverd::gui::InstructionInspectorDialog</name>
     <message>
-        <source>Step</source>
-        <translation>Schritt</translation>
+        <source>Instruction inspector</source>
+        <translation>Befehlsinspektor</translation>
+    </message>
+    <message>
+        <source>Explanation</source>
+        <translation>Erklärung</translation>
+    </message>
+    <message>
+        <source>LowIR</source>
+        <translation>LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR</source>
+        <translation>MedIR</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>Dem ausgewählten Befehl folgen</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Kopieren</translation>
     </message>
     <message>
         <source>Copy JSON</source>
         <translation>JSON kopieren</translation>
     </message>
     <message>
-        <source>Instruction LowIR</source>
-        <translation>Befehls-LowIR</translation>
+        <source>Instruction explanation</source>
+        <translation>Befehlserklärung</translation>
     </message>
     <message>
-        <source>Source address</source>
-        <translation>Quelladresse</translation>
+        <source>LowIR operations</source>
+        <translation>LowIR-Operationen</translation>
+    </message>
+    <message>
+        <source>MedIR operations</source>
+        <translation>MedIR-Operationen</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Schritt</translation>
+    </message>
+    <message>
+        <source>LowIR step</source>
+        <translation>LowIR-Schritt</translation>
     </message>
     <message>
         <source>Operation</source>
@@ -11868,20 +11920,60 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
         <translation>Eingaben</translation>
     </message>
     <message>
-        <source>Operations</source>
-        <translation>Operationen</translation>
+        <source>Source address</source>
+        <translation>Quelladresse</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>Block</translation>
     </message>
     <message>
         <source>Select an instruction in the disassembly.</source>
         <translation>Wählen Sie einen Befehl in der Disassemblierung aus.</translation>
     </message>
     <message>
-        <source>Loading instruction LowIR…</source>
-        <translation>Befehls-LowIR wird geladen…</translation>
+        <source>Loading…</source>
+        <translation>Wird geladen…</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>Diese Engine stellt die Befehlsreferenz nicht bereit.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>Die Befehlsreferenz konnte nicht geladen werden: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>Die Engine hat eine ungültige Antwort der Befehlsreferenz geliefert.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>Die Befehlsreferenz enthält keinen Eintrag für diesen Befehl.</translation>
     </message>
     <message>
         <source>The engine returned an invalid instruction report.</source>
         <translation>Die Engine hat einen ungültigen Befehlsbericht geliefert.</translation>
+    </message>
+    <message>
+        <source>This instruction is not in a function, so it has no LowIR or MedIR.</source>
+        <translation>Dieser Befehl liegt in keiner Funktion und hat daher weder LowIR noch MedIR.</translation>
+    </message>
+    <message>
+        <source>LowIR and MedIR are not available for this kind of program.</source>
+        <translation>LowIR und MedIR sind für diese Art von Programm nicht verfügbar.</translation>
+    </message>
+    <message>
+        <source>This engine does not link IR operations to instructions.</source>
+        <translation>Diese Engine ordnet IR-Operationen keinen Befehlen zu.</translation>
+    </message>
+    <message>
+        <source>No MedIR operation is linked to this instruction; optimization may have removed it.</source>
+        <translation>Diesem Befehl ist keine MedIR-Operation zugeordnet; die Optimierung hat ihn möglicherweise entfernt.</translation>
+    </message>
+    <message>
+        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>Das MedIR dieser Funktion hat %1 Zeilen, mehr als hier gelesen werden. Öffnen Sie es mit „MedIR erzeugen“.</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -11906,45 +11998,6 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
     <message>
         <source>No LowIR operations</source>
         <translation>Keine LowIR-Operationen</translation>
-    </message>
-</context>
-<context>
-    <name>neverd::gui::InstructionHelpDialog</name>
-    <message>
-        <source>Instruction reference</source>
-        <translation>Befehlsreferenz</translation>
-    </message>
-    <message>
-        <source>Follow the selected instruction</source>
-        <translation>Dem ausgewählten Befehl folgen</translation>
-    </message>
-    <message>
-        <source>Copy</source>
-        <translation>Kopieren</translation>
-    </message>
-    <message>
-        <source>Instruction explanation</source>
-        <translation>Befehlserklärung</translation>
-    </message>
-    <message>
-        <source>Select an instruction in the disassembly.</source>
-        <translation>Wählen Sie einen Befehl in der Disassemblierung aus.</translation>
-    </message>
-    <message>
-        <source>This engine does not provide the instruction reference.</source>
-        <translation>Diese Engine stellt die Befehlsreferenz nicht bereit.</translation>
-    </message>
-    <message>
-        <source>Could not load the instruction reference: %1</source>
-        <translation>Die Befehlsreferenz konnte nicht geladen werden: %1</translation>
-    </message>
-    <message>
-        <source>The engine returned an invalid instruction reference reply.</source>
-        <translation>Die Engine hat eine ungültige Antwort der Befehlsreferenz geliefert.</translation>
-    </message>
-    <message>
-        <source>The instruction reference has no entry for this instruction.</source>
-        <translation>Die Befehlsreferenz enthält keinen Eintrag für diesen Befehl.</translation>
     </message>
 </context>
 </TS>

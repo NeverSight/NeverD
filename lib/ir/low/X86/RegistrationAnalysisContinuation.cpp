@@ -490,7 +490,12 @@ void CFGBuilder::closeAnalysisCxxContinuations(const BinaryImage &Img,
         continue;
       }
       // A try inside a catch: the catch saves its own stack pointer where it
-      // starts, before its first call.
+      // starts, before its first call.  The catch must be one try's alone,
+      // the entry its stack pointer is named by.
+      if (llvm::count_if(Catches, [&](const Catch &Other) {
+            return Other.Handler == *Owner;
+          }) != 1)
+        continue;
       const Stretch Code = Walk({{BlockAt(*Owner), 0}}, Parent);
       if (!Code.Valid || Code.Saves.size() != 1 ||
           Code.Saves.front().Block != BlockAt(*Owner) ||

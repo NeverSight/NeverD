@@ -27,12 +27,14 @@
 #include <cstdint>
 
 namespace neverd::limits::gui {
-// Initial space for the operation table, measured in the user's font.
-inline constexpr int kInstructionIRWidthCharacters = 108;
-inline constexpr int kInstructionIRHeightLines = 34;
-// Initial space for the instruction reference, measured in the user's font.
-inline constexpr int kInstructionHelpWidthCharacters = 92;
-inline constexpr int kInstructionHelpHeightLines = 36;
+// Initial space for the instruction inspector (its explanation and its
+// operation tables), measured in the user's font.
+inline constexpr int kInstructionInspectorWidthCharacters = 108;
+inline constexpr int kInstructionInspectorHeightLines = 36;
+// The most lines of a function's MedIR the inspector reads, in pages of
+// kCodeViewPageLines, to find the operations of one instruction; a function
+// with more is left to the MedIR window, which pages as it scrolls.
+inline constexpr int kInstructionInspectorMedLines = 32768;
 inline constexpr int kInterpreterRecoveryDialogWidth = 640;
 inline constexpr int kInterpreterRecoveryDialogHeight = 600;
 inline constexpr int kInterpreterRecoveryReportWidth = 760;

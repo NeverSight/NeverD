@@ -2786,6 +2786,26 @@ std::string llvmViewPage(std::uint64_t address, std::size_t offset,
 }
 } // namespace
 
+// The fixture's fast text needs no reading ahead; the call says it came, on
+// the worker's diagnostics, and "fast-unread.bin" is still not read.
+// "fast-slow-ahead.bin" takes a while, as a large program's whole read does.
+int neverd_prepare_fast_view(neverd_session_t s) {
+  auto &state = *session(s);
+  state.error.clear();
+  if (state.path.ends_with("fast-slow-ahead.bin")) {
+    std::puts("fixture fast view preparing");
+    std::fflush(stdout);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+  }
+  std::puts("fixture fast view prepared");
+  std::fflush(stdout);
+  if (state.path.ends_with("fast-unread.bin")) {
+    state.error = "fast decompile reads x86-64 code only";
+    return 0;
+  }
+  return 1;
+}
+
 const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
                                 const char *representation, std::size_t offset,
                                 std::size_t limit) {

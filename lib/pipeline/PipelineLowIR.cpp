@@ -6213,19 +6213,31 @@ void Pipeline::buildLowIR(
   };
   const auto build = [&](CFGBuilder &Builder, Decoder &Dec, size_t I) {
     const auto &[Entry, Name] = Candidates[I];
-    if (AnalysisSelection.SelectedCxxTries.count(Entry)) {
-      // Resolve selected catches using the same roots and continuation policy
-      // as this pass, with tentative stack and control-flow recovery disabled.
+    const bool CxxTries = AnalysisSelection.SelectedCxxTries.count(Entry);
+    if (CxxTries || AnalysisSelection.SelectedSEHScopes.count(Entry)) {
+      // Resolve selected catches and scopes using the same roots and
+      // continuation policy as this pass, with tentative stack and
+      // control-flow recovery disabled.
       Builder.setAnalysisRecoveryEnabled(false);
       auto Machine = Builder.build(Img, Dec, Entry, Name);
       Builder.setAnalysisRecoveryEnabled(true);
       const auto &States = Machine.RegistrationStates;
       // Runtime object access includes the frame lifetime, catch objects and
       // callback states. The structurer also needs native call-frame effects.
+      // Native scope lowering needs the chain, callback and incoming-frame
+      // proofs its emitter checks.
+      const bool Proved =
+          States &&
+          (CxxTries ? States->RuntimeObjectAccessesComplete &&
+                          States->CallFrameEffectsComplete &&
+                          States->CxxContinuationsComplete
+                    : !States->RequiresOriginalProcess && States->Complete &&
+                          States->CallbackStatesComplete &&
+                          States->RegistrationLifetimeComplete &&
+                          States->ChainOperationsComplete &&
+                          States->IncomingFrameAccessesComplete);
       if (!Machine.AnalysisOnly && Machine.hasCompleteLiftCoverage() &&
-          Machine.UnprovenReturnAddresses.empty() && States &&
-          States->RuntimeObjectAccessesComplete &&
-          States->CallFrameEffectsComplete && States->CxxContinuationsComplete)
+          Machine.UnprovenReturnAddresses.empty() && Proved)
         return Machine;
     }
     return Builder.build(Img, Dec, Entry, Name);

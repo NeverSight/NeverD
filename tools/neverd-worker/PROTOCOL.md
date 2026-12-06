@@ -1134,6 +1134,16 @@ sends it to a replica while the user makes an edit that replica will render, so 
 after the edit finds the function's analysis and its callees' ready; a `decompile` would
 answer from what is kept and prepare nothing.
 
+`prepare_fast_view {}` reads the whole program's fast pseudocode into what the engine
+keeps for the `fast` representation of `decompile`, and replies `{prepared:true}`, at once
+where that is read already; an engine without fast pseudocode, or a program the route does
+not read, answers an error. Each later `fast` page, the `bounded_fast` one included, is then
+paged from what was read; a change to the listed functions or their names reads it again at
+the next page or `prepare_fast_view`. It is listed in `capabilities` when the engine has
+`neverd_prepare_fast_view`. The GUI sends it to a replica while its code windows show fast
+pseudocode, once for each state the replica holds and only while it answers no read, so
+that no first page of a large program waits seconds for the whole read.
+
 `prepare_function {address, declaration}` on a replica renders the function as stating
 `declaration` would make it read, and gives the function's own declaration back: views
 read as before until the replica takes an owner's state that states it, and the view of

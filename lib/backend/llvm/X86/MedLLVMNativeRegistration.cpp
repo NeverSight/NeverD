@@ -18,6 +18,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/backend/ExceptionRewriteContract.h"
+#include "neverd/backend/LLVMSourceUnknownValue.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/WindowsEHNativeSource.h"
@@ -544,7 +545,7 @@ bool MedLLVMEmitter::emitNativeX86RegistrationSEH(
     for (llvm::Instruction &Instruction : Block)
       if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&Instruction);
           Call && !llvm::isa<llvm::IntrinsicInst>(Call) &&
-          !CallSiteAddrs.count(Call))
+          !CallSiteAddrs.count(Call) && !llvm_source_unknown::isValue(Call))
         return false;
 
   auto *PersonalityTy =
@@ -614,12 +615,36 @@ bool MedLLVMEmitter::emitNativeX86RegistrationSEH(
     Request.Blocks.push_back(Call->getParent());
     AllCallbackBlocks.insert(Call->getParent());
   }
+  // Native emission refines unspecified machine state: entry seeds and
+  // missing returns to zero, other reads to a fixed arbitrary value, which
+  // zero also refines. A source lift that commits to native lowering takes
+  // the same refinement, so its callbacks see native register slots. Keep
+  // every use so a refused lowering restores its source observations.
+  struct UnknownUse {
+    llvm::User *User;
+    unsigned Operand;
+    llvm::CallInst *Value;
+  };
+  std::vector<llvm::CallInst *> Unknowns;
+  std::vector<UnknownUse> UnknownUses;
+  for (llvm::BasicBlock &Block : Parent)
+    for (llvm::Instruction &Instruction : Block)
+      if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&Instruction);
+          Call && llvm_source_unknown::isValue(Call)) {
+        Unknowns.push_back(Call);
+        for (llvm::Use &Use : Call->uses())
+          UnknownUses.push_back({Use.getUser(), Use.getOperandNo(), Call});
+      }
+  for (llvm::CallInst *Call : Unknowns)
+    Call->replaceAllUsesWith(llvm::Constant::getNullValue(Call->getType()));
   std::vector<X86RegistrationCallbackInstructionMap> CallbackInstructions;
   auto Outlined =
       outlineX86RegistrationCallbacks(Parent, Requests, &CallbackInstructions);
   if (!Outlined) {
     const std::string Detail = llvm::toString(Outlined.takeError());
     LLVM_DEBUG(llvm::dbgs() << Detail << '\n');
+    for (const UnknownUse &Use : UnknownUses)
+      Use.User->setOperand(Use.Operand, Use.Value);
     ParentProjection.rollback();
     IncomingProjection.rollback();
     for (const auto &Original : SourceOriginals) {
@@ -641,6 +666,16 @@ bool MedLLVMEmitter::emitNativeX86RegistrationSEH(
   }
 
   // Commit. All source occurrences, callbacks and control edges are closed.
+  // Outlining cloned callback blocks after the refinement: their copies of
+  // an unknown read have no remaining use either.
+  for (llvm::CallInst *Call : Unknowns)
+    Call->eraseFromParent();
+  for (llvm::Function *Callback : *Outlined)
+    for (llvm::BasicBlock &Block : *Callback)
+      for (llvm::Instruction &Instruction : llvm::make_early_inc_range(Block))
+        if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&Instruction);
+            Call && llvm_source_unknown::isValue(Call) && Call->use_empty())
+          Call->eraseFromParent();
   Parent.setCallingConv(*EntryABI);
   ParentProjection.commit();
   IncomingProjection.commit();

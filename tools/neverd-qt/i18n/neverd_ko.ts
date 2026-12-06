@@ -4,12 +4,12 @@
 <context>
     <name>Actions</name>
     <message>
-        <source>Inspect instruction LowIR…</source>
-        <translation>명령어 LowIR 살펴보기…</translation>
+        <source>Inspect instruction…</source>
+        <translation>명령어 살펴보기…</translation>
     </message>
     <message>
-        <source>Show the selected instruction&apos;s LowIR operations</source>
-        <translation>선택한 명령어의 LowIR 연산 표시</translation>
+        <source>Explain the selected instruction and show its LowIR and MedIR operations</source>
+        <translation>선택한 명령어를 설명하고 해당 LowIR 및 MedIR 연산을 표시합니다</translation>
     </message>
     <message>
         <source>Model Security Scan...</source>
@@ -3910,6 +3910,10 @@ After:
         <translation>%1: %2 %3, 함수 %4개</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>%1: %2, 함수 %3개</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>입력 파일을 다시 불러왔습니다</translation>
     </message>
@@ -4265,6 +4269,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>코드가 %1에 가장 가깝지만 명확하지 않습니다. 코드가 실행되는 프로세서를 선택하세요</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>ARM 또는 Thumb 모드가 없는 함수 진입점에 대한 선택적 명령어 상태입니다.</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 함수 모드</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>각 함수 주소를 16진수로 한 번씩 입력하고 그 뒤에 :arm 또는 :thumb을 붙이세요. 항목은 쉼표로 구분합니다.</translation>
     </message>
 </context>
 <context>
@@ -11802,22 +11822,54 @@ Your previous graph is still available.</source>
     </message>
 </context>
 <context>
-    <name>neverd::gui::InstructionIRDialog</name>
+    <name>neverd::gui::InstructionInspectorDialog</name>
     <message>
-        <source>Step</source>
-        <translation>단계</translation>
+        <source>Instruction inspector</source>
+        <translation>명령어 인스펙터</translation>
+    </message>
+    <message>
+        <source>Explanation</source>
+        <translation>설명</translation>
+    </message>
+    <message>
+        <source>LowIR</source>
+        <translation>LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR</source>
+        <translation>MedIR</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>선택한 명령어 따라가기</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>복사</translation>
     </message>
     <message>
         <source>Copy JSON</source>
         <translation>JSON 복사</translation>
     </message>
     <message>
-        <source>Instruction LowIR</source>
-        <translation>명령어 LowIR</translation>
+        <source>Instruction explanation</source>
+        <translation>명령어 설명</translation>
     </message>
     <message>
-        <source>Source address</source>
-        <translation>원본 주소</translation>
+        <source>LowIR operations</source>
+        <translation>LowIR 연산</translation>
+    </message>
+    <message>
+        <source>MedIR operations</source>
+        <translation>MedIR 연산</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>단계</translation>
+    </message>
+    <message>
+        <source>LowIR step</source>
+        <translation>LowIR 단계</translation>
     </message>
     <message>
         <source>Operation</source>
@@ -11832,20 +11884,60 @@ Your previous graph is still available.</source>
         <translation>입력</translation>
     </message>
     <message>
-        <source>Operations</source>
-        <translation>연산 목록</translation>
+        <source>Source address</source>
+        <translation>원본 주소</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>기본 블록</translation>
     </message>
     <message>
         <source>Select an instruction in the disassembly.</source>
         <translation>디스어셈블리에서 명령어를 선택하세요.</translation>
     </message>
     <message>
-        <source>Loading instruction LowIR…</source>
-        <translation>명령어 LowIR을 불러오는 중…</translation>
+        <source>Loading…</source>
+        <translation>불러오는 중…</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>이 엔진은 명령어 참조를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>명령어 참조를 불러올 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>엔진이 잘못된 명령어 참조 응답을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>명령어 참조에 이 명령어의 항목이 없습니다.</translation>
     </message>
     <message>
         <source>The engine returned an invalid instruction report.</source>
         <translation>엔진이 잘못된 명령어 보고서를 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>This instruction is not in a function, so it has no LowIR or MedIR.</source>
+        <translation>이 명령어는 함수 안에 있지 않아 LowIR나 MedIR이 없습니다.</translation>
+    </message>
+    <message>
+        <source>LowIR and MedIR are not available for this kind of program.</source>
+        <translation>이 종류의 프로그램에서는 LowIR과 MedIR을 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not link IR operations to instructions.</source>
+        <translation>이 엔진은 IR 연산과 명령어의 대응 정보를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>No MedIR operation is linked to this instruction; optimization may have removed it.</source>
+        <translation>이 명령어에 대응하는 MedIR 연산이 없습니다. 최적화로 제거되었을 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>이 함수의 MedIR은 %1줄로, 여기서 읽을 수 있는 한도를 넘습니다. &apos;MedIR 생성&apos;으로 여세요.</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -11870,45 +11962,6 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>LowIR 연산 없음</translation>
-    </message>
-</context>
-<context>
-    <name>neverd::gui::InstructionHelpDialog</name>
-    <message>
-        <source>Instruction reference</source>
-        <translation>명령어 참조</translation>
-    </message>
-    <message>
-        <source>Follow the selected instruction</source>
-        <translation>선택한 명령어 따라가기</translation>
-    </message>
-    <message>
-        <source>Copy</source>
-        <translation>복사</translation>
-    </message>
-    <message>
-        <source>Instruction explanation</source>
-        <translation>명령어 설명</translation>
-    </message>
-    <message>
-        <source>Select an instruction in the disassembly.</source>
-        <translation>디스어셈블리에서 명령어를 선택하세요.</translation>
-    </message>
-    <message>
-        <source>This engine does not provide the instruction reference.</source>
-        <translation>이 엔진은 명령어 참조를 제공하지 않습니다.</translation>
-    </message>
-    <message>
-        <source>Could not load the instruction reference: %1</source>
-        <translation>명령어 참조를 불러올 수 없습니다: %1</translation>
-    </message>
-    <message>
-        <source>The engine returned an invalid instruction reference reply.</source>
-        <translation>엔진이 잘못된 명령어 참조 응답을 반환했습니다.</translation>
-    </message>
-    <message>
-        <source>The instruction reference has no entry for this instruction.</source>
-        <translation>명령어 참조에 이 명령어의 항목이 없습니다.</translation>
     </message>
 </context>
 </TS>

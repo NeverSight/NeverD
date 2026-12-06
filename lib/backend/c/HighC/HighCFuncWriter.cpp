@@ -660,6 +660,7 @@ void HighCWriter::runAnalysisPasses(const HighFunc &Func) {
   auto AllArgs = [](const HighExpr &E) { return E.Operands.size(); };
   collectUnknownOnlyNames(Func);
   collectCapturedEntryRegisters(Func);
+  UnwindActionParent = x86UnwindActionParent(Func.Entry);
   collectEntryVectorSpills(Func);
   // Whether C shows the function `void` decides what its returns read.
   const PrintedReturn Return = printedReturn(Func);

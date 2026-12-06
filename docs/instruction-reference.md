@@ -13,23 +13,27 @@ engine function:
 
 | Where | How |
 |-------|-----|
-| Workbench | Right-click an instruction in the disassembly (or the graph or the list) and choose **Explain instruction…**, or use it from the **Help** menu |
+| Workbench | Right-click an instruction in the disassembly (or the graph or the list) and choose **Inspect instruction…**, whose first page explains it, or choose **Explain instruction…** in the **Help** menu |
 | CLI | `neverd isa --arch=<name> [--lang=<code>] [--json] <mnemonic>...`, and `neverd isa --arch=<name> --list` |
 | C API | `neverd_instruction_help_json`, `neverd_instruction_help_list_json` |
 | Worker | `instruction_help` (see [the worker protocol](../tools/neverd-worker/PROTOCOL.md)) |
 
 ## Workbench
 
-The dialog is modeless. It explains the instruction under the cursor of the
-disassembly view, in the interface language, and keeps following the cursor
-while **Follow the selected instruction** is ticked; clear it to keep one
-explanation open while you read on. **Copy** puts the explanation on the
-clipboard as plain text.
+The explanation is the first page of the modeless instruction inspector, which
+also shows the instruction's LowIR and MedIR (see
+[Inspect one instruction](gui-instruction-navigation.md#inspect-one-instruction)).
+It explains the instruction under the cursor of the disassembly view, in the
+interface language, and keeps following the cursor while **Follow the selected
+instruction** is ticked; clear it to keep one explanation open while you read
+on. **Copy** puts the explanation on the clipboard as plain text.
 Changing the interface language asks again for the same instruction.
 
-The action is available wherever the cursor is on an instruction, inside a
+The command is available wherever the cursor is on an instruction, inside a
 function or not, for every supported instruction set including EVM and Solana
-SBF programs, and needs no analysis to have run.
+SBF programs, and needs no analysis to have run. **Help → Explain
+instruction…** opens the inspector on this page; **Inspect instruction…**
+(Shift+V) opens it on the page you last left it on.
 
 ## CLI
 

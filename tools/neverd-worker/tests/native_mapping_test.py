@@ -103,6 +103,30 @@ def fast_display_alias(executable, directory):
                                    for address in row["addresses"]}, page
 
 
+def fast_view_read_ahead(executable, directory):
+    data, entry = native_elf(True, 0x400000)
+    binary = Path(directory) / "fast-read-ahead.elf"
+    binary.write_bytes(data)
+    with Client(executable) as client:
+        assert "prepare_fast_view" in client.hello["capabilities"], client.hello
+        # Nothing is read ahead of an open.
+        refused = client.call("prepare_fast_view")
+        assert refused["status"] == "error", refused
+        opened = client.call("open", {"path": str(binary), "read_only": True,
+                                      "analysis": False, "warm": False})
+        assert opened["status"] == "ok", opened
+        for _ in range(2):
+            prepared = client.call("prepare_fast_view")
+            assert prepared["status"] == "ok", prepared
+            assert prepared["payload"]["prepared"] is True, prepared
+        # The page a client reads first, the bounded one, comes from it.
+        reply = client.call("decompile", {"address": hex(entry), "representation": "fast",
+                                          "limit": 20, "bounded_fast": True})
+        assert reply["status"] == "ok", reply
+        assert "\nstart(" in reply["payload"]["text"], reply
+        assert reply["payload"]["mapping_status"] == "instruction_anchors", reply
+
+
 def run(executable):
     with tempfile.TemporaryDirectory(prefix="neverd-native-map-") as directory:
         for arm64, discover_first in ((False, False), (True, False),
@@ -211,6 +235,7 @@ def run(executable):
                 client.close()
         discovered_entry(executable, directory)
         fast_display_alias(executable, directory)
+        fast_view_read_ahead(executable, directory)
         print("real native x86/AArch64: recovered function navigation, high-VA Low/Med/High instruction anchors, stable paged rows and explicit C/High/LLVM mapping status passed")
         return 0
 

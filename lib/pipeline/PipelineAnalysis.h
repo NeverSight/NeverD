@@ -26,10 +26,12 @@ namespace neverd::pipeline_detail {
 
 /// Checked PE32 registration entries in this source request. Callback code
 /// is also visible in whole-image runs. A frame proof is requested only for
-/// an explicitly selected function whose original C++ try table checks out.
+/// an explicitly selected function whose original C++ try table checks out,
+/// or, in a machine-faithful lift, whose SEH scope table checks out.
 struct AnalysisRegistrationSelection {
   std::set<va_t> Callbacks;
   std::set<va_t> SelectedCxxTries;
+  std::set<va_t> SelectedSEHScopes;
 };
 AnalysisRegistrationSelection
 analysisRegistrationSelection(const BinaryImage &Image,

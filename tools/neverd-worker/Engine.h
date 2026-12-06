@@ -130,6 +130,9 @@ public:
   /// Whether the engine lists the type libraries and takes the user's
   /// choice of them (type_libraries, type_libraries_set).
   static bool choosesTypeLibraries();
+  /// Whether the engine reads the whole program's fast pseudocode ahead of
+  /// its pages (prepare_fast_view).
+  static bool preparesFastView();
   /// Whether the engine ranks local types by the code's accesses through a
   /// pointer (local_types_fit) and names structure offsets by them.
   static bool fitsLocalTypes();

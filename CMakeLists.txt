@@ -119,11 +119,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID STREQUAL "Clang"
     set(CAPSTONE_X86_NEAR_INDIRECT_OUTPUT ON)
 endif()
 add_subdirectory(third_party/capstone)
+# Capstone's Release x86 printer-access archive wraps symbols that
+# libcapstone.a defines. An executable that also links libneverd.so reaches
+# it only through the forced x86 iterator symbols, after libcapstone.a was
+# scanned. The cycle makes CMake name libcapstone.a again after it.
 if(TARGET capstone_x86_printer_access)
-    # GNU ld can reach these wrappers after its first scan of capstone_static.
-    # Rescan the main archive to resolve the wrappers' __real_* references.
-    target_link_libraries(capstone_x86_printer_access PRIVATE
-        "$<BUILD_INTERFACE:$<$<CONFIG:Release>:capstone_static>>")
+    target_link_libraries(capstone_x86_printer_access INTERFACE capstone_static)
 endif()
 
 # Capstone's decode DFA is the single hottest dependency in the front end, so

@@ -486,7 +486,17 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           !Image.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Size)))
         return Refuse("the instruction at " + hex(Cur) +
                       " runs past the end of its code");
-      if (Boundary != InvalidVA && Cur < Boundary && Next > Boundary)
+      // An instruction whose bytes reach past the next function's start runs
+      // into that function unless the walk does not go on after it, as
+      // after a jump or a return (checked once it is classified): MSVC ends
+      // a function with a tail jump through the import table, rex.W jmp
+      // [rip+X], whose last six bytes are listed as a thunk of their own.
+      // One that runs under a condition, under another instruction or in a
+      // delay slot is not read so: a part of it may go on past the start.
+      const bool Straddles =
+          Boundary != InvalidVA && Cur < Boundary && Next > Boundary;
+      if (Straddles &&
+          (GuardsInstructions || Unit.HasDelaySlot || Following != 0))
         return Refuse("the instruction at " + hex(Cur) +
                       " runs into the function at " + hex(Boundary));
       // A relocation the loader left unapplied was to fill a field of this
@@ -1030,6 +1040,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const bool Continues = Follow(Insn);
       if (Refused)
         return;
+      if (Straddles && Continues)
+        return Refuse("the instruction at " + hex(Cur) +
+                      " runs into the function at " + hex(Boundary));
       Instructions.push_back(Insn);
       if (!Continues)
         break;

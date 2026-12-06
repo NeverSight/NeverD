@@ -21,6 +21,7 @@
 #include "JumpTableResolverDetail.h"
 #include "ResolverBlockMemo.h"
 #include "ResolverDefinitionCache.h"
+#include "ResolverExactDefinitions.h"
 #include "ResolverFiniteState.h"
 #include "ResolverLaneView.h"
 #include "ResolverMemoryDefinitionCache.h"
@@ -3685,9 +3686,11 @@ int reachingDefIdx(const std::vector<LowOp> &Ops, int FromIdx, const NdVar &V) {
   return -1;
 }
 
-int jumpTableAddressDef(const std::vector<LowOp> &Ops, int FromIdx,
-                        const NdVar &Address, uint16_t PointerSize) {
-  int Def = reachingDefIdx(Ops, FromIdx, Address);
+template <typename Previous>
+static int addressDefinition(const std::vector<LowOp> &Ops, int FromIdx,
+                             const NdVar &Address, uint16_t PointerSize,
+                             Previous &&ReachingDefinition) {
+  int Def = ReachingDefinition(FromIdx, Address);
   for (int Depth = 0; Def >= 0 && Depth < limits::kMaxQuasiCopyDepth; ++Depth) {
     const LowOp &Transport = Ops[Def];
     if (Transport.NumInputs < 1 ||
@@ -3699,9 +3702,27 @@ int jumpTableAddressDef(const std::vector<LowOp> &Ops, int FromIdx,
                                    Transport.Output.Size >= PointerSize;
     if (Transport.Opcode != NdOp::COPY && !GuestAddressWiden)
       break;
-    Def = reachingDefIdx(Ops, Def - 1, Transport.Inputs[0]);
+    Def = ReachingDefinition(Def - 1, Transport.Inputs[0]);
   }
   return Def;
+}
+
+int jumpTableAddressDef(const std::vector<LowOp> &Ops, int FromIdx,
+                        const NdVar &Address, uint16_t PointerSize) {
+  return addressDefinition(Ops, FromIdx, Address, PointerSize,
+                           [&](int From, const NdVar &Value) {
+                             return reachingDefIdx(Ops, From, Value);
+                           });
+}
+
+int jumpTableAddressDef(const std::vector<LowOp> &Ops, int FromIdx,
+                        const NdVar &Address, uint16_t PointerSize,
+                        detail::ResolverExactDefinitions &Definitions) {
+  return addressDefinition(Ops, FromIdx, Address, PointerSize,
+                           [&](int From, const NdVar &Value) {
+                             return Definitions.previous(
+                                 Ops, From, Value, [](size_t) { return true; });
+                           });
 }
 
 /// Trace a nd-var backward through COPY chains to a plain register.

@@ -19,7 +19,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "JumpTableResolverDetail.h"
-#include "ResolverExactDefinitions.h"
+#include "ResolverPrefixCache.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -113,32 +113,6 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
       ++Work;
     return Work;
   };
-  auto ensureAppendCapacity = [&](auto &Values, size_t Additional = 1) {
-    const size_t Max = std::numeric_limits<size_t>::max();
-    if (Additional > Max - Values.size()) {
-      *CandidateEvidenceBudget = 0;
-      Complete = false;
-      return false;
-    }
-    const size_t Required = Values.size() + Additional;
-    if (Required <= Values.capacity())
-      return true;
-    const size_t Doubled =
-        Values.capacity() == 0
-            ? size_t{1}
-            : (Values.capacity() > Max / 2 ? Max : Values.capacity() * 2);
-    const size_t NewCapacity = std::max(Required, Doubled);
-    if (NewCapacity == Max || !consumeProduct(NewCapacity, 2) ||
-        !consumeWork(Values.size())) {
-      if (NewCapacity == Max) {
-        *CandidateEvidenceBudget = 0;
-        Complete = false;
-      }
-      return false;
-    }
-    Values.reserve(NewCapacity);
-    return true;
-  };
 
   bool HasIndBranch = false;
   for (auto &Op : Rec.Ops) {
@@ -157,21 +131,18 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
   // table base (i386 `cmov (%esp),...`) are both in scope.
   if (!consumeWork(2) || !consumeWork(orderedLookupWork(Insns.size())))
     return false;
-  std::vector<LowOp> Ops;
-  for (auto It = Insns.lower_bound(CurrentFuncEntry);
-       It != Insns.end() && It->first <= Rec.Addr; ++It) {
-    if (!consumeWork())
-      return false;
-    for (auto &Op : It->second.Ops) {
-      if (!consumeWork() || !ensureAppendCapacity(Ops) || !consumeWork())
-        return false;
-      Ops.push_back(Op);
-    }
-  }
-
-  detail::ResolverExactDefinitions Definitions;
+  // The prefix and its definition index persist between this builder's
+  // queries; each one revalidates the copy against the current instructions.
+  // Its evidence is that of copying the prefix into a fresh vector.
+  if (!TwoTablePrefix || TwoTablePrefix.use_count() > 1)
+    TwoTablePrefix = std::make_shared<detail::ResolverPrefixCache>();
+  const auto Extent = TwoTablePrefix->update(Insns, CurrentFuncEntry, Rec.Addr);
+  if (!consumeWork(detail::ResolverPrefixCache::appendCharge(
+          Extent.Instructions, Extent.Operations)))
+    return false;
+  const llvm::ArrayRef<LowOp> Ops = TwoTablePrefix->operations(Extent);
   auto budgetedReachingDefIdx = [&](int FromIdx, const NdVar &Value) {
-    return Definitions.previous(Ops, FromIdx, Value, consumeWork);
+    return TwoTablePrefix->previous(Ops, FromIdx, Value, consumeWork);
   };
   auto budgetedTraceIndexToRegister = [&](int FromIdx, NdVar Value) {
     for (int Depth = 0; Depth < limits::kMaxQuasiCopyDepth; ++Depth) {
@@ -613,6 +584,40 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
     return {};
   };
 
+  // On x86 a LowIR temporary lives in its own instruction. A load into one
+  // that only that instruction's INDIR_BR reads is another jump's table load:
+  // its value reaches no other branch.
+  auto feedsOnlyItsOwnJump = [&](const LowOp &Load) {
+    if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
+        !Load.Output.isTemp() || !consumeWork(orderedLookupWork(Insns.size())))
+      return false;
+    const auto It = Insns.find(Load.Addr);
+    if (It == Insns.end())
+      return false;
+    const NdVar &Out = Load.Output;
+    bool AfterLoad = false;
+    bool Jumps = false;
+    for (const LowOp &Op : It->second.Ops) {
+      if (!consumeWork())
+        return false;
+      if (!AfterLoad) {
+        AfterLoad = Op.Seq == Load.Seq;
+        continue;
+      }
+      for (unsigned In = 0; In < Op.NumInputs; ++In) {
+        const NdVar &Value = Op.Inputs[In];
+        if (Value.Space != Out.Space || Value.Offset >= Out.Offset + Out.Size ||
+            Out.Offset >= Value.Offset + Value.Size)
+          continue;
+        if (Op.Opcode != NdOp::INDIR_BR || In != 0 ||
+            Value.Offset != Out.Offset || Value.Size != Out.Size)
+          return false;
+        Jumps = true;
+      }
+    }
+    return Jumps;
+  };
+
   for (int I = static_cast<int>(Ops.size()) - 1; I >= 0; --I) {
     if (!consumeWork())
       return false;
@@ -825,6 +830,18 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
         return false;
       if (!*HasLoPrefix || !*HasHiPrefix)
         continue;
+
+      // Claim only this dispatch's load. Another jump instruction's own load
+      // never reaches this branch, and its claim would keep every other
+      // resolver from this one. A target proof's refusal is no such evidence:
+      // a load feeding this branch in a form the proof rejects keeps the
+      // claim, so no resolver folds one arm of its select.
+      const JumpTableValueOccurrence LoadAt{L.Output, L.Addr, L.Seq,
+                                            /*DefinedAtPoint=*/true};
+      if (L.Addr != Rec.Addr && feedsOnlyItsOwnJump(L))
+        continue;
+      if (!Complete)
+        return false;
 
       // A SELECT/blend of two relocation-backed table bases is a
       // distinguishing composite shape.  From this point onward, failure of
@@ -1143,8 +1160,7 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
       JumpTableValueOccurrence IndexOccurrence{ExactIndex, IndexUseAddr,
                                                IndexUseSeq,
                                                /*DefinedAtPoint=*/false};
-      JumpTableValueOccurrence LoadOccurrence{L.Output, L.Addr, L.Seq,
-                                              /*DefinedAtPoint=*/true};
+      const JumpTableValueOccurrence &LoadOccurrence = LoadAt;
       // Construct every retained vector only after its allocation, element, and
       // future cleanup work is reserved.  Result remains local until all
       // occurrence checks succeed, so no partial JumpTableInfo escapes.

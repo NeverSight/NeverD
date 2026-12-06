@@ -35,6 +35,15 @@ NEVERD_API const char *neverd_fast_decompile(neverd_session_t Sess);
 NEVERD_API const char *neverd_fast_decompile_function(neverd_session_t Sess,
                                                       neverd_va_t Entry);
 
+/// Reads every listed function into the session's fast view, so that each
+/// later "fast" or "fast-bounded" page of neverd_ir_view_json() is paged from
+/// what was read, the read itself done ahead. Returns 1 once the view holds
+/// every listed function, at once when it already did, and 0 with the
+/// session's error when no image the route reads is loaded or the read
+/// fails. A change to the listed functions or their names drops the view, as
+/// it does a page's.
+NEVERD_API int neverd_prepare_fast_view(neverd_session_t Sess);
+
 #ifdef __cplusplus
 }
 #endif

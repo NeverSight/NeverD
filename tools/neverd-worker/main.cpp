@@ -534,6 +534,8 @@ Json hello() {
   if (Engine::choosesTypeLibraries())
     for (const char *operation : {"type_libraries", "type_libraries_set"})
       result["capabilities"].push_back(operation);
+  if (Engine::preparesFastView())
+    result["capabilities"].push_back("prepare_fast_view");
   // Structure offsets are operand formats that name local types.
   if (Engine::fitsLocalTypes()) {
     result["capabilities"].push_back("local_types_fit");

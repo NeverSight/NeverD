@@ -4,12 +4,12 @@
 <context>
     <name>Actions</name>
     <message>
-        <source>Inspect instruction LowIR…</source>
-        <translation>命令の LowIR を表示…</translation>
+        <source>Inspect instruction…</source>
+        <translation>命令を調べる…</translation>
     </message>
     <message>
-        <source>Show the selected instruction&apos;s LowIR operations</source>
-        <translation>選択した命令の LowIR 操作を表示</translation>
+        <source>Explain the selected instruction and show its LowIR and MedIR operations</source>
+        <translation>選択した命令を説明し、その LowIR と MedIR の操作を表示します</translation>
     </message>
     <message>
         <source>Model Security Scan...</source>
@@ -3910,6 +3910,10 @@ After:
         <translation>%1：%2 %3、関数 %4 個</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>%1：%2、関数 %3 個</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>入力ファイルを再読み込みしました</translation>
     </message>
@@ -4265,6 +4269,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>コードは %1 に最も近いものの明確ではありません。コードが動作するプロセッサを選択してください</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>ARM または Thumb のモードが不明な関数エントリに対する任意の命令状態です。</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 関数モード</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>各関数アドレスを 16 進数で一度だけ入力し、続けて :arm または :thumb を付けてください。エントリはコンマで区切ります。</translation>
     </message>
 </context>
 <context>
@@ -11802,22 +11822,54 @@ Your previous graph is still available.</source>
     </message>
 </context>
 <context>
-    <name>neverd::gui::InstructionIRDialog</name>
+    <name>neverd::gui::InstructionInspectorDialog</name>
     <message>
-        <source>Step</source>
-        <translation>ステップ</translation>
+        <source>Instruction inspector</source>
+        <translation>命令インスペクター</translation>
+    </message>
+    <message>
+        <source>Explanation</source>
+        <translation>説明</translation>
+    </message>
+    <message>
+        <source>LowIR</source>
+        <translation>LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR</source>
+        <translation>MedIR</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>選択した命令に追従</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>コピー</translation>
     </message>
     <message>
         <source>Copy JSON</source>
         <translation>JSON をコピー</translation>
     </message>
     <message>
-        <source>Instruction LowIR</source>
-        <translation>命令の LowIR</translation>
+        <source>Instruction explanation</source>
+        <translation>命令の説明</translation>
     </message>
     <message>
-        <source>Source address</source>
-        <translation>元のアドレス</translation>
+        <source>LowIR operations</source>
+        <translation>LowIR 操作</translation>
+    </message>
+    <message>
+        <source>MedIR operations</source>
+        <translation>MedIR 操作</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>ステップ</translation>
+    </message>
+    <message>
+        <source>LowIR step</source>
+        <translation>LowIR ステップ</translation>
     </message>
     <message>
         <source>Operation</source>
@@ -11832,20 +11884,60 @@ Your previous graph is still available.</source>
         <translation>入力</translation>
     </message>
     <message>
-        <source>Operations</source>
-        <translation>操作一覧</translation>
+        <source>Source address</source>
+        <translation>元のアドレス</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>ブロック</translation>
     </message>
     <message>
         <source>Select an instruction in the disassembly.</source>
         <translation>逆アセンブリで命令を選択してください。</translation>
     </message>
     <message>
-        <source>Loading instruction LowIR…</source>
-        <translation>命令の LowIR を読み込み中…</translation>
+        <source>Loading…</source>
+        <translation>読み込み中…</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>このエンジンは命令リファレンスを提供していません。</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>命令リファレンスを読み込めませんでした: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>エンジンが無効な命令リファレンスの応答を返しました。</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>命令リファレンスにこの命令の項目はありません。</translation>
     </message>
     <message>
         <source>The engine returned an invalid instruction report.</source>
         <translation>エンジンが無効な命令レポートを返しました。</translation>
+    </message>
+    <message>
+        <source>This instruction is not in a function, so it has no LowIR or MedIR.</source>
+        <translation>この命令は関数内にないため、LowIR も MedIR もありません。</translation>
+    </message>
+    <message>
+        <source>LowIR and MedIR are not available for this kind of program.</source>
+        <translation>この種類のプログラムでは LowIR と MedIR は利用できません。</translation>
+    </message>
+    <message>
+        <source>This engine does not link IR operations to instructions.</source>
+        <translation>このエンジンは IR 操作と命令の対応付けを提供していません。</translation>
+    </message>
+    <message>
+        <source>No MedIR operation is linked to this instruction; optimization may have removed it.</source>
+        <translation>この命令に対応する MedIR 操作はありません。最適化で除去された可能性があります。</translation>
+    </message>
+    <message>
+        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>この関数の MedIR は %1 行あり、ここで読み込める上限を超えています。「MedIR を生成」で開いてください。</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -11870,45 +11962,6 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>LowIR 操作なし</translation>
-    </message>
-</context>
-<context>
-    <name>neverd::gui::InstructionHelpDialog</name>
-    <message>
-        <source>Instruction reference</source>
-        <translation>命令リファレンス</translation>
-    </message>
-    <message>
-        <source>Follow the selected instruction</source>
-        <translation>選択した命令に追従</translation>
-    </message>
-    <message>
-        <source>Copy</source>
-        <translation>コピー</translation>
-    </message>
-    <message>
-        <source>Instruction explanation</source>
-        <translation>命令の説明</translation>
-    </message>
-    <message>
-        <source>Select an instruction in the disassembly.</source>
-        <translation>逆アセンブリで命令を選択してください。</translation>
-    </message>
-    <message>
-        <source>This engine does not provide the instruction reference.</source>
-        <translation>このエンジンは命令リファレンスを提供していません。</translation>
-    </message>
-    <message>
-        <source>Could not load the instruction reference: %1</source>
-        <translation>命令リファレンスを読み込めませんでした: %1</translation>
-    </message>
-    <message>
-        <source>The engine returned an invalid instruction reference reply.</source>
-        <translation>エンジンが無効な命令リファレンスの応答を返しました。</translation>
-    </message>
-    <message>
-        <source>The instruction reference has no entry for this instruction.</source>
-        <translation>命令リファレンスにこの命令の項目はありません。</translation>
     </message>
 </context>
 </TS>
