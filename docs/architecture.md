@@ -15709,7 +15709,13 @@ by selecting the mode. The disassembler reads the instructions after a Thumb
 IT instruction in its light and keeps that state between calls: the walk
 decodes those instructions right after it and in order, refuses a function
 whose paths would not, and starts the decoder afresh after a walk that
-stopped among them. An instruction that runs under a condition is lifted as
+stopped among them. An instruction whose bytes reach past the next listed
+function's start leaves the function out where control goes on after it,
+and is read where it does not, as after a jump or a return: MSVC ends a
+function with a tail jump through the import table, `rex.W jmp [rip+X]`,
+whose last six bytes discovery lists as a thunk of their own. One that runs
+under a condition, under another instruction or in a delay slot is refused
+as it is decoded. An instruction that runs under a condition is lifted as
 a jump over the rest of its own operations; the walk makes it two entries,
 the jump and what runs, and folds a jump under a condition into one
 conditional jump. Instructions right after one another under one condition
