@@ -7989,6 +7989,10 @@ dependencies and cumulative work. No caller-dependent answer enters the raw
 graph store. The scope belongs to one unchanged image and ends before image
 publication or edits; a nested scope restores its predecessor. Storage refusal
 falls back to the ordinary fresh builder without changing proof budgets.
+Leaf object, member, initializer and relay ABI queries read and fill the same
+store: one state solve asks a leaf many times. Each query still runs its own
+checks and charges on the copy, which carries the querying proof's own graph
+name, so its answer and work are those of a fresh build.
 
 Leaf-prefix refusals have a separate bounded memo for the same unchanged-image
 operation. A key includes the entry, required return cleanup, closed-call-graph

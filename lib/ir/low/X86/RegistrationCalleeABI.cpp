@@ -11,7 +11,6 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
-#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/RegistrationLeafPrefixMemo.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -471,12 +470,13 @@ std::optional<RegistrationLeafCalleeABI> registration_abi::checkedLeafCalleeABI(
   const size_t Before = Work;
   if (!chargeCalleeWork(Work, 1))
     return std::nullopt;
-  Decoder Decoder;
-  if (!Decoder.init(Image))
+  // Object, member, initializer and relay proofs ask the same callee many
+  // times in one state solve; its plain graph is built once per image scope.
+  auto Graph =
+      registration_abi::readPlainCalleeGraph(Image, Target, "abi-leaf");
+  if (!Graph)
     return std::nullopt;
-  CFGBuilder Builder;
-  LowFunc Callee =
-      Builder.buildIntegerFrameProof(Image, Decoder, Target, "abi-leaf");
+  LowFunc Callee = std::move(*Graph);
   bool ReadChildContext = false;
   auto RefusePrefix = [&]() -> std::optional<RegistrationLeafCalleeABI> {
     // The fresh raw integer graph reads no enclosing callee proof. Only its

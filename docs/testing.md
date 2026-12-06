@@ -17704,7 +17704,10 @@ and insufficient storage, nested scopes, separate images at the same address,
 and changed bytes after scope retirement. `RawGraphsExcludeExceptionProofState`
 keeps EH metadata, states and exceptional edges outside this store.
 `SharedRawGraphsKeepWorkerBudgetsSeparate` shares a graph store across two
-workers with different proof allowances. Run the callee-stack, x87 call-graph,
+workers with different proof allowances. `LeafQueriesShareRawGraphs` checks
+that leaf ABI and stack queries share that store in either order with fresh
+answers and work, and that a kept graph answers a leaf query.
+Run the callee-stack, x87 call-graph,
 jump-table and registration-state owners when
 changing raw graph retention; whole-image timing and IR identity are separate
 integration checks.

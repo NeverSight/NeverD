@@ -77,6 +77,13 @@ bool hasUnboundCxxEntryBarrier(const BinaryImage &Image,
 /// Plain object/initializer proofs cannot own an EH frame. Check admission
 /// before asking any subsidiary stack proof to build another callee graph.
 bool isPlainRegistrationCalleeEntry(const BinaryImage &Image, va_t Target);
+/// The integer frame graph a fresh default builder gives the plain entry
+/// \p Target, named \p Name, or none when no decoder serves \p Image. In a
+/// RegistrationStackPopMemoScope it is a copy from that memo's graph store:
+/// a plain graph's build reads only the immutable image, so the copy, given
+/// this reader's name, is the fresh build.
+std::optional<LowFunc> readPlainCalleeGraph(const BinaryImage &Image,
+                                            va_t Target, const char *Name);
 bool hasImmutableCalleeInstruction(const BinaryImage &Image,
                                    const LowInstructionBoundary &Boundary,
                                    Decoder &Dec);

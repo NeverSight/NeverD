@@ -1836,19 +1836,44 @@ std::optional<size_t> rawStackGraphBytes(const LowFunc &F, size_t Limit) {
   return Bytes;
 }
 
+// The kept graph of \p Target named \p Name, the name its fresh build gives.
+std::optional<LowFunc> keptGraph(const BinaryImage &Image, va_t Target,
+                                 const char *Name) {
+  RegistrationStackPopMemo *Memo = CurrentStackPopMemo;
+  const auto Graph = Memo ? Memo->findGraph(Image, Target) : nullptr;
+  if (!Graph)
+    return std::nullopt;
+  LowFunc Copy = *Graph;
+  Copy.Name = Name;
+  return Copy;
+}
+
 LowFunc readStackGraph(CFGBuilder &Builder, const BinaryImage &Image,
                        Decoder &Dec, va_t Target) {
-  RegistrationStackPopMemo *Memo = CurrentStackPopMemo;
-  if (Memo)
-    if (const auto Graph = Memo->findGraph(Image, Target))
-      return *Graph;
+  if (auto Kept = keptGraph(Image, Target, "abi-stack"))
+    return std::move(*Kept);
   LowFunc Graph =
       Builder.buildIntegerFrameProof(Image, Dec, Target, "abi-stack");
-  if (Memo)
+  if (RegistrationStackPopMemo *Memo = CurrentStackPopMemo)
     Memo->recordGraph(Image, Target, Graph);
   return Graph;
 }
 } // namespace
+
+std::optional<LowFunc>
+registration_abi::readPlainCalleeGraph(const BinaryImage &Image, va_t Target,
+                                       const char *Name) {
+  if (auto Kept = keptGraph(Image, Target, Name))
+    return Kept;
+  Decoder Dec;
+  if (!Dec.init(Image))
+    return std::nullopt;
+  CFGBuilder Builder;
+  LowFunc Graph = Builder.buildIntegerFrameProof(Image, Dec, Target, Name);
+  if (RegistrationStackPopMemo *Memo = CurrentStackPopMemo)
+    Memo->recordGraph(Image, Target, Graph);
+  return Graph;
+}
 
 RegistrationStackPopMemoScope::RegistrationStackPopMemoScope(
     RegistrationStackPopMemo &Memo)

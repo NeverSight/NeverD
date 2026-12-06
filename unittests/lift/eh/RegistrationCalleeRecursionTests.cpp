@@ -747,3 +747,114 @@ TEST(RegistrationCalleeRecursion, SharedRawGraphsKeepWorkerBudgetsSeparate) {
   Short.join();
   EXPECT_TRUE(Memo.findGraph(Image, Target));
 }
+
+namespace {
+// `mov eax, 1` and a near return that pops \p Pop argument bytes.
+BinaryImage makeLeafReturnImage(uint16_t Pop) {
+  BinaryImage Image = makeScalarStackBudgetImage(0);
+  auto &Code = Image.Segments[0].Data;
+  Code = {0xb8, 1, 0, 0, 0};
+  if (Pop)
+    Code.insert(Code.end(), {0xc2, uint8_t(Pop), uint8_t(Pop >> 8)}); // ret Pop
+  else
+    Code.push_back(0xc3); // ret
+  Image.Segments[0].Size = Image.Segments[0].FileSz = Code.size();
+  Image.Sections[0].Size = Image.Sections[0].FileSz = Code.size();
+  Image.Symbols = {Symbol::makeFunc(Image.Entry, Code.size())};
+  return Image;
+}
+
+std::vector<std::pair<va_t, va_t>>
+rangePairs(const std::vector<ExceptionAddressRange> &Ranges) {
+  std::vector<std::pair<va_t, va_t>> Pairs;
+  for (const auto &Range : Ranges)
+    Pairs.emplace_back(Range.Begin, Range.End);
+  return Pairs;
+}
+
+void expectSameLeafABI(
+    const std::optional<RegistrationLeafCalleeABI> &Actual,
+    const std::optional<RegistrationLeafCalleeABI> &Expected) {
+  ASSERT_EQ(bool(Actual), bool(Expected));
+  if (!Expected)
+    return;
+  EXPECT_EQ(Actual->Target, Expected->Target);
+  EXPECT_EQ(Actual->StackPopBytes, Expected->StackPopBytes);
+  EXPECT_EQ(Actual->HasIndependentScalarReturn,
+            Expected->HasIndependentScalarReturn);
+  EXPECT_EQ(Actual->PreservesDispatchBindings,
+            Expected->PreservesDispatchBindings);
+  EXPECT_EQ(Actual->PreservesBoundDispatchBindings,
+            Expected->PreservesBoundDispatchBindings);
+  EXPECT_EQ(Actual->PreservesArgumentBoundDispatchBindings,
+            Expected->PreservesArgumentBoundDispatchBindings);
+  EXPECT_EQ(Actual->ECXReads, Expected->ECXReads);
+  EXPECT_EQ(Actual->ECXWrites, Expected->ECXWrites);
+  EXPECT_EQ(rangePairs(Actual->ImageReads), rangePairs(Expected->ImageReads));
+  EXPECT_EQ(rangePairs(Actual->ImageWrites), rangePairs(Expected->ImageWrites));
+  EXPECT_EQ(rangePairs(Actual->CallerPCWrites),
+            rangePairs(Expected->CallerPCWrites));
+  EXPECT_EQ(rangePairs(Actual->CodeRanges), rangePairs(Expected->CodeRanges));
+}
+} // namespace
+
+// Object, member, initializer and relay proofs ask one leaf many times in a
+// state solve. They share the stack proofs' raw graph store: each answer and
+// its work equal a fresh build's, in either order of the two queries.
+TEST(RegistrationCalleeRecursion, LeafQueriesShareRawGraphs) {
+  const auto Image = makeLeafReturnImage(0);
+  const va_t Target = Image.Entry;
+  constexpr auto Kind = RegistrationLeafResult::Observed;
+  size_t FreshWork = 0;
+  const auto Fresh =
+      getCheckedX86RegistrationLeafCalleeABI(Image, Target, &FreshWork, Kind);
+  ASSERT_TRUE(Fresh);
+  ASSERT_GT(FreshWork, 1u);
+  size_t FreshStackWork = 0;
+  const auto FreshPop =
+      getCheckedX86CalleeStackPop(Image, Target, &FreshStackWork);
+  ASSERT_EQ(FreshPop, 0u);
+  for (bool StackFirst : {false, true}) {
+    SCOPED_TRACE(StackFirst);
+    RegistrationStackPopMemo Memo(Image);
+    RegistrationStackPopMemoScope Scope(Memo);
+    if (StackFirst) {
+      size_t Work = 0;
+      EXPECT_EQ(getCheckedX86CalleeStackPop(Image, Target, &Work), FreshPop);
+      EXPECT_EQ(Work, FreshStackWork);
+    }
+    for (unsigned Run = 0; Run < 3; ++Run) {
+      SCOPED_TRACE(Run);
+      size_t Work = 0;
+      expectSameLeafABI(
+          getCheckedX86RegistrationLeafCalleeABI(Image, Target, &Work, Kind),
+          Fresh);
+      EXPECT_EQ(Work, FreshWork);
+      EXPECT_TRUE(Memo.findGraph(Image, Target));
+    }
+    size_t Work = 0;
+    EXPECT_EQ(getCheckedX86CalleeStackPop(Image, Target, &Work), FreshPop);
+    EXPECT_EQ(Work, FreshStackWork);
+  }
+  // The leaf answer comes from the store: a kept graph of other bytes at the
+  // same address gives that graph's answer and work.
+  const auto Other = makeLeafReturnImage(4);
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Other));
+  RegistrationStackPopMemo Memo(Image);
+  Memo.recordGraph(
+      Image, Target,
+      CFGBuilder().buildIntegerFrameProof(Other, Dec, Target, "abi-stack"));
+  ASSERT_TRUE(Memo.findGraph(Image, Target));
+  size_t OtherWork = 0;
+  const auto FromOther =
+      getCheckedX86RegistrationLeafCalleeABI(Other, Target, &OtherWork, Kind);
+  ASSERT_FALSE(FromOther && FromOther->StackPopBytes == Fresh->StackPopBytes &&
+               OtherWork == FreshWork);
+  RegistrationStackPopMemoScope Scope(Memo);
+  size_t Work = 0;
+  expectSameLeafABI(
+      getCheckedX86RegistrationLeafCalleeABI(Image, Target, &Work, Kind),
+      FromOther);
+  EXPECT_EQ(Work, OtherWork);
+}
