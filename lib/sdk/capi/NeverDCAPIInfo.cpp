@@ -240,6 +240,22 @@ nd_cli_stream_function_list_json(neverd_session_t Sess,
   Output << "\n";
 }
 
+extern "C" void
+nd_cli_visit_function_list_text(neverd_session_t Sess, NeverDFunctionTextRow Row,
+                                void *Context) {
+  auto *S = toSession(Sess);
+  if (!S || !S->Loaded || !S->synchronizeFunctions())
+    return;
+  const auto Count = static_cast<int>(S->Functions.size());
+  for (int I = 0; I < Count; ++I) {
+    const auto &F = S->Functions[I];
+    const auto Identity = S->functionIdentity(F.Entry);
+    const auto Display = Identity.getString("display_name");
+    const std::string Name = Display ? Display->str() : F.Name;
+    Row(Context, F.Entry, static_cast<int>(F.Size), Name.c_str());
+  }
+}
+
 // ===--------------------------------------------------------------------===//
 // Info panels (JSON)
 // ===--------------------------------------------------------------------===//
