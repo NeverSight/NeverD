@@ -153,6 +153,16 @@ pcre2.
   Keep printing them so, or leave out of the whole-unit view a callback
   every parent prints inside its clause and nothing else calls, as the
   single-function view of a parent already does?
+- Windows CI (47321527882, dev 1e9ebffe7c) fails
+  `CallStackRange.OverflowAndUnrepresentableArgumentCountsFailClosed`
+  mutation 4 only ("address fits, but the final byte of its load does
+  not"): the MSVC build reports no unknown stack read. Mutations 0 to 3,
+  which need the same `llvm::AddOverflow` in `StackValue::shifted`, pass
+  there, and LLVM's fallback for compilers without
+  `__builtin_add_overflow` is correct; reading `ReadRange` and the load's
+  `HandedBack` test did not show why. Needs a Windows run that prints the
+  load's address range. Linux CI also fails two
+  `PagingModes/X86PagingNativeTest` cases on the runner's paging setup.
 - Known failures kept as decided earlier: `XCPT4` x3 (documented
   import-binding rule). The `a64cgo0` round trips pass since #2705.
 
@@ -198,6 +208,23 @@ typed call argument printed.
     `spellSEHCallbackFrames`, and the image half of
     `collectOutOfLineSEHCallbacks` (`Opts.Image`, which only a view without
     the parent needs).
+- A function that is only an indirect tail call forwards every incoming
+  argument register to its target: sqlite's `sqlite3PagerGet` is
+  `jmpq *0x110(%rdi)`. It is recovered with the one parameter it reads
+  itself, so it passes its target only that, and `sqlite3BackupUpdate`
+  calls it with one argument: the `&page` out-parameter it passes in RDX is
+  dropped, and the caller then reads `var_m48`, which the callee fills,
+  unassigned. The tail call should pass the forwarder's live-in argument
+  registers, and the forwarder's arity should come from what its callers
+  set (call-site records), not from what it reads.
+- MSVC x86 C++ catch blocks lie in their parent's code and the runtime
+  enters them with the parent's EBP (`_CallSettingFrame`), but HighC prints
+  that EBP as an incoming register with no definition (about 1,300 of the
+  2,000 placeholders of the x86 Windows images): MedSSA marks a Direct
+  registration frame's handler-root EBP (`RegistrationRoots::initialize`,
+  `RegistrationRootKind::EstablishedFramePointer`) for the LLVM backend
+  only, and the protected-range resolution that gives x86 SEH and ARM roots
+  their registers' values skips C++ frames (`HasX86SEHFrame` only).
 - Compile the rendered C. clang `-fsyntax-only` with `-Wuninitialized
   -Wsometimes-uninitialized` (Windows outputs against MinGW headers with
   `-fasm-blocks`, `__try`/`__except` approximated as `if`/`else if` and
