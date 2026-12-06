@@ -5408,6 +5408,82 @@ private slots:
     QCOMPARE(view->text()->representation(), QStringLiteral("low"));
   }
 
+  void fastPseudocodeIsReadAheadOfItsPages() {
+    // The fast text of a large program takes seconds to read whole, which a
+    // first page waited for: with the code windows in fast pseudocode, the
+    // replica reads it as soon as the file is open.
+    const auto restore =
+        qScopeGuard([] { SourceDefaults::instance().setFast(false); });
+    SourceDefaults::instance().setFast(true);
+    QTemporaryDir directory;
+    Workbench bench;
+    QStringList diagnostics;
+    connect(&bench.session, &Session::message, this,
+            [&](const QString &text, int) { diagnostics.append(text); });
+    const auto prepared = [&] {
+      return diagnostics.join('\n').count(
+          QStringLiteral("fixture fast view prepared"));
+    };
+    bench.window->openFile(writeFixture(directory, "fast-ahead.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(prepared(), 1, OpenTimeoutMs);
+    // Its pages follow, and nothing reads the same state again.
+    bench.window->disassembly()->navigate(Base);
+    QTRY_COMPARE(bench.window->disassembly()->currentFunction(),
+                 std::optional<Address>(Base));
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    auto *view = bench.codeView(QStringLiteral("source"));
+    QVERIFY(view);
+    QTRY_VERIFY_WITH_TIMEOUT(view->text()->complete() &&
+                                 view->text()->representation() ==
+                                     QLatin1String("fast"),
+                             OpenTimeoutMs);
+    view->showFunction(Base + 16);
+    QTRY_VERIFY_WITH_TIMEOUT(view->text()->complete(), OpenTimeoutMs);
+    SourceDefaults::instance().setFast(false);
+    SourceDefaults::instance().setFast(true);
+    QTest::qWait(200);
+    QCOMPARE(prepared(), 1);
+    // A new name is in the fast text: the replica takes it in place and reads
+    // the text again.
+    const auto revision = bench.session.revision();
+    bench.session.rename(Base + 16, QStringLiteral("read_ahead_again"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.revision() != revision,
+                             OpenTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(prepared(), 2, OpenTimeoutMs);
+  }
+
+  void aReadLetGoOfWhileTheFastTextIsReadKeepsTheReplica() {
+    // A read that waits behind the whole read of the fast text and is let go
+    // of had its replica started over once its grace ran out, which would
+    // only lose the read ahead and read it all again.
+    QTemporaryDir directory;
+    Session session(QString::fromLocal8Bit(TEST_WORKER));
+    QStringList diagnostics;
+    connect(&session, &Session::message, this,
+            [&](const QString &text, int) { diagnostics.append(text); });
+    const auto count = [&](const char *marker) {
+      return diagnostics.join('\n').count(QLatin1String(marker));
+    };
+    session.setFastViews(true);
+    session.open(writeFixture(directory, "fast-slow-ahead.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(count("fixture fast view preparing"), 1,
+                              OpenTimeoutMs);
+    QObject owner;
+    session.read("decompile",
+                 {{"address", hexAddress(Base)},
+                  {"representation", "fast"},
+                  {"limit", 8}},
+                 &owner, [](const QJsonObject &) {});
+    QTest::qWait(100);
+    session.cancelAnalysisReads(&owner);
+    QTRY_COMPARE_WITH_TIMEOUT(count("fixture fast view prepared"), 1,
+                              OpenTimeoutMs);
+    QTest::qWait(500);
+    QCOMPARE(count("fixture fast view preparing"), 1);
+  }
+
 #ifdef TEST_REAL_WORKER
   void fastOnUnmarkedArmMachO() {
     QTemporaryDir directory;

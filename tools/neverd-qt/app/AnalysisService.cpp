@@ -82,6 +82,8 @@ void AnalysisService::stopWorker() {
   abandoned_.clear();
   restore_.clear();
   warmTypeLibraries_ = false;
+  fastPrepared_ = false;
+  fastPreparing_.clear();
   ready_ = false;
   startingReplica_ = false;
   refreshingNames_ = false;
@@ -98,6 +100,9 @@ void AnalysisService::reset() {
   active_.clear();
   publishedVirtualCalls_.clear();
   tookSince_ = false;
+  // The fast text names the functions: the state a change of them leaves is
+  // read again, once the replica has done with any read for the one before.
+  fastPrepared_ = false;
   preparedRead_.reset();
   preparedDeclaration_.clear();
   forgetKeptRequests();
@@ -132,13 +137,23 @@ void AnalysisService::abandonRunningRead() {
   if (wire_.isEmpty())
     return;
   abandoned_ = std::exchange(wire_, {});
+  restartAfterAbandonedRead(abandoned_);
+}
+
+void AnalysisService::restartAfterAbandonedRead(const QString &read) {
   namespace limits = ::neverd::limits::gui;
   const auto grace = std::max<qint64>(
       limits::kAnalysisAbandonedReadMinimumMilliseconds,
       limits::kAnalysisAbandonedReadRestores * restoreMilliseconds_);
-  QTimer::singleShot(grace, this, [this, read = abandoned_] {
+  QTimer::singleShot(grace, this, [this, read] {
     if (abandoned_ != read)
       return;
+    // The fast text is read only while no read runs, so this one waits
+    // behind that read still, which starting over would only lose.
+    if (!fastPreparing_.isEmpty()) {
+      restartAfterAbandonedRead(read);
+      return;
+    }
     // Starting over costs less than this read still may.
     const QString waiting = std::exchange(active_, {});
     stopWorker();
@@ -394,6 +409,8 @@ void AnalysisService::setSnapshotBlocked(bool blocked) {
   if (blocked)
     return;
   requestSnapshot();
+  if (fastViews_ && !owner_.projectId().isEmpty())
+    startReplica();
   // A view's read that took the page its edit's reply carried is no read on
   // its way, and leaves the same behind it.
   if (std::exchange(tookSince_, false))
@@ -436,6 +453,27 @@ void AnalysisService::sendPreparedRead() {
                              {"source_options", QJsonObject{}},
                              {"offset", 0},
                              {"limit", 1}});
+}
+
+void AnalysisService::setFastViews(bool fast) {
+  fastViews_ = fast;
+  if (!fast)
+    return;
+  if (ready_)
+    prepareFastView();
+  else if (!owner_.projectId().isEmpty())
+    startReplica();
+}
+
+void AnalysisService::prepareFastView() {
+  // Once for each state the replica holds, and only while it answers no
+  // read, which would otherwise wait the whole read for its page.
+  if (!fastViews_ || !preparesFastView_ || !ready_ || fastPrepared_ ||
+      !fastPreparing_.isEmpty() || !active_.isEmpty() || !wire_.isEmpty() ||
+      !abandoned_.isEmpty() || !restore_.isEmpty())
+    return;
+  fastPrepared_ = true;
+  fastPreparing_ = client_.request(QStringLiteral("prepare_fast_view"), {});
 }
 
 void AnalysisService::requestSnapshot() {
@@ -513,6 +551,9 @@ void AnalysisService::receive(const QJsonObject &message, qint64 bytes) {
     preparesFunctions_ = message.value("capabilities")
                              .toArray()
                              .contains(QStringLiteral("prepare_function"));
+    preparesFastView_ = message.value("capabilities")
+                            .toArray()
+                            .contains(QStringLiteral("prepare_fast_view"));
     queries_.setPageDeltas(message.value("capabilities")
                                .toArray()
                                .contains(QStringLiteral("page_delta")));
@@ -614,6 +655,7 @@ void AnalysisService::receive(const QJsonObject &message, qint64 bytes) {
       dispatch();
     }
     sendPreparedRead();
+    prepareFastView();
   } else if (!wire_.isEmpty() && id == wire_) {
     workerRevision_ = message.value("revision").toString();
     finish(message, bytes);
@@ -623,6 +665,12 @@ void AnalysisService::receive(const QJsonObject &message, qint64 bytes) {
     // A prepared read waited for this one.
     if (ready_)
       sendPreparedRead();
+    prepareFastView();
+  } else if (!fastPreparing_.isEmpty() && id == fastPreparing_) {
+    // Whether or not the engine read it, its state is not asked again; a
+    // state a change has left since is.
+    fastPreparing_.clear();
+    prepareFastView();
   }
 }
 
@@ -683,6 +731,8 @@ void AnalysisService::finish(QJsonObject response, qint64 bytes) {
   response["operation"] = operation_;
   wire_.clear();
   queries_.receive(response, bytes);
+  // Unless the answer brought the next read.
+  prepareFastView();
 }
 
 QJsonObject AnalysisService::ofTheOwner(QJsonObject response) const {
@@ -800,6 +850,12 @@ QueryService &AnalysisPool::queries(const QJsonObject &payload,
   const quint64 function =
       payload.value("address").toString().toULongLong(&valid, 16);
   if (!valid)
+    return lanes_.front().service->queries();
+  // Every fast page comes from the whole program's fast text, which the
+  // first replica reads (setFastViews) and another would read again. It
+  // holds no function's analysis, so no function is bound to it for this.
+  if (payload.value("representation").toString() ==
+      CodeView::fastRepresentation())
     return lanes_.front().service->queries();
   if (const auto binding = bindings_.constFind(owner);
       binding != bindings_.cend() && binding->function == function)

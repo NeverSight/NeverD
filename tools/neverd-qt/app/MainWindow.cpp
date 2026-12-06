@@ -393,6 +393,11 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
       session_(session), mcp_(mcp), broker_(broker), actions_(this) {
   instance_ = this;
   synchronizeCode_ = QSettings().value(SynchronizeCodeKey, true).toBool();
+  // While the code windows show fast pseudocode, the analysis replica reads
+  // the whole program's fast text ahead of their pages.
+  session_.setFastViews(SourceDefaults::instance().fast());
+  connect(&SourceDefaults::instance(), &SourceDefaults::fastChanged, this,
+          [this] { session_.setFastViews(SourceDefaults::instance().fast()); });
   frame_ = WindowFrame::attach(*this);
   setWindowIcon(icon(QStringLiteral("app")));
   setCenterWidgetMargins(dockAreaMargins());
