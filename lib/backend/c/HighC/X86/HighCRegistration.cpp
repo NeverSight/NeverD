@@ -7,6 +7,7 @@
 #include "../HighCWriter.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -129,7 +130,24 @@ bool HighCWriter::isEmbeddedRegistrationCallback(const HighStmt &Stmt,
          Entry->Addr == Entry->Val->EntryVA;
 }
 
+va_t HighCWriter::x86UnwindActionParent(va_t Entry) const {
+  const auto It = X86UnwindActionParents.find(Entry);
+  return It == X86UnwindActionParents.end() ? InvalidVA : It->second;
+}
+
+bool HighCWriter::isX86UnwindActionFrameEntry(const HighExpr &E) const {
+  return UnwindActionParent != InvalidVA && Opts.TheArch == Arch::X86 &&
+         E.Kind == ExprKind::Var && E.Var.Kind == MedVar::Reg &&
+         E.Var.SSAVer == 0 && E.Var.RenameTag < 0 && E.Var.Size == 4 &&
+         E.Var.RegOff == getTargetRegInfo(Arch::X86).FramePointer;
+}
+
 std::string HighCWriter::registrationEntryExpression(const HighExpr &E) const {
+  // An unwind action's entry EBP: its parent frame's.
+  if (isX86UnwindActionFrameEntry(E) && CurrentFunc)
+    return "__neverd_x86_callback_ebp(0x" +
+           llvm::utohexstr(UnwindActionParent, true) + "u, 0x" +
+           llvm::utohexstr(CurrentFunc->Entry, true) + "u)";
   if (Opts.TheArch != Arch::X86 || E.Kind != ExprKind::EntryRegister ||
       E.Var.Kind != MedVar::Reg || E.Var.TheArch != Arch::X86 ||
       E.Var.RegOff != getTargetRegInfo(Arch::X86).StackPointer ||
@@ -143,6 +161,61 @@ std::string HighCWriter::registrationEntryExpression(const HighExpr &E) const {
 
 void HighCWriter::writeRegistrationEntryDeclarations(
     const std::vector<HighFunc> &Funcs) {
+  // The runtime calls an MSVC x86 C++ frame's unwind action through
+  // _CallSettingFrame with EBP the frame's: its node lies at [ebp-0xC] in a
+  // direct frame, so the action reads that frame's slots.
+  X86UnwindActionParents.clear();
+  if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
+      Opts.Image)
+    for (const ExceptionFunction &EH :
+         Opts.Image->ExceptionMetadata.Functions) {
+      if (EH.ParseStatus != ExceptionParseStatus::Complete || !EH.Cxx ||
+          !EH.Registration || EH.Encoding != ExceptionEncoding::X86CxxFuncInfo)
+        continue;
+      const auto &Chain = *EH.Registration;
+      const bool Direct =
+          !Chain.RealignedFrame && Chain.RegistrationOffset == -12 &&
+          Chain.TryLevelOffset == -4 && Chain.cxxRuntimeFrameOffset() == 0;
+      for (const auto &Unwind : EH.Cxx->UnwindMap) {
+        if (!Unwind.ActionVA)
+          continue;
+        const va_t Parent = Direct ? EH.CodeRange.Begin : InvalidVA;
+        if (const auto [It, New] =
+                X86UnwindActionParents.emplace(Unwind.ActionVA, Parent);
+            !New && It->second != Parent)
+          It->second = InvalidVA;
+      }
+    }
+  bool FrameUsed = false;
+  for (const auto &Func : Funcs) {
+    if (x86UnwindActionParent(Func.Entry) == InvalidVA || FrameUsed)
+      continue;
+    walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+      forEachExpr(Stmt, [&](const ExprPtr &E) {
+        std::vector<const HighExpr *> Work{E.get()};
+        while (!Work.empty() && !FrameUsed) {
+          const HighExpr *Current = Work.back();
+          Work.pop_back();
+          if (!Current)
+            continue;
+          FrameUsed |=
+              Current->Kind == ExprKind::Var &&
+              Current->Var.Kind == MedVar::Reg && Current->Var.SSAVer == 0 &&
+              Current->Var.Size == 4 &&
+              Current->Var.RegOff == getTargetRegInfo(Arch::X86).FramePointer;
+          Current->forEachChildExpr(
+              [&](const ExprPtr &Child) { Work.push_back(Child.get()); });
+        }
+      });
+    });
+  }
+  if (FrameUsed)
+    OS << "/* EH view intrinsic: EBP supplied by the runtime to this unwind "
+          "action:\n"
+          " * the frame pointer of the parent invocation whose state it "
+          "unwinds. */\n"
+          "extern uint32_t __neverd_x86_callback_ebp(uint32_t parent, "
+          "uint32_t action);\n\n";
   bool Used = false;
   for (const auto &Func : Funcs) {
     // Resuming an outer catch reuses its original invocation's ESP. Bind

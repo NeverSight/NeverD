@@ -294,6 +294,12 @@ public:
   // X86/HighCRegistration.cpp: explicit runtime ABI inputs in the EH view.
   void writeRegistrationEntryDeclarations(const std::vector<HighFunc> &Funcs);
   std::string registrationEntryExpression(const HighExpr &E) const;
+  /// The entry of the direct MSVC x86 C++ frame whose unwind map alone names
+  /// \p Entry as an action, which the runtime calls with that frame's EBP;
+  /// InvalidVA for any other function (X86UnwindActionParents).
+  va_t x86UnwindActionParent(va_t Entry) const;
+  /// Whether \p E reads the frame pointer an unwind action is entered with.
+  bool isX86UnwindActionFrameEntry(const HighExpr &E) const;
   static bool preservesRegistrationMemory(const HighFunc &Func);
   /// Whether the FS memory \p Func reads and writes is the x86 SEH
   /// registration chain its exception metadata implies (FS:[0]), which the
@@ -1826,6 +1832,12 @@ public:
   /// The function only stores the frame pointer it was entered with: its
   /// caller's frame (collectCapturedEntryRegisters), on x86-64 and AArch64.
   bool CapturedCallerFrame = false;
+  /// Each action address of the image's direct MSVC x86 C++ frames' unwind
+  /// maps, with the entry of the one frame that names it (InvalidVA where
+  /// more than one does).  Built once per unit, before definitions.
+  std::map<va_t, va_t> X86UnwindActionParents;
+  /// x86UnwindActionParent of the function being written.
+  va_t UnwindActionParent = InvalidVA;
   /// Peeled entry-Q nodes that are the value of a store or a store intrinsic.
   std::unordered_set<const HighExpr *> EntryVectorSpills;
   /// Availability of mixed known/unknown integer PHIs and their copies.

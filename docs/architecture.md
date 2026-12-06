@@ -23116,7 +23116,12 @@ for the invocation, as in a proved frame (`registrationCallbackStackCoordinate`
 admits the view's catch entries and its read continuations), so it prints as
 `__neverd_x86_callback_esp(parent, catch)` rather than an unknown value, and a
 nested catch's return restores the slot with the outer catch's, where that
-catch binds it (`hasRegistrationCallbackEntry`).
+catch binds it (`hasRegistrationCallbackEntry`). Such a frame's unwind actions
+lie outside it, each a function of its own (`lea ecx, [ebp-0x14]; jmp dtor`)
+the runtime calls through `_CallSettingFrame` with the frame's EBP; where one
+direct frame's unwind map alone names an action, the action's entry EBP prints
+as `__neverd_x86_callback_ebp(parent, action)` rather than an incoming register
+with no definition (`HighCWriter::X86UnwindActionParents`).
 
 Within this display-frame pass, a finally body with one block uses its extent
 directly; multiple block extents form a sorted, merged union for call-target

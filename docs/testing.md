@@ -23420,6 +23420,10 @@ whose prologue reserves the slot
 with `push ecx`, returns no address either, and the /GS /O2 build's outer catch,
 whose return block is `mov eax, 0x401241; ret` alone, destroys the object and
 returns -200.
+`HighCPointerAddresses.AnX86UnwindActionReadsItsParentsFrame` prints the vs2019
+/O0 `cxx_eh_probe` unwind action `sub_402870` destroying the object at its
+parent's [ebp-0x14] through `__neverd_x86_callback_ebp(0x4011b0u, 0x402870u)`,
+with the intrinsic declared and nothing unknown.
 `HighCPointerAddresses.AnX86CookieCheckKeepsWhatItsCallerReturns` prints the
 vs2019 and vs2026 /GS `cxx_eh_probe` `sub_4013F0` returning the sum its catch
 stored at [ebp-0x60] past the cookie check its continuation makes, and the

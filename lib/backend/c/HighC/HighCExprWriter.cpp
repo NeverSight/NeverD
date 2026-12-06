@@ -7352,6 +7352,11 @@ std::string HighCWriter::unknownVarUse(const HighExpr &E,
       return hasMIPS32BitAddressIn64BitGPR(Opts.TheArch)
                  ? "(int64_t)(intptr_t)__builtin_return_address(0)"
                  : "(uintptr_t)__builtin_return_address(0)";
+    // An x86 C++ frame's unwind action runs with the frame pointer of the
+    // parent invocation whose state it unwinds, which the runtime sets.
+    if (isX86UnwindActionFrameEntry(E))
+      return typedText(E, registrationEntryExpression(E), E.Var.Size,
+                       /*Signed=*/false);
     // Read the full entry value and project low register views from its bits.
     if (isPlatformRegisterEntry(E)) {
       std::string Read = Opts.Format == BinaryFormat::COFF

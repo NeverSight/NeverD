@@ -39153,6 +39153,36 @@ TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
       << Optimized;
 }
 
+TEST(HighCPointerAddresses, AnX86UnwindActionReadsItsParentsFrame) {
+  // An MSVC x86 C++ frame's unwind actions lie outside it, each a function of
+  // its own (`lea ecx, [ebp-0x14]; jmp dtor`) that the runtime calls with
+  // the frame's EBP.  Printed alone, its EBP read as an incoming register
+  // with no definition.  The frame's unwind map names it, so it reads the
+  // runtime's frame pointer of that parent.
+  const auto FunctionAt = [](const std::string &Unit, const char *Entry) {
+    const size_t Start = Unit.find(Entry);
+    return Start == std::string::npos
+               ? std::string()
+               : Unit.substr(Start,
+                             Unit.find("/* neverd.entry:", Start + 1) - Start);
+  };
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
+                          "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
+  if (Unit.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  const std::string Action = FunctionAt(Unit, "/* neverd.entry: 0x402870 */");
+  ASSERT_FALSE(Action.empty());
+  EXPECT_NE(
+      Action.find(
+          "sub_401020(__neverd_x86_callback_ebp(0x4011b0u, 0x402870u) - 0x14)"),
+      std::string::npos)
+      << Action;
+  EXPECT_EQ(Action.find("__builtin_trap"), std::string::npos) << Action;
+  EXPECT_NE(Unit.find("extern uint32_t __neverd_x86_callback_ebp("),
+            std::string::npos);
+}
+
 TEST(HighCPointerAddresses, AnX86CookieCheckKeepsWhatItsCallerReturns) {
   // MSVC's x86 `__security_check_cookie` compares ECX with the image's
   // cookie and returns touching no register but the flags; on a mismatch it
