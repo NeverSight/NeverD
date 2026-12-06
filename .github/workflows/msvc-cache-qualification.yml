@@ -1,0 +1,109 @@
+name: Native Windows compiler cache qualification
+on:
+  workflow_call:
+    inputs:
+      phase:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    env:
+      SCCACHE_DIR: ${{ github.workspace }}\cache-transfer\cache
+      SCCACHE_DIRECT: 'false'
+      CACHE_STAGE: ${{ inputs.phase }}
+    steps:
+      - name: Checkout verification controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: controller
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Checkout exact product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8fb71a1028758aeb833fb4f1d42211db951b0687
+          path: product
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - name: Checkout NeverSight/capstone at its product gitlink
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/capstone
+          ref: f1453ed41ce7c315438129104bec3cd030a7905b
+          path: product/third_party/capstone
+          persist-credentials: false
+      - name: Checkout NeverSight/unicorn at its product gitlink
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/unicorn
+          ref: 22d444034f65cca412c3f40217df17c40caefe5b
+          path: product/third_party/unicorn
+          persist-credentials: false
+      - name: Checkout NeverSight/signatures at its product gitlink
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/signatures
+          ref: ef1af4c1447bbb38a227335c51e8afc7631772f0
+          path: product/signatures
+          persist-credentials: false
+      - name: Prepare the control source and fixture compilers
+        shell: pwsh
+        working-directory: product
+        run: |
+          git config --global core.longpaths true
+          foreach ($dep in @('third_party/capstone', 'third_party/unicorn', 'signatures')) {
+            $actual = git -C $dep rev-parse HEAD
+            if ($actual -ne (git rev-parse "HEAD:$dep")) { throw "gitlink mismatch for $dep" }
+          }
+          choco install ninja --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/ci/Install-WindowsFixtureClang.ps1
+      - name: Install LLVM IR fixture compiler
+        shell: bash
+        working-directory: product
+        run: bash scripts/ci/install-windows-ir-clang.sh
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: inputs.phase == 'consume'
+        with:
+          name: msvc-local-compiler-cache
+          path: cache-transfer
+      - name: Check the previous job's source and content hashes
+        if: inputs.phase == 'consume'
+        run: python controller/scripts/ci/qualify_msvc_cache_transfer.py verify
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Configure Release with the native MSVC toolchain
+        id: configure
+        shell: pwsh
+        run: |
+          $clang = $env:NEVERD_SOURCE_CLANG.Replace('\', '/')
+          cmake -S product -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$clang" "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$env:NEVERD_IR_CLANG" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=OFF -DNEVERD_BUILD_WEB_MCP=OFF -DNEVERD_BUILD_PLUGINS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF
+      - name: Build and run the full thread support suite and cache controls
+        run: python controller/scripts/ci/qualify_msvc_cache_transfer.py run
+      - name: Transfer this run's verified compiler entries
+        if: inputs.phase == 'prime'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: msvc-local-compiler-cache
+          path: cache-transfer/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Save compiler and test results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: msvc-cache-${{ inputs.phase }}-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
