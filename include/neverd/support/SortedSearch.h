@@ -33,6 +33,23 @@ inline size_t lowerBound64(const uint64_t *Data, size_t Size, uint64_t Key) {
   return detail::longLowerBound64(Data, Size, Key);
 }
 
+/// lowerBound64() for a key that every key before index \p From is less
+/// than. Steps doubling from From find an answer d places on in O(log d)
+/// probes, so successive keys in ascending order cost little and read
+/// memory near the last answer.
+inline size_t lowerBound64From(const uint64_t *Data, size_t Size, size_t From,
+                               uint64_t Key) {
+  size_t Low = From;
+  for (size_t Step = 1;; Step *= 2) {
+    if (Size - Low <= Step)
+      return Low + lowerBound64(Data + Low, Size - Low, Key);
+    const size_t Probe = Low + Step;
+    if (Data[Probe] >= Key)
+      return Low + lowerBound64(Data + Low, Probe - Low, Key);
+    Low = Probe + 1;
+  }
+}
+
 inline bool contains64(const uint64_t *Data, size_t Size, uint64_t Key) {
   if (Size < limits::support::kSortedSearchMinimumSIMDEntries)
     return std::binary_search(Data, Data + Size, Key);

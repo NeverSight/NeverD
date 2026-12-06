@@ -328,6 +328,12 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
                 --legacy-worker "$<TARGET_FILE:neverd-worker-test-server>"
                 ${_neverd_x87_cli_args})
       set_tests_properties(NeverDWorkerX87Capabilities PROPERTIES TIMEOUT 60)
+      add_test(NAME NeverDWorkerInstructionHelp
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/instruction_help_test.py"
+                "$<TARGET_FILE:neverd-worker>" "$<TARGET_FILE:neverd_shared>"
+                --legacy-worker "$<TARGET_FILE:neverd-worker-test-server>"
+                ${_neverd_x87_cli_args})
+      set_tests_properties(NeverDWorkerInstructionHelp PROPERTIES TIMEOUT 60)
       add_test(NAME NeverDWorkerUnicodePaths
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unicode_path_test.py"
                 "$<TARGET_FILE:neverd-worker>")

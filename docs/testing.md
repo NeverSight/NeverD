@@ -2781,6 +2781,10 @@ local PTRUE/PFALSE producers, control-flow joins, vector lane updates and
 saturating scalar adjustments with tied W and X operands. A separate encoding
 test distinguishes SME2 predicate counters from ordinary SVE predicates.
 The SME clobber case recompiles a NOP carrying ZA, ZT0 and PN register effects.
+`AArch64PhysicalContext` compares an x19–x30/SP save and restore through
+native LLVM, HighC and LLVMC. It also checks replacement words for a Linux
+system context, a fork continuation's register operands, and the absence of
+physical replay after an incomplete bank or an unsupported alternative.
 `AArch64_SVELength.BothCSourcesUseActiveAndStreamingLengths` exercises signed
 length multiples, predicate offsets and patterned counts with different
 active and streaming lengths across the full architectural range.
@@ -10013,6 +10017,23 @@ memory and leaves RSI a leftover on one of its ways, the other call, which
 sets RDI, RSI and RDX on its only way, passes RDI alone too; a second import
 whose calls both load zero into AL keeps the three arguments of its wider
 call.
+`SysVCallContract.AForwarderThroughItsArgumentTakesWhatItsCallersPass`
+runs a routine that loads a pointer through RDI and jumps through it
+(`mov rax,[rdi]; jmp [rax+0x10]`) with four callers: one sets four argument
+registers and passes the address of a local it reads back, one sets four
+after an import's call leaves R8 and R9 leftovers, one sets five, and one
+loads RDI and jumps to the routine with what it was entered with. The
+routine takes four and its call passes them on, every caller passes four,
+and the jumping caller takes four. A routine of the same shape that sets
+ESI before its jump keeps the one argument it reads; one whose callers
+each load zero into AL, as calls of a variadic routine do, takes the five
+the wider call sets, past the other's leftover; one that jumps only
+where the pointer it loads is set takes the three its caller sets; a
+function that calls the first routine and returns, and one that calls that
+function with the four it was entered with, each take four and pass no
+unknown value, though the read summary of the first counted only RDI; and a
+routine whose caller passes it the ESI it reads itself between two it sets
+takes three.
 `SysVCallContract.AFunctionDebugInformationPlacesOutsideTheCodeIsNone`
 runs a whole image whose debug information lists a function at address zero
 beside one in its code: the run takes the second and no entry at zero.
@@ -23366,6 +23387,21 @@ publishes the frame pointer for a filter callback, prints the callback that
 reads the homed Counter through x1 as its `__except` expression, and takes a
 frameless Thumb filter only the scope table names as a function whose value
 becomes the `__except` expression.
+`HighCPointerAddresses.AHomeOnlyAFinallyClauseReadsStays` prints xcpt4's
+AArch64 /O2 `sub_140001350` with `var_m18 = arg0;`, the home whose copy its
+outer `__finally` clause passes to longjmp.
+`HighCPointerAddresses.APlatformRegisterAddressesNoFrameSlot` reads
+`[x18 + 8]` in a function with a frame through `__getReg(18)`, with no
+`var_8`. `ARMSEHCallbackFrame.*` prints the handler
+alone: one whose parent keeps x19 0x18 above its frame pointer stores through
+`arg1 + 0x18`, its new second parameter, with no unknown value, and through
+`arg1 + 0x1C` where it adds 4; one whose parent keeps 5 in x20 stores through
+5 and takes no frame; one whose parent keeps its argument in x19, one whose
+parent sets no frame pointer, one the parent also calls with one argument, and
+a Thumb handler keep their unknown read and their one parameter; and Thumb
+handlers with a frame of their own that read their parent's slot through r7,
+or through r11 under an unwind record of their own, name no `var_10` or
+`var_m8` of their own.
 `COFFExceptionIR.HighCSEHFilterCallTakesWhatItsDefinitionTakes` calls a filter
 that does not fold with no argument when its definition takes none, and with
 the exception pointers converted to the word its definition reads.

@@ -73,6 +73,17 @@ private:
   mutable quint64 stamp_ = 0;
 };
 
+/// The instruction a listing line shows. \c mnemonic is the text of the
+/// line's mnemonic span, which carries the prefixes written with it (`rep
+/// movsb`); \c text runs from there through the last operand, before any
+/// comment or cross reference. Both are empty on a line without a mnemonic.
+struct InstructionText {
+  QString mnemonic;
+  QString text;
+  bool empty() const { return mnemonic.isEmpty(); }
+};
+InstructionText instructionText(const StyledLine &line);
+
 /// Whole-word occurrences of \p token in \p text.
 QVector<int> tokenOccurrences(const QString &text, const QString &token,
                               TokenDots dots = TokenDots::Join);

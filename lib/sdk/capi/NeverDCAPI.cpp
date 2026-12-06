@@ -186,7 +186,7 @@ uint64_t listedFunctionSize(const LowFunc &Function,
     const auto Next = llvm::lower_bound(SortedEntries, Begin);
     return Next != SortedEntries.end() && *Next < End;
   });
-  return Size ? Size : Function.OriginalSize;
+  return Size ? std::min(Size, Function.OriginalSize) : Function.OriginalSize;
 }
 
 bool Session::synchronizeFunctions() {

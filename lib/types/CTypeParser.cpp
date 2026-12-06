@@ -106,6 +106,8 @@ public:
 
   TokenList run() {
     TokenList Tokens;
+    Tokens.reserve(Source.size() /
+                   ::neverd::limits::types::kCTypeParserSourceBytesPerToken);
     bool LineStart = true;
     while (At < Source.size()) {
       const char C = Source[At];

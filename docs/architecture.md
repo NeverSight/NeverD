@@ -6917,7 +6917,31 @@ they are its own entry reads, which its callers bind (`CertainReads` in
 `solveCallRegisterEffects`). `sqlite3DbMallocSize` reads both its arguments
 before it jumps to the allocator's size routine; the function that adds what
 it returns to a counter only hands it both, and a tail jump to that function
-passed the second as an unknown value. An unknown jump that
+passed the second as an unknown value. A System V function whose one call is
+such a jump, through a pointer it loads from an argument register, and that
+writes no argument register passes its callers' arguments on to the routine
+it loads (`LocalRegisterEffect::ForwardsArguments`): sqlite's
+`sqlite3OsRead` is `mov rax,[rdi]; jmp [rax+0x10]`, `sqlite3PagerGet` is
+`jmp [rdi+0x110]`, and `sqlite3OsDelete` jumps only where the pointer it
+loads is set. Its entry reads are what its callers set, which the solve
+takes as a prototype's (`forwarderEntryReads`): the most leading argument
+registers any call sets on every way into it, where a register holding the
+value the caller was entered with counts if the caller reads that value
+itself. Where a call shows the routine of fixed arity by AL
+(`RegisterStep::RunTimeVectorCount`), the first register some way into any
+of its calls leaves holding what an earlier call left there ends them; calls
+of a variadic routine pass different registers. The solve then gives the
+functions that pass their own arguments on to it those reads too, their
+callers bind them, the parameters of each follow its reads
+(`detectRegisterParams`), and call recovery passes the forwarder's all
+through its jump (`forwardsIndirectly`). With the one register each reads,
+its callers passed one: a caller that hands `sqlite3PagerGet` the address
+of its page pointer read that pointer as a local nothing assigns, and
+`btreeGetPage` dropped the flags its callers set. A register a caller sets
+for its own use counts as set: every call of `sqlite3OsSleep`, which takes
+two, loads RDX for a conditional move into ESI, so it takes three. A
+forwarder no call of the run reaches, as one decompiled alone without the
+image's summaries, keeps what it reads. An unknown jump that
 follows a load of the stack pointer from memory in its block resumes state
 saved elsewhere, on that state's stack (`RegisterStep::ResumesContext`,
 `loadsStackPointerBefore`): it reads no register as the routine was entered
@@ -10195,6 +10219,12 @@ the shared frame proof retain other private parent-frame spills across the
 catch return. Copies, explicit callback writes and image effects remain
 independently checked; a catch-all or an unproved destructor grants no such
 preservation.
+LLVM's realigned frame keeps entry EBP in its own administration cell beside
+the registration record, and the catch continuation reloads the frame pointer
+from it. Source registration analysis rejects any write to that cell after
+installation and checks it still holds entry EBP when a catch returns, so the
+frame proof keeps exactly that 4-byte cell across every checked catch return,
+a catch-all included.
 CFG construction closes those targets against function and instruction
 ownership and replays the analysis; it does not turn them into independent
 ordinary entries or insert a fabricated IP-to-state map into FuncInfo.
@@ -10330,15 +10360,27 @@ scan. The branch exclusion has no fixed look-behind distance. A NOP alone does
 not end a block, and a frame push must allocate below SP. These markers are
 heuristic discovery evidence, not proof that a call never returns.
 
-AArch64 x18 is reserved only by the modeled Darwin and Windows conventions;
-generic AAPCS64 retains its scratch-register behavior. The shared target
-register model owns both preservation queries and range enumeration so SSA
-and call-result analysis agree. HighC reads the reserved register through the
-Windows `__getReg` intrinsic or Darwin inline assembly; an unknown generic
-AAPCS64 live-in still fails at use. These choices follow the
+AArch64 x18 is reserved by the modeled Darwin and Windows conventions.
+Generic AAPCS64 treats it as scratch. The shared target register model owns
+both preservation queries and range enumeration so SSA and call-result
+analysis agree. HighC reads the reserved register through the Windows
+`__getReg` intrinsic or Darwin inline assembly. LLVM C captures the same
+register on entry. A generic AAPCS64 x18 read requires a reaching definition.
+These choices follow the
 [Apple ARM64 ABI](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms),
 [Windows ARM64 ABI](https://learn.microsoft.com/en-us/cpp/build/arm64-windows-abi-conventions)
 and [AAPCS64 register contract](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst).
+
+For Shadow Call Stack, the source converter checks the original instruction
+words and LowIR effects of `str x30, [x18], #8` and
+`ldr x30, [x18, #-8]!`. A matched pair supplies the convention in a generic
+image. A Linux boot image can also reach an individual transfer in a
+nonreturning prologue or shared epilogue. The projection requires the
+function's x18 operands to belong to the admitted transfers. HighC and
+LLVM C use the same physical instruction for each memory access and cursor
+update, including the cursor visible to callees. Recompile these operations
+with x18 reserved, such as with Clang's `-ffixed-x18` on AArch64 Linux.
+[Clang ShadowCallStack documentation](https://clang.llvm.org/docs/ShadowCallStack.html).
 
 The LowIR no-return path proof lives in the low validation component, so call
 ABI checks do not depend on aggregate IR or MedIR. LowIR and MedIR consume the
@@ -11190,8 +11232,10 @@ rechecks handler and table identity, and independently proves each exact
 private or direct runtime throw. Ordinary leaves additionally require closed
 integer effects with no nested calls. Fixed-frame cleanup relays may call
 scalar leaves with declared ECX extents only after fresh code and effects
-match their contracts. Every unwind origin must independently prove these
-objects allocated, initialized where read, and disjoint from administration.
+match their contracts. A realigned relay must also match the parent's aligned
+base and saved entry-EBP cell. Every unwind origin must independently prove
+these objects allocated, initialized where read, and disjoint from
+administration.
 An ordinary scalar object leaf, including a direct catch-copy destructor,
 must independently match fresh effects and bind its own frame object. Its
 presence outside the unwind map neither grants nor withdraws that authority.
@@ -11199,8 +11243,8 @@ presence outside the unwind map neither grants nor withdraws that authority.
 closed effects with the exact ThrowInfo object bounds. Private helpers and
 direct CRT throws consume that same proof only after establishing initialized,
 pointer-free exception storage. Scalar destructor leaves may retain bindings;
-initializers, copy constructors, general object graphs, exception specifications
-and realigned frames do not acquire this proof.
+initializers, copy constructors, general object graphs and exception
+specifications do not acquire this proof.
 `RegistrationMemoryPermissions` owns the shared closed integer policy;
 mapped image accesses require permissions and exclude writes to any IAT slot.
 The state solver tracks this exceptional-path fact separately from ordinary
@@ -11210,6 +11254,15 @@ projection cannot supply the fact to its catch. Exact live
 exception-object accesses retain their distinct allocation authority. Catch
 entry preserves only already-live bindings; it never reloads initial image
 values or restores a binding lost on another predecessor.
+Such an access only ends inheritance on the parent path: bindings live since
+entry keep the ordinary-return rules, so the proof never withdraws what the
+parent holds without it. A binding carried into a catch, and from there into
+its continuation, exists only through the proof, and any unproved access or
+call there withdraws it. Closed parent frame accesses lie between the stack
+pointer and the saved EBP, with the caller PC readable, never arguments. A
+realigned frame also ends its aligned allocation at the aligned top, and its
+prologue and epilogue reach the saved registers, saved EBP and caller PC
+through entry EBP under the same bounds while ESP is not above them.
 C++ catch homes are seeded only from a matching checked thrown type and
 object width. Reference catches carry a separate runtime-object address domain;
 private frame spills preserve that identity without treating it as an image or
@@ -22093,26 +22146,34 @@ CoreText `CTFontGetSize` and `CTFramesetterCreateWithAttributedString` use the e
 ## arm64 Linux alternatives
 
 A linked arm64 Linux alternatives record gives the patch site and replacement
-as separate signed field-relative displacements. The loader indexes direct
-branches that switch between B and NOP. For raw and EFI boot Images, the
-loader reads the kallsyms layout with base-relative offsets before the
-one-byte-length compressed names to recover linker bounds and cache routine
-names. At a patch site it also looks up the enclosing text symbol and any
-exact branch-target symbol. An entry marker at that symbol keeps a named
-fallback in its own function, including the software CRC implementations.
-The CFG and the SDK instruction-flow summary consume the same indexed edge
-before following its target or fallthrough. The call tree also follows a
-one-word BTI landing pad into an adjacent declared kernel routine. Both C routes emit the capability selector as a Linux
-alternative so reassembly for arm64 Linux ELF retains the default and patched
-paths. An in-place binary rewrite of such a function requires relocating its
-linked alternatives table. The patch writer reports this at admission.
+as separate signed field-relative displacements. The loader indexes equal-width
+sequences that contain a control transfer. It validates their original and
+replacement ranges, rejects overlapping owners, and resolves replacement
+branches and ADRP at their runtime addresses. Internal branches keep their
+offsets within the replacement, including a branch to its end. The raw and EFI
+Image loaders use base-relative kallsyms with one-byte-length compressed names
+to recover the linker bounds and relevant text entries.
 
-The source ABI for a named data-cache routine binds its parameters and void
-result, including at a tail call into a shared implementation. The Linux CRC
-dispatchers and software fallbacks take a 32-bit checksum, a byte pointer
-and a full-width length, and return a 32-bit checksum. Both C routes use
-those declarations at the caller and callee. Ordinary arithmetic returns
-use the existing return analysis. See the
+The CFG follows both instruction sequences from a single capability selector.
+It decodes the replacement with the original PCs and keeps the stored
+instructions' identities as out-of-line blocks. Their ordinary exits rejoin
+the original code after the patch range. The stored bytes do not extend the
+function's contiguous size. MedIR materializes the default instruction's
+guarded effects before SSA so a removed call or write does not clobber the
+patched path. The call tree also includes replacement transfers across
+function boundaries and separately named adjacent BTI entries. Both C routes
+emit the capability selector as a Linux alternative. Native in-place rewriting
+requires the linked table to be relocated along with the function.
+
+The source ABI for a named cache routine covers its parameters and its declared
+result. Void maintenance wrappers, the signed 32-bit instruction-cache status
+and the signed 64-bit user-range status have distinct declarations. The page
+clear and copy routines have void results as well. The loader reads the named
+`linux_banner` before applying the Linux 5.10 declarations for
+`check_and_switch_context` and `__apply_alternatives`. CRC
+dispatchers and software fallbacks take a 32-bit checksum, a byte pointer and
+a full-width length, and return a 32-bit checksum. Both C routes use those
+declarations at entries and calls. See the
 [Linux alternatives skill](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md).
 
 ## macOS HVF backend
@@ -23250,6 +23311,42 @@ such a call passed too few arguments. In each MSVC ARM copy of the EH corpus
 238 more of its 500 filters fold, and the 296 calls of a filter the unit never
 defined now call one it does; x64 and AArch64 had 346 calls of a filter that
 reads the frame with one argument.
+
+Each callback also prints alone in the whole-unit view, outside its parent's
+clause. There `spellSEHCallbackFrames` (run after `attachSEHFinallyBodies`)
+spells an AArch64 callback's reads of its parent's callee-saved registers
+through the frame the runtime passes it: the C-specific handler enters a filter
+or termination handler with the parent's frame pointer in x1, which MSVC's
+callbacks take as their own (`mov x29, x1`) to reach the parent's slots. A
+register the parent keeps at a fixed distance from its frame pointer throughout
+every range the callback ends is x1 plus that distance, with a number the
+callback adds to it folded in, one it keeps a constant in is the constant, and
+the callback takes x1 as its second parameter where it reads the frame and did
+not. Only a callback with one parent in the unit changes, and none that a
+function of the unit calls or takes the address of, since such a call passes
+some other x1. A register that holds the parent's entry value or argument stays
+unknown, and so does every register a 32-bit ARM callback reads: MSVC's ARM
+callbacks never read r1, so nothing in the code says which frame the runtime
+passes there. HighC's frame walk (`frameDisplacement`) also names no slot of
+a callback some scope table of the unit or the image names out of line through
+a register it never sets, by either its frame-pointer rule or its callee-saved
+fallback: that register holds the parent's value, so the slot of that name
+would be a local of the callback's own that nothing assigns, and a store to it
+would vanish as dead where the machine writes the parent's frame (xcpt4's ARM
+filters store the exception code into a slot their parent's `__except` arm
+reads). Such a read is the unknown register it is.
+
+HighC leaves out a store of an argument, or of another value nothing else
+needs, to a frame slot no printed statement reads or addresses. A temporary
+that copies a slot prints as the slot, so a statement that reads such a copy
+reads the slot too. In xcpt4's AArch64 /O2 image a `__finally` clause passes
+`longjmp` the buffer its parent homed at `x29 + 0x18` through such a copy; the
+parent's store of that argument now stays, where it used to leave the clause
+reading a local nothing assigns. The frame walk's fallback for a callee-saved
+register a function never sets also leaves out the platform register: Windows
+ARM64 keeps the TEB in x18, so the CRT's `ldr x19, [x18, #8]` reads the
+thread's stack base through `__getReg(18)`, not a frame slot `var_8` nothing
+assigns.
 
 Ordinary internal returns preserve both the callee PC and the parent entry PC. The same reaching-write proof checks both coordinates; writes into known allocated parent storage remain allowed.
 
@@ -26128,6 +26225,25 @@ terminal predicate initializer or a V self-move also publishes its register at
 return. A relocation, an indirect exit or a call invalidates this leaf proof. An unresolved physical
 write to Z8–Z15 reports an ABI error before a compiler can restore D8–D15 over
 the new value.
+
+The same naked-body channel preserves proven AArch64 general-register
+contexts. A save binds the entry x19–x30 bank and the original SP to
+non-frame memory. A restore binds the outgoing bank and the new SP to
+memory loads, including the link consumed by RET. An arm64 Linux system
+context preserves its physical x18 transfer. Declared Linux assembly
+entries include the EFI runtime wrapper, fork, boot and exception
+continuations. Their physical bodies retain the original register views,
+stack transitions and outgoing edges. In a linked physical context, ADRP and
+external transfers use ELF relocations to `__neverd_aarch64_page_<va>`
+and `__neverd_aarch64_code_<va>`. A standalone link resolves these labels
+to the original image pages and code destinations.
+
+For a Linux physical body, the loader reads the intersecting alternatives
+records, including the ones that only change data or system registers. Both
+C projections keep their capabilities, replacement instructions and callback
+references in the ELF patch table. Local replacement branches keep their
+offsets. External references are rebound when the source is linked. A partial
+record or an unsupported PC-relative instruction prevents physical replay.
 
 RDVL and ADDVL use the active vector length in bytes. RDSVL and ADDSVL use
 the streaming vector length. ADDPL and ADDSPL scale their signed immediate

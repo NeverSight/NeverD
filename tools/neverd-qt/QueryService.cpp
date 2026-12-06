@@ -63,6 +63,7 @@ bool readable(const QString &operation) {
                                         "computed_strings_step",
                                         "string_encodings",
                                         "x87_capabilities",
+                                        "instruction_help",
                                         "string_options",
                                         "identify",
                                         "pdb_inspect",

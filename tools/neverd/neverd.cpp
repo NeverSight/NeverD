@@ -120,6 +120,8 @@ static int realMain(int Argc, char *Argv[]) {
     return runCPUCapabilities();
   if (X87CapabilitiesCmd)
     return runX87Capabilities();
+  if (IsaCmd)
+    return runIsa();
   if (ModulesCmd)
     return runModules();
   if (ExecutionCmd)
@@ -306,8 +308,12 @@ static int realMain(int Argc, char *Argv[]) {
   const bool NeedsSourceInventory =
       DecompileCmd || (ExportCmd && (ExportFmt == FmtDecompile ||
                                      ExportFmt == FmtIR));
+  // A FAST read of one function takes a restricted load only where that
+  // load gives the text the full one does.
   if (!ExportFunc.empty() && !NeedsSourceInventory && !Devirtualize &&
-      !DecompileCallees && !X64Continuation.getNumOccurrences()) {
+      !DecompileCallees && !X64Continuation.getNumOccurrences() &&
+      (!FastDecompileCmd ||
+       sdk::fastReadMayRestrictLoad(InputFile.getValue().c_str()))) {
     StringRef FuncRef(ExportFunc.getValue());
     if (FuncRef.consume_front("0x") || FuncRef.consume_front("0X")) {
       uint64_t Addr = 0;

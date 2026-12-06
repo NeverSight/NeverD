@@ -41,6 +41,12 @@ enum class SymbolScheme : uint8_t {
 /// not demangle.
 SymbolScheme symbolScheme(llvm::StringRef Name);
 
+/// Whether symbolScheme() could give \p Scheme for \p Name: the name, or the
+/// name without the underscore Mach-O adds, starts with a prefix of the
+/// scheme. A test far cheaper than symbolScheme(), for a search of every
+/// name for one scheme.
+bool symbolMayHaveScheme(llvm::StringRef Name, SymbolScheme Scheme);
+
 /// The source language \p Scheme spells names of (`c++`, `rust`, `swift`,
 /// `d`, `objective-c`), or empty for None.
 llvm::StringRef symbolSchemeLanguage(SymbolScheme Scheme);

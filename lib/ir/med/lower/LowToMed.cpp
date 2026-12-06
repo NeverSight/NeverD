@@ -18,6 +18,7 @@
 #include "../X86/RegistrationPrologue.h"
 #include "../X86/RegistrationRoots.h"
 #include "../X86/RegistrationSEH4PhysicalFrame.h"
+#include "AArch64ShadowCallStack.h"
 #include "ComputedBranchScalars.h"
 #include "GoCurrentGoroutine.h"
 #include "GoStackGrowth.h"
@@ -78,6 +79,7 @@
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
@@ -1050,6 +1052,8 @@ MedFunc LowToMedConverter::convertFunction(
              }));
   bool MIPSReturnsQualified = !QualifyMIPSReturns;
   bool MayTransferQ = false, HasPhysicalSVE = false;
+  bool CopiesAArch64ContextSP = false, HasAArch64SystemRegister = false;
+  bool TransfersAArch64PlatformRegister = false;
   bool HasMIPSScalarValues = false;
   bool HasMIPSAccumulatorTransport = false;
   for (const LowBlock &Block : Low.Blocks)
@@ -1087,17 +1091,31 @@ MedFunc LowToMedConverter::convertFunction(
       }
       // A Q load may first target a temporary before reaching its register.
       // Record the access while the converter already visits every memory op.
-      if (TheArch == Arch::AArch64)
+      if (TheArch == Arch::AArch64) {
         MayTransferQ |= (Op.Opcode == NdOp::LOAD &&
                          Op.Output.Size == aarch64_sve::kNeonStorageBytes) ||
                         (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
                          Op.Inputs[1].Size == aarch64_sve::kNeonStorageBytes);
+        TransfersAArch64PlatformRegister |=
+            Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+            Op.Inputs[1] == NdVar::reg(a64reg::X18, 8);
+      }
       // A PFALSE or a V self-move can publish state without any subsequent
       // SSA read. The original instruction decides whether the COPY does so.
       if (TheArch == Arch::AArch64 && Op.Opcode == NdOp::COPY &&
           Op.NumInputs == 1 && Op.Output.isReg()) {
         const auto &Dst = Op.Output;
         const auto &Src = Op.Inputs[0];
+        if (Src.isReg() && Dst.Size == 8 && Src.Size == 8)
+          CopiesAArch64ContextSP |=
+              (Dst.Offset == a64reg::SP && Src.Offset <= a64reg::X28) ||
+              (Src.Offset == a64reg::SP && Dst.Offset <= a64reg::X28);
+        if (Dst.Offset == a64reg::X18 && Dst.Size == 8 && Src.isTemp() &&
+            &Op != Block.Ops.data()) {
+          const auto &Before = *(&Op - 1);
+          TransfersAArch64PlatformRegister |=
+              Before.Opcode == NdOp::LOAD && Before.Output == Src;
+        }
         HasPhysicalSVE |=
             (Dst.Size == a64reg::PSize && Dst.Offset >= a64reg::P0 &&
              Dst.Offset <= a64reg::P(15) && Src.isConst() && !Src.Offset) ||
@@ -1122,6 +1140,9 @@ MedFunc LowToMedConverter::convertFunction(
         if (Op.NumInputs == 0 || !Op.Inputs[0].isConst())
           llvm::report_fatal_error("intrinsic has no constant intrinsic ID");
         const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+        HasAArch64SystemRegister |=
+            TheArch == Arch::AArch64 &&
+            (Id == Intrinsic::Mrs || Id == Intrinsic::Msr);
         if (mips::isScalarIntrinsic(Id) &&
             !mipsScalarLowShapeIsValid(Op, TheArch))
           throw LowToMedConversionError(mips::kMalformedScalar);
@@ -1521,6 +1542,12 @@ MedFunc LowToMedConverter::convertFunction(
         !Low.Blocks.empty() && Low.Blocks.front().StartAddr == Low.Entry &&
             lowBlocksShowEveryEntry(CallRegisterBodyView(Low)));
 
+  const auto ShadowStack = Image && TheArch == Arch::AArch64 &&
+                                   SourceReturnProjectionEnabled &&
+                                   SourceCallRuntimeHintsEnabled
+                               ? detail::shadowCallStackAccesses(*Image, Low)
+                               : detail::ShadowCallStackAccesses();
+  auto ShadowAccess = ShadowStack.begin();
   for (const auto &LB : Low.Blocks) {
     uint8_t DispatchDefined =
         TrackDispatchArgs ? DispatchDefinedIn[LowBlockIndex] : 0;
@@ -1538,6 +1565,23 @@ MedFunc LowToMedConverter::convertFunction(
     PreSSAMedCallTargets CallTargets(TheArch, Image);
     size_t BoundaryIndex = 0;
     for (size_t LowOpIndex = 0; LowOpIndex < LB.Ops.size(); ++LowOpIndex) {
+      if (ShadowAccess != ShadowStack.end() &&
+          ShadowAccess->First == &LB.Ops[LowOpIndex]) {
+        MedOp Transfer;
+        Transfer.Opcode = NdOp::INTRINSIC;
+        Transfer.Addr = ShadowAccess->First->Addr;
+        Transfer.addInput(
+            MedVar::makeConst(static_cast<unsigned>(ShadowAccess->Id), 2));
+        const auto Link = ndVarToMedVar(NdVar::reg(a64reg::X30, 8));
+        if (ShadowAccess->Id == Intrinsic::A64_ShadowCallStackPush)
+          Transfer.addInput(Link);
+        else
+          Transfer.Output = Link;
+        MB.Ops.push_back(std::move(Transfer));
+        LowOpIndex += ShadowAccess->Count - 1;
+        ++ShadowAccess;
+        continue;
+      }
       // A call through a slot that always holds one of the image's own
       // functions calls that function (BinaryImage::ConstantCodeSlots).
       std::optional<LowOp> DirectCall;
@@ -2261,8 +2305,8 @@ MedFunc LowToMedConverter::convertFunction(
     Func.Blocks.push_back(std::move(MB));
   }
 
-  // Only inspect original instructions when the lift names physical SVE state
-  // or contains a fixed vector register that could participate in a transfer.
+  // Probe the original instructions only for a physical register candidate
+  // already identified in LowIR or by the Linux continuation contract.
   if (TheArch == Arch::AArch64 && Image && !Func.AArch64SVEContextRestore) {
     const auto hasVectorCandidate = [&] {
       if (!MayTransferQ || RegVarMap.empty() ||
@@ -2278,6 +2322,24 @@ MedFunc LowToMedConverter::convertFunction(
     if (HasPhysicalSVE || hasVectorCandidate())
       Func.AArch64SVEContextRestore =
           recoverAArch64SVEContextRestore(Low, *Image);
+    if (!Func.AArch64SVEContextRestore) {
+      const bool GeneralBank = CopiesAArch64ContextSP &&
+                               RegVarMap.contains({a64reg::X19, 8}) &&
+                               RegVarMap.contains({a64reg::X28, 8}) &&
+                               RegVarMap.contains({a64reg::X30, 8});
+      const bool SystemContext =
+          HasAArch64SystemRegister && TransfersAArch64PlatformRegister;
+      std::optional<AArch64LinuxRoutineABI> PhysicalEntryABI;
+      if (const auto *Kernel = Image->AArch64LinuxKernel.get()) {
+        const auto ABI = Kernel->RoutineABIs.find(Low.Entry);
+        if (ABI != Kernel->RoutineABIs.end() &&
+            aarch64LinuxHasPhysicalEntry(ABI->second))
+          PhysicalEntryABI = ABI->second;
+      }
+      if (GeneralBank || SystemContext || PhysicalEntryABI)
+        Func.AArch64SVEContextRestore =
+            recoverAArch64GeneralRegisterContext(Low, *Image, PhysicalEntryABI);
+    }
   }
 
   // Reconstruct loader-authenticated symbolic operands only in the source
@@ -2327,7 +2389,7 @@ MedFunc LowToMedConverter::convertFunction(
               Image->PPC32PLTGOTDisplacements.contains(Op.Inputs[0].ConstVal))
             throw LowToMedConversionError("PPC32 PIC PLT call requires SSA");
     Func.SkippedSSA = true;
-    if (isPowerPC(TheArch))
+    if (isPowerPC(TheArch) || TheArch == Arch::AArch64)
       materializePredicatedEffects(Func, Low);
     if (isMIPS(TheArch))
       requireMIPSSourceAccumulators(Func);
@@ -2441,8 +2503,8 @@ MedFunc LowToMedConverter::convertFunction(
     simplifyCfg(Func);
     debugVerifyMedFunc(Func, "simplifyCfg");
 
-    // ARM predication, MIPS annulled slots and PowerPC conditional transfers
-    // use execution-unit guards.
+    // ARM predication, MIPS annulled slots, PowerPC conditional transfers
+    // and AArch64 Linux alternatives use execution-unit guards.
     // Materialize that micro-CFG before SSA so the skip path keeps the incoming
     // architectural registers while the effect path receives the new
     // definitions.  Doing this in the LLVM emitter would be too late: SSA would

@@ -28,6 +28,7 @@
 
 #include <cstdlib>
 #include <optional>
+#include <string>
 #include <vector>
 
 using namespace neverd;
@@ -218,6 +219,12 @@ std::string rustPathStem(llvm::StringRef Path) {
 } // namespace
 
 bool symbol_spelling::claimsRustLegacyName(llvm::StringRef Name) {
+  // The hash ends every legacy path, length-prefixed before the `E` that
+  // closes it. Most `_ZN` names are C++ ones, which need not be parsed.
+  llvm::StringRef Hash = Name;
+  if (!Hash.consume_back("E") || Hash.size() < LegacyHashSize ||
+      !isLegacyHash(Hash.take_back(LegacyHashSize)))
+    return false;
   return legacyComponents(Name).has_value();
 }
 
@@ -241,6 +248,32 @@ std::string symbol_spelling::stemOfRustLegacyName(llvm::StringRef Name) {
   return rustPathStem(readableRustLegacyName(Name));
 }
 
+namespace {
+
+/// What the v0 grammar reads of \p Name: the readable path, or nothing when
+/// it does not read the name whole. Classifying a name and then spelling it
+/// ask about the same name in turn, so the last answer on each thread is
+/// kept for the next question.
+const std::optional<std::string> &readV0Name(llvm::StringRef Name) {
+  struct Reading {
+    bool Read = false;
+    std::string Name;
+    std::optional<std::string> Readable;
+  };
+  thread_local Reading Last;
+  if (!Last.Read || llvm::StringRef(Last.Name) != Name) {
+    Last.Name.assign(Name.data(), Name.size());
+    char *Demangled = llvm::rustDemangle(Name);
+    Last.Readable = Demangled ? std::optional<std::string>(Demangled)
+                              : std::optional<std::string>();
+    std::free(Demangled);
+    Last.Read = true;
+  }
+  return Last.Readable;
+}
+
+} // namespace
+
 bool symbol_spelling::claimsRustV0Name(llvm::StringRef Name) {
   // `_R`, an optional encoding version, then the tag a path starts with:
   // crate root, inherent impl, trait impl, trait definition, nested path,
@@ -251,14 +284,12 @@ bool symbol_spelling::claimsRustV0Name(llvm::StringRef Name) {
     return false;
   // A C name on Mach-O can start the same way, as OpenSSL's `_RC2_set_key`
   // and `_RIPEMD160` do: only a name the grammar reads whole is Rust's.
-  char *Demangled = llvm::rustDemangle(Name);
-  const bool Whole = Demangled != nullptr;
-  std::free(Demangled);
-  return Whole;
+  return readV0Name(Name).has_value();
 }
 
 std::string symbol_spelling::readableRustV0Name(llvm::StringRef Name) {
-  return takeDemangled(llvm::rustDemangle(Name));
+  const std::optional<std::string> &Readable = readV0Name(Name);
+  return Readable ? *Readable : std::string();
 }
 
 std::string symbol_spelling::stemOfRustV0Name(llvm::StringRef Name) {

@@ -38,8 +38,10 @@
 #include "llvm/ADT/Twine.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Intrinsics.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <set>
@@ -1008,6 +1010,17 @@ llvm::Value *MedLLVMEmitter::getIncomingParameter(const MedVar &V,
     auto PIt = ParamArgs.find(V.display());
     if (PIt != ParamArgs.end())
       ArgVal = PIt->second;
+  }
+  if (!ArgVal && PreserveUnknownSourceValues && V.Kind == MedVar::Reg &&
+      TargetArch == Arch::AArch64 && llvm::isPowerOf2_32(V.Size) &&
+      V.Size <= 8 &&
+      getTargetRegInfo(TargetArch).isPlatformRegister(V.RegOff, TargetFormat)) {
+    auto &EntryBlock = CurFunc->getEntryBlock();
+    llvm::IRBuilder<> Entry(&EntryBlock, EntryBlock.getFirstInsertionPt());
+    auto *Type = llvm::FunctionType::get(Entry.getInt64Ty(), false);
+    ArgVal = Entry.CreateCall(llvm::InlineAsm::get(Type, "mov $0, x18", "=r",
+                                                   /*hasSideEffects=*/true));
+    ParamRegoffMap.try_emplace(V.RegOff, ArgVal);
   }
   if (!ArgVal && V.Kind == MedVar::Reg && Img && Img->isArm64e() && V.Size &&
       V.Size <= getTargetRegInfo(TargetArch).PointerSize) {

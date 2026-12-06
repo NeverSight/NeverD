@@ -263,6 +263,7 @@ extern llvm::cl::opt<std::string> ModulesAction, ModulesConfiguration,
     ModulesID, ModulesSymbol;
 extern llvm::cl::SubCommand CPUCapabilitiesCmd;
 extern llvm::cl::SubCommand X87CapabilitiesCmd;
+extern llvm::cl::SubCommand IsaCmd;
 extern llvm::cl::SubCommand EmulateProcessCmd;
 extern llvm::cl::SubCommand UnpackCmd;
 extern llvm::cl::SubCommand ScanCmd;
@@ -671,6 +672,13 @@ extern llvm::cl::opt<std::string> SigFile;
 extern llvm::cl::opt<bool> SigAuto;
 extern llvm::cl::opt<std::string> SigBase;
 
+// Instruction reference.
+extern llvm::cl::list<std::string> IsaMnemonics;
+extern llvm::cl::opt<std::string> IsaArchitecture;
+extern llvm::cl::opt<std::string> IsaLanguage;
+extern llvm::cl::opt<bool> IsaList;
+extern llvm::cl::opt<bool> IsaJson;
+
 // Simplify.
 extern llvm::cl::opt<std::string> SimplifyExpr;
 extern llvm::cl::opt<std::string> SimplifyFile;
@@ -864,6 +872,10 @@ int runModules();
 int runExecution();
 int runCPUCapabilities();
 int runX87Capabilities();
+
+// NeverDCmdIsa.cpp — what an instruction does, from the built-in reference.
+// Takes no session load: its input is a mnemonic, not a binary.
+int runIsa();
 int runEmulateProcess();
 int runUnpack();
 

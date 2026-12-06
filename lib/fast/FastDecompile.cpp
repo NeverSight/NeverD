@@ -2150,6 +2150,15 @@ llvm::Error run(const BinaryImage &Image,
           Known->Arguments.Integers, fast::limits::kMaxStackArguments));
       Known->Arguments.Integers = 0;
       Known->Counted = true;
+    } else if (Known) {
+      // Where it passes them in registers, the ones past the registers go
+      // on the stack, at places the convention sets and the catalog's
+      // counts do not give: the routine is told to take the registers'
+      // worth, as there are cells to name them.
+      Known->Arguments.Integers = std::min<unsigned>(
+          Known->Arguments.Integers, Registers.IntegerArguments.size());
+      Known->Arguments.Floats = std::min<unsigned>(
+          Known->Arguments.Floats, Registers.FloatArguments.size());
     }
     return Known;
   };
@@ -2598,6 +2607,27 @@ llvm::Error run(const BinaryImage &Image,
                                Summaries[I].Arguments.ResultAddress, 0,
                                Summaries[I].Arguments.Stack};
   }
+  // What each forward's callee takes, found once: the facts and the
+  // definitions it is looked up in do not change below, only Shape does.
+  // A callee is a definition whose Shape is read as it stands, or one whose
+  // facts are known; a callee nothing is known of is left out.
+  struct ResolvedForward {
+    size_t Function;
+    const Summary::Forward *F;
+    size_t Definition;
+    ArgumentShape Known;
+  };
+  std::vector<ResolvedForward> Forwards;
+  for (size_t I = 0; I < Count; ++I)
+    for (const Summary::Forward &F : Summaries[I].Forwards) {
+      if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
+        Forwards.push_back({I, &F, NoFunction, Known->Arguments});
+      } else if (!F.ThroughSlot) {
+        const auto Index = DefinedLike.find(F.Target);
+        if (Index != DefinedLike.end() && Summaries[Index->second].Read)
+          Forwards.push_back({I, &F, Index->second, ArgumentShape{}});
+      }
+    }
   for (bool Changed = true; Changed;) {
     Changed = false;
     // The words on the stack are still there for a function another
@@ -2627,48 +2657,40 @@ llvm::Error run(const BinaryImage &Image,
           Changed = true;
         }
       }
-    for (size_t I = 0; I < Count; ++I)
-      for (const Summary::Forward &F : Summaries[I].Forwards) {
-        ArgumentShape Callee;
-        if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
-          Callee = Known->Arguments;
-        } else if (!F.ThroughSlot) {
-          const auto Index = DefinedLike.find(F.Target);
-          if (Index == DefinedLike.end() || !Summaries[Index->second].Read)
-            continue;
-          Callee = Shape[Index->second];
-        } else {
+    for (const ResolvedForward &Resolved : Forwards) {
+      const size_t I = Resolved.Function;
+      const Summary::Forward &F = *Resolved.F;
+      const ArgumentShape Callee = Resolved.Definition == NoFunction
+                                       ? Resolved.Known
+                                       : Shape[Resolved.Definition];
+      if (F.ResultAddress && Callee.ResultAddress && !Shape[I].ResultAddress) {
+        Shape[I].ResultAddress = true;
+        Changed = true;
+      }
+      // The cells past the named ones are the variable arguments.
+      if (SavesAll[I])
+        continue;
+      // A cell the callee reads and the function passes on as it was
+      // passed is one the function takes, also where its own reads
+      // left it out as padding.
+      for (unsigned P = 0; P < Callee.Integers && P < 8; ++P) {
+        if (!((F.Positions >> P) & 1) || ((Callee.Skipped >> P) & 1))
           continue;
-        }
-        if (F.ResultAddress && Callee.ResultAddress &&
-            !Shape[I].ResultAddress) {
-          Shape[I].ResultAddress = true;
+        if (Shape[I].Integers < P + 1) {
+          Shape[I].Integers = P + 1;
           Changed = true;
         }
-        // The cells past the named ones are the variable arguments.
-        if (SavesAll[I])
-          continue;
-        // A cell the callee reads and the function passes on as it was
-        // passed is one the function takes, also where its own reads
-        // left it out as padding.
-        for (unsigned P = 0; P < Callee.Integers && P < 8; ++P) {
-          if (!((F.Positions >> P) & 1) || ((Callee.Skipped >> P) & 1))
-            continue;
-          if (Shape[I].Integers < P + 1) {
-            Shape[I].Integers = P + 1;
-            Changed = true;
-          }
-          if ((Shape[I].Skipped >> P) & 1) {
-            Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
-            Changed = true;
-          }
+        if ((Shape[I].Skipped >> P) & 1) {
+          Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
+          Changed = true;
         }
-        for (unsigned P = 0; P < Callee.Floats && P < 8; ++P)
-          if (((F.Positions >> (8 + P)) & 1) && Shape[I].Floats < P + 1) {
-            Shape[I].Floats = P + 1;
-            Changed = true;
-          }
       }
+      for (unsigned P = 0; P < Callee.Floats && P < 8; ++P)
+        if (((F.Positions >> (8 + P)) & 1) && Shape[I].Floats < P + 1) {
+          Shape[I].Floats = P + 1;
+          Changed = true;
+        }
+    }
     // What it passes a function whose facts came later, made from what it
     // was passed, it reads where that function takes the argument, as the
     // second pass will tell its callers: a stub of the image's own
@@ -3252,19 +3274,21 @@ llvm::Error run(const BinaryImage &Image,
   }
   if (Apart) {
     Apart->Heading = std::move(Heading);
-    Apart->Functions.reserve(CalledFunctions ? 1 : Count);
-    for (size_t I = 0; I < Count; ++I) {
-      if (CalledFunctions && Entries[I] != *Only)
-        continue;
-      FastFunctionText &Out = Apart->Functions.emplace_back();
+    // A function's lines and instruction places come from its own text,
+    // marks and reads alone, so the functions are described in parallel.
+    const auto Describe = [&](size_t I, FastFunctionText &Out) {
       Out.Entry = Entries[I];
       Out.LeftOut = std::move(LeftOutWhy[I]);
       // Bytes to lines, the marks being in the order of the text.
       uint32_t Line = 0;
       size_t Scanned = 0;
       for (const auto &[Byte, Address] : Marks[I]) {
-        for (; Scanned < Byte && Scanned < Text[I].size(); ++Scanned)
-          Line += Text[I][Scanned] == '\n';
+        const size_t Until = std::min(Byte, Text[I].size());
+        if (Scanned < Until) {
+          Line += static_cast<uint32_t>(std::count(
+              Text[I].begin() + Scanned, Text[I].begin() + Until, '\n'));
+          Scanned = Until;
+        }
         if (Out.Lines.empty() || Out.Lines.back().first != Line)
           Out.Lines.emplace_back(Line, Address);
       }
@@ -3291,6 +3315,20 @@ llvm::Error run(const BinaryImage &Image,
         }
       }
       Out.Text = std::move(Text[I]);
+    };
+    if (CalledFunctions) {
+      for (size_t I = 0; I < Count; ++I)
+        if (Entries[I] == *Only)
+          Describe(I, Apart->Functions.emplace_back());
+    } else {
+      Apart->Functions.resize(Count);
+      parallelForEachWeighted(
+          Weight,
+          [&](auto Claim, size_t Total) {
+            for (size_t I = Claim(); I < Total; I = Claim())
+              Describe(I, Apart->Functions[I]);
+          },
+          fast::limits::kMinParallelFunctions, Threads);
     }
   } else {
     size_t Bytes = Heading.size();

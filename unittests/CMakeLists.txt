@@ -331,6 +331,12 @@ if(TARGET neverd AND Python3_EXECUTABLE)
       --neverd $<TARGET_FILE:neverd>)
   set_tests_properties(NeverDArm64LinuxAlternatives PROPERTIES
     TIMEOUT 120 LABELS "NeverDArm64LinuxAlternatives")
+  add_test(NAME NeverDAArch64ShadowCallStack
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_shadow_call_stack.py"
+      --neverd $<TARGET_FILE:neverd>)
+  set_tests_properties(NeverDAArch64ShadowCallStack PROPERTIES
+    TIMEOUT 120 LABELS "NeverDAArch64ShadowCallStack")
   add_test(NAME NeverDFunctionListingCLI
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/scripts/tests/test_function_listing_cli.py"
@@ -627,6 +633,19 @@ add_test(
 set_tests_properties(NeverDSimplifySurfaceAgreement PROPERTIES
   LABELS NeverDSimplifySurfaceAgreement
   TIMEOUT 120
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+
+# The built-in instruction reference's data: every text in every language,
+# complete EVM and SBF tables, and the examples the evaluators reproduce.
+add_test(
+  NAME NeverDInstructionReferenceData
+  COMMAND "${Python3_EXECUTABLE}" -m unittest
+          scripts.tests.test_isa_help -v
+)
+set_tests_properties(NeverDInstructionReferenceData PROPERTIES
+  LABELS NeverDInstructionReferenceData
+  TIMEOUT 300
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 

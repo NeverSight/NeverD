@@ -13,6 +13,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/support/Parallel.h"
+#include "neverd/support/StackSizeMain.h"
 
 #include <array>
 #include <atomic>

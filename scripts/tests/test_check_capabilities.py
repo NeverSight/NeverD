@@ -3225,6 +3225,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "analysis.fast-pseudocode": "experimental",
                 "analysis.external-bytecode-recovery": "experimental",
                 "analysis.interpreter-source-recovery": "experimental",
+                "analysis.instruction-reference": "experimental",
                 "analysis.x86-legacy-source": "experimental",
                 "debug.hardware": "unsupported",
                 "debug.local": "unsupported",
@@ -3600,6 +3601,24 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "python": ["Session.x87_capabilities"],
                 "cli": ["neverd x87-capabilities"],
                 "json": ["neverd_x87_capabilities_json"],
+            },
+            "analysis.instruction-reference": {
+                "c": [
+                    "neverd_instruction_help_json",
+                    "neverd_instruction_help_list_json",
+                ],
+                "python": [],
+                "cli": [
+                    "neverd isa",
+                    "neverd isa --arch",
+                    "neverd isa --json",
+                    "neverd isa --lang",
+                    "neverd isa --list",
+                ],
+                "json": [
+                    "neverd_instruction_help_json",
+                    "neverd_instruction_help_list_json",
+                ],
             },
             "debug.hardware": no_surfaces,
             "debug.local": no_surfaces,

@@ -46,6 +46,7 @@
 #include "neverd/libc/LibCVariadicArguments.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/DataSymbolBinding.h"
@@ -5430,6 +5431,18 @@ bool computeCallRegisterEffects(
     Result.CallEntryVariadicArguments = std::move(Prototyped.VariadicArguments);
     VariadicStackArgs = std::move(Prototyped.VariadicStackArgs);
   }
+  // A System V function that only passes the arguments it is entered with
+  // on to a routine it loads through one of them reads what its callers set
+  // (forwarderEntryReads), where no prototype says what it reads.  Call
+  // recovery passes them through its jump on ELF images alone
+  // (forwardsIndirectly), so only there may its callers pass them.
+  if (Img.abiFormat() == BinaryFormat::ELF && !Img.ExceptionMetadata.GoModule) {
+    const IntegerArgumentLayout SysV =
+        getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
+    for (auto &[Entry, Reads] :
+         forwarderEntryReads(Effects, Img.Arch, SysV.Registers, Volatile))
+      FixedEntryReads.try_emplace(Entry, Reads);
+  }
   CallRegisterSummaries Summaries = solveCallRegisterEffects(
       Effects, Volatile, Arguments, DispatchThunks, FixedEntryReads,
       FixedEntryStackArgs, VariadicStackArgs);
@@ -6753,7 +6766,17 @@ void Pipeline::buildLowIR(
     if (Dbg && Dbg->hasInfo())
       annotateDebugInfo(Low, *Dbg);
     if (Low.OriginalSize == 0) {
-      Low.OriginalSize = Low.computedSize();
+      if (const auto &Kernel = Img.AArch64LinuxKernel;
+          Kernel && !Kernel->ReplacementRanges.empty()) {
+        va_t End = Low.Entry;
+        for (const auto &Block : Low.Blocks)
+          if (Block.EndAddr > End &&
+              !Kernel->isReplacementStorage(Block.StartAddr))
+            End = Block.EndAddr;
+        Low.OriginalSize = End - Low.Entry;
+      } else {
+        Low.OriginalSize = Low.computedSize();
+      }
       Low.SizeFromBlocks = true;
     }
     // A `bsr` the code reaches only with a nonzero source writes its result:

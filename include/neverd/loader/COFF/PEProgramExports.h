@@ -58,6 +58,11 @@ llvm::Expected<PEProgramExports>
 readPEProgramExports(llvm::ArrayRef<uint8_t> File,
                      const PEExportLimits &Limits = {});
 
+/// The COFF machine of \p File when it starts as a PE image does: a DOS
+/// header naming a PE signature, then the file header. Nothing else of the
+/// image is checked, so a file the loader reads leniently still answers.
+std::optional<uint16_t> peImageMachine(llvm::ArrayRef<uint8_t> File);
+
 /// Look up the exact loader-visible spelling of a direct ARM64 PE32+ export
 /// backed by executable bytes. Function identity and the loaded image's
 /// placement must still be verified after loading.

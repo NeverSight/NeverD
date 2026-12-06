@@ -297,8 +297,9 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
       After.CxxDispatchBindingsIntact &= Closed;
       // A continuing fault can also change the next ordinary slot call.
       // Losing only the exceptional-edge fact would let a catch keep using
-      // a runtime binding after its own unproved access.
-      if (!Closed)
+      // a runtime binding after its own unproved access. Bindings live since
+      // entry keep the ordinary rules; this access only ends inheritance.
+      if (!Closed && After.ImportsFromCxxDispatch)
         After.Frame.ImportBindingsIntact = false;
     }
 
@@ -888,7 +889,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
     if (ProveCxxDispatch &&
         (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)) {
       After.CxxDispatchBindingsIntact &= ClosedCallDispatch;
-      if (!ClosedCallDispatch)
+      if (!ClosedCallDispatch && After.ImportsFromCxxDispatch)
         After.Frame.ImportBindingsIntact = false;
     }
     Transfer.write(Op, Value, CookieCheckVA, ImportedCall,

@@ -121,6 +121,11 @@ struct Domain {
   /// All possible exception origins so far have closed integer effects and
   /// closed C++ callbacks. Distinct from ordinary-return IAT liveness.
   bool CxxDispatchBindingsIntact = true;
+  /// The live import bindings came through a proved C++ catch dispatch, into
+  /// the catch or its continuation. They exist only because every origin was
+  /// closed, so an unproved access or call here also withdraws them. Bindings
+  /// live since entry keep the ordinary-return rules.
+  bool ImportsFromCxxDispatch = false;
   std::optional<int32_t> OrdinaryCallStack;
   /// Highest parent ESP at any possible fault reaching this SEH callback.
   /// This bounds allocated parent locals even in frames without SavedESP.
@@ -276,6 +281,10 @@ private:
   bool validateRealignedLayout();
   bool realignedMemoryIsDisjoint(const FrameValue &Address,
                                  uint16_t Width) const;
+  /// Saved registers, saved EBP and the caller PC of a realigned frame are
+  /// addressed from entry EBP. Each stays allocated while ESP is not above it.
+  bool realignedEntryCellIsAllocated(const Domain &State,
+                                     int32_t EntryOffset) const;
   bool registrationInstallationReady(const FrameState &Frame) const;
   bool validateCxxPrologue() const;
   bool validateSEH4Prologue() const;

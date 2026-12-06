@@ -207,6 +207,20 @@ std::map<int64_t, MedVar> callSetupStackStores(
 /// Every reaching path leaves this incoming argument register untouched.
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex);
 
+/// Whether \p Func, on System V x86-64, only passes the integer arguments it
+/// is entered with on to a routine it loads through one of them, returning
+/// what that routine returns: it writes no argument register, and its one
+/// call is an indirect tail call whose target comes from an argument
+/// register through loads, constant offsets and copies.  sqlite's
+/// `sqlite3OsRead` is `mov rax,[rdi]; jmp [rax+0x10]`, and `sqlite3OsDelete`
+/// jumps only where the pointer it loads is set.  Its call passes every
+/// argument it takes, which its read summary gives it: what its callers set
+/// (forwarderEntryReads, over the same shape in LowIR,
+/// LocalRegisterEffect::ForwardsArguments).  A target read from a fixed
+/// address, as an import's stub reads its slot, makes no forwarder, nor does
+/// Go code.
+bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img);
+
 /// The steps of call-ABI recovery that belong to one calling convention,
 /// each optional.  A convention defines its policy in its own file
 /// (MedABIPassWin64.cpp, MedABIPassI386.cpp) and abiCallPolicy() lists it;

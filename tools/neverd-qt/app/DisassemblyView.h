@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Address.h"
+#include "StyledText.h"
 
 #include <QWidget>
 #include <optional>
@@ -53,6 +54,9 @@ public:
   /// is, or on a data item's, rather than a name or comment line around it.
   bool onInstruction() const;
   bool onData() const;
+  /// The instruction under the cursor, in the text listing or the graph;
+  /// empty when the cursor is not on one.
+  InstructionText currentInstruction() const;
   QString currentToken() const;
   QString selectedText() const;
   /// What Copy takes in the listing or the graph shown.

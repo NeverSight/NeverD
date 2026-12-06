@@ -20,7 +20,9 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/COFF/PEProgramExports.h"
 #include "neverd/loader/Go/GoRuntimeEH.h"
+#include "neverd/sdk/Limits.h"
 
+#include "llvm/BinaryFormat/COFF.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
@@ -28,6 +30,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <memory>
 #include <string>
@@ -48,6 +51,12 @@ std::optional<va_t> probeFastPEExport(const char *Path, llvm::StringRef Name) {
     return std::nullopt;
   return findARM64PEExportVA(llvm::arrayRefFromStringRef((*File)->getBuffer()),
                              Name);
+}
+
+/// The PE images a restricted load reads one function of as the full load
+/// does; see fastReadMayRestrictLoad().
+bool restrictedReadIsExact(uint16_t Machine) {
+  return Machine == llvm::COFF::IMAGE_FILE_MACHINE_ARM64;
 }
 
 bool canReadFastPEExport(const Session &S, va_t Entry, llvm::StringRef Name) {
@@ -84,26 +93,55 @@ std::vector<std::pair<va_t, std::string>> listedFunctions(const Session &S) {
   return Functions;
 }
 
+/// Whether the route can read the session's image, its functions
+/// discovered. False with the session's error set when it cannot.
+bool readyForRoute(Session &S, neverd_session_t Sess) {
+  S.clearError();
+  if (!S.Loaded) {
+    S.setError("no binary loaded");
+    return false;
+  }
+  if (const std::optional<std::string> Why =
+          fast::fastDecompileRefusal(S.Img)) {
+    S.setError(*Why);
+    return false;
+  }
+  // The entries are the session's discovered functions, as a caller of
+  // neverd_session_discover_functions() lists them.
+  if (neverd_session_discover_functions(Sess) < 0)
+    return false;
+  S.clearError();
+  return true;
+}
+
+/// Gives what is written to it to a caller's writer, in pieces.
+class TextWriterStream final : public llvm::raw_ostream {
+public:
+  TextWriterStream(FastTextWrite Write, void *Context)
+      : Write(Write), Context(Context) {
+    SetBufferSize(kFastTextWriteBytes);
+  }
+  ~TextWriterStream() override { flush(); }
+
+private:
+  void write_impl(const char *Bytes, size_t Size) override {
+    Write(Context, Bytes, Size);
+    Position += Size;
+  }
+  uint64_t current_pos() const override { return Position; }
+
+  FastTextWrite Write;
+  void *Context;
+  uint64_t Position = 0;
+};
+
 const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
   auto *S = toSession(Sess);
   if (!S)
     return nullptr;
-  S->clearError();
-  if (!S->Loaded) {
-    S->setError("no binary loaded");
-    return nullptr;
-  }
   try {
-    if (const std::optional<std::string> Why =
-            fast::fastDecompileRefusal(S->Img)) {
-      S->setError(*Why);
+    if (!readyForRoute(*S, Sess))
       return nullptr;
-    }
-    // The entries are the session's discovered functions, as a caller of
-    // neverd_session_discover_functions() lists them.
-    if (neverd_session_discover_functions(Sess) < 0)
-      return nullptr;
-    S->clearError();
     const auto Functions = listedFunctions(*S);
     const auto Settings = bytecodeOptions(*S);
     if (Only) {
@@ -165,6 +203,46 @@ const char *neverd::sdk::tryReadFastPEExport(
 
   neverd_session_restrict_function(Sess, 0);
   return nullptr;
+}
+
+int neverd::sdk::writeFastDecompile(neverd_session_t Sess, FastTextWrite Write,
+                                    void *Context) {
+  auto *S = toSession(Sess);
+  if (!S)
+    return -1;
+  if (!Write) {
+    S->setError("no writer for the text");
+    return -1;
+  }
+  try {
+    if (!readyForRoute(*S, Sess))
+      return -1;
+    const auto Functions = listedFunctions(*S);
+    const auto Settings = bytecodeOptions(*S);
+    // The route writes once it has read every function.
+    TextWriterStream OS(Write, Context);
+    if (llvm::Error Failure = fast::fastDecompile(
+            S->Img, Functions, OS, nullptr, Settings ? &*Settings : nullptr)) {
+      S->setError(llvm::toString(std::move(Failure)));
+      return -1;
+    }
+    return 0;
+  } catch (const std::exception &E) {
+    S->setError(std::string("fast decompile failed: ") + E.what());
+    return -1;
+  }
+}
+
+bool neverd::sdk::fastReadMayRestrictLoad(const char *Path) {
+  if (!Path || !*Path || !llvm::sys::fs::is_regular_file(Path))
+    return true;
+  auto File = llvm::MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                          /*RequiresNullTerminator=*/false);
+  if (!File)
+    return true;
+  const std::optional<uint16_t> Machine =
+      peImageMachine(llvm::arrayRefFromStringRef((*File)->getBuffer()));
+  return !Machine || restrictedReadIsExact(*Machine);
 }
 
 const char *neverd_fast_decompile(neverd_session_t Sess) {

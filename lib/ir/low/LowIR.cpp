@@ -380,10 +380,10 @@ llvm::Error validateControl(const LowBlock &Block,
   const bool IsInstructionGuard =
       Has(LowInstructionControlFlag::InstructionGuard);
 
+  const auto Ops =
+      llvm::ArrayRef(Block.Ops).slice(Boundary.FirstOp, Boundary.OpCount);
   const bool HasCanonicalGuard = detail::hasInstructionGuard(
-      llvm::ArrayRef<LowOp>(Block.Ops).slice(Boundary.FirstOp,
-                                             Boundary.OpCount),
-      Boundary.Address + Boundary.Size, Boundary.DelaySlot.has_value());
+      Ops, Boundary.Address + Boundary.Size, Boundary.DelaySlot.has_value());
   if (IsInstructionGuard != HasCanonicalGuard)
     return invalid(IsInstructionGuard
                        ? "instruction-local guard metadata is not backed by a "
@@ -400,7 +400,8 @@ llvm::Error validateControl(const LowBlock &Block,
        (Boundary.Control == LowInstructionControl::Branch && IsIndirect));
   const bool SupportsGuard = Boundary.Mode == InstructionMode::ARM ||
                              Boundary.Mode == InstructionMode::Thumb ||
-                             Boundary.DelaySlot || DefaultTransfer;
+                             Boundary.DelaySlot || DefaultTransfer ||
+                             detail::isLinuxAlternativeGuard(Ops);
   if (IsInstructionGuard && (!IsBranch || !IsConditional || !SupportsGuard))
     return invalid("instruction-local guard requires conditional control "
                    "with a supported predicated effect");

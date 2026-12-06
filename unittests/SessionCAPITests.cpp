@@ -9,6 +9,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "FastSessionLoad.h"
 #include "FastView.h"
 #include "InstructionFlow.h"
 #include "LLVMFunctionView.h"
@@ -27,6 +28,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/BinaryFormat/MachO.h"
 #include "llvm/IR/LLVMContext.h"
@@ -3822,6 +3824,61 @@ TEST_F(SessionCAPITest, FastViewPagesTheFastRouteWithoutAnalysis) {
   EXPECT_EQ(Left->getAsObject()->getString("left_out"),
             "it returns a value on the x87 register stack, which the text "
             "does not write");
+}
+
+TEST_F(SessionCAPITest, FastReadsRestrictTheLoadOfARM64PEImagesOnly) {
+  // A restricted load leaves an x86 PE image's import thunks unregistered,
+  // and calls through them lose the arguments the full load gives them.
+  std::string PE64 = makePE64(std::string("\xc3", 1));
+  const auto X64 = write("restrict-x64.exe", PE64);
+  EXPECT_FALSE(neverd::sdk::fastReadMayRestrictLoad(X64.c_str()));
+  const auto X86 =
+      write("restrict-x86.exe", makePE32(std::string("\xc3", 1), {}, {}));
+  EXPECT_FALSE(neverd::sdk::fastReadMayRestrictLoad(X86.c_str()));
+  // The same image as an ARM64 one: the file header's machine decides.
+  const size_t Machine =
+      llvm::support::endian::read32le(PE64.data() + 0x3c) + 4;
+  PE64[Machine] = static_cast<char>(llvm::COFF::IMAGE_FILE_MACHINE_ARM64);
+  PE64[Machine + 1] =
+      static_cast<char>(llvm::COFF::IMAGE_FILE_MACHINE_ARM64 >> 8);
+  const auto ARM64 = write("restrict-arm64.exe", PE64);
+  EXPECT_TRUE(neverd::sdk::fastReadMayRestrictLoad(ARM64.c_str()));
+  // Another file keeps what its loader does with a restriction.
+  const auto ELF = write("restrict.elf", makeNativeELF(false));
+  EXPECT_TRUE(neverd::sdk::fastReadMayRestrictLoad(ELF.c_str()));
+  EXPECT_TRUE(neverd::sdk::fastReadMayRestrictLoad(
+      (Directory / "missing.exe").string().c_str()));
+}
+
+TEST_F(SessionCAPITest, FastTextWriterGivesTheWholeTextInPieces) {
+  struct Received {
+    std::string Text;
+    size_t Pieces = 0;
+  };
+  const auto Collect = [](void *Context, const char *Bytes, size_t Size) {
+    auto &Into = *static_cast<Received *>(Context);
+    Into.Text.append(Bytes, Size);
+    ++Into.Pieces;
+  };
+
+  // Without an image the route reads nothing and writes nothing.
+  Received None;
+  EXPECT_EQ(neverd::sdk::writeFastDecompile(Session, Collect, &None), -1);
+  EXPECT_EQ(takeString(neverd_last_error(Session)), "no binary loaded");
+  EXPECT_EQ(None.Pieces, 0u);
+
+  // The pieces make the text neverd_fast_decompile() gives in one string.
+  const auto Input = write("fast-written.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  Received Whole;
+  ASSERT_EQ(neverd::sdk::writeFastDecompile(Session, Collect, &Whole), 0)
+      << takeString(neverd_last_error(Session));
+  const std::string Expected = takeString(neverd_fast_decompile(Session));
+  ASSERT_FALSE(Expected.empty());
+  EXPECT_NE(Expected.find("return 7;"), std::string::npos) << Expected;
+  EXPECT_EQ(Whole.Text, Expected);
+  EXPECT_GE(Whole.Pieces, 1u);
 }
 
 TEST_F(SessionCAPITest, BoundedFastMissLeavesTheWholeImageReadAvailable) {

@@ -7314,7 +7314,7 @@ bool HighCWriter::isPlatformRegisterEntry(const HighExpr &E) const {
   const auto &TRI = getTargetRegInfo(Opts.TheArch);
   return E.Kind == ExprKind::Var && E.Var.Kind == MedVar::Reg &&
          E.Var.SSAVer == 0 && E.Var.RenameTag < 0 &&
-         E.Var.Size == TRI.PointerSize &&
+         llvm::isPowerOf2_32(E.Var.Size) && E.Var.Size <= TRI.PointerSize &&
          TRI.isPlatformRegister(E.Var.RegOff, Opts.Format);
 }
 
@@ -7352,16 +7352,16 @@ std::string HighCWriter::unknownVarUse(const HighExpr &E,
       return hasMIPS32BitAddressIn64BitGPR(Opts.TheArch)
                  ? "(int64_t)(intptr_t)__builtin_return_address(0)"
                  : "(uintptr_t)__builtin_return_address(0)";
-    // The platform register's entry value is the platform's state, which C
-    // reads from the register itself.
-    // 平台寄存器（x18）：COFF 下用 __getReg(18) 读取；其他格式输出内联
-    // 汇编 mov 语句。
-    if (isPlatformRegisterEntry(E) && TRI.GetRegName) {
-      if (Opts.Format == BinaryFormat::COFF)
-        return "__getReg(18)";
-      return "({ uint64_t __platform; __asm__ volatile(\"mov %0, " +
-             llvm::StringRef(TRI.GetRegName(E.Var.RegOff, E.Var.Size)).lower() +
-             "\" : \"=r\"(__platform)); __platform; })";
+    // Read the full entry value and project low register views from its bits.
+    if (isPlatformRegisterEntry(E)) {
+      std::string Read = Opts.Format == BinaryFormat::COFF
+                             ? "__getReg(18)"
+                             : "({ uint64_t __platform; __asm__ volatile("
+                               "\"mov %0, x18\" : \"=r\"(__platform)); "
+                               "__platform; })";
+      if (E.Var.Size < TRI.PointerSize)
+        Read = "(uint" + std::to_string(E.Var.Size * 8) + "_t)" + Read;
+      return typedText(E, std::move(Read), E.Var.Size, /*Signed=*/false);
     }
     // The frame pointer a function was entered with is its caller's frame.
     // The prologue the compiler gives a function that asks for it saves
@@ -7922,7 +7922,8 @@ std::string HighCWriter::intrinsicInstructionComment(const HighExpr &E) const {
 
 std::string HighCWriter::callStatementText(const HighExpr &Call) {
   std::string Text = statementCallText(Call);
-  if (aarch64PointerCRequiresDiscard(Call.IntrinsicId))
+  if (Call.IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
+      aarch64PointerCRequiresDiscard(Call.IntrinsicId))
     Text = llvm::formatv(kAArch64PointerCDiscardExpression, Text).str();
   return Text + ";" + intrinsicInstructionComment(Call) +
          analysisDispatchComment(Call);
@@ -8244,6 +8245,10 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
         if (!InEHClauseBody && Model != ExceptionModel::WindowsTable &&
             Model != ExceptionModel::WindowsRegistration)
           return std::nullopt;
+        // A callback printed alone has only its own frame: what its parent's
+        // frame pointer addresses is the parent's.
+        if (isOutOfLineSEHCallback(CurrentFunc->Entry))
+          return std::nullopt;
         const int64_t Slot =
             static_cast<int64_t>(getTargetRegInfo(Opts.TheArch).PointerSize);
         // The x86 registration frame is restored explicitly by shared MedIR.
@@ -8263,12 +8268,19 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
       // what the caller left there, never this frame: Go passes arguments
       // and its closure context in such registers, and `[r9+8]` named the
       // slot of another argument.  A callee-saved one may hold the parent's
-      // frame, as an EH funclet's EBP, R11 or X19 does.
+      // frame, as an EH funclet's EBP, R11 or X19 does, but never in an SEH
+      // callback printed alone: its slot of that name would be a local of
+      // its own that nothing assigns, where the machine reads the parent's.
+      // The platform register holds the platform's state, Windows' TEB in
+      // x18, never a frame.
       if (Acc != 0 && CurrentFunc->FrameSize > 0 && Cur->Var.SSAVer == 0 &&
           Cur->Var.RenameTag < 0 && Cur->Var.Kind != MedVar::Param &&
           (Cur->Var.Kind != MedVar::Reg ||
-           getTargetRegInfo(Opts.TheArch)
-               .isCallPreserved(Cur->Var.RegOff, Cur->Var.Size, Opts.Format)) &&
+           (getTargetRegInfo(Opts.TheArch)
+                .isCallPreserved(Cur->Var.RegOff, Cur->Var.Size, Opts.Format) &&
+            !getTargetRegInfo(Opts.TheArch)
+                 .isPlatformRegister(Cur->Var.RegOff, Opts.Format) &&
+            !isOutOfLineSEHCallback(CurrentFunc->Entry))) &&
           !Analysis.AssignedVars.count(varName(Cur->Var)))
         return Acc;
     }

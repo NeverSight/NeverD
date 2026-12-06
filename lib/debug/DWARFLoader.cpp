@@ -23,6 +23,7 @@
 
 #define DEBUG_TYPE "neverd-dwarf-loader"
 #include "neverd/support/Parallel.h"
+#include "neverd/support/StackSizeMain.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"

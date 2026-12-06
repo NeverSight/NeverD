@@ -27,6 +27,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/support/IntegerLiterals.h"
@@ -878,6 +879,18 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
   }
   if (!aarch64ExceptionReturnShapeIsValid(Id, Ops.size() + 1, ResultBytes))
     throw std::invalid_argument(kAArch64ExceptionReturnMalformed);
+  if (isAArch64ShadowCallStackAccess(Id)) {
+    const bool Push = Id == I::A64_ShadowCallStackPush;
+    if (Ops.size() != (Push ? 1 : 0) || ResultBytes != (Push ? 0 : 8) ||
+        (Push && (OperandBytes.size() != 1 || OperandBytes[0] != 8)))
+      throw std::invalid_argument("invalid AArch64 shadow call stack access");
+    const auto Asm = aarch64ShadowCallStackAssembly(Id, "%0");
+    if (Push)
+      return "__asm__ volatile(\"" + Asm + "\" : : \"r\"((uint64_t)(" +
+             Ops.front() + ")) : \"memory\")";
+    return "({ uint64_t __link; __asm__ volatile(\"" + Asm +
+           "\" : \"=r\"(__link) : : \"memory\"); __link; })";
+  }
   if (Id == I::A64_SveScalarCount || Id == I::A64_SveVectorCount) {
     const auto Word = Ops.empty() ? std::nullopt : constantOperand(Ops[0]);
     const auto Count = Word ? aarch64_sve::decodeCount(*Word) : std::nullopt;

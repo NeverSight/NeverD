@@ -15,6 +15,7 @@
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/COFF/COFFLoader.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
+#include "neverd/loader/Limits.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 #include <iterator>
 #include <set>
 #include <string>
@@ -138,6 +140,61 @@ MedFunc addressSource(const BinaryImage &Img, va_t Base, bool Indexed) {
   Return.addInput(Copy.Output);
   B.Ops.push_back(Return);
   return F;
+}
+
+/// An x86 image whose code calls through a two-slot table of relocated
+/// pointers in .rdata, then runs through \p Nops one-byte instructions to a
+/// return, with a function symbol at each offset in \p Inside of the run,
+/// and \p Padding bytes of int3 that nothing reaches after it.
+BinaryImage longWalkImage(size_t Nops, std::initializer_list<size_t> Inside,
+                          size_t Padding = 0) {
+  BinaryImage Img;
+  Img.Arch = Arch::X86;
+  Img.Format = BinaryFormat::COFF;
+  Img.Bits = Bitness::Bits32;
+  constexpr va_t Text = 0x1000;
+  constexpr size_t CallBytes = 7;
+  const size_t CodeBytes =
+      (CallBytes + Nops + 1 + Padding + 0xfff) & ~size_t(0xfff);
+  const va_t Data = Text + CodeBytes;
+  Img.Entry = Text;
+  for (bool Code : {true, false}) {
+    Segment S;
+    S.Name = Code ? ".text" : ".rdata";
+    S.VA = Code ? Text : Data;
+    S.Size = S.FileSz = Code ? CodeBytes : 0x1000;
+    S.Flags = Code ? SegmentFlags::Readable | SegmentFlags::Executable
+                   : SegmentFlags::Readable;
+    S.Data.assign(S.Size, Code ? 0xcc : 0);
+    Section Sec;
+    Sec.Name = Sec.SegmentName = S.Name;
+    Sec.VA = S.VA;
+    Sec.Size = Sec.FileSz = S.Size;
+    Sec.Flags = S.Flags;
+    Img.Sections.push_back(Sec);
+    Img.Segments.push_back(S);
+  }
+  uint8_t *Code = Img.Segments[0].Data.data();
+  Code[0] = 0xff; // call [eax * 4 + table]
+  Code[1] = 0x14;
+  Code[2] = 0x85;
+  writeLE<uint32_t>(Code + 3, static_cast<uint32_t>(Data));
+  std::fill(Code + CallBytes, Code + CallBytes + Nops, uint8_t(0x90));
+  const va_t Return = Text + CallBytes + Nops;
+  Code[Return - Text] = 0xc3;
+  for (size_t Offset : Inside) {
+    Symbol Sym;
+    Sym.Name = "inside_" + std::to_string(Offset);
+    Sym.Addr = Text + CallBytes + Offset;
+    Sym.IsFunc = true;
+    Img.Symbols.push_back(Sym);
+  }
+  for (va_t Slot : {Data, Data + 4}) {
+    writeLE<uint32_t>(Img.Segments[1].Data.data() + (Slot - Data),
+                      static_cast<uint32_t>(Return));
+    recordAbsolutePointerRelocations(Img, {{Slot, Return, InvalidVA}});
+  }
+  return Img;
 }
 
 bool references(const llvm::Value *V, const llvm::Value *Target,
@@ -488,4 +545,28 @@ TEST(COFFIndexedTables, RejectedTableCannotAuthorizeNestedDispatch) {
     EXPECT_TRUE(Img.CodeAddressRelocOperands.count(0x1104));
     EXPECT_TRUE(Img.CodeAddressRelocOperands.count(0x1180));
   }
+}
+
+TEST(COFFIndexedTables, AWalkThatRunsOutOfStepsPublishesNothing) {
+  // Every instruction of the run is a step of the walk; there are more of
+  // them than steps, so the table read before them proves nothing.
+  const size_t Steps = limits::loader::kCOFFIndexedTableEvidenceWork;
+  auto Img = longWalkImage(Steps + 64, {});
+  coff_loader::recordIndexedTableBasesInCode(Img);
+  EXPECT_TRUE(Img.CallDispatchRelocSlots.empty());
+}
+
+TEST(COFFIndexedTables, StartsInsideOneRunShareItsSteps) {
+  // The run is shorter than the steps, though the instructions each start
+  // reaches by running on to the return add up to more than them: the walk
+  // takes each instruction once, finishes and publishes the table. The
+  // padding makes the code larger than the steps, as an image the walk may
+  // run out on is.
+  const size_t Steps = limits::loader::kCOFFIndexedTableEvidenceWork;
+  const size_t Nops = Steps / 5 * 3;
+  auto Img = longWalkImage(Nops, {Nops / 4, Nops / 2, Nops / 4 * 3}, Steps / 2);
+  coff_loader::recordIndexedTableBasesInCode(Img);
+  const va_t Table = Img.Segments[1].VA;
+  EXPECT_TRUE(Img.CallDispatchRelocSlots.count(Table));
+  EXPECT_TRUE(Img.CallDispatchRelocSlots.count(Table + 4));
 }

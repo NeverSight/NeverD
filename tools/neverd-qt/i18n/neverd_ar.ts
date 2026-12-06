@@ -1391,6 +1391,14 @@
         <source>Recover Python source…</source>
         <translation>استعادة شيفرة Python المصدرية…</translation>
     </message>
+    <message>
+        <source>Explain &amp;instruction…</source>
+        <translation>شرح التعليمة(&amp;I)…</translation>
+    </message>
+    <message>
+        <source>Explain what the instruction under the cursor does, with examples</source>
+        <translation>يشرح مع أمثلة ما تفعله التعليمة الموجودة تحت المؤشر</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -12042,6 +12050,45 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>لا توجد عمليات LowIR</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionHelpDialog</name>
+    <message>
+        <source>Instruction reference</source>
+        <translation>مرجع التعليمات</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>تتبّع التعليمة المحددة</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>نسخ</translation>
+    </message>
+    <message>
+        <source>Instruction explanation</source>
+        <translation>شرح التعليمة</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>اختر تعليمة من عرض التفكيك.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>لا يوفّر هذا المحرك مرجع التعليمات.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>تعذّر تحميل مرجع التعليمات: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>أعاد المحرك ردًّا غير صالح من مرجع التعليمات.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>لا يحتوي مرجع التعليمات على مدخل لهذه التعليمة.</translation>
     </message>
 </context>
 </TS>

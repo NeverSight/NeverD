@@ -1391,6 +1391,14 @@
         <source>Recover Python source…</source>
         <translation>還原 Python 原始碼…</translation>
     </message>
+    <message>
+        <source>Explain &amp;instruction…</source>
+        <translation>指令說明(&amp;I)…</translation>
+    </message>
+    <message>
+        <source>Explain what the instruction under the cursor does, with examples</source>
+        <translation>說明游標處指令的作用，並提供範例</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11862,6 +11870,45 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>沒有 LowIR 操作</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionHelpDialog</name>
+    <message>
+        <source>Instruction reference</source>
+        <translation>指令參考</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>跟隨所選指令</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>複製</translation>
+    </message>
+    <message>
+        <source>Instruction explanation</source>
+        <translation>指令說明</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>請在反組譯檢視中選取一條指令。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>此引擎不提供指令參考。</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>無法載入指令參考：%1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>引擎傳回的指令參考回應無效。</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>指令參考中沒有這條指令的條目。</translation>
     </message>
 </context>
 </TS>

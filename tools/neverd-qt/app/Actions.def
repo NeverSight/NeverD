@@ -805,6 +805,11 @@ NEVERD_ACTION(HelpX87Capabilities,
                                 "Inspect x87 support and requirements"))
 NEVERD_ACTION(HelpContents, QT_TRANSLATE_NOOP("Actions", "&Help"), "F1", "help",
               QT_TRANSLATE_NOOP("Actions", "Open the NeverD documentation"))
+NEVERD_ACTION(HelpInstruction,
+              QT_TRANSLATE_NOOP("Actions", "Explain &instruction…"), "", "help",
+              QT_TRANSLATE_NOOP("Actions",
+                                "Explain what the instruction under the "
+                                "cursor does, with examples"))
 NEVERD_ACTION(HelpAbout, QT_TRANSLATE_NOOP("Actions", "&About NeverD"), "",
               "about",
               QT_TRANSLATE_NOOP("Actions", "Version and license information"))

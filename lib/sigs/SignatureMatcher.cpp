@@ -9,6 +9,7 @@
 #include "CodeLayoutContext.h"
 
 #include "neverd/support/Parallel.h"
+#include "neverd/support/StackSizeMain.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"

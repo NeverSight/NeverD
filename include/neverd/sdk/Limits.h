@@ -251,6 +251,10 @@ inline constexpr int
 inline constexpr int kNeverDCAPIDisasmNeverdDisasmJsonExLimitDefault = 256;
 inline constexpr int kMaxFunctionDisasmPage = 4096;
 
+// lib/sdk/capi/NeverDCAPIFast.cpp
+// The whole-image text reaches its writer in pieces of this many bytes.
+inline constexpr size_t kFastTextWriteBytes = 1u << 20;
+
 // lib/sdk/capi/NeverDCAPIInfo.cpp
 inline constexpr int kNeverDCAPIInfoNeverdResolveAddrLenLimit = 256;
 

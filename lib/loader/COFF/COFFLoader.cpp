@@ -214,17 +214,19 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
   const bool CopyRaw = RestrictFunctionEntries.empty();
   std::future<decltype(sha256(Bytes))> PendingDigest;
-  if (!CopyRaw && !Progress.Stop &&
+  if (!Progress.Stop &&
       Bytes.size() > limits::support::kLoadByteCheckpointBytes &&
       workerThreadCount() > 1 &&
       llvm::identify_magic(Buffer.getBuffer()) ==
           llvm::file_magic::pecoff_executable) {
     Img.Format = BinaryFormat::COFF;
     Progress.report("hash", 0, Bytes.size());
-    // The restricted parser and digest read the same immutable buffer. Keep
-    // progress on the caller and join before the borrowed bytes can expire,
-    // including on any parser error. Cancellable loads keep hash checkpoints.
+    // The parser and digest read the same immutable buffer. Keep progress on
+    // the caller and join before the borrowed bytes can expire, including on
+    // any parser error. Cancellable loads keep hash checkpoints.
     PendingDigest = std::async([Bytes] { return sha256(Bytes); });
+    if (CopyRaw)
+      copyImageBytes(Bytes, Img.Raw, Progress);
   } else {
     initializeImage(Buffer, Img, BinaryFormat::COFF, CopyRaw, Progress);
   }

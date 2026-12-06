@@ -6547,6 +6547,26 @@ int castCallArguments(const std::string &Body) {
   return Commas + 1;
 }
 
+/// How many arguments the first call \p Body makes to \p Callee passes,
+/// counted at its top level; -1 where \p Body makes no such call.
+int callArguments(const std::string &Body, const std::string &Callee) {
+  const std::string Open = Callee + "(";
+  const size_t At = Body.find(Open);
+  if (At == std::string::npos)
+    return -1;
+  int Depth = 0, Count = 0;
+  for (size_t I = At + Open.size() - 1; I < Body.size(); ++I) {
+    const char Ch = Body[I];
+    if (Ch == '(' && Depth++ == 0 && Body[I + 1] != ')')
+      Count = 1;
+    else if (Ch == ')' && --Depth == 0)
+      return Count;
+    else if (Ch == ',' && Depth == 1)
+      ++Count;
+  }
+  return -1;
+}
+
 TEST(SysVCallContract, ACallThroughAFunctionPointerTakesWhatItsRoutineTakes) {
   // A pointer variable starts at twice, which takes a double alone, as
   // gawk's `make_number` starts at `r_make_number`.  caller converts its
@@ -6680,28 +6700,233 @@ TEST(SysVCallContract, EveryCallOfAFixedArityCalleeTakesWhatOneShows) {
   const std::string Source =
       liftEntries(Img, {Narrow, Wide, NarrowOpen, WideOpen, TargetStub});
   // The arguments \p Name's body passes \p Callee.
-  const auto Arguments = [&](const char *Name, const char *Callee) -> int {
-    const std::string Body = body(Source, Name);
-    const std::string Open = std::string(Callee) + "(";
-    const size_t At = Body.find(Open);
-    if (At == std::string::npos)
-      return -1;
-    int Depth = 0, Count = 0;
-    for (size_t I = At + Open.size() - 1; I < Body.size(); ++I) {
-      const char Ch = Body[I];
-      if (Ch == '(' && Depth++ == 0 && Body[I + 1] != ')')
-        Count = 1;
-      else if (Ch == ')' && --Depth == 0)
-        return Count;
-      else if (Ch == ',' && Depth == 1)
-        ++Count;
-    }
-    return -1;
+  const auto Arguments = [&](const char *Name, const char *Callee) {
+    return callArguments(body(Source, Name), Callee);
   };
   EXPECT_EQ(Arguments("narrow", "neverd_target_import"), 1) << Source;
   EXPECT_EQ(Arguments("wide", "neverd_target_import"), 1) << Source;
   EXPECT_EQ(Arguments("narrow_open", "neverd_open_import"), 2) << Source;
   EXPECT_EQ(Arguments("wide_open", "neverd_open_import"), 3) << Source;
+}
+
+TEST(SysVCallContract, AForwarderThroughItsArgumentTakesWhatItsCallersPass) {
+  // forward is sqlite's `sqlite3OsRead`, `mov rax,[rdi]; jmp [rax+0x10]`: it
+  // reads only RDI, but passes every argument register on to the routine it
+  // loads, so it takes what its callers pass.  one sets four and passes the
+  // address of the local it reads after the call, which only the routine
+  // writes.  two sets four after a call of an import, which leaves R8 and
+  // R9 holding its leftovers.  three sets five: no call passes past what
+  // two leaves, as for a callee nothing describes, so forward takes four.
+  // wrapper loads RDI and jumps to forward, passing on the three it was
+  // entered with after it, which it then takes.  sets_one loads its routine
+  // as forward does but sets ESI itself first: nothing shows that it passes
+  // on the registers past it, so it keeps the argument it reads, though
+  // four, its caller, sets four.  forward2's calls, five's after an import's
+  // call and six's of five registers, each load zero into AL, as calls of a
+  // variadic routine do: nothing shows its routine of fixed arity, so the
+  // leftover five passes in R8 ends no call, and it takes five.  maybe
+  // jumps through the pointer it loads only where it is set, returning zero
+  // where not (sqlite's `sqlite3OsDelete`), and takes the three seven sets
+  // after an import's call.  middle calls forward and returns one more,
+  // passing on the three it was entered with after RDI, and outer calls
+  // middle with all four it was entered with: the read summary of middle
+  // counts only the RDI it reads, as forward's own reads were unknown to
+  // the summary's solve, but each takes four.  eight passes forward3 the
+  // ESI it reads itself, its parameter, between RDI and RDX, which it sets:
+  // forward3 takes three.
+  constexpr va_t Forward = Text, One = Text + 0x20, Two = Text + 0x60;
+  constexpr va_t Three = Text + 0xA0, Wrapper = Text + 0xE0;
+  constexpr va_t OtherStub = Text + 0x100, SetsOne = Text + 0x110;
+  constexpr va_t Four = Text + 0x120, Forward2 = Text + 0x150;
+  constexpr va_t Five = Text + 0x160, Six = Text + 0x190, Maybe = Text + 0x1C0;
+  constexpr va_t Seven = Text + 0x1D0, Middle = Text + 0x200;
+  constexpr va_t Outer = Text + 0x220, Forward3 = Text + 0x240;
+  constexpr va_t Eight = Text + 0x250;
+  std::vector<uint8_t> Code(0x270, 0xCC);
+  const auto Call = [&](std::vector<uint8_t> &Body, va_t Start, uint8_t Op,
+                        va_t To) {
+    Body.push_back(Op);
+    for (uint8_t B : rel32(Start + Body.size() + 4, To))
+      Body.push_back(B);
+  };
+  put(Code, Forward,
+      {0x48, 0x8B, 0x07,   // mov rax, [rdi]
+       0xFF, 0x60, 0x10}); // jmp [rax+0x10]
+  std::vector<uint8_t> OneBody = {
+      0x48, 0x83, 0xEC, 0x18,        // sub rsp, 0x18
+      0x48, 0x8B, 0x7F, 0x08,        // mov rdi, [rdi+8]
+      0xBE, 0x05, 0x00, 0x00, 0x00,  // mov esi, 5
+      0x48, 0x8D, 0x54, 0x24, 0x08,  // lea rdx, [rsp+8]
+      0xB9, 0x03, 0x00, 0x00, 0x00}; // mov ecx, 3
+  Call(OneBody, One, 0xE8, Forward); // call forward
+  OneBody.insert(OneBody.end(),
+                 {0x48, 0x8B, 0x44, 0x24, 0x08, // mov rax, [rsp+8]
+                  0x48, 0x83, 0xC4, 0x18,       // add rsp, 0x18
+                  0xC3});                       // ret
+  put(Code, One, OneBody);
+  std::vector<uint8_t> TwoBody = {0x53,                        // push rbx
+                                  0x48, 0x89, 0xFB};           // mov rbx, rdi
+  Call(TwoBody, Two, 0xE8, OtherStub);                         // call other
+  TwoBody.insert(TwoBody.end(), {0x48, 0x8B, 0x3B,             // mov rdi, [rbx]
+                                 0xBE, 0x01, 0x00, 0x00, 0x00, // mov esi, 1
+                                 0xBA, 0x02, 0x00, 0x00, 0x00, // mov edx, 2
+                                 0xB9, 0x03, 0x00, 0x00, 0x00}); // mov ecx, 3
+  Call(TwoBody, Two, 0xE8, Forward);                             // call forward
+  TwoBody.insert(TwoBody.end(), {0x5B,                           // pop rbx
+                                 0xC3});                         // ret
+  put(Code, Two, TwoBody);
+  std::vector<uint8_t> ThreeBody = {
+      0x48, 0x83, 0xEC, 0x08,              // sub rsp, 8
+      0x48, 0x8B, 0x7F, 0x10,              // mov rdi, [rdi+0x10]
+      0xBE, 0x07, 0x00, 0x00, 0x00,        // mov esi, 7
+      0xBA, 0x08, 0x00, 0x00, 0x00,        // mov edx, 8
+      0xB9, 0x09, 0x00, 0x00, 0x00,        // mov ecx, 9
+      0x41, 0xB8, 0x0A, 0x00, 0x00, 0x00}; // mov r8d, 10
+  Call(ThreeBody, Three, 0xE8, Forward);   // call forward
+  ThreeBody.insert(ThreeBody.end(), {0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+                                     0xC3});                 // ret
+  put(Code, Three, ThreeBody);
+  std::vector<uint8_t> WrapperBody = {0x48, 0x8B, 0x7F,
+                                      0x18}; // mov rdi, [rdi+0x18]
+  Call(WrapperBody, Wrapper, 0xE9, Forward); // jmp forward
+  put(Code, Wrapper, WrapperBody);
+  put(Code, SetsOne,
+      {0x48, 0x8B, 0x07,             // mov rax, [rdi]
+       0xBE, 0x01, 0x00, 0x00, 0x00, // mov esi, 1
+       0xFF, 0x60, 0x10});           // jmp [rax+0x10]
+  std::vector<uint8_t> FourBody = {
+      0x48, 0x83, 0xEC, 0x08,          // sub rsp, 8
+      0x48, 0x8B, 0x7F, 0x20,          // mov rdi, [rdi+0x20]
+      0xBE, 0x07, 0x00, 0x00, 0x00,    // mov esi, 7
+      0xBA, 0x08, 0x00, 0x00, 0x00,    // mov edx, 8
+      0xB9, 0x09, 0x00, 0x00, 0x00};   // mov ecx, 9
+  Call(FourBody, Four, 0xE8, SetsOne); // call sets_one
+  FourBody.insert(FourBody.end(), {0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+                                   0xC3});                 // ret
+  put(Code, Four, FourBody);
+  put(Code, Forward2,
+      {0x48, 0x8B, 0x07,                              // mov rax, [rdi]
+       0xFF, 0x60, 0x18});                            // jmp [rax+0x18]
+  std::vector<uint8_t> FiveBody = {0x53,              // push rbx
+                                   0x48, 0x89, 0xFB}; // mov rbx, rdi
+  Call(FiveBody, Five, 0xE8, OtherStub);              // call other
+  FiveBody.insert(FiveBody.end(), {0x48, 0x8B, 0x3B,  // mov rdi, [rbx]
+                                   0xBE, 0x01, 0x00, 0x00, 0x00, // mov esi, 1
+                                   0xBA, 0x02, 0x00, 0x00, 0x00, // mov edx, 2
+                                   0xB9, 0x03, 0x00, 0x00, 0x00, // mov ecx, 3
+                                   0x31, 0xC0});                 // xor eax, eax
+  Call(FiveBody, Five, 0xE8, Forward2);    // call forward2
+  FiveBody.insert(FiveBody.end(), {0x5B,   // pop rbx
+                                   0xC3}); // ret
+  put(Code, Five, FiveBody);
+  std::vector<uint8_t> SixBody = {0x48, 0x83, 0xEC, 0x08, // sub rsp, 8
+                                  0x48, 0x8B, 0x7F, 0x10, // mov rdi, [rdi+0x10]
+                                  0xBE, 0x07, 0x00, 0x00, 0x00, // mov esi, 7
+                                  0xBA, 0x08, 0x00, 0x00, 0x00, // mov edx, 8
+                                  0xB9, 0x09, 0x00, 0x00, 0x00, // mov ecx, 9
+                                  0x41, 0xB8, 0x0A, 0x00, 0x00,
+                                  0x00,                  // mov r8d, 10
+                                  0x31, 0xC0};           // xor eax, eax
+  Call(SixBody, Six, 0xE8, Forward2);                    // call forward2
+  SixBody.insert(SixBody.end(), {0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+                                 0xC3});                 // ret
+  put(Code, Six, SixBody);
+  put(Code, Maybe,
+      {0x48, 0x8B, 0x47, 0x28,                         // mov rax, [rdi+0x28]
+       0x48, 0x85, 0xC0,                               // test rax, rax
+       0x74, 0x02,                                     // je zero
+       0xFF, 0xE0,                                     // jmp rax
+       0x31, 0xC0,                                     // zero: xor eax, eax
+       0xC3});                                         // ret
+  std::vector<uint8_t> SevenBody = {0x53,              // push rbx
+                                    0x48, 0x89, 0xFB}; // mov rbx, rdi
+  Call(SevenBody, Seven, 0xE8, OtherStub);             // call other
+  SevenBody.insert(SevenBody.end(),
+                   {0x48, 0x8B, 0x3B,               // mov rdi, [rbx]
+                    0xBE, 0x01, 0x00, 0x00, 0x00,   // mov esi, 1
+                    0xBA, 0x02, 0x00, 0x00, 0x00}); // mov edx, 2
+  Call(SevenBody, Seven, 0xE8, Maybe);              // call maybe
+  SevenBody.insert(SevenBody.end(), {0x5B,          // pop rbx
+                                     0xC3});        // ret
+  put(Code, Seven, SevenBody);
+  std::vector<uint8_t> MiddleBody = {
+      0x48, 0x83, 0xEC, 0x08,                            // sub rsp, 8
+      0x48, 0x8B, 0x7F, 0x08};                           // mov rdi, [rdi+8]
+  Call(MiddleBody, Middle, 0xE8, Forward);               // call forward
+  MiddleBody.insert(MiddleBody.end(), {0x83, 0xC0, 0x01, // add eax, 1
+                                       0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+                                       0xC3});                 // ret
+  put(Code, Middle, MiddleBody);
+  std::vector<uint8_t> OuterBody = {0x48, 0x83, 0xEC, 0x08}; // sub rsp, 8
+  Call(OuterBody, Outer, 0xE8, Middle);                      // call middle
+  OuterBody.insert(OuterBody.end(), {0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+                                     0xC3});                 // ret
+  put(Code, Outer, OuterBody);
+  put(Code, Forward3,
+      {0x48, 0x8B, 0x07,                              // mov rax, [rdi]
+       0xFF, 0x60, 0x20});                            // jmp [rax+0x20]
+  std::vector<uint8_t> EightBody = {0x53,             // push rbx
+                                    0x89, 0xF3,       // mov ebx, esi
+                                    0x48, 0x8B, 0x3F, // mov rdi, [rdi]
+                                    0xBA, 0x02, 0x00, 0x00, 0x00}; // mov edx, 2
+  Call(EightBody, Eight, 0xE8, Forward3);        // call forward3
+  EightBody.insert(EightBody.end(), {0x01, 0xD8, // add eax, ebx
+                                     0x5B,       // pop rbx
+                                     0xC3});     // ret
+  put(Code, Eight, EightBody);
+  const BinaryImage Img = makeImportImage(std::move(Code),
+                                          {{Forward, "forward"},
+                                           {One, "one"},
+                                           {Two, "two"},
+                                           {Three, "three"},
+                                           {Wrapper, "wrapper"},
+                                           {SetsOne, "sets_one"},
+                                           {Four, "four"},
+                                           {Forward2, "forward2"},
+                                           {Five, "five"},
+                                           {Six, "six"},
+                                           {Maybe, "maybe"},
+                                           {Seven, "seven"},
+                                           {Middle, "middle"},
+                                           {Outer, "outer"},
+                                           {Forward3, "forward3"},
+                                           {Eight, "eight"}},
+                                          {{OtherStub, "neverd_other_import"}});
+  const std::string Source = liftEntries(
+      Img, {Forward, One, Two, Three, Wrapper, OtherStub, SetsOne, Four,
+            Forward2, Five, Six, Maybe, Seven, Middle, Outer, Forward3, Eight});
+  EXPECT_EQ(declaredParameters(Source, "forward"), 4u) << Source;
+  // Its call passes them all on.
+  EXPECT_NE(body(Source, "forward").find("arg0, arg1, arg2, arg3);"),
+            std::string::npos)
+      << Source;
+  for (const char *Caller : {"one", "two", "three", "wrapper"})
+    EXPECT_EQ(callArguments(body(Source, Caller), "forward"), 4)
+        << Caller << "\n"
+        << Source;
+  // The local one reads back is what the routine writes through the address
+  // one passes it.
+  EXPECT_NE(body(Source, "one").find("&"), std::string::npos) << Source;
+  EXPECT_EQ(declaredParameters(Source, "wrapper"), 4u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "sets_one"), 1u) << Source;
+  // Its call passes the ESI it sets.
+  EXPECT_NE(body(Source, "sets_one").find("arg0, (uint64_t)1)"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(declaredParameters(Source, "forward2"), 5u) << Source;
+  for (const char *Caller : {"five", "six"})
+    EXPECT_EQ(callArguments(body(Source, Caller), "forward2"), 5)
+        << Caller << "\n"
+        << Source;
+  EXPECT_EQ(declaredParameters(Source, "maybe"), 3u) << Source;
+  EXPECT_EQ(callArguments(body(Source, "seven"), "maybe"), 3) << Source;
+  EXPECT_EQ(declaredParameters(Source, "middle"), 4u) << Source;
+  EXPECT_EQ(callArguments(body(Source, "outer"), "middle"), 4) << Source;
+  EXPECT_EQ(declaredParameters(Source, "outer"), 4u) << Source;
+  EXPECT_EQ(body(Source, "outer").find("__builtin_trap"), std::string::npos)
+      << Source;
+  EXPECT_EQ(declaredParameters(Source, "forward3"), 3u) << Source;
+  EXPECT_EQ(callArguments(body(Source, "eight"), "forward3"), 3) << Source;
 }
 
 TEST(SysVCallContract, AWayThatLeavesOnlyLeftoversSetsNoPointerArgument) {

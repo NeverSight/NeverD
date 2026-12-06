@@ -547,7 +547,9 @@ InstructionFlow InstructionFlowScratch::summarize(
     Ops.clear();
     return Flow;
   }
-  if (Img.AArch64LinuxKernel && isLinuxAlternativeBranchOpcode(DI.Id))
+  if (Img.AArch64LinuxKernel &&
+      (DI.Id == AARCH64_INS_B || DI.Id == AARCH64_INS_HINT ||
+       DI.Id == AARCH64_INS_ALIAS_NOP))
     liftLinuxAlternativeBranch(Img, DI.Addr, Ops);
   ReferenceValues Values;
   const auto DelaySlotBytes = Flow.DelaySlotBytes;

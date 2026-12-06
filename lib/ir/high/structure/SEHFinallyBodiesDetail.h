@@ -266,6 +266,14 @@ std::unique_ptr<HandlerProjection> makeX64Projection(HighFunc &Parent);
 std::unique_ptr<HandlerProjection> makeARMProjection(HighFunc &Parent,
                                                      Arch TargetArch);
 
+/// \p Callback, an AArch64 termination handler or filter of \p Parent printed
+/// alone, with each read of a register the parent keeps at a fixed distance
+/// from its frame pointer, or keeps a constant in, throughout every range the
+/// callback ends (HighFunc::SEHFuncletRegisters) spelled through its second
+/// argument (ARM/ARMSEHFinallyBodies.cpp).  False, changing nothing, where it
+/// reads no such register or cannot take that argument.
+bool spellAArch64CallbackFrame(HighFunc &Callback, const HighFunc &Parent);
+
 } // namespace neverd::seh_finally
 
 #endif // NEVERD_IR_HIGH_STRUCTURE_SEHFINALLYBODIESDETAIL_H

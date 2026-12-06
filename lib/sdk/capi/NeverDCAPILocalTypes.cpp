@@ -371,11 +371,13 @@ defaultHeaderTypes(const types::TypeLibrary &Empty,
     std::once_flag Once;
     std::optional<ImageHeaderTypes> Result;
   };
+  // Never destroyed, like the header libraries these snapshots join: exit
+  // gains nothing from tearing down shared immutable definitions.
   static std::mutex Mutex;
-  static std::map<Key, Entry> Entries;
+  static auto *Entries = new std::map<Key, Entry>;
   Entry &Cached = [&]() -> Entry & {
     std::lock_guard Guard(Mutex);
-    return Entries[{Empty.dataModel(), Empty.recordABI(), Providers}];
+    return (*Entries)[{Empty.dataModel(), Empty.recordABI(), Providers}];
   }();
   std::call_once(Cached.Once, [&] {
     ImageHeaderTypes Built{Empty, {}};

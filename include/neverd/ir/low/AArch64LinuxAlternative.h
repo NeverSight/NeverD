@@ -10,22 +10,36 @@
 
 #include "neverd/Common.h"
 
-#include <capstone/aarch64.h>
+#include "llvm/ADT/ArrayRef.h"
+
 #include <vector>
 
 namespace neverd {
+struct AArch64LinuxAlternative;
 struct BinaryImage;
 struct LowOp;
 
-/// A decoded word at which a verified single-branch alternative can apply.
-constexpr bool isLinuxAlternativeBranchOpcode(uint32_t Opcode) {
-  return Opcode == AARCH64_INS_B || Opcode == AARCH64_INS_HINT ||
-         Opcode == AARCH64_INS_ALIAS_NOP;
-}
+llvm::ArrayRef<AArch64LinuxAlternative>
+aarch64LinuxAlternativesFrom(const BinaryImage &Image, va_t Address);
 
-/// Project a patch site from the image's Linux metadata into ordinary LowIR.
+bool aarch64LinuxAlternativeIsCurrent(const BinaryImage &Image,
+                                      const AArch64LinuxAlternative &Alt);
+
+/// Select the patched path. The normal-byte effects follow the guard in the
+/// same execution unit and are materialized before SSA.
+void liftLinuxAlternative(const AArch64LinuxAlternative &Alt,
+                          std::vector<LowOp> &Ops);
+
+/// Keep replacement instruction provenance and map local transfers to the
+/// stored copy. The decoder has already evaluated PC-relative values and LR
+/// at the original runtime site.
+void bindLinuxAlternativeInstruction(const AArch64LinuxAlternative &Alt,
+                                     va_t Storage, std::vector<LowOp> &Ops);
+
+/// Read the unpatched direct branch/NOP selector in the instruction listing.
 void liftLinuxAlternativeBranch(const BinaryImage &Image, va_t Site,
                                 std::vector<LowOp> &Ops);
+
 } // namespace neverd
 
 #endif // NEVERD_IR_LOW_AARCH64LINUXALTERNATIVE_H

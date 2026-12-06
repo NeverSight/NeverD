@@ -50,6 +50,8 @@ public:
   QRect cursorViewportRect() const;
   std::optional<Address> operandTarget() const;
   QString currentToken() const;
+  /// The instruction on the cursor row; empty on a row without one.
+  InstructionText currentInstruction() const;
   QString currentRowText() const;
   /// What Copy takes: as in IDA, the word under the cursor, which the
   /// highlight marks; nothing on blank space.

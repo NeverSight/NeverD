@@ -34,6 +34,42 @@ using namespace neverd::fast;
 
 namespace {
 
+bool matchScaledIndex(const ValueGraph &Values, Value Address,
+                      unsigned AddressBytes, unsigned Scale, Value &Index,
+                      uint64_t &Table);
+
+/// A table of indices between a guarded value and a jump table: where
+/// most values share a few cases, compilers keep an entry of a byte or two
+/// for each value, which picks its case's entry in the jump table.
+struct IndexTable {
+  /// The value that picks an entry, where the entries start and how wide
+  /// one is.
+  Value Index = NoValue;
+  uint64_t Table = 0;
+  unsigned EntryBytes = 0;
+};
+
+/// \p V as an entry of a table of indices, widened with zeros: a load of
+/// one or two bytes at Table + Index * EntryBytes.
+bool matchIndexTable(const ValueGraph &Values, unsigned AddressBytes, Value V,
+                     IndexTable &Out) {
+  const ValueNode *N = &Values.node(V);
+  bool Widened = false;
+  while (N->Kind == ValueKind::Operation && N->Opcode == NdOp::INT_ZEXT) {
+    N = &Values.node(N->A);
+    Widened = true;
+  }
+  if (!Widened || N->Kind != ValueKind::Load || N->Aux != 0 ||
+      (N->Size != 1 && N->Size != 2))
+    return false;
+  const unsigned EntryBytes = N->Size;
+  if (!matchScaledIndex(Values, N->A, AddressBytes, EntryBytes, Out.Index,
+                        Out.Table))
+    return false;
+  Out.EntryBytes = EntryBytes;
+  return true;
+}
+
 class Resolver {
 public:
   Resolver(const BinaryImage &Image, const RegisterModel &Registers,
@@ -305,7 +341,17 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
       WholeFits = static_cast<unsigned>(llvm::popcount(*Mask));
     }
   }
-  enum { Other, Same, Signed, Wider };
+  // The index may also be what the test reads widened with its sign,
+  // which it equals wherever the test leaves that value's sign clear.
+  Value Unwidened = NoValue;
+  uint64_t UnwidenedSignWeight = 0;
+  if (Values.isOperation(Narrow, NdOp::INT_SEXT)) {
+    Unwidened = Values.node(Narrow).A;
+    UnwidenedSignWeight = uint64_t(1) << (Values.node(Unwidened).Size * 8 - 1);
+    while (Values.isOperation(Unwidened, NdOp::INT_ZEXT))
+      Unwidened = Values.node(Unwidened).A;
+  }
+  enum { Other, Same, Signed, Wider, Unsigned };
   // The low bytes of an index its form bounds below their weight, widened
   // either way, are the index: a test of the low word of a register whose
   // byte a mask keeps tests that byte, and a test of the low byte of a
@@ -328,6 +374,8 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
       V = Values.node(V).A;
     if (V == Narrow || LowOfIndex(V, false))
       return Same;
+    if (Unwidened != NoValue && V == Unwidened)
+      return Unsigned;
     if (!Values.isOperation(V, NdOp::INT_SEXT))
       return Other;
     V = Values.node(V).A;
@@ -349,6 +397,8 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
            (Strict || *Left != 0))
     Bound = Strict ? *Left : *Left - 1;
   if (Bound && Tested == Signed && *Bound >= SignWeight)
+    return std::nullopt;
+  if (Bound && Tested == Unsigned && *Bound >= UnwidenedSignWeight)
     return std::nullopt;
   if (Bound && Tested == Wider && WholeFits < 64 &&
       *Bound >= uint64_t(1) << WholeFits)
@@ -748,7 +798,14 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       Registers.MatchJumpTable(Values, Registers.AddressBytes, Destination,
                                Shape)) {
 
-    const std::optional<uint64_t> Bound = boundOf(Shape.Index, S.Block);
+    std::optional<uint64_t> Bound = boundOf(Shape.Index, S.Block);
+    // An entry of a table of indices that no guard bounds is what the
+    // value that picks it makes it: each value the guard on that one lets
+    // through has its case, through both tables.
+    IndexTable Indices;
+    if (!Bound &&
+        matchIndexTable(Values, Registers.AddressBytes, Shape.Index, Indices))
+      Bound = boundOf(Indices.Index, S.Block);
     if (!Bound) {
       Jump.Why = "no guard bounds the index of its jump table";
       return;
@@ -761,7 +818,21 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     }
     Jump.Targets.reserve(*Bound + 1);
     for (uint64_t I = 0; I <= *Bound; ++I) {
-      const va_t At = Shape.Table + I * Shape.EntryBytes;
+      uint64_t Entry = I;
+      if (Indices.Index != NoValue) {
+        const va_t From = Indices.Table + I * Indices.EntryBytes;
+        const std::optional<uint64_t> Picked =
+            offsetEntry(From, Indices.EntryBytes);
+        if (!Picked) {
+          Jump.Targets.clear();
+          Jump.Why = "an entry of the indices into its jump table at 0x" +
+                     llvm::utohexstr(From) +
+                     " is not in memory that is read-only once loaded";
+          return;
+        }
+        Entry = *Picked;
+      }
+      const va_t At = Shape.Table + Entry * Shape.EntryBytes;
       std::optional<uint64_t> Target;
       if (Shape.Entries == JumpTableShape::Entry::Address) {
         // PE DIR64 entries may name cases inside the current function.
@@ -810,7 +881,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       Jump.Targets.push_back(*Target);
     }
     Jump.Kind = JumpKind::Table;
-    Jump.Index = Shape.Index;
+    Jump.Index = Indices.Index != NoValue ? Indices.Index : Shape.Index;
     return;
   }
 

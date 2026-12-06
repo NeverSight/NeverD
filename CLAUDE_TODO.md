@@ -116,12 +116,18 @@ pcre2.
 - Decided (12-04): unknown values that only fill bytes no one reads take an
   arbitrary instance (0) on the ways that leave them unset, and only where
   that is proven; every other partially set value keeps its trap. Plan:
-  first, a value whose unset ways hold only what a call left in a register
-  the convention lets the call change (`ValuesLeftByCalls`), never an entry
-  value a missed parameter could explain (lua's `%d`), and whose uses are
-  only stores of it: the original stores an unspecified word there, so zero
-  is one of its behaviours. HighIR must carry each unset arm's origin to the
-  writer, which today names every deferred unknown alike. Later: register
+  a store of a register the code never set on a way stores what the
+  compiler held undefined there, so zero refines it, but only where "never
+  set" is exact. It is not for an argument register's entry value a missed
+  parameter explains (lua's `%d`), a callee's second result the return
+  contract does not model (arm64 `u8_value` leaves its payload in X1), a
+  register GCC's -fipa-ra keeps across a callee that never writes it, R10
+  (a nested function's static chain), or AL in a variadic function. First
+  step: what a call to an import whose known prototype returns nothing in
+  that register leaves there, stored and never otherwise read. HighIR must
+  carry each unset arm's origin (MedToHigh's `findCallClobber`) to the
+  writer, which today names every deferred unknown alike; HighExpr has no
+  field for it, so it changes HighIR.h. Later: register
   pairs passed by value whose callee reads the payload only past a test of
   the tag (the dual of `proveUnsetRecordFieldsUnread`), and stores proven
   padding by the variant the path stores (DWARF variant parts). Survey of the
@@ -141,6 +147,22 @@ pcre2.
 - CI infrastructure: Linux and Windows jobs hit GitHub's 6 h job cap before
   the main test profile finishes, and the macOS runner runs out of disk
   (`ld: write() failed, errno=28`) while linking the test binaries.
+- 32-bit ARM SEH callbacks printed alone read their parent's registers as
+  unknown values (about 5,500 placeholders in the 30 MSVC ARM images; the
+  parent's clause already prints each callback's work with those values).
+  Keep printing them so, or leave out of the whole-unit view a callback
+  every parent prints inside its clause and nothing else calls, as the
+  single-function view of a parent already does?
+- Windows CI (47321527882, dev 1e9ebffe7c) fails
+  `CallStackRange.OverflowAndUnrepresentableArgumentCountsFailClosed`
+  mutation 4 only ("address fits, but the final byte of its load does
+  not"): the MSVC build reports no unknown stack read. Mutations 0 to 3,
+  which need the same `llvm::AddOverflow` in `StackValue::shifted`, pass
+  there, and LLVM's fallback for compilers without
+  `__builtin_add_overflow` is correct; reading `ReadRange` and the load's
+  `HandedBack` test did not show why. Needs a Windows run that prints the
+  load's address range. Linux CI also fails two
+  `PagingModes/X86PagingNativeTest` cases on the runner's paging setup.
 - Known failures kept as decided earlier: `XCPT4` x3 (documented
   import-binding rule). The `a64cgo0` round trips pass since #2705.
 
@@ -163,6 +185,96 @@ typed call argument printed.
   `mov x29, sp`) now fail closed on 8 reads each where the old names were
   0x60 bytes off. Modeling the helper's write to x29 as part of the call
   would give them their real slots.
+- SEH callbacks printed alone named their parent's frame slots as locals of
+  their own: `frameDisplacement` took the r7, r11, x19 or x29 an ARM or
+  AArch64 callback is entered with, its parent's, for its own frame, so 197
+  reads in 10 MSVC images read a `var_N` nothing assigns, and stores to such
+  slots vanished as dead (xcpt4's ARM filters lost the exception code their
+  parent's `__except` arm reads). Now no slot of an out-of-line callback is
+  named through a register it never sets, and an AArch64 callback reads its
+  parent through x1, the frame pointer the runtime passes
+  (`spellSEHCallbackFrames`): AArch64 placeholders 1,067 to 528, ARM 4,563
+  to 5,475 (each a read the machine makes of the parent, now unknown).
+  Left:
+  - 32-bit ARM callbacks keep every read of their parent's registers
+    unknown: MSVC's ARM callbacks never read r1, and the images import
+    `__C_specific_handler`, so nothing in them says which frame the runtime
+    passes there (Wine passes the entry stack pointer). See section 3.
+  - The single-function view of an AArch64 callback (C API, GUI) prints those
+    reads unknown: the spelling runs in the whole-unit emitter, where the
+    parent and every caller are in the unit; the view would need the
+    parent's HighIR and a reference scan of the image.
+  - Untested guards: the several-parents check and the AArch64 gate in
+    `spellSEHCallbackFrames`, and the image half of
+    `collectOutOfLineSEHCallbacks` (`Opts.Image`, which only a view without
+    the parent needs).
+- A System V function whose one call is an indirect tail call through a
+  pointer it loads from an argument register, and which writes no argument
+  register, reads at entry what its callers set (`forwarderEntryReads` in
+  the call-register solve, `LocalRegisterEffect::ForwardsArguments`):
+  sqlite's `sqlite3PagerGet` (`jmpq *0x110(%rdi)`), `sqlite3OsRead` and 20
+  more now take their prototypes' counts, where each took only the RDI it
+  reads; `btreeGetPage` passes its flags on, its callers pass the ones they
+  set, and `var_m48`, read unassigned after `sqlite3PagerGet`, is gone.
+  Left:
+  - A register a caller sets for its own use counts as set: every call of
+    `sqlite3OsSleep` loads RDX for a conditional move into ESI
+    (`xor edx,edx; cmovs esi,edx`), so it takes three where its prototype
+    names two. The extra value is one the routine never reads; telling it
+    apart would need the routine's own reads (the pointer's targets).
+  - The evidence reads every forwarded register whole, so a function that
+    reads a 32-bit argument itself and passes it on to a forwarder now takes
+    it as 64 bits (`btreeGetPage`'s page number, `sqlite3WalReadFrame`'s
+    `nOut`). The callers' write widths could narrow it.
+  - A forwarder no call of the run reaches keeps the parameter it reads: a
+    forwarder decompiled alone, unless the image's prepared call summaries
+    hold its callers. A caller decompiled alone shows what its own call sets.
+  - Forwarders that set an argument register (sqlite's `sqlite3OsOpen`
+    masks its flags in ECX and drops `pFlagsOut`), call anything else, jump
+    through a pointer read from a fixed address, or end in a call that is no
+    tail call keep what they read; no forwarder passes floating-point or
+    stack arguments on.
+  - Untested guards: in `localRegisterEffect`'s forwarder shape, the
+    partial-write (`LowWrites`) and other-call checks and the
+    target-from-argument walk's refusals (a fixed-address target, a join);
+    `forwarderEntryReads`'s skip of incomplete bodies; in the MedIR shape
+    (`forwardsIndirectly`), the write, phi and second-call checks (later
+    stages keep a non-forwarder's own setup either way), the import-stub
+    exclusion and the x86-64/ELF/Go gate, and the same ELF/Go gate on
+    `forwarderEntryReads` in the LowIR solve (no Mach-O image with such a
+    forwarder is in the corpus).
+- MSVC x86 C++ catch blocks lie in their parent's code and the runtime
+  enters them with the parent's EBP (`_CallSettingFrame`), but HighC prints
+  that EBP as an incoming register with no definition. Measured on the
+  corpus list's x86 MSVC outputs: 180 such placeholders inside catch blocks
+  and 48 in unwind actions printed alone (`lea ecx,[ebp-N]; jmp dtor`), of
+  about 1,600 x86 placeholders. Located cause, for `cxx_eh_probe` x86 o0
+  `sub_4011B0` (GS and no-GS builds alike): the catch roots reach MedSSA with
+  no exceptional predecessors, so `RegistrationRoots::isCxxHandler` is false
+  and they get neither the EBP seed (`EstablishedFramePointer`, which
+  `lowerX86RegistrationRoot` would lower to entry ESP - 4 and so name the
+  parent's slots) nor the ESP one (`CallbackStackPointer`). The CFG
+  builder's registration state facts do list dispatching blocks and C++
+  catch searches (18 and 85), but the states are incomplete ("C++ catch
+  continuation or restored stack is not proven", "registration state has
+  an unproven transition" and five more), so the function is rebuilt in the
+  analysis view, where `CFGBuilder::linkExceptionalSuccessors` clears every
+  exceptional edge of a registration frame and returns ("native
+  registration-frame proof deferred"): LowToMed receives no edge at all.
+  x86 SEH frames print through the display facts instead
+  (`prepareRegistrationDisplayFrame`, SEH only); C++ frames have no such
+  path. A way forward: let `isCxxHandler` take the FuncInfo's catch
+  handler addresses as runtime roots in the analysis view (the seeds then
+  name the parent's frame for HighC), and give the catch's own stack the
+  frame's post-prologue stack as SEH handlers get (`RestoredStacks`), or
+  leave it unknown rather than the entry stack pointer. The same
+  missing seed makes each catch block's own pushes print as stores to the
+  parent's slots (`stack_storage.var_m4 = 0xB` for an argument push): wrong
+  code. Separately, the GS build has no direct registration layout at all:
+  `directCxxCookiePublication` rejects the `push ecx` MSVC uses to reserve
+  the saved-ESP slot at [ebp-0x10] before `sub esp, N`. Fix in the
+  authoritative layers (edges and layout), not in HighC; an active x86 C++
+  EH change on the LLVM side shares the seeds.
 - Compile the rendered C. clang `-fsyntax-only` with `-Wuninitialized
   -Wsometimes-uninitialized` (Windows outputs against MinGW headers with
   `-fasm-blocks`, `__try`/`__except` approximated as `if`/`else if` and

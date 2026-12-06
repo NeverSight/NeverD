@@ -17,17 +17,38 @@
 #include "llvm/Support/ConvertUTF.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 
 namespace neverd {
 namespace {
 
+/// How many bytes \p Text starts with that are below 0x80: each is a whole
+/// UTF-8 character, as the names an image holds nearly always are.
+size_t asciiPrefix(llvm::StringRef Text) {
+  constexpr uint64_t HighBits = 0x8080808080808080ULL;
+  size_t Offset = 0;
+  for (; Offset + sizeof(uint64_t) <= Text.size(); Offset += sizeof(uint64_t)) {
+    uint64_t Word;
+    std::memcpy(&Word, Text.data() + Offset, sizeof(Word));
+    if (Word & HighBits)
+      break;
+  }
+  while (Offset < Text.size() && !(static_cast<uint8_t>(Text[Offset]) & 0x80))
+    ++Offset;
+  return Offset;
+}
+
 size_t validUTF8Prefix(llvm::StringRef Text) {
+  const size_t ASCII = asciiPrefix(Text);
+  if (ASCII == Text.size())
+    return Text.size();
   if (Text.size() >= ::neverd::limits::support::
                          kTextEncodingEscapeInvalidUTF8TextSizeLimit &&
       knownValidUTF8({Text.data(), Text.size()}))
     return Text.size();
   const auto *Begin = reinterpret_cast<const llvm::UTF8 *>(Text.bytes_begin());
-  const auto *Cursor = Begin;
+  const auto *Cursor = Begin + ASCII;
   const auto *End = reinterpret_cast<const llvm::UTF8 *>(Text.bytes_end());
   while (Cursor != End) {
     const unsigned SequenceSize = llvm::getUTF8SequenceSize(Cursor, End);

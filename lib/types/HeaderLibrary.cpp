@@ -50,9 +50,11 @@ struct Read {
   std::string Error;
 };
 
+/// Never destroyed: every session shares these immutable libraries until the
+/// process ends, and tearing them down at exit only costs time.
 std::array<Read, LibraryCount> &reads() {
-  static std::array<Read, LibraryCount> All;
-  return All;
+  static auto *All = new std::array<Read, LibraryCount>;
+  return *All;
 }
 
 bool hasOrdinaryTypeName(const LocalType &Type) {
@@ -388,9 +390,10 @@ HeaderMerge mergeHeaderTypes(TypeLibrary &Library, const TypeLibrary &Headers,
         continue;
       LocalType Routine;
       Routine.Function = Entry.second;
-      bool Compatible = true;
-      for (const std::string &Name : mentionedTypeNames(Routine))
-        Compatible &= Library.find(Name) != nullptr;
+      bool Compatible =
+          allMentionedTypeNames(Routine, [&](llvm::StringRef Name) {
+            return Library.find(Name) != nullptr;
+          });
       const auto SameLayout = [&](const TypeExprRef &Type) {
         return CopiesHeaderLayout || !Type ||
                (Library.sizeOf(*Type) == Headers.sizeOf(*Type) &&

@@ -255,6 +255,12 @@ void valueDependencies(const LocalType &Type, std::vector<std::string> &Names);
 /// Every named type \p Type mentions, through pointers too.
 void mentionedTypes(const TypeExpr &Type, std::vector<std::string> &Names);
 void mentionedTypes(const LocalType &Type, std::vector<std::string> &Names);
+/// Visits the names mentionedTypes lists, in its order, until \p Visit
+/// returns false; returns whether every visit returned true.
+bool forEachMentionedType(const TypeExpr &Type,
+                          llvm::function_ref<bool(llvm::StringRef)> Visit);
+bool forEachMentionedType(const LocalType &Type,
+                          llvm::function_ref<bool(llvm::StringRef)> Visit);
 
 /// Spells types as C or C++ declares them, with one name table for every
 /// type it spells.

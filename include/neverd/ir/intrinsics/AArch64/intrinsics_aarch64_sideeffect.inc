@@ -37,6 +37,8 @@ SIDEEFFECT(Intrinsic::Stg);
 SIDEEFFECT(Intrinsic::Dc);
 SIDEEFFECT(Intrinsic::A64_SveRegisterTransfer);
 SIDEEFFECT(Intrinsic::A64_SveVectorCount);
+SIDEEFFECT(Intrinsic::A64_ShadowCallStackPush);
+SIDEEFFECT(Intrinsic::A64_ShadowCallStackPop);
 SIDEEFFECT(Intrinsic::A64_Wrffr);
 SIDEEFFECT(Intrinsic::A64_Rdffr);
 SIDEEFFECT(Intrinsic::A64_Setffr);

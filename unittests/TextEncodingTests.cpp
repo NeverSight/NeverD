@@ -45,7 +45,8 @@ TEST(TextEncodingAcceleration,
       {"\xe1\x80", "\\xE1\\x80"},
       {"\xf4\x90\x80\x80", "\\xF4\\x90\\x80\\x80"},
       {"\xc3(", "\\xC3("}};
-  for (size_t Prefix : {0u, 1u, 31u, 32u, 63u, 64u, 65u, 255u, 4096u})
+  for (size_t Prefix :
+       {0u, 1u, 7u, 8u, 9u, 31u, 32u, 63u, 64u, 65u, 255u, 4096u})
     for (const auto &[Bad, Escaped] : Cases) {
       const auto Start = std::string(Prefix, 'x');
       EXPECT_EQ(neverd::escapeInvalidUTF8(Start + Bad), Start + Escaped);

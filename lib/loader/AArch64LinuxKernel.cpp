@@ -15,15 +15,19 @@
 #include "AArch64LinuxKallsyms.h"
 
 #include "neverd/loader/BinaryImage.h"
-#include "neverd/loader/DirectBranch.h"
+#include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <iterator>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <set>
 
@@ -60,9 +64,64 @@ std::optional<va_t> relativeAddress(va_t Field, int32_t Offset) {
   return Field + Offset;
 }
 
-void readBranches(BinaryImage &Image, va_t Start, uint64_t Size,
-                  AArch64LinuxKernelMetadata &Metadata) {
-  auto &Branches = Metadata.Branches;
+std::optional<int64_t> branchDisplacement(uint32_t Word) {
+  if (branch::A64BranchOrLink.matches(Word))
+    return branch::a64BranchDisplacement(Word);
+  return branch::a64ConditionalBranchDisplacement(Word);
+}
+
+bool hasControlTransfer(uint32_t Word) {
+  return isAArch64BlockEndWord(Word) || branchDisplacement(Word).has_value() ||
+         (Word & 0xfe000000u) == 0xd6000000u;
+}
+
+bool hasLinux510Banner(const BinaryImage &Image, va_t Address) {
+  constexpr llvm::StringLiteral Prefix("Linux version 5.10.");
+  const auto *Bytes = fileBytes(Image, Address, Prefix.size() + 1);
+  if (!Bytes)
+    return false;
+  const llvm::StringRef Banner(reinterpret_cast<const char *>(Bytes),
+                               Prefix.size() + 1);
+  return Banner.starts_with(Prefix) && Banner.back() >= '0' &&
+         Banner.back() <= '9';
+}
+
+// The kernel keeps offsets to labels in the replacement sequence, including
+// its end label. External branches and ADRP keep their original destinations.
+std::optional<uint32_t>
+relocateReplacementWord(uint32_t Word, const AArch64LinuxAlternative &Alt,
+                        unsigned Offset) {
+  const va_t From = Alt.Replacement + Offset, At = Alt.Site + Offset;
+  if (const auto Delta = branchDisplacement(Word)) {
+    const auto Target = relativeAddress(From, *Delta);
+    if (!Target)
+      return std::nullopt;
+    if (*Target - Alt.Replacement <= Alt.Size)
+      return Word;
+    const auto Distance = aarch64::addressDisplacement<28>(At, *Target);
+    if (!Distance)
+      return std::nullopt;
+    if (branch::A64BranchOrLink.matches(Word))
+      return branch::withA64BranchDisplacement(Word, *Distance);
+    return branch::withA64ConditionalBranchDisplacement(Word, *Distance);
+  }
+  if (const auto Target = aarch64::decodePCRelativeAddress(Word, From)) {
+    if ((Word & aarch64::kADRP_Mask) != aarch64::kADRP_Op)
+      return std::nullopt;
+    return aarch64::encodePCRelativeAddress(aarch64::AddressInstruction::ADRP,
+                                            Word & aarch64::kRdMask, At,
+                                            *Target);
+  }
+  // Linux rejects replacement instructions with an unhandled PC-relative
+  // literal, including LDR/LDRSW and PRFM (literal).
+  if ((Word & 0x3b000000u) == 0x18000000u)
+    return std::nullopt;
+  return Word;
+}
+
+void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
+                      AArch64LinuxKernelMetadata &Metadata) {
+  auto &Alternatives = Metadata.Alternatives;
   const uint8_t *Records = fileBytes(Image, Start, Size);
   if ((Start & 3) || Size % RecordSize || Size > InvalidVA - Start ||
       !Records) {
@@ -73,64 +132,197 @@ void readBranches(BinaryImage &Image, va_t Start, uint64_t Size,
   }
   Metadata.TableStart = Start;
   Metadata.TableSize = Size;
+  unsigned Unsupported = 0;
   for (size_t I = 0; I < Size; I += RecordSize) {
     const uint8_t *Record = Records + I;
-    // Callback alternatives have no replacement bytes. A multi-instruction
-    // patch must be lifted as a unit, never as independent conditional edges.
     const uint16_t Cap = readLE<uint16_t>(Record + 8);
-    if (Record[10] != 4 || Record[11] != 4 ||
+    const uint8_t Bytes = Record[10];
+    if (!Bytes || (Bytes & 3) || Record[11] != Bytes ||
         !isAArch64LinuxAlternativeCapability(Cap))
       continue;
     const auto Site = relativeAddress(Start + I, readLE<int32_t>(Record));
     const auto Replacement =
         relativeAddress(Start + I + 4, readLE<int32_t>(Record + 4));
-    if (!Site || !Replacement || ((*Site | *Replacement) & 3))
+    if (!Site || !Replacement || ((*Site | *Replacement) & 3) ||
+        Bytes > InvalidVA - std::max(*Site, *Replacement))
       continue;
-    const uint8_t *Old = fileBytes(Image, *Site, 4, true);
-    const uint8_t *New = fileBytes(Image, *Replacement, 4);
+    const uint8_t *Old = fileBytes(Image, *Site, Bytes, true);
+    const uint8_t *New = fileBytes(Image, *Replacement, Bytes);
     if (!Old || !New)
       continue;
-    const bool PatchedJump = readLE<uint32_t>(Old) == aarch64::kNop;
-    if (readLE<uint32_t>(PatchedJump ? Old : New) != aarch64::kNop)
+    bool Controls = false, Nops = true;
+    for (unsigned At = 0; At < Bytes; At += 4) {
+      const uint32_t Installed = readLE<uint32_t>(New + At);
+      Nops &= Installed == aarch64::kNop;
+      Controls |= hasControlTransfer(readLE<uint32_t>(Old + At)) ||
+                  hasControlTransfer(Installed);
+    }
+    if (!Controls)
       continue;
-    // The kernel relocates a replacement branch to an external label when
-    // copying it; a branch back to its own instruction remains a self-loop.
-    const va_t BranchVA = PatchedJump ? *Replacement : *Site;
-    const auto Jump = decodeDirectBranch(
-        Arch::AArch64, InstructionMode::Default, PatchedJump ? New : Old, 4,
-        BranchVA, {.Jumps = true});
-    const auto Destination = Jump ? Jump->target() : std::nullopt;
-    if (!Destination)
-      continue;
-    const va_t Target = PatchedJump && *Destination - BranchVA <= 4
-                            ? *Site + (*Destination - BranchVA)
-                            : *Destination;
-    if (Target == *Site + 4)
-      continue;
-    if (!fileBytes(Image, Target, 4, true))
-      continue;
-    Branches.push_back({*Site, Target, *Replacement, Cap, PatchedJump});
+    AArch64LinuxAlternative Alt{.Site = *Site,
+                                .Replacement = *Replacement,
+                                .Capability = Cap,
+                                .Size = Bytes,
+                                .ReplacementNops = Nops};
+    const uint32_t Original = readLE<uint32_t>(Old);
+    const uint32_t Patched = readLE<uint32_t>(New);
+    if (Bytes == 4 &&
+        ((Original == aarch64::kNop && branch::A64Branch.matches(Patched)) ||
+         (Nops && branch::A64Branch.matches(Original)))) {
+      Alt.BranchWhenApplied = !Nops;
+      const auto Word = Nops ? std::optional(Original)
+                             : relocateReplacementWord(Patched, Alt, 0);
+      const auto Target =
+          Word ? branch::a64BranchTarget(*Word, *Site) : std::nullopt;
+      if (!Target || *Target == Alt.continuation() ||
+          !fileBytes(Image, *Target, 4, true))
+        continue;
+      Alt.DirectTarget = *Target;
+    } else {
+      // A selector can guard a fallthrough instruction, a direct returning
+      // call, RET through LR or BRK. Other first transfers need an explicit
+      // default edge.
+      const bool Call = branch::A64BranchOrLink.matches(Original) &&
+                        !branch::A64Branch.matches(Original);
+      const bool Break = (Original & 0xffe0001fu) == 0xd4200000u;
+      const bool Return = Original == 0xd65f03c0u; // ret x30
+      if ((hasControlTransfer(Original) && !Call && !Break && !Return) ||
+          // A conditional call's ordinary continuation is shared with a NOP.
+          (Call && (!Nops || Bytes != 4))) {
+        ++Unsupported;
+        continue;
+      }
+      if (Nops) {
+        Alternatives.push_back(Alt);
+        continue;
+      }
+      llvm::SmallVector<uint32_t, 16> Relocated;
+      for (unsigned At = 0; At < Bytes; At += 4) {
+        const auto Word =
+            relocateReplacementWord(readLE<uint32_t>(New + At), Alt, At);
+        if (!Word)
+          break;
+        Relocated.push_back(*Word);
+      }
+      if (Relocated.size() * sizeof(uint32_t) != Bytes) {
+        ++Unsupported;
+        continue;
+      }
+      Alt.CodeOffset = Metadata.ReplacementCode.size();
+      Metadata.ReplacementCode.resize(Alt.CodeOffset + Bytes);
+      uint8_t *Output = Metadata.ReplacementCode.data() + Alt.CodeOffset;
+      for (uint32_t Word : Relocated) {
+        writeLE<uint32_t>(Output, Word);
+        Output += sizeof(uint32_t);
+      }
+    }
+    Alternatives.push_back(Alt);
   }
-  llvm::sort(Branches,
+  if (Unsupported)
+    Image.addLoadDiagnostic("linux.arm64.unsupported_alternatives_control",
+                            std::to_string(Unsupported) +
+                                " control-flow alternatives have an unhandled "
+                                "first transfer or relocation");
+  llvm::sort(Alternatives,
              [](const auto &L, const auto &R) { return L.Site < R.Site; });
-  // Competing alternatives over one site do not have one Boolean selector.
-  // Only revisit the records when at least one direct edge was found.
-  if (Branches.empty())
+  // An overlapping patch does not give either record one independent selector.
+  if (Alternatives.empty())
     return;
-  std::vector<unsigned> Owners(Branches.size());
+  std::vector<unsigned> Owners(Alternatives.size());
+  unsigned MaxWidth = 0;
+  for (const auto &Alt : Alternatives)
+    MaxWidth = std::max<unsigned>(MaxWidth, Alt.Size);
   for (size_t I = 0; I < Size; I += RecordSize) {
     const auto Site = relativeAddress(Start + I, readLE<int32_t>(Records + I));
     const unsigned Length = Records[I + 10];
     if (!Site || !Length)
       continue;
+    const va_t Begin = *Site - std::min<va_t>(*Site, MaxWidth - 1);
     auto It = std::lower_bound(
-        Branches.begin(), Branches.end(), *Site,
-        [](const auto &B, va_t Address) { return B.Site < Address; });
-    for (; It != Branches.end() && It->Site - *Site < Length; ++It)
-      ++Owners[It - Branches.begin()];
+        Alternatives.begin(), Alternatives.end(), Begin,
+        [](const auto &A, va_t Address) { return A.Site < Address; });
+    for (; It != Alternatives.end(); ++It) {
+      if (It->Site >= *Site && It->Site - *Site >= Length)
+        break;
+      if (It->continuation() > *Site)
+        ++Owners[It - Alternatives.begin()];
+    }
   }
   size_t I = 0;
-  llvm::erase_if(Branches, [&](const auto &) { return Owners[I++] != 1; });
+  llvm::erase_if(Alternatives, [&](const auto &) { return Owners[I++] != 1; });
+  // Distinct runtime copies cannot share one CFG address in replacement
+  // storage. Single-word NOP selectors never decode storage as a CFG block.
+  const auto DecodesStorage = [](const AArch64LinuxAlternative &Alt) {
+    return Alt.DirectTarget == InvalidVA && !Alt.ReplacementNops;
+  };
+  std::vector<size_t> ByStorage(Alternatives.size());
+  std::iota(ByStorage.begin(), ByStorage.end(), size_t{0});
+  llvm::sort(ByStorage, [&](size_t L, size_t R) {
+    return Alternatives[L].Replacement < Alternatives[R].Replacement;
+  });
+  std::vector<bool> SharedStorage(Alternatives.size());
+  std::optional<size_t> Farthest;
+  for (size_t Index : ByStorage) {
+    const auto &Alt = Alternatives[Index];
+    if (!DecodesStorage(Alt))
+      continue;
+    if (Farthest && Alt.Replacement < Alternatives[*Farthest].Replacement +
+                                          Alternatives[*Farthest].Size) {
+      SharedStorage[Index] = true;
+      SharedStorage[*Farthest] = true;
+    }
+    if (!Farthest ||
+        Alt.Replacement + Alt.Size >
+            Alternatives[*Farthest].Replacement + Alternatives[*Farthest].Size)
+      Farthest = Index;
+  }
+  for (size_t Index : ByStorage) {
+    const auto &Alt = Alternatives[Index];
+    if (SharedStorage[Index])
+      continue;
+    const va_t End = Alt.Replacement + Alt.Size;
+    auto &Ranges = Metadata.ReplacementRanges;
+    if (!Ranges.empty() && Alt.Replacement <= Ranges.back().second)
+      Ranges.back().second = std::max(Ranges.back().second, End);
+    else
+      Ranges.emplace_back(Alt.Replacement, End);
+    if (DecodesStorage(Alt))
+      Metadata.ReplacementContinuations.try_emplace(End, Alt.continuation());
+  }
+  I = 0;
+  llvm::erase_if(Alternatives,
+                 [&](const auto &) { return SharedStorage[I++]; });
+
+  for (const auto &Alt : Alternatives) {
+    if (Alt.DirectTarget != InvalidVA || Alt.ReplacementNops)
+      continue;
+    const auto Bytes = Metadata.replacementBytes(Alt);
+    for (size_t At = 0; At < Bytes.size(); At += 4) {
+      const uint32_t Word = readLE<uint32_t>(&Bytes[At]);
+      const auto Delta = branchDisplacement(Word);
+      if (!Delta)
+        continue;
+      const va_t Instruction = Alt.Site + At;
+      if (const auto Target = relativeAddress(Instruction, *Delta);
+          Target && *Target - Alt.Site >= Alt.Size)
+        Metadata.ReplacementTransfers.push_back(
+            {Alt.Site, Instruction, *Target,
+             branch::A64BranchOrLink.matches(Word) &&
+                 !branch::A64Branch.matches(Word)});
+    }
+  }
+}
+
+// Embedded kallsyms supplies the distance to the next symbol. When the
+// linker placed a replacement subsection in that gap, the stored bytes can
+// bound the entry's contiguous extent earlier.
+uint64_t kernelTextSize(const AArch64LinuxKernelMetadata &Metadata, va_t Entry,
+                        uint64_t Size) {
+  const auto &Ranges = Metadata.ReplacementRanges;
+  const auto First = std::lower_bound(
+      Ranges.begin(), Ranges.end(), Entry,
+      [](const auto &Range, va_t VA) { return Range.first < VA; });
+  return First == Ranges.end() ? Size : std::min(Size, First->first - Entry);
 }
 
 void publishAlternativeEntries(BinaryImage &Image,
@@ -138,7 +330,8 @@ void publishAlternativeEntries(BinaryImage &Image,
                                const AArch64LinuxKernelMetadata &Metadata) {
   std::set<va_t> Published;
   const auto publish = [&](const Symbol &Sym) {
-    if (Metadata.RoutineABIs.contains(Sym.Addr) || Published.contains(Sym.Addr))
+    if (Metadata.RoutineABIs.contains(Sym.Addr) ||
+        Published.contains(Sym.Addr) || Metadata.isReplacementStorage(Sym.Addr))
       return;
     const auto *Bytes = fileBytes(Image, Sym.Addr, 4, true);
     if (!Bytes)
@@ -147,23 +340,107 @@ void publishAlternativeEntries(BinaryImage &Image,
     if (!isFunctionEntryMarkerWordAArch64(Word) && Word != aarch64::kBTI_JC)
       return;
     Published.insert(Sym.Addr);
-    const auto Size = fileBytes(Image, Sym.Addr, Sym.Size, true) ? Sym.Size : 0;
-    Image.addSymbol(Sym.Name, Sym.Addr, Size, true);
+    const auto Size = kernelTextSize(Metadata, Sym.Addr, Sym.Size);
+    Image.addSymbol(Sym.Name, Sym.Addr,
+                    fileBytes(Image, Sym.Addr, Size, true) ? Size : 0, true);
   };
-  for (const auto &Branch : Metadata.Branches) {
-    if (auto Owner = Symbols.textSymbolAtOrBefore(Branch.Site)) {
-      publish(*Owner);
-      if (Branch.Target >= Owner->Addr &&
-          Branch.Target - Owner->Addr < Owner->Size)
-        continue;
+  std::optional<Symbol> Owner;
+  for (const auto &Alt : Metadata.Alternatives) {
+    if (!Owner || Alt.Site - Owner->Addr >= Owner->Size) {
+      Owner = Symbols.textSymbolAtOrBefore(Alt.Site);
+      if (Owner)
+        publish(*Owner);
     }
-    if (auto Target = Symbols.textSymbolAtOrBefore(Branch.Target);
-        Target && Target->Addr == Branch.Target)
-      publish(*Target);
+    const auto publishTarget = [&](va_t Address) {
+      if (Owner && Address - Owner->Addr < Owner->Size)
+        return;
+      if (const auto Target = Symbols.textSymbolAtOrBefore(Address);
+          Target && Target->Addr == Address)
+        publish(*Target);
+    };
+    if (Alt.DirectTarget != InvalidVA) {
+      publishTarget(Alt.DirectTarget);
+      continue;
+    }
+    const auto *Original = fileBytes(Image, Alt.Site, Alt.Size, true);
+    const auto publishBranchTargets = [&](llvm::ArrayRef<uint8_t> Bytes) {
+      for (size_t I = 0; I < Bytes.size(); I += 4)
+        if (const auto Delta = branchDisplacement(readLE<uint32_t>(&Bytes[I])))
+          if (const auto Address = relativeAddress(Alt.Site + I, *Delta))
+            publishTarget(*Address);
+    };
+    publishBranchTargets(llvm::ArrayRef(Original, Alt.Size));
+    for (const auto &Transfer : Metadata.replacementTransfersAt(Alt.Site))
+      publishTarget(Transfer.Target);
   }
 }
 
 } // namespace
+
+llvm::ArrayRef<AArch64LinuxAlternativeTransfer>
+AArch64LinuxKernelMetadata::replacementTransfersAt(va_t Site) const {
+  if (ReplacementTransfers.empty() ||
+      Site < ReplacementTransfers.front().Site ||
+      Site > ReplacementTransfers.back().Site)
+    return {};
+  const auto Begin =
+      std::lower_bound(ReplacementTransfers.begin(), ReplacementTransfers.end(),
+                       Site, [](const auto &Transfer, va_t Address) {
+                         return Transfer.Site < Address;
+                       });
+  const auto End =
+      std::find_if(Begin, ReplacementTransfers.end(),
+                   [&](const auto &Transfer) { return Transfer.Site != Site; });
+  return llvm::ArrayRef(ReplacementTransfers)
+      .slice(Begin - ReplacementTransfers.begin(), End - Begin);
+}
+
+bool AArch64LinuxKernelMetadata::isReplacementStorage(va_t Address) const {
+  const auto Past = std::upper_bound(
+      ReplacementRanges.begin(), ReplacementRanges.end(), Address,
+      [](va_t VA, const auto &Range) { return VA < Range.first; });
+  return Past != ReplacementRanges.begin() && Address < std::prev(Past)->second;
+}
+
+std::optional<std::vector<AArch64LinuxPhysicalPatch>>
+aarch64LinuxPhysicalPatches(const BinaryImage &Image, va_t Begin, va_t End) {
+  std::vector<AArch64LinuxPhysicalPatch> Patches;
+  const auto *Kernel = Image.AArch64LinuxKernel.get();
+  if (!Kernel || !Kernel->TableSize)
+    return Patches;
+  const va_t Start = Kernel->TableStart;
+  const auto *Records = fileBytes(Image, Start, Kernel->TableSize);
+  if (!Records)
+    return std::nullopt;
+  for (size_t Offset = 0; Offset != Kernel->TableSize; Offset += RecordSize) {
+    const auto *Record = Records + Offset;
+    const auto Site = relativeAddress(Start + Offset, readLE<int32_t>(Record));
+    const uint8_t Size = Record[10];
+    if (!Site || *Site >= End || (*Site < Begin && Begin - *Site >= Size))
+      continue;
+    const auto Replacement =
+        relativeAddress(Start + Offset + 4, readLE<int32_t>(Record + 4));
+    const uint16_t Cap = readLE<uint16_t>(Record + 8);
+    const bool Callback = Record[11] == 0;
+    if (*Site < Begin || !Size || Size > End - *Site || !Replacement ||
+        ((*Site | *Replacement | Size) & 3))
+      return std::nullopt;
+    if (Callback
+            ? !fileBytes(Image, *Replacement, sizeof(uint32_t), true)
+            : Size != Record[11] || !isAArch64LinuxAlternativeCapability(Cap) ||
+                  !fileBytes(Image, *Replacement, Size))
+      return std::nullopt;
+    Patches.push_back({*Site, *Replacement, Cap, Size, Callback});
+  }
+  llvm::SmallVector<std::pair<va_t, va_t>, 8> Ranges;
+  for (const auto &Patch : Patches)
+    Ranges.emplace_back(Patch.Site, Patch.Site + Patch.Size);
+  llvm::sort(Ranges);
+  for (size_t I = 1; I < Ranges.size(); ++I)
+    if (Ranges[I - 1].second > Ranges[I].first)
+      return std::nullopt;
+  return Patches;
+}
 
 bool isAArch64LinuxKernelImage(const BinaryImage &Image) {
   return Image.Arch == Arch::AArch64 &&
@@ -177,6 +454,13 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
   if (Image.Arch != Arch::AArch64 || Image.IsRelocatable)
     return;
   AArch64LinuxKernelMetadata Metadata;
+  bool Linux510 = false;
+  const auto knownABI = [&](AArch64LinuxRoutineABI ABI) {
+    // The context-switch arity and the alternatives helper's return type
+    // differ across Linux releases. The banner admits their 5.10 forms.
+    return Linux510 || (ABI != AArch64LinuxRoutineABI::SwitchMemoryContext &&
+                        ABI != AArch64LinuxRoutineABI::ApplyAlternatives);
+  };
   if (Image.Format == BinaryFormat::ELF) {
     const Section *Alt = Image.getSectionByName(".altinstructions");
     // vmlinux linker scripts may collect the records into a larger output
@@ -198,16 +482,19 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
         Start = Sym.Addr;
       else if (Sym.Name == "__alt_instructions_end")
         End = Sym.Addr;
+      else if (Sym.Name == "linux_banner" && !Sym.IsFunc)
+        Linux510 = hasLinux510Banner(Image, Sym.Addr);
     }
     if (BootImage && Start && End && *Start <= *End) {
       if (*Start != *End)
-        readBranches(Image, *Start, *End - *Start, Metadata);
+        readAlternatives(Image, *Start, *End - *Start, Metadata);
     } else if (Alt)
-      readBranches(Image, Alt->VA, Alt->Size, Metadata);
+      readAlternatives(Image, Alt->VA, Alt->Size, Metadata);
     if (BootImage)
       for (const Symbol &Sym : Image.Symbols)
         if (Sym.IsFunc && Sym.Origin == NameOrigin::Stated)
-          if (const auto ABI = linux_arm64::routineABI(Sym.Name))
+          if (const auto ABI = linux_arm64::routineABI(Sym.Name);
+              ABI && knownABI(*ABI))
             Metadata.RoutineABIs.emplace(Sym.Addr, *ABI);
   } else {
     if (!isAArch64LinuxKernelImage(Image))
@@ -215,20 +502,37 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     const auto Symbols = linux_arm64::readKallsyms(ImageBytes, Image.Base);
     if (!Symbols)
       return;
+    Linux510 = Symbols->VersionBanner &&
+               hasLinux510Banner(Image, *Symbols->VersionBanner);
     if (Symbols->Alternatives && Symbols->AlternativesEnd &&
         *Symbols->Alternatives < *Symbols->AlternativesEnd)
-      readBranches(Image, *Symbols->Alternatives,
-                   *Symbols->AlternativesEnd - *Symbols->Alternatives,
-                   Metadata);
+      readAlternatives(Image, *Symbols->Alternatives,
+                       *Symbols->AlternativesEnd - *Symbols->Alternatives,
+                       Metadata);
     for (const auto &Routine : Symbols->Routines) {
-      if (!fileBytes(Image, Routine.Entry, 4, true))
+      if (!knownABI(Routine.ABI) || !fileBytes(Image, Routine.Entry, 4, true) ||
+          Metadata.isReplacementStorage(Routine.Entry))
         continue;
       Metadata.RoutineABIs.emplace(Routine.Entry, Routine.ABI);
-      Image.addSymbol(Routine.Name, Routine.Entry, Routine.Size, true);
+      Image.addSymbol(Routine.Name, Routine.Entry,
+                      kernelTextSize(Metadata, Routine.Entry, Routine.Size),
+                      true);
     }
     publishAlternativeEntries(Image, *Symbols, Metadata);
   }
-  if (!Metadata.Branches.empty() || !Metadata.RoutineABIs.empty())
+  // Use the displayed declared name at a shared entry. Some kernel builds
+  // put the void icache wrapper and the error-returning entry at the same VA.
+  for (auto &[Entry, ABI] : Metadata.RoutineABIs)
+    if (const auto Chosen =
+            linux_arm64::routineABI(Image.statedFunctionNameAt(Entry));
+        Chosen && knownABI(*Chosen))
+      ABI = *Chosen;
+  // The stored bytes become code only when copied to a selected patch site.
+  // An executable output section alone does not give them function entries.
+  for (const auto &[Start, End] : Metadata.ReplacementRanges)
+    for (va_t Address = Start; Address != End; Address += 4)
+      Image.DataInCode.insert(Address);
+  if (Metadata.TableSize || !Metadata.RoutineABIs.empty())
     Image.AArch64LinuxKernel =
         std::make_shared<const AArch64LinuxKernelMetadata>(std::move(Metadata));
 }

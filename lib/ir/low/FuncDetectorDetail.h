@@ -33,6 +33,10 @@
 namespace neverd {
 class InternalNoReturnIndex;
 
+namespace libc {
+class NoReturnTargetIndex;
+} // namespace libc
+
 namespace func_detect_detail {
 
 /// Internal unwind marker; the public controlled detector translates it to
@@ -85,9 +89,12 @@ CodeInterval codeIntervalAround(const BinaryImage &Img, va_t Addr);
 /// Tail targets of linked x64 PE adapters whose complete unwind record and
 /// entire instruction sequence prove a restored caller frame. Only existing
 /// entries may supply this evidence; targets still need ordinary verification.
+/// \p Names, when given, answers which callees never return, as
+/// libc::isNoReturnTarget does.
 std::map<va_t, va_t>
 checkedUnwindTailTargetsX64(const BinaryImage &Img,
                             const std::set<va_t> &Entries,
+                            const libc::NoReturnTargetIndex *Names,
                             const Cancellation *Control = nullptr);
 
 /// A call-target sweep of one immutable segment with a fixed decode bound.

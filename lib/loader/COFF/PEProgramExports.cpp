@@ -348,6 +348,26 @@ readPEProgramExports(llvm::ArrayRef<uint8_t> File,
   return readExports(R);
 }
 
+std::optional<uint16_t> peImageMachine(llvm::ArrayRef<uint8_t> File) {
+  if (File.size() < sizeof(llvm::object::dos_header))
+    return std::nullopt;
+  llvm::object::dos_header DOS;
+  std::memcpy(&DOS, File.data(), sizeof(DOS));
+  const uint64_t Signature = DOS.AddressOfNewExeHeader;
+  if (std::memcmp(DOS.Magic, text::DOSMagic, sizeof(DOS.Magic)) ||
+      Signature < sizeof(llvm::object::dos_header) ||
+      Signature + sizeof(llvm::COFF::PEMagic) +
+              sizeof(llvm::object::coff_file_header) >
+          File.size() ||
+      std::memcmp(File.data() + Signature, llvm::COFF::PEMagic,
+                  sizeof(llvm::COFF::PEMagic)))
+    return std::nullopt;
+  llvm::object::coff_file_header Header;
+  std::memcpy(&Header, File.data() + Signature + sizeof(llvm::COFF::PEMagic),
+              sizeof(Header));
+  return static_cast<uint16_t>(Header.Machine);
+}
+
 std::optional<uint64_t> findARM64PEExportVA(llvm::ArrayRef<uint8_t> File,
                                             llvm::StringRef Name,
                                             const PEExportLimits &Limits) {

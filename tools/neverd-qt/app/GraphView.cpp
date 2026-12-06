@@ -297,6 +297,15 @@ QString GraphView::currentToken() const {
   return node.rows[cursorRow_].styled.tokenAt(cursorColumn_);
 }
 
+InstructionText GraphView::currentInstruction() const {
+  if (cursorNode_ < 0 || cursorNode_ >= nodes_.size())
+    return {};
+  const auto &node = nodes_[cursorNode_];
+  if (cursorRow_ < 0 || cursorRow_ >= node.rows.size())
+    return {};
+  return instructionText(node.rows[cursorRow_].styled);
+}
+
 QString GraphView::currentRowText() const {
   if (cursorNode_ < 0 || cursorNode_ >= nodes_.size())
     return {};

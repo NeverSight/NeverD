@@ -20,6 +20,7 @@
 #include "X86/RegistrationTryLevel.h"
 
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/COFFCxxEpilogue.h"
 #include "neverd/loader/COFF/COFFSEH4Entry.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -36,6 +37,15 @@
 #include <vector>
 
 namespace neverd {
+
+static va_t runtimeFallthrough(const BinaryImage *Image, va_t PhysicalEnd) {
+  if (Image)
+    if (const auto &Kernel = Image->AArch64LinuxKernel)
+      if (const auto At = Kernel->ReplacementContinuations.find(PhysicalEnd);
+          At != Kernel->ReplacementContinuations.end())
+        return At->second;
+  return PhysicalEnd;
+}
 
 std::set<va_t> detail::refineRelocationRootSuppressionOwners(
     std::set<va_t> Owners, const SuppressionOwnerReachabilityQuery &Query,
@@ -590,16 +600,18 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
           continue;
         } else if (Rec.IsBranch && Rec.IsIndirect) {
           if (Rec.IsCond)
-            QueueControlTarget(Rec.Addr + Rec.Size);
+            QueueControlTarget(
+                runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size));
           for (va_t Target : Rec.JumpTableTargets)
             QueueControlTarget(Target);
         } else if (Rec.IsBranch && !Rec.IsIndirect && !Rec.IsCall) {
           if (Rec.IsCond)
-            QueueControlTarget(Rec.Addr + Rec.Size);
+            QueueControlTarget(
+                runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size));
           QueueControlTarget(Rec.BranchTarget);
         } else if (!Rec.IsBranch || Rec.IsCall) {
           if (!Rec.IsNoReturnCall || Rec.IsCond)
-            QueueInsn(Rec.Addr + Rec.Size);
+            QueueInsn(runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size));
         }
       }
     };
@@ -834,7 +846,7 @@ void CFGBuilder::linkSuccessors(LowFunc &Func,
       // Terminal — no successors.
     } else if (Rec.IsBranch && Rec.IsIndirect) {
       if (Rec.IsCond) {
-        const va_t Fall = Rec.Addr + Rec.Size;
+        const va_t Fall = runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size);
         auto FIt = AddrToBlock.find(Fall);
         if (FIt != AddrToBlock.end())
           Blk.Succs.push_back(FIt->second);
@@ -846,7 +858,7 @@ void CFGBuilder::linkSuccessors(LowFunc &Func,
       }
     } else if (Rec.IsBranch && !Rec.IsIndirect && !Rec.IsCall) {
       if (Rec.IsCond) {
-        va_t Fall = Rec.Addr + Rec.Size;
+        va_t Fall = runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size);
         auto FIt = AddrToBlock.find(Fall);
         if (FIt != AddrToBlock.end())
           Blk.Succs.push_back(FIt->second);
@@ -857,7 +869,8 @@ void CFGBuilder::linkSuccessors(LowFunc &Func,
     } else if (!Rec.IsBranch || Rec.IsCall) {
       // An unconditional no-return call ends control flow.  A conditional
       // call still reaches the next block when its predicate is false.
-      const auto Fall = AddrToBlock.find(Rec.Addr + Rec.Size);
+      const auto Fall =
+          AddrToBlock.find(runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size));
       if ((!Rec.IsNoReturnCall || Rec.IsCond) && Fall != AddrToBlock.end())
         Blk.Succs.push_back(Fall->second);
     }

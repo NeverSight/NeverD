@@ -19,6 +19,7 @@
 #include "llvm/Support/Error.h"
 
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -89,6 +90,10 @@ struct RegistrationCxxFrameContract {
   std::vector<RegistrationCxxCatchFrameContract> Catches;
   std::set<const llvm::StoreInst *> SavedStackRestores;
   int64_t SavedStackOffset = 0;
+  /// LLVM's realigned frame keeps entry EBP in this runtime-administration
+  /// cell. Source registration analysis rejects any write to it after
+  /// installation and checks it still holds entry EBP when a catch returns.
+  std::optional<int64_t> SavedParentFrameOffset;
   std::map<const llvm::CallBase *, RegistrationFrameBorrow> Borrows;
   /// Complete source image effects, including the empty set, for every
   /// preserved current call. Private-frame preservation is not this proof.

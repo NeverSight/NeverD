@@ -75,18 +75,23 @@ private:
   /// call, and so does a frame prologue right after a call that may not
   /// return.  \p Evidenced holds the entries with other evidence and
   /// \p TableCases each code address naming code with the code it names.
-  /// Returns the entries dropped.
-  std::set<va_t> rejectX86InteriorEntries(
-      const BinaryImage &Img, Decoder &Dec, const std::set<va_t> &Evidenced,
-      const std::set<va_t> &Guessed,
-      const std::vector<std::pair<va_t, va_t>> &TableCases);
+  /// \p Names, when given, answers which callees never return, as
+  /// libc::isNoReturnTarget does. Returns the entries dropped.
+  std::set<va_t>
+  rejectX86InteriorEntries(const BinaryImage &Img, Decoder &Dec,
+                           const std::set<va_t> &Evidenced,
+                           const std::set<va_t> &Guessed,
+                           const std::vector<std::pair<va_t, va_t>> &TableCases,
+                           const libc::NoReturnTargetIndex *Names);
   /// The x86 code the function at \p Entry reaches before \p End: falling
   /// through, by conditional and direct jumps, past calls that may return,
   /// and into the \p Cases its tables among the code name.  \p Computed is
-  /// set when the code has an indirect jump the walk cannot follow.
+  /// set when the code has an indirect jump the walk cannot follow. \p Names
+  /// as for rejectX86InteriorEntries().
   std::set<va_t> x86OwnCodeReached(const BinaryImage &Img, Decoder &Dec,
                                    va_t Entry, va_t End,
-                                   llvm::ArrayRef<va_t> Cases, bool &Computed);
+                                   llvm::ArrayRef<va_t> Cases, bool &Computed,
+                                   const libc::NoReturnTargetIndex *Names);
   /// Validate a heuristic entry.  When KeepInconclusive is true, bounded
   /// probes that exhaust their budget remain candidates for the formal audit;
   /// definite decode or mapping failures are still rejected. Relocation-only

@@ -117,6 +117,20 @@ if(TARGET neverd_shared AND TARGET neverd)
     target_link_libraries(NeverDX87CapabilitiesPublicTests PRIVATE LLVMSupport)
   endif()
   add_dependencies(NeverDX87CapabilitiesPublicTests neverd)
+
+  # The built-in instruction reference: the C API and the CLI answer from the
+  # same embedded database, so one binary checks both and their agreement.
+  add_neverd_unittest(NeverDInstructionHelpTests
+    sdk/InstructionHelpTests.cpp
+    LINK_LIBS neverd_shared)
+  target_include_directories(NeverDInstructionHelpTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS})
+  target_compile_definitions(NeverDInstructionHelpTests PRIVATE
+    NEVERD_ISA_CLI="$<TARGET_FILE:neverd>")
+  if(NOT APPLE)
+    target_link_libraries(NeverDInstructionHelpTests PRIVATE LLVMSupport)
+  endif()
+  add_dependencies(NeverDInstructionHelpTests neverd)
 endif()
 
 add_neverd_unittest(NeverDCOFFExceptionV2Tests
@@ -2099,6 +2113,7 @@ add_neverd_unittest(NeverDRegistrationStateTests
   eh/RegistrationStateTests.cpp
   eh/RegistrationCxxCookieStateTests.cpp
   eh/RegistrationDispatchTests.cpp
+  eh/RegistrationDispatchBindingTests.cpp
   eh/RegistrationOrdinaryFinallyTests.cpp
   eh/RegistrationSEHInvocationTests.cpp
   eh/RegistrationSEHExceptionTests.cpp

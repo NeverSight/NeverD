@@ -1391,6 +1391,14 @@
         <source>Recover Python source…</source>
         <translation>Recupera il sorgente Python…</translation>
     </message>
+    <message>
+        <source>Explain &amp;instruction…</source>
+        <translation>Spiega istru&amp;zione…</translation>
+    </message>
+    <message>
+        <source>Explain what the instruction under the cursor does, with examples</source>
+        <translation>Spiega con esempi cosa fa l’istruzione sotto il cursore</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11898,6 +11906,45 @@ Il grafo precedente è ancora disponibile.</translation>
     <message>
         <source>No LowIR operations</source>
         <translation>Nessuna operazione LowIR</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionHelpDialog</name>
+    <message>
+        <source>Instruction reference</source>
+        <translation>Riferimento delle istruzioni</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>Segui l’istruzione selezionata</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Copia</translation>
+    </message>
+    <message>
+        <source>Instruction explanation</source>
+        <translation>Spiegazione dell’istruzione</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>Selezionare un’istruzione nel disassemblato.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>Questo motore non fornisce il riferimento delle istruzioni.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>Impossibile caricare il riferimento delle istruzioni: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>Il motore ha restituito una risposta non valida del riferimento delle istruzioni.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>Il riferimento delle istruzioni non contiene una voce per questa istruzione.</translation>
     </message>
 </context>
 </TS>

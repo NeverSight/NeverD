@@ -80,6 +80,10 @@ bool RegistrationStateSolver::mergeIncoming(Domain &Dest,
       Dest.CxxDispatchBindingsIntact = false;
       Changed = true;
     }
+    if (!Dest.ImportsFromCxxDispatch && Source.ImportsFromCxxDispatch) {
+      Dest.ImportsFromCxxDispatch = true;
+      Changed = true;
+    }
     if (Dest.SEHCallers.size() != Source.SEHCallers.size()) {
       Changed |= !Dest.Unknown;
       Dest.Unknown = true;
@@ -199,15 +203,25 @@ bool RegistrationStateSolver::preservesCxxDispatchBindings(
       return State.Frame.callbackMemoryIsPrivate(*Address.CallbackAddress,
                                                  Memory.AccessSize,
                                                  Op.Opcode != NdOp::STORE);
+    // Source EBP = 0; [4, 8) is the caller PC. Callback code can also
+    // access the still-allocated parent frame, never arbitrary arguments.
+    const int64_t FrameEnd = Op.Opcode == NdOp::STORE
+                                 ? int64_t(sizeof(uint32_t))
+                                 : 2 * int64_t(sizeof(uint32_t));
     if (Address.Offset && Address == FrameValue::frame(*Address.Offset)) {
       const auto SP = parentStackOffset(State);
-      // Source EBP = 0; [4, 8) is the caller PC. Callback code can also
-      // access the still-allocated parent frame, never arbitrary arguments.
+      // A realigned frame's own allocation also ends at its aligned top.
       return SP && *Address.Offset >= *SP &&
-             int64_t(*Address.Offset) + Memory.AccessSize <=
-                 (Op.Opcode == NdOp::STORE ? int64_t(sizeof(uint32_t))
-                                           : 2 * int64_t(sizeof(uint32_t)));
+             int64_t(*Address.Offset) + Memory.AccessSize <= FrameEnd &&
+             realignedMemoryIsDisjoint(Address, Memory.AccessSize);
     }
+    // A realigned prologue and epilogue reach the saved registers, saved EBP
+    // and caller PC through entry EBP, with the same upper bounds.
+    if (Chain.RealignedFrame && Address.EntryOffset &&
+        Address == FrameValue::entryFrame(*Address.EntryOffset))
+      return realignedEntryCellIsAllocated(State, *Address.EntryOffset) &&
+             realignedMemoryIsDisjoint(Address, Memory.AccessSize) &&
+             int64_t(*Address.EntryOffset) + Memory.AccessSize <= FrameEnd;
   }
   return CxxCalls->ProveDispatchMemory(Op, Transfer, WorkUsed);
 }
@@ -231,6 +245,7 @@ void RegistrationStateSolver::dispatch(
       CxxCalls && CxxCalls->ProveDispatchCall) {
     Root.Frame.ImportBindingsIntact = Source.Frame.ImportBindingsIntact;
     Root.CxxDispatchBindingsIntact = Source.CxxDispatchBindingsIntact;
+    Root.ImportsFromCxxDispatch = Root.Frame.ImportBindingsIntact;
   }
   Root.Levels = std::move(Levels);
   if (!KnownCxx && Callback)

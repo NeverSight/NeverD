@@ -11,6 +11,8 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPIBytePatchSource.cpp
     capi/NeverDCAPICPU.cpp
     capi/NeverDCAPIX87.cpp
+    capi/NeverDCAPIInstructionHelp.cpp
+    capi/InstructionHelp.cpp
     capi/NeverDCAPIContinuation.cpp
     capi/NeverDCAPIProcess.cpp
     capi/NeverDCAPIBench.cpp
@@ -91,6 +93,30 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
         plugin/PythonPluginMarshal.cpp
         plugin/PythonPluginRuntime.cpp)
 endif()
+
+# The instruction reference (resources/isa), embedded so a lookup reads no file
+# at run time. common.json holds the labels, categories and spelling notes
+# every reply uses; each other document is one instruction-set family.
+set(NEVERD_ISA_HELP_DOCUMENTS common x86 arm64 arm mips riscv ppc evm sbf)
+set(NEVERD_ISA_HELP_DIR "${CMAKE_CURRENT_BINARY_DIR}/isa")
+set(NEVERD_ISA_HELP_INCLUDES)
+foreach(_document IN LISTS NEVERD_ISA_HELP_DOCUMENTS)
+    set(_input "${PROJECT_SOURCE_DIR}/resources/isa/${_document}.json")
+    set(_output "${NEVERD_ISA_HELP_DIR}/${_document}.json.inc")
+    add_custom_command(
+        OUTPUT "${_output}"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_input}" "-DOUTPUT=${_output}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
+        DEPENDS "${_input}" "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
+        COMMENT "Embedding the ${_document} instruction reference"
+        VERBATIM)
+    list(APPEND NEVERD_ISA_HELP_INCLUDES "${_output}")
+endforeach()
+list(APPEND NEVERD_SDK_SOURCES ${NEVERD_ISA_HELP_INCLUDES})
+set_source_files_properties(capi/InstructionHelp.cpp PROPERTIES
+    OBJECT_DEPENDS "${NEVERD_ISA_HELP_INCLUDES}")
+set_property(SOURCE capi/InstructionHelp.cpp APPEND PROPERTY
+    INCLUDE_DIRECTORIES "${NEVERD_ISA_HELP_DIR}")
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDProjectDatabase.cmake)
 neverd_add_project_database()
@@ -322,6 +348,7 @@ set(NEVERD_SDK_HEADERS
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPI.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPICPU.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIX87.h
+    ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIInstructionHelp.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIContinuation.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIProcess.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPITypes.h

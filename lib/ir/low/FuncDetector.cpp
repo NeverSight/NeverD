@@ -799,8 +799,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     for (va_t Entry : EvidencedX86Entries)
       if (Entries.count(Entry) && !Guessed.count(Entry))
         Evidenced.insert(Entry);
-    const std::set<va_t> Interior =
-        rejectX86InteriorEntries(Img, Dec, Evidenced, Guessed, CodeNamedByCode);
+    const std::set<va_t> Interior = rejectX86InteriorEntries(
+        Img, Dec, Evidenced, Guessed, CodeNamedByCode, Names);
     if (!Interior.empty())
       llvm::erase_if(Results, [&](const std::pair<va_t, std::string> &R) {
         return Interior.count(R.first) != 0;
@@ -871,7 +871,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
             Img, Dec, Function->first, Function->second,
             Cases == FunctionCases.end() ? llvm::ArrayRef<va_t>()
                                          : llvm::ArrayRef<va_t>(Cases->second),
-            Computed);
+            Computed, Names);
         if (!Computed)
           It->second = std::move(Code);
       }
@@ -1104,7 +1104,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       for (const auto &R : Results)
         Starts.insert(R.first);
       const auto UnwindTails = func_detect_detail::checkedUnwindTailTargetsX64(
-          Img, Starts, Cancellation);
+          Img, Starts, Names, Cancellation);
       const bool PreviousDetail = Dec.detailEnabled();
       // Every target is a new start, so a chain of forwarders ends.
       std::vector<va_t> Forwarders(Starts.begin(), Starts.end());
@@ -1244,7 +1244,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
         Evidenced.insert(Addr);
     }
     const auto Interior =
-        rejectX86InteriorEntries(Img, Dec, Evidenced, Guessed, {});
+        rejectX86InteriorEntries(Img, Dec, Evidenced, Guessed, {}, Names);
     if (!Interior.empty())
       llvm::erase_if(
           Results, [&](const auto &R) { return Interior.count(R.first) != 0; });
@@ -2001,22 +2001,36 @@ void FuncDetector::scanCallTargets(
       Scan = {};
     }
   }
+  // A target is called from many places. Each copy after the first would
+  // miss the hint below and search the whole set for itself.
   llvm::sort(Found);
+  Found.erase(std::unique(Found.begin(), Found.end()), Found.end());
   auto Hint = Out.begin();
   for (va_t Target : Found)
     Hint = std::next(Out.insert(Hint, Target));
 
+  // The chunks mostly come in address order, so each search in a range's
+  // steps goes on from where the one for the chunk before it ended.
+  std::vector<std::pair<va_t, size_t>> PreviousSearch(SplitRanges.size(),
+                                                      {0, 0});
   for (const Deferred &Item : DeferredChunks) {
     func_detect_detail::checkCancellation(Cancellation);
     const auto &Taken = RangeSteps[Item.Range];
     const ScanChunk &Chunk = Item.Chunk;
     va_t From = Chunk.Start;
-    const auto Start =
-        std::lower_bound(Taken.begin(), Taken.end(), Chunk.Start);
+    auto &[PreviousStart, PreviousIndex] = PreviousSearch[Item.Range];
+    const size_t StartIndex = sorted::lowerBound64From(
+        Taken.data(), Taken.size(),
+        Chunk.Start >= PreviousStart ? PreviousIndex : 0, Chunk.Start);
+    PreviousStart = Chunk.Start;
+    PreviousIndex = StartIndex;
+    const auto Start = Taken.begin() + StartIndex;
     if (Chunk.Start == SplitRanges[Item.Range].Start ||
         (Start != Taken.end() && *Start == Chunk.Start)) {
       // The last step the long sweep takes before the chunk's end.
-      const auto Last = std::lower_bound(Start, Taken.end(), Chunk.End);
+      const auto Last =
+          Taken.begin() + sorted::lowerBound64From(Taken.data(), Taken.size(),
+                                                   StartIndex, Chunk.End);
       if (Last == Taken.end() || *Last <= Chunk.End)
         continue;
       From = Last == Taken.begin() ? SplitRanges[Item.Range].Start

@@ -2892,4 +2892,52 @@ void attachSEHFinallyBodies(std::vector<HighFunc> &Funcs, Arch TargetArch,
     Fill(Func);
 }
 
+void spellSEHCallbackFrames(std::vector<HighFunc> &Funcs, Arch TargetArch) {
+  if (TargetArch != Arch::AArch64)
+    return;
+  // The one function whose scope table names each out-of-line callback, or
+  // null where several do.
+  std::map<va_t, const HighFunc *> Parents;
+  for (const HighFunc &Func : Funcs)
+    if (Func.ExceptionMetadata && Func.ExceptionMetadata->SEH)
+      for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes)
+        if ((Scope.Kind == SEHScopeKind::Finally ||
+             Scope.Kind == SEHScopeKind::Filter) &&
+            Scope.FilterOrFinallyVA &&
+            !Func.ExceptionMetadata->ownsCode(Scope.FilterOrFinallyVA))
+          if (const auto [It, New] =
+                  Parents.try_emplace(Scope.FilterOrFinallyVA, &Func);
+              !New && It->second != &Func)
+            It->second = nullptr;
+  if (Parents.empty())
+    return;
+  // A callback a function calls, or whose address it takes, keeps the
+  // arguments that function gives it.
+  std::set<va_t> Referenced;
+  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
+    if (!E)
+      return;
+    if (E->Kind == ExprKind::Call && Parents.count(E->CallAddr))
+      Referenced.insert(E->CallAddr);
+    if (E->Kind == ExprKind::Const) {
+      if (Parents.count(E->ConstVal))
+        Referenced.insert(E->ConstVal);
+      if (Parents.count(E->AddressOwnerVA))
+        Referenced.insert(E->AddressOwnerVA);
+    }
+    E->forEachChildExpr(Visit);
+  };
+  for (const HighFunc &Func : Funcs)
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      forEachExpr(S, Visit);
+      for (const HighEHClause &Clause : S.EHClauses)
+        Visit(Clause.FilterValue);
+    });
+  for (HighFunc &Func : Funcs)
+    if (const auto It = Parents.find(Func.Entry);
+        It != Parents.end() && It->second && It->second != &Func &&
+        !Referenced.count(Func.Entry))
+      seh_finally::spellAArch64CallbackFrame(Func, *It->second);
+}
+
 } // namespace neverd

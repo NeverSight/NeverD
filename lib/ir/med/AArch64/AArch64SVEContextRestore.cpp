@@ -1,24 +1,29 @@
-//===- AArch64SVEContextRestore.cpp - Physical Q/P/FFR returns ------------===//
+//===- AArch64SVEContextRestore.cpp - Physical register contexts ----------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// A context helper reads or writes the physical vector bank, including
-/// callee-saved registers that an ordinary C function may save and restore.
+/// A context helper exposes the physical register file at its interface.
+/// An ordinary C prologue or epilogue can overwrite those registers.
 //===----------------------------------------------------------------------===//
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Format.h"
+#include "llvm/Support/raw_ostream.h"
 
 namespace neverd {
 namespace {
@@ -63,6 +68,200 @@ bool positionIndependentContextOperation(const DecodedInsn &I) {
 }
 
 constexpr unsigned Width = sizeof(uint32_t);
+
+bool generalContextMemory(unsigned Id) {
+  return Id == AARCH64_INS_LDR || Id == AARCH64_INS_STR ||
+         Id == AARCH64_INS_LDP || Id == AARCH64_INS_STP ||
+         Id == AARCH64_INS_LDUR || Id == AARCH64_INS_STUR;
+}
+
+bool generalContextOperation(const DecodedInsn &I, uint32_t Word) {
+  if (generalContextMemory(I.Id))
+    return !aarch64::decodeLiteralLoad(Word, I.Raw->address);
+  switch (I.Id) {
+  case AARCH64_INS_ADD:
+  case AARCH64_INS_ADDS:
+  case AARCH64_INS_AND:
+  case AARCH64_INS_ANDS:
+  case AARCH64_INS_BFM:
+  case AARCH64_INS_DMB:
+  case AARCH64_INS_DSB:
+  case AARCH64_INS_ISB:
+  case AARCH64_INS_LSR:
+  case AARCH64_INS_MOVK:
+  case AARCH64_INS_MOVN:
+  case AARCH64_INS_MOVZ:
+  case AARCH64_INS_MRS:
+  case AARCH64_INS_MSR:
+  case AARCH64_INS_ORR:
+  case AARCH64_INS_SBFM:
+  case AARCH64_INS_SUB:
+  case AARCH64_INS_SUBS:
+  case AARCH64_INS_UBFM:
+    return true;
+  default:
+    return I.Raw->alias_id == AARCH64_INS_ALIAS_BTI ||
+           I.Raw->alias_id == AARCH64_INS_ALIAS_NOP ||
+           I.Raw->alias_id == AARCH64_INS_ALIAS_WFE ||
+           I.Raw->alias_id == AARCH64_INS_ALIAS_WFI;
+  }
+}
+
+uint32_t generalRegisterBit(aarch64_reg Reg) {
+  if (Reg >= AARCH64_REG_X0 && Reg <= AARCH64_REG_X28)
+    return 1u << (Reg - AARCH64_REG_X0);
+  if (Reg >= AARCH64_REG_W0 && Reg <= AARCH64_REG_W30)
+    return 1u << (Reg - AARCH64_REG_W0);
+  if (Reg == AARCH64_REG_X29)
+    return 1u << 29;
+  if (Reg == AARCH64_REG_X30)
+    return 1u << 30;
+  return 0;
+}
+
+struct GeneralRegisterContext {
+  uint32_t Saved = 0, Loaded = 0, Defined = 0, EntryStackCopies = 0;
+  bool StackChanged = false, SavedStack = false, SwitchedStack = false;
+  bool TransfersPlatform = false, SystemContext = false;
+
+  void observe(const DecodedInsn &I, uint32_t Word) {
+    const auto &D = I.Raw->detail->aarch64;
+    const bool Memory = generalContextMemory(I.Id);
+    const bool Load = I.Id == AARCH64_INS_LDR || I.Id == AARCH64_INS_LDP ||
+                      I.Id == AARCH64_INS_LDUR;
+    SystemContext |= I.Id == AARCH64_INS_MRS || I.Id == AARCH64_INS_MSR;
+    uint32_t Writes = 0, Transferred = 0;
+    bool WritesSP = false;
+    for (const auto &Op : llvm::ArrayRef(D.operands, D.op_count)) {
+      if (Op.type == AARCH64_OP_REG && (Op.access & CS_AC_WRITE)) {
+        Writes |= generalRegisterBit(Op.reg);
+        WritesSP |= Op.reg == AARCH64_REG_SP || Op.reg == AARCH64_REG_WSP;
+      }
+      if (Op.type == AARCH64_OP_MEM && I.Raw->detail->writeback) {
+        Writes |= generalRegisterBit(Op.mem.base);
+        WritesSP |= Op.mem.base == AARCH64_REG_SP;
+      }
+    }
+    if (Memory) {
+      const auto Base =
+          I.Id == AARCH64_INS_STP || I.Id == AARCH64_INS_LDP ? 2u : 1u;
+      if (D.operands[Base].type == AARCH64_OP_MEM &&
+          D.operands[Base].mem.base != AARCH64_REG_SP) {
+        for (unsigned N = 0; N != Base; ++N) {
+          const auto &Op = D.operands[N];
+          if (Op.type == AARCH64_OP_REG &&
+              !(Op.reg >= AARCH64_REG_W0 && Op.reg <= AARCH64_REG_W30))
+            Transferred |= generalRegisterBit(Op.reg);
+        }
+      }
+      if (!Load) {
+        Saved |= Transferred & ~Defined;
+        SavedStack |= (Transferred & EntryStackCopies) != 0;
+      }
+      TransfersPlatform |=
+          (Transferred & (1u << 18)) && (Load || !(Defined & (1u << 18)));
+    }
+    EntryStackCopies &= ~Writes;
+    // MOV to or from SP is ADD Xd, Xn, #0, with register 31 denoting SP.
+    if ((Word & 0xfffffc00u) == 0x91000000u) {
+      const unsigned Dst = Word & 31, Src = (Word >> 5) & 31;
+      if (Src == 31 && Dst != 31 && !StackChanged)
+        EntryStackCopies |= 1u << Dst;
+      if (Dst == 31 && Src != 31)
+        SwitchedStack = (Loaded & (1u << Src)) != 0;
+    } else if (WritesSP) {
+      SwitchedStack = false;
+    }
+    if (I.Id == AARCH64_INS_BL) {
+      // A direct call changes its link and may overwrite caller-saved scratch.
+      Writes |= (1u << 30) | ((1u << 18) - 1);
+      EntryStackCopies &= ~Writes;
+    }
+    Defined |= Writes;
+    Loaded = (Loaded & ~Writes) | (Load ? Transferred : 0);
+    StackChanged |= WritesSP;
+  }
+
+  bool hasGeneralBank() const {
+    constexpr uint32_t CalleeAndLink = ((1u << 12) - 1) << 19;
+    return (SavedStack && (Saved & CalleeAndLink) == CalleeAndLink) ||
+           (SwitchedStack && (Loaded & CalleeAndLink) == CalleeAndLink);
+  }
+};
+
+std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
+                                           AArch64LinuxRoutineABI ABI) {
+  const auto *Symbol = Image.functionNameSymbolAt(Entry);
+  if (!Symbol || !Symbol->Size || Symbol->Size % Width ||
+      Symbol->Size > InvalidVA - Entry || Image.functionHasBytePatch(Entry))
+    return std::nullopt;
+  const auto *Bytes = Image.readVA(Entry, Symbol->Size);
+  if (!Bytes)
+    return std::nullopt;
+  // Some vector stubs only branch out or park here. In a flat image the
+  // next symbol can be beyond instruction padding or another code region.
+  const uint32_t First = readLE<uint32_t>(Bytes);
+  if (branch::A64Branch.matches(First))
+    if (const auto Target = branch::a64BranchTarget(First, Entry);
+        Target && (*Target == Entry || *Target - Entry >= Symbol->Size))
+      return Entry + Width;
+  if (ABI != AArch64LinuxRoutineABI::ForkContinuation)
+    return Entry + Symbol->Size;
+  // Some linked symbol extents include the out-of-line alternatives at the
+  // end of this continuation. It exits through a direct branch before them.
+  for (size_t I = 0; I != Symbol->Size; I += Width) {
+    const uint32_t Word = readLE<uint32_t>(Bytes + I);
+    if (!branch::A64Branch.matches(Word))
+      continue;
+    const auto Target = branch::a64BranchTarget(Word, Entry + I);
+    if (Target && *Target - Entry >= Symbol->Size)
+      return Entry + I + Width;
+  }
+  return std::nullopt;
+}
+
+bool writeContextBranch(llvm::raw_ostream &OS, const DecodedInsn &I, va_t At,
+                        va_t Entry, va_t End, const BinaryImage &Image,
+                        bool AllowExternal, llvm::StringRef EntryLabel = {}) {
+  const auto &D = I.Raw->detail->aarch64;
+  const auto Operands = llvm::StringRef(I.Raw->op_str);
+  if (!D.op_count || D.operands[D.op_count - 1].type != AARCH64_OP_IMM)
+    return false;
+  const va_t Target = static_cast<va_t>(D.operands[D.op_count - 1].imm);
+  OS << ' ';
+  if (D.op_count > 1)
+    OS << Operands.take_front(Operands.rfind(',') + 1) << ' ';
+  if (Target >= Entry && Target < End && (Target - Entry) % Width == 0) {
+    if (!EntryLabel.empty())
+      OS << EntryLabel << '+' << Target - Entry;
+    else
+      OS << (Target < At ? ".-" : ".+")
+         << (Target < At ? At - Target : Target - At);
+    return true;
+  }
+  const auto *Segment = AllowExternal ? Image.getSegmentFor(Target) : nullptr;
+  if (!Segment || !Segment->isExecutable())
+    return false;
+  OS << "__neverd_aarch64_code_" << llvm::format_hex_no_prefix(Target, 1);
+  return true;
+}
+
+bool isContextDirectBranch(unsigned Id) {
+  return Id == AARCH64_INS_B || Id == AARCH64_INS_BL || Id == AARCH64_INS_CBZ ||
+         Id == AARCH64_INS_CBNZ || Id == AARCH64_INS_TBZ ||
+         Id == AARCH64_INS_TBNZ;
+}
+
+bool writeContextPage(llvm::raw_ostream &OS, const DecodedInsn &I,
+                      uint32_t Word, va_t At, const BinaryImage &Image) {
+  const auto Page = aarch64::decodePCRelativeAddress(Word, At);
+  if (!Page || !Image.getSegmentFor(*Page))
+    return false;
+  const llvm::StringRef Operands(I.Raw->op_str);
+  OS << ' ' << Operands.take_front(Operands.find(','))
+     << ", __neverd_aarch64_page_" << llvm::format_hex_no_prefix(*Page, 1);
+  return true;
+}
 
 /// A C clobber of Z8..Z15 makes the compiler restore D8..D15 on return,
 /// overwriting even a single newly loaded register. Use the original leaf
@@ -304,6 +503,187 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
     return contextAssembly(Low, Image, Body, End, Low.Entry, Ret,
                            /*CheckLeaf=*/true);
   return {};
+}
+
+std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
+    const LowFunc &Low, const BinaryImage &Image,
+    std::optional<AArch64LinuxRoutineABI> EntryABI) {
+  if (Low.AnalysisOnly)
+    return {};
+  va_t End;
+  if (EntryABI) {
+    const auto Exit = kernelPhysicalEntryEnd(Image, Low.Entry, *EntryABI);
+    if (!Exit)
+      return {};
+    End = *Exit;
+  } else {
+    if (!Low.hasCompleteLiftCoverage() || Low.DecodedInstructionCount < 2 ||
+        Low.DecodedInstructionCount > (InvalidVA - Low.Entry) / Width)
+      return {};
+    End = Low.Entry + Low.DecodedInstructionCount * Width;
+    va_t Next = Low.Entry;
+    for (const auto &Block : Low.Blocks) {
+      if (!Block.ExceptionalSuccs.empty() || !Block.ExceptionalPreds.empty())
+        return {};
+      for (const auto &Bound : Block.InstructionBoundaries) {
+        if (Bound.Address != Next || Bound.Size != Width || Next == End)
+          return {};
+        Next += Width;
+      }
+    }
+    if (Next != End)
+      return {};
+  }
+  const size_t Size = End - Low.Entry;
+  const auto *Body = Image.readVA(Low.Entry, Size);
+  if (!Body || (!EntryABI && readLE<uint32_t>(Body + Size - Width) !=
+                                 kAArch64ContextReturnLR))
+    return {};
+
+  GeneralRegisterContext Context;
+  bool HasBranch = false, HasCall = false, FallsThrough = false;
+  Decoder Decode;
+  if (!Decode.init(Arch::AArch64))
+    return {};
+  std::string Assembly;
+  llvm::raw_string_ostream OS(Assembly);
+  for (va_t A = Low.Entry; A != End; A += Width) {
+    const auto *At = Body + (A - Low.Entry);
+    const uint32_t Word = readLE<uint32_t>(At);
+    DecodedInsn I{};
+    if (Decode.decodeOne(At, Width, A, I) != Width || !I.Raw)
+      return {};
+    const llvm::StringRef Operands(I.Raw->op_str);
+    if (isContextDirectBranch(I.Id)) {
+      OS << I.Raw->mnemonic;
+      const bool Call = I.Id == AARCH64_INS_BL;
+      if (!writeContextBranch(OS, I, A, Low.Entry, End, Image,
+                              Call || EntryABI.has_value()))
+        return {};
+      HasCall |= Call;
+      HasBranch |= !Call;
+    } else if (I.Id == AARCH64_INS_ADRP) {
+      OS << I.Raw->mnemonic;
+      if (!writeContextPage(OS, I, Word, A, Image))
+        return {};
+    } else {
+      const bool KernelTransfer =
+          EntryABI && (I.Id == AARCH64_INS_BLR || I.Id == AARCH64_INS_BR ||
+                       I.Id == AARCH64_INS_RET || I.Id == AARCH64_INS_ERET ||
+                       I.Id == AARCH64_INS_BRK);
+      const bool ReplayMnemonic = Word == kAArch64ContextReturnLR ||
+                                  KernelTransfer ||
+                                  generalContextOperation(I, Word);
+      if (!ReplayMnemonic) {
+        // A named machine entry owns the decoded instruction even when the
+        // ordinary lifting grammar has no C representation for it.
+        if (!EntryABI || (Word & 0x3b000000u) == 0x18000000u ||
+            aarch64::decodePCRelativeAddress(Word, A) ||
+            branch::a64ConditionalBranchDisplacement(Word))
+          return {};
+      }
+      // The assembler gates names of system registers on target extensions.
+      // Keep the encoding alongside its decoded spelling.
+      if (!ReplayMnemonic || I.Id == AARCH64_INS_MRS || I.Id == AARCH64_INS_MSR)
+        OS << ".inst " << llvm::format_hex(Word, 10) << " // ";
+      OS << I.Raw->mnemonic;
+      if (!Operands.empty())
+        OS << ' ' << Operands;
+    }
+    if (!EntryABI)
+      Context.observe(I, Word);
+    FallsThrough = !branch::A64Branch.matches(Word) && I.Id != AARCH64_INS_BR &&
+                   I.Id != AARCH64_INS_RET && I.Id != AARCH64_INS_ERET;
+    if (A + Width != End)
+      OS << '\n';
+  }
+  const bool Platform = Context.TransfersPlatform && Context.SystemContext &&
+                        !HasCall &&
+                        (Image.AArch64LinuxKernel ||
+                         getTargetRegInfo(Arch::AArch64)
+                             .isPlatformRegister(a64reg::X18, Image.Format));
+  if ((!EntryABI && !Platform && (HasBranch || !Context.hasGeneralBank())) ||
+      hasRelocationProvenanceIn(Image, Low.Entry, End))
+    return {};
+  const auto Patches = aarch64LinuxPhysicalPatches(Image, Low.Entry, End);
+  if (!Patches)
+    return {};
+  const bool PatchesEnd = llvm::any_of(*Patches, [End](const auto &Patch) {
+    return Patch.Site + Patch.Size == End;
+  });
+  // Named entry labels may share a continuation by falling through into
+  // the next symbol. An alternative can make a terminal instruction fall
+  // through too. The recompiled definition has its own layout.
+  if (FallsThrough || PatchesEnd) {
+    const auto *Segment = Image.getSegmentFor(End);
+    if (!Segment || !Segment->isExecutable())
+      return {};
+    OS << "\nb __neverd_aarch64_code_" << llvm::format_hex_no_prefix(End, 1);
+  }
+
+  if (Patches->empty())
+    return std::make_shared<const std::string>(std::move(Assembly));
+
+  std::string Patched, Label;
+  llvm::raw_string_ostream Alt(Patched), LabelOS(Label);
+  LabelOS << ".Lneverd_aarch64_" << llvm::format_hex_no_prefix(Low.Entry, 1);
+  Alt << Label << ":\n" << Assembly << '\n';
+  for (const auto &Patch : *Patches) {
+    if (!Patch.Callback) {
+      const auto *Replacement = Image.readVA(Patch.Replacement, Patch.Size);
+      Alt << ".subsection 1\n663:\n";
+      for (unsigned Offset = 0; Offset != Patch.Size; Offset += Width) {
+        const auto *Bytes = Replacement + Offset;
+        const auto Word = readLE<uint32_t>(Bytes);
+        const va_t At = Patch.Replacement + Offset;
+        DecodedInsn I{};
+        if (Decode.decodeOne(Bytes, Width, At, I) != Width || !I.Raw)
+          return {};
+        if (isContextDirectBranch(I.Id)) {
+          const auto &D = I.Raw->detail->aarch64;
+          if (!D.op_count || D.operands[D.op_count - 1].type != AARCH64_OP_IMM)
+            return {};
+          const auto Target = static_cast<va_t>(D.operands[D.op_count - 1].imm);
+          // The kernel keeps branches within the replacement, including
+          // branches to its end label, as offsets in the copied sequence.
+          if (Target - Patch.Replacement <= Patch.Size) {
+            Alt << ".inst " << llvm::format_hex(Word, 10);
+          } else {
+            Alt << I.Raw->mnemonic;
+            if (!writeContextBranch(Alt, I, At, Low.Entry, End, Image, true,
+                                    Label))
+              return {};
+          }
+        } else if (I.Id == AARCH64_INS_ADRP) {
+          Alt << I.Raw->mnemonic;
+          if (!writeContextPage(Alt, I, Word, At, Image))
+            return {};
+        } else {
+          if ((Word & 0x3b000000u) == 0x18000000u ||
+              aarch64::decodePCRelativeAddress(Word, At))
+            return {};
+          Alt << ".inst " << llvm::format_hex(Word, 10) << " // "
+              << I.Raw->mnemonic;
+          if (I.Raw->op_str[0])
+            Alt << ' ' << I.Raw->op_str;
+        }
+        Alt << '\n';
+      }
+      Alt << ".previous\n";
+    }
+    Alt << ".pushsection .altinstructions,\"a\"\n.balign 4\n.long " << Label
+        << '+' << Patch.Site - Low.Entry << " - .\n.long ";
+    if (Patch.Callback)
+      Alt << "__neverd_aarch64_code_"
+          << llvm::format_hex_no_prefix(Patch.Replacement, 1);
+    else
+      Alt << "663b";
+    Alt << " - .\n.hword " << Patch.Capability << "\n.byte "
+        << unsigned(Patch.Size) << ", "
+        << (Patch.Callback ? 0 : unsigned(Patch.Size)) << "\n.popsection\n";
+  }
+  Patched.pop_back();
+  return std::make_shared<const std::string>(std::move(Patched));
 }
 
 } // namespace neverd
