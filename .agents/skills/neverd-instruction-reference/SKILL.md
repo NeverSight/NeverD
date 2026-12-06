@@ -60,7 +60,8 @@ this skill is how to change it without breaking what keeps it honest.
 | Worker operation | `instruction_help` in [tools/neverd-worker](../../../tools/neverd-worker/PROTOCOL.md); the workbench side routes it in `QueryService.cpp` |
 | Workbench | `InstructionHelpDialog.*` and `InstructionHelpText.*` (reply to text) in [tools/neverd-qt/app](../../../tools/neverd-qt/app); action `HelpInstruction` in `Actions.def` and `Menus.def`; `currentInstruction()` of the listing, graph and disassembly views |
 | Validator and example runners | [scripts/isa_help.py](../../../scripts/isa_help.py), tested by [test_isa_help.py](../../../scripts/tests/test_isa_help.py) |
-| Capability ledger | entry `analysis.instruction-reference` in [docs/capabilities.json](../../../docs/capabilities.json) |
+| Capability ledger | entry `analysis.instruction-reference` in [docs/capabilities.json](../../../docs/capabilities.json), mirrored by the expected statuses and surfaces in [test_check_capabilities.py](../../../scripts/tests/test_check_capabilities.py) |
+| Python SDK | the two `_declare` entries in [abi.py](../../../pluginsdk/python/neverd_plugin/abi.py); `session.raw` reaches them, there is no wrapper method yet |
 
 ## Add or fix an entry
 
@@ -125,6 +126,12 @@ reader changes in the same commit. A new workbench string needs its translation
 in each of the 11 `tools/neverd-qt/i18n/neverd_*.ts` files, checked by
 `python3 scripts/check_gui_i18n.py --check-sources`.
 
+A new or re-typed exported function (`NEVERD_API`) is also declared in three
+other places, or the repository checks fail and CI builds nothing after it:
+`_declare` in `pluginsdk/python/neverd_plugin/abi.py` (the C types spelled as
+the header spells them), the ledger entry's surfaces, and the expected
+statuses and surfaces in `scripts/tests/test_check_capabilities.py`.
+
 ## Verify
 
 ```bash
@@ -133,6 +140,9 @@ python3 -m unittest scripts.tests.test_isa_help -v
 python3 scripts/build.py <build-dir> --target NeverDInstructionHelpTests neverd neverd-worker --parallel 4
 ctest --test-dir <build-dir> -R "InstructionHelp|InstructionReference" --output-on-failure
 python3 scripts/check_capabilities.py
+python3 -m unittest scripts.tests.test_check_capabilities
+PYTHONPATH=pluginsdk/python python3 scripts/check_python_plugin_sdk.py
+PYTHONPATH=pluginsdk/python python3 -m unittest discover -s pluginsdk/python/tests
 git diff --check
 ```
 

@@ -136,5 +136,10 @@ Ordered by what protects the data first, then what widens it.
     the architecture from a loaded binary for `neverd isa <binary> <mnemonic>`.
 13. **Remove or implement `stop`.** Delete it from `EXAMPLE_KEYS` and `ORDERS`
     in `isa_help.py` unless an example needs it.
-14. **Measure the size.** The 18 MB of JSON is embedded as it is; compress or
+14. **Wrap the lookup in the Python SDK.** Only the C ABI is declared in
+    `pluginsdk/python/neverd_plugin/abi.py`, which `session.raw` reaches.
+    `Session.instruction_help()` and `instruction_help_list()` in `api.py`
+    (like `x87_capabilities()`), a mocked test in `test_api.py` and the
+    ledger's `python` surface would finish it.
+15. **Measure the size.** The 18 MB of JSON is embedded as it is; compress or
     pack it if the binary size matters.
