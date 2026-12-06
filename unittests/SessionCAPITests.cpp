@@ -3838,9 +3838,10 @@ TEST_F(SessionCAPITest, FastReadsRestrictTheLoadOfARM64PEImagesOnly) {
   // The same image as an ARM64 one: the file header's machine decides.
   const size_t Machine =
       llvm::support::endian::read32le(PE64.data() + 0x3c) + 4;
-  PE64[Machine] = static_cast<char>(llvm::COFF::IMAGE_FILE_MACHINE_ARM64);
-  PE64[Machine + 1] =
-      static_cast<char>(llvm::COFF::IMAGE_FILE_MACHINE_ARM64 >> 8);
+  // IMAGE_FILE_MACHINE_ARM64, which <windows.h> defines as a macro.
+  constexpr uint16_t MachineARM64 = 0xAA64;
+  PE64[Machine] = static_cast<char>(MachineARM64);
+  PE64[Machine + 1] = static_cast<char>(MachineARM64 >> 8);
   const auto ARM64 = write("restrict-arm64.exe", PE64);
   EXPECT_TRUE(neverd::sdk::fastReadMayRestrictLoad(ARM64.c_str()));
   // Another file keeps what its loader does with a restriction.
