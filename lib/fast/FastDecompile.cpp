@@ -3252,19 +3252,21 @@ llvm::Error run(const BinaryImage &Image,
   }
   if (Apart) {
     Apart->Heading = std::move(Heading);
-    Apart->Functions.reserve(CalledFunctions ? 1 : Count);
-    for (size_t I = 0; I < Count; ++I) {
-      if (CalledFunctions && Entries[I] != *Only)
-        continue;
-      FastFunctionText &Out = Apart->Functions.emplace_back();
+    // A function's lines and instruction places come from its own text,
+    // marks and reads alone, so the functions are described in parallel.
+    const auto Describe = [&](size_t I, FastFunctionText &Out) {
       Out.Entry = Entries[I];
       Out.LeftOut = std::move(LeftOutWhy[I]);
       // Bytes to lines, the marks being in the order of the text.
       uint32_t Line = 0;
       size_t Scanned = 0;
       for (const auto &[Byte, Address] : Marks[I]) {
-        for (; Scanned < Byte && Scanned < Text[I].size(); ++Scanned)
-          Line += Text[I][Scanned] == '\n';
+        const size_t Until = std::min(Byte, Text[I].size());
+        if (Scanned < Until) {
+          Line += static_cast<uint32_t>(std::count(
+              Text[I].begin() + Scanned, Text[I].begin() + Until, '\n'));
+          Scanned = Until;
+        }
         if (Out.Lines.empty() || Out.Lines.back().first != Line)
           Out.Lines.emplace_back(Line, Address);
       }
@@ -3291,6 +3293,20 @@ llvm::Error run(const BinaryImage &Image,
         }
       }
       Out.Text = std::move(Text[I]);
+    };
+    if (CalledFunctions) {
+      for (size_t I = 0; I < Count; ++I)
+        if (Entries[I] == *Only)
+          Describe(I, Apart->Functions.emplace_back());
+    } else {
+      Apart->Functions.resize(Count);
+      parallelForEachWeighted(
+          Weight,
+          [&](auto Claim, size_t Total) {
+            for (size_t I = Claim(); I < Total; I = Claim())
+              Describe(I, Apart->Functions[I]);
+          },
+          fast::limits::kMinParallelFunctions, Threads);
     }
   } else {
     size_t Bytes = Heading.size();
