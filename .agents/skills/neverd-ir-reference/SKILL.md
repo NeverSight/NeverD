@@ -117,10 +117,10 @@ explains the assembly, and shares its language list and its fallback rules.
   `scripts/check_gui_i18n.py` enforces, then to `InstructionHelpLanguages.def`
   (its position sets the order of the keys in every text), then translate every
   text; `check --limit 100000` lists what is missing.
-- A topic is an entry of `common.json` `topics`: a `title`, `paragraphs` and
-  optional `items` (`term`, `text`), all in 11 languages. Its key must not be
-  an operation's name. The workbench opens `lowir` and `medir` (the windows'
-  own notation) by name, so keep those two.
+- A topic is an entry of `common.json` `topics`: a `title`, a `body` (a list of
+  paragraphs), optional `items` (`term`, `text`) and `see`, every text in 11
+  languages. Its key must not be an operation's name. The workbench opens
+  `lowir` and `medir` (the windows' own notation) by name, so keep those two.
 
 ## Change the reply or a front end
 

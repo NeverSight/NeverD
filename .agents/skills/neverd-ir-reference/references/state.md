@@ -7,7 +7,7 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
 ## What has landed
 
 - The engine (`lookup`, `list` in `lib/sdk/capi/IRHelp.cpp`) reads two embedded
-  documents, `common.json` (157 KB) and `ops.json` (306 KB). Every front end asks
+  documents, `common.json` (175 KB) and `ops.json` (312 KB). Every front end asks
   it: the C API (`neverd_ir_help_json`, `neverd_ir_help_list_json`), `neverd ir`,
   the worker operation `ir_help`, and the workbench: **Explain operation…** on a
   line of a LowIR or MedIR window (context menu, and View → Intermediate
@@ -66,7 +66,9 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
 3. **A LowIR window line explains the operation, not its operands.** The window
    prints `OPCODE -> (space:offset:size)…` numbers, so `parseIRLine` cannot name
    registers or constants and the formula stays generic there. The inspector's
-   LowIR rows and the MedIR window do give operands.
+   LowIR rows and the MedIR window do give operands. The `operands` topic now
+   teaches the reader to decode the tuples by hand (space 0 register, 1
+   temporary, 2 constant), which is a remedy for the reader, not for the pane.
 4. **`INTRINSIC` is explained as a kind of operation.** The named intrinsics
    (well over a hundred in `Intrinsics.h`, across the architectures) are not
    described one by one: the inspector prints the intrinsic's name beside the
@@ -96,8 +98,54 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
     for `neverd --help`; the engine parses both documents on the first call and
     keeps them. Nothing was measured in the worker.
 
+## Audit of the data
+
+`resources/ir/` was read against the engine, not against itself. What was
+checked, so that the next audit can repeat it:
+
+- **Coverage.** The 81 entries are `ND_OP_LIST` plus `PHI`. Real LowIR and
+  MedIR dumps (CLI and worker; x86-64 and AArch64; `-O0` and `-O2`) use 69
+  distinct operations each, none outside the reference, and the operand counts
+  and sizes match each entry's inputs and output. Ten operations appear in no
+  dump: `INT_NEGATE`, `INSERT`, `EXTRACT`, `CAST`, `FLOAT_MIN`, `FLOAT_MAX`,
+  `FLOAT_NOTEQUAL`, `FLOAT_LESSEQUAL`, `FLOAT_ISNAN` and `FLOAT_TRUNC`. Probes
+  assembled for ARM and AArch64 showed `FLOAT_MIN`, `FLOAT_MAX` and
+  `FLOAT_TRUNC`; the rest were checked in the lifters' source.
+- **Meaning.** Each entry was read against the executor
+  (`lib/ir/low/NdOpEmulatorExec.cpp`), the LLVM float emitter
+  (`lib/backend/llvm/emit/MedLLVMFloatEmitter.cpp`), the C writers
+  (`lib/backend/c/HighC`) and the lifters it names.
+- **Which instruction becomes which operation** was checked by lifting probes:
+  small objects for x86-64, ARMv8 AArch32 and AArch64 (`clang -target … -c`),
+  dumped with `neverd lift --dump-low`.
+- **What each place shows** was checked by running it: the CLI dump, the
+  worker's `decompile` with `representation` `low` and `med` (the text of the
+  windows) and `instruction_ir` (the inspector). Only the inspector prints an
+  operation's intrinsic name, memory ordering and `fs`/`gs` tag.
+
+What the audit corrected: the carry flag is the borrow of a subtraction on x86
+only (ARM and AArch64 keep its inverse); `NOP` stands for prefetches on ARM and
+AArch64 only (x86 prefetches are `INTRINSIC`) and for unlifted instructions
+only in the ARM and AArch64 lifters; `SELECT` takes a condition of up to 8
+bytes, though lifters give one; the segment tag applies to `ATOMIC_ADD`,
+`ATOMIC_CMPXCHG` and `INTRINSIC` as well; ARM's `VMIN`, `VMAX`, `VMINNM`,
+`VMAXNM`, `VRINT*` and `VCVT{P,M,A,N}` use the operations the notes named only
+for AArch64; `INT_NEGATE`, `INSERT` and `EXTRACT` are emitted by no lifter and
+`EXTRACT` shares `INSERT`'s limit to the low 64 bits. Three gaps were filled:
+the notation of the LowIR window, the flag versions and the `; prologue save`
+and `; return address` notes of the MedIR window, and the LowIR window in the
+`lowir` topic.
+
+Not covered by the audit: the translations (defect 1), the 39 examples the
+engine does not confirm (defect 2), and the MIPS, PowerPC and RISC-V lifters,
+which no note names; they were read only for the claims about every lifter
+(`NOP`, the operations nobody emits).
+
 ## Open work
 
+- Where a note says which instruction becomes an operation, add the MIPS,
+  PowerPC and RISC-V mappings; today it names x86, x87, ARM and AArch64
+  instructions only.
 - Teach the engine's executor the 14 floating-point operations (or cross-check
   them against a host-float oracle in the test), and a program-counter result
   for the branches, so that all 151 examples are confirmed by it.

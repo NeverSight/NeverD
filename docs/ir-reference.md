@@ -142,8 +142,12 @@ stats` prints what each category holds:
 
 The four topics explain the notation: `lowir` and `medir` say what each level
 is and how it is made; `operands` how an operand is written in the CLI dump, in
-the inspector tables, in the MedIR window and in this reference's examples; and
-`ordering` the memory orderings and the `fs`/`gs` tags a row can carry.
+the LowIR window, in the inspector tables, in the MedIR window and in this
+reference's examples; and `ordering` the memory orderings and the `fs`/`gs`
+tags a row can carry, which only the instruction inspector shows next to the
+opcode (the CLI dump and the IR windows leave them out). `medir` also decodes
+what a MedIR window line adds: flag versions such as `ZF.9` and the
+`; prologue save` and `; return address` notes.
 
 ## The data
 
