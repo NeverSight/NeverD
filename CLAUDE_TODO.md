@@ -5,13 +5,11 @@ Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
-- CI run `46256630824` (on `9b4bfb53f0`) failed 8 Linux tests: the five
-  disabled-CET undefined-independence tests that `f8c81d4ce3` broke by
-  lifting INCSSP with no result (fixed by `b52c70a3d9`, which relifts the
-  bytes) and the documented `XCPT4` three. macOS failed linking with
-  `ld: write() failed, errno=28` (the runner's disk), and Windows was
-  cancelled. Run `46391527097` was dispatched on `8a6d392525`; when it ends,
-  read its results and dispatch once more on the dev head.
+- CI run `47646343996` (on `8ac5a088c9`, 2026-12-06): Linux failed to link
+  `neverd` against the Capstone x86 printer wrappers (`undefined reference
+  to X86_postprinter`, `X86_get_op_access`; the Capstone fork's owner is
+  another session), so its tests did not run. When it ends, read the
+  Windows and macOS results and dispatch once more on the dev head.
 - Dispatch with:
   `git push -f origin <head>:refs/heads/ci/return-contracts`, then
   `gh workflow run ci.yml --repo NeverSight/NeverD --ref ci/return-contracts -f use_prebuilt_llvm=true`.
@@ -807,3 +805,15 @@ typed call argument printed.
   stay unresolved because the two-table scan charges each constant-operand
   query the distance to the function start and exhausts its candidate
   evidence.
+
+## 7. Performance: where a whole-image decompile spends its time
+
+- `neverd decompile bash`, two threads, sampled with the CPU-time sampler
+  (2026-12-06, after `493560c108`): HighIR conversion 39% of CPU, C
+  emission 15% (on one thread: 17% of the wall time), MedIR 12%, LowIR 5%
+  plus 4% in `tableValuesMatchAtUses`. `eliminateDeadStmts` runs once in
+  `convertOnce` (7%) and again after each of up to five
+  `reduceLateGotos` phases that rewrote something (13%), each time with
+  all of its passes. A lighter cleanup between those phases would need an
+  identity proof over the corpus in both orders; the serial C-emission
+  preparation is remaining-work item 1 of the performance skill.
