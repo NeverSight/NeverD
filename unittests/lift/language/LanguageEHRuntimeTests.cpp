@@ -7,6 +7,7 @@
 #include "LanguageEHTestsDetail.h"
 #include "gtest/gtest.h"
 
+#include "neverd/loader/Limits.h"
 #include "neverd/sigs/SignatureDB.h"
 #include "neverd/sigs/SignatureMatcher.h"
 
@@ -263,6 +264,18 @@ TEST(LanguageRuntimeDetection, IdentifiesGoFromBuildInfoInDataNotText) {
       kTextVA, reinterpret_cast<const uint8_t *>(Banner), sizeof(Banner) - 1));
   LanguageRuntimeInfo TextInfo = detectLanguageRuntime(TextOnly);
   EXPECT_EQ(TextInfo.Runtime, SourceLanguageRuntime::Unknown);
+}
+
+TEST(LanguageRuntimeDetection, FindsABannerAcrossTheEndOfASearchPiece) {
+  // The data is searched in pieces: a banner that starts in one and ends in
+  // the next is in the data all the same.
+  const size_t Piece = limits::loader::kLanguageByteProbePieceBytes;
+  BinaryImage Img = makeImage(0x1000, Piece + 0x1000);
+  const char Banner[] = "\xff Go buildinf:";
+  ASSERT_TRUE(Img.writeVA(kDataVA + Piece - 5,
+                          reinterpret_cast<const uint8_t *>(Banner),
+                          sizeof(Banner) - 1));
+  EXPECT_EQ(detectLanguageRuntime(Img).Runtime, SourceLanguageRuntime::Go);
 }
 
 TEST(LanguageRuntimeDetection, IdentifiesGoFromItsFunctionTableSection) {

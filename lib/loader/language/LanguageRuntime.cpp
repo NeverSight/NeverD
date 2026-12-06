@@ -16,10 +16,12 @@
 
 #include "LanguageRuntimeDetail.h"
 
+#include "neverd/loader/Limits.h"
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ByteScan.h"
+#include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -31,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <iterator>
 #include <string_view>
@@ -229,9 +232,78 @@ private:
   ProbeBits Seen;
 };
 
+// Search the data for every byte probe at the first question, in pieces on
+// the worker threads, answering as imageContains() does for each: an image of
+// none of the languages they name, as most are, asks about them all.
+class ByteSearch {
+public:
+  explicit ByteSearch(const BinaryImage &Img) : Img(Img) {}
+
+  bool matches(const Probe &Wanted) {
+    if (!Searched)
+      search();
+    return Seen[&Wanted - Probes];
+  }
+
+private:
+  using ProbeBits = std::bitset<std::size(Probes)>;
+
+  void search() {
+    Searched = true;
+    // A load restricted to `--func` searches nothing; see imageContains().
+    if (!Img.LoadOnlyFunctionEntries.empty())
+      return;
+    struct Piece {
+      size_t Probe;
+      const Segment *Seg;
+      size_t Begin;
+      size_t End;
+    };
+    constexpr size_t PieceBytes = limits::loader::kLanguageByteProbePieceBytes;
+    std::vector<Piece> Pieces;
+    for (auto [I, P] : llvm::enumerate(Probes)) {
+      if (P.Kind != ProbeKind::Bytes || P.Value.empty())
+        continue;
+      for (const Segment &Seg : Img.Segments) {
+        if (Seg.isExecutable() || Seg.Data.size() < P.Value.size())
+          continue;
+        for (size_t Begin = 0; Begin < Seg.Data.size(); Begin += PieceBytes)
+          Pieces.push_back(
+              {I, &Seg, Begin, std::min(Seg.Data.size(), Begin + PieceBytes)});
+      }
+    }
+    std::array<std::atomic<bool>, std::size(Probes)> Found{};
+    parallelForEach(Pieces.size(), [&](auto Claim, size_t Total) {
+      for (size_t K = Claim(); K < Total; K = Claim()) {
+        const Piece &Each = Pieces[K];
+        if (Found[Each.Probe].load(std::memory_order_relaxed))
+          continue;
+        const llvm::StringRef Needle = Probes[Each.Probe].Value;
+        // A match that starts in the piece can run on past its end.
+        const size_t End =
+            std::min(Each.Seg->Data.size(), Each.End + Needle.size() - 1);
+        const std::string_view Bytes(
+            reinterpret_cast<const char *>(Each.Seg->Data.data()) + Each.Begin,
+            End - Each.Begin);
+        if (strings::detail::findByteSequence(
+                Bytes, std::string_view(Needle.data(), Needle.size())) !=
+            std::string_view::npos)
+          Found[Each.Probe].store(true, std::memory_order_relaxed);
+      }
+    });
+    for (size_t I = 0; I < std::size(Probes); ++I)
+      if (Found[I].load(std::memory_order_relaxed))
+        Seen.set(I);
+  }
+
+  const BinaryImage &Img;
+  bool Searched = false;
+  ProbeBits Seen;
+};
+
 bool probeHolds(const BinaryImage &Img, const Probe &P,
                 ExactSymbolSearch &ExactSymbols,
-                PrefixSymbolSearch &PrefixSymbols) {
+                PrefixSymbolSearch &PrefixSymbols, ByteSearch &ByteProbes) {
   switch (P.Kind) {
   case ProbeKind::Section:
     return sectionExists(Img, P.Value);
@@ -240,7 +312,7 @@ bool probeHolds(const BinaryImage &Img, const Probe &P,
   case ProbeKind::SymbolPrefix:
     return PrefixSymbols.matches(P);
   case ProbeKind::Bytes:
-    return imageContains(Img, P.Value);
+    return ByteProbes.matches(P);
   case ProbeKind::Itanium:
   case ProbeKind::Microsoft: {
     const auto Scheme = P.Kind == ProbeKind::Itanium ? SymbolScheme::Itanium
@@ -261,9 +333,10 @@ bool probeHolds(const BinaryImage &Img, const Probe &P,
 /// byte searches, which scan every data segment, come last in their groups.
 bool evidenceHolds(const BinaryImage &Img, EvidenceId Group,
                    ExactSymbolSearch &ExactSymbols,
-                   PrefixSymbolSearch &PrefixSymbols) {
+                   PrefixSymbolSearch &PrefixSymbols, ByteSearch &ByteProbes) {
   return llvm::any_of(Probes, [&](const Probe &P) {
-    return P.Group == Group && probeHolds(Img, P, ExactSymbols, PrefixSymbols);
+    return P.Group == Group &&
+           probeHolds(Img, P, ExactSymbols, PrefixSymbols, ByteProbes);
   });
 }
 
@@ -302,6 +375,7 @@ const char *getSourceLanguageRuntimeName(SourceLanguageRuntime Runtime) {
 LanguageRuntimeInfo detectLanguageRuntime(const BinaryImage &Img) {
   ExactSymbolSearch ExactSymbols(Img);
   PrefixSymbolSearch PrefixSymbols(Img);
+  ByteSearch ByteProbes(Img);
   LanguageRuntimeInfo Info;
   std::vector<SourceLanguageRuntime> Found;
   auto record = [&](SourceLanguageRuntime Runtime, std::string Evidence) {
@@ -322,14 +396,14 @@ LanguageRuntimeInfo detectLanguageRuntime(const BinaryImage &Img) {
       ChainHeld = false;
     else if (ChainHeld)
       continue;
-    if (evidenceHolds(Img, E.Id, ExactSymbols, PrefixSymbols)) {
+    if (evidenceHolds(Img, E.Id, ExactSymbols, PrefixSymbols, ByteProbes)) {
       record(E.Runtime, E.Description.str());
       ChainHeld = true;
     }
   }
   for (const Evidence &E : Evidences)
     if (E.Order == EvidenceOrder::Fallback && Found.empty() &&
-        evidenceHolds(Img, E.Id, ExactSymbols, PrefixSymbols))
+        evidenceHolds(Img, E.Id, ExactSymbols, PrefixSymbols, ByteProbes))
       record(E.Runtime, E.Description.str());
   if (Found.empty())
     return Info;

@@ -309,6 +309,11 @@ inline constexpr size_t kFunctionDiscoveryARMMaxDiscoveredInstructions =
 inline constexpr size_t kFunctionDiscoveryX86MaxLiteralRegion = 64 * 1024;
 inline constexpr size_t kFunctionDiscoveryX86MaxLiteralInstructions = 4096;
 
+// lib/loader/language/LanguageRuntime.cpp
+/// Runtime detection searches the data for its byte probes in pieces of this
+/// many bytes, on the worker threads.
+inline constexpr size_t kLanguageByteProbePieceBytes = 1u << 20;
+
 // include/neverd/loader/ExceptionTable.h
 inline constexpr uint64_t kExceptionTableFindFunctionWindowMinArgument2 =
     uint64_t{2} * 1024 * 1024;
