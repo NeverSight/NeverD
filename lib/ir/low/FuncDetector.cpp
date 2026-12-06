@@ -1149,6 +1149,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     }
   }
 
+  // All sources, including x86 forwarding targets, have contributed. The
+  // remaining filters preserve order and publication also uses it.
+  std::sort(Results.begin(), Results.end());
+
   // Reject auto-detected entries that fall strictly *inside* a sized function
   // symbol's [Addr, Addr+Size) range.  Such a symbol claims its whole extent as
   // one function, so any non-symbol entry inside it is spurious — most often an
@@ -1180,29 +1184,13 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                                                   : EH.CodeRange.Begin,
                                  EH.CodeRange.End);
     if (!SizedRanges.empty()) {
-      // Sorted by start, with the furthest end any range up to each one
-      // reaches: A is strictly inside some range exactly when a range that
-      // starts below A reaches past it.
+      // Walk both inputs in address order. A range can still cover the
+      // candidate after a smaller nested range has ended.
       if (!std::is_sorted(SizedRanges.begin(), SizedRanges.end()))
         std::sort(SizedRanges.begin(), SizedRanges.end());
       if (!std::is_sorted(FunctionSymbolStarts.begin(),
                           FunctionSymbolStarts.end()))
         std::sort(FunctionSymbolStarts.begin(), FunctionSymbolStarts.end());
-      std::vector<va_t> FurthestEnd(SizedRanges.size());
-      for (size_t I = 0; I < SizedRanges.size(); ++I)
-        FurthestEnd[I] =
-            std::max(I ? FurthestEnd[I - 1] : va_t(0), SizedRanges[I].second);
-      auto InsideSized = [&](va_t A) -> bool {
-        const auto Below = std::lower_bound(
-            SizedRanges.begin(), SizedRanges.end(), A,
-            [](const std::pair<va_t, va_t> &Range, va_t Address) {
-              return Range.first < Address;
-            });
-        if (Below == SizedRanges.begin())
-          return false;
-        return FurthestEnd[static_cast<size_t>(Below - SizedRanges.begin()) -
-                           1] > A;
-      };
       // A sized function symbol ordinarily claims its whole [Addr, Addr+Size)
       // extent.  An explicit function symbol at an interior address is stronger
       // evidence, as is a Mach-O direct-call target that survived the
@@ -1212,14 +1200,30 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       // typically the immediate of `push imm32` / a 5-byte jmp landing — and
       // must not split the owning function into an empty named stub plus
       // `sub_XXXX`.
-      llvm::erase_if(Results, [&](const auto &R) {
+      auto NextSymbol = FunctionSymbolStarts.begin();
+      auto NextRange = SizedRanges.begin();
+      va_t FurthestEnd = 0;
+      size_t Retained = 0;
+      for (size_t I = 0; I < Results.size(); ++I) {
         func_detect_detail::checkCancellation(Cancellation);
-        return !sorted::contains64(FunctionSymbolStarts.data(),
-                                   FunctionSymbolStarts.size(), R.first) &&
-               InsideSized(R.first) &&
-               !IsCoveredMachODirectCallTarget(R.first) &&
-               !IsCoveredImportCallTarget(R.first);
-      });
+        const va_t Addr = Results[I].first;
+        while (NextSymbol != FunctionSymbolStarts.end() && *NextSymbol < Addr)
+          ++NextSymbol;
+        while (NextRange != SizedRanges.end() && NextRange->first < Addr) {
+          FurthestEnd = std::max(FurthestEnd, NextRange->second);
+          ++NextRange;
+        }
+        const bool IsSymbol =
+            NextSymbol != FunctionSymbolStarts.end() && *NextSymbol == Addr;
+        if (!IsSymbol && Addr < FurthestEnd &&
+            !IsCoveredMachODirectCallTarget(Addr) &&
+            !IsCoveredImportCallTarget(Addr))
+          continue;
+        if (Retained != I)
+          Results[Retained] = std::move(Results[I]);
+        ++Retained;
+      }
+      Results.resize(Retained);
     }
   }
 
@@ -1251,7 +1255,6 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   llvm::erase_if(Results,
                  [&](const auto &R) { return InsideGoFunction(R.first); });
 
-  std::sort(Results.begin(), Results.end());
   llvm::sort(VerifiedCandidates);
   func_detect_detail::checkCancellation(Cancellation);
 

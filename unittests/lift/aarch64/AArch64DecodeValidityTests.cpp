@@ -14,6 +14,7 @@
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -101,4 +102,27 @@ TEST(AArch64DecodeValidity, PredicateTestsCannotMasqueradeAsFFRWrites) {
         EXPECT_THROW(D.liftToLow(I, Ops), UnliftedInstruction);
         EXPECT_TRUE(Ops.empty());
       }
+}
+
+TEST(AArch64DecodeValidity, ExtendsRepeatedWordWritesOnlyOnce) {
+  constexpr uint32_t MnegW8W10W1 = 0x1b01fd48u;
+  uint8_t Bytes[sizeof(MnegW8W10W1)];
+  writeLE(Bytes, MnegW8W10W1);
+  Decoder D;
+  ASSERT_TRUE(D.init(Arch::AArch64));
+  DecodedInsn I;
+  ASSERT_EQ(D.decodeOne(Bytes, sizeof(Bytes), 0x1000, I), sizeof(Bytes));
+  std::vector<LowOp> Ops;
+  D.liftToLow(I, Ops);
+  const auto WritesWord = [](const LowOp &Op) {
+    return Op.Output == NdVar::reg(a64reg::X8, 4);
+  };
+  ASSERT_EQ(std::count_if(Ops.begin(), Ops.end(), WritesWord), 2);
+  const auto IsExtension = [](const LowOp &Op) {
+    return Op.Opcode == NdOp::INT_ZEXT &&
+           Op.Output == NdVar::reg(a64reg::X8, 8) && Op.NumInputs == 1 &&
+           Op.Inputs[0] == NdVar::reg(a64reg::X8, 4);
+  };
+  EXPECT_EQ(std::count_if(Ops.begin(), Ops.end(), IsExtension), 1);
+  EXPECT_TRUE(IsExtension(Ops.back()));
 }
