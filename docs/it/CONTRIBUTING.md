@@ -1,6 +1,6 @@
 **Lingue**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 84aa4f365a5d005f98dd8331f3fc33f326c2dc20c9c4d64a7c7ede509dbd0f82 -->
+<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
 
 # Contribuire a NeverD
 
@@ -252,6 +252,8 @@ e tipi C++ interni fuori dall’SDK C puro.
   in `lib/` o `tools/`. La posizione non garantisce API C SDK stabile. Dipendenze acicliche,
   modelli/reader centrali indipendenti da sessioni e trasporto. Algoritmi nel componente
   proprietario, senza duplicare semantica CLI/SDK/worker. Vedere [architettura](architecture.md).
+  Il codice che legge o imposta il numero di thread di lavoro della pipeline può includere
+  `neverd/support/WorkerThreadCount.h` indipendentemente dagli header nativi per la gestione dei thread.
 - Namespace proprietario e nomi chiari: tipi/campi `UpperCamelCase`, funzioni `lowerCamelCase`,
   costanti di policy `kUpperCamelCase`. Conservare stile delle interfacce esistenti, contratti
   C/Python e convenzioni STL. Nessuna direttiva generale `using namespace` negli header.

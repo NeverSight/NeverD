@@ -1,6 +1,6 @@
 **语言**: [English](../../CONTRIBUTING.md) | [简体中文](CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 84aa4f365a5d005f98dd8331f3fc33f326c2dc20c9c4d64a7c7ede509dbd0f82 -->
+<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
 
 # 为 NeverD 做贡献
 
@@ -219,6 +219,8 @@ CI 使用 [`scripts/check_clang_format.py`](../../scripts/check_clang_format.py)
 - 共享接口位于 `include/neverd/<component>/`，私有实现头放在 `lib/` 或 `tools/` 源码旁。
   位置不等于稳定公共 C SDK API。依赖无环，核心模型/reader 不依赖会话或传输适配层；
   模块算法归所属目录，CLI、SDK、worker 不重复语义。参见[架构](architecture.md)。
+  读取或设置流水线工作线程数的代码可以独立于平台线程头，直接包含
+  `neverd/support/WorkerThreadCount.h`。
 - 使用所属命名空间及清晰名称。新类型/字段用 `UpperCamelCase`，函数用 `lowerCamelCase`，
   策略常量用 `kUpperCamelCase`。扩展接口遵循周边命名，保留公共 C/Python 合同和既有 STL
   接口拼写。头文件不加入命名空间级 `using namespace`。

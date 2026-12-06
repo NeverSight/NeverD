@@ -1,6 +1,6 @@
 **Языки**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 84aa4f365a5d005f98dd8331f3fc33f326c2dc20c9c4d64a7c7ede509dbd0f82 -->
+<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
 
 # Участие в разработке NeverD
 
@@ -249,6 +249,8 @@ loader/lifter/backend и не раскрывайте внутренние C++-т
   в `lib/` или `tools/`. Расположение не гарантирует стабильный публичный C SDK API.
   Зависимости ацикличны; ядро/читатели независимы от сессий и транспортных адаптеров.
   Алгоритмы принадлежат компоненту, без повторения семантики CLI/SDK/worker. См. [архитектуру](architecture.md).
+  Код, который читает или задаёт число рабочих потоков конвейера, может подключать
+  `neverd/support/WorkerThreadCount.h` независимо от платформенных заголовков потоков.
 - Используйте пространство имён владельца и ясные имена: новые типы/поля `UpperCamelCase`,
   функции `lowerCamelCase`, константы политик `kUpperCamelCase`. Сохраняйте существующие
   интерфейсы, написание контрактов C/Python и соглашения STL. Не добавляйте общие

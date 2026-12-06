@@ -1,6 +1,6 @@
 **اللغات**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](CONTRIBUTING.md)
 
-<!-- i18n-source: 84aa4f365a5d005f98dd8331f3fc33f326c2dc20c9c4d64a7c7ede509dbd0f82 -->
+<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
 
 # المساهمة في NeverD
 
@@ -237,6 +237,8 @@ git diff --check
   أو `tools/`. الموقع لا يعني API عامة مستقرة لـ C SDK. اجعل التبعيات بلا دورات والنماذج/
   القرّاء الأساسيين مستقلين عن الجلسات والنقل. ضع الخوارزميات في مكوّنها دون تكرار دلالات
   CLI/SDK/worker. راجع [العمارة](architecture.md).
+  يمكن للكود الذي يقرأ عدد خيوط العمل في خط المعالجة أو يضبطه تضمين
+  `neverd/support/WorkerThreadCount.h` بشكل مستقل عن ترويسات الخيوط الخاصة بالمنصّة.
 - استخدم نطاق الأسماء المالك وأسماء واضحة: الأنواع والحقول الجديدة `UpperCamelCase`،
   الدوال `lowerCamelCase` وثوابت السياسات `kUpperCamelCase`. احفظ أسماء الواجهات القائمة
   وعقود C/Python وأعراف STL. لا تضف `using namespace` على نطاق كامل إلى الترويسات.

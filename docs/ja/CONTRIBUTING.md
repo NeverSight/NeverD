@@ -1,6 +1,6 @@
 **Languages**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 84aa4f365a5d005f98dd8331f3fc33f326c2dc20c9c4d64a7c7ede509dbd0f82 -->
+<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
 
 # NeverD への貢献
 
@@ -239,6 +239,8 @@ CI のバージョンは [`scripts/check_clang_format.py`](../../scripts/check_c
   `tools/` のソース横です。場所は安定 C SDK API を意味しません。依存は非循環とし、コアモデル/
   reader をセッション/トランスポートから独立させます。アルゴリズムは所属先に置き、CLI/SDK/worker
   に意味処理を重複させません。[アーキテクチャ](architecture.md)を参照してください。
+  パイプラインのワーカースレッド数を取得・設定するコードは、ネイティブのスレッド用ヘッダーと独立して
+  `neverd/support/WorkerThreadCount.h` をインクルードできます。
 - 所属名前空間と明確な名前を使用します。新規型/フィールドは `UpperCamelCase`、関数は
   `lowerCamelCase`、ポリシー定数は `kUpperCamelCase`。既存インターフェース、公開 C/Python
   契約、STL 慣習の綴りを維持し、ヘッダーに名前空間全体の `using namespace` を加えません。

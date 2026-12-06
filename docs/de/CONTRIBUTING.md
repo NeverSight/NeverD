@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 84aa4f365a5d005f98dd8331f3fc33f326c2dc20c9c4d64a7c7ede509dbd0f82 -->
+<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
 
 # Zu NeverD beitragen
 
@@ -260,6 +260,8 @@ an der Loader/Lifter/Backend-Grenze halten und interne C++-Typen nicht im reinen
   `lib/` oder `tools/`. Der Ort garantiert keine stabile öffentliche C-SDK-API. Abhängigkeiten
   zyklusfrei; Kernmodelle/Reader unabhängig von Sitzungen und Transportadaptern. Algorithmen
   im zuständigen Verzeichnis statt mehrfacher Semantik in CLI/SDK/Worker. Siehe [Architektur](architecture.md).
+  Code, der die Anzahl der Worker-Threads der Pipeline liest oder festlegt, kann
+  `neverd/support/WorkerThreadCount.h` unabhängig von plattformspezifischen Threading-Headern einbinden.
 - Zuständigen Namensraum und klare Namen verwenden: neue Typen/Felder `UpperCamelCase`,
   Funktionen `lowerCamelCase`, Regelkonstanten `kUpperCamelCase`. Bestehende Interfaces
   konsistent erweitern; öffentliche C/Python-Verträge und STL-Konventionen erhalten.

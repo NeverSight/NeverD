@@ -1,6 +1,6 @@
 **언어**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 84aa4f365a5d005f98dd8331f3fc33f326c2dc20c9c4d64a7c7ede509dbd0f82 -->
+<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
 
 # NeverD 기여 가이드
 
@@ -224,6 +224,8 @@ CI는 [`scripts/check_clang_format.py`](../../scripts/check_clang_format.py)에 
   둡니다. 위치가 안정된 공개 C SDK API를 보장하지 않습니다. 의존성은 비순환이며 코어 모델/reader는
   세션/전송 어댑터와 독립적입니다. 알고리즘은 소유 디렉터리에 두고 CLI/SDK/worker에 의미를 중복하지
   않습니다. [아키텍처](architecture.md)를 참고하세요.
+  파이프라인의 작업자 스레드 수를 읽거나 설정하는 코드는 네이티브 스레드 헤더와 독립적으로
+  `neverd/support/WorkerThreadCount.h`를 포함할 수 있습니다.
 - 소유 네임스페이스와 명확한 이름을 사용합니다. 새 타입/필드 `UpperCamelCase`, 함수
   `lowerCamelCase`, 정책 상수 `kUpperCamelCase`. 기존 인터페이스, 공개 C/Python 계약 및 STL
   관례의 철자를 유지하며 헤더에 네임스페이스 전체 `using namespace`를 추가하지 않습니다.
