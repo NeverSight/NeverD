@@ -51,22 +51,48 @@ jobs:
           ref: ${{ steps.clients.outputs.base }}
           path: product
           persist-credentials: false
+      - name: Fetch the preregistered candidate
+        working-directory: product
+        env:
+          BASE_REVISION: ${{ steps.clients.outputs.base }}
+          CURRENT_REVISION: ${{ steps.clients.outputs.current }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_REVISION"
+          git fetch --depth=1 --no-tags origin "$CURRENT_REVISION"
+      - name: Read the common decoder, signatures and emulator gitlinks
+        id: dependencies
+        working-directory: product
+        env:
+          BASE_REVISION: ${{ steps.clients.outputs.base }}
+          CURRENT_REVISION: ${{ steps.clients.outputs.current }}
+        run: |
+          set -euo pipefail
+          format='%(objectmode) %(objectname)'
+          for path in third_party/capstone signatures third_party/unicorn; do
+            base=$(git ls-tree --format="$format" "$BASE_REVISION" -- "$path")
+            current=$(git ls-tree --format="$format" "$CURRENT_REVISION" -- "$path")
+            if [[ "$base" != "$current" || ! "$base" =~ ^160000[[:space:]][0-9a-f]{40}$ ]]; then
+              echo "The source pair has no common gitlink for $path" >&2
+              exit 1
+            fi
+            printf '%s=%s\n' "${path##*/}" "${base#160000 }" >> "$GITHUB_OUTPUT"
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/capstone
-          ref: f1453ed41ce7c315438129104bec3cd030a7905b
+          ref: ${{ steps.dependencies.outputs.capstone }}
           path: product/third_party/capstone
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/signatures
-          ref: ef1af4c1447bbb38a227335c51e8afc7631772f0
+          ref: ${{ steps.dependencies.outputs.signatures }}
           path: product/signatures
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/unicorn
-          ref: 22d444034f65cca412c3f40217df17c40caefe5b
+          ref: ${{ steps.dependencies.outputs.unicorn }}
           path: product/third_party/unicorn
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.1
@@ -104,7 +130,6 @@ jobs:
           CURRENT_REVISION: ${{ steps.clients.outputs.current }}
         run: |
           set -euo pipefail
-          git fetch --depth=1 --no-tags origin "$CURRENT_REVISION"
           for variant in base current; do
             revision="$BASE_REVISION"
             llvm_revision=a18ac53d7f062522d6667c2f6afc2236764e8c29
