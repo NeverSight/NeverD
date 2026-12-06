@@ -25,7 +25,13 @@ class LowSEHRuntimeMemory;
 /// Source analysis can retain a runtime SP without proving that it names the
 /// original invocation. Such a result cannot authorize memory forwarding or
 /// native reconstruction.
-enum class LowSEHFrameUse { InvocationIdentity, SourceProjection };
+enum class LowSEHFrameUse {
+  InvocationIdentity,
+  /// Machine analysis may follow a closed, checked jump table, but still
+  /// requires the frame identity of the original invocation.
+  AnalysisIdentity,
+  SourceProjection
+};
 
 /// Fresh structural proof for one Windows handler/continuation and the exact
 /// LowFunc supplied to the query. Index vectors refer to that snapshot only.

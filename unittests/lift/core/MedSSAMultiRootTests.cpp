@@ -1128,30 +1128,34 @@ TEST(MedSEHEstablisherFrame, SourceSwitchRequiresEveryResolvedTarget) {
   Table.Targets = {Img.Entry + 0x30};
   Low.JumpTables = {Table};
   Low.UnsafeIndirectBranchAddresses.erase(Table.InsnAddr);
-  for (unsigned Mutation = 0; Mutation != 6; ++Mutation) {
-    SCOPED_TRACE(Mutation);
-    auto Changed = Low;
-    if (Mutation == 1)
-      Changed.JumpTables.clear();
-    if (Mutation == 2)
-      Changed.JumpTables.front().Targets.push_back(Img.Entry + 0x20);
-    if (Mutation == 3)
-      Changed.JumpTables.front().MutatedUnsafe = true;
-    if (Mutation == 4)
-      Changed.UnsafeIndirectBranchAddresses.insert(Table.InsnAddr);
-    if (Mutation == 5)
-      Changed.JumpTables.push_back(Table);
-    size_t Work = limits::kMaxSEHEstablisherFrameWork;
-    auto Proof = proveLowSEHEstablisherFrame(
-        Changed, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work, {},
-        false, LowSEHFrameUse::SourceProjection);
-    const bool Proved = bool(Proof);
-    std::string Failure = Proved ? "" : llvm::toString(Proof.takeError());
-    EXPECT_EQ(Proved, Mutation == 0) << Failure;
-    if (Proved) {
-      EXPECT_FALSE(Proof->DynamicSP);
-      EXPECT_FALSE(Proof->HasIndependentEntries);
-      EXPECT_EQ(Proof->FrameBytes, 136u);
+  for (LowSEHFrameUse Use :
+       {LowSEHFrameUse::SourceProjection, LowSEHFrameUse::AnalysisIdentity}) {
+    SCOPED_TRACE(static_cast<int>(Use));
+    for (unsigned Mutation = 0; Mutation != 6; ++Mutation) {
+      SCOPED_TRACE(Mutation);
+      auto Changed = Low;
+      if (Mutation == 1)
+        Changed.JumpTables.clear();
+      if (Mutation == 2)
+        Changed.JumpTables.front().Targets.push_back(Img.Entry + 0x20);
+      if (Mutation == 3)
+        Changed.JumpTables.front().MutatedUnsafe = true;
+      if (Mutation == 4)
+        Changed.UnsafeIndirectBranchAddresses.insert(Table.InsnAddr);
+      if (Mutation == 5)
+        Changed.JumpTables.push_back(Table);
+      size_t Work = limits::kMaxSEHEstablisherFrameWork;
+      auto Proof = proveLowSEHEstablisherFrame(Changed, Img.Entry + 0x20,
+                                               getTargetRegInfo(Arch::X64),
+                                               false, Work, {}, false, Use);
+      const bool Proved = bool(Proof);
+      std::string Failure = Proved ? "" : llvm::toString(Proof.takeError());
+      EXPECT_EQ(Proved, Mutation == 0) << Failure;
+      if (Proved) {
+        EXPECT_FALSE(Proof->DynamicSP);
+        EXPECT_FALSE(Proof->HasIndependentEntries);
+        EXPECT_EQ(Proof->FrameBytes, 136u);
+      }
     }
   }
 }
@@ -1194,6 +1198,13 @@ TEST(MedSEHEstablisherFrame, SourceRequiresExplicitIndependentEntry) {
     EXPECT_EQ(Proved, Published) << Failure;
     if (Proved)
       EXPECT_TRUE(Proof->HasIndependentEntries);
+    Work = limits::kMaxSEHEstablisherFrameWork;
+    auto Analysis = proveLowSEHEstablisherFrame(
+        Low, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work, {},
+        false, LowSEHFrameUse::AnalysisIdentity);
+    EXPECT_FALSE(bool(Analysis));
+    if (!Analysis)
+      llvm::consumeError(Analysis.takeError());
   }
 }
 
@@ -2136,17 +2147,42 @@ TEST(MedSEHEstablisherFrame, RebuildingTheGraphRetiresTheOldX87Context) {
   EXPECT_EQ(Low.JumpTables.front().Targets,
             (std::vector<va_t>{Img.Entry + 0x40, Img.Entry + 0x60}));
   ASSERT_EQ(Low.FunctionTemporaries.size(), 1u);
-  size_t Work = limits::kMaxSEHEstablisherFrameWork;
-  auto Proof = proveLowSEHEstablisherFrame(
-      Low, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work, {},
-      false, LowSEHFrameUse::SourceProjection);
-  ASSERT_TRUE(bool(Proof)) << llvm::toString(Proof.takeError());
-  LowToMedConverter Converter;
-  Converter.setBinaryImage(&Img);
-  Converter.setSEHSourceProjectionEnabled(true);
-  MedFunc Med;
-  ASSERT_NO_THROW(Med = Converter.convert(Low, Arch::X64, BinaryFormat::COFF));
-  EXPECT_TRUE(verifyMedFunc(Med, "seh-x87-rebuilt-context"));
+  EXPECT_EQ(frameProofError(Low, Img.Entry + 0x20),
+            "incomplete decoded frame CFG");
+  for (LowSEHFrameUse Use :
+       {LowSEHFrameUse::SourceProjection, LowSEHFrameUse::AnalysisIdentity}) {
+    SCOPED_TRACE(static_cast<int>(Use));
+    size_t Work = limits::kMaxSEHEstablisherFrameWork;
+    auto Proof = proveLowSEHEstablisherFrame(Low, Img.Entry + 0x20,
+                                             getTargetRegInfo(Arch::X64), false,
+                                             Work, {}, false, Use);
+    ASSERT_TRUE(bool(Proof)) << llvm::toString(Proof.takeError());
+    EXPECT_FALSE(Proof->DynamicSP);
+    EXPECT_FALSE(Proof->HasIndependentEntries);
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Img);
+    Converter.setSEHFrameUse(Use);
+    MedFunc Med;
+    ASSERT_NO_THROW(Med =
+                        Converter.convert(Low, Arch::X64, BinaryFormat::COFF));
+    EXPECT_FALSE(Med.HasUnresolvedSEHFrame);
+    EXPECT_TRUE(verifyMedFunc(Med, "seh-x87-rebuilt-context"));
+  }
+  for (bool ReadOnlyLift : {false, true}) {
+    SCOPED_TRACE(ReadOnlyLift);
+    PipelineOptions Options;
+    Options.MedAnalysisOnly = !ReadOnlyLift;
+    Options.LiftMode = ReadOnlyLift;
+    Options.EmitLiftedLLVM = false;
+    Options.OnlyFunctionEntries.insert(Img.Entry);
+    llvm::LLVMContext Context;
+    auto Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    EXPECT_FALSE(Result.MedFuncs.front().HasUnresolvedSEHFrame);
+    EXPECT_TRUE(
+        verifyMedFunc(Result.MedFuncs.front(), "seh-x87-machine-analysis"));
+  }
 }
 
 TEST(MedSEHEstablisherFrame, TheHandlerBeginsTheX87ContextBeforeUsingIt) {

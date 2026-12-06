@@ -66,6 +66,21 @@ boundary also owns this cleanup for AArch64 pointer-authentication prefixes.
 independently entered SEH handler; the frame proof still rejects non-context
 uses and handlers that use an unbound handle.
 
+## Closed-dispatch machine analysis
+
+`MedAnalysisOnly` and read-only native lifts (`EmitLiftedLLVM=false`, without
+source projection or patching) request `LowSEHFrameUse::AnalysisIdentity`.
+Read-only lifts keep their existing inventory and ABI preparation. The frame proof
+may follow one checked jump table whose complete target set matches the CFG;
+missing, duplicate, unsafe or inconsistent tables still refuse. The proof
+retains invocation identity and does not seed independent entries or adopt
+source-only unknown stack-pointer relationships. Native reconstruction keeps
+`InvocationIdentity`, and source display keeps `SourceProjection`.
+`RebuildingTheGraphRetiresTheOldX87Context` also exercises the machine MedIR
+pipeline; the switch mutations and independent-entry tests cover refusal.
+`SafetyCAPI.CheckedSEHSwitchUsesMachineAnalysisFrameProof` exercises the scan
+entry point without requesting native output.
+
 ## Open
 
 - In the original vs2019 PE32 `xcpt4`, the `FWAIT` at `0x401679` can
