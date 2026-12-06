@@ -43,6 +43,46 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("copy_page", ABI::CopyPage)
       .Case("copy_highpage", ABI::CopyHighPage)
       .Case("copy_user_highpage", ABI::CopyUserHighPage)
+      .Cases({"fpsimd_save_state", "fpsimd_load_state"}, ABI::FPSIMDContext)
+      .Case("cpu_switch_to", ABI::TaskContextSwitch)
+      .Case("__cpu_suspend_enter", ABI::SuspendEnter)
+      .Cases({"cpu_do_suspend", "cpu_do_resume"}, ABI::SuspendRegisters)
+      .Case("ret_from_fork", ABI::ForkContinuation)
+      .Case("__efi_rt_asm_wrapper", ABI::EFIRuntimeWrapper)
+      .Case("__guest_enter", ABI::KVMGuestEntry)
+      .Cases({"__secondary_switched",
+              "kretprobe_trampoline",
+              "ret_to_user",
+              "finish_ret_to_user",
+              "__guest_exit",
+              "__guest_exit_panic",
+              "el0_sync",
+              "el0_irq",
+              "el0_error",
+              "el0_sync_compat",
+              "el0_irq_compat",
+              "el0_error_compat",
+              "el0_irq_naked",
+              "el0_error_naked",
+              "el0_sync_invalid",
+              "el0_irq_invalid",
+              "el0_fiq_invalid",
+              "el0_error_invalid",
+              "el0_fiq_invalid_compat",
+              "el1_sync",
+              "el1_irq",
+              "el1_error",
+              "el1_sync_invalid",
+              "el1_irq_invalid",
+              "el1_fiq_invalid",
+              "el1_error_invalid"},
+             ABI::MachineContinuation)
+      .Cases(
+          {"__cpu_suspend_exit", "rcu_irq_enter_irqson", "rcu_irq_exit_irqson"},
+          ABI::VoidFunction)
+      .Case("arm64_notify_segfault", ABI::NotifySegfault)
+      .Case("uao_thread_switch", ABI::UserAccessOverride)
+      .Case("spectre_v4_enable_mitigation", ABI::EnableSpectreV4)
       .Case("check_and_switch_context", ABI::SwitchMemoryContext)
       .Case("__apply_alternatives", ABI::ApplyAlternatives)
       .Cases({"__clean_dcache_area_poc", "__clean_dcache_area_pop",
@@ -174,8 +214,32 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 'd':
           break;
         case 'c':
-          if (!matches("crc32_") && !matches("copy_") &&
+          if (!matches("crc32_") && !matches("copy_") && !matches("cpu_") &&
               !matches("clear_page") && !matches("check_and_switch_context"))
+            continue;
+          break;
+        case 'a':
+          if (!matches("arm64_notify_"))
+            continue;
+          break;
+        case 'f':
+          if (!matches("fpsimd_") && !matches("finish_ret_to_"))
+            continue;
+          break;
+        case 'r':
+          if (!matches("ret_") && !matches("rcu_irq_"))
+            continue;
+          break;
+        case 'e':
+          if (!matches("el0_") && !matches("el1_"))
+            continue;
+          break;
+        case 'k':
+          if (!matches("kretprobe_trampoline"))
+            continue;
+          break;
+        case 'u':
+          if (!matches("uao_thread_"))
             continue;
           break;
         case 'i':
@@ -183,7 +247,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 's':
-          if (!matches("sync_icache_aliases"))
+          if (!matches("sync_icache_aliases") && !matches("spectre_v4_"))
             continue;
           break;
         case 'l':

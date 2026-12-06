@@ -303,6 +303,42 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.Parameters = {{"region", NdType::makePtr()},
                        {"is_module", NdType::makeInt(1, false)},
                        {"feature_mask", NdType::makePtr(Word)}};
+  } else if (ABI == AArch64LinuxRoutineABI::TaskContextSwitch) {
+    const auto Task = NdType::makePtr(NdType::makeNamedRecord("task_struct"));
+    Hint.ReturnType = Task;
+    Hint.Parameters = {{"prev", Task}, {"next", Task}};
+  } else if (ABI == AArch64LinuxRoutineABI::SuspendEnter) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {{"state", NdType::makePtr(NdType::makeNamedRecord(
+                                     "sleep_stack_data"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::NotifySegfault) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"addr", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMGuestEntry) {
+    Hint.ReturnType = Word;
+    Hint.Parameters = {
+        {"vcpu", NdType::makePtr(NdType::makeNamedRecord("kvm_vcpu"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::EFIRuntimeWrapper) {
+    // Its physical entry takes the EFI argument registers, including the
+    // variadic suffix. Keep ordinary variadic call analysis for that suffix.
+    return std::nullopt;
+  } else if (ABI == AArch64LinuxRoutineABI::ForkContinuation ||
+             ABI == AArch64LinuxRoutineABI::MachineContinuation ||
+             ABI == AArch64LinuxRoutineABI::VoidFunction) {
+    Hint.ReturnType = NdType::makeVoid();
+  } else if (ABI == AArch64LinuxRoutineABI::FPSIMDContext ||
+             ABI == AArch64LinuxRoutineABI::SuspendRegisters ||
+             ABI == AArch64LinuxRoutineABI::UserAccessOverride ||
+             ABI == AArch64LinuxRoutineABI::EnableSpectreV4) {
+    Hint.ReturnType = NdType::makeVoid();
+    const char *Record =
+        ABI == AArch64LinuxRoutineABI::FPSIMDContext      ? "user_fpsimd_state"
+        : ABI == AArch64LinuxRoutineABI::SuspendRegisters ? "cpu_suspend_ctx"
+        : ABI == AArch64LinuxRoutineABI::UserAccessOverride
+            ? "task_struct"
+            : "arm64_cpu_capabilities";
+    Hint.Parameters = {
+        {"state", NdType::makePtr(NdType::makeNamedRecord(Record))}};
   } else if (ABI == AArch64LinuxRoutineABI::CopyToUserPage) {
     Hint.ReturnType = NdType::makeVoid();
     const auto ByteAddress = NdType::makePtr(NdType::makeVoid());

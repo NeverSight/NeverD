@@ -22,6 +22,7 @@ struct BinaryImage;
 struct LowFunc;
 struct MedBlock;
 struct MedFunc;
+enum class AArch64LinuxRoutineABI;
 
 inline constexpr uint32_t kAArch64ContextReturnLR = 0xd65f03c0;
 
@@ -36,6 +37,13 @@ std::shared_ptr<const std::string>
 recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
                                 std::optional<va_t> PredicateClearReturn = {},
                                 std::optional<va_t> IsolatedUpperClears = {});
+
+/// Recover a physical AArch64 context which saves or restores the incoming
+/// stack and callee-saved registers, or restores the reserved platform
+/// register.
+std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
+    const LowFunc &Low, const BinaryImage &Image,
+    std::optional<AArch64LinuxRoutineABI> EntryABI);
 
 inline constexpr char AArch64SVEContextRestoreAttribute[] =
     "neverd.aarch64.sve-context-restore";
