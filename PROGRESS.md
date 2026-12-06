@@ -1,5 +1,12 @@
 # NeverD Daily Progress
 
+## Current snapshot — 2026-12-06T01:03:10Z
+
+- Static sample: [ab30659c…e4cc2e91](https://github.com/NeverSight/NeverD/compare/ab30659c...e4cc2e91), 103 commits ahead; the API changed-file response is bounded. Reviewed the bounded FAST reader's function catalog and immutable fixup indexes, the read paths for linked Mach-O, PE and ELF, and refusal of relocatable input for this read helper. The two index optimizations shared no new source bug demonstrated by this review. No product code was changed; this is not a full-repository audit.
+- Indexed since 2026-12-05T00:58:04Z: 56 open issues and three open dev-targeting product PRs (#2967, #2941 and draft #2934), with no requested individual reviewers in the sampled open-PR response. No indexed issue openings or closures. Excluding the previous progress-only PR #2946, the index lists 21 PR openings, 22 merges and one unmerged closure (#2960); these counts include non-progress documentation PRs and miss direct integrations.
+- No exact-dev check runs were listed at sampling. The existing [Windows integrated job](https://github.com/NeverSight/NeverD/actions/runs/47572987442/job/145839845808) at 161ce727 compiled the affected loader object and executed the ARM64 alternatives regression; this is not an exact-head run for [#2967](https://github.com/NeverSight/NeverD/pull/2967). The [current #2941 product run](https://github.com/NeverSight/NeverD/actions/runs/47581925609) was still building on three hosts at the sampled read. The three PE32 XCPT4 failures remain outstanding in the available prior artifacts. This separate static review did not build, run tests, benchmark, or dispatch CI.
+- Suggested priorities: (1) Qualify #2967's exact head on native MSVC against the actual loader target and ARM64 alternatives case. (2) Reproduce the remaining PE32 XCPT4 cases on matching fixtures without weakening closure or scalar-filter assertions. (3) Compare FAST pages on matched PE, Mach-O and ELF inputs and confirm both output parity and wall time before claiming an end-to-end speedup.
+
 ## Current snapshot — 2026-12-05T00:58:04Z
 
 - Static sample: [2736d0fe…ab30659c](https://github.com/NeverSight/NeverD/compare/2736d0fe...ab30659c45dc92d933ca9eca530147d377a4f046), 116 commits ahead; the changed-path listing hit its 300-path cap. Read [#2945](https://github.com/NeverSight/NeverD/pull/2945)'s RISC-V lifter, machine-counter callback and mask handling, and PPC64 ELFv1 TOC matching and paired-byte-order tests. Also sampled the explicitly gated i386 fast-output records and [#2941](https://github.com/NeverSight/NeverD/pull/2941)'s equal-size, different-offset write-permission test. No new product bug was confirmed or changed in this static pass. Other changed paths were not audited.
@@ -3042,3 +3049,7 @@ Reviewed the fast register lookup and value-hash changes, the PPC32 regressions,
 ## 2026-12-05 — static review
 
 - 2026-12-05T00:58:04Z: Added the bounded source and existing-CI snapshot above. No product code change or local execution.
+
+## 2026-12-06
+
+See the 2026-12-06T01:03:10Z static review and existing CI snapshot above. No product code change or local execution in this review.
