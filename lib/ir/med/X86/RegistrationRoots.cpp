@@ -184,10 +184,27 @@ std::optional<bool> RegistrationRoots::sehEntry(const MedBlock &Block) const {
 bool RegistrationRoots::isCxxHandler(const MedBlock &Block) const {
   return HasCxxFrame && Block.StartAddr != Low.Entry &&
          !Low.OrdinaryModuleAnalysisRoots.count(Block.StartAddr) &&
-         llvm::any_of(Block.ExceptionalPreds, [](const ExceptionalEdge &Edge) {
-           return Edge.Kind == ExceptionalEdgeKind::CxxCatch ||
-                  Edge.Kind == ExceptionalEdgeKind::CxxCleanup;
-         });
+         (llvm::any_of(Block.ExceptionalPreds,
+                       [](const ExceptionalEdge &Edge) {
+                         return Edge.Kind == ExceptionalEdgeKind::CxxCatch ||
+                                Edge.Kind == ExceptionalEdgeKind::CxxCleanup;
+                       }) ||
+          isCxxCatchEntry(Block));
+}
+
+bool RegistrationRoots::isCxxCatchEntry(const MedBlock &Block) const {
+  if (!Low.AnalysisOnly || !Direct || !Block.Preds.empty() ||
+      Low.Entry != Low.ExceptionMetadata->CodeRange.Begin)
+    return false;
+  const auto &EH = *Low.ExceptionMetadata;
+  if (!EH.ownsCode(Block.StartAddr) ||
+      EH.Cxx->TryBlocks.size() > limits::kMaxRegistrationEHRecords)
+    return false;
+  for (const auto &Try : EH.Cxx->TryBlocks)
+    for (const auto &Catch : Try.Handlers)
+      if (Catch.HandlerVA == Block.StartAddr)
+        return true;
+  return false;
 }
 
 std::optional<std::pair<va_t, int32_t>>

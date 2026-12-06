@@ -23384,6 +23384,12 @@ becomes the `__except` expression.
 `HighCPointerAddresses.AHomeOnlyAFinallyClauseReadsStays` prints xcpt4's
 AArch64 /O2 `sub_140001350` with `var_m18 = arg0;`, the home whose copy its
 outer `__finally` clause passes to longjmp.
+`HighCPointerAddresses.AnX86CatchBlockReadsItsParentsFrame` prints MSVC's
+x86 /O0 `cxx_eh_probe` `sub_4011B0`, whose catch blocks the decompile view
+reaches by no exceptional edge: the first catch reads the thrown pointer from
+`var_m28` and stores the try level to `var_m8`, no read of EBP is an incoming
+register with no definition, and no argument push of a catch is a store to
+`var_m4`.
 `HighCPointerAddresses.APlatformRegisterAddressesNoFrameSlot` reads
 `[x18 + 8]` in a function with a frame through `__getReg(18)`, with no
 `var_8`. `ARMSEHCallbackFrame.*` prints the handler

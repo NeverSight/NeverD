@@ -39005,6 +39005,37 @@ TEST(HighCPointerAddresses, AHomeOnlyAFinallyClauseReadsStays) {
   EXPECT_NE(F.find("var_m18 = arg0;"), std::string::npos) << F;
 }
 
+TEST(HighCPointerAddresses, AnX86CatchBlockReadsItsParentsFrame) {
+  // MSVC's x86 /O0 `cxx_eh_probe` keeps its catch blocks in the function's
+  // own code; the runtime enters each with the function's EBP on a stack of
+  // its own.  The analysis view links no exceptional edge to them, so their
+  // EBP printed as an incoming register with no definition, and their
+  // argument pushes as stores to the function's slots
+  // (`stack_storage.var_m4 = 0xB;`).  Read from the FuncInfo, each catch
+  // entry reads the function's slots through EBP: the thrown pointer at
+  // [ebp-0x24], the try level at [ebp-4].
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
+                          "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
+  if (Unit.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  const size_t Start = Unit.find("/* neverd.entry: 0x4011B0 */");
+  ASSERT_NE(Start, std::string::npos);
+  const std::string F =
+      Unit.substr(Start, Unit.find("/* neverd.entry:", Start + 1) - Start);
+  const size_t Catch = F.find("L_401248:");
+  ASSERT_NE(Catch, std::string::npos) << F;
+  const std::string Body = F.substr(Catch);
+  EXPECT_EQ(F.find("incoming register has no definition"), std::string::npos)
+      << F;
+  EXPECT_NE(Body.find("(uint32_t)(stack_storage.var_m28)"), std::string::npos)
+      << F;
+  EXPECT_NE(Body.find("*(uint8_t *)&stack_storage.var_m8 = 5;"),
+            std::string::npos)
+      << F;
+  EXPECT_EQ(Body.find("stack_storage.var_m4 = "), std::string::npos) << F;
+}
+
 TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {
   // clang-cl's AArch64 filter is `mov w0, wzr; b count`, which hands back
   // EXCEPTION_CONTINUE_SEARCH through a tail-called body that never writes

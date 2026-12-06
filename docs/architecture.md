@@ -23013,6 +23013,20 @@ gives each PHI of the stack or frame pointer that every way in agrees on that on
 distance from the entry stack pointer: these joins chain through a whole function,
 and no bounded proof of where the frame is follows them.
 
+An x86 `__CxxFrameHandler3` frame has no display facts, and the decompile view
+links no exceptional edge to its catch blocks, which lie in the function's own
+code. Where the frame is direct (its node at [ebp-0xC], its try level at
+[ebp-4]), a block nothing branches to that starts at one of its FuncInfo's catch
+handlers is a runtime entry all the same (`RegistrationRoots::isCxxCatchEntry`),
+as an exact EH3/EH4 table entry is (`sehEntry`): the runtime enters it through
+`_CallSettingFrame` with the function's EBP on a stack of its own, so its EBP is
+the frame the function's slots hang from (entry ESP - 4,
+`lowerX86RegistrationRoot`) and its stack pointer has no distance from the
+function's. `cxx_eh_probe`'s catch blocks read the thrown pointer and the try
+level that way; before, each read of EBP printed as an incoming register with
+no definition, and each argument push as a store to one of the function's
+slots.
+
 Within this display-frame pass, a finally body with one block uses its extent
 directly; multiple block extents form a sorted, merged union for call-target
 lookup. Half-open endpoints, gaps and overlapping
