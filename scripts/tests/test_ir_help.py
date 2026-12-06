@@ -253,6 +253,22 @@ class Validator(unittest.TestCase):
         common["topic_order"].append("int_add")
         self.assertTrue(any("must not share its name" in line for line in self.errors_of(common=common)))
 
+    def test_a_non_object_operation_entry_is_reported(self):
+        ops = self.broken_ops()
+        for value in (None, [], "not an object"):
+            with self.subTest(value=value):
+                ops["entries"]["INT_ADD"] = value
+                self.assertTrue(any("ops.json INT_ADD: an operation entry must be an object" in line
+                                    for line in self.errors_of(ops=ops)))
+
+    def test_a_non_object_topic_is_reported(self):
+        common = self.broken_common()
+        for value in (None, [], "not an object"):
+            with self.subTest(value=value):
+                common["topics"]["lowir"] = value
+                self.assertTrue(any("common.json topics.lowir: a topic must be an object" in line
+                                    for line in self.errors_of(common=common)))
+
     def test_a_required_label_is_required(self):
         common = self.broken_common()
         del common["labels"]["instance"]
