@@ -457,13 +457,7 @@ llvm::Error validateControl(const LowBlock &Block,
     if (IsBranch || IsConditional || IsCall || IsReturn || IsIndirect ||
         !IsTerminator || (IsNoReturn && IsResumable))
       return invalid("opaque terminator has inconsistent control flags");
-    if (IsNoReturn &&
-        (Ops.size() != 1 || Ops.front().Opcode != NdOp::INTRINSIC ||
-         Ops.front().NumInputs != 2 || !Ops.front().Inputs[0].isConst() ||
-         Ops.front().Inputs[0].Offset != unsigned(Intrinsic::Brk) ||
-         !Ops.front().Inputs[1].isConst() ||
-         Ops.front().Inputs[1].Offset > UINT16_MAX ||
-         Ops.front().Output.Size != 0))
+    if (IsNoReturn && !isNoReturnBreakpoint(Ops))
       return invalid("no-return terminator requires an AArch64 BRK");
     break;
   default:

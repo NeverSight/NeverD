@@ -5,6 +5,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/low/DirectTailCall.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/MachO/DarwinImportVeneer.h"
 #include "neverd/loader/MachO/RuntimeFunctionAddress.h"
@@ -296,6 +297,9 @@ bool immutableNativeFrameMachineMatches(
           return false;
         Control = LowInstructionControl::Terminator;
         Flags = LowInstructionControlFlag::Terminator;
+        // The CFG owner's rule for a BRK alone (isNoReturnBreakpoint).
+        if (isNoReturnBreakpoint(Ops))
+          Flags |= LowInstructionControlFlag::NoReturn;
         EndsBlock = true;
         Successors.clear();
       }

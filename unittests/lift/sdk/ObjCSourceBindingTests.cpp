@@ -1054,7 +1054,13 @@ TEST(ImmutableNativeCalls, FrameMachineReplaysDirectTailWrapper) {
 TEST(ImmutableNativeCalls, FrameMachinePreservesDecoderTerminatorBoundaries) {
   using namespace immutable_native_call_test;
   for (const uint32_t Trap : {0xd4200020U, 0xd4400020U}) {
-    for (unsigned Mutation = 0; Mutation != 9; ++Mutation) {
+    // A BRK alone ends its path (isNoReturnBreakpoint); an HLT stays an
+    // opaque terminator.
+    const LowInstructionControlFlag Flags =
+        Trap == 0xd4200020U ? LowInstructionControlFlag::Terminator |
+                                  LowInstructionControlFlag::NoReturn
+                            : LowInstructionControlFlag::Terminator;
+    for (unsigned Mutation = 0; Mutation != 10; ++Mutation) {
       SCOPED_TRACE(Trap);
       SCOPED_TRACE(Mutation);
       Fixture F;
@@ -1078,7 +1084,7 @@ TEST(ImmutableNativeCalls, FrameMachinePreservesDecoderTerminatorBoundaries) {
           [](const LowBlock &B) { return B.StartAddr == Entry + 12; });
       auto &Boundary = Block.InstructionBoundaries.back();
       ASSERT_EQ(Boundary.Control, LowInstructionControl::Terminator);
-      ASSERT_EQ(Boundary.ControlFlags, LowInstructionControlFlag::Terminator);
+      ASSERT_EQ(Boundary.ControlFlags, Flags);
       ASSERT_EQ(Boundary.OpCount, 1U);
       ASSERT_TRUE(Block.Succs.empty());
       if (Mutation == 0)
@@ -1099,6 +1105,11 @@ TEST(ImmutableNativeCalls, FrameMachinePreservesDecoderTerminatorBoundaries) {
         Block.Ops.front().Opcode = NdOp::NOP;
       if (Mutation == 8)
         Block.ExceptionalSuccs.push_back({});
+      if (Mutation == 9) // The other trap's flags.
+        Boundary.ControlFlags = Trap == 0xd4200020U
+                                    ? LowInstructionControlFlag::Terminator
+                                    : LowInstructionControlFlag::Terminator |
+                                          LowInstructionControlFlag::NoReturn;
       Budget = 4096;
       EXPECT_FALSE(immutableNativeFrameMachineMatches(
           F.Image, Low, Budget, ImmutableNativeFrameTerminators::MatchDecoder));

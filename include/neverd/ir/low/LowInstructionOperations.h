@@ -54,6 +54,22 @@ checkedInstructionOperations(const LowBlock &Block,
   return Ops;
 }
 
+/// Whether \p Ops, the operations of one instruction, are an AArch64 BRK
+/// alone. Such an opaque terminator that no handler resumes after ends its
+/// path: the CFG builder flags its boundary NoReturn, the boundary validator
+/// admits that flag on nothing else, and a replay of the decoder derives it
+/// the same way.
+inline bool isNoReturnBreakpoint(llvm::ArrayRef<LowOp> Ops) {
+  if (Ops.size() != 1)
+    return false;
+  const LowOp &Op = Ops.front();
+  return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+         Op.Inputs[0].isConst() &&
+         Op.Inputs[0].Offset == unsigned(Intrinsic::Brk) &&
+         Op.Inputs[1].isConst() && Op.Inputs[1].Offset <= UINT16_MAX &&
+         Op.Output.Size == 0;
+}
+
 /// A tail-call stub at another function's entry owns no original bytes.
 inline bool isSyntheticTailCall(const LowBlock &Block,
                                 const LowInstructionBoundary &Instruction) {

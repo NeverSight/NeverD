@@ -24,6 +24,7 @@
 #include "neverd/ir/low/DirectTailCall.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GoInlinedRoutine.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -260,13 +261,8 @@ CFGBuilder::makeInstructionBoundary(const InsnRecord &Rec,
     Boundary.Control = LowInstructionControl::Terminator;
     Boundary.ControlFlags = LowInstructionControlFlag::Terminator;
     AddFlag(Rec.IsResumableTerminator, LowInstructionControlFlag::Resumable);
-    if (!Rec.IsResumableTerminator && Rec.Ops.size() == 1) {
-      const LowOp &Op = Rec.Ops.front();
-      AddFlag(Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
-                  Op.Inputs[0].isConst() &&
-                  Op.Inputs[0].Offset == unsigned(Intrinsic::Brk),
-              LowInstructionControlFlag::NoReturn);
-    }
+    AddFlag(!Rec.IsResumableTerminator && isNoReturnBreakpoint(Rec.Ops),
+            LowInstructionControlFlag::NoReturn);
     return Boundary;
   }
 
