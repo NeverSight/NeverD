@@ -25,6 +25,7 @@
 #include "neverd/types/LocalTypes.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
 
@@ -283,6 +284,12 @@ SpelledNames spelledNames(const TypeLibrary &Library, Language Lang);
 /// The names of the types \p Type mentions: its members', target's and
 /// parameters' types, through pointers, arrays and records in place.
 std::vector<std::string> mentionedTypeNames(const LocalType &Type);
+
+/// Whether \p Accept holds for every name mentionedTypeNames would list for
+/// \p Type, visited without copying, sorting or merging the names. A name
+/// may come again, and the visit stops at the first refusal.
+bool allMentionedTypeNames(const LocalType &Type,
+                           llvm::function_ref<bool(llvm::StringRef)> Accept);
 
 /// The names of the types \p Type holds by value, whose layouts its own
 /// depends on: through arrays and records in place, not pointers.

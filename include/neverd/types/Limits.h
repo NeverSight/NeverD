@@ -36,6 +36,10 @@ inline constexpr size_t kTypeFitMaxShifts = 4096;
 // lib/types/CTypeParser.cpp
 inline constexpr int kCTypeParserExpandDepthLimit = 16;
 inline constexpr int kCTypeParserPassingDepthLimit = 16;
+/// Source bytes per token the lexer reserves for before reading. The built-in
+/// system headers average about eight; reserving a little more keeps their
+/// token stream from being copied as it grows. Only a capacity hint.
+inline constexpr size_t kCTypeParserSourceBytesPerToken = 6;
 
 // lib/types/TypeImport.cpp
 /// Nesting of inline type expressions. Named recursion uses a worklist.

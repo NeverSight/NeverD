@@ -468,19 +468,22 @@ void recordValueDependencies(const RecordDef &Record,
       valueDependencies(*Field.Type, Names);
 }
 
-void recordMentions(const RecordDef &Record, std::vector<std::string> &Names) {
+bool recordMentions(const RecordDef &Record,
+                    llvm::function_ref<bool(llvm::StringRef)> Visit) {
   for (const Member &Field : Record.Members)
-    if (Field.Type)
-      mentionedTypes(*Field.Type, Names);
+    if (Field.Type && !forEachMentionedType(*Field.Type, Visit))
+      return false;
+  return true;
 }
 
-void functionMentions(const FunctionDef &Function,
-                      std::vector<std::string> &Names) {
-  if (Function.Return)
-    mentionedTypes(*Function.Return, Names);
+bool functionMentions(const FunctionDef &Function,
+                      llvm::function_ref<bool(llvm::StringRef)> Visit) {
+  if (Function.Return && !forEachMentionedType(*Function.Return, Visit))
+    return false;
   for (const Parameter &Param : Function.Params)
-    if (Param.Type)
-      mentionedTypes(*Param.Type, Names);
+    if (Param.Type && !forEachMentionedType(*Param.Type, Visit))
+      return false;
+  return true;
 }
 
 } // namespace
@@ -542,36 +545,42 @@ void valueDependencies(const LocalType &Type, std::vector<std::string> &Names) {
     valueDependencies(*Type.Target, Names);
 }
 
-void mentionedTypes(const TypeExpr &Type, std::vector<std::string> &Names) {
+bool forEachMentionedType(const TypeExpr &Type,
+                          llvm::function_ref<bool(llvm::StringRef)> Visit) {
   switch (Type.Kind) {
   case TypeExprKind::Named:
-    Names.push_back(Type.Name);
-    return;
+    return Visit(Type.Name);
   case TypeExprKind::Pointer:
   case TypeExprKind::Array:
-    if (Type.Element)
-      mentionedTypes(*Type.Element, Names);
-    return;
+    return !Type.Element || forEachMentionedType(*Type.Element, Visit);
   case TypeExprKind::Record:
-    if (Type.Record)
-      recordMentions(*Type.Record, Names);
-    return;
+    return !Type.Record || recordMentions(*Type.Record, Visit);
   case TypeExprKind::Function:
-    if (Type.Function)
-      functionMentions(*Type.Function, Names);
-    return;
+    return !Type.Function || functionMentions(*Type.Function, Visit);
   default:
-    return;
+    return true;
   }
 }
 
+bool forEachMentionedType(const LocalType &Type,
+                          llvm::function_ref<bool(llvm::StringRef)> Visit) {
+  return (!Type.Record || recordMentions(*Type.Record, Visit)) &&
+         (!Type.Target || forEachMentionedType(*Type.Target, Visit)) &&
+         (!Type.Function || functionMentions(*Type.Function, Visit));
+}
+
+void mentionedTypes(const TypeExpr &Type, std::vector<std::string> &Names) {
+  forEachMentionedType(Type, [&](llvm::StringRef Name) {
+    Names.push_back(Name.str());
+    return true;
+  });
+}
+
 void mentionedTypes(const LocalType &Type, std::vector<std::string> &Names) {
-  if (Type.Record)
-    recordMentions(*Type.Record, Names);
-  if (Type.Target)
-    mentionedTypes(*Type.Target, Names);
-  if (Type.Function)
-    functionMentions(*Type.Function, Names);
+  forEachMentionedType(Type, [&](llvm::StringRef Name) {
+    Names.push_back(Name.str());
+    return true;
+  });
 }
 
 std::vector<const LocalType *>
@@ -1015,6 +1024,11 @@ std::vector<std::string> mentionedTypeNames(const LocalType &Type) {
   llvm::sort(Names);
   Names.erase(std::unique(Names.begin(), Names.end()), Names.end());
   return Names;
+}
+
+bool allMentionedTypeNames(const LocalType &Type,
+                           llvm::function_ref<bool(llvm::StringRef)> Accept) {
+  return render::forEachMentionedType(Type, Accept);
 }
 
 } // namespace neverd::types
