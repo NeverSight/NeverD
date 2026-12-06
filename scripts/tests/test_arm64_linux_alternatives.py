@@ -13,6 +13,7 @@ import tempfile
 NOP, BTI, RET, DSB = 0xD503201F, 0xD503245F, 0xD65F03C0, 0xD5033F9F
 CVAC, CVAP, ADD = 0xD50B7A20, 0xD50B7C20, 0x8B010000
 TABLE_OFFSET, REPLACEMENT_OFFSET, RECORD_COUNT = 0x340, 0x2C0, 11
+CONTEXT_TABLE_OFFSET = 0x580
 DSB_ISHST, ISB, CVAU, ZVA = 0xD5033A9F, 0xD5033FDF, 0xD50B7B20, 0xD50B7420
 PUSH_LR, POP_LR = 0xA9BF7BFD, 0xA8C17BFD
 BANNER_OFFSET, LAST_HELPER_OFFSET = 0x80, 0x280
@@ -42,6 +43,28 @@ ADDITIONAL_SYMBOLS = (
     ("arm64_notify_segfault", 0x2A8, 16),
 )
 
+CONTEXT_SYMBOLS = (
+    ("ret_to_user", 0x320, 0x34),
+    ("finish_ret_to_user", 0x330, 0),
+    ("work_pending", 0x340, 0),
+    ("work_pending", 0x360, 12),
+    ("tramp_exit_compat", 0x380, 0x40),
+    ("__arm_smccc_smc", 0x3C0, 0x30),
+    ("__arm_smccc_hvc", 0x3F0, 0x30),
+    ("context_end", 0x420, 4),
+    ("exception_restore", 0x430, 0x2C),
+    ("exception_helper", 0x444, 4),
+    ("init_kernel_el", 0x460, 16),
+    ("boot_mode_caller", 0x480, 24),
+    ("cpu_logical_map", 0x4A0, 12),
+    ("cpu_resume", 0x4C0, 24),
+    ("kvm_skip_instr32", 0x4E0, 12),
+    ("smccc_status", 0x500, 56),
+    ("__stack_chk_fail", 0x540, 4),
+    ("guarded_caller", 0x544, 16),
+    ("after_guarded_caller", 0x554, 8),
+)
+
 
 def cbz_w1(site, target):
     return 0x34000001 | ((((target - site) // 4) & 0x7FFFF) << 5)
@@ -56,9 +79,10 @@ def branch(site, target):
 
 
 def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=False,
-               version="5.10.0"):
+               version="5.10.0", contexts=False):
     """Write a flat Image with base-relative kallsyms and linked alt_instr records."""
-    data = bytearray(start + 0x400)
+    table_offset = CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET
+    data = bytearray(start + table_offset + 0xC0)
     if magic:
         struct.pack_into("<I", data, 0x38, 0x644D5241)
     banner = f"Linux version {version} (fixture)\n\0".encode()
@@ -69,7 +93,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
 
     entry, fallback, owner = start, start + 4, start + 0x20
     number, switch, dispatch = start + 0x40, start + 0x60, start + 0x80
-    table, replacement = start + TABLE_OFFSET, start + REPLACEMENT_OFFSET
+    table, replacement = start + table_offset, start + REPLACEMENT_OFFSET
     words(entry, BTI, BTI, CVAC, ADD, DSB, RET)
     words(owner, BTI, branch(owner + 4, fallback), CVAP, ADD, DSB, RET)
     # Identical register and cache effects with a different, value-producing ABI.
@@ -99,6 +123,55 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     words(notify, BTI, add_w0(12), DSB, RET)
     for name, offset in VOID_HELPERS:
         words(start + offset, BTI, ZVA if name == "clear_page" else CVAU, ADD, RET)
+    if contexts:
+        (resume, finish, work, other_work, trampoline, smc, hvc, context_end,
+         restore, helper, init_el, boot_caller, cpu_map, cpu_resume, skip_instr,
+         smccc_status, stack_failure, guarded, after_guarded) = (
+             start + offset for _, offset, _ in CONTEXT_SYMBOLS)
+        eret = 0xD69F03E0
+        # cbnz w1, work; both entries use the same exception frame.
+        words(resume, cbz_w1(resume, work) | 0x01000000, NOP, NOP, NOP)
+        words(finish, eret)
+        words(work, 0x910003E0, 0xAA1303E1, branch(work + 8, target) | 1 << 31,
+              0xF9400393, branch(work + 16, finish))
+        words(other_work, BTI, add_w0(3), RET)
+        displacement = (finish - trampoline) & 0x1FFFFF
+        adr_x29 = 0x1000001D | (displacement & 3) << 29 | (displacement >> 2) << 5
+        # adr x29, finish; ldr x30,[sp]; add sp,sp,#16; eret; dsb nsh; isb.
+        words(trampoline, adr_x29, 0xF94003FE, 0x910043FF, eret, 0xD503379F, ISB)
+        for entry, instruction in ((smc, 0xD4000003), (hvc, 0xD4000002)):
+            # Return x0..x3 through the first stack argument and store the
+            # post-call x6 through the second when the Qualcomm quirk is set.
+            words(entry, BTI, instruction, 0xF94003E4, 0xA9000480, 0xA9010C82,
+                  0xF94007E4, 0xB40000A4, 0xF9400089, 0xF100053F, 0x54000041,
+                  0xF9000486, RET)
+        words(context_end, RET)
+        words(restore, BTI, cbz_w1(restore + 4, restore + 0x20),
+              branch(restore + 8, helper) | 1 << 31, 0xF94003F3, eret)
+        words(helper, RET)
+        words(restore + 0x20, 0xF94003F3, 0x910043FF, eret)
+        # BL's x30 supplies the exception return target, and w0 flows back.
+        words(init_el, BTI, 0xD518403E, 0x5281C220, eret)  # msr elr_el1,x30
+        words(boot_caller, BTI, PUSH_LR, branch(boot_caller + 8, init_el) | 1 << 31,
+              add_w0(1), POP_LR, RET)
+        words(cpu_map, BTI, 0x2A0003E0, RET)
+        # A literal data slot after the indirect tail branch is not code.
+        words(cpu_resume, BTI, branch(cpu_resume + 4, init_el) | 1 << 31,
+              0x58000048, 0xD61F0100, 0xFEDCBA98, 0x76543210)
+        # Android common reads just vCPU state. The other declaration has
+        # a separate instruction-width argument in w1.
+        words(skip_instr, BTI, 0xB900001F if "-android12-" in version else 0xB9000001, RET)
+        # Keep the joined SMC/HVC result in x20 across an ordinary call.
+        words(smccc_status, BTI, PUSH_LR, 0xA9BF4FF4,
+              cbz_w1(smccc_status + 12, smccc_status + 24),
+              0xD4000002, branch(smccc_status + 20, smccc_status + 28),
+              0xD4000003, 0xAA0003F4,
+              branch(smccc_status + 32, cpu_map) | 1 << 31,
+              0xF100029F, 0x1A9F07E0, 0xA8C14FF4, POP_LR, RET)
+        words(stack_failure, branch(stack_failure, stack_failure))
+        words(guarded, BTI, cbz_w1(guarded + 4, guarded + 12), RET,
+              branch(guarded + 12, stack_failure) | 1 << 31)
+        words(after_guarded, BTI, RET)
     words(replacement + 16, DSB_ISHST, RET)
     words(replacement + 24, 0x52800000, ISB, RET)  # mov w0, #0
     words(replacement + 36, add_w0(8), cbz_w1(replacement + 40, replacement + 48),
@@ -114,6 +187,9 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         (early + 8, replacement + 64, 21, 4),
     ]
     assert len(records) == RECORD_COUNT
+    if contexts:
+        words(replacement + 80, 0xF94003F4)  # ldr x20,[sp]
+        records = [(restore + 0x20, replacement + 80, 27, 4)]
     if overlap:
         records.append(records[0])
         records.append((sequence + 8, replacement + 64, 99, 4))
@@ -131,6 +207,9 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
                (crc, "Tcrc32_le"), (software, "Wcrc32_le_base")]
     symbols.extend((start + offset, "T" + name) for name, offset, _ in ADDITIONAL_SYMBOLS)
     symbols.extend((start + offset, "T" + name) for name, offset in VOID_HELPERS)
+    if contexts:
+        symbols = symbols[:2]
+        symbols.extend((start + offset, "t" + name) for name, offset, _ in CONTEXT_SYMBOLS)
     symbols.extend([(table, "R__alt_instructions"),
                     (table + 12 * len(records), "R__alt_instructions_end")])
     symbols.sort(key=lambda item: item[0])
@@ -169,9 +248,10 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     return data
 
 
-def linked_elf(data, start, base, *, merge_table=False):
+def linked_elf(data, start, base, *, merge_table=False, contexts=False):
     """Map the same instructions in ET_EXEC, with linker bounds and ELF symbols."""
-    text_offset, table, table_size = 0x1000, start + TABLE_OFFSET, RECORD_COUNT * 12
+    table = start + (CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
+    text_offset, table_size = 0x1000, (1 if contexts else RECORD_COUNT) * 12
     image = bytearray(text_offset)
     image.extend(data[:table + table_size])
     names, section_names = bytearray(b"\0"), bytearray(b"\0")
@@ -187,6 +267,9 @@ def linked_elf(data, start, base, *, merge_table=False):
     section(".init.rodata" if merge_table else ".altinstructions", 1, 2,
             base + table, text_offset + table, table_size, align=4)
     symbols = bytearray(24)
+    context_names = {name for name, _, _ in CONTEXT_SYMBOLS}
+    context_names.update(("_text", "linux_banner", "__alt_instructions",
+                          "__alt_instructions_end"))
     for name, info, shndx, offset, size in [
         ("_text", 0x10, 1, 0, 0),
         ("linux_banner", 0x11, 1, BANNER_OFFSET, 0),
@@ -200,9 +283,16 @@ def linked_elf(data, start, base, *, merge_table=False):
         ("crc32_le_base", 0x12, 1, start + 0xB0, 16),
         *((name, 0x12, 1, start + offset, size) for name, offset, size in ADDITIONAL_SYMBOLS),
         *((name, 0x12, 1, start + offset, 16) for name, offset in VOID_HELPERS),
+        *((name, 0x12 if name in {"exception_restore", "exception_helper", "boot_mode_caller",
+                                  "cpu_logical_map", "kvm_skip_instr32", "smccc_status",
+                                  "__stack_chk_fail", "guarded_caller", "after_guarded_caller"} else 0x00,
+           1, start + offset, size)
+          for name, offset, size in (CONTEXT_SYMBOLS if contexts else ())),
         ("__alt_instructions", 0x10, 2, table, 0),
         ("__alt_instructions_end", 0x10, 2, table + table_size, 0),
     ]:
+        if contexts and name not in context_names:
+            continue
         symbols.extend(struct.pack("<IBBHQQ", len(names), info, 0, shndx,
                                    base + offset, size))
         names.extend(name.encode() + b"\0")
@@ -389,6 +479,76 @@ def check(neverd, folder, start, base, *, elf=False):
                 assert re.search(r"\breturn\s+[^;]+;", ordinary), ordinary
 
 
+def check_context_registers(neverd, folder, start, base, *, elf=False):
+    path = folder / ("context-vmlinux" if elf else "context-Image")
+    common = [] if elf else ["--loader=binary", "--processor=aarch64",
+                            f"--load-base={base:#x}"]
+    def write_image(version):
+        data = make_image(start, percpu=bool(base), contexts=True, version=version)
+        path.write_bytes(linked_elf(data, start, base, contexts=True) if elf else data)
+
+    write_image("5.10.209-android12-9")
+
+    def source(offset, route):
+        out = folder / "context.c"
+        cmd = [neverd, "decompile", str(path), *common, *route,
+               f"--func={base + start + offset:#x}", "-o", str(out)]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        assert proc.returncode == 0, (cmd, proc.stdout, proc.stderr)
+        return out.read_text()
+
+    for route in ([], ["--llvm"]):
+        continuation = source(0x340, route)
+        for effect in ("naked", "mov x0, sp", "mov x1, x19", "ldr x19, [x28]",
+                       f"bl __neverd_aarch64_code_{base + start + 0x180:x}",
+                       f"b __neverd_aarch64_code_{base + start + 0x330:x}"):
+            assert effect in continuation, continuation
+        assert "__builtin_trap" not in continuation, continuation
+        ordinary = source(0x360, route)
+        assert "naked" not in ordinary and re.search(r"\breturn\b", ordinary), ordinary
+        trampoline = source(0x380, route)
+        for effect in ("naked", f"adr x29, __neverd_aarch64_addr_{base + start + 0x330:x}",
+                       "ldr x30, [sp]", "add sp, sp,", "eret", "dsb nsh"):
+            assert effect in trampoline, trampoline
+        assert "neverd_exception_return" not in trampoline, trampoline
+        restore = source(0x430, route)
+        assert ("naked" in restore and "ldr x19, [sp]" in restore and
+                "add sp, sp," in restore and "eret" in restore), restore
+        assert "cbz w1, .+16" in restore, restore
+        assert f"bl __neverd_aarch64_code_{base + start + 0x444:x}" in restore, restore
+        assert f".long .Lneverd_aarch64_{base + start + 0x430:x}+20 - ." in restore, restore
+        assert "ldr x20, [sp]" in restore, restore
+        assert "neverd_exception_return" not in restore, restore
+        for name, offset in (("smc", 0x3C0), ("hvc", 0x3F0)):
+            wrapper = source(offset, route)
+            assert re.search(rf"\bvoid\s+__arm_smccc_{name}\s*\(", wrapper), wrapper
+            assert re.search(rf"{name} #(?:0x)?0\b", wrapper), wrapper
+            assert re.search(r"str x6, \[x4, #(?:0x)?8\]", wrapper), wrapper
+            assert "naked" in wrapper and "stp x2, x3" in wrapper, wrapper
+        boot = source(0x460, route)
+        assert "naked" in boot and "eret" in boot and "_Noreturn" not in boot, boot
+        caller = source(0x480, route)
+        assert re.search(r"\buint32_t\s+init_kernel_el\(", caller), caller
+        assert "return " in caller and "__builtin_unreachable" not in caller, caller
+        cpu_map = source(0x4A0, route)
+        assert re.search(r"\buint64_t\s+cpu_logical_map\(u?int32_t\s+\w+\)", cpu_map), cpu_map
+        resume = source(0x4C0, route)
+        assert f"ldr x8, __neverd_aarch64_addr_{base + start + 0x4D0:x}" in resume, resume
+        assert "naked" in resume and "br x8" in resume and "fedcba98" not in resume, resume
+        skip = source(0x4E0, route)
+        assert re.search(r"\bvoid\s+kvm_skip_instr32\((?:struct )?kvm_vcpu\s*\*\s*\w+\)", skip), skip
+        status = source(0x500, route)
+        assert all(effect in status for effect in ("smc #0x0", "hvc #0x0", "return ")), status
+        assert "__builtin_trap" not in status, status
+        guarded = source(0x544, route)
+        assert "__stack_chk_fail();" in guarded and "after_guarded_caller" not in guarded, guarded
+
+    write_image("5.10.209")
+    for route in ([], ["--llvm"]):
+        skip = source(0x4E0, route)
+        assert re.search(r"\b(?:kvm_skip_instr32|sub_[\da-fA-F]+)\([^,)]+,[^,)]+\)", skip), skip
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", required=True)
@@ -396,8 +556,10 @@ def main():
     for start, base in [(0x140, 0), (0x220, 0x510000)]:
         with tempfile.TemporaryDirectory() as directory:
             check(args.neverd, Path(directory), start, base)
+            check_context_registers(args.neverd, Path(directory), start, base)
         with tempfile.TemporaryDirectory() as directory:
             check(args.neverd, Path(directory), start, base + 0x10000, elf=True)
+            check_context_registers(args.neverd, Path(directory), start, base + 0x10000, elf=True)
 
 
 if __name__ == "__main__":

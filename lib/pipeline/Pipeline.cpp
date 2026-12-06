@@ -546,7 +546,8 @@ PipelineResult Pipeline::run(const BinaryImage &Img, llvm::LLVMContext &Ctx,
     propagateInternalNoReturn(
         Result.MedFuncs, Img.Arch, goStatedCallReturns(Img),
         importCallAddressesOf(Img, sharedAnalysisCache(Img, Opts),
-                              OwnImportCalls));
+                              OwnImportCalls),
+        &Img);
   }
 
   // One read-only proof boundary serves both C routes. Neither annotation nor
@@ -661,7 +662,8 @@ bool Pipeline::resumeMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     propagateInternalNoReturn(
         Result.MedFuncs, Img.Arch, goStatedCallReturns(Img),
         importCallAddressesOf(Img, sharedAnalysisCache(Img, Opts),
-                              OwnImportCalls));
+                              OwnImportCalls),
+        &Img);
   }
   recognizeLibraries(Img, Opts, Result, Dbg);
   Trace.start(NativePipelineTrace::Stage::HighIR);

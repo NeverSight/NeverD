@@ -47,15 +47,28 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("cpu_switch_to", ABI::TaskContextSwitch)
       .Case("__cpu_suspend_enter", ABI::SuspendEnter)
       .Cases({"cpu_do_suspend", "cpu_do_resume"}, ABI::SuspendRegisters)
-      .Case("ret_from_fork", ABI::ForkContinuation)
+      .Cases({"ret_from_fork", "__primary_switch", "__primary_switched",
+              "secondary_entry", "secondary_startup", "cpu_resume",
+              "__bp_harden_hyp_vecs"},
+             ABI::TailBranchContinuation)
       .Case("__efi_rt_asm_wrapper", ABI::EFIRuntimeWrapper)
       .Case("__guest_enter", ABI::KVMGuestEntry)
+      .Case("__hyp_handle_fpsimd", ABI::KVMLoadFPSIMD)
+      .Case("kvm_skip_instr32", ABI::KVMSkipInstruction32)
+      .Case("work_pending", ABI::UserReturnWork)
+      .Cases({"tramp_exit_native", "tramp_exit_compat"},
+             ABI::ExceptionTrampoline)
+      .Cases({"init_kernel_el", "init_el1", "init_el2"}, ABI::BootModeInit)
+      .Cases({"__arm_smccc_smc", "__arm_smccc_hvc"}, ABI::SmcccQuirk)
       .Cases({"__secondary_switched",
+              "__bad_stack",
               "kretprobe_trampoline",
               "ret_to_user",
               "finish_ret_to_user",
               "__guest_exit",
               "__guest_exit_panic",
+              "abort_guest_exit_start",
+              "abort_guest_exit_end",
               "el0_sync",
               "el0_irq",
               "el0_error",
@@ -70,17 +83,34 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
               "el0_error_invalid",
               "el0_fiq_invalid_compat",
               "el1_sync",
+              "el1_trap",
               "el1_irq",
               "el1_error",
               "el1_sync_invalid",
               "el1_irq_invalid",
               "el1_fiq_invalid",
-              "el1_error_invalid"},
+              "el1_error_invalid",
+              "el2_sync",
+              "el2_error",
+              "__swpan_entry_el0",
+              "__swpan_entry_el1",
+              "__swpan_exit_el0",
+              "__swpan_exit_el1",
+              "mutate_to_vhe",
+              "enter_vhe",
+              "switch_to_vhe"},
              ABI::MachineContinuation)
-      .Cases(
-          {"__cpu_suspend_exit", "rcu_irq_enter_irqson", "rcu_irq_exit_irqson"},
-          ABI::VoidFunction)
+      .Cases({"__cpu_suspend_exit", "__stack_chk_fail", "rcu_irq_enter_irqson",
+              "rcu_irq_exit_irqson"},
+             ABI::VoidFunction)
       .Case("arm64_notify_segfault", ABI::NotifySegfault)
+      .Case("do_notify_resume", ABI::NotifyResume)
+      .Case("cpu_logical_map", ABI::LogicalCPUMap)
+      .Case("read_sanitised_ftr_reg", ABI::FeatureRegister)
+      .Case("spectre_bhb_loop_affected", ABI::SpectreBHBLoops)
+      .Case("shmem_read_header", ABI::SCMIReadHeader)
+      .Case("__cfi_slowpath", ABI::CFISlowPath)
+      .Case("__cfi_slowpath_diag", ABI::CFISlowPathDiagnostic)
       .Case("uao_thread_switch", ABI::UserAccessOverride)
       .Case("spectre_v4_enable_mitigation", ABI::EnableSpectreV4)
       .Case("check_and_switch_context", ABI::SwitchMemoryContext)
@@ -219,7 +249,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'a':
-          if (!matches("arm64_notify_"))
+          if (!matches("arm64_notify_") && !matches("abort_guest_exit_"))
             continue;
           break;
         case 'f':
@@ -227,15 +257,17 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'r':
-          if (!matches("ret_") && !matches("rcu_irq_"))
+          if (!matches("ret_") && !matches("rcu_irq_") &&
+              !matches("read_sanitised_ftr_reg"))
             continue;
           break;
         case 'e':
-          if (!matches("el0_") && !matches("el1_"))
+          if (!matches("el0_") && !matches("el1_") && !matches("el2_") &&
+              !matches("enter_vhe"))
             continue;
           break;
         case 'k':
-          if (!matches("kretprobe_trampoline"))
+          if (!matches("kretprobe_trampoline") && !matches("kvm_skip_instr32"))
             continue;
           break;
         case 'u':
@@ -243,11 +275,25 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'i':
-          if (!matches("invalidate_icache_range"))
+          if (!matches("invalidate_icache_range") && !matches("init_"))
             continue;
           break;
         case 's':
-          if (!matches("sync_icache_aliases") && !matches("spectre_v4_"))
+          if (!matches("sync_icache_aliases") && !matches("spectre_") &&
+              !matches("switch_to_vhe") && !matches("secondary_") &&
+              !matches("shmem_read_header"))
+            continue;
+          break;
+        case 'm':
+          if (!matches("mutate_to_vhe"))
+            continue;
+          break;
+        case 't':
+          if (!matches("tramp_exit_"))
+            continue;
+          break;
+        case 'w':
+          if (!matches("work_pending"))
             continue;
           break;
         case 'l':

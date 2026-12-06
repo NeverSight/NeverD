@@ -14,13 +14,18 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/ProloguePatterns.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/raw_ostream.h"
@@ -205,12 +210,28 @@ std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
     if (const auto Target = branch::a64BranchTarget(First, Entry);
         Target && (*Target == Entry || *Target - Entry >= Symbol->Size))
       return Entry + Width;
-  if (ABI != AArch64LinuxRoutineABI::ForkContinuation)
+  if (ABI == AArch64LinuxRoutineABI::ExceptionTrampoline) {
+    // Kallsyms can extend the compat trampoline to the end of its page.
+    // Keep the exception return and its speculation barrier, ending at
+    // the zero padding after the executable sequence.
+    bool Returns = false;
+    for (uint64_t Offset = 0; Offset != Symbol->Size; Offset += Width) {
+      const uint32_t Word = readLE<uint32_t>(Bytes + Offset);
+      if (Returns && Word == 0)
+        return Entry + Offset;
+      Returns |= Word == 0xd69f03e0u; // ERET
+    }
+    if (!Returns)
+      return std::nullopt;
+  }
+  if (ABI != AArch64LinuxRoutineABI::TailBranchContinuation)
     return Entry + Symbol->Size;
-  // Some linked symbol extents include the out-of-line alternatives at the
-  // end of this continuation. It exits through a direct branch before them.
+  // A fork or boot continuation can end at its tail branch before the next
+  // kallsyms entry, with alternative storage or unlisted code in the gap.
   for (size_t I = 0; I != Symbol->Size; I += Width) {
     const uint32_t Word = readLE<uint32_t>(Bytes + I);
+    if (branch::A64BranchRegister.matches(Word))
+      return Entry + I + Width;
     if (!branch::A64Branch.matches(Word))
       continue;
     const auto Target = branch::a64BranchTarget(Word, Entry + I);
@@ -220,9 +241,23 @@ std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
   return std::nullopt;
 }
 
+std::optional<uint64_t> contextOffset(va_t At, va_t Entry, va_t End,
+                                      llvm::ArrayRef<va_t> Locations) {
+  if (At - Entry >= End - Entry)
+    return std::nullopt;
+  if (Locations.empty())
+    return At - Entry;
+  const va_t Instruction = At & ~va_t(Width - 1);
+  const auto Found = llvm::lower_bound(Locations, Instruction);
+  if (Found == Locations.end() || *Found != Instruction)
+    return std::nullopt;
+  return (Found - Locations.begin()) * Width + At - Instruction;
+}
+
 bool writeContextBranch(llvm::raw_ostream &OS, const DecodedInsn &I, va_t At,
                         va_t Entry, va_t End, const BinaryImage &Image,
-                        bool AllowExternal, llvm::StringRef EntryLabel = {}) {
+                        bool AllowExternal, llvm::StringRef EntryLabel = {},
+                        llvm::ArrayRef<va_t> Locations = {}) {
   const auto &D = I.Raw->detail->aarch64;
   const auto Operands = llvm::StringRef(I.Raw->op_str);
   if (!D.op_count || D.operands[D.op_count - 1].type != AARCH64_OP_IMM)
@@ -231,12 +266,15 @@ bool writeContextBranch(llvm::raw_ostream &OS, const DecodedInsn &I, va_t At,
   OS << ' ';
   if (D.op_count > 1)
     OS << Operands.take_front(Operands.rfind(',') + 1) << ' ';
-  if (Target >= Entry && Target < End && (Target - Entry) % Width == 0) {
+  if (const auto Offset = contextOffset(Target, Entry, End, Locations);
+      Offset && *Offset % Width == 0) {
     if (!EntryLabel.empty())
-      OS << EntryLabel << '+' << Target - Entry;
-    else
-      OS << (Target < At ? ".-" : ".+")
-         << (Target < At ? At - Target : Target - At);
+      OS << EntryLabel << '+' << *Offset;
+    else {
+      const auto Source = *contextOffset(At, Entry, End, Locations);
+      OS << (*Offset < Source ? ".-" : ".+")
+         << (*Offset < Source ? Source - *Offset : *Offset - Source);
+    }
     return true;
   }
   const auto *Segment = AllowExternal ? Image.getSegmentFor(Target) : nullptr;
@@ -252,14 +290,25 @@ bool isContextDirectBranch(unsigned Id) {
          Id == AARCH64_INS_TBNZ;
 }
 
-bool writeContextPage(llvm::raw_ostream &OS, const DecodedInsn &I,
-                      uint32_t Word, va_t At, const BinaryImage &Image) {
-  const auto Page = aarch64::decodePCRelativeAddress(Word, At);
-  if (!Page || !Image.getSegmentFor(*Page))
+bool writeContextAddress(llvm::raw_ostream &OS, const DecodedInsn &I,
+                         uint32_t Word, va_t At, const BinaryImage &Image,
+                         va_t Entry = 0, va_t End = 0,
+                         llvm::ArrayRef<va_t> Locations = {}) {
+  const auto Target = aarch64::decodePCRelativeAddress(Word, At);
+  if (!Target || !Image.getSegmentFor(*Target))
     return false;
   const llvm::StringRef Operands(I.Raw->op_str);
-  OS << ' ' << Operands.take_front(Operands.find(','))
-     << ", __neverd_aarch64_page_" << llvm::format_hex_no_prefix(*Page, 1);
+  OS << ' ' << Operands.take_front(Operands.find(',')) << ", ";
+  if (I.Id == AARCH64_INS_ADR)
+    if (const auto Offset = contextOffset(*Target, Entry, End, Locations)) {
+      const auto Source = *contextOffset(At, Entry, End, Locations);
+      OS << (*Offset < Source ? ".-" : ".+")
+         << (*Offset < Source ? Source - *Offset : *Offset - Source);
+      return true;
+    }
+  OS << (I.Id == AARCH64_INS_ADRP ? "__neverd_aarch64_page_"
+                                  : "__neverd_aarch64_addr_")
+     << llvm::format_hex_no_prefix(*Target, 1);
   return true;
 }
 
@@ -510,6 +559,7 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     std::optional<AArch64LinuxRoutineABI> EntryABI) {
   if (Low.AnalysisOnly)
     return {};
+  llvm::SmallVector<va_t, 32> Locations;
   va_t End;
   if (EntryABI) {
     const auto Exit = kernelPhysicalEntryEnd(Image, Low.Entry, *EntryABI);
@@ -517,29 +567,61 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
       return {};
     End = *Exit;
   } else {
-    if (!Low.hasCompleteLiftCoverage() || Low.DecodedInstructionCount < 2 ||
+    if (!Low.hasCompleteLiftCoverage() || !Low.DecodedInstructionCount ||
         Low.DecodedInstructionCount > (InvalidVA - Low.Entry) / Width)
       return {};
-    End = Low.Entry + Low.DecodedInstructionCount * Width;
     va_t Next = Low.Entry;
+    uint64_t Count = 0;
     for (const auto &Block : Low.Blocks) {
       if (!Block.ExceptionalSuccs.empty() || !Block.ExceptionalPreds.empty())
         return {};
       for (const auto &Bound : Block.InstructionBoundaries) {
-        if (Bound.Address != Next || Bound.Size != Width || Next == End)
+        if (Bound.Size != Width || Bound.Address < Next ||
+            Bound.Address > InvalidVA - Width)
           return {};
-        Next += Width;
+        if (Bound.Address != Next) {
+          // A Linux exception path can skip another routine's bytes. The
+          // preceding instruction must make the gap unreachable by falling
+          // through. Calls into the gap will keep their external targets.
+          if (!Image.AArch64LinuxKernel || !Count)
+            return {};
+          const auto *Previous = Image.readVA(Next - Width, Width);
+          if (!Previous)
+            return {};
+          const uint32_t Word = readLE<uint32_t>(Previous);
+          if (!isAArch64BlockEndWord(Word) ||
+              ((Word & 0xffe0001fu) == 0xd4200000u &&
+               isAArch64ResumableBreakCode((Word >> 5) & 0xffff)))
+            return {};
+          if (Locations.empty()) {
+            Locations.reserve(Low.DecodedInstructionCount);
+            for (va_t A = Low.Entry; A != Next; A += Width)
+              Locations.push_back(A);
+          }
+        }
+        if (!Locations.empty())
+          Locations.push_back(Bound.Address);
+        Next = Bound.Address + Width;
+        ++Count;
       }
     }
-    if (Next != End)
+    if (Count != Low.DecodedInstructionCount)
       return {};
+    End = Next;
   }
   const size_t Size = End - Low.Entry;
   const auto *Body = Image.readVA(Low.Entry, Size);
-  if (!Body || (!EntryABI && readLE<uint32_t>(Body + Size - Width) !=
-                                 kAArch64ContextReturnLR))
+  if (!Body)
     return {};
-
+  const uint32_t Last = readLE<uint32_t>(Body + Size - Width);
+  // ERET exposes the physical SP, GPRs and exception state. A complete
+  // Linux body ending there has no ordinary C epilogue.
+  const bool ExceptionTail =
+      !EntryABI && Image.AArch64LinuxKernel && Last == 0xd69f03e0u;
+  const bool PhysicalABI = EntryABI || ExceptionTail;
+  if ((!PhysicalABI && Last != kAArch64ContextReturnLR) ||
+      (!Locations.empty() && !ExceptionTail))
+    return {};
   GeneralRegisterContext Context;
   bool HasBranch = false, HasCall = false, FallsThrough = false;
   Decoder Decode;
@@ -547,37 +629,55 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     return {};
   std::string Assembly;
   llvm::raw_string_ostream OS(Assembly);
-  for (va_t A = Low.Entry; A != End; A += Width) {
+  const size_t Count = Locations.empty() ? Size / Width : Locations.size();
+  for (size_t Index = 0; Index != Count; ++Index) {
+    const va_t A =
+        Locations.empty() ? Low.Entry + Index * Width : Locations[Index];
     const auto *At = Body + (A - Low.Entry);
     const uint32_t Word = readLE<uint32_t>(At);
     DecodedInsn I{};
     if (Decode.decodeOne(At, Width, A, I) != Width || !I.Raw)
       return {};
+    if (ExceptionTail &&
+        (I.Id == AARCH64_INS_RET || I.Id == AARCH64_INS_BR ||
+         I.Id == AARCH64_INS_RETAA || I.Id == AARCH64_INS_RETAB))
+      return {};
     const llvm::StringRef Operands(I.Raw->op_str);
+    const auto Literal =
+        PhysicalABI ? aarch64::decodeLiteralLoad(Word, A) : std::nullopt;
     if (isContextDirectBranch(I.Id)) {
       OS << I.Raw->mnemonic;
       const bool Call = I.Id == AARCH64_INS_BL;
       if (!writeContextBranch(OS, I, A, Low.Entry, End, Image,
-                              Call || EntryABI.has_value()))
+                              Call || EntryABI.has_value(), {}, Locations))
         return {};
       HasCall |= Call;
       HasBranch |= !Call;
-    } else if (I.Id == AARCH64_INS_ADRP) {
+    } else if (I.Id == AARCH64_INS_ADRP ||
+               (PhysicalABI && I.Id == AARCH64_INS_ADR)) {
       OS << I.Raw->mnemonic;
-      if (!writeContextPage(OS, I, Word, A, Image))
+      if (!writeContextAddress(OS, I, Word, A, Image, Low.Entry, End,
+                               Locations))
         return {};
+    } else if (Literal) {
+      if (!Image.readVA(Literal->Address, Literal->Width) ||
+          contextOffset(Literal->Address, Low.Entry, End, Locations))
+        return {};
+      OS << I.Raw->mnemonic << ' ' << Operands.take_front(Operands.find(','))
+         << ", __neverd_aarch64_addr_"
+         << llvm::format_hex_no_prefix(Literal->Address, 1);
     } else {
       const bool KernelTransfer =
-          EntryABI && (I.Id == AARCH64_INS_BLR || I.Id == AARCH64_INS_BR ||
-                       I.Id == AARCH64_INS_RET || I.Id == AARCH64_INS_ERET ||
-                       I.Id == AARCH64_INS_BRK);
+          PhysicalABI && (I.Id == AARCH64_INS_BLR || I.Id == AARCH64_INS_BR ||
+                          I.Id == AARCH64_INS_RET || I.Id == AARCH64_INS_ERET ||
+                          I.Id == AARCH64_INS_BRK);
       const bool ReplayMnemonic = Word == kAArch64ContextReturnLR ||
                                   KernelTransfer ||
                                   generalContextOperation(I, Word);
       if (!ReplayMnemonic) {
-        // A named machine entry owns the decoded instruction even when the
-        // ordinary lifting grammar has no C representation for it.
-        if (!EntryABI || (Word & 0x3b000000u) == 0x18000000u ||
+        // The physical entry owns decoded instructions even when the
+        // ordinary lifting grammar has no C representation for them.
+        if (!PhysicalABI || (Word & 0x3b000000u) == 0x18000000u ||
             aarch64::decodePCRelativeAddress(Word, A) ||
             branch::a64ConditionalBranchDisplacement(Word))
           return {};
@@ -590,10 +690,12 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
       if (!Operands.empty())
         OS << ' ' << Operands;
     }
-    if (!EntryABI)
+    if (!PhysicalABI)
       Context.observe(I, Word);
     FallsThrough = !branch::A64Branch.matches(Word) && I.Id != AARCH64_INS_BR &&
-                   I.Id != AARCH64_INS_RET && I.Id != AARCH64_INS_ERET;
+                   I.Id != AARCH64_INS_RET && I.Id != AARCH64_INS_ERET &&
+                   I.Id != AARCH64_INS_ERETAA && I.Id != AARCH64_INS_ERETAB &&
+                   I.Id != AARCH64_INS_RETAA && I.Id != AARCH64_INS_RETAB;
     if (A + Width != End)
       OS << '\n';
   }
@@ -602,19 +704,38 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
                         (Image.AArch64LinuxKernel ||
                          getTargetRegInfo(Arch::AArch64)
                              .isPlatformRegister(a64reg::X18, Image.Format));
-  if ((!EntryABI && !Platform && (HasBranch || !Context.hasGeneralBank())) ||
+  if ((!PhysicalABI && !Platform && (HasBranch || !Context.hasGeneralBank())) ||
       hasRelocationProvenanceIn(Image, Low.Entry, End))
     return {};
-  const auto Patches = aarch64LinuxPhysicalPatches(Image, Low.Entry, End);
+  auto Patches = aarch64LinuxPhysicalPatches(Image, Low.Entry, End);
   if (!Patches)
     return {};
+  if (!Locations.empty()) {
+    auto Kept = Patches->begin();
+    for (const auto &Patch : *Patches) {
+      const va_t After = Patch.Site + Patch.Size;
+      const auto First = llvm::lower_bound(Locations, Patch.Site);
+      if (First == Locations.end() || *First >= After)
+        continue;
+      const auto Next = llvm::lower_bound(Locations, After);
+      // The patch must cover a contiguous run of owned instructions.
+      // A patched exit could fall into a gap, which has its own layout.
+      if (*First != Patch.Site || (Next - First) * Width != Patch.Size ||
+          (Next != Locations.end() && *Next != After))
+        return {};
+      *Kept++ = Patch;
+    }
+    Patches->erase(Kept, Patches->end());
+  }
   const bool PatchesEnd = llvm::any_of(*Patches, [End](const auto &Patch) {
     return Patch.Site + Patch.Size == End;
   });
   // Named entry labels may share a continuation by falling through into
   // the next symbol. An alternative can make a terminal instruction fall
   // through too. The recompiled definition has its own layout.
-  if (FallsThrough || PatchesEnd) {
+  if ((FallsThrough &&
+       EntryABI != AArch64LinuxRoutineABI::ExceptionTrampoline) ||
+      PatchesEnd) {
     const auto *Segment = Image.getSegmentFor(End);
     if (!Segment || !Segment->isExecutable())
       return {};
@@ -651,12 +772,12 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
           } else {
             Alt << I.Raw->mnemonic;
             if (!writeContextBranch(Alt, I, At, Low.Entry, End, Image, true,
-                                    Label))
+                                    Label, Locations))
               return {};
           }
         } else if (I.Id == AARCH64_INS_ADRP) {
           Alt << I.Raw->mnemonic;
-          if (!writeContextPage(Alt, I, Word, At, Image))
+          if (!writeContextAddress(Alt, I, Word, At, Image))
             return {};
         } else {
           if ((Word & 0x3b000000u) == 0x18000000u ||
@@ -672,7 +793,8 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
       Alt << ".previous\n";
     }
     Alt << ".pushsection .altinstructions,\"a\"\n.balign 4\n.long " << Label
-        << '+' << Patch.Site - Low.Entry << " - .\n.long ";
+        << '+' << *contextOffset(Patch.Site, Low.Entry, End, Locations)
+        << " - .\n.long ";
     if (Patch.Callback)
       Alt << "__neverd_aarch64_code_"
           << llvm::format_hex_no_prefix(Patch.Replacement, 1);

@@ -341,7 +341,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   // Late ABI remodelling may reconvert a function from LowIR.  Refresh the
   // interprocedural facts before either serial or sharded LLVM emission.
   propagateInternalNoReturn(Result.MedFuncs, Img.Arch, goStatedCallReturns(Img),
-                            importCallAddresses(Img));
+                            importCallAddresses(Img), &Img);
   // Call-setup recovery adds parameters the first settlement could not see.
   settleReturnContracts(Img, Result, Opts.SourceProjection ? Dbg : nullptr);
   // Which pairs' unset high halves no caller reads, over the records, calls
