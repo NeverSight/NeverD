@@ -3940,6 +3940,10 @@ After:
         <translation>الملف %1: %2 %3، عدد الدوال: %4</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>الملف %1: %2، عدد الدوال: %3</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>أُعيد تحميل ملف الإدخال</translation>
     </message>
@@ -4300,6 +4304,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>أقرب ما تشبهه الشيفرة هو %1، لكن ليس بوضوح؛ اختر المعالج الذي تعمل عليه شيفرته</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>حالات تعليمات اختيارية لمداخل الدوال التي ينقصها وضع ARM أو Thumb.</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>أوضاع دوال ARM/Thumb</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>أدخل كل عنوان دالة بالنظام السداسي عشر مرة واحدة متبوعًا بـ :arm أو :thumb. افصل بين الإدخالات بفواصل.</translation>
     </message>
 </context>
 <context>

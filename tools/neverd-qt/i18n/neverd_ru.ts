@@ -3922,6 +3922,10 @@ After:
         <translation>%1: %2 %3, функций: %4</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>%1: %2, функций: %3</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>Входной файл перезагружен</translation>
     </message>
@@ -4279,6 +4283,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>Код больше всего похож на %1, но не однозначно; выберите процессор, на котором выполняется его код</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>Необязательные состояния инструкций для точек входа функций, у которых не указан режим ARM или Thumb.</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>Режимы функций ARM/Thumb</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>Введите каждый шестнадцатеричный адрес функции один раз, а после него :arm или :thumb. Разделяйте записи запятыми.</translation>
     </message>
 </context>
 <context>

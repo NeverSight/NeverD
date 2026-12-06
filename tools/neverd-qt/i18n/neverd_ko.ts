@@ -3910,6 +3910,10 @@ After:
         <translation>%1: %2 %3, 함수 %4개</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>%1: %2, 함수 %3개</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>입력 파일을 다시 불러왔습니다</translation>
     </message>
@@ -4265,6 +4269,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>코드가 %1에 가장 가깝지만 명확하지 않습니다. 코드가 실행되는 프로세서를 선택하세요</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>ARM 또는 Thumb 모드가 없는 함수 진입점에 대한 선택적 명령어 상태입니다.</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 함수 모드</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>각 함수 주소를 16진수로 한 번씩 입력하고 그 뒤에 :arm 또는 :thumb을 붙이세요. 항목은 쉼표로 구분합니다.</translation>
     </message>
 </context>
 <context>

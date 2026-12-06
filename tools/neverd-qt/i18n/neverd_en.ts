@@ -3916,6 +3916,10 @@ After:
         <translation>%1: %2 %3, %4 functions</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>%1: %2, %3 functions</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>Reloaded the input file</translation>
     </message>
@@ -4272,6 +4276,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>The code looks most like %1, but not clearly; choose the processor its code runs on</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>Optional instruction states for function entries whose ARM or Thumb mode is missing.</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb function modes</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</translation>
     </message>
 </context>
 <context>

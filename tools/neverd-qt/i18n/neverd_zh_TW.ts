@@ -3910,6 +3910,10 @@ After:
         <translation>%1：%2 %3，%4 個函式</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>%1：%2，%3 個函式</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>已重新載入輸入檔案</translation>
     </message>
@@ -4265,6 +4269,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>程式碼最像 %1，但不夠明確；請選擇其程式碼執行的處理器</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>為缺少 ARM 或 Thumb 模式的函式進入點指定可選的指令狀態。</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 函式模式</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>每個十六進位函式位址只輸入一次，後接 :arm 或 :thumb。各項之間以逗號分隔。</translation>
     </message>
 </context>
 <context>

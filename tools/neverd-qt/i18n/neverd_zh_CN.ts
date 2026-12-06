@@ -3910,6 +3910,10 @@ After:
         <translation>%1：%2 %3，%4 个函数</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>%1：%2，%3 个函数</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>已重新加载输入文件</translation>
     </message>
@@ -4265,6 +4269,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>代码最像 %1，但不够明确；请选择其代码运行的处理器</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>为缺少 ARM 或 Thumb 模式的函数入口指定可选的指令状态。</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 函数模式</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>每个十六进制函数地址只输入一次，后接 :arm 或 :thumb。各项之间用逗号分隔。</translation>
     </message>
 </context>
 <context>

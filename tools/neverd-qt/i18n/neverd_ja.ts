@@ -3910,6 +3910,10 @@ After:
         <translation>%1：%2 %3、関数 %4 個</translation>
     </message>
     <message>
+        <source>%1: %2, %3 functions</source>
+        <translation>%1：%2、関数 %3 個</translation>
+    </message>
+    <message>
         <source>Reloaded the input file</source>
         <translation>入力ファイルを再読み込みしました</translation>
     </message>
@@ -4265,6 +4269,22 @@ After:
     <message>
         <source>The code looks most like %1, but not clearly; choose the processor its code runs on</source>
         <translation>コードは %1 に最も近いものの明確ではありません。コードが動作するプロセッサを選択してください</translation>
+    </message>
+    <message>
+        <source>0x1000:arm, 0x1010:thumb</source>
+        <translation>0x1000:arm, 0x1010:thumb</translation>
+    </message>
+    <message>
+        <source>Optional instruction states for function entries whose ARM or Thumb mode is missing.</source>
+        <translation>ARM または Thumb のモードが不明な関数エントリに対する任意の命令状態です。</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 関数モード</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>各関数アドレスを 16 進数で一度だけ入力し、続けて :arm または :thumb を付けてください。エントリはコンマで区切ります。</translation>
     </message>
 </context>
 <context>
