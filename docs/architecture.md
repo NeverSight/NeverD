@@ -1913,6 +1913,11 @@ reject a different requested architecture before accessing the record. Raw
 classification remains available without detail; direct BL targets use the shared encoding
 decoder. MOVPRFX follower evidence belongs to the same occurrence.
 
+Function discovery's bounded AArch64 reachability probe uses the same lift
+admission and instruction handlers. It retains the control transfers and their
+operands. Value operations and implicit register extensions are unnecessary
+for this probe. The full lift still supplies them to LowIR consumers.
+
 `AArch64LiftPAuth` owns baseline PAC/AUT/XPAC operands,
 implicit LR/SP and X17/X16 HINT aliases, and authenticated branch/call/return
 semantics. Authenticated calls read the old operands before overwriting LR.

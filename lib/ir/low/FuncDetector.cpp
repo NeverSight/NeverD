@@ -1492,7 +1492,7 @@ bool FuncDetector::verifyFunctionDecode(
 
         Ops.clear();
         try {
-          Dec.liftUnitToLow(Unit, Ops);
+          Dec.liftForControlFlow(Unit, Ops);
         } catch (const UnliftedInstruction &) {
           return !NeedsCallableExit;
         }

@@ -64,10 +64,11 @@ struct LiftStateBase {
     return NdVar::tmp(Offset, Sz);
   }
 
-  void emit(
-      NdOp Opc, NdVar Out, std::initializer_list<NdVar> Ins,
-      NdMemoryOrdering MemoryOrdering = NdMemoryOrdering::None,
-      NdMemoryAddressSpace MemoryAddressSpace = NdMemoryAddressSpace::Default) {
+  void
+  emit(NdOp Opc, NdVar Out, std::initializer_list<NdVar> Ins,
+       NdMemoryOrdering MemoryOrdering = NdMemoryOrdering::None,
+       NdMemoryAddressSpace MemoryAddressSpace = NdMemoryAddressSpace::Default,
+       bool Record = true) {
     if ((Opc == NdOp::INT_ZEXT || Opc == NdOp::INT_SEXT) && Ins.size() == 1) {
       const NdVar &In = *Ins.begin();
       if (In.Size > Out.Size)
@@ -92,6 +93,10 @@ struct LiftStateBase {
     // Check the complete operand list before publishing an operation in place.
     if (Ins.size() > kLowOperationInputs)
       throw std::length_error(kLowOperationInputOverflow);
+    if (!Record) {
+      ++Seq;
+      return;
+    }
     auto &Op = Ops.emplace_back();
     Op.Opcode = Opc;
     Op.MemoryOrdering = MemoryOrdering;

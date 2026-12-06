@@ -104,6 +104,62 @@ TEST(AArch64DecodeValidity, PredicateTestsCannotMasqueradeAsFFRWrites) {
       }
 }
 
+TEST(AArch64DecodeValidity, ControlFlowProbeKeepsLiftedTransfers) {
+  const uint32_t Instructions[] = {
+      0x11001c00u, // add w0, w0, #7
+      0x14000002u, // b .+8
+      0x54000040u, // b.eq .+8
+      0x34000040u, // cbz w0, .+8
+      0x94000003u, // bl .+12
+      0xd63f0200u, // blr x16
+      0xd61f0200u, // br x16
+      0xd65f03c0u, // ret
+      0xd65f0bffu, // retaa
+  };
+  const auto IsTransfer = [](const LowOp &Op) {
+    return Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR ||
+           Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+           Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::RETURN;
+  };
+  Decoder D;
+  ASSERT_TRUE(D.init(Arch::AArch64));
+  for (uint32_t Word : Instructions) {
+    SCOPED_TRACE(Word);
+    uint8_t Bytes[sizeof(Word)];
+    writeLE(Bytes, Word);
+    DecodedExecutionUnit Unit;
+    ASSERT_EQ(D.decodeUnitForLift(Bytes, sizeof(Bytes), 0x1000, Unit), 4);
+    std::vector<LowOp> Whole, Probe;
+    ASSERT_NO_THROW(D.liftUnitToLow(Unit, Whole));
+    ASSERT_NO_THROW(D.liftForControlFlow(Unit, Probe));
+    // The ordinary ADD has no control-flow evidence to materialize.
+    if (Word == Instructions[0]) {
+      EXPECT_FALSE(Whole.empty());
+      EXPECT_TRUE(Probe.empty());
+    }
+    std::erase_if(Whole, [&](const LowOp &Op) { return !IsTransfer(Op); });
+    std::erase_if(Probe, [&](const LowOp &Op) { return !IsTransfer(Op); });
+    EXPECT_EQ(Probe, Whole);
+  }
+}
+
+TEST(AArch64DecodeValidity, ControlFlowProbeRefusesInvalidInstructions) {
+  Decoder D;
+  ASSERT_TRUE(D.init(Arch::AArch64));
+  // Invalid writeback overlap, then a legal instruction with an unsupported
+  // ZA operand. The result of omitting value operations cannot admit either.
+  for (uint32_t Word : {0xf8408c00u, 0xc1612a18u}) {
+    SCOPED_TRACE(Word);
+    uint8_t Bytes[sizeof(Word)];
+    writeLE(Bytes, Word);
+    DecodedExecutionUnit Unit;
+    ASSERT_EQ(D.decodeUnitForLift(Bytes, sizeof(Bytes), 0x1000, Unit), 4);
+    std::vector<LowOp> Probe;
+    EXPECT_THROW(D.liftForControlFlow(Unit, Probe), UnliftedInstruction);
+    EXPECT_TRUE(Probe.empty());
+  }
+}
+
 TEST(AArch64DecodeValidity, ExtendsRepeatedWordWritesOnlyOnce) {
   constexpr uint32_t MnegW8W10W1 = 0x1b01fd48u;
   uint8_t Bytes[sizeof(MnegW8W10W1)];

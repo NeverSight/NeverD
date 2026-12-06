@@ -32,6 +32,11 @@ public:
             bool ScalarWideImmediate = false,
             std::optional<uint32_t> FollowingWord = std::nullopt);
 
+  /// Validate and lift transfers for a reachability probe. Register and
+  /// memory value operations are immaterial to the probe's decisions.
+  void liftForControlFlow(const cs_insn *Insn, std::vector<LowOp> &Ops,
+                          std::optional<uint32_t> FollowingWord);
+
   void setStrict(bool S) { Strict = S; }
   bool isStrict() const { return Strict; }
 
@@ -75,11 +80,24 @@ public:
   struct LiftState : LiftStateBase {
     bool ScalarWideImmediate = false;
     std::optional<uint32_t> FollowingWord = std::nullopt;
+    bool ControlFlowOnly = false;
     NdVar wideImmediate(uint64_t Value, uint16_t Size) const {
       return ScalarWideImmediate ? NdVar::scalar(Value, Size)
                                  : NdVar::cst(Value, Size);
     }
     using LiftStateBase::LiftStateBase;
+
+    void
+    emit(NdOp Opcode, NdVar Out, std::initializer_list<NdVar> Inputs,
+         NdMemoryOrdering MemoryOrdering = NdMemoryOrdering::None,
+         NdMemoryAddressSpace AddressSpace = NdMemoryAddressSpace::Default) {
+      const bool Record = !ControlFlowOnly || Opcode == NdOp::BRANCH ||
+                          Opcode == NdOp::COND_BR || Opcode == NdOp::CALL ||
+                          Opcode == NdOp::INDIR_CALL ||
+                          Opcode == NdOp::INDIR_BR || Opcode == NdOp::RETURN;
+      LiftStateBase::emit(Opcode, Out, Inputs, MemoryOrdering, AddressSpace,
+                          Record);
+    }
 
     void
     emitIntrinsic(Intrinsic Id, NdVar Out = NdVar::reg(a64reg::X0, 8),
@@ -123,6 +141,10 @@ public:
   static void emitMsrNzcv(LiftState &S, NdVar Src);
 
 private:
+  void liftInstruction(const cs_insn *Insn, std::vector<LowOp> &Ops,
+                       bool ScalarWideImmediate,
+                       std::optional<uint32_t> FollowingWord,
+                       bool ControlFlowOnly);
   bool liftCore(LiftState &S, const cs_insn *Insn, const cs_aarch64 &ARM64);
   bool liftCoreNEON(LiftState &S, const cs_insn *Insn, const cs_aarch64 &ARM64);
   bool liftControl(LiftState &S, const cs_insn *Insn, const cs_aarch64 &ARM64);

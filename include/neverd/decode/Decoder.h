@@ -175,6 +175,10 @@ public:
   liftUnitToLow(const DecodedExecutionUnit &Unit, std::vector<LowOp> &Ops,
                 llvm::ArrayRef<RelocatedAddressOperand> Relocs = {},
                 llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs = {});
+  /// Lift enough for a control-flow probe, applying the same validation.
+  /// The probe may inspect transfers and their inputs only.
+  void liftForControlFlow(const DecodedExecutionUnit &Unit,
+                          std::vector<LowOp> &Ops);
   Decoder();
   ~Decoder();
 
@@ -424,7 +428,8 @@ private:
   void configureX86For(const BinaryImage &Img);
 
   void liftAArch64ToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
-                        llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs);
+                        llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
+                        bool ControlFlowOnly = false);
   void liftARMToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
                     llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs);
 

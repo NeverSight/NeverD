@@ -148,7 +148,10 @@ int Decoder::decodeAArch64ForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
 
 void Decoder::liftAArch64ToLow(
     const DecodedInsn &Insn, std::vector<LowOp> &Ops,
-    llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs) {
+    llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs, bool ControlFlowOnly) {
+  if (!hasAArch64OperandDetail(Insn))
+    throw UnliftedInstruction(Insn.Addr, aarch64_decode::kInvalidOccurrence,
+                              nullptr);
   bool ScalarWideImmediate = false;
   if (Insn.Raw && Insn.Raw->size == 4) {
     uint32_t Word = 0;
@@ -176,7 +179,10 @@ void Decoder::liftAArch64ToLow(
           nullptr);
     FollowingWord = Insn.AArch64Prefix->Follower;
   }
-  AArch64->lift(Insn.Raw, Ops, ScalarWideImmediate, FollowingWord);
+  if (ControlFlowOnly)
+    AArch64->liftForControlFlow(Insn.Raw, Ops, FollowingWord);
+  else
+    AArch64->lift(Insn.Raw, Ops, ScalarWideImmediate, FollowingWord);
 }
 
 } // namespace neverd

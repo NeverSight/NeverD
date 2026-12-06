@@ -294,6 +294,20 @@ NdVar AArch64Lifter::operandWrite(const cs_aarch64_op &Op) {
 void AArch64Lifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
                          bool ScalarWideImmediate,
                          std::optional<uint32_t> FollowingWord) {
+  liftInstruction(Insn, Ops, ScalarWideImmediate, FollowingWord, false);
+}
+
+void AArch64Lifter::liftForControlFlow(const cs_insn *Insn,
+                                       std::vector<LowOp> &Ops,
+                                       std::optional<uint32_t> FollowingWord) {
+  liftInstruction(Insn, Ops, false, FollowingWord, true);
+}
+
+void AArch64Lifter::liftInstruction(const cs_insn *Insn,
+                                    std::vector<LowOp> &Ops,
+                                    bool ScalarWideImmediate,
+                                    std::optional<uint32_t> FollowingWord,
+                                    bool ControlFlowOnly) {
   if (!Insn || !Insn->detail)
     throw UnliftedInstruction(Insn ? Insn->address : InvalidVA,
                               aarch64_decode::kMissingDetail, nullptr);
@@ -319,6 +333,7 @@ void AArch64Lifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
   LiftState S(Insn->address, static_cast<uint16_t>(Insn->size), Ops);
   S.ScalarWideImmediate = ScalarWideImmediate;
   S.FollowingWord = FollowingWord;
+  S.ControlFlowOnly = ControlFlowOnly;
 
   bool Handled = liftPAuth(*this, S, Insn, ARM64) ||
                  liftCPA(*this, S, Insn, ARM64) || liftCore(S, Insn, ARM64) ||
@@ -335,6 +350,9 @@ void AArch64Lifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
                << "Unlifted AArch64 instruction: " << Insn->mnemonic << " "
                << Insn->op_str << " @ 0x" << llvm::utohexstr(S.Addr) << "\n");
   }
+
+  if (ControlFlowOnly)
+    return;
 
   // Whole-register writes already emitted by this instruction take
   // precedence over extending its narrower writes. Track GPR byte offsets
