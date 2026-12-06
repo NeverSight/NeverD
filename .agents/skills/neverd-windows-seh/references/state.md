@@ -53,6 +53,19 @@ ARM64 GS wrapper recovery follows the continuation of `BRK #0x800` and
 `ResumableDebugBreaksKeepAllGSWrapperPaths` covers both matching and
 conflicting handlers after the breakpoint.
 
+## CFG rebuild lifetime
+
+`CFGBuilder::rebuildBlocks` retires the previous graph's function-temporary
+ranges before reconstructing blocks from decoded instructions. Each
+normalization then declares only its current ranges. Keeping an old x87
+context range across jump-table recovery can alias newly decoded integer
+temporaries, causing the SEH establisher-frame proof to reject an ordinary
+integer operation as a non-context use of the handle. The shared rebuild
+boundary also owns this cleanup for AArch64 pointer-authentication prefixes.
+`RebuildingTheGraphRetiresTheOldX87Context` covers table recovery with an
+independently entered SEH handler; the frame proof still rejects non-context
+uses and handlers that use an unbound handle.
+
 ## Open
 
 - In the original vs2019 PE32 `xcpt4`, the `FWAIT` at `0x401679` can

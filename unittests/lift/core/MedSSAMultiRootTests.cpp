@@ -2086,6 +2086,69 @@ TEST(MedSEHEstablisherFrame, TheX87ContextHandleIsNotAFrameValue) {
   EXPECT_TRUE(verifyMedFunc(Med, "seh-x87-context"));
 }
 
+TEST(MedSEHEstablisherFrame, RebuildingTheGraphRetiresTheOldX87Context) {
+  auto Img = makeX87HandlerSEHFrameImage();
+  auto &Text = Img.Segments.front();
+  const std::vector<uint8_t> Join(Text.Data.begin() + 0x30, Text.Data.end());
+  Text.Data.resize(0x8d, 0xcc);
+  std::fill(Text.Data.begin() + 0x30, Text.Data.end(), 0xcc);
+  // and ecx,1; lea rax,[rip+table]; jmp [rax+rcx*8]. The
+  // cases become reachable after table recovery rebuilds the normalized CFG.
+  const uint8_t Dispatch[] = {0x83, 0xe1, 1, 0x48, 0x8d, 0x05, 0xe6,
+                              0,    0,    0, 0xff, 0x24, 0xc8};
+  std::copy(std::begin(Dispatch), std::end(Dispatch), Text.Data.begin() + 0x10);
+  Text.Data[0x2e] = 0x51; // The handler also resumes at the new join.
+  // The newly decoded cases use ordinary integer temporaries, which must not
+  // alias a context handle retained from the previous normalized graph.
+  const uint8_t Case0[] = {0x89, 0xd0, 0x29, 0xc8, 0x89,
+                           0x44, 0x24, 0x24, 0xeb, 0x36};
+  const uint8_t Case1[] = {0x89, 0xd0, 0x01, 0xc8, 0x89,
+                           0x44, 0x24, 0x24, 0xeb, 0x16};
+  std::copy(std::begin(Case0), std::end(Case0), Text.Data.begin() + 0x40);
+  std::copy(std::begin(Case1), std::end(Case1), Text.Data.begin() + 0x60);
+  std::copy(Join.begin(), Join.end(), Text.Data.begin() + 0x80);
+  Text.Size = Text.FileSz = Text.Data.size();
+  Img.Sections.front().Size = Text.Size;
+  Img.Symbols.front().Size = Text.Size;
+  Img.LoadsAtLinkAddress = true;
+  auto &EH = Img.ExceptionMetadata.Functions.front();
+  EH.CodeRange.End = Img.Entry + Text.Size;
+  EH.SEH->Scopes.front().GuardedRange.End = Img.Entry + 0x1a;
+  Img.ExceptionMetadata.rebuildIndex();
+  Segment Table;
+  Table.Name = ".rdata";
+  Table.VA = Img.Entry + 0x100;
+  Table.Flags = SegmentFlags::Readable;
+  for (va_t Target : {Img.Entry + 0x40, Img.Entry + 0x60})
+    for (unsigned Byte = 0; Byte < 8; ++Byte)
+      Table.Data.push_back(static_cast<uint8_t>(Target >> (8 * Byte)));
+  Table.Size = Table.FileSz = Table.Data.size();
+  Section ReadOnly;
+  ReadOnly.Name = Table.Name;
+  ReadOnly.VA = Table.VA;
+  ReadOnly.Size = Table.Size;
+  ReadOnly.Flags = Table.Flags;
+  Img.Sections.push_back(std::move(ReadOnly));
+  Img.Segments.push_back(std::move(Table));
+
+  auto Low = decodeX87HandlerSEHFrame(Img);
+  ASSERT_EQ(Low.JumpTables.size(), 1u);
+  EXPECT_EQ(Low.JumpTables.front().Targets,
+            (std::vector<va_t>{Img.Entry + 0x40, Img.Entry + 0x60}));
+  ASSERT_EQ(Low.FunctionTemporaries.size(), 1u);
+  size_t Work = limits::kMaxSEHEstablisherFrameWork;
+  auto Proof = proveLowSEHEstablisherFrame(
+      Low, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work, {},
+      false, LowSEHFrameUse::SourceProjection);
+  ASSERT_TRUE(bool(Proof)) << llvm::toString(Proof.takeError());
+  LowToMedConverter Converter;
+  Converter.setBinaryImage(&Img);
+  Converter.setSEHSourceProjectionEnabled(true);
+  MedFunc Med;
+  ASSERT_NO_THROW(Med = Converter.convert(Low, Arch::X64, BinaryFormat::COFF));
+  EXPECT_TRUE(verifyMedFunc(Med, "seh-x87-rebuilt-context"));
+}
+
 TEST(MedSEHEstablisherFrame, TheHandlerBeginsTheX87ContextBeforeUsingIt) {
   // No ordinary path brings the handle to the handler the dispatcher resumes.
   auto Img = makeX87HandlerSEHFrameImage();
