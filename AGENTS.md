@@ -30,6 +30,7 @@ symbols with `rg -n`, then read the surrounding section.
 | Change or review Windows SEH, `_local_unwind`, Control Flow Guard, or a rewrite of a PE with exception tables | [Windows SEH skill](.agents/skills/neverd-windows-seh/SKILL.md) |
 | Change a GitHub workflow, action pin, or workflow trigger | [Workflow trust skill](.agents/skills/neverd-workflow-trust/SKILL.md) |
 | Add or fix an instruction-reference entry, example, translation or language; change `neverd isa`, the instruction-help API or the Explain-instruction dialog | [Instruction reference skill](.agents/skills/neverd-instruction-reference/SKILL.md) |
+| Add or fix an IR-reference entry (a LowIR or MedIR operation), example, translation or language; add an opcode to `NdOps.h`; change `neverd ir`, the IR-help API, the Explain-operation action or the IR reference window | [IR reference skill](.agents/skills/neverd-ir-reference/SKILL.md) |
 | Change CLI behavior or usage | [CLI usage](README.md#cli) |
 | Change the Qt workbench | Match the surrounding view's theme and action names. See the [workbench layout](docs/gui.md#layout) and [keyboard shortcuts](docs/gui.md#keyboard). |
 | Change SDK/plugins or another subsystem | The matching guide in the [documentation index](docs/README.md) |
