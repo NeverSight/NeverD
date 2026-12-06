@@ -18,6 +18,7 @@
 #include "../X86/RegistrationPrologue.h"
 #include "../X86/RegistrationRoots.h"
 #include "../X86/RegistrationSEH4PhysicalFrame.h"
+#include "AArch64ShadowCallStack.h"
 #include "ComputedBranchScalars.h"
 #include "GoCurrentGoroutine.h"
 #include "GoStackGrowth.h"
@@ -1521,6 +1522,12 @@ MedFunc LowToMedConverter::convertFunction(
         !Low.Blocks.empty() && Low.Blocks.front().StartAddr == Low.Entry &&
             lowBlocksShowEveryEntry(CallRegisterBodyView(Low)));
 
+  const auto ShadowStack = Image && TheArch == Arch::AArch64 &&
+                                   SourceReturnProjectionEnabled &&
+                                   SourceCallRuntimeHintsEnabled
+                               ? detail::shadowCallStackAccesses(*Image, Low)
+                               : detail::ShadowCallStackAccesses();
+  auto ShadowAccess = ShadowStack.begin();
   for (const auto &LB : Low.Blocks) {
     uint8_t DispatchDefined =
         TrackDispatchArgs ? DispatchDefinedIn[LowBlockIndex] : 0;
@@ -1538,6 +1545,23 @@ MedFunc LowToMedConverter::convertFunction(
     PreSSAMedCallTargets CallTargets(TheArch, Image);
     size_t BoundaryIndex = 0;
     for (size_t LowOpIndex = 0; LowOpIndex < LB.Ops.size(); ++LowOpIndex) {
+      if (ShadowAccess != ShadowStack.end() &&
+          ShadowAccess->First == &LB.Ops[LowOpIndex]) {
+        MedOp Transfer;
+        Transfer.Opcode = NdOp::INTRINSIC;
+        Transfer.Addr = ShadowAccess->First->Addr;
+        Transfer.addInput(
+            MedVar::makeConst(static_cast<unsigned>(ShadowAccess->Id), 2));
+        const auto Link = ndVarToMedVar(NdVar::reg(a64reg::X30, 8));
+        if (ShadowAccess->Id == Intrinsic::A64_ShadowCallStackPush)
+          Transfer.addInput(Link);
+        else
+          Transfer.Output = Link;
+        MB.Ops.push_back(std::move(Transfer));
+        LowOpIndex += ShadowAccess->Count - 1;
+        ++ShadowAccess;
+        continue;
+      }
       // A call through a slot that always holds one of the image's own
       // functions calls that function (BinaryImage::ConstantCodeSlots).
       std::optional<LowOp> DirectCall;

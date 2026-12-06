@@ -10336,15 +10336,27 @@ scan. The branch exclusion has no fixed look-behind distance. A NOP alone does
 not end a block, and a frame push must allocate below SP. These markers are
 heuristic discovery evidence, not proof that a call never returns.
 
-AArch64 x18 is reserved only by the modeled Darwin and Windows conventions;
-generic AAPCS64 retains its scratch-register behavior. The shared target
-register model owns both preservation queries and range enumeration so SSA
-and call-result analysis agree. HighC reads the reserved register through the
-Windows `__getReg` intrinsic or Darwin inline assembly; an unknown generic
-AAPCS64 live-in still fails at use. These choices follow the
+AArch64 x18 is reserved by the modeled Darwin and Windows conventions.
+Generic AAPCS64 treats it as scratch. The shared target register model owns
+both preservation queries and range enumeration so SSA and call-result
+analysis agree. HighC reads the reserved register through the Windows
+`__getReg` intrinsic or Darwin inline assembly. LLVM C captures the same
+register on entry. A generic AAPCS64 x18 read requires a reaching definition.
+These choices follow the
 [Apple ARM64 ABI](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms),
 [Windows ARM64 ABI](https://learn.microsoft.com/en-us/cpp/build/arm64-windows-abi-conventions)
 and [AAPCS64 register contract](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst).
+
+For Shadow Call Stack, the source converter checks the original instruction
+words and LowIR effects of `str x30, [x18], #8` and
+`ldr x30, [x18, #-8]!`. A matched pair supplies the convention in a generic
+image. A Linux boot image can also reach an individual transfer in a
+nonreturning prologue or shared epilogue. The projection requires the
+function's x18 operands to belong to the admitted transfers. HighC and
+LLVM C use the same physical instruction for each memory access and cursor
+update, including the cursor visible to callees. Recompile these operations
+with x18 reserved, such as with Clang's `-ffixed-x18` on AArch64 Linux.
+[Clang ShadowCallStack documentation](https://clang.llvm.org/docs/ShadowCallStack.html).
 
 The LowIR no-return path proof lives in the low validation component, so call
 ABI checks do not depend on aggregate IR or MedIR. LowIR and MedIR consume the
