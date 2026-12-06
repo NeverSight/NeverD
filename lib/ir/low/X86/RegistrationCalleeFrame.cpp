@@ -15,6 +15,7 @@
 #include "RegistrationMemoryPermissions.h"
 #include "RegistrationOriginalImage.h"
 #include "RegistrationPrivateFrame.h"
+#include "RegistrationSourceCall.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
@@ -24,6 +25,7 @@
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -137,6 +139,10 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
     return false;
   const uint32_t ScalarArgumentBytes =
       Initializer ? Initializer->StackPopBytes : CallbackStackPopBytes;
+  // The copy ABI has one source pointer. Member calls instead declare scalar
+  // argument words. This private frame uses entry SP = 4.
+  const uint32_t IncomingBytes =
+      CopyObjectSize ? sizeof(uint32_t) : ScalarArgumentBytes;
   const bool InitializesObject = CopyObjectSize || Initializer;
   if (IndependentScalarReturn)
     *IndependentScalarReturn = true;
@@ -251,21 +257,23 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
       BorrowTransfer.beginInstruction(Op.Addr);
       CopySourceTransfer.beginInstruction(Op.Addr);
       const auto Memory = lowMemoryOperands(Op);
-      std::optional<int32_t> ArgumentRead;
-      if ((ClosedDispatch || BoundInteger) && Op.Opcode == NdOp::LOAD &&
-          Memory.Complete && Memory.Address &&
-          Memory.AccessSize == sizeof(uint32_t)) {
+      std::optional<int32_t> ArgumentReadEnd;
+      if (ScalarArguments && Op.Opcode == NdOp::LOAD &&
+          Op.MemoryOrdering == NdMemoryOrdering::None && Memory.Complete &&
+          Memory.Address && Memory.AccessSize <= 4) {
         const auto Address = Transfer.read(*Memory.Address);
         if (Address.Offset && *Address.Offset >= 8 &&
-            ScalarArguments->contains(*Address.Offset) &&
-            (!BoundInteger || (Address == FrameValue::frame(*Address.Offset) &&
-                               Op.MemoryOrdering == NdMemoryOrdering::None)))
-          ArgumentRead = *Address.Offset;
+            Address == FrameValue::frame(*Address.Offset)) {
+          const int32_t Word = *Address.Offset & ~3;
+          if (*Address.Offset - Word + Memory.AccessSize <= 4 &&
+              ScalarArguments->contains(Word))
+            ArgumentReadEnd = *Address.Offset + Memory.AccessSize;
+        }
       }
       if (ClosedDispatch) {
-        if (ArgumentRead)
+        if (ArgumentReadEnd)
           DispatchEffects.ArgumentEnd =
-              std::max(DispatchEffects.ArgumentEnd, *ArgumentRead + 4);
+              std::max(DispatchEffects.ArgumentEnd, *ArgumentReadEnd);
         if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
           const auto SP =
               State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride]
@@ -284,6 +292,9 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
             ClosedDispatch =
                 !DispatchEffects.Raise || *DispatchEffects.Raise == Origin;
             DispatchEffects.Raise = Origin;
+            if (Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
+                Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4)
+              DispatchEffects.RaiseSlot = Op.Inputs[0].Offset;
             State.Raised = true;
           }
         } else {
@@ -291,20 +302,38 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
               hasClosedRegistrationIntegerEffect(Op) ||
               ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
                Memory.AccessSize <= sizeof(uint32_t) &&
-               (ArgumentRead ||
+               (ArgumentReadEnd ||
                 hasClosedOrdinaryRegistrationMemoryAccess(
                     Image, Op, Transfer, sizeof(uint32_t), Work)));
         }
       }
       const bool CheckLeaf =
           Calls == BoundFrameCalls::ReadOnlyLeaves && Op.Opcode == NdOp::CALL;
-      if (ClosedIntegerEffects && *ClosedIntegerEffects) {
+      // Object calls get their closed effects below, after the borrow and
+      // the child occurrence have both been checked.
+      const RegistrationInitializerCalleeABI *Init = nullptr;
+      if (Initializers && Op.Opcode == NdOp::CALL) {
+        if (!Charge(1 + std::bit_width(Initializers->size())))
+          return false;
+        if (const auto It = Initializers->find({Op.Addr, Op.Seq});
+            It != Initializers->end())
+          Init = &It->second;
+      }
+      if (ClosedIntegerEffects && *ClosedIntegerEffects &&
+          !((ObjectCallbacks || Init) && Op.Opcode == NdOp::CALL)) {
         const bool ThrowCall = ThrowProof && Op.Opcode == NdOp::CALL &&
                                Op.Addr == ThrowProof->ThrowCallVA &&
                                Op.Seq == ThrowProof->ThrowOpSeq;
         const auto Object = Memory.Address
                                 ? BorrowTransfer.read(*Memory.Address)
                                 : FrameValue{};
+        const auto Source = Memory.Address && CopyObjectSize
+                                ? CopySourceTransfer.read(*Memory.Address)
+                                : FrameValue{};
+        const bool BoundSource = CopyObjectSize && Memory.Complete &&
+                                 Op.Opcode == NdOp::LOAD && Source.Offset &&
+                                 Source == FrameValue::frame(*Source.Offset) &&
+                                 Op.MemoryOrdering == NdMemoryOrdering::None;
         const bool BoundObject =
             BorrowECX && Memory.Complete && Object.Offset &&
             Object == FrameValue::frame(*Object.Offset) &&
@@ -317,9 +346,10 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
             CheckLeaf || ThrowCall || hasClosedRegistrationIntegerEffect(Op) ||
             ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
              Memory.AccessSize <= sizeof(uint32_t) &&
-             (BoundObject || (BoundInteger && ArgumentRead) ||
+             (BoundObject || BoundSource || (BoundInteger && ArgumentReadEnd) ||
               hasClosedOrdinaryRegistrationMemoryAccess(
-                  Image, Op, Transfer, sizeof(uint32_t), Work)));
+                  Image, Op, Transfer, sizeof(uint32_t) + IncomingBytes,
+                  Work)));
       }
       auto BorrowValue = BorrowTransfer.evaluate(Op, false);
       auto CopySourceValue = CopySourceTransfer.evaluate(Op, false);
@@ -394,9 +424,7 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
               (Address.MayBeFrame && !Address.Offset) ||
               (Address.Offset && !CopyArgument && !ScalarArgument &&
                int64_t(*Address.Offset) + Memory.AccessSize > 8 &&
-               (!ScalarArguments || Memory.AccessSize != 4 ||
-                !ScalarArguments->count(*Address.Offset) ||
-                Op.Opcode != NdOp::LOAD)))
+               !ArgumentReadEnd))
             return false;
           if (ImageVA && *ImageVA != 0) {
             const auto *Owner = Image.getSegmentFor(*ImageVA);
@@ -499,11 +527,6 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
           return false;
         if (BorrowECX && !Initializer && !ObjectCallbacks)
           return false;
-        const RegistrationInitializerCalleeABI *Init = nullptr;
-        if (Initializers)
-          if (const auto It = Initializers->find({Op.Addr, Op.Seq});
-              It != Initializers->end())
-            Init = &It->second;
         if (CheckLeaf) {
           const auto &SP =
               State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride];
@@ -533,6 +556,11 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
                                                 *ThrowProof);
           if (!Call)
             return false;
+          if (ClosedIntegerEffects && *ClosedIntegerEffects)
+            *ClosedIntegerEffects =
+                Init->Object.PreservesArgumentBoundDispatchBindings &&
+                registration_state::checkedRegistrationDirectCall(
+                    Image, Function, Op, Work);
           AfterCallSP = Call->StackOffset;
           if (Initializer)
             AfterCallObject = Call->Object;
@@ -549,6 +577,11 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
               applyBorrowedObjectCall(State, It->second, {}, Work, Effects);
           if (!Call)
             return false;
+          if (ClosedIntegerEffects && *ClosedIntegerEffects)
+            *ClosedIntegerEffects =
+                It->second.PreservesArgumentBoundDispatchBindings &&
+                registration_state::checkedRegistrationDirectCall(
+                    Image, Function, Op, Work);
           AfterCallSP = Call->StackOffset;
           // A checked scalar result grants no object identity or initialized
           // bytes. Every other volatile result remains unknown.
@@ -594,7 +627,7 @@ bool hasPrivateCallerFrame(const LowFunc &Function, const BinaryImage &Image,
                 int64_t(*Object.Offset) < int64_t(Cell) + 4)
               return false;
           if (ClosedIntegerEffects)
-            *ClosedIntegerEffects &= ObjectABI->PreservesDispatchBindings;
+            *ClosedIntegerEffects &= ObjectABI->preservesBindingsForLiveThrow();
           for (const auto &Range : Info.ReadOnlyRanges)
             Effects.Reads.emplace(Range.Begin, Range.End);
           Effects.Reads.emplace(Info.TypeDescriptorRange.Begin,

@@ -20,10 +20,13 @@
 
 namespace neverd::registration_state {
 
+bool isX86ScalarCallOutput(const NdVar &Output) {
+  return Output.Size == 4 &&
+         (Output.isTemp() || (Output.isReg() && Output.Offset == x86reg::RAX));
+}
+
 bool hasX86ScalarCallOutput(const LowOp &Op) {
-  return Op.Opcode == NdOp::CALL && Op.Output.Size == 4 &&
-         (Op.Output.isTemp() ||
-          (Op.Output.isReg() && Op.Output.Offset == x86reg::RAX));
+  return Op.Opcode == NdOp::CALL && isX86ScalarCallOutput(Op.Output);
 }
 
 bool isX86VolatileFrameRegister(unsigned Index) {
@@ -35,6 +38,8 @@ bool isX86VolatileFrameRegister(unsigned Index) {
 FrameValue projectX86CallReturnValue(const FrameValue &Value) {
   if (Value == FrameValue{} ||
       (Value.Constant && Value == FrameValue::constant(*Value.Constant)) ||
+      (Value.StandardStream &&
+       Value == FrameValue::standardStream(*Value.StandardStream)) ||
       (Value.ImageAddress &&
        Value == FrameValue::imageAddress(*Value.ImageAddress)))
     return Value;
@@ -236,13 +241,47 @@ FrameValue FrameTransfer::read(const NdVar &Value) const {
   if (Value.isTemp()) {
     auto It = Temps.find(Value.Offset);
     if (It != Temps.end()) {
-      if ((It->second.SEHException || It->second.ThreadAddress) &&
+      const auto &Temp = It->second;
+      // A temporary has a defining width. Keep a mismatched read opaque,
+      // including possible frame provenance in its unknown bits.
+      if (!Value.Size || Temp.Width != Value.Size)
+        return FrameValue::taint(true);
+      if ((Temp.Value.SEHException || Temp.Value.ThreadAddress) &&
           Value.Size < 4)
-        return FrameValue::taint(It->second.MayBeFrame);
-      return It->second;
+        return FrameValue::taint(Temp.Value.MayBeFrame);
+      return Temp.Value;
     }
   }
   return {};
+}
+
+std::optional<uint64_t> FrameTransfer::exactScalarBits(const NdVar &Var) const {
+  if (Var.isConst())
+    return isAddressProvenance(Var.Provenance) ? std::nullopt
+                                               : std::optional{Var.Offset};
+  if (Var.Size == sizeof(va_t)) {
+    const auto It = Temps.find(Var.Offset);
+    if (Var.isTemp() && It != Temps.end() && It->second.Width == Var.Size)
+      return It->second.WideConstant;
+    return std::nullopt;
+  }
+  if (Var.Size && Var.Size <= RegistrationSEHThreadAccess::WordBytes) {
+    const auto Value = read(Var);
+    if (Value.Constant && Value == FrameValue::constant(*Value.Constant))
+      return *Value.Constant;
+  }
+  return std::nullopt;
+}
+
+bool FrameTransfer::isSEHThreadWordAccess(const LowOp &Op,
+                                          const LowMemoryOperandView &Memory,
+                                          uint32_t Offset) const {
+  using Thread = RegistrationSEHThreadAccess;
+  return Op.MemoryAddressSpace == NdMemoryAddressSpace::X86FS &&
+         Memory.Complete && Memory.Address &&
+         Thread::isAddressWidth(Memory.Address->Size) &&
+         Memory.AccessSize == Thread::WordBytes &&
+         exactScalarBits(*Memory.Address) == Offset;
 }
 
 void FrameTransfer::invalidateImportBindings(
@@ -252,15 +291,14 @@ void FrameTransfer::invalidateImportBindings(
   const auto Memory = lowMemoryOperands(Op);
   if (!Memory.Address || !Memory.StoredValue)
     return;
-  const auto Address = read(*Memory.Address);
   if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default) {
     // Only the exact PE32 exception-chain word is known to be outside the
     // image. Other segment-relative stores have no proved IAT alias bound.
-    if (Op.MemoryAddressSpace != NdMemoryAddressSpace::X86FS ||
-        Address.Constant != uint32_t{0} || Memory.AccessSize != 4)
+    if (!isSEHThreadWordAccess(Op, Memory, 0))
       State.ImportBindingsIntact = false;
     return;
   }
+  const auto Address = read(*Memory.Address);
   if (Address.Offset || Address.EntryOffset || Address.CallbackAddress)
     return;
   const auto VA = Address.preferredAddress();
@@ -321,12 +359,15 @@ FrameValue FrameTransfer::evaluate(const LowOp &Op, bool Installed,
       return FrameValue::importTarget(uint32_t(*ImportLoad));
     const FrameValue Address = read(Op.Inputs[0]);
     using Thread = RegistrationSEHThreadAccess;
-    if (Op.MemoryAddressSpace == NdMemoryAddressSpace::X86FS &&
-        Address.Constant == Thread::SelfOffset &&
-        Thread::isAddressWidth(Op.Inputs[0].Size) &&
-        Op.Output.Size == Thread::WordBytes &&
-        Op.MemoryOrdering == NdMemoryOrdering::None && Op.Seq >= 0)
-      return FrameValue::threadBlock({Op.Addr, Op.Seq, 0});
+    if (Op.MemoryAddressSpace == NdMemoryAddressSpace::X86FS) {
+      const auto Memory = lowMemoryOperands(Op);
+      if (isSEHThreadWordAccess(Op, Memory, Thread::SelfOffset) &&
+          Op.MemoryOrdering == NdMemoryOrdering::None && Op.Seq >= 0)
+        return FrameValue::threadBlock({Op.Addr, Op.Seq, 0});
+      if (isSEHThreadWordAccess(Op, Memory, 0))
+        return Installed ? FrameValue::frame(RegistrationOffset)
+                         : FrameValue::previousChain();
+    }
     if (Address.ThreadAddress) {
       if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
           Address.ThreadAddress->Offset == Thread::StackBaseOffset &&
@@ -343,10 +384,6 @@ FrameValue FrameTransfer::evaluate(const LowOp &Op, bool Installed,
           return *Value;
       return {{}, {}, false, true};
     }
-    if (Op.MemoryAddressSpace == NdMemoryAddressSpace::X86FS &&
-        Address.Constant == uint32_t{0} && Op.Output.Size == 4)
-      return Installed ? FrameValue::frame(RegistrationOffset)
-                       : FrameValue::previousChain();
     if (SecurityCookieVA &&
         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
         Address.preferredAddress() == SecurityCookieVA && Op.Output.Size == 4) {
@@ -518,8 +555,8 @@ void FrameTransfer::write(const LowOp &Op, FrameValue Value, va_t CookieCheckVA,
     if (!PreserveImportedTargets) {
       for (auto &Register : State.Registers)
         Register.ImportTarget.reset();
-      for (auto &[Offset, Temporary] : Temps)
-        Temporary.ImportTarget.reset();
+      for (auto &[Offset, Temp] : Temps)
+        Temp.Value.ImportTarget.reset();
     }
     State.Registers[x86reg::RAX / x86reg::GeneralRegStride] = {
         {}, {}, false, true, true};
@@ -541,9 +578,9 @@ void FrameTransfer::write(const LowOp &Op, FrameValue Value, va_t CookieCheckVA,
       for (auto &Register : State.Registers)
         if (Register.ImportTarget)
           Register = {};
-      for (auto &[Offset, Temporary] : Temps)
-        if (Temporary.ImportTarget)
-          Temporary = {};
+      for (auto &[Offset, Temp] : Temps)
+        if (Temp.Value.ImportTarget)
+          Temp.Value = {};
     } else if (Op.Inputs[0].Offset == uint64_t(Intrinsic::X87Fnclex)) {
       // A later FNSTSW reads the new status. Its condition codes are
       // undefined, and the old exception flags no longer reach that read.
@@ -551,10 +588,15 @@ void FrameTransfer::write(const LowOp &Op, FrameValue Value, va_t CookieCheckVA,
       State.OtherRegisterBytes.erase(x86reg::FPU_SW + 1);
     }
   }
-  if (Op.Output.isTemp())
-    Temps[Op.Output.Offset] = Value;
-  else if (Op.Output.isReg() &&
-           Op.Output.Offset < 8 * x86reg::GeneralRegStride) {
+  if (Op.Output.isTemp()) {
+    std::optional<uint64_t> WideConstant;
+    if (Op.Output.Size == sizeof(va_t) && Value.Constant)
+      WideConstant = lowScalarConstantResult(
+          Op, [&](const NdVar &Input) { return exactScalarBits(Input); });
+    Temps.insert_or_assign(Op.Output.Offset,
+                           Temporary{Op.Output.Size, Value, WideConstant});
+  } else if (Op.Output.isReg() &&
+             Op.Output.Offset < 8 * x86reg::GeneralRegStride) {
     FrameValue &Register =
         State.Registers[Op.Output.Offset / x86reg::GeneralRegStride];
     if (Op.Output.Offset % x86reg::GeneralRegStride == 0 && Op.Output.Size >= 4)

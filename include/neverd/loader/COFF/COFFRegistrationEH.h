@@ -68,6 +68,19 @@ getCheckedX86CxxFuncInfoRecords(const BinaryImage &Img, va_t FuncInfoVA);
 std::optional<ExceptionAddressRange>
 getX86RegistrationSEHScopeTableRange(const ExceptionFunction &Function);
 
+/// Authenticate just the row visited by an installed EH3 frame. This checks
+/// its enclosing index and both callback fields against the current image.
+/// Following an enclosing link requires a separate check of that row.
+bool hasCheckedX86EH3ScopeRow(const BinaryImage &Img,
+                              const ExceptionFunction &Function, uint32_t Index,
+                              size_t &Work);
+
+/// Check the immutable table storage and every pointer fixup as one range.
+/// A graph walker must also decode each destination in executable storage.
+bool hasCheckedX86SEHScopeTableStorage(const BinaryImage &Img,
+                                       const ExceptionFunction &Function,
+                                       size_t &Work);
+
 /// Revalidate every current immutable SEH3/EH4 table word against its decoded
 /// scope graph. Pointer fields need exact HIGHLOW storage and their table-owned
 /// callback identity; they never become ordinary callable entries. The shared

@@ -46,8 +46,14 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
   auto [It, New] = States[Target].try_emplace(Key);
   auto &Node = It->second;
   if (New)
-    Node.Facts.Invalid = InvalidBlocks[Target];
-  Domain &Dest = Node.Incoming;
+    Node.Facts.Invalid = BlockValidations[Target].Invalid;
+  if (mergeIncoming(Node.Incoming, Source) &&
+      charge(1 + 2 * std::bit_width(Work.size() + 1)))
+    Work.emplace(Order[Target], Target, std::move(Key));
+}
+
+bool RegistrationStateSolver::mergeIncoming(Domain &Dest,
+                                            const Domain &Source) {
   if (!charge(Source.Levels.size() + Source.Frame.cellCount() +
               Source.Frame.OtherRegisterBytes.size() + Dest.Frame.cellCount() +
               Dest.Frame.OtherRegisterBytes.size() + Source.catchCellCount() +
@@ -59,7 +65,7 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
               Dest.InitializedFrameBytes.size() +
               Source.JumpCaptures.size() * 14 + Dest.JumpCaptures.size() * 14 +
               Source.sehCallerCellCount() + Dest.sehCallerCellCount() + 10))
-    return;
+    return false;
   bool Changed = !Dest.Reached;
   if (!Dest.Reached) {
     Dest = Source;
@@ -95,16 +101,13 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
       Dest.JumpBindingsIntact = false;
       Changed = true;
     }
-    for (auto Capture = Dest.JumpCaptures.begin();
-         Capture != Dest.JumpCaptures.end();) {
-      const auto Other = Source.JumpCaptures.find(Capture->first);
-      if (Other == Source.JumpCaptures.end() ||
-          Other->second != Capture->second) {
-        Capture = Dest.JumpCaptures.erase(Capture);
-        Changed = true;
-      } else
-        ++Capture;
+    if (Dest.SuspendedParentSP &&
+        (!Source.SuspendedParentSP ||
+         *Source.SuspendedParentSP > *Dest.SuspendedParentSP)) {
+      Dest.SuspendedParentSP = Source.SuspendedParentSP;
+      Changed = true;
     }
+    Changed |= Dest.intersectJumpCaptures(Source);
     if (Dest.OrdinaryCallStack &&
         Dest.OrdinaryCallStack != Source.OrdinaryCallStack) {
       Dest.OrdinaryCallStack.reset();
@@ -131,7 +134,7 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
     MergeFlag(Dest.OtherCallback, Source.OtherCallback);
     for (const auto &Stack : Source.CxxCatchStacks) {
       if (!charge(Stack.size() + 1))
-        return;
+        return false;
       Changed |= Dest.CxxCatchStacks.insert(Stack).second;
     }
     MergeFlag(Dest.Uninstalled, Source.Uninstalled);
@@ -143,19 +146,30 @@ void RegistrationStateSolver::merge(size_t Target, const Domain &Source) {
       MergeFlag(Dest.AbandonedSEHGuard, Source.AbandonedSEHGuard);
     MergeFlag(Dest.CanDispatch, Source.CanDispatch);
   }
-  if (Changed && charge(1 + 2 * std::bit_width(Work.size() + 1)))
-    Work.emplace(Order[Target], Target, std::move(Key));
+  return Changed;
 }
 
-Domain dispatchSource(const Domain &Source) {
+bool Domain::intersectJumpCaptures(const Domain &Other,
+                                   std::optional<va_t> RecapturedAt) {
+  return std::erase_if(JumpCaptures, [&](const auto &Capture) {
+           const auto It = Other.JumpCaptures.find(Capture.first);
+           return RecapturedAt == Capture.second.Call ||
+                  It == Other.JumpCaptures.end() ||
+                  It->second != Capture.second;
+         }) != 0;
+}
+
+Domain dispatchSource(const Domain &Source, bool KeepJumpBindings) {
   Domain Root;
   // Runtime dispatch supplies no proof that eager IAT bindings stayed intact.
   Root.Frame.ImportBindingsIntact = false;
+  Root.SuspendedParentSP = Source.SuspendedParentSP;
   Root.CxxDispatchBindingsIntact = false;
   Root.Frame.Cells = Source.Frame.Cells;
   Root.Frame.EntryCells = Source.Frame.EntryCells;
-  Root.JumpCaptures = Source.JumpCaptures;
-  Root.JumpBindingsIntact = Source.JumpBindingsIntact;
+  if (KeepJumpBindings)
+    Root.JumpCaptures = Source.JumpCaptures;
+  Root.JumpBindingsIntact = KeepJumpBindings && Source.JumpBindingsIntact;
   Root.InitializedFrameBytes = Source.InitializedFrameBytes;
   Root.RuntimeObject.Cells = Source.RuntimeObject.Cells;
   Root.RuntimeObject.forgetCellValues();
@@ -256,6 +270,8 @@ void RegistrationStateSolver::dispatch(
   }
   Root.Unknown |= Unknown;
   Root.Parent = !Callback;
+  if (!Callback)
+    Root.SuspendedParentSP.reset();
   Root.Callback = Callback;
   Root.OtherCallback = Callback && !CxxCatch;
   if (CxxCatch) {
@@ -344,6 +360,10 @@ void RegistrationStateSolver::seedEntries() {
     Initial.Frame.Cells.set(4, PC);
   }
   if (Conditional) {
+    if (!KnownCxx) {
+      Initial.Frame.ImportBindingsIntact = Conditional->EntryImportsIntact;
+      Initial.JumpBindingsIntact = Conditional->EntryJumpBindingsIntact;
+    }
     for (const auto &[Index, Value] : Conditional->Registers) {
       // The query may refine only complete volatile input carriers. Saved
       // nonvolatile identities and both physical frame registers stay owned

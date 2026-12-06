@@ -482,6 +482,9 @@ struct RegistrationDisplayFacts {
 };
 
 struct RegistrationStateAnalysis {
+  /// One or more transfers depend on initialization and callbacks in this
+  /// original PE process. Recompilation requires rechecking its final image.
+  bool RequiresOriginalProcess = false;
   std::vector<RegistrationBlockState> Blocks;
   std::optional<RegistrationDisplayFacts> Display;
   bool Complete = false;

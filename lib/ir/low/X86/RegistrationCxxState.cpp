@@ -88,14 +88,16 @@ bool hasCurrentCxxDispatchOperations(const BinaryImage &Image,
   return true;
 }
 
-bool matchesCxxDispatchLeaf(const RegistrationLeafCalleeABI &Leaf,
-                            const RegistrationCalleeFrameContract &Contract,
-                            size_t &Work) {
+bool matchesCxxDispatchLeaf(
+    const RegistrationLeafCalleeABI &Leaf,
+    const RegistrationCalleeFrameContract &Contract, size_t &Work,
+    const RegistrationInitializerCalleeABI *Init = nullptr) {
   if (!registration_abi::chargeCalleeWork(
           Work, Contract.ECXReads.size() + Contract.ECXWrites.size() +
                     Contract.ImageReads.size() + Contract.ImageWrites.size() +
                     Contract.CallerPCWrites.size() +
-                    Contract.CodeRanges.size() + 1))
+                    Contract.CodeRanges.size() +
+                    Contract.ECXInitialized.size() + 1))
     return false;
   const auto SameRanges = [](const auto &A, const auto &B) {
     return A.size() == B.size() && std::equal(A.begin(), A.end(), B.begin(),
@@ -104,11 +106,18 @@ bool matchesCxxDispatchLeaf(const RegistrationLeafCalleeABI &Leaf,
                                                        X.End == Y.End;
                                               });
   };
-  return Leaf.PreservesBoundDispatchBindings &&
-         Contract.CalleeKind == RegistrationCalleeFrameContract::Kind::Leaf &&
+  const auto ExpectedKind =
+      Init ? RegistrationCalleeFrameContract::Kind::Initializer
+           : RegistrationCalleeFrameContract::Kind::Leaf;
+  return Leaf.PreservesArgumentBoundDispatchBindings &&
+         Contract.CalleeKind == ExpectedKind &&
          Contract.Target == Leaf.Target && !Contract.DoesNotReturn &&
-         !Leaf.StackPopBytes && !Contract.StackPopBytes &&
-         Contract.RequiredImports.empty() && Contract.ECXInitialized.empty() &&
+         Leaf.StackPopBytes == Contract.StackPopBytes &&
+         (!Contract.HasIndependentScalarReturn ||
+          Leaf.HasIndependentScalarReturn) &&
+         Contract.RequiredImports.empty() &&
+         (Init ? Contract.ECXInitialized == Init->Initialized
+               : Contract.ECXInitialized.empty()) &&
          Contract.ECXReads == Leaf.ECXReads &&
          Contract.ECXWrites == Leaf.ECXWrites &&
          SameRanges(Contract.ImageReads, Leaf.ImageReads) &&
@@ -157,18 +166,17 @@ void proveScalarCxxDispatch(
       const auto &Current = Relay->Calls[Index];
       const auto &Borrow = Contract->Calls[Index];
       if (!registration_abi::chargeCalleeWork(Work, 1) ||
+          Current.Leaf.StackPopBytes ||
           Borrow.ObjectFrameOffset != Current.ObjectFrameOffset ||
           !matchesCxxDispatchLeaf(Current.Leaf, Borrow.Leaf, Work))
         return;
     }
     ClosedCleanups.insert(State);
   }
-  // Constructors and nested EH parents retain their separate closure. A
-  // reached ordinary object leaf must prove both its current closed effects
-  // and its own frame borrow, even when it is not an unwind-map action.
+  // Nested EH parents have their own dispatch closure. Each ordinary member
+  // or constructor below must bind its own current frame and arguments.
   for (const auto &Callee : *Callees)
-    if (!registration_abi::chargeCalleeWork(Work, 1) ||
-        Callee.isInitializer() || Callee.isCxxParent())
+    if (!registration_abi::chargeCalleeWork(Work, 1) || Callee.isCxxParent())
       return;
   Calls.ClosedDispatchCleanups = std::move(ClosedCleanups);
   // Each throw still needs a current scalar object and closed preparation.
@@ -184,13 +192,29 @@ void proveScalarCxxDispatch(
       [&Image, &Function,
        Throws = std::map<va_t, std::optional<RegistrationThrowCalleeABI>>{},
        Objects = std::map<va_t, std::optional<RegistrationThrowObjectABI>>{},
+       Initializers =
+           std::map<va_t, std::optional<RegistrationInitializerCalleeABI>>{},
        Leaves = std::map<va_t, std::optional<RegistrationLeafCalleeABI>>{}](
           const LowOp &Op, const RegistrationCalleeFrameContract &Contract,
           const RegistrationCallFrameEffect &Effect, size_t &Used) mutable {
-        if (Effect.StackPopBytes ||
+        if (Effect.Target != Contract.Target ||
+            Effect.StackPopBytes != Contract.StackPopBytes ||
             !registration_state::checkedRegistrationDirectCall(Image, Function,
                                                                Op, Used))
           return false;
+        if (Contract.isInitializer()) {
+          if (!Effect.ECXFrameOffset || Effect.DoesNotReturn ||
+              !registration_abi::chargeCalleeWork(Used,
+                                                  Initializers.size() + 1))
+            return false;
+          auto [It, New] = Initializers.try_emplace(Effect.Target);
+          if (New)
+            It->second = getCheckedX86RegistrationInitializerCalleeABI(
+                Image, Effect.Target, &Used);
+          return It->second &&
+                 matchesCxxDispatchLeaf(It->second->Object, Contract, Used,
+                                        &*It->second);
+        }
         if (Contract.CalleeKind ==
                 RegistrationCalleeFrameContract::Kind::Leaf &&
             !Effect.DoesNotReturn) {
@@ -198,11 +222,14 @@ void proveScalarCxxDispatch(
             return false;
           const auto [It, New] = Leaves.try_emplace(Effect.Target);
           if (New)
-            It->second = getCheckedX86RegistrationLeafCalleeABI(
+            It->second = getCheckedX86RegistrationMemberCalleeABI(
                 Image, Effect.Target, &Used, RegistrationLeafResult::Discarded);
           const auto &Leaf = It->second;
+          // A checked member call can borrow either the parent frame or a
+          // live CRT exception object. Both bind all declared ECX extents.
           return Leaf && matchesCxxDispatchLeaf(*Leaf, Contract, Used) &&
-                 (Leaf->PreservesDispatchBindings || Effect.ECXFrameOffset);
+                 (Leaf->PreservesDispatchBindings || Effect.ECXFrameOffset ||
+                  Effect.ECXRuntimeObject);
         }
         if (!Contract.isThrow() || !Effect.DoesNotReturn)
           return false;
@@ -220,7 +247,7 @@ void proveScalarCxxDispatch(
             It->second = getCheckedX86RegistrationThrowObjectABI(
                 Image, Throw.ThrowInfoVA, &Used);
           const auto &Object = It->second;
-          return Object && Object->PreservesDispatchBindings &&
+          return Object && Object->preservesBindingsForLiveThrow() &&
                  Object->Info.ObjectSize == Throw.ObjectSize;
         }
         if (!registration_abi::chargeCalleeWork(Used, Throws.size() + 1))

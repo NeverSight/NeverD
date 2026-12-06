@@ -142,7 +142,8 @@ RegistrationStateSolver::transferConditionalCxxCall(Domain &After,
 
 bool RegistrationStateSolver::checkConditionalMemory(
     const FrameState &State, const LowOp &Op, const FrameTransfer &Transfer,
-    const std::set<int32_t> *Initialized) {
+    const std::set<int32_t> *Initialized,
+    std::optional<int32_t> ParentAllocation, bool *UnknownCallbackLoad) {
   const auto Memory = lowMemoryOperands(Op);
   if (!Memory.Address)
     return true;
@@ -195,10 +196,13 @@ bool RegistrationStateSolver::checkConditionalMemory(
         !SP && Op.Opcode == NdOp::LOAD && Memory.AccessSize == 4 &&
         *Address.Offset == *Chain.RegistrationOffset - 8 &&
         SEHParentEntries.count(Op.Addr);
-    const auto Allocation = SP ? SP
-                            : (State.CallbackEntry || HandlerRestore)
-                                ? SavedSP
-                                : std::nullopt;
+    // A cleanup-only frame need not store SavedESP. Its physical caller or
+    // the intersection of the faulting block's allocations bounds the loan.
+    const auto Allocation =
+        SP                                          ? SP
+        : (State.CallbackEntry && ParentAllocation) ? ParentAllocation
+        : (State.CallbackEntry || HandlerRestore)   ? SavedSP
+                                                    : std::nullopt;
     if (!Allocation || *Address.Offset < *Allocation || End > 4)
       return Refuse();
     // Only the current runtime search invocation initializes this slot.
@@ -210,8 +214,19 @@ bool RegistrationStateSolver::checkConditionalMemory(
       if (!Initialized || !charge(Memory.AccessSize))
         return Refuse();
       for (int64_t Byte = *Address.Offset; Byte < End; ++Byte)
-        if (!Initialized->count(int32_t(Byte)))
+        if (!Initialized->count(int32_t(Byte))) {
+          // An exception between installing a level and initializing a local
+          // can expose arbitrary bits in allocated private stack storage.
+          // Keep possible frame provenance through all later uses.
+          if (UnknownCallbackLoad && State.CallbackEntry && ParentAllocation &&
+              Conditional->EnclosingSearches && Memory.AccessSize <= 4 &&
+              frameObjectIsDisjointFromAdministration(*Address.Offset, End)) {
+            *UnknownCallbackLoad = true;
+            Conditional->NativeFramePrivate = false;
+            return true;
+          }
           return Refuse();
+        }
     }
     return true;
   }
@@ -246,6 +261,25 @@ bool RegistrationStateSolver::checkConditionalMemory(
   return true;
 }
 
+bool RegistrationStateSolver::intersectBorrowedWords(
+    const FrameState &Frame, bool First, std::map<int32_t, uint32_t> &Words) {
+  if (!First && Words.empty())
+    return true;
+  for (const auto &[Offset, Input] : Conditional->ObjectCells) {
+    if (!charge(Frame.memoryAccessWork(FrameValue::frame(Offset), 4) + 1))
+      return false;
+    const auto Word = Frame.load(Offset, 4);
+    if (First) {
+      if (Word.Constant && Word == FrameValue::constant(*Word.Constant))
+        Words.emplace(Offset, *Word.Constant);
+    } else if (auto Known = Words.find(Offset);
+               Known != Words.end() &&
+               Word != FrameValue::constant(Known->second))
+      Words.erase(Known);
+  }
+  return true;
+}
+
 bool RegistrationStateSolver::conditionalReturn(const Domain &State,
                                                 const LowOp &Op) {
   if (Op.Opcode != NdOp::RETURN || State.Callback)
@@ -271,26 +305,9 @@ bool RegistrationStateSolver::conditionalReturn(const Domain &State,
         std::make_pair(Op.Addr, Op.Seq), Value);
     if (!New)
       It->second = join(It->second, Value);
-    if (!KnownCxx) {
-      // Include repeated visits to a return after its incoming state widens.
-      auto &Words = Conditional->NormalReturnWords;
-      if (!FirstReturn && Words.empty())
-        return true;
-      for (const auto &[Offset, Input] : Conditional->ObjectCells) {
-        if (!charge(State.Frame.memoryAccessWork(FrameValue::frame(Offset), 4) +
-                    1))
-          return false;
-        const auto Word = State.Frame.load(Offset, 4);
-        if (FirstReturn) {
-          if (Word.Constant && Word == FrameValue::constant(*Word.Constant))
-            Words.emplace(Offset, *Word.Constant);
-        } else if (auto Known = Words.find(Offset);
-                   Known != Words.end() &&
-                   Word != FrameValue::constant(Known->second))
-          Words.erase(Known);
-      }
-      return true;
-    }
+    if (!KnownCxx)
+      return intersectBorrowedWords(State.Frame, FirstReturn,
+                                    Conditional->NormalReturnWords);
     std::set<int32_t> Initialized;
     // Only caller-owned borrowed bytes survive as an invocation result.
     // Each visit and each distinct normal return intersects these facts;
@@ -322,7 +339,7 @@ bool RegistrationStateSolver::conditionalReturn(const Domain &State,
 }
 
 bool RegistrationStateSolver::conditionalCall(
-    const Domain &State, const LowOp &Op,
+    const Domain &State, const LowOp &Op, BlockFacts &Facts,
     std::optional<FrameValue> &ReturnValue,
     std::optional<ConditionalCallResult> &Invocation) {
   if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
@@ -332,6 +349,13 @@ bool RegistrationStateSolver::conditionalCall(
     return false;
   };
   if (Op.NumInputs != 1 || !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 4)
+    return Refuse();
+  if (!KnownCxx && Op.Opcode == NdOp::INDIR_CALL &&
+      !State.Frame.ImportBindingsIntact &&
+      (!State.JumpBindingsIntact ||
+       ((!JumpRuntime ||
+         !JumpRuntime->ImportSlots.contains(Op.Inputs[0].Offset)) &&
+        !LocalUnwindImportSlots.contains(Op.Inputs[0].Offset))))
     return Refuse();
   if (KnownCxx) {
     const auto SP =
@@ -371,6 +395,11 @@ bool RegistrationStateSolver::conditionalCall(
     return Refuse();
   Invocation =
       Conditional->ProveCall(Op, State.Frame, State.InitializedFrameBytes);
+  if (!Invocation && Conditional->EnclosingSearches &&
+      transferSelectedReadFault(Op, State, Facts)) {
+    Facts.InvocationAtExit = true;
+    return true;
+  }
   if (!Invocation)
     return Refuse();
   if (hasX86ScalarCallOutput(Op))

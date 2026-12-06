@@ -22,7 +22,10 @@ struct LowFunc;
 
 namespace registration_abi {
 
-/// A plain PE32 body may discard every nested call's unknown stack effect by
+bool hasCanonicalEH3StackEntry(const BinaryImage &Image,
+                               const LowFunc &Function);
+
+/// A PE32 body may discard every nested call's unknown stack effect by
 /// explicitly restoring a nonvolatile register anchor. Follow every physical
 /// edge and return without using import identities, saved memory or inferred
 /// callee cleanup. This grants only the ordinary returning ESP adjustment;
@@ -31,7 +34,7 @@ std::optional<uint32_t> projectOpaqueCallReturnStack(const BinaryImage &Image,
                                                      const LowFunc &Function,
                                                      size_t &Work);
 
-/// Obtain the physical graph for one plain entry, reusing the current
+/// Obtain the physical graph for one supported entry, reusing the current
 /// immutable-image memo. Charge the opaque-call transfer to the caller.
 std::optional<uint32_t> projectOpaqueCallReturnStack(const BinaryImage &Image,
                                                      va_t Target, size_t &Work);

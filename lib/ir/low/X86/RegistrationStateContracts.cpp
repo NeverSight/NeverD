@@ -17,9 +17,34 @@
 #include "neverd/lift/X86/X86Regs.h"
 
 #include <algorithm>
+#include <bit>
 #include <utility>
 
 namespace neverd::registration_state {
+
+bool RegistrationStateSolver::hasLiveStackImports(
+    const Domain &State, const RegistrationCalleeStackContract &Stack) {
+  if (State.Frame.ImportBindingsIntact ||
+      (!Stack.Indirect && Stack.RequiredImports.empty()))
+    return true;
+  if (KnownCxx || !State.Parent || State.Callback || State.Unknown ||
+      !State.JumpBindingsIntact ||
+      (!JumpRuntime && LocalUnwindImportSlots.empty()))
+    return false;
+  // An unrelated IAT write can retire the general binding fact while the
+  // SEH solver still tracks every slot needed for this call's cleanup.
+  const size_t LookupWork =
+      1 + 2 * std::bit_width(LocalUnwindImportSlots.size()) +
+      (JumpRuntime ? 2 * std::bit_width(JumpRuntime->ImportSlots.size()) : 0);
+  const auto IsTracked = [&](va_t Slot) {
+    return charge(LookupWork) &&
+           ((JumpRuntime && JumpRuntime->ImportSlots.count(Slot)) ||
+            LocalUnwindImportSlots.count(Slot));
+  };
+  if (Stack.Indirect)
+    return IsTracked(Stack.Target);
+  return llvm::all_of(Stack.RequiredImports, IsTracked);
+}
 
 bool RegistrationStateSolver::initializeContracts() {
   if (CxxCalls) {
@@ -100,10 +125,15 @@ bool RegistrationStateSolver::initializeContracts() {
            Stack.PreservesImportBindings ||
            Stack.PreservesImportBindingsWithCallerWord))
         return false;
-      if (!KnownCxx && !Conditional &&
-          (Stack.StackPopRequiresCallerWord ||
-           Stack.PreservesImportBindingsWithCallerWord))
-        TrackRuntimeArguments = true;
+      if (!KnownCxx && !Conditional && !TrackRuntimeArguments) {
+        const bool MayRaise =
+            JumpRuntime && JumpRuntime->PlainRaise && !Stack.Indirect &&
+            !Stack.ImportVeneer && Stack.RequiredImports.size() == 1 &&
+            JumpRuntime->ImportSlots.count(Stack.RequiredImports.front());
+        TrackRuntimeArguments = Stack.StackPopRequiresCallerWord ||
+                                Stack.PreservesImportBindingsWithCallerWord ||
+                                MayRaise;
+      }
       if (Stack.Indirect) {
         if (!Stack.RequiredImports.empty())
           return false;
@@ -116,6 +146,14 @@ bool RegistrationStateSolver::initializeContracts() {
         StackImportSlots.insert(Slot);
         PreviousImport = Slot;
       }
+      if (const auto &Stream = Stack.StandardStreamReturn)
+        if (Stack.Indirect || Stack.ImportVeneer ||
+            !Stack.PreservesImportBindings || Stream->Index > 2 ||
+            !charge(1 + std::bit_width(Stack.RequiredImports.size())) ||
+            !std::binary_search(Stack.RequiredImports.begin(),
+                                Stack.RequiredImports.end(),
+                                Stream->GetterSlot))
+          return false;
       for (const auto &Load : Stack.Loads) {
         if (!charge(1))
           return false;

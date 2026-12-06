@@ -17,6 +17,9 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/RegistrationScopeGraph.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/Support/Error.h"
 
@@ -27,14 +30,52 @@
 
 namespace neverd::registration_abi {
 
+bool hasCanonicalEH3StackEntry(const BinaryImage &Image,
+                               const LowFunc &Function) {
+  if (!Function.ExceptionMetadata || !Function.ExceptionMetadata->Registration)
+    return false;
+  const auto &EH = *Function.ExceptionMetadata;
+  const auto &Chain = *EH.Registration;
+  if (EH.Personality != ExceptionPersonality::ExceptHandler3 ||
+      EH.Encoding != ExceptionEncoding::X86ScopeTableEH3 ||
+      EH.ParseStatus != ExceptionParseStatus::Complete ||
+      EH.CodeRange.Begin != Function.Entry || Chain.RegistrationOffset != -16 ||
+      Chain.TryLevelOffset != -4 || Chain.SeededTryLevel != -1 ||
+      Function.Entry > UINT32_MAX - 29 ||
+      Chain.ChainInstallVA != Function.Entry + 22 ||
+      !hasValidRegistrationScopeGraph(Chain, false))
+    return false;
+  const auto Bytes = readImmutablePE32CodeBytes(
+      Image, Function.Entry, 29, {Function.Entry + 6, Function.Entry + 11});
+  if (!Bytes)
+    return false;
+  const auto *P = Bytes->data();
+  return P[0] == 0x55 &&
+         ((P[1] == 0x8b && P[2] == 0xec) || (P[1] == 0x89 && P[2] == 0xe5)) &&
+         P[3] == 0x6a && P[4] == 0xff && P[5] == 0x68 &&
+         readLE<uint32_t>(P + 6) == Chain.ScopeTableVA && P[10] == 0x68 &&
+         readLE<uint32_t>(P + 11) == Chain.HandlerVA && P[15] == 0x64 &&
+         P[16] == 0xa1 && readLE<uint32_t>(P + 17) == 0 && P[21] == 0x50 &&
+         P[22] == 0x64 && P[23] == 0x89 && P[24] == 0x25 &&
+         readLE<uint32_t>(P + 25) == 0;
+}
+
 std::optional<uint32_t> projectOpaqueCallReturnStack(const BinaryImage &Image,
                                                      const LowFunc &Function,
                                                      size_t &Work) {
   using namespace registration_state;
   if (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
-      Image.Format != BinaryFormat::COFF || Function.ExceptionMetadata ||
-      !Function.hasCompleteLiftCoverage() ||
-      !isPlainRegistrationCalleeEntry(Image, Function.Entry))
+      Image.Format != BinaryFormat::COFF || !Function.hasCompleteLiftCoverage())
+    return std::nullopt;
+  const auto &EH = Function.ExceptionMetadata;
+  if (EH) {
+    if (!EH->Registration || EH->Cxx || EH->Registration->RealignedFrame ||
+        !chargeCalleeWork(Work, 29 + EH->Registration->Scopes.size()) ||
+        !hasCanonicalEH3StackEntry(Image, Function) ||
+        llvm::any_of(EH->Registration->Scopes,
+                     [](const auto &Scope) { return Scope.IsFinally; }))
+      return std::nullopt;
+  } else if (!isPlainRegistrationCalleeEntry(Image, Function.Entry))
     return std::nullopt;
 
   // Admission only: the complete transfer below still proves the anchor.
@@ -61,9 +102,12 @@ std::optional<uint32_t> projectOpaqueCallReturnStack(const BinaryImage &Image,
   if (!Dec.init(Image))
     return std::nullopt;
   std::map<int, const LowBlock *> Blocks;
+  std::map<va_t, int> Entries;
   const LowBlock *Entry = nullptr;
   for (const auto &Block : Function.Blocks) {
-    if (!chargeCalleeWork(Work, 1) || !Blocks.emplace(Block.Id, &Block).second)
+    if (!chargeCalleeWork(Work, 1) ||
+        !Blocks.emplace(Block.Id, &Block).second ||
+        (EH && !Entries.emplace(Block.StartAddr, Block.Id).second))
       return std::nullopt;
     if (Block.StartAddr == Function.Entry) {
       if (Entry)
@@ -81,6 +125,25 @@ std::optional<uint32_t> projectOpaqueCallReturnStack(const BinaryImage &Image,
   std::map<int, FrameState> Incoming{{Entry->Id, Initial}};
   std::deque<int> Pending{Entry->Id};
   std::set<int> Queued{Entry->Id}, Checked;
+  // EH3 enters an except body with the established EBP. Its ESP and saved
+  // stack words carry no facts from the interrupted path. Filter returns
+  // belong to the dispatcher. A branch from the parent into a filter still
+  // has to satisfy the parent's return-coordinate check.
+  if (EH)
+    for (const auto &Scope : EH->Registration->Scopes) {
+      const auto Handler = Entries.find(Scope.HandlerVA);
+      if (Handler == Entries.end() || Handler->second == Entry->Id ||
+          !Entries.contains(Scope.FilterVA))
+        return std::nullopt;
+      FrameState Root;
+      Root.ImportBindingsIntact = false;
+      Root.Registers[x86reg::RBP / x86reg::GeneralRegStride] =
+          FrameValue::frame(-4);
+      if (Incoming.emplace(Handler->second, std::move(Root)).second) {
+        Queued.insert(Handler->second);
+        Pending.push_back(Handler->second);
+      }
+    }
   std::optional<uint32_t> Pop;
   while (!Pending.empty()) {
     const int Id = Pending.front();

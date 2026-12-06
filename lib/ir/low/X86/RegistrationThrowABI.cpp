@@ -111,7 +111,6 @@ getCheckedX86RegistrationThrowCalleeABI(const BinaryImage &Image, va_t Target,
                         : Result.ThrowInfo.Address == InvalidVA) ||
       !callerPCIsNotReadBack(Effects))
     return std::nullopt;
-  Result.PreservesDispatchBindings &= Initializers.empty();
   if (!chargeCalleeWork(Work, Effects.Writes.size() + 1))
     return std::nullopt;
   const ExceptionAddressRange Binding{Result.ImportIATVA,

@@ -165,6 +165,17 @@ TEST(RegistrationCopy, MetadataRequiresTheIndependentCopyProof) {
   ASSERT_TRUE(Object->CopyConstructor);
   EXPECT_FALSE(Object->Destructor);
   EXPECT_FALSE(Object->PreservesDispatchBindings);
+  EXPECT_TRUE(Object->preservesBindingsForLiveThrow());
+  // The CRT supplies the checked source pointer, but cannot close x87 effects.
+  auto Floating = Image;
+  auto &Bytes = Floating.Segments[0].Data;
+  Bytes.insert(Bytes.end() - 3, {0xd9, 0xee}); // fldz
+  Floating.Segments[0].FileSz = Floating.Segments[0].Size = Bytes.size();
+  Floating.Sections[0].FileSz = Floating.Sections[0].Size = Bytes.size();
+  const auto Unclosed =
+      getCheckedX86RegistrationThrowObjectABI(Floating, 0x2000);
+  ASSERT_TRUE(Unclosed);
+  EXPECT_FALSE(Unclosed->preservesBindingsForLiveThrow());
   Image.Segments[0].Flags = Image.Segments[0].Flags | SegmentFlags::Writable;
   EXPECT_TRUE(coff_loader::getCheckedX86IdentityCxxThrowInfo(Image, 0x2000));
   EXPECT_FALSE(getCheckedX86RegistrationThrowObjectABI(Image, 0x2000));

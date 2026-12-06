@@ -107,6 +107,31 @@ struct HeaderReadSEHFixture : ScalarSEHFixture {
   }
 };
 
+void bindBorrowedFilter(ScalarSEHFixture &F, int32_t Disposition,
+                        uint8_t Increment,
+                        std::initializer_list<uint8_t> Handler) {
+  const uint32_t Base = F.Image.Base;
+  auto &Text = F.Image.Segments.front().Data;
+  // Add to the caller's word and return the signed disposition in EAX.
+  const uint8_t Filter[] = {0x8b, 0x4d, 8,    0x8b, 1, 0x83, 0xc0, Increment,
+                            0x89, 1,    0xb8, 0,    0, 0,    0,    0xc3};
+  std::copy(std::begin(Filter), std::end(Filter), Text.begin() + 0x60);
+  writeLE<uint32_t>(Text.data() + 0x6b, uint32_t(Disposition));
+  std::copy(Handler.begin(), Handler.end(), Text.begin() + 0x70);
+  auto &Data = F.Image.Segments.back().Data;
+  writeLE<uint32_t>(Data.data() + 0x114, Base + 0x1060);
+  writeLE<uint32_t>(Data.data() + 0x118, Base + 0x1070);
+  F.Image.ExceptionMetadata = {};
+  coff_loader::parseX86RegistrationExceptions(F.Image);
+  F.Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+      FrameValue::frame(-200);
+  F.Parent.store(-200, 4, FrameValue::frame(-28));
+  F.Parent.store(-28, 4, FrameValue::constant(0));
+  for (int32_t Offset : {-200, -28})
+    for (int32_t Byte = Offset; Byte < Offset + 4; ++Byte)
+      F.Initialized.insert(Byte);
+}
+
 void bindRetainedProtocolStorage(ScalarSEHFixture &F, uint32_t Base) {
   auto &Image = F.Image;
   auto &Text = Image.Segments.front().Data;
@@ -212,6 +237,98 @@ TEST(RegistrationConditionalSEH, CallerWordMustAgreeOnEveryNormalExit) {
         EXPECT_EQ(Effect->NormalReturnWords, Expected);
       }
     }
+}
+
+TEST(RegistrationConditionalSEH, FilterWriteInvalidatesPreSearchReturnValues) {
+  constexpr uint32_t Base = 0x400000;
+  for (bool Overwrite : {false, true}) {
+    SCOPED_TRACE(Overwrite);
+    // Protect a call, leave the try, then return *arg. The handler restores
+    // ESP and joins the same return path. The filter increments *arg.
+    ScalarSEHFixture F(Base, {0xc7, 0x45, 0xfc, 0,    0,    0,    0,    0xe8,
+                              0x68, 1,    0,    0,    0xc7, 0x45, 0xfc, 0xfe,
+                              0xff, 0xff, 0xff, 0x8b, 0x4d, 8,    0xc7, 1,
+                              37,   0,    0,    0,    0x8b, 1});
+    auto &Text = F.Image.Segments.front().Data;
+    if (!Overwrite)
+      std::fill_n(Text.begin() + 0x22, 6, 0x90);
+    F.Image.Symbols.push_back(Symbol::makeFunc(Base + 0x1180));
+    bindBorrowedFilter(F, 1, 1, {0x8b, 0x65, 0xe8, 0xeb, 0xaa});
+
+    size_t Work = 0;
+    const auto Effect = proveBoundSEHCallee(F.Image, F.Call, F.Parent, Work,
+                                            nullptr, &F.Initialized);
+    ASSERT_TRUE(Effect);
+    ASSERT_TRUE(Effect->HasOrdinaryReturn);
+    ASSERT_EQ(Effect->Writes.size(), 1u);
+    EXPECT_EQ(Effect->Writes.front().Begin, -28);
+    EXPECT_EQ(Effect->Writes.front().End, -24);
+    if (Overwrite) {
+      const std::map<int32_t, uint32_t> Expected{{-28, 37}};
+      EXPECT_EQ(Effect->NormalReturnWords, Expected);
+      EXPECT_EQ(Effect->ReturnValue, FrameValue::constant(37));
+      if (Effect->NativeCall)
+        EXPECT_EQ(Effect->NativeCall->ConstantReturn, 37u);
+    } else {
+      EXPECT_TRUE(Effect->NormalReturnWords.empty());
+      EXPECT_EQ(Effect->ReturnValue, FrameValue{});
+      if (Effect->NativeCall)
+        EXPECT_FALSE(Effect->NativeCall->ConstantReturn);
+    }
+  }
+}
+
+TEST(RegistrationConditionalSEH, ResumedRaiseRetainsFilterWrites) {
+  constexpr uint32_t Base = 0x400000;
+  for (uint8_t Increment : {0, 1}) {
+    SCOPED_TRACE(unsigned(Increment));
+    // Raise a continuable exception, then return *arg. The filter resumes
+    // the raising instruction. The alternative handler stores and returns 0.
+    ScalarSEHFixture F(
+        Base, {0xc7, 0x45, 0xfc, 0,    0,    0,    0,    0x6a, 0, 0x6a, 0,
+               0x6a, 0,    0x6a, 42,   0xff, 0x15, 0,    0,    0, 0,    0xc7,
+               0x45, 0xfc, 0xfe, 0xff, 0xff, 0xff, 0x8b, 0x45, 8, 0x8b, 0});
+    const va_t Slot = Base + 0x2020;
+    writeLE<uint32_t>(F.Image.Segments.front().Data.data() + 0x1d, Slot);
+    F.Image.Imports.push_back({"kernel32.dll", "RaiseException", 0, Slot});
+    ASSERT_TRUE(F.Image.recordImportStorageSlot(
+        Slot, "RaiseException", 0, ImportStorageEvidence::ImportDirectory));
+    bindBorrowedFilter(
+        F, -1, Increment,
+        {0x8b, 0x65, 0xe8, 0x8b, 0x4d, 8, 0x31, 0xc0, 0x89, 1, 0xeb, 0xb1});
+    size_t Work = 0;
+    const auto Effect = proveBoundSEHCallee(F.Image, F.Call, F.Parent, Work,
+                                            nullptr, &F.Initialized);
+    ASSERT_TRUE(Effect);
+    ASSERT_TRUE(Effect->HasOrdinaryReturn);
+    // Re-enter the same helper after an opaque caller effect. The bytes at
+    // the indirect call and its four arguments still match the first run.
+    F.Parent.ImportBindingsIntact = false;
+    size_t StaleWork = 0;
+    EXPECT_FALSE(proveBoundSEHCallee(F.Image, F.Call, F.Parent, StaleWork,
+                                     nullptr, &F.Initialized));
+    for (const va_t Tracked : {Slot, Slot + 4}) {
+      SCOPED_TRACE(Tracked);
+      const std::set<va_t> Live{Tracked};
+      size_t BoundWork = 0;
+      const auto Bound = proveBoundSEHCallee(
+          F.Image, F.Call, F.Parent, BoundWork, nullptr, &F.Initialized, &Live);
+      EXPECT_EQ(bool(Bound), Tracked == Slot);
+      if (Bound)
+        EXPECT_EQ(Bound->ReturnValue, Effect->ReturnValue);
+    }
+
+    if (Increment) {
+      EXPECT_TRUE(Effect->NormalReturnWords.empty());
+      EXPECT_EQ(Effect->ReturnValue, FrameValue{});
+      if (Effect->NativeCall)
+        EXPECT_FALSE(Effect->NativeCall->ConstantReturn);
+    } else {
+      const std::map<int32_t, uint32_t> Initial{{-28, 0}};
+      EXPECT_EQ(Effect->NormalReturnWords, Initial);
+      EXPECT_EQ(Effect->ReturnValue, FrameValue::constant(0));
+    }
+  }
 }
 
 TEST(RegistrationConditionalSEH, CompactBorrowFollowsTheCallersArgumentArea) {

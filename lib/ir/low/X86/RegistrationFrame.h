@@ -8,6 +8,7 @@
 #define NEVERD_IR_LOW_X86_REGISTRATIONFRAME_H
 
 #include "neverd/Common.h"
+#include "neverd/ir/RegistrationCall.h"
 
 #include <array>
 #include <compare>
@@ -20,6 +21,7 @@
 #include <utility>
 
 namespace neverd {
+struct LowMemoryOperandView;
 struct LowOp;
 struct NdVar;
 struct RegistrationRealignedFrame;
@@ -115,6 +117,7 @@ struct FrameValue {
   /// This names the provider binding, never the callable's address bits.
   std::optional<uint32_t> ImportTarget;
   std::optional<SEHThreadAddress> ThreadAddress;
+  std::optional<RegistrationStandardStream> StandardStream;
 
   std::optional<uint32_t> preferredAddress() const {
     return ImageAddress ? ImageAddress : Constant;
@@ -162,6 +165,11 @@ struct FrameValue {
   static FrameValue importTarget(uint32_t Slot) {
     FrameValue Result;
     Result.ImportTarget = Slot;
+    return Result;
+  }
+  static FrameValue standardStream(RegistrationStandardStream Stream) {
+    FrameValue Result;
+    Result.StandardStream = Stream;
     return Result;
   }
   static FrameValue callbackFrame(va_t Entry, int32_t Offset) {
@@ -266,6 +274,7 @@ void discardFrameCellsBelow(FrameCells &Cells, int32_t Boundary);
 
 /// A checked PE32 scalar call defines either its instruction-local result or
 /// the complete physical EAX. Other register outputs carry no return authority.
+bool isX86ScalarCallOutput(const NdVar &Output);
 bool hasX86ScalarCallOutput(const LowOp &Op);
 
 /// Complete PE32 GPR indices that a bound invocation may refine. Saved
@@ -353,6 +362,12 @@ public:
 
   FrameValue read(const NdVar &Value) const;
 
+  /// Match the complete PE32 NT_TIB word, including the upper bits when the
+  /// lifter carries its zero-extended offset in a VA-sized temporary.
+  bool isSEHThreadWordAccess(const LowOp &Op,
+                             const LowMemoryOperandView &Memory,
+                             uint32_t Offset) const;
+
   FrameValue evaluate(const LowOp &Op, bool Installed,
                       std::optional<va_t> ImportLoad = std::nullopt) const;
 
@@ -369,6 +384,7 @@ public:
              bool PreserveImportBindings = false);
 
 private:
+  std::optional<uint64_t> exactScalarBits(const NdVar &Value) const;
   std::optional<FrameValue> evaluateRelativeScalar(const LowOp &Op) const;
   std::optional<FrameValue> evaluateRealignment(const LowOp &Op) const;
 
@@ -376,7 +392,12 @@ private:
   int32_t RegistrationOffset;
   va_t SecurityCookieVA;
   const RegistrationRealignedFrame *Realigned;
-  std::map<uint64_t, FrameValue> Temps;
+  struct Temporary {
+    uint16_t Width;
+    FrameValue Value;
+    std::optional<uint64_t> WideConstant;
+  };
+  std::map<uint64_t, Temporary> Temps;
   va_t Instruction = InvalidVA;
 };
 

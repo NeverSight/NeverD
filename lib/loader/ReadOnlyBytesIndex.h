@@ -11,6 +11,7 @@
 #define NEVERD_LIB_LOADER_READONLYBYTESINDEX_H
 
 #include "neverd/Common.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 
 #include <cstddef>
 #include <memory>
@@ -31,6 +32,14 @@ readImmutableImageBytes(const BinaryImage &Image, va_t Address, uint32_t Size,
 std::optional<va_t>
 readImmutablePE32CodePointerStorage(const BinaryImage &Image, va_t Address,
                                     size_t &Work, size_t Limit);
+
+/// Validate one contiguous, immutable PE32 data table. Nonzero roles denote
+/// exact, normalized HIGHLOW code-pointer fields. The consumer checks the
+/// executable destinations independently when visiting them.
+bool hasImmutablePE32TableWords(const BinaryImage &Image, va_t Address,
+                                const std::vector<uint32_t> &Words,
+                                const std::vector<uint8_t> &CodeFields,
+                                size_t &Work, size_t Limit);
 
 /// Stronger PE32 instruction storage: every supplied absolute operand must
 /// have exactly one HIGHLOW relocation. Uses the ordinary code validator and
@@ -54,23 +63,6 @@ struct PE32CodeFixupIndex {
 };
 } // namespace read_only_detail
 
-/// A scoped index over an immutable BinaryImage. The image and its metadata
-/// must remain unchanged for this object's lifetime. This private accelerator
-/// shares the ordinary reader's validator; it grants no additional authority.
-class IndexedPE32CodeBytes {
-public:
-  IndexedPE32CodeBytes(const BinaryImage &Image, size_t &Work, size_t Limit);
-  std::optional<std::vector<uint8_t>>
-  read(va_t Address, uint32_t Size, const std::vector<va_t> &AbsoluteOperands);
-
-private:
-  bool charge(size_t Amount);
-  const BinaryImage &Image;
-  size_t &Work;
-  size_t Limit;
-  bool Valid = false;
-  std::shared_ptr<const read_only_detail::PE32CodeFixupIndex> Index;
-};
 } // namespace neverd
 
 #endif

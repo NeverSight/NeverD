@@ -82,12 +82,16 @@ bool isPlainRegistrationCalleeEntry(const BinaryImage &Image, va_t Target) {
          !Image.ExceptionMetadata.findFunction(Target);
 }
 
-const Import *checkedImportSlot(const BinaryImage &Image, va_t Target) {
+namespace {
+const Import *checkedProviderImportSlot(const BinaryImage &Image, va_t Target,
+                                        bool (*Provider)(const Import &)) {
   if (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
       Image.Format != BinaryFormat::COFF)
     return nullptr;
   const auto *Import = Image.findImportAt(Target);
+  // Rule out unrelated routines before walking the slot's storage evidence.
   if (!Import || Import->IATAddr != Target ||
+      (Provider && !Provider(*Import)) ||
       !Image.isValidImportStorageSlot(Import->IATAddr, Import->Name))
     return nullptr;
   for (const auto &Other : Image.Imports)
@@ -103,9 +107,10 @@ const Import *checkedImportSlot(const BinaryImage &Image, va_t Target) {
   return Import;
 }
 
-namespace {
-const Import *checkedRuntimeImportSlot(const BinaryImage &Image, va_t Target) {
-  const auto *Import = checkedImportSlot(Image, Target);
+const Import *
+checkedRuntimeImportSlot(const BinaryImage &Image, va_t Target,
+                         bool (*Provider)(const Import &) = nullptr) {
+  const auto *Import = checkedProviderImportSlot(Image, Target, Provider);
   return Import && isFileBackedPEImportSlot(Image, Target) ? Import : nullptr;
 }
 
@@ -142,8 +147,7 @@ bool checkedDirectRuntimeCall(const BinaryImage &Image, const LowOp &Op,
       Op.MemoryOrdering != NdMemoryOrdering::None || Op.Addr > UINT32_MAX - 6 ||
       !chargeCalleeWork(Work, 10))
     return false;
-  const auto *Import = checkedRuntimeImportSlot(Image, Op.Inputs[0].Offset);
-  if (!Import || !Provider(*Import))
+  if (!checkedRuntimeImportSlot(Image, Op.Inputs[0].Offset, Provider))
     return false;
   const auto Bytes =
       readImmutablePE32CodeBytes(Image, Op.Addr, 6, {Op.Addr + 2});
@@ -152,15 +156,17 @@ bool checkedDirectRuntimeCall(const BinaryImage &Image, const LowOp &Op,
 }
 } // namespace
 
+const Import *checkedImportSlot(const BinaryImage &Image, va_t Target) {
+  return checkedProviderImportSlot(Image, Target, nullptr);
+}
+
 bool isCheckedRegistrationRaiseSlot(const BinaryImage &Image, va_t Target) {
-  const auto *Import = checkedRuntimeImportSlot(Image, Target);
-  return Import && isRaiseExceptionProvider(*Import);
+  return checkedRuntimeImportSlot(Image, Target, isRaiseExceptionProvider);
 }
 
 bool isCheckedRegistrationStartupInfoSlot(const BinaryImage &Image,
                                           va_t Target) {
-  const auto *Import = checkedRuntimeImportSlot(Image, Target);
-  return Import && isStartupInfoProvider(*Import);
+  return checkedRuntimeImportSlot(Image, Target, isStartupInfoProvider);
 }
 
 bool isCheckedRegistrationStartupInfoCall(const BinaryImage &Image,
@@ -170,8 +176,7 @@ bool isCheckedRegistrationStartupInfoCall(const BinaryImage &Image,
 
 bool isCheckedRegistrationHeapTerminationSlot(const BinaryImage &Image,
                                               va_t Target) {
-  const auto *Import = checkedRuntimeImportSlot(Image, Target);
-  return Import && isHeapTerminationProvider(*Import);
+  return checkedRuntimeImportSlot(Image, Target, isHeapTerminationProvider);
 }
 
 bool isCheckedRegistrationHeapTerminationCall(const BinaryImage &Image,
@@ -181,8 +186,7 @@ bool isCheckedRegistrationHeapTerminationCall(const BinaryImage &Image,
 
 bool isCheckedRegistrationInterlockedSlot(const BinaryImage &Image,
                                           va_t Target) {
-  const auto *Import = checkedRuntimeImportSlot(Image, Target);
-  return Import && isInterlockedProvider(*Import);
+  return checkedRuntimeImportSlot(Image, Target, isInterlockedProvider);
 }
 
 bool isCheckedRegistrationInterlockedCall(const BinaryImage &Image,
@@ -191,8 +195,7 @@ bool isCheckedRegistrationInterlockedCall(const BinaryImage &Image,
 }
 
 bool isCheckedRegistrationSleepSlot(const BinaryImage &Image, va_t Target) {
-  const auto *Import = checkedRuntimeImportSlot(Image, Target);
-  return Import && isSleepProvider(*Import);
+  return checkedRuntimeImportSlot(Image, Target, isSleepProvider);
 }
 
 bool isCheckedRegistrationSleepCall(const BinaryImage &Image, const LowOp &Op,
@@ -225,7 +228,10 @@ checkedRegistrationImportStackPop(const BinaryImage &Image, va_t Target) {
   if (Module.equals_insensitive("kernel32.dll")) {
     // The SDK's PE32 WINAPI declarations use 32-bit stack carriers. Exact
     // exports matter: neither similarly named APIs nor other DLLs inherit it.
-    if (Name == "DecodePointer" || Name == "EncodePointer" || Name == "Sleep")
+    if (Name == "IsDebuggerPresent")
+      return 0;
+    if (Name == "DecodePointer" || Name == "EncodePointer" || Name == "Sleep" ||
+        Name == "UnhandledExceptionFilter")
       return 4;
     if (Name == "InterlockedExchange")
       return 8;
@@ -545,11 +551,13 @@ std::optional<RegistrationLeafCalleeABI> registration_abi::checkedLeafCalleeABI(
   Result.Target = Target;
   Result.StackPopBytes = Pop;
   Result.HasIndependentScalarReturn = IndependentScalarReturn;
-  Result.PreservesBoundDispatchBindings =
-      ClosedIntegerEffects && !Initializer && !Callbacks && !CopyObjectSize;
-  Result.PreservesDispatchBindings = Result.PreservesBoundDispatchBindings &&
-                                     Effects.ECXReads.empty() &&
-                                     Effects.ECXWrites.empty();
+  Result.PreservesArgumentBoundDispatchBindings = ClosedIntegerEffects;
+  Result.PreservesBoundDispatchBindings = ClosedIntegerEffects &&
+                                          !Initializer && !CopyObjectSize &&
+                                          !CallbackStackPopBytes;
+  Result.PreservesDispatchBindings =
+      !Callbacks && !Pop && Result.PreservesBoundDispatchBindings &&
+      Effects.ECXReads.empty() && Effects.ECXWrites.empty();
   if (!collectCalleeCodeRanges(Callee, Image, Work, Result.CodeRanges))
     return std::nullopt;
   std::set<std::pair<va_t, va_t>> Code;
@@ -562,6 +570,8 @@ std::optional<RegistrationLeafCalleeABI> registration_abi::checkedLeafCalleeABI(
       Code.emplace(Range.Begin, Range.End);
   }
   for (const auto &[Site, Nested] : ObjectCallbacks) {
+    Result.PreservesBoundDispatchBindings &=
+        Nested.PreservesBoundDispatchBindings;
     if (!chargeCalleeWork(Work, Nested.CodeRanges.size()))
       return std::nullopt;
     for (const auto &Range : Nested.CodeRanges)

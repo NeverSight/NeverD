@@ -1030,7 +1030,87 @@ TEST(RegistrationState, ImportedStackCleanupRequiresItsCurrentBinding) {
         EXPECT_EQ(A.Complete, Mutation == 0 || Mutation == 2 || Mutation == 7);
         EXPECT_FALSE(A.CallFrameEffectsComplete);
         EXPECT_TRUE(A.CallFrameEffects.empty());
+
+        // Make the disjoint write in mutation 2 invalidate the general IAT
+        // fact. The call still has a stack contract if every dependency is
+        // among the SEH slots that survived that write.
+        Stacks.push_back({0x2300, 0, true});
+        const auto WithTrackedSlot = [&](va_t Tracked) {
+          registration_state::SEHJumpRuntime Runtime;
+          Runtime.ImportSlots.insert(Tracked);
+          registration_state::RegistrationStateSolver Solver(
+              F, EH4 ? 0x4000 : 0, 0, nullptr, nullptr, &Stacks, nullptr,
+              nullptr, nullptr, nullptr, &Runtime);
+          return Solver.run();
+        };
+        for (va_t Tracked : {0x2200u, 0x2400u}) {
+          SCOPED_TRACE(Tracked);
+          const auto Scoped = WithTrackedSlot(Tracked);
+          EXPECT_EQ(Scoped.Complete, Mutation == 0 || Mutation == 7 ||
+                                         (Mutation == 2 && Tracked == 0x2200));
+          EXPECT_TRUE(Scoped.CallFrameEffects.empty());
+          EXPECT_TRUE(Scoped.SEHBoundCalls.empty());
+        }
+        if (Mutation == 2 && !Indirect) {
+          Stacks.front().RequiredImports.push_back(0x2400);
+          EXPECT_FALSE(WithTrackedSlot(0x2200).Complete);
+        }
       }
+}
+
+TEST(RegistrationState, StandardStreamReturnNeedsTheLiveGetterAndSourceCall) {
+  using namespace registration_state;
+  constexpr va_t Helper = 0x2100, Getter = 0x2200;
+  const RegistrationStandardStream Stream{Getter, 1};
+  enum Case { Valid, WrongCall, ClobberedGetter, PartialEAX };
+  for (const auto C : {Valid, WrongCall, ClobberedGetter, PartialEAX}) {
+    SCOPED_TRACE(C);
+    auto F = makeBranchingFrame();
+    LowBlock Body;
+    Body.Id = F.Blocks.size();
+    Body.StartAddr = 0x1100;
+    Body.EndAddr = 0x1111;
+    Body.Succs = F.Blocks[0].Succs;
+    F.Blocks[0].Succs = {Body.Id};
+    Body.InstructionBoundaries = {
+        {0x1100, 10, 0, 1}, {0x110a, 5, 1, 1}, {0x110f, 2, 2, 1}};
+    auto &Call = Body.InstructionBoundaries[1];
+    Call.Control = LowInstructionControl::Call;
+    Call.ControlFlags = LowInstructionControlFlag::Call;
+    Call.Immediate = Helper;
+    emitOp(Body, 0x1100, NdOp::STORE, {},
+           {NdVar::cst(C == ClobberedGetter ? Getter : 0x3300, 4),
+            NdVar::cst(0, 4)});
+    emitOp(Body, 0x110a, NdOp::CALL,
+           NdVar::reg(x86reg::RAX, C == PartialEAX ? 2 : 4),
+           {NdVar::cst(Helper, 4)});
+    emitOp(Body, 0x110f, NdOp::COPY, NdVar::reg(x86reg::RCX, 4),
+           {NdVar::reg(x86reg::RAX, 4)});
+    F.Blocks.push_back(std::move(Body));
+    std::vector<RegistrationCalleeStackContract> Stacks{{Helper, 0, false}};
+    Stacks.front().PreservesImportBindings = true;
+    Stacks.front().RequiredImports = {Getter};
+    Stacks.front().StandardStreamReturn = Stream;
+    SEHJumpRuntime Runtime;
+    Runtime.DirectCall = [&](const LowOp &Op, size_t &) {
+      return C != WrongCall && Op.Addr == 0x110a;
+    };
+    bool ReachedReturn = false;
+    Runtime.Raise = [&](const LowOp &Op, const FrameState &Frame, size_t &) {
+      if (Op.Addr == 0x110f) {
+        ReachedReturn = true;
+        const auto &EAX =
+            Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride];
+        EXPECT_EQ(EAX == FrameValue::standardStream(Stream), C == Valid);
+      }
+      return false;
+    };
+    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
+                                   nullptr, nullptr, nullptr, &Runtime);
+    Solver.run();
+    if (C != ClobberedGetter)
+      EXPECT_TRUE(ReachedReturn);
+  }
 }
 
 TEST(RegistrationState, DirectCallUsesTheCurrentPrivateArgumentWord) {

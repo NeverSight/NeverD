@@ -41,7 +41,10 @@ struct BorrowedJumpResume {
   int Seq = -1;
   va_t CaptureCall = InvalidVA;
   FrameValue Value;
-  bool operator==(const BorrowedJumpResume &) const = default;
+  /// Borrowed words at each (funclet entry, ordinary CALL). A runtime unwind
+  /// has no ordinary CALL. Repeated visits to one invocation intersect.
+  /// Offsets are callee EBP-relative until the bound call projects them.
+  std::map<std::pair<va_t, va_t>, std::map<int32_t, uint32_t>> ObjectWords;
 };
 
 /// Source-only invocation effects. A returned alias is distinct from capture:
@@ -87,6 +90,7 @@ struct BoundPlainCalleeEffect {
 struct ConditionalDispatch {
   std::optional<SEHExceptionOrigin> Raise;
   int32_t ArgumentEnd = 8;
+  va_t RaiseSlot = 0;
 };
 
 /// One input-bound private-frame proof. Returning cleanup and physical EAX
@@ -179,6 +183,13 @@ struct ConditionalFrame {
   /// A private all-or-nothing query can stop once Complete becomes false.
   /// Ordinary analyses keep collecting independent facts and diagnostics.
   bool StopOnRefusal = false;
+  /// Bound helpers inherit the caller's general imports and separately
+  /// authenticated SEH runtime slots at entry.
+  bool EntryImportsIntact = true;
+  bool EntryJumpBindingsIntact = true;
+  /// A conditional child can defer the search past its own cleanup-only
+  /// frame to the solver for the suspended parent invocation.
+  std::set<SEHExceptionOrigin> *EnclosingSearches = nullptr;
   size_t Work = 0;
 };
 
@@ -191,6 +202,9 @@ struct BoundCalleeEffect {
   /// This is a source fact, not permission to observe a preserved native call.
   std::optional<FrameValue> ReturnValue;
   std::vector<BorrowedJumpResume> JumpResumes;
+  /// Each origin must select a handler in the actual caller before using
+  /// this invocation's frame effects.
+  std::set<SEHExceptionOrigin> EnclosingSearches;
   std::optional<RegistrationSEHBoundCall> NativeCall;
   /// The caller checks the same object extents for source-only invocations.
   std::vector<RegistrationSEHBoundArgument> SourceOnlyArguments;
@@ -207,11 +221,17 @@ void checkConditionalNativeFrame(const FrameState &State, const LowOp &Op,
 /// separately binds this target to its authenticated physical CALL occurrence.
 /// Initialized, when supplied, owns argument and object byte initialization;
 /// a sparse unknown scalar cell is not evidence of missing storage.
+/// LiveRuntimeSlots supplies the caller's independently tracked eager slots
+/// when its general import bindings are no longer exact.
+/// SearchEnclosing permits a pending filter search. The calling solver must
+/// discharge every recorded origin before applying any of the effects.
 std::optional<BoundCalleeEffect>
 proveBoundSEHCallee(const BinaryImage &Image, const LowOp &Op,
                     const FrameState &Parent, size_t &Work,
                     const std::map<int32_t, SEHJumpCapture> *Captures = nullptr,
-                    const std::set<int32_t> *Initialized = nullptr);
+                    const std::set<int32_t> *Initialized = nullptr,
+                    const std::set<va_t> *LiveRuntimeSlots = nullptr,
+                    bool SearchEnclosing = false);
 
 /// Inspect a fixed-frame cleanup-only C++ helper for one original direct call.
 /// Parent supplies current, initialized caller-frame cells and full-register

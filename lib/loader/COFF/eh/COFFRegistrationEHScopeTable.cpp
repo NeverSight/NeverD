@@ -284,8 +284,46 @@ getX86RegistrationSEHScopeTableRange(const ExceptionFunction &Function) {
   return ExceptionAddressRange{Chain.ScopeTableVA, Chain.ScopeTableVA + Bytes};
 }
 
-std::optional<std::vector<uint8_t>> getCheckedX86SEHScopeTableBytes(
-    const BinaryImage &Img, const ExceptionFunction &Function, size_t &Work) {
+namespace {
+bool hasScopeWord(const BinaryImage &Img, const RegistrationChainInfo &Chain,
+                  va_t Address, uint32_t Word, size_t &Work) {
+  if (const auto Target = Chain.scopePointerTarget(Address))
+    return *Target == Word &&
+           readImmutablePE32CodePointerStorage(
+               Img, Address, Work, limits::kMaxRegistrationEHStateWork) ==
+               *Target;
+  const auto Scalar = readImmutableImageBytes(
+      Img, Address, 4, Work, limits::kMaxRegistrationEHStateWork);
+  return Scalar && readLE<uint32_t>(Scalar->data()) == Word;
+}
+} // namespace
+
+bool hasCheckedX86EH3ScopeRow(const BinaryImage &Img,
+                              const ExceptionFunction &Function, uint32_t Index,
+                              size_t &Work) {
+  const auto Range = getX86RegistrationSEHScopeTableRange(Function);
+  if (!Range || Function.Encoding != ExceptionEncoding::X86ScopeTableEH3 ||
+      Img.Arch != Arch::X86 || Img.Bits != Bitness::Bits32 ||
+      Img.Format != BinaryFormat::COFF || Img.IsRelocatable)
+    return false;
+  const auto &Chain = *Function.Registration;
+  if (Index >= Chain.Scopes.size() || Chain.HasSecurityCookies ||
+      Chain.SeededTryLevel != registrationOutsideTryLevel(false))
+    return false;
+  const auto &Row = Chain.Scopes[Index];
+  const va_t At = Range->Begin + uint64_t(Index) * 12;
+  return isValidRegistrationScopeLevel(Row.EnclosingLevel, Index, false) &&
+         Row.HandlerVA && Row.HandlerVA <= UINT32_MAX &&
+         Row.FilterVA <= UINT32_MAX && Row.IsFinally == (Row.FilterVA == 0) &&
+         hasScopeWord(Img, Chain, At, uint32_t(Row.EnclosingLevel), Work) &&
+         hasScopeWord(Img, Chain, At + 4, uint32_t(Row.FilterVA), Work) &&
+         hasScopeWord(Img, Chain, At + 8, uint32_t(Row.HandlerVA), Work);
+}
+
+namespace {
+std::optional<std::vector<uint32_t>>
+expectedScopeWords(const BinaryImage &Img, const ExceptionFunction &Function,
+                   size_t &Work) {
   const auto Range = getX86RegistrationSEHScopeTableRange(Function);
   if (!Range || Img.Arch != Arch::X86 || Img.Bits != Bitness::Bits32 ||
       Img.Format != BinaryFormat::COFF || Img.IsRelocatable)
@@ -316,22 +354,37 @@ std::optional<std::vector<uint8_t>> getCheckedX86SEHScopeTableBytes(
     Words.push_back(uint32_t(Scope.FilterVA));
     Words.push_back(uint32_t(Scope.HandlerVA));
   }
-  std::vector<uint8_t> Bytes(Range->size());
-  for (size_t I = 0; I != Words.size(); ++I) {
-    const va_t Address = Range->Begin + I * 4;
-    if (const auto Target = Chain.scopePointerTarget(Address)) {
-      if (*Target != Words[I] ||
-          readImmutablePE32CodePointerStorage(
-              Img, Address, Work, limits::kMaxRegistrationEHStateWork) !=
-              *Target)
-        return std::nullopt;
-    } else {
-      const auto Scalar = readImmutableImageBytes(
-          Img, Address, 4, Work, limits::kMaxRegistrationEHStateWork);
-      if (!Scalar || readLE<uint32_t>(Scalar->data()) != Words[I])
-        return std::nullopt;
-    }
-    writeLE<uint32_t>(Bytes.data() + I * 4, Words[I]);
+  return Words;
+}
+} // namespace
+
+bool hasCheckedX86SEHScopeTableStorage(const BinaryImage &Img,
+                                       const ExceptionFunction &Function,
+                                       size_t &Work) {
+  const auto Words = expectedScopeWords(Img, Function, Work);
+  if (!Words)
+    return false;
+  const auto &Chain = *Function.Registration;
+  std::vector<uint8_t> Fields(Words->size());
+  for (size_t I = 0; I < Fields.size(); ++I)
+    Fields[I] =
+        Chain.scopePointerTarget(Chain.ScopeTableVA + I * 4).has_value();
+  return hasImmutablePE32TableWords(Img, Chain.ScopeTableVA, *Words, Fields,
+                                    Work, limits::kMaxRegistrationEHStateWork);
+}
+
+std::optional<std::vector<uint8_t>> getCheckedX86SEHScopeTableBytes(
+    const BinaryImage &Img, const ExceptionFunction &Function, size_t &Work) {
+  const auto Words = expectedScopeWords(Img, Function, Work);
+  if (!Words)
+    return std::nullopt;
+  const auto &Chain = *Function.Registration;
+  std::vector<uint8_t> Bytes(Words->size() * 4);
+  for (size_t I = 0; I != Words->size(); ++I) {
+    const va_t Address = Chain.ScopeTableVA + I * 4;
+    if (!hasScopeWord(Img, Chain, Address, (*Words)[I], Work))
+      return std::nullopt;
+    writeLE<uint32_t>(Bytes.data() + I * 4, (*Words)[I]);
   }
   return Bytes;
 }

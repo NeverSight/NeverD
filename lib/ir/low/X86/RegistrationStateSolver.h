@@ -81,6 +81,24 @@ struct SEHFlowKey {
   auto operator<=>(const SEHFlowKey &) const = default;
 };
 
+/// Run the active SEH callback before unrelated parent continuations. Each
+/// invocation keeps the CFG reverse postorder and its full abstract-flow key.
+struct RegistrationWorkItem {
+  size_t Order;
+  size_t Block;
+  SEHFlowKey Flow;
+
+  bool operator<(const RegistrationWorkItem &Other) const {
+    const auto Entry = Flow.Activation.Entry.value_or(InvalidVA);
+    const auto OtherEntry = Other.Flow.Activation.Entry.value_or(InvalidVA);
+    if (Entry != OtherEntry)
+      return Entry < OtherEntry;
+    return std::tie(Flow.Activation.OrdinaryCall, Order, Block, Flow) <
+           std::tie(Other.Flow.Activation.OrdinaryCall, Other.Order,
+                    Other.Block, Other.Flow);
+  }
+};
+
 struct Domain {
   SEHActivation Activation;
   std::set<int32_t> Levels;
@@ -104,6 +122,9 @@ struct Domain {
   /// closed C++ callbacks. Distinct from ordinary-return IAT liveness.
   bool CxxDispatchBindingsIntact = true;
   std::optional<int32_t> OrdinaryCallStack;
+  /// Highest parent ESP at any possible fault reaching this SEH callback.
+  /// This bounds allocated parent locals even in frames without SavedESP.
+  std::optional<int32_t> SuspendedParentSP;
   struct ParentStackRestore {
     va_t Address = InvalidVA;
     int Seq = -1;
@@ -147,13 +168,22 @@ struct Domain {
   }
   /// A lookup accelerator; complete equality remains the identity check.
   size_t snapshotHash() const;
+  bool intersectJumpCaptures(const Domain &Other,
+                             std::optional<va_t> RecapturedAt = std::nullopt);
   bool operator==(const Domain &) const = default;
+};
+
+struct SEHBlockJumpEffects {
+  const Domain &Exit;
+  std::optional<va_t> RecapturedAt;
+  bool RevokeBindings;
+  std::optional<int32_t> ParentAllocation;
 };
 
 /// Facts inherited by a runtime dispatch. Entry construction replaces the
 /// registers, invocation stack and activation; captures retain their own saved
 /// registers. Both root construction and pending-root identity use this owner.
-Domain dispatchSource(const Domain &Source);
+Domain dispatchSource(const Domain &Source, bool KeepJumpBindings = true);
 
 /// Frames with different native TryLevels must not lose their correlation.
 using SEHFrameOutcomes = std::map<int32_t, FrameState>;
@@ -267,6 +297,8 @@ private:
   std::optional<int32_t> parentStackOffset(const Domain &State) const;
   void preserveCxxFrameCells(Domain &Root, const Domain &Source);
   bool initializeContracts();
+  bool hasLiveStackImports(const Domain &State,
+                           const RegistrationCalleeStackContract &Stack);
   std::optional<FrameValue> transferPrivateSEHCall(Domain &State,
                                                    const LowOp &Op,
                                                    const BlockFacts &Facts);
@@ -319,6 +351,7 @@ private:
   bool validateSEHCallContinuation(size_t I, const LowOp &Op,
                                    va_t CallerEntry = 0);
   bool validateSEHInvocationBlock(size_t I);
+  bool hasSEHInvocationBlockShape(size_t I) const;
   std::optional<va_t> knownSuccessor(const LowBlock &Block,
                                      const FrameTransfer &Transfer) const;
   bool transferSEHExit(size_t I, Domain &After, const LowOp &Op,
@@ -373,6 +406,12 @@ private:
                           SEHFrameOutcomes &Outcomes, bool RequireResume,
                           SEHHandlerOutcomes *Selected = nullptr,
                           SEHUnwindJump *Jump = nullptr);
+  bool transferSelectedReadFault(const LowOp &Call, const Domain &State,
+                                 const BlockFacts &Facts);
+  bool deferCleanupSearch(const FrameState &Parent, int32_t From, int32_t SP,
+                          const SEHExceptionOrigin &Origin);
+  bool checkEnclosingSEHSearch(const Domain &State, int32_t SP,
+                               BoundCalleeEffect &Effect);
   bool runSEHFilterSearch(std::optional<SEHExceptionOrigin> Origin,
                           const FrameState &Parent,
                           std::vector<RegistrationObjectExtent> *Writes,
@@ -382,12 +421,12 @@ private:
                                 const SEHJumpCapture &Saved,
                                 const FrameValue &Value,
                                 SEHFrameOutcomes Outcomes);
-  bool applySEHContinueFilters(size_t I, Domain &State, const LowOp &Raise,
+  bool applySEHContinueFilters(Domain &State, const LowOp &Raise,
                                const BlockFacts &Facts);
   std::optional<FrameValue>
   transferConditionalDispatch(size_t I, const Domain &Before, Domain &After,
                               const LowOp &Op, const BlockFacts &Facts,
-                              const ConditionalCallResult &Invocation,
+                              const ConditionalCallResult *Invocation,
                               std::optional<Domain> &CallException);
   void
   recordCatchReturn(size_t I, const Domain &After, const LowOp &Op,
@@ -446,20 +485,26 @@ private:
                               uint16_t Width);
   void invalidateJumpRuntimeBindings(Domain &State, const FrameValue &Address,
                                      uint64_t Width);
-  bool checkConditionalMemory(const FrameState &State, const LowOp &Op,
-                              const FrameTransfer &Transfer,
-                              const std::set<int32_t> *Initialized = nullptr);
+  bool
+  checkConditionalMemory(const FrameState &State, const LowOp &Op,
+                         const FrameTransfer &Transfer,
+                         const std::set<int32_t> *Initialized = nullptr,
+                         std::optional<int32_t> ParentAllocation = std::nullopt,
+                         bool *UnknownCallbackLoad = nullptr);
+  bool intersectBorrowedWords(const FrameState &Frame, bool First,
+                              std::map<int32_t, uint32_t> &Words);
   bool conditionalReturn(const Domain &State, const LowOp &Op);
-  bool conditionalCall(const Domain &State, const LowOp &Op,
+  bool conditionalCall(const Domain &State, const LowOp &Op, BlockFacts &Facts,
                        std::optional<FrameValue> &ReturnValue,
                        std::optional<ConditionalCallResult> &Invocation);
   bool preservesCxxDispatchBindings(const Domain &State, const LowOp &Op,
                                     const FrameTransfer &Transfer,
                                     bool RuntimeMemory);
-  void dispatchBlock(size_t I, const Domain &Before, const BlockFacts &Facts,
-                     bool PreserveBindings = false);
+  void dispatchCxxBlock(size_t I, const Domain &Before, const BlockFacts &Facts,
+                        bool PreserveBindings);
   bool dispatchUnknownCxxCleanups(const Domain &Before);
-  void queueSEHScopes(const Domain &Before, bool Invalid);
+  void queueSEHScopes(const Domain &Before, bool Invalid,
+                      const SEHBlockJumpEffects *Effects = nullptr);
   void flushSEHScopes();
   void dispatchSEHScopes(const Domain &Before, bool Invalid,
                          const std::set<int32_t> &Levels);
@@ -494,6 +539,7 @@ private:
   void initializeCxxCookies();
   void recordChainAccess(const LowOp &Op, const LowBlock &Block,
                          RegistrationChainAccess::Kind Kind);
+  bool mergeIncoming(Domain &Dest, const Domain &Source);
   void merge(size_t Target, const Domain &Source);
   void
   dispatch(va_t Address, std::set<int32_t> Levels, const Domain &Source,
@@ -537,7 +583,11 @@ private:
 
   std::map<int, size_t> Index;
   std::map<va_t, size_t> Entries;
-  std::vector<bool> InvalidBlocks;
+  struct BlockValidation {
+    bool Invalid = false;
+    std::optional<bool> InvocationShape;
+  };
+  std::vector<BlockValidation> BlockValidations;
   std::map<va_t, RegistrationTryLevelStore> Stores;
   std::map<std::pair<va_t, int>, RegistrationSEHStateStore> SEHStateStores;
   std::set<int32_t> AllLevels;
@@ -554,10 +604,12 @@ private:
     std::set<int32_t> Pending;
   };
   std::vector<SEHDispatchMemo> DispatchedSEHFrames;
+  std::optional<size_t> UnknownSEHFrameWithoutCaptures;
+  bool UnknownSEHFramePending = false;
   std::map<size_t, std::vector<size_t>> SEHFrameBuckets;
   std::set<size_t> PendingSEHFrames;
   std::vector<size_t> Order;
-  std::set<std::tuple<size_t, size_t, SEHFlowKey>> Work;
+  std::set<RegistrationWorkItem> Work;
   size_t WorkUsed = 0;
   bool Exhausted = false;
   bool ProvenInstallation = false;
