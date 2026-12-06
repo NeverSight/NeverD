@@ -43,33 +43,12 @@ int runExport(neverd_session_t Sess) {
         << "--source-signatures is required for swift-methods export only\n";
     return 1;
   }
-  int FuncIdx = -1;
-  uint64_t DirectAddr = 0;
-  bool HaveDirectAddr = false;
+  std::optional<uint64_t> Entry;
   if (ExportFmt == FmtDecompile || ExportFmt == FmtIR) {
-    if (!ExportFunc.empty()) {
-      uint64_t Addr = 0;
-      StringRef FuncRef(ExportFunc.getValue());
-      if (FuncRef.consume_front("0x") || FuncRef.consume_front("0X")) {
-        if (!FuncRef.empty() && !FuncRef.getAsInteger(16, Addr)) {
-          HaveDirectAddr = true;
-          DirectAddr = Addr;
-          FuncIdx = neverd_func_find_by_addr(Sess, Addr);
-        }
-      } else {
-        FuncIdx = neverd_func_find_by_name(Sess, ExportFunc.c_str());
-        if (FuncIdx < 0 && !FuncRef.empty() &&
-            !FuncRef.getAsInteger(16, Addr)) {
-          HaveDirectAddr = true;
-          DirectAddr = Addr;
-          FuncIdx = neverd_func_find_by_addr(Sess, Addr);
-        }
-      }
-    } else {
-      FuncIdx = 0;
-    }
-
-    if (FuncIdx < 0 && !HaveDirectAddr) {
+    Entry = ExportFunc.empty()
+                ? std::optional<uint64_t>(neverd_func_entry(Sess, 0))
+                : resolveDecompileEntry(Sess, ExportFunc.getValue());
+    if (!Entry) {
       WithColor::error() << "function not found: " << ExportFunc.getValue()
                          << "\n";
       return 1;
@@ -95,17 +74,15 @@ int runExport(neverd_session_t Sess) {
   }
 
   if (ExportFmt == FmtDecompile || ExportFmt == FmtIR) {
-    uint64_t Entry =
-        FuncIdx >= 0 ? neverd_func_entry(Sess, FuncIdx) : DirectAddr;
     const char *Text = nullptr;
     if (OriginalCallState.getNumOccurrences())
-      Text = neverd_decompile_precall_v6(Sess, Entry, LlvmRoute,
+      Text = neverd_decompile_precall_v6(Sess, *Entry, LlvmRoute,
                                          OriginalCallState.getValue().c_str());
     else if (ExportFmt == FmtDecompile)
-      Text = LlvmRoute ? neverd_decompile_llvm(Sess, Entry)
-                       : neverd_decompile(Sess, Entry);
+      Text = LlvmRoute ? neverd_decompile_llvm(Sess, *Entry)
+                       : neverd_decompile(Sess, *Entry);
     else
-      Text = neverd_ir_llvm(Sess, Entry);
+      Text = neverd_ir_llvm(Sess, *Entry);
 
     if (!Text || Text[0] == '\0') {
       WithColor::error() << "export failed: " << takeLastError(Sess) << "\n";
