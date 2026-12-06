@@ -845,4 +845,12 @@ typed call argument printed.
   0 to 7 for EAX to EDI (and x86's eight vector registers) would open the
   whole machinery to i386; its effect collection then needs checking
   against cdecl, stdcall, thiscall and fastcall callees and a full x86
-  corpus A/B.
+  corpus A/B. Experiment (families 0 to 7 for x86, the AArch64 summary
+  branch run for x86 with EAX, ECX and EDX volatile): all 84 x86 PE images
+  of the corpus list change, placeholders 2027 to 1967, CPU +1.9%. Gains:
+  thiscall `this` becomes the first parameter (`sub_401070` stores its
+  vtable through `arg0` and returns it instead of trapping) and each
+  throw passes the object its constructor left in ECX. Suspect: xcpt4
+  /O2 SEH helpers such as `sub_403CE0` turn from `void` into `int32_t`
+  returning the argument EAX last held; check what their callers read
+  before keeping that.
