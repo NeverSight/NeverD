@@ -13,6 +13,7 @@
 
 #include "neverd/lift/X86/X86Regs.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iterator>
 #include <utility>
@@ -384,7 +385,7 @@ TEST(RegistrationStartupInfo, LaterIterationsRevokeEarlierRuntimeReceipts) {
   }
 }
 
-TEST(RegistrationFilterState, FreshRaiseBindingNeedsTheReturningFilterEffects) {
+TEST(RegistrationFilterState, InexactCallerFrameCannotCompleteRaiseProof) {
   enum class Change { None, ExternalSearch, Noncontinuable, PriorImportWrite };
   for (Change C : {Change::None, Change::ExternalSearch, Change::Noncontinuable,
                    Change::PriorImportWrite}) {
@@ -428,6 +429,13 @@ TEST(RegistrationFilterState, FreshRaiseBindingNeedsTheReturningFilterEffects) {
     };
     RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
                                    nullptr, nullptr, nullptr, &Runtime);
-    EXPECT_EQ(Solver.run().Complete, C == Change::None);
+    const auto Analysis = Solver.run();
+    EXPECT_FALSE(Analysis.Complete);
+    // The synthetic binding still lacks an exact incoming frame in the
+    // unmodified case. The rejected mutation cases cannot close it either.
+    if (C == Change::None)
+      EXPECT_NE(std::find(Analysis.Diagnostics.begin(), Analysis.Diagnostics.end(),
+                          "incoming caller frame projection is not exact"),
+                Analysis.Diagnostics.end());
   }
 }
