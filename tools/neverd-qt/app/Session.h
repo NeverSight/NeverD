@@ -139,6 +139,9 @@ public:
   bool reportsX87Capabilities() const {
     return capabilities_.contains(QStringLiteral("x87_capabilities"));
   }
+  bool reportsInstructionHelp() const {
+    return capabilities_.contains(QStringLiteral("instruction_help"));
+  }
   bool recoversInterpreterSource() const {
     return capabilities_.contains(QStringLiteral("interpreter_recovery"));
   }

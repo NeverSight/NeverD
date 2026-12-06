@@ -292,6 +292,11 @@ cl::SubCommand CPUCapabilitiesCmd(execution_cli::CapabilitiesCommand,
                                   execution_cli::CapabilitiesHelp);
 cl::SubCommand X87CapabilitiesCmd("x87-capabilities",
                                   "Report scoped x87 semantic capabilities");
+// Takes an instruction rather than a binary, and reads libneverd's built-in
+// reference: no model and no input file.
+cl::SubCommand IsaCmd("isa",
+                      "Explain what an instruction does, in your language, "
+                      "from the built-in instruction reference");
 cl::SubCommand EmulateProcessCmd(process_cli::Command, process_cli::Help);
 cl::SubCommand
     ModulesCmd("modules",
@@ -2437,6 +2442,33 @@ cl::opt<std::string> MergeProjectPath(
 cl::opt<std::string> SetupGitFolder(cl::Positional,
                                     cl::desc("[<folder in the repository>]"),
                                     cl::init(""), cl::sub(SetupGitCmd));
+
+//===----------------------------------------------------------------------===//
+// Instruction-reference options
+//===----------------------------------------------------------------------===//
+
+cl::list<std::string> IsaMnemonics(cl::Positional, cl::desc("<mnemonic>..."),
+                                   cl::ZeroOrMore, cl::sub(IsaCmd));
+
+cl::opt<std::string> IsaArchitecture(
+    "arch",
+    cl::desc("Instruction set: x86_64, x86, aarch64, arm, mips, riscv64, "
+             "powerpc, evm or sbf"),
+    cl::value_desc("name"), cl::init(""), cl::sub(IsaCmd));
+
+cl::opt<std::string> IsaLanguage(
+    "lang",
+    cl::desc("Language of the text: en, zh-CN, zh-TW, ja, ko, fr, de, es, it, "
+             "ru or ar (default: from LC_ALL, LC_MESSAGES or LANG)"),
+    cl::value_desc("code"), cl::init(""), cl::sub(IsaCmd));
+
+cl::opt<bool> IsaList("list",
+                      cl::desc("List the instructions the reference documents "
+                               "for --arch instead of explaining one"),
+                      cl::sub(IsaCmd));
+
+cl::opt<bool> IsaJson("json", cl::desc("Print the reply as JSON"),
+                      cl::sub(IsaCmd));
 
 //===----------------------------------------------------------------------===//
 // Simplify-specific options

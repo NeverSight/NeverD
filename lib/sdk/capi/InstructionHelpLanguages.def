@@ -1,0 +1,31 @@
+//===- InstructionHelpLanguages.def - Instruction reference languages ----===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The languages the built-in instruction reference (resources/isa) is
+/// written in: the workbench's interface languages
+/// (tools/neverd-qt/app/Languages.def), by the same codes. Every text in the
+/// reference carries each of them; scripts/isa_help.py checks that, and a test
+/// checks that this table and the workbench's agree.
+///
+//===----------------------------------------------------------------------===//
+
+// NEVERD_HELP_LANGUAGE(Code)
+#ifndef NEVERD_HELP_LANGUAGE
+#define NEVERD_HELP_LANGUAGE(Code)
+#endif
+NEVERD_HELP_LANGUAGE("en")
+NEVERD_HELP_LANGUAGE("zh-CN")
+NEVERD_HELP_LANGUAGE("zh-TW")
+NEVERD_HELP_LANGUAGE("ja")
+NEVERD_HELP_LANGUAGE("ko")
+NEVERD_HELP_LANGUAGE("fr")
+NEVERD_HELP_LANGUAGE("de")
+NEVERD_HELP_LANGUAGE("es")
+NEVERD_HELP_LANGUAGE("it")
+NEVERD_HELP_LANGUAGE("ru")
+NEVERD_HELP_LANGUAGE("ar")
+#undef NEVERD_HELP_LANGUAGE

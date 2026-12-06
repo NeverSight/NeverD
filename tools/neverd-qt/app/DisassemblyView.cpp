@@ -258,6 +258,11 @@ bool DisassemblyView::onData() const {
   return line && line->kind == QLatin1String("data");
 }
 
+InstructionText DisassemblyView::currentInstruction() const {
+  return graphMode() ? graph_->currentInstruction()
+                     : listing_->currentInstruction();
+}
+
 QString DisassemblyView::currentToken() const {
   return graphMode() ? graph_->currentToken() : listing_->currentToken();
 }

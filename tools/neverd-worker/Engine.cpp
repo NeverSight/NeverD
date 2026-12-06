@@ -287,6 +287,12 @@ auto instructionIRFunction() {
 X87CapabilitiesFunction x87CapabilitiesFunction() {
   return engineSymbol<X87CapabilitiesFunction>("neverd_x87_capabilities_json");
 }
+// Additive C ABI capability: the built-in instruction reference.
+using InstructionHelpFunction = const char *(*)(neverd_session_t, const char *,
+                                                const char *, const char *);
+InstructionHelpFunction instructionHelpFunction() {
+  return engineSymbol<InstructionHelpFunction>("neverd_instruction_help_json");
+}
 // Additive C ABI capabilities for strings in more than ASCII.
 /// The engine's string encodings, or an empty array from an older engine.
 const Json &stringEncodings() {
@@ -999,6 +1005,9 @@ bool Engine::supportsSafetyScan() { return safetyScanFunction() != nullptr; }
 
 bool Engine::reportsX87Capabilities() {
   return x87CapabilitiesFunction() != nullptr;
+}
+bool Engine::reportsInstructionHelp() {
+  return instructionHelpFunction() != nullptr;
 }
 bool Engine::recoversInterpreterSource() {
   return interpreter_recovery::function() != nullptr;
@@ -5160,6 +5169,26 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       throw Error("unsupported",
                   "This engine does not report x87 capabilities");
     return backendJson(query(session_), true);
+  }
+  if (operation == "instruction_help") {
+    // What an instruction does, from the engine's built-in reference. It needs
+    // no loaded binary when the architecture is named, and no model at all.
+    if (!p.is_object())
+      throw Error("invalid_request", "instruction_help takes an object");
+    const auto query = instructionHelpFunction();
+    if (!query)
+      throw Error("unsupported",
+                  "This engine does not carry the instruction reference");
+    const auto mnemonic = stringField(p, "mnemonic");
+    if (mnemonic.empty())
+      throw Error("invalid_request", "instruction_help needs a mnemonic");
+    const auto architecture = stringField(p, "architecture");
+    const auto language = stringField(p, "language");
+    // The reference's reply is versioned; keep it verbatim.
+    return transport::parseBackendJson(backendText(
+        query(session_, architecture.empty() ? nullptr : architecture.c_str(),
+              mnemonic.c_str(), language.empty() ? nullptr : language.c_str()),
+        true));
   }
   if (operation.starts_with("comparison_")) {
     if (!comparison_)

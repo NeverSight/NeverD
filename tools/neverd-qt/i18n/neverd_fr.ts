@@ -1391,6 +1391,14 @@
         <source>Recover Python source…</source>
         <translation>Récupérer le code source Python…</translation>
     </message>
+    <message>
+        <source>Explain &amp;instruction…</source>
+        <translation>Expliquer l’&amp;instruction…</translation>
+    </message>
+    <message>
+        <source>Explain what the instruction under the cursor does, with examples</source>
+        <translation>Explique ce que fait l’instruction sous le curseur, avec des exemples</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11898,6 +11906,45 @@ Votre graphe précédent reste disponible.</translation>
     <message>
         <source>No LowIR operations</source>
         <translation>Aucune opération LowIR</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionHelpDialog</name>
+    <message>
+        <source>Instruction reference</source>
+        <translation>Référence des instructions</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>Suivre l’instruction sélectionnée</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Copier</translation>
+    </message>
+    <message>
+        <source>Instruction explanation</source>
+        <translation>Explication de l’instruction</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>Sélectionnez une instruction dans le désassemblage.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>Ce moteur ne fournit pas la référence des instructions.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>Impossible de charger la référence des instructions : %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>Le moteur a renvoyé une réponse non valide de la référence des instructions.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>La référence des instructions ne contient aucune entrée pour cette instruction.</translation>
     </message>
 </context>
 </TS>

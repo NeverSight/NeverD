@@ -1,6 +1,7 @@
 #include "StyledText.h"
 
 #include "../Config.h"
+#include "WorkerCodes.h"
 
 #include <QFontMetricsF>
 #include <QHash>
@@ -116,6 +117,33 @@ QString StyledLine::tokenAt(int position, TokenDots dots) const {
     return {};
   const auto [begin, end] = tokenRange(text, position, dots);
   return text.mid(begin, end - begin);
+}
+
+InstructionText instructionText(const StyledLine &line) {
+  const StyledSpan *mnemonic = nullptr;
+  for (const auto &span : line.spans) {
+    const auto role = static_cast<ListingRole>(span.role);
+    if (role == ListingRole::Mnemonic || role == ListingRole::FlowMnemonic) {
+      mnemonic = &span;
+      break;
+    }
+  }
+  if (!mnemonic)
+    return {};
+  const int begin = mnemonic->start;
+  int end = line.text.size();
+  for (const auto &span : line.spans) {
+    if (span.start < begin + mnemonic->length)
+      continue;
+    const auto role = static_cast<ListingRole>(span.role);
+    if (role == ListingRole::Comment || role == ListingRole::AutoComment ||
+        role == ListingRole::Xref) {
+      end = span.start;
+      break;
+    }
+  }
+  return {line.text.mid(begin, mnemonic->length).trimmed(),
+          line.text.mid(begin, end - begin).trimmed()};
 }
 
 bool StyledLine::adoptLayout(StyledLine &other) {

@@ -1391,6 +1391,14 @@
         <source>Recover Python source…</source>
         <translation>Python 소스 복원…</translation>
     </message>
+    <message>
+        <source>Explain &amp;instruction…</source>
+        <translation>명령어 설명(&amp;I)…</translation>
+    </message>
+    <message>
+        <source>Explain what the instruction under the cursor does, with examples</source>
+        <translation>커서 위치 명령어의 동작을 예제와 함께 설명합니다</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11862,6 +11870,45 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>LowIR 연산 없음</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionHelpDialog</name>
+    <message>
+        <source>Instruction reference</source>
+        <translation>명령어 참조</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>선택한 명령어 따라가기</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>복사</translation>
+    </message>
+    <message>
+        <source>Instruction explanation</source>
+        <translation>명령어 설명</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>디스어셈블리에서 명령어를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>이 엔진은 명령어 참조를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>명령어 참조를 불러올 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>엔진이 잘못된 명령어 참조 응답을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>명령어 참조에 이 명령어의 항목이 없습니다.</translation>
     </message>
 </context>
 </TS>

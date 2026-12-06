@@ -30,6 +30,9 @@ namespace neverd::limits::gui {
 // Initial space for the operation table, measured in the user's font.
 inline constexpr int kInstructionIRWidthCharacters = 108;
 inline constexpr int kInstructionIRHeightLines = 34;
+// Initial space for the instruction reference, measured in the user's font.
+inline constexpr int kInstructionHelpWidthCharacters = 92;
+inline constexpr int kInstructionHelpHeightLines = 36;
 inline constexpr int kInterpreterRecoveryDialogWidth = 640;
 inline constexpr int kInterpreterRecoveryDialogHeight = 600;
 inline constexpr int kInterpreterRecoveryReportWidth = 760;

@@ -630,6 +630,19 @@ set_tests_properties(NeverDSimplifySurfaceAgreement PROPERTIES
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 
+# The built-in instruction reference's data: every text in every language,
+# complete EVM and SBF tables, and the examples the evaluators reproduce.
+add_test(
+  NAME NeverDInstructionReferenceData
+  COMMAND "${Python3_EXECUTABLE}" -m unittest
+          scripts.tests.test_isa_help -v
+)
+set_tests_properties(NeverDInstructionReferenceData PROPERTIES
+  LABELS NeverDInstructionReferenceData
+  TIMEOUT 300
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+
 add_subdirectory(symbolic)
 add_subdirectory(devirtualization)
 

@@ -563,6 +563,8 @@ Json hello() {
     result["capabilities"].push_back("instruction_ir");
   if (Engine::reportsX87Capabilities())
     result["capabilities"].push_back("x87_capabilities");
+  if (Engine::reportsInstructionHelp())
+    result["capabilities"].push_back("instruction_help");
   if (Engine::reportsComputedStrings())
     for (const char *operation : {"computed_strings", "computed_strings_step"})
       result["capabilities"].push_back(operation);

@@ -1391,6 +1391,14 @@
         <source>Recover Python source…</source>
         <translation>Python ソースを復元…</translation>
     </message>
+    <message>
+        <source>Explain &amp;instruction…</source>
+        <translation>命令の説明(&amp;I)…</translation>
+    </message>
+    <message>
+        <source>Explain what the instruction under the cursor does, with examples</source>
+        <translation>カーソル位置の命令の動作を例付きで説明します</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11862,6 +11870,45 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>LowIR 操作なし</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionHelpDialog</name>
+    <message>
+        <source>Instruction reference</source>
+        <translation>命令リファレンス</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>選択した命令に追従</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>コピー</translation>
+    </message>
+    <message>
+        <source>Instruction explanation</source>
+        <translation>命令の説明</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>逆アセンブリで命令を選択してください。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>このエンジンは命令リファレンスを提供していません。</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>命令リファレンスを読み込めませんでした: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>エンジンが無効な命令リファレンスの応答を返しました。</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>命令リファレンスにこの命令の項目はありません。</translation>
     </message>
 </context>
 </TS>

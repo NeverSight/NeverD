@@ -977,6 +977,13 @@ QString ListingView::currentToken() const {
   return {};
 }
 
+InstructionText ListingView::currentInstruction() const {
+  const auto *line = cursorLine();
+  if (!line || line->kind != QLatin1String("insn"))
+    return {};
+  return instructionText(line->styled);
+}
+
 QString ListingView::currentLineText() const {
   if (const auto *line = cursorLine())
     return (showPrefixes_ ? line->prefix + QLatin1Char(' ') : QString()) +

@@ -1391,6 +1391,14 @@
         <source>Recover Python source…</source>
         <translation>Python-Quelltext rekonstruieren…</translation>
     </message>
+    <message>
+        <source>Explain &amp;instruction…</source>
+        <translation>Befehl er&amp;klären…</translation>
+    </message>
+    <message>
+        <source>Explain what the instruction under the cursor does, with examples</source>
+        <translation>Erklärt mit Beispielen, was der Befehl unter dem Cursor tut</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11898,6 +11906,45 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
     <message>
         <source>No LowIR operations</source>
         <translation>Keine LowIR-Operationen</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionHelpDialog</name>
+    <message>
+        <source>Instruction reference</source>
+        <translation>Befehlsreferenz</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>Dem ausgewählten Befehl folgen</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Kopieren</translation>
+    </message>
+    <message>
+        <source>Instruction explanation</source>
+        <translation>Befehlserklärung</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>Wählen Sie einen Befehl in der Disassemblierung aus.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>Diese Engine stellt die Befehlsreferenz nicht bereit.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>Die Befehlsreferenz konnte nicht geladen werden: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>Die Engine hat eine ungültige Antwort der Befehlsreferenz geliefert.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>Die Befehlsreferenz enthält keinen Eintrag für diesen Befehl.</translation>
     </message>
 </context>
 </TS>

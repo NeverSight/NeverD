@@ -1391,6 +1391,14 @@
         <source>Recover Python source…</source>
         <translation>Восстановить исходный код Python…</translation>
     </message>
+    <message>
+        <source>Explain &amp;instruction…</source>
+        <translation>Объяснить &amp;инструкцию…</translation>
+    </message>
+    <message>
+        <source>Explain what the instruction under the cursor does, with examples</source>
+        <translation>Объясняет с примерами, что делает инструкция под курсором</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -11934,6 +11942,45 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>Нет операций LowIR</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionHelpDialog</name>
+    <message>
+        <source>Instruction reference</source>
+        <translation>Справочник инструкций</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>Следовать за выбранной инструкцией</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Копировать</translation>
+    </message>
+    <message>
+        <source>Instruction explanation</source>
+        <translation>Описание инструкции</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>Выберите инструкцию в дизассемблере.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>Этот движок не предоставляет справочник инструкций.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>Не удалось загрузить справочник инструкций: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>Движок вернул недопустимый ответ справочника инструкций.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>В справочнике инструкций нет записи для этой инструкции.</translation>
     </message>
 </context>
 </TS>

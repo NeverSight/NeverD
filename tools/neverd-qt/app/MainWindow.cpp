@@ -24,6 +24,7 @@
 #include "HexView.h"
 #include "HighlightLocks.h"
 #include "Icons.h"
+#include "InstructionHelpDialog.h"
 #include "InstructionIRDialog.h"
 #include "ItemViewActivation.h"
 #include "JVMRecoveryDialog.h"
@@ -2681,6 +2682,11 @@ void MainWindow::connectActions() {
     auto *dialog = new InstructionIRDialog(session_, *view);
     showModelessDialog(dialog, view, &session_);
   });
+  on(ActionId::HelpInstruction, [this] {
+    auto *view = disassembly_;
+    auto *dialog = new InstructionHelpDialog(session_, *view);
+    showModelessDialog(dialog, view, &session_);
+  });
   on(ActionId::ViewUnwindInfo, [this] {
     const auto PC = currentAddress();
     if (!PC || !session_.loaded() || !session_.reportsUnwindFrames() ||
@@ -2883,6 +2889,12 @@ void MainWindow::updateActions() {
          location && !selfDescribed && !hexActive_ && !focusedCodeView() &&
              session_.reportsInstructionIR() && disassembly_->onInstruction() &&
              currentFunction().has_value());
+  // The reference explains an instruction wherever the cursor is on one, in
+  // a function or not, and for the EVM and SBF programs too.
+  enable(ActionId::HelpInstruction,
+         location && !hexActive_ && !focusedCodeView() &&
+             session_.reportsInstructionHelp() &&
+             !disassembly_->currentInstruction().empty());
   const bool loadsDebugFile = loaded && !session_.opening();
   enable(ActionId::FileLoadPdb, loadsDebugFile &&
                                     format == QLatin1String("PE") &&
@@ -5208,6 +5220,9 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
   if (auto *inspect = actions_.action(ActionId::ViewInstructionIR);
       inspect->isEnabled())
     menu.addAction(inspect);
+  if (auto *explain = actions_.action(ActionId::HelpInstruction);
+      explain->isEnabled())
+    menu.addAction(explain);
   // IDA offers the function's own dialog after its cross references.
   if (auto *edit = actions_.action(ActionId::EditFunction); edit->isEnabled())
     menu.addAction(edit);

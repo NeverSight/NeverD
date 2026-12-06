@@ -82,6 +82,7 @@ add_neverd_tool(neverd
   cmd/NeverDCmdTranslate.cpp
   cmd/NeverDCmdEmulation.cpp
   cmd/NeverDCmdCPU.cpp
+  cmd/NeverDCmdIsa.cpp
   cmd/NeverDCmdModules.cpp
   cmd/NeverDCmdExecution.cpp
   cmd/NeverDCmdProcess.cpp

@@ -120,6 +120,8 @@ static int realMain(int Argc, char *Argv[]) {
     return runCPUCapabilities();
   if (X87CapabilitiesCmd)
     return runX87Capabilities();
+  if (IsaCmd)
+    return runIsa();
   if (ModulesCmd)
     return runModules();
   if (ExecutionCmd)

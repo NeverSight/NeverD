@@ -83,6 +83,8 @@ public:
   std::optional<int> currentOperand() const;
   /// Identifier token under the cursor.
   QString currentToken() const;
+  /// The instruction on the cursor line; empty off an instruction.
+  InstructionText currentInstruction() const;
   QString currentLineText() const;
   QString selectedText() const;
   /// What Copy takes: the selection; else, as in IDA, the word under the
