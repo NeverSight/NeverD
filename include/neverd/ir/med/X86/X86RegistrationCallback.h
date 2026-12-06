@@ -45,6 +45,10 @@ registrationCallbackStackCoordinate(const MedFunc &Func, const MedOp &Op);
 /// A source-frame coordinate cannot stand in for this invocation's stack.
 bool isRegistrationCallbackStackRoot(const MedFunc &Func, const MedOp &Op);
 
+/// Whether the catch entry at \p Entry defines its own stack pointer as a
+/// bound callback root, which a resume of that catch can then name.
+bool hasRegistrationCallbackEntry(const MedFunc &Func, va_t Entry);
+
 /// The ordinary CFG of one checked C++ catch. Every block belongs to that
 /// invocation; ordinary exits are exact catch returns or nonreturning calls.
 /// Ranges retain holes rather than claiming intervening native instructions.

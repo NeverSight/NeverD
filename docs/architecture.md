@@ -23111,7 +23111,12 @@ jump (`registrationCatchReturn`), and a jump to a block holding only a catch
 return keeps the jump rather than folding into a `return` of its constant
 (`inlineGotoReturns`). Before, each catch printed `return 0x4012BB;` and the
 code after it, which destroys the try's objects and returns what the catch
-stored, was missing.
+stored, was missing. A catch's own stack pointer in that view is the runtime's
+for the invocation, as in a proved frame (`registrationCallbackStackCoordinate`
+admits the view's catch entries and its read continuations), so it prints as
+`__neverd_x86_callback_esp(parent, catch)` rather than an unknown value, and a
+nested catch's return restores the slot with the outer catch's, where that
+catch binds it (`hasRegistrationCallbackEntry`).
 
 Within this display-frame pass, a finally body with one block uses its extent
 directly; multiple block extents form a sorted, merged union for call-target

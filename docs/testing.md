@@ -23413,7 +23413,10 @@ same value as its EH guard after them.
 same `sub_4011B0` with no `return` of an address: its outer catch stores -200,
 puts back the saved stack pointer, destroys the object at `var_m18` and returns
 the -200; its inner catch's sum comes back through the outer catch; its
-catch-all's -300 is returned. The /GS build, whose prologue reserves the slot
+catch-all's -300 is returned. Nothing in it is unknown: the outer catch saves
+its own stack pointer, `__neverd_x86_callback_esp(0x4011b0u, 0x401248u)`, at
+[ebp-0x10], and the inner catch's return puts that value back. The /GS build,
+whose prologue reserves the slot
 with `push ecx`, returns no address either, and the /GS /O2 build's outer catch,
 whose return block is `mov eax, 0x401241; ret` alone, destroys the object and
 returns -200.

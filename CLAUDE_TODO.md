@@ -258,9 +258,16 @@ typed call argument printed.
     of an address 70 to 10 on the corpus list. Left:
     - clang-cl's x86 C++ frames (the 10 left) are not direct MSVC frames;
       their catches keep `return <address>;`.
-    - A catch's own stack pointer is unknown in this view, so a nested
-      catch's return restores the saved slot with an unknown value (one
-      placeholder per nested catch return, +13 on the list).
+    - A catch's own stack pointer prints as `__neverd_x86_callback_esp`
+      now (placeholders 380 to 338 on the changed images). Left: the
+      argument pushes of a call inside a catch print as stores through
+      that pointer next to the call that takes them (a rethrow's
+      `push 0; push 0` shows two stores before `_CxxThrowException(0,
+      0)`), since stack slots off a callback's own stack are no outgoing
+      argument slots of the function. Untested guards: a nested resume of
+      a catch that binds no stack pointer (`hasRegistrationCallbackEntry`
+      false), a catch two tries share, and a catch entry with an
+      exceptional edge in this view.
     - Returning through the image's `__security_check_cookie`: done
       (the loader records checked cookie checks and their failure
       targets). Left: tail calls into other routines that never return

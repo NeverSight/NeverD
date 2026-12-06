@@ -39121,6 +39121,16 @@ TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
   EXPECT_TRUE(InOrder(F, {"L_4012F3:", "stack_storage.var_m34 = 0xFFFFFED4;",
                           "= stack_storage.var_m34;"}))
       << F;
+  // A catch's own stack pointer is the runtime's for that invocation: the
+  // outer catch saves it at [ebp-0x10], and the runtime puts it back there
+  // when the inner catch resumes the outer one.  Nothing is left unknown.
+  EXPECT_EQ(F.find("__builtin_trap"), std::string::npos) << F;
+  EXPECT_TRUE(InOrder(
+      F, {"L_401248:", "= __neverd_x86_callback_esp(0x4011b0u, 0x401248u);",
+          "L_40126F:",
+          "stack_storage.var_m14 = "
+          "__neverd_x86_callback_esp(0x4011b0u, 0x401248u);"}))
+      << F;
   // The /GS build reserves the saved stack pointer's slot with `push ecx`
   // before its prologue saves the stack pointer there.
   const std::string Guarded =
