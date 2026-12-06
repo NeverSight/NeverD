@@ -18,6 +18,11 @@
 #ifndef FAMILY
 #define FAMILY 5
 #endif
+#ifdef DYNAMIC_COUNTER_STEP
+#define DECREMENT_COUNTER() (n -= (x & 1u) != 0)
+#else
+#define DECREMENT_COUNTER() (--n)
+#endif
 __attribute__((noinline, used)) unsigned transform(unsigned x, unsigned y) {
 #if FAMILY == 5
   unsigned n = (y & LOOP_MASK) + 1u;
@@ -29,18 +34,18 @@ again:
     x = (x ^ 23u) * LOOP_MUL + 9u;
     x = (x >> 5) | (x << 27);
 #if FAMILY == 5
-    if (--n)
+    if (DECREMENT_COUNTER())
 #else
-    if (--n > 0)
+    if (DECREMENT_COUNTER() > 0)
 #endif
       goto again;
   } else {
     x = (x + 17u) ^ (y * 13u);
     x ^= (x << 7) + y;
 #if FAMILY == 5
-    if (--n)
+    if (DECREMENT_COUNTER())
 #else
-    if (--n > 0)
+    if (DECREMENT_COUNTER() > 0)
 #endif
       goto again;
   }

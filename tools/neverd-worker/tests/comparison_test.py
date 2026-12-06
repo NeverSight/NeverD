@@ -595,9 +595,16 @@ def loop_progress(client, args, root, fixture):
                 ok(client, "comparison_start", {**start, "restore_path": str(saved)})
                 assert ok(client, "comparison_export") == document
             if version == 4:
-                # Only one optimization level retains the required premises.
-                # Keep the unproved side visible without claiming a match.
-                crossed = ok(client, "comparison_start", {**start, "secondary": {"path": str(paths[1])}})
+                # An optimization level is not a proof premise: both may
+                # preserve a unit step. Independently compile a data-dependent
+                # step that can leave the counter unchanged.
+                negative = root / f"progress-f{family}-v{version}-{arch}-dynamic-step.o"
+                level = 0 if family == 6 else 2
+                subprocess.run([args.cc, f"--target={target}", "-c", f"-O{level}",
+                                "-fno-asynchronous-unwind-tables", f"-DFAMILY={family}",
+                                "-DDYNAMIC_COUNTER_STEP", str(source), "-o", str(negative)],
+                               check=True, capture_output=True)
+                crossed = ok(client, "comparison_start", {**start, "secondary": {"path": str(negative)}})
                 assert crossed["flow_regions"]["anchor_count"] == 0
                 evidence = ok(client, "comparison_export")["dataflow"]
                 assert evidence["primary"]["entries"][0]["graph"] == document["dataflow"]["primary"]["entries"][0]["graph"]
