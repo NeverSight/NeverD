@@ -85,9 +85,12 @@ def main():
         assert previous and previous["files"] and members(cache) == previous["files"]
         return
     assert sys.argv[1] == "run"
-    report = {"identity": identity, "runner": os.environ["COMPUTERNAME"],
+    # Hosted Windows images can share a computer name across runner allocations.
+    report = {"identity": identity, "runner": os.environ["RUNNER_NAME"],
+              "computer": os.environ["COMPUTERNAME"],
               "image": os.environ.get("ImageVersion"), "phase": phase}
     write(evidence / "measurement.json", report)
+    assert not any(build.rglob("SupportThreadTests.cpp.obj"))
     subprocess.run(["sccache", "--zero-stats"], check=True)
     start = time.monotonic()
     subprocess.run([sys.executable, "scripts/build.py", str(build), "--config",

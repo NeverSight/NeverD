@@ -1,0 +1,17 @@
+name: Verify native Windows compiler cache transfer
+on:
+  push:
+    branches:
+      - codex/mips-r26-windows-build-cache-proof
+permissions:
+  contents: read
+jobs:
+  prepare:
+    uses: ./.github/workflows/msvc-cache-qualification.yml
+    with:
+      phase: prime
+  restore:
+    needs: prepare
+    uses: ./.github/workflows/msvc-cache-qualification.yml
+    with:
+      phase: consume
