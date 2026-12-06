@@ -91,6 +91,7 @@
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -5464,25 +5465,30 @@ void HighCWriter::writeX64WindowsSyscallHelper() {
         "}\n\n";
 }
 
-void HighCWriter::collectOutOfLineSEHCallbacks(
-    const std::vector<HighFunc> &Funcs) {
-  OutOfLineSEHCallbacks.clear();
-  const auto Note = [&](const ExceptionFunction &EH) {
-    if (!EH.SEH)
-      return;
-    for (const SEHScopeRecord &Scope : EH.SEH->Scopes)
-      if ((Scope.Kind == SEHScopeKind::Finally ||
-           Scope.Kind == SEHScopeKind::Filter) &&
-          Scope.FilterOrFinallyVA && !EH.ownsCode(Scope.FilterOrFinallyVA))
-        OutOfLineSEHCallbacks.insert(Scope.FilterOrFinallyVA);
-  };
-  // A view of the callback alone holds no parent; the image's tables name it.
-  for (const HighFunc &Func : Funcs)
-    if (Func.ExceptionMetadata)
-      Note(*Func.ExceptionMetadata);
-  if (Opts.Image)
-    for (const ExceptionFunction &EH : Opts.Image->ExceptionMetadata.Functions)
-      Note(EH);
+bool HighCWriter::isOutOfLineSEHCallback(va_t Entry) const {
+  if (!OutOfLineSEHCallbacks) {
+    std::set<va_t> &Callbacks = OutOfLineSEHCallbacks.emplace();
+    const auto Note = [&](const ExceptionFunction &EH) {
+      if (!EH.SEH)
+        return;
+      for (const SEHScopeRecord &Scope : EH.SEH->Scopes)
+        if ((Scope.Kind == SEHScopeKind::Finally ||
+             Scope.Kind == SEHScopeKind::Filter) &&
+            Scope.FilterOrFinallyVA && !EH.ownsCode(Scope.FilterOrFinallyVA))
+          Callbacks.insert(Scope.FilterOrFinallyVA);
+    };
+    // A view of the callback alone holds no parent; the image's tables name
+    // it.
+    if (SEHCallbackUnit)
+      for (const HighFunc &Func : *SEHCallbackUnit)
+        if (Func.ExceptionMetadata)
+          Note(*Func.ExceptionMetadata);
+    if (Opts.Image)
+      for (const ExceptionFunction &EH :
+           Opts.Image->ExceptionMetadata.Functions)
+        Note(EH);
+  }
+  return OutOfLineSEHCallbacks->count(Entry) != 0;
 }
 
 void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
@@ -5497,7 +5503,9 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
     return recordTagKeyword(Name);
   };
   CRecordTagSpelling Tags(TagKeyword);
-  collectOutOfLineSEHCallbacks(Funcs);
+  OutOfLineSEHCallbacks.reset();
+  llvm::SaveAndRestore<const std::vector<HighFunc> *> CallbackUnit(
+      SEHCallbackUnit, &Funcs);
   collectVirtualCallees(Funcs);
   prepareRecordDefinitions(Funcs);
   prepareFunctionIdentifiers(Funcs);

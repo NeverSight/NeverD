@@ -8246,7 +8246,7 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
           return std::nullopt;
         // A callback printed alone has only its own frame: what its parent's
         // frame pointer addresses is the parent's.
-        if (OutOfLineSEHCallbacks.count(CurrentFunc->Entry))
+        if (isOutOfLineSEHCallback(CurrentFunc->Entry))
           return std::nullopt;
         const int64_t Slot =
             static_cast<int64_t>(getTargetRegInfo(Opts.TheArch).PointerSize);
@@ -8279,7 +8279,7 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
                 .isCallPreserved(Cur->Var.RegOff, Cur->Var.Size, Opts.Format) &&
             !getTargetRegInfo(Opts.TheArch)
                  .isPlatformRegister(Cur->Var.RegOff, Opts.Format) &&
-            !OutOfLineSEHCallbacks.count(CurrentFunc->Entry))) &&
+            !isOutOfLineSEHCallback(CurrentFunc->Entry))) &&
           !Analysis.AssignedVars.count(varName(Cur->Var)))
         return Acc;
     }

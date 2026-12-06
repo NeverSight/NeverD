@@ -1874,12 +1874,16 @@ public:
   void noteCatchReaching(const HighStmt &Stmt);
   void simulateCatchReaching(const HighFunc &Func);
   std::map<int, std::string> ParamDisplayNames;
-  /// The termination handlers and filter callbacks a scope table of the unit
-  /// or of the image names out of line.  The runtime enters one with its
-  /// parent's callee-saved registers restored, so a register it never sets
-  /// holds the parent's value, which addresses no slot of the callback's own.
-  std::set<va_t> OutOfLineSEHCallbacks;
-  void collectOutOfLineSEHCallbacks(const std::vector<HighFunc> &Funcs);
+  /// Whether a scope table of the unit or of the image names \p Entry as an
+  /// out-of-line termination handler or filter callback.  The runtime enters
+  /// one with its parent's callee-saved registers restored, so a register it
+  /// never sets holds the parent's value, which addresses no slot of the
+  /// callback's own.  The tables are read on the first question, once per
+  /// unit: a view rarely asks, and a large image's tables cost a view that
+  /// reads them all a quarter of a millisecond.
+  bool isOutOfLineSEHCallback(va_t Entry) const;
+  mutable std::optional<std::set<va_t>> OutOfLineSEHCallbacks;
+  const std::vector<HighFunc> *SEHCallbackUnit = nullptr;
   bool InEHClauseBody = false;
   bool FrameStorageActive = false;
   /// C++ destructor unwind funclets `ret` to the personality, not the parent.
