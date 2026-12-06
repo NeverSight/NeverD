@@ -24,6 +24,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64LinuxAlternative.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -64,6 +65,26 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
         llvm::InlineAsm::get(Type, aarch64LinuxAlternativeLLVMAsm(),
                              AArch64LinuxAlternativeConstraints, true),
         {Builder.getInt32(Op.Inputs[1].ConstVal)}, "alternative.applied");
+  }
+
+  if (isAArch64ShadowCallStackAccess(IC)) {
+    const bool Push = IC == I::A64_ShadowCallStackPush;
+    if (Op.NumInputs != (Push ? 2 : 1) || Op.Output.Size != (Push ? 0 : 8) ||
+        (Push && Op.Inputs[1].Size != 8))
+      throw std::invalid_argument("invalid AArch64 shadow call stack access");
+    llvm::SmallVector<llvm::Value *, 1> Args;
+    llvm::SmallVector<llvm::Type *, 1> Types;
+    if (Push) {
+      Args.push_back(Builder.CreateZExtOrTrunc(getVar(Op.Inputs[1], Builder),
+                                               Builder.getInt64Ty()));
+      Types.push_back(Builder.getInt64Ty());
+    }
+    auto *Type = llvm::FunctionType::get(
+        Push ? Builder.getVoidTy() : Builder.getInt64Ty(), Types, false);
+    return Builder.CreateCall(
+        llvm::InlineAsm::get(Type, aarch64ShadowCallStackAssembly(IC, "$0"),
+                             Push ? "r,~{memory}" : "=r,~{memory}", true),
+        Args, Push ? "" : "shadow.link");
   }
 
   if (isAArch64AddressMemoryIntrinsic(IC)) {

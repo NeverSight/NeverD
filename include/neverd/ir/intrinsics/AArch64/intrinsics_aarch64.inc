@@ -215,3 +215,7 @@ A64_AuthBranch,
 
 // A Linux alternatives site whose patched instruction falls through or branches.
 A64_LinuxAlternativeApplied,
+
+// Source projections of the physical x18 shadow-stack memory transfers.
+A64_ShadowCallStackPush,
+A64_ShadowCallStackPop,

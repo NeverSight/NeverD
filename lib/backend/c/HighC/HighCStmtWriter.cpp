@@ -1849,6 +1849,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
            riscv::isMISAUpdate(Stmt.Val->IntrinsicId) ||
            riscv::isMachineCounterUpdate(Stmt.Val->IntrinsicId) ||
            Stmt.Val->IntrinsicId == Intrinsic::RISCVHPMRead ||
+           Stmt.Val->IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
            aarch64PointerCRequiresDiscard(Stmt.Val->IntrinsicId))) {
         OS << callStatementText(*Stmt.Val) << "\n";
         break;

@@ -45,9 +45,16 @@ On LLVMC, select the fallback entry directly to inspect its implementation.
 Check the patched path through its barrier and return, and confirm the next
 routine has its own entry.
 
+For an EFI kernel routine with a missing x18 live-in, check whether
+`str x30, [x18], #8` and `ldr x30, [x18, #-8]!` implement Shadow Call Stack.
+Check the memory transfer and the writeback in both C routes. Execute a
+nested control with x18 reserved and verify the cursor seen by the child,
+both saved links and the restored entry cursor. Also check a bare x18 input
+under a generic ABI and under a platform ABI that reserves it.
+
 ```sh
 python3 scripts/build.py build-release --target neverd
-ctest --test-dir build-release -R '^NeverDArm64LinuxAlternatives$' --output-on-failure
+ctest --test-dir build-release -R '^(NeverDArm64LinuxAlternatives|NeverDAArch64ShadowCallStack)$' --output-on-failure
 ```
 
 Reassemble a scalar example and execute both the original and relocated

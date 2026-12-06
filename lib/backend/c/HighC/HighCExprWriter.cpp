@@ -7314,7 +7314,7 @@ bool HighCWriter::isPlatformRegisterEntry(const HighExpr &E) const {
   const auto &TRI = getTargetRegInfo(Opts.TheArch);
   return E.Kind == ExprKind::Var && E.Var.Kind == MedVar::Reg &&
          E.Var.SSAVer == 0 && E.Var.RenameTag < 0 &&
-         E.Var.Size == TRI.PointerSize &&
+         llvm::isPowerOf2_32(E.Var.Size) && E.Var.Size <= TRI.PointerSize &&
          TRI.isPlatformRegister(E.Var.RegOff, Opts.Format);
 }
 
@@ -7352,16 +7352,16 @@ std::string HighCWriter::unknownVarUse(const HighExpr &E,
       return hasMIPS32BitAddressIn64BitGPR(Opts.TheArch)
                  ? "(int64_t)(intptr_t)__builtin_return_address(0)"
                  : "(uintptr_t)__builtin_return_address(0)";
-    // The platform register's entry value is the platform's state, which C
-    // reads from the register itself.
-    // 平台寄存器（x18）：COFF 下用 __getReg(18) 读取；其他格式输出内联
-    // 汇编 mov 语句。
-    if (isPlatformRegisterEntry(E) && TRI.GetRegName) {
-      if (Opts.Format == BinaryFormat::COFF)
-        return "__getReg(18)";
-      return "({ uint64_t __platform; __asm__ volatile(\"mov %0, " +
-             llvm::StringRef(TRI.GetRegName(E.Var.RegOff, E.Var.Size)).lower() +
-             "\" : \"=r\"(__platform)); __platform; })";
+    // Read the full entry value and project low register views from its bits.
+    if (isPlatformRegisterEntry(E)) {
+      std::string Read = Opts.Format == BinaryFormat::COFF
+                             ? "__getReg(18)"
+                             : "({ uint64_t __platform; __asm__ volatile("
+                               "\"mov %0, x18\" : \"=r\"(__platform)); "
+                               "__platform; })";
+      if (E.Var.Size < TRI.PointerSize)
+        Read = "(uint" + std::to_string(E.Var.Size * 8) + "_t)" + Read;
+      return typedText(E, std::move(Read), E.Var.Size, /*Signed=*/false);
     }
     // The frame pointer a function was entered with is its caller's frame.
     // The prologue the compiler gives a function that asks for it saves
@@ -7922,7 +7922,8 @@ std::string HighCWriter::intrinsicInstructionComment(const HighExpr &E) const {
 
 std::string HighCWriter::callStatementText(const HighExpr &Call) {
   std::string Text = statementCallText(Call);
-  if (aarch64PointerCRequiresDiscard(Call.IntrinsicId))
+  if (Call.IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
+      aarch64PointerCRequiresDiscard(Call.IntrinsicId))
     Text = llvm::formatv(kAArch64PointerCDiscardExpression, Text).str();
   return Text + ";" + intrinsicInstructionComment(Call) +
          analysisDispatchComment(Call);
