@@ -155,6 +155,26 @@ void checkUCRTCallerCleanup(ImportCase C, const char *API, const char *WrongAPI,
 }
 } // namespace
 
+TEST(RegistrationImportABI, ChecksTheStackCleanupOfStartupDiagnostics) {
+  for (ImportCase C : {ImportCase{"IsDebuggerPresent", 0},
+                       ImportCase{"UnhandledExceptionFilter", 1}}) {
+    SCOPED_TRACE(C.Name);
+    ImportImage F(C, false);
+    const auto Pop = [&] {
+      return registration_abi::checkedRegistrationImportStackPop(
+          F.Image, ImportImage::IATVA);
+    };
+    EXPECT_EQ(Pop(), C.Arguments * 4);
+    EXPECT_FALSE(registration_abi::preservesRegistrationImportBindings(
+        F.Image, ImportImage::IATVA));
+    F.Image.Imports.front().Module = "application.dll";
+    EXPECT_FALSE(Pop());
+    F.Image.Imports.front().Module = "KERNEL32.dll";
+    F.Image.Imports.front().IsDelayImport = true;
+    EXPECT_FALSE(Pop());
+  }
+}
+
 TEST(RegistrationImportABI, StartupQueriesKeepOnlyBoundClockOutputs) {
   using registration_abi::checkedRegistrationImportStackPop;
   for (const char *Name :
@@ -379,6 +399,41 @@ TEST(RegistrationImportABI, MainArgumentsUseTheirRuntimeAccessors) {
                          "api-ms-win-crt-stdio-l1-1-0.dll");
 }
 
+TEST(RegistrationImportABI, RequiredSlotsFollowFeasibleOrdinaryBranches) {
+  enum class Branch { Unknown, Skips, Reopens };
+  for (Branch Path : {Branch::Unknown, Branch::Skips, Branch::Reopens}) {
+    SCOPED_TRACE(int(Path));
+    ImportImage F({"GetCurrentThreadId", 0}, false);
+    auto Other = F.Image.Imports.front();
+    Other.Name = "GetCurrentProcessId";
+    Other.IATAddr += 4;
+    F.Image.Imports.push_back(Other);
+    ASSERT_TRUE(F.Image.recordImportStorageSlot(
+        Other.IATAddr, Other.Name, 0, ImportStorageEvidence::ImportDirectory));
+    // XOR EAX,EAX fixes the branch. MOV EAX,EAX leaves both paths possible.
+    // The second import is reached even when the first call is skipped.
+    std::vector<uint8_t> Code = {0x31, 0xc0, 0x85, 0xc0, 0x74, 6,
+                                 0xff, 0x15, 0,    0x30, 0x40, 0};
+    if (Path == Branch::Unknown)
+      Code[0] = 0x89;
+    if (Path == Branch::Reopens)
+      // An unknown ESI can take INC EAX and revisit TEST EAX,EAX.
+      Code.insert(Code.end(), {0x85, 0xf6, 0x74, 3, 0x40, 0xeb, 0xef});
+    Code.insert(Code.end(), {0xff, 0x15, 4, 0x30, 0x40, 0, 0xc3});
+    std::copy(Code.begin(), Code.end(), F.Image.Segments.front().Data.begin());
+    const auto Contract =
+        RegistrationCallCalleeIndex(F.Image).stackContract(ImportImage::TextVA);
+    ASSERT_TRUE(Contract);
+    EXPECT_TRUE(Contract->PreservesImportBindings);
+    EXPECT_EQ(Contract->StackPopBytes, 0u);
+    std::vector<va_t> Required;
+    if (Path != Branch::Skips)
+      Required.push_back(ImportImage::IATVA);
+    Required.push_back(Other.IATAddr);
+    EXPECT_EQ(Contract->RequiredImports, Required);
+  }
+}
+
 TEST(RegistrationImportABI, MainArgumentGettersBoundOnlyTheirOwnWord) {
   struct Case {
     std::vector<uint8_t> Body;
@@ -493,6 +548,87 @@ TEST(RegistrationImportABI, StandardStreamGetterPreservesLiveBindings) {
           F.Image, ImportImage::IATVA));
     }
   }
+}
+
+TEST(RegistrationImportABI, StandardStreamReturnSelectsItsNonnullPath) {
+  struct Comparison {
+    std::vector<uint8_t> Bytes;
+    bool TestsNull;
+  };
+  const Comparison Checks[] = {
+      {{0x85, 0xc0}, true},     // TEST EAX,EAX
+      {{0x83, 0xf8, 0}, true},  // CMP EAX,0
+      {{0x84, 0xc0}, false},    // TEST AL,AL
+      {{0x83, 0xf8, 1}, false}, // CMP EAX,1
+  };
+  for (const bool ThroughStub : {false, true})
+    for (const uint8_t Index : {0, 1, 2, 3})
+      for (const auto &Check : Checks) {
+        SCOPED_TRACE(::testing::Message()
+                     << ThroughStub << ' ' << unsigned(Index) << ' '
+                     << ::testing::PrintToString(Check.Bytes));
+        ImportImage F({"__acrt_iob_func", 1}, ThroughStub, true);
+        F.Image.Imports.front().Module = "api-ms-win-crt-stdio-l1-1-0.dll";
+        auto &Code = F.Image.Segments.front().Data;
+        Code[1] = Index;
+        // JNZ ordinary. If both exits are feasible their RET cleanups disagree.
+        const auto Branch =
+            std::copy(Check.Bytes.begin(), Check.Bytes.end(),
+                      Code.begin() + 2 + (ThroughStub ? 5 : 6) + 3);
+        const uint8_t Returns[] = {0x75, 3, 0xc2, 4, 0, 0xc3};
+        std::copy(std::begin(Returns), std::end(Returns), Branch);
+        const auto Pop = getCheckedX86CalleeStackPop(F.Image, F.Image.Entry);
+        EXPECT_EQ(Pop, Index < 3 && Check.TestsNull ? std::optional<uint32_t>{0}
+                                                    : std::nullopt);
+      }
+}
+
+TEST(RegistrationImportABI, OrdinaryWrappersForwardOnlyACommonStreamReturn) {
+  constexpr uint8_t ReturnEAX[] = {0xc3};
+  constexpr uint8_t ReplaceAL[] = {0xb0, 0, 0xc3};
+  // A caller-saved ECX is unknown after the getter. One exit returns NULL.
+  constexpr uint8_t Conditional[] = {0x85, 0xc9, 0x75, 2, 0x31, 0xc0, 0xc3};
+  for (bool Stub : {false, true})
+    for (llvm::ArrayRef<uint8_t> Tail :
+         {llvm::ArrayRef<uint8_t>(ReturnEAX),
+          llvm::ArrayRef<uint8_t>(ReplaceAL),
+          llvm::ArrayRef<uint8_t>(Conditional)}) {
+      SCOPED_TRACE(::testing::Message() << Stub << ' ' << Tail.size());
+      ImportImage F({"__acrt_iob_func", 1}, Stub, true);
+      auto &Image = F.Image;
+      Image.Imports.front().Module = "api-ms-win-crt-stdio-l1-1-0.dll";
+      auto &Text = Image.Segments.front();
+      auto &Bytes = Text.Data;
+      Bytes[1] = 1;
+      llvm::copy(Tail, Bytes.begin() + 2 + (Stub ? 5 : 6) + 3);
+      const auto appendCall = [&](va_t Target) {
+        const va_t Address = Text.VA + Bytes.size();
+        Bytes.push_back(0xe8);
+        Bytes.resize(Bytes.size() + 4);
+        writeLE<uint32_t>(Bytes.data() + Bytes.size() - 4,
+                          uint32_t(Target - (Address + 5)));
+        return Address;
+      };
+      const va_t Middle = appendCall(Text.VA);
+      Bytes.push_back(0xc3);
+      const va_t Caller = appendCall(Middle);
+      // Only a nonnull EAX selects the zero-pop return.
+      Bytes.insert(Bytes.end(), {0x85, 0xc0, 0x75, 3, 0xc2, 4, 0, 0xc3});
+      Text.Size = Text.FileSz = Bytes.size();
+      Image.Sections.front().Size = Image.Sections.front().FileSz = Text.Size;
+      size_t Work = 0;
+      RegistrationCallCalleeIndex Index(Image, &Work);
+      const auto Forward = Index.stackContract(Middle);
+      ASSERT_TRUE(Forward);
+      EXPECT_EQ(Forward->RequiredImports,
+                (std::vector<va_t>{ImportImage::IATVA}));
+      const bool Same = Tail.data() == ReturnEAX;
+      const RegistrationStandardStream Expected{ImportImage::IATVA, 1};
+      EXPECT_EQ(Forward->StandardStreamReturn,
+                Same ? std::optional{Expected} : std::nullopt);
+      EXPECT_EQ(getCheckedX86CalleeStackPop(Image, Caller),
+                Same ? std::optional<uint32_t>{0} : std::nullopt);
+    }
 }
 
 TEST(RegistrationImportABI, ControlFPBindsCurrentRuntimeProvider) {

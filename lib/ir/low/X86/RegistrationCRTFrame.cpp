@@ -114,8 +114,9 @@ std::optional<uint32_t> pushedImageAddress(const BinaryImage &Image,
 } // namespace
 
 std::optional<va_t> checkedCRTCallSlot(const BinaryImage &Image,
-                                       const LowOp &Op, size_t &Work) {
-  return checkedCallSlot(Image, Op, Work, false);
+                                       const LowOp &Op, size_t &Work,
+                                       bool RequireSlotFixup) {
+  return checkedCallSlot(Image, Op, Work, RequireSlotFixup);
 }
 
 std::optional<KernelStartupCall> kernelStartupCall(const Import &Imported) {
@@ -248,39 +249,20 @@ std::optional<uint32_t> pushedScalarArgument(const BinaryImage &Image,
 }
 } // namespace
 
-std::optional<uint32_t> checkedCRTStreamIndex(const BinaryImage &Image,
-                                              const LowBlock &Block,
-                                              const LowOp &Op, va_t Slot,
-                                              size_t &Work) {
-  const auto *Imported = Image.findImportAt(Slot);
-  if (!Imported || Imported->Name != "__acrt_iob_func" ||
-      !registration_abi::checkedRegistrationImportStackPop(Image, Slot) ||
-      checkedCRTCallSlot(Image, Op, Work) != Slot)
-    return std::nullopt;
-  const auto Index = pushedScalarArgument(Image, Block, Op.Addr, false, Work);
-  return Index && *Index < 3 ? Index : std::nullopt;
-}
-
-bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
-                                     const LowBlock &Block, const LowOp &Op,
-                                     va_t Slot, size_t &Work,
-                                     std::optional<uint32_t> *StreamIndex) {
-  if (StreamIndex)
-    StreamIndex->reset();
+bool hasBindingPreservingCRTArgument(
+    const BinaryImage &Image, const LowBlock &Block, const LowOp &Op, va_t Slot,
+    size_t &Work, std::optional<RegistrationStandardStream> *StandardStream) {
+  if (StandardStream)
+    StandardStream->reset();
   const auto *Import = Image.findImportAt(Slot);
   if (!Import)
     return false;
   const llvm::StringRef Name = Import->Name;
-  if (Name == "__acrt_iob_func") {
-    const auto Index = checkedCRTStreamIndex(Image, Block, Op, Slot, Work);
-    if (StreamIndex)
-      *StreamIndex = Index;
-    return Index.has_value();
-  }
+  const bool Stream = Name == "__acrt_iob_func";
   const bool ExitTable = Name == "_initialize_onexit_table";
   const bool MathHandler = Name == "__setusermatherr" &&
                            coff_loader::isUCRTMathProvider(Import->Module);
-  if ((!ExitTable && !MathHandler && Name != "_set_app_type" &&
+  if ((!Stream && !ExitTable && !MathHandler && Name != "_set_app_type" &&
        Name != "_set_fmode" && Name != "_set_new_mode") ||
       !registration_abi::checkedRegistrationImportStackPop(Image, Slot) ||
       checkedCallSlot(Image, Op, Work, ExitTable || MathHandler) != Slot)
@@ -302,7 +284,7 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
            registration_abi::hasSEHCallbackImageMemory(
                Image, *Address, 3 * sizeof(uint32_t), true, Work);
   }
-  const auto Value = pushedScalarArgument(Image, Block, Op.Addr, true, Work);
+  const auto Value = pushedScalarArgument(Image, Block, Op.Addr, !Stream, Work);
   if (!Value)
     return false;
   if (Name == "_set_fmode")
@@ -310,7 +292,10 @@ bool hasBindingPreservingCRTArgument(const BinaryImage &Image,
     return *Value == 0x4000 || *Value == 0x8000 || *Value == 0x10000;
   if (Name == "_set_new_mode")
     return *Value <= 1;
-  // The documented _crt_app_type enumerators.
+  // Standard FILE indices and the documented _crt_app_type enumerators.
+  if (StandardStream && Stream && *Value <= 2)
+    *StandardStream = RegistrationStandardStream{static_cast<uint32_t>(Slot),
+                                                 static_cast<uint8_t>(*Value)};
   return *Value <= 2;
 }
 
@@ -345,6 +330,13 @@ checkedCRTInitializerTargets(const BinaryImage &Image, const LowBlock &Block,
     return std::nullopt;
   const va_t Begin = readLE<uint32_t>(Pushes->data() + 6);
   const va_t End = readLE<uint32_t>(Pushes->data() + 1);
+  return readCRTInitializerTargets(Image, Begin, End, Work);
+}
+
+std::optional<std::vector<va_t>>
+readCRTInitializerTargets(const BinaryImage &Image, va_t Begin, va_t End,
+                          size_t &Work) {
+  const size_t Limit = limits::kMaxRegistrationEHStateWork;
   if (Begin >= End || (Begin | End) % 4 ||
       !registration_abi::chargeCalleeWork(Work, (End - Begin) / 4))
     return std::nullopt;

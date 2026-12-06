@@ -18,7 +18,7 @@ using namespace neverd::registration_state;
 using namespace neverd::registration_test;
 
 TEST(RegistrationJumpState, CaptureSurvivesOnlyCheckedStorageAndCalls) {
-  for (unsigned Mutation = 0; Mutation != 7; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 14; ++Mutation) {
     SCOPED_TRACE(Mutation);
     const auto F = makeJumpFrame(Mutation);
     SEHJumpRuntime Runtime;
@@ -75,6 +75,10 @@ TEST(RegistrationJumpState, CaptureSurvivesOnlyCheckedStorageAndCalls) {
       // Capture reserves 16 bytes; its successor releases those arguments,
       // then longjmp reserves eight bytes and writes its value at ESP + 4.
       EXPECT_EQ(Resume.ValueOffset, -192 + 16 - 8 + 4);
+    } else if (Mutation >= 11) {
+      EXPECT_FALSE(Result.Complete);
+      EXPECT_FALSE(Result.ChainOperationsComplete);
+      EXPECT_TRUE(Result.ChainAccesses.empty());
     } else {
       EXPECT_FALSE(Result.SEHJumpCapturesComplete);
       EXPECT_TRUE(Result.SEHJumpCaptures.empty());
@@ -1024,11 +1028,139 @@ TEST(RegistrationJumpState, ImageEffectsGateLaterCapture) {
   }
 }
 
+TEST(RegistrationJumpState, NestedRaiseChecksTheLiveSlotAndLocalFilter) {
+  enum class Input {
+    Active,
+    OtherSlot,
+    Rebound,
+    Unproved,
+    ExternalSearch,
+    OtherImport
+  };
+  for (auto Kind :
+       {Input::Active, Input::OtherSlot, Input::Rebound, Input::Unproved,
+        Input::ExternalSearch, Input::OtherImport}) {
+    SCOPED_TRACE(int(Kind));
+    auto F = makeJumpFrame();
+    F.Blocks.resize(10);
+    auto &Chain = *F.ExceptionMetadata->Registration;
+    Chain.Scopes = {{-1, 0x1800, 0x1120, false}};
+    auto &Active = F.Blocks[7];
+    Active.Id = 7;
+    Active.StartAddr = 0x1088;
+    Active.EndAddr = 0x108f;
+    Active.Succs = {8};
+    F.Blocks[1].Succs = {7};
+    addSlotStore(Active, 0);
+    Active.InstructionBoundaries = {{0x1088, 7, 0, 2}};
+    Chain.TryLevelStores.push_back({0x1088, 0x108f, 0});
+    auto &Call = F.Blocks[8];
+    constexpr va_t InvokeVA = 0x10a0;
+    Call.Id = 8;
+    Call.StartAddr = InvokeVA - 7;
+    Call.EndAddr = InvokeVA + 5;
+    Call.Succs = {2};
+    if (Kind == Input::OtherSlot || Kind == Input::Rebound) {
+      Call.StartAddr -= 7;
+      emitOp(Call, Call.StartAddr, NdOp::STORE, {},
+             {NdVar::cst(Kind == Input::OtherSlot ? 0x4400 : 0x4100, 4),
+              NdVar::cst(0, 1)});
+      Call.InstructionBoundaries.push_back({Call.StartAddr, 7, 0, 1});
+    }
+    Call.InstructionBoundaries.push_back({InvokeVA - 7, 7, Call.Ops.size(), 1});
+    emitOp(Call, InvokeVA - 7, NdOp::STORE, {},
+           {NdVar::reg(x86reg::RSP, 4), NdVar::cst(42, 4)});
+    Call.InstructionBoundaries.push_back({InvokeVA, 5, Call.Ops.size(), 1});
+    emitOp(Call, InvokeVA, NdOp::CALL, {}, {NdVar::cst(0x4300, 4)});
+    auto &Insn = Call.InstructionBoundaries.back();
+    Insn.Control = LowInstructionControl::Call;
+    Insn.ControlFlags = LowInstructionControlFlag::Call;
+    Insn.Immediate = 0x4300;
+    auto &Filter = F.Blocks[9];
+    Filter.Id = 9;
+    Filter.StartAddr = 0x1800;
+    Filter.EndAddr = 0x1806;
+    emitOp(Filter, 0x1800, NdOp::COPY, NdVar::reg(x86reg::RAX, 4),
+           {NdVar::cst(Kind == Input::ExternalSearch ? 0 : UINT32_MAX, 4)});
+    emitOp(Filter, 0x1805, NdOp::RETURN, {}, {});
+    Filter.InstructionBoundaries = {{0x1800, 5, 0, 1}, {0x1805, 1, 1, 1}};
+    Filter.InstructionBoundaries.back().Control = LowInstructionControl::Return;
+    Filter.InstructionBoundaries.back().ControlFlags =
+        LowInstructionControlFlag::Return;
+
+    std::vector<RegistrationCalleeStackContract> Stacks{
+        {0x4300, 0, false, {}, {0x4100}}, {0x4400, 0, true}};
+    if (Kind == Input::OtherImport)
+      Stacks.front().RequiredImports.push_back(0x4400);
+    SEHJumpRuntime Runtime;
+    Runtime.ImportSlots.insert(0x4100);
+    Runtime.PlainRaise = [&](const LowOp &Op, va_t Slot,
+                             const FrameState &Frame,
+                             const std::set<int32_t> &Initialized, size_t &,
+                             ConditionalCallResult &C) {
+      EXPECT_EQ(Op.Addr, InvokeVA);
+      EXPECT_EQ(Slot, 0x4100u);
+      EXPECT_EQ(Frame.ImportBindingsIntact, Kind != Input::OtherSlot);
+      EXPECT_TRUE(Initialized.contains(-192));
+      C.StackPopBytes = 0;
+      C.Dispatch.emplace().Raise = SEHExceptionOrigin{0x4310, 0, 42};
+      return Kind != Input::Unproved;
+    };
+    Runtime.Capture = [](const LowOp &Op, const FrameState &Frame, bool,
+                         size_t &) -> std::optional<SEHJumpCapture> {
+      if (Op.Addr != 0x1100)
+        return std::nullopt;
+      EXPECT_FALSE(Frame.ImportBindingsIntact);
+      SEHJumpCapture Capture;
+      Capture.Call = Op.Addr;
+      Capture.ReturnPC = 0x1105;
+      Capture.BufferOffset = -144;
+      Capture.StackOffset = -192;
+      Capture.UnwindTarget = 0x3300;
+      Capture.Level = 0;
+      constexpr uint64_t Registers[] = {x86reg::RBP, x86reg::RBX, x86reg::RDI,
+                                        x86reg::RSI};
+      for (unsigned I = 0; I != 4; ++I)
+        Capture.Nonvolatile[I] =
+            Frame.Registers[Registers[I] / x86reg::GeneralRegStride];
+      return Capture;
+    };
+    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
+                                   nullptr, nullptr, nullptr, &Runtime);
+    EXPECT_EQ(Solver.run().HasSEHJumpCaptures,
+              Kind == Input::Active || Kind == Input::OtherSlot);
+  }
+}
+
+TEST(RegistrationJumpState, ARepeatedSetjmpRetiresOnlyItsOwnEarlierCapture) {
+  Domain Entry;
+  for (int32_t Offset : {-192, -128}) {
+    SEHJumpCapture Capture;
+    Capture.BufferOffset = Offset;
+    Capture.Call = Offset == -192 ? 0x1100 : 0x1180;
+    Entry.JumpCaptures.emplace(Offset, Capture);
+  }
+  Domain Exit = Entry;
+  EXPECT_FALSE(Entry.intersectJumpCaptures(Exit));
+  EXPECT_TRUE(Entry.intersectJumpCaptures(Exit, 0x1100));
+  ASSERT_EQ(Entry.JumpCaptures.size(), 1u);
+  EXPECT_TRUE(Entry.JumpCaptures.contains(-128));
+}
+
 TEST(RegistrationJumpState, OpaqueCallsRevokeExceptionalRuntimeBindings) {
+  enum class Effect {
+    None,
+    OpaqueCall,
+    ReturningCall,
+    DisjointStore,
+    BufferStore
+  };
   for (bool Filter : {false, true}) {
     SCOPED_TRACE(Filter);
-    for (unsigned Mutation = 0; Mutation != 3; ++Mutation) {
-      SCOPED_TRACE(Mutation);
+    for (Effect Source :
+         {Effect::None, Effect::OpaqueCall, Effect::ReturningCall,
+          Effect::DisjointStore, Effect::BufferStore}) {
+      SCOPED_TRACE(int(Source));
       auto F = makeJumpFrame(0);
       F.Blocks.resize(8);
       auto &Chain = *F.ExceptionMetadata->Registration;
@@ -1053,7 +1185,7 @@ TEST(RegistrationJumpState, OpaqueCallsRevokeExceptionalRuntimeBindings) {
       for (unsigned I = 0; I != Active.Ops.size(); ++I)
         Active.Ops[I].Seq = I;
       Active.InstructionBoundaries = {{0x1140, 7, 0, 2}};
-      if (Mutation) {
+      if (Source == Effect::OpaqueCall || Source == Effect::ReturningCall) {
         LowBlock Call;
         Call.Id = 8;
         Call.StartAddr = 0x1180;
@@ -1067,6 +1199,24 @@ TEST(RegistrationJumpState, OpaqueCallsRevokeExceptionalRuntimeBindings) {
         Insn.Immediate = 0x4300;
         Active.Succs = {8};
         F.Blocks.push_back(std::move(Call));
+      }
+      if (Source == Effect::DisjointStore || Source == Effect::BufferStore) {
+        // The second instruction can fault after the first one wrote a byte.
+        // Both dispatch roots see the same installed frame and runtime IAT.
+        LowBlock Write;
+        Write.Id = 8;
+        Write.StartAddr = 0x1180;
+        Write.EndAddr = 0x118a;
+        const int32_t Offset = Source == Effect::DisjointStore ? -145 : -143;
+        emitOp(Write, 0x1180, NdOp::INT_ADD, NdVar::tmp(0, 4),
+               {NdVar::reg(x86reg::RBP, 4), NdVar::cst(uint32_t(Offset), 4)});
+        emitOp(Write, 0x1180, NdOp::STORE, {},
+               {NdVar::tmp(0, 4), NdVar::cst(0, 1)});
+        emitOp(Write, 0x1185, NdOp::LOAD, NdVar::reg(x86reg::RCX, 4),
+               {NdVar::reg(x86reg::RAX, 4)});
+        Write.InstructionBoundaries = {{0x1180, 5, 0, 2}, {0x1185, 5, 2, 1}};
+        Active.Succs = {8};
+        F.Blocks.push_back(std::move(Write));
       }
       SEHJumpRuntime Runtime;
       Runtime.ImportSlots.insert(0x4100);
@@ -1092,7 +1242,7 @@ TEST(RegistrationJumpState, OpaqueCallsRevokeExceptionalRuntimeBindings) {
       };
       std::vector<RegistrationSEHControlContract> Controls;
       std::vector<RegistrationCalleeStackContract> Stacks;
-      if (Mutation == 2) {
+      if (Source == Effect::ReturningCall) {
         // A normal-return effect cannot reach an exceptional continuation.
         Stacks.push_back({0x4300, 0, false});
         Stacks.back().PreservesImportBindings = true;
@@ -1101,7 +1251,7 @@ TEST(RegistrationJumpState, OpaqueCallsRevokeExceptionalRuntimeBindings) {
                                      nullptr, &Controls, nullptr, nullptr,
                                      &Runtime);
       const auto Result = Solver.run();
-      if (!Mutation) {
+      if (Source == Effect::None || Source == Effect::DisjointStore) {
         for (const auto &Diagnostic : Result.Diagnostics)
           ADD_FAILURE() << Diagnostic;
         EXPECT_TRUE(Result.Complete);

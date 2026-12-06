@@ -88,4 +88,12 @@ Decoder::liftUnitToLow(const DecodedExecutionUnit &Unit,
   return MIPS->liftUnit(*Unit.Head.Raw, *Unit.Slot.Raw, Ops);
 }
 
+void Decoder::liftForControlFlow(const DecodedExecutionUnit &Unit,
+                                 std::vector<LowOp> &Ops) {
+  if (AArch64)
+    liftAArch64ToLow(Unit.Head, Ops, {}, true);
+  else
+    liftUnitToLow(Unit, Ops);
+}
+
 } // namespace neverd

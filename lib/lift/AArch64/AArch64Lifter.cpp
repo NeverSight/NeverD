@@ -21,12 +21,12 @@
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
-#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <bitset>
 #include <cstring>
 
 #define DEBUG_TYPE "neverd-lift-aarch64"
@@ -294,6 +294,20 @@ NdVar AArch64Lifter::operandWrite(const cs_aarch64_op &Op) {
 void AArch64Lifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
                          bool ScalarWideImmediate,
                          std::optional<uint32_t> FollowingWord) {
+  liftInstruction(Insn, Ops, ScalarWideImmediate, FollowingWord, false);
+}
+
+void AArch64Lifter::liftForControlFlow(const cs_insn *Insn,
+                                       std::vector<LowOp> &Ops,
+                                       std::optional<uint32_t> FollowingWord) {
+  liftInstruction(Insn, Ops, false, FollowingWord, true);
+}
+
+void AArch64Lifter::liftInstruction(const cs_insn *Insn,
+                                    std::vector<LowOp> &Ops,
+                                    bool ScalarWideImmediate,
+                                    std::optional<uint32_t> FollowingWord,
+                                    bool ControlFlowOnly) {
   if (!Insn || !Insn->detail)
     throw UnliftedInstruction(Insn ? Insn->address : InvalidVA,
                               aarch64_decode::kMissingDetail, nullptr);
@@ -319,6 +333,7 @@ void AArch64Lifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
   LiftState S(Insn->address, static_cast<uint16_t>(Insn->size), Ops);
   S.ScalarWideImmediate = ScalarWideImmediate;
   S.FollowingWord = FollowingWord;
+  S.ControlFlowOnly = ControlFlowOnly;
 
   bool Handled = liftPAuth(*this, S, Insn, ARM64) ||
                  liftCPA(*this, S, Insn, ARM64) || liftCore(S, Insn, ARM64) ||
@@ -336,65 +351,71 @@ void AArch64Lifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
                << Insn->op_str << " @ 0x" << llvm::utohexstr(S.Addr) << "\n");
   }
 
-  // W/X aliasing: writing to Wn zeros upper 32 Bits of Xn.
-  auto IsZeroExtendingWOffset = [](uint64_t Offset) {
+  if (ControlFlowOnly)
+    return;
+
+  // Whole-register writes already emitted by this instruction take
+  // precedence over extending its narrower writes. Track GPR byte offsets
+  // exactly, and track NEON slots by the base of each full-width register.
+  constexpr auto VectorBytes = aarch64_sve::kNeonStorageBytes;
+  constexpr auto VectorCount = aarch64_sve::kVectorRegisterCount;
+  constexpr auto VectorEnd = a64reg::V(VectorCount);
+  const auto IsZeroExtendingWOffset = [](uint64_t Offset) {
     return Offset < a64reg::X29 || Offset == a64reg::SP;
   };
-  llvm::DenseSet<uint64_t> XWritten;
-  for (size_t K = S.OpsStart; K < Ops.size(); ++K) {
-    auto &O = Ops[K];
-    if (O.Output.isReg() && O.Output.Size == 8 &&
-        IsZeroExtendingWOffset(O.Output.Offset))
-      XWritten.insert(O.Output.Offset);
-  }
-  size_t OpsEnd = Ops.size();
+  std::bitset<a64reg::SP + 1> XWritten;
+  std::bitset<VectorCount> QWritten;
+  const size_t OpsEnd = Ops.size();
   for (size_t K = S.OpsStart; K < OpsEnd; ++K) {
-    // Copy the fields out before S.emit(): emit() appends to Ops, which can
-    // reallocate its backing store and leave the reference O dangling.  Reading
-    // O.Output.* after emit() would then be a use-after-free (it surfaced as a
-    // garbage offset equal to the DenseSet sentinel, tripping an assert).
-    uint64_t OutOff = Ops[K].Output.Offset;
-    bool IsSelfWspCopy = Ops[K].Opcode == NdOp::COPY && Ops[K].NumInputs >= 1 &&
-                         Ops[K].Inputs[0].isReg() &&
-                         Ops[K].Inputs[0].Offset == a64reg::SP &&
-                         Ops[K].Inputs[0].Size == 4;
-    if (Ops[K].Output.isReg() && Ops[K].Output.Size == 4 &&
-        IsZeroExtendingWOffset(OutOff) && !XWritten.count(OutOff)) {
-      if (OutOff == a64reg::SP) {
-        if (IsSelfWspCopy)
-          S.emitIntrinsic(Intrinsic::A64_WspZeroExtend, NdVar::reg(OutOff, 8),
-                          {});
-        else
-          S.emitIntrinsic(Intrinsic::A64_WspWrite, NdVar::reg(OutOff, 8),
-                          {NdVar::reg(OutOff, 4)});
-      } else {
-        S.emit(NdOp::INT_ZEXT, NdVar::reg(OutOff, 8), {NdVar::reg(OutOff, 4)});
-      }
-      XWritten.insert(OutOff);
+    const NdVar &Out = Ops[K].Output;
+    if (!Out.isReg())
+      continue;
+    if (Out.Size == 8 && IsZeroExtendingWOffset(Out.Offset))
+      XWritten[Out.Offset] = true;
+    if (Out.Size == VectorBytes && Out.Offset >= a64reg::V0 &&
+        Out.Offset < VectorEnd) {
+      const uint64_t VectorOffset = Out.Offset - a64reg::V0;
+      if (VectorOffset % VectorBytes == 0)
+        QWritten[VectorOffset / VectorBytes] = true;
     }
   }
 
-  // D/Q aliasing: writing to Dn (8 bytes) zeros upper 64 bits of Qn.
-  // .8B, .4H, .2S arrangements write to D-sized registers; Q must be zeroed.
-  llvm::DenseSet<uint64_t> QWritten;
-  for (size_t K = S.OpsStart; K < Ops.size(); ++K) {
-    auto &O = Ops[K];
-    if (O.Output.isReg() && O.Output.Size == 16 &&
-        O.Output.Offset >= a64reg::V0 && O.Output.Offset < a64reg::V0 + 32 * 16)
-      QWritten.insert(O.Output.Offset);
-  }
-  OpsEnd = Ops.size();
+  // W/X aliasing: writing Wn zero-extends into Xn.
   for (size_t K = S.OpsStart; K < OpsEnd; ++K) {
-    auto &O = Ops[K];
-    if (O.Output.isReg() && O.Output.Offset >= a64reg::V0 &&
-        O.Output.Offset < a64reg::V0 + 32 * 16 && O.Output.Size < 16) {
-      uint64_t QOff = a64reg::V0 + ((O.Output.Offset - a64reg::V0) / 16) * 16;
-      if (!QWritten.count(QOff)) {
-        S.emit(NdOp::INT_ZEXT, NdVar::reg(QOff, 16),
-               {NdVar::reg(O.Output.Offset, O.Output.Size)});
-        QWritten.insert(QOff);
-      }
+    const LowOp &Op = Ops[K];
+    const uint64_t OutOff = Op.Output.Offset;
+    if (!Op.Output.isReg() || Op.Output.Size != 4 ||
+        !IsZeroExtendingWOffset(OutOff) || XWritten[OutOff])
+      continue;
+    if (OutOff == a64reg::SP) {
+      const bool IsSelfCopy = Op.Opcode == NdOp::COPY && Op.NumInputs >= 1 &&
+                              Op.Inputs[0].isReg() &&
+                              Op.Inputs[0].Offset == a64reg::SP &&
+                              Op.Inputs[0].Size == 4;
+      if (IsSelfCopy)
+        S.emitIntrinsic(Intrinsic::A64_WspZeroExtend, NdVar::reg(OutOff, 8),
+                        {});
+      else
+        S.emitIntrinsic(Intrinsic::A64_WspWrite, NdVar::reg(OutOff, 8),
+                        {NdVar::reg(OutOff, 4)});
+    } else {
+      S.emit(NdOp::INT_ZEXT, NdVar::reg(OutOff, 8), {NdVar::reg(OutOff, 4)});
     }
+    XWritten[OutOff] = true;
+  }
+
+  // D/Q aliasing: a narrow output zeroes the rest of its enclosing register.
+  for (size_t K = S.OpsStart; K < OpsEnd; ++K) {
+    const NdVar Out = Ops[K].Output;
+    if (!Out.isReg() || Out.Offset < a64reg::V0 || Out.Offset >= VectorEnd ||
+        Out.Size >= VectorBytes)
+      continue;
+    const uint64_t Register = (Out.Offset - a64reg::V0) / VectorBytes;
+    if (QWritten[Register])
+      continue;
+    S.emit(NdOp::INT_ZEXT, NdVar::reg(a64reg::V(Register), VectorBytes),
+           {NdVar::reg(Out.Offset, Out.Size)});
+    QWritten[Register] = true;
   }
 }
 

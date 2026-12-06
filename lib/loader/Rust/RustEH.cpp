@@ -88,16 +88,6 @@ std::optional<RustPanicKind> classifyPanicName(llvm::StringRef Path) {
   return std::nullopt;
 }
 
-/// Best available spelling of a symbol: its demangled Rust path when it has
-/// one, and the raw name otherwise.  Both are worth trying against the
-/// classifier, because the shims `panic_unwind` exports (`rust_begin_unwind`,
-/// `__rust_start_panic`) are plain C symbols in some builds and v0-mangled
-/// members of the synthetic `__rustc` crate in others.
-std::string readablePath(llvm::StringRef Name) {
-  std::string Demangled = demangleRustName(Name);
-  return Demangled.empty() ? Name.str() : Demangled;
-}
-
 /// Every address in the image that a panic edge can target, and what reaching
 /// it means.
 llvm::DenseMap<va_t, std::pair<RustPanicKind, std::string>>
@@ -110,12 +100,17 @@ collectPanicTargets(const BinaryImage &Img) {
     const va_t Address = normalizeCodeAddress(Rawaddress, Img.Arch, Img.Mode);
     if (Address == 0 || Name.empty())
       return;
-    std::string Path = readablePath(Name);
-    std::optional<RustPanicKind> Kind = classifyPanicName(Path);
+    // Panic shims can have a Rust path or a plain C name. Borrow the original
+    // spelling during classification and own it only for a matching target.
+    std::string Path = demangleRustName(Name);
+    std::optional<RustPanicKind> Kind;
+    if (!Path.empty())
+      Kind = classifyPanicName(Path);
     if (!Kind)
       Kind = classifyPanicName(Name);
     if (Kind)
-      Targets.try_emplace(Address, std::make_pair(*Kind, std::move(Path)));
+      Targets.try_emplace(Address, *Kind,
+                          Path.empty() ? Name.str() : std::move(Path));
   };
 
   for (const Symbol &S : Img.Symbols)

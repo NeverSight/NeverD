@@ -228,7 +228,10 @@ checkedRegistrationImportStackPop(const BinaryImage &Image, va_t Target) {
   if (Module.equals_insensitive("kernel32.dll")) {
     // The SDK's PE32 WINAPI declarations use 32-bit stack carriers. Exact
     // exports matter: neither similarly named APIs nor other DLLs inherit it.
-    if (Name == "DecodePointer" || Name == "EncodePointer" || Name == "Sleep")
+    if (Name == "IsDebuggerPresent")
+      return 0;
+    if (Name == "DecodePointer" || Name == "EncodePointer" || Name == "Sleep" ||
+        Name == "UnhandledExceptionFilter")
       return 4;
     if (Name == "InterlockedExchange")
       return 8;
@@ -548,11 +551,13 @@ std::optional<RegistrationLeafCalleeABI> registration_abi::checkedLeafCalleeABI(
   Result.Target = Target;
   Result.StackPopBytes = Pop;
   Result.HasIndependentScalarReturn = IndependentScalarReturn;
-  Result.PreservesBoundDispatchBindings =
-      ClosedIntegerEffects && !Initializer && !Callbacks && !CopyObjectSize;
-  Result.PreservesDispatchBindings = Result.PreservesBoundDispatchBindings &&
-                                     Effects.ECXReads.empty() &&
-                                     Effects.ECXWrites.empty();
+  Result.PreservesArgumentBoundDispatchBindings = ClosedIntegerEffects;
+  Result.PreservesBoundDispatchBindings = ClosedIntegerEffects &&
+                                          !Initializer && !CopyObjectSize &&
+                                          !CallbackStackPopBytes;
+  Result.PreservesDispatchBindings =
+      !Callbacks && !Pop && Result.PreservesBoundDispatchBindings &&
+      Effects.ECXReads.empty() && Effects.ECXWrites.empty();
   if (!collectCalleeCodeRanges(Callee, Image, Work, Result.CodeRanges))
     return std::nullopt;
   std::set<std::pair<va_t, va_t>> Code;
@@ -565,6 +570,8 @@ std::optional<RegistrationLeafCalleeABI> registration_abi::checkedLeafCalleeABI(
       Code.emplace(Range.Begin, Range.End);
   }
   for (const auto &[Site, Nested] : ObjectCallbacks) {
+    Result.PreservesBoundDispatchBindings &=
+        Nested.PreservesBoundDispatchBindings;
     if (!chargeCalleeWork(Work, Nested.CodeRanges.size()))
       return std::nullopt;
     for (const auto &Range : Nested.CodeRanges)

@@ -628,7 +628,7 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
     UndefinedEffects->Diagnostic =
         "architecture has no audited undefined-output contract";
   }
-  if ((AArch64 || Insn.AArch64Occurrence) && !hasAArch64OperandDetail(Insn))
+  if (!AArch64 && Insn.AArch64Occurrence && !hasAArch64OperandDetail(Insn))
     throw UnliftedInstruction(Insn.Addr, aarch64_decode::kInvalidOccurrence,
                               nullptr);
   if (X86) {

@@ -751,6 +751,13 @@ TEST(PEHeaderMapping, ExtendedPE32GuardSlotsHaveBoundedLoaderWrites) {
     return bool(readImmutableImageBytes(*Image, Base, 2));
   };
   EXPECT_TRUE(HasHeaders(Original));
+  constexpr unsigned GuardMemcpy = Cast + sizeof(uint32_t);
+  auto WithGuardMemcpy = Original;
+  auto *Extended = reinterpret_cast<uint8_t *>(WithGuardMemcpy.data()) + 0x220;
+  writeLE<uint32_t>(Extended, GuardMemcpy + sizeof(uint32_t));
+  EXPECT_TRUE(HasHeaders(WithGuardMemcpy));
+  writeLE<uint32_t>(Extended + GuardMemcpy, Base + 0x11d0);
+  EXPECT_FALSE(HasHeaders(WithGuardMemcpy));
   const auto AfterWrite = [&](size_t Offset, auto Value) {
     auto Bytes = Original;
     writeLE(reinterpret_cast<uint8_t *>(Bytes.data()) + Offset, Value);

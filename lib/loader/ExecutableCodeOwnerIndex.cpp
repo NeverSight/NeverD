@@ -63,19 +63,24 @@ bool contains(const std::vector<std::pair<va_t, va_t>> &Ranges, va_t Addr) {
   return It != Ranges.begin() && Addr < std::prev(It)->second;
 }
 
+bool hasFiniteOwnerEnd(va_t Start, va_t End) {
+  return Start < End && End != InvalidVA;
+}
+
 template <typename Visitor>
 size_t visitFunctionMetadataRanges(const BinaryImage &Image, Visitor Visit) {
   // InvalidVA means there is no finite ownership end, even if a sized symbol
   // reaches that address without overflowing.
   size_t KnownCount = 0;
   for (const auto &[Start, End] : Image.KnownCodeRanges) {
-    if (End <= Start || End == InvalidVA)
+    if (!hasFiniteOwnerEnd(Start, End))
       continue;
     Visit(Start, End);
     ++KnownCount;
   }
   for (const Symbol &Sym : Image.Symbols)
-    if (Sym.IsFunc && Sym.Size != 0 && Sym.Size < InvalidVA - Sym.Addr)
+    if (Sym.IsFunc && Sym.Size <= InvalidVA - Sym.Addr &&
+        hasFiniteOwnerEnd(Sym.Addr, Sym.Addr + Sym.Size))
       Visit(Sym.Addr, Sym.Addr + Sym.Size);
   return KnownCount;
 }
@@ -139,6 +144,7 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
       if (Image.isCodeAddress(Imp.IATAddr))
         ImportStubs.push_back(Imp.IATAddr);
   const auto BoundaryGuesses = Image.boundaryGuessFunctionStarts();
+  bool RawRangesMatchOwners = true;
   for (const Symbol &Sym : Image.Symbols) {
     if (!Sym.IsFunc)
       continue;
@@ -146,8 +152,11 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
     FunctionStarts.push_back(Start);
     if (!BoundaryGuesses.count(Sym.Addr))
       NonGuessedFunctionStarts.push_back(Start);
-    if (Sym.Size != 0 && Sym.Size <= InvalidVA - Start)
-      CodeRanges.emplace_back(Start, Start + Sym.Size);
+    if (Sym.Size != 0) {
+      RawRangesMatchOwners &= Start == Sym.Addr;
+      if (Sym.Size <= InvalidVA - Start)
+        CodeRanges.emplace_back(Start, Start + Sym.Size);
+    }
   }
   sortUnique(ImportStubs);
   sortUnique(FunctionStarts);
@@ -155,18 +164,30 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
   sortIfNeeded(ImportRanges.begin(), ImportRanges.end());
   mergeSortedRanges(ImportRanges);
   sortMetadataRanges(CodeRanges, Image.KnownCodeRanges.size());
-  mergeSortedRanges(CodeRanges);
-  const size_t KnownCount =
-      visitFunctionMetadataRanges(Image, [&](va_t Start, va_t End) {
+  // Raw finite extents have the same order as the owner ranges when
+  // normalizing entry mode bits left every sized symbol at its raw address.
+  // Take the first finite end for each entry before merging the coverage.
+  if (RawRangesMatchOwners) {
+    FunctionMetadataEnds.reserve(CodeRanges.size());
+    for (const auto &[Start, End] : CodeRanges)
+      if (hasFiniteOwnerEnd(Start, End) &&
+          (FunctionMetadataEnds.empty() ||
+           FunctionMetadataEnds.back().first != Start))
         FunctionMetadataEnds.emplace_back(Start, End);
-      });
-  sortMetadataRanges(FunctionMetadataEnds, KnownCount);
-  FunctionMetadataEnds.erase(std::unique(FunctionMetadataEnds.begin(),
-                                         FunctionMetadataEnds.end(),
-                                         [](const auto &A, const auto &B) {
-                                           return A.first == B.first;
-                                         }),
-                             FunctionMetadataEnds.end());
+  } else {
+    const size_t KnownCount =
+        visitFunctionMetadataRanges(Image, [&](va_t Start, va_t End) {
+          FunctionMetadataEnds.emplace_back(Start, End);
+        });
+    sortMetadataRanges(FunctionMetadataEnds, KnownCount);
+    FunctionMetadataEnds.erase(std::unique(FunctionMetadataEnds.begin(),
+                                           FunctionMetadataEnds.end(),
+                                           [](const auto &A, const auto &B) {
+                                             return A.first == B.first;
+                                           }),
+                               FunctionMetadataEnds.end());
+  }
+  mergeSortedRanges(CodeRanges);
 
   visitFunctionFragments(Image, std::nullopt, [&](va_t Owner, auto Range) {
     FunctionFragments.emplace_back(Owner, Range.Begin, Range.End);

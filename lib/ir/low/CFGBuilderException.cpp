@@ -16,6 +16,7 @@
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationCxxState.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -82,6 +83,11 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
   const ExceptionFunction &Metadata = *Func.ExceptionMetadata;
   Func.RegistrationStates.reset();
   if (usesAnalysisRecovery() && Metadata.Registration) {
+    // Standalone and pipeline callers share one immutable fixup inventory
+    // across stack contracts, callback entries and the state solve.
+    std::optional<ReadOnlyBytesScope> Bytes;
+    if (CurrentImg)
+      Bytes.emplace(*CurrentImg);
     // Decoding retains the handler roots and original metadata. Native frame
     // closure is a separate request, not a prerequisite for displaying code.
     Func.AnalysisOnly = true;

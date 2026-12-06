@@ -19582,6 +19582,15 @@ forwarding to another, so all four spellings have to land on Ada. D is the
 mirror image: three compilers, three names for one routine, one set of tables
 behind them.
 
+Whose runtime an image carries is pinned the same way. A name with a v0 path
+tag after `_R` is Rust's only where the Rust demangler reads it whole: on
+Mach-O, OpenSSL's C names `_RC2_set_key` and `_RIPEMD160.m` start with such a
+tag, and `OpenSSLNamesOnMachOAreNotTheRustRuntime` requires an image that
+links them, as Node.js does, not to carry the Rust runtime. The prefix probes
+are read in one walk over the symbols, imports and exports, and
+`AnyNameTableHoldsAPrefixWhole` requires a name in any of the three to start
+with the whole prefix.
+
 ### Unicorn differential roundtrips
 
 The semantic fixture tests behavior rather than textual shape:
@@ -22114,28 +22123,9 @@ contract. Far returns, unknown stack restoration, malformed metadata, writable
 code, changed frame registers and nested calls that only have a pop summary
 refuse. This regression does not certify the helper's object-memory effects.
 The PE32 stdio tests cover the direct and veneer calls for the one-DWORD
-stream lookup and six-DWORD formatted output. The registration-state tests
-follow all three standard-stream indices with a second import call, checking
-the returned stream identity in EAX at that call. They
-also cover a conflicting stack value, an unproved index and a modified IAT.
-The image tests check the original xcpt4
+stream lookup and six-DWORD formatted output. They check the original xcpt4
 imports, caller cleanup and refusals for a changed provider, delayed binding
-or conflicting slot. The nested printf test checks both stdio imports in the
-original wrapper. Separate cases exercise a gap in the pushed arguments, an
-earlier release, a short cleanup, a read beyond the range and a write.
-The bound-return cases cover low and high bytes, an unaligned word within
-one supplied argument, a read across its end and partial address reads.
-An original xcpt4 helper receives two resident image words and a byte selector
-in a DWORD. The selected integer path reads both words and writes the first.
-
-The PE32 registration tests follow a one-word raise wrapper with a second
-import call. They vary the filter disposition, the helper's argument extent,
-the raise receipt and an overlapping import-slot write. The original xcpt4
-test also checks the callee index and the direct call inside `main`.
-The second call distinguishes a still-tracked slot after a disjoint IAT write
-from a later import whose binding has expired.
-The direct-raise cases exercise local continuation, external search, the
-noncontinuable flag and a preceding write to another import.
+or conflicting slot.
 
 The PE32 startup ABI test covers the argument, environment, on-exit, math and
 locale routines used by the original MSVC program. It checks direct imports
@@ -22186,6 +22176,24 @@ the UCRT calling convention. On Windows,
 `RegistrationCRTFrame.OriginalPE32XCPT4RunsOnWindows` executes the original
 file and checks all 90 outcomes in order. The x86 source enables 85 cases
 and explicitly skips 29, 58, 61, 87 and 89.
+
+For a checked execution of that same VS2019 no-GS /Od file, run
+`python scripts/check_windows_xcpt4_original.py IMAGE --verify-runtime UCRT_DLL`.
+Use x86 CDB and the x86 UCRT on Windows. On Linux, initialize a WoW64 Wine
+prefix and pass its Wine ELF launcher with `--wine`. The check matches the
+loaded UCRT to the selected file and checks all 90 numbered outcomes from
+the observed process. It compares the main frame and import table at every
+reached main printf call, reads the installed scalar scope at FWAIT and checks
+the actual entries, returns and stack arguments of both raises, local unwind,
+capture and longjmp. Each raise must also deliver its first-chance exception
+on the observed thread before its filter executes. At the first main printf,
+the check follows the output stream returned by `__acrt_iob_func(1)` into
+`__stdio_common_vfprintf`. It compares the two option words, stream, format,
+locale and variadic cursor at entry and follows the result back to main.
+The first output line and the returned character count must agree with the
+opening literal in the executable.
+`--debug-log FILE` retains the debugger transcript.
+File-only closure, LowIR and MedIR have their own regression tests below.
 
 The public xcpt4 PE32 and PE64 issue tests remain separate required acceptance
 checks; passing these focused tests does not close either issue.

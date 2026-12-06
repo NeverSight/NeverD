@@ -20,6 +20,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <cstdint>
 
@@ -110,7 +111,7 @@ struct CallFacts {
   /// During the first pass: the functions whose facts are still to come,
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.
-  const llvm::DenseMap<va_t, size_t> *Later = nullptr;
+  llvm::function_ref<bool(va_t)> Later;
 
   FunctionDependencies *Dependencies = nullptr;
 

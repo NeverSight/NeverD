@@ -1913,6 +1913,11 @@ reject a different requested architecture before accessing the record. Raw
 classification remains available without detail; direct BL targets use the shared encoding
 decoder. MOVPRFX follower evidence belongs to the same occurrence.
 
+Function discovery's bounded AArch64 reachability probe uses the same lift
+admission and instruction handlers. It retains the control transfers and their
+operands. Value operations and implicit register extensions are unnecessary
+for this probe. The full lift still supplies them to LowIR consumers.
+
 `AArch64LiftPAuth` owns baseline PAC/AUT/XPAC operands,
 implicit LR/SP and X17/X16 HINT aliases, and authenticated branch/call/return
 semantics. Authenticated calls read the old operands before overwriting LR.
@@ -15991,12 +15996,17 @@ writes, and moves those past the frame-slot declarations it places above the
 body afterwards. For navigation every other instruction is placed on the
 line of the first statement made from an instruction at or after it in
 address order; that need not be a statement the instruction contributes to,
-so a viewer reads the list as where to go, not as what the line computes. The session keeps them for the `fast` representation of
-`neverd_ir_view_json` (`lib/sdk/capi/NeverDCAPIFast.cpp`, `FastView.h`),
-which pages one function's text as the other views page theirs, without
-preparing the function: the first page of any function reads every listed
-function in one run. The texts read the image and the listed entries with
-their names alone. The session reads them again where those change, as
+so a viewer uses the list for navigation. The session keeps the text and
+addresses for the `fast` representation of `neverd_ir_view_json`
+(`lib/sdk/capi/NeverDCAPIFast.cpp`, `FastView.h`). A native page can read the
+requested function with its bounded dependencies when that gives the same
+output as the whole listing. Successive pages share the function inventory
+and immutable fixup indexes. Import names are matched against the listed
+definitions through an index shared by these pages. Walking the dependency
+closure also supplies the initial function summaries. Inferred non-returning
+calls can still change the reachable paths and cause those callers to be
+read again. A request that needs more evidence can use the whole listing.
+The session rebuilds the view when its inputs change, as
 `Session::imageChanged()` says of a load, a debug file, an edit of the
 segments or a byte patch, and as a comparison of the entries and names says
 where the function list's revision moves; a selection of another function
@@ -17602,7 +17612,7 @@ Its shared identity query binds both normalized header regions to the original h
 
 Windows process and driver admission share `COFFLoader::hasExpectedPEMappingInventory` to validate the real-section count and the optional header's exact bytes, position and read-only identity; each retains its independent execution preflight and creates exactly one guest header region.
 
-`PEHeaderInitialization` bounds the loader write footprint before publishing this read-only mapping. Ordinary import lookup/IAT extents, scalar base relocations and legacy load-configuration cookie destinations must exclude header pages. `PELoaderWriteRanges` shares the metadata-overlap rule with the fixed-image reader, so one write cannot change a later descriptor, terminator or configuration field. On PE32 x86, the loader also accounts for the guard-check and CastGuard storage slots in an extended load configuration. MSVC's volatile-access metadata describes memory ordering. When the image has base relocations, each absolute loader-write destination requires its own complete scalar fixup. TLS, delay/bound imports, additional guard flags and other unmodeled writer protocols retain the refusal. The four-million-unit budget charges visited metadata bytes and section/record queries; fixed-image validation also charges that work to its caller's limits. This proves storage initialization, not a callee's effects or an unreachable control branch.
+`PEHeaderInitialization` bounds the loader write footprint before publishing this read-only mapping. Ordinary import lookup/IAT extents, scalar base relocations and legacy load-configuration cookie destinations must exclude header pages. `PELoaderWriteRanges` shares the metadata-overlap rule with the fixed-image reader, so one write cannot change a later descriptor, terminator or configuration field. On PE32 x86, the loader also accounts for the guard-check and CastGuard storage slots in an extended load configuration. The 192-byte MSVC layout can end with a null `GuardMemcpyFunctionPointer`. A nonzero value requires a model of the corresponding loader write. MSVC's volatile-access metadata describes memory ordering. When the image has base relocations, each absolute loader-write destination requires its own complete scalar fixup. TLS, delay/bound imports, additional guard flags and other unmodeled writer protocols retain the refusal. The four-million-unit budget charges visited metadata bytes and section/record queries; fixed-image validation also charges that work to its caller's limits. This proves storage initialization, not a callee's effects or an unreachable control branch.
 
 The optional-header ImageBase field keeps an absolute data-pointer identity in DataPtrRelocSlots and DataPtrRelocTargetOwners, separately from the file's explicit BaseRelocations. Ordinary immutable-read queries exclude this field; a rebasing loader may replace it. The other header bytes pass ordinary immutable-read and fixup checks, so they stay readable for storage and initialization proofs and for the raw and fixed-image interpreter views. A decompiled route reads them through `__ImageBase` and never folds or copies them, as below. The fixed preferred-base view independently binds both mapped copies to the raw snapshot, and its v5 digest includes the changed mapping contract. Raw-environment evidence and external-exit encodings are unchanged.
 
@@ -23293,18 +23303,6 @@ and jump/local-unwind contracts retain their distinct provider sets.
 PE32 also uses the UCRT stdio provider set for the caller-cleanup convention
 of `__acrt_iob_func` and `__stdio_common_vfprintf`. Proving a stream, a format
 string or the effects of output requires the arguments at the call.
-On ordinary return from a UCRT standard-stream lookup, PE32 registration
-analysis preserves live import bindings when the index pushed by the physical
-call site matches the complete private DWORD at ESP and selects stream 0–2.
-The ordinary EAX result identifies the selected CRT stream and its provider
-slot. A full-width copy or checked return can carry that identity to a caller.
-For a nested cdecl call, the returning caller cleanup bounds the readable
-argument range. The caller must also have written every word in that range
-and kept it allocated up to the call. The source proof grants reads only.
-An input-bound integer helper can read a byte or word within one supplied
-DWORD. A concrete value comes from the corresponding little-endian bytes of
-the current scalar. Image and stream addresses retain their opaque identity
-on a full-width read and yield no numeric value on a partial read.
 PE32 callers also remove their arguments after a returning `malloc`, `calloc`,
 `realloc` or `free` from the legacy CRT or the UCRT heap provider. Allocation
 callbacks and changes to heap storage require their own call-site evidence.
@@ -23314,6 +23312,9 @@ and on-exit table routines in the runtime API set, including
 API sets supply `__setusermatherr` and `_configthreadlocale`, respectively.
 These call summaries describe the returning stack pointer. Import binding
 and memory effects require evidence for the invocation.
+On PE32 x86, a bound Kernel32 `IsDebuggerPresent` returns with zero
+argument bytes popped. `UnhandledExceptionFilter` pops its one four-byte
+pointer argument.
 For the UCRT startup setters `_set_app_type`, `_set_fmode` and `_set_new_mode`,
 PE32 retains live import bindings when the checked call receives a documented
 mode on the private stack. MSVC can push that value directly or call a linked
@@ -23745,16 +23746,6 @@ search, state-changing filters, nonlocal exits and writes into the suspended
 helper or its arguments refuse this route. Callback writes retain alias taint
 from all checked exits and discard scalar facts on ordinary and exceptional
 paths. Only this complete composition can preserve still-live import bindings.
-An installed EH3/EH4 parent can also request the receipt for a direct
-caller-cleanup wrapper whose single private DWORD and sole raise import are
-live at the call. It checks the same local filter and unwind paths before
-using the result in the parent. If only individually tracked runtime imports
-remain live, the slot authenticated inside the helper must match the index's
-dependency. Later calls still need their own live slots.
-The same search checks a continuable direct `RaiseException` with a known
-code and empty argument array. A normal return keeps live bindings only
-when every local search and selected unwind accounts for the frame effects
-outside the four suspended argument words.
 The same cumulative work budget bounds both parts; target-only ABI caches and
 native publication receive no additional authority.
 

@@ -15,7 +15,6 @@
 
 #include <cstdint>
 #include <iterator>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -76,7 +75,6 @@ void appendImportedStackStore(LowFunc &F) {
   Call.Immediate = 0x4300;
   F.Blocks.push_back(std::move(Next));
 }
-
 void appendParentRaiseFilter(LowFunc &F, uint32_t Disposition) {
   auto &Chain = *F.ExceptionMetadata->Registration;
   Chain.Scopes = {{-1, 0x1800, 0x1120, false}};
@@ -95,6 +93,7 @@ void appendParentRaiseFilter(LowFunc &F, uint32_t Disposition) {
   Filter.InstructionBoundaries.back().ControlFlags =
       LowInstructionControlFlag::Return;
 }
+
 } // namespace
 
 TEST(RegistrationStartupInfo, OutputOwnsItsWholePossibleWriteExtent) {
@@ -267,173 +266,6 @@ TEST(RegistrationCRTCall, CheckedControlFPKeepsTheNextImportBound) {
   }
 }
 
-TEST(RegistrationCRTCall, StandardStreamRequiresItsLiveArgumentAndImport) {
-  struct Case {
-    uint32_t Word;
-    std::optional<uint32_t> Pushed;
-    bool OverwriteImport;
-    bool Complete;
-  };
-  for (const auto &C :
-       {Case{0, 0, false, true}, Case{1, 1, false, true},
-        Case{2, 2, false, true}, Case{1, 2, false, false},
-        Case{3, std::nullopt, false, false}, Case{1, 1, true, false}}) {
-    SCOPED_TRACE(::testing::Message() << C.Word << ' ' << C.OverwriteImport);
-    auto F = makeStartupFrame(0);
-    auto &Setup = F.Blocks[1];
-    Setup.Ops.back().Inputs[1] = NdVar::cst(C.Word, 4);
-    F.Blocks[2].InstructionBoundaries.front().Immediate.reset();
-    if (C.OverwriteImport) {
-      emitOp(Setup, 0x1086, NdOp::STORE, {},
-             {NdVar::cst(0x4203, 4), NdVar::cst(0, 1)});
-      ++Setup.InstructionBoundaries.back().OpCount;
-    }
-    F.Blocks[3].Ops.front().Inputs[1] = NdVar::cst(16, 4);
-    appendImportedStackStore(F);
-    const std::vector<RegistrationCalleeStackContract> Stacks = {
-        {0x4200, 0, true}, {0x4300, 4, true}};
-    SEHJumpRuntime Runtime;
-    Runtime.StandardStreamIndex = [&](const LowBlock &, const LowOp &Op,
-                                      va_t Slot, size_t &) {
-      return Op.Addr == 0x1100 && Slot == 0x4200 ? C.Pushed : std::nullopt;
-    };
-    bool ReturnedStream = false;
-    Runtime.Raise = [&](const LowOp &Op, const FrameState &Frame, size_t &) {
-      if (Op.Addr == 0x1182) {
-        const auto &EAX = Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride];
-        ReturnedStream |= EAX.StandardStream.has_value();
-        if (C.Complete) {
-          const auto Expected = FrameValue::standardStream(0x4200, C.Word);
-          EXPECT_EQ(EAX, Expected);
-          EXPECT_EQ(projectX86CallReturnValue(EAX), Expected);
-          EXPECT_FALSE(EAX.preferredAddress());
-        }
-      }
-      return false;
-    };
-    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
-                                   nullptr, nullptr, nullptr, &Runtime);
-    EXPECT_EQ(Solver.run().Complete, C.Complete);
-    EXPECT_EQ(ReturnedStream, C.Complete);
-  }
-}
-
-TEST(RegistrationFilterState, ParentRaiseWrapperNeedsAClosedLocalSearch) {
-  enum class Change {
-    None,
-    ExternalSearch,
-    MissingDispatch,
-    WiderRead,
-    StaleImport,
-    UnrelatedImportWrite,
-    UntrackedLaterImport,
-    DifferentRaiseImport
-  };
-  for (Change C :
-       {Change::None, Change::ExternalSearch, Change::MissingDispatch,
-        Change::WiderRead, Change::StaleImport, Change::UnrelatedImportWrite,
-        Change::UntrackedLaterImport, Change::DifferentRaiseImport}) {
-    SCOPED_TRACE(int(C));
-    auto F = makeStartupFrame(0);
-    auto &Setup = F.Blocks[1];
-    constexpr uint32_t Code = 0xc0000095;
-    Setup.Ops.back().Inputs[1] = NdVar::cst(Code, 4);
-    if (C == Change::StaleImport || C == Change::UnrelatedImportWrite ||
-        C == Change::UntrackedLaterImport) {
-      emitOp(Setup, 0x1086, NdOp::STORE, {},
-             {NdVar::cst(C == Change::StaleImport ? 0x4203 : 0x4403, 4),
-              NdVar::cst(0, 1)});
-      ++Setup.InstructionBoundaries.back().OpCount;
-    }
-    auto &Call = F.Blocks[2];
-    Call.Ops.front().Opcode = NdOp::CALL;
-    Call.Ops.front().Inputs[0] = NdVar::cst(0x3000, 4);
-    Call.InstructionBoundaries.front().Immediate = 0x3000;
-    Call.InstructionBoundaries.front().ControlFlags =
-        LowInstructionControlFlag::Call;
-    F.Blocks[3].Ops.front().Inputs[1] = NdVar::cst(16, 4);
-    appendImportedStackStore(F);
-
-    appendParentRaiseFilter(F, C == Change::ExternalSearch ? 0 : UINT32_MAX);
-
-    std::vector<RegistrationCalleeStackContract> Stacks{
-        {0x3000, 0, false}, {0x4300, 4, true}, {0x4400, 0, true}};
-    Stacks.front().RequiredImports = {0x4200};
-    Stacks.front().StackPopRequiresCallerWord = true;
-    SEHJumpRuntime Runtime;
-    Runtime.ImportSlots.insert(0x4200);
-    if (C != Change::UntrackedLaterImport)
-      Runtime.ImportSlots.insert(0x4300);
-    Runtime.RaiseWrapper = [C](const LowOp &Op, va_t Slot,
-                               const FrameState &Frame,
-                               const std::set<int32_t> &,
-                               ConditionalCallResult &Invocation, size_t &) {
-      if (Op.Addr != 0x1100 || Slot != 0x4200 ||
-          Frame.load(-192, 4) != FrameValue::constant(Code))
-        return false;
-      Invocation.StackPopBytes = 0;
-      if (C != Change::MissingDispatch)
-        Invocation.Dispatch = ConditionalDispatch{
-            SEHExceptionOrigin{0x3010, 0, Code},
-            C == Change::WiderRead ? 16 : 12,
-            C == Change::DifferentRaiseImport ? 0x4400u : 0x4200u};
-      return true;
-    };
-    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
-                                   nullptr, nullptr, nullptr, &Runtime);
-    EXPECT_EQ(Solver.run().Complete,
-              C == Change::None || C == Change::UnrelatedImportWrite);
-  }
-}
-
-TEST(RegistrationFilterState, FreshRaiseBindingNeedsTheReturningFilterEffects) {
-  enum class Change { None, ExternalSearch, Noncontinuable, PriorImportWrite };
-  for (Change C : {Change::None, Change::ExternalSearch, Change::Noncontinuable,
-                   Change::PriorImportWrite}) {
-    SCOPED_TRACE(int(C));
-    auto F = makeStartupFrame(0);
-    auto &Setup = F.Blocks[1];
-    constexpr uint32_t Code = 0xc0000095;
-    Setup.Ops.back().Inputs[1] = NdVar::cst(Code, 4);
-    for (int32_t Offset : {4, 8, 12}) {
-      emitOp(Setup, 0x1086, NdOp::INT_ADD, NdVar::tmp(0, 4),
-             {NdVar::reg(x86reg::RSP, 4), NdVar::cst(Offset, 4)});
-      emitOp(Setup, 0x1086, NdOp::STORE, {},
-             {NdVar::tmp(0, 4),
-              NdVar::cst(Offset == 4 && C == Change::Noncontinuable, 4)});
-      Setup.InstructionBoundaries.back().OpCount += 2;
-    }
-    if (C == Change::PriorImportWrite) {
-      emitOp(Setup, 0x1086, NdOp::STORE, {},
-             {NdVar::cst(0x4403, 4), NdVar::cst(0, 1)});
-      ++Setup.InstructionBoundaries.back().OpCount;
-    }
-    auto &Call = F.Blocks[2];
-    Call.EndAddr = 0x1106;
-    Call.InstructionBoundaries.front().Size = 6;
-    auto &Resume = F.Blocks[3];
-    Resume.StartAddr = Resume.Ops.front().Addr = 0x1106;
-    Resume.EndAddr = 0x1109;
-    Resume.InstructionBoundaries.front().Address = Resume.StartAddr;
-    Resume.Ops.front().Inputs[1] = NdVar::cst(0, 4);
-    appendImportedStackStore(F);
-    appendParentRaiseFilter(F, C == Change::ExternalSearch ? 0 : UINT32_MAX);
-    const std::vector<RegistrationCalleeStackContract> Stacks{
-        {0x4200, 16, true}, {0x4300, 4, true}, {0x4400, 0, true}};
-    SEHJumpRuntime Runtime;
-    Runtime.ImportSlots.insert(0x4200);
-    Runtime.Raise = [Code](const LowOp &Op, const FrameState &Frame, size_t &) {
-      return Op.Addr == 0x1100 && Op.Opcode == NdOp::INDIR_CALL &&
-             Frame.load(-192, 4).Constant == Code &&
-             Frame.load(-184, 4).Constant == 0 &&
-             Frame.load(-180, 4).Constant == 0;
-    };
-    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
-                                   nullptr, nullptr, nullptr, &Runtime);
-    EXPECT_EQ(Solver.run().Complete, C == Change::None);
-  }
-}
-
 TEST(RegistrationStartupInfo, CallsNeedIndependentRuntimeBindingEffects) {
   enum class CallKind { None, Ordinary, Indirect, Veneer };
   struct Case {
@@ -549,5 +381,53 @@ TEST(RegistrationStartupInfo, LaterIterationsRevokeEarlierRuntimeReceipts) {
     const auto Result = Solver.run();
     EXPECT_EQ(Result.SEHBoundCallsComplete, !Loop);
     EXPECT_EQ(Result.SEHBoundCalls.size(), Loop ? 0u : 1u);
+  }
+}
+
+TEST(RegistrationFilterState, FreshRaiseBindingNeedsTheReturningFilterEffects) {
+  enum class Change { None, ExternalSearch, Noncontinuable, PriorImportWrite };
+  for (Change C : {Change::None, Change::ExternalSearch, Change::Noncontinuable,
+                   Change::PriorImportWrite}) {
+    SCOPED_TRACE(int(C));
+    auto F = makeStartupFrame(0);
+    auto &Setup = F.Blocks[1];
+    constexpr uint32_t Code = 0xc0000095;
+    Setup.Ops.back().Inputs[1] = NdVar::cst(Code, 4);
+    for (int32_t Offset : {4, 8, 12}) {
+      emitOp(Setup, 0x1086, NdOp::INT_ADD, NdVar::tmp(0, 4),
+             {NdVar::reg(x86reg::RSP, 4), NdVar::cst(Offset, 4)});
+      emitOp(Setup, 0x1086, NdOp::STORE, {},
+             {NdVar::tmp(0, 4),
+              NdVar::cst(Offset == 4 && C == Change::Noncontinuable, 4)});
+      Setup.InstructionBoundaries.back().OpCount += 2;
+    }
+    if (C == Change::PriorImportWrite) {
+      emitOp(Setup, 0x1086, NdOp::STORE, {},
+             {NdVar::cst(0x4403, 4), NdVar::cst(0, 1)});
+      ++Setup.InstructionBoundaries.back().OpCount;
+    }
+    auto &Call = F.Blocks[2];
+    Call.EndAddr = 0x1106;
+    Call.InstructionBoundaries.front().Size = 6;
+    auto &Resume = F.Blocks[3];
+    Resume.StartAddr = Resume.Ops.front().Addr = 0x1106;
+    Resume.EndAddr = 0x1109;
+    Resume.InstructionBoundaries.front().Address = Resume.StartAddr;
+    Resume.Ops.front().Inputs[1] = NdVar::cst(0, 4);
+    appendImportedStackStore(F);
+    appendParentRaiseFilter(F, C == Change::ExternalSearch ? 0 : UINT32_MAX);
+    const std::vector<RegistrationCalleeStackContract> Stacks{
+        {0x4200, 16, true}, {0x4300, 4, true}, {0x4400, 0, true}};
+    SEHJumpRuntime Runtime;
+    Runtime.ImportSlots.insert(0x4200);
+    Runtime.Raise = [Code](const LowOp &Op, const FrameState &Frame, size_t &) {
+      return Op.Addr == 0x1100 && Op.Opcode == NdOp::INDIR_CALL &&
+             Frame.load(-192, 4).Constant == Code &&
+             Frame.load(-184, 4).Constant == 0 &&
+             Frame.load(-180, 4).Constant == 0;
+    };
+    RegistrationStateSolver Solver(F, 0, 0, nullptr, nullptr, &Stacks, nullptr,
+                                   nullptr, nullptr, nullptr, &Runtime);
+    EXPECT_EQ(Solver.run().Complete, C == Change::None);
   }
 }

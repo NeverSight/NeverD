@@ -172,6 +172,8 @@ bool hasConditionalCallFrame(
     registration_state::BoundPlainCalleeEffect *Effect = nullptr,
     registration_state::OriginalImageFrameProof *OriginalImage = nullptr,
     registration_state::ConditionalCallResult *Invocation = nullptr);
+bool hasRegistrationRaiseOperand(const BinaryImage &Image, va_t Address,
+                                 va_t Slot);
 bool hasClosedRegistrationRaise(const BinaryImage &Image, const LowOp &Op,
                                 const registration_state::FrameState &State);
 bool hasSEHCallbackImageMemory(const BinaryImage &Image, va_t Address,

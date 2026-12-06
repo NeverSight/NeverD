@@ -269,6 +269,46 @@ TEST(FastAArch64, ExactViewUsesTheTransitiveCalleeArgumentShape) {
   EXPECT_EQ((**Page).Instructions, Reference.Instructions);
 }
 
+TEST(FastAArch64, ExactViewRereadsACallerWhenItsCalleeCannotReturn) {
+  auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  const va_t Entry = 0x405000, Wrapper = Entry + 24, Loop = Entry + 40;
+  const uint8_t Code[] = {
+      0x80, 0x00, 0x00, 0x34, // cbz w0, .+16
+      0x05, 0x00, 0x00, 0x94, // bl wrapper
+      0x40, 0x8c, 0x01, 0x11, // add w0, w2, #99
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0xe0, 0x00, 0x80, 0x52, // mov w0, #7
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0xfd, 0x7b, 0xbf, 0xa9, // wrapper: stp x29, x30, [sp, #-16]!
+      0x03, 0x00, 0x00, 0x94, // bl loop
+      0xfd, 0x7b, 0xc1, 0xa8, // ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0x00, 0x00, 0x00, 0x14, // loop: b .
+  };
+  fasttest::mapBytes(Image, ".caller", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  Image.Entry = Entry;
+  Listed.emplace_back(Entry, "caller");
+  Listed.emplace_back(Wrapper, "wrapper");
+  Listed.emplace_back(Loop, "loops");
+
+  fast::FastDecompileOutput Whole;
+  auto Error = fast::fastDecompileFunctions(Image, Listed, Whole);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  auto Page = fast::fastDecompileViewFunction(Image, Listed, Entry);
+  ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+  ASSERT_TRUE(Page->has_value());
+  const auto &Reference = Whole.Functions[Whole.Functions.size() - 3];
+  EXPECT_NE(Reference.Text.find("return 7;"), std::string::npos)
+      << Reference.Text;
+  EXPECT_EQ(Reference.Text.find("99"), std::string::npos) << Reference.Text;
+  EXPECT_EQ((**Page).Text, Reference.Text);
+  EXPECT_EQ((**Page).Lines, Reference.Lines);
+  EXPECT_EQ((**Page).Instructions, Reference.Instructions);
+}
+
 TEST(FastAArch64, TwoThunksThroughOneSlotDoNotDeclareImportArguments) {
   auto Image = fixtureImage();
   auto Listed = fixtureFunctions();

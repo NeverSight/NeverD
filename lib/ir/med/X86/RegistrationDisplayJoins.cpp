@@ -6,10 +6,12 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedIR.h"
-#include "neverd/ir/med/X86/X86RegistrationDisplayJoins.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/X86/X86RegistrationDisplayJoins.h"
 
-#include <map>
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
+
 #include <optional>
 #include <tuple>
 
@@ -26,8 +28,8 @@ Key keyOf(const MedVar &V) {
 /// yet, one that holds nullopt has no single distance.
 class StackDistances {
 public:
-  StackDistances(const MedFunc &Func, uint64_t StackPointer)
-      : Func(Func), StackPointer(StackPointer) {}
+  StackDistances(const MedFunc &Func, const TargetRegInfo &TRI)
+      : Func(Func), TRI(TRI) {}
 
   std::optional<int64_t> of(const MedVar &V) const {
     const auto It = Known.find(keyOf(V));
@@ -37,12 +39,19 @@ public:
   void solve() {
     for (bool Changed = true; Changed;) {
       Changed = false;
+      SawUnresolvedInput = false;
       for (const MedBlock &Block : Func.Blocks) {
         for (const PhiNode &Phi : Block.Phis)
           Changed |= note(Phi.Output, meetOf(Phi));
         for (const MedOp &Op : Block.Ops)
           if (Op.Output.Size)
             Changed |= note(Op.Output, transfer(Op));
+      }
+      // Keep a backedge pending while its definition can still arrive. Once
+      // propagation settles, an unresolved incoming value can be any address.
+      if (!Changed && SawUnresolvedInput) {
+        CloseUnresolvedInputs = true;
+        Changed = true;
       }
     }
   }
@@ -51,10 +60,16 @@ private:
   /// What a name holds so far: unset for no way in yet.
   using Value = std::optional<std::optional<int64_t>>;
   const MedFunc &Func;
-  uint64_t StackPointer;
-  std::map<Key, std::optional<int64_t>> Known;
+  const TargetRegInfo &TRI;
+  bool SawUnresolvedInput = false;
+  bool CloseUnresolvedInputs = false;
+  llvm::DenseMap<Key, std::optional<int64_t>> Known;
 
-  bool note(const MedVar &V, const Value &New) {
+  bool note(const MedVar &V, Value New) {
+    // An SSA name can have differently sized uses. A narrow definition has
+    // already discarded address bits needed by any later full-width view.
+    if (V.Size < TRI.PointerSize)
+      New.emplace(std::nullopt);
     if (!New)
       return false;
     const auto [It, Inserted] = Known.try_emplace(keyOf(V), *New);
@@ -66,17 +81,23 @@ private:
     return true;
   }
 
-  Value read(const MedVar &V) const {
-    if (V.Kind == MedVar::Const)
+  Value read(const MedVar &V) {
+    if (V.Size < TRI.PointerSize || V.Kind == MedVar::Const ||
+        V.Kind == MedVar::Unspecified)
       return std::optional<int64_t>{};
     if (V.Kind == MedVar::Reg && V.SSAVer == 0)
-      return V.RegOff == StackPointer ? std::optional<int64_t>(0)
-                                      : std::optional<int64_t>{};
+      return V.RegOff == TRI.StackPointer ? std::optional<int64_t>(0)
+                                          : std::optional<int64_t>{};
     const auto It = Known.find(keyOf(V));
-    return It == Known.end() ? Value{} : Value{It->second};
+    if (It != Known.end())
+      return Value{It->second};
+    if (CloseUnresolvedInputs)
+      return std::optional<int64_t>{};
+    SawUnresolvedInput = true;
+    return std::nullopt;
   }
 
-  Value meetOf(const PhiNode &Phi) const {
+  Value meetOf(const PhiNode &Phi) {
     if (Phi.ExceptionalEntry)
       return std::optional<int64_t>{};
     Value Met;
@@ -92,7 +113,7 @@ private:
     return Met;
   }
 
-  Value transfer(const MedOp &Op) const {
+  Value transfer(const MedOp &Op) {
     if (Op.RegistrationRoot != MedOp::RegistrationRootKind::None)
       return registrationRootEntryStackOffset(Op);
     switch (Op.Opcode) {
@@ -126,6 +147,16 @@ private:
 
 void settleRegistrationDisplayJoins(MedFunc &Func) {
   const TargetRegInfo &TRI = getTargetRegInfo(Arch::X86);
+  const auto IsFramePhi = [&](const PhiNode &Phi) {
+    return Phi.Output.Kind == MedVar::Reg &&
+           Phi.Output.Size == TRI.PointerSize &&
+           (Phi.Output.RegOff == TRI.StackPointer ||
+            Phi.Output.RegOff == TRI.FramePointer);
+  };
+  if (llvm::none_of(Func.Blocks, [&](const MedBlock &Block) {
+        return llvm::any_of(Block.Phis, IsFramePhi);
+      }))
+    return;
   // The name the function reads the entry stack pointer by.
   std::optional<MedVar> Entry;
   for (const MedBlock &Block : Func.Blocks) {
@@ -140,21 +171,16 @@ void settleRegistrationDisplayJoins(MedFunc &Func) {
   }
   if (!Entry)
     return;
-  StackDistances Distances(Func, TRI.StackPointer);
+  StackDistances Distances(Func, TRI);
   Distances.solve();
   for (MedBlock &Block : Func.Blocks) {
     std::vector<MedOp> Settled;
-    std::vector<PhiNode> Kept;
-    Kept.reserve(Block.Phis.size());
-    for (PhiNode &Phi : Block.Phis) {
-      const std::optional<int64_t> Distance = Distances.of(Phi.Output);
-      if (!Distance || Phi.Output.Kind != MedVar::Reg ||
-          Phi.Output.Size != TRI.PointerSize ||
-          (Phi.Output.RegOff != TRI.StackPointer &&
-           Phi.Output.RegOff != TRI.FramePointer)) {
-        Kept.push_back(std::move(Phi));
-        continue;
-      }
+    std::erase_if(Block.Phis, [&](const PhiNode &Phi) {
+      if (!IsFramePhi(Phi))
+        return false;
+      const auto Distance = Distances.of(Phi.Output);
+      if (!Distance)
+        return false;
       MedOp Op;
       Op.Opcode = NdOp::INT_ADD;
       Op.Addr = Block.StartAddr;
@@ -163,8 +189,8 @@ void settleRegistrationDisplayJoins(MedFunc &Func) {
       Op.addInput(MedVar::makeConst(static_cast<uint64_t>(*Distance),
                                     static_cast<uint16_t>(TRI.PointerSize)));
       Settled.push_back(std::move(Op));
-    }
-    Block.Phis = std::move(Kept);
+      return true;
+    });
     Block.Ops.insert(Block.Ops.begin(),
                      std::make_move_iterator(Settled.begin()),
                      std::make_move_iterator(Settled.end()));

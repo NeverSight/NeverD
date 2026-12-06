@@ -125,10 +125,15 @@ bool RegistrationStateSolver::initializeContracts() {
            Stack.PreservesImportBindings ||
            Stack.PreservesImportBindingsWithCallerWord))
         return false;
-      if (!KnownCxx && !Conditional &&
-          (Stack.StackPopRequiresCallerWord ||
-           Stack.PreservesImportBindingsWithCallerWord))
-        TrackRuntimeArguments = true;
+      if (!KnownCxx && !Conditional && !TrackRuntimeArguments) {
+        const bool MayRaise =
+            JumpRuntime && JumpRuntime->PlainRaise && !Stack.Indirect &&
+            !Stack.ImportVeneer && Stack.RequiredImports.size() == 1 &&
+            JumpRuntime->ImportSlots.count(Stack.RequiredImports.front());
+        TrackRuntimeArguments = Stack.StackPopRequiresCallerWord ||
+                                Stack.PreservesImportBindingsWithCallerWord ||
+                                MayRaise;
+      }
       if (Stack.Indirect) {
         if (!Stack.RequiredImports.empty())
           return false;
@@ -141,6 +146,14 @@ bool RegistrationStateSolver::initializeContracts() {
         StackImportSlots.insert(Slot);
         PreviousImport = Slot;
       }
+      if (const auto &Stream = Stack.StandardStreamReturn)
+        if (Stack.Indirect || Stack.ImportVeneer ||
+            !Stack.PreservesImportBindings || Stream->Index > 2 ||
+            !charge(1 + std::bit_width(Stack.RequiredImports.size())) ||
+            !std::binary_search(Stack.RequiredImports.begin(),
+                                Stack.RequiredImports.end(),
+                                Stream->GetterSlot))
+          return false;
       for (const auto &Load : Stack.Loads) {
         if (!charge(1))
           return false;
@@ -338,36 +351,25 @@ bool RegistrationStateSolver::validImageRanges(
   return true;
 }
 
-std::optional<int32_t> RegistrationStateSolver::privateCallerWordOffset(
+bool RegistrationStateSolver::hasReadableCallerWord(
     const Domain &State, const BlockFacts &Facts,
     const LowInstructionBoundary &Boundary, const LowOp &Call, size_t OpIndex) {
   if (State.Unknown || Facts.Invalid || !State.Parent || State.Callback ||
       State.Frame.CallbackEntry || !State.Installed || State.Uninstalled ||
       Chain.RealignedFrame || !Call.Inputs[0].isConst() ||
+      Boundary.Immediate != Call.Inputs[0].Offset ||
       OpIndex < Boundary.FirstOp ||
       OpIndex - Boundary.FirstOp >= Boundary.OpCount)
-    return std::nullopt;
+    return false;
   const auto &SP =
       State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride];
   if (!SP.Offset || *SP.Offset > -4 || SP != FrameValue::frame(*SP.Offset) ||
       !charge(4 + CxxCookieConditions.size()) ||
       !frameObjectIsDisjointFromAdministration(*SP.Offset,
                                                int64_t(*SP.Offset) + 4))
-    return std::nullopt;
-  return SP.Offset;
-}
-
-bool RegistrationStateSolver::hasReadableCallerWord(
-    const Domain &State, const BlockFacts &Facts,
-    const LowInstructionBoundary &Boundary, const LowOp &Call, size_t OpIndex) {
-  if (Boundary.Immediate != Call.Inputs[0].Offset)
-    return false;
-  const auto SP =
-      privateCallerWordOffset(State, Facts, Boundary, Call, OpIndex);
-  if (!SP)
     return false;
   for (int32_t I = 0; I != 4; ++I)
-    if (!State.InitializedFrameBytes.count(*SP + I))
+    if (!State.InitializedFrameBytes.count(*SP.Offset + I))
       return false;
   return true;
 }

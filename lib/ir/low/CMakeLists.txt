@@ -24,6 +24,7 @@ add_neverd_component_library(NeverDIRLowValidation
 
   LINK_COMPONENTS
   Digest
+  TargetRegisters
   X64UnwindFrame
 )
 
@@ -168,6 +169,14 @@ add_neverd_component_library(NeverDIRLow
   X86/RegistrationConditionalCall.cpp
   X86/RegistrationConditionalCallee.cpp
   X86/RegistrationSEHPrivateCall.cpp
+  X86/RegistrationCallFault.cpp
+  X86/RegistrationStdioCall.cpp
+  X86/RegistrationProcessCode.cpp
+  X86/RegistrationProcessEffects.cpp
+  X86/RegistrationProcessFrames.cpp
+  X86/RegistrationProcessGraph.cpp
+  X86/RegistrationProcessStorage.cpp
+  X86/RegistrationStdioStartup.cpp
   X86/RegistrationSourceCall.cpp
   X86/RegistrationJumpRuntime.cpp
   X86/RegistrationCRTFrame.cpp

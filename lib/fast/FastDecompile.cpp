@@ -47,12 +47,12 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
-#include "llvm/ADT/StringMap.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -254,10 +254,8 @@ public:
   /// What the last reading assumed and found not to hold.
   const Refused &refused() const { return NotHeld; }
   const std::string &refusal() const { return Function.Refusal; }
-  /// Whether the last read failed in the walk, before any value was
-  /// derived.
-  bool walkFailed() const { return WalkFailed; }
-  void summarize(const CallFacts &Facts, Summary &Out);
+  /// Read the function and retain its first-pass facts.
+  bool readSummary(va_t Entry, const CallFacts &Facts, Summary &Out);
   /// Whether no path of the function returns once a call of itself is
   /// taken to end its path, and it has such a call.
   bool returnsOnlyThroughItself();
@@ -312,6 +310,7 @@ public:
   uint64_t seenOperations() const { return Evaluator.seenOperations(); }
 
 private:
+  void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
   /// Use the analysis's fixup records for immutable reads on this thread.
   ReadOnlyBytesScope Reads;
@@ -544,6 +543,28 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
     if (Function.Refusal.empty() && Function.UsesUnfollowed &&
         !Registers.RebaseStack)
       Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
+  }
+  return false;
+}
+
+bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out) {
+  if (read(Entry, Facts)) {
+    summarize(Facts, Out);
+    stackEffect(Out, true);
+    pairEvidence(Out);
+    resultEvidence(Out);
+    resultSources(Out);
+    return true;
+  }
+  Out = Summary();
+  Out.WalkFailed = WalkFailed;
+  // A function the evaluator left out may still show what it calls or takes
+  // off the stack. A failed walk supplies no such first-pass facts.
+  if (WalkFailed) {
+    Out.OwnPops = CallFacts::UnknownPops;
+  } else {
+    stackEffect(Out, false);
+    walkedCallees(Out);
   }
   return false;
 }
@@ -1770,20 +1791,61 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
 
 namespace neverd::fast {
 
+using DefinitionIndex = llvm::DenseMap<llvm::StringRef, va_t>;
+
+/// Match each spelling to its first listed entry. Export aliases only fill
+/// names the listing did not claim.
+static DefinitionIndex
+indexDefinitions(llvm::ArrayRef<va_t> Entries,
+                 const llvm::DenseMap<va_t, std::string> &Names,
+                 llvm::ArrayRef<Export> Exports) {
+  DefinitionIndex Definitions;
+  Definitions.reserve(Entries.size());
+  for (va_t Entry : Entries)
+    Definitions.try_emplace(Names.find(Entry)->second, Entry);
+  for (const Export &Exported : Exports)
+    if (!Exported.Name.empty() &&
+        std::binary_search(Entries.begin(), Entries.end(), Exported.Addr))
+      Definitions.try_emplace(Exported.Name, Exported.Addr);
+  return Definitions;
+}
+
 struct NativeFunctionIndex {
   NativeFunctionIndex(const BinaryImage &Image,
                       llvm::ArrayRef<std::pair<va_t, std::string>> Functions);
 
+  /// Bounded pages match import slots against the complete inventory.
+  const DefinitionIndex &definitions() const {
+    std::call_once(DefinitionsOnce, [&] {
+      Definitions = indexDefinitions(Listed, Names, Exports);
+    });
+    return Definitions;
+  }
+
   ExecutableCodeOwnerIndex Owners;
   libc::NoReturnTargetIndex NoReturn;
+  ReadOnlyBytesIndex Fixups;
+  std::vector<va_t> RelocatedAt;
+  std::vector<va_t> RelativeAt;
   std::vector<va_t> Listed;
   llvm::DenseMap<va_t, std::string> Names;
+
+private:
+  // Keys borrow the stable spellings of the inventory and its image.
+  llvm::ArrayRef<Export> Exports;
+  mutable std::once_flag DefinitionsOnce;
+  mutable DefinitionIndex Definitions;
 };
 
 NativeFunctionIndex::NativeFunctionIndex(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions)
-    : Owners(Image), NoReturn(Image) {
+    : Owners(Image), NoReturn(Image), Fixups(Image),
+      // Mach-O reads use the loader's immutable fixups directly.
+      RelocatedAt(Image.Format == BinaryFormat::MachO || Image.IsRelocatable
+                      ? std::vector<va_t>()
+                      : relocatedAddresses(Image)),
+      RelativeAt(relativeAddresses(Image)), Exports(Image.Exports) {
   // The functions in address order, one for each entry.
   std::vector<size_t> Order(Functions.size());
   for (size_t I = 0; I < Order.size(); ++I)
@@ -1999,7 +2061,7 @@ llvm::Error run(const BinaryImage &Image,
   const auto &Listed = Prepared->Listed;
   const auto &Owners = Prepared->Owners;
   const auto &NoReturn = Prepared->NoReturn;
-  const ReadOnlyBytesIndex Fixups(Image);
+  const auto &Fixups = Prepared->Fixups;
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
     if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
@@ -2009,9 +2071,15 @@ llvm::Error run(const BinaryImage &Image,
       Entries = llvm::ArrayRef<va_t>(*Only);
   }
   llvm::DenseMap<va_t, size_t> IndexOf;
-  IndexOf.reserve(Entries.size());
-  for (size_t I = 0; I < Entries.size(); ++I)
-    IndexOf.try_emplace(Entries[I], I);
+  if (!CalledFunctions) {
+    IndexOf.reserve(Entries.size());
+    for (size_t I = 0; I < Entries.size(); ++I)
+      IndexOf.try_emplace(Entries[I], I);
+  }
+  const auto HasEntry = [&](va_t Address) {
+    return CalledFunctions ? Prepared->Names.count(Address) != 0
+                           : IndexOf.count(Address) != 0;
+  };
 
   const RegisterModel Registers = registerModel(Image);
   if (CalledFunctions && (Registers.returnsPairs() ||
@@ -2059,10 +2127,10 @@ llvm::Error run(const BinaryImage &Image,
   if (Registers.SharedModuleAddress)
     Names.SharedModule = Registers.SharedModuleAddress(Image);
   Names.ReadsOwnTables = !supportsImmutableImageReads(Image);
-  Names.RelocatedAt = relocatedAddresses(Image);
+  Names.RelocatedAt = Prepared->RelocatedAt;
   // A jump table of addresses in an ELF image is read by what the loader
   // does to each entry.
-  Names.RelativeAt = relativeAddresses(Image);
+  Names.RelativeAt = Prepared->RelativeAt;
   // What the C library declares for the imports. A stub that is not one of
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);
@@ -2092,7 +2160,7 @@ llvm::Error run(const BinaryImage &Image,
       if (const std::optional<libc::LibCArity> Arity = libc::libcArityForSymbol(
               std::string_view(Name.data(), Name.size()), Variant);
           Arity && Registers.CatalogReturnsOnStack(*Arity)) {
-        if (!IndexOf.count(Address) &&
+        if (!HasEntry(Address) &&
             std::binary_search(Names.ImportStubs.begin(),
                                Names.ImportStubs.end(), Address))
           Facts.StackResults.insert(Address);
@@ -2102,7 +2170,7 @@ llvm::Error run(const BinaryImage &Image,
   for (const auto &[Address, Name] : Names.Imports)
     if (const std::optional<CalleeFacts> Known = Catalog(Name)) {
       Facts.Slots.try_emplace(Address, *Known);
-      if (!IndexOf.count(Address) &&
+      if (!HasEntry(Address) &&
           std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
                              Address))
         Facts.Functions.try_emplace(Address, *Known);
@@ -2115,7 +2183,7 @@ llvm::Error run(const BinaryImage &Image,
     Registers.ImportPops(Image, Names.Imports, Known);
     for (const auto &[Address, Name] : Names.Imports) {
       const auto Pops = Known.find(Address);
-      if (!IndexOf.count(Address) &&
+      if (!HasEntry(Address) &&
           std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
                              Address))
         Facts.Pops[Address] =
@@ -2127,20 +2195,17 @@ llvm::Error run(const BinaryImage &Image,
   // The functions of the image by name, with the further names they are
   // exported under: made when a stub is first matched with one.
   const llvm::ArrayRef<va_t> NamedEntries = Entries;
-  llvm::StringMap<va_t> ByName;
+  std::optional<DefinitionIndex> LocalDefinitions;
+  const DefinitionIndex *ByName = nullptr;
   const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<va_t> {
-    if (ByName.empty()) {
-      for (va_t Entry : NamedEntries)
-        ByName.try_emplace(Names.Functions.find(Entry)->second, Entry);
-      for (const Export &Exported : Image.Exports)
-        if (!Exported.Name.empty() &&
-            std::binary_search(NamedEntries.begin(), NamedEntries.end(),
-                               Exported.Addr))
-          ByName.try_emplace(Exported.Name, Exported.Addr);
-    }
-    const auto Own = ByName.find(Name);
-    return Own == ByName.end() ? std::nullopt
-                               : std::optional<va_t>(Own->second);
+    if (!ByName)
+      ByName = CalledFunctions
+                   ? &Prepared->definitions()
+                   : &LocalDefinitions.emplace(indexDefinitions(
+                         NamedEntries, Names.Functions, Image.Exports));
+    const auto Own = ByName->find(Name);
+    return Own == ByName->end() ? std::nullopt
+                                : std::optional<va_t>(Own->second);
   };
   // A stub that is not one of the functions written, of an import nothing
   // is known of that the image itself defines: the slot is filled with
@@ -2151,14 +2216,19 @@ llvm::Error run(const BinaryImage &Image,
   llvm::DenseMap<va_t, size_t> DefinedLike = IndexOf;
   std::vector<std::pair<va_t, size_t>> StubsOfOwn;
   for (va_t Stub : Names.ImportStubs)
-    if (!IndexOf.count(Stub) && !Facts.Functions.count(Stub))
+    if (!HasEntry(Stub) && !Facts.Functions.count(Stub))
       if (const std::optional<va_t> Own =
               NamedLike(Names.Imports.find(Stub)->second)) {
-        const size_t I = IndexOf.find(*Own)->second;
+        const size_t I = CalledFunctions
+                             ? llvm::lower_bound(Listed, *Own) - Listed.begin()
+                             : IndexOf.find(*Own)->second;
         DefinedLike.try_emplace(Stub, I);
         StubsOfOwn.emplace_back(Stub, I);
       }
-  Facts.Later = &DefinedLike;
+  const auto IndexedDefinition = [&](va_t Address) {
+    return DefinedLike.count(Address) != 0;
+  };
+  Facts.Later = IndexedDefinition;
 
   // On AArch64 there are no caller-inferred register-pair results, stack
   // pops or x87 effects. Follow the inputs of the ordinary analysis, keeping
@@ -2168,18 +2238,30 @@ llvm::Error run(const BinaryImage &Image,
   size_t RemainingInstructions = fast::limits::kMaxViewInstructions;
   size_t *Budget =
       CalledFunctions || IndependentOnly ? &RemainingInstructions : nullptr;
-  llvm::DenseMap<va_t, size_t> AllDefinitions;
+  // A bounded view already has an exact inventory in Names. Only the
+  // import stubs need another address lookup while discovering dependencies.
+  llvm::DenseMap<va_t, size_t> AllStubOwners;
   llvm::DenseSet<va_t> Needed;
   std::vector<va_t> Selected;
   llvm::DenseMap<va_t, va_t> SlotDefinitions;
+  const auto FindDefinition = [&](va_t Address) -> std::optional<va_t> {
+    if (Prepared->Names.count(Address))
+      return Address;
+    const auto Stub = AllStubOwners.find(Address);
+    if (Stub != AllStubOwners.end())
+      return Listed[Stub->second];
+    return std::nullopt;
+  };
+  const auto ListedDefinition = [&](va_t Address) {
+    return FindDefinition(Address).has_value();
+  };
   const auto Follow = [&](va_t Address, bool Discover) {
-    const auto Found = AllDefinitions.find(Address);
-    if (Found == AllDefinitions.end())
+    const auto Entry = FindDefinition(Address);
+    if (!Entry)
       return true;
-    const va_t Entry = Listed[Found->second];
-    if (Discover && Needed.insert(Entry).second)
-      Selected.push_back(Entry);
-    return Needed.count(Entry) != 0;
+    if (Discover && Needed.insert(*Entry).second)
+      Selected.push_back(*Entry);
+    return Needed.count(*Entry) != 0;
   };
   const auto CheckReads = [&](bool Discover) {
     if (!RemainingInstructions)
@@ -2205,20 +2287,30 @@ llvm::Error run(const BinaryImage &Image,
     Dependencies.Slots.clear();
     return Selected.size() <= fast::limits::kMaxViewDependencies;
   };
+  struct FirstSummary {
+    va_t Entry;
+    Summary Result;
+    Worker::Refused Refused;
+  };
+  std::vector<FirstSummary> FirstSummaries;
   if (CalledFunctions) {
-    AllDefinitions = std::move(DefinedLike);
-    Facts.Later = &AllDefinitions;
+    AllStubOwners = std::move(DefinedLike);
+    Facts.Later = ListedDefinition;
     Facts.Dependencies = &Dependencies;
     Names.ImportReads = &Dependencies.Functions;
     Follow(*Only, true);
     llvm::DenseSet<va_t> NoInferredReturns;
     Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
              NoInferredReturns, Budget);
+    const size_t Before = RemainingInstructions;
     for (size_t I = 0; I < Selected.size(); ++I) {
-      Summary S;
-      if (W.read(Selected[I], Facts))
-        W.summarize(Facts, S);
-      else
+      auto &First = FirstSummaries.emplace_back();
+      First.Entry = Selected[I];
+      Summary &S = First.Result;
+      W.readSummary(First.Entry, Facts, S);
+      First.Refused = W.refused();
+      // A partial walk can still name dependencies for the closure.
+      if (S.WalkFailed)
         W.walkedCallees(S);
       for (va_t Address : S.Callees)
         Follow(Address, true);
@@ -2226,10 +2318,20 @@ llvm::Error run(const BinaryImage &Image,
         Dependencies.Slots.insert(Slot);
       if (!CheckReads(true))
         return llvm::Error::success();
+      if (S.WalkFailed)
+        S.Callees.clear();
     }
+    // The first pass starts with the same call facts and no inferred
+    // nonreturning functions. Keep its previous budget charge so that
+    // the bounded view yields to whole-image analysis at the same limit.
+    const size_t FirstPassCost = Before - RemainingInstructions;
+    if (FirstPassCost >= RemainingInstructions)
+      return llvm::Error::success();
+    RemainingInstructions -= FirstPassCost;
+
     llvm::sort(Selected);
     Entries = Selected;
-    IndexOf.clear();
+    IndexOf.reserve(Entries.size());
     for (size_t I = 0; I < Entries.size(); ++I)
       IndexOf.try_emplace(Entries[I], I);
     DefinedLike = IndexOf;
@@ -2266,29 +2368,29 @@ llvm::Error run(const BinaryImage &Image,
   // found not to hold: the second pass does not try it again, so it reads
   // no function this pass left out for it.
   std::vector<Worker::Refused> NotHeld(Count);
+  for (FirstSummary &First : FirstSummaries) {
+    const size_t I = IndexOf.find(First.Entry)->second;
+    Summaries[I] = std::move(First.Result);
+    NotHeld[I] = std::move(First.Refused);
+  }
   llvm::DenseSet<va_t> NeverReturns;
   std::vector<size_t> Todo(Count);
   for (size_t I = 0; I < Count; ++I)
     Todo[I] = I;
   std::vector<uint64_t> TodoWeight = Weight;
   bool Independent = false;
-  while (!Todo.empty()) {
-    parallelForEachWeighted(
-        TodoWeight,
-        [&](auto Claim, size_t Total) {
-          Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
-                   NeverReturns, Budget);
-          for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
-            const size_t I = Todo[Slot];
-            const bool Read = W.read(Entries[I], Facts);
-            NotHeld[I] = W.refused();
-            if (Read) {
-              W.summarize(Facts, Summaries[I]);
-              W.stackEffect(Summaries[I], true);
-              W.pairEvidence(Summaries[I]);
-              W.resultEvidence(Summaries[I]);
-              W.resultSources(Summaries[I]);
-              if (IndependentOnly) {
+  for (bool Reuse = CalledFunctions; !Todo.empty(); Reuse = false) {
+    if (!Reuse)
+      parallelForEachWeighted(
+          TodoWeight,
+          [&](auto Claim, size_t Total) {
+            Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
+                     NeverReturns, Budget);
+            for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
+              const size_t I = Todo[Slot];
+              const bool Read = W.readSummary(Entries[I], Facts, Summaries[I]);
+              NotHeld[I] = W.refused();
+              if (Read && IndependentOnly) {
                 // A visible leaf or one with an explicit scalar result on every
                 // return cannot be inferred void from callers. Exclude
                 // possible pair results and check the original transfers too,
@@ -2313,23 +2415,9 @@ llvm::Error run(const BinaryImage &Image,
                                                Transfer::IndirectJump;
                                   });
               }
-            } else {
-              Summaries[I] = Summary();
-              Summaries[I].WalkFailed = W.walkFailed();
-              // A function that was walked and is left out for what it
-              // does still shows what its returns take off the stack, and
-              // what it calls: it is read again when more is known of one
-              // of those.
-              if (Summaries[I].WalkFailed) {
-                Summaries[I].OwnPops = CallFacts::UnknownPops;
-              } else {
-                W.stackEffect(Summaries[I], false);
-                W.walkedCallees(Summaries[I]);
-              }
             }
-          }
-        },
-        fast::limits::kMinParallelFunctions, Threads);
+          },
+          fast::limits::kMinParallelFunctions, Threads);
     if (CalledFunctions) {
       for (size_t I : Todo) {
         const Summary &S = Summaries[I];

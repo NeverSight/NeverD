@@ -20,7 +20,6 @@
 
 namespace neverd {
 struct BinaryImage;
-struct LowBlock;
 struct LowFunc;
 struct RegistrationChainInfo;
 
@@ -70,15 +69,31 @@ struct SEHJumpRuntime {
   std::function<bool(va_t, uint16_t, bool, size_t &)> ImageMemory;
   /// Physical returning ESP of a direct call with unavailable import bindings.
   std::function<std::optional<uint32_t>(const LowOp &, size_t &)> OpaqueStack;
-  std::function<std::optional<uint32_t>(const LowBlock &, const LowOp &, va_t,
-                                        size_t &)>
-      StandardStreamIndex;
-  /// Recheck a plain helper that raises using one private caller DWORD. The
-  /// parent still has to close its own filter search and local unwind.
+  /// Bind the current ordinary call before projecting a callee's physical EAX.
+  std::function<bool(const LowOp &, size_t &)> DirectCall;
+  /// Original-image identity returned by an authenticated direct leaf call.
+  std::function<std::optional<uint32_t>(const LowOp &, size_t &)>
+      DataAddressReturn;
+  /// Applies only at the matched ordinary return of the current process-entry
+  /// invocation. The exceptional edge has its own binding state.
+  using StdioReturnProver =
+      std::function<bool(const LowOp &, va_t, const FrameState &, size_t &)>;
+  StdioReturnProver StdioReturn;
+  /// Propagates existing import bindings through a checked physical call in
+  /// the original executable process. Ordinary and exceptional effects on
+  /// frames, captures, registers and return values are still independent.
+  std::function<bool(const LowOp &, const FrameState &, bool, size_t &)>
+      ProcessImports;
+  /// A source-only plain helper with exactly one live RaiseException import.
+  /// The caller must close the actual local filter search and unwind.
   std::function<bool(const LowOp &, va_t, const FrameState &,
-                     const std::set<int32_t> &, ConditionalCallResult &,
-                     size_t &)>
-      RaiseWrapper;
+                     const std::set<int32_t> &, size_t &,
+                     ConditionalCallResult &)>
+      PlainRaise;
+  /// A plain source call can fault before it changes caller or image storage.
+  std::function<std::optional<SEHExceptionOrigin>(
+      const LowOp &, const FrameState &, const std::set<int32_t> &, size_t &)>
+      PlainReadFault;
 };
 
 /// EH3 initializes ten DWORDs; EH4 also saves its cookie address at offset 40.

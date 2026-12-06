@@ -20,7 +20,6 @@
 
 #include <algorithm>
 #include <array>
-#include <iterator>
 #include <ranges>
 
 namespace neverd::linux_arm64 {
@@ -289,11 +288,13 @@ std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
     return std::nullopt;
   const auto Indices = std::views::iota(size_t{0}, Offsets.size() / 4);
   const va_t LinkAddress = LinkText + (Address - ImageBase);
-  const auto Past = llvm::partition_point(
+  auto Past = llvm::partition_point(
       Indices, [&](size_t I) { return linkedAddress(I) <= LinkAddress; });
   if (Past == Indices.begin())
     return std::nullopt;
-  size_t First = *std::prev(Past);
+  // Step the iota iterator without narrowing its implementation-defined distance.
+  --Past;
+  size_t First = *Past;
   const size_t Next = First + 1;
   const va_t Begin = linkedAddress(First);
   if (Begin < LinkText)

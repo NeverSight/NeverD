@@ -32,6 +32,8 @@ bool RegistrationStateSolver::recordSEHThreadMemory(
                  Op.MemoryOrdering == NdMemoryOrdering::None &&
                  Boundary != Boundaries.end() &&
                  Boundary->second.first == Function.Blocks[I].Id;
+    if (Self)
+      Valid &= Transfer.isSEHThreadWordAccess(Op, Memory, Thread::SelfOffset);
     if (Valid) {
       const auto &Insn = Boundary->second.second;
       const auto &Block = Function.Blocks[I];

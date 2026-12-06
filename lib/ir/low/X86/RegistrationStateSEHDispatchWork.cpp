@@ -14,15 +14,34 @@
 
 namespace neverd::registration_state {
 
-void RegistrationStateSolver::queueSEHScopes(const Domain &Before,
-                                             bool Invalid) {
+void RegistrationStateSolver::queueSEHScopes(
+    const Domain &Before, bool Invalid, const SEHBlockJumpEffects *Effects) {
   const bool DispatchAll = Before.Unknown || Invalid;
   const auto &Reaching = DispatchAll ? AllLevels : Before.Levels;
-  if (Reaching.empty() || *Reaching.rbegin() < 0)
+  if (!Before.CanDispatch || !Before.Installed || Reaching.empty() ||
+      *Reaching.rbegin() < 0)
     return;
-  if (!charge(Before.snapshotWork() + (DispatchAll ? 0 : Reaching.size()) + 1))
+  // dispatchSource shares parent cells, copies the initialized and capture
+  // inventories, and forgets values only in the runtime object's cells.
+  if (!charge(Before.InitializedFrameBytes.size() +
+              Before.JumpCaptures.size() * 14 +
+              Before.RuntimeObject.Cells.size() +
+              (DispatchAll ? 0 : Reaching.size()) + 1))
     return;
-  Domain Snapshot = dispatchSource(Before);
+  Domain Snapshot =
+      dispatchSource(Before, !Effects || !Effects->RevokeBindings);
+  if (Conditional && !KnownCxx && Before.Parent)
+    Snapshot.SuspendedParentSP =
+        Effects ? Effects->ParentAllocation : parentStackOffset(Before);
+  if (Effects && !Snapshot.JumpCaptures.empty()) {
+    if (!charge(Snapshot.JumpCaptures.size() *
+                (1 + std::bit_width(Effects->Exit.JumpCaptures.size()))))
+      return;
+    // A fault can follow a write in this block. The callback can borrow only
+    // captures that survived the write. A new setjmp at the same physical
+    // site can reproduce the same receipt after overwriting the old buffer.
+    Snapshot.intersectJumpCaptures(Effects->Exit, Effects->RecapturedAt);
+  }
   // A generic root may run after another filter or termination handler.
   // Its borrowed scalar storage is still initialized, but the pre-search
   // value cannot cross callbacks whose writes have not been replayed.

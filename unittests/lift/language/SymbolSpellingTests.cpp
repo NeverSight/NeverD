@@ -120,8 +120,11 @@ TEST(SymbolSpelling, V0RustPathsName) {
 
 TEST(SymbolSpelling, NamesStartingWithRAreNotRust) {
   // A v0 path starts with a tag; MSVC's run-time checks and Windows APIs
-  // spell no such tag.
-  for (const char *Name : {"_RTC_CheckEsp", "ReadFile", "Run", "_Rf"})
+  // spell no such tag. OpenSSL's C names on Mach-O do start with one, but
+  // the rest of them is no v0 path.
+  for (const char *Name :
+       {"_RTC_CheckEsp", "ReadFile", "Run", "_Rf", "_RC2_cbc_encrypt",
+        "_RC4_set_key", "_RIPEMD160_Init", "_RIPEMD160.m"})
     EXPECT_EQ(symbolScheme(Name), SymbolScheme::None) << Name;
 }
 

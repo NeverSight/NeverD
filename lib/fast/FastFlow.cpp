@@ -207,7 +207,7 @@ bool FunctionFlow::later(const Statement &S) const {
   if (LaterBody && &S >= LaterBody->Statements.data() &&
       &S < LaterBody->Statements.data() + LaterBody->Statements.size())
     return LaterStatement[&S - LaterBody->Statements.data()];
-  return !Facts->find(S.Target, false) && Facts->Later->count(S.Target);
+  return !Facts->find(S.Target, false) && Facts->Later(S.Target);
 }
 
 uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,

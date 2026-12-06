@@ -310,6 +310,7 @@ struct StackBody {
   std::map<std::pair<va_t, int>, va_t> ImportLoads;
   std::map<std::pair<va_t, int>, va_t> ImportDataLoads;
   std::set<va_t> ImportSlots;
+  llvm::SmallVector<std::pair<int, va_t>, 4> OrdinaryBlockImports;
   llvm::SmallPtrSet<const LowOp *, 2> BindingPreservingInitializers;
   llvm::DenseMap<const LowOp *, uint32_t> DataAddressReturns;
   struct BoundCall {
@@ -323,6 +324,7 @@ struct StackBody {
   bool CheckedArgumentReadBytes = false;
   bool PreservesImportBindings = false;
   bool PreservesImportBindingsWithCallerWord = false;
+  std::optional<RegistrationStandardStream> StandardStreamReturn;
   bool BindingLostOnCallerRead = false;
   bool Valid = false;
 
@@ -405,6 +407,12 @@ struct StackBody {
     collectImports(Entry);
   }
 
+  void addBlockImport(const LowBlock &Block, va_t Slot) {
+    ImportSlots.insert(Slot);
+    if (!Source.ExceptionMetadata && Blocks.size() > 1)
+      OrdinaryBlockImports.emplace_back(Block.Id, Slot);
+  }
+
   void collectImports(va_t OrdinaryEntry) {
     bool HasCachedCall = false;
     bool HasCRTData = false;
@@ -444,7 +452,7 @@ struct StackBody {
                               Load->Slot)
                      .second)
               return;
-            ImportSlots.insert(Load->Slot);
+            addBlockImport(*Block, Load->Slot);
           }
           // An absent match must not hide exhaustion inside the query.
           if (!chargeCalleeWork(Work, 1))
@@ -458,7 +466,7 @@ struct StackBody {
         if (Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
             Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4 &&
             Op.Inputs[0].Offset <= UINT32_MAX)
-          ImportSlots.insert(Op.Inputs[0].Offset);
+          addBlockImport(*Block, Op.Inputs[0].Offset);
     }
     Valid = true;
   }
@@ -529,42 +537,10 @@ struct StackBody {
     }
     // Either walker may return after a prefix. Every possible callback
     // preserves its incoming bindings once the caller supplies them.
-    ImportSlots.insert(Required.begin(), Required.end());
+    for (va_t Binding : Required)
+      addBlockImport(Block, Binding);
     BindingPreservingInitializers.insert(&Op);
     return true;
-  }
-
-  std::optional<uint32_t> dataAddressGetter(const LowOp &Op) {
-    if (!registration_state::hasX86ScalarCallOutput(Op) ||
-        !chargeCalleeWork(Work, Image.Segments.size() + 1))
-      return std::nullopt;
-    const va_t Target = Op.Inputs[0].Offset;
-    const auto *Prefix = Image.readVA(Target, 4);
-    if (!Prefix)
-      return std::nullopt;
-    const bool Framed = Prefix[0] == 0x55 && Prefix[1] == 0x8b &&
-                        Prefix[2] == 0xec && Prefix[3] == 0xb8;
-    if ((!Framed && Prefix[0] != 0xb8) ||
-        !registration_abi::isPlainRegistrationCalleeEntry(Image, Target))
-      return std::nullopt;
-    const unsigned Offset = Framed ? 4 : 1;
-    const auto &Fields = Image.DataAddressRelocOperands;
-    if (!chargeCalleeWork(Work, 1 + std::bit_width(Fields.size())) ||
-        !Fields.contains(Target + Offset))
-      return std::nullopt;
-    // MOV EAX,imm32 / RET, optionally enclosed by the standard EBP frame.
-    // Bind every byte and the one HIGHLOW operand before using the returned
-    // address. Only the caller's later access can establish its permissions.
-    const auto Bytes = readRelocatedPE32CodeBytes(
-        Image, Target, Framed ? 10 : 6, {Target + Offset}, Work,
-        limits::kMaxRegistrationEHStateWork);
-    if (!Bytes || (*Bytes)[Offset - 1] != 0xb8 || Bytes->back() != 0xc3 ||
-        (Framed && ((*Bytes)[0] != 0x55 || (*Bytes)[1] != 0x8b ||
-                    (*Bytes)[2] != 0xec || (*Bytes)[8] != 0x5d)) ||
-        !registration_state::checkedRegistrationDirectCall(Image, Source, Op,
-                                                           Work))
-      return std::nullopt;
-    return readLE<uint32_t>(Bytes->data() + Offset);
   }
 
   bool hasPushedWord(const LowBlock &Block, const LowOp &Op) {
@@ -607,7 +583,9 @@ struct StackBody {
         std::optional<va_t> Slot;
         if (Op.Opcode == NdOp::CALL) {
           if (CheckGetters) {
-            if (auto Address = dataAddressGetter(Op)) {
+            if (auto Address =
+                    registration_state::checkedRegistrationDataAddressReturn(
+                        Image, Source, Op, Work)) {
               DataAddressReturns.try_emplace(&Op, *Address);
               continue;
             }
@@ -641,8 +619,8 @@ struct StackBody {
           if (Callee) {
             if (!chargeCalleeWork(Work, Callee->RequiredImports.size() + 1))
               return false;
-            ImportSlots.insert(Callee->RequiredImports.begin(),
-                               Callee->RequiredImports.end());
+            for (va_t Binding : Callee->RequiredImports)
+              addBlockImport(*Block, Binding);
             if (Callee->ImportVeneer)
               Slot = Callee->RequiredImports.front();
             if (Bound)
@@ -934,6 +912,8 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
   std::optional<uint32_t> Pop;
   bool PreservesEntryImports = !Registration && !CxxPaths;
   bool PreservesWithCallerWord = PreservesEntryImports;
+  bool ReturnsSameStream = PreservesEntryImports;
+  std::optional<RegistrationStandardStream> ReturnedStream;
   while (!Pending.empty()) {
     const int Id = Pending.front();
     Pending.pop_front();
@@ -1105,6 +1085,15 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
         const auto Bytes = checkedNearReturnStackPop(Image, Op.Addr);
         if (!Bytes || (Pop && *Pop != *Bytes))
           return std::nullopt;
+        if (ReturnsSameStream) {
+          const auto &EAX =
+              State.Registers[x86reg::RAX / x86reg::GeneralRegStride];
+          ReturnsSameStream =
+              State.ImportBindingsIntact && EAX.StandardStream &&
+              EAX == FrameValue::standardStream(*EAX.StandardStream) &&
+              (!ReturnedStream || ReturnedStream == EAX.StandardStream);
+          ReturnedStream = EAX.StandardStream;
+        }
         Pop = Bytes;
       }
       // Deliberately do not store memory facts: an alias, nested call or a
@@ -1116,7 +1105,8 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
       std::optional<va_t> ImportedSlot;
       std::optional<uint32_t> DataAddress;
       std::optional<uint8_t> ResultByte;
-      std::optional<uint32_t> StreamIndex;
+      std::optional<RegistrationStandardStream> Stream;
+      bool StreamGetter = false;
       if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
           Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4 && SP.Offset) {
         if (BoundArgument) {
@@ -1146,6 +1136,8 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
             if (ImportedCall)
               ImportedSlot = Callee->RequiredImports.front();
             PreserveImportBindings = Callee->PreservesImportBindings;
+            if (PreserveImportBindings && State.ImportBindingsIntact)
+              Stream = Callee->StandardStreamReturn;
           }
         }
       }
@@ -1174,11 +1166,12 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
             SP == FrameValue::frame(*SP.Offset)) {
           PreserveImportBindings =
               registration_state::hasBindingPreservingCRTArgument(
-                  Image, Block, Op, *ImportedSlot, Work, &StreamIndex) ||
+                  Image, Block, Op, *ImportedSlot, Work, &Stream) ||
               registration_state::hasBindingPreservingKernelArgument(
                   Image, Block, Op, *ImportedSlot, State, Work) ||
               (*SP.Offset <= -8 &&
                Body.BindingPreservingInitializers.contains(&Op));
+          StreamGetter = Stream.has_value();
         }
       }
       std::optional<FrameValue> CallSP;
@@ -1196,7 +1189,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
       if (IsCall) {
         // The checked standard stream lookup only reads its scalar index.
         // Other calls can invalidate the caller's earlier writes.
-        if (TrackWrittenWords && !StreamIndex)
+        if (TrackWrittenWords && !StreamGetter)
           Written = {};
         PreservesEntryImports &= PreserveImportBindings;
         PreservesWithCallerWord &= PreserveImportBindings;
@@ -1210,14 +1203,14 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
                      0, ImportedCall, PreserveImportBindings);
       if (CallSP)
         State.Registers[x86reg::RSP / x86reg::GeneralRegStride] = *CallSP;
-      if (DataAddress || ResultByte ||
-          (StreamIndex && Op.Output.Size == 4 &&
-           (Op.Output.isTemp() || Op.Output == NdVar::reg(x86reg::RAX, 4)))) {
+      const bool ReturnsStream =
+          Stream && registration_state::isX86ScalarCallOutput(Op.Output);
+      if (DataAddress || ResultByte || ReturnsStream) {
         auto Value = State.Registers[x86reg::RAX / x86reg::GeneralRegStride];
         if (DataAddress)
           Value = FrameValue::imageAddress(*DataAddress);
-        else if (StreamIndex)
-          Value = FrameValue::standardStream(*ImportedSlot, *StreamIndex);
+        else if (ReturnsStream)
+          Value = FrameValue::standardStream(*Stream);
         else
           Value.PartialLowByte = ResultByte;
         State.Registers[x86reg::RAX / x86reg::GeneralRegStride] = Value;
@@ -1227,8 +1220,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
         Transfer.write(Result, Value, 0);
       }
       if (ImportedSlot && PreserveImportBindings && !Registration &&
-          !CxxPaths && Op.Output.Size == 4 &&
-          (Op.Output == NdVar::reg(x86reg::RAX, 4) || Op.Output.isTemp())) {
+          !CxxPaths && registration_state::isX86ScalarCallOutput(Op.Output)) {
         const auto *Imported = Image.findImportAt(*ImportedSlot);
         if (Imported && State.ImportBindingsIntact)
           if (const auto Access =
@@ -1284,6 +1276,23 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
   Body.PreservesImportBindings = Pop && PreservesEntryImports;
   Body.PreservesImportBindingsWithCallerWord =
       Pop && PreservesWithCallerWord && !PreservesEntryImports;
+  Body.StandardStreamReturn = Body.PreservesImportBindings && ReturnsSameStream
+                                  ? ReturnedStream
+                                  : std::nullopt;
+  // Transfer checked stores against every candidate slot. Once an ordinary
+  // binding-preserving proof converges, its caller needs only the imports of
+  // blocks that can execute. A backedge that widened a condition is included
+  // in Incoming. Dispatcher-entered paths have independent dependencies.
+  if (Body.PreservesImportBindings && !Body.Source.ExceptionMetadata &&
+      !Registration && !CxxPaths && Incoming.size() < Blocks.size() &&
+      !Body.OrdinaryBlockImports.empty()) {
+    if (!chargeCalleeWork(Work, Body.OrdinaryBlockImports.size() + 1))
+      return std::nullopt;
+    Body.ImportSlots.clear();
+    for (auto [Id, Slot] : Body.OrdinaryBlockImports)
+      if (Incoming.contains(Id))
+        Body.ImportSlots.insert(Slot);
+  }
   return Pop;
 }
 
@@ -1365,34 +1374,6 @@ bool preservesFinallyFrame(StackBody &Body, va_t Entry) {
     Pending.insert(Pending.end(), Block.Succs.begin(), Block.Succs.end());
   }
   return true;
-}
-
-bool hasCanonicalEH3StackEntry(const BinaryImage &Image,
-                               const LowFunc &Function) {
-  const auto &EH = *Function.ExceptionMetadata;
-  const auto &Chain = *EH.Registration;
-  if (EH.Personality != ExceptionPersonality::ExceptHandler3 ||
-      EH.Encoding != ExceptionEncoding::X86ScopeTableEH3 ||
-      EH.ParseStatus != ExceptionParseStatus::Complete ||
-      EH.CodeRange.Begin != Function.Entry || Chain.RegistrationOffset != -16 ||
-      Chain.TryLevelOffset != -4 || Chain.SeededTryLevel != -1 ||
-      Function.Entry > UINT32_MAX - 29 ||
-      Chain.ChainInstallVA != Function.Entry + 22 ||
-      !hasValidRegistrationScopeGraph(Chain, false))
-    return false;
-  const auto Bytes = readImmutablePE32CodeBytes(
-      Image, Function.Entry, 29, {Function.Entry + 6, Function.Entry + 11});
-  if (!Bytes)
-    return false;
-  const auto *P = Bytes->data();
-  return P[0] == 0x55 &&
-         ((P[1] == 0x8b && P[2] == 0xec) || (P[1] == 0x89 && P[2] == 0xe5)) &&
-         P[3] == 0x6a && P[4] == 0xff && P[5] == 0x68 &&
-         readLE<uint32_t>(P + 6) == Chain.ScopeTableVA && P[10] == 0x68 &&
-         readLE<uint32_t>(P + 11) == Chain.HandlerVA && P[15] == 0x64 &&
-         P[16] == 0xa1 && readLE<uint32_t>(P + 17) == 0 && P[21] == 0x50 &&
-         P[22] == 0x64 && P[23] == 0x89 && P[24] == 0x25 &&
-         readLE<uint32_t>(P + 25) == 0;
 }
 
 std::optional<std::set<int>> registrationParentBlocks(StackBody &Body,
@@ -1478,7 +1459,8 @@ SEHStackPaths selectSEHStackPaths(const BinaryImage &Image,
       llvm::all_of(EH->Registration->Scopes,
                    [](const auto &Scope) { return Scope.IsFinally; }))
     return SEHStackPaths::FinallyOnly;
-  if (chargeCalleeWork(Work, 29) && hasCanonicalEH3StackEntry(Image, Function))
+  if (chargeCalleeWork(Work, 29) &&
+      registration_abi::hasCanonicalEH3StackEntry(Image, Function))
     return SEHStackPaths::DirectEH3;
   return SEHStackPaths::NativeStates;
 }
@@ -1706,6 +1688,7 @@ public:
         Result->PreservesImportBindings = Body.PreservesImportBindings;
         Result->PreservesImportBindingsWithCallerWord =
             Body.PreservesImportBindingsWithCallerWord;
+        Result->StandardStreamReturn = Body.StandardStreamReturn;
       }
     };
     if (LocalEntry) {
@@ -1991,7 +1974,10 @@ freshStackPopAnswer(const BinaryImage &Image, va_t Target, size_t &Work,
 std::optional<uint32_t>
 registration_abi::projectOpaqueCallReturnStack(const BinaryImage &Image,
                                                va_t Target, size_t &Work) {
-  if (!isPlainRegistrationCalleeEntry(Image, Target))
+  const auto *EH = Image.ExceptionMetadata.findFunction(Target);
+  if (EH ? (!EH->Registration || EH->Cxx || EH->CodeRange.Begin != Target ||
+            EH->Personality != ExceptionPersonality::ExceptHandler3)
+         : !isPlainRegistrationCalleeEntry(Image, Target))
     return std::nullopt;
   return memoizedStackPopAnswer(
              Image, Target, Work,
@@ -2002,7 +1988,8 @@ registration_abi::projectOpaqueCallReturnStack(const BinaryImage &Image,
                  return RegistrationStackPopMemo::Answer{};
                CFGBuilder Builder;
                const LowFunc Callee =
-                   readStackGraph(Builder, Image, Dec, Target);
+                   EH ? Builder.buildIntegerFrameProof(Image, Dec, Target, "")
+                      : readStackGraph(Builder, Image, Dec, Target);
                return RegistrationStackPopMemo::Answer{
                    registration_abi::projectOpaqueCallReturnStack(Image, Callee,
                                                                   Work)};
@@ -2167,6 +2154,7 @@ RegistrationCallCalleeIndex::stackContracts(const LowFunc &Function) {
       Callee->StackPopRequiresCallerWord = true;
       Callee->PreservesImportBindings = false;
       Callee->PreservesImportBindingsWithCallerWord = false;
+      Callee->StandardStreamReturn.reset();
       Result.push_back(std::move(*Callee));
     }
   }

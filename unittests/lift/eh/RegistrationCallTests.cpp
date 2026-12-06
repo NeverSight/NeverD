@@ -245,7 +245,7 @@ TEST(RegistrationCallABI, ThrowDispatchRequiresClosedAccessesAndCallbacks) {
 }
 
 TEST(RegistrationCallABI, ThrowDispatchClosesScalarDestructorEffects) {
-  for (unsigned Mutation = 0; Mutation != 10; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 12; ++Mutation) {
     SCOPED_TRACE(Mutation);
     ThrowImage F;
     // The CRT owns all four initialized object bytes. The callback may read
@@ -273,15 +273,20 @@ TEST(RegistrationCallABI, ThrowDispatchClosesScalarDestructorEffects) {
       Code.insert(Code.end(), {0x8b, 0x41, 4});
     if (Mutation == 8)
       Code.insert(Code.end(), {0x31, 0xd2, 0xf7, 0xf1});
-    if (Mutation == 9)
-      // A separately proved object graph is not a scalar callback closure.
+    if (Mutation >= 9)
       Code.insert(Code.end(), {0xe8, 0x32, 0, 0, 0});
     Code.push_back(0xc3);
     F.tableWord(4, ThrowImage::TextVA + 0x60);
-    if (Mutation == 9) {
+    if (Mutation >= 9) {
+      // The same direct child returns with no effects, changes the x87
+      // stack, or overwrites the import used to enter the throw runtime.
       auto &Text = F.Image.Segments[0];
-      Text.Data.resize(0xa1, 0xcc);
-      Text.Data[0xa0] = 0xc3;
+      Text.Data.resize(0xa0, 0xcc);
+      if (Mutation == 10)
+        Text.Data.insert(Text.Data.end(), {0xd9, 0xee}); // fldz
+      if (Mutation == 11)
+        Text.Data.insert(Text.Data.end(), {0xa3, 0x30, 0x40, 0x40, 0});
+      Text.Data.push_back(0xc3);
       Text.Size = Text.FileSz = Text.Data.size();
       F.Image.Sections[0].Size = F.Image.Sections[0].FileSz = Text.Size;
     }
@@ -289,12 +294,12 @@ TEST(RegistrationCallABI, ThrowDispatchClosesScalarDestructorEffects) {
               F.Image.Segments[0].Data.begin() + 0x60);
     const auto Proof =
         getCheckedX86RegistrationThrowCalleeABI(F.Image, ThrowImage::TextVA);
-    if (Mutation == 6 || Mutation == 7 || Mutation == 8) {
+    if (Mutation == 6 || Mutation == 7 || Mutation == 8 || Mutation == 11) {
       EXPECT_FALSE(Proof);
       continue;
     }
     ASSERT_TRUE(Proof);
-    EXPECT_EQ(Proof->PreservesDispatchBindings, Mutation <= 1);
+    EXPECT_EQ(Proof->PreservesDispatchBindings, Mutation <= 1 || Mutation == 9);
   }
 }
 

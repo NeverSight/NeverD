@@ -18,6 +18,7 @@
 #include "neverd/ir/med/MedIntegerReturnRange.h"
 #include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/X86/X86RegistrationDisplayJoins.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include <algorithm>
@@ -114,6 +115,66 @@ LowFunc boundedIntegerLeaf(Arch Architecture) {
   Func.Blocks[2].Succs = {3};
   Func.Blocks[3].Preds = {1, 2};
   return Func;
+}
+
+TEST(MedStackAlignment, RegistrationDisplayJoinsRequireTheWholeStackPointer) {
+  const auto Entry = reg(0, Arch::X86);
+  const auto Recovered = temp(2, Arch::X86);
+  for (uint16_t Width : {1, 2, 4}) {
+    SCOPED_TRACE(Width);
+    auto Part = temp(1, Arch::X86);
+    Part.Size = Width;
+    MedFunc Func;
+    Func.Blocks.resize(3);
+    auto &Path = Func.Blocks[1];
+    auto &Join = Func.Blocks[2];
+    Func.Blocks[0].Id = 0;
+    Path.Id = 1;
+    Join.Id = 2;
+    Func.Blocks[0].Succs = {1, 2};
+    Path.Preds = {0, 1};
+    Path.Succs = {1, 2};
+    Join.Preds = {0, 1};
+    const auto Initial = temp(5, Arch::X86);
+    const auto Current = temp(6, Arch::X86);
+    Func.Blocks[0].Ops = {op(NdOp::COPY, Initial, Entry)};
+    PhiNode Loop;
+    Loop.Output = Current;
+    Loop.Args = {{0, Initial}, {1, Recovered}};
+    Path.Phis.push_back(Loop);
+    if (Width == Entry.Size) {
+      Path.Ops = {op(NdOp::COPY, Recovered, Current)};
+    } else {
+      Path.Ops = {op(NdOp::SUBBYTES, Part, Current, MedVar::makeConst(0, 4)),
+                  op(NdOp::INT_ZEXT, Recovered, Part)};
+    }
+    PhiNode Phi;
+    Phi.Output = reg(1, Arch::X86);
+    Phi.Args = {{0, Entry}, {1, Recovered}};
+    Join.Phis.push_back(Phi);
+    Phi.Output = reg(2, Arch::X86);
+    Phi.Args[1].second = MedVar::makeUnspecified(Entry.Size, Arch::X86);
+    Join.Phis.push_back(Phi);
+    auto Parameter = temp(4, Arch::X86);
+    Parameter.Kind = MedVar::Param;
+    Parameter.SSAVer = 0;
+    Parameter.RegOff = kNoParamReg;
+    Phi.Output = reg(3, Arch::X86);
+    Phi.Args[1].second = Parameter;
+    Join.Phis.push_back(Phi);
+
+    settleRegistrationDisplayJoins(Func);
+    if (Width == Entry.Size) {
+      ASSERT_EQ(Join.Phis.size(), 2u);
+      EXPECT_EQ(Join.Phis.front().Output, reg(2, Arch::X86));
+      ASSERT_EQ(Join.Ops.size(), 1u);
+      EXPECT_EQ(Join.Ops.front().Opcode, NdOp::INT_ADD);
+      EXPECT_EQ(Join.Ops.front().Inputs[1], MedVar::makeConst(0, 4));
+    } else {
+      EXPECT_EQ(Join.Phis.size(), 3u);
+      EXPECT_TRUE(Join.Ops.empty());
+    }
+  }
 }
 
 TEST(MedIntegerReturnRange, CompleteLeafJoinsBoundEveryReturn) {

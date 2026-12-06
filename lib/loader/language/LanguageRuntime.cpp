@@ -24,10 +24,13 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+#include <array>
 #include <bitset>
 #include <iterator>
 #include <string_view>
@@ -68,32 +71,6 @@ bool imageContains(const BinaryImage &Img, llvm::StringRef Needle,
       continue;
     if (FoundVA)
       *FoundVA = Seg.VA + Pos;
-    return true;
-  }
-  return false;
-}
-
-bool hasSymbolPrefix(const BinaryImage &Img, llvm::StringRef Prefix,
-                     std::string *Match = nullptr) {
-  for (const Symbol &Sym : Img.Symbols) {
-    if (!llvm::StringRef(Sym.Name).starts_with(Prefix))
-      continue;
-    if (Match)
-      *Match = Sym.Name;
-    return true;
-  }
-  for (const Import &Imp : Img.Imports) {
-    if (!llvm::StringRef(Imp.Name).starts_with(Prefix))
-      continue;
-    if (Match)
-      *Match = Imp.Name;
-    return true;
-  }
-  for (const Export &Exp : Img.Exports) {
-    if (!llvm::StringRef(Exp.Name).starts_with(Prefix))
-      continue;
-    if (Match)
-      *Match = Exp.Name;
     return true;
   }
   return false;
@@ -198,15 +175,70 @@ private:
   llvm::ArrayRef<Export> Exports;
 };
 
+/// Which prefix probes some symbol, import or export starts with, read in
+/// one walk over the names the first time a prefix is asked for. A runtime
+/// the image does not carry would otherwise have every name compared once
+/// for each of its prefixes: dozens of walks over a large image's symbols.
+class PrefixSymbolSearch {
+public:
+  explicit PrefixSymbolSearch(const BinaryImage &Img) : Img(Img) {}
+
+  bool matches(const Probe &Wanted) {
+    if (!Searched)
+      search();
+    return Seen[&Wanted - Probes];
+  }
+
+private:
+  using ProbeBits = std::bitset<std::size(Probes)>;
+
+  void search() {
+    Searched = true;
+    std::array<llvm::SmallVector<uint16_t, 4>, 256> ByFirstByte;
+    for (auto [I, P] : llvm::enumerate(Probes))
+      if (P.Kind == ProbeKind::SymbolPrefix && !P.Value.empty())
+        ByFirstByte[static_cast<uint8_t>(P.Value.front())].push_back(
+            static_cast<uint16_t>(I));
+    const auto Visit = [&](llvm::StringRef Name) {
+      if (Name.empty())
+        return;
+      for (uint16_t I : ByFirstByte[static_cast<uint8_t>(Name.front())]) {
+        const llvm::StringRef Prefix = Probes[I].Value;
+        if (Name.size() < Prefix.size())
+          continue;
+        // Most names part from a prefix in its first bytes: compare those
+        // here before the whole prefix.
+        const size_t Head = std::min<size_t>(Prefix.size(), 4);
+        size_t K = 1;
+        while (K < Head && Name[K] == Prefix[K])
+          ++K;
+        if (K == Head && Name.starts_with(Prefix))
+          Seen.set(I);
+      }
+    };
+    for (const Symbol &Sym : Img.Symbols)
+      Visit(Sym.Name);
+    for (const Import &Imp : Img.Imports)
+      Visit(Imp.Name);
+    for (const Export &Exp : Img.Exports)
+      Visit(Exp.Name);
+  }
+
+  const BinaryImage &Img;
+  bool Searched = false;
+  ProbeBits Seen;
+};
+
 bool probeHolds(const BinaryImage &Img, const Probe &P,
-                ExactSymbolSearch &ExactSymbols) {
+                ExactSymbolSearch &ExactSymbols,
+                PrefixSymbolSearch &PrefixSymbols) {
   switch (P.Kind) {
   case ProbeKind::Section:
     return sectionExists(Img, P.Value);
   case ProbeKind::Symbol:
     return ExactSymbols.matches(P);
   case ProbeKind::SymbolPrefix:
-    return hasSymbolPrefix(Img, P.Value);
+    return PrefixSymbols.matches(P);
   case ProbeKind::Bytes:
     return imageContains(Img, P.Value);
   case ProbeKind::Itanium:
@@ -228,9 +260,10 @@ bool probeHolds(const BinaryImage &Img, const Probe &P,
 /// Whether any probe of \p Group holds, trying them in the order listed: the
 /// byte searches, which scan every data segment, come last in their groups.
 bool evidenceHolds(const BinaryImage &Img, EvidenceId Group,
-                   ExactSymbolSearch &ExactSymbols) {
+                   ExactSymbolSearch &ExactSymbols,
+                   PrefixSymbolSearch &PrefixSymbols) {
   return llvm::any_of(Probes, [&](const Probe &P) {
-    return P.Group == Group && probeHolds(Img, P, ExactSymbols);
+    return P.Group == Group && probeHolds(Img, P, ExactSymbols, PrefixSymbols);
   });
 }
 
@@ -268,6 +301,7 @@ const char *getSourceLanguageRuntimeName(SourceLanguageRuntime Runtime) {
 
 LanguageRuntimeInfo detectLanguageRuntime(const BinaryImage &Img) {
   ExactSymbolSearch ExactSymbols(Img);
+  PrefixSymbolSearch PrefixSymbols(Img);
   LanguageRuntimeInfo Info;
   std::vector<SourceLanguageRuntime> Found;
   auto record = [&](SourceLanguageRuntime Runtime, std::string Evidence) {
@@ -288,14 +322,14 @@ LanguageRuntimeInfo detectLanguageRuntime(const BinaryImage &Img) {
       ChainHeld = false;
     else if (ChainHeld)
       continue;
-    if (evidenceHolds(Img, E.Id, ExactSymbols)) {
+    if (evidenceHolds(Img, E.Id, ExactSymbols, PrefixSymbols)) {
       record(E.Runtime, E.Description.str());
       ChainHeld = true;
     }
   }
   for (const Evidence &E : Evidences)
     if (E.Order == EvidenceOrder::Fallback && Found.empty() &&
-        evidenceHolds(Img, E.Id, ExactSymbols))
+        evidenceHolds(Img, E.Id, ExactSymbols, PrefixSymbols))
       record(E.Runtime, E.Description.str());
   if (Found.empty())
     return Info;

@@ -12,6 +12,75 @@
 
 namespace neverd::registration_state {
 
+bool RegistrationStateSolver::checkEnclosingSEHSearch(
+    const Domain &State, int32_t SP, BoundCalleeEffect &Effect) {
+  if (Effect.EnclosingSearches.empty())
+    return true;
+  if (Effect.NativeCall || !Chain.TryLevelOffset || State.Levels.empty() ||
+      *State.Levels.begin() < 0 || !Effect.JumpResumes.empty() ||
+      !charge(State.snapshotWork() + Effect.Writes.size()))
+    return false;
+  FrameState Parent = State.Frame;
+  // A child can write borrowed words before its raise and again during
+  // unwind. Neither search nor the parent's cleanup may assume their values.
+  for (const auto &Write : Effect.Writes)
+    Parent.forgetCellValues(Write.Begin, uint32_t(Write.End - Write.Begin));
+  std::vector<RegistrationObjectExtent> Writes;
+  SEHHandlerOutcomes Ready;
+  for (const auto &Origin : Effect.EnclosingSearches)
+    for (int32_t From : State.Levels) {
+      Parent.store(*Chain.TryLevelOffset, 4,
+                   FrameValue::constant(uint32_t(From)));
+      SEHFrameOutcomes Continued;
+      SEHHandlerOutcomes Selected;
+      if (!runSEHFilterSearch(Origin, Parent, &Writes, Continued, true,
+                              &Selected, nullptr) ||
+          !Continued.empty() || Selected.empty())
+        return false;
+      for (const auto &[Scope, Frames] : Selected)
+        for (const auto &[Level, Frame] : Frames) {
+          SEHFrameOutcomes Unwound;
+          if (Level != From ||
+              !runSEHUnwind(Frame, Level, Scope, Unwound, Writes) ||
+              Unwound.size() != 1 || !Unwound.contains(int32_t(Scope)))
+            return false;
+          if (!Effect.HasOrdinaryReturn &&
+              !mergeSEHFrameOutcome(Ready[Scope],
+                                    std::move(Unwound.begin()->second)))
+            return false;
+        }
+    }
+  // The selected caller can write its own local temporaries. A write into
+  // the suspended argument area or the child's borrows requires their order
+  // to be replayed across frames, including on the intervening cleanup.
+  const auto &Args = Effect.SourceOnlyArguments;
+  const int64_t End = int64_t(SP) + int64_t(Args.size()) * 4;
+  for (const auto &Write : Writes) {
+    if (!charge(Args.size() + 1) || Write.Begin < End || Write.End > 0 ||
+        !frameObjectIsDisjointFromAdministration(Write.Begin, Write.End))
+      return false;
+    for (const auto &Arg : Args)
+      if (Arg.ArgumentKind == RegistrationSEHBoundArgument::Kind::Object &&
+          Write.Begin < int64_t(Arg.Offset) + 4 && Arg.Offset < Write.End)
+        return false;
+  }
+  Effect.Writes.insert(Effect.Writes.end(), Writes.begin(), Writes.end());
+  for (auto &[Scope, Frames] : Ready)
+    for (auto &[Level, Frame] : Frames) {
+      if (!charge(State.snapshotWork()))
+        return false;
+      Domain Source = State;
+      Source.Frame = std::move(Frame);
+      for (const auto &Write : Effect.Writes)
+        invalidateJumpCaptures(Source, FrameValue::frame(Write.Begin),
+                               uint16_t(Write.End - Write.Begin));
+      const auto &Row = Chain.Scopes[Scope];
+      dispatch(Row.HandlerVA, {Row.EnclosingLevel}, Source, false, false,
+               false);
+    }
+  return !Exhausted;
+}
+
 bool RegistrationStateSolver::transferBoundSEHCallee(
     size_t I, const Domain &Before, Domain &After, const LowOp &Op,
     BlockFacts &Facts, std::optional<FrameValue> &CallSP,
@@ -67,6 +136,8 @@ bool RegistrationStateSolver::transferBoundSEHCallee(
                     RegistrationSEHBoundArgument::Kind::Object &&
                 !PrivateObject(Argument.Offset, int64_t(Argument.Offset) + 4))
               return true;
+          if (!checkEnclosingSEHSearch(After, *SP, *Effect))
+            return true;
           Result.HasBoundSEHCallees = true;
           if (Effect->NativeCall) {
             const auto [It, New] = BoundCalls.emplace(
@@ -155,7 +226,9 @@ bool RegistrationStateSolver::transferBoundSEHCallee(
           if (Effect->HasOrdinaryReturn && !Facts.Invalid &&
               !ApplyWords(After.Frame, Effect->NormalReturnWords))
             return false;
-          if (!Effect->HasOrdinaryReturn && !Effect->JumpResumes.empty())
+          if (!Effect->HasOrdinaryReturn &&
+              (!Effect->JumpResumes.empty() ||
+               !Effect->EnclosingSearches.empty()))
             Facts.InvocationAtExit = true;
         }
       }

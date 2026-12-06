@@ -197,6 +197,38 @@ TEST(LanguageRuntimeDetection, ExportsProvideTheSameLanguageEvidenceAsSymbols) {
   }
 }
 
+// A prefix's evidence may come from any of the three name tables, and a
+// name holds it only where it starts with the whole prefix: `_ZN3stX` shares
+// the first four bytes of `_ZN3std` and no more.
+TEST(LanguageRuntimeDetection, AnyNameTableHoldsAPrefixWhole) {
+  for (const auto &[Name, IsRust] : std::vector<std::pair<std::string, bool>>{
+           {"_ZN3std2rt10lang_start17h0123456789abcdefE", true},
+           {"_ZN3stX2rt10lang_start17h0123456789abcdefE", false},
+           {"_ZN3s", false}}) {
+    SCOPED_TRACE(Name);
+    for (int Table = 0; Table != 3; ++Table) {
+      SCOPED_TRACE(Table);
+      auto Img = makeImage();
+      if (Table == 0) {
+        Symbol Sym = Symbol::makeFunc(kTextVA);
+        Sym.Name = Name;
+        Img.Symbols.push_back(Sym);
+      } else if (Table == 1) {
+        Import Imp;
+        Imp.Name = Name;
+        Img.Imports.push_back(Imp);
+      } else {
+        Export Exp;
+        Exp.Name = Name;
+        Exp.Addr = kTextVA;
+        Img.Exports.push_back(Exp);
+      }
+      EXPECT_EQ(detectLanguageRuntime(Img).is(SourceLanguageRuntime::Rust),
+                IsRust);
+    }
+  }
+}
+
 TEST(LanguageRuntimeDetection, OrdersDecoratedEvidenceAcrossNameTables) {
   BinaryImage Img;
   // The Go probe passes both secondary runtimes on its way to the export.
