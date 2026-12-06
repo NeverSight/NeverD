@@ -4,12 +4,12 @@
 <context>
     <name>Actions</name>
     <message>
-        <source>Inspect instruction LowIR…</source>
-        <translation>Inspect instruction LowIR…</translation>
+        <source>Inspect instruction…</source>
+        <translation>Inspect instruction…</translation>
     </message>
     <message>
-        <source>Show the selected instruction&apos;s LowIR operations</source>
-        <translation>Show the selected instruction&apos;s LowIR operations</translation>
+        <source>Explain the selected instruction and show its LowIR and MedIR operations</source>
+        <translation>Explain the selected instruction and show its LowIR and MedIR operations</translation>
     </message>
     <message>
         <source>Model Security Scan...</source>
@@ -11838,22 +11838,54 @@ Your previous graph is still available.</translation>
     </message>
 </context>
 <context>
-    <name>neverd::gui::InstructionIRDialog</name>
+    <name>neverd::gui::InstructionInspectorDialog</name>
     <message>
-        <source>Step</source>
-        <translation>Step</translation>
+        <source>Instruction inspector</source>
+        <translation>Instruction inspector</translation>
+    </message>
+    <message>
+        <source>Explanation</source>
+        <translation>Explanation</translation>
+    </message>
+    <message>
+        <source>LowIR</source>
+        <translation>LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR</source>
+        <translation>MedIR</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>Follow the selected instruction</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Copy</translation>
     </message>
     <message>
         <source>Copy JSON</source>
         <translation>Copy JSON</translation>
     </message>
     <message>
-        <source>Instruction LowIR</source>
-        <translation>Instruction LowIR</translation>
+        <source>Instruction explanation</source>
+        <translation>Instruction explanation</translation>
     </message>
     <message>
-        <source>Source address</source>
-        <translation>Source address</translation>
+        <source>LowIR operations</source>
+        <translation>LowIR operations</translation>
+    </message>
+    <message>
+        <source>MedIR operations</source>
+        <translation>MedIR operations</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Step</translation>
+    </message>
+    <message>
+        <source>LowIR step</source>
+        <translation>LowIR step</translation>
     </message>
     <message>
         <source>Operation</source>
@@ -11868,20 +11900,60 @@ Your previous graph is still available.</translation>
         <translation>Inputs</translation>
     </message>
     <message>
-        <source>Operations</source>
-        <translation>Operations</translation>
+        <source>Source address</source>
+        <translation>Source address</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>Block</translation>
     </message>
     <message>
         <source>Select an instruction in the disassembly.</source>
         <translation>Select an instruction in the disassembly.</translation>
     </message>
     <message>
-        <source>Loading instruction LowIR…</source>
-        <translation>Loading instruction LowIR…</translation>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>This engine does not provide the instruction reference.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>Could not load the instruction reference: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>The engine returned an invalid instruction reference reply.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>The instruction reference has no entry for this instruction.</translation>
     </message>
     <message>
         <source>The engine returned an invalid instruction report.</source>
         <translation>The engine returned an invalid instruction report.</translation>
+    </message>
+    <message>
+        <source>This instruction is not in a function, so it has no LowIR or MedIR.</source>
+        <translation>This instruction is not in a function, so it has no LowIR or MedIR.</translation>
+    </message>
+    <message>
+        <source>LowIR and MedIR are not available for this kind of program.</source>
+        <translation>LowIR and MedIR are not available for this kind of program.</translation>
+    </message>
+    <message>
+        <source>This engine does not link IR operations to instructions.</source>
+        <translation>This engine does not link IR operations to instructions.</translation>
+    </message>
+    <message>
+        <source>No MedIR operation is linked to this instruction; optimization may have removed it.</source>
+        <translation>No MedIR operation is linked to this instruction; optimization may have removed it.</translation>
+    </message>
+    <message>
+        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -11906,45 +11978,6 @@ Your previous graph is still available.</translation>
     <message>
         <source>No LowIR operations</source>
         <translation>No LowIR operations</translation>
-    </message>
-</context>
-<context>
-    <name>neverd::gui::InstructionHelpDialog</name>
-    <message>
-        <source>Instruction reference</source>
-        <translation>Instruction reference</translation>
-    </message>
-    <message>
-        <source>Follow the selected instruction</source>
-        <translation>Follow the selected instruction</translation>
-    </message>
-    <message>
-        <source>Copy</source>
-        <translation>Copy</translation>
-    </message>
-    <message>
-        <source>Instruction explanation</source>
-        <translation>Instruction explanation</translation>
-    </message>
-    <message>
-        <source>Select an instruction in the disassembly.</source>
-        <translation>Select an instruction in the disassembly.</translation>
-    </message>
-    <message>
-        <source>This engine does not provide the instruction reference.</source>
-        <translation>This engine does not provide the instruction reference.</translation>
-    </message>
-    <message>
-        <source>Could not load the instruction reference: %1</source>
-        <translation>Could not load the instruction reference: %1</translation>
-    </message>
-    <message>
-        <source>The engine returned an invalid instruction reference reply.</source>
-        <translation>The engine returned an invalid instruction reference reply.</translation>
-    </message>
-    <message>
-        <source>The instruction reference has no entry for this instruction.</source>
-        <translation>The instruction reference has no entry for this instruction.</translation>
     </message>
 </context>
 </TS>

@@ -308,10 +308,14 @@ prologues and recovered chunks. It names slots through either proven base
 unformatted. Each slot is as wide as its widest observed access. Older engines
 and 32-bit code retain the existing bounded listing interpretation.
 
-Press **Shift+V** on a native instruction, or right-click it and choose
-**Inspect instruction LowIR…**, to see its bytes and ordered LowIR
-operations. The inspector follows the cursor
-in its listing or graph. The [instruction navigation guide](gui-instruction-navigation.md#inspect-the-lowir-of-one-native-instruction)
+Press **Shift+V** on an instruction, or right-click it and choose
+**Inspect instruction…**, to open the instruction inspector. Its
+**Explanation** page says what the instruction does, with examples, from the
+[instruction reference](instruction-reference.md). For a native instruction in
+a function, **LowIR** lists its bytes and ordered LowIR operations and
+**MedIR** the operations of the optimized function that descend from them. The
+inspector follows the cursor in its listing or graph. The
+[instruction navigation guide](gui-instruction-navigation.md#inspect-one-instruction)
 describes execution units, delay slots and the complete JSON report.
 
 An instruction that other code refers to, whether a branch reaches it or an

@@ -4,12 +4,12 @@
 <context>
     <name>Actions</name>
     <message>
-        <source>Inspect instruction LowIR…</source>
-        <translation>檢視指令 LowIR…</translation>
+        <source>Inspect instruction…</source>
+        <translation>檢視指令…</translation>
     </message>
     <message>
-        <source>Show the selected instruction&apos;s LowIR operations</source>
-        <translation>檢視所選指令對應的 LowIR 操作</translation>
+        <source>Explain the selected instruction and show its LowIR and MedIR operations</source>
+        <translation>說明所選指令，並顯示其 LowIR 與 MedIR 操作</translation>
     </message>
     <message>
         <source>Model Security Scan...</source>
@@ -11802,22 +11802,54 @@ Your previous graph is still available.</source>
     </message>
 </context>
 <context>
-    <name>neverd::gui::InstructionIRDialog</name>
+    <name>neverd::gui::InstructionInspectorDialog</name>
     <message>
-        <source>Step</source>
-        <translation>步驟</translation>
+        <source>Instruction inspector</source>
+        <translation>指令檢視器</translation>
+    </message>
+    <message>
+        <source>Explanation</source>
+        <translation>說明</translation>
+    </message>
+    <message>
+        <source>LowIR</source>
+        <translation>LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR</source>
+        <translation>MedIR</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>跟隨所選指令</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>複製</translation>
     </message>
     <message>
         <source>Copy JSON</source>
         <translation>複製 JSON</translation>
     </message>
     <message>
-        <source>Instruction LowIR</source>
-        <translation>指令 LowIR</translation>
+        <source>Instruction explanation</source>
+        <translation>指令說明</translation>
     </message>
     <message>
-        <source>Source address</source>
-        <translation>來源位址</translation>
+        <source>LowIR operations</source>
+        <translation>LowIR 操作</translation>
+    </message>
+    <message>
+        <source>MedIR operations</source>
+        <translation>MedIR 操作</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>步驟</translation>
+    </message>
+    <message>
+        <source>LowIR step</source>
+        <translation>LowIR 步驟</translation>
     </message>
     <message>
         <source>Operation</source>
@@ -11832,20 +11864,60 @@ Your previous graph is still available.</source>
         <translation>輸入</translation>
     </message>
     <message>
-        <source>Operations</source>
-        <translation>操作列表</translation>
+        <source>Source address</source>
+        <translation>來源位址</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>基本區塊</translation>
     </message>
     <message>
         <source>Select an instruction in the disassembly.</source>
         <translation>請在反組譯檢視中選取一條指令。</translation>
     </message>
     <message>
-        <source>Loading instruction LowIR…</source>
-        <translation>正在載入指令 LowIR…</translation>
+        <source>Loading…</source>
+        <translation>正在載入…</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>此引擎不提供指令參考。</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>無法載入指令參考：%1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>引擎傳回的指令參考回應無效。</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>指令參考中沒有這條指令的條目。</translation>
     </message>
     <message>
         <source>The engine returned an invalid instruction report.</source>
         <translation>引擎傳回的指令報告無效。</translation>
+    </message>
+    <message>
+        <source>This instruction is not in a function, so it has no LowIR or MedIR.</source>
+        <translation>此指令不在任何函式中，因此沒有 LowIR 或 MedIR。</translation>
+    </message>
+    <message>
+        <source>LowIR and MedIR are not available for this kind of program.</source>
+        <translation>此類程式不提供 LowIR 與 MedIR。</translation>
+    </message>
+    <message>
+        <source>This engine does not link IR operations to instructions.</source>
+        <translation>此引擎不提供 IR 操作與指令的對應關係。</translation>
+    </message>
+    <message>
+        <source>No MedIR operation is linked to this instruction; optimization may have removed it.</source>
+        <translation>沒有 MedIR 操作對應此指令；它可能已被最佳化移除。</translation>
+    </message>
+    <message>
+        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>此函式的 MedIR 有 %1 行，超出此處讀取的上限。請使用「產生 MedIR」開啟。</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -11870,45 +11942,6 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>沒有 LowIR 操作</translation>
-    </message>
-</context>
-<context>
-    <name>neverd::gui::InstructionHelpDialog</name>
-    <message>
-        <source>Instruction reference</source>
-        <translation>指令參考</translation>
-    </message>
-    <message>
-        <source>Follow the selected instruction</source>
-        <translation>跟隨所選指令</translation>
-    </message>
-    <message>
-        <source>Copy</source>
-        <translation>複製</translation>
-    </message>
-    <message>
-        <source>Instruction explanation</source>
-        <translation>指令說明</translation>
-    </message>
-    <message>
-        <source>Select an instruction in the disassembly.</source>
-        <translation>請在反組譯檢視中選取一條指令。</translation>
-    </message>
-    <message>
-        <source>This engine does not provide the instruction reference.</source>
-        <translation>此引擎不提供指令參考。</translation>
-    </message>
-    <message>
-        <source>Could not load the instruction reference: %1</source>
-        <translation>無法載入指令參考：%1</translation>
-    </message>
-    <message>
-        <source>The engine returned an invalid instruction reference reply.</source>
-        <translation>引擎傳回的指令參考回應無效。</translation>
-    </message>
-    <message>
-        <source>The instruction reference has no entry for this instruction.</source>
-        <translation>指令參考中沒有這條指令的條目。</translation>
     </message>
 </context>
 </TS>

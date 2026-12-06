@@ -4,12 +4,12 @@
 <context>
     <name>Actions</name>
     <message>
-        <source>Inspect instruction LowIR…</source>
-        <translation>Посмотреть LowIR инструкции…</translation>
+        <source>Inspect instruction…</source>
+        <translation>Исследовать инструкцию…</translation>
     </message>
     <message>
-        <source>Show the selected instruction&apos;s LowIR operations</source>
-        <translation>Показать операции LowIR выбранной инструкции</translation>
+        <source>Explain the selected instruction and show its LowIR and MedIR operations</source>
+        <translation>Объясняет выбранную инструкцию и показывает её операции LowIR и MedIR</translation>
     </message>
     <message>
         <source>Model Security Scan...</source>
@@ -11874,22 +11874,54 @@ Your previous graph is still available.</source>
     </message>
 </context>
 <context>
-    <name>neverd::gui::InstructionIRDialog</name>
+    <name>neverd::gui::InstructionInspectorDialog</name>
     <message>
-        <source>Step</source>
-        <translation>Шаг</translation>
+        <source>Instruction inspector</source>
+        <translation>Инспектор инструкции</translation>
+    </message>
+    <message>
+        <source>Explanation</source>
+        <translation>Описание</translation>
+    </message>
+    <message>
+        <source>LowIR</source>
+        <translation>LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR</source>
+        <translation>MedIR</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>Следовать за выбранной инструкцией</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Копировать</translation>
     </message>
     <message>
         <source>Copy JSON</source>
         <translation>Копировать JSON</translation>
     </message>
     <message>
-        <source>Instruction LowIR</source>
-        <translation>LowIR инструкции</translation>
+        <source>Instruction explanation</source>
+        <translation>Описание инструкции</translation>
     </message>
     <message>
-        <source>Source address</source>
-        <translation>Исходный адрес</translation>
+        <source>LowIR operations</source>
+        <translation>Операции LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR operations</source>
+        <translation>Операции MedIR</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Шаг</translation>
+    </message>
+    <message>
+        <source>LowIR step</source>
+        <translation>Шаг LowIR</translation>
     </message>
     <message>
         <source>Operation</source>
@@ -11904,20 +11936,60 @@ Your previous graph is still available.</source>
         <translation>Входы</translation>
     </message>
     <message>
-        <source>Operations</source>
-        <translation>Операции</translation>
+        <source>Source address</source>
+        <translation>Исходный адрес</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>Блок</translation>
     </message>
     <message>
         <source>Select an instruction in the disassembly.</source>
         <translation>Выберите инструкцию в дизассемблере.</translation>
     </message>
     <message>
-        <source>Loading instruction LowIR…</source>
-        <translation>Загрузка LowIR инструкции…</translation>
+        <source>Loading…</source>
+        <translation>Загрузка…</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>Этот движок не предоставляет справочник инструкций.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>Не удалось загрузить справочник инструкций: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>Движок вернул недопустимый ответ справочника инструкций.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>В справочнике инструкций нет записи для этой инструкции.</translation>
     </message>
     <message>
         <source>The engine returned an invalid instruction report.</source>
         <translation>Движок вернул некорректный отчёт об инструкции.</translation>
+    </message>
+    <message>
+        <source>This instruction is not in a function, so it has no LowIR or MedIR.</source>
+        <translation>Эта инструкция не принадлежит функции, поэтому у неё нет LowIR и MedIR.</translation>
+    </message>
+    <message>
+        <source>LowIR and MedIR are not available for this kind of program.</source>
+        <translation>LowIR и MedIR недоступны для программ такого типа.</translation>
+    </message>
+    <message>
+        <source>This engine does not link IR operations to instructions.</source>
+        <translation>Этот движок не связывает операции IR с инструкциями.</translation>
+    </message>
+    <message>
+        <source>No MedIR operation is linked to this instruction; optimization may have removed it.</source>
+        <translation>С этой инструкцией не связана ни одна операция MedIR; возможно, её удалила оптимизация.</translation>
+    </message>
+    <message>
+        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>MedIR этой функции содержит %1 строк, больше, чем читается здесь. Откройте его командой «Сгенерировать MedIR».</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -11942,45 +12014,6 @@ Your previous graph is still available.</source>
     <message>
         <source>No LowIR operations</source>
         <translation>Нет операций LowIR</translation>
-    </message>
-</context>
-<context>
-    <name>neverd::gui::InstructionHelpDialog</name>
-    <message>
-        <source>Instruction reference</source>
-        <translation>Справочник инструкций</translation>
-    </message>
-    <message>
-        <source>Follow the selected instruction</source>
-        <translation>Следовать за выбранной инструкцией</translation>
-    </message>
-    <message>
-        <source>Copy</source>
-        <translation>Копировать</translation>
-    </message>
-    <message>
-        <source>Instruction explanation</source>
-        <translation>Описание инструкции</translation>
-    </message>
-    <message>
-        <source>Select an instruction in the disassembly.</source>
-        <translation>Выберите инструкцию в дизассемблере.</translation>
-    </message>
-    <message>
-        <source>This engine does not provide the instruction reference.</source>
-        <translation>Этот движок не предоставляет справочник инструкций.</translation>
-    </message>
-    <message>
-        <source>Could not load the instruction reference: %1</source>
-        <translation>Не удалось загрузить справочник инструкций: %1</translation>
-    </message>
-    <message>
-        <source>The engine returned an invalid instruction reference reply.</source>
-        <translation>Движок вернул недопустимый ответ справочника инструкций.</translation>
-    </message>
-    <message>
-        <source>The instruction reference has no entry for this instruction.</source>
-        <translation>В справочнике инструкций нет записи для этой инструкции.</translation>
     </message>
 </context>
 </TS>

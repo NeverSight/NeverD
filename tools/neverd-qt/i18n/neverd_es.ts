@@ -4,12 +4,12 @@
 <context>
     <name>Actions</name>
     <message>
-        <source>Inspect instruction LowIR…</source>
-        <translation>Inspeccionar la LowIR de la instrucción…</translation>
+        <source>Inspect instruction…</source>
+        <translation>Inspeccionar instrucción…</translation>
     </message>
     <message>
-        <source>Show the selected instruction&apos;s LowIR operations</source>
-        <translation>Mostrar las operaciones LowIR de la instrucción seleccionada</translation>
+        <source>Explain the selected instruction and show its LowIR and MedIR operations</source>
+        <translation>Explica la instrucción seleccionada y muestra sus operaciones LowIR y MedIR</translation>
     </message>
     <message>
         <source>Model Security Scan...</source>
@@ -11838,22 +11838,54 @@ Su grafo anterior sigue disponible.</translation>
     </message>
 </context>
 <context>
-    <name>neverd::gui::InstructionIRDialog</name>
+    <name>neverd::gui::InstructionInspectorDialog</name>
     <message>
-        <source>Step</source>
-        <translation>Paso</translation>
+        <source>Instruction inspector</source>
+        <translation>Inspector de instrucciones</translation>
+    </message>
+    <message>
+        <source>Explanation</source>
+        <translation>Explicación</translation>
+    </message>
+    <message>
+        <source>LowIR</source>
+        <translation>LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR</source>
+        <translation>MedIR</translation>
+    </message>
+    <message>
+        <source>Follow the selected instruction</source>
+        <translation>Seguir la instrucción seleccionada</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Copiar</translation>
     </message>
     <message>
         <source>Copy JSON</source>
         <translation>Copiar JSON</translation>
     </message>
     <message>
-        <source>Instruction LowIR</source>
-        <translation>LowIR de la instrucción</translation>
+        <source>Instruction explanation</source>
+        <translation>Explicación de la instrucción</translation>
     </message>
     <message>
-        <source>Source address</source>
-        <translation>Dirección de origen</translation>
+        <source>LowIR operations</source>
+        <translation>Operaciones LowIR</translation>
+    </message>
+    <message>
+        <source>MedIR operations</source>
+        <translation>Operaciones MedIR</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Paso</translation>
+    </message>
+    <message>
+        <source>LowIR step</source>
+        <translation>Paso LowIR</translation>
     </message>
     <message>
         <source>Operation</source>
@@ -11868,20 +11900,60 @@ Su grafo anterior sigue disponible.</translation>
         <translation>Entradas</translation>
     </message>
     <message>
-        <source>Operations</source>
-        <translation>Operaciones</translation>
+        <source>Source address</source>
+        <translation>Dirección de origen</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>Bloque</translation>
     </message>
     <message>
         <source>Select an instruction in the disassembly.</source>
         <translation>Seleccione una instrucción en el desensamblado.</translation>
     </message>
     <message>
-        <source>Loading instruction LowIR…</source>
-        <translation>Cargando la LowIR de la instrucción…</translation>
+        <source>Loading…</source>
+        <translation>Cargando…</translation>
+    </message>
+    <message>
+        <source>This engine does not provide the instruction reference.</source>
+        <translation>Este motor no ofrece la referencia de instrucciones.</translation>
+    </message>
+    <message>
+        <source>Could not load the instruction reference: %1</source>
+        <translation>No se pudo cargar la referencia de instrucciones: %1</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction reference reply.</source>
+        <translation>El motor devolvió una respuesta no válida de la referencia de instrucciones.</translation>
+    </message>
+    <message>
+        <source>The instruction reference has no entry for this instruction.</source>
+        <translation>La referencia de instrucciones no tiene ninguna entrada para esta instrucción.</translation>
     </message>
     <message>
         <source>The engine returned an invalid instruction report.</source>
         <translation>El motor devolvió un informe de instrucción no válido.</translation>
+    </message>
+    <message>
+        <source>This instruction is not in a function, so it has no LowIR or MedIR.</source>
+        <translation>Esta instrucción no está en una función, por lo que no tiene LowIR ni MedIR.</translation>
+    </message>
+    <message>
+        <source>LowIR and MedIR are not available for this kind of program.</source>
+        <translation>LowIR y MedIR no están disponibles para este tipo de programa.</translation>
+    </message>
+    <message>
+        <source>This engine does not link IR operations to instructions.</source>
+        <translation>Este motor no asocia las operaciones de IR con las instrucciones.</translation>
+    </message>
+    <message>
+        <source>No MedIR operation is linked to this instruction; optimization may have removed it.</source>
+        <translation>Ninguna operación MedIR está asociada a esta instrucción; la optimización puede haberla eliminado.</translation>
+    </message>
+    <message>
+        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>El MedIR de esta función tiene %1 líneas, más de las que se leen aquí. Ábralo con «Generar MedIR».</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -11906,45 +11978,6 @@ Su grafo anterior sigue disponible.</translation>
     <message>
         <source>No LowIR operations</source>
         <translation>Sin operaciones LowIR</translation>
-    </message>
-</context>
-<context>
-    <name>neverd::gui::InstructionHelpDialog</name>
-    <message>
-        <source>Instruction reference</source>
-        <translation>Referencia de instrucciones</translation>
-    </message>
-    <message>
-        <source>Follow the selected instruction</source>
-        <translation>Seguir la instrucción seleccionada</translation>
-    </message>
-    <message>
-        <source>Copy</source>
-        <translation>Copiar</translation>
-    </message>
-    <message>
-        <source>Instruction explanation</source>
-        <translation>Explicación de la instrucción</translation>
-    </message>
-    <message>
-        <source>Select an instruction in the disassembly.</source>
-        <translation>Seleccione una instrucción en el desensamblado.</translation>
-    </message>
-    <message>
-        <source>This engine does not provide the instruction reference.</source>
-        <translation>Este motor no ofrece la referencia de instrucciones.</translation>
-    </message>
-    <message>
-        <source>Could not load the instruction reference: %1</source>
-        <translation>No se pudo cargar la referencia de instrucciones: %1</translation>
-    </message>
-    <message>
-        <source>The engine returned an invalid instruction reference reply.</source>
-        <translation>El motor devolvió una respuesta no válida de la referencia de instrucciones.</translation>
-    </message>
-    <message>
-        <source>The instruction reference has no entry for this instruction.</source>
-        <translation>La referencia de instrucciones no tiene ninguna entrada para esta instrucción.</translation>
     </message>
 </context>
 </TS>

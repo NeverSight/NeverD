@@ -24,8 +24,7 @@
 #include "HexView.h"
 #include "HighlightLocks.h"
 #include "Icons.h"
-#include "InstructionHelpDialog.h"
-#include "InstructionIRDialog.h"
+#include "InstructionInspectorDialog.h"
 #include "ItemViewActivation.h"
 #include "JVMRecoveryDialog.h"
 #include "JumpDialog.h"
@@ -2677,15 +2676,19 @@ void MainWindow::connectActions() {
     QDesktopServices::openUrl(QUrl(QString::fromLatin1(DocumentationUrl)));
   });
   on(ActionId::HelpAbout, [this] { showAbout(); });
-  on(ActionId::ViewInstructionIR, [this] {
-    auto *view = disassembly_;
-    auto *dialog = new InstructionIRDialog(session_, *view);
-    showModelessDialog(dialog, view, &session_);
-  });
-  on(ActionId::HelpInstruction, [this] {
-    auto *view = disassembly_;
-    auto *dialog = new InstructionHelpDialog(session_, *view);
-    showModelessDialog(dialog, view, &session_);
+  // One inspector holds what is known of an instruction. Inspect opens it on
+  // the page the user left it on; Help > Explain instruction on the page that
+  // explains.
+  const auto inspectInstruction =
+      [this](std::optional<InstructionInspectorDialog::Page> page) {
+        auto *view = disassembly_;
+        auto *dialog = new InstructionInspectorDialog(session_, *view, page);
+        showModelessDialog(dialog, view, &session_);
+      };
+  on(ActionId::ViewInstructionIR,
+     [inspectInstruction] { inspectInstruction(std::nullopt); });
+  on(ActionId::HelpInstruction, [inspectInstruction] {
+    inspectInstruction(InstructionInspectorDialog::Page::Explanation);
   });
   on(ActionId::ViewUnwindInfo, [this] {
     const auto PC = currentAddress();
@@ -2885,16 +2888,21 @@ void MainWindow::updateActions() {
       format == QLatin1String("EVM") ||
       session_.architecture().compare(QLatin1String("sbf"),
                                       Qt::CaseInsensitive) == 0;
-  enable(ActionId::ViewInstructionIR,
-         location && !selfDescribed && !hexActive_ && !focusedCodeView() &&
-             session_.reportsInstructionIR() && disassembly_->onInstruction() &&
-             currentFunction().has_value());
   // The reference explains an instruction wherever the cursor is on one, in
-  // a function or not, and for the EVM and SBF programs too.
-  enable(ActionId::HelpInstruction,
-         location && !hexActive_ && !focusedCodeView() &&
-             session_.reportsInstructionHelp() &&
-             !disassembly_->currentInstruction().empty());
+  // a function or not, and for the EVM and SBF programs too; the inspector
+  // that shows it opens there. Its LowIR and MedIR pages need an instruction
+  // of a function the engine lifts, and are all it has where the engine has
+  // no reference.
+  const bool onInstruction = location && !hexActive_ && !focusedCodeView() &&
+                             !disassembly_->currentInstruction().empty();
+  const bool explainsInstruction =
+      onInstruction && session_.reportsInstructionHelp();
+  const bool liftsInstruction =
+      onInstruction && session_.reportsInstructionIR() &&
+      InstructionInspectorDialog::liftsInstructions(session_) &&
+      disassembly_->onInstruction() && currentFunction().has_value();
+  enable(ActionId::ViewInstructionIR, explainsInstruction || liftsInstruction);
+  enable(ActionId::HelpInstruction, explainsInstruction);
   const bool loadsDebugFile = loaded && !session_.opening();
   enable(ActionId::FileLoadPdb, loadsDebugFile &&
                                     format == QLatin1String("PE") &&
@@ -5217,12 +5225,11 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
   for (const auto id : {ActionId::JumpOperand, ActionId::JumpXrefOperand,
                         ActionId::JumpXrefsTo, ActionId::JumpXrefsFrom})
     menu.addAction(actions_.action(id));
+  // One entry for what is known of the instruction: what it does and the
+  // LowIR and MedIR operations it becomes.
   if (auto *inspect = actions_.action(ActionId::ViewInstructionIR);
       inspect->isEnabled())
     menu.addAction(inspect);
-  if (auto *explain = actions_.action(ActionId::HelpInstruction);
-      explain->isEnabled())
-    menu.addAction(explain);
   // IDA offers the function's own dialog after its cross references.
   if (auto *edit = actions_.action(ActionId::EditFunction); edit->isEnabled())
     menu.addAction(edit);
