@@ -1738,6 +1738,64 @@ TEST(FastDecompile, PE64AbsoluteTableDispatchesToInteriorCases) {
   EXPECT_NE(Text.find("is left out:"), std::string::npos) << Text;
 }
 
+// Two switches as MSVC writes them for a signed int: the guard tests the
+// 32-bit value, and the index is that value widened with its sign, which
+// the guard leaves clear. The table holds offsets from the image's base.
+// The second reaches its table through a table of a byte for each value,
+// which picks the entry of its case.
+//   signed_switch: cmp ecx, 2; ja default; movsxd rax, ecx;
+//                  lea rdx, [base]; mov ecx, [rdx + rax*4 + 0x2000];
+//                  add rcx, rdx; jmp rcx
+//   byte_switch:   cmp ecx, 4; ja default; movsxd rax, ecx;
+//                  lea rdx, [base]; movzx eax, byte [rdx + rax + 0x2010];
+//                  mov ecx, [rdx + rax*4 + 0x2020]; add rcx, rdx; jmp rcx
+// Each returns 10, 20 or 30 by its case and zero by default.
+TEST(FastDecompile, ReadsASignedSwitchThroughATableOfIndices) {
+  constexpr uint8_t Body[] = {
+      0x83, 0xf9, 0x02, 0x77, 0x28, 0x48, 0x63, 0xc1, 0x48, 0x8d, 0x15, 0xf1,
+      0xef, 0xff, 0xff, 0x8b, 0x8c, 0x82, 0x00, 0x20, 0x00, 0x00, 0x48, 0x01,
+      0xd1, 0xff, 0xe1, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14, 0x00,
+      0x00, 0x00, 0xc3, 0xb8, 0x1e, 0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3,
+      0x83, 0xf9, 0x04, 0x77, 0x30, 0x48, 0x63, 0xc1, 0x48, 0x8d, 0x15, 0xc1,
+      0xef, 0xff, 0xff, 0x0f, 0xb6, 0x84, 0x02, 0x10, 0x20, 0x00, 0x00, 0x8b,
+      0x8c, 0x82, 0x20, 0x20, 0x00, 0x00, 0x48, 0x01, 0xd1, 0xff, 0xe1, 0xb8,
+      0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3, 0xb8,
+      0x1e, 0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3};
+  // The offsets of signed_switch's cases; the case of each value of
+  // byte_switch, 0, 1, 1, 0, 2; and the offsets of its three cases.
+  constexpr uint8_t Tables[] = {
+      0x1b, 0x10, 0x00, 0x00, 0x21, 0x10, 0x00, 0x00, 0x27, 0x10, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53, 0x10, 0x00, 0x00,
+      0x59, 0x10, 0x00, 0x00, 0x5f, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Body), std::end(Body));
+  fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                     SegmentFlags::Readable, std::begin(Tables),
+                     std::end(Tables));
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Base + 0x1000, "signed_switch"},
+                                  {Image.Base + 0x1030, "byte_switch"}});
+  EXPECT_NE(Text.find("2 functions, 0 left out"), std::string::npos) << Text;
+  const std::string Signed = functionText(Text, "signed_switch");
+  EXPECT_NE(Signed.find("case 2:\n        return 0x1e;"), std::string::npos)
+      << Signed;
+  EXPECT_EQ(Signed.find("case 3:"), std::string::npos) << Signed;
+  const std::string Bytes = functionText(Text, "byte_switch");
+  for (const char *Cases : {"case 0:\n    case 3:\n        return 0xa;",
+                            "case 1:\n    case 2:\n        return 0x14;",
+                            "case 4:\n        return 0x1e;"})
+    EXPECT_NE(Bytes.find(Cases), std::string::npos) << Cases << "\n" << Bytes;
+  EXPECT_EQ(Bytes.find("case 5:"), std::string::npos) << Bytes;
+}
+
 // The catalog says __libc_start_main takes seven integer arguments; the
 // convention passes six in registers and the seventh on the stack. A call
 // through the routine's slot passes the six: a floating register that
