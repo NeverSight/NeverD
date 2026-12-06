@@ -269,6 +269,38 @@ class Validator(unittest.TestCase):
                 self.assertTrue(any("common.json topics.lowir: a topic must be an object" in line
                                     for line in self.errors_of(common=common)))
 
+    def test_non_string_order_members_are_reported(self):
+        ops = self.broken_ops()
+        ops["order"][0] = {}
+        errors = self.errors_of(ops=ops)
+        self.assertTrue(any("order must list every entry once" in line for line in errors))
+        self.assertFalse(any("after a later group" in line for line in errors))
+        for field in ("group_order", "topic_order"):
+            with self.subTest(field=field):
+                common = self.broken_common()
+                common[field][0] = 42
+                self.assertTrue(any(f"{field} must list" in line for line in self.errors_of(common=common)))
+
+    def test_wrong_operation_field_types_are_reported(self):
+        for field, value, message in (
+            ("levels", ["low", {}], "levels must be"),
+            ("group", [], "unknown group"),
+            ("notes", 7, "notes must be a list"),
+            ("examples", None, "examples must be a list"),
+            ("see", [{}], "see must contain only names"),
+        ):
+            with self.subTest(field=field):
+                ops = self.broken_ops()
+                ops["entries"]["INT_ADD"][field] = value
+                self.assertTrue(any(f"ops.json INT_ADD: {message}" in line
+                                    for line in self.errors_of(ops=ops)))
+
+    def test_wrong_topic_items_collection_type_is_reported(self):
+        common = self.broken_common()
+        common["topics"]["lowir"]["items"] = None
+        self.assertTrue(any("common.json topics.lowir: items must be a list" in line
+                            for line in self.errors_of(common=common)))
+
     def test_a_required_label_is_required(self):
         common = self.broken_common()
         del common["labels"]["instance"]
