@@ -2934,14 +2934,25 @@ llvm::Error run(const BinaryImage &Image,
                         Summaries[I].ThunkSlot == InvalidVA
                     ? Summaries[I].Writes
                     : ~uint64_t(0);
+  // The functions each one calls, found once; one that calls something
+  // not known may write anything.
+  std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;
+  for (size_t I = 0; I < Count; ++I) {
+    for (va_t Callee : Summaries[I].Callees) {
+      const auto Index = IndexOf.find(Callee);
+      if (Index == IndexOf.end())
+        Writes[I] = ~uint64_t(0);
+      else
+        CalleeOf.push_back(Index->second);
+    }
+    CalleeFrom[I + 1] = CalleeOf.size();
+  }
   for (bool Changed = true; Changed;) {
     Changed = false;
     for (size_t I = 0; I < Count; ++I) {
       uint64_t Mask = Writes[I];
-      for (va_t Callee : Summaries[I].Callees) {
-        const auto Index = IndexOf.find(Callee);
-        Mask |= Index == IndexOf.end() ? ~uint64_t(0) : Writes[Index->second];
-      }
+      for (size_t K = CalleeFrom[I]; K < CalleeFrom[I + 1]; ++K)
+        Mask |= Writes[CalleeOf[K]];
       if (Mask != Writes[I]) {
         Writes[I] = Mask;
         Changed = true;
@@ -3171,17 +3182,41 @@ llvm::Error run(const BinaryImage &Image,
       if (At >= Entries.front() && At <= Entries.back() && IndexOf.count(At))
         Taken.insert(At);
     };
-    for (const Segment &Seg : Image.Segments) {
-      if (Seg.isExecutable())
-        continue;
-      for (size_t Off = 0; Off + Word <= Seg.Data.size(); Off += Word) {
-        uint64_t Bits = 0;
-        for (unsigned K = 0; K < Word; ++K)
-          Bits |= uint64_t(Seg.Data[Off + K])
-                  << (8 * (Little ? K : Word - 1 - K));
-        TakenAt(Bits);
+    // The words of the data, looked through in pieces on the workers: the
+    // set they go to is only asked what it holds.
+    struct DataPiece {
+      const Segment *Seg;
+      size_t Begin;
+      size_t End;
+    };
+    std::vector<DataPiece> Pieces;
+    for (const Segment &Seg : Image.Segments)
+      if (!Seg.isExecutable())
+        for (size_t Off = 0; Off + Word <= Seg.Data.size();
+             Off += fast::limits::kDataScanPieceBytes)
+          Pieces.push_back({&Seg, Off,
+                            std::min(Seg.Data.size(),
+                                     Off + fast::limits::kDataScanPieceBytes)});
+    std::vector<std::vector<va_t>> Held(Pieces.size());
+    parallelForEach(Pieces.size(), [&](auto Claim, size_t Total) {
+      for (size_t P = Claim(); P < Total; P = Claim()) {
+        const DataPiece &Piece = Pieces[P];
+        const std::vector<uint8_t> &Data = Piece.Seg->Data;
+        for (size_t Off = Piece.Begin;
+             Off < Piece.End && Off + Word <= Data.size(); Off += Word) {
+          uint64_t Bits = 0;
+          for (unsigned K = 0; K < Word; ++K)
+            Bits |= uint64_t(Data[Off + K])
+                    << (8 * (Little ? K : Word - 1 - K));
+          const va_t At = Bits & ~Registers.JumpClears;
+          if (At >= Entries.front() && At <= Entries.back() &&
+              IndexOf.count(At))
+            Held[P].push_back(At);
+        }
       }
-    }
+    });
+    for (const std::vector<va_t> &Found : Held)
+      Taken.insert(Found.begin(), Found.end());
     for (const RelocationEntry &Entry : Image.Relocations)
       for (const va_t At :
            {va_t(Entry.Addend), va_t(Entry.Addend) + Image.Base})

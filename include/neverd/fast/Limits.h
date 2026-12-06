@@ -24,6 +24,10 @@ inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
 
+/// The bytes of data one worker looks through at a time for the words that
+/// hold a function's entry; a multiple of any address's width.
+inline constexpr size_t kDataScanPieceBytes = size_t{1} << 20;
+
 /// Bodies a first page may follow before amortizing the work over a full read.
 inline constexpr size_t kMaxViewDependencies = 512;
 
