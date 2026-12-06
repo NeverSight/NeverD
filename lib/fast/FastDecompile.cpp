@@ -2009,9 +2009,15 @@ llvm::Error run(const BinaryImage &Image,
       Entries = llvm::ArrayRef<va_t>(*Only);
   }
   llvm::DenseMap<va_t, size_t> IndexOf;
-  IndexOf.reserve(Entries.size());
-  for (size_t I = 0; I < Entries.size(); ++I)
-    IndexOf.try_emplace(Entries[I], I);
+  if (!CalledFunctions) {
+    IndexOf.reserve(Entries.size());
+    for (size_t I = 0; I < Entries.size(); ++I)
+      IndexOf.try_emplace(Entries[I], I);
+  }
+  const auto HasEntry = [&](va_t Address) {
+    return CalledFunctions ? Prepared->Names.count(Address) != 0
+                           : IndexOf.count(Address) != 0;
+  };
 
   const RegisterModel Registers = registerModel(Image);
   if (CalledFunctions && (Registers.returnsPairs() ||
@@ -2092,7 +2098,7 @@ llvm::Error run(const BinaryImage &Image,
       if (const std::optional<libc::LibCArity> Arity = libc::libcArityForSymbol(
               std::string_view(Name.data(), Name.size()), Variant);
           Arity && Registers.CatalogReturnsOnStack(*Arity)) {
-        if (!IndexOf.count(Address) &&
+        if (!HasEntry(Address) &&
             std::binary_search(Names.ImportStubs.begin(),
                                Names.ImportStubs.end(), Address))
           Facts.StackResults.insert(Address);
@@ -2102,7 +2108,7 @@ llvm::Error run(const BinaryImage &Image,
   for (const auto &[Address, Name] : Names.Imports)
     if (const std::optional<CalleeFacts> Known = Catalog(Name)) {
       Facts.Slots.try_emplace(Address, *Known);
-      if (!IndexOf.count(Address) &&
+      if (!HasEntry(Address) &&
           std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
                              Address))
         Facts.Functions.try_emplace(Address, *Known);
@@ -2115,7 +2121,7 @@ llvm::Error run(const BinaryImage &Image,
     Registers.ImportPops(Image, Names.Imports, Known);
     for (const auto &[Address, Name] : Names.Imports) {
       const auto Pops = Known.find(Address);
-      if (!IndexOf.count(Address) &&
+      if (!HasEntry(Address) &&
           std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
                              Address))
         Facts.Pops[Address] =
@@ -2151,14 +2157,19 @@ llvm::Error run(const BinaryImage &Image,
   llvm::DenseMap<va_t, size_t> DefinedLike = IndexOf;
   std::vector<std::pair<va_t, size_t>> StubsOfOwn;
   for (va_t Stub : Names.ImportStubs)
-    if (!IndexOf.count(Stub) && !Facts.Functions.count(Stub))
+    if (!HasEntry(Stub) && !Facts.Functions.count(Stub))
       if (const std::optional<va_t> Own =
               NamedLike(Names.Imports.find(Stub)->second)) {
-        const size_t I = IndexOf.find(*Own)->second;
+        const size_t I = CalledFunctions
+                             ? llvm::lower_bound(Listed, *Own) - Listed.begin()
+                             : IndexOf.find(*Own)->second;
         DefinedLike.try_emplace(Stub, I);
         StubsOfOwn.emplace_back(Stub, I);
       }
-  Facts.Later = &DefinedLike;
+  const auto IndexedDefinition = [&](va_t Address) {
+    return DefinedLike.count(Address) != 0;
+  };
+  Facts.Later = IndexedDefinition;
 
   // On AArch64 there are no caller-inferred register-pair results, stack
   // pops or x87 effects. Follow the inputs of the ordinary analysis, keeping
@@ -2168,18 +2179,30 @@ llvm::Error run(const BinaryImage &Image,
   size_t RemainingInstructions = fast::limits::kMaxViewInstructions;
   size_t *Budget =
       CalledFunctions || IndependentOnly ? &RemainingInstructions : nullptr;
-  llvm::DenseMap<va_t, size_t> AllDefinitions;
+  // A bounded view already has an exact inventory in Names. Only the
+  // import stubs need another address lookup while discovering dependencies.
+  llvm::DenseMap<va_t, size_t> AllStubOwners;
   llvm::DenseSet<va_t> Needed;
   std::vector<va_t> Selected;
   llvm::DenseMap<va_t, va_t> SlotDefinitions;
+  const auto FindDefinition = [&](va_t Address) -> std::optional<va_t> {
+    if (Prepared->Names.count(Address))
+      return Address;
+    const auto Stub = AllStubOwners.find(Address);
+    if (Stub != AllStubOwners.end())
+      return Listed[Stub->second];
+    return std::nullopt;
+  };
+  const auto ListedDefinition = [&](va_t Address) {
+    return FindDefinition(Address).has_value();
+  };
   const auto Follow = [&](va_t Address, bool Discover) {
-    const auto Found = AllDefinitions.find(Address);
-    if (Found == AllDefinitions.end())
+    const auto Entry = FindDefinition(Address);
+    if (!Entry)
       return true;
-    const va_t Entry = Listed[Found->second];
-    if (Discover && Needed.insert(Entry).second)
-      Selected.push_back(Entry);
-    return Needed.count(Entry) != 0;
+    if (Discover && Needed.insert(*Entry).second)
+      Selected.push_back(*Entry);
+    return Needed.count(*Entry) != 0;
   };
   const auto CheckReads = [&](bool Discover) {
     if (!RemainingInstructions)
@@ -2206,8 +2229,8 @@ llvm::Error run(const BinaryImage &Image,
     return Selected.size() <= fast::limits::kMaxViewDependencies;
   };
   if (CalledFunctions) {
-    AllDefinitions = std::move(DefinedLike);
-    Facts.Later = &AllDefinitions;
+    AllStubOwners = std::move(DefinedLike);
+    Facts.Later = ListedDefinition;
     Facts.Dependencies = &Dependencies;
     Names.ImportReads = &Dependencies.Functions;
     Follow(*Only, true);
@@ -2229,7 +2252,7 @@ llvm::Error run(const BinaryImage &Image,
     }
     llvm::sort(Selected);
     Entries = Selected;
-    IndexOf.clear();
+    IndexOf.reserve(Entries.size());
     for (size_t I = 0; I < Entries.size(); ++I)
       IndexOf.try_emplace(Entries[I], I);
     DefinedLike = IndexOf;

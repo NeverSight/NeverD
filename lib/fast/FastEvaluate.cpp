@@ -838,7 +838,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
                     ? std::max<unsigned>(Taken, Shown)
                     : Taken;
       } else if (!Callee && !S.ThroughSlot && Facts->Later &&
-                 Facts->Later->count(S.Target)) {
+                 Facts->Later(S.Target)) {
         Count = 0;
       }
     }
