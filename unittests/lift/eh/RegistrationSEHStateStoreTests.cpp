@@ -122,7 +122,7 @@ TEST(RegistrationSEHStateStore, UsesAllDynamicParentStatesAndOuterScopes) {
   auto Function = sourceStateStore();
   Function.RegistrationStates->Blocks[0].ExplicitLevels = {1, 2};
   EXPECT_EQ(getX86RegistrationSEHRetainedScopes(Function),
-            (std::optional<std::vector<uint32_t>>{{}}));
+            (std::optional<std::vector<uint32_t>>{std::in_place}));
   Function.RegistrationStates->Blocks[0].ExplicitLevels = {-1, 2};
   EXPECT_EQ(getX86RegistrationSEHRetainedScopes(Function),
             (std::optional<std::vector<uint32_t>>{{0, 1}}));
