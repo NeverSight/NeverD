@@ -36,6 +36,7 @@
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/COFF/COFFSEH4Entry.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
@@ -2681,6 +2682,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
     va_t Address;
     std::optional<va_t> SourceBranch;
     std::optional<InstructionMode> Mode;
+    const AArch64LinuxAlternative *Replacement = nullptr;
   };
   std::queue<PendingEdge> Worklist;
   Worklist.push({Addr, std::nullopt, Img.instructionModeAt(Addr)});
@@ -2709,8 +2711,16 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
   std::vector<std::pair<va_t, std::optional<InstructionMode>>> TailCallEntries;
 
   while (!Worklist.empty()) {
-    auto [Cur, SourceBranch, PathMode] = Worklist.front();
+    auto [Cur, SourceBranch, PathMode, Replacement] = Worklist.front();
     Worklist.pop();
+    auto Alternatives = Img.AArch64LinuxKernel && !Replacement
+                            ? aarch64LinuxAlternativesFrom(Img, Cur)
+                            : llvm::ArrayRef<AArch64LinuxAlternative>();
+    const auto replacementFor = [&](va_t Target) {
+      return Replacement && Replacement->containsReplacement(Target)
+                 ? Replacement
+                 : nullptr;
+    };
 
     while (true) {
       if (ExploredAddrs.count(Cur)) {
@@ -2731,7 +2741,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       // code and drop the edge.
       const bool ExternEntry =
           Img.IsRelocatable && Img.ObjectExternFunctionEntries.count(Cur);
-      if (Cur != CurrentFuncEntry &&
+      if (!Replacement && Cur != CurrentFuncEntry &&
           (ExternEntry ||
            (isKnownFunctionEntry(Cur) && !isCurrentExceptionalEntry(Cur) &&
             !isCurrentOwnedFragment(Cur) &&
@@ -2757,7 +2767,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       ExploredAddrs.insert(Cur);
 
       const auto *Seg = Img.getSegmentFor(Cur);
-      if (!Seg || !Img.hasExecutableCodeOwnerAt(Cur, ExecutableCodeOwners)) {
+      if (!Seg || (!Replacement &&
+                   !Img.hasExecutableCodeOwnerAt(Cur, ExecutableCodeOwners))) {
         TruncatedPathAddresses.insert(Cur);
         break;
       }
@@ -2778,7 +2789,17 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       }
       PathMode = Dec.currentMode();
       DecodedExecutionUnit Unit;
-      int Sz = Dec.decodeUnitForLift(Seg->Data.data() + Off, Remain, Cur, Unit);
+      int Sz;
+      if (Replacement) {
+        const uint64_t Offset = Cur - Replacement->Replacement;
+        const auto Bytes =
+            Img.AArch64LinuxKernel->replacementBytes(*Replacement)
+                .drop_front(Offset);
+        Sz = Dec.decodeUnitForLift(Bytes.data(), Bytes.size(),
+                                   Replacement->Site + Offset, Unit);
+      } else {
+        Sz = Dec.decodeUnitForLift(Seg->Data.data() + Off, Remain, Cur, Unit);
+      }
       const DecodedInsn &DI = Unit.Head;
       if (Sz <= 0) {
         // Preserve the failed decode. A paged continuation may bind a known
@@ -2793,11 +2814,13 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
         DecodeFailureAddresses.insert(Cur);
         break;
       }
-      if (!Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz))) {
+      if (!Replacement &&
+          !Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz))) {
         TruncatedPathAddresses.insert(Cur);
         break;
       }
-      if (!instructionFitsCurrentOwnership(Cur, static_cast<uint64_t>(Sz))) {
+      if (!Replacement &&
+          !instructionFitsCurrentOwnership(Cur, static_cast<uint64_t>(Sz))) {
         DecodeFailureAddresses.insert(Cur);
         break;
       }
@@ -2820,7 +2843,11 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
         DecodeFailureAddresses.insert(Cur);
         break;
       }
-      const va_t Next = Cur + InsnSize;
+      const va_t PhysicalNext = Cur + InsnSize;
+      const bool EndsReplacement =
+          Replacement && !Replacement->containsReplacement(PhysicalNext);
+      const va_t Next =
+          EndsReplacement ? Replacement->continuation() : PhysicalNext;
       // A relocation the loader left unapplied was to fill a field of this
       // instruction, whose bytes are still the assembler's placeholder.
       // Some CPUs also fetch UD0's addressing tail. Its physical decoder
@@ -2840,14 +2867,16 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       Rec.TargetMode = Dec.controlTargetMode(DI, Rec.Mode);
       Rec.FpuTopIn = Dec.getX86FpuTop();
       const InstructionRelocations Relocations =
-          instructionRelocations(Img, DI);
+          Replacement ? InstructionRelocations{}
+                      : instructionRelocations(Img, DI);
       const std::vector<RelocatedAddressOperand> &RelocatedOperands =
           Relocations.Addresses;
       try {
         Rec.DelaySlot = Dec.liftUnitToLow(Unit, Rec.Ops, Relocations.Addresses,
                                           Relocations.Scalars);
       } catch (const UnliftedInstruction &Failure) {
-        UnsupportedInstructionAddresses.insert(Failure.getAddr());
+        UnsupportedInstructionAddresses.insert(Replacement ? Cur
+                                                           : Failure.getAddr());
         break;
       }
       if (std::optional<I386GetPcOccurrence> GetPc =
@@ -2989,8 +3018,20 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
         DecodeFailureAddresses.insert(Cur);
         break;
       }
-      if (Img.AArch64LinuxKernel && isLinuxAlternativeBranchOpcode(DI.Id))
-        liftLinuxAlternativeBranch(Img, Cur, Rec.Ops);
+      const AArch64LinuxAlternative *PatchBranch = nullptr;
+      if (Replacement) {
+        bindLinuxAlternativeInstruction(*Replacement, Cur, Rec.Ops);
+      } else {
+        while (!Alternatives.empty() && Alternatives.front().Site < Cur)
+          Alternatives = Alternatives.drop_front();
+        if (!Alternatives.empty() && Alternatives.front().Site == Cur &&
+            aarch64LinuxAlternativeIsCurrent(Img, Alternatives.front())) {
+          const auto &Alt = Alternatives.front();
+          if (Alt.DirectTarget == InvalidVA && !Alt.ReplacementNops)
+            PatchBranch = &Alt;
+          liftLinuxAlternative(Alt, Rec.Ops);
+        }
+      }
       classifyInsn(Rec);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteGetPcThunkCall(Img, Rec, Next);
@@ -3051,8 +3092,9 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
         if (Saved.BranchTarget != InvalidVA) {
           BlockStarts.insert(Saved.BranchTarget);
           if (!ExploredAddrs.count(Saved.BranchTarget))
-            Worklist.push(
-                {Saved.BranchTarget, std::nullopt, branchMode(Saved)});
+            Worklist.push({Saved.BranchTarget, std::nullopt, branchMode(Saved),
+                           PatchBranch ? PatchBranch
+                                       : replacementFor(Saved.BranchTarget)});
         }
         break;
       }
@@ -3064,12 +3106,14 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       // cyclic CFG).  Rewrite it to an explicit CALL + RETURN and stop
       // exploring here.
       if (Saved.IsBranch && !Saved.IsCall && !Saved.IsCond &&
-          !Saved.IsIndirect && isTailCallTarget(Saved.BranchTarget)) {
+          !Saved.IsIndirect && !replacementFor(Saved.BranchTarget) &&
+          isTailCallTarget(Saved.BranchTarget)) {
         if (isBackwardSharedEpilogue(Img, CurrentFuncEntry, Saved.Addr,
                                      Saved.BranchTarget, KnownFuncEntries)) {
           BlockStarts.insert(Saved.BranchTarget);
           if (!ExploredAddrs.count(Saved.BranchTarget))
-            Worklist.push({Saved.BranchTarget, Saved.Addr, branchMode(Saved)});
+            Worklist.push({Saved.BranchTarget, Saved.Addr, branchMode(Saved),
+                           replacementFor(Saved.BranchTarget)});
           break;
         }
         rewriteAsTailCall(Saved);
@@ -3085,7 +3129,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
               for (va_t T : Saved.JumpTableTargets) {
                 BlockStarts.insert(T);
                 if (!ExploredAddrs.count(T))
-                  Worklist.push({T, std::nullopt, branchMode(Saved)});
+                  Worklist.push(
+                      {T, std::nullopt, branchMode(Saved), replacementFor(T)});
               }
             }
           }
@@ -3093,14 +3138,16 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
         if (Saved.BranchTarget != InvalidVA) {
           BlockStarts.insert(Saved.BranchTarget);
           if (!ExploredAddrs.count(Saved.BranchTarget))
-            Worklist.push(
-                {Saved.BranchTarget, std::nullopt, branchMode(Saved)});
+            Worklist.push({Saved.BranchTarget, std::nullopt, branchMode(Saved),
+                           PatchBranch ? PatchBranch
+                                       : replacementFor(Saved.BranchTarget)});
         }
         if (Saved.IsCond) {
           va_t Fall = Next;
           BlockStarts.insert(Fall);
           if (!ExploredAddrs.count(Fall))
-            Worklist.push({Fall, std::nullopt, Saved.Mode});
+            Worklist.push(
+                {Fall, std::nullopt, Saved.Mode, replacementFor(Fall)});
         }
         break;
       }
@@ -3148,6 +3195,11 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
                                                Op.Opcode == NdOp::INDIR_CALL))
             BlockStarts.insert(Next);
 
+      if (EndsReplacement) {
+        BlockStarts.insert(Next);
+        Worklist.push({Next, std::nullopt, Saved.Mode});
+        break;
+      }
       Cur = Next;
     }
   }

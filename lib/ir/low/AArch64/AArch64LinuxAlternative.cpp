@@ -11,34 +11,84 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace neverd {
 
-/// Replace a verified one-instruction branch/NOP alternative before the CFG
-/// walker classifies the instruction. Both paths use the existing branch,
-/// fallthrough and tail-call ownership rules.
-void liftLinuxAlternativeBranch(const BinaryImage &Image, va_t Site,
-                                std::vector<LowOp> &Ops) {
+llvm::ArrayRef<AArch64LinuxAlternative>
+aarch64LinuxAlternativesFrom(const BinaryImage &Image, va_t Address) {
+  if (!Image.AArch64LinuxKernel)
+    return {};
+  const auto Alts = llvm::ArrayRef(Image.AArch64LinuxKernel->Alternatives);
+  if (Alts.empty())
+    return {};
+  const auto It =
+      std::lower_bound(Alts.begin(), Alts.end(), Address,
+                       [](const auto &Alt, va_t VA) { return Alt.Site < VA; });
+  return llvm::ArrayRef(It, Alts.end());
+}
+
+bool aarch64LinuxAlternativeIsCurrent(const BinaryImage &Image,
+                                      const AArch64LinuxAlternative &Alt) {
   const auto &Kernel = *Image.AArch64LinuxKernel;
-  const auto &Branches = Kernel.Branches;
-  const auto It = std::lower_bound(
-      Branches.begin(), Branches.end(), Site,
-      [](const auto &Branch, va_t Address) { return Branch.Site < Address; });
-  if (It == Branches.end() || It->Site != Site ||
-      (!Image.BytePatchRanges.empty() &&
-       (Image.hasBytePatchIn(Site, 4) ||
-        Image.hasBytePatchIn(It->Replacement, 4) ||
-        Image.hasBytePatchIn(Kernel.TableStart, Kernel.TableSize))))
-    return;
-  Ops.clear();
-  LiftStateBase Lift(Site, 4, Ops);
+  return Image.BytePatchRanges.empty() ||
+         (!Image.hasBytePatchIn(Alt.Site, Alt.Size) &&
+          !Image.hasBytePatchIn(Alt.Replacement, Alt.Size) &&
+          !Image.hasBytePatchIn(Kernel.TableStart, Kernel.TableSize));
+}
+
+void liftLinuxAlternative(const AArch64LinuxAlternative &Alt,
+                          std::vector<LowOp> &Ops) {
+  const bool Direct = Alt.DirectTarget != InvalidVA;
+  const auto Target = Direct                ? Alt.DirectTarget
+                      : Alt.ReplacementNops ? Alt.continuation()
+                                            : Alt.Replacement;
+  if (Direct || std::all_of(Ops.begin(), Ops.end(), [](const LowOp &Op) {
+        return Op.Opcode == NdOp::NOP;
+      }))
+    Ops.clear();
+  std::vector<LowOp> Guard;
+  Guard.reserve(3 + Ops.size());
+  LiftStateBase Lift(Alt.Site, 4, Guard);
   const NdVar Applied = Lift.makeTemp(4);
   Lift.emitIntrinsic(Intrinsic::A64_LinuxAlternativeApplied, Applied,
-                     {NdVar::scalar(It->Capability, 2)});
+                     {NdVar::scalar(Alt.Capability, 2)});
   const NdVar Take = Lift.makeTemp(1);
-  Lift.emit(It->BranchWhenApplied ? NdOp::INT_NOTEQUAL : NdOp::INT_EQUAL, Take,
-            {Applied, NdVar::scalar(0, 4)});
-  Lift.emit(NdOp::COND_BR, {}, {NdVar::cst(It->Target, 8), Take});
+  Lift.emit(Direct && !Alt.BranchWhenApplied ? NdOp::INT_EQUAL
+                                             : NdOp::INT_NOTEQUAL,
+            Take, {Applied, NdVar::scalar(0, 4)});
+  Lift.emit(NdOp::COND_BR, {}, {NdVar::cst(Target, 8), Take});
+  // The guard is synthetic. The original operations keep their sequence
+  // numbers for typed calls and source mappings.
+  if (!Ops.empty())
+    for (auto &Op : Guard)
+      Op.Seq = -1;
+  Guard.insert(Guard.end(), std::make_move_iterator(Ops.begin()),
+               std::make_move_iterator(Ops.end()));
+  Ops = std::move(Guard);
+}
+
+void bindLinuxAlternativeInstruction(const AArch64LinuxAlternative &Alt,
+                                     va_t Storage, std::vector<LowOp> &Ops) {
+  for (auto &Op : Ops) {
+    Op.Addr = Storage;
+    if ((Op.Opcode != NdOp::BRANCH && Op.Opcode != NdOp::COND_BR &&
+         Op.Opcode != NdOp::CALL) ||
+        !Op.NumInputs || !Op.Inputs[0].isConst())
+      continue;
+    auto &Target = Op.Inputs[0].Offset;
+    if (Target - Alt.Site < Alt.Size)
+      Target = Alt.Replacement + (Target - Alt.Site);
+  }
+}
+
+void liftLinuxAlternativeBranch(const BinaryImage &Image, va_t Site,
+                                std::vector<LowOp> &Ops) {
+  const auto Alts = aarch64LinuxAlternativesFrom(Image, Site);
+  if (!Alts.empty() && Alts.front().Site == Site &&
+      Alts.front().DirectTarget != InvalidVA &&
+      aarch64LinuxAlternativeIsCurrent(Image, Alts.front()))
+    liftLinuxAlternative(Alts.front(), Ops);
 }
 
 } // namespace neverd

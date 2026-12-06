@@ -1189,6 +1189,40 @@ TEST(ReturnContracts, CheckedAArch64PointersRemainReturnValues) {
   }
 }
 
+TEST(ReturnContracts, AArch64AtomicMemoryEffectsDefineReturnValues) {
+  const MedVar Pointer = MedVar::makeConst(0x3000, 8);
+  const MedVar Value = MedVar::makeConst(17, 8);
+  const MedVar Width = MedVar::makeConst(8, 2);
+  const MedVar Ordering = MedVar::makeConst(0, 1);
+  struct Case {
+    Intrinsic Id;
+    uint16_t ResultBytes;
+    std::vector<MedVar> Operands;
+  };
+  const Case Cases[] = {
+      {Intrinsic::A64_Ldaxr, 8, {Pointer, Width}},
+      {Intrinsic::A64_Stlxr, 4, {Value, Pointer, Width}},
+      {Intrinsic::A64_AtomicAnd, 8, {Value, Pointer, Width, Ordering}},
+  };
+  for (const auto &Test : Cases) {
+    SCOPED_TRACE(static_cast<unsigned>(Test.Id));
+    for (bool Malformed : {false, true}) {
+      BinaryImage Image;
+      Image.Arch = Arch::AArch64;
+      Image.Format = BinaryFormat::ELF;
+      MedOp Op = intrinsic(Test.Id, Test.Operands);
+      Op.Output.TheArch = Image.Arch;
+      Op.Output.RegOff = getTargetRegInfo(Image.Arch).IntReturnReg;
+      Op.Output.Size = Malformed ? 1 : Test.ResultBytes;
+      PipelineResult Result;
+      Result.MedFuncs = {
+          function(CalleeEntry, {block({Op, returning(Op.Output)})})};
+      settleReturnContracts(Image, Result);
+      EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, Malformed);
+    }
+  }
+}
+
 TEST(ReturnContracts, MipsScalarMemoryEffectsDoNotEraseTheirReturnValues) {
   for (Arch Target :
        {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64, Arch::MIPS64EL}) {

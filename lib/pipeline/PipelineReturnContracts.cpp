@@ -1874,6 +1874,23 @@ private:
                             : ReturnedValue::Undefined);
         return;
       }
+      if (const auto Roles = intrinsicMemoryAccessRoles(Id)) {
+        // An exclusive load and a scalar LSE operation return memory bits.
+        // A store-exclusive instead returns the status of its attempted write.
+        bool Defined = false;
+        if (Img.Arch == Arch::AArch64 && Op.NumInputs == Roles->NumInputs &&
+            Op.Inputs[Roles->AccessSize].isConst()) {
+          const auto Width = Op.Inputs[Roles->AccessSize].ConstVal;
+          Defined = Width != 0 && Width <= 16 && llvm::isPowerOf2_64(Width) &&
+                    Op.Inputs[Roles->Address].Size == TRI.PointerSize &&
+                    Op.Output.Size == (Roles->ReturnsMemoryValue ? Width : 4) &&
+                    (!Roles->StoredValue ||
+                     Op.Inputs[Roles->StoredValue].Size == Width);
+        }
+        Paths.push_back(Defined ? ReturnedValue::Other
+                                : ReturnedValue::Undefined);
+        return;
+      }
       // A merge read both observes memory and defines a scalar result. An
       // unpredictable result must also remain observable so its backend can
       // reject it, rather than silently changing the function to void.

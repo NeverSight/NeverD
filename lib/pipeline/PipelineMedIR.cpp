@@ -275,9 +275,52 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.Parameters = {{"crc", U32},
                        {"buf", NdType::makePtr(NdType::makeInt(1, false))},
                        {"len", Word}};
-  } else {
+  } else if (ABI == AArch64LinuxRoutineABI::PageTableEntry) {
     Hint.ReturnType = NdType::makeVoid();
-    const bool Range = ABI == AArch64LinuxRoutineABI::StartAndEnd;
+    Hint.Parameters = {{"pte", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::ClearPage) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"to", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::CopyPage ||
+             ABI == AArch64LinuxRoutineABI::CopyHighPage ||
+             ABI == AArch64LinuxRoutineABI::CopyUserHighPage) {
+    Hint.ReturnType = NdType::makeVoid();
+    const auto Page = ABI == AArch64LinuxRoutineABI::CopyPage
+                          ? NdType::makePtr()
+                          : NdType::makePtr(NdType::makeNamedRecord("page"));
+    Hint.Parameters = {{"to", Page}, {"from", Page}};
+    if (ABI == AArch64LinuxRoutineABI::CopyUserHighPage) {
+      Hint.Parameters.push_back({"vaddr", Word});
+      Hint.Parameters.push_back(
+          {"vma", NdType::makePtr(NdType::makeNamedRecord("vm_area_struct"))});
+    }
+  } else if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"mm", NdType::makePtr(NdType::makeNamedRecord("mm_struct"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::ApplyAlternatives) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"region", NdType::makePtr()},
+                       {"is_module", NdType::makeInt(1, false)},
+                       {"feature_mask", NdType::makePtr(Word)}};
+  } else if (ABI == AArch64LinuxRoutineABI::CopyToUserPage) {
+    Hint.ReturnType = NdType::makeVoid();
+    const auto ByteAddress = NdType::makePtr(NdType::makeVoid());
+    Hint.Parameters = {
+        {"vma", NdType::makePtr(NdType::makeNamedRecord("vm_area_struct"))},
+        {"page", NdType::makePtr(NdType::makeNamedRecord("page"))},
+        {"uaddr", Word},
+        {"dst", ByteAddress},
+        {"src", ByteAddress},
+        {"len", Word}};
+  } else {
+    const bool Signed32 = ABI == AArch64LinuxRoutineABI::RangeReturnsInt;
+    const bool Signed64 = ABI == AArch64LinuxRoutineABI::RangeReturnsLong;
+    Hint.ReturnType = Signed32 || Signed64
+                          ? NdType::makeInt(Signed32 ? 4 : 8, true)
+                          : NdType::makeVoid();
+    const bool Range =
+        Signed32 || Signed64 || ABI == AArch64LinuxRoutineABI::StartAndEnd;
     Hint.Parameters = {{Range ? "start" : "addr",
                         Range ? Word : NdType::makePtr(NdType::makeVoid())},
                        {Range ? "end" : "size", Word}};

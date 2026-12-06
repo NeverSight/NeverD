@@ -821,6 +821,11 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
   auto *FuncTy = llvm::FunctionType::get(RetType, ParamTypes, Func.IsVariadic);
   auto *LLVMFunc = llvm::Function::Create(
       FuncTy, llvm::GlobalValue::ExternalLinkage, EmittedName, Mod);
+  if (PreserveUnknownSourceValues && Func.SourceParametersBound &&
+      Func.SourceTypeHint && Func.ReturnType &&
+      Func.ReturnType->Kind == NdTypeKind::Int && Func.ReturnType->IsSigned &&
+      RetType->isIntegerTy(Func.ReturnType->Size * 8))
+    LLVMFunc->addFnAttr(LLVMSourceSignedResult);
   if (RecordABI)
     LLVMFunc->setAttributes(mips::recordCallAttributes(
         *Ctx, LLVMFunc->getAttributes(), *RecordABI, Pieces));

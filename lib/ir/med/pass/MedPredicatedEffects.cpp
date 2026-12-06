@@ -12,10 +12,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCodeIdentity.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -80,9 +82,25 @@ std::optional<int> successorAtAddress(const MedFunc &Func,
 void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
                                                      const LowFunc &Low) {
   const bool PPC = isPowerPC(TargetArch);
-  if ((TargetArch != Arch::ARM && !isMIPS(TargetArch) && !PPC) ||
+  const bool AArch64 = TargetArch == Arch::AArch64;
+  if ((TargetArch != Arch::ARM && !isMIPS(TargetArch) && !PPC && !AArch64) ||
       Func.Blocks.empty())
     return;
+
+  if (AArch64) {
+    // A guarded alternative ends its LowIR block. Skip the MedIR scan for
+    // ordinary AArch64 functions and selectors with no guarded effects.
+    if (llvm::none_of(Low.Blocks, [](const LowBlock &Block) {
+          return !Block.InstructionBoundaries.empty() &&
+                 hasLowInstructionControlFlag(
+                     Block.InstructionBoundaries.back().ControlFlags,
+                     LowInstructionControlFlag::InstructionGuard);
+        }))
+      return;
+    if (Func.SkippedSSA)
+      throw LowToMedConversionError(
+          "AArch64 Linux alternative with guarded effects requires SSA");
+  }
 
   // An existing PPC conditional return already has a caller-link proof.
   // Only guarded calls and branches through CTR need a separate effect block.
@@ -157,6 +175,17 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
         continue;
 
       const auto Slot = GuardedSlots.find(Guard.Addr);
+      // Linux alternatives use a capability read, comparison, and guard.
+      // The read has already been admitted by LowIR boundary validation.
+      if (AArch64 &&
+          (GuardIndex < 2 ||
+           GuardBlock.Ops[GuardIndex - 2].Opcode != NdOp::INTRINSIC ||
+           !GuardBlock.Ops[GuardIndex - 2].NumInputs ||
+           !GuardBlock.Ops[GuardIndex - 2].Inputs[0].isConst() ||
+           static_cast<Intrinsic>(
+               GuardBlock.Ops[GuardIndex - 2].Inputs[0].ConstVal) !=
+               Intrinsic::A64_LinuxAlternativeApplied))
+        continue;
       if ((isMIPS(TargetArch) && Slot == GuardedSlots.end()) ||
           (PPC && !PPCTransfers.contains(Guard.Addr)))
         continue;
@@ -169,10 +198,12 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
       if (EffectEnd == GuardIndex + 1)
         continue;
 
-      bool HasEffect = false;
-      for (size_t I = GuardIndex + 1; I < EffectEnd; ++I)
-        HasEffect |= isObservableEffect(GuardBlock.Ops[I].Opcode);
-      if (!HasEffect)
+      const auto Effects =
+          llvm::ArrayRef(GuardBlock.Ops)
+              .slice(GuardIndex + 1, EffectEnd - GuardIndex - 1);
+      if (!AArch64 && llvm::none_of(Effects, [](const MedOp &Op) {
+            return isObservableEffect(Op.Opcode);
+          }))
         continue;
 
       // Recursive CFG construction ends a block at this synthetic COND_BR, so
@@ -239,7 +270,17 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
               ConstantAddressProvenance::CodeAddress);
         }
       } else if (!Terminal) {
-        EffectBlock.Succs = {SkipId};
+        if (AArch64) {
+          const auto Other =
+              llvm::find_if(GuardBlock.Succs,
+                            [&](int Successor) { return Successor != SkipId; });
+          // The prior simplifier can thread the unpatched continuation past
+          // empty blocks or merge it with the patched successor.
+          EffectBlock.Succs = {Other == GuardBlock.Succs.end() ? SkipId
+                                                               : *Other};
+        } else {
+          EffectBlock.Succs = {SkipId};
+        }
       } else if (Terminal->Opcode == NdOp::BRANCH) {
         if (Terminal->NumInputs < 1 || !Terminal->Inputs[0].isConst())
           llvm::report_fatal_error(
@@ -266,6 +307,8 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
     }
   }
 
+  if (AArch64 && AddedBlocks.empty())
+    return;
   if (PPC)
     llvm::erase_if(Func.JumpTables, [&](const JumpTable &JT) {
       const JumpTable *Proof = PPCTransfers.lookup(JT.InsnAddr);

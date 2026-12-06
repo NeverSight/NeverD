@@ -34,6 +34,7 @@ struct KernelRoutine {
 struct KernelSymbols {
   std::optional<va_t> Alternatives;
   std::optional<va_t> AlternativesEnd;
+  std::optional<va_t> VersionBanner;
   std::vector<KernelRoutine> Routines;
 
   /// The candidate text symbol containing an alternatives site or target.

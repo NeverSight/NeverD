@@ -16,6 +16,7 @@
 #include "JSONText.h"
 #include "SessionImpl.h"
 
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/MIPS/MIPS16EntryTransport.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -233,6 +234,21 @@ std::shared_ptr<const CallReferenceGraph> buildGraph(Session &S) {
         // A jump within a function stays in it; one to another function's
         // entry leaves it.
         Add(nodeAt(*G, Img, Flow.Target), Indirect ? IndirectEdge : JumpEdge);
+      }
+    }
+    if (const auto &Kernel = Img.AArch64LinuxKernel) {
+      const auto Transfers = Kernel->replacementTransfersAt(DI.Addr);
+      if (!Transfers.empty()) {
+        const auto Alts = aarch64LinuxAlternativesFrom(Img, DI.Addr);
+        if (aarch64LinuxAlternativeIsCurrent(Img, Alts.front()))
+          for (const auto &Transfer : Transfers) {
+            auto To = nodeAt(*G, Img, Transfer.Target);
+            if (!To && Transfer.IsCall)
+              To = Containing(Transfer.Target);
+            if (To)
+              Out.push_back({*To, Transfer.IsCall ? CallEdge : JumpEdge,
+                             Transfer.Instruction});
+          }
       }
     }
     for (const InstructionRef &Ref : Flow.Refs) {
