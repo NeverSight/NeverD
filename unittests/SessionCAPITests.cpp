@@ -3901,6 +3901,48 @@ TEST_F(SessionCAPITest, BoundedFastMissLeavesTheWholeImageReadAvailable) {
       Whole);
 }
 
+TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
+  // Without an image nothing is read ahead.
+  EXPECT_EQ(neverd_prepare_fast_view(Session), 0);
+  EXPECT_EQ(takeString(neverd_last_error(Session)), "no binary loaded");
+  const auto Input = write("fast-prepared.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const uint64_t Entry = 0x400000 + sizeof(llvm::object::ELF64LE::Ehdr) +
+                         sizeof(llvm::object::ELF64LE::Phdr);
+  ASSERT_EQ(neverd_prepare_fast_view(Session), 1)
+      << takeString(neverd_last_error(Session));
+  const auto *View = neverd::sdk::toSession(Session)->FastView.get();
+  ASSERT_TRUE(View);
+  EXPECT_TRUE(View->Complete);
+  const auto *Read = View->Output.Functions.data();
+  // The bounded page, which needs the whole read without it
+  // (BoundedFastMissLeavesTheWholeImageReadAvailable), is paged from what
+  // was read, as the whole read's page is.
+  const auto Page =
+      takeString(neverd_ir_view_json(Session, Entry, "fast-bounded", 0, 8));
+  auto Parsed = llvm::json::parse(Page);
+  ASSERT_TRUE(bool(Parsed));
+  EXPECT_EQ(Parsed->getAsObject()->getString("mapping_status"),
+            "instruction_anchors");
+  EXPECT_NE(Page.find("return 7;"), std::string::npos) << Page;
+  EXPECT_EQ(Page,
+            takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8)));
+  // Asked again, the view answers as it is, not read a second time.
+  ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
+  ASSERT_EQ(neverd::sdk::toSession(Session)->FastView.get(), View);
+  EXPECT_EQ(View->Output.Functions.data(), Read);
+  // A new name is read again, ahead of the page that shows it.
+  const std::string Name = takeString(neverd_func_name(Session, 0));
+  ASSERT_EQ(neverd_rename_func(Session, Name.c_str(), "renamed_entry"), 0);
+  ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
+  ASSERT_TRUE(neverd::sdk::toSession(Session)->FastView);
+  EXPECT_TRUE(neverd::sdk::toSession(Session)->FastView->Complete);
+  EXPECT_NE(
+      takeString(neverd_ir_view_json(Session, Entry, "fast-bounded", 0, 8))
+          .find("renamed_entry"),
+      std::string::npos);
+}
+
 TEST_F(SessionCAPITest, BoundedFastPagesRemainAvailableAfterCacheEviction) {
   constexpr size_t Capacity =
       neverd::fast::limits::kMaxIndependentViewFunctions;

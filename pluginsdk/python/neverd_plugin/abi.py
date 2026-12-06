@@ -2524,6 +2524,11 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_prepare_fast_view",
+    "int",
+    ["neverd_session_t"],
+)
+_declare(
     "neverd_decompile_functions",
     "const char *",
     [

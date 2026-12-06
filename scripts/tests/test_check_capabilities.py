@@ -3526,6 +3526,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "c": [
                     "neverd_fast_decompile",
                     "neverd_fast_decompile_function",
+                    "neverd_prepare_fast_view",
                 ],
                 "python": [],
                 "cli": [
