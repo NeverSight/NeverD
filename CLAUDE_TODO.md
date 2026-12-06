@@ -244,37 +244,41 @@ typed call argument printed.
     `forwarderEntryReads` in the LowIR solve (no Mach-O image with such a
     forwarder is in the corpus).
 - MSVC x86 C++ catch blocks lie in their parent's code and the runtime
-  enters them with the parent's EBP (`_CallSettingFrame`), but HighC prints
-  that EBP as an incoming register with no definition. Measured on the
-  corpus list's x86 MSVC outputs: 180 such placeholders inside catch blocks
-  and 48 in unwind actions printed alone (`lea ecx,[ebp-N]; jmp dtor`), of
-  about 1,600 x86 placeholders. Located cause, for `cxx_eh_probe` x86 o0
-  `sub_4011B0` (GS and no-GS builds alike): the catch roots reach MedSSA with
-  no exceptional predecessors, so `RegistrationRoots::isCxxHandler` is false
-  and they get neither the EBP seed (`EstablishedFramePointer`, which
-  `lowerX86RegistrationRoot` would lower to entry ESP - 4 and so name the
-  parent's slots) nor the ESP one (`CallbackStackPointer`). The CFG
-  builder's registration state facts do list dispatching blocks and C++
-  catch searches (18 and 85), but the states are incomplete ("C++ catch
-  continuation or restored stack is not proven", "registration state has
-  an unproven transition" and five more), so the function is rebuilt in the
-  analysis view, where `CFGBuilder::linkExceptionalSuccessors` clears every
-  exceptional edge of a registration frame and returns ("native
-  registration-frame proof deferred"): LowToMed receives no edge at all.
-  x86 SEH frames print through the display facts instead
-  (`prepareRegistrationDisplayFrame`, SEH only); C++ frames have no such
-  path. A way forward: let `isCxxHandler` take the FuncInfo's catch
-  handler addresses as runtime roots in the analysis view (the seeds then
-  name the parent's frame for HighC), and give the catch's own stack the
-  frame's post-prologue stack as SEH handlers get (`RestoredStacks`), or
-  leave it unknown rather than the entry stack pointer. The same
-  missing seed makes each catch block's own pushes print as stores to the
-  parent's slots (`stack_storage.var_m4 = 0xB` for an argument push): wrong
-  code. Separately, the GS build has no direct registration layout at all:
-  `directCxxCookiePublication` rejects the `push ecx` MSVC uses to reserve
-  the saved-ESP slot at [ebp-0x10] before `sub esp, N`. Fix in the
-  authoritative layers (edges and layout), not in HighC; an active x86 C++
-  EH change on the LLVM side shares the seeds.
+  enters them with the parent's EBP (`_CallSettingFrame`). The decompile
+  view rebuilds a frame whose native proof is incomplete in the analysis
+  view, where `CFGBuilder::linkExceptionalSuccessors` links no exceptional
+  edge of a registration frame, so the catch roots reached SSA as plain
+  roots: their EBP printed as an incoming register with no definition and
+  their argument pushes as stores to the parent's slots. A direct frame's
+  FuncInfo catch entries are runtime roots there now
+  (`RegistrationRoots::isCxxCatchEntry`): in the corpus list's nine
+  changed `cxx_eh_probe` x86 builds, placeholders 389 to 282 (incoming
+  registers 240 to 115; each catch's own stack pointer is an honest unknown
+  now). Left:
+  - Catch continuations are rooted in the analysis view now
+    (`closeAnalysisCxxContinuations`): catch returns printed as `return`
+    of an address 70 to 10 on the corpus list. Left:
+    - clang-cl's x86 C++ frames (the 10 left) are not direct MSVC frames;
+      their catches keep `return <address>;`.
+    - A catch's own stack pointer is unknown in this view, so a nested
+      catch's return restores the saved slot with an unknown value (one
+      placeholder per nested catch return, +13 on the list).
+    - Returning through the image's `__security_check_cookie` gives
+      `return sub_4015E1(...)` where `__report_gsfailure` has no name
+      (vs2019 static CRT): the check is not void because its failure jump
+      is not known not to return. 3 of these are new continuations; xcpt4
+      /O2 `sub_401530` had one before. The failure target of a checked
+      cookie check (`getCheckedX86CookieCheckSuccessPath`) is the
+      `report_gsfailure` the no-return names list.
+    - Untested guards: a return at a depth other than the catch's entry, a
+      `ret imm16`, a continuation at a catch handler or outside the
+      function's owned code, the parent writing the saved slot twice
+      (`SavesOnce`), a catch reaching the parent's code, two catches
+      reading one return differently, and the withdrawal of roots a later
+      round no longer reads.
+  - Unwind actions printed alone (`lea ecx,[ebp-N]; jmp dtor`, 48
+    placeholders) read the parent's frame through an EBP nothing sets.
+  - Untested guard: the no-predecessor check in `isCxxCatchEntry`.
 - Compile the rendered C. clang `-fsyntax-only` with `-Wuninitialized
   -Wsometimes-uninitialized` (Windows outputs against MinGW headers with
   `-fasm-blocks`, `__try`/`__except` approximated as `if`/`else if` and

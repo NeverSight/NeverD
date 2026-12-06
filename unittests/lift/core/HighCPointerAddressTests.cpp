@@ -39005,6 +39005,143 @@ TEST(HighCPointerAddresses, AHomeOnlyAFinallyClauseReadsStays) {
   EXPECT_NE(F.find("var_m18 = arg0;"), std::string::npos) << F;
 }
 
+TEST(HighCPointerAddresses, AnX86CatchBlockReadsItsParentsFrame) {
+  // MSVC's x86 /O0 `cxx_eh_probe` keeps its catch blocks in the function's
+  // own code; the runtime enters each with the function's EBP on a stack of
+  // its own.  The analysis view links no exceptional edge to them, so their
+  // EBP printed as an incoming register with no definition, and their
+  // argument pushes as stores to the function's slots
+  // (`stack_storage.var_m4 = 0xB;`).  Read from the FuncInfo, each catch
+  // entry reads the function's slots through EBP: the thrown pointer at
+  // [ebp-0x24], the try level at [ebp-4].  The /GS build reserves the saved
+  // stack pointer's slot with `push ecx` before its allocation, which its
+  // frame's layout proof takes as one.
+  for (const auto &[Probe, Catch] :
+       {std::pair{"msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
+                  "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe",
+                  "L_401248:"},
+        std::pair{"msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                  "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
+                  "L_401252:"}}) {
+    SCOPED_TRACE(Probe);
+    const std::string Unit = windowsEHCorpusUnit(Probe);
+    if (Unit.empty())
+      GTEST_SKIP() << "windows-eh corpus is not available";
+    const size_t Start = Unit.find("/* neverd.entry: 0x4011B0 */");
+    ASSERT_NE(Start, std::string::npos);
+    const std::string F =
+        Unit.substr(Start, Unit.find("/* neverd.entry:", Start + 1) - Start);
+    const size_t At = F.find(Catch);
+    ASSERT_NE(At, std::string::npos) << F;
+    const std::string Body = F.substr(At);
+    EXPECT_EQ(F.find("incoming register has no definition"), std::string::npos)
+        << F;
+    EXPECT_NE(Body.find("(uint32_t)(stack_storage.var_m28)"), std::string::npos)
+        << F;
+    EXPECT_NE(Body.find("*(uint8_t *)&stack_storage.var_m8 = 5;"),
+              std::string::npos)
+        << F;
+    EXPECT_EQ(Body.find("stack_storage.var_m4 = "), std::string::npos) << F;
+  }
+  // `sub_4013F0` of the /GS build holds a buffer, whose guard its prologue
+  // stores at [ebp-0x14] before saving registers; its EH guard is then the
+  // `push eax` of that value.  The frame's layout proof takes that order
+  // too, and its catch reads the buffer index and the thrown pointer from
+  // the function's slots.
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                          "cxx_eh_probe-msvc-x86-native-gs-o0.exe");
+  const size_t Start = Unit.find("/* neverd.entry: 0x4013F0 */");
+  ASSERT_NE(Start, std::string::npos);
+  const std::string F =
+      Unit.substr(Start, Unit.find("/* neverd.entry:", Start + 1) - Start);
+  const size_t At = F.find("L_40147B:");
+  ASSERT_NE(At, std::string::npos) << F;
+  EXPECT_EQ(F.find("incoming register has no definition"), std::string::npos)
+      << F;
+  EXPECT_NE(F.find("(uint32_t)(stack_storage.var_m68)", At), std::string::npos)
+      << F;
+  EXPECT_NE(F.find("stack_storage.var_m64 = ", At), std::string::npos) << F;
+}
+
+TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
+  // An x86 C++ catch returns the continuation the runtime resumes the
+  // function at (`mov eax, 0x4012BB; ret`), entered with the frame's EBP and
+  // the stack pointer the prologue saved at [ebp-0x10].  The analysis view
+  // rooted none: each catch printed `return 0x4012BB;` as if the function
+  // returned an address, and the code after the catch, which destroys the
+  // object at [ebp-0x14] and returns what the catch stored, was missing.
+  // Read from the catches' own code, each return resumes there, as does the
+  // inner catch's return into the outer catch (0x401292), whose own return
+  // then resumes the function.
+  const auto FunctionAt = [](const std::string &Unit, const char *Entry) {
+    const size_t Start = Unit.find(Entry);
+    return Start == std::string::npos
+               ? std::string()
+               : Unit.substr(Start,
+                             Unit.find("/* neverd.entry:", Start + 1) - Start);
+  };
+  // Whether \p Texts appear in \p F in that order.
+  const auto InOrder = [](const std::string &F,
+                          std::initializer_list<const char *> Texts) {
+    size_t At = 0;
+    for (const char *Text : Texts) {
+      At = F.find(Text, At);
+      if (At == std::string::npos)
+        return false;
+      At += std::char_traits<char>::length(Text);
+    }
+    return true;
+  };
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
+                          "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
+  if (Unit.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  const std::string F = FunctionAt(Unit, "/* neverd.entry: 0x4011B0 */");
+  ASSERT_FALSE(F.empty());
+  EXPECT_EQ(F.find("return 0x"), std::string::npos) << F;
+  EXPECT_EQ(F.find("incoming register has no definition"), std::string::npos)
+      << F;
+  // The outer catch: -200 at [ebp-0x28], the saved stack pointer put back,
+  // the object at [ebp-0x14] destroyed and the -200 returned.
+  EXPECT_TRUE(InOrder(F, {"stack_storage.var_m2C = 0xFFFFFF38;",
+                          "stack_storage.var_m14 = "
+                          "(uintptr_t)&stack_storage.var_m4C;",
+                          "sub_401020((uintptr_t)&stack_storage.var_m18);",
+                          "= stack_storage.var_m2C;"}))
+      << F;
+  // The inner catch's sum at [ebp-0x2C], returned through the outer catch.
+  EXPECT_TRUE(InOrder(F, {"L_40126F:", "stack_storage.var_m30 = ",
+                          "sub_401020((uintptr_t)&stack_storage.var_m18);",
+                          "= stack_storage.var_m30;"}))
+      << F;
+  // The catch-all's -300 at [ebp-0x30].
+  EXPECT_TRUE(InOrder(F, {"L_4012F3:", "stack_storage.var_m34 = 0xFFFFFED4;",
+                          "= stack_storage.var_m34;"}))
+      << F;
+  // The /GS build reserves the saved stack pointer's slot with `push ecx`
+  // before its prologue saves the stack pointer there.
+  const std::string Guarded =
+      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe"),
+                 "/* neverd.entry: 0x4011B0 */");
+  ASSERT_FALSE(Guarded.empty());
+  EXPECT_EQ(Guarded.find("return 0x"), std::string::npos) << Guarded;
+  // At /O2 the outer catch's return block is `mov eax, 0x401241; ret` alone,
+  // which a jump to it folded back into `return 0x401241;`.
+  const std::string Optimized =
+      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o2/abi-probe/"
+                                     "cxx_eh_probe-msvc-x86-native-gs-o2.exe"),
+                 "/* neverd.entry: 0x401190 */");
+  ASSERT_FALSE(Optimized.empty());
+  EXPECT_EQ(Optimized.find("return 0x"), std::string::npos) << Optimized;
+  EXPECT_TRUE(InOrder(Optimized,
+                      {"L_4011F3:", "_CxxThrowException(",
+                       "&stack_storage.var_m18", "return -200;", "L_401204:"}))
+      << Optimized;
+}
+
 TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {
   // clang-cl's AArch64 filter is `mov w0, wzr; b count`, which hands back
   // EXCEPTION_CONTINUE_SEARCH through a tail-called body that never writes

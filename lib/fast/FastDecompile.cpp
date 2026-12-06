@@ -67,6 +67,9 @@ namespace {
 struct Summary {
   /// The argument cells it reads as passed.
   ArgumentShape Arguments;
+  /// Of the integer positions Arguments counts, those whose cells it
+  /// reads: the others are counted because ones after them are read.
+  uint8_t IntegerReads = 0;
   /// Whether it saves the argument registers for a variable argument
   /// list, and then how many leading integer argument cells it takes by
   /// name.
@@ -887,6 +890,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   Out = Summary();
   Out.Read = true;
   Out.Arguments = Flow.parameters(Graph);
+  Out.IntegerReads = Flow.integerReads(Graph);
   // The convention with a register save area in the callee's frame.
   if (unsigned Named = 0;
       !Registers.CallerHomesArguments && savesArguments(Named)) {
@@ -1737,20 +1741,50 @@ void Worker::walk(std::string &Text) const {
 }
 
 /// Add the incoming cells read with settled call facts to the first pass.
-bool refineArguments(ArgumentShape &Told, const ArgumentShape &Reads) {
+bool refineArguments(const RegisterModel &Registers, ArgumentShape &Told,
+                     const ArgumentShape &Reads) {
   // A cell its callers leave out as padding stays left out only
   // while the text does not read it.
   const uint8_t Skipped =
       Told.Skipped &
       (Reads.Skipped | static_cast<uint8_t>(~((1u << Reads.Integers) - 1)));
-  if (Reads.Integers <= Told.Integers && Reads.Floats <= Told.Floats &&
-      (Told.ResultAddress || !Reads.ResultAddress) && Skipped == Told.Skipped)
+  // So does the floating cell of a position an integer argument takes.
+  const uint8_t FloatSkipped =
+      Told.FloatSkipped &
+      (Reads.FloatSkipped | static_cast<uint8_t>(~((1u << Reads.Floats) - 1)));
+  ArgumentShape Refined = Told;
+  Refined.Integers = std::max(Told.Integers, Reads.Integers);
+  Refined.Floats = std::max(Told.Floats, Reads.Floats);
+  Refined.ResultAddress |= Reads.ResultAddress;
+  Refined.Skipped = Skipped;
+  Refined.FloatSkipped = FloatSkipped;
+  sharedArgumentPositions(Registers, Refined);
+  if (Refined.Integers == Told.Integers && Refined.Floats == Told.Floats &&
+      Refined.ResultAddress == Told.ResultAddress &&
+      Refined.Skipped == Told.Skipped &&
+      Refined.FloatSkipped == Told.FloatSkipped)
     return false;
-  Told.Integers = std::max(Told.Integers, Reads.Integers);
-  Told.Floats = std::max(Told.Floats, Reads.Floats);
-  Told.ResultAddress |= Reads.ResultAddress;
-  Told.Skipped = Skipped;
+  Told = Refined;
   return true;
+}
+
+/// What a routine the Windows headers declare (WindowsKernelRoutines.inc)
+/// takes in registers, by its name: the prototype outranks what its body
+/// reads. The parameters past the registers go on the stack after the home
+/// area, where this route places none.
+std::optional<ArgumentShape> declaredArguments(const BinaryImage &Image,
+                                               const RegisterModel &Registers,
+                                               llvm::StringRef Name) {
+  if (Image.Format != BinaryFormat::COFF || Image.Arch != Arch::X64)
+    return std::nullopt;
+  const libc::WindowsKernelPrototype *Prototype =
+      libc::windowsKernelPrototype(std::string_view(Name.data(), Name.size()));
+  if (!Prototype)
+    return std::nullopt;
+  ArgumentShape Shape;
+  Shape.Integers = std::min<unsigned>(Prototype->ArgCount,
+                                      Registers.IntegerArguments.size());
+  return Shape;
 }
 
 /// What the C library catalog says a routine of this name takes.
@@ -2142,6 +2176,13 @@ llvm::Error run(const BinaryImage &Image,
   // floating one takes the catalog does not say either, so a routine with
   // one is passed what the call shows.
   const auto Catalog = [&](llvm::StringRef Name) {
+    if (const std::optional<ArgumentShape> Declared =
+            declaredArguments(Image, Registers, Name)) {
+      CalleeFacts Known;
+      Known.Arguments = *Declared;
+      Known.Declared = true;
+      return std::optional<CalleeFacts>(Known);
+    }
     std::optional<CalleeFacts> Known = catalogFacts(Name, Variant);
     if (Known && Registers.ArgumentsOnStack) {
       if (Known->Arguments.Floats != 0)
@@ -2592,6 +2633,38 @@ llvm::Error run(const BinaryImage &Image,
           SameName[I] = J->second;
       }
     }
+  // The stubs that stand for each function, found once, in the order the
+  // passes below that tell them what it takes go through them: those that
+  // only jump to it by its name, by entry, and the stubs of its own.
+  std::vector<size_t> NamedStubFrom(Count + 1, 0), OwnStubFrom(Count + 1, 0);
+  for (size_t T = 0; T < Count; ++T)
+    if (SameName[T] != NoFunction)
+      ++NamedStubFrom[SameName[T] + 1];
+  for (const auto &[Stub, Own] : StubsOfOwn)
+    ++OwnStubFrom[Own + 1];
+  for (size_t I = 0; I < Count; ++I) {
+    NamedStubFrom[I + 1] += NamedStubFrom[I];
+    OwnStubFrom[I + 1] += OwnStubFrom[I];
+  }
+  std::vector<size_t> NamedStubs(NamedStubFrom[Count]);
+  std::vector<va_t> OwnStubs(OwnStubFrom[Count]);
+  {
+    std::vector<size_t> Next(NamedStubFrom.begin(), NamedStubFrom.end() - 1);
+    for (size_t T = 0; T < Count; ++T)
+      if (SameName[T] != NoFunction)
+        NamedStubs[Next[SameName[T]]++] = T;
+    Next.assign(OwnStubFrom.begin(), OwnStubFrom.end() - 1);
+    for (const auto &[Stub, Own] : StubsOfOwn)
+      OwnStubs[Next[Own]++] = Stub;
+  }
+  const auto NamedStubsOf = [&](size_t I) {
+    return llvm::ArrayRef<size_t>(NamedStubs)
+        .slice(NamedStubFrom[I], NamedStubFrom[I + 1] - NamedStubFrom[I]);
+  };
+  const auto OwnStubsOf = [&](size_t I) {
+    return llvm::ArrayRef<va_t>(OwnStubs).slice(
+        OwnStubFrom[I], OwnStubFrom[I + 1] - OwnStubFrom[I]);
+  };
   // What a function passes on to a callee it reads as passed if the callee
   // does: to a fixed point.
   std::vector<ArgumentShape> Shape(Count);
@@ -2599,6 +2672,9 @@ llvm::Error run(const BinaryImage &Image,
   // list takes the cells it names; past them, what it is passed is what
   // each call sets, and no floating cell is passed on to it by position.
   std::vector<uint8_t> SavesAll(Count);
+  // A function a prototype declares takes what it declares, whatever its
+  // body reads or passes on.
+  std::vector<uint8_t> Declared(Count);
   for (size_t I = 0; I < Count; ++I) {
     SavesAll[I] = Summaries[I].Variadic;
     Shape[I] = Summaries[I].Arguments;
@@ -2606,7 +2682,72 @@ llvm::Error run(const BinaryImage &Image,
       Shape[I] = ArgumentShape{Summaries[I].Named, 0,
                                Summaries[I].Arguments.ResultAddress, 0,
                                Summaries[I].Arguments.Stack};
+    if (const auto Name = Names.Functions.find(Entries[I]);
+        Name != Names.Functions.end())
+      if (const std::optional<ArgumentShape> Prototype =
+              declaredArguments(Image, Registers, Name->second)) {
+        Shape[I] = *Prototype;
+        SavesAll[I] = 0;
+        Declared[I] = 1;
+      }
   }
+  // The integer positions counted only because ones after them are taken,
+  // whose cells the function neither reads nor passes on itself: a floating
+  // argument at such a position takes it.
+  std::vector<uint8_t> Implied(Count);
+  if (Registers.SharesArgumentPositions)
+    for (size_t I = 0; I < Count; ++I)
+      if (!SavesAll[I] && !Declared[I])
+        Implied[I] = static_cast<uint8_t>(
+            ((1u << std::min(Shape[I].Integers, 8u)) - 1) &
+            ~unsigned(Shape[I].Skipped) & ~unsigned(Summaries[I].IntegerReads));
+  // Where each argument position has one register, a function that takes
+  // an integer at a position takes no floating argument there.
+  const auto TakesIntegerAt = [&](size_t I, unsigned P) {
+    return Registers.SharesArgumentPositions && P < Shape[I].Integers &&
+           !((Shape[I].Skipped >> P) & 1) && !((Implied[I] >> P) & 1);
+  };
+  // Counting integer arguments up to one at position \p To - 1 counts the
+  // positions below it too: where the function takes the floating cell of
+  // such a position the integer cell there is not passed, and otherwise it
+  // is counted only.
+  const auto RaiseIntegers = [&](size_t I, unsigned To) {
+    ArgumentShape &Of = Shape[I];
+    if (Registers.SharesArgumentPositions)
+      for (unsigned K = Of.Integers; K + 1 < To && K < 8; ++K) {
+        if (K < Of.Floats && !((Of.FloatSkipped >> K) & 1))
+          Of.Skipped |= static_cast<uint8_t>(1u << K);
+        else
+          Implied[I] |= static_cast<uint8_t>(1u << K);
+      }
+    Of.Integers = To;
+  };
+  // The floating cell at position \p P is one the function takes, unless an
+  // integer it reads or passes on takes the position; one only counted
+  // there is not passed then. True where that changes what it takes.
+  const auto TakeFloat = [&](size_t I, unsigned P) {
+    if (TakesIntegerAt(I, P))
+      return false;
+    ArgumentShape &Of = Shape[I];
+    bool Grew = false;
+    if (Registers.SharesArgumentPositions && P < Of.Integers &&
+        !((Of.Skipped >> P) & 1)) {
+      Of.Skipped |= static_cast<uint8_t>(1u << P);
+      Implied[I] &= static_cast<uint8_t>(~(1u << P));
+      Grew = true;
+    }
+    if ((Of.FloatSkipped >> P) & 1) {
+      Of.FloatSkipped &= static_cast<uint8_t>(~(1u << P));
+      Grew = true;
+    }
+    if (Of.Floats < P + 1) {
+      Of.Floats = P + 1;
+      Grew = true;
+    }
+    return Grew;
+  };
+  for (ArgumentShape &Of : Shape)
+    sharedArgumentPositions(Registers, Of);
   // What each forward's callee takes, found once: the facts and the
   // definitions it is looked up in do not change below, only Shape does.
   // A callee is a definition whose Shape is read as it stands, or one whose
@@ -2628,6 +2769,49 @@ llvm::Error run(const BinaryImage &Image,
           Forwards.push_back({I, &F, Index->second, ArgumentShape{}});
       }
     }
+  const unsigned Integers = Registers.IntegerArguments.size();
+  const auto Takes = [&](ArgumentShape Of, unsigned Position) {
+    sharedArgumentPositions(Registers, Of);
+    return Position < Integers
+               ? Position < Of.Integers && !((Of.Skipped >> Position) & 1)
+               : Position - Integers < Of.Floats &&
+                     !((Of.FloatSkipped >> (Position - Integers)) & 1);
+  };
+  // What the callee of each later pass takes, found once as the forwards'
+  // are: whether it takes the position whatever its shape, or does as the
+  // shape of the function the pass reaches says.
+  struct ResolvedLater {
+    size_t Function;
+    const Summary::LaterPass *L;
+    size_t Callee;
+    bool Always;
+  };
+  std::vector<ResolvedLater> Laters;
+  for (size_t I = 0; I < Count; ++I) {
+    if (SavesAll[I] || Declared[I])
+      continue;
+    for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
+      ResolvedLater Resolved{I, &L, NoFunction, true};
+      const auto Index = DefinedLike.find(L.Target);
+      if (Index != DefinedLike.end() && Summaries[Index->second].Read) {
+        const size_t Callee = Index->second;
+        if (Summaries[Callee].ThunkSlot == InvalidVA) {
+          if (!SavesAll[Callee])
+            Resolved.Callee = Callee;
+        } else if (SameName[Callee] != NoFunction) {
+          if (!SavesAll[SameName[Callee]])
+            Resolved.Callee = Callee;
+        } else {
+          const CalleeFacts *Import =
+              Facts.find(Summaries[Callee].ThunkSlot, true);
+          Resolved.Always = !Import || !Import->ArgumentsKnown ||
+                            Import->Variadic ||
+                            Takes(Import->Arguments, L.Position);
+        }
+      }
+      Laters.push_back(Resolved);
+    }
+  }
   for (bool Changed = true; Changed;) {
     Changed = false;
     // The words on the stack are still there for a function another
@@ -2642,7 +2826,7 @@ llvm::Error run(const BinaryImage &Image,
             Changed = true;
           }
     for (size_t I = 0; I < Count; ++I)
-      if (SameName[I] != NoFunction) {
+      if (SameName[I] != NoFunction && !Declared[I]) {
         const ArgumentShape &Own = Shape[SameName[I]];
         if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
             Shape[I].ResultAddress < Own.ResultAddress ||
@@ -2651,6 +2835,7 @@ llvm::Error run(const BinaryImage &Image,
           // The stub only jumps there: what the definition leaves out it
           // leaves out.
           Shape[I].Skipped = Own.Skipped;
+          Shape[I].FloatSkipped = Own.FloatSkipped;
           Shape[I].Integers = std::max(Shape[I].Integers, Own.Integers);
           Shape[I].Floats = std::max(Shape[I].Floats, Own.Floats);
           Shape[I].ResultAddress |= Own.ResultAddress;
@@ -2659,10 +2844,13 @@ llvm::Error run(const BinaryImage &Image,
       }
     for (const ResolvedForward &Resolved : Forwards) {
       const size_t I = Resolved.Function;
+      if (Declared[I])
+        continue;
       const Summary::Forward &F = *Resolved.F;
-      const ArgumentShape Callee = Resolved.Definition == NoFunction
-                                       ? Resolved.Known
-                                       : Shape[Resolved.Definition];
+      ArgumentShape Callee = Resolved.Definition == NoFunction
+                                 ? Resolved.Known
+                                 : Shape[Resolved.Definition];
+      sharedArgumentPositions(Registers, Callee);
       if (F.ResultAddress && Callee.ResultAddress && !Shape[I].ResultAddress) {
         Shape[I].ResultAddress = true;
         Changed = true;
@@ -2677,19 +2865,18 @@ llvm::Error run(const BinaryImage &Image,
         if (!((F.Positions >> P) & 1) || ((Callee.Skipped >> P) & 1))
           continue;
         if (Shape[I].Integers < P + 1) {
-          Shape[I].Integers = P + 1;
+          RaiseIntegers(I, P + 1);
           Changed = true;
         }
+        Implied[I] &= static_cast<uint8_t>(~(1u << P));
         if ((Shape[I].Skipped >> P) & 1) {
           Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
           Changed = true;
         }
       }
       for (unsigned P = 0; P < Callee.Floats && P < 8; ++P)
-        if (((F.Positions >> (8 + P)) & 1) && Shape[I].Floats < P + 1) {
-          Shape[I].Floats = P + 1;
-          Changed = true;
-        }
+        if (((F.Positions >> (8 + P)) & 1) && !((Callee.FloatSkipped >> P) & 1))
+          Changed |= TakeFloat(I, P);
     }
     // What it passes a function whose facts came later, made from what it
     // was passed, it reads where that function takes the argument, as the
@@ -2697,60 +2884,46 @@ llvm::Error run(const BinaryImage &Image,
     // definition as that, one of an import as the import. One left out, a
     // stub of an import nothing is known of, or one that saves its
     // argument registers for a variable list may take any.
-    const unsigned Integers = Registers.IntegerArguments.size();
-    const auto Takes = [&](const ArgumentShape &Of, unsigned Position) {
-      return Position < Integers
-                 ? Position < Of.Integers && !((Of.Skipped >> Position) & 1)
-                 : Position - Integers < Of.Floats;
-    };
-    const auto LaterTakes = [&](va_t Target, unsigned Position) {
-      const auto Index = DefinedLike.find(Target);
-      if (Index == DefinedLike.end() || !Summaries[Index->second].Read)
-        return true;
-      const size_t Callee = Index->second;
-      if (Summaries[Callee].ThunkSlot == InvalidVA)
-        return SavesAll[Callee] || Takes(Shape[Callee], Position);
-      if (SameName[Callee] != NoFunction)
-        return SavesAll[SameName[Callee]] || Takes(Shape[Callee], Position);
-      const CalleeFacts *Import = Facts.find(Summaries[Callee].ThunkSlot, true);
-      return !Import || !Import->ArgumentsKnown || Import->Variadic ||
-             Takes(Import->Arguments, Position);
-    };
-    for (size_t I = 0; I < Count; ++I) {
-      if (SavesAll[I])
+    for (const ResolvedLater &Resolved : Laters) {
+      const size_t I = Resolved.Function;
+      const Summary::LaterPass &L = *Resolved.L;
+      if (Resolved.Callee == NoFunction
+              ? !Resolved.Always
+              : !Takes(Shape[Resolved.Callee], L.Position))
         continue;
-      for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
-        if (!LaterTakes(L.Target, L.Position))
+      ArgumentShape &Own = Shape[I];
+      for (unsigned P = 0; P < 8; ++P) {
+        if (!((L.From >> P) & 1))
           continue;
-        ArgumentShape &Own = Shape[I];
-        for (unsigned P = 0; P < 8; ++P) {
-          if (!((L.From >> P) & 1))
-            continue;
-          if (Own.Integers < P + 1) {
-            // Where the registers are not filled in order, those between
-            // are not passed.
-            if (Registers.TakesAnyArgumentRegister)
-              for (unsigned Q = Own.Integers; Q < P; ++Q)
-                if (!((L.From >> Q) & 1))
-                  Own.Skipped |= static_cast<uint8_t>(1u << Q);
-            Own.Integers = P + 1;
-            Changed = true;
-          }
-          if ((Own.Skipped >> P) & 1) {
-            Own.Skipped &= static_cast<uint8_t>(~(1u << P));
-            Changed = true;
-          }
+        if (Own.Integers < P + 1) {
+          // Where the registers are not filled in order, those between
+          // are not passed.
+          if (Registers.TakesAnyArgumentRegister)
+            for (unsigned Q = Own.Integers; Q < P; ++Q)
+              if (!((L.From >> Q) & 1))
+                Own.Skipped |= static_cast<uint8_t>(1u << Q);
+          RaiseIntegers(I, P + 1);
+          Changed = true;
         }
-        for (unsigned P = 0; P < 8; ++P)
-          if (((L.From >> (8 + P)) & 1) && Own.Floats < P + 1) {
-            Own.Floats = P + 1;
-            Changed = true;
-          }
-        if (((L.From >> 16) & 1) && !Own.ResultAddress) {
-          Own.ResultAddress = true;
+        Implied[I] &= static_cast<uint8_t>(~(1u << P));
+        if ((Own.Skipped >> P) & 1) {
+          Own.Skipped &= static_cast<uint8_t>(~(1u << P));
           Changed = true;
         }
       }
+      for (unsigned P = 0; P < 8; ++P)
+        if ((L.From >> (8 + P)) & 1)
+          Changed |= TakeFloat(I, P);
+      if (((L.From >> 16) & 1) && !Own.ResultAddress) {
+        Own.ResultAddress = true;
+        Changed = true;
+      }
+    }
+    // The positions the integer arguments now take have no floating one.
+    for (ArgumentShape &Of : Shape) {
+      const uint8_t Before = Of.FloatSkipped;
+      sharedArgumentPositions(Registers, Of);
+      Changed |= Of.FloatSkipped != Before;
     }
   }
   // What a function writes includes what its callees write; a callee that
@@ -2761,14 +2934,25 @@ llvm::Error run(const BinaryImage &Image,
                         Summaries[I].ThunkSlot == InvalidVA
                     ? Summaries[I].Writes
                     : ~uint64_t(0);
+  // The functions each one calls, found once; one that calls something
+  // not known may write anything.
+  std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;
+  for (size_t I = 0; I < Count; ++I) {
+    for (va_t Callee : Summaries[I].Callees) {
+      const auto Index = IndexOf.find(Callee);
+      if (Index == IndexOf.end())
+        Writes[I] = ~uint64_t(0);
+      else
+        CalleeOf.push_back(Index->second);
+    }
+    CalleeFrom[I + 1] = CalleeOf.size();
+  }
   for (bool Changed = true; Changed;) {
     Changed = false;
     for (size_t I = 0; I < Count; ++I) {
       uint64_t Mask = Writes[I];
-      for (va_t Callee : Summaries[I].Callees) {
-        const auto Index = IndexOf.find(Callee);
-        Mask |= Index == IndexOf.end() ? ~uint64_t(0) : Writes[Index->second];
-      }
+      for (size_t K = CalleeFrom[I]; K < CalleeFrom[I + 1]; ++K)
+        Mask |= Writes[CalleeOf[K]];
       if (Mask != Writes[I]) {
         Writes[I] = Mask;
         Changed = true;
@@ -2782,6 +2966,7 @@ llvm::Error run(const BinaryImage &Image,
         Known.Arguments = Shape[I];
         Known.ResultAddressKnown = true;
         Known.Variadic = SavesAll[I];
+        Known.Declared = Declared[I];
       } else if (SameName[I] != NoFunction) {
         Known.Arguments = Shape[I];
         Known.ResultAddressKnown = true;
@@ -2820,11 +3005,13 @@ llvm::Error run(const BinaryImage &Image,
           continue;
         const ArgumentShape &Takes = Callee->Arguments;
         const unsigned Integers = Registers.IntegerArguments.size();
-        const bool Taken = P.Stack ? P.Position < Takes.Stack
-                           : P.Position < Integers
-                               ? P.Position < Takes.Integers &&
-                                     !((Takes.Skipped >> P.Position) & 1)
-                               : P.Position - Integers < Takes.Floats;
+        const bool Taken =
+            P.Stack ? P.Position < Takes.Stack
+            : P.Position < Integers
+                ? P.Position < Takes.Integers &&
+                      !((Takes.Skipped >> P.Position) & 1)
+                : P.Position - Integers < Takes.Floats &&
+                      !((Takes.FloatSkipped >> (P.Position - Integers)) & 1);
         if (Taken)
           (P.FromSlot ? SlotRead : Read).insert(P.From);
       }
@@ -2947,7 +3134,7 @@ llvm::Error run(const BinaryImage &Image,
     // argument of two registers does: its callers are told so before they
     // are written.
     for (size_t I = 0; I < Count; ++I) {
-      if (!Pair[I] || SavesAll[I] || !Summaries[I].HighArguments)
+      if (!Pair[I] || SavesAll[I] || Declared[I] || !Summaries[I].HighArguments)
         continue;
       const unsigned Takes =
           16 -
@@ -2957,16 +3144,14 @@ llvm::Error run(const BinaryImage &Image,
         continue;
       Told.Integers = Takes;
       Facts.Functions[Entries[I]].Arguments = Told;
-      for (size_t T = 0; T < Count; ++T)
-        if (SameName[T] == I) {
-          Shape[T] = Told;
-          Facts.Functions[Entries[T]].Arguments = Told;
-          if (Summaries[T].ThunkSlot != InvalidVA)
-            Facts.Slots[Summaries[T].ThunkSlot].Arguments = Told;
-        }
-      for (const auto &[Stub, Own] : StubsOfOwn)
-        if (Own == I)
-          Facts.Functions[Stub].Arguments = Told;
+      for (size_t T : NamedStubsOf(I)) {
+        Shape[T] = Told;
+        Facts.Functions[Entries[T]].Arguments = Told;
+        if (Summaries[T].ThunkSlot != InvalidVA)
+          Facts.Slots[Summaries[T].ThunkSlot].Arguments = Told;
+      }
+      for (va_t Stub : OwnStubsOf(I))
+        Facts.Functions[Stub].Arguments = Told;
     }
   }
 
@@ -2997,17 +3182,41 @@ llvm::Error run(const BinaryImage &Image,
       if (At >= Entries.front() && At <= Entries.back() && IndexOf.count(At))
         Taken.insert(At);
     };
-    for (const Segment &Seg : Image.Segments) {
-      if (Seg.isExecutable())
-        continue;
-      for (size_t Off = 0; Off + Word <= Seg.Data.size(); Off += Word) {
-        uint64_t Bits = 0;
-        for (unsigned K = 0; K < Word; ++K)
-          Bits |= uint64_t(Seg.Data[Off + K])
-                  << (8 * (Little ? K : Word - 1 - K));
-        TakenAt(Bits);
+    // The words of the data, looked through in pieces on the workers: the
+    // set they go to is only asked what it holds.
+    struct DataPiece {
+      const Segment *Seg;
+      size_t Begin;
+      size_t End;
+    };
+    std::vector<DataPiece> Pieces;
+    for (const Segment &Seg : Image.Segments)
+      if (!Seg.isExecutable())
+        for (size_t Off = 0; Off + Word <= Seg.Data.size();
+             Off += fast::limits::kDataScanPieceBytes)
+          Pieces.push_back({&Seg, Off,
+                            std::min(Seg.Data.size(),
+                                     Off + fast::limits::kDataScanPieceBytes)});
+    std::vector<std::vector<va_t>> Held(Pieces.size());
+    parallelForEach(Pieces.size(), [&](auto Claim, size_t Total) {
+      for (size_t P = Claim(); P < Total; P = Claim()) {
+        const DataPiece &Piece = Pieces[P];
+        const std::vector<uint8_t> &Data = Piece.Seg->Data;
+        for (size_t Off = Piece.Begin;
+             Off < Piece.End && Off + Word <= Data.size(); Off += Word) {
+          uint64_t Bits = 0;
+          for (unsigned K = 0; K < Word; ++K)
+            Bits |= uint64_t(Data[Off + K])
+                    << (8 * (Little ? K : Word - 1 - K));
+          const va_t At = Bits & ~Registers.JumpClears;
+          if (At >= Entries.front() && At <= Entries.back() &&
+              IndexOf.count(At))
+            Held[P].push_back(At);
+        }
       }
-    }
+    });
+    for (const std::vector<va_t> &Found : Held)
+      Taken.insert(Found.begin(), Found.end());
     for (const RelocationEntry &Entry : Image.Relocations)
       for (const va_t At :
            {va_t(Entry.Addend), va_t(Entry.Addend) + Image.Base})
@@ -3172,7 +3381,7 @@ llvm::Error run(const BinaryImage &Image,
                   Read[I].push_back(Insn.Address);
               }
               Taken[I] = W.takes();
-              if (CalledFunctions && !Emit && !SavesAll[I] &&
+              if (CalledFunctions && !Emit && !SavesAll[I] && !Declared[I] &&
                   Summaries[I].Read && Summaries[I].ThunkSlot == InvalidVA &&
                   !CannotInferVoid(Entries[I], Summaries[I])) {
                 // Outside callers may decide whether this body returns void.
@@ -3180,11 +3389,12 @@ llvm::Error run(const BinaryImage &Image,
                 // both choices refine it identically before publishing.
                 W.analyzeReturns(Facts, true);
                 ArgumentShape WithValue = Shape[I], WithoutValue = Shape[I];
-                refineArguments(WithValue, Taken[I]);
-                refineArguments(WithoutValue, W.takes());
+                refineArguments(Registers, WithValue, Taken[I]);
+                refineArguments(Registers, WithoutValue, W.takes());
                 CallerDependent |=
                     WithValue.Integers != WithoutValue.Integers ||
                     WithValue.Floats != WithoutValue.Floats ||
+                    WithValue.FloatSkipped != WithoutValue.FloatSkipped ||
                     WithValue.Skipped != WithoutValue.Skipped ||
                     WithValue.ResultAddress != WithoutValue.ResultAddress;
                 W.analyzeReturns(Facts, false);
@@ -3216,25 +3426,23 @@ llvm::Error run(const BinaryImage &Image,
       }
     };
     for (size_t I : Todo) {
-      if (!Summaries[I].Read || SavesAll[I] ||
+      if (!Summaries[I].Read || SavesAll[I] || Declared[I] ||
           Summaries[I].ThunkSlot != InvalidVA)
         continue;
       const ArgumentShape &Reads = Taken[I];
       ArgumentShape &Told = Shape[I];
-      if (!refineArguments(Told, Reads))
+      if (!refineArguments(Registers, Told, Reads))
         continue;
       Tell(I);
       // A stub that only jumps to it takes what it takes.
-      for (size_t T = 0; T < Count; ++T)
-        if (SameName[T] == I) {
-          Shape[T] = Told;
-          Tell(T);
-        }
-      for (const auto &[Stub, Own] : StubsOfOwn)
-        if (Own == I) {
-          Facts.Functions[Stub].Arguments = Told;
-          Grown.push_back(Stub);
-        }
+      for (size_t T : NamedStubsOf(I)) {
+        Shape[T] = Told;
+        Tell(T);
+      }
+      for (va_t Stub : OwnStubsOf(I)) {
+        Facts.Functions[Stub].Arguments = Told;
+        Grown.push_back(Stub);
+      }
     }
     Todo.clear();
     TodoWeight.clear();

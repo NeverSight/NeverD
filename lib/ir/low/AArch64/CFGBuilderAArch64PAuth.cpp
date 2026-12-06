@@ -63,9 +63,6 @@ bool endsInPACM(const LowBlock &Block) {
 void CFGBuilder::resolveAArch64PAuthPrefixes(LowFunc &Func) {
   if (!CurrentImg || CurrentImg->Arch != Arch::AArch64)
     return;
-  // rebuildBlocks reconstructs the raw lifter's operations. Retire temporary
-  // ranges belonging to the previous normalized graph at that same boundary.
-  Func.FunctionTemporaries.clear();
   bool HasPrefix = false;
   for (const auto &Block : Func.Blocks)
     HasPrefix |= std::any_of(Block.Ops.begin(), Block.Ops.end(), isPACMMarker);

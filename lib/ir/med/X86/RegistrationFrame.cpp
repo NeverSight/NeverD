@@ -78,6 +78,20 @@ bool isRegistrationDisplayRuntimeReturn(const MedFunc &Func, va_t Address) {
                       });
 }
 
+const RegistrationCxxContinuation *registrationCatchReturn(const MedFunc &Func,
+                                                           const MedOp &Op) {
+  if (Op.Opcode != NdOp::RETURN || Op.OriginSeq < 0 ||
+      !Func.RegistrationStates || !Func.ExceptionMetadata ||
+      !Func.ExceptionMetadata->Registration || !Func.ExceptionMetadata->Cxx)
+    return nullptr;
+  const auto &States = *Func.RegistrationStates;
+  return States.CxxContinuationsComplete
+             ? States.cxxContinuation(Op.Addr, Op.OriginSeq)
+         : Func.AnalysisOnly
+             ? States.analysisCxxContinuation(Op.Addr, Op.OriginSeq)
+             : nullptr;
+}
+
 std::optional<int64_t> registrationRootEntryStackOffset(const MedOp &Op) {
   if (!hasValidRegistrationRootShape(Op))
     return std::nullopt;

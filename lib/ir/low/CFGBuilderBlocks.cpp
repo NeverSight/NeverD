@@ -259,6 +259,9 @@ void CFGBuilder::prepareRelativeRelocationRootSourceCache() {
 
 void CFGBuilder::rebuildBlocks(LowFunc &Func) {
   Func.Blocks.clear();
+  // Function temporaries belong to the normalized blocks, not to the decoded
+  // instruction map from which this graph is rebuilt.
+  Func.FunctionTemporaries.clear();
   Func.JumpTables.clear();
   Func.ValueDispatches.clear();
 

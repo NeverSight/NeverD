@@ -75,7 +75,7 @@ bool chargeFrameMetadata(const LowFunc &F, size_t &Remaining) {
 
 bool completeLowSEHFrameCFG(const LowFunc &F,
                             const std::map<int, size_t> &Positions,
-                            size_t &Remaining, bool SourceProjection) {
+                            size_t &Remaining, bool AllowResolvedDispatches) {
   std::map<va_t, va_t> Ranges;
   for (const auto &B : F.Blocks) {
     if (!consume(Remaining, B.Preds.size() + B.Succs.size() + B.Ops.size() +
@@ -120,7 +120,8 @@ bool completeLowSEHFrameCFG(const LowFunc &F,
         return false;
       const auto &Last = B.Ops.back();
       if (Last.Opcode == NdOp::INDIR_BR) {
-        if (!SourceProjection || Last.NumInputs != 1 || Last.Output.Size ||
+        if (!AllowResolvedDispatches || Last.NumInputs != 1 ||
+            Last.Output.Size ||
             !hasLowInstructionControlFlag(
                 Insn.ControlFlags, LowInstructionControlFlag::Indirect) ||
             F.UnsafeIndirectBranchAddresses.count(Last.Addr) ||

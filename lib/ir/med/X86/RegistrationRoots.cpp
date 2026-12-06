@@ -83,11 +83,17 @@ RegistrationRoots::RegistrationRoots(const LowFunc &Low, Arch Architecture,
           RestoredStacks.emplace(
               Root,
               std::make_pair(va_t(0), *State->Display->StackFromEntry + 4));
-  if (!(Direct || Realigned) || !HasCxxFrame || !State ||
-      !State->CxxContinuationsComplete ||
-      State->CxxContinuations.size() > limits::kMaxRegistrationEHRecords)
+  if (!(Direct || Realigned) || !HasCxxFrame || !State)
     return;
-  for (const auto &Resume : State->CxxContinuations) {
+  // The decompile view reads a direct frame's continuations from its catches'
+  // own code; they resume where the runtime puts them as proved ones do.
+  const auto *Resumes =
+      State->CxxContinuationsComplete ? &State->CxxContinuations
+      : Low.AnalysisOnly && Direct    ? &State->AnalysisCxxContinuations
+                                      : nullptr;
+  if (!Resumes || Resumes->size() > limits::kMaxRegistrationEHRecords)
+    return;
+  for (const auto &Resume : *Resumes) {
     const bool Valid =
         EH.ownsCode(Resume.TargetVA) &&
         (Resume.SavedCallbackVA ? EH.ownsCode(Resume.SavedCallbackVA) &&
@@ -184,10 +190,27 @@ std::optional<bool> RegistrationRoots::sehEntry(const MedBlock &Block) const {
 bool RegistrationRoots::isCxxHandler(const MedBlock &Block) const {
   return HasCxxFrame && Block.StartAddr != Low.Entry &&
          !Low.OrdinaryModuleAnalysisRoots.count(Block.StartAddr) &&
-         llvm::any_of(Block.ExceptionalPreds, [](const ExceptionalEdge &Edge) {
-           return Edge.Kind == ExceptionalEdgeKind::CxxCatch ||
-                  Edge.Kind == ExceptionalEdgeKind::CxxCleanup;
-         });
+         (llvm::any_of(Block.ExceptionalPreds,
+                       [](const ExceptionalEdge &Edge) {
+                         return Edge.Kind == ExceptionalEdgeKind::CxxCatch ||
+                                Edge.Kind == ExceptionalEdgeKind::CxxCleanup;
+                       }) ||
+          isCxxCatchEntry(Block));
+}
+
+bool RegistrationRoots::isCxxCatchEntry(const MedBlock &Block) const {
+  if (!Low.AnalysisOnly || !Direct || !Block.Preds.empty() ||
+      Low.Entry != Low.ExceptionMetadata->CodeRange.Begin)
+    return false;
+  const auto &EH = *Low.ExceptionMetadata;
+  if (!EH.ownsCode(Block.StartAddr) ||
+      EH.Cxx->TryBlocks.size() > limits::kMaxRegistrationEHRecords)
+    return false;
+  for (const auto &Try : EH.Cxx->TryBlocks)
+    for (const auto &Catch : Try.Handlers)
+      if (Catch.HandlerVA == Block.StartAddr)
+        return true;
+  return false;
 }
 
 std::optional<std::pair<va_t, int32_t>>

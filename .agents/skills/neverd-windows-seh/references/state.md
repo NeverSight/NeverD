@@ -53,8 +53,41 @@ ARM64 GS wrapper recovery follows the continuation of `BRK #0x800` and
 `ResumableDebugBreaksKeepAllGSWrapperPaths` covers both matching and
 conflicting handlers after the breakpoint.
 
+## CFG rebuild lifetime
+
+`CFGBuilder::rebuildBlocks` retires the previous graph's function-temporary
+ranges before reconstructing blocks from decoded instructions. Each
+normalization then declares only its current ranges. Keeping an old x87
+context range across jump-table recovery can alias newly decoded integer
+temporaries, causing the SEH establisher-frame proof to reject an ordinary
+integer operation as a non-context use of the handle. The shared rebuild
+boundary also owns this cleanup for AArch64 pointer-authentication prefixes.
+`RebuildingTheGraphRetiresTheOldX87Context` covers table recovery with an
+independently entered SEH handler; the frame proof still rejects non-context
+uses and handlers that use an unbound handle.
+
+## Closed-dispatch machine analysis
+
+`MedAnalysisOnly` and read-only native lifts (`EmitLiftedLLVM=false`, without
+source projection or patching) request `LowSEHFrameUse::AnalysisIdentity`.
+Read-only lifts keep their existing inventory and ABI preparation. The frame proof
+may follow one checked jump table whose complete target set matches the CFG;
+missing, duplicate, unsafe or inconsistent tables still refuse. The proof
+retains invocation identity and does not seed independent entries or adopt
+source-only unknown stack-pointer relationships. Native reconstruction keeps
+`InvocationIdentity`, and source display keeps `SourceProjection`.
+`RebuildingTheGraphRetiresTheOldX87Context` also exercises the machine MedIR
+pipeline; the switch mutations and independent-entry tests cover refusal.
+`SafetyCAPI.CheckedSEHSwitchUsesMachineAnalysisFrameProof` exercises the scan
+entry point without requesting native output.
+
 ## Open
 
+- The x64 kernel scan advances past the checked-switch/x87 frame, but a later
+  function still fails invocation identity when `sub rsp, rax` changes SP
+  through a protected scope after the prologue. The instruction lifts
+  completely; the relation between its dynamic allocation and the handler's
+  frame is not yet proved. Scanning retains `UNKNOWN` at this gate.
 - In the original vs2019 PE32 `xcpt4`, the `FWAIT` at `0x401679` can
   deliver a pending x87 exception before `main` resets its try level.
   The LowIR and MedIR display ranges keep that instruction under filter 1.

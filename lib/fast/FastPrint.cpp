@@ -2159,8 +2159,9 @@ void FunctionPrinter::arguments(const Statement &S) {
     LeftOut = false;
   }
   for (unsigned I = 0; I < Shape.Floats; ++I)
-    Argument(Operands[Registers.IntegerArguments.size() + I], UINT32_MAX,
-             /*FloatCell=*/true);
+    if (!((Shape.FloatSkipped >> I) & 1))
+      Argument(Operands[Registers.IntegerArguments.size() + I], UINT32_MAX,
+               /*FloatCell=*/true);
   // The words passed on the stack, the one at the stack pointer first.
   for (unsigned K = 0; K < S.StackArguments; ++K)
     Argument(Operands[Operands.size() - S.StackArguments + K]);
@@ -3910,6 +3911,11 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     // What its callers leave out is what the facts say: a cell it passes
     // on to a callee that reads it is not left out.
     Takes.Skipped = Known->Arguments.Skipped;
+    Takes.FloatSkipped = Known->Arguments.FloatSkipped;
+    sharedArgumentPositions(Registers, Takes);
+    // A prototype says all it takes, whatever else its body reads.
+    if (Known->Declared)
+      Takes = Known->Arguments;
   }
   // The address its result goes to comes first.
   if (Takes.ResultAddress)
@@ -3927,7 +3933,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (!((Takes.Skipped >> I) & 1))
         Parameter(Registers.IntegerArguments[I]);
     for (unsigned I = 0; I < Takes.Floats; ++I)
-      Parameter(Registers.FloatArguments[I]);
+      if (!((Takes.FloatSkipped >> I) & 1))
+        Parameter(Registers.FloatArguments[I]);
   }
   // The words it is passed on the stack, each named as the slot it is
   // read from: the first lies right above the address the call returns

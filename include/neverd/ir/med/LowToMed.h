@@ -22,6 +22,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/FormattedCall.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/ObjC/ObjCBlockCallHints.h"
 
@@ -116,8 +117,12 @@ public:
   /// Retain runtime SP values in source analysis when fixed entry-relative
   /// coordinates cannot be proved. Disabled for lifting and native rewriting.
   void setSEHSourceProjectionEnabled(bool Enabled) {
-    SEHSourceProjectionEnabled = Enabled;
+    SEHFrameUse = Enabled ? LowSEHFrameUse::SourceProjection
+                          : LowSEHFrameUse::InvocationIdentity;
   }
+  /// Machine analysis retains invocation identity while following checked
+  /// dispatch targets. Native reconstruction keeps InvocationIdentity.
+  void setSEHFrameUse(LowSEHFrameUse Use) { SEHFrameUse = Use; }
   /// Resolve unobserved integer return carriers before inferring source
   /// arguments.
   void setSourceReturnProjectionEnabled(bool Enabled) {
@@ -516,7 +521,7 @@ private:
   bool SourceCallRuntimeHintsEnabled = true;
   const std::map<SourceCallOccurrenceKey, SourceCallTypeHint>
       *SourceCallSiteHints = nullptr;
-  bool SEHSourceProjectionEnabled = false;
+  LowSEHFrameUse SEHFrameUse = LowSEHFrameUse::InvocationIdentity;
   bool SourceReturnProjectionEnabled = false;
   llvm::ArrayRef<MedReturnReg> MIPSRecordResult;
   const std::map<va_t, SourceFunctionTypeHint> *SourceEntryTypeHints = nullptr;

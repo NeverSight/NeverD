@@ -9,6 +9,7 @@
 #ifndef NEVERD_IR_MED_X86_SEHFRAME_H
 #define NEVERD_IR_MED_X86_SEHFRAME_H
 
+#include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/loader/ExceptionCommon.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -35,7 +36,8 @@ std::optional<uint64_t> proveSEHEstablisherFrame(
     llvm::StringRef LocalUnwindDigest = {}, bool CxxContinuation = false,
     std::vector<int> *ProtectedSources = nullptr,
     std::map<int, std::set<va_t>> *ProtectedCalls = nullptr,
-    bool SourceProjection = false, bool *UnresolvedEntries = nullptr);
+    LowSEHFrameUse Use = LowSEHFrameUse::InvocationIdentity,
+    bool *UnresolvedEntries = nullptr);
 } // namespace x86_seh
 } // namespace neverd
 

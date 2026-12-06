@@ -28,6 +28,7 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   Model.Convention = Image.abiFormat();
   const bool Wide = Image.Arch == Arch::X64;
   Model.CallerHomesArguments = Wide && Model.Convention == BinaryFormat::COFF;
+  Model.SharesArgumentPositions = Model.CallerHomesArguments;
   // The general registers lie eight bytes apart whatever their width, a
   // register of four bytes the first cell of its slot. The flags are one
   // byte each, in the eight bytes from CF on; everything else aligns to

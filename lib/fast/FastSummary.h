@@ -42,6 +42,11 @@ struct ArgumentShape {
   /// it is passed there, each as wide as an address, the first right above
   /// the address the call returns to.
   uint8_t Stack = 0;
+  /// The floating cells among the counted ones that are not passed, where
+  /// each argument position has one register, an integer or a floating
+  /// one (RegisterModel::SharesArgumentPositions): the floating cell of a
+  /// position an integer argument takes. Bit N is the cell at position N.
+  uint8_t FloatSkipped = 0;
 };
 
 struct CalleeFacts {
@@ -55,6 +60,10 @@ struct CalleeFacts {
   bool ResultAddressKnown = false;
   /// Further arguments may follow the ones counted.
   bool Variadic = false;
+  /// Arguments is what a prototype declares, which outranks what the body
+  /// reads: a context capture stores every register, and none of them as
+  /// an argument.
+  bool Declared = false;
   /// Where the convention passes arguments on the stack: Arguments.Stack
   /// counts its arguments, as a catalog does, and one of them may take
   /// more than a word, so a call passes at least that many words.

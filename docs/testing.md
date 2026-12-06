@@ -23391,6 +23391,23 @@ becomes the `__except` expression.
 `HighCPointerAddresses.AHomeOnlyAFinallyClauseReadsStays` prints xcpt4's
 AArch64 /O2 `sub_140001350` with `var_m18 = arg0;`, the home whose copy its
 outer `__finally` clause passes to longjmp.
+`HighCPointerAddresses.AnX86CatchBlockReadsItsParentsFrame` prints MSVC's
+x86 /O0 `cxx_eh_probe` `sub_4011B0`, whose catch blocks the decompile view
+reaches by no exceptional edge: the first catch reads the thrown pointer from
+`var_m28` and stores the try level to `var_m8`, no read of EBP is an incoming
+register with no definition, and no argument push of a catch is a store to
+`var_m4`; the /GS build, whose prologue reserves the saved stack pointer's slot
+with `push ecx`, prints its catches the same way, and so does its `sub_4013F0`,
+which stores a buffer's guard at [ebp-0x14] before its saves and pushes the
+same value as its EH guard after them.
+`HighCPointerAddresses.AnX86CatchResumesAtTheContinuationItReturns` prints the
+same `sub_4011B0` with no `return` of an address: its outer catch stores -200,
+puts back the saved stack pointer, destroys the object at `var_m18` and returns
+the -200; its inner catch's sum comes back through the outer catch; its
+catch-all's -300 is returned. The /GS build, whose prologue reserves the slot
+with `push ecx`, returns no address either, and the /GS /O2 build's outer catch,
+whose return block is `mov eax, 0x401241; ret` alone, destroys the object and
+returns -200.
 `HighCPointerAddresses.APlatformRegisterAddressesNoFrameSlot` reads
 `[x18 + 8]` in a function with a frame through `__getReg(18)`, with no
 `var_8`. `ARMSEHCallbackFrame.*` prints the handler

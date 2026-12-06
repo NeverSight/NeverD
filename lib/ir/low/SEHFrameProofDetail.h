@@ -11,7 +11,7 @@
 namespace neverd {
 bool completeLowSEHFrameCFG(const LowFunc &, const std::map<int, size_t> &,
                             size_t &WorkRemaining,
-                            bool SourceProjection = false);
+                            bool AllowResolvedDispatches = false);
 // The x87 context handle is the one function temporary a frame proof passes
 // over: only the X87Context intrinsics touch it, as their context operand, so
 // it never becomes an address, a stack or frame value, a branch target or a

@@ -17,6 +17,7 @@
 
 #include "FastEvaluate.h"
 #include "FastExplore.h"
+#include "FastFlow.h"
 #include "FastGraph.h"
 #include "FastImageBytes.h"
 #include "FastRegisters.h"
@@ -99,9 +100,11 @@ class BlockCheck {
 public:
   BlockCheck(const BinaryImage &Image, const RegisterModel &Registers,
              const ValueGraph &Values, const ExploredFunction &Function,
-             const FunctionGraph &Graph, const FunctionBody &Body)
+             const FunctionGraph &Graph, const FunctionBody &Body,
+             const FunctionFlow &Flow)
       : Image(Image), Registers(Registers), Values(Values), Function(Function),
-        Graph(Graph), Body(Body), Emulator(Image), Calculator(Image) {
+        Graph(Graph), Body(Body), Flow(Flow), Emulator(Image),
+        Calculator(Image) {
     Emulator.setStrictMode(true);
     Calculator.setStrictMode(true);
     for (const Segment &Seg : Image.Segments)
@@ -153,6 +156,9 @@ private:
   const ExploredFunction &Function;
   const FunctionGraph &Graph;
   const FunctionBody &Body;
+  /// Which registers a later block reads: the route keeps no value for
+  /// the others, as a flag the next instruction writes again.
+  const FunctionFlow &Flow;
   NdOpEmulator Emulator;
   NdOpEmulator Calculator;
   uint64_t Seed = 0;
@@ -574,9 +580,13 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
                 End);
       continue;
     }
-    if (Registers.cellBytes(Out.Cell) <= 8)
-      Compare(Out.V, Emulator.getRegister(Registers.cellOffset(Out.Cell)),
-              "a register where the block ends", End);
+    if (Registers.cellBytes(Out.Cell) > 8 || !Flow.liveOut(Id, Out.Cell))
+      continue;
+    const std::string What = "the register at offset " +
+                             std::to_string(Registers.cellOffset(Out.Cell)) +
+                             " where the block ends";
+    Compare(Out.V, Emulator.getRegister(Registers.cellOffset(Out.Cell)),
+            What.c_str(), End);
   }
   return Trouble;
 }
@@ -692,7 +702,9 @@ int run() {
       continue;
     }
     ++Evaluated;
-    BlockCheck Check(Image, Registers, Values, Function, Graph, Body);
+    FunctionFlow Flow(Registers, Values);
+    Flow.analyze(Graph, Body, nullptr);
+    BlockCheck Check(Image, Registers, Values, Function, Graph, Body, Flow);
     for (uint32_t Id : Graph.Order) {
       ++Total.Blocks;
       bool AnyChecked = false;

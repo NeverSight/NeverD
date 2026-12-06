@@ -975,6 +975,94 @@ TEST(SafetyCAPI, NullSessionReturnsAnOwnedErrorReport) {
   }
 }
 
+TEST(SafetyCAPI, CheckedSEHSwitchUsesMachineAnalysisFrameProof) {
+  using namespace neverd;
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = 0x140000000;
+  Img.Entry = Img.Base + 0x1000;
+  Img.LoadsAtLinkAddress = true;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Img.Entry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(0x59, 0xcc);
+  // sub rsp,40; and ecx,1; lea rax,[rip+table]; jmp [rax+rcx*8].
+  const uint8_t Dispatch[] = {0x48, 0x83, 0xec, 0x28, 0x83, 0xe1,
+                              1,    0x48, 0x8d, 0x05, 0xf2, 0,
+                              0,    0,    0xff, 0x24, 0xc8};
+  std::copy(std::begin(Dispatch), std::end(Dispatch), Text.Data.begin());
+  // Both cases write the same local before returning through the epilogue.
+  const uint8_t Case0[] = {0xc7, 0x44, 0x24, 0x20, 11, 0, 0, 0, 0xeb, 0x26};
+  const uint8_t Case1[] = {0xc7, 0x44, 0x24, 0x20, 22, 0, 0, 0, 0xeb, 0x16};
+  std::copy(std::begin(Case0), std::end(Case0), Text.Data.begin() + 0x20);
+  std::copy(std::begin(Case1), std::end(Case1), Text.Data.begin() + 0x30);
+  // The independently resumed handler reads that local on the protected frame.
+  const uint8_t Return[] = {0x8b, 0x44, 0x24, 0x20, 0x48,
+                            0x83, 0xc4, 0x28, 0xc3};
+  for (unsigned Offset : {0x40, 0x50})
+    std::copy(std::begin(Return), std::end(Return), Text.Data.begin() + Offset);
+  Text.Size = Text.FileSz = Text.Data.size();
+  Segment Table;
+  Table.Name = ".rdata";
+  Table.VA = Img.Entry + 0x100;
+  Table.Flags = SegmentFlags::Readable;
+  for (va_t Target : {Img.Entry + 0x20, Img.Entry + 0x30})
+    for (unsigned Byte = 0; Byte < 8; ++Byte)
+      Table.Data.push_back(static_cast<uint8_t>(Target >> (8 * Byte)));
+  Table.Size = Table.FileSz = Table.Data.size();
+  Img.Segments = {Text, Table};
+  for (const auto &Segment : Img.Segments) {
+    Section Sec;
+    Sec.Name = Segment.Name;
+    Sec.VA = Segment.VA;
+    Sec.Size = Sec.FileSz = Segment.Size;
+    Sec.Flags = Segment.Flags;
+    Img.Sections.push_back(Sec);
+  }
+  Img.Symbols.push_back(Symbol::makeFunc(Img.Entry, Text.Size));
+  ExceptionFunction EH;
+  EH.CodeRange = {Img.Entry, Img.Entry + Text.Size};
+  EH.Encoding = ExceptionEncoding::X64UnwindV1;
+  EH.UnwindVersion = 1;
+  EH.UnwindFlags = 1;
+  EH.PrologueSize = 4;
+  EH.Personality = ExceptionPersonality::CSpecificHandler;
+  UnwindOperation Alloc;
+  Alloc.Kind = UnwindOperationKind::AllocateSmall;
+  Alloc.CodeOffset = 4;
+  Alloc.StackOffset = 40;
+  EH.UnwindOperations.push_back(Alloc);
+  EH.SEH.emplace();
+  SEHScopeRecord Scope;
+  Scope.GuardedRange = {Img.Entry + 4, Img.Entry + 0xe};
+  Scope.Kind = SEHScopeKind::CatchAll;
+  Scope.HandlerVA = Img.Entry + 0x40;
+  EH.SEH->Scopes.push_back(Scope);
+  Img.ExceptionMetadata.Functions.push_back(EH);
+  Img.ExceptionMetadata.rebuildIndex();
+
+  neverd_session_t Sess = neverd_session_create();
+  ASSERT_NE(Sess, nullptr);
+  auto *Internal = sdk::toSession(Sess);
+  Internal->Img = std::move(Img);
+  Internal->Loaded = true;
+  const auto Json = takeOwned(scanSession(Sess, NEVERD_SCAN_BOTH));
+  neverd_session_destroy(Sess);
+  auto Parsed = llvm::json::parse(Json);
+  ASSERT_TRUE(bool(Parsed)) << Json;
+  const auto *Root = Parsed->getAsObject();
+  ASSERT_NE(Root, nullptr);
+  EXPECT_EQ(Root->getBoolean("ok"), true) << Json;
+  for (auto Name : {"audit", "hunt"}) {
+    const auto *Summary = scanAnalyzer(*Root, Name);
+    ASSERT_NE(Summary, nullptr);
+    EXPECT_NE(Summary->getString("state"), "unsupported") << Json;
+  }
+}
+
 TEST(SafetyCAPI, NativeExceptionsNeverCrossTheCABI) {
   neverd_session_t Sess = neverd_session_create();
   ASSERT_NE(Sess, nullptr);

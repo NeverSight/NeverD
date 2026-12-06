@@ -239,7 +239,7 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
       Positions.emplace(Low.Blocks[B].Id, B);
     }
     if (!completeLowSEHFrameCFG(Low, Positions, WorkRemaining,
-                                Use == LowSEHFrameUse::SourceProjection))
+                                Use != LowSEHFrameUse::InvocationIdentity))
       return Fail("incomplete decoded frame CFG");
     FrameCFG CFG;
     CFG.Preds.resize(N);

@@ -43,6 +43,8 @@ public:
   /// even when state propagation is incomplete. True denotes a callback's
   /// private stack; false denotes an except body resuming the parent frame.
   std::optional<bool> sehEntry(const MedBlock &Block) const;
+  /// A C++ catch or cleanup block the runtime enters with this frame: one an
+  /// exceptional edge reaches, or a catch entry (isCxxCatchEntry).
   bool isCxxHandler(const MedBlock &Block) const;
   std::optional<std::pair<va_t, int32_t>>
   restoredStack(const MedBlock &Block) const;
@@ -50,6 +52,13 @@ public:
                   std::optional<std::pair<va_t, int32_t>> RestoredSP) const;
 
 private:
+  /// In the analysis view, which defers the native frame proof and so links
+  /// no exceptional edge (CFGBuilder::linkExceptionalSuccessors), a block
+  /// nothing branches to that starts where the FuncInfo of a direct frame
+  /// puts a catch handler: the runtime enters it with the frame's EBP
+  /// (`_CallSettingFrame`) on a stack of its own, as an exact EH3/EH4 table
+  /// entry keeps its frame (sehEntry).
+  bool isCxxCatchEntry(const MedBlock &Block) const;
   void disconnectAdjacentSEHCalls(MedFunc &Func) const;
   void removeUnreachedBlocks(MedFunc &Func) const;
   const LowFunc &Low;

@@ -195,6 +195,45 @@ def check_portable_selectors(args, directory):
                 assert definitions(text) == {selected}, (basename, command, text)
 
 
+def check_exported_pe_selectors(args, directory):
+    for arch, machine in (('x64', 0x8664), ('arm64', 0xAA64)):
+        code, sizes = native_leaf_bodies(arch)
+        # Only the entry has unwind metadata. The second leaf is known by its
+        # export name, and need not be in the initial function inventory.
+        raw_image, root = image_pe(code, sizes[:1], machine)
+        image = bytearray(raw_image)
+        xdata_section = 0x98 + 0xF0 + 2 * 40
+        rva = struct.unpack_from('<I', image, xdata_section + 12)[0] + 0x40
+        offset = struct.unpack_from('<I', image, xdata_section + 20)[0] + 0x40
+        struct.pack_into('<I', image, xdata_section + 8, 0xC0)
+        directory_entry = 0x98 + 112
+        struct.pack_into('<II', image, directory_entry, rva, 0x80)
+        struct.pack_into('<IIHHIIIIIII', image, offset,
+                         0, 0, 0, 0, rva + 0x50, 1, 1, 1,
+                         rva + 0x28, rva + 0x2C, rva + 0x30)
+        struct.pack_into('<IIH', image, offset + 0x28, 0x1000 + STRIDE,
+                         rva + 0x60, 0)
+        image[offset + 0x50:offset + 0x59] = b'leaf.exe\0'
+        image[offset + 0x60:offset + 0x6E] = b'exported_leaf\0'
+        path = directory / f'exported-leaf-{arch}.exe'
+        path.write_bytes(image)
+        for fmt in ('decompile', 'ir'):
+            outputs = []
+            for selector in (hex(root + STRIDE), 'exported_leaf'):
+                output = directory / 'exported-leaf-output'
+                run([str(args.neverd), 'export', str(path), '--format=' + fmt,
+                     '--no-debug', '--func=' + selector, '-o', str(output)])
+                outputs.append(output.read_bytes())
+            assert outputs[0] and outputs[0] == outputs[1], (arch, fmt)
+            assert b'exported_leaf' in outputs[1], (arch, fmt)
+            output.unlink()
+            result = run([str(args.neverd), 'export', str(path),
+                          '--format=' + fmt, '--no-debug',
+                          '--func=missing_exported_leaf', '-o', str(output)],
+                         success=False)
+            assert 'function not found' in result.stderr and not output.exists()
+
+
 def definitions(source):
     return set(re.findall(r'^\S[^\n]*\b(sub_[0-9A-F]+)\([^\n]*\) \{',
                           source, re.MULTILINE))
@@ -338,6 +377,7 @@ def main():
         for kind, maker in (('exe', image_pe), ('elf', image_elf)):
             check(args, Path(name), kind, maker)
         check_portable_selectors(args, Path(name))
+        check_exported_pe_selectors(args, Path(name))
     if not args.compiler:
         print('SKIP: compiled C controls require --compiler')
 

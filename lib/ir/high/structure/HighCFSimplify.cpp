@@ -24,6 +24,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/support/Diagnostic.h"
 
@@ -422,7 +423,9 @@ void MedToHighConverter::inlineGotoReturns(HighFunc &Func, const MedFunc &Med) {
     if (MedBlock.Ops.size() < 2 || MedBlock.Ops.size() > 4)
       continue;
     auto &LastOp = MedBlock.Ops.back();
-    if (LastOp.Opcode != NdOp::RETURN)
+    // A C++ catch's return goes back to the runtime, which resumes the
+    // parent at the continuation it returns: no `return` of the function.
+    if (LastOp.Opcode != NdOp::RETURN || registrationCatchReturn(Med, LastOp))
       continue;
     // Only register bookkeeping (epilogue restores, stack adjustment) may
     // sit beside the return value: a goto replaced by `return v` must not

@@ -70,6 +70,7 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
     : Registers(Registers), Values(Graph), Cells(Registers.CellCount),
       ArgumentPosition(Registers.CellCount, 0),
       ResultPlace(Registers.CellCount, NoResult) {
+  TouchedBits.assign((Registers.CellCount + 63) / 64, 0);
   EntryFacts.resize(Registers.CellCount);
   Values.setAddressBytes(Registers.AddressBytes);
   Values.setLittleEndian(Registers.LittleEndian);
@@ -111,6 +112,7 @@ void BlockEvaluator::settle(uint32_t Cell) {
   if (!S.Touched) {
     S.Touched = true;
     Touched.push_back(Cell);
+    TouchedBits[Cell >> 6] |= uint64_t(1) << (Cell & 63);
   }
   if (const uint32_t Lost = lostTick(Cell); Lost > S.Stamp) {
     // A call wrote it since: a result where the convention returns one,
@@ -169,6 +171,7 @@ void BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
   if (!S.Touched) {
     S.Touched = true;
     Touched.push_back(Cell);
+    TouchedBits[Cell >> 6] |= uint64_t(1) << (Cell & 63);
   }
   S.V = V;
   S.Part = static_cast<uint8_t>(Part);
@@ -344,6 +347,7 @@ bool BlockEvaluator::write(const NdVar &Var, Value V) {
     if (!S.Touched) {
       S.Touched = true;
       Touched.push_back(Cell);
+      TouchedBits[Cell >> 6] |= uint64_t(1) << (Cell & 63);
     }
     if (lostTick(Cell) > S.Stamp)
       settle(Cell);
@@ -1687,7 +1691,12 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   // by it; a cell the call redefined is the call's.
   Out.FirstOut = static_cast<uint32_t>(Body->Outs.size());
   Out.FirstFact = static_cast<uint32_t>(Body->Facts.size());
-  llvm::sort(Touched);
+  // The cells it touched, in order.
+  Touched.clear();
+  for (size_t Word = 0; Word < TouchedBits.size(); ++Word)
+    for (uint64_t Bits = TouchedBits[Word]; Bits; Bits &= Bits - 1)
+      Touched.push_back(
+          static_cast<uint32_t>(Word * 64 + llvm::countr_zero(Bits)));
   // What the calls left, less what the block wrote after them.
   Out.Lost = 0;
   for (uint64_t Left = LostCells; Left; Left &= Left - 1) {
@@ -1761,6 +1770,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   for (uint32_t Cell : Touched)
     Cells[Cell] = CellState();
   Touched.clear();
+  std::fill(TouchedBits.begin(), TouchedBits.end(), 0);
   Out.Evaluated = true;
   // An edge from here that closes a loop is checked at once against what
   // a computed jump asked to have assumed where the loop starts: the rest
@@ -1926,6 +1936,7 @@ bool BlockEvaluator::evaluateOnce() {
       for (uint32_t Cell : Touched)
         Cells[Cell] = CellState();
       Touched.clear();
+      std::fill(TouchedBits.begin(), TouchedBits.end(), 0);
       return false;
     }
   // The assumptions made about edges that close loops. One that does not

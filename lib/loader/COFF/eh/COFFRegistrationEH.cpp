@@ -150,7 +150,10 @@ std::optional<size_t> directEH4Publication(const BinaryImage &Img,
 /// After the checked `push -1; push <handler>; mov eax, fs:[0]; push eax`
 /// preamble a /GS C++ frame allocates locals, saves registers, then pushes a
 /// stack guard (`mov eax, __security_cookie; xor eax, ebp; push eax`) before
-/// publishing its node with `lea eax, [ebp-0xC]; mov fs:[0], eax`.  The guard
+/// publishing its node with `lea eax, [ebp-0xC]; mov fs:[0], eax`.  A frame
+/// that holds a buffer guards it too: before the saves it stores that value
+/// in its allocation below the saved stack pointer's slot (`mov [ebp-0x14],
+/// eax`), and its EH guard is then `push eax` of the same value.  The guard
 /// is an ordinary pushed word the state solver replays; it is no part of the
 /// registration chain and does not move the three-word node, so the frame's
 /// coordinates stay those of an unguarded fixed C++ frame (HasSecurityCookies
@@ -172,23 +175,48 @@ std::optional<size_t> directCxxCookiePublication(const BinaryImage &Img,
     return std::nullopt;
   // Optional allocation must move ESP below the three-word node. A negative
   // immediate could instead make a later register/guard push overwrite it.
+  // MSVC reserves the word below the node, the saved stack pointer's slot at
+  // [ebp-0x10], with `push ecx` before any `sub`: a push of a value no part of
+  // the chain reads, which moves ESP down as the `sub` does.
   int64_t Allocation = 0;
+  if (Cursor < Size && P[Cursor] == 0x51) {
+    Allocation = 4;
+    ++Cursor;
+  }
   if (Cursor + 3 <= Size && P[Cursor] == 0x83 && P[Cursor + 1] == 0xec) {
-    Allocation = int8_t(P[Cursor + 2]);
+    Allocation += int8_t(P[Cursor + 2]);
     Cursor += 3;
   } else if (Cursor + 6 <= Size && P[Cursor] == 0x81 && P[Cursor + 1] == 0xec) {
-    Allocation = readLE<int32_t>(P + Cursor + 2);
+    Allocation += readLE<int32_t>(P + Cursor + 2);
     Cursor += 6;
   } else if (Cursor + 10 <= Size && P[Cursor] == 0xb8) {
     const auto Probe = getCheckedX86AllocatingStackProbeCall(
         Img, Site.Range.Begin + Cursor + 5);
     if (!Probe || Probe->Helper.overlaps(Site.Range))
       return std::nullopt;
-    Allocation = Probe->AllocationBytes;
+    Allocation += Probe->AllocationBytes;
     Cursor += 10;
   }
   if (Allocation < 0 || Allocation > limits::kMaxSourceCallBorrowedBytes)
     return std::nullopt;
+  // mov eax, [__security_cookie]; xor eax, ebp.
+  const auto GuardValue = [&](size_t At) {
+    return At + 7 <= Size && P[At] == 0xa1 &&
+           readLE<uint32_t>(P + At + 1) == Cookie &&
+           ((P[At + 5] == 0x31 && P[At + 6] == 0xe8) ||
+            (P[At + 5] == 0x33 && P[At + 6] == 0xc5));
+  };
+  // A buffer's guard, `mov [ebp+disp8], eax`, below the saved stack
+  // pointer's slot and inside the allocation.
+  std::optional<size_t> CookieRead;
+  if (GuardValue(Cursor) && Cursor + 10 <= Size && P[Cursor + 7] == 0x89 &&
+      P[Cursor + 8] == 0x45) {
+    const int64_t Slot = int8_t(P[Cursor + 9]);
+    if (Slot >= -0x10 || Slot % 4 != 0 || Slot < -(12 + Allocation))
+      return std::nullopt;
+    CookieRead = Cursor;
+    Cursor += 10;
+  }
   // Callee-saved pushes (EBX/ESI/EDI).
   unsigned Saved = 0;
   while (Cursor < Size &&
@@ -199,14 +227,18 @@ std::optional<size_t> directCxxCookiePublication(const BinaryImage &Img,
     Saved |= Bit;
     ++Cursor;
   }
-  // mov eax, [__security_cookie]; xor eax, ebp; push eax.
-  if (Cursor + 8 > Size || P[Cursor] != 0xa1 ||
-      readLE<uint32_t>(P + Cursor + 1) != Cookie ||
-      !((P[Cursor + 5] == 0x31 && P[Cursor + 6] == 0xe8) ||
-        (P[Cursor + 5] == 0x33 && P[Cursor + 6] == 0xc5)) ||
-      P[Cursor + 7] != 0x50)
-    return std::nullopt;
-  Cursor += 8;
+  if (CookieRead) {
+    // push eax: the EH guard, the value the buffer's guard holds.
+    if (Cursor >= Size || P[Cursor] != 0x50)
+      return std::nullopt;
+    ++Cursor;
+  } else {
+    // mov eax, [__security_cookie]; xor eax, ebp; push eax.
+    if (!GuardValue(Cursor) || Cursor + 8 > Size || P[Cursor + 7] != 0x50)
+      return std::nullopt;
+    CookieRead = Cursor;
+    Cursor += 8;
+  }
   // lea eax, [ebp-0xC]  (the C++ node base).
   if (Cursor + 3 > Size || P[Cursor] != 0x8d || P[Cursor + 1] != 0x45 ||
       P[Cursor + 2] != 0xf4)
@@ -222,9 +254,9 @@ std::optional<size_t> directCxxCookiePublication(const BinaryImage &Img,
   // supply a stable physical frame description.
   if (!readImmutablePE32CodeBytes(
           Img, Site.Range.Begin, Cursor + *Store,
-          {Site.Range.Begin + 6, Site.Range.Begin + Cursor - 10}))
+          {Site.Range.Begin + 6, Site.Range.Begin + *CookieRead + 1}))
     return std::nullopt;
-  CookieOperand = Site.Range.Begin + Cursor - 10;
+  CookieOperand = Site.Range.Begin + *CookieRead + 1;
   return Cursor;
 }
 

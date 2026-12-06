@@ -1563,6 +1563,11 @@ private:
   /// replay their runtime state/stack transfers on the expanded graph.
   void closeRegistrationCxxContinuations(const BinaryImage &Img, Decoder &Dec,
                                          LowFunc &Func);
+  /// In the analysis view, which defers a direct MSVC C++ frame's native
+  /// proofs, root the continuations its catches return in EAX and record the
+  /// stack the runtime resumes each on (AnalysisCxxContinuations).
+  void closeAnalysisCxxContinuations(const BinaryImage &Img, Decoder &Dec,
+                                     LowFunc &Func);
   void prepareRelativeRelocationRootSourceCache();
   void extractJumpTables(LowFunc &Func);
   std::vector<va_t> resolveJumpTable(const BinaryImage &Img,

@@ -175,6 +175,7 @@ TEST(RegistrationDispatchBinding,
 
 enum class RealignedCase {
   Closed,
+  EntryBelowStack,
   ArgumentRead,
   AlignedTopCrossing,
   CallerPCStore,
@@ -210,6 +211,20 @@ RealignedCatch realignedCatch(RealignedCase Case) {
   const auto FP = NdVar::reg(x86reg::RBP, 4);
   const auto Local = NdVar::reg(x86reg::RSI, 4);
   const auto Tmp = NdVar::reg(x86reg::RDX, 4);
+
+  if (Case == RealignedCase::EntryBelowStack) {
+    // After `push ebx` ESP is at entry -4: entry -8 is not allocated until
+    // `push edi`, so this store is no closed frame access.
+    auto &Entry = F.Blocks[0];
+    const auto Pushed = llvm::find_if(
+        Entry.Ops, [](const LowOp &Op) { return Op.Addr == 0x1004; });
+    EXPECT_NE(Pushed, Entry.Ops.end());
+    LowBlock Early;
+    emitOp(Early, 0x1003, NdOp::INT_ADD, Tmp,
+           {FP, NdVar::cst(uint32_t(-8), 4)});
+    emitOp(Early, 0x1003, NdOp::STORE, {}, {Tmp, NdVar::cst(0, 4)});
+    Entry.Ops.insert(Pushed, Early.Ops.begin(), Early.Ops.end());
+  }
 
   LowBlock Throw;
   Throw.Id = 4;
@@ -263,10 +278,11 @@ TEST(RegistrationDispatchBinding,
      RealignedCatchInheritsOnlyClosedFrameAccesses) {
   const auto Callees = throwContracts();
   for (auto Case :
-       {RealignedCase::Closed, RealignedCase::ArgumentRead,
-        RealignedCase::AlignedTopCrossing, RealignedCase::CallerPCStore,
-        RealignedCase::WideRead, RealignedCase::IATStore,
-        RealignedCase::CatchFault, RealignedCase::Reordered}) {
+       {RealignedCase::Closed, RealignedCase::EntryBelowStack,
+        RealignedCase::ArgumentRead, RealignedCase::AlignedTopCrossing,
+        RealignedCase::CallerPCStore, RealignedCase::WideRead,
+        RealignedCase::IATStore, RealignedCase::CatchFault,
+        RealignedCase::Reordered}) {
     SCOPED_TRACE(unsigned(Case));
     const auto Fixture = realignedCatch(Case);
     const auto States = solve(Fixture.Function, Callees, closedDispatch());
@@ -281,7 +297,9 @@ TEST(RegistrationDispatchBinding,
     EXPECT_EQ(hasCall(States, Fixture.CatchThrow), Closed);
     // Only an IAT store, or a coordinate the frame cannot place, also takes
     // the parent's own ordinary binding.
-    if (Case == RealignedCase::Closed || Case == RealignedCase::ArgumentRead ||
+    if (Case == RealignedCase::Closed ||
+        Case == RealignedCase::EntryBelowStack ||
+        Case == RealignedCase::ArgumentRead ||
         Case == RealignedCase::WideRead || Case == RealignedCase::CatchFault)
       EXPECT_TRUE(hasCall(States, Fixture.ParentThrow));
     if (Case == RealignedCase::IATStore)

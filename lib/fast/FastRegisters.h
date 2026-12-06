@@ -215,6 +215,12 @@ struct RegisterModel {
   /// registers, and a function with a variable argument list puts them
   /// there: such a function has no save area in a frame of its own.
   bool CallerHomesArguments = false;
+  /// Each argument position has one register for an argument, its integer
+  /// cell or its floating one, as Win64 gives the first four: a function
+  /// that takes an integer at a position takes no floating argument there,
+  /// and one that takes a floating argument at a position does not take
+  /// the integer cell there (sharedArgumentPositions).
+  bool SharesArgumentPositions = false;
   /// An argument of two registers starts at an even one, so that the odd
   /// one before it stays unset, and such arguments are common, as the
   /// 64-bit ones of a machine with registers of four bytes are. A call
