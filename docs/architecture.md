@@ -23025,7 +23025,10 @@ the frame the function's slots hang from (entry ESP - 4,
 function's. `cxx_eh_probe`'s catch blocks read the thrown pointer and the try
 level that way; before, each read of EBP printed as an incoming register with
 no definition, and each argument push as a store to one of the function's
-slots.
+slots. A /GS frame proves its layout when its prologue reserves the saved stack
+pointer's slot at [ebp-0x10] with `push ecx` before its allocation, as MSVC's
+/O0 frames do (`directCxxCookiePublication`): the push moves ESP below the
+node as the `sub` does, and nothing of the chain reads the word it writes.
 
 Within this display-frame pass, a finally body with one block uses its extent
 directly; multiple block extents form a sorted, merged union for call-target

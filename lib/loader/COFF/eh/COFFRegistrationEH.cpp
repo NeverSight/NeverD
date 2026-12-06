@@ -172,19 +172,26 @@ std::optional<size_t> directCxxCookiePublication(const BinaryImage &Img,
     return std::nullopt;
   // Optional allocation must move ESP below the three-word node. A negative
   // immediate could instead make a later register/guard push overwrite it.
+  // MSVC reserves the word below the node, the saved stack pointer's slot at
+  // [ebp-0x10], with `push ecx` before any `sub`: a push of a value no part of
+  // the chain reads, which moves ESP down as the `sub` does.
   int64_t Allocation = 0;
+  if (Cursor < Size && P[Cursor] == 0x51) {
+    Allocation = 4;
+    ++Cursor;
+  }
   if (Cursor + 3 <= Size && P[Cursor] == 0x83 && P[Cursor + 1] == 0xec) {
-    Allocation = int8_t(P[Cursor + 2]);
+    Allocation += int8_t(P[Cursor + 2]);
     Cursor += 3;
   } else if (Cursor + 6 <= Size && P[Cursor] == 0x81 && P[Cursor + 1] == 0xec) {
-    Allocation = readLE<int32_t>(P + Cursor + 2);
+    Allocation += readLE<int32_t>(P + Cursor + 2);
     Cursor += 6;
   } else if (Cursor + 10 <= Size && P[Cursor] == 0xb8) {
     const auto Probe = getCheckedX86AllocatingStackProbeCall(
         Img, Site.Range.Begin + Cursor + 5);
     if (!Probe || Probe->Helper.overlaps(Site.Range))
       return std::nullopt;
-    Allocation = Probe->AllocationBytes;
+    Allocation += Probe->AllocationBytes;
     Cursor += 10;
   }
   if (Allocation < 0 || Allocation > limits::kMaxSourceCallBorrowedBytes)

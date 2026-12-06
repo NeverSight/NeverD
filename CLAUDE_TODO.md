@@ -255,11 +255,6 @@ typed call argument printed.
   changed `cxx_eh_probe` x86 builds, placeholders 389 to 282 (incoming
   registers 240 to 115; each catch's own stack pointer is an honest unknown
   now). Left:
-  - The /GS build has no direct layout: `directCxxCookiePublication`
-    rejects the `push ecx` MSVC uses to reserve the saved-ESP slot at
-    [ebp-0x10] before `sub esp, N`, so its catch blocks keep the
-    placeholders. Accepting it changes which frames are direct for the
-    native route too; check the LLVM route's registration proofs with it.
   - The code a catch resumes at (its continuation, which the native route
     roots through `CxxContinuations`) is not printed in the analysis view,
     and a catch's own stack pointer is unknown there (SEH handlers print

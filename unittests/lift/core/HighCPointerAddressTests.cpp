@@ -39013,27 +39013,36 @@ TEST(HighCPointerAddresses, AnX86CatchBlockReadsItsParentsFrame) {
   // argument pushes as stores to the function's slots
   // (`stack_storage.var_m4 = 0xB;`).  Read from the FuncInfo, each catch
   // entry reads the function's slots through EBP: the thrown pointer at
-  // [ebp-0x24], the try level at [ebp-4].
-  const std::string Unit =
-      windowsEHCorpusUnit("msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
-                          "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
-  if (Unit.empty())
-    GTEST_SKIP() << "windows-eh corpus is not available";
-  const size_t Start = Unit.find("/* neverd.entry: 0x4011B0 */");
-  ASSERT_NE(Start, std::string::npos);
-  const std::string F =
-      Unit.substr(Start, Unit.find("/* neverd.entry:", Start + 1) - Start);
-  const size_t Catch = F.find("L_401248:");
-  ASSERT_NE(Catch, std::string::npos) << F;
-  const std::string Body = F.substr(Catch);
-  EXPECT_EQ(F.find("incoming register has no definition"), std::string::npos)
-      << F;
-  EXPECT_NE(Body.find("(uint32_t)(stack_storage.var_m28)"), std::string::npos)
-      << F;
-  EXPECT_NE(Body.find("*(uint8_t *)&stack_storage.var_m8 = 5;"),
-            std::string::npos)
-      << F;
-  EXPECT_EQ(Body.find("stack_storage.var_m4 = "), std::string::npos) << F;
+  // [ebp-0x24], the try level at [ebp-4].  The /GS build reserves the saved
+  // stack pointer's slot with `push ecx` before its allocation, which its
+  // frame's layout proof takes as one.
+  for (const auto &[Probe, Catch] :
+       {std::pair{"msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
+                  "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe",
+                  "L_401248:"},
+        std::pair{"msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                  "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
+                  "L_401252:"}}) {
+    SCOPED_TRACE(Probe);
+    const std::string Unit = windowsEHCorpusUnit(Probe);
+    if (Unit.empty())
+      GTEST_SKIP() << "windows-eh corpus is not available";
+    const size_t Start = Unit.find("/* neverd.entry: 0x4011B0 */");
+    ASSERT_NE(Start, std::string::npos);
+    const std::string F =
+        Unit.substr(Start, Unit.find("/* neverd.entry:", Start + 1) - Start);
+    const size_t At = F.find(Catch);
+    ASSERT_NE(At, std::string::npos) << F;
+    const std::string Body = F.substr(At);
+    EXPECT_EQ(F.find("incoming register has no definition"), std::string::npos)
+        << F;
+    EXPECT_NE(Body.find("(uint32_t)(stack_storage.var_m28)"), std::string::npos)
+        << F;
+    EXPECT_NE(Body.find("*(uint8_t *)&stack_storage.var_m8 = 5;"),
+              std::string::npos)
+        << F;
+    EXPECT_EQ(Body.find("stack_storage.var_m4 = "), std::string::npos) << F;
+  }
 }
 
 TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {
