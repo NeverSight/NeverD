@@ -539,6 +539,9 @@ private:
   uint32_t Current = NoBlock;
   std::vector<CellState> Cells;
   std::vector<uint32_t> Touched;
+  /// The cells of Touched, a bit each: the block's end reads them in order
+  /// from these rather than sorting the list.
+  std::vector<uint64_t> TouchedBits;
   /// When a call last wrote \p Cell, in the block's count of writes and
   /// calls, or zero; and that call.
   uint32_t lostTick(uint32_t Cell) const {
