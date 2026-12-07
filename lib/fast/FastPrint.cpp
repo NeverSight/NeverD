@@ -2106,9 +2106,8 @@ void FunctionPrinter::callee(const Statement &S) {
     Out->push_back(')');
     return;
   }
-  if (const auto Known = Names.Functions.find(S.Target);
-      Known != Names.Functions.end()) {
-    Out->append(Known->second);
+  if (const std::string *Known = Names.functionAt(S.Target)) {
+    Out->append(*Known);
     return;
   }
   Out->append("sub_");

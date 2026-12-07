@@ -309,6 +309,49 @@ TEST(FastDecompile, LeavesOutACallOfAnAddressHashMapsKeepForThemselves) {
       << Out;
 }
 
+// The other ways code names those addresses: a register that holds one is
+// called as the value it is, and a call through a slot at one, or a jump
+// to one, leaves the function out as a call of one does.
+TEST(FastDecompile, ReadsOtherTransfersToAddressesHashMapsKeepForThemselves) {
+  constexpr va_t Text = 0x401000;
+  constexpr uint8_t Code[] = {
+      0x48, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, // 0x401000 mov rax, -1
+      0xff, 0xd0,                               // 0x401007 call rax
+      0xc3,                                     // 0x401009 ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       // 0x40100a
+      0xff, 0x14, 0x25, 0xff, 0xff, 0xff, 0xff, // 0x401010 call [-1]
+      0xc3,                                     // 0x401017 ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // 0x401018
+      0xe9, 0xda, 0xef, 0xbf, 0xff,                   // 0x401020 jmp -1
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "through_register"},
+              {0x401010, "through_slot"},
+              {0x401020, "jumps"}});
+  const std::string Register = fasttest::functionText(Out, "through_register");
+  EXPECT_NE(Register.find("(*"), std::string::npos) << Out;
+  EXPECT_EQ(Register.find("sub_FFFFFFFFFFFFFFFF"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("through_slot at 0x401010 is left out: the transfer at "
+                     "0x401010 names 0xFFFFFFFFFFFFFFFF, which is not an "
+                     "address of the image"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("jumps at 0x401020 is left out: the transfer at 0x401020 "
+                     "names 0xFFFFFFFFFFFFFFFF, which is not an address of the "
+                     "image"),
+            std::string::npos)
+      << Out;
+}
+
 TEST(FastDecompile, WritesALoopWithoutGotos) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "sum_list");
