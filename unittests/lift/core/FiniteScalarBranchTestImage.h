@@ -96,6 +96,53 @@ inline neverd::BinaryImage joinedImage(neverd::Arch Architecture,
   return Image;
 }
 
+/// An x86-64 ELF `selected_bits_probe(x)` that ORs bit K of x into an
+/// accumulator for each of the first \p Steps bits, one `cmovne` each, then
+/// returns 17 when the accumulator equals \p Target and 29 otherwise.
+inline neverd::BinaryImage selectedBitsImage(unsigned Steps, uint32_t Target) {
+  using namespace neverd;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = 0x1000;
+  Segment Text;
+  Text.VA = Image.Entry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  auto &Bytes = Text.Data;
+  const auto Put = [&](std::initializer_list<uint8_t> Values) {
+    Bytes.insert(Bytes.end(), Values);
+  };
+  const auto PutImm = [&](uint32_t Value) {
+    const size_t At = Bytes.size();
+    Bytes.resize(At + 4);
+    writeLE<uint32_t>(Bytes.data() + At, Value);
+  };
+  Put({0xba}); // mov edx,0
+  PutImm(0);
+  for (unsigned K = 0; K != Steps; ++K) {
+    Put({0xb8}); // mov eax,0
+    PutImm(0);
+    Put({0xb9}); // mov ecx,1<<K
+    PutImm(uint32_t{1} << K);
+    Put({0xf7, 0xc7}); // test edi,1<<K
+    PutImm(uint32_t{1} << K);
+    Put({0x0f, 0x45, 0xc1}); // cmovne eax,ecx
+    Put({0x09, 0xc2});       // or edx,eax
+  }
+  Put({0x81, 0xfa}); // cmp edx,Target
+  PutImm(Target);
+  Put({0x75, 0x06, 0xb8, 17, 0, 0, 0, 0xc3}); // jne +6; mov eax,17; ret
+  Put({0xb8, 29, 0, 0, 0, 0xc3});             // mov eax,29; ret
+  Text.Size = Text.FileSz = Bytes.size();
+  Image.Segments.push_back(std::move(Text));
+  auto Function = Symbol::makeFunc(Image.Entry);
+  Function.Name = "selected_bits_probe";
+  Function.Size = Image.Segments.front().Size;
+  Image.Symbols.push_back(std::move(Function));
+  return Image;
+}
+
 } // namespace finite_scalar_branch_test
 
 #endif // NEVERD_UNITTESTS_LIFT_CORE_FINITESCALARBRANCHTESTIMAGE_H

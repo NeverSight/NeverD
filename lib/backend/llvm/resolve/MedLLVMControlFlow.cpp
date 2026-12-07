@@ -6,6 +6,7 @@
 /// \file
 /// Joint executable-edge and finite scalar propagation for native emission.
 
+#include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 
 #include "llvm/IR/Constants.h"
@@ -317,7 +318,10 @@ void MedLLVMEmitter::refineFiniteControlEdges(
   // Cyclic arithmetic can generate the entire machine integer domain. Keep
   // it unknown structurally instead of imposing an enumeration budget.
   // PHIs, SELECTs and width views only transport or discard existing bits;
-  // their finite literal seeds therefore reach a fixed point without a cap.
+  // their finite literal seeds therefore reach a fixed point. Acyclic
+  // arithmetic still multiplies covers (each OR of a selected bit doubles
+  // one), so a cover past limits::backend::kMaxFiniteControlCoverValues is
+  // any runtime value; a finite cover is never a truncated one.
   std::vector<bool> Seen(Nodes.size());
   std::vector<size_t> Finish;
   for (size_t Start = 0; Start != Nodes.size(); ++Start) {
@@ -376,7 +380,8 @@ void MedLLVMEmitter::refineFiniteControlEdges(
     }
   }
 
-  auto merge = [](Domain &Into, const Domain &From) {
+  constexpr size_t MaxCover = limits::backend::kMaxFiniteControlCoverValues;
+  auto merge = [&](Domain &Into, const Domain &From) {
     if (!Into)
       return false;
     if (!From) {
@@ -388,7 +393,10 @@ void MedLLVMEmitter::refineFiniteControlEdges(
                    std::back_inserter(Values));
     if (Values.size() == Into->size())
       return false;
-    Into = std::move(Values);
+    if (Values.size() > MaxCover)
+      Into.reset();
+    else
+      Into = std::move(Values);
     return true;
   };
   auto value = [&](Use U) -> const Domain & {
@@ -471,6 +479,13 @@ void MedLLVMEmitter::refineFiniteControlEdges(
     for (Use U : N.Inputs)
       if (value(U)->empty())
         return Result;
+    size_t Combinations = 1;
+    for (Use U : N.Inputs) {
+      const size_t Count = value(U)->size();
+      if (Combinations > MaxCover / Count)
+        return std::nullopt;
+      Combinations *= Count;
+    }
     ControlValueBindings Bindings;
     std::function<bool(size_t)> Enumerate = [&](size_t J) {
       if (J == N.Inputs.size()) {

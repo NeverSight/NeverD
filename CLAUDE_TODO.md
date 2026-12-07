@@ -785,6 +785,15 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
+- **LLVM route: a selected callee that optimization makes direct.** bash's
+  `sub_CDE90` calls `builtin_error` or `internal_error` through a selected
+  pointer with two or three arguments. After optimization threads the call
+  into a direct one, `normalizeResolvedLLVMCalls` cannot bind it: the
+  variadic targets' LLVM signatures take every argument register (six
+  integer, eight vector), and the indirect call carries no argument banks.
+  `6f261f2986` now leaves only that body out (before, the whole unit
+  failed). Giving indirect calls their argument banks, and accepting unset
+  registers a variadic callee only spills to its save area, would keep it.
 - **Selected PE32 C++ native attempt (`769dbc3693`).** In display a selected
   C++ try function builds once with native proofs before its analysis build.
   Display needs it: `scripts/check_windows_registration_nested_try.py`
@@ -875,8 +884,8 @@ typed call argument printed.
   EAX/ECX/EDX volatile): 84 x86 PE images -60 placeholders, none new.
   Untested guard: i386 skips the callee closure and the whole-image seed in
   computeCallRegisterEffects, because building other callees proves their
-  stack pops through nested callee graphs (a 2 MB 32-bit DLL went past
-  58 GB and was killed; the guard keeps it at 4.2 GB). Consequence: a
+  stack pops through nested callee graphs (a 2 MB 32-bit DLL was
+  OOM-killed; the guard keeps it at 4.2 GB). Consequence: a
   restricted run (GUI F5, --func) gets no summaries for callees outside
   its selection, and prepareCallSummaries is x64-only. Lifting that needs
   a bounded i386 closure or a cheaper callee body for register effects.
@@ -884,3 +893,16 @@ typed call argument printed.
   UnhandledExceptionFilter leaves in EAX where its termination helper is
   summarized; no caller reads it, and the return-contract rules keep a
   value every path defines.
+- LLVM route (2026-12-06, two threads, after the finite cover bound):
+  libzstd 154 s, 149 s of it LLVM emission; `valueIsStableAddressOffsetImpl`
+  and `phiIncomingIsRecurrentImpl` take most of it (their recursive walks
+  copy `std::set` visited sets by value, and their caches and sets are
+  `std::map`/`std::set` keyed by the nine-field AddressProvenanceVarKey:
+  tuple compares are 18% self, `classifyPhiIncomingEdge` 12% self). The
+  go1.16.15 darwin-arm64 cgo0 stripped opt probe takes 826 s on one thread:
+  a code-pointer slot aimed inside a function (`requiresSerialLLVMEmission`,
+  blockaddress needs the owning function in the same module) makes the
+  whole emission serial; the profile is flat (address resolution, value
+  naming, `Module::~Module` 6%, `createEntrySeed` 6%). Grouping the
+  functions such slots and their tables need into one shard would let the
+  rest run on the workers.

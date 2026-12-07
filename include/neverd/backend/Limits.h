@@ -232,6 +232,13 @@ inline constexpr int kMedLLVMCodePtrResolveLeafBudget = 128;
 inline constexpr int kMedLLVMCodePtrResolveComputeBudget = 4096;
 inline constexpr unsigned kMedLLVMCodePtrResolveMergeBudget = 256;
 
+// lib/backend/llvm/resolve/MedLLVMControlFlow.cpp
+/// Values one finite control cover may hold, and input combinations one
+/// operation may enumerate to build its cover. A chain of ORs over selected
+/// bits doubles its cover at every step; past this bound a value is any
+/// runtime value, as an unproved one is.
+inline constexpr size_t kMaxFiniteControlCoverValues = 4096;
+
 // lib/backend/llvm/resolve/MedLLVMVarAccess.cpp
 inline constexpr int
     kMedLLVMVarAccessMedLLVMEmitterSummarizeConstantProvenanceBudget = 512;

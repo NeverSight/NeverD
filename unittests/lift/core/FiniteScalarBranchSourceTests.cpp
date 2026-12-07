@@ -97,6 +97,49 @@ int main(void) {
     }
 }
 
+TEST(FiniteScalarBranchSource, ChainsOfSelectedBitsKeepTheBranchTheyFeed) {
+  // Each OR of a selected bit doubles the accumulator's cover. Past the
+  // bound it is any runtime value: both ways out of the compare stay, and
+  // the LLVM emitter finishes instead of enumerating 2^28 values.
+  const auto Image = finite_scalar_branch_test::selectedBitsImage(28, 0x2a5);
+  for (bool NoOpt : {false, true}) {
+    SCOPED_TRACE(NoOpt);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.LiftMode = true;
+    Options.NoOpt = NoOpt;
+    Options.OnlyFunctionEntries = {Image.Entry};
+    auto Result = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_TRUE(Result.LlvmModule);
+    ASSERT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+    std::string Source = "#include <stdint.h>\n";
+    llvm::raw_string_ostream Output(Source);
+    CEmitterOptions COptions;
+    COptions.EmitIncludes = false;
+    COptions.TheArch = Arch::X64;
+    COptions.Format = BinaryFormat::ELF;
+    COptions.Image = &Image;
+    ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions));
+    ASSERT_NE(Source.find("selected_bits_probe("), std::string::npos) << Source;
+    source_call_execution_test::compileAndRun(
+        Source + R"C(
+int main(void) {
+    const uint32_t inputs[] = {0x2a5, 0x2a4, 0xf00002a5u, 0x080002a5, 0,
+                               0xffffffffu};
+    const uint32_t expected[] = {17, 29, 17, 29, 29, 29};
+    for (unsigned i = 0; i != 6; ++i)
+        if ((uint32_t)selected_bits_probe(inputs[i]) != expected[i])
+            return 1;
+    return 0;
+}
+)C",
+        {"-O0", "-fsanitize=undefined", "-fno-sanitize-recover=all"});
+  }
+}
+
 TEST(FiniteScalarBranchSource, ObservableCodeAddressesKeepTheirOwnIdentity) {
   for (auto Architecture : {Arch::X64, Arch::AArch64})
     for (auto Format :
