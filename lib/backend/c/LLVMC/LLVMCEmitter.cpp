@@ -343,6 +343,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
   FunctionIdentifiers.clear();
   FunctionIdentifierNames.clear();
   FunctionSymbolNames.clear();
+  HeaderRoutineCopies.clear();
   FunctionSources.clear();
   HelperIntrinsics.clear();
   ExternalDataIdentifiers.clear();
@@ -443,21 +444,18 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
           ImageCalleeAddress = Addr;
       }
     }
-    // A callee the pipeline named by its debug name, as `~Cleanup`, links by
-    // no such symbol: the image's symbol at its address is the one it links
-    // by, as it is for a synthesized name.
-    if (DebugName.empty() && Fn.isDeclaration() && Img &&
-        llvm::any_of(Name, [](char C) {
-          return !std::isalnum(static_cast<unsigned char>(C)) &&
-                 !llvm::is_contained(llvm::StringRef("_$.@"), C);
-        })) {
+    // A callee the pipeline named by its debug name, as `~Cleanup` or Rust's
+    // `_print`, links by no such symbol: the image's symbol at its address is
+    // the one it links by, as it is for a synthesized name.
+    if (DebugName.empty() && Fn.isDeclaration() && Img) {
       auto VA = rewrite_source::getOriginalVA(Fn);
       if (!VA) {
         llvm::consumeError(VA.takeError());
       } else if (*VA && !Img->findImportAt(**VA) &&
                  !Img->findImportStubAt(**VA)) {
         std::string FromImage = Img->getFunctionNameAt(**VA);
-        if (!FromImage.empty() && !isSynthesizedFuncName(FromImage)) {
+        if (!FromImage.empty() && !isSynthesizedFuncName(FromImage) &&
+            cNameOfSymbol(FromImage, Opts.Format, Opts.TheArch) != Name) {
           DebugName = std::move(FromImage);
           ImageCalleeAddress = **VA;
         }
@@ -492,16 +490,18 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       // listing does (`_Unwind_Resume`).  So does a whole module's `main`,
       // which C holds to the parameters and result it gives main, not those
       // the code has.
-      if (copiesHeaderRoutine(CName, Opts.Format) ||
-          (libc::libcPrototype(CName, Opts.Format) &&
-           ImportCNames.count(CName.str())) ||
-          (!OnlyFunction && CName == "main")) {
+      const bool Copy = copiesHeaderRoutine(CName, Opts.Format) ||
+                        (libc::libcPrototype(CName, Opts.Format) &&
+                         ImportCNames.count(CName.str()));
+      if (Copy || (!OnlyFunction && CName == "main")) {
         auto VA = rewrite_source::getOriginalVA(Fn);
         if (!VA)
           llvm::consumeError(VA.takeError());
         else if (*VA)
           Stem = (CName + "_" + llvm::utohexstr(**VA)).str();
       }
+      if (Copy)
+        HeaderRoutineCopies.insert(&Fn);
     } else if (ImageCalleeAddress && copiesHeaderRoutine(CName, Opts.Format)) {
       // A selected caller may omit this image-defined callee's body. Its
       // machine signature still belongs to that image, even when a host

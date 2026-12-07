@@ -36,7 +36,9 @@ namespace {
 /// The values neverd_eh.h gives them.
 constexpr int GxxPersonalityV0 = 1; // NEVERD_EH_GXX_PERSONALITY_V0
 constexpr int GccPersonalityV0 = 2; // NEVERD_EH_GCC_PERSONALITY_V0
+constexpr int RustPersonality = 3;  // NEVERD_EH_RUST_PERSONALITY
 constexpr int CatchClause = 1;      // NEVERD_EH_CATCH
+constexpr int FilterClause = 2;     // NEVERD_EH_FILTER
 
 /// The id of the first variable a thunk reads in place of an operand; the
 /// ids below it name the others (SubstitutedVarNames).
@@ -144,7 +146,9 @@ bool HighCWriter::lowersItaniumExceptions(const HighFunc &Func) const {
          (Func.ExceptionMetadata->Personality ==
               ExceptionPersonality::GxxPersonalityV0 ||
           Func.ExceptionMetadata->Personality ==
-              ExceptionPersonality::GccPersonalityV0);
+              ExceptionPersonality::GccPersonalityV0 ||
+          Func.ExceptionMetadata->Personality ==
+              ExceptionPersonality::RustEhPersonality);
 }
 
 void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
@@ -193,9 +197,24 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
         EH.Personality == ExceptionPersonality::GccPersonalityV0;
     if (CleanupOnly)
       Pad.Cleanup = true;
+    // rust_eh_personality reads the first action alone: a catch takes every
+    // exception, and either way the pad receives selector 0.
+    const bool Rust = EH.Personality == ExceptionPersonality::RustEhPersonality;
+    if (Rust && Site.FirstActionOffset) {
+      auto First = Actions.find(*Site.FirstActionOffset);
+      if (First == Actions.end())
+        refuse("a malformed action chain");
+      Pad.Cleanup = First->second->isCleanup();
+      // A filter, which rustc gives a cleanup's own calls, takes every
+      // exception but a forced unwind.
+      if (First->second->isCatch())
+        Pad.Clauses.push_back({std::string(), 0, CatchClause});
+      else if (First->second->isExceptionSpecification())
+        Pad.Clauses.push_back({std::string(), 0, FilterClause});
+    }
     std::set<uint64_t> Seen;
-    for (std::optional<uint64_t> Offset = CleanupOnly ? std::nullopt
-                                                      : Site.FirstActionOffset;
+    for (std::optional<uint64_t> Offset =
+             CleanupOnly || Rust ? std::nullopt : Site.FirstActionOffset;
          Offset;) {
       auto It = Actions.find(*Offset);
       if (It == Actions.end() || !Seen.insert(*Offset).second)
@@ -325,7 +344,7 @@ void HighCWriter::writeItaniumSupport(const HighFunc &Func) {
     if (!Pad.Clauses.empty()) {
       OS << "static const neverd_eh_clause " << Pad.Name << "_clauses[] = {";
       for (size_t I = 0; I < Pad.Clauses.size(); ++I)
-        OS << (I ? ", " : "") << "{" << CatchClause << ", "
+        OS << (I ? ", " : "") << "{" << Pad.Clauses[I].Kind << ", "
            << (Pad.Clauses[I].Symbol.empty()
                    ? std::string("0")
                    : TypeIdentifiers.at(Pad.Clauses[I].Symbol))
@@ -336,6 +355,9 @@ void HighCWriter::writeItaniumSupport(const HighFunc &Func) {
        << (Func.ExceptionMetadata->Personality ==
                    ExceptionPersonality::GccPersonalityV0
                ? GccPersonalityV0
+           : Func.ExceptionMetadata->Personality ==
+                   ExceptionPersonality::RustEhPersonality
+               ? RustPersonality
                : GxxPersonalityV0)
        << ", "
        << (Pad.Clauses.empty() ? std::string("0") : Pad.Name + "_clauses")
@@ -375,7 +397,7 @@ void HighCWriter::writeItaniumSupport(const HighFunc &Func) {
       const std::string Field =
           I < Made.Operands.size() ? "a" + std::to_string(I) : "target";
       Fields += "    " + typeToC(Type) + " " + Field + ";\n";
-      Invoke.Operands.push_back({I, Field});
+      Invoke.Operands.push_back({I, Field, Type});
       MedVar Substitute;
       Substitute.Kind = MedVar::Temp;
       Substitute.Id = FirstSubstitutedVarId - static_cast<int>(I);
@@ -434,11 +456,16 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
   OS << "{\n";
   emitIndent(Indent + 1);
   OS << "struct " << Invoke.Thunk << " neverd_eh_call = {";
+  // Each operand converts to its field as an argument converts to its
+  // parameter: a variable the debug information declares a pointer passes
+  // to an integer field through uintptr_t.
   for (size_t I = 0; I < Invoke.Operands.size(); ++I) {
-    const size_t Index = Invoke.Operands[I].first;
-    OS << (I ? ", " : "") << "." << Invoke.Operands[I].second << " = "
-       << exprStr(Index < Made.Operands.size() ? *Made.Operands[Index]
-                                               : *Made.IndirectTarget);
+    const ItaniumInvoke::Operand &Operand = Invoke.Operands[I];
+    OS << (I ? ", " : "") << "." << Operand.Field << " = "
+       << exprStrAsTypedArg(Operand.Index < Made.Operands.size()
+                                ? *Made.Operands[Operand.Index]
+                                : *Made.IndirectTarget,
+                            Operand.Type);
   }
   OS << "};\n";
   emitIndent(Indent + 1);
@@ -468,17 +495,8 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
   if (!Invoke.Result && Stmt.Kind == StmtKind::Assign && Stmt.Dst &&
       (knownVoidCall(Made) || knownVoidCall(*Viewed)) &&
       !isNoreturnCallExpr(*Viewed) &&
-      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi)) {
-    const std::string Dest = varName(Stmt.Dst->Var);
-    const std::string Printed = printedForwardedVar(Dest, 0);
-    if (!UnknownOnlyNames.count(Dest) &&
-        !Analysis.OmittedCallResults.count(&Stmt) &&
-        (isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
-         DeclaredCNames.count(Printed))) {
-      emitIndent(Indent + 1);
-      OS << Printed << " = " << unknownValueText(*Stmt.Dst, "value") << ";\n";
-    }
-  }
+      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi))
+    writeVoidCallDestination(Stmt, Indent + 1);
   // A destination nothing declares is not assigned: the call alone prints.
   bool Copies = Invoke.Result != nullptr && Stmt.Kind == StmtKind::Assign;
   if (Copies && Stmt.Dst &&

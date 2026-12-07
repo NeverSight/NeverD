@@ -7004,6 +7004,23 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       Declarator += win64PrecallParameters(Opts.PrecallMemory);
     } else if (Emitted == 0)
       Declarator += "void";
+    // A unit of one function links back by the image's symbol for it when
+    // its identifier is another, as Rust's drop glue
+    // `core_ptr_drop_in_place`: a declaration before the definition names
+    // the symbol. The image's own copy of a C library routine keeps out of
+    // the routine's name, which it would otherwise take from the library.
+    if (DefinedFunctionsByAddress.size() == 1 && Opts.Image && Func.Entry &&
+        !PrecallEntry && !RecordEntry && !HeaderRoutineCopies.count(&Func))
+      if (const std::string &Symbol = imageFunctionNameAt(Func.Entry);
+          !Symbol.empty() && !isSynthesizedFuncName(Symbol)) {
+        const llvm::StringRef CName =
+            cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
+        if (CName != FName) {
+          OS << declaredAs(ReturnType, Declarator + ")") << " __asm__(\"";
+          OS.write_escaped(symbolOfCName(CName, Opts.Format, Opts.TheArch));
+          OS << "\");\n";
+        }
+      }
     OS << declaredAs(ReturnType, Declarator + ")") << " {\n";
     if (Func.AArch64SVEContextRestore) {
       writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);

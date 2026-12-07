@@ -43,7 +43,9 @@ namespace {
 // The values neverd_eh.h gives them.
 constexpr uint64_t GxxPersonalityV0 = 1; // NEVERD_EH_GXX_PERSONALITY_V0
 constexpr uint64_t GccPersonalityV0 = 2; // NEVERD_EH_GCC_PERSONALITY_V0
+constexpr uint64_t RustPersonality = 3;  // NEVERD_EH_RUST_PERSONALITY
 constexpr uint64_t CatchClause = 1;      // NEVERD_EH_CATCH
+constexpr uint64_t FilterClause = 2;     // NEVERD_EH_FILTER
 
 /// One catch clause as the support routine tests it.
 struct Clause {
@@ -51,8 +53,11 @@ struct Clause {
   std::string Symbol;
   /// What the personality delivers as the selector when it takes it.
   uint64_t Filter = 0;
+  /// NEVERD_EH_CATCH, or a Rust pad's NEVERD_EH_FILTER.
+  uint64_t Kind = CatchClause;
   bool operator<(const Clause &Other) const {
-    return std::tie(Symbol, Filter) < std::tie(Other.Symbol, Other.Filter);
+    return std::tie(Symbol, Filter, Kind) <
+           std::tie(Other.Symbol, Other.Filter, Other.Kind);
   }
 };
 
@@ -78,6 +83,9 @@ uint64_t personalityProfile(const llvm::Function &Function) {
     return GxxPersonalityV0;
   if (Name == "_gcc_personality_v0")
     return GccPersonalityV0;
+  if (Personality->getName() == "rust_eh_personality" ||
+      Personality->getName() == "_rust_eh_personality")
+    return RustPersonality;
   return 0;
 }
 
@@ -207,6 +215,29 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
       Plans.emplace(Pad, std::move(Plan));
       continue;
     }
+    // rust_eh_personality reads a chain's first action alone: a catch takes
+    // every exception, and either way the pad receives selector 0. The lifted
+    // pad states that action only (emitNativeItaniumEH), so it never both
+    // cleans up and catches. A filter of none, which rustc gives a cleanup's
+    // own calls, takes every exception but a forced unwind.
+    if (Profile == RustPersonality) {
+      if (Pad->getNumClauses() > 1)
+        return Refuse("a Rust landing pad has more than one clause");
+      if (Pad->getNumClauses() && Pad->isCleanup())
+        return Refuse("a Rust landing pad both cleans up and catches");
+      if (Pad->getNumClauses()) {
+        const bool Filter = Pad->isFilter(0);
+        const auto *List =
+            llvm::dyn_cast<llvm::ArrayType>(Pad->getClause(0)->getType());
+        if (Filter ? !List || List->getNumElements()
+                   : !llvm::isa<llvm::ConstantPointerNull>(Pad->getClause(0)))
+          return Refuse("a Rust landing pad names a type");
+        Plan.Clauses.push_back(
+            {std::string(), 0, Filter ? FilterClause : CatchClause});
+      }
+      Plans.emplace(Pad, std::move(Plan));
+      continue;
+    }
     for (unsigned I = 0; I < Pad->getNumClauses(); ++I) {
       if (Pad->isFilter(I))
         return Refuse("a landing pad has an exception specification");
@@ -305,7 +336,7 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
           Type = llvm::cast<llvm::Constant>(Module.getOrInsertGlobal(
               Taken.Symbol, llvm::Type::getInt8Ty(Context)));
         Elements.push_back(llvm::ConstantStruct::get(
-            ClauseType, {llvm::ConstantInt::get(Word, CatchClause), Type,
+            ClauseType, {llvm::ConstantInt::get(Word, Taken.Kind), Type,
                          llvm::ConstantInt::get(Word, Taken.Filter)}));
       }
       auto *ArrayType = llvm::ArrayType::get(ClauseType, Elements.size());

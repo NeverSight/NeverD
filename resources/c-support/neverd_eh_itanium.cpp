@@ -12,9 +12,12 @@
 // with the catch object it adjusts left where __cxa_begin_catch finds it,
 // and a pad with only a cleanup is entered in the cleanup phase alone.
 //
-// Two profiles of __gxx_personality_v0 are implemented, chosen by the C++
-// library this file is built against, which must be the one the program
-// runs on:
+// Pads of __gcc_personality_v0, which only clean up, and of
+// rust_eh_personality, whose catch and filter take every exception, a filter
+// no forced unwind (std's gcc.rs: the first action decides, and the selector
+// is 0), are entered as those routines enter them. Two profiles of
+// __gxx_personality_v0 are implemented, chosen by the C++ library this file is
+// built against, which must be the one the program runs on:
 //
 // - libstdc++ (eh_personality.cc): a typed catch takes a C++ exception its
 //   type_info::__do_catch accepts, after the pointer a thrown pointer holds
@@ -190,18 +193,32 @@ neverd_eh_personality(int Version, _Unwind_Action Actions, uint64_t Class,
       _Unwind_GetGR(Context, PadRegister));
   // __gcc_personality_v0 takes no exception in the search phase and enters
   // each pad as a cleanup, as a pad with no clause is entered.
+  // rust_eh_personality's catch takes every exception, as a catch of any
+  // exception does, and leaves the C++ runtime's fields alone.
+  // A Rust filter, which guards a cleanup's own calls, lets a forced unwind
+  // pass in the cleanup phase.
+  const bool Rust = Pad && Pad->personality == NEVERD_EH_RUST_PERSONALITY;
   if (!Pad ||
       !(Pad->personality == NEVERD_EH_GXX_PERSONALITY_V0 ||
-        (Pad->personality == NEVERD_EH_GCC_PERSONALITY_V0 && !Pad->count)))
+        (Pad->personality == NEVERD_EH_GCC_PERSONALITY_V0 && !Pad->count) ||
+        (Rust && Pad->count <= 1 && !(Pad->count && Pad->cleanup) &&
+         (!Pad->count || (!Pad->clauses[0].type &&
+                          (Pad->clauses[0].kind == NEVERD_EH_CATCH ||
+                           Pad->clauses[0].kind == NEVERD_EH_FILTER))))))
     std::abort();
 
   void *Object = nullptr;
-  const neverd_eh_clause *Taken = take(Pad, Actions, Class, Exception, &Object);
+  const neverd_eh_clause *Taken =
+      Rust ? (Pad->count && !(Pad->clauses[0].kind == NEVERD_EH_FILTER &&
+                              (Actions & _UA_FORCE_UNWIND))
+                  ? &Pad->clauses[0]
+                  : nullptr)
+           : take(Pad, Actions, Class, Exception, &Object);
   if (Actions & _UA_SEARCH_PHASE) {
     if (!Taken)
       return _URC_CONTINUE_UNWIND;
     // What __cxa_begin_catch returns.
-    if (isCxxClass(Class))
+    if (isCxxClass(Class) && !Rust)
       headerOf(Exception)->adjustedPtr = Object;
     return _URC_HANDLER_FOUND;
   }

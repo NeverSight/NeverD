@@ -12,6 +12,7 @@
 #include "neverd/backend/c/pass/LLVMC/LLVMCPasses.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/X86/LLVMX86FPStateAsm.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/AsmParser/Parser.h"
@@ -658,6 +659,58 @@ TEST(LLVMCVoidAnalysis, FreezeOfModeledSupervisorCallsKeepsOneRegisterResult) {
         EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
       }
     }
+}
+
+TEST(LLVMCVoidAnalysis, FreezeOfAnAddressModeLoadKeepsTheBytesItLoaded) {
+  // An AArch64 address-mode load writes its result register with the bytes
+  // it loads, as a load instruction does: a test of them that freeze makes
+  // stable reads them, and an undefined address still needs its own proof.
+  for (unsigned Case = 0; Case < 2; ++Case) {
+    SCOPED_TRACE(Case);
+    llvm::LLVMContext Context;
+    llvm::Module Module("freeze-address-load", Context);
+    Module.setDataLayout("e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-"
+                         "S128");
+    llvm::IRBuilder<> B(Context);
+    auto *I64 = B.getInt64Ty();
+    auto *Fn = llvm::Function::Create(
+        llvm::FunctionType::get(B.getInt1Ty(), {I64, I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "printable_byte", Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Fn));
+    auto *Asm = llvm::InlineAsm::get(
+        llvm::FunctionType::get(I64, {I64, I64, B.getInt32Ty()}, false),
+        neverd::kAddressLoadAsm, neverd::kAddressLoadConstraints, true);
+    // ldrb w17, [x16, x15]
+    llvm::Value *Base =
+        Case ? static_cast<llvm::Value *>(llvm::UndefValue::get(I64))
+             : Fn->getArg(0);
+    auto *Loaded = B.CreateCall(
+        Asm, {Base, Fn->getArg(1), B.getInt32(0x386F6A11)}, "address.load");
+    auto *Byte = B.CreateAnd(B.CreateTrunc(Loaded, B.getInt32Ty()), 0xFF);
+    auto *Test = B.CreateICmpUGE(B.CreateNSWAdd(Byte, B.getInt32(-32)),
+                                 B.CreateNSWAdd(Byte, B.getInt32(-127)));
+    B.CreateRet(B.CreateFreeze(Test, "printable"));
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    neverd::CEmitterOptions Options;
+    Options.TheArch = neverd::Arch::AArch64;
+    Options.Format = neverd::BinaryFormat::ELF;
+    if (Case) {
+      EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, OS, Options),
+                   std::runtime_error);
+      continue;
+    }
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, OS, Options));
+    // The frozen test, under the name it takes (`printable1`).
+    const size_t At = Text.find(" = ((uint32_t)((uint8_t)");
+    ASSERT_NE(At, std::string::npos) << Text;
+    const size_t Line = Text.rfind('\n', At) + 1;
+    EXPECT_EQ(
+        llvm::StringRef(Text).slice(Line, At).trim().rtrim("0123456789"),
+        "printable")
+        << Text;
+    EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+  }
 }
 
 TEST(LLVMCVoidAnalysis, FreezeChecksCountedAllocationBounds) {

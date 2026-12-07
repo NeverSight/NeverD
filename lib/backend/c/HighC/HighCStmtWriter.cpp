@@ -580,6 +580,25 @@ void HighCWriter::writeStmt(const HighStmt &Stmt, int Indent) {
     OS << SourceRecorder->end(*Event);
 }
 
+void HighCWriter::writeVoidCallDestination(const HighStmt &Stmt, int Indent) {
+  const std::string Dest = varName(Stmt.Dst->Var);
+  if (const auto Flag = DeferredUnknownFlags.find(Dest);
+      Flag != DeferredUnknownFlags.end()) {
+    emitIndent(Indent);
+    OS << Flag->second << " = 0;\n";
+    noteDeferredFlag(Flag->second, "0");
+    return;
+  }
+  const std::string Printed = printedForwardedVar(Dest, 0);
+  if (!UnknownOnlyNames.count(Dest) &&
+      !Analysis.OmittedCallResults.count(&Stmt) &&
+      (isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
+       DeclaredCNames.count(Printed))) {
+    emitIndent(Indent);
+    OS << Printed << " = " << unknownValueText(*Stmt.Dst, "value") << ";\n";
+  }
+}
+
 bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent) {
   if (!Stmt.Dst || !Stmt.Val ||
       (Stmt.Dst->Kind != ExprKind::Var && Stmt.Dst->Kind != ExprKind::Phi))
@@ -594,9 +613,7 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent) {
   if (knownVoidCall(*Stmt.Val)) {
     emitIndent(Indent);
     OS << callStatementText(*Stmt.Val) << "\n";
-    emitIndent(Indent);
-    OS << Flag->second << " = 0;\n";
-    noteDeferredFlag(Flag->second, "0");
+    writeVoidCallDestination(Stmt, Indent);
     return true;
   }
   const DeferredAssignment Transfer = deferredAssignment(*Stmt.Val);
@@ -878,15 +895,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi)) {
       emitIndent(Indent);
       OS << callStatementText(*VoidCall) << "\n";
-      const std::string Dest = varName(Stmt.Dst->Var);
-      const std::string Printed = printedForwardedVar(Dest, 0);
-      if (!UnknownOnlyNames.count(Dest) &&
-          !Analysis.OmittedCallResults.count(&Stmt) &&
-          (isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
-           DeclaredCNames.count(Printed))) {
-        emitIndent(Indent);
-        OS << Printed << " = " << unknownValueText(*Stmt.Dst, "value") << ";\n";
-      }
+      writeVoidCallDestination(Stmt, Indent);
       break;
     }
     // A call with custom statement rendering can have live auxiliary outputs
@@ -2634,8 +2643,15 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         // An empty branch retains the value assigned before the if. Keep
         // the join and its shared return unless this branch supplies a
         // return value of its own (or the function really returns void).
+        // A call that may unwind into a landing pad prints as its own
+        // statement (writeItaniumInvoke), never inside a return.
+        const bool Bridged =
+            ItaniumInvokes.count(AssignCall) ||
+            (ThenJoin && ItaniumInvokes.count(ThenJoin)) ||
+            (ThenLiveAssign && ItaniumInvokes.count(ThenLiveAssign));
         if (ThenSinks && (ThenVal || InferredVoid) && ElseLive == 1 &&
-            AssignCall && MatchesCall && !knownVoidCall(*AssignCall->Val)) {
+            AssignCall && MatchesCall && !knownVoidCall(*AssignCall->Val) &&
+            !Bridged) {
           emitIndent(Indent);
           OS << "if (" << invertCondStr(*S.Cond) << ")\n";
           emitIndent(Indent + 1);

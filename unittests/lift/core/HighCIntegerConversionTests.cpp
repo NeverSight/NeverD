@@ -931,6 +931,55 @@ int main(void) {
 )C");
 }
 
+TEST(HighCIntegerConversion, ARecordCCannotSpellArrivesInTheRegisterPair) {
+  // Rust's catch_unwind cleanup returns a Box<dyn Any>, a data and a vtable
+  // pointer, which the debug information types as a record C cannot spell.
+  // Its calls read both halves of RAX:RDX: the declaration returns the pair,
+  // where one register would lose the vtable.
+  class CalleeDbg : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
+      if (Addr != 0x2000)
+        return std::nullopt;
+      FunctionSym FS;
+      FS.Name = "boxed";
+      FS.Addr = Addr;
+      FS.ReturnType = NdType::makeNamedRecord(
+          "alloc::boxed::Box<dyn core::any::Any + core::marker::Send>", 16);
+      FS.Params = {{"value", integer(8, false)}};
+      return FS;
+    }
+    bool hasInfo() const override { return true; }
+  } Dbg;
+  const TypeRef U64 = integer(8, false), U128 = integer(16, false);
+  auto Pair = typed(HighExpr::makeCall("boxed", 0x2000, {input()}), U128);
+  const HighFunc F =
+      function("probe", U64,
+               {assign(local(1, U128), Pair),
+                result(op(NdOp::INT_XOR,
+                          op(NdOp::SUBBYTES, local(1, U128), constant(8), U64),
+                          lowPart(local(1, U128), U64), U64))});
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit({F}, Out, Options, &Dbg));
+  Out.flush();
+  EXPECT_NE(Source.find("extern unsigned __int128 boxed("), std::string::npos)
+      << Source;
+  compileAndRun(Source + R"C(
+unsigned __int128 boxed(uint64_t x) {
+  return (unsigned __int128)(x + 17) << 64 | (x ^ 0x1234);
+}
+int main(void) {
+  uint64_t xs[] = {0, 1, 0x123456789ABCDEF0, UINT64_MAX};
+  for (unsigned i = 0; i < sizeof(xs) / sizeof(xs[0]); ++i)
+    if (probe(xs[i]) != ((xs[i] + 17) ^ (xs[i] ^ 0x1234))) return 1;
+  return 0;
+}
+)C");
+}
+
 TEST(HighCIntegerConversion, BitCountsCountInTheOperandsWidth) {
   // The machine counts a 32-bit register's leading zeros in 32 bits, and a
   // zero's as 32; C's builtins count in unsigned int or unsigned long long

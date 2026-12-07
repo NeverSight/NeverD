@@ -2770,7 +2770,9 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                                               Name))
         OS << "extern " << Library.PrototypeDeclaration;
       else
-        OS << debugExternPrototype(Library, Identifier, Name) << LinkLabel;
+        OS << debugExternPrototype(Library, Identifier, Name,
+                                   PairIntegerResults.count(Name) != 0)
+           << LinkLabel;
       if (NoReturn)
         OS << " __attribute__((noreturn))";
       OS << ";" << LinkComment << "\n";

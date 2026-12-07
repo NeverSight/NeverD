@@ -2448,11 +2448,16 @@ add_neverd_unittest(NeverDItaniumSourceEHTests
   eh/ItaniumSourceEHTests.cpp
 
   LINK_COMPONENTS Pipeline BackendC
-  LINK_LIBS LLVMAsmParser
+  LINK_LIBS LLVMAsmParser LLVMObject
 )
+find_program(_neverd_test_rustc NAMES rustc)
+if(NOT _neverd_test_rustc)
+  set(_neverd_test_rustc "")
+endif()
 target_compile_definitions(NeverDItaniumSourceEHTests PRIVATE
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_TEST_RUSTC="${_neverd_test_rustc}"
   NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support")
 add_dependencies(NeverDItaniumSourceEHTests neverd)
 

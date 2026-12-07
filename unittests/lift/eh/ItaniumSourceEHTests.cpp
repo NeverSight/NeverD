@@ -26,6 +26,7 @@
 #include "neverd/loader/ExceptionInfo.h"
 
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/InstIterator.h"
@@ -33,6 +34,8 @@
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -40,8 +43,10 @@
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <map>
 #include <optional>
 #include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -167,6 +172,118 @@ TEST(ItaniumSourceEH, PadReadsTakeTheValuesTheLandingPadDelivers) {
     const auto *Load = llvm::dyn_cast<llvm::LoadInst>(Handed[I]);
     ASSERT_NE(Load, nullptr);
     EXPECT_EQ(Load->getPointerOperand(), PadSlots[I]);
+  }
+}
+
+TEST(ItaniumSourceEH, ARustPadStatesItsFirstActionAlone) {
+  // rust_eh_personality reads a call site's first action alone, so the pad
+  // states that action: a catch ahead of a cleanup catches, and a cleanup
+  // ahead of a catch only cleans up. A whole image lifts the routine itself,
+  // of whatever type its body takes, and its functions name it as theirs.
+  constexpr va_t FunctionVA = 0x401000;
+  constexpr va_t MayThrowVA = 0x402000;
+  constexpr va_t PersonalityVA = 0x403000;
+  for (const bool CatchFirst : {true, false}) {
+    SCOPED_TRACE(CatchFirst ? "catch first" : "cleanup first");
+    MedFunc Personality;
+    Personality.Entry = PersonalityVA;
+    Personality.Name = "rust_eh_personality";
+    Personality.ReturnType = NdType::makeVoid();
+    for (int I = 0; I < 2; ++I) {
+      MedVar Param;
+      Param.Kind = MedVar::Param;
+      Param.TheArch = Arch::X64;
+      Param.Id = I;
+      Param.Size = 8;
+      Param.RegOff = I == 0 ? x86reg::RDI : x86reg::RSI;
+      Personality.Params.push_back(Param);
+    }
+    MedBlock Routine;
+    Routine.Id = 0;
+    Routine.StartAddr = PersonalityVA;
+    Routine.EndAddr = PersonalityVA + 4;
+    MedOp Done;
+    Done.Opcode = NdOp::RETURN;
+    Done.Addr = PersonalityVA;
+    Routine.Ops.push_back(std::move(Done));
+    Personality.Blocks.push_back(std::move(Routine));
+
+    MedFunc Func;
+    Func.Entry = FunctionVA;
+    Func.Name = "rust_pads";
+    Func.ReturnType = NdType::makeVoid();
+    MedBlock Protected;
+    Protected.Id = 0;
+    Protected.StartAddr = FunctionVA;
+    Protected.EndAddr = FunctionVA + 0x10;
+    MedOp Call;
+    Call.Opcode = NdOp::CALL;
+    Call.Addr = FunctionVA + 4;
+    Call.addInput(MedVar::makeConst(MayThrowVA, 8));
+    Protected.Ops.push_back(std::move(Call));
+    MedOp Return;
+    Return.Opcode = NdOp::RETURN;
+    Return.Addr = FunctionVA + 8;
+    Protected.Ops.push_back(std::move(Return));
+    MedBlock Pad;
+    Pad.Id = 1;
+    Pad.StartAddr = FunctionVA + 0x20;
+    Pad.EndAddr = FunctionVA + 0x30;
+    MedOp PadReturn;
+    PadReturn.Opcode = NdOp::RETURN;
+    PadReturn.Addr = Pad.StartAddr;
+    Pad.Ops.push_back(std::move(PadReturn));
+    Func.Blocks.push_back(std::move(Protected));
+    Func.Blocks.push_back(std::move(Pad));
+
+    ExceptionFunction EH;
+    EH.CodeRange = {FunctionVA, FunctionVA + 0x30};
+    EH.Encoding = ExceptionEncoding::DwarfFDE;
+    EH.ParseStatus = ExceptionParseStatus::Complete;
+    EH.Personality = ExceptionPersonality::RustEhPersonality;
+    EH.Itanium.emplace();
+    EH.Itanium->IsCallSiteAddressForm = true;
+    ItaniumCallSite Site;
+    Site.GuardedRange = {FunctionVA, FunctionVA + 0x10};
+    Site.LandingPadVA = FunctionVA + 0x20;
+    Site.FirstActionOffset = 0;
+    EH.Itanium->CallSites.push_back(Site);
+    for (int I = 0; I < 2; ++I) {
+      ItaniumAction Action;
+      Action.TableOffset = I * 2;
+      Action.TypeFilter = (I == 0) == CatchFirst ? 1 : 0;
+      if (I == 0)
+        Action.NextActionOffset = 2;
+      EH.Itanium->Actions.push_back(Action);
+    }
+    ItaniumTypeEntry AnyException;
+    AnyException.Index = 1;
+    AnyException.IsCatchAll = true;
+    EH.Itanium->TypeTable.push_back(AnyException);
+    Func.ExceptionMetadata = std::move(EH);
+
+    llvm::LLVMContext Context;
+    auto Module = MedLLVMEmitter().emit(
+        {Personality, Func}, Context, "rust-pads", Arch::X64,
+        {{MayThrowVA, "may_throw"}}, nullptr, BinaryFormat::ELF);
+    ASSERT_NE(Module, nullptr);
+    std::string Verification;
+    llvm::raw_string_ostream VerificationOS(Verification);
+    ASSERT_FALSE(llvm::verifyModule(*Module, &VerificationOS)) << Verification;
+    llvm::Function *Emitted = Module->getFunction(Func.Name);
+    ASSERT_NE(Emitted, nullptr);
+    const llvm::LandingPadInst *Landing = nullptr;
+    for (llvm::Instruction &Instruction : llvm::instructions(*Emitted))
+      if (const auto *Found =
+              llvm::dyn_cast<llvm::LandingPadInst>(&Instruction))
+        Landing = Found;
+    ASSERT_NE(Landing, nullptr);
+    EXPECT_EQ(Landing->isCleanup(), !CatchFirst);
+    ASSERT_EQ(Landing->getNumClauses(), CatchFirst ? 1u : 0u);
+    if (CatchFirst)
+      EXPECT_TRUE(Landing->isCatch(0));
+    EXPECT_EQ(Emitted->getPersonalityFn(),
+              Module->getFunction(Personality.Name));
   }
 }
 
@@ -676,6 +793,292 @@ TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
       EXPECT_EQ(run(Program, {}, Dir, Actual), 0) << Actual;
       EXPECT_EQ(Actual, Expected) << Translated;
     }
+#endif
+}
+
+/// A Rust panic through translated frames: inner's Noisy is dropped while
+/// the panic passes it, outer's catch_unwind takes it and reads its payload,
+/// and a panic of inner alone reaches main's own catch_unwind. Each function
+/// the C translates calls only what the rest of the program has too: the
+/// panic and the prints are exported functions, and main takes the drop glue
+/// of a Noisy and of a payload box. At -O2 the catch_unwind is outer's own
+/// landing pad.
+constexpr const char *RustFixture = R"rust(
+use std::panic;
+
+#[no_mangle]
+#[inline(never)]
+pub extern "C" fn noisy_dropped(id: i32) {
+    println!("drop {}", id);
+}
+
+pub struct Noisy(pub i32);
+impl Drop for Noisy {
+    #[inline(always)]
+    fn drop(&mut self) {
+        noisy_dropped(self.0);
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+pub extern "C-unwind" fn rust_raise(value: i32) -> i32 {
+    if value != 0 {
+        panic::panic_any(value);
+    }
+    value
+}
+
+#[cfg(not(translated))]
+#[no_mangle]
+#[inline(never)]
+pub extern "C-unwind" fn inner(fail: i32) -> i32 {
+    let _a = Noisy(1);
+    rust_raise(fail) + 7
+}
+
+#[cfg(not(translated))]
+#[no_mangle]
+#[inline(never)]
+pub extern "C-unwind" fn outer(fail: i32) -> i32 {
+    let _b = Noisy(2);
+    match panic::catch_unwind(|| inner(fail)) {
+        Ok(v) => v,
+        Err(payload) => match payload.downcast::<i32>() {
+            Ok(v) => -*v,
+            Err(_) => -1000,
+        },
+    }
+}
+
+#[cfg(translated)]
+extern "C-unwind" {
+    fn inner(fail: i32) -> i32;
+    fn outer(fail: i32) -> i32;
+}
+
+#[allow(unused_unsafe)]
+fn call_outer(v: i32) -> i32 {
+    unsafe { outer(v) }
+}
+
+#[allow(unused_unsafe)]
+fn call_inner(v: i32) -> i32 {
+    unsafe { inner(v) }
+}
+
+fn main() {
+    // The drop glue the translated functions call, which the rest of the
+    // program then holds too.
+    std::hint::black_box(std::ptr::drop_in_place::<Noisy> as unsafe fn(*mut Noisy));
+    std::hint::black_box(
+        std::ptr::drop_in_place::<Box<dyn std::any::Any + Send>>
+            as unsafe fn(*mut Box<dyn std::any::Any + Send>),
+    );
+    panic::set_hook(Box::new(|_| println!("hook")));
+    {
+        let _first = Noisy(0);
+    }
+    println!("normal = {}", call_outer(0));
+    println!("panic = {}", call_outer(3));
+    match panic::catch_unwind(|| call_inner(5)) {
+        Ok(v) => println!("returned {}", v),
+        Err(payload) => match payload.downcast::<i32>() {
+            Ok(v) => println!("main caught {}", *v),
+            Err(_) => println!("main caught something else"),
+        },
+    }
+}
+)rust";
+
+/// The functions of \p Image by symbol: address, and whether no other object
+/// can name them (a local symbol, as a crate's own generic instance is).
+struct ImageFunction {
+  uint64_t Address = 0;
+  bool Local = false;
+};
+std::map<std::string, ImageFunction> imageFunctions(const std::string &Image) {
+  std::map<std::string, ImageFunction> Functions;
+  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
+  if (!Binary) {
+    llvm::consumeError(Binary.takeError());
+    return Functions;
+  }
+  for (const llvm::object::SymbolRef &Symbol : Binary->getBinary()->symbols()) {
+    auto Name = Symbol.getName();
+    auto Address = Symbol.getAddress();
+    auto Type = Symbol.getType();
+    auto Flags = Symbol.getFlags();
+    if (!Name || !Address || !Type || !Flags ||
+        *Type != llvm::object::SymbolRef::ST_Function || Name->empty()) {
+      if (!Name)
+        llvm::consumeError(Name.takeError());
+      if (!Address)
+        llvm::consumeError(Address.takeError());
+      if (!Type)
+        llvm::consumeError(Type.takeError());
+      if (!Flags)
+        llvm::consumeError(Flags.takeError());
+      continue;
+    }
+    Functions[Name->str()] = {*Address,
+                              !(*Flags & llvm::object::SymbolRef::SF_Global)};
+  }
+  return Functions;
+}
+
+/// The bytes of \p Image as its loadable segments lay them out from \p Base,
+/// \p Size of them: what LLVM C reads as the original loaded image storage.
+std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
+                                        uint64_t Size) {
+  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
+  if (!Binary) {
+    llvm::consumeError(Binary.takeError());
+    return std::nullopt;
+  }
+  const auto *ELF =
+      llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary());
+  if (!ELF)
+    return std::nullopt;
+  auto Headers = ELF->getELFFile().program_headers();
+  if (!Headers) {
+    llvm::consumeError(Headers.takeError());
+    return std::nullopt;
+  }
+  std::string Bytes(Size, '\0');
+  const llvm::StringRef File = ELF->getData();
+  for (const auto &Header : *Headers) {
+    if (Header.p_type != llvm::ELF::PT_LOAD || Header.p_vaddr < Base)
+      continue;
+    for (uint64_t I = 0; I < Header.p_filesz; ++I)
+      if (Header.p_vaddr - Base + I < Size && Header.p_offset + I < File.size())
+        Bytes[Header.p_vaddr - Base + I] = File[Header.p_offset + I];
+  }
+  return Bytes;
+}
+
+TEST(ItaniumSourceEH, ARustPanicUnwindsAsTheOriginalDoes) {
+#ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
+  GTEST_SKIP() << "runs the translated C on x86-64 Linux";
+#else
+  const std::string Clang = NEVERD_TEST_CLANG;
+  const std::string Rustc = NEVERD_TEST_RUSTC;
+  if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
+    GTEST_SKIP() << "no host clang";
+  if (Rustc.empty() || !llvm::sys::fs::can_execute(Rustc))
+    GTEST_SKIP() << "no host rustc";
+  const std::string Support = NEVERD_C_SUPPORT_DIR;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  const std::string Source = Dir.file("fixture.rs");
+  ASSERT_TRUE(writeFile(Source, RustFixture));
+  const std::string Expected =
+      "drop 0\ndrop 1\ndrop 2\nnormal = 7\nhook\ndrop 1\ndrop 2\n"
+      "panic = -3\nhook\ndrop 1\nmain caught 5\n";
+  std::string Output;
+  const std::string Original = Dir.file("original");
+  ASSERT_EQ(run(Rustc, {"-C", "opt-level=2", "-g", Source, "-o", Original}, Dir,
+                Output),
+            0)
+      << Output;
+  std::string Printed;
+  ASSERT_EQ(run(Original, {}, Dir, Printed), 0) << Printed;
+  ASSERT_EQ(Printed, Expected);
+  const auto Functions = imageFunctions(Original);
+  ASSERT_TRUE(Functions.count("outer") && Functions.count("inner"));
+  // The support library's objects, linked as Rust links: by the C++ driver.
+  for (const char *File : {"neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"})
+    ASSERT_EQ(run(Clang,
+                  {"--driver-mode=g++", "-O2", "-c", Support + "/" + File, "-I",
+                   Support, "-o", Dir.file(std::string(File) + ".o")},
+                  Dir, Output),
+              0)
+        << Output;
+  const std::regex Label(R"re(__asm__\("([^"]+)"\))re");
+  const std::regex Storage(
+      R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
+  for (const bool LLVMC : {true, false}) {
+    SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
+    std::vector<std::string> Link{
+        "-C", "opt-level=2",         "--cfg", "translated", Source,
+        "-o", Dir.file("translated")};
+    // inner and outer, with each function of the image's own the C calls
+    // that no other object can name, as the crate's instances of generic
+    // drop glue: the rest of the program has its own, which C cannot reach.
+    std::vector<std::string> Work{"inner", "outer"};
+    std::set<std::string> Chosen(Work.begin(), Work.end());
+    std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
+    for (size_t Next = 0; Next < Work.size(); ++Next) {
+      const std::string Function = Work[Next];
+      SCOPED_TRACE(Function);
+      const std::string Stem = "f" + std::to_string(Next);
+      const std::string C = Dir.file(Stem + ".c");
+      const ImageFunction Where = Functions.at(Function);
+      std::vector<std::string> Decompile{
+          "decompile", "--func",
+          Next < 2 ? Function : "0x" + llvm::utohexstr(Where.Address)};
+      if (LLVMC)
+        Decompile.push_back("--llvm");
+      Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
+      ASSERT_EQ(run(NEVERD_BINARY, Decompile, Dir, Output), 0) << Output;
+      auto Text = llvm::MemoryBuffer::getFile(C);
+      ASSERT_TRUE(static_cast<bool>(Text));
+      const std::string Translated = (*Text)->getBuffer().str();
+      if (Next < 2)
+        EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
+            << Translated;
+      for (std::sregex_iterator It(Translated.begin(), Translated.end(), Label),
+           End;
+           It != End; ++It) {
+        const std::string Symbol = (*It)[1];
+        auto Found = Functions.find(Symbol);
+        if (Found != Functions.end() && Found->second.Local &&
+            Chosen.insert(Symbol).second)
+          Work.push_back(Symbol);
+      }
+      for (std::sregex_iterator
+               It(Translated.begin(), Translated.end(), Storage),
+           End;
+           It != End; ++It)
+        Images[(*It)[2]] = {std::stoull((*It)[1].str(), nullptr, 16),
+                            std::stoull((*It)[3].str())};
+      const std::string Stripped = Dir.file(Stem + "_code.c");
+      ASSERT_TRUE(writeFile(Stripped, withoutComments(Translated)));
+      const std::string Object = Dir.file(Stem + ".o");
+      ASSERT_EQ(run(Clang,
+                    {"-std=c11", "-O2", "-funwind-tables",
+                     "-fno-strict-aliasing", "-c", Stripped, "-o", Object},
+                    Dir, Output),
+                0)
+          << Output << Translated;
+      Link.insert(Link.end(), {"-C", "link-arg=" + Object});
+    }
+    // The image storage the C reads, from the original's segments.
+    for (const auto &[Name, Extent] : Images) {
+      auto Bytes = imageStorage(Original, Extent.first, Extent.second);
+      ASSERT_TRUE(Bytes.has_value());
+      const std::string Raw = Dir.file(Name + ".bin");
+      ASSERT_TRUE(writeFile(Raw, *Bytes));
+      const std::string Assembly = Dir.file(Name + "_image.S");
+      ASSERT_TRUE(writeFile(Assembly, ".section .rodata\n.globl " + Name +
+                                          "\n.p2align 4\n" + Name +
+                                          ":\n.incbin \"" + Raw + "\"\n"));
+      ASSERT_EQ(run(Clang, {"-c", Assembly, "-o", Dir.file(Name + "_image.o")},
+                    Dir, Output),
+                0)
+          << Output;
+      Link.insert(Link.end(),
+                  {"-C", "link-arg=" + Dir.file(Name + "_image.o")});
+    }
+    for (const char *File : {"neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"})
+      Link.insert(Link.end(),
+                  {"-C", "link-arg=" + Dir.file(std::string(File) + ".o")});
+    Link.insert(Link.end(), {"-C", "link-arg=-lstdc++"});
+    ASSERT_EQ(run(Rustc, Link, Dir, Output), 0) << Output;
+    std::string Actual;
+    EXPECT_EQ(run(Dir.file("translated"), {}, Dir, Actual), 0) << Actual;
+    EXPECT_EQ(Actual, Expected);
+  }
 #endif
 }
 

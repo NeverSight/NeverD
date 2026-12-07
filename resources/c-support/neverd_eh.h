@@ -41,10 +41,17 @@ extern "C" {
    only clean up. */
 #define NEVERD_EH_GXX_PERSONALITY_V0 1
 #define NEVERD_EH_GCC_PERSONALITY_V0 2
+/* rust_eh_personality: a pad has a catch of any exception, a filter or
+   only a cleanup, as the first action of its chain says, and receives
+   selector 0. */
+#define NEVERD_EH_RUST_PERSONALITY 3
 
 /* neverd_eh_clause.kind: a catch clause. Its type is the std::type_info it
    catches, or NULL to catch any exception. */
 #define NEVERD_EH_CATCH 1
+/* A filter of rust_eh_personality, which rustc gives the calls a cleanup
+   makes: it takes every exception but a forced unwind. */
+#define NEVERD_EH_FILTER 2
 
 typedef struct neverd_eh_clause {
   intptr_t kind;

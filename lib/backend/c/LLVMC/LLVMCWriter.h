@@ -1015,6 +1015,9 @@ public:
   std::set<const llvm::GlobalVariable *> CallableGlobalDeclarations;
   /// The C name each function's symbol spells, for its definition's comment.
   std::map<const llvm::Function *, std::string> FunctionSymbolNames;
+  /// The image's own copies of C library routines, whose identifiers step
+  /// aside from the names the headers declare.
+  std::set<const llvm::Function *> HeaderRoutineCopies;
   /// Each function's symbol as the image spells it (CSourceName::Symbol).
   std::map<const llvm::Function *, std::string> FunctionSources;
   /// Import entry names that are C names (SymbolDecorations.def).

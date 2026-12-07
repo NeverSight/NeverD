@@ -11089,6 +11089,28 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       writeAArch64SVEContextRestore(Stream, ContextRestore->getAsmString());
       Stream << "}\n";
     }
+    // One function's C links back by the image's symbol for it when its
+    // identifier is another, as Rust's drop glue `core_ptr_drop_in_place`:
+    // a declaration before the definition names the symbol. The image's own
+    // copy of a C library routine keeps out of the routine's name, which it
+    // would otherwise take from the library.
+    if (OnlyFunction == &Fn && Img && !RecordEntry && !NativeBody &&
+        !HeaderRoutineCopies.count(&Fn)) {
+      auto VA = rewrite_source::getOriginalVA(Fn);
+      if (!VA) {
+        llvm::consumeError(VA.takeError());
+      } else if (*VA) {
+        const std::string Symbol = Img->getFunctionNameAt(**VA);
+        if (!Symbol.empty() && !isSynthesizedFuncName(Symbol)) {
+          const llvm::StringRef CName =
+              cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
+          if (CName != functionIdentifier(Fn))
+            OS << Signature << " __asm__(\""
+               << escapeCString(symbolOfCName(CName, Opts.Format, Opts.TheArch))
+               << "\");\n";
+        }
+      }
+    }
     if (NativeBody)
       OS << "__attribute__((naked)) ";
     OS << Signature << " {\n";

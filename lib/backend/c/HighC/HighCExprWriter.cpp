@@ -85,6 +85,7 @@
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/loader/SymbolSpelling.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/IntegerLiterals.h"
 
@@ -2197,11 +2198,16 @@ std::string HighCWriter::resolveCallTarget(const HighExpr &E) const {
     return Spelled(Name);
   }
   // DW_AT_name can be only a method's short name. A complete C++ symbol at
-  // the exact address retains its class and overload. Do not replace a C
-  // routine's debug name by an implementation-only veneer name, or overwrite
-  // an explicitly renamed call.
+  // the exact address retains its class and overload, a Rust symbol its path
+  // and hash (`cleanup` is `std::panicking::catch_unwind::cleanup`), and
+  // either is the name a call links by. Do not replace a C routine's debug
+  // name by an implementation-only veneer name, or overwrite an explicitly
+  // renamed call.
   if (std::string FromImage = imageFunctionName(DebugName);
-      !FromImage.empty() && !cxxSourceName(FromImage).empty())
+      !FromImage.empty() &&
+      (!cxxSourceName(FromImage).empty() ||
+       symbolScheme(FromImage) == SymbolScheme::RustLegacy ||
+       symbolScheme(FromImage) == SymbolScheme::RustV0))
     return FromImage;
   if (Name.empty() || llvm::StringRef(Name).starts_with(kAutoFuncPrefix) ||
       OrdinalName || llvm::StringRef(Name).starts_with("__imp_") ||
@@ -5969,10 +5975,10 @@ int HighCWriter::debugSymRichness(const FunctionSym &FS) const {
   return Score;
 }
 
-std::string
-HighCWriter::debugExternPrototype(const FunctionSym &FS,
-                                  const std::string &Identifier,
-                                  llvm::StringRef ExternName) const {
+std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
+                                              const std::string &Identifier,
+                                              llvm::StringRef ExternName,
+                                              bool PairResult) const {
   const std::string HeaderPrefix =
       "extern " + c_library::headerConvention(FS, Opts.TheArch).str();
   if (const auto Declaration =
@@ -6006,9 +6012,15 @@ HighCWriter::debugExternPrototype(const FunctionSym &FS,
   TypeRef ReturnType = FS.ReturnType
                            ? FS.ReturnType
                            : NdType::makeInt(pointerBytes(Opts.TheArch), false);
-  // So does one whose type C cannot spell.
-  if (!hasCValueLayout(ReturnType))
-    ReturnType = NdType::makeInt(pointerBytes(Opts.TheArch), false);
+  // So does one whose type C cannot spell: in the register pair the calls
+  // read where it is wider than one register, as Rust's `Box<dyn Any>`
+  // returns its data and vtable pointers in RAX:RDX.
+  if (!hasCValueLayout(ReturnType)) {
+    const uint16_t Register = pointerBytes(Opts.TheArch);
+    const bool Pair = PairResult && ReturnType->Size > Register &&
+                      ReturnType->Size <= 2 * Register;
+    ReturnType = NdType::makeInt(Pair ? 2 * Register : Register, false);
+  }
   TypeRef SretPtr;
   const bool Indirect = debugExternUsesHiddenSret(
       FS, ExternName.empty() ? Identifier : ExternName);

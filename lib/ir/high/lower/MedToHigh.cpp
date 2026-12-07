@@ -1679,23 +1679,90 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
   std::set<va_t> Present;
   walkStmts(static_cast<const std::vector<HighStmt> &>(Func.Body),
             [&](const HighStmt &S) { Present.insert(S.Addr); });
-  for (const MedBlock &Block : CurMed->Blocks) {
-    if (Block.ExceptionalPreds.empty() || Block.StartAddr == 0 ||
-        Block.StartAddr == InvalidVA || Block.EndAddr <= Block.StartAddr ||
-        Present.count(Block.StartAddr))
-      continue;
-    auto First = std::find_if(
-        Func.Body.begin(), Func.Body.end(), [&](const HighStmt &S) {
-          return S.Addr > Block.StartAddr && S.Addr < Block.EndAddr;
-        });
-    if (First == Func.Body.end())
-      continue;
-    HighStmt Anchor;
-    Anchor.Kind = StmtKind::Block;
-    Anchor.Addr = Block.StartAddr;
-    Func.Body.insert(First, std::move(Anchor));
+  // Whether what runs before the statement at \p At in \p Stmts belongs
+  // ahead of a block that starts at \p Start, so the unwinder may jump past
+  // it: nothing, a statement that does not fall through, another region (a
+  // loop or a branch that runs on into the block), another block's anchor,
+  // or a simple statement of an earlier instruction. A simple statement of a
+  // later one, as a later test's flags folding moved ahead, is the block's
+  // own work, which a jump past it would skip.
+  auto Boundary = [](const std::vector<HighStmt> &Stmts, size_t At,
+                     va_t Start) {
+    while (At && Stmts[At - 1].Kind == StmtKind::Nop)
+      --At;
+    if (!At)
+      return true;
+    const HighStmt &Before = Stmts[At - 1];
+    switch (Before.Kind) {
+    case StmtKind::Return:
+    case StmtKind::Goto:
+    case StmtKind::Break:
+    case StmtKind::Continue:
+    case StmtKind::If:
+    case StmtKind::IfElse:
+    case StmtKind::While:
+    case StmtKind::DoWhile:
+    case StmtKind::For:
+    case StmtKind::Switch:
+    case StmtKind::Block:
+    case StmtKind::SEHTry:
+    case StmtKind::CxxTry:
+    case StmtKind::ItaniumTry:
+      return true;
+    default:
+      return Before.Addr != 0 && Before.Addr != InvalidVA &&
+             Before.Addr < Start;
+    }
+  };
+  // An empty anchor at \p Block's start, ahead of the first statement of the
+  // block the body prints, in whichever list holds it: the block's code runs
+  // on from there, as from its first instruction. With \p Entered, the
+  // unwinder jumps there, which must not skip what folding moved ahead of
+  // that statement, as a later test's flags: then no anchor marks the block.
+  auto Place = [&](const MedBlock &Block, bool Entered) {
+    // The block's first statement in printed order decides.
+    enum class Outcome { Missing, Placed, Refused };
+    std::function<Outcome(std::vector<HighStmt> &)> In =
+        [&](std::vector<HighStmt> &Stmts) {
+          for (size_t I = 0; I < Stmts.size(); ++I) {
+            HighStmt &S = Stmts[I];
+            if (S.Addr > Block.StartAddr && S.Addr < Block.EndAddr) {
+              if (Entered && !Boundary(Stmts, I, Block.StartAddr))
+                return Outcome::Refused;
+              HighStmt Anchor;
+              Anchor.Kind = StmtKind::Block;
+              Anchor.Addr = Block.StartAddr;
+              Stmts.insert(Stmts.begin() + static_cast<ptrdiff_t>(I),
+                           std::move(Anchor));
+              return Outcome::Placed;
+            }
+            for (std::vector<HighStmt> *List :
+                 {&S.Body, &S.ElseBody, &S.DefaultBody})
+              if (const Outcome Found = In(*List); Found != Outcome::Missing)
+                return Found;
+            for (SwitchCase &Case : S.Cases)
+              if (const Outcome Found = In(Case.Body);
+                  Found != Outcome::Missing)
+                return Found;
+            for (std::vector<HighStmt> &Clause : S.EHClauseBodies)
+              if (const Outcome Found = In(Clause); Found != Outcome::Missing)
+                return Found;
+          }
+          return Outcome::Missing;
+        };
+    if (In(Func.Body) != Outcome::Placed)
+      return false;
     Present.insert(Block.StartAddr);
-  }
+    return true;
+  };
+  // A landing pad whose first instructions folded away, as a pad entered
+  // past another pad's lone branch to it, keeps its label where its code
+  // printed: its code may be nested where the jumps around it led.
+  for (const MedBlock &Block : CurMed->Blocks)
+    if (!Block.ExceptionalPreds.empty() && Block.StartAddr != 0 &&
+        Block.StartAddr != InvalidVA && Block.EndAddr > Block.StartAddr &&
+        !Present.count(Block.StartAddr))
+      Place(Block, /*Entered=*/true);
   // A local unwind resumes at the start of its target's block, which folding
   // can leave without a statement: the `goto` a `__finally` clause makes of it
   // lands there, wherever the block's code printed.
@@ -1706,33 +1773,8 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
     if (!Unwinds.count(Block.StartAddr) || Present.count(Block.StartAddr) ||
         Block.EndAddr <= Block.StartAddr)
       continue;
-    std::function<bool(std::vector<HighStmt> &)> Place =
-        [&](std::vector<HighStmt> &Stmts) {
-          for (size_t I = 0; I < Stmts.size(); ++I) {
-            HighStmt &S = Stmts[I];
-            if (S.Addr > Block.StartAddr && S.Addr < Block.EndAddr) {
-              HighStmt Anchor;
-              Anchor.Kind = StmtKind::Block;
-              Anchor.Addr = Block.StartAddr;
-              Stmts.insert(Stmts.begin() + static_cast<ptrdiff_t>(I),
-                           std::move(Anchor));
-              return true;
-            }
-            if (Place(S.Body) || Place(S.ElseBody) || Place(S.DefaultBody))
-              return true;
-            for (SwitchCase &Case : S.Cases)
-              if (Place(Case.Body))
-                return true;
-            for (std::vector<HighStmt> &Clause : S.EHClauseBodies)
-              if (Place(Clause))
-                return true;
-          }
-          return false;
-        };
-    if (Place(Func.Body)) {
-      Present.insert(Block.StartAddr);
+    if (Place(Block, /*Entered=*/false))
       continue;
-    }
     // Nothing of the block printed: it only runs on, from inside each try that
     // guards it and past the end of the others.
     const va_t Target = Block.StartAddr;

@@ -190,6 +190,11 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
       return nullptr;
     return Type;
   };
+  // rust_eh_personality reads a call site's first action alone (std's
+  // interpret_cs_action): a cleanup there is all the pad does, and a catch or
+  // a filter there decides the pad whatever follows it.
+  const bool FirstActionDecides =
+      EH.Personality == ExceptionPersonality::RustEhPersonality;
   auto PlanSemantics = [&](const ItaniumCallSite &Site, PadSemantics &Out) {
     if (!Site.FirstActionOffset) {
       Out.Cleanup = true;
@@ -197,6 +202,7 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     }
     std::set<uint64_t> Visited;
     std::optional<uint64_t> Offset = Site.FirstActionOffset;
+    bool FirstCleans = false;
     while (Offset) {
       if (!Visited.insert(*Offset).second)
         return false;
@@ -204,6 +210,7 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
       if (ActionIt == Actions.end())
         return false;
       const ItaniumAction &Action = *ActionIt->second;
+      FirstCleans |= Visited.size() == 1 && Action.isCleanup();
       if (Action.isCleanup()) {
         Out.Cleanup = true;
       } else if (Action.isCatch()) {
@@ -233,6 +240,13 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     }
     if (Out.Clauses.empty())
       Out.Cleanup = true;
+    // The whole chain is read, so a malformed one still fails, and the pad
+    // then states its first action only.
+    if (FirstActionDecides) {
+      Out.Cleanup = FirstCleans;
+      Out.Clauses.erase(Out.Clauses.begin() + (FirstCleans ? 0 : 1),
+                        Out.Clauses.end());
+    }
     return true;
   };
 
@@ -472,12 +486,13 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   // bitcasted or auto-renamed symbols after the CFG has already been edited.
   // Check every name and the source identity behind it while preflight is
   // still side-effect free.
+  // A personality is referenced, never called, so a function of the name
+  // serves whatever type its lifted body has: a whole image lifts the routine
+  // its own code names, as Rust's std defines rust_eh_personality, and
+  // getOrInsertFunction returns it as it is.
   llvm::GlobalVariable *ImportedPersonalityPlaceholder = nullptr;
   if (llvm::GlobalValue *Existing = Mod->getNamedValue(PersonalitySymbol)) {
-    if (const auto *Function = llvm::dyn_cast<llvm::Function>(Existing)) {
-      if (Function->getFunctionType() != PersonalityTy)
-        return false;
-    } else {
+    if (!llvm::isa<llvm::Function>(Existing)) {
       auto Placeholder = ImportedSymbolPlaceholders.find(PersonalitySymbol);
       if (Placeholder == ImportedSymbolPlaceholders.end() ||
           Placeholder->second != Existing ||

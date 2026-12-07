@@ -946,7 +946,14 @@ TEST(ItaniumEHEmitter, RejectsOverlappingAddressFormCallSites) {
   EXPECT_EQ(Invokes, 0u);
 }
 
-TEST(ItaniumEHEmitter, RejectsPersonalitySymbolTypeConflictsBeforeCommit) {
+TEST(ItaniumEHEmitter, TheImagesOwnPersonalityRoutineServesWhateverItsType) {
+  // An image that links its C++ runtime statically defines
+  // __gxx_personality_v0, whose own pads name it. A personality is
+  // referenced, never called, so the lifted routine is the personality
+  // whatever type its body takes: refusing it as a type conflict left every
+  // pad of such an image, as of each Rust image's rust_eh_personality, out of
+  // the IR. (Typed pointers once needed a bitcast here; opaque pointers take
+  // the function as it is.)
   constexpr va_t FunctionVA = 0x100001000;
   constexpr va_t MayThrowVA = 0x100002000;
   MedFunc Func = makeSingleCallCleanupFunction("__gxx_personality_v0",
@@ -954,16 +961,22 @@ TEST(ItaniumEHEmitter, RejectsPersonalitySymbolTypeConflictsBeforeCommit) {
 
   llvm::LLVMContext Context;
   auto Module = MedLLVMEmitter().emit(
-      {Func}, Context, "personality-conflict", Arch::AArch64,
+      {Func}, Context, "own-personality", Arch::AArch64,
       {{MayThrowVA, "may_throw"}}, nullptr, BinaryFormat::ELF);
   ASSERT_NE(Module, nullptr);
+  std::string Verification;
+  llvm::raw_string_ostream VerificationOS(Verification);
+  EXPECT_FALSE(llvm::verifyModule(*Module, &VerificationOS)) << Verification;
   llvm::Function *Emitted = Module->getFunction(Func.Name);
   ASSERT_NE(Emitted, nullptr);
-  EXPECT_FALSE(Emitted->hasPersonalityFn());
-  EXPECT_EQ(Emitted->getMetadata(language_eh_md::ItaniumAttachment), nullptr);
+  ASSERT_TRUE(Emitted->hasPersonalityFn());
+  EXPECT_EQ(Emitted->getPersonalityFn(), Emitted);
+  EXPECT_NE(Emitted->getMetadata(language_eh_md::ItaniumAttachment), nullptr);
+  size_t Invokes = 0;
   for (llvm::BasicBlock &Block : *Emitted)
     for (llvm::Instruction &Instruction : Block)
-      EXPECT_FALSE(llvm::isa<llvm::InvokeInst>(Instruction));
+      Invokes += llvm::isa<llvm::InvokeInst>(Instruction);
+  EXPECT_EQ(Invokes, 1u);
 }
 
 TEST(ItaniumEHEmitter, RejectsTypeInfoSymbolKindConflictsBeforeCommit) {

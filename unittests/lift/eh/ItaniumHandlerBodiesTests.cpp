@@ -831,6 +831,30 @@ TEST(ItaniumHandlerBodies, ACallOfNoInstructionKeepsTheCleanupPad) {
   EXPECT_THROW(HighCEmitter().emit({Func}, OS, Options), std::invalid_argument);
 }
 
+TEST(ItaniumHandlerBodies, ArmsReturningTheirCallsCallThroughThePad) {
+  // `if (c) v1 = risky(); else v1 = release(); return v1;` returns each
+  // call on its own path, which the plain C view would print as `return
+  // risky();`: each call that may unwind into the pad prints as its own
+  // statement instead, entering the pad when it unwinds.
+  HighStmt Branch;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Addr = kEntry;
+  Branch.Cond = equals(use(2), 0);
+  Branch.Body.push_back(assign(1, callAt("risky", kRisky, kCall), kCall));
+  Branch.ElseBody.push_back(
+      assign(1, callAt("release", kRelease, kOther), kOther));
+  std::vector<HighStmt> Body;
+  Body.push_back(std::move(Branch));
+  Body.push_back(ret(use(1)));
+  const HighFunc Func = cleanupFunction(
+      cleanupSites({{kCall, kPad}, {kOther, kPad}}), std::move(Body));
+  const std::string C = body(emit(located(Func), /*Structured=*/false));
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 2u) << C;
+  EXPECT_EQ(C.find("return risky("), std::string::npos) << C;
+  EXPECT_EQ(C.find("return release("), std::string::npos) << C;
+  EXPECT_NE(C.find("L_401040:"), std::string::npos) << C;
+}
+
 TEST(ItaniumHandlerBodies, ABranchWhoseArmsCallThroughThePadIsOneScope) {
   // if (v4) v1 = risky(); else v1 = risky2();  Both calls reach the pad.
   HighStmt Branch;

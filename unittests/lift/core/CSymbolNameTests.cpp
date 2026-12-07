@@ -1787,3 +1787,143 @@ define i64 @caller() {
     }
   }
 }
+
+/// An executable image whose text holds `caller` at 0x1000 and \p Symbol at
+/// 0x1100.
+static BinaryImage imageWith(const char *Symbol) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = 0x1000;
+  Text.Size = 0x200;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(0x200, 0xC3);
+  Img.Segments.push_back(std::move(Text));
+  for (const auto &[Name, Addr] :
+       {std::pair<const char *, va_t>{"caller", 0x1000}, {Symbol, 0x1100}}) {
+    neverd::Symbol Sym;
+    Sym.Name = Name;
+    Sym.Addr = Addr;
+    Sym.IsFunc = true;
+    Img.Symbols.push_back(std::move(Sym));
+  }
+  return Img;
+}
+
+TEST(CSymbolNames, ARustCalleeTheDebugInformationNamesShortLinksByItsSymbol) {
+  // DWARF names a Rust function by its last path segment: a call of
+  // std::panicking::catch_unwind::cleanup links by the image's symbol for
+  // it, not by `cleanup`, which no object defines.
+  constexpr const char *Mangled =
+      "_ZN3std9panicking12catch_unwind7cleanup17h4cbeba989c115184E";
+  class RustDebug : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != 0x1100)
+        return std::nullopt;
+      FunctionSym F;
+      F.Name = "cleanup";
+      F.Addr = Address;
+      F.ReturnType = NdType::makeInt(8, false);
+      F.Params = {{"payload", NdType::makePtr(NdType::makeInt(1, false))}};
+      return F;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  const BinaryImage Img = imageWith(Mangled);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.Image = &Img;
+  const auto Caller = returnsCall(
+      "caller", 0x1000,
+      HighExpr::makeCall("sub_1100", 0x1100, {HighExpr::makeConst(0, 8)}));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Caller}, OS, Options, &Debug));
+  OS.flush();
+  EXPECT_NE(Source.find(" std_panicking_catch_unwind_cleanup(uint8_t* "
+                        "payload) __asm__(\"" +
+                        std::string(Mangled) + "\");"),
+            NotFound)
+      << Source;
+  EXPECT_NE(Source.find("return std_panicking_catch_unwind_cleanup("), NotFound)
+      << Source;
+  EXPECT_EQ(Source.find(" cleanup("), NotFound) << Source;
+}
+
+TEST(CSymbolNames, TheCOfOneFunctionDefinesItsSymbol) {
+  // A translated function links back into the program by the image's symbol
+  // for it where its identifier is another: Rust's drop glue for a crate's
+  // own type is a local symbol, which only the C that defines it can supply
+  // to the functions that call it. A C function needs no label.
+  constexpr const char *Mangled =
+      "_ZN4core3ptr35drop_in_place$LT$fixture..Noisy$GT$17h0ef87c32fc1feefdE";
+  const BinaryImage Img = imageWith(Mangled);
+  const std::string Label = "__asm__(\"" + std::string(Mangled) + "\");\n";
+  {
+    SCOPED_TRACE("HighC");
+    const std::string Glue = emitFor({function(Mangled, 0x1100, {})},
+                                     BinaryFormat::ELF, Arch::X64, &Img);
+    const size_t Declared = Glue.find(" core_ptr_drop_in_place(void) " + Label);
+    ASSERT_NE(Declared, NotFound) << Glue;
+    EXPECT_NE(Glue.find(" core_ptr_drop_in_place(void) {", Declared), NotFound)
+        << Glue;
+    const std::string Plain = emitFor({function("caller", 0x1000, {})},
+                                      BinaryFormat::ELF, Arch::X64, &Img);
+    EXPECT_EQ(Plain.find("__asm__"), NotFound) << Plain;
+    // The image's own strlen keeps out of the C library's name.
+    const BinaryImage Library = imageWith("strlen");
+    const std::string Copy = emitFor({function("strlen", 0x1100, {})},
+                                     BinaryFormat::ELF, Arch::X64, &Library);
+    EXPECT_NE(Copy.find(" strlen_1100("), NotFound) << Copy;
+    EXPECT_EQ(Copy.find("__asm__(\"strlen\")"), NotFound) << Copy;
+  }
+  {
+    SCOPED_TRACE("LLVM C");
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module =
+        llvm::parseAssemblyString("define i64 @\"" + std::string(Mangled) +
+                                      "\"(i64 %p) {\n"
+                                      "  ret i64 %p\n}\n",
+                                  Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    llvm::Function *Glue = Module->getFunction(Mangled);
+    ASSERT_NE(Glue, nullptr);
+    rewrite_source::setOriginalVA(*Glue, 0x1100);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    Options.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, nullptr, &Img, Glue));
+    OS.flush();
+    const size_t Declared = Source.find(" core_ptr_drop_in_place(");
+    ASSERT_NE(Declared, NotFound) << Source;
+    const size_t Labelled = Source.find(Label);
+    ASSERT_NE(Labelled, NotFound) << Source;
+    EXPECT_NE(Source.find(" core_ptr_drop_in_place(", Labelled), NotFound)
+        << Source;
+    // The image's own strlen keeps out of the C library's name.
+    const BinaryImage Library = imageWith("strlen");
+    auto CopyModule = llvm::parseAssemblyString(
+        "define i64 @strlen(i64 %p) {\n  ret i64 %p\n}\n", Diagnostic, Context);
+    ASSERT_TRUE(CopyModule) << Diagnostic.getMessage().str();
+    llvm::Function *Copy = CopyModule->getFunction("strlen");
+    ASSERT_NE(Copy, nullptr);
+    rewrite_source::setOriginalVA(*Copy, 0x1100);
+    Options.Image = &Library;
+    std::string CopySource;
+    llvm::raw_string_ostream CopyOS(CopySource);
+    ASSERT_TRUE(LLVMCEmitter().emit(*CopyModule, CopyOS, Options, nullptr,
+                                    &Library, Copy));
+    CopyOS.flush();
+    EXPECT_NE(CopySource.find(" strlen_1100("), NotFound) << CopySource;
+    EXPECT_EQ(CopySource.find("__asm__(\"strlen\")"), NotFound) << CopySource;
+  }
+}

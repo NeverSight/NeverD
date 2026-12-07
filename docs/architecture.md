@@ -9783,8 +9783,20 @@ landing pads as described above, since nothing implements the calls into them
 there (`hasCExceptionSupport`). `__gcc_personality_v0`, which C compiled with
 `-fexceptions` has, reads no action: it takes nothing in the search phase and
 enters every pad as a cleanup, a catch of any exception too, which clang gives
-a cleanup's own calls, and the C lowers its pads so. Other personalities keep
-the form described above. A loop's head no statement of its body begins at,
+a cleanup's own calls, and the C lowers its pads so. `rust_eh_personality`
+reads a call site's first action alone (std's `interpret_cs_action`): a catch
+there takes every exception, a filter of none every exception but a forced
+unwind, and a cleanup is entered in the cleanup phase alone; the pad receives
+selector 0, and the exception object stays as the unwinder gives it. The lifted
+pad states that action only (`emitNativeItaniumEH`), so a pad that LLVM's
+inlining made of a catch and a later cleanup is the catch the personality sees,
+and both C views lower Rust pads by that profile. A whole image lifts the
+personality routine its own code names, as Rust's std defines
+`rust_eh_personality`, and its functions name that function as their
+personality whatever type its lifted body takes: a personality is referenced,
+never called. Before, the two types differed, every pad of such an image was
+left out of the LLVM IR, and its LLVM C printed without exception flow. Other
+personalities keep the form described above. A loop's head no statement of its body begins at,
 as a landing pad the loop begins with, takes its label before the loop. Before, the
 landing pad's reads of its exception and selector loaded slots nothing stored:
 `emitNativeItaniumEH` made slots of its own after the body had made and read
@@ -9793,7 +9805,24 @@ and HighC read variables no statement assigned. For the translated C to link,
 LLVM C now gives an external object it names for readability its symbol as an
 assembler label (`int_typeinfo __asm__("_ZTIi")`), and a callee the pipeline
 named by its debug name the image's symbol at its address (`~Cleanup` links as
-`_ZN7CleanupD2Ev`). Of the 10 Itanium C++ probe images, and of the 31 C++
+`_ZN7CleanupD2Ev`). HighC likewise calls a Rust function, which DWARF names by
+its last path segment (`cleanup`), by the image's symbol for it, as it calls a
+C++ method. The C of one function declares it by the image's symbol ahead of
+its definition where its identifier is another, so the rest of the program
+reaches it; a crate's own instance of generic drop glue is a local symbol that
+only that C can supply. A callee whose debug signature returns a record C
+cannot spell returns the register pair its calls read where the record is two
+registers wide, as Rust's `Box<dyn Any>` returns its data and vtable pointers
+in RAX:RDX; one register lost the vtable. An argument record's field takes its
+operand as a parameter takes an argument, a pointer through `uintptr_t` into an
+integer field. A landing pad whose first instructions folded away, as a pad
+entered past another pad's lone branch to it, keeps an anchor where its code
+printed, nested or not (`anchorDispatcherEntries`), unless folding moved later
+code ahead of that point, which a jump there would skip; HighC then leaves the
+function out unless the pad heads a loop. HighC prints a call that may unwind
+into a pad as its own statement where both arms of a conditional return calls,
+too. When a freeze reads it, LLVM C takes an AArch64 address-mode load's result
+as the bytes it loaded, as it takes a load instruction's. Of the 10 Itanium C++ probe images, and of the 31 C++
 images of the wider set those built for x86-64 or AArch64, every function with
 such a pad is lowered in both views; clang reports the same errors for the C of the x86-64 and AArch64
 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images

@@ -3110,6 +3110,11 @@ returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
 `HeaderFor.DataObjectsTheirHeadersDeclare` also checks that
 `re_syntax_options` is <regex.h>'s `reg_syntax_t`.
+`CSymbolNames.ARustCalleeTheDebugInformationNamesShortLinksByItsSymbol`
+requires HighC to call a Rust function DWARF names `cleanup` by the image's
+symbol for it, and `TheCOfOneFunctionDefinesItsSymbol` requires the C of one
+function, in both views, to declare it by the image's symbol ahead of its
+definition where its identifier is another, and a C function to take no label.
 `CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
 call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
 every argument, the unit declaring it first.
@@ -13217,7 +13222,7 @@ the return type prints no conversion of its own, a narrower one keeps it,
 as does one a Boolean function returns, and the C runs at O0 and O2 with a
 call counter.
 
-`HighCIntegerConversion.*` in `NeverDHighControlFlowTests` checks the integer conversions the HighC writer leaves to C. A conversion inside an operand that keeps the bytes an outer conversion keeps prints no cast of its own; an assignment to a declared integer local and a return convert implicitly, and a literal is spelled as the value it converts to, while a pointer keeps its explicit conversion. Stores convert like assignments, and a zero-extended argument to a typed wider parameter keeps its extension. A callee whose debug symbol has no type, or that nothing declares while the code reads more than an int of its result, returns its whole register, so a 64-bit pointer keeps its upper half. Each case runs at `-O0` and `-O2` with undefined-behavior traps against reference arithmetic. Non-Windows fixture executables link the math library so fused floating operations also execute on hosts where those builtins lower to library calls.
+`HighCIntegerConversion.*` in `NeverDHighControlFlowTests` checks the integer conversions the HighC writer leaves to C. A conversion inside an operand that keeps the bytes an outer conversion keeps prints no cast of its own; an assignment to a declared integer local and a return convert implicitly, and a literal is spelled as the value it converts to, while a pointer keeps its explicit conversion. Stores convert like assignments, and a zero-extended argument to a typed wider parameter keeps its extension. A callee whose debug symbol has no type, or that nothing declares while the code reads more than an int of its result, returns its whole register, so a 64-bit pointer keeps its upper half; `ARecordCCannotSpellArrivesInTheRegisterPair` requires a debug return record C cannot spell, two registers wide, to be declared as the pair its calls read. Each case runs at `-O0` and `-O2` with undefined-behavior traps against reference arithmetic. Non-Windows fixture executables link the math library so fused floating operations also execute on hosts where those builtins lower to library calls.
 
 `HighCIntegerConversion.FloatingCallKeepsAConstantBitCast` executes typed local
 float/double calls for x86, x64, ARM32 and ARM64 at O0/O2. The call must retain
@@ -14245,7 +14250,10 @@ stored/returned bits and exact call counts at O0/O2 with undefined-behavior
 traps. Unproved shift, undef and poison arguments still refuse emission.
 `FreezeOfModeledSupervisorCallsKeepsOneRegisterResult` checks AArch64/ARM's exact
 supervisor-call contracts, one captured result reused by multiple consumers, and
-refusal of changed assembly or undefined inputs. The pointer projection suite
+refusal of changed assembly or undefined inputs.
+`FreezeOfAnAddressModeLoadKeepsTheBytesItLoaded` takes an AArch64 address-mode
+load's result as the bytes it loaded under a freeze, and still refuses an
+undefined address. The pointer projection suite
 cross-compiles typed pointers and frame addresses through those same helpers.
 `FreezeChecksCountedAllocationBounds` checks counted stack allocation before and
 after its private C lowering, including one-past addresses and rejection outside
@@ -23389,6 +23397,11 @@ hand-written IR to call `neverd_eh_invoke` through a thunk and resume through
 `EveryInvokeAfterAnEntryInvokeCallsThroughTheRoutine` requires a function whose
 entry block is its first invoke to call through the routine at every invoke (the
 rewrite once inserted the later allocations before the invoke it had removed);
+`ARustPadStatesItsFirstActionAlone` requires the lifted pad of
+`rust_eh_personality` to state the call site's first action only, a catch
+ahead of a cleanup as the catch and a cleanup ahead of a catch as the cleanup,
+and its function to name the module's own `rust_eh_personality` as its
+personality though that function's type is another;
 and `AnExceptionSpecificationLeavesTheFunctionOut` and
 `ACatchOfATypeTheTableLacksLeavesTheFunctionOut` require those pads to leave
 their function out with why. `TheScalarFixtureRunsAsTheOriginalDoes` and
@@ -23402,8 +23415,15 @@ translated catch and a translated throw caught by original code, each object
 destroyed in order and `std::uncaught_exceptions()` observing the exception
 until it is caught. `AC_FrameCleansUpAsTheOriginalDoes` does the same for a C
 function built with `-fexceptions`, whose `__attribute__((cleanup))` runs while
-a C++ exception passes it on to an original catch. They run on x86-64 Linux
-with libstdc++ and are skipped elsewhere.
+a C++ exception passes it on to an original catch.
+`ARustPanicUnwindsAsTheOriginalDoes` builds a Rust fixture with the host rustc
+at `opt-level=2` and translates `inner` and `outer`, with each local function
+their C calls (a crate's instance of drop glue, which no other object can
+name), to both views; it supplies the original loaded image storage LLVM C
+reads, from the original's loadable segments, links with rustc, and requires a
+panic to run the translated drops and stop at the translated `catch_unwind` as
+in the original. They run on x86-64 Linux with libstdc++, the Rust test only
+with a host rustc (`NEVERD_TEST_RUSTC`), and are skipped elsewhere.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value
@@ -23926,7 +23946,10 @@ The latter must not become an uninitialized MSVC funclet-frame slot.
 pad that only cleans up as `try { … } catch (...) { cleanup; throw; }` and
 keeps it labelled in C, where the call that may unwind into it jumps there
 when `neverd_eh_invoke` returns nonzero, as it does in
-`PlainCKeepsThePadAndItsUnwinderValues`. `ACleanupScopeHoldsNoCallItsPadDoesNotCover` keeps a
+`PlainCKeepsThePadAndItsUnwinderValues`; `ArmsReturningTheirCallsCallThroughThePad`
+requires each arm's call of `if (c) v = f(); else v = g(); return v;` to call
+through the routine rather than print as `return f();`.
+`ACleanupScopeHoldsNoCallItsPadDoesNotCover` keeps a
 call that reaches no pad out of the scopes, and
 `ACopiedCallKeepsTheCoverOfItsInstruction` does so for a tail copy whose
 statement took a covered jump's address.

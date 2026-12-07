@@ -65,6 +65,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
+#include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/backend/c/render/NativeVectorCall.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
 #include "neverd/backend/c/render/X86/X87ContextRender.h"
@@ -257,7 +258,13 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       // captures the returned register once. Other assembly has no such
       // contract and cannot acquire a defined result through this proof.
       const bool Supervisor = modeledSyscallInlineAsm(Architecture, *Call);
-      if (llvm::isa<llvm::InlineAsm>(Call->getCalledOperand()) && !Supervisor)
+      // An AArch64 address-mode load writes its result register with the
+      // bytes it loads, which C reads as a load instruction's.
+      const bool AddressLoad =
+          !Call->getType()->isVoidTy() &&
+          validateAArch64AddressMemoryCall(Architecture, *Call);
+      if (llvm::isa<llvm::InlineAsm>(Call->getCalledOperand()) && !Supervisor &&
+          !AddressLoad)
         return false;
       if (Callee && Callee->isIntrinsic()) {
         // These integer intrinsics have total scalar C projections. Their

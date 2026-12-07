@@ -450,6 +450,8 @@ public:
   struct ItaniumClause {
     std::string Symbol;
     int64_t Filter = 0;
+    /// NEVERD_EH_CATCH, or a Rust pad's NEVERD_EH_FILTER.
+    int Kind = 1;
     bool operator==(const ItaniumClause &) const = default;
   };
   struct ItaniumPad {
@@ -462,8 +464,15 @@ public:
     std::string Thunk;
     std::string Pad;
     va_t Landing = 0;
-    /// The operands the argument record carries, by index and field.
-    std::vector<std::pair<size_t, std::string>> Operands;
+    /// An operand the argument record carries: the call's operand at
+    /// \p Index (an indirect target at the operand count), in \p Field of
+    /// type \p Type.
+    struct Operand {
+      size_t Index = 0;
+      std::string Field;
+      TypeRef Type;
+    };
+    std::vector<Operand> Operands;
     /// The type of the call's value its statement assigns, if it assigns it.
     TypeRef Result;
   };
@@ -1037,6 +1046,10 @@ public:
                                      const HighExpr &Operand) const;
   void collectDeferredUnknowns(const HighFunc &Func);
   bool writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent);
+  /// What the destination of \p Stmt, a call that returns nothing, holds
+  /// after the call: its deferred availability flag clears, or a declared
+  /// destination takes an unknown value.
+  void writeVoidCallDestination(const HighStmt &Stmt, int Indent);
   /// Record whether \p Flag was just printed as the constant 1.
   void noteDeferredFlag(const std::string &Flag, llvm::StringRef Available);
   /// Drop proved flags this region assigns, so a later path cannot keep a 1
@@ -1133,9 +1146,13 @@ public:
                                  llvm::StringRef ExternName) const;
   void noteDebugExternCallSret(const std::string &Name, const FunctionSym &FS,
                                const HighExpr &Call);
+  /// \p FS declared as \p Identifier. With \p PairResult, the calls read
+  /// its result from a register pair, which a return type C cannot spell
+  /// then arrives in.
   std::string debugExternPrototype(const FunctionSym &FS,
                                    const std::string &Identifier,
-                                   llvm::StringRef ExternName = {}) const;
+                                   llvm::StringRef ExternName = {},
+                                   bool PairResult = false) const;
   static std::string debugSignatureKey(const FunctionSym &FS);
   /// Prefer more TPI params / a typed or sret return when two decorations
   /// collapse to one C identifier. Display-only; does not invent call args.
