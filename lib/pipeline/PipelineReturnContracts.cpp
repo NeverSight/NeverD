@@ -58,6 +58,7 @@
 #include "neverd/backend/c/MsvcCallee.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/X86/X87Context.h"
@@ -202,6 +203,9 @@ struct ReturnRegister {
 
   Origin From = Origin::Unresolved;
   const MedVar *Value = nullptr;
+  /// The AArch64 call whose clobber leaves the register (VoidCall, and an
+  /// Unresolved found on one path): its declared result decides what that is.
+  const MedOp *Call = nullptr;
 
   bool operator==(const ReturnRegister &Other) const {
     return From == Other.From &&
@@ -238,6 +242,7 @@ struct FunctionFacts {
     const MedBlock *Block;
     const MedVar *Value;
     ReturnRegister::Origin Origin;
+    const MedOp *Call;
   };
   std::vector<ReturnSite> Returns;
   bool SelectsReturnValue = false;
@@ -387,7 +392,8 @@ private:
                                Format))
         return ReturnRegister{isReturningVoidSourceCall(Op)
                                   ? Origin::VoidCall
-                                  : Origin::Unresolved};
+                                  : Origin::Unresolved,
+                              nullptr, &Op};
     }
     for (const PhiNode &Phi : Block.Phis)
       if (Phi.Output.Kind == MedVar::Reg &&
@@ -472,7 +478,8 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
           continue;
         const ReturnRegister Register = ReturnRegisters.at(
             Block, static_cast<size_t>(&Op - Block.Ops.data()));
-        Facts.Returns.push_back({&Block, Register.Value, Register.From});
+        Facts.Returns.push_back(
+            {&Block, Register.Value, Register.From, Register.Call});
         // classify sees through the views MedByteDemand::handBack follows.
         if (Register.Value && !OmittedBodyDemand)
           Demand.handBack(*Register.Value, Func.DefinedReturnBytes);
@@ -1536,7 +1543,11 @@ private:
           F.Paths.push_back(ReturnedValue::Nothing);
           break;
         case ReturnRegister::Origin::Unresolved:
-          F.Paths.push_back(ReturnedValue::Other);
+          // A call whose declared result returns elsewhere (the vector bank)
+          // or not at all leaves nothing the function defined there.
+          F.Paths.push_back(Site.Call && !resultInIntegerRegister(F, *Site.Call)
+                                ? ReturnedValue::Nothing
+                                : ReturnedValue::Other);
           break;
         }
       if (Classification.IdlePollRecurs &&
@@ -1669,6 +1680,43 @@ private:
   /// AArch64 V0): a return of such a function hands the integer register
   /// back as the last call left it (`sqlite3_column_double` after
   /// `sqlite3_mutex_leave`), which reads nothing.
+  /// Whether the AArch64 call \p Call hands its result back in the integer
+  /// return register, as its declaration says: its bound source signature,
+  /// else the debug information of its callee or the program's prototype of
+  /// the import it reaches. Not where it returns nothing, a floating or
+  /// vector value or an HFA, which AArch64 returns in the vector bank; yes
+  /// where nothing declares it.
+  bool resultInIntegerRegister(const FunctionFacts &F,
+                               const MedOp &Call) const {
+    TypeRef Result;
+    if (Call.SourceCallHint) {
+      Result = Call.SourceCallHint->Signature.ReturnType;
+    } else if (Dbg && Call.NumInputs >= 1) {
+      const CallAddress Address = callAddressOf(*F.Func, Call, F.Defs);
+      if (Address.Target)
+        if (const auto Debug = Dbg->resolveFunction(*Address.Target);
+            Debug && Debug->Addr == *Address.Target)
+          Result = Debug->ReturnType;
+      if (!Result)
+        if (const Import *Imp =
+                importAt(Address.Target ? *Address.Target
+                                        : Address.Slot.value_or(InvalidVA)))
+          if (const std::optional<FunctionSym> Declared = Dbg->resolvePrototype(
+                  cNameOfStatedName(Imp->Name, Img.Format, Img.Arch).str()))
+            Result = Declared->ReturnType;
+    }
+    if (!Result)
+      return true;
+    if (Result->Kind == NdTypeKind::Void || Result->Kind == NdTypeKind::Float ||
+        Result->Kind == NdTypeKind::Vector)
+      return false;
+    if (Result->Kind != NdTypeKind::Struct || Result->IsEnum ||
+        Result->Passing != NdRecordPassing::ByValue)
+      return true;
+    const auto Leaves = aapcs64FloatingAggregate(Result);
+    return !Leaves || Leaves->empty();
+  }
+
   bool returnsInIntegerRegister(const MedFunc &Func) const {
     if (Img.Arch != Arch::X64 && Img.Arch != Arch::AArch64)
       return true;
