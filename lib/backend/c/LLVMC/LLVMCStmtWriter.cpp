@@ -2690,8 +2690,12 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           OS << Member->Text << " = " << StoredText << ";\n";
       } else if (std::string Image = imageDataCName(SI->getPointerOperand());
                  !Image.empty() && !headerDeclaresObject(Image)) {
+        // The object has the integer type of its storage: an integer value
+        // the pointer-offset printer spells as an address is converted, as
+        // the stores below convert it.
         emitIndent(Indent);
-        OS << Image << " = " << valueStr(SI->getValueOperand()) << ";\n";
+        OS << Image << " = " << integerPointerOperandStr(SI->getValueOperand())
+           << ";\n";
       } else if (Size && Size <= 4) {
         if (auto Member =
                 frameSlotAccess(SI->getPointerOperand(), Size,

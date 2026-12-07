@@ -9696,6 +9696,59 @@ define i64 @after_exchange(i64 %x) {
                std::runtime_error);
 }
 
+TEST(LLVMCValues, AnImageObjectTakesAFrameAddressAsItsInteger) {
+  // A frame address stored into image storage as an integer is spelled as
+  // an address by the pointer-offset printer. The object has the integer
+  // type of its storage, so the store converts it, as other integer stores
+  // do: assigning the address itself is a constraint violation C compilers
+  // reject (-Wint-conversion).
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+@__nd_data_6000 = external global i64
+define i64 @keep_frame() {
+entry:
+  %frame = alloca [16 x i8], align 16
+  %slot = getelementptr i8, ptr %frame, i64 8
+  %bits = ptrtoint ptr %slot to i64
+  store i64 %bits, ptr @__nd_data_6000, align 8
+  ret i64 %bits
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  neverd::BinaryImage Img;
+  Img.Arch = neverd::Arch::X64;
+  Img.Bits = neverd::Bitness::Bits64;
+  Img.Format = neverd::BinaryFormat::ELF;
+  neverd::Segment Data;
+  Data.Name = ".data";
+  Data.VA = 0x6000;
+  Data.Size = 8;
+  Data.Flags = neverd::SegmentFlags::Readable | neverd::SegmentFlags::Writable;
+  Data.Data.assign(8, 0);
+  Img.Segments.push_back(std::move(Data));
+  neverd::Symbol Object;
+  Object.Name = "kept_frame";
+  Object.Addr = 0x6000;
+  Object.Size = 8;
+  Img.Symbols.push_back(Object);
+  neverd::CEmitterOptions Options;
+  Options.Format = neverd::BinaryFormat::ELF;
+  Options.TheArch = neverd::Arch::X64;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options, nullptr, &Img));
+  EXPECT_NE(Source.find("kept_frame = (uint64_t)(uintptr_t)("),
+            std::string::npos)
+      << Source;
+  Source += R"c(
+uint64_t kept_frame;
+int main(void) { return keep_frame() == kept_frame ? 0 : 1; }
+)c";
+  compileAndRun(Source, "-O0");
+}
+
 TEST(LLVMCValues, AUnitLeavesOutOnlyStorageNamingAnotherFunctionsBlock) {
   // C spells a block's address only in a label table its own function
   // defines. Storage another function reads, whose initializer names that
