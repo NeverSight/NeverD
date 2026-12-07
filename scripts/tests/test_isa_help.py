@@ -144,6 +144,24 @@ class Validator(unittest.TestCase):
         broken["entries"]["add"]["group"] = "nosuchgroup"
         self.assertTrue(any("unknown group" in line for line in self.errors_of("evm", broken)))
 
+    def test_a_powerpc_dot_that_records_elsewhere_than_the_group_note_says_is_an_error(self):
+        """The engine writes the CR1 note for group float, CR6 for simd and CR0 for the rest."""
+        broken = copy.deepcopy(self.docs["ppc"])
+        entries = broken["entries"]
+        self.assertEqual(entries["vcmpequd"]["group"], "simd")
+        self.assertEqual(self.errors_of("ppc", broken), [])
+        entries["vcmpequd"]["group"] = "compare"
+        errors = self.errors_of("ppc", broken)
+        self.assertTrue(any("vcmpequd" in line and "CR6" in line and "CR0" in line for line in errors), errors)
+        # Spelling the dotted forms as rows of their own (they then get no generic note) is the other cure.
+        for spelling in ("vcmpequd.", "vcmpequq."):
+            entries[spelling] = {"alias": "vcmpequd"}
+        self.assertEqual(self.errors_of("ppc", broken), [])
+        # An entry that writes CR1 in group float is what the note already says.
+        self.assertEqual(entries["fadd"]["group"], "float")
+        entries["fadd"]["group"] = "arith"
+        self.assertTrue(any("fadd" in line and "CR1" in line for line in self.errors_of("ppc", broken)))
+
     def test_a_prefix_entry_is_checked_like_any_other(self):
         broken = copy.deepcopy(self.docs["x86"])
         lock = broken["entries"]["lock"]

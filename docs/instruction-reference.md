@@ -98,7 +98,7 @@ spelling, not only the entry names:
 | ARM (A32/T32) | `.w`/`.n` qualifiers, condition codes, the `s` suffix (`addseq`) |
 | MIPS | the format after the dot (`add.s`, `c.eq.d`) |
 | RISC-V | `c.` compressed forms, `.aq`/`.rl` ordering, `fadd.s`/`fadd.d` |
-| PowerPC | `.` (record), `o` (overflow) and branch hints `+`/`-` |
+| PowerPC | `.` (record: CR0, CR1 for floating point, CR6 for vector compares), `o` (overflow) and branch hints `+`/`-` |
 | EVM | `push1`…`push32`, `dup1`…`dup16`, `swap1`…`swap16`, `log0`…`log4` |
 | Solana SBF | exact mnemonics |
 
@@ -109,13 +109,10 @@ explained in the reply's `notes`.
 
 The EVM and Solana SBF references are complete: every opcode the engine defines
 has an entry (`python3 scripts/isa_help.py check --complete` compares the table
-with the engine's own opcode definitions). x86-64, ARM, RISC-V, MIPS and
-AArch64 outside SVE and SME answer every name the engine's Capstone prints,
-apart from the few listed under [Limits](#limits). PowerPC documents the
-instructions that code actually uses, chosen by how often they occur in real
-code, with every alias of a documented form, and part of the vector unit; the
-list under Limits says what it still lacks. An instruction without an entry is
-answered as `no_entry`, never guessed.
+with the engine's own opcode definitions). x86-64, ARM, RISC-V, MIPS, PowerPC
+and AArch64 outside SVE and SME answer every name the engine's Capstone prints,
+apart from the few listed under [Limits](#limits). An instruction without an
+entry is answered as `no_entry`, never guessed.
 
 `python3 scripts/isa_help.py stats` prints what each table holds. An alias is
 another spelling of an entry, `Examples` counts every worked example and `Run`
@@ -128,7 +125,7 @@ the ones a machine ran (see [The data](#the-data)):
 | ARM (A32/T32) | 472 | 55 | 370 | 355 |
 | MIPS | 392 | 778 | 216 | 195 |
 | RISC-V | 462 | 876 | 347 | 206 |
-| PowerPC | 606 | 219 | 655 | 297 |
+| PowerPC | 847 | 579 | 655 | 297 |
 | EVM | 89 | 1 | 40 | 40 |
 | Solana SBF | 80 | 0 | 83 | 83 |
 
@@ -195,7 +192,7 @@ which the x86-64 row includes.
 | ARM (A32/T32) | 6,317 | 6,315 | 2 |
 | MIPS | 1,231 | 1,231 | 0 |
 | RISC-V | 1,508 | 1,508 | 0 |
-| PowerPC | 1,633 | 972 | 661 |
+| PowerPC | 1,633 | 1,633 | 0 |
 
 The two ARM names are Capstone's own spellings for an undefined encoding
 (`__brkdiv0`, `stm<und>`). Every AArch64 name outside SVE, SVE2, SME and SME2
@@ -282,7 +279,9 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
   instructions of x86 (`aaa`, `daa`, ...), SHA-NI and GFNI on x86 (neither
   Unicorn nor the Rosetta 2 oracle runs them), the RISC-V vector, vector crypto,
   hypervisor and CORE-V extensions (the emulator behind the examples does not
-  run them), and the EVM opcodes that need a chain state. The rest are not
+  run them), the PowerPC vector, VSX, decimal floating-point,
+  transactional-memory and ISA Future instructions, and the EVM opcodes that
+  need a chain state. The rest are not
   written yet: AArch64 SM3, SM4, I8MM and most of SVE, and a few x87 and
   string-I/O instructions on x86.
   `python3 scripts/isa_help.py stats` shows the entry counts, and
@@ -335,15 +334,21 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     None of the vector, crypto, hypervisor, cache-block and CORE-V entries has
     an example (no emulator here runs them), and they were written without the
     specification manuals; see defect 9 in the maintenance notes.
-  - PowerPC (661 names): the part of AltiVec/VMX that is not integer or
-    floating-point arithmetic (compare, pack, unpack, shift, rotate, insert,
-    extract, bit counting and crypto: `vcmpgtfp`, `vpkpx`, `vsldbi`,
-    `vcipher`), VSX beyond the common loads, stores and arithmetic (the
-    `xs*`/`xv*`/`xx*` families), the
-    decimal floating-point and BCD instructions (`dadd`,
-    `bcdadd.`), transactional memory, the embedded and server system
-    instructions (`tlbsx`, `slbmte`, `dcbfep`) and newer additions such as
-    `setb`.
+  - PowerPC (0 names): every name this Capstone build prints has an entry,
+    including the whole of AltiVec/VMX (`vcmpgtfp`, `vpkpx`, `vsldbi`,
+    `vcipher`) and VSX (`xvadddp`, `xxperm`, the quad-precision `xsaddqp`),
+    the decimal floating-point and BCD instructions (`dadd`, `bcdadd.`),
+    transactional memory (`tbegin.`), the embedded and server system and cache
+    instructions (`tlbsx`, `slbmte`, `dcbfep`, `wait`, `paste.`), the Power ISA
+    3.0 and 3.1 additions (`setb`, `brd`, `hashst`) and the Dense Math
+    instructions of the unpublished ISA Future extension (`dmxor`). What the
+    engine's decoder does not print is outside the figures and has no entry:
+    the engine sets none of the QPX, SPE, Book-E or paired-single modes, so the
+    Book-E instructions (`rfci`, `tlbivax`, `tlbre`, `tlbwe`, ...) are not
+    decoded, and this Capstone build prints none of the matrix-multiply-assist
+    instructions (`xvf32ger`, `xxmfacc`). None of the 293 entries that closed
+    the vocabulary has an example, and they were written without the manuals;
+    see defect 9 in the maintenance notes.
 - The reference needs the architecture to be named or a binary loaded. It does
   not guess an architecture from a mnemonic.
 

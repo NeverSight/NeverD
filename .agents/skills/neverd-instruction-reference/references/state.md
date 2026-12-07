@@ -24,13 +24,17 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   | ARM (A32/T32) | 472 | 55 | 370 | 355 |
   | MIPS | 392 | 778 | 216 | 195 |
   | RISC-V | 462 | 876 | 347 | 206 |
-  | PowerPC | 606 | 219 | 655 | 297 |
+  | PowerPC | 847 | 579 | 655 | 297 |
   | EVM | 89 | 1 | 40 | 40 |
   | Solana SBF | 80 | 0 | 83 | 83 |
 
   EVM and SBF are complete: every opcode the engine defines has an entry
-  (`check --complete`). The other families document what real code uses; the
-  guide's "Coverage of real code" table is the one-time measurement.
+  (`check --complete`). MIPS, RISC-V and PowerPC answer every name the engine's
+  Capstone prints (1,231, 1,508 and 1,633 names); x86-64, ARM and AArch64
+  outside SVE and SME lack four names between them (`fstpnce`, `rmpchkd` and
+  the two ARM spellings of an undefined encoding), and AArch64's 410 SVE and
+  SME names are the open gap. The guide's "Coverage of real code" table is the
+  one-time measurement of real code.
 - `scripts/isa_help.py` validates (`check`), runs and records examples (`run`),
   counts (`stats`) and normalizes layout (`format`). Tests: ctest
   `NeverDInstructionReferenceData` (the validator and the shipped data),
@@ -120,13 +124,60 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    The MIPS batches that closed the vocabulary (171 entries, 778 aliases: the
    release 6 forms, the TLB, system, multithreading, virtualization and EVA
    instructions, MIPS16, the paired-single, MSA and DSP extensions, microMIPS
-   and the MIPS I and II coprocessor 3 loads and stores) and the PowerPC AltiVec
-   integer and floating-point batch (27 entries, 106 aliases) were authored the
-   same way. Only `drotr32` and `drotrv` of them have an example. Where the
-   author was unsure the text claims less: the MSA division by zero, the
-   microMIPS 16-bit register subset and delay-slot rules, and which release
-   each `tlbinv` and `tlbinvf` form needs. Read them against the manuals before
-   relying on them.
+   and the MIPS I and II coprocessor 3 loads and stores) were authored the same
+   way. Only `drotr32` and `drotrv` of them have an example. Where the author
+   was unsure the text claims less: the MSA division by zero, the microMIPS
+   16-bit register subset and delay-slot rules, and which release each `tlbinv`
+   and `tlbinvf` form needs. Read them against the manuals before relying on
+   them.
+
+   The PowerPC batches that closed the vocabulary (293 entries, 544 aliases
+   beyond the first release: the AltiVec integer, floating-point, compare,
+   pack, shift and crypto instructions, VSX scalar, vector and quad-precision,
+   the decimal floating-point and BCD instructions, the Power ISA 3.0 and 3.1
+   integer additions, the load and store gaps, the cache-block, EPID,
+   data-stream and copy-paste instructions, the `sync` variants, transactional
+   memory, the TLB and SLB instructions, `wait`, `nap`, `stop`, `rfebb` and
+   Dense Math) were authored the same way, offline: the decoder and the LLVM and
+   Capstone PowerPC tables confirm every name, operand shape and architecture
+   level, no machine runs these instructions here, and none of the 293 entries
+   has an example. Where the author was unsure the text claims less: `subfus`
+   (the saturation and its `L` field), the Dense Math entries
+   (`dmxxextfdmr512`, `dmxxextfdmr256`, `dmmr`) and the other unpublished ISA
+   Future entries (`lxvprl` and the like), which say the details are not
+   published; the `sync` extended mnemonics (`phwsync`, `plwsync`, `stcisync`,
+   `stncisync`, `stsync`); `attn`; `msgsync`; `hashst`, `hashchk` and the
+   privileged `hashstp`, `hashchkp`; the `dcbfl` family (the `L` values) and
+   the other persistent-memory forms; `icbt` with `icblq.` (the embedded cores
+   and the `CT` levels); `slbfee.`, `slbieg` and `slbsync`; the `wait` family;
+   `rfebb` (what its `S` operand controls); the transactional-memory entries
+   (`tbegin.` through `trechkpt.`); `copy`, `paste.` and `cpabort`; and the BCD
+   entries, whose CR6 conditions are stated in general terms and where the
+   operand roles of `bcdcpsgn.` (the digits of `vA` with the sign code of `vB`,
+   written from memory of the QEMU helper, not from the manual), `bcds.` and
+   `bcdtrunc.` (where in `vA` the count sits) are the likeliest slips. A
+   composite entry stands for every spelling in its alias list, so a slip in one
+   text reaches all of them. Read them against the Power ISA manual before
+   relying on them. A second reading of all 241 entries of the last batches
+   found and fixed five slips (the `bcdcpsgn.` roles, the `stq` displacement
+   field, missing CR6 flags on seven vector compare and string entries, a tip
+   that named another entry's mnemonic, and one text that named a mnemonic in
+   only four languages); the rest was checked only against memory of the
+   architecture.
+
+   Reading the engine's replies for every dotted PowerPC name then showed that
+   the note on the trailing dot, which the engine picks from the entry's group
+   (`noteFor`: CR1 for `float`, CR6 for `simd`, CR0 for the rest), was wrong for
+   43 of the 248 names: the vector compares and the decimal floating-point
+   conversions and shifts sat in groups that made it say CR0, and `vstribl.`,
+   `vcmpbfp.` and `tlbsx.` record something the generic note does not describe.
+   The compares moved to `simd`, the decimal floating-point entries to `float`,
+   and the three others got alias rows for their dotted spellings, which an
+   exact spelling needs no note for. `check` now rejects a PowerPC entry whose
+   flags write a CR field other than the one its group's note names, unless the
+   dotted spellings are rows of their own. That a name resolves says nothing
+   about the note it carries: when a vocabulary is closed, read the `notes` of
+   the replies as well.
 
 ## How the vocabulary was swept
 
@@ -165,8 +216,15 @@ these in mind when it is repeated:
   audit missed 19 names for that reason.
 - A mnemonic is a spelling. Classify with the engine's lookup, not with a set
   of keys, or every `vadd.i8`, `addeq` and `b.eq` will count as missing.
+- The PowerPC sweeps use `CS_MODE_32` or `CS_MODE_64` plus the endianness flag
+  and nothing else, as the engine does (they ran big-endian; a little-endian
+  run reads the same words byte-swapped). Both modes print the same 1,633
+  names.
 - Not covered: the MIPS Octeon and nanoMIPS modes and the PowerPC QPX, SPE,
-  Book-E and paired-single modes (the engine sets none of them), MVE (this
+  Book-E and paired-single modes (the engine sets none of them: `rfci`,
+  `tlbivax`, `tlbre` and `tlbwe` print only with `CS_MODE_BOOKE`), the PowerPC
+  matrix-multiply-assist instructions (`xvf32ger`, `xxmfacc`: no sweep prints
+  them), MVE (this
   Capstone build prints none of its mnemonics), x86 instructions it does not decode
   (`serialize`, `xresldtrk`, `xsusldtrk`, `rdpru`, `pcommit`, AVX512-BF16,
   `vp2intersect`, AVX512-FP16, AVX-VNNI-INT8), and mnemonics only a different
@@ -197,8 +255,8 @@ Ordered by what protects the data first, then what widens it.
    recipe for the corpora, disassembled with the engine's Capstone and not the
    Python package (defect 6). Then the guide's tables can say how to refresh
    them, and a test can hold the AArch64 non-SVE vocabulary at zero missing.
-4. **Add examples to the entries that lack one: 1,252 of 3,793** (x86 497,
-   MIPS 183, ARM 159, AArch64 157, RISC-V 151, PowerPC 53, EVM 51, SBF 1). Most of
+4. **Add examples to the entries that lack one: 1,493 of 4,034** (x86 497,
+   PowerPC 294, MIPS 183, ARM 159, AArch64 157, RISC-V 151, EVM 51, SBF 1). Most of
    the entries added by the audit have none. Take the ones a runner here can
    already run first. The itemised counts below were taken before the audit
    and are stale for x86, AArch64 and ARM; the x86 entries added since (AVX-512,
@@ -227,23 +285,27 @@ Ordered by what protects the data first, then what widens it.
    - ARM 16 (coprocessor, `rfe*`, `srs*`, `cps`), MIPS 14 before the
      vocabulary was closed (COP2, `dadd`, `daddi`, `dsub`, `prefx`, `synci`) and
      the 169 entries added since (MSA, DSP, microMIPS, release 6, system: no
-     emulator here runs them), PowerPC 1 before the AltiVec batch (`ptesync`)
-     and the 27 entries of that batch (the emulator has no vector unit), SBF 1
-     (`callx`).
+     emulator here runs them), PowerPC 294 (`ptesync` and the 293 entries that
+     closed the vocabulary: the emulator has no vector, VSX, decimal or
+     transactional-memory unit; try the scalar integer additions first, such as
+     `setb`, `addex`, `darn`, `brd` and `cfuged`, on a runner that executes Power
+     ISA 3.0 and 3.1), SBF 1 (`callx`).
 5. **Write the missing entries.** The guide's "Limits" lists what answers
    `no_entry`, with the counts of the vocabulary table: x86-64 2 names
    (`fstpnce` and `rmpchkd`, left out on purpose), AArch64 410
-   (SVE, SVE2, SME, SME2), PowerPC 661 (AltiVec compare, pack, shift and crypto,
-   VSX, decimal floating-point and BCD, transactional memory, system
-   instructions) and, outside the figures, ARM MVE. RISC-V and MIPS are closed:
-   all 1,508 and all 1,231 names have an entry. Take them in order of
-   how often real code uses them. A family with regular operand suffixes
-   (PowerPC `xvadddp`) can either get a candidate rule in
+   (SVE, SVE2, SME, SME2) and, outside the figures, ARM MVE, the PowerPC
+   Book-E, QPX, SPE, paired-single and matrix-multiply-assist instructions and
+   the other instructions the engine's Capstone modes do not print. RISC-V,
+   MIPS and PowerPC are closed: all 1,508, 1,231 and 1,633 names have an entry.
+   Take the rest in order of how often real code uses them. A family with
+   regular operand suffixes (PowerPC `xvadddp`) can either get a candidate rule in
    `InstructionHelp.cpp` so that one entry answers all spellings, or a
    composite entry with an alias row for every printed spelling, which is how
-   the RISC-V vector and CORE-V names and the MIPS MSA, DSP and microMIPS names
-   were closed without an engine change (the MIPS `.fmt` names such as `add.s`
-   already had a candidate rule).
+   the RISC-V vector and CORE-V names, the MIPS MSA, DSP and microMIPS names and
+   the PowerPC AltiVec, VSX, decimal floating-point and Dense Math names were
+   closed without an engine change (the MIPS `.fmt` names such as `add.s`
+   already had a candidate rule, and so did the dotted and `o` PowerPC
+   spellings).
 6. **Machine-check the hand-worked examples.** Find a runner for the PowerPC
    vector and 64-bit instructions and the RISC-V bit-manipulation and crypto
    extensions: a newer emulator, or NeverD's own CPU emulation backends

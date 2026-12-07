@@ -77,7 +77,13 @@ this skill is how to change it without breaking what keeps it honest.
    `see` (entries of the same family) and `examples`. Copy the notation from
    neighbouring entries of the family. Take the semantics from the
    architecture manual, and state a flag the manual leaves undefined as
-   undefined instead of showing a value.
+   undefined instead of showing a value. On PowerPC the `group` also selects
+   the note that explains a trailing dot: CR1 for `float` (decimal
+   floating point included), CR6 for `simd` (vector compares), CR0 for any
+   other group. An instruction whose dot records elsewhere or differently
+   (`vstribl.`, `vcmpbfp.`, `tlbsx.`) lists its dotted spellings as alias
+   rows, which an exact spelling needs no note for; `check` enforces it for
+   entries whose `flags.writes` name another CR field than the group's note.
 3. Give every text in all 11 languages. `check` rejects a text that is missing,
    that equals the English, that is not in its language's script, that loses a
    register, flag, number, mixed letter-digit word or capitalised word of the

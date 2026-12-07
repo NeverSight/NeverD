@@ -255,6 +255,36 @@ def alias_target(entries, key):
     return None
 
 
+# The engine explains the trailing dot of a PowerPC mnemonic from the entry's group
+# (`noteFor` in InstructionHelp.cpp): CR1 for float, CR6 for simd, CR0 for any other group.
+PPC_RECORD_FIELD = {"float": "CR1", "simd": "CR6"}
+RECORD_WRITE = re.compile(r"^(CR[016])\b")
+
+
+def check_ppc_record(report, where, entries):
+    """An entry whose dot records elsewhere than its group's note claims lists its dotted spellings.
+
+    `vstribl.` records in CR6 although the group `string` gets the CR0 note, so the entry holds an
+    alias row for each dotted spelling: an exact spelling is explained by the entry's own text and
+    gets no generic note.
+    """
+    for key, entry in entries.items():
+        if "alias" in entry or key.endswith("."):
+            continue
+        writes = entry.get("flags", {}).get("writes", [])
+        recorded = {m.group(1) for item in writes if isinstance(item, str) and (m := RECORD_WRITE.match(item))}
+        expected = PPC_RECORD_FIELD.get(entry.get("group"), "CR0")
+        if not recorded or expected in recorded:
+            continue
+        spellings = {form.split()[0] for form in entry.get("forms", []) if form.split()}
+        missing = sorted({s if s.endswith(".") else s + "." for s in spellings} - set(entries))
+        if missing:
+            report.error(f"{where} {key}",
+                         f"it writes {sorted(recorded)} but the engine's dot note for group "
+                         f"{entry.get('group')!r} says {expected}; add alias rows for {missing} "
+                         f"or move the entry to the group that matches")
+
+
 def check_state(report, where, state):
     if not isinstance(state, list):
         report.error(where, "machine state must be a list of [name, value] pairs")
@@ -329,6 +359,8 @@ def check_family(report, name, doc, groups, modifiers, languages, final):
         entry = entries[key]
         if "alias" in entry and not isinstance(entry["alias"], str):
             report.error(f"{where} {key}", "alias must name an entry")
+    if name == "ppc":
+        check_ppc_record(report, where, entries)
     return canonical, aliases, examples
 
 
