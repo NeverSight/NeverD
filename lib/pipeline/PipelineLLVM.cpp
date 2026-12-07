@@ -241,6 +241,12 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
       promoteScaffoldingAllocas(Warm);
     });
 
+    // The body a resolved call refuses is found by its source identity, in a
+    // shard as after the link below.
+    std::map<va_t, size_t> IndexOf;
+    if (OmitRefusedBodies)
+      for (size_t I = 0; I < Funcs.size(); ++I)
+        IndexOf.emplace(Funcs[I].Entry, I);
     // A shard owns its context, module, counters and diagnostic slot. Cross-
     // context transfer goes through bitcode, and at most NumThreads modules are
     // live at once. Worker callbacks never publish a partial linked module.
@@ -294,9 +300,49 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
             Emission.Sources->refreshExpressionOrigins();
         }
         ShardPhase = "post-optimization verification";
+        // Optimization can make a call direct that was not (threading a
+        // selected callee into each arm). Where the unit names what it leaves
+        // out, a body whose resolved call then fits no recovered binding is
+        // declared only, with its source identity and why, as the link below
+        // leaves one out: one refusal must not cost the unit its other
+        // definitions.
+        std::vector<ResolvedCallRefusal> Refusals;
+        auto *Collect = OmitRefusedBodies ? &Refusals : nullptr;
+        bool LeftOutBodies = false;
+        const auto Reconciled = [&](bool Kept) {
+          if (Kept)
+            return true;
+          if (!Collect)
+            return false;
+          for (ResolvedCallRefusal &Refusal : Refusals) {
+            llvm::Function &Body = *Refusal.Caller;
+            auto Identity = rewrite_source::getOriginalVA(Body);
+            if (!Identity) {
+              llvm::consumeError(Identity.takeError());
+              return false;
+            }
+            const auto Index =
+                *Identity ? IndexOf.find(**Identity) : IndexOf.end();
+            if (Index == IndexOf.end() || Body.isDeclaration())
+              return false;
+            if (Emission.Sources)
+              for (auto It = Emission.Sources->Functions.begin();
+                   It != Emission.Sources->Functions.end();)
+                It = It->second == &Body ? Emission.Sources->Functions.erase(It)
+                                         : std::next(It);
+            Body.deleteBody();
+            rewrite_source::setOriginalVA(Body, Funcs[Index->second].Entry);
+            Shard.LeftOut.emplace_back(Index->second,
+                                       std::move(Refusal.Reason));
+          }
+          Refusals.clear();
+          LeftOutBodies = true;
+          return true;
+        };
         std::string FinalVerifyError;
         llvm::raw_string_ostream FinalVerifyStream(FinalVerifyError);
-        if (!normalizeResolvedLLVMCalls(*M, Emission.Sources.get())) {
+        if (!Reconciled(normalizeResolvedLLVMCalls(*M, Emission.Sources.get(),
+                                                   false, Collect))) {
           fail("resolved call signature mismatch");
           return;
         }
@@ -305,7 +351,9 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
           fail(FinalVerifyError);
           return;
         }
-        if (!validateResolvedLLVMCallSignatures(*M)) {
+        if (!Reconciled(
+                validateResolvedLLVMCallSignatures(*M, false, Collect)) ||
+            (LeftOutBodies && !validateResolvedLLVMCallSignatures(*M))) {
           fail("resolved call signature mismatch");
           return;
         }
@@ -394,10 +442,6 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
     // the unit names what it leaves out: it stays declared, with its source
     // identity, and why is noted.  The body is found by that identity, which
     // a name a shard disambiguated (`write_str_10002F90C`) still carries.
-    std::map<va_t, size_t> IndexOf;
-    if (OmitRefusedBodies)
-      for (size_t I = 0; I < Funcs.size(); ++I)
-        IndexOf.emplace(Funcs[I].Entry, I);
     std::vector<ResolvedCallRefusal> Refusals;
     auto *Collect = OmitRefusedBodies ? &Refusals : nullptr;
     bool LeftOutBodies = false;

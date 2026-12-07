@@ -2233,6 +2233,73 @@ TEST(PipelineOutcome, UnreconciledLinkedCallLeavesOnlyItsBodyOut) {
   }
 }
 
+// Where the unit names what it leaves out, a body whose resolved call its own
+// shard cannot reconcile after optimization (a selected callee threaded into a
+// direct call) is declared only, with its source identity and the reason, and
+// the shard's other bodies are kept.
+TEST(PipelineOutcome, UnreconciledShardCallLeavesOnlyItsBodyOut) {
+  for (bool NoOpt : {false, true}) {
+    SCOPED_TRACE(NoOpt);
+    std::vector<MedFunc> Functions(2);
+    Functions[0].Entry = 0x1000;
+    Functions[0].Name = "caller";
+    Functions[1].Entry = 0x2000;
+    Functions[1].Name = "other";
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Result = PipelineTestPeer::runShards(
+        Functions, Context, 1, 1, NoOpt,
+        [&](unsigned, llvm::LLVMContext &C) {
+          PipelineTestPeer::LLVMEmissionResult E;
+          E.Module = shardModule(C, "caller");
+          E.Module->setDataLayout("e-p:64:64");
+          rewrite_source::setOriginalVA(*E.Module->getFunction("caller"),
+                                        0x1000);
+          // The other body calls the caller, which keeps its declaration.
+          auto *Other = llvm::Function::Create(
+              llvm::FunctionType::get(llvm::Type::getVoidTy(C), false),
+              llvm::GlobalValue::ExternalLinkage, "other", *E.Module);
+          llvm::IRBuilder<> OtherBuilder(
+              llvm::BasicBlock::Create(C, "entry", Other));
+          OtherBuilder.CreateCall(E.Module->getFunction("caller"));
+          OtherBuilder.CreateRetVoid();
+          rewrite_source::setOriginalVA(*Other, 0x2000);
+          // The import takes two arguments; the caller's call passes one.
+          auto *I64 = llvm::Type::getInt64Ty(C);
+          auto *Target = llvm::Function::Create(
+              llvm::FunctionType::get(I64, {I64, I64}, false),
+              llvm::GlobalValue::ExternalLinkage, "late_import", *E.Module);
+          auto *F = E.Module->getFunction("caller");
+          llvm::IRBuilder<> Builder(F->getEntryBlock().getTerminator());
+          Builder.CreateCall(llvm::FunctionType::get(I64, {I64}, false), Target,
+                             {Builder.getInt64(7)});
+          EXPECT_FALSE(llvm::verifyModule(*E.Module, &llvm::errs()));
+          return E;
+        },
+        /*OmitRefusedBodies=*/true);
+    const auto Diagnostic = testing::internal::GetCapturedStderr();
+    ASSERT_NE(Result.Module, nullptr) << Result.Error;
+    EXPECT_TRUE(Result.Error.empty()) << Result.Error;
+    EXPECT_FALSE(llvm::verifyModule(*Result.Module, &llvm::errs()));
+    const llvm::Function *Caller = Result.Module->getFunction("caller");
+    ASSERT_NE(Caller, nullptr);
+    EXPECT_TRUE(Caller->isDeclaration());
+    auto Entry = rewrite_source::getOriginalVA(*Caller);
+    ASSERT_TRUE(bool(Entry));
+    EXPECT_EQ(*Entry, std::optional<uint64_t>(0x1000));
+    const llvm::Function *Other = Result.Module->getFunction("other");
+    ASSERT_NE(Other, nullptr);
+    EXPECT_FALSE(Other->isDeclaration());
+    ASSERT_EQ(Result.LeftOut.size(), 1u);
+    EXPECT_EQ(Result.LeftOut.front().first, 0u);
+    EXPECT_NE(Result.LeftOut.front().second.find("lacks recovered arguments"),
+              std::string::npos)
+        << Result.LeftOut.front().second;
+    EXPECT_NE(Diagnostic.find("lacks recovered arguments"), std::string::npos)
+        << Diagnostic;
+  }
+}
+
 // A list of refusals names each function with a call its target cannot take
 // once, with why, and the calls of the other functions are still reconciled.
 TEST(PipelineOutcome, ResolvedCallRefusalsNameEachFunctionOnce) {
