@@ -2725,6 +2725,14 @@ void recoverCallAbi(
             if (callLeftovers().contains(*V))
               break;
           }
+          // An i386 import may take no register at all (cdecl, stdcall): an
+          // entry value that reaches it only past an earlier call is what
+          // that call left, even where the callee never writes the register.
+          if (RegparmOnly && IsDirectImport && CalleeRegArgs < 0 &&
+              !AllowLiveIn && !FoundDefinition &&
+              (FromLiveIn || V->Kind == MedVar::Param) &&
+              !incomingArgumentReachesCall(Ctx, K, /*CallsKeep=*/false))
+            break;
           if (CI.IsIndirect && (FromLiveIn || V->Kind == MedVar::Param) &&
               (GoAssemblyFuncValueCall || !incomingArgumentReachesCall(Ctx, K)))
             break;

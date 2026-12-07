@@ -4845,10 +4845,11 @@ bool computeCallRegisterEffects(
   Result.CallPrototypeArguments.clear();
   Result.CallUserPrototypes.clear();
   Result.CallEntryStackArgImports.reset();
-  // AArch64 continues into the shared effect collection and publishes only
-  // CallMayWriteGPRs. The x64 tail below would replace the prototype and
+  // AArch64 and i386 continue into the shared effect collection and publish
+  // only CallMayWriteGPRs. The x64 tail below would replace the prototype and
   // stack facts this branch already recorded.
-  const bool SummarizeAArch64Calls = Img.Arch == Arch::AArch64;
+  const bool SummarizeCallWritesOnly =
+      Img.Arch == Arch::AArch64 || Img.Arch == Arch::X86;
   if (Img.Arch != Arch::X64) {
     // Format bindings carry explicit operands into MedIR independently of
     // the register-effect summaries below.
@@ -4896,9 +4897,9 @@ bool computeCallRegisterEffects(
     }
     setOmittedImportArguments(Img, Dbg, PointerCallees, ExportStarts,
                               KeptImportCounts, Result);
-    // 非 AArch64 的架构到此结束并直接返回；AArch64 继续进入下方的
-    // 共享效果收集，仅发布 CallMayWriteGPRs。
-    if (!SummarizeAArch64Calls)
+    // Other architectures end here; AArch64 and i386 go on to the shared
+    // effect collection below, which publishes only CallMayWriteGPRs.
+    if (!SummarizeCallWritesOnly)
       return true;
   }
   if (ImageSummaries) {
@@ -5053,8 +5054,15 @@ bool computeCallRegisterEffects(
     Discovered.insert(LF.Entry);
     Work.push_back(LF.Entry);
   }
+  // An i386 callee's graph proves the stack pops of its own callees through
+  // their graphs in turn (getCheckedX86IndependentCalleeStackPop), which a
+  // closure over a large image multiplies past any budget: i386 summarizes
+  // the run's own bodies alone, and a call into other code keeps no register
+  // (solveCallRegisterEffects marks its caller unknown).
+  if (Img.Arch == Arch::X86)
+    Work.clear();
   // The whole image's first frontier is every function, in address order.
-  bool SeedImage = WholeImage;
+  bool SeedImage = WholeImage && Img.Arch != Arch::X86;
   // Reserve callees one breadth-first frontier at a time in the original
   // caller/address order, to the complete dependency closure. A discovered
   // target is queued once, so recursive components need no depth cutoff or
@@ -5201,7 +5209,7 @@ bool computeCallRegisterEffects(
   // names its registers.  Its callers still bind them, in its order
   // (goRegisterStubArguments); nothing else of its body enters the solve.
   std::map<va_t, FixedIntegerCallArguments> ListedGoStubs;
-  if (!SummarizeAArch64Calls && Img.ExceptionMetadata.GoModule &&
+  if (!SummarizeCallWritesOnly && Img.ExceptionMetadata.GoModule &&
       Img.ExceptionMetadata.GoModule->StackArguments) {
     std::set<va_t> Listed;
     for (const auto &[Caller, Effect] : Effects)
@@ -5230,13 +5238,20 @@ bool computeCallRegisterEffects(
         ListedGoStubs.emplace(Entry, std::move(*Stub));
     }
   }
-  if (SummarizeAArch64Calls) {
+  if (SummarizeCallWritesOnly) {
     // X0-X15 are caller-saved. The x86 volatile set omits X3-X5 and X12-X15,
     // so reusing it would report a call as preserving those registers. V0-V7
     // are caller-saved too. Argument families feed entry reads, which this
-    // path does not publish.
+    // path does not publish. Every i386 convention (cdecl, stdcall,
+    // thiscall, fastcall, regparm) leaves EAX, ECX and EDX to the callee and
+    // keeps EBX, ESP, EBP, ESI and EDI; its vector registers have no family,
+    // so no call preserves them.
     GPRFamilyMask Volatile = (GPRFamilyMask(1) << 16) - 1;
     Volatile |= vectorArgumentFamilies(kX64VectorArgumentFamilies);
+    if (Img.Arch == Arch::X86)
+      Volatile = (GPRFamilyMask(1) << (x86reg::RAX / 8)) |
+                 (GPRFamilyMask(1) << (x86reg::RCX / 8)) |
+                 (GPRFamilyMask(1) << (x86reg::RDX / 8));
     CallRegisterSummaries Summaries = solveCallRegisterEffects(
         Effects, Volatile, /*ArgumentFamilies=*/0, {}, {}, {});
     Result.CallMayWriteGPRs = std::move(Summaries.MayWrite);

@@ -1917,9 +1917,12 @@ LocalRegisterEffect goWriteBarrierEffect(Arch A,
 } // namespace
 
 std::optional<unsigned> gprFamilyOf(Arch A, uint64_t RegOff) {
-  // AArch64 X0-X15 occupy the same 8-byte slots as x86-64 RAX-R15. X16-X30
-  // and SP stay outside the mask: an untracked register is never preserved.
-  if ((A != Arch::X64 && A != Arch::AArch64) || RegOff >= kX64GPRBytes)
+  // AArch64 X0-X15 occupy the same 8-byte slots as x86-64 RAX-R15, and i386
+  // EAX-EDI the low halves of the first eight. X16-X30 and SP stay outside
+  // the mask: an untracked register is never preserved.
+  const uint64_t Tracked = A == Arch::X86 ? 8 * 8 : kX64GPRBytes;
+  if ((A != Arch::X64 && A != Arch::AArch64 && A != Arch::X86) ||
+      RegOff >= Tracked)
     return std::nullopt;
   return static_cast<unsigned>(RegOff / 8);
 }

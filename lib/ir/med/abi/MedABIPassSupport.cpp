@@ -146,7 +146,8 @@ bool forwardsThroughArgument(const MedFunc &Func,
 }
 } // namespace
 
-bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex) {
+bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
+                                 bool CallsKeep) {
   if (C.Func.Blocks.empty() || C.CallIdx < 0)
     return false;
   size_t Remaining = limits::kMaxCallSetupStackProofWork;
@@ -177,7 +178,7 @@ bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex) {
         return false;
       const auto &Op = B->Ops[I];
       if (endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
-          !callKeepsArgumentRegister(C, Op, ArgIndex))
+          !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)))
         return false;
       if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
           C.Layout.registerIndex(Op.Output.RegOff) == ArgIndex &&

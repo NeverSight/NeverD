@@ -85,8 +85,8 @@ using GPRReadWidths =
 using GPRExitConstants = std::vector<std::pair<uint64_t, uint64_t>>;
 
 /// The GPR family of a register slice, or nullopt when \p RegOff is not one
-/// of the sixteen slots this summary tracks: x86-64 RAX through R15, or
-/// AArch64 X0 through X15.
+/// of the slots this summary tracks: x86-64 RAX through R15, AArch64 X0
+/// through X15, or i386 EAX through EDI.
 std::optional<unsigned> gprFamilyOf(Arch A, uint64_t RegOff);
 
 /// The family of a register slice, a GPR or a vector argument register, and

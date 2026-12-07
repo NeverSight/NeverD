@@ -863,28 +863,24 @@ typed call argument printed.
 - Done: `callIdentifier` answers are kept per call address while the
   definitions are written (bash CPU -3.2%, 608-image A/B identical);
   `foldGuardedUndefinedArms` and the System V variadic store scan run per
-  function on the workers (A/B identical).
+  function on the workers (A/B identical); the forwarder fixed point probes
+  the run's own bodies on the workers first (bash: 330 to 70 ms serial, A/B
+  identical, CPU unchanged). Fixed on the way: the immutable frame replay
+  now derives a BRK's NoReturn flag as the CFG builder does
+  (`isNoReturnBreakpoint`), which `ImmutableNativeCalls` failed on dev
+  without.
 - Not a lever: mimalloc's purge delay (`MIMALLOC_PURGE_DELAY=-1` halves
   minor faults, same time).
-- i386 calls have no register summaries: `buildLowIR` publishes
-  `CallMayWriteGPRs` for x64 and AArch64 only, so every x86 call clobbers
-  EAX, ECX and EDX. MSVC /O2 code that relies on a local callee leaving
-  ECX alone prints unknowns: vs2019 /GS /O2 `cxx_eh_probe` at 0x4012B3
-  does `mov eax, ecx` after `sub_401000`, which never writes ECX, to pass
-  the thrown object to `_CxxThrowException`. Letting the AArch64 branch
-  run for x86 with EAX, ECX and EDX volatile changes no output: the cause
-  is `gprFamilyOf` (CallRegisterEffects.cpp), which gives families for x64
-  and AArch64 only, so for i386 no register has a family, no summary
-  names one and `callPreservesRegisterBytes` preserves nothing. Families
-  0 to 7 for EAX to EDI (and x86's eight vector registers) would open the
-  whole machinery to i386; its effect collection then needs checking
-  against cdecl, stdcall, thiscall and fastcall callees and a full x86
-  corpus A/B. Experiment (families 0 to 7 for x86, the AArch64 summary
-  branch run for x86 with EAX, ECX and EDX volatile): all 84 x86 PE images
-  of the corpus list change, placeholders 2027 to 1967, CPU +1.9%. Gains:
-  thiscall `this` becomes the first parameter (`sub_401070` stores its
-  vtable through `arg0` and returns it instead of trapping) and each
-  throw passes the object its constructor left in ECX. Suspect: xcpt4
-  /O2 SEH helpers such as `sub_403CE0` turn from `void` into `int32_t`
-  returning the argument EAX last held; check what their callers read
-  before keeping that.
+- i386 call summaries landed (CallMayWriteGPRs for the run's own bodies,
+  EAX/ECX/EDX volatile): 84 x86 PE images -60 placeholders, none new.
+  Untested guard: i386 skips the callee closure and the whole-image seed in
+  computeCallRegisterEffects, because building other callees proves their
+  stack pops through nested callee graphs (a 2 MB 32-bit DLL went past
+  58 GB and was killed; the guard keeps it at 4.2 GB). Consequence: a
+  restricted run (GUI F5, --func) gets no summaries for callees outside
+  its selection, and prepareCallSummaries is x64-only. Lifting that needs
+  a bounded i386 closure or a cheaper callee body for register effects.
+  The security-failure helper of MSVC's CRT now returns the LONG
+  UnhandledExceptionFilter leaves in EAX where its termination helper is
+  summarized; no caller reads it, and the return-contract rules keep a
+  value every path defines.

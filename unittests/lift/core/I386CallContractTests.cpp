@@ -991,12 +991,14 @@ BinaryImage imageWithStdcallThunk(std::vector<uint8_t> Code) {
   return Img;
 }
 
-/// The HighC of `wrap` in \p Img, its declarations included, or its LLVM-C.
-std::string emitSource(const BinaryImage &Img, bool LLVMC = false) {
+/// The HighC of `wrap` in \p Img, its declarations included, or its LLVM-C,
+/// from a run of the functions at \p Entries.
+std::string emitSource(const BinaryImage &Img, bool LLVMC = false,
+                       std::set<va_t> Entries = {Text}) {
   llvm::LLVMContext Ctx;
   PipelineOptions Opts;
   Opts.EmitDumpOutput = false;
-  Opts.OnlyFunctionEntries = {Text};
+  Opts.OnlyFunctionEntries = std::move(Entries);
   Opts.LiftMode = LLVMC;
   const PipelineResult Result = Pipeline().run(Img, Ctx, Opts);
   EXPECT_TRUE(Result.Success) << Result.Error;
@@ -1016,12 +1018,122 @@ std::string emitSource(const BinaryImage &Img, bool LLVMC = false) {
   return Source;
 }
 
-/// The HighC of `wrap` in \p Img.
-std::string wrapSource(const BinaryImage &Img) {
-  const std::string Source = emitSource(Img);
+/// The HighC of `wrap` in \p Img, from a run of the functions at \p Entries.
+std::string wrapSource(const BinaryImage &Img,
+                       std::set<va_t> Entries = {Text}) {
+  const std::string Source = emitSource(Img, false, std::move(Entries));
   return Source.substr(std::min(Source.size(), Source.find(" wrap(")));
 }
 } // namespace
+
+namespace {
+/// The HighC of `wrap` at Text: \p Setup, `call g`, then \p Push (a
+/// one-byte `push <reg>`), `call [__imp_free]`, `add esp, 4`, `ret`; with
+/// `g` at Text + 0x40: \p Callee. The run decompiles both: i386 summarizes
+/// the bodies of a run's own functions.
+std::string registerAcrossCall(std::vector<uint8_t> Setup, uint8_t Push,
+                               const std::vector<uint8_t> &Callee) {
+  constexpr va_t G = Text + 0x40;
+  std::vector<uint8_t> Code(0x60, 0xCC);
+  std::vector<uint8_t> Wrap = std::move(Setup);
+  const uint32_t Delta = static_cast<uint32_t>(G - (Text + Wrap.size() + 5));
+  Wrap.insert(Wrap.end(), {0xE8, static_cast<uint8_t>(Delta),
+                           static_cast<uint8_t>(Delta >> 8),
+                           static_cast<uint8_t>(Delta >> 16),
+                           static_cast<uint8_t>(Delta >> 24), Push});
+  for (uint8_t B : callThroughSlot(slot(0)))
+    Wrap.push_back(B);
+  Wrap.insert(Wrap.end(), {0x83, 0xC4, 0x04, 0xC3});
+  std::copy(Wrap.begin(), Wrap.end(), Code.begin());
+  std::copy(Callee.begin(), Callee.end(), Code.begin() + (G - Text));
+  BinaryImage Img = makeImage(Code, {"free"});
+  Symbol Function = Symbol::makeFunc(G);
+  Function.Name = "_g";
+  Img.Symbols.push_back(std::move(Function));
+  return wrapSource(Img, {Text, G});
+}
+} // namespace
+
+TEST(I386CallContract, ACallKeepsTheVolatileRegistersItsCalleeNeverWrites) {
+  // MSVC /O2 passes a value in ECX across a local callee that never writes
+  // it, as a throw passes the object a constructor left there: every i386
+  // convention lets a callee write EAX, ECX and EDX, but a call keeps those
+  // its callee's body never writes.
+  //   wrap: mov ecx, 0x1234; call g; push ecx; call [__imp_free];
+  //         add esp, 4; ret
+  //   g:    mov eax, 7; ret
+  const std::string Wrap =
+      registerAcrossCall({0xB9, 0x34, 0x12, 0x00, 0x00}, 0x51,
+                         {0xB8, 0x07, 0x00, 0x00, 0x00, 0xC3});
+  const size_t Free = Wrap.find("free(");
+  ASSERT_NE(Free, std::string::npos) << Wrap;
+  const std::string Call = Wrap.substr(Free, Wrap.find('\n', Free) - Free);
+  EXPECT_NE(Call.find("0x1234"), std::string::npos) << Wrap;
+  EXPECT_EQ(Wrap.find("no recovered"), std::string::npos) << Wrap;
+}
+
+TEST(I386CallContract, ACallerReadsItsOwnEAXAcrossACalleeThatNeverWritesIt) {
+  // A callee that never writes EAX leaves the caller's own value there,
+  // which the caller then reads as its own: the call gives no result.
+  //   wrap: mov eax, 0x539; call g; push eax; call [__imp_free];
+  //         add esp, 4; ret
+  //   g:    mov ecx, 1; ret
+  const std::string Wrap =
+      registerAcrossCall({0xB8, 0x39, 0x05, 0x00, 0x00}, 0x50,
+                         {0xB9, 0x01, 0x00, 0x00, 0x00, 0xC3});
+  const size_t Free = Wrap.find("free(");
+  ASSERT_NE(Free, std::string::npos) << Wrap;
+  const std::string Call = Wrap.substr(Free, Wrap.find('\n', Free) - Free);
+  EXPECT_NE(Call.find("0x539"), std::string::npos) << Wrap;
+  EXPECT_EQ(Call.find("g("), std::string::npos) << Wrap;
+  EXPECT_EQ(Wrap.find("no recovered"), std::string::npos) << Wrap;
+}
+
+TEST(I386CallContract, AnImportTakesNoRegisterThatOnlyOutlivedACall) {
+  // MSVC's _except_handler4 passes its ECX to a local helper that reads it
+  // and never writes it, then calls _except_handler4_common through its
+  // stub with arguments on the stack. A Windows import may be __fastcall,
+  // but ECX only outlived the earlier call: the import takes the two stack
+  // words alone.
+  //   wrap: push 7; call g; push 1; push 2; call stub; add esp, 12; ret
+  //   g:    mov eax, ecx; add eax, [esp+4]; ret
+  //   stub: jmp [__imp_TakesTwo]
+  constexpr va_t G = Text + 0x40, Stub = Text + 0x60;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  const auto Rel = [](va_t Next, va_t To) {
+    const uint32_t Delta = static_cast<uint32_t>(To - Next);
+    return std::vector<uint8_t>{
+        static_cast<uint8_t>(Delta), static_cast<uint8_t>(Delta >> 8),
+        static_cast<uint8_t>(Delta >> 16), static_cast<uint8_t>(Delta >> 24)};
+  };
+  std::vector<uint8_t> Wrap = {0x6A, 0x07, 0xE8};
+  for (uint8_t B : Rel(Text + 7, G))
+    Wrap.push_back(B);
+  Wrap.insert(Wrap.end(), {0x6A, 0x01, 0x6A, 0x02, 0xE8});
+  for (uint8_t B : Rel(Text + 16, Stub))
+    Wrap.push_back(B);
+  Wrap.insert(Wrap.end(), {0x83, 0xC4, 0x0C, 0xC3});
+  std::copy(Wrap.begin(), Wrap.end(), Code.begin());
+  const std::vector<uint8_t> Helper = {0x8B, 0xC1, 0x03, 0x44,
+                                       0x24, 0x04, 0xC3};
+  std::copy(Helper.begin(), Helper.end(), Code.begin() + (G - Text));
+  std::vector<uint8_t> Jump = {0xFF, 0x25};
+  for (unsigned Shift = 0; Shift < 32; Shift += 8)
+    Jump.push_back(static_cast<uint8_t>(slot(0) >> Shift));
+  std::copy(Jump.begin(), Jump.end(), Code.begin() + (Stub - Text));
+  BinaryImage Img = makeImage(Code, {"TakesTwo"});
+  ASSERT_TRUE(Img.recordImportStub(Stub, 0));
+  Symbol Function = Symbol::makeFunc(G);
+  Function.Name = "_g";
+  Img.Symbols.push_back(std::move(Function));
+  const std::string Source = wrapSource(Img, {Text, G});
+  const size_t Call = Source.find("TakesTwo(");
+  ASSERT_NE(Call, std::string::npos) << Source;
+  const std::string Arguments =
+      Source.substr(Call, Source.find(')', Call) - Call);
+  EXPECT_EQ(std::count(Arguments.begin(), Arguments.end(), ','), 1) << Source;
+  EXPECT_NE(Arguments.find("(2, 1"), std::string::npos) << Source;
+}
 
 TEST(I386CallContract, AStdcallThunkTakesTheSlotsItsNameSpells) {
   // GCC loads an argument into EDX before it stores it, as MinGW's kernel32

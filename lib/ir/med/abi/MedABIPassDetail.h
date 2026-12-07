@@ -205,7 +205,10 @@ std::map<int64_t, MedVar> callSetupStackStores(
     std::map<int64_t, CallSetupStackLane> *WideSlots = nullptr);
 
 /// Every reaching path leaves this incoming argument register untouched.
-bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex);
+/// Unless \p CallsKeep is false, a call whose callee provably never writes
+/// the register leaves it untouched too.
+bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
+                                 bool CallsKeep = true);
 
 /// Whether \p Func, on System V x86-64, only passes the integer arguments it
 /// is entered with on to a routine it loads through one of them, returning
