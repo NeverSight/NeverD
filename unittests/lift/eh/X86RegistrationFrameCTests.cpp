@@ -504,4 +504,39 @@ TEST(X86RegistrationFrameC, CorpusAnalysisViewFinallyThatAlwaysReturns) {
   EXPECT_EQ(Function.find("seh_cleanup_done"), std::string::npos) << Function;
 }
 
+TEST(X86RegistrationFrameC, CorpusAnalysisViewOptimizedFinallyCallAndExit) {
+  // xcpt4's /O2 /GS function at 0x403EC0: a __try/__finally inside a
+  // __try/__except whose __finally calls a function and returns when the
+  // flag its try sets and clears is still set. The normal path calls the
+  // body past its handler's `mov ecx, [ebp + 0xc]`, which ECX holds already,
+  // and the return leaves the __except's try too, which runs nothing of it.
+  // Before, the view printed no __try.
+  const auto Image = xcpt4("gs", "o2");
+  if (!Image)
+    GTEST_SKIP() << "the windows-eh corpus is not configured";
+  llvm::LLVMContext Context;
+  const auto View = sourceLift(*Image, 0x403EC0, Context, {0x403EC0});
+  ASSERT_TRUE(View.Success) << View.Error;
+  const Printed Unit = printModule(*View.LlvmModule, *Image);
+  // The definition: the line naming the function that opens a body.
+  size_t Open = std::string::npos;
+  for (size_t At = Unit.Source.find(" sub_403EC0(");
+       At != std::string::npos && Open == std::string::npos;
+       At = Unit.Source.find(" sub_403EC0(", At + 1)) {
+    const size_t LineEnd = Unit.Source.find('\n', At);
+    if (LineEnd != std::string::npos &&
+        llvm::StringRef(Unit.Source).slice(At, LineEnd).ends_with(") {"))
+      Open = At;
+  }
+  ASSERT_NE(Open, std::string::npos) << Unit.Source;
+  const size_t End = Unit.Source.find("\n}\n", Open);
+  const std::string Function = Unit.Source.substr(Open, End - Open + 3);
+  EXPECT_EQ(Function.find("not lowered"), std::string::npos) << Function;
+  EXPECT_EQ(printed_tries::jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Clause = braced(Function, "__finally {");
+  ASSERT_FALSE(Clause.empty()) << Function;
+  EXPECT_NE(Clause.find("goto L_"), llvm::StringRef::npos) << Function;
+  EXPECT_NE(Function.find("__except ("), std::string::npos) << Function;
+}
+
 } // namespace

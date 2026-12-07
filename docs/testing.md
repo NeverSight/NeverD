@@ -23445,6 +23445,10 @@ after the normal-exit flag, and three copies of the outer `__finally`'s test,
 the local unwind's among them. `CorpusAnalysisViewFinallyThatAlwaysReturns`
 prints 0x401490, whose inner funclet only jumps out, with that goto inside the
 outer try and no unreached clause-end label.
+`CorpusAnalysisViewOptimizedFinallyCallAndExit` prints the `/O2 /GS` function
+at 0x403EC0, whose normal path enters its `__finally` past the handler's reload
+of ECX and whose `__finally` returns out of the `__except` around it: no
+not-lowered note, no goto into a try, and a goto out of the clause.
 `SessionCAPITest.RestrictedLLVMCPrintsANativeRegistrationFrame` and
 `SessionCAPITest.RestrictedLLVMCReadsAnUnloweredSelectionsAnalysisView` print
 the same two functions through a session restricted to each and
@@ -23593,7 +23597,12 @@ try that starts where jumps enter it, an arm that does nothing, a jump out of a
 register staying in its try, an entry inside a loop being a jump in the try, an arm
 starting at its handler, a filter keeping its calls in order, clang-cl's record in frame
 slots with its outlined filter and `__finally`, a clause that does nothing keeping its
-address, and a `push` that only makes room being no argument. `WindowsEHModesCorpus.EveryFinallyClauseOfXcpt4HoldsItsHandlerAsCode`
+address, and a `push` that only makes room being no argument. In LLVM C's analysis view,
+`ACallPastAReloadOfAHeldWordEntersTheFinally` requires a frame whose normal path
+calls its `__finally` past `mov eax, [ebp + 8]`, with EAX holding that word, to
+print the clause with no not-lowered note, and
+`ACallPastAReloadOfAnotherWordIsRefused`, which loads `[ebp + 0xc]` into EAX
+before the call, to refuse the try. `WindowsEHModesCorpus.EveryFinallyClauseOfXcpt4HoldsItsHandlerAsCode`
 holds the same for the whole of x86 `xcpt4`, with no loop that does nothing, no empty
 `__try` and every call a filter or the startup code's arm makes.
 `ClangClX86SehProbePrintsItsTries`, `X86StartupFramesPrintTheirTries` and

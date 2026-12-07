@@ -250,6 +250,14 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     ByStart.emplace(Block.StartAddr, &Block);
     ById.emplace(Block.Id, &Block);
   }
+  // A call past the registers a handler reloads, which hold their words
+  // already, enters the body as a call of its start does.
+  auto rootOf = [&](const MedOp &Call) -> va_t {
+    if (const auto Interior = Facts.InteriorCalls.find(Call.Addr);
+        Interior != Facts.InteriorCalls.end())
+      return Interior->second;
+    return Call.Inputs[0].ConstVal;
+  };
   std::set<va_t> FinallyRoots;
   for (const RegistrationScopeRecord &Scope : Scopes)
     if (Scope.IsFinally)
@@ -337,7 +345,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       if (Op.Opcode != NdOp::CALL || !Facts.NoValueCalls.count(Op.Addr))
         continue;
       const bool Finally = Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
-                           FinallyRoots.count(Op.Inputs[0].ConstVal);
+                           FinallyRoots.count(rootOf(Op));
       if (!Finally && !Facts.LocalUnwinds.count(Op.Addr))
         continue;
       if (Plan.Special)
@@ -504,8 +512,21 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       if (!Body.count(RootId))
         return false;
       // A body may leave by a jump out of the `__finally`, as a `goto` or a
-      // `return` in it compiles to: it goes on in the function itself, at the
-      // level enclosing the scope, first taking back the function's stack.
+      // `return` in it compiles to: it goes on in the function itself, first
+      // taking back the function's stack, at the level enclosing the scope or
+      // past `__except` scopes around it, which leaving runs nothing of.  A
+      // `__finally` around it would run first, by a local unwind at that
+      // level.
+      auto LeavesOnlyExcepts = [&](int32_t From, int32_t To) {
+        int32_t Level = From;
+        while (Level >= 0 && Level != To) {
+          if (Scopes[static_cast<size_t>(Level)].IsFinally)
+            return false;
+          Level = Scopes[static_cast<size_t>(Level)].EnclosingLevel;
+        }
+        // Any level below zero is no scope: -1 and _except_handler4's -2.
+        return Level == To || (Level < 0 && To < 0);
+      };
       std::set<int> Exits;
       for (const int Id : Body) {
         const MedBlock &Block = *ById.at(Id);
@@ -515,8 +536,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
         for (const int Succ : Block.Succs)
           if (!Body.count(Succ)) {
             const BlockPlan *Exit = PlanOf(Succ);
-            if (!Exit || Exit->Owner || Exit->Level != R.Parent ||
-                Succ == RootId)
+            if (!Exit || Exit->Owner || Succ == RootId ||
+                !LeavesOnlyExcepts(R.Parent, Exit->Level))
               return false;
             Exits.insert(Succ);
           }
@@ -554,7 +575,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       Funclets.insert(R.Body.begin(), R.Body.end());
       for (const auto &[Id, Plan] : Plans) {
         if (!Plan.Special || Facts.LocalUnwinds.count(Plan.Special->Addr) ||
-            Plan.Special->Inputs[0].ConstVal != Scope.HandlerVA)
+            rootOf(*Plan.Special) != Scope.HandlerVA)
           continue;
         if (Body.count(Id))
           return false;
@@ -574,7 +595,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
                        Op.Inputs[0].ConstVal < B.EndAddr;
               })) {
             const BlockPlan *Caller = PlanOf(Block.Id);
-            if (Op.Inputs[0].ConstVal != Scope.HandlerVA || !Caller ||
+            if (rootOf(Op) != Scope.HandlerVA || !Caller ||
                 Caller->Special != &Op || Facts.LocalUnwinds.count(Op.Addr))
               return false;
           }

@@ -472,6 +472,11 @@ struct RegistrationDisplayFacts {
   std::set<va_t> NoValueCalls;
   /// The `ret`s that go back to the `call` of a `__finally` body.
   std::set<va_t> FinallyReturns;
+  /// The calls of a `__finally` body that enter it past the frame words its
+  /// handler first reloads into registers, `mov r, [ebp + k]`, where each of
+  /// those registers holds its word already, by the body's start, the
+  /// scope's handler: such a call runs as a call of the start does.
+  std::map<va_t, va_t> InteriorCalls;
   /// Where the code reads and writes each word of the frame, by its distance
   /// from the frame pointer, and the words whose address it takes.
   std::map<int32_t, std::vector<va_t>> FrameReads;

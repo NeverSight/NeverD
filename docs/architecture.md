@@ -23342,6 +23342,20 @@ draws an edge into a handler only from the scope's markers, so the lowering
 makes the protected accesses volatile by the rule native SEH lowering uses
 (`med_llvm_eh::makeProtectedAccessesVolatile`); before, a flag the try set and
 cleared reached the `__finally` as cleared.
+Such a jump may also leave `__except` scopes around the scope, which leaving
+runs nothing of, as a `return` from a `__finally` inside a `__try`/`__except`
+compiles to; a `__finally` among them would run first, by a local unwind at
+that level. An optimized normal path enters a body past the frame words its
+handler first reloads into registers (`call body + 3` past
+`mov ecx, [ebp + 0xc]`), which the runtime's call finds unset. The display
+facts record such a call (`RegistrationDisplayFacts::InteriorCalls`) where each
+of those registers holds its word at the call, as every way there says: the
+word it was last loaded from or last stored into, with no other store to that
+word since, a call keeping EBX, ESI and EDI, and nothing else reaching a word
+below every frame address the function takes but the registration record's,
+which the runtime's chain takes and through which only the record's own words
+are reached. The lowering then copies the body from its start, whose reloads
+change nothing.
 
 `MedLLVMSourceSEHFilter.cpp` reuses the callback closure planner for source
 filters. A marked source helper takes the exception pointers and explicit
@@ -23370,7 +23384,8 @@ local unwind cannot simply become a C jump that relies on implicit cleanup.
 A funclet may also jump out to the function's own code, what its entry and its
 handlers reach by normal edges: the plan keeps each such block as an exit of
 the clause (`SEHBlockClause::Exits`) and requires it to stand under exactly the
-scopes around the `__finally`, since C forbids a jump into a `__try`. The
+scopes around the `__finally`, or under some of them where it leaves only
+`__except` tries, since C forbids a jump into a `__try`. The
 clause prints a goto to the label the block lands at, the jump counting among
 the layout's jumps, and sets the normal-exit flag first where the goto leaves
 the try of another `__finally`, whose termination code a local unwind's own

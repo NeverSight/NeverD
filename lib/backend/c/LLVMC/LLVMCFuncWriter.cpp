@@ -10652,14 +10652,22 @@ std::optional<SEHBlockScopes> planSEHBlockScopes(const llvm::Function &Fn) {
   for (const auto &[Entry, Clause] : Plan.Clauses)
     if (Clause.UnwindFromRange && !Placed.count(Entry))
       return std::nullopt;
-  // A jump out of a `__finally` goes on under the scopes around it, and
-  // enters none: C forbids a jump into a `__try`.
+  // A jump out of a `__finally` goes on under the scopes around it, or past
+  // `__except` scopes among them, which leaving runs nothing of; it enters
+  // none: C forbids a jump into a `__try`.
   for (const auto &[Entry, Clause] : Plan.Clauses)
     for (const llvm::BasicBlock *Exit : Clause.Exits) {
       const auto Found = Plan.Protected.find(Exit);
       SEHBlockScopes::Scope Around = Chains.at(Entry);
       Around.pop_back();
-      if (Found == Plan.Protected.end() || Found->second != Around)
+      if (Found == Plan.Protected.end() ||
+          Found->second.size() > Around.size() ||
+          !std::equal(Found->second.begin(), Found->second.end(),
+                      Around.begin()) ||
+          llvm::any_of(llvm::drop_begin(Around, Found->second.size()),
+                       [&](const llvm::BasicBlock *Left) {
+                         return Plan.Clauses.at(Left).Dispatch == nullptr;
+                       }))
         return std::nullopt;
     }
   return Plan;

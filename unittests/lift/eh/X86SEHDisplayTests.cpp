@@ -18,6 +18,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -1135,6 +1136,71 @@ TEST(X86SEHDisplay, ALoopOnARegisterStaysInItsTry) {
   EXPECT_EQ(count(Text, "__try {"), 1u) << Text;
   EXPECT_FALSE(has(Text, "sub_")) << Text;
   EXPECT_TRUE(has(finallyClause(Text), "+ 2")) << Text;
+}
+
+/// The analysis view of `guarded` as LLVM C prints it.
+std::string analysisViewOfGuarded(const BinaryImage &Img) {
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.SourceProjection = Opts.LiftMode = true;
+  Opts.OmitRefusedLLVMBodies = true;
+  Opts.OnlyFunctionEntries.insert(kText);
+  Opts.AnalysisViewEntries.insert(kText);
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  EXPECT_TRUE(Result.Success) << Result.Error;
+  if (!Result.LlvmModule)
+    return {};
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions COpts;
+  COpts.EmitIncludes = false;
+  COpts.TheArch = Arch::X86;
+  COpts.Format = BinaryFormat::COFF;
+  EXPECT_TRUE(
+      LLVMCEmitter().emit(*Result.LlvmModule, OS, COpts, nullptr, &Img));
+  OS.flush();
+  return Source;
+}
+
+// /O2 enters a __finally on the normal path past the frame words its handler
+// first reloads, `call body + 3` past `mov eax, [ebp + 8]`, where EAX holds
+// that word already: the call runs as one of the body's start does.
+// __try { *arg0 += 1; } __finally { *arg0 += 2; }, \p Clobber putting
+// [ebp + 0xc] in EAX before the call.
+BinaryImage makeInteriorFinally(bool Clobber) {
+  Frame F;
+  F.prologue();
+  F.level(0);
+  F.addToArgument(1);
+  F.level(-1);
+  if (Clobber)
+    F.bytes({0x8b, 0x45, 0x0c}); // mov eax, [ebp + 0xc]
+  const size_t ToBody = F.callForward();
+  const size_t ToEnd = F.jumpForward();
+  const va_t Body = F.here();
+  F.bytes({0x8b, 0x45, 0x08}); // mov eax, [ebp + 8]
+  F.landCall(ToBody);
+  F.bytes({0x83, 0x00, 0x02}); // add dword [eax], 2
+  F.bytes({0xc3});
+  F.landJump(ToEnd);
+  F.epilogue();
+  F.scope(-1, 0, Body);
+  return F.build();
+}
+
+TEST(X86SEHDisplay, ACallPastAReloadOfAHeldWordEntersTheFinally) {
+  const std::string Text = analysisViewOfGuarded(makeInteriorFinally(false));
+  EXPECT_TRUE(has(Text, "} __finally {")) << Text;
+  EXPECT_FALSE(has(Text, "not lowered")) << Text;
+}
+
+// EAX holds another word at the call, so the body's start, which reloads
+// [ebp + 8], is not what the call runs: the view refuses its __try.
+TEST(X86SEHDisplay, ACallPastAReloadOfAnotherWordIsRefused) {
+  const std::string Text = analysisViewOfGuarded(makeInteriorFinally(true));
+  EXPECT_FALSE(has(Text, "} __finally {")) << Text;
+  EXPECT_TRUE(has(Text, "not lowered")) << Text;
 }
 
 } // namespace
