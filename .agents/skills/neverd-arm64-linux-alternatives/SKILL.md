@@ -145,10 +145,14 @@ carried across a preserving call and returned through the shared exit.
 Confirm the caller uses it. Add a loop whose zero-trip exit carries the
 scratch value and whose backedge carries scratch or a void call clobber.
 Verify that every forwarding PHI in the loop reaches an origin and that
-the full set of original values proves the void contract. Check a variant
-with an actual w0 update in the loop. Verify both C routes on the original
-Image and on newer linked and raw Images. For a GCC clone, also check
-the recompiled call relocation against the original dotted symbol.
+the full set of original values proves the void contract. For the integer
+control, make a void helper overwrite x0 and update a memory counter before
+the poll rewrites w0. Exercise zero, one and several trips, and compare
+the return value and call count with the original instructions.
+`NeverDArm64LinuxAlternatives` checks the caller and poll body in HighC,
+LLVMC and LLVMC O0 on raw Images and linked ELF. Verify the original Image
+and newer kernels as well. For a GCC clone, check the recompiled call
+relocation against the original dotted symbol.
 After binding a void poll, check that the surrounding tick and scheduler
 calls use their zero-argument declarations. Pack the helper name prefixes
 into multi-character kallsyms tokens in the flat Image fixture to exercise
@@ -157,6 +161,24 @@ the compressed-name filter.
 [Linux idle trace declaration](https://github.com/torvalds/linux/blob/v6.12/include/trace/events/power.h)
 [Arm SMCCC](https://developer.arm.com/documentation/den0028/latest) ·
 [Linux 6.12 nVHE dispatch](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/kvm/hyp/nvhe/hyp-main.c)
+
+For a recompiled LLVMC O0 control, check the faulting instruction when
+Unicorn reports `UC_ERR_EXCEPTION`. Clang targeting `-march=armv9.4-a+sme2`
+can emit `XPACI x30` for `__builtin_return_address(0)`. In Unicorn 2.1.4,
+select a Pointer Authentication-capable CPU model before mapping memory or
+setting guest state.
+
+```python
+from unicorn import UC_ARCH_ARM64, UC_MODE_ARM, Uc
+from unicorn.arm64_const import UC_CPU_ARM64_MAX
+
+cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+cpu.ctl_set_cpu_model(UC_CPU_ARM64_MAX)
+```
+
+For the Armv8-A control, pair `-march=armv8-a` with `UC_CPU_ARM64_A57`.
+Clang emitted the `XPACLRI` hint encoding for the return-address read in
+that fixture.
 
 When GCC shrink-wraps a register save, inspect the stack-check failure edge
 for a second spill into the same frame slot immediately before the fatal
