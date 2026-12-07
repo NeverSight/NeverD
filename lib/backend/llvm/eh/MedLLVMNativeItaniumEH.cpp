@@ -685,10 +685,14 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   llvm::IRBuilder<> AllocBuilder(&Entry, Entry.begin());
   const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
   auto *ExceptionTy = sizeToType(static_cast<uint16_t>(PointerSize));
-  EHExceptionAlloca =
-      AllocBuilder.CreateAlloca(ExceptionTy, nullptr, "eh.exception.slot");
-  EHSelectorAlloca =
-      AllocBuilder.CreateAlloca(I32Ty, nullptr, "eh.selector.slot");
+  // The body's landing-pad reads already made these slots: store into the
+  // same ones, or those reads see no producer.
+  if (!EHExceptionAlloca)
+    EHExceptionAlloca =
+        AllocBuilder.CreateAlloca(ExceptionTy, nullptr, "eh.exception.slot");
+  if (!EHSelectorAlloca)
+    EHSelectorAlloca =
+        AllocBuilder.CreateAlloca(I32Ty, nullptr, "eh.selector.slot");
   for (const std::unique_ptr<PadPlan> &Pad : Pads) {
     llvm::IRBuilder<> Builder(Pad->UnwindBlock, Pad->UnwindBlock->begin());
     auto *LandingPad =
