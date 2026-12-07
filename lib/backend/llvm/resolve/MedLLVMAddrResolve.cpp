@@ -3078,8 +3078,7 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
   // vector-reduction DAG (x64v52_redsw8 hung in this walk).  A visiting
   // mark treats a back-edge as "not a finite reaching path"; a completed
   // miss or hit is reused.  Exhaustion is fail-closed.
-  std::unordered_map<std::pair<Key, Key>, uint8_t, ProofKeyHash>
-      ScalarReachState;
+  llvm::DenseMap<std::pair<Key, Key>, uint8_t> ScalarReachState;
   int RemainingScalarReachNodes =
       ::neverd::limits::backend::kMedLLVMAddrResolveRemainingScalarReachNodes;
   std::function<bool(const MedVar &, const Key &, int)> scalarValueReaches =
@@ -3103,7 +3102,7 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     // table offsets).
     if (RemainingScalarReachNodes-- <= 0)
       return false;
-    ScalarReachState.emplace(MemoKey, 1);
+    ScalarReachState.try_emplace(MemoKey, 1);
     bool Reaches = false;
     auto explore = [&](const MedVar &Next) {
       if (!Reaches)
@@ -3276,12 +3275,10 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
   // SELECT, or exact frame reload with an external value arm establishes a
   // real entry.  The ordinary prove() walk below still audits that arm and all
   // other operands for address provenance.
-  auto scalarRecurrenceHasInitializer = [&](const MedVar &Root) {
-    if (Root.isConst())
-      return false;
-    const Key RootKey = keyOf(Root);
+  auto scalarRecurrenceHasInitializerUncached = [&](const MedVar &Root,
+                                                    const Key &RootKey) {
     std::vector<MedVar> Work{Root};
-    std::set<Key> Seen;
+    llvm::SmallDenseSet<Key, 32> Seen;
     int Budget = ::neverd::limits::backend::
         kMedLLVMAddrResolveScalarRecurrenceHasInitializerBudget;
     auto reachesRoot = [&](const MedVar &Value) {
@@ -3306,6 +3303,7 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
       Work.pop_back();
       if (Current.isConst() || !Seen.insert(keyOf(Current)).second)
         continue;
+      ++AddressProvenanceWork.RecurrenceInitializerNodes;
 
       if (const PhiNode *Phi = lookupPhi(Current)) {
         bool SawFeasible = false;
@@ -3396,9 +3394,54 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     }
     return false;
   };
+  // Within one proof the walk's answer depends only on its root, so a proof
+  // that meets one recurrence from each of its PHIs walks it once.  Every
+  // reaching query the walk asks is answered by ScalarReachState, whose
+  // completed entries never change and which a repeated walk asks in the same
+  // order; PHI edge classes are fixed once the feasible graph is published;
+  // a published frame reload answer is fixed until its generation changes.  A
+  // walk that met an unpublished reload answer (a re-entrant or provisional
+  // build) or ran inside an unfinished build is not kept.
+  struct RecurrenceInitializer {
+    bool Found;
+    uint64_t SourceGeneration;
+    uint64_t ReloadGeneration;
+  };
+  llvm::DenseMap<Key, RecurrenceInitializer> RecurrenceInitializers;
+  auto scalarRecurrenceHasInitializer = [&](const MedVar &Root) {
+    if (Root.isConst())
+      return false;
+    const Key RootKey = keyOf(Root);
+    const auto Known = RecurrenceInitializers.find(RootKey);
+    if (Known != RecurrenceInitializers.end() &&
+        Known->second.SourceGeneration == FrameReloadSourceGeneration &&
+        Known->second.ReloadGeneration == FrameReloadCacheGeneration)
+      return Known->second.Found;
+    const uint64_t SourceGeneration = FrameReloadSourceGeneration;
+    const uint64_t ReloadGeneration = FrameReloadCacheGeneration;
+    const uint64_t Builds = FrameReloadSourceWork.Builds;
+    const size_t Published = FrameReloadSourceCache.size();
+    const bool Found = scalarRecurrenceHasInitializerUncached(Root, RootKey);
+    const bool Settled =
+        FrameReloadSourceGeneration == SourceGeneration &&
+        FrameReloadCacheGeneration == ReloadGeneration &&
+        FrameReloadSourceWork.Builds - Builds ==
+            FrameReloadSourceCache.size() - Published &&
+        FeasibleEdgesFor == CurMedFunc &&
+        FeasibleEdgeState == FeasibleEdgeCacheState::Ready &&
+        FrameReloadSourceState != FrameReloadCacheState::Building &&
+        FrameReloadOccurrenceIndexState != FrameReloadCacheState::Building;
+    if (Settled)
+      RecurrenceInitializers.insert_or_assign(
+          RootKey,
+          RecurrenceInitializer{Found, SourceGeneration, ReloadGeneration});
+    return Found;
+  };
 
-  std::function<bool(const MedVar &, int, std::set<Key> &,
-                     std::set<FrameSlotKey> &, std::set<Key> &)>
+  // The active path: looked up, inserted and erased by key, never walked.
+  using PathSet = llvm::SmallDenseSet<Key, 32>;
+  std::function<bool(const MedVar &, int, PathSet &, std::set<FrameSlotKey> &,
+                     std::set<Key> &)>
       prove;
   // Prove a closed scalar value graph only if the full path-sensitive proof
   // exhausts its node or depth budget. Shared arithmetic diamonds behind loop
@@ -3557,9 +3600,9 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
   // constant used as an unmasked pointer still needs table-base provenance.
   bool InBoundedNumericMask = false;
   size_t ContextGeneration = 0;
-  std::function<bool(const MedVar &, int, std::set<Key> &,
-                     std::set<FrameSlotKey> &, std::set<Key> &)>
-      proveUncached = [&](const MedVar &Start, int Depth, std::set<Key> &Seen,
+  std::function<bool(const MedVar &, int, PathSet &, std::set<FrameSlotKey> &,
+                     std::set<Key> &)>
+      proveUncached = [&](const MedVar &Start, int Depth, PathSet &Seen,
                           std::set<FrameSlotKey> &ActiveFrameSlots,
                           std::set<Key> &AnchoredPhis) -> bool {
     // Recognize a scalar recurrence before applying the acyclic-depth budget:
@@ -3655,10 +3698,11 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
       return true;
     // One path owns each insertion. Restore it on every return instead of
     // copying the entire active path for each operand of a shared value DAG.
-    const auto [SeenIt, AddedSeen] = Seen.insert(keyOf(Start));
+    const Key SeenKey = keyOf(Start);
+    const bool AddedSeen = Seen.insert(SeenKey).second;
     auto RestoreSeen = llvm::scope_exit([&] {
       if (AddedSeen)
-        Seen.erase(SeenIt);
+        Seen.erase(SeenKey);
     });
 
     if (const PhiNode *Nested = lookupPhi(Start)) {
@@ -4339,7 +4383,7 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
   std::unordered_map<std::pair<AddressProvenanceVarKey, bool>, int,
                      ProofKeyHash>
       IndependentProofs;
-  prove = [&](const MedVar &Start, int Depth, std::set<Key> &Seen,
+  prove = [&](const MedVar &Start, int Depth, PathSet &Seen,
               std::set<FrameSlotKey> &ActiveFrameSlots,
               std::set<Key> &AnchoredPhis) -> bool {
     if (Forbidden && sameVar(Start, *Forbidden))
@@ -4380,7 +4424,8 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     }
     return Result;
   };
-  std::set<Key> Seen, AnchoredPhis;
+  PathSet Seen;
+  std::set<Key> AnchoredPhis;
   std::set<FrameSlotKey> ActiveFrameSlots;
   bool Result = prove(V, 0, Seen, ActiveFrameSlots, AnchoredPhis);
   if (!Result && (RemainingProofNodes <= 0 || RecursiveDepthExhausted))

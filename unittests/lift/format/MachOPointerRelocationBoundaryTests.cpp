@@ -138,6 +138,10 @@ public:
             Emitter.AddressProvenanceWork.AliasNodes};
   }
 
+  static uint64_t recurrenceInitializerNodes(const MedLLVMEmitter &Emitter) {
+    return Emitter.AddressProvenanceWork.RecurrenceInitializerNodes;
+  }
+
   static FrameReloadWorkCounts
   frameReloadSourceWork(const MedLLVMEmitter &Emitter) {
     const auto &Work = Emitter.FrameReloadSourceWork;
@@ -14916,6 +14920,74 @@ TEST(LLVMDataPointerInvariantBoundary,
                                                           nullptr),
                   HasExternalInitializer);
       }
+}
+
+TEST(LLVMDataPointerInvariantBoundary,
+     WalksAPhiComponentOnceForEveryPathThatMeetsIt) {
+  // Six two-way selections over the nested component's header give 64 paths
+  // to the header, and the proof meets it once along each. Each arm of the
+  // header recurs, so each meeting asks whether its component has an
+  // initializer; the answer depends only on the header, and the component is
+  // walked once in a proof.
+  constexpr int Selections = 6;
+  for (Arch TargetArch : {Arch::AArch64, Arch::X64})
+    for (bool HasExternalInitializer : {false, true}) {
+      SCOPED_TRACE(TargetArch == Arch::AArch64 ? "arm64" : "x86_64");
+      SCOPED_TRACE(HasExternalInitializer ? "initialized" : "source-free");
+      const uint16_t PointerSize =
+          static_cast<uint16_t>(getTargetRegInfo(TargetArch).PointerSize);
+      BinaryImage Image =
+          makeSpilledConstTableImage(TargetArch, BinaryFormat::ELF);
+      MedFunc Func =
+          makeNestedScalarPhiComponent(TargetArch, HasExternalInitializer);
+      const MedVar HeaderValue = Func.Blocks[1].Phis.front().Output;
+      const MedVar Continue = Func.Params[1];
+      MedVar Selected = HeaderValue;
+      auto &Ops = Func.Blocks[4].Ops;
+      for (int Level = 0; Level < Selections; ++Level) {
+        MedVar Arms[2];
+        for (int Arm = 0; Arm < 2; ++Arm) {
+          Arms[Arm] = HeaderValue;
+          Arms[Arm].Id = 200 + 3 * Level + Arm;
+          MedOp Step;
+          Step.Opcode = NdOp::INT_ADD;
+          Step.Output = Arms[Arm];
+          Step.addInput(Selected);
+          Step.addInput(MedVar::makeConst(Arm + 1, PointerSize,
+                                          ConstantAddressProvenance::Scalar));
+          Ops.insert(Ops.end() - 1, std::move(Step));
+        }
+        MedVar Next = HeaderValue;
+        Next.Id = 202 + 3 * Level;
+        MedOp Select;
+        Select.Opcode = NdOp::SELECT;
+        Select.Output = Next;
+        Select.addInput(Continue);
+        Select.addInput(Arms[0]);
+        Select.addInput(Arms[1]);
+        Ops.insert(Ops.end() - 1, std::move(Select));
+        Selected = Next;
+      }
+
+      MedLLVMEmitter Header;
+      MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+          Header, Func, Image, TargetArch, BinaryFormat::ELF);
+      EXPECT_EQ(
+          MedLLVMProvenanceTestPeer::stableOffset(Header, HeaderValue, nullptr),
+          HasExternalInitializer);
+      const uint64_t OneWalk =
+          MedLLVMProvenanceTestPeer::recurrenceInitializerNodes(Header);
+      EXPECT_GT(OneWalk, 0u);
+
+      MedLLVMEmitter Paths;
+      MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+          Paths, Func, Image, TargetArch, BinaryFormat::ELF);
+      EXPECT_EQ(
+          MedLLVMProvenanceTestPeer::stableOffset(Paths, Selected, nullptr),
+          HasExternalInitializer);
+      EXPECT_EQ(MedLLVMProvenanceTestPeer::recurrenceInitializerNodes(Paths),
+                OneWalk);
+    }
 }
 
 TEST(LLVMDataPointerInvariantBoundary,

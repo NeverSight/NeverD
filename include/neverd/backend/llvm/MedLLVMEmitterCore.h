@@ -232,6 +232,7 @@ private:
     uint64_t EdgeClassifications = 0;
     uint64_t RecurrenceProofs = 0;
     uint64_t RecurrenceNodes = 0;
+    uint64_t RecurrenceInitializerNodes = 0;
     uint64_t AliasNodes = 0;
     uint64_t StableOffsetProofs = 0;
     uint64_t StableOffsetNodes = 0;
