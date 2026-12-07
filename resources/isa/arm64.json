@@ -1695,6 +1695,34 @@
       ],
       "see": ["eor3", "bic"]
     },
+    "bf1cvtl": {
+      "group": "convert",
+      "summary": {
+        "en": "8-bit floating-point convert to BFloat16 (FEAT_FP8): converts each FP8 element from the lower half of Vn (bf1cvtl, bf2cvtl) or from the upper half (bf1cvtl2, bf2cvtl2) to BFloat16, scaling the value down by a power of two taken from FPMR (LSCALE for the bf1 forms, LSCALE2 for the bf2 forms). FPMR also selects the FP8 format of the source (one field for bf1, another for bf2). No flags are changed.",
+        "zh-CN": "8 位浮点转换为 BFloat16（FEAT_FP8）：把 Vn 低半部分（bf1cvtl、bf2cvtl）或高半部分（bf1cvtl2、bf2cvtl2）的每个 FP8 元素转换为 BFloat16，并按取自 FPMR 的 2 的幂把数值缩小（bf1 形式用 LSCALE，bf2 形式用 LSCALE2）。FPMR 还决定源操作数的 FP8 格式（bf1 用一个字段，bf2 用另一个字段）。不影响任何标志位。",
+        "zh-TW": "8 位元浮點轉換為 BFloat16（FEAT_FP8）：把 Vn 低半部分（bf1cvtl、bf2cvtl）或高半部分（bf1cvtl2、bf2cvtl2）的每個 FP8 元素轉換為 BFloat16，並按取自 FPMR 的 2 的冪把數值縮小（bf1 形式用 LSCALE，bf2 形式用 LSCALE2）。FPMR 還決定來源運算元的 FP8 格式（bf1 用一個欄位，bf2 用另一個欄位）。不影響任何旗標。",
+        "ja": "8 ビット浮動小数点から BFloat16 への変換です（FEAT_FP8）。Vn の下位半分（bf1cvtl、bf2cvtl）または上位半分（bf1cvtl2、bf2cvtl2）の各 FP8 要素を BFloat16 に変換し、FPMR から取った 2 のべき乗（bf1 の形式は LSCALE、bf2 の形式は LSCALE2）で値を縮小します。ソースの FP8 形式も FPMR が決めます（bf1 と bf2 で別のフィールドです）。フラグは変化しません。",
+        "ko": "8비트 부동소수점을 BFloat16으로 변환(FEAT_FP8): Vn의 하위 절반(bf1cvtl, bf2cvtl) 또는 상위 절반(bf1cvtl2, bf2cvtl2)에 있는 각 FP8 요소를 BFloat16으로 변환하면서, FPMR에서 가져온 2의 거듭제곱(bf1 형식은 LSCALE, bf2 형식은 LSCALE2)으로 값을 줄입니다. 소스의 FP8 형식도 FPMR이 정합니다(bf1과 bf2는 서로 다른 필드). 플래그는 바뀌지 않습니다.",
+        "fr": "Conversion de virgule flottante 8 bits vers BFloat16 (FEAT_FP8) : convertit chaque élément FP8 de la moitié basse de Vn (bf1cvtl, bf2cvtl) ou de la moitié haute (bf1cvtl2, bf2cvtl2) en BFloat16, en réduisant la valeur d'une puissance de deux tirée de FPMR (LSCALE pour les formes bf1, LSCALE2 pour les formes bf2). FPMR choisit aussi le format FP8 de la source (un champ pour bf1, un autre pour bf2). Aucun indicateur n'est modifié.",
+        "de": "Konvertierung von 8-Bit-Gleitkomma in BFloat16 (FEAT_FP8): wandelt jedes FP8-Element der unteren Hälfte von Vn (bf1cvtl, bf2cvtl) oder der oberen Hälfte (bf1cvtl2, bf2cvtl2) in BFloat16 um und verkleinert den Wert dabei um eine aus FPMR stammende Zweierpotenz (LSCALE bei den bf1-Formen, LSCALE2 bei den bf2-Formen). FPMR wählt auch das FP8-Format der Quelle (ein Feld für bf1, ein anderes für bf2). Es werden keine Flags verändert.",
+        "es": "Conversión de coma flotante de 8 bits a BFloat16 (FEAT_FP8): convierte cada elemento FP8 de la mitad baja de Vn (bf1cvtl, bf2cvtl) o de la mitad alta (bf1cvtl2, bf2cvtl2) a BFloat16, reduciendo el valor con una potencia de dos tomada de FPMR (LSCALE en las formas bf1, LSCALE2 en las formas bf2). FPMR también elige el formato FP8 de la fuente (un campo para bf1 y otro para bf2). No cambia ningún indicador.",
+        "it": "Conversione da virgola mobile a 8 bit a BFloat16 (FEAT_FP8): converte ogni elemento FP8 della metà bassa di Vn (bf1cvtl, bf2cvtl) o della metà alta (bf1cvtl2, bf2cvtl2) in BFloat16, riducendo il valore con una potenza di due presa da FPMR (LSCALE per le forme bf1, LSCALE2 per le forme bf2). FPMR sceglie anche il formato FP8 della sorgente (un campo per bf1, un altro per bf2). Nessun flag viene modificato.",
+        "ru": "Преобразование 8-битного числа с плавающей точкой в BFloat16 (FEAT_FP8): преобразует каждый элемент FP8 из младшей половины Vn (bf1cvtl, bf2cvtl) или из старшей половины (bf1cvtl2, bf2cvtl2) в BFloat16, уменьшая значение на степень двойки из FPMR (LSCALE для форм bf1, LSCALE2 для форм bf2). Формат FP8 источника тоже выбирает FPMR (одно поле для bf1, другое для bf2). Флаги не изменяются.",
+        "ar": "تحويل الفاصلة العائمة ذات 8 بتات إلى BFloat16 (FEAT_FP8): يحوّل كل عنصر FP8 من النصف السفلي من Vn (bf1cvtl وbf2cvtl) أو من النصف العلوي (bf1cvtl2 وbf2cvtl2) إلى BFloat16 مع تصغير القيمة بقوة للعدد 2 مأخوذة من FPMR (LSCALE في صيغ bf1 وLSCALE2 في صيغ bf2). ويحدد FPMR أيضًا صيغة FP8 للمصدر (حقل لـ bf1 وحقل آخر لـ bf2). لا تتغير أي أعلام."
+      },
+      "operation": "Vd.H[i] ← bfloat16(Vn.FP8[i]) × 2 ^ -LSCALE (bf1) or 2 ^ -LSCALE2 (bf2)",
+      "forms": ["bf1cvtl Vd.8h, Vn.8b", "bf1cvtl2 Vd.8h, Vn.16b", "bf2cvtl Vd.8h, Vn.8b", "bf2cvtl2 Vd.8h, Vn.16b"],
+      "see": ["f1cvtl", "fcvtl"]
+    },
+    "bf1cvtl2": {
+      "alias": "bf1cvtl"
+    },
+    "bf2cvtl": {
+      "alias": "bf1cvtl"
+    },
+    "bf2cvtl2": {
+      "alias": "bf1cvtl"
+    },
     "bfc": {
       "group": "bit",
       "summary": {
@@ -1896,6 +1924,25 @@
     },
     "bfmlalt": {
       "alias": "bfmlalb"
+    },
+    "bfmmla": {
+      "group": "simd",
+      "summary": {
+        "en": "BFloat16 matrix multiply-accumulate (FEAT_BF16): treats Vn as a 2×4 matrix and Vm as a 4×2 matrix of bfloat16 values and adds their 2×2 product to the 2×2 matrix of single-precision values in Vd. No flags are changed.",
+        "zh-CN": "BFloat16 矩阵乘累加（FEAT_BF16）：把 Vn 视为 2×4 矩阵、Vm 视为 4×2 的 bfloat16 矩阵，并把它们的 2×2 乘积加到 Vd 中由单精度值组成的 2×2 矩阵上。不影响任何标志位。",
+        "zh-TW": "BFloat16 矩陣乘累加（FEAT_BF16）：把 Vn 視為 2×4 矩陣、Vm 視為 4×2 的 bfloat16 矩陣，並把它們的 2×2 乘積加到 Vd 中由單精度值組成的 2×2 矩陣上。不影響任何旗標。",
+        "ja": "BFloat16 の行列積和累積（FEAT_BF16）です。Vn を 2×4 行列、Vm を bfloat16 値の 4×2 行列として扱い、その 2×2 の積を Vd の単精度値 2×2 行列に加算します。フラグは変化しません。",
+        "ko": "BFloat16 행렬 곱셈-누적(FEAT_BF16)입니다. Vn을 2×4 행렬, Vm을 bfloat16 값의 4×2 행렬로 보고 그 2×2 곱을 Vd의 단정밀도 값 2×2 행렬에 더합니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Multiplication-accumulation matricielle BFloat16 (FEAT_BF16) : traite Vn comme une matrice 2×4 et Vm comme une matrice 4×2 de valeurs bfloat16 et ajoute leur produit 2×2 à la matrice 2×2 de valeurs simple précision de Vd. Aucun indicateur n'est modifié.",
+        "de": "BFloat16-Matrix-Multiply-Accumulate (FEAT_BF16): behandelt Vn als 2×4-Matrix und Vm als 4×2-Matrix aus bfloat16-Werten und addiert ihr 2×2-Produkt zur 2×2-Matrix aus Werten einfacher Genauigkeit in Vd. Es werden keine Flags verändert.",
+        "es": "Multiplicación-acumulación matricial BFloat16 (FEAT_BF16): trata Vn como una matriz de 2×4 y Vm como una matriz de 4×2 de valores bfloat16 y suma su producto de 2×2 a la matriz de 2×2 de valores de precisión simple de Vd. No cambia ningún indicador.",
+        "it": "Moltiplicazione-accumulo matriciale BFloat16 (FEAT_BF16): tratta Vn come una matrice 2×4 e Vm come una matrice 4×2 di valori bfloat16 e somma il loro prodotto 2×2 alla matrice 2×2 di valori in singola precisione di Vd. Nessun flag viene modificato.",
+        "ru": "Матричное умножение с накоплением BFloat16 (FEAT_BF16): рассматривает Vn как матрицу 2×4, а Vm как матрицу 4×2 значений bfloat16 и прибавляет их произведение 2×2 к матрице 2×2 значений одинарной точности в Vd. Флаги не изменяются.",
+        "ar": "ضرب مصفوفات مع تراكم بصيغة BFloat16 (FEAT_BF16): يعامل Vn كمصفوفة 2×4 وVm كمصفوفة 4×2 من قيم bfloat16 ويضيف جداءهما 2×2 إلى مصفوفة 2×2 من القيم أحادية الدقة في Vd. لا تتغير أي أعلام."
+      },
+      "operation": "Vd.2x2 += Vn.2x4 × Vm.4x2 (bfloat16)",
+      "forms": ["bfmmla Vd.4s, Vn.8h, Vm.8h"],
+      "see": ["bfdot", "bfmlalb", "smmla"]
     },
     "bfxil": {
       "group": "bit",
@@ -5408,6 +5455,34 @@
       ],
       "see": ["ror", "lsr"]
     },
+    "f1cvtl": {
+      "group": "convert",
+      "summary": {
+        "en": "8-bit floating-point convert to half precision (FEAT_FP8): converts each FP8 element from the lower half of Vn (f1cvtl, f2cvtl) or from the upper half (f1cvtl2, f2cvtl2) to half precision, scaling the value down by a power of two taken from FPMR (LSCALE for the f1 forms, LSCALE2 for the f2 forms). FPMR also selects the FP8 format of the source (one field for f1, another for f2). No flags are changed.",
+        "zh-CN": "8 位浮点转换为半精度（FEAT_FP8）：把 Vn 低半部分（f1cvtl、f2cvtl）或高半部分（f1cvtl2、f2cvtl2）的每个 FP8 元素转换为半精度，并按取自 FPMR 的 2 的幂把数值缩小（f1 形式用 LSCALE，f2 形式用 LSCALE2）。FPMR 还决定源操作数的 FP8 格式（f1 用一个字段，f2 用另一个字段）。不影响任何标志位。",
+        "zh-TW": "8 位元浮點轉換為半精度（FEAT_FP8）：把 Vn 低半部分（f1cvtl、f2cvtl）或高半部分（f1cvtl2、f2cvtl2）的每個 FP8 元素轉換為半精度，並按取自 FPMR 的 2 的冪把數值縮小（f1 形式用 LSCALE，f2 形式用 LSCALE2）。FPMR 還決定來源運算元的 FP8 格式（f1 用一個欄位，f2 用另一個欄位）。不影響任何旗標。",
+        "ja": "8 ビット浮動小数点から半精度への変換です（FEAT_FP8）。Vn の下位半分（f1cvtl、f2cvtl）または上位半分（f1cvtl2、f2cvtl2）の各 FP8 要素を半精度に変換し、FPMR から取った 2 のべき乗（f1 の形式は LSCALE、f2 の形式は LSCALE2）で値を縮小します。ソースの FP8 形式も FPMR が決めます（f1 と f2 で別のフィールドです）。フラグは変化しません。",
+        "ko": "8비트 부동소수점을 반정밀도로 변환(FEAT_FP8): Vn의 하위 절반(f1cvtl, f2cvtl) 또는 상위 절반(f1cvtl2, f2cvtl2)에 있는 각 FP8 요소를 반정밀도로 변환하면서, FPMR에서 가져온 2의 거듭제곱(f1 형식은 LSCALE, f2 형식은 LSCALE2)으로 값을 줄입니다. 소스의 FP8 형식도 FPMR이 정합니다(f1과 f2는 서로 다른 필드). 플래그는 바뀌지 않습니다.",
+        "fr": "Conversion de virgule flottante 8 bits vers la demi-précision (FEAT_FP8) : convertit chaque élément FP8 de la moitié basse de Vn (f1cvtl, f2cvtl) ou de la moitié haute (f1cvtl2, f2cvtl2) en demi-précision, en réduisant la valeur d'une puissance de deux tirée de FPMR (LSCALE pour les formes f1, LSCALE2 pour les formes f2). FPMR choisit aussi le format FP8 de la source (un champ pour f1, un autre pour f2). Aucun indicateur n'est modifié.",
+        "de": "Konvertierung von 8-Bit-Gleitkomma in halbe Genauigkeit (FEAT_FP8): wandelt jedes FP8-Element der unteren Hälfte von Vn (f1cvtl, f2cvtl) oder der oberen Hälfte (f1cvtl2, f2cvtl2) in halbe Genauigkeit um und verkleinert den Wert dabei um eine aus FPMR stammende Zweierpotenz (LSCALE bei den f1-Formen, LSCALE2 bei den f2-Formen). FPMR wählt auch das FP8-Format der Quelle (ein Feld für f1, ein anderes für f2). Es werden keine Flags verändert.",
+        "es": "Conversión de coma flotante de 8 bits a media precisión (FEAT_FP8): convierte cada elemento FP8 de la mitad baja de Vn (f1cvtl, f2cvtl) o de la mitad alta (f1cvtl2, f2cvtl2) a media precisión, reduciendo el valor con una potencia de dos tomada de FPMR (LSCALE en las formas f1, LSCALE2 en las formas f2). FPMR también elige el formato FP8 de la fuente (un campo para f1 y otro para f2). No cambia ningún indicador.",
+        "it": "Conversione da virgola mobile a 8 bit a mezza precisione (FEAT_FP8): converte ogni elemento FP8 della metà bassa di Vn (f1cvtl, f2cvtl) o della metà alta (f1cvtl2, f2cvtl2) in mezza precisione, riducendo il valore con una potenza di due presa da FPMR (LSCALE per le forme f1, LSCALE2 per le forme f2). FPMR sceglie anche il formato FP8 della sorgente (un campo per f1, un altro per f2). Nessun flag viene modificato.",
+        "ru": "Преобразование 8-битного числа с плавающей точкой в половинную точность (FEAT_FP8): преобразует каждый элемент FP8 из младшей половины Vn (f1cvtl, f2cvtl) или из старшей половины (f1cvtl2, f2cvtl2) в половинную точность, уменьшая значение на степень двойки из FPMR (LSCALE для форм f1, LSCALE2 для форм f2). Формат FP8 источника тоже выбирает FPMR (одно поле для f1, другое для f2). Флаги не изменяются.",
+        "ar": "تحويل الفاصلة العائمة ذات 8 بتات إلى نصف الدقة (FEAT_FP8): يحوّل كل عنصر FP8 من النصف السفلي من Vn (f1cvtl وf2cvtl) أو من النصف العلوي (f1cvtl2 وf2cvtl2) إلى نصف الدقة مع تصغير القيمة بقوة للعدد 2 مأخوذة من FPMR (LSCALE في صيغ f1 وLSCALE2 في صيغ f2). ويحدد FPMR أيضًا صيغة FP8 للمصدر (حقل لـ f1 وحقل آخر لـ f2). لا تتغير أي أعلام."
+      },
+      "operation": "Vd.H[i] ← half(Vn.FP8[i]) × 2 ^ -LSCALE (f1) or 2 ^ -LSCALE2 (f2)",
+      "forms": ["f1cvtl Vd.8h, Vn.8b", "f1cvtl2 Vd.8h, Vn.16b", "f2cvtl Vd.8h, Vn.8b", "f2cvtl2 Vd.8h, Vn.16b"],
+      "see": ["bf1cvtl", "fcvtl"]
+    },
+    "f1cvtl2": {
+      "alias": "f1cvtl"
+    },
+    "f2cvtl": {
+      "alias": "f1cvtl"
+    },
+    "f2cvtl2": {
+      "alias": "f1cvtl"
+    },
     "fabd": {
       "group": "float",
       "summary": {
@@ -6719,6 +6794,30 @@
       ],
       "see": ["fmul", "fsqrt", "frecpe"]
     },
+    "fdot": {
+      "group": "float",
+      "summary": {
+        "en": "8-bit floating-point dot product (FEAT_FP8DOT2 and FEAT_FP8DOT4): multiplies the FP8 values of Vn and Vm and adds the sum of each group of products to the matching element of Vd without intermediate rounding: pairs of bytes into half-precision elements, groups of four bytes into single-precision elements. The sum is scaled by a power of two taken from FPMR (LSCALE), and FPMR also selects the FP8 formats of the two sources. The by-element form uses one group of Vm for every lane. No flags are changed.",
+        "zh-CN": "8 位浮点点积（FEAT_FP8DOT2 和 FEAT_FP8DOT4）：把 Vn 与 Vm 的 FP8 值相乘，并把每组乘积之和加到 Vd 的对应元素上（不做中间舍入）：每两个字节加到半精度元素，每四个字节加到单精度元素。和值会按取自 FPMR（LSCALE）的 2 的幂缩放，FPMR 还决定两个源操作数的 FP8 格式。按元素形式对所有通道使用 Vm 中的同一组。不影响任何标志位。",
+        "zh-TW": "8 位元浮點內積（FEAT_FP8DOT2 和 FEAT_FP8DOT4）：把 Vn 與 Vm 的 FP8 值相乘，並把每組乘積之和加到 Vd 的對應元素上（不做中間捨入）：每兩個位元組加到半精度元素，每四個位元組加到單精度元素。和值會按取自 FPMR（LSCALE）的 2 的冪縮放，FPMR 還決定兩個來源運算元的 FP8 格式。依元素形式對所有通道使用 Vm 中的同一組。不影響任何旗標。",
+        "ja": "8 ビット浮動小数点の内積です（FEAT_FP8DOT2 と FEAT_FP8DOT4）。Vn と Vm の FP8 値を掛け、各グループの積の和を、中間の丸めなしで Vd の対応する要素に加算します。2 バイトの組は半精度要素に、4 バイトの組は単精度要素に加わります。和は FPMR（LSCALE）から取った 2 のべき乗でスケールされ、2 つのソースの FP8 形式も FPMR が決めます。要素指定の形式は、すべてのレーンに Vm の同じグループを使います。フラグは変化しません。",
+        "ko": "8비트 부동소수점 내적입니다(FEAT_FP8DOT2와 FEAT_FP8DOT4). Vn과 Vm의 FP8 값을 곱하고 각 그룹의 곱의 합을 중간 반올림 없이 Vd의 대응하는 요소에 더합니다. 바이트 두 개 묶음은 반정밀도 요소에, 바이트 네 개 묶음은 단정밀도 요소에 더해집니다. 합은 FPMR(LSCALE)에서 가져온 2의 거듭제곱으로 스케일되며, 두 소스의 FP8 형식도 FPMR이 정합니다. 요소 지정 형식은 모든 레인에 Vm의 같은 그룹을 사용합니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Produit scalaire en virgule flottante 8 bits (FEAT_FP8DOT2 et FEAT_FP8DOT4) : multiplie les valeurs FP8 de Vn et Vm et ajoute la somme des produits de chaque groupe à l'élément correspondant de Vd, sans arrondi intermédiaire : des paires d'octets vers des éléments demi-précision, des groupes de quatre octets vers des éléments simple précision. La somme est mise à l'échelle par une puissance de deux tirée de FPMR (LSCALE), et FPMR choisit aussi les formats FP8 des deux sources. La forme par élément utilise un même groupe de Vm pour toutes les voies. Aucun indicateur n'est modifié.",
+        "de": "8-Bit-Gleitkomma-Skalarprodukt (FEAT_FP8DOT2 und FEAT_FP8DOT4): multipliziert die FP8-Werte von Vn und Vm und addiert die Summe der Produkte jeder Gruppe ohne Zwischenrundung zum entsprechenden Element von Vd: Bytepaare in Elemente halber Genauigkeit, Vierergruppen in Elemente einfacher Genauigkeit. Die Summe wird mit einer aus FPMR (LSCALE) stammenden Zweierpotenz skaliert, und FPMR wählt auch die FP8-Formate der beiden Quellen. Die Element-Form verwendet für jede Lane dieselbe Gruppe von Vm. Es werden keine Flags verändert.",
+        "es": "Producto escalar de coma flotante de 8 bits (FEAT_FP8DOT2 y FEAT_FP8DOT4): multiplica los valores FP8 de Vn y Vm y suma la suma de productos de cada grupo al elemento correspondiente de Vd, sin redondeo intermedio: pares de bytes a elementos de media precisión, grupos de cuatro bytes a elementos de precisión simple. La suma se escala con una potencia de dos tomada de FPMR (LSCALE), y FPMR también elige los formatos FP8 de las dos fuentes. La forma por elemento usa el mismo grupo de Vm para todos los carriles. No cambia ningún indicador.",
+        "it": "Prodotto scalare in virgola mobile a 8 bit (FEAT_FP8DOT2 e FEAT_FP8DOT4): moltiplica i valori FP8 di Vn e Vm e somma la somma dei prodotti di ciascun gruppo all'elemento corrispondente di Vd, senza arrotondamento intermedio: coppie di byte in elementi a mezza precisione, gruppi di quattro byte in elementi a singola precisione. La somma viene scalata con una potenza di due presa da FPMR (LSCALE), e FPMR sceglie anche i formati FP8 delle due sorgenti. La forma per elemento usa lo stesso gruppo di Vm per tutte le corsie. Nessun flag viene modificato.",
+        "ru": "Скалярное произведение 8-битных чисел с плавающей точкой (FEAT_FP8DOT2 и FEAT_FP8DOT4): перемножает значения FP8 из Vn и Vm и прибавляет сумму произведений каждой группы к соответствующему элементу Vd без промежуточного округления: пары байтов — к элементам половинной точности, четвёрки байтов — к элементам одинарной точности. Сумма масштабируется степенью двойки из FPMR (LSCALE), а форматы FP8 обоих источников тоже выбирает FPMR. Форма с индексом элемента использует одну и ту же группу из Vm для всех линий. Флаги не изменяются.",
+        "ar": "الجداء النقطي بالفاصلة العائمة ذات 8 بتات (FEAT_FP8DOT2 وFEAT_FP8DOT4): يضرب قيم FP8 في Vn وVm ويضيف مجموع حواصل ضرب كل مجموعة إلى العنصر المقابل في Vd دون تقريب وسيط: أزواج البايتات إلى عناصر نصف الدقة، ومجموعات من أربعة بايتات إلى عناصر الدقة المفردة. ويُقاس المجموع بقوة للعدد 2 مأخوذة من FPMR (LSCALE)، ويحدد FPMR أيضًا صيغ FP8 للمصدرين. وتستخدم الصيغة بالعنصر المجموعة نفسها من Vm لكل المسارات. لا تتغير أي أعلام."
+      },
+      "operation": "Vd[i] ← Vd[i] + scale × (the sum of the FP8 products of its 2 (half) or 4 (single) bytes)",
+      "forms": [
+        "fdot Vd.4h|8h, Vn.8b|16b, Vm.8b|16b",
+        "fdot Vd.2s|4s, Vn.8b|16b, Vm.8b|16b",
+        "fdot Vd.4h|8h, Vn.8b|16b, Vm.2b[index]",
+        "fdot Vd.2s|4s, Vn.8b|16b, Vm.4b[index]"
+      ],
+      "see": ["bfdot", "fmlalb", "fmlallbb"]
+    },
     "fjcvtzs": {
       "group": "convert",
       "summary": {
@@ -7211,6 +7310,66 @@
     },
     "fmlal2": {
       "alias": "fmlal"
+    },
+    "fmlalb": {
+      "group": "float",
+      "summary": {
+        "en": "8-bit floating-point widening multiply-add to half precision (FEAT_FP8FMA): multiplies the even-numbered (bottom, fmlalb) or odd-numbered (top, fmlalt) FP8 elements of Vn and Vm and adds the products, scaled by a power of two taken from FPMR and without intermediate rounding, to the half-precision elements of Vd. FPMR also selects the FP8 formats of the sources. The by-element form multiplies by one FP8 element of Vm. No flags are changed.",
+        "zh-CN": "8 位浮点加宽乘加到半精度（FEAT_FP8FMA）：把 Vn 和 Vm 中偶数编号（底部，fmlalb）或奇数编号（顶部，fmlalt）的 FP8 元素相乘，乘积按取自 FPMR 的 2 的幂缩放后，不做中间舍入地加到 Vd 的半精度元素上。FPMR 还决定源操作数的 FP8 格式。按元素形式乘以 Vm 中的某一个 FP8 元素。不影响任何标志位。",
+        "zh-TW": "8 位元浮點加寬乘加到半精度（FEAT_FP8FMA）：把 Vn 和 Vm 中偶數編號（底部，fmlalb）或奇數編號（頂部，fmlalt）的 FP8 元素相乘，乘積按取自 FPMR 的 2 的冪縮放後，不做中間捨入地加到 Vd 的半精度元素上。FPMR 還決定來源運算元的 FP8 格式。依元素形式乘以 Vm 中的某一個 FP8 元素。不影響任何旗標。",
+        "ja": "8 ビット浮動小数点の拡張積和演算（半精度へ、FEAT_FP8FMA）です。Vn と Vm の偶数番（下位、fmlalb）または奇数番（上位、fmlalt）の FP8 要素を乗算し、積を FPMR から取った 2 のべき乗でスケールして、中間の丸めなしで Vd の半精度要素に加算します。ソースの FP8 形式も FPMR が決めます。要素指定の形式は Vm の 1 つの FP8 要素を掛けます。フラグは変化しません。",
+        "ko": "8비트 부동소수점 확장 곱셈-덧셈, 반정밀도로(FEAT_FP8FMA)입니다. Vn과 Vm의 짝수 번호(아래쪽, fmlalb) 또는 홀수 번호(위쪽, fmlalt) FP8 요소를 곱하고, 곱을 FPMR에서 가져온 2의 거듭제곱으로 스케일해 중간 반올림 없이 Vd의 반정밀도 요소에 더합니다. 소스의 FP8 형식도 FPMR이 정합니다. 요소 지정 형식은 Vm의 FP8 요소 하나를 곱합니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Multiplication-addition élargie en virgule flottante 8 bits vers la demi-précision (FEAT_FP8FMA) : multiplie les éléments FP8 de rang pair (bas, fmlalb) ou impair (haut, fmlalt) de Vn et Vm et ajoute les produits, mis à l'échelle par une puissance de deux tirée de FPMR et sans arrondi intermédiaire, aux éléments demi-précision de Vd. FPMR choisit aussi les formats FP8 des sources. La forme par élément multiplie par un seul élément FP8 de Vm. Aucun indicateur n'est modifié.",
+        "de": "8-Bit-Gleitkomma-Multiplizieren-Addieren mit erweitertem Ergebnis in halber Genauigkeit (FEAT_FP8FMA): Multipliziert die geradzahligen (untere, fmlalb) oder ungeradzahligen (obere, fmlalt) FP8-Elemente von Vn und Vm und addiert die Produkte, mit einer aus FPMR stammenden Zweierpotenz skaliert und ohne Zwischenrundung, zu den Elementen halber Genauigkeit von Vd. FPMR wählt auch die FP8-Formate der Quellen. Die Element-Form multipliziert mit einem einzelnen FP8-Element von Vm. Es werden keine Flags verändert.",
+        "es": "Multiplicación-suma ampliada de coma flotante de 8 bits a media precisión (FEAT_FP8FMA): multiplica los elementos FP8 de índice par (inferiores, fmlalb) o impar (superiores, fmlalt) de Vn y Vm y suma los productos, escalados con una potencia de dos tomada de FPMR y sin redondeo intermedio, a los elementos de media precisión de Vd. FPMR también elige los formatos FP8 de las fuentes. La forma por elemento multiplica por un único elemento FP8 de Vm. No cambia ningún indicador.",
+        "it": "Moltiplicazione-somma estesa in virgola mobile a 8 bit verso la mezza precisione (FEAT_FP8FMA): moltiplica gli elementi FP8 di indice pari (bassi, fmlalb) o dispari (alti, fmlalt) di Vn e Vm e somma i prodotti, scalati con una potenza di due presa da FPMR e senza arrotondamento intermedio, agli elementi a mezza precisione di Vd. FPMR sceglie anche i formati FP8 delle sorgenti. La forma per elemento moltiplica per un solo elemento FP8 di Vm. Nessun flag viene modificato.",
+        "ru": "Расширяющее умножение-сложение 8-битных чисел с плавающей точкой в половинную точность (FEAT_FP8FMA): перемножает чётные (нижние, fmlalb) или нечётные (верхние, fmlalt) элементы FP8 из Vn и Vm и прибавляет произведения, масштабированные степенью двойки из FPMR и без промежуточного округления, к элементам половинной точности Vd. Форматы FP8 источников тоже выбирает FPMR. Форма с индексом элемента умножает на один элемент FP8 из Vm. Флаги не изменяются.",
+        "ar": "ضرب وجمع موسّع بالفاصلة العائمة ذات 8 بتات إلى نصف الدقة (FEAT_FP8FMA): يضرب عناصر FP8 ذات الأرقام الزوجية (السفلية، fmlalb) أو الفردية (العلوية، fmlalt) في Vn وVm ويضيف النواتج، مقيسة بقوة للعدد 2 مأخوذة من FPMR ودون تقريب وسيط، إلى عناصر نصف الدقة في Vd. ويحدد FPMR أيضًا صيغ FP8 للمصدرين. وتضرب الصيغة بالعنصر في عنصر FP8 واحد من Vm. لا تتغير أي أعلام."
+      },
+      "operation": "Vd.H[i] ← Vd.H[i] + scale × Vn.FP8[2i (+1 for fmlalt)] × Vm.FP8[2i (+1 for fmlalt)]",
+      "forms": [
+        "fmlalb Vd.8h, Vn.16b, Vm.16b",
+        "fmlalt Vd.8h, Vn.16b, Vm.16b",
+        "fmlalb Vd.8h, Vn.16b, Vm.b[index]"
+      ],
+      "see": ["fmlallbb", "fdot", "bfmlalb"]
+    },
+    "fmlallbb": {
+      "group": "float",
+      "summary": {
+        "en": "8-bit floating-point widening multiply-add to single precision (FEAT_FP8FMA): takes from each 32-bit container of Vn and Vm the first (fmlallbb), second (fmlallbt), third (fmlalltb) or fourth (fmlalltt) byte, multiplies the two FP8 values and adds the product, scaled by a power of two taken from FPMR and without intermediate rounding, to the single-precision element of Vd. FPMR also selects the FP8 formats of the sources. The by-element form multiplies by one FP8 element of Vm. No flags are changed.",
+        "zh-CN": "8 位浮点加宽乘加到单精度（FEAT_FP8FMA）：从 Vn 和 Vm 的每个 32 位容器中取第一个（fmlallbb）、第二个（fmlallbt）、第三个（fmlalltb）或第四个（fmlalltt）字节，把两个 FP8 值相乘，乘积按取自 FPMR 的 2 的幂缩放后，不做中间舍入地加到 Vd 的单精度元素上。FPMR 还决定源操作数的 FP8 格式。按元素形式乘以 Vm 中的某一个 FP8 元素。不影响任何标志位。",
+        "zh-TW": "8 位元浮點加寬乘加到單精度（FEAT_FP8FMA）：從 Vn 和 Vm 的每個 32 位元容器中取第一個（fmlallbb）、第二個（fmlallbt）、第三個（fmlalltb）或第四個（fmlalltt）位元組，把兩個 FP8 值相乘，乘積按取自 FPMR 的 2 的冪縮放後，不做中間捨入地加到 Vd 的單精度元素上。FPMR 還決定來源運算元的 FP8 格式。依元素形式乘以 Vm 中的某一個 FP8 元素。不影響任何旗標。",
+        "ja": "8 ビット浮動小数点の拡張積和演算（単精度へ、FEAT_FP8FMA）です。Vn と Vm の各 32 ビットコンテナから 1 番目（fmlallbb）、2 番目（fmlallbt）、3 番目（fmlalltb）、4 番目（fmlalltt）のバイトを取り、2 つの FP8 値を乗算して、積を FPMR から取った 2 のべき乗でスケールし、中間の丸めなしで Vd の単精度要素に加算します。ソースの FP8 形式も FPMR が決めます。要素指定の形式は Vm の 1 つの FP8 要素を掛けます。フラグは変化しません。",
+        "ko": "8비트 부동소수점 확장 곱셈-덧셈, 단정밀도로(FEAT_FP8FMA)입니다. Vn과 Vm의 32비트 컨테이너마다 첫 번째(fmlallbb), 두 번째(fmlallbt), 세 번째(fmlalltb) 또는 네 번째(fmlalltt) 바이트를 가져와 두 FP8 값을 곱하고, 곱을 FPMR에서 가져온 2의 거듭제곱으로 스케일해 중간 반올림 없이 Vd의 단정밀도 요소에 더합니다. 소스의 FP8 형식도 FPMR이 정합니다. 요소 지정 형식은 Vm의 FP8 요소 하나를 곱합니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Multiplication-addition élargie en virgule flottante 8 bits vers la simple précision (FEAT_FP8FMA) : prend, dans chaque conteneur de 32 bits de Vn et Vm, le premier (fmlallbb), le deuxième (fmlallbt), le troisième (fmlalltb) ou le quatrième (fmlalltt) octet, multiplie les deux valeurs FP8 et ajoute le produit, mis à l'échelle par une puissance de deux tirée de FPMR et sans arrondi intermédiaire, à l'élément simple précision de Vd. FPMR choisit aussi les formats FP8 des sources. La forme par élément multiplie par un seul élément FP8 de Vm. Aucun indicateur n'est modifié.",
+        "de": "8-Bit-Gleitkomma-Multiplizieren-Addieren mit erweitertem Ergebnis in einfacher Genauigkeit (FEAT_FP8FMA): nimmt aus jedem 32-Bit-Container von Vn und Vm das erste (fmlallbb), zweite (fmlallbt), dritte (fmlalltb) oder vierte (fmlalltt) Byte, multipliziert die beiden FP8-Werte und addiert das Produkt, mit einer aus FPMR stammenden Zweierpotenz skaliert und ohne Zwischenrundung, zum Element einfacher Genauigkeit von Vd. FPMR wählt auch die FP8-Formate der Quellen. Die Element-Form multipliziert mit einem einzelnen FP8-Element von Vm. Es werden keine Flags verändert.",
+        "es": "Multiplicación-suma ampliada de coma flotante de 8 bits a precisión simple (FEAT_FP8FMA): toma de cada contenedor de 32 bits de Vn y Vm el primer (fmlallbb), segundo (fmlallbt), tercer (fmlalltb) o cuarto (fmlalltt) byte, multiplica los dos valores FP8 y suma el producto, escalado con una potencia de dos tomada de FPMR y sin redondeo intermedio, al elemento de precisión simple de Vd. FPMR también elige los formatos FP8 de las fuentes. La forma por elemento multiplica por un único elemento FP8 de Vm. No cambia ningún indicador.",
+        "it": "Moltiplicazione-somma estesa in virgola mobile a 8 bit verso la singola precisione (FEAT_FP8FMA): prende da ogni contenitore a 32 bit di Vn e Vm il primo (fmlallbb), secondo (fmlallbt), terzo (fmlalltb) o quarto (fmlalltt) byte, moltiplica i due valori FP8 e somma il prodotto, scalato con una potenza di due presa da FPMR e senza arrotondamento intermedio, all'elemento a singola precisione di Vd. FPMR sceglie anche i formati FP8 delle sorgenti. La forma per elemento moltiplica per un solo elemento FP8 di Vm. Nessun flag viene modificato.",
+        "ru": "Расширяющее умножение-сложение 8-битных чисел с плавающей точкой в одинарную точность (FEAT_FP8FMA): берёт из каждого 32-битного контейнера Vn и Vm первый (fmlallbb), второй (fmlallbt), третий (fmlalltb) или четвёртый (fmlalltt) байт, перемножает два значения FP8 и прибавляет произведение, масштабированное степенью двойки из FPMR и без промежуточного округления, к элементу одинарной точности Vd. Форматы FP8 источников тоже выбирает FPMR. Форма с индексом элемента умножает на один элемент FP8 из Vm. Флаги не изменяются.",
+        "ar": "ضرب وجمع موسّع بالفاصلة العائمة ذات 8 بتات إلى الدقة المفردة (FEAT_FP8FMA): يأخذ من كل حاوية بطول 32 بتًا في Vn وVm البايت الأول (fmlallbb) أو الثاني (fmlallbt) أو الثالث (fmlalltb) أو الرابع (fmlalltt)، ويضرب قيمتي FP8، ويضيف الناتج، مقيسًا بقوة للعدد 2 مأخوذة من FPMR ودون تقريب وسيط، إلى عنصر الدقة المفردة في Vd. ويحدد FPMR أيضًا صيغ FP8 للمصدرين. وتضرب الصيغة بالعنصر في عنصر FP8 واحد من Vm. لا تتغير أي أعلام."
+      },
+      "operation": "Vd.S[i] ← Vd.S[i] + scale × Vn.FP8[4i + k] × Vm.FP8[4i + k]; k = 0 (bb), 1 (bt), 2 (tb), 3 (tt)",
+      "forms": [
+        "fmlallbb Vd.4s, Vn.16b, Vm.16b",
+        "fmlallbt Vd.4s, Vn.16b, Vm.16b",
+        "fmlalltb Vd.4s, Vn.16b, Vm.16b",
+        "fmlalltt Vd.4s, Vn.16b, Vm.16b",
+        "fmlallbb Vd.4s, Vn.16b, Vm.b[index]"
+      ],
+      "see": ["fmlalb", "fdot"]
+    },
+    "fmlallbt": {
+      "alias": "fmlallbb"
+    },
+    "fmlalltb": {
+      "alias": "fmlallbb"
+    },
+    "fmlalltt": {
+      "alias": "fmlallbb"
+    },
+    "fmlalt": {
+      "alias": "fmlalb"
     },
     "fmls": {
       "group": "float",
@@ -8173,6 +8332,25 @@
         }
       ],
       "see": ["frsqrte", "fmul"]
+    },
+    "fscale": {
+      "group": "float",
+      "summary": {
+        "en": "Floating-point adjust exponent by vector (FEAT_FP8): multiplies each floating-point element of Vn by 2.0 raised to the signed integer in the matching element of Vm, like ldexp for a whole vector. Half, single and double precision. No flags are changed.",
+        "zh-CN": "按向量调整浮点指数（FEAT_FP8）：把 Vn 的每个浮点元素乘以 2.0 的 Vm 对应元素（有符号整数）次方，相当于对整个向量做 ldexp。支持半精度、单精度和双精度。不影响任何标志位。",
+        "zh-TW": "依向量調整浮點指數（FEAT_FP8）：把 Vn 的每個浮點元素乘以 2.0 的 Vm 對應元素（有號整數）次方，相當於對整個向量做 ldexp。支援半精度、單精度和雙精度。不影響任何旗標。",
+        "ja": "ベクタによる浮動小数点指数の調整です（FEAT_FP8）。Vn の各浮動小数点要素に、Vm の対応する要素（符号付き整数）を指数とする 2.0 のべき乗を掛けます。ベクタ全体に対する ldexp にあたります。半精度、単精度、倍精度に対応します。フラグは変化しません。",
+        "ko": "벡터로 부동소수점 지수 조정(FEAT_FP8): Vn의 각 부동소수점 요소에, Vm의 대응하는 요소(부호 있는 정수)를 지수로 하는 2.0의 거듭제곱을 곱합니다. 벡터 전체에 대한 ldexp에 해당합니다. 반정밀도, 단정밀도, 배정밀도를 지원합니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Ajustement d'exposant à virgule flottante par vecteur (FEAT_FP8) : multiplie chaque élément flottant de Vn par 2.0 élevé à la puissance de l'entier signé de l'élément correspondant de Vm, comme ldexp pour un vecteur entier. Demi, simple et double précision. Aucun indicateur n'est modifié.",
+        "de": "Gleitkomma-Exponenten per Vektor anpassen (FEAT_FP8): multipliziert jedes Gleitkomma-Element von Vn mit 2.0 hoch der vorzeichenbehafteten Ganzzahl im entsprechenden Element von Vm, wie ldexp für einen ganzen Vektor. Halbe, einfache und doppelte Genauigkeit. Es werden keine Flags verändert.",
+        "es": "Ajuste del exponente de coma flotante por vector (FEAT_FP8): multiplica cada elemento de coma flotante de Vn por 2.0 elevado al entero con signo del elemento correspondiente de Vm, como ldexp para un vector entero. Precisión media, simple y doble. No cambia ningún indicador.",
+        "it": "Regolazione dell'esponente in virgola mobile tramite vettore (FEAT_FP8): moltiplica ogni elemento in virgola mobile di Vn per 2.0 elevato all'intero con segno dell'elemento corrispondente di Vm, come ldexp per un intero vettore. Mezza, singola e doppia precisione. Nessun flag viene modificato.",
+        "ru": "Коррекция порядка числа с плавающей точкой по вектору (FEAT_FP8): умножает каждый элемент Vn с плавающей точкой на 2.0 в степени знакового целого из соответствующего элемента Vm — как ldexp для целого вектора. Половинная, одинарная и двойная точность. Флаги не изменяются.",
+        "ar": "ضبط أس الفاصلة العائمة بمتجه (FEAT_FP8): يضرب كل عنصر عائم في Vn في 2.0 مرفوعًا إلى العدد الصحيح ذي الإشارة في العنصر المقابل من Vm، مثل ldexp لمتجه كامل. بنصف الدقة والدقة المفردة والمضاعفة. لا تتغير أي أعلام."
+      },
+      "operation": "Vd[i] ← Vn[i] × 2.0 ^ Vm[i] (Vm[i] is a signed integer)",
+      "forms": ["fscale Vd.4h|8h, Vn.4h|8h, Vm.4h|8h", "fscale Vd.2s|4s|2d, Vn.2s|4s|2d, Vm.2s|4s|2d"],
+      "see": ["fmul", "fmulx"]
     },
     "fsqrt": {
       "group": "float",
@@ -11803,6 +11981,44 @@
     "lsrv": {
       "alias": "lsr"
     },
+    "luti2": {
+      "group": "simd",
+      "summary": {
+        "en": "Lookup table read with 2-bit indices (FEAT_LUT): the first four elements (bytes or halfwords) of Vn form the table; the packed 2-bit indices come from one segment of Vm, chosen by the immediate, and each index selects the entry that is written to the matching lane of Vd. No flags are changed.",
+        "zh-CN": "用 2 位索引读取查找表（FEAT_LUT）：Vn 的前四个元素（字节或半字）构成一张表；打包的 2 位索引来自 Vm 的一个由立即数选定的段，每个索引选出一个表项，写入 Vd 中对应的通道。不影响任何标志位。",
+        "zh-TW": "用 2 位元索引讀取查找表（FEAT_LUT）：Vn 的前四個元素（位元組或半字）構成一張表；打包的 2 位元索引來自 Vm 的一個由立即值選定的段，每個索引選出一個表項，寫入 Vd 中對應的通道。不影響任何旗標。",
+        "ja": "2 ビットのインデックスによるルックアップテーブル読み出しです（FEAT_LUT）。Vn の先頭の 4 要素（バイトまたはハーフワード）がテーブルになり、パックされた 2 ビットのインデックスは Vm の即値で選ばれたセグメントから取られ、各インデックスが選んだ項目が Vd の対応するレーンに書き込まれます。フラグは変化しません。",
+        "ko": "2비트 인덱스로 룩업 테이블을 읽습니다(FEAT_LUT). Vn의 앞쪽 요소 네 개(바이트 또는 하프워드)가 테이블이 되고, 묶인 2비트 인덱스는 즉시값으로 고른 Vm의 세그먼트에서 가져오며, 각 인덱스가 고른 항목이 Vd의 대응하는 레인에 기록됩니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Lecture de table de consultation avec des indices de 2 bits (FEAT_LUT) : les quatre premiers éléments (octets ou demi-mots) de Vn forment la table ; les indices de 2 bits, empaquetés, proviennent d'un segment de Vm choisi par l'immédiat, et chaque indice sélectionne l'entrée écrite dans la voie correspondante de Vd. Aucun indicateur n'est modifié.",
+        "de": "Lookup-Tabellen-Lesen mit 2-Bit-Indizes (FEAT_LUT): Die ersten vier Elemente (Bytes oder Halbwörter) von Vn bilden die Tabelle; die gepackten 2-Bit-Indizes stammen aus einem durch den Direktwert gewählten Segment von Vm, und jeder Index wählt den Eintrag, der in die entsprechende Lane von Vd geschrieben wird. Es werden keine Flags verändert.",
+        "es": "Lectura de tabla de búsqueda con índices de 2 bits (FEAT_LUT): los cuatro primeros elementos (bytes o medias palabras) de Vn forman la tabla; los índices de 2 bits empaquetados proceden de un segmento de Vm elegido por el inmediato, y cada índice selecciona la entrada que se escribe en el carril correspondiente de Vd. No cambia ningún indicador.",
+        "it": "Lettura di tabella di ricerca con indici a 2 bit (FEAT_LUT): i primi quattro elementi (byte o mezze parole) di Vn formano la tabella; gli indici a 2 bit impacchettati provengono da un segmento di Vm scelto dall'immediato e ogni indice seleziona la voce scritta nella corsia corrispondente di Vd. Nessun flag viene modificato.",
+        "ru": "Чтение таблицы подстановки с 2-битными индексами (FEAT_LUT): первые четыре элемента (байты или полуслова) Vn образуют таблицу; упакованные 2-битные индексы берутся из сегмента Vm, выбранного непосредственным значением, и каждый индекс выбирает запись, записываемую в соответствующую линию Vd. Флаги не изменяются.",
+        "ar": "قراءة جدول بحث بفهارس من 2 بت (FEAT_LUT): تشكّل العناصر الأربعة الأولى (بايتات أو أنصاف كلمات) من Vn الجدول؛ وتأتي الفهارس المعبّأة ذات 2 بت من مقطع في Vm يحدده المعامل الفوري، ويختار كل فهرس المدخل الذي يُكتب في المسار المقابل في Vd. لا تتغير أي أعلام."
+      },
+      "operation": "Vd[e] ← table Vn[2-bit index e of the segment of Vm chosen by index]",
+      "forms": ["luti2 Vd.16b, {Vn.16b}, Vm[index]", "luti2 Vd.8h, {Vn.8h}, Vm[index]"],
+      "see": ["luti4", "tbl"]
+    },
+    "luti4": {
+      "group": "simd",
+      "summary": {
+        "en": "Lookup table read with 4-bit indices (FEAT_LUT): like luti2, but the packed indices are 4 bits wide, so the table has 16 entries: one table register for byte elements, two consecutive table registers for halfword elements. Each index picks the entry that is written to the matching lane of Vd. No flags are changed.",
+        "zh-CN": "用 4 位索引读取查找表（FEAT_LUT）：与 luti2 类似，但打包的索引为 4 位宽，因此表有 16 项：字节元素用一个表寄存器，半字元素用两个连续的表寄存器。每个索引选出一个表项，写入 Vd 中对应的通道。不影响任何标志位。",
+        "zh-TW": "用 4 位元索引讀取查找表（FEAT_LUT）：與 luti2 類似，但打包的索引為 4 位元寬，因此表有 16 項：位元組元素用一個表暫存器，半字元素用兩個連續的表暫存器。每個索引選出一個表項，寫入 Vd 中對應的通道。不影響任何旗標。",
+        "ja": "4 ビットのインデックスによるルックアップテーブル読み出しです（FEAT_LUT）。luti2 と似ていますが、パックされたインデックスが 4 ビット幅なのでテーブルは 16 項目になり、バイト要素ではテーブルレジスタ 1 本、ハーフワード要素では連続する 2 本を使います。各インデックスが選んだ項目が Vd の対応するレーンに書き込まれます。フラグは変化しません。",
+        "ko": "4비트 인덱스로 룩업 테이블을 읽습니다(FEAT_LUT). luti2와 같지만 묶인 인덱스가 4비트 폭이라 테이블이 16개 항목이며, 바이트 요소는 테이블 레지스터 하나, 하프워드 요소는 연속된 테이블 레지스터 두 개를 씁니다. 각 인덱스가 고른 항목이 Vd의 대응하는 레인에 기록됩니다. 플래그는 바뀌지 않습니다.",
+        "fr": "Lecture de table de consultation avec des indices de 4 bits (FEAT_LUT) : comme luti2, mais les indices empaquetés font 4 bits, si bien que la table compte 16 entrées : un registre de table pour les éléments octet, deux registres de table consécutifs pour les éléments demi-mot. Chaque indice sélectionne l'entrée écrite dans la voie correspondante de Vd. Aucun indicateur n'est modifié.",
+        "de": "Lookup-Tabellen-Lesen mit 4-Bit-Indizes (FEAT_LUT): wie luti2, aber die gepackten Indizes sind 4 Bit breit, die Tabelle hat also 16 Einträge: ein Tabellenregister für Byte-Elemente, zwei aufeinanderfolgende Tabellenregister für Halbwort-Elemente. Jeder Index wählt den Eintrag, der in die entsprechende Lane von Vd geschrieben wird. Es werden keine Flags verändert.",
+        "es": "Lectura de tabla de búsqueda con índices de 4 bits (FEAT_LUT): como luti2, pero los índices empaquetados tienen 4 bits, así que la tabla tiene 16 entradas: un registro de tabla para elementos byte y dos registros de tabla consecutivos para elementos de media palabra. Cada índice elige la entrada que se escribe en el carril correspondiente de Vd. No cambia ningún indicador.",
+        "it": "Lettura di tabella di ricerca con indici a 4 bit (FEAT_LUT): come luti2, ma gli indici impacchettati sono larghi 4 bit, quindi la tabella ha 16 voci: un registro di tabella per gli elementi byte, due registri di tabella consecutivi per gli elementi a mezza parola. Ogni indice sceglie la voce scritta nella corsia corrispondente di Vd. Nessun flag viene modificato.",
+        "ru": "Чтение таблицы подстановки с 4-битными индексами (FEAT_LUT): как luti2, но упакованные индексы имеют ширину 4 бита, поэтому в таблице 16 записей: один регистр таблицы для байтовых элементов и два последовательных регистра таблицы для элементов-полуслов. Каждый индекс выбирает запись, записываемую в соответствующую линию Vd. Флаги не изменяются.",
+        "ar": "قراءة جدول بحث بفهارس من 4 بتات (FEAT_LUT): مثل luti2 لكن الفهارس المعبّأة بعرض 4 بتات، فيضم الجدول 16 مدخلًا: سجل جدول واحد لعناصر البايت وسجلان متتاليان لعناصر نصف الكلمة. ويختار كل فهرس المدخل الذي يُكتب في المسار المقابل في Vd. لا تتغير أي أعلام."
+      },
+      "operation": "Vd[e] ← table Vn[4-bit index e of the segment of Vm chosen by index]",
+      "forms": ["luti4 Vd.16b, {Vn.16b}, Vm[index]", "luti4 Vd.8h, {Vn.8h, Vn+1.8h}, Vm[index]"],
+      "see": ["luti2", "tbl"]
+    },
     "mad": {
       "group": "simd",
       "summary": {
@@ -13495,6 +13711,25 @@
     },
     "pacnbibsppc": {
       "alias": "paciasppc"
+    },
+    "pmul": {
+      "group": "simd",
+      "summary": {
+        "en": "Polynomial multiplication: carry-less multiplication over GF(2) of the corresponding byte elements of Vn and Vm, keeping only the low 8 bits of each product (pmull keeps the full double-width product). No flags are changed.",
+        "zh-CN": "多项式乘法：对 Vn 和 Vm 中对应的字节元素做 GF(2) 上的无进位（多项式）乘法，每个乘积只保留低 8 位（pmull 则保留完整的两倍宽度乘积）。不影响任何标志位。",
+        "zh-TW": "多項式乘法：對 Vn 和 Vm 中對應的位元組元素做 GF(2) 上的無進位（多項式）乘法，每個乘積只保留低 8 位元（pmull 則保留完整的兩倍寬度乘積）。不影響任何旗標。",
+        "ja": "多項式乗算です。Vn と Vm の対応するバイト要素に対して GF(2) 上のキャリーなし（多項式）乗算を行い、各積は下位 8 ビットだけを残します（pmull は 2 倍幅の積をすべて残します）。フラグは変化しません。",
+        "ko": "다항식 곱셈입니다. Vn과 Vm의 대응하는 바이트 요소에 대해 GF(2) 위의 캐리 없는(다항식) 곱셈을 수행하고, 각 곱은 하위 8비트만 남깁니다(pmull은 두 배 너비의 곱 전체를 남깁니다). 플래그는 바뀌지 않습니다.",
+        "fr": "Multiplication polynomiale : multiplication sans retenue sur GF(2) des éléments octet correspondants de Vn et Vm, en ne gardant que les 8 bits de poids faible de chaque produit (pmull garde le produit complet de double largeur). Aucun indicateur n'est modifié.",
+        "de": "Polynomiale Multiplikation: übertragsfreie Multiplikation über GF(2) der entsprechenden Byte-Elemente von Vn und Vm, wobei von jedem Produkt nur die unteren 8 Bit bleiben (pmull behält das volle doppelt breite Produkt). Es werden keine Flags verändert.",
+        "es": "Multiplicación polinómica: multiplicación sin acarreo sobre GF(2) de los elementos byte correspondientes de Vn y Vm, conservando solo los 8 bits bajos de cada producto (pmull conserva el producto completo de doble ancho). No cambia ningún indicador.",
+        "it": "Moltiplicazione polinomiale: moltiplicazione senza riporto su GF(2) degli elementi byte corrispondenti di Vn e Vm, conservando solo gli 8 bit bassi di ogni prodotto (pmull conserva il prodotto completo a doppia larghezza). Nessun flag viene modificato.",
+        "ru": "Полиномиальное умножение: умножение без переноса над GF(2) соответствующих байтовых элементов Vn и Vm с сохранением только младших 8 бит каждого произведения (pmull сохраняет полное произведение удвоенной ширины). Флаги не изменяются.",
+        "ar": "ضرب متعدد الحدود: ضرب بلا حمل على GF(2) لعناصر البايت المتناظرة في Vn وVm مع الإبقاء على أدنى 8 بتات فقط من كل ناتج (أما pmull فيحتفظ بالناتج الكامل بضعف العرض). لا تتغير أي أعلام."
+      },
+      "operation": "Vd.B[i] ← low 8 bits of the carry-less product Vn.B[i] × Vm.B[i]",
+      "forms": ["pmul Vd.8b, Vn.8b, Vm.8b", "pmul Vd.16b, Vn.16b, Vm.16b"],
+      "see": ["pmull", "pmull2", "eor"]
     },
     "pmull": {
       "group": "simd",

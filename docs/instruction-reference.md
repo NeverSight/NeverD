@@ -121,11 +121,11 @@ the ones a machine ran (see [The data](#the-data)):
 | Family | Entries | Aliases | Examples | Run |
 |--------|--------:|--------:|---------:|----:|
 | x86, x86-64 | 928 | 209 | 546 | 531 |
-| AArch64 | 657 | 108 | 530 | 516 |
-| ARM (A32/T32) | 328 | 42 | 369 | 354 |
+| AArch64 | 667 | 118 | 530 | 516 |
+| ARM (A32/T32) | 472 | 55 | 370 | 355 |
 | MIPS | 221 | 0 | 214 | 193 |
 | RISC-V | 330 | 0 | 347 | 206 |
-| PowerPC | 554 | 35 | 655 | 297 |
+| PowerPC | 579 | 113 | 655 | 297 |
 | EVM | 89 | 1 | 40 | 40 |
 | Solana SBF | 80 | 0 | 83 | 83 |
 
@@ -164,6 +164,36 @@ instruction in. Of the 132, 128 are a lone `lock` prefix that `llvm-objdump`
 prints on a line of its own. The sampling scripts and the samples are not part
 of the repository, so these figures are a measurement to read as such, not
 something `check` keeps true.
+
+A sample only shows what that code uses. The whole vocabulary of the decoder was
+measured as well, by decoding every possible instruction word with the engine's
+Capstone and looking up each mnemonic it prints (the same lookup as above):
+every 32-bit word for AArch64, A32, PowerPC (32 and 64-bit, big-endian) and
+RISC-V (RV32 and RV64 with the compressed halfwords), the same for MIPS32r2,
+MIPS64r2, MIPS32r6, MIPS64r6 (big-endian) and MIPS16 (microMIPS was not
+swept), every first halfword and each second halfword that can follow it for
+T32, and for x86-64 a structured
+walk over the prefix, opcode-map (legacy, `0F`, `0F38`, `0F3A`, 3DNow!, VEX,
+EVEX, XOP), opcode and ModRM space. A name is a spelling, so ARM counts `addeq`,
+`addseq` and `vadd.i8` apart; nearly all of them reach their entry through the
+rules above.
+
+| Family | Names Capstone prints | With an entry | Without |
+|--------|----------------------:|--------------:|--------:|
+| x86-64 | 1,611 | 1,214 | 397 |
+| AArch64 | 1,527 | 1,117 | 410 |
+| ARM (A32/T32) | 6,317 | 6,315 | 2 |
+| MIPS | 1,164 | 282 | 882 |
+| RISC-V | 1,508 | 500 | 1,008 |
+| PowerPC | 1,633 | 839 | 794 |
+
+The two ARM names are Capstone's own spellings for an undefined encoding
+(`__brkdiv0`, `stm<und>`). Every AArch64 name outside SVE, SVE2, SME and SME2
+has an entry; the list under [Limits](#limits) says what the others are. MVE
+(the Armv8.1-M vector extension) is not in the figures at all: this Capstone
+build prints none of its mnemonics, so a sweep cannot count them. `check`
+does not keep these figures true either; they were taken with tools that are not
+part of the repository.
 
 ## The data
 
@@ -246,25 +276,41 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
   `python3 scripts/isa_help.py stats` shows the entry counts, and
   `neverd isa --arch=<name> <mnemonic>` shows whether an entry has an example.
 - Families other than EVM and SBF do not document every instruction. The engine
-  answers `no_entry` for what is missing, which includes (found by probing, not
-  only from the sample):
-  - x86, x86-64: most AVX-512 instructions (the opmask `k` instructions,
-    `vpternlogd` and the gathers have entries; the permutes, compress and
-    expand, `vpopcnt`, `vpconflict`, `vscalef`/`vgetexp`-style arithmetic,
-    down-converting moves, scatters and the BF16, VNNI, IFMA and VBMI
-    extensions do not), AMX, and the AMD and legacy sets 3DNow! (except
+  answers `no_entry` for what is missing; the counts are those of the table in
+  [Coverage of real code](#coverage-of-real-code):
+  - x86, x86-64 (397 names): most of AVX-512 beyond the basic arithmetic, the
+    opmask `k` instructions, `vpternlogd` and the gathers, which have entries.
+    Missing are the two-source permutes (`vpermi2*`, `vpermt2*`), compress and
+    expand, `vpopcnt*`, `vpconflict*`, the `vscalef*`, `vgetexp*`, `vgetmant*`,
+    `vrange*`, `vreduce*` and `vrndscale*` arithmetic, the down-converting
+    `vpmov*` moves, the scatters, the lane `vextract*`, `vinsert*` and
+    `vbroadcast*` forms, the VNNI, IFMA and 4FMAPS extensions, AVX-512ER and
+    AVX512PF; AMX (`tile*`, `tdp*`); and the AMD and legacy sets 3DNow! (except
     `femms`), XOP, FMA4 and VIA PadLock.
-  - AArch64: of the 1,527 instruction names Capstone prints (found by decoding
-    the whole 32-bit encoding space), 430 have no entry. All of them belong to
-    SVE, SVE2, SME, SME2 or the Armv9 extensions built on them (FP8, BF16
-    arithmetic, LUTI, the SVE matrix multiplies): `ld2b`, `whilege`,
+  - AArch64 (410 names): SVE, SVE2, SME and SME2, including the Armv9 FP8,
+    LUTI and matrix-multiply forms that act on Z registers: `ld2b`, `whilege`,
     `sqshrnb`, `fmopa`, `bf1cvt`, ... Every other AArch64 instruction Capstone
     prints has an entry.
-  - MIPS: the TLB instructions (`tlbp`, `tlbr`, `tlbwi`), `eret`, `wait` and the
-    R6 compare and select forms (`cmp.eq.s`, `sel.s`, `maddf.s`).
-  - RISC-V: the vector extension, the hypervisor extension (`hlv.w`, `hsv.w`),
-    `cbo.clean` and `sinval.vma`.
-  - PowerPC: newer Power ISA additions such as `setb`.
+  - ARM (2 names): only the spellings for an undefined encoding. MVE, the
+    Armv8.1-M vector extension, is not decoded by this Capstone build, so it
+    is outside the figures and has no entry (`vctp`, `vpst`, `dlstp`, `letp`
+    and the other MVE-only names).
+  - MIPS (882 names): the MIPS SIMD architecture (MSA: `ld.b`, `addv.w`,
+    `fadd.d`, ...), the DSP extension (`addq.ph`, `dpa.w.ph`, ...), the release 6
+    branches and compares (`bc`, `beqc`, `aui`, `cmp.eq.s`, `sel.s`,
+    `maddf.s`, `mod`), the TLB and exception-return instructions (`tlbp`,
+    `tlbr`, `tlbwi`, `eret`, `wait`, `ei`, `di`) and the EVA, virtualization and
+    multithreading instructions. microMIPS was not swept.
+  - RISC-V (1,008 names): the vector extension (`vsetvli`, `vadd.vv`, `vle8.v`,
+    ...) and its crypto and bit-manipulation parts, the CORE-V `cv.*`
+    extensions, the hypervisor extension (`hlv.w`, `hsv.w`, `hinval.gvma`),
+    `cbo.clean`, `sinval.vma`, `wrs.nto` and `pause`.
+  - PowerPC (794 names): most of AltiVec/VMX and VSX beyond the common loads,
+    stores and arithmetic (the `v*` and `xs*`/`xv*`/`xx*` families), the
+    decimal floating-point and BCD instructions (`dadd`,
+    `bcdadd.`), transactional memory, the embedded and server system
+    instructions (`tlbsx`, `slbmte`, `dcbfep`) and newer additions such as
+    `setb`.
 - The reference needs the architecture to be named or a binary loaded. It does
   not guess an architecture from a mnemonic.
 

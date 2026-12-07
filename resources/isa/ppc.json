@@ -14206,6 +14206,58 @@
       ],
       "see": ["mffs", "mtfsfi", "mcrf"]
     },
+    "mfamr": {
+      "alias": "mfspr"
+    },
+    "mfasr": {
+      "alias": "mfspr"
+    },
+    "mfbhrbe": {
+      "group": "system",
+      "summary": {
+        "en": "Copies one entry of the Branch History Rolling Buffer (BHRB), selected by the BHRBE operand, into rD; the buffer records the addresses of recently taken branches (POWER8 and later).",
+        "zh-CN": "把分支历史滚动缓冲区（BHRB）中由 BHRBE 操作数选定的一项复制到 rD；该缓冲区记录最近被执行的分支的地址（POWER8 及之后）。",
+        "zh-TW": "把分支歷史滾動緩衝區（BHRB）中由 BHRBE 運算元選定的一項複製到 rD；該緩衝區記錄最近被執行的分支的位址（POWER8 及之後）。",
+        "ja": "分岐履歴ローリングバッファ（BHRB）のうち、オペランド BHRBE で選んだエントリを rD にコピーします。このバッファは最近実行された分岐のアドレスを記録します（POWER8 以降）。",
+        "ko": "분기 이력 롤링 버퍼(BHRB)에서 BHRBE 피연산자로 고른 항목 하나를 rD로 복사합니다. 이 버퍼는 최근에 실행된 분기의 주소를 기록합니다(POWER8 이후).",
+        "fr": "Copie dans rD une entrée du tampon tournant d'historique des branchements (BHRB), choisie par l'opérande BHRBE ; ce tampon enregistre les adresses des branchements pris récemment (POWER8 et suivants).",
+        "de": "Kopiert einen durch den Operanden BHRBE gewählten Eintrag des Branch History Rolling Buffer (BHRB) nach rD; der Puffer zeichnet die Adressen zuletzt genommener Sprünge auf (POWER8 und neuer).",
+        "es": "Copia en rD una entrada del búfer rotatorio de historial de saltos (BHRB), elegida por el operando BHRBE; el búfer registra las direcciones de los saltos tomados recientemente (POWER8 y posteriores).",
+        "it": "Copia in rD una voce del buffer circolare della cronologia dei salti (BHRB), scelta dall'operando BHRBE; il buffer registra gli indirizzi dei salti eseguiti di recente (POWER8 e successivi).",
+        "ru": "Копирует в rD одну запись кольцевого буфера истории переходов (BHRB), выбранную операндом BHRBE; буфер хранит адреса недавно выполненных переходов (POWER8 и новее).",
+        "ar": "ينسخ إلى rD مدخلًا واحدًا من المخزن المتجدد لتاريخ الفروع (BHRB) يحدده المعامل BHRBE؛ ويسجل المخزن عناوين الفروع التي نُفذت حديثًا (POWER8 وما بعده)."
+      },
+      "operation": "rD ← BHRB[BHRBE]",
+      "forms": ["mfbhrbe rD, BHRBE"],
+      "see": ["mfspr"]
+    },
+    "mfbr0": {
+      "alias": "mfdcr"
+    },
+    "mfbr1": {
+      "alias": "mfdcr"
+    },
+    "mfbr2": {
+      "alias": "mfdcr"
+    },
+    "mfbr3": {
+      "alias": "mfdcr"
+    },
+    "mfbr4": {
+      "alias": "mfdcr"
+    },
+    "mfbr5": {
+      "alias": "mfdcr"
+    },
+    "mfbr6": {
+      "alias": "mfdcr"
+    },
+    "mfbr7": {
+      "alias": "mfdcr"
+    },
+    "mfcfar": {
+      "alias": "mfspr"
+    },
     "mfcr": {
       "group": "flags",
       "summary": {
@@ -14289,6 +14341,67 @@
       ],
       "see": ["mtctr", "bdnz", "mfspr"]
     },
+    "mfdar": {
+      "alias": "mfspr"
+    },
+    "mfdbatl": {
+      "alias": "mfspr"
+    },
+    "mfdbatu": {
+      "alias": "mfspr"
+    },
+    "mfdccr": {
+      "alias": "mfspr"
+    },
+    "mfdcr": {
+      "group": "system",
+      "summary": {
+        "en": "Copies the device control register numbered DCRN (a 10-bit number) into rD; device control registers configure the on-chip peripherals of embedded PowerPC cores and live in an address space of their own. It is a privileged instruction.",
+        "zh-CN": "把编号为 DCRN（10 位数）的设备控制寄存器复制到 rD；设备控制寄存器用来配置嵌入式 PowerPC 内核的片上外设，位于它们自己的地址空间中。这是一条特权指令。",
+        "zh-TW": "把編號為 DCRN（10 位元數）的裝置控制暫存器複製到 rD；裝置控制暫存器用來設定嵌入式 PowerPC 核心的晶片內週邊，位於它們自己的位址空間中。這是一條特權指令。",
+        "ja": "番号 DCRN（10 ビットの数）のデバイス制御レジスタを rD にコピーします。デバイス制御レジスタは組み込み PowerPC コアのオンチップ周辺機器を設定するもので、専用のアドレス空間にあります。特権命令です。",
+        "ko": "번호가 DCRN(10비트 수)인 장치 제어 레지스터를 rD로 복사합니다. 장치 제어 레지스터는 임베디드 PowerPC 코어의 온칩 주변장치를 설정하며 자체 주소 공간에 있습니다. 특권 명령어입니다.",
+        "fr": "Copie dans rD le registre de contrôle de périphérique numéro DCRN (un nombre de 10 bits) ; ces registres configurent les périphériques intégrés des cœurs PowerPC embarqués et vivent dans leur propre espace d'adressage. C'est une instruction privilégiée.",
+        "de": "Kopiert das Geräte-Steuerregister mit der Nummer DCRN (eine 10-Bit-Zahl) nach rD; Geräte-Steuerregister konfigurieren die On-Chip-Peripherie eingebetteter PowerPC-Kerne und liegen in einem eigenen Adressraum. Es ist ein privilegierter Befehl.",
+        "es": "Copia en rD el registro de control de dispositivo numerado DCRN (un número de 10 bits); estos registros configuran los periféricos integrados de los núcleos PowerPC embebidos y viven en un espacio de direcciones propio. Es una instrucción privilegiada.",
+        "it": "Copia in rD il registro di controllo dei dispositivi numerato DCRN (un numero a 10 bit); questi registri configurano le periferiche integrate dei core PowerPC embedded e vivono in uno spazio di indirizzi proprio. È un'istruzione privilegiata.",
+        "ru": "Копирует в rD регистр управления устройством с номером DCRN (10-битное число); такие регистры настраивают встроенную периферию встраиваемых ядер PowerPC и находятся в собственном адресном пространстве. Это привилегированная инструкция.",
+        "ar": "ينسخ إلى rD سجل التحكم في الأجهزة الذي رقمه DCRN (رقم من 10 بتات)؛ تضبط هذه السجلات الأجهزة الطرفية المدمجة في أنوية PowerPC المضمَّنة وتقع في فضاء عناوين خاص بها. وهي تعليمة ذات امتياز."
+      },
+      "operation": "rD ← DCR[DCRN]",
+      "forms": ["mfdcr rD, DCRN"],
+      "tips": [
+        {
+          "en": "mfbr0 to mfbr7 are mfdcr with DCRN 128 to 135.",
+          "zh-CN": "mfbr0 到 mfbr7 就是 DCRN 为 128 到 135 的 mfdcr。",
+          "zh-TW": "mfbr0 到 mfbr7 就是 DCRN 為 128 到 135 的 mfdcr。",
+          "ja": "mfbr0 から mfbr7 は、DCRN が 128 から 135 の mfdcr です。",
+          "ko": "mfbr0에서 mfbr7까지는 DCRN이 128에서 135인 mfdcr입니다.",
+          "fr": "mfbr0 à mfbr7 sont mfdcr avec DCRN de 128 à 135.",
+          "de": "mfbr0 bis mfbr7 sind mfdcr mit DCRN 128 bis 135.",
+          "es": "mfbr0 a mfbr7 son mfdcr con DCRN de 128 a 135.",
+          "it": "mfbr0 a mfbr7 sono mfdcr con DCRN da 128 a 135.",
+          "ru": "mfbr0–mfbr7 — это mfdcr с DCRN от 128 до 135.",
+          "ar": "mfbr0 إلى mfbr7 هي mfdcr مع DCRN من 128 إلى 135."
+        }
+      ],
+      "see": ["mtdcr", "mfspr"]
+    },
+    "mfdear": {
+      "alias": "mfspr"
+    },
+    "mfdec": {
+      "alias": "mfspr"
+    },
+    "mfdscr": {
+      "alias": "mfspr"
+    },
+    "mfdsisr": {
+      "alias": "mfspr"
+    },
+    "mfesr": {
+      "alias": "mfspr"
+    },
     "mffprd": {
       "alias": "mfvsrd"
     },
@@ -14338,6 +14451,129 @@
         }
       ],
       "see": ["mtfsf", "mtfsfi", "mcrfs"]
+    },
+    "mffscdrn": {
+      "group": "float",
+      "summary": {
+        "en": "Copies the control bits of FPSCR into frD and then sets the decimal rounding mode DRN from the low three bits of frB (Power ISA 3.0).",
+        "zh-CN": "把 FPSCR 的控制位复制到 frD，然后用 frB 的低三位设置十进制舍入模式 DRN（Power ISA 3.0）。",
+        "zh-TW": "把 FPSCR 的控制位元複製到 frD，然後用 frB 的低三位元設定十進位捨入模式 DRN（Power ISA 3.0）。",
+        "ja": "FPSCR の制御ビットを frD にコピーしてから、frB の下位 3 ビットで 10 進の丸めモード DRN を設定します（Power ISA 3.0）。",
+        "ko": "FPSCR의 제어 비트를 frD로 복사한 뒤 frB의 하위 3비트로 십진 반올림 모드 DRN을 설정합니다(Power ISA 3.0).",
+        "fr": "Copie les bits de contrôle de FPSCR dans frD puis fixe le mode d'arrondi décimal DRN d'après les trois bits de poids faible de frB (Power ISA 3.0).",
+        "de": "Kopiert die Steuerbits von FPSCR nach frD und setzt dann den dezimalen Rundungsmodus DRN aus den unteren drei Bits von frB (Power ISA 3.0).",
+        "es": "Copia los bits de control de FPSCR en frD y luego fija el modo de redondeo decimal DRN con los tres bits bajos de frB (Power ISA 3.0).",
+        "it": "Copia i bit di controllo di FPSCR in frD e poi imposta la modalità di arrotondamento decimale DRN con i tre bit bassi di frB (Power ISA 3.0).",
+        "ru": "Копирует управляющие биты FPSCR в frD, затем задаёт десятичный режим округления DRN по трём младшим битам frB (Power ISA 3.0).",
+        "ar": "ينسخ بتات التحكم في FPSCR إلى frD ثم يضبط وضع التقريب العشري DRN من أدنى ثلاثة بتات في frB (Power ISA 3.0)."
+      },
+      "operation": "frD ← control bits of FPSCR; FPSCR[DRN] ← frB[61:63]",
+      "forms": ["mffscdrn frD, frB"],
+      "see": ["mffscdrni", "mffscrn", "mffsl"]
+    },
+    "mffscdrni": {
+      "group": "float",
+      "summary": {
+        "en": "Like mffscdrn, but the new decimal rounding mode DRN is the 3-bit immediate DRM instead of the low bits of a register (Power ISA 3.0).",
+        "zh-CN": "与 mffscdrn 类似，但新的十进制舍入模式 DRN 取自 3 位立即数 DRM，而不是寄存器的低位（Power ISA 3.0）。",
+        "zh-TW": "與 mffscdrn 類似，但新的十進位捨入模式 DRN 取自 3 位元立即值 DRM，而不是暫存器的低位元（Power ISA 3.0）。",
+        "ja": "mffscdrn と同様ですが、新しい 10 進の丸めモード DRN はレジスタの下位ビットではなく 3 ビットの即値 DRM から取ります（Power ISA 3.0）。",
+        "ko": "mffscdrn과 같지만 새 십진 반올림 모드 DRN을 레지스터의 하위 비트가 아니라 3비트 즉치값 DRM에서 가져옵니다(Power ISA 3.0).",
+        "fr": "Comme mffscdrn, mais le nouveau mode d'arrondi décimal DRN est l'immédiat de 3 bits DRM et non les bits de poids faible d'un registre (Power ISA 3.0).",
+        "de": "Wie mffscdrn, aber der neue dezimale Rundungsmodus DRN ist der 3-Bit-Direktwert DRM statt der unteren Bits eines Registers (Power ISA 3.0).",
+        "es": "Como mffscdrn, pero el nuevo modo de redondeo decimal DRN es el inmediato de 3 bits DRM en lugar de los bits bajos de un registro (Power ISA 3.0).",
+        "it": "Come mffscdrn, ma la nuova modalità di arrotondamento decimale DRN è l'immediato a 3 bit DRM invece dei bit bassi di un registro (Power ISA 3.0).",
+        "ru": "Как mffscdrn, но новый десятичный режим округления DRN берётся из 3-битного непосредственного значения DRM, а не из младших битов регистра (Power ISA 3.0).",
+        "ar": "مثل mffscdrn، لكن وضع التقريب العشري الجديد DRN هو القيمة الفورية DRM ذات الثلاثة بتات بدلًا من البتات الدنيا لسجل (Power ISA 3.0)."
+      },
+      "operation": "frD ← control bits of FPSCR; FPSCR[DRN] ← DRM",
+      "forms": ["mffscdrni frD, DRM"],
+      "see": ["mffscdrn", "mffscrni", "mffsl"]
+    },
+    "mffsce": {
+      "group": "float",
+      "summary": {
+        "en": "Copies FPSCR into the low word of frD and then clears its five exception-enable bits (VE, OE, UE, ZE, XE), so that floating-point exceptions stop trapping (Power ISA 3.0).",
+        "zh-CN": "把 FPSCR 复制到 frD 的低字，然后清除它的五个异常使能位（VE、OE、UE、ZE、XE），使浮点异常不再触发陷阱（Power ISA 3.0）。",
+        "zh-TW": "把 FPSCR 複製到 frD 的低字，然後清除它的五個例外啟用位元（VE、OE、UE、ZE、XE），使浮點例外不再觸發陷阱（Power ISA 3.0）。",
+        "ja": "FPSCR を frD の下位ワードにコピーしてから、5 つの例外許可ビット（VE、OE、UE、ZE、XE）をクリアし、浮動小数点例外がトラップしないようにします（Power ISA 3.0）。",
+        "ko": "FPSCR을 frD의 하위 워드로 복사한 뒤 다섯 개의 예외 허용 비트(VE, OE, UE, ZE, XE)를 지워 부동소수점 예외가 더 이상 트랩을 일으키지 않게 합니다(Power ISA 3.0).",
+        "fr": "Copie FPSCR dans le mot de poids faible de frD puis efface ses cinq bits d'activation d'exception (VE, OE, UE, ZE, XE), de sorte que les exceptions flottantes ne déclenchent plus de trappe (Power ISA 3.0).",
+        "de": "Kopiert FPSCR in das untere Wort von frD und löscht dann seine fünf Ausnahme-Freigabebits (VE, OE, UE, ZE, XE), sodass Gleitkomma-Ausnahmen nicht mehr trappen (Power ISA 3.0).",
+        "es": "Copia FPSCR en la palabra baja de frD y luego borra sus cinco bits de habilitación de excepciones (VE, OE, UE, ZE, XE), de modo que las excepciones de coma flotante dejan de provocar trampas (Power ISA 3.0).",
+        "it": "Copia FPSCR nella parola bassa di frD e poi azzera i suoi cinque bit di abilitazione delle eccezioni (VE, OE, UE, ZE, XE), così le eccezioni in virgola mobile non causano più trap (Power ISA 3.0).",
+        "ru": "Копирует FPSCR в младшее слово frD, а затем сбрасывает его пять битов разрешения исключений (VE, OE, UE, ZE, XE), так что исключения с плавающей запятой перестают вызывать ловушку (Power ISA 3.0).",
+        "ar": "ينسخ FPSCR إلى الكلمة الدنيا من frD ثم يمسح بتات تمكين الاستثناءات الخمسة فيه (VE وOE وUE وZE وXE)، فتتوقف استثناءات الفاصلة العائمة عن إحداث فخ (Power ISA 3.0)."
+      },
+      "operation": "frD ← FPSCR; FPSCR[VE, OE, UE, ZE, XE] ← 0",
+      "forms": ["mffsce frD"],
+      "see": ["mffs", "mffsl", "mtfsf"]
+    },
+    "mffscrn": {
+      "group": "float",
+      "summary": {
+        "en": "Copies the control bits of FPSCR into frD and then sets the binary rounding mode RN from the low two bits of frB, so a program can switch the rounding mode and keep the old one in a single instruction (Power ISA 3.0).",
+        "zh-CN": "把 FPSCR 的控制位复制到 frD，然后用 frB 的低两位设置二进制舍入模式 RN，使程序能用一条指令切换舍入模式并保留旧值（Power ISA 3.0）。",
+        "zh-TW": "把 FPSCR 的控制位元複製到 frD，然後用 frB 的低兩位元設定二進位捨入模式 RN，使程式能用一條指令切換捨入模式並保留舊值（Power ISA 3.0）。",
+        "ja": "FPSCR の制御ビットを frD にコピーしてから、frB の下位 2 ビットで 2 進の丸めモード RN を設定します。1 命令で丸めモードを切り替えつつ元の値を保存できます（Power ISA 3.0）。",
+        "ko": "FPSCR의 제어 비트를 frD로 복사한 뒤 frB의 하위 2비트로 이진 반올림 모드 RN을 설정하므로, 명령어 하나로 반올림 모드를 바꾸면서 이전 값을 보관할 수 있습니다(Power ISA 3.0).",
+        "fr": "Copie les bits de contrôle de FPSCR dans frD puis fixe le mode d'arrondi binaire RN d'après les deux bits de poids faible de frB, ce qui permet à un programme de changer le mode d'arrondi et de garder l'ancien en une seule instruction (Power ISA 3.0).",
+        "de": "Kopiert die Steuerbits von FPSCR nach frD und setzt dann den binären Rundungsmodus RN aus den unteren zwei Bits von frB, sodass ein Programm den Rundungsmodus mit einem einzigen Befehl wechseln und den alten behalten kann (Power ISA 3.0).",
+        "es": "Copia los bits de control de FPSCR en frD y luego fija el modo de redondeo binario RN con los dos bits bajos de frB, de modo que un programa puede cambiar el modo de redondeo y conservar el anterior con una sola instrucción (Power ISA 3.0).",
+        "it": "Copia i bit di controllo di FPSCR in frD e poi imposta la modalità di arrotondamento binaria RN con i due bit bassi di frB, così un programma può cambiare la modalità di arrotondamento e conservare la vecchia con una sola istruzione (Power ISA 3.0).",
+        "ru": "Копирует управляющие биты FPSCR в frD, затем задаёт двоичный режим округления RN по двум младшим битам frB, так что программа одной инструкцией меняет режим округления и сохраняет прежний (Power ISA 3.0).",
+        "ar": "ينسخ بتات التحكم في FPSCR إلى frD ثم يضبط وضع التقريب الثنائي RN من أدنى بتين في frB، فيستطيع البرنامج تبديل وضع التقريب والاحتفاظ بالقديم بتعليمة واحدة (Power ISA 3.0)."
+      },
+      "operation": "frD ← control bits of FPSCR; FPSCR[RN] ← frB[62:63]",
+      "forms": ["mffscrn frD, frB"],
+      "see": ["mffscrni", "mffscdrn", "mffsl"]
+    },
+    "mffscrni": {
+      "group": "float",
+      "summary": {
+        "en": "Like mffscrn, but the new binary rounding mode RN is the 2-bit immediate RM instead of the low bits of a register (Power ISA 3.0).",
+        "zh-CN": "与 mffscrn 类似，但新的二进制舍入模式 RN 取自 2 位立即数 RM，而不是寄存器的低位（Power ISA 3.0）。",
+        "zh-TW": "與 mffscrn 類似，但新的二進位捨入模式 RN 取自 2 位元立即值 RM，而不是暫存器的低位元（Power ISA 3.0）。",
+        "ja": "mffscrn と同様ですが、新しい 2 進の丸めモード RN はレジスタの下位ビットではなく 2 ビットの即値 RM から取ります（Power ISA 3.0）。",
+        "ko": "mffscrn과 같지만 새 이진 반올림 모드 RN을 레지스터의 하위 비트가 아니라 2비트 즉치값 RM에서 가져옵니다(Power ISA 3.0).",
+        "fr": "Comme mffscrn, mais le nouveau mode d'arrondi binaire RN est l'immédiat de 2 bits RM et non les bits de poids faible d'un registre (Power ISA 3.0).",
+        "de": "Wie mffscrn, aber der neue binäre Rundungsmodus RN ist der 2-Bit-Direktwert RM statt der unteren Bits eines Registers (Power ISA 3.0).",
+        "es": "Como mffscrn, pero el nuevo modo de redondeo binario RN es el inmediato de 2 bits RM en lugar de los bits bajos de un registro (Power ISA 3.0).",
+        "it": "Come mffscrn, ma la nuova modalità di arrotondamento binaria RN è l'immediato a 2 bit RM invece dei bit bassi di un registro (Power ISA 3.0).",
+        "ru": "Как mffscrn, но новый двоичный режим округления RN берётся из 2-битного непосредственного значения RM, а не из младших битов регистра (Power ISA 3.0).",
+        "ar": "مثل mffscrn، لكن وضع التقريب الثنائي الجديد RN هو القيمة الفورية RM ذات 2 بت بدلًا من البتات الدنيا لسجل (Power ISA 3.0)."
+      },
+      "operation": "frD ← control bits of FPSCR; FPSCR[RN] ← RM",
+      "forms": ["mffscrni frD, RM"],
+      "see": ["mffscrn", "mffscdrni", "mffsl"]
+    },
+    "mffsl": {
+      "group": "float",
+      "summary": {
+        "en": "Copies only the control bits of FPSCR (the rounding modes, the exception-enable bits and non-IEEE mode) into frD, without the exception status bits (Power ISA 3.0).",
+        "zh-CN": "只把 FPSCR 的控制位（舍入模式、异常使能位和非 IEEE 模式）复制到 frD，不含异常状态位（Power ISA 3.0）。",
+        "zh-TW": "只把 FPSCR 的控制位元（捨入模式、例外啟用位元和非 IEEE 模式）複製到 frD，不含例外狀態位元（Power ISA 3.0）。",
+        "ja": "FPSCR の制御ビット（丸めモード、例外許可ビット、非 IEEE モード）だけを frD にコピーし、例外ステータスビットは含めません（Power ISA 3.0）。",
+        "ko": "FPSCR의 제어 비트(반올림 모드, 예외 허용 비트, 비 IEEE 모드)만 frD로 복사하며 예외 상태 비트는 포함하지 않습니다(Power ISA 3.0).",
+        "fr": "Copie dans frD seulement les bits de contrôle de FPSCR (les modes d'arrondi, les bits d'activation d'exception et le mode non IEEE), sans les bits d'état d'exception (Power ISA 3.0).",
+        "de": "Kopiert nur die Steuerbits von FPSCR (die Rundungsmodi, die Ausnahme-Freigabebits und den Nicht-IEEE-Modus) nach frD, ohne die Ausnahme-Statusbits (Power ISA 3.0).",
+        "es": "Copia en frD solo los bits de control de FPSCR (los modos de redondeo, los bits de habilitación de excepciones y el modo no IEEE), sin los bits de estado de excepción (Power ISA 3.0).",
+        "it": "Copia in frD solo i bit di controllo di FPSCR (le modalità di arrotondamento, i bit di abilitazione delle eccezioni e la modalità non IEEE), senza i bit di stato delle eccezioni (Power ISA 3.0).",
+        "ru": "Копирует в frD только управляющие биты FPSCR (режимы округления, биты разрешения исключений и режим не IEEE), без битов состояния исключений (Power ISA 3.0).",
+        "ar": "ينسخ إلى frD بتات التحكم في FPSCR فقط (أوضاع التقريب وبتات تمكين الاستثناءات ووضع غير IEEE) دون بتات حالة الاستثناءات (Power ISA 3.0)."
+      },
+      "operation": "frD ← control bits of FPSCR",
+      "forms": ["mffsl frD"],
+      "see": ["mffs", "mffsce", "mffscrn"]
+    },
+    "mfibatl": {
+      "alias": "mfspr"
+    },
+    "mfibatu": {
+      "alias": "mfspr"
+    },
+    "mficcr": {
+      "alias": "mfspr"
     },
     "mflr": {
       "group": "data",
@@ -14459,6 +14695,46 @@
       ],
       "see": ["mfcr", "mtocrf", "mtcrf"]
     },
+    "mfpid": {
+      "alias": "mfspr"
+    },
+    "mfpmr": {
+      "group": "system",
+      "summary": {
+        "en": "Copies the performance monitor register numbered PMRN (a Book E register that counts events such as cycles or cache misses) into rD.",
+        "zh-CN": "把编号为 PMRN 的性能监视寄存器（Book E 的寄存器，用来统计周期数或缓存未命中等事件）复制到 rD。",
+        "zh-TW": "把編號為 PMRN 的效能監視暫存器（Book E 的暫存器，用來統計週期數或快取未命中等事件）複製到 rD。",
+        "ja": "番号 PMRN のパフォーマンスモニタレジスタ（サイクル数やキャッシュミスなどのイベントを数える Book E のレジスタ）を rD にコピーします。",
+        "ko": "번호가 PMRN인 성능 모니터 레지스터(사이클 수나 캐시 미스 같은 이벤트를 세는 Book E 레지스터)를 rD로 복사합니다.",
+        "fr": "Copie dans rD le registre de surveillance des performances numéro PMRN (un registre Book E qui compte des événements comme les cycles ou les échecs de cache).",
+        "de": "Kopiert das Leistungsüberwachungsregister mit der Nummer PMRN (ein Book-E-Register, das Ereignisse wie Zyklen oder Cache-Fehlzugriffe zählt) nach rD.",
+        "es": "Copia en rD el registro de monitorización de rendimiento número PMRN (un registro Book E que cuenta eventos como ciclos o fallos de caché).",
+        "it": "Copia in rD il registro di monitoraggio delle prestazioni numero PMRN (un registro Book E che conta eventi come cicli o mancati accessi alla cache).",
+        "ru": "Копирует в rD регистр мониторинга производительности с номером PMRN (регистр Book E, считающий такие события, как циклы или промахи кэша).",
+        "ar": "ينسخ إلى rD سجل مراقبة الأداء الذي رقمه PMRN (سجل Book E يعدّ أحداثًا مثل الدورات أو إخفاقات الذاكرة المؤقتة)."
+      },
+      "operation": "rD ← PMR[PMRN]",
+      "forms": ["mfpmr rD, PMRN"],
+      "see": ["mtpmr", "mfspr"]
+    },
+    "mfppr": {
+      "alias": "mfspr"
+    },
+    "mfpvr": {
+      "alias": "mfspr"
+    },
+    "mfrtcl": {
+      "alias": "mfspr"
+    },
+    "mfrtcu": {
+      "alias": "mfspr"
+    },
+    "mfsdr1": {
+      "alias": "mfspr"
+    },
+    "mfspefscr": {
+      "alias": "mfspr"
+    },
     "mfspr": {
       "group": "system",
       "summary": {
@@ -14476,6 +14752,21 @@
       },
       "operation": "rD ← SPR[n]",
       "forms": ["mfspr rD, SPR"],
+      "tips": [
+        {
+          "en": "These extended mnemonics are mfspr with a fixed SPR number: mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019. mfibatu and mfibatl read the instruction BAT registers (SPR 528 + 2n and 529 + 2n for BAT n); mfdbatu and mfdbatl read the data BAT registers (SPR 536 + 2n and 537 + 2n).",
+          "zh-CN": "这些扩展助记符都是带固定 SPR 编号的 mfspr：mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019。mfibatu 和 mfibatl 读取指令 BAT 寄存器（BAT n 对应 SPR 528 + 2n 和 529 + 2n）；mfdbatu 和 mfdbatl 读取数据 BAT 寄存器（SPR 536 + 2n 和 537 + 2n）。",
+          "zh-TW": "這些擴充助記符都是帶固定 SPR 編號的 mfspr：mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019。mfibatu 和 mfibatl 讀取指令 BAT 暫存器（BAT n 對應 SPR 528 + 2n 和 529 + 2n）；mfdbatu 和 mfdbatl 讀取資料 BAT 暫存器（SPR 536 + 2n 和 537 + 2n）。",
+          "ja": "次の拡張ニーモニックは、SPR 番号を固定した mfspr です: mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019。mfibatu と mfibatl は命令 BAT レジスタ（BAT n では SPR 528 + 2n と 529 + 2n）を、mfdbatu と mfdbatl はデータ BAT レジスタ（SPR 536 + 2n と 537 + 2n）を読みます。",
+          "ko": "다음 확장 니모닉은 SPR 번호가 고정된 mfspr입니다: mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019.mfibatu와 mfibatl은 명령어 BAT 레지스터(BAT n은 SPR 528 + 2n과 529 + 2n)를, mfdbatu와 mfdbatl은 데이터 BAT 레지스터(SPR 536 + 2n과 537 + 2n)를 읽습니다.",
+          "fr": "Ces mnémoniques étendus sont mfspr avec un numéro de SPR fixe : mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019. mfibatu et mfibatl lisent les registres BAT d'instructions (SPR 528 + 2n et 529 + 2n pour le BAT n) ; mfdbatu et mfdbatl lisent les registres BAT de données (SPR 536 + 2n et 537 + 2n).",
+          "de": "Diese erweiterten Mnemonics sind mfspr mit fester SPR-Nummer: mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019. mfibatu und mfibatl lesen die BAT-Register für Befehle (SPR 528 + 2n und 529 + 2n für BAT n); mfdbatu und mfdbatl lesen die BAT-Register für Daten (SPR 536 + 2n und 537 + 2n).",
+          "es": "Estos mnemónicos extendidos son mfspr con un número de SPR fijo: mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019. mfibatu y mfibatl leen los registros BAT de instrucciones (SPR 528 + 2n y 529 + 2n para el BAT n); mfdbatu y mfdbatl leen los registros BAT de datos (SPR 536 + 2n y 537 + 2n).",
+          "it": "Questi mnemonici estesi sono mfspr con un numero di SPR fisso: mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019. mfibatu e mfibatl leggono i registri BAT delle istruzioni (SPR 528 + 2n e 529 + 2n per il BAT n); mfdbatu e mfdbatl leggono i registri BAT dei dati (SPR 536 + 2n e 537 + 2n).",
+          "ru": "Эти расширенные мнемоники — mfspr с фиксированным номером SPR: mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019. mfibatu и mfibatl читают регистры BAT команд (SPR 528 + 2n и 529 + 2n для BAT n); mfdbatu и mfdbatl читают регистры BAT данных (SPR 536 + 2n и 537 + 2n).",
+          "ar": "هذه الرموز الموسّعة هي mfspr برقم SPR ثابت: mfudscr 3, mfrtcu 4, mfrtcl 5, mfuamr 13, mfdscr 17, mfdsisr 18, mfdar 19, mfdec 22, mfsdr1 25, mfsrr0 26, mfsrr1 27, mfcfar 28, mfamr 29, mfpid 48, mfasr 280, mfpvr 287, mfspefscr 512, mfppr 896, mfesr 980, mfdear 981, mftcr 986, mftbhi 988, mftblo 989, mfsrr2 990, mfsrr3 991, mfdccr 1018, mficcr 1019. تقرأ mfibatu وmfibatl سجلات BAT الخاصة بالتعليمات (SPR 528 + 2n وSPR 529 + 2n للسجل BAT n)؛ وتقرأ mfdbatu وmfdbatl سجلات BAT الخاصة بالبيانات (SPR 536 + 2n وSPR 537 + 2n)."
+        }
+      ],
       "examples": [
         {
           "asm": "mfspr 3, 8",
@@ -14498,6 +14789,56 @@
         }
       ],
       "see": ["mtspr", "mflr", "mfctr"]
+    },
+    "mfsr": {
+      "group": "system",
+      "summary": {
+        "en": "Copies segment register number SR (0 to 15) into rD; the 16 segment registers map each 256 MB part of the 32-bit effective address space to a virtual segment. It is a privileged instruction.",
+        "zh-CN": "把编号为 SR（0 到 15）的段寄存器复制到 rD；16 个段寄存器把 32 位有效地址空间中每个 256 MB 的部分映射到一个虚拟段。这是一条特权指令。",
+        "zh-TW": "把編號為 SR（0 到 15）的區段暫存器複製到 rD；16 個區段暫存器把 32 位元有效位址空間中每個 256 MB 的部分對應到一個虛擬區段。這是一條特權指令。",
+        "ja": "番号 SR（0 から 15）のセグメントレジスタを rD にコピーします。16 本のセグメントレジスタが、32 ビット実効アドレス空間の 256 MB ごとの領域を仮想セグメントに対応付けます。特権命令です。",
+        "ko": "번호가 SR(0에서 15)인 세그먼트 레지스터를 rD로 복사합니다. 16개의 세그먼트 레지스터가 32비트 유효 주소 공간의 256 MB 구간마다 가상 세그먼트를 대응시킵니다. 특권 명령어입니다.",
+        "fr": "Copie dans rD le registre de segment numéro SR (0 à 15) ; les 16 registres de segment associent chaque tranche de 256 MB de l'espace d'adressage effectif de 32 bits à un segment virtuel. C'est une instruction privilégiée.",
+        "de": "Kopiert das Segmentregister mit der Nummer SR (0 bis 15) nach rD; die 16 Segmentregister ordnen jedem 256-MB-Abschnitt des 32-Bit-Adressraums ein virtuelles Segment zu. Es ist ein privilegierter Befehl.",
+        "es": "Copia en rD el registro de segmento número SR (0 a 15); los 16 registros de segmento asocian cada tramo de 256 MB del espacio de direcciones efectivas de 32 bits con un segmento virtual. Es una instrucción privilegiada.",
+        "it": "Copia in rD il registro di segmento numero SR (da 0 a 15); i 16 registri di segmento associano ogni porzione da 256 MB dello spazio di indirizzi effettivi a 32 bit a un segmento virtuale. È un'istruzione privilegiata.",
+        "ru": "Копирует в rD регистр сегмента с номером SR (от 0 до 15); 16 регистров сегментов сопоставляют каждому участку размером 256 MB 32-битного пространства эффективных адресов виртуальный сегмент. Это привилегированная инструкция.",
+        "ar": "ينسخ إلى rD سجل المقطع الذي رقمه SR (من 0 إلى 15)؛ وتربط سجلات المقاطع الـ 16 كل جزء بحجم 256 MB من فضاء العناوين الفعلية ذي 32 بتًا بمقطع افتراضي. وهي تعليمة ذات امتياز."
+      },
+      "operation": "rD ← SR[SR]",
+      "forms": ["mfsr rD, SR"],
+      "see": ["mtsr", "mfsrin", "mtsrin"]
+    },
+    "mfsrin": {
+      "group": "system",
+      "summary": {
+        "en": "Like mfsr, but the segment register is chosen by the top four bits of the 32-bit address in rB instead of by a number in the instruction; the value goes to rD. It is a privileged instruction.",
+        "zh-CN": "与 mfsr 类似，但段寄存器由 rB 中 32 位地址的最高四位选择，而不是由指令中的编号选择；值写入 rD。这是一条特权指令。",
+        "zh-TW": "與 mfsr 類似，但區段暫存器由 rB 中 32 位元位址的最高四位元選擇，而不是由指令中的編號選擇；值寫入 rD。這是一條特權指令。",
+        "ja": "mfsr と同様ですが、セグメントレジスタは命令内の番号ではなく rB 内の 32 ビットアドレスの上位 4 ビットで選ばれ、値は rD に入ります。特権命令です。",
+        "ko": "mfsr과 같지만 세그먼트 레지스터를 명령어 안의 번호가 아니라 rB에 든 32비트 주소의 상위 4비트로 고르며, 값은 rD로 들어갑니다. 특권 명령어입니다.",
+        "fr": "Comme mfsr, mais le registre de segment est choisi par les quatre bits de poids fort de l'adresse de 32 bits contenue dans rB et non par un numéro dans l'instruction ; la valeur va dans rD. C'est une instruction privilégiée.",
+        "de": "Wie mfsr, aber das Segmentregister wird durch die obersten vier Bits der 32-Bit-Adresse in rB statt durch eine Nummer im Befehl gewählt; der Wert geht nach rD. Es ist ein privilegierter Befehl.",
+        "es": "Como mfsr, pero el registro de segmento se elige por los cuatro bits más altos de la dirección de 32 bits contenida en rB y no por un número de la instrucción; el valor va a rD. Es una instrucción privilegiada.",
+        "it": "Come mfsr, ma il registro di segmento è scelto dai quattro bit più alti dell'indirizzo a 32 bit contenuto in rB e non da un numero nell'istruzione; il valore va in rD. È un'istruzione privilegiata.",
+        "ru": "Как mfsr, но регистр сегмента выбирается четырьмя старшими битами 32-битного адреса в rB, а не номером в инструкции; значение попадает в rD. Это привилегированная инструкция.",
+        "ar": "مثل mfsr، لكن يُختار سجل المقطع بأعلى أربعة بتات من العنوان ذي 32 بتًا في rB بدلًا من رقم في التعليمة؛ وتذهب القيمة إلى rD. وهي تعليمة ذات امتياز."
+      },
+      "operation": "rD ← SR[rB[0:3]]",
+      "forms": ["mfsrin rD, rB"],
+      "see": ["mfsr", "mtsrin", "mtsr"]
+    },
+    "mfsrr0": {
+      "alias": "mfspr"
+    },
+    "mfsrr1": {
+      "alias": "mfspr"
+    },
+    "mfsrr2": {
+      "alias": "mfspr"
+    },
+    "mfsrr3": {
+      "alias": "mfspr"
     },
     "mftb": {
       "group": "system",
@@ -14535,6 +14876,43 @@
         }
       ],
       "see": ["mfspr"]
+    },
+    "mftbhi": {
+      "alias": "mfspr"
+    },
+    "mftblo": {
+      "alias": "mfspr"
+    },
+    "mftbu": {
+      "alias": "mftb"
+    },
+    "mftcr": {
+      "alias": "mfspr"
+    },
+    "mfuamr": {
+      "alias": "mfspr"
+    },
+    "mfudscr": {
+      "alias": "mfspr"
+    },
+    "mfvscr": {
+      "group": "simd",
+      "summary": {
+        "en": "Copies the vector status and control register VSCR, which holds the non-Java mode bit NJ and the saturation bit SAT, into the low word of vD and zeroes the other words (AltiVec).",
+        "zh-CN": "把向量状态和控制寄存器 VSCR（保存非 Java 模式位 NJ 和饱和位 SAT）复制到 vD 的低字，其余字清零（AltiVec）。",
+        "zh-TW": "把向量狀態和控制暫存器 VSCR（儲存非 Java 模式位元 NJ 和飽和位元 SAT）複製到 vD 的低字，其餘字清零（AltiVec）。",
+        "ja": "ベクトルステータス・制御レジスタ VSCR（非 Java モードビット NJ と飽和ビット SAT を保持）を vD の下位ワードにコピーし、他のワードをゼロにします（AltiVec）。",
+        "ko": "벡터 상태 및 제어 레지스터 VSCR(비 Java 모드 비트 NJ와 포화 비트 SAT를 담고 있음)을 vD의 하위 워드로 복사하고 나머지 워드는 0으로 만듭니다(AltiVec).",
+        "fr": "Copie le registre d'état et de contrôle vectoriel VSCR, qui contient le bit de mode non Java NJ et le bit de saturation SAT, dans le mot de poids faible de vD et met à zéro les autres mots (AltiVec).",
+        "de": "Kopiert das Vektor-Status- und Steuerregister VSCR, das das Nicht-Java-Modus-Bit NJ und das Sättigungsbit SAT enthält, in das untere Wort von vD und setzt die übrigen Wörter auf null (AltiVec).",
+        "es": "Copia el registro de estado y control vectorial VSCR, que contiene el bit de modo no Java NJ y el bit de saturación SAT, en la palabra baja de vD y pone a cero las demás palabras (AltiVec).",
+        "it": "Copia il registro di stato e controllo vettoriale VSCR, che contiene il bit di modalità non Java NJ e il bit di saturazione SAT, nella parola bassa di vD e azzera le altre parole (AltiVec).",
+        "ru": "Копирует регистр состояния и управления векторов VSCR, содержащий бит режима не Java NJ и бит насыщения SAT, в младшее слово vD и обнуляет остальные слова (AltiVec).",
+        "ar": "ينسخ سجل حالة وتحكم المتجهات VSCR الذي يحمل بت الوضع غير Java المسمى NJ وبت التشبّع SAT إلى الكلمة الدنيا من vD ويصفّر بقية الكلمات (AltiVec)."
+      },
+      "operation": "vD ← VSCR (zero-extended)",
+      "forms": ["mfvscr vD"],
+      "see": ["mtvscr", "mffs"]
     },
     "mfvsrd": {
       "group": "data",
@@ -14588,6 +14966,25 @@
         }
       ],
       "see": ["mtvsrd", "mfvsrwz", "stfd"]
+    },
+    "mfvsrld": {
+      "group": "data",
+      "summary": {
+        "en": "Copies the right doubleword (the low 64 bits) of vsS into the general-purpose register rA (Power ISA 3.0); mfvsrd reads the left one.",
+        "zh-CN": "把 vsS 的右侧双字（低 64 位）复制到通用寄存器 rA（Power ISA 3.0）；mfvsrd 读取的是左侧双字。",
+        "zh-TW": "把 vsS 的右側雙字（低 64 位元）複製到通用暫存器 rA（Power ISA 3.0）；mfvsrd 讀取的是左側雙字。",
+        "ja": "vsS の右側のダブルワード（下位 64 ビット）を汎用レジスタ rA にコピーします（Power ISA 3.0）。mfvsrd は左側のダブルワードを読みます。",
+        "ko": "vsS의 오른쪽 더블워드(하위 64비트)를 범용 레지스터 rA로 복사합니다(Power ISA 3.0). mfvsrd는 왼쪽 더블워드를 읽습니다.",
+        "fr": "Copie le mot double de droite (les 64 bits de poids faible) de vsS dans le registre général rA (Power ISA 3.0) ; mfvsrd lit celui de gauche.",
+        "de": "Kopiert das rechte Doubleword (die unteren 64 Bit) von vsS in das Allzweckregister rA (Power ISA 3.0); mfvsrd liest das linke.",
+        "es": "Copia la palabra doble derecha (los 64 bits bajos) de vsS en el registro de propósito general rA (Power ISA 3.0); mfvsrd lee la izquierda.",
+        "it": "Copia la parola doppia di destra (i 64 bit bassi) di vsS nel registro generale rA (Power ISA 3.0); mfvsrd legge quella di sinistra.",
+        "ru": "Копирует правое двойное слово (младшие 64 бита) vsS в регистр общего назначения rA (Power ISA 3.0); mfvsrd читает левое.",
+        "ar": "ينسخ الكلمة المزدوجة اليمنى (أدنى 64 بتًا) من vsS إلى السجل العام rA (Power ISA 3.0)؛ بينما تقرأ mfvsrd الكلمة اليسرى."
+      },
+      "operation": "rA ← vsS.dword[1]",
+      "forms": ["mfvsrld rA, vsS"],
+      "see": ["mfvsrd", "mtvsrdd", "mtvsrd"]
     },
     "mfvsrwz": {
       "group": "data",
@@ -14969,6 +15366,39 @@
     "msync": {
       "alias": "sync"
     },
+    "mtamr": {
+      "alias": "mtspr"
+    },
+    "mtasr": {
+      "alias": "mtspr"
+    },
+    "mtbr0": {
+      "alias": "mtdcr"
+    },
+    "mtbr1": {
+      "alias": "mtdcr"
+    },
+    "mtbr2": {
+      "alias": "mtdcr"
+    },
+    "mtbr3": {
+      "alias": "mtdcr"
+    },
+    "mtbr4": {
+      "alias": "mtdcr"
+    },
+    "mtbr5": {
+      "alias": "mtdcr"
+    },
+    "mtbr6": {
+      "alias": "mtdcr"
+    },
+    "mtbr7": {
+      "alias": "mtdcr"
+    },
+    "mtcfar": {
+      "alias": "mtspr"
+    },
     "mtcr": {
       "alias": "mtcrf"
     },
@@ -15054,6 +15484,67 @@
         }
       ],
       "see": ["mfctr", "bdnz", "bctr"]
+    },
+    "mtdar": {
+      "alias": "mtspr"
+    },
+    "mtdbatl": {
+      "alias": "mtspr"
+    },
+    "mtdbatu": {
+      "alias": "mtspr"
+    },
+    "mtdccr": {
+      "alias": "mtspr"
+    },
+    "mtdcr": {
+      "group": "system",
+      "summary": {
+        "en": "Copies rS into the device control register numbered DCRN (a 10-bit number); device control registers configure the on-chip peripherals of embedded PowerPC cores and live in an address space of their own. It is a privileged instruction.",
+        "zh-CN": "把 rS 复制到编号为 DCRN（10 位数）的设备控制寄存器；设备控制寄存器用来配置嵌入式 PowerPC 内核的片上外设，位于它们自己的地址空间中。这是一条特权指令。",
+        "zh-TW": "把 rS 複製到編號為 DCRN（10 位元數）的裝置控制暫存器；裝置控制暫存器用來設定嵌入式 PowerPC 核心的晶片內週邊，位於它們自己的位址空間中。這是一條特權指令。",
+        "ja": "rS を番号 DCRN（10 ビットの数）のデバイス制御レジスタにコピーします。デバイス制御レジスタは組み込み PowerPC コアのオンチップ周辺機器を設定するもので、専用のアドレス空間にあります。特権命令です。",
+        "ko": "rS를 번호가 DCRN(10비트 수)인 장치 제어 레지스터로 복사합니다. 장치 제어 레지스터는 임베디드 PowerPC 코어의 온칩 주변장치를 설정하며 자체 주소 공간에 있습니다. 특권 명령어입니다.",
+        "fr": "Copie rS dans le registre de contrôle de périphérique numéro DCRN (un nombre de 10 bits) ; ces registres configurent les périphériques intégrés des cœurs PowerPC embarqués et vivent dans leur propre espace d'adressage. C'est une instruction privilégiée.",
+        "de": "Kopiert rS in das Geräte-Steuerregister mit der Nummer DCRN (eine 10-Bit-Zahl); Geräte-Steuerregister konfigurieren die On-Chip-Peripherie eingebetteter PowerPC-Kerne und liegen in einem eigenen Adressraum. Es ist ein privilegierter Befehl.",
+        "es": "Copia rS en el registro de control de dispositivo numerado DCRN (un número de 10 bits); estos registros configuran los periféricos integrados de los núcleos PowerPC embebidos y viven en un espacio de direcciones propio. Es una instrucción privilegiada.",
+        "it": "Copia rS nel registro di controllo dei dispositivi numerato DCRN (un numero a 10 bit); questi registri configurano le periferiche integrate dei core PowerPC embedded e vivono in uno spazio di indirizzi proprio. È un'istruzione privilegiata.",
+        "ru": "Копирует rS в регистр управления устройством с номером DCRN (10-битное число); такие регистры настраивают встроенную периферию встраиваемых ядер PowerPC и находятся в собственном адресном пространстве. Это привилегированная инструкция.",
+        "ar": "ينسخ rS إلى سجل التحكم في الأجهزة الذي رقمه DCRN (رقم من 10 بتات)؛ تضبط هذه السجلات الأجهزة الطرفية المدمجة في أنوية PowerPC المضمَّنة وتقع في فضاء عناوين خاص بها. وهي تعليمة ذات امتياز."
+      },
+      "operation": "DCR[DCRN] ← rS",
+      "forms": ["mtdcr DCRN, rS"],
+      "tips": [
+        {
+          "en": "mtbr0 to mtbr7 are mtdcr with DCRN 128 to 135.",
+          "zh-CN": "mtbr0 到 mtbr7 就是 DCRN 为 128 到 135 的 mtdcr。",
+          "zh-TW": "mtbr0 到 mtbr7 就是 DCRN 為 128 到 135 的 mtdcr。",
+          "ja": "mtbr0 から mtbr7 は、DCRN が 128 から 135 の mtdcr です。",
+          "ko": "mtbr0에서 mtbr7까지는 DCRN이 128에서 135인 mtdcr입니다.",
+          "fr": "mtbr0 à mtbr7 sont mtdcr avec DCRN de 128 à 135.",
+          "de": "mtbr0 bis mtbr7 sind mtdcr mit DCRN 128 bis 135.",
+          "es": "mtbr0 a mtbr7 son mtdcr con DCRN de 128 a 135.",
+          "it": "mtbr0 a mtbr7 sono mtdcr con DCRN da 128 a 135.",
+          "ru": "mtbr0–mtbr7 — это mtdcr с DCRN от 128 до 135.",
+          "ar": "mtbr0 إلى mtbr7 هي mtdcr مع DCRN من 128 إلى 135."
+        }
+      ],
+      "see": ["mfdcr", "mtspr"]
+    },
+    "mtdear": {
+      "alias": "mtspr"
+    },
+    "mtdec": {
+      "alias": "mtspr"
+    },
+    "mtdscr": {
+      "alias": "mtspr"
+    },
+    "mtdsisr": {
+      "alias": "mtspr"
+    },
+    "mtesr": {
+      "alias": "mtspr"
     },
     "mtfprd": {
       "alias": "mtvsrd"
@@ -15233,6 +15724,15 @@
       ],
       "see": ["mtfsf", "mffs", "mtfsb1"]
     },
+    "mtibatl": {
+      "alias": "mtspr"
+    },
+    "mtibatu": {
+      "alias": "mtspr"
+    },
+    "mticcr": {
+      "alias": "mtspr"
+    },
     "mtlr": {
       "group": "data",
       "summary": {
@@ -15407,6 +15907,37 @@
       ],
       "see": ["mtcrf", "mfocrf", "mcrf"]
     },
+    "mtpid": {
+      "alias": "mtspr"
+    },
+    "mtpmr": {
+      "group": "system",
+      "summary": {
+        "en": "Copies rS into the performance monitor register numbered PMRN (a Book E register that counts events such as cycles or cache misses).",
+        "zh-CN": "把 rS 复制到编号为 PMRN 的性能监视寄存器（Book E 的寄存器，用来统计周期数或缓存未命中等事件）。",
+        "zh-TW": "把 rS 複製到編號為 PMRN 的效能監視暫存器（Book E 的暫存器，用來統計週期數或快取未命中等事件）。",
+        "ja": "rS を番号 PMRN のパフォーマンスモニタレジスタ（サイクル数やキャッシュミスなどのイベントを数える Book E のレジスタ）にコピーします。",
+        "ko": "rS를 번호가 PMRN인 성능 모니터 레지스터(사이클 수나 캐시 미스 같은 이벤트를 세는 Book E 레지스터)로 복사합니다.",
+        "fr": "Copie rS dans le registre de surveillance des performances numéro PMRN (un registre Book E qui compte des événements comme les cycles ou les échecs de cache).",
+        "de": "Kopiert rS in das Leistungsüberwachungsregister mit der Nummer PMRN (ein Book-E-Register, das Ereignisse wie Zyklen oder Cache-Fehlzugriffe zählt).",
+        "es": "Copia rS en el registro de monitorización de rendimiento número PMRN (un registro Book E que cuenta eventos como ciclos o fallos de caché).",
+        "it": "Copia rS nel registro di monitoraggio delle prestazioni numero PMRN (un registro Book E che conta eventi come cicli o mancati accessi alla cache).",
+        "ru": "Копирует rS в регистр мониторинга производительности с номером PMRN (регистр Book E, считающий такие события, как циклы или промахи кэша).",
+        "ar": "ينسخ rS إلى سجل مراقبة الأداء الذي رقمه PMRN (سجل Book E يعدّ أحداثًا مثل الدورات أو إخفاقات الذاكرة المؤقتة)."
+      },
+      "operation": "PMR[PMRN] ← rS",
+      "forms": ["mtpmr PMRN, rS"],
+      "see": ["mfpmr", "mtspr"]
+    },
+    "mtppr": {
+      "alias": "mtspr"
+    },
+    "mtsdr1": {
+      "alias": "mtspr"
+    },
+    "mtspefscr": {
+      "alias": "mtspr"
+    },
     "mtspr": {
       "group": "system",
       "summary": {
@@ -15424,6 +15955,21 @@
       },
       "operation": "SPR[n] ← rS",
       "forms": ["mtspr SPR, rS"],
+      "tips": [
+        {
+          "en": "These extended mnemonics are mtspr with a fixed SPR number: mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019. mtibatu and mtibatl write the instruction BAT registers (SPR 528 + 2n and 529 + 2n for BAT n); mtdbatu and mtdbatl write the data BAT registers (SPR 536 + 2n and 537 + 2n).",
+          "zh-CN": "这些扩展助记符都是带固定 SPR 编号的 mtspr：mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019。mtibatu 和 mtibatl 写入指令 BAT 寄存器（BAT n 对应 SPR 528 + 2n 和 529 + 2n）；mtdbatu 和 mtdbatl 写入数据 BAT 寄存器（SPR 536 + 2n 和 537 + 2n）。",
+          "zh-TW": "這些擴充助記符都是帶固定 SPR 編號的 mtspr：mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019。mtibatu 和 mtibatl 寫入指令 BAT 暫存器（BAT n 對應 SPR 528 + 2n 和 529 + 2n）；mtdbatu 和 mtdbatl 寫入資料 BAT 暫存器（SPR 536 + 2n 和 537 + 2n）。",
+          "ja": "次の拡張ニーモニックは、SPR 番号を固定した mtspr です: mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019。mtibatu と mtibatl は命令 BAT レジスタ（BAT n では SPR 528 + 2n と 529 + 2n）に、mtdbatu と mtdbatl はデータ BAT レジスタ（SPR 536 + 2n と 537 + 2n）に書き込みます。",
+          "ko": "다음 확장 니모닉은 SPR 번호가 고정된 mtspr입니다: mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019.mtibatu와 mtibatl은 명령어 BAT 레지스터(BAT n은 SPR 528 + 2n과 529 + 2n)에, mtdbatu와 mtdbatl은 데이터 BAT 레지스터(SPR 536 + 2n과 537 + 2n)에 씁니다.",
+          "fr": "Ces mnémoniques étendus sont mtspr avec un numéro de SPR fixe : mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019. mtibatu et mtibatl écrivent les registres BAT d'instructions (SPR 528 + 2n et 529 + 2n pour le BAT n) ; mtdbatu et mtdbatl écrivent les registres BAT de données (SPR 536 + 2n et 537 + 2n).",
+          "de": "Diese erweiterten Mnemonics sind mtspr mit fester SPR-Nummer: mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019. mtibatu und mtibatl schreiben die BAT-Register für Befehle (SPR 528 + 2n und 529 + 2n für BAT n); mtdbatu und mtdbatl schreiben die BAT-Register für Daten (SPR 536 + 2n und 537 + 2n).",
+          "es": "Estos mnemónicos extendidos son mtspr con un número de SPR fijo: mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019. mtibatu y mtibatl escriben los registros BAT de instrucciones (SPR 528 + 2n y 529 + 2n para el BAT n); mtdbatu y mtdbatl escriben los registros BAT de datos (SPR 536 + 2n y 537 + 2n).",
+          "it": "Questi mnemonici estesi sono mtspr con un numero di SPR fisso: mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019. mtibatu e mtibatl scrivono i registri BAT delle istruzioni (SPR 528 + 2n e 529 + 2n per il BAT n); mtdbatu e mtdbatl scrivono i registri BAT dei dati (SPR 536 + 2n e 537 + 2n).",
+          "ru": "Эти расширенные мнемоники — mtspr с фиксированным номером SPR: mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019. mtibatu и mtibatl записывают регистры BAT команд (SPR 528 + 2n и 529 + 2n для BAT n); mtdbatu и mtdbatl записывают регистры BAT данных (SPR 536 + 2n и 537 + 2n).",
+          "ar": "هذه الرموز الموسّعة هي mtspr برقم SPR ثابت: mtudscr 3, mtuamr 13, mtdscr 17, mtdsisr 18, mtdar 19, mtdec 22, mtsdr1 25, mtsrr0 26, mtsrr1 27, mtcfar 28, mtamr 29, mtpid 48, mtasr 280, mttbl 284, mttbu 285, mtspefscr 512, mtppr 896, mtesr 980, mtdear 981, mttcr 986, mttbhi 988, mttblo 989, mtsrr2 990, mtsrr3 991, mtdccr 1018, mticcr 1019. تكتب mtibatu وmtibatl في سجلات BAT الخاصة بالتعليمات (SPR 528 + 2n وSPR 529 + 2n للسجل BAT n)؛ وتكتب mtdbatu وmtdbatl في سجلات BAT الخاصة بالبيانات (SPR 536 + 2n وSPR 537 + 2n)."
+        }
+      ],
       "examples": [
         {
           "asm": "mtspr 9, 3",
@@ -15446,6 +15992,134 @@
         }
       ],
       "see": ["mfspr", "mtlr", "mtctr"]
+    },
+    "mtsr": {
+      "group": "system",
+      "summary": {
+        "en": "Copies rS into segment register number SR (0 to 15); the 16 segment registers map each 256 MB part of the 32-bit effective address space to a virtual segment. It is a privileged instruction.",
+        "zh-CN": "把 rS 复制到编号为 SR（0 到 15）的段寄存器；16 个段寄存器把 32 位有效地址空间中每个 256 MB 的部分映射到一个虚拟段。这是一条特权指令。",
+        "zh-TW": "把 rS 複製到編號為 SR（0 到 15）的區段暫存器；16 個區段暫存器把 32 位元有效位址空間中每個 256 MB 的部分對應到一個虛擬區段。這是一條特權指令。",
+        "ja": "rS を番号 SR（0 から 15）のセグメントレジスタにコピーします。16 本のセグメントレジスタが、32 ビット実効アドレス空間の 256 MB ごとの領域を仮想セグメントに対応付けます。特権命令です。",
+        "ko": "rS를 번호가 SR(0에서 15)인 세그먼트 레지스터로 복사합니다. 16개의 세그먼트 레지스터가 32비트 유효 주소 공간의 256 MB 구간마다 가상 세그먼트를 대응시킵니다. 특권 명령어입니다.",
+        "fr": "Copie rS dans le registre de segment numéro SR (0 à 15) ; les 16 registres de segment associent chaque tranche de 256 MB de l'espace d'adressage effectif de 32 bits à un segment virtuel. C'est une instruction privilégiée.",
+        "de": "Kopiert rS in das Segmentregister mit der Nummer SR (0 bis 15); die 16 Segmentregister ordnen jedem 256-MB-Abschnitt des 32-Bit-Adressraums ein virtuelles Segment zu. Es ist ein privilegierter Befehl.",
+        "es": "Copia rS en el registro de segmento número SR (0 a 15); los 16 registros de segmento asocian cada tramo de 256 MB del espacio de direcciones efectivas de 32 bits con un segmento virtual. Es una instrucción privilegiada.",
+        "it": "Copia rS nel registro di segmento numero SR (da 0 a 15); i 16 registri di segmento associano ogni porzione da 256 MB dello spazio di indirizzi effettivi a 32 bit a un segmento virtuale. È un'istruzione privilegiata.",
+        "ru": "Копирует rS в регистр сегмента с номером SR (от 0 до 15); 16 регистров сегментов сопоставляют каждому участку размером 256 MB 32-битного пространства эффективных адресов виртуальный сегмент. Это привилегированная инструкция.",
+        "ar": "ينسخ rS إلى سجل المقطع الذي رقمه SR (من 0 إلى 15)؛ وتربط سجلات المقاطع الـ 16 كل جزء بحجم 256 MB من فضاء العناوين الفعلية ذي 32 بتًا بمقطع افتراضي. وهي تعليمة ذات امتياز."
+      },
+      "operation": "SR[SR] ← rS",
+      "forms": ["mtsr SR, rS"],
+      "see": ["mfsr", "mtsrin", "mfsrin"]
+    },
+    "mtsrin": {
+      "group": "system",
+      "summary": {
+        "en": "Like mtsr, but the segment register is chosen by the top four bits of the 32-bit address in rB instead of by a number in the instruction; rS is the value written. It is a privileged instruction.",
+        "zh-CN": "与 mtsr 类似，但段寄存器由 rB 中 32 位地址的最高四位选择，而不是由指令中的编号选择；写入的值是 rS。这是一条特权指令。",
+        "zh-TW": "與 mtsr 類似，但區段暫存器由 rB 中 32 位元位址的最高四位元選擇，而不是由指令中的編號選擇；寫入的值是 rS。這是一條特權指令。",
+        "ja": "mtsr と同様ですが、セグメントレジスタは命令内の番号ではなく rB 内の 32 ビットアドレスの上位 4 ビットで選ばれ、書き込む値は rS です。特権命令です。",
+        "ko": "mtsr과 같지만 세그먼트 레지스터를 명령어 안의 번호가 아니라 rB에 든 32비트 주소의 상위 4비트로 고르며, 쓰는 값은 rS입니다. 특권 명령어입니다.",
+        "fr": "Comme mtsr, mais le registre de segment est choisi par les quatre bits de poids fort de l'adresse de 32 bits contenue dans rB et non par un numéro dans l'instruction ; rS est la valeur écrite. C'est une instruction privilégiée.",
+        "de": "Wie mtsr, aber das Segmentregister wird durch die obersten vier Bits der 32-Bit-Adresse in rB statt durch eine Nummer im Befehl gewählt; rS ist der geschriebene Wert. Es ist ein privilegierter Befehl.",
+        "es": "Como mtsr, pero el registro de segmento se elige por los cuatro bits más altos de la dirección de 32 bits contenida en rB y no por un número de la instrucción; rS es el valor escrito. Es una instrucción privilegiada.",
+        "it": "Come mtsr, ma il registro di segmento è scelto dai quattro bit più alti dell'indirizzo a 32 bit contenuto in rB e non da un numero nell'istruzione; rS è il valore scritto. È un'istruzione privilegiata.",
+        "ru": "Как mtsr, но регистр сегмента выбирается четырьмя старшими битами 32-битного адреса в rB, а не номером в инструкции; записывается значение rS. Это привилегированная инструкция.",
+        "ar": "مثل mtsr، لكن يُختار سجل المقطع بأعلى أربعة بتات من العنوان ذي 32 بتًا في rB بدلًا من رقم في التعليمة؛ والقيمة المكتوبة هي rS. وهي تعليمة ذات امتياز."
+      },
+      "operation": "SR[rB[0:3]] ← rS",
+      "forms": ["mtsrin rS, rB"],
+      "see": ["mtsr", "mfsrin", "mfsr"]
+    },
+    "mtsrr0": {
+      "alias": "mtspr"
+    },
+    "mtsrr1": {
+      "alias": "mtspr"
+    },
+    "mtsrr2": {
+      "alias": "mtspr"
+    },
+    "mtsrr3": {
+      "alias": "mtspr"
+    },
+    "mttbhi": {
+      "alias": "mtspr"
+    },
+    "mttbl": {
+      "alias": "mtspr"
+    },
+    "mttblo": {
+      "alias": "mtspr"
+    },
+    "mttbu": {
+      "alias": "mtspr"
+    },
+    "mttcr": {
+      "alias": "mtspr"
+    },
+    "mtuamr": {
+      "alias": "mtspr"
+    },
+    "mtudscr": {
+      "alias": "mtspr"
+    },
+    "mtvscr": {
+      "group": "simd",
+      "summary": {
+        "en": "Copies the low word of vB into the vector status and control register VSCR, setting or clearing the non-Java mode bit NJ and the saturation bit SAT (AltiVec).",
+        "zh-CN": "把 vB 的低字复制到向量状态和控制寄存器 VSCR，设置或清除非 Java 模式位 NJ 和饱和位 SAT（AltiVec）。",
+        "zh-TW": "把 vB 的低字複製到向量狀態和控制暫存器 VSCR，設定或清除非 Java 模式位元 NJ 和飽和位元 SAT（AltiVec）。",
+        "ja": "vB の下位ワードをベクトルステータス・制御レジスタ VSCR にコピーし、非 Java モードビット NJ と飽和ビット SAT を設定またはクリアします（AltiVec）。",
+        "ko": "vB의 하위 워드를 벡터 상태 및 제어 레지스터 VSCR로 복사하여 비 Java 모드 비트 NJ와 포화 비트 SAT를 설정하거나 지웁니다(AltiVec).",
+        "fr": "Copie le mot de poids faible de vB dans le registre d'état et de contrôle vectoriel VSCR, ce qui positionne ou efface le bit de mode non Java NJ et le bit de saturation SAT (AltiVec).",
+        "de": "Kopiert das untere Wort von vB in das Vektor-Status- und Steuerregister VSCR und setzt oder löscht damit das Nicht-Java-Modus-Bit NJ und das Sättigungsbit SAT (AltiVec).",
+        "es": "Copia la palabra baja de vB en el registro de estado y control vectorial VSCR, con lo que activa o borra el bit de modo no Java NJ y el bit de saturación SAT (AltiVec).",
+        "it": "Copia la parola bassa di vB nel registro di stato e controllo vettoriale VSCR, impostando o azzerando il bit di modalità non Java NJ e il bit di saturazione SAT (AltiVec).",
+        "ru": "Копирует младшее слово vB в регистр состояния и управления векторов VSCR, устанавливая или сбрасывая бит режима не Java NJ и бит насыщения SAT (AltiVec).",
+        "ar": "ينسخ الكلمة الدنيا من vB إلى سجل حالة وتحكم المتجهات VSCR، فيضبط أو يمسح بت الوضع غير Java المسمى NJ وبت التشبّع SAT (AltiVec)."
+      },
+      "operation": "VSCR ← vB[96:127]",
+      "forms": ["mtvscr vB"],
+      "see": ["mfvscr", "mtfsf"]
+    },
+    "mtvsrbm": {
+      "group": "simd",
+      "summary": {
+        "en": "Sets each of the 16 bytes of vD to all ones when the matching one of the low 16 bits of rB is 1 and to zero otherwise (Power ISA 3.1).",
+        "zh-CN": "当 rB 的低 16 位中对应的位为 1 时，把 vD 的 16 个字节各自设为全 1，否则设为 0（Power ISA 3.1）。",
+        "zh-TW": "當 rB 的低 16 位元中對應的位元為 1 時，把 vD 的 16 個位元組各自設為全 1，否則設為 0（Power ISA 3.1）。",
+        "ja": "rB の下位 16 ビットのうち対応するビットが 1 のとき vD の 16 バイトそれぞれをすべて 1 に、そうでなければ 0 にします（Power ISA 3.1）。",
+        "ko": "rB의 하위 16비트 중 해당하는 비트가 1이면 vD의 16바이트 각각을 모두 1로, 아니면 0으로 설정합니다(Power ISA 3.1).",
+        "fr": "Met chacun des 16 octets de vD à tous les bits à 1 quand le bit correspondant des 16 bits de poids faible de rB vaut 1, et à zéro sinon (Power ISA 3.1).",
+        "de": "Setzt jedes der 16 Bytes von vD auf lauter Einsen, wenn das zugehörige der unteren 16 Bits von rB 1 ist, sonst auf null (Power ISA 3.1).",
+        "es": "Pone cada uno de los 16 bytes de vD con todos los bits a 1 cuando el bit correspondiente de los 16 bits bajos de rB vale 1, y a cero en caso contrario (Power ISA 3.1).",
+        "it": "Imposta ciascuno dei 16 byte di vD con tutti i bit a 1 quando il bit corrispondente dei 16 bit bassi di rB vale 1, e a zero altrimenti (Power ISA 3.1).",
+        "ru": "Устанавливает каждый из 16 байтов vD во все единицы, если соответствующий бит из младших 16 бит rB равен 1, и в нуль в противном случае (Power ISA 3.1).",
+        "ar": "يضبط كل بايت من بايتات vD الـ 16 على كل الواحدات عندما يكون البت المقابل من أدنى 16 بتًا في rB يساوي 1، وعلى صفر خلاف ذلك (Power ISA 3.1)."
+      },
+      "operation": "for each of the 16 bytes: vD element ← all ones if the matching low bit of rB is 1, else 0",
+      "forms": ["mtvsrbm vD, rB"],
+      "see": ["mtvsrbmi", "mtvsrhm"]
+    },
+    "mtvsrbmi": {
+      "group": "simd",
+      "summary": {
+        "en": "Sets each of the 16 bytes of vD to all ones or to zero according to the matching one of the 16 bits of the immediate (Power ISA 3.1).",
+        "zh-CN": "按立即数的 16 位中对应的位，把 vD 的 16 个字节各自设为全 1 或 0（Power ISA 3.1）。",
+        "zh-TW": "按立即值的 16 位元中對應的位元，把 vD 的 16 個位元組各自設為全 1 或 0（Power ISA 3.1）。",
+        "ja": "即値の 16 ビットのうち対応するビットに従って、vD の 16 バイトそれぞれをすべて 1 または 0 にします（Power ISA 3.1）。",
+        "ko": "즉치값 16비트 중 해당하는 비트에 따라 vD의 16바이트 각각을 모두 1 또는 0으로 설정합니다(Power ISA 3.1).",
+        "fr": "Met chacun des 16 octets de vD à tous les bits à 1 ou à zéro selon le bit correspondant des 16 bits de l'immédiat (Power ISA 3.1).",
+        "de": "Setzt jedes der 16 Bytes von vD je nach dem zugehörigen der 16 Bits des Direktwerts auf lauter Einsen oder auf null (Power ISA 3.1).",
+        "es": "Pone cada uno de los 16 bytes de vD con todos los bits a 1 o a cero según el bit correspondiente de los 16 bits del inmediato (Power ISA 3.1).",
+        "it": "Imposta ciascuno dei 16 byte di vD con tutti i bit a 1 o a zero in base al bit corrispondente dei 16 bit dell'immediato (Power ISA 3.1).",
+        "ru": "Устанавливает каждый из 16 байтов vD во все единицы или в нуль в зависимости от соответствующего бита из 16 бит непосредственного значения (Power ISA 3.1).",
+        "ar": "يضبط كل بايت من بايتات vD الـ 16 على كل الواحدات أو على صفر وفق البت المقابل من البتات الـ 16 في القيمة الفورية (Power ISA 3.1)."
+      },
+      "operation": "for each byte i of vD: vD.byte[i] ← all ones if bit i of the immediate is 1, else 0",
+      "forms": ["mtvsrbmi vD, IMM"],
+      "see": ["mtvsrbm", "mtvsrhm"]
     },
     "mtvsrd": {
       "group": "data",
@@ -15500,6 +16174,82 @@
       ],
       "see": ["mfvsrd", "mtvsrwa", "lfd"]
     },
+    "mtvsrdd": {
+      "group": "data",
+      "summary": {
+        "en": "Copies rA (or 0 when rA is r0) into the left doubleword of vsT and rB into the right doubleword (Power ISA 3.0).",
+        "zh-CN": "把 rA（当 rA 为 r0 时用 0）复制到 vsT 的左侧双字，把 rB 复制到右侧双字（Power ISA 3.0）。",
+        "zh-TW": "把 rA（當 rA 為 r0 時用 0）複製到 vsT 的左側雙字，把 rB 複製到右側雙字（Power ISA 3.0）。",
+        "ja": "rA（rA が r0 のときは 0）を vsT の左側のダブルワードに、rB を右側のダブルワードにコピーします（Power ISA 3.0）。",
+        "ko": "rA(rA가 r0이면 0)를 vsT의 왼쪽 더블워드에, rB를 오른쪽 더블워드에 복사합니다(Power ISA 3.0).",
+        "fr": "Copie rA (ou 0 quand rA est r0) dans le mot double de gauche de vsT et rB dans le mot double de droite (Power ISA 3.0).",
+        "de": "Kopiert rA (oder 0, wenn rA r0 ist) in das linke Doubleword von vsT und rB in das rechte Doubleword (Power ISA 3.0).",
+        "es": "Copia rA (o 0 cuando rA es r0) en la palabra doble izquierda de vsT y rB en la palabra doble derecha (Power ISA 3.0).",
+        "it": "Copia rA (o 0 quando rA è r0) nella parola doppia di sinistra di vsT e rB nella parola doppia di destra (Power ISA 3.0).",
+        "ru": "Копирует rA (или 0, если rA — r0) в левое двойное слово vsT, а rB — в правое двойное слово (Power ISA 3.0).",
+        "ar": "ينسخ rA (أو 0 عندما يكون rA هو r0) إلى الكلمة المزدوجة اليسرى من vsT وينسخ rB إلى الكلمة المزدوجة اليمنى (Power ISA 3.0)."
+      },
+      "operation": "vsT.dword[0] ← (rA = r0 ? 0 : rA); vsT.dword[1] ← rB",
+      "forms": ["mtvsrdd vsT, rA, rB"],
+      "see": ["mtvsrd", "mfvsrld", "mfvsrd"]
+    },
+    "mtvsrdm": {
+      "group": "simd",
+      "summary": {
+        "en": "Sets each of the 2 doublewords of vD to all ones when the matching one of the low 2 bits of rB is 1 and to zero otherwise (Power ISA 3.1).",
+        "zh-CN": "当 rB 的低 2 位中对应的位为 1 时，把 vD 的 2 个双字各自设为全 1，否则设为 0（Power ISA 3.1）。",
+        "zh-TW": "當 rB 的低 2 位元中對應的位元為 1 時，把 vD 的 2 個雙字各自設為全 1，否則設為 0（Power ISA 3.1）。",
+        "ja": "rB の下位 2 ビットのうち対応するビットが 1 のとき vD の 2 個のダブルワードそれぞれをすべて 1 に、そうでなければ 0 にします（Power ISA 3.1）。",
+        "ko": "rB의 하위 2비트 중 해당하는 비트가 1이면 vD의 더블워드 2개 각각을 모두 1로, 아니면 0으로 설정합니다(Power ISA 3.1).",
+        "fr": "Met chacun des 2 mots doubles de vD à tous les bits à 1 quand le bit correspondant des 2 bits de poids faible de rB vaut 1, et à zéro sinon (Power ISA 3.1).",
+        "de": "Setzt jedes der 2 Doublewords von vD auf lauter Einsen, wenn das zugehörige der unteren 2 Bits von rB 1 ist, sonst auf null (Power ISA 3.1).",
+        "es": "Pone cada una de las 2 palabras dobles de vD con todos los bits a 1 cuando el bit correspondiente de los 2 bits bajos de rB vale 1, y a cero en caso contrario (Power ISA 3.1).",
+        "it": "Imposta ciascuna delle 2 parole doppie di vD con tutti i bit a 1 quando il bit corrispondente dei 2 bit bassi di rB vale 1, e a zero altrimenti (Power ISA 3.1).",
+        "ru": "Устанавливает каждое из 2 двойных слов vD во все единицы, если соответствующий бит из младших 2 бит rB равен 1, и в нуль в противном случае (Power ISA 3.1).",
+        "ar": "يضبط كل كلمة من الكلمات المزدوجة الـ 2 في vD على كل الواحدات عندما يكون البت المقابل من أدنى 2 بت في rB يساوي 1، وعلى صفر خلاف ذلك (Power ISA 3.1)."
+      },
+      "operation": "for each of the 2 doublewords: vD element ← all ones if the matching low bit of rB is 1, else 0",
+      "forms": ["mtvsrdm vD, rB"],
+      "see": ["mtvsrbm", "mtvsrbmi"]
+    },
+    "mtvsrhm": {
+      "group": "simd",
+      "summary": {
+        "en": "Sets each of the 8 halfwords of vD to all ones when the matching one of the low 8 bits of rB is 1 and to zero otherwise (Power ISA 3.1).",
+        "zh-CN": "当 rB 的低 8 位中对应的位为 1 时，把 vD 的 8 个半字各自设为全 1，否则设为 0（Power ISA 3.1）。",
+        "zh-TW": "當 rB 的低 8 位元中對應的位元為 1 時，把 vD 的 8 個半字各自設為全 1，否則設為 0（Power ISA 3.1）。",
+        "ja": "rB の下位 8 ビットのうち対応するビットが 1 のとき vD の 8 個のハーフワードそれぞれをすべて 1 に、そうでなければ 0 にします（Power ISA 3.1）。",
+        "ko": "rB의 하위 8비트 중 해당하는 비트가 1이면 vD의 하프워드 8개 각각을 모두 1로, 아니면 0으로 설정합니다(Power ISA 3.1).",
+        "fr": "Met chacun des 8 demi-mots de vD à tous les bits à 1 quand le bit correspondant des 8 bits de poids faible de rB vaut 1, et à zéro sinon (Power ISA 3.1).",
+        "de": "Setzt jedes der 8 Halbwörter von vD auf lauter Einsen, wenn das zugehörige der unteren 8 Bits von rB 1 ist, sonst auf null (Power ISA 3.1).",
+        "es": "Pone cada una de las 8 medias palabras de vD con todos los bits a 1 cuando el bit correspondiente de los 8 bits bajos de rB vale 1, y a cero en caso contrario (Power ISA 3.1).",
+        "it": "Imposta ciascuna delle 8 mezze parole di vD con tutti i bit a 1 quando il bit corrispondente degli 8 bit bassi di rB vale 1, e a zero altrimenti (Power ISA 3.1).",
+        "ru": "Устанавливает каждое из 8 полуслов vD во все единицы, если соответствующий бит из младших 8 бит rB равен 1, и в нуль в противном случае (Power ISA 3.1).",
+        "ar": "يضبط كل نصف كلمة من أنصاف كلمات vD الثمانية على كل الواحدات عندما يكون البت المقابل من أدنى 8 بتات في rB يساوي 1، وعلى صفر خلاف ذلك (Power ISA 3.1)."
+      },
+      "operation": "for each of the 8 halfwords: vD element ← all ones if the matching low bit of rB is 1, else 0",
+      "forms": ["mtvsrhm vD, rB"],
+      "see": ["mtvsrbm", "mtvsrbmi"]
+    },
+    "mtvsrqm": {
+      "group": "simd",
+      "summary": {
+        "en": "Sets the whole of vD to all ones when the low bit of rB is 1 and to zero otherwise (Power ISA 3.1).",
+        "zh-CN": "当 rB 的最低位为 1 时，把整个 vD 设为全 1，否则设为 0（Power ISA 3.1）。",
+        "zh-TW": "當 rB 的最低位元為 1 時，把整個 vD 設為全 1，否則設為 0（Power ISA 3.1）。",
+        "ja": "rB の最下位ビットが 1 のとき vD 全体をすべて 1 に、そうでなければ 0 にします（Power ISA 3.1）。",
+        "ko": "rB의 최하위 비트가 1이면 vD 전체를 모두 1로, 아니면 0으로 설정합니다(Power ISA 3.1).",
+        "fr": "Met tout vD à tous les bits à 1 quand le bit de poids faible de rB vaut 1, et à zéro sinon (Power ISA 3.1).",
+        "de": "Setzt ganz vD auf lauter Einsen, wenn das unterste Bit von rB 1 ist, sonst auf null (Power ISA 3.1).",
+        "es": "Pone todo vD con todos los bits a 1 cuando el bit más bajo de rB vale 1, y a cero en caso contrario (Power ISA 3.1).",
+        "it": "Imposta l'intero vD con tutti i bit a 1 quando il bit più basso di rB vale 1, e a zero altrimenti (Power ISA 3.1).",
+        "ru": "Устанавливает весь vD во все единицы, если младший бит rB равен 1, и в нуль в противном случае (Power ISA 3.1).",
+        "ar": "يضبط vD بالكامل على كل الواحدات عندما يكون أدنى بت في rB يساوي 1، وعلى صفر خلاف ذلك (Power ISA 3.1)."
+      },
+      "operation": "for each of the 1 quadwords: vD element ← all ones if the matching low bit of rB is 1, else 0",
+      "forms": ["mtvsrqm vD, rB"],
+      "see": ["mtvsrbm", "mtvsrbmi"]
+    },
     "mtvsrwa": {
       "group": "data",
       "summary": {
@@ -15537,6 +16287,25 @@
         }
       ],
       "see": ["mtvsrwz", "mtvsrd", "mfvsrwz"]
+    },
+    "mtvsrwm": {
+      "group": "simd",
+      "summary": {
+        "en": "Sets each of the 4 words of vD to all ones when the matching one of the low 4 bits of rB is 1 and to zero otherwise (Power ISA 3.1).",
+        "zh-CN": "当 rB 的低 4 位中对应的位为 1 时，把 vD 的 4 个字各自设为全 1，否则设为 0（Power ISA 3.1）。",
+        "zh-TW": "當 rB 的低 4 位元中對應的位元為 1 時，把 vD 的 4 個字各自設為全 1，否則設為 0（Power ISA 3.1）。",
+        "ja": "rB の下位 4 ビットのうち対応するビットが 1 のとき vD の 4 個のワードそれぞれをすべて 1 に、そうでなければ 0 にします（Power ISA 3.1）。",
+        "ko": "rB의 하위 4비트 중 해당하는 비트가 1이면 vD의 워드 4개 각각을 모두 1로, 아니면 0으로 설정합니다(Power ISA 3.1).",
+        "fr": "Met chacun des 4 mots de vD à tous les bits à 1 quand le bit correspondant des 4 bits de poids faible de rB vaut 1, et à zéro sinon (Power ISA 3.1).",
+        "de": "Setzt jedes der 4 Wörter von vD auf lauter Einsen, wenn das zugehörige der unteren 4 Bits von rB 1 ist, sonst auf null (Power ISA 3.1).",
+        "es": "Pone cada una de las 4 palabras de vD con todos los bits a 1 cuando el bit correspondiente de los 4 bits bajos de rB vale 1, y a cero en caso contrario (Power ISA 3.1).",
+        "it": "Imposta ciascuna delle 4 parole di vD con tutti i bit a 1 quando il bit corrispondente dei 4 bit bassi di rB vale 1, e a zero altrimenti (Power ISA 3.1).",
+        "ru": "Устанавливает каждое из 4 слов vD во все единицы, если соответствующий бит из младших 4 бит rB равен 1, и в нуль в противном случае (Power ISA 3.1).",
+        "ar": "يضبط كل كلمة من كلمات vD الأربع على كل الواحدات عندما يكون البت المقابل من أدنى 4 بتات في rB يساوي 1، وعلى صفر خلاف ذلك (Power ISA 3.1)."
+      },
+      "operation": "for each of the 4 words: vD element ← all ones if the matching low bit of rB is 1, else 0",
+      "forms": ["mtvsrwm vD, rB"],
+      "see": ["mtvsrbm", "mtvsrbmi"]
     },
     "mtvsrws": {
       "group": "data",
