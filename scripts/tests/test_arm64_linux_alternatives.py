@@ -888,7 +888,6 @@ def check_smccc(neverd, folder, start, base, *, idle_result, elf=False, rela=Fal
 
 
 def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
-    path = folder / ("idle.vmlinux" if elf else "idle.Image")
     schedule, untyped = start + 0x2A0, start + 0x2B0
     first_poll = start + 0xC0
     bodies = []
@@ -927,8 +926,72 @@ def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
                             branch(reused + 28, exit_), ISB, NOP,
                             0xD50343FF, POP_LR, RET), False))
 
-    symbols = [(schedule, "tpreempt_schedule_notrace", 12),
-               (untyped, "tuntyped_poll_helper", 12)]
+    helpers = ((schedule, "tpreempt_schedule_notrace", (BTI, 0x910003E0, RET)),
+               (untyped, "tuntyped_poll_helper", (BTI, 0x528001A0, RET)))
+    check_idle_poll_bodies(neverd, folder, start, base, elf, bodies, helpers,
+                          combined=(early, reused), computed=(early,))
+
+
+def check_idle_poll_shared_graph(neverd, folder, start, base, *, elf=False):
+    poll, helper = start + 0xC0, start + 0x220
+
+    def tbz(site, target, bit):
+        return 0x36000001 | bit << 19 | (((target - site) // 4) << 5)
+
+    # Two inner PHIs share the original x0, and each also receives a
+    # clobber from a known void function. The outer PHI joins their results.
+    nested = (BTI, PUSH_LR, 0xD5384100, 0xB9401001,
+              tbz(poll + 16, poll + 36, 0), tbz(poll + 20, poll + 28, 1),
+              branch(poll + 24, helper) | 1 << 31,
+              DSB, branch(poll + 32, poll + 48), tbz(poll + 36, poll + 44, 2),
+              branch(poll + 40, helper) | 1 << 31,
+              ISB, 0xD50343FF, POP_LR, RET)
+    check_idle_poll_bodies(neverd, folder, start, base, elf, [(poll, nested, False)],
+                          [(helper, "tpreempt_schedule_notrace", (BTI, 0x910003E0, RET))],
+                          combined=(poll,))
+
+    # One arm calls a void helper that preserves x0. The earlier w0 write
+    # reaches the return and the caller consumes it.
+    preserved = (BTI, PUSH_LR, 0xD5384102, 0xB9401040, add_w0(3),
+                 0xB9400841, cbz_w1(poll + 24, poll + 36),
+                 branch(poll + 28, helper) | 1 << 31,
+                 branch(poll + 32, poll + 40), DSB, POP_LR, RET)
+    check_idle_poll_bodies(neverd, folder, start, base, elf, [(poll, preserved, True)],
+                          [(helper, "ttick_nohz_idle_exit", (BTI, ISB, RET))],
+                          combined=(poll,), computed=(poll,))
+
+
+def check_idle_poll_loop(neverd, folder, start, base, *, elf=False):
+    poll, helper = start + 0xC0, start + 0x220
+    push_x19_lr, pop_x19_lr = 0xA9BF7BF3, 0xA8C17BF3
+    sub_w19_one = 0x71000673
+    tbnz_w19_bit1 = 0x37000013 | (1 << 19) | (2 << 5)
+
+    # With zero trips x0 is scratch. The backedge carries that same value
+    # or the clobber of the void call. Use w19 for the bounded loop counter.
+    forwarded = (BTI, push_x19_lr, 0xD5384100, 0xB9401013,
+                 0x34000013 | (5 << 5), tbnz_w19_bit1,
+                 branch(poll + 24, helper) | 1 << 31, sub_w19_one,
+                 0x54000001 | ((-3 & 0x7FFFF) << 5), 0xD50343FF, pop_x19_lr, RET)
+    check_idle_poll_bodies(neverd, folder, start, base, elf, [(poll, forwarded, False)],
+                          [(helper, "tpreempt_schedule_notrace", (BTI, 0x910003E0, RET))],
+                          combined=(poll,))
+
+    # Here every trip updates w0 after the optional x0-preserving call.
+    # The zero-trip exit still returns the initial w0 value.
+    updated = (BTI, push_x19_lr, 0xD5384102, 0xB9401040, 0xB9400853,
+               0x34000013 | (6 << 5), tbnz_w19_bit1,
+               branch(poll + 28, helper) | 1 << 31, add_w0(3), sub_w19_one,
+               0x54000001 | ((-4 & 0x7FFFF) << 5), 0xD50343FF, pop_x19_lr, RET)
+    check_idle_poll_bodies(neverd, folder, start, base, elf, [(poll, updated, True)],
+                          [(helper, "ttick_nohz_idle_exit", (BTI, ISB, RET))],
+                          combined=(poll,))
+
+
+def check_idle_poll_bodies(neverd, folder, start, base, elf, bodies, helpers, *,
+                           combined=(), computed=()):
+    path = folder / ("idle.vmlinux" if elf else "idle.Image")
+    symbols = [(offset, name, 4 * len(ops)) for offset, name, ops in helpers]
     for i, (poll, ops, _) in enumerate(bodies):
         symbols.extend(((poll, f"tcpu_idle_poll.isra.{i + 7}", 4 * len(ops)),
                         (poll + 0x40, f"Tidle_caller_{i}", 24)))
@@ -938,9 +1001,8 @@ def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
     def words(offset, *instructions):
         struct.pack_into("<" + "I" * len(instructions), data, offset, *instructions)
 
-    # Both callees write x0. Only the named kernel routine is declared void.
-    words(schedule, BTI, 0x910003E0, RET)  # mov x0, sp
-    words(untyped, BTI, 0x528001A0, RET)  # mov w0, #13
+    for offset, _, ops in helpers:
+        words(offset, *ops)
     for poll, ops, returns_value in bodies:
         words(poll, *ops)
         caller = poll + 0x40
@@ -977,13 +1039,13 @@ def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
             assert re.search(declaration, body), body
             assert "__builtin_trap" not in caller + body, caller + body
             assert re.search(call, caller), caller
-            if poll == early:
+            if poll in computed:
                 assert re.search(r"\+\s+(?:0x)?3[UuLl]*\b", body), body
-            if not route and poll in (early, reused):
-                combined = source(poll + 0x40, "--callees")
-                assert re.search(declaration + r"\s*\{", combined), combined
-                assert re.search(call, combined), combined
-                assert "__builtin_trap" not in combined, combined
+            if not route and poll in combined:
+                with_callees = source(poll + 0x40, "--callees")
+                assert re.search(declaration + r"\s*\{", with_callees), with_callees
+                assert re.search(call, with_callees), with_callees
+                assert "__builtin_trap" not in with_callees, with_callees
 
 
 def main():
@@ -1005,6 +1067,10 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         check_idle_poll_return_join(args.neverd, Path(directory), 0x140, 0)
         check_idle_poll_return_join(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
+        check_idle_poll_shared_graph(args.neverd, Path(directory), 0x140, 0)
+        check_idle_poll_shared_graph(args.neverd, Path(directory), 0x220, 0x580000, elf=True)
+        check_idle_poll_loop(args.neverd, Path(directory), 0x140, 0)
+        check_idle_poll_loop(args.neverd, Path(directory), 0x220, 0x580000, elf=True)
 
 
 if __name__ == "__main__":

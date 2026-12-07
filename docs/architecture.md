@@ -22332,10 +22332,15 @@ building register SSA. An ordinary exit that supplies no result can
 establish a void call when the other exits leave untyped call state or
 full-width x0 scratch. The scratch check uses byte demand from the body
 alone, including a load address or the operand of a tracepoint test.
-A PHI can receive the same SSA value on several edges, so return
-classification visits each distinct operand once at that join. A fresh
-result copy, an explicit w0 result, or a full-width value used only by
-the return keeps the inferred result.
+Separate PHIs can share an SSA definition and then merge at another
+return join. Return classification reuses completed visits to a definition
+at the same depth, register width and interpretation. An idle-poll cycle
+can carry the earlier register state through ordinary PHIs. Every join in
+that graph must reach an origin outside the forwarding PHIs, and all
+origins must satisfy the void-return proof. Deliberateness queries inside
+selects and narrow concatenations contribute only their enclosing value to
+the return contract. A fresh result copy, an explicit w0 result, or a
+full-width value used only by the return keeps the inferred result.
 
 A control-flow join can carry one definition from before a split without
 a PHI for the result. Return recovery follows the predecessors to their
