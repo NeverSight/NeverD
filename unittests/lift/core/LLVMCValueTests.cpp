@@ -5827,6 +5827,73 @@ int main(void) {
     compileAndRun(Source, Level);
 }
 
+// A function that returns nothing spills its argument's integer to the
+// frame and passes the reloaded copy on, which store forwarding prints as
+// that integer. The integer otherwise reaches only the dropped spill and the
+// return the function does not make, so the void-return chain dropped it as
+// well: the call passed a variable nothing assigned. The forwarded read's
+// users now count as the integer's.
+TEST(LLVMCValues, AValueAForwardedReadPrintsStaysAssigned) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare i64 @inner(ptr)
+define i64 @drop(ptr "neverd.source.pointer_parameter"="[[\22ptr\22,8,false,\22\22],[\22void\22,0,false,\22\22]]" %arg0) !neverd.function.returns-no-value !0 {
+frame_setup:
+  %frame = alloca [112 x i8], align 16
+  %frame_end = getelementptr inbounds i8, ptr %frame, i64 32
+  %entry_sp = ptrtoint ptr %frame_end to i64
+  br label %body
+body:
+  %object = ptrtoint ptr %arg0 to i64
+  %sp = sub i64 %entry_sp, 32
+  %slot = add i64 %sp, 8
+  %slot_ptr = inttoptr i64 %slot to ptr
+  store i64 %object, ptr %slot_ptr, align 1
+  %tag = load i64, ptr %arg0, align 1
+  %err = icmp ne i64 %tag, 0
+  br i1 %err, label %release, label %done
+done:
+  %x0 = phi i64 [ %call, %release ], [ %object, %body ]
+  ret i64 %x0
+release:
+  %slot_again = add i64 %sp, 8
+  %slot_read = inttoptr i64 %slot_again to ptr
+  %spilled = load i64, ptr %slot_read, align 1
+  %box = inttoptr i64 %spilled to ptr
+  %call = call i64 @inner(ptr %box)
+  br label %done
+}
+!0 = !{}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  neverd::CEmitterOptions Options;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  Source += R"(
+static void *seen;
+uint64_t inner(void *box) {
+  seen = box;
+  return 0;
+}
+int main(void) {
+  uint64_t object[2] = {1, 0};
+  drop(object);
+  if (seen != (void *)object)
+    return 1;
+  seen = 0;
+  object[0] = 0;
+  drop(object);
+  return seen == 0 ? 0 : 2;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level);
+}
+
 TEST(LLVMCValues, ReloadedFieldGuardSurvivesAnInterveningCall) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;

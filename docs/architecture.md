@@ -1262,6 +1262,9 @@ Store forwarding (`analyzeStoreForwarding`) drops a frame's stores once it
 proves each read of the frame reads one stored value, so such a read prints
 that value before any spelling of the slot it reads, inside larger
 expressions too.
+The void-return chain (`analyzeVoidDeadChain`), which drops what reaches only
+the return of a function that returns nothing, counts such a read's users as
+the forwarded value's.
 `modelCallStructReturn` takes a call's record fields from the reads in the
 blocks only the call's block enters too, past no other call and before the
 register is written again, the blocks its rewire already follows: there an

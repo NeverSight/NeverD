@@ -23835,6 +23835,9 @@ own value and leave the output alone or store to it as the IR does.
 `AForwardedFrameReadPrintsTheStoredValue` copies two image constants through
 frame slots into an allocation: no frame slot may print, and compiled at O0
 and O2 the allocation must receive the constants.
+`AValueAForwardedReadPrintsStaysAssigned` passes on the reloaded spill of an
+argument's integer in a function that returns nothing; compiled at O0 and O2,
+the call must receive the argument.
 `LLVMCIntrinsicSemantics.RepMovsForwardBackwardDynamicAndOverlap` runs
 `rep movs` copies of each width and direction, overlapping ones too, and
 `RepMovsRejectsUnprovedContracts` refuses other shapes.

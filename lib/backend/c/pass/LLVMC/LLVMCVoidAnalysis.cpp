@@ -19,6 +19,9 @@
 #include "llvm/IR/IntrinsicInst.h"
 
 #include <functional>
+#include <map>
+#include <set>
+#include <vector>
 
 namespace neverd {
 
@@ -33,6 +36,12 @@ bool analyzeVoidReturn(const LLVMCAnalysisState &State, llvm::Function &Fn) {
 }
 
 void analyzeVoidDeadChain(LLVMCAnalysisState &State, llvm::Function &Fn) {
+  // A forwarded frame read prints the value forwarding found, so that value
+  // is read wherever the read is: the read's users are the value's too.
+  std::map<const llvm::Value *, std::vector<const llvm::Value *>> ReadsOf;
+  for (const auto &[Read, Value] : State.ForwardedLoads)
+    if (Value && Value != Read)
+      ReadsOf[Value].push_back(Read);
   std::set<const llvm::Value *> VoidDead;
   std::function<void(const llvm::Value *)> Collect;
   Collect = [&](const llvm::Value *V) {
@@ -45,18 +54,16 @@ void analyzeVoidDeadChain(LLVMCAnalysisState &State, llvm::Function &Fn) {
     // flow. Share the same eligibility gate as ordinary dead-value cleanup.
     if (!llvmc::canDropDeadFrameValue(*Inst))
       return;
-    bool AllDead = true;
-    for (auto *U : Inst->users()) {
-      if (llvm::isa<llvm::ReturnInst>(U))
-        continue;
-      if (VoidDead.count(U))
-        continue;
-      if (auto *UI = llvm::dyn_cast<llvm::Instruction>(U))
-        if (State.DeadFrameStores.count(UI))
-          continue;
-      AllDead = false;
-      break;
-    }
+    auto Dead = [&](const llvm::User *U) {
+      if (llvm::isa<llvm::ReturnInst>(U) || VoidDead.count(U))
+        return true;
+      const auto *UI = llvm::dyn_cast<llvm::Instruction>(U);
+      return UI && State.DeadFrameStores.count(UI);
+    };
+    bool AllDead = llvm::all_of(Inst->users(), Dead);
+    if (const auto Reads = ReadsOf.find(V); AllDead && Reads != ReadsOf.end())
+      for (const llvm::Value *Read : Reads->second)
+        AllDead &= llvm::all_of(Read->users(), Dead);
     if (AllDead) {
       VoidDead.insert(V);
       for (unsigned I = 0; I < Inst->getNumOperands(); ++I)
