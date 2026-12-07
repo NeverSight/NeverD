@@ -204,6 +204,31 @@ public:
     MaskedBodiesOwnedElsewhere = Owned;
   }
 
+  /// What every shard of one unit would find alike in all of its bodies:
+  /// that each passes the checks emit() makes of a body another module
+  /// writes, and what the module prepasses read from every body.
+  struct CheckedUnit {
+    const std::vector<MedFunc> *Funcs = nullptr;
+    const BinaryImage *Img = nullptr;
+    Arch TheArch = Arch::Unknown;
+    bool WritesMISA = false;
+    bool PreserveDSPControl = false;
+    std::shared_ptr<const std::set<uint64_t>> IdentityPreservingDataAddrs;
+  };
+  /// Make, once for a unit whose shards' masks partition it, the checks each
+  /// shard makes of the bodies it does not write.  Null when a body fails
+  /// them (each shard then fails in its own checks) or when masked bodies
+  /// are not owned elsewhere.  \p Funcs must not change before the shards
+  /// emit.
+  std::shared_ptr<const CheckedUnit>
+  checkUnitForShards(const std::vector<MedFunc> &Funcs, Arch TheArch,
+                     const BinaryImage *Image);
+  /// A shard of the unit \p Unit describes leaves to it the bodies it does
+  /// not write; emit() ignores it for any other unit.
+  void setCheckedUnit(std::shared_ptr<const CheckedUnit> Unit) {
+    CheckedUnitFacts = std::move(Unit);
+  }
+
 private:
   llvm::ArrayRef<MedFunc> SourceCalleeDeclarations;
   const MedFunc *PortableBody = nullptr;
@@ -2604,6 +2629,18 @@ private:
   std::optional<size_t> ActiveCxxContinuationPlan;
   std::vector<RefusedBody> RefusedBodies;
   bool MaskedBodiesOwnedElsewhere = false;
+  std::shared_ptr<const CheckedUnit> CheckedUnitFacts;
+  /// Bodies emit() checked (test observability).
+  size_t CheckedBodies = 0;
+  /// emit()'s checks of \p Funcs' bodies: a body the module writes, or any
+  /// body when masked bodies are not owned elsewhere, may be refused; a
+  /// malformed operation in any body throws.  \p Unit, when given, made the
+  /// checks of each body the module does not write.  Returns whether a body
+  /// writes MISA and whether the module preserves DSP control.
+  std::pair<bool, bool> checkBodies(const std::vector<MedFunc> &Funcs,
+                                    Arch TheArch, const BinaryImage *Img_,
+                                    const std::vector<char> *BodyMask,
+                                    const CheckedUnit *Unit);
   // Sticky hard failure: a relocation-proven executable pointer must never
   // degrade to an embedded original VA.  emit() discards the module when set.
   bool FatalCodePointerResolution = false;
@@ -2622,7 +2659,8 @@ private:
   // pre-registration, an earlier legacy use could create a mergeable compact
   // string and a later address-algebra use could create a second identity for
   // the same original VA.
-  std::set<uint64_t> IdentityPreservingDataAddrs;
+  std::shared_ptr<const std::set<uint64_t>> IdentityPreservingDataAddrs =
+      std::make_shared<const std::set<uint64_t>>();
   std::vector<ExceptionAddressRange> PreservedRegistrationImageStorageRanges;
   // One synthesized code-pointer mirror global per data segment base VA (see
   // buildCodePtrSegmentGlobal); reused across every access into that segment.

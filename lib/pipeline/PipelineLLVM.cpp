@@ -141,6 +141,24 @@ Pipeline::LLVMEmissionResult Pipeline::emitLLVMSharded(
       1u, std::min<unsigned>(NumThreads, static_cast<unsigned>(N ? N : 1)));
   const pipeline_detail::LLVMShardPlan ShardPlan =
       pipeline_detail::planLLVMEmissionShards(Funcs, &Img);
+  auto configure = [&](MedLLVMEmitter &Emitter) {
+    // The shards' masks partition the unit, and a body left out is noted.
+    Emitter.setMaskedBodiesOwnedElsewhere(true);
+    Emitter.setPreserveUnknownSourceValues(PreserveUnknownSourceValues);
+    Emitter.setAnalysisRecoveryForSource(AnalysisRecoveryForSource);
+    Emitter.setOriginalImageStorageForSource(OriginalAnalysisImage);
+    Emitter.setSourceCalleeDeclarations(SourceCalleeDeclarations);
+    Emitter.setDebugContext(Dbg);
+    Emitter.setPrototypeArgumentCallees(PrototypeArgumentCallees);
+  };
+  // What a shard checks of the bodies other shards write, and reads from
+  // every body, is the unit's: check it once, not once a shard.
+  std::shared_ptr<const MedLLVMEmitter::CheckedUnit> Checked;
+  if (ShardPlan.NumShards > 1) {
+    MedLLVMEmitter Checker;
+    configure(Checker);
+    Checked = Checker.checkUnitForShards(Funcs, TheArch, &Img);
+  }
   auto EmitShard = [&](unsigned S, llvm::LLVMContext &ShardCtx) {
     std::vector<char> Mask(N, 0);
     for (size_t I = 0; I < N; ++I)
@@ -153,14 +171,8 @@ Pipeline::LLVMEmissionResult Pipeline::emitLLVMSharded(
     // round leaves out at least one body.
     for (;;) {
       MedLLVMEmitter Emitter;
-      // The shards' masks partition the unit, and a body left out is noted.
-      Emitter.setMaskedBodiesOwnedElsewhere(true);
-      Emitter.setPreserveUnknownSourceValues(PreserveUnknownSourceValues);
-      Emitter.setAnalysisRecoveryForSource(AnalysisRecoveryForSource);
-      Emitter.setOriginalImageStorageForSource(OriginalAnalysisImage);
-      Emitter.setSourceCalleeDeclarations(SourceCalleeDeclarations);
-      Emitter.setDebugContext(Dbg);
-      Emitter.setPrototypeArgumentCallees(PrototypeArgumentCallees);
+      configure(Emitter);
+      Emitter.setCheckedUnit(Checked);
       Result.Sources.reset();
       if (RecordSources) {
         Result.Sources = std::make_shared<LLVMSourceMap>();

@@ -34,6 +34,15 @@
 
 using namespace neverd;
 
+namespace neverd {
+class MedLLVMEmitterTestPeer {
+public:
+  static size_t checkedBodies(const MedLLVMEmitter &Emitter) {
+    return Emitter.CheckedBodies;
+  }
+};
+} // namespace neverd
+
 namespace {
 
 constexpr va_t CodeVA = 0x1000, DataVA = 0x3000, FlagVA = DataVA + 0x40;
@@ -207,6 +216,79 @@ TEST(MedLLVMDirectData, UnrelatedCodePointersDoNotBlockFiniteBytes) {
               }
           EXPECT_EQ(Reads, 1u);
         }
+}
+
+// Each shard of a unit checks the bodies it writes. What a shard would
+// check of the bodies the others write, and read from every body, is the
+// unit's: made once, it gives each shard the module the shard would emit
+// making it, and the shard checks only its own bodies. Another unit's checks
+// are not this unit's, and a unit with a body that fails them has none: each
+// shard then fails in its own checks.
+TEST(MedLLVMDirectData, ShardsShareTheChecksOfBodiesOthersWrite) {
+  const BinaryImage Image = image(Arch::X64, BinaryFormat::ELF,
+                                  /*Writable=*/true, /*Target=*/CodeVA);
+  std::vector<MedFunc> Functions;
+  for (unsigned I = 0; I != 3; ++I) {
+    MedFunc F = function(Image, CodeVA + 0x100 * I);
+    F.Name = "body" + std::to_string(I);
+    load(F, Image, FlagVA + 4 * I, 4);
+    store(F, Image, FlagVA + 0x10 + 4 * I, 4);
+    finish(F, Image);
+    Functions.push_back(std::move(F));
+  }
+  auto print = [](const llvm::Module &Module) {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    Module.print(OS, nullptr);
+    return Text;
+  };
+  auto emitShard =
+      [&](const std::vector<MedFunc> &Unit, const std::vector<char> &Mask,
+          std::shared_ptr<const MedLLVMEmitter::CheckedUnit> Checked,
+          size_t &CheckedBodies) {
+        MedLLVMEmitter Shard;
+        Shard.setMaskedBodiesOwnedElsewhere(true);
+        Shard.setCheckedUnit(std::move(Checked));
+        llvm::LLVMContext Context;
+        auto Module =
+            Shard.emit(Unit, Context, "shard", Image.Arch, {}, &Image,
+                       Image.Format, /*MergeableGlobals=*/true, &Mask);
+        CheckedBodies = MedLLVMEmitterTestPeer::checkedBodies(Shard);
+        return Module ? print(*Module) : std::string();
+      };
+
+  MedLLVMEmitter Checker;
+  Checker.setMaskedBodiesOwnedElsewhere(true);
+  const auto Checked =
+      Checker.checkUnitForShards(Functions, Image.Arch, &Image);
+  ASSERT_NE(Checked, nullptr);
+  for (size_t Written = 0; Written != Functions.size(); ++Written) {
+    SCOPED_TRACE(Written);
+    std::vector<char> Mask(Functions.size(), 0);
+    Mask[Written] = 1;
+    size_t Alone = 0, Shared = 0;
+    const std::string Own = emitShard(Functions, Mask, nullptr, Alone);
+    ASSERT_FALSE(Own.empty());
+    EXPECT_EQ(emitShard(Functions, Mask, Checked, Shared), Own);
+    EXPECT_EQ(Alone, Functions.size());
+    EXPECT_EQ(Shared, 1u);
+  }
+
+  const std::vector<MedFunc> Other = Functions;
+  size_t OtherChecked = 0;
+  EXPECT_FALSE(emitShard(Other, {1, 0, 0}, Checked, OtherChecked).empty());
+  EXPECT_EQ(OtherChecked, Other.size());
+
+  std::vector<MedFunc> Unresolved = Functions;
+  Unresolved[2].HasUnresolvedSEHFrame = true;
+  MedLLVMEmitter UnresolvedChecker;
+  UnresolvedChecker.setMaskedBodiesOwnedElsewhere(true);
+  EXPECT_EQ(
+      UnresolvedChecker.checkUnitForShards(Unresolved, Image.Arch, &Image),
+      nullptr);
+  size_t UnresolvedChecked = 0;
+  EXPECT_THROW(emitShard(Unresolved, {1, 0, 0}, Checked, UnresolvedChecked),
+               std::runtime_error);
 }
 
 TEST(MedLLVMDirectData, DirectWritesAndOverlappingReadsShareStorage) {

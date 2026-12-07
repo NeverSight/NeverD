@@ -925,50 +925,38 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
 // Module emission
 //===----------------------------------------------------------------------===//
 
-std::unique_ptr<llvm::Module>
-MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
-                     const std::string &ModName, Arch TheArch,
-                     const std::vector<std::pair<va_t, std::string>> &Imports,
-                     const BinaryImage *Img_, BinaryFormat Fmt,
-                     bool MergeableGlobals_,
-                     const std::vector<char> *BodyMask) {
-
-  RefusedBodies.clear();
-  if (AnalysisRecoveryForSource)
-    for (const auto &F : Funcs)
-      if (!F.AnalysisOnly &&
-          std::any_of(F.JumpTables.begin(), F.JumpTables.end(),
-                      [](const auto &T) { return T.AnalysisOnly; }))
-        throw std::runtime_error(
-            "Tentative dispatch requires an analysis-only function");
-  if (!AnalystSourceProjection) {
-    for (const auto &F : Funcs) {
-      if (!AnalysisRecoveryForSource &&
-          (F.AnalysisOnly ||
-           std::any_of(F.JumpTables.begin(), F.JumpTables.end(),
-                       [](const auto &T) { return T.AnalysisOnly; })))
-        throw std::runtime_error(
-            "Tentative analysis recovery cannot authorize binary output");
-      if (F.AnalystStackFrame)
-        throw std::runtime_error(
-            "Analyst stack corrections require a private source projection");
+/// The data addresses the functions name in complete address occurrences
+/// (IdentityPreservingDataAddrs).
+static std::set<uint64_t>
+identityPreservingDataAddresses(const std::vector<MedFunc> &Funcs,
+                                const BinaryImage *Img) {
+  std::set<uint64_t> Addresses;
+  for (const MedFunc &Func : Funcs)
+    for (const MedBlock &Block : Func.Blocks) {
+      for (const MedOp &Op : Block.Ops)
+        for (uint8_t I = 0; I < Op.NumInputs; ++I)
+          if (Op.Inputs[I].isConst() &&
+              (Op.Inputs[I].Provenance ==
+                   ConstantAddressProvenance::DataAddress ||
+               (Op.Inputs[I].Provenance == ConstantAddressProvenance::Address &&
+                (!Img || !Img->isCodeAddress(Op.Inputs[I].ConstVal)))))
+            Addresses.insert(Op.Inputs[I].ConstVal);
+      for (const PhiNode &Phi : Block.Phis)
+        for (const auto &[Pred, Arg] : Phi.Args) {
+          (void)Pred;
+          if (Arg.isConst() &&
+              (Arg.Provenance == ConstantAddressProvenance::DataAddress ||
+               (Arg.Provenance == ConstantAddressProvenance::Address &&
+                (!Img || !Img->isCodeAddress(Arg.ConstVal)))))
+            Addresses.insert(Arg.ConstVal);
+        }
     }
-  }
-  MutableSourcePlans.clear();
-  MutableReturnValue.reset();
-  EmittingMutableBody = false;
-  MutableValueBlock = nullptr;
-  MutableBlockValues.clear();
-  if (BodyMask && BodyMask->size() != Funcs.size()) {
-    // A rejected generation must not leave a reusable emitter exposing the
-    // previous module's transient RETURN bindings or entry arbitration set.
-    // Those pointers belong to the prior LLVMContext/module generation.
-    CxxContinuationPlans.clear();
-    CxxContinuationFunctionEntries.clear();
-    ActiveCxxContinuationPlan.reset();
-    return nullptr;
-  }
+  return Addresses;
+}
 
+std::pair<bool, bool> MedLLVMEmitter::checkBodies(
+    const std::vector<MedFunc> &Funcs, Arch TheArch, const BinaryImage *Img_,
+    const std::vector<char> *BodyMask, const CheckedUnit *Unit) {
   // Module prepasses inspect every supplied function, including masked
   // bodies. Validate mutable storage and metadata before any such traversal,
   // then reuse the same plan during emission.
@@ -981,9 +969,18 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   // without them. A malformed operation fails at once.
   bool WritesMISA = false;
   bool PreserveDSPControl = mips::sourcePreservesDSPControl(TheArch, Img_);
+  // The unit checked every body another module writes and read what each
+  // contributes (checkUnitForShards).
+  if (Unit) {
+    WritesMISA = Unit->WritesMISA;
+    PreserveDSPControl |= Unit->PreserveDSPControl;
+  }
   for (size_t Index = 0; Index != Funcs.size(); ++Index) {
     const MedFunc &Func = Funcs[Index];
     const bool WritesBody = !BodyMask || (*BodyMask)[Index];
+    if (Unit && !WritesBody && !Func.SkippedSSA)
+      continue;
+    ++CheckedBodies;
     const bool ChecksBody = WritesBody || !MaskedBodiesOwnedElsewhere;
     std::optional<std::string> Refusal;
     const auto Refuse = [&](std::string Reason) {
@@ -1133,6 +1130,88 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   }
   if (!RefusedBodies.empty())
     throw std::runtime_error(RefusedBodies.front().Reason);
+  return {WritesMISA, PreserveDSPControl};
+}
+
+std::shared_ptr<const MedLLVMEmitter::CheckedUnit>
+MedLLVMEmitter::checkUnitForShards(const std::vector<MedFunc> &Funcs,
+                                   Arch TheArch, const BinaryImage *Image) {
+  if (!MaskedBodiesOwnedElsewhere)
+    return nullptr;
+  RefusedBodies.clear();
+  MutableSourcePlans.clear();
+  const std::vector<char> WritesNone(Funcs.size(), 0);
+  auto Unit = std::make_shared<CheckedUnit>();
+  try {
+    std::tie(Unit->WritesMISA, Unit->PreserveDSPControl) =
+        checkBodies(Funcs, TheArch, Image, &WritesNone, nullptr);
+  } catch (const std::exception &) {
+    // Each shard meets the failure in its own checks.
+    return nullptr;
+  }
+  Unit->Funcs = &Funcs;
+  Unit->Img = Image;
+  Unit->TheArch = TheArch;
+  Unit->IdentityPreservingDataAddrs =
+      std::make_shared<const std::set<uint64_t>>(
+          identityPreservingDataAddresses(Funcs, Image));
+  return Unit;
+}
+
+std::unique_ptr<llvm::Module>
+MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
+                     const std::string &ModName, Arch TheArch,
+                     const std::vector<std::pair<va_t, std::string>> &Imports,
+                     const BinaryImage *Img_, BinaryFormat Fmt,
+                     bool MergeableGlobals_,
+                     const std::vector<char> *BodyMask) {
+
+  RefusedBodies.clear();
+  if (AnalysisRecoveryForSource)
+    for (const auto &F : Funcs)
+      if (!F.AnalysisOnly &&
+          std::any_of(F.JumpTables.begin(), F.JumpTables.end(),
+                      [](const auto &T) { return T.AnalysisOnly; }))
+        throw std::runtime_error(
+            "Tentative dispatch requires an analysis-only function");
+  if (!AnalystSourceProjection) {
+    for (const auto &F : Funcs) {
+      if (!AnalysisRecoveryForSource &&
+          (F.AnalysisOnly ||
+           std::any_of(F.JumpTables.begin(), F.JumpTables.end(),
+                       [](const auto &T) { return T.AnalysisOnly; })))
+        throw std::runtime_error(
+            "Tentative analysis recovery cannot authorize binary output");
+      if (F.AnalystStackFrame)
+        throw std::runtime_error(
+            "Analyst stack corrections require a private source projection");
+    }
+  }
+  MutableSourcePlans.clear();
+  MutableReturnValue.reset();
+  EmittingMutableBody = false;
+  MutableValueBlock = nullptr;
+  MutableBlockValues.clear();
+  if (BodyMask && BodyMask->size() != Funcs.size()) {
+    // A rejected generation must not leave a reusable emitter exposing the
+    // previous module's transient RETURN bindings or entry arbitration set.
+    // Those pointers belong to the prior LLVMContext/module generation.
+    CxxContinuationPlans.clear();
+    CxxContinuationFunctionEntries.clear();
+    ActiveCxxContinuationPlan.reset();
+    return nullptr;
+  }
+
+  // A unit whose shards share its checks is this unit only when every input
+  // matches the one it checked.
+  const CheckedUnit *Unit = nullptr;
+  if (CheckedUnitFacts && BodyMask && MaskedBodiesOwnedElsewhere &&
+      CheckedUnitFacts->Funcs == &Funcs && CheckedUnitFacts->Img == Img_ &&
+      CheckedUnitFacts->TheArch == TheArch)
+    Unit = CheckedUnitFacts.get();
+  bool WritesMISA = false, PreserveDSPControl = false;
+  std::tie(WritesMISA, PreserveDSPControl) =
+      checkBodies(Funcs, TheArch, Img_, BodyMask, Unit);
 
   Ctx = &LCtx;
   auto Mod_ = std::make_unique<llvm::Module>(ModName, LCtx);
@@ -1277,27 +1356,10 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     }
     PreservedRegistrationImageStorageRanges.resize(Count);
   }
-  IdentityPreservingDataAddrs.clear();
-  for (const MedFunc &Func : Funcs)
-    for (const MedBlock &Block : Func.Blocks) {
-      for (const MedOp &Op : Block.Ops)
-        for (uint8_t I = 0; I < Op.NumInputs; ++I)
-          if (Op.Inputs[I].isConst() &&
-              (Op.Inputs[I].Provenance ==
-                   ConstantAddressProvenance::DataAddress ||
-               (Op.Inputs[I].Provenance == ConstantAddressProvenance::Address &&
-                (!Img || !Img->isCodeAddress(Op.Inputs[I].ConstVal)))))
-            IdentityPreservingDataAddrs.insert(Op.Inputs[I].ConstVal);
-      for (const PhiNode &Phi : Block.Phis)
-        for (const auto &[Pred, Arg] : Phi.Args) {
-          (void)Pred;
-          if (Arg.isConst() &&
-              (Arg.Provenance == ConstantAddressProvenance::DataAddress ||
-               (Arg.Provenance == ConstantAddressProvenance::Address &&
-                (!Img || !Img->isCodeAddress(Arg.ConstVal)))))
-            IdentityPreservingDataAddrs.insert(Arg.ConstVal);
-        }
-    }
+  IdentityPreservingDataAddrs =
+      Unit ? Unit->IdentityPreservingDataAddrs
+           : std::make_shared<const std::set<uint64_t>>(
+                 identityPreservingDataAddresses(Funcs, Img));
   SegmentDataGlobals.clear();
   SegmentDataBases.clear();
   WritableSegmentGlobals.clear();
@@ -1417,6 +1479,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   std::set<va_t> RequestedSuppression;
   std::set<va_t> VetoedSuppression;
   for (const MedFunc &Func : Funcs) {
+    // Only a recovered table asks for its loads.
+    if (Func.JumpTables.empty())
+      continue;
     using LoadOccurrenceKey = std::tuple<va_t, int, uint16_t>;
     std::map<LoadOccurrenceKey, std::vector<const MedOp *>> LoadsByOccurrence;
     for (const MedBlock &Block : Func.Blocks)
