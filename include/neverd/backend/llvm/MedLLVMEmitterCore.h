@@ -2381,7 +2381,8 @@ private:
   mutable const MedFunc *PhiEdgeIndexFor = nullptr;
   mutable std::map<const PhiNode *, int> PhiOwnerBlocks;
   mutable std::set<std::pair<int, int>> StructuralEdges;
-  mutable std::map<std::pair<const PhiNode *, int>, PhiEdgeFeasibility>
+  // Hashed: the provenance proofs ask it for every PHI arm they walk.
+  mutable llvm::DenseMap<std::pair<const PhiNode *, int>, PhiEdgeFeasibility>
       PhiEdgeClassCache;
 
   // Per-function memoized results of varIsFrameDerived, dropped when CurMedFunc

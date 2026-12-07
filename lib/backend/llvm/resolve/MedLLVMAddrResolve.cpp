@@ -43,12 +43,51 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace neverd {
 
 namespace {
+
+/// Hashes the tuple and pair keys of the proofs' memos and visited sets: the
+/// proofs only look keys up, and none walks these containers in key order.
+/// The keys are a few small integers, which a multiply-xorshift mix spreads
+/// at a fraction of the cost of hashing their bytes.
+struct ProofKeyHash {
+  static uint64_t mix(uint64_t Hash, uint64_t Value) {
+    Hash ^= Value + 0x9e3779b97f4a7c15ULL + (Hash << 6) + (Hash >> 2);
+    return Hash;
+  }
+  static uint64_t finish(uint64_t Hash) {
+    Hash ^= Hash >> 33;
+    Hash *= 0xff51afd7ed558ccdULL;
+    Hash ^= Hash >> 33;
+    return Hash;
+  }
+  template <typename T> uint64_t bits(const T &Value) const {
+    if constexpr (std::is_enum_v<T>)
+      return static_cast<uint64_t>(Value);
+    else if constexpr (std::is_integral_v<T>)
+      return static_cast<uint64_t>(Value);
+    else
+      return (*this)(Value);
+  }
+  template <typename... Ts>
+  size_t operator()(const std::tuple<Ts...> &Key) const {
+    uint64_t Hash = 0;
+    std::apply(
+        [&](const auto &...Fields) { ((Hash = mix(Hash, bits(Fields))), ...); },
+        Key);
+    return finish(Hash);
+  }
+  template <typename A, typename B>
+  size_t operator()(const std::pair<A, B> &Key) const {
+    return finish(mix(mix(0, bits(Key.first)), bits(Key.second)));
+  }
+};
 
 struct IndexedPointerLaneSummary {
   std::set<uint64_t> Slots;
@@ -1913,7 +1952,7 @@ MedLLVMEmitter::classifyPhiIncomingEdge(const PhiNode &Phi, int PredId) const {
   ++AddressProvenanceWork.EdgeClassifications;
   auto Owner = PhiOwnerBlocks.find(&Phi);
   if (Owner == PhiOwnerBlocks.end()) {
-    PhiEdgeClassCache.emplace(CacheKey, PhiEdgeFeasibility::Unknown);
+    PhiEdgeClassCache.try_emplace(CacheKey, PhiEdgeFeasibility::Unknown);
     return PhiEdgeFeasibility::Unknown;
   }
   const int OwnerId = Owner->second;
@@ -1923,7 +1962,7 @@ MedLLVMEmitter::classifyPhiIncomingEdge(const PhiNode &Phi, int PredId) const {
   // feasible so pointer recovery fails closed instead of silently accepting
   // whichever well-formed arm remains.
   if (!StructuralEdges.count({PredId, OwnerId})) {
-    PhiEdgeClassCache.emplace(CacheKey, PhiEdgeFeasibility::Unknown);
+    PhiEdgeClassCache.try_emplace(CacheKey, PhiEdgeFeasibility::Unknown);
     return PhiEdgeFeasibility::Unknown;
   }
 
@@ -1944,7 +1983,7 @@ MedLLVMEmitter::classifyPhiIncomingEdge(const PhiNode &Phi, int PredId) const {
   const PhiEdgeFeasibility Result = FeasibleEdges.count({PredId, OwnerId}) != 0
                                         ? PhiEdgeFeasibility::ProvenFeasible
                                         : PhiEdgeFeasibility::Infeasible;
-  PhiEdgeClassCache.emplace(CacheKey, Result);
+  PhiEdgeClassCache.try_emplace(CacheKey, Result);
   return Result;
 }
 
@@ -2782,7 +2821,8 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
       return {};
     }
   };
-  std::map<AddressProvenanceVarKey, FrameRootKey> FrameRootMemo;
+  std::unordered_map<AddressProvenanceVarKey, FrameRootKey, ProofKeyHash>
+      FrameRootMemo;
   auto frameRoot = [&](const MedVar &Start, int Depth,
                        std::set<Key> Seen) -> std::optional<FrameRootKey> {
     const bool IndependentQuery = Depth == 0 && Seen.empty();
@@ -3012,7 +3052,7 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
   // as scalar.  Re-entry is then a value recurrence, not a new pointer source;
   // it is accepted only while a PHI or frame recurrence with an independently
   // proven initializer is already active.
-  std::set<Key> ActiveImmutableScalarLoads;
+  std::unordered_set<Key, ProofKeyHash> ActiveImmutableScalarLoads;
   // The non-pointer side of an induction step must remain a numeric offset in
   // rebuilt IR. Reject a second occurrence of the recurrence and any constant
   // or forwarded/arithmetic DAG that carries independently relocatable address
@@ -3038,7 +3078,8 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
   // vector-reduction DAG (x64v52_redsw8 hung in this walk).  A visiting
   // mark treats a back-edge as "not a finite reaching path"; a completed
   // miss or hit is reused.  Exhaustion is fail-closed.
-  std::map<std::pair<Key, Key>, uint8_t> ScalarReachState;
+  std::unordered_map<std::pair<Key, Key>, uint8_t, ProofKeyHash>
+      ScalarReachState;
   int RemainingScalarReachNodes =
       ::neverd::limits::backend::kMedLLVMAddrResolveRemainingScalarReachNodes;
   std::function<bool(const MedVar &, const Key &, int)> scalarValueReaches =
@@ -3369,8 +3410,9 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
     if (!Img || !CurMedFunc || PointerSize == 0)
       return false;
-    std::map<AddressProvenanceVarKey, size_t> CompleteDepth;
-    std::map<AddressProvenanceVarKey, size_t> Active;
+    std::unordered_map<AddressProvenanceVarKey, size_t, ProofKeyHash>
+        CompleteDepth;
+    std::unordered_map<AddressProvenanceVarKey, size_t, ProofKeyHash> Active;
     std::vector<MedVar> Path;
     int Budget = ::neverd::limits::backend::
         kMedLLVMAddrResolveProveClosedScalarGraphBudget;
@@ -4294,7 +4336,9 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
   // so its certificates live in a separate cache partition. A context-dependent
   // descendant invalidates every enclosing proof, including arithmetic parents;
   // excluding only the context-dependent leaf cache entries is not enough.
-  std::map<std::pair<AddressProvenanceVarKey, bool>, int> IndependentProofs;
+  std::unordered_map<std::pair<AddressProvenanceVarKey, bool>, int,
+                     ProofKeyHash>
+      IndependentProofs;
   prove = [&](const MedVar &Start, int Depth, std::set<Key> &Seen,
               std::set<FrameSlotKey> &ActiveFrameSlots,
               std::set<Key> &AnchoredPhis) -> bool {
@@ -4622,20 +4666,22 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
   // cycle assumption is context-dependent and must never escape that path.
   // Each outer query has one fixed target/base; reset the memo at depth zero.
   using RecurrenceKey = std::tuple<AddressProvenanceVarKey, int, bool>;
-  std::map<RecurrenceKey, RecurrencePathProof> RecurrenceMemo;
+  std::unordered_map<RecurrenceKey, RecurrencePathProof, ProofKeyHash>
+      RecurrenceMemo;
   using PointerNode = std::pair<AddressProvenanceVarKey, bool>;
   auto pointerNode = [](const MedVar &V, bool Direct) {
     return PointerNode{addressProvenanceVarKey(V), Direct && V.isConst()};
   };
-  std::map<PointerNode, std::vector<PointerNode>> PointerInputs;
-  std::set<PointerNode> PointerAnchors;
+  std::unordered_map<PointerNode, std::vector<PointerNode>, ProofKeyHash>
+      PointerInputs;
+  std::unordered_set<PointerNode, ProofKeyHash> PointerAnchors;
   uint64_t CycleVisits = 0;
   // Backtrack one active path. Copying a tree of all ancestors for every
   // recursive edge makes a bounded proof spend most of its time allocating
   // and freeing path nodes on large, reconvergent SSA graphs.
-  std::set<Key> Active;
+  std::unordered_set<Key, ProofKeyHash> Active;
   struct LeavePath {
-    std::set<Key> &Active;
+    std::unordered_set<Key, ProofKeyHash> &Active;
     Key Node;
     ~LeavePath() { Active.erase(Node); }
   };
@@ -4825,8 +4871,9 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
       // condition before a caller may omit this incoming arm from its base
       // proof. Only pointer-carrying inputs are linked: a scalar offset or a
       // SELECT predicate cannot anchor an otherwise uninitialized pointer.
-      std::map<PointerNode, std::vector<PointerNode>> Users;
-      std::set<PointerNode> Visited, Anchored;
+      std::unordered_map<PointerNode, std::vector<PointerNode>, ProofKeyHash>
+          Users;
+      std::unordered_set<PointerNode, ProofKeyHash> Visited, Anchored;
       std::vector<PointerNode> Work{Node}, Anchors;
       while (!Work.empty()) {
         PointerNode Current = Work.back();

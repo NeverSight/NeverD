@@ -912,10 +912,15 @@ typed call argument printed.
   value every path defines.
 - LLVM route (2026-12-06, two threads, after the finite cover bound):
   libzstd 154 s, 149 s of it LLVM emission; `valueIsStableAddressOffsetImpl`
-  and `phiIncomingIsRecurrentImpl` take most of it (their recursive walks
-  copy `std::set` visited sets by value, and their caches and sets are
-  `std::map`/`std::set` keyed by the nine-field AddressProvenanceVarKey:
-  tuple compares are 18% self, `classifyPhiIncomingEdge` 12% self). The
+  and `phiIncomingIsRecurrentImpl` take most of it. Done: their memos,
+  visited sets and pointer graphs and the PHI edge cache are hash
+  containers (tuple compares were 18% self, `classifyPhiIncomingEdge` 12%):
+  libzstd 305 to 204 s CPU, bash 280 to 177 s, outputs identical. Left:
+  `lookupDef`/`lookupPhi` call volume, the class-level `StableOffsetCache`
+  and `PhiRecurrenceCache` maps, and recursive walks that still copy
+  `std::set` visited sets by value (`frameRoot`, `summarizeFrameDomainReach`,
+  whose `ActiveFrameDomains` and `AnchoredPhis` are walked in key order and
+  must stay ordered). The
   go1.16.15 darwin-arm64 cgo0 stripped opt probe takes 826 s on one thread:
   a code-pointer slot aimed inside a function (`requiresSerialLLVMEmission`,
   blockaddress needs the owning function in the same module) makes the
