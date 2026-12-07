@@ -20,7 +20,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   | Family | Entries | Aliases | Examples | Run |
   | --- | ---: | ---: | ---: | ---: |
   | x86, x86-64 | 1,025 | 715 | 546 | 531 |
-  | AArch64 | 667 | 118 | 530 | 516 |
+  | AArch64 | 785 | 410 | 530 | 516 |
   | ARM (A32/T32) | 472 | 55 | 370 | 355 |
   | MIPS | 392 | 778 | 216 | 195 |
   | RISC-V | 462 | 876 | 347 | 206 |
@@ -29,12 +29,11 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   | Solana SBF | 80 | 0 | 83 | 83 |
 
   EVM and SBF are complete: every opcode the engine defines has an entry
-  (`check --complete`). MIPS, RISC-V and PowerPC answer every name the engine's
-  Capstone prints (1,231, 1,508 and 1,633 names); x86-64, ARM and AArch64
-  outside SVE and SME lack four names between them (`fstpnce`, `rmpchkd` and
-  the two ARM spellings of an undefined encoding), and AArch64's 410 SVE and
-  SME names are the open gap. The guide's "Coverage of real code" table is the
-  one-time measurement of real code.
+  (`check --complete`). MIPS, RISC-V, PowerPC and AArch64 answer every name the
+  engine's Capstone prints (1,231, 1,508, 1,633 and 1,527 names); x86-64 and
+  ARM lack four names between them (`fstpnce`, `rmpchkd` and the two ARM
+  spellings of an undefined encoding). The guide's "Coverage of real code"
+  table is the one-time measurement of real code.
 - `scripts/isa_help.py` validates (`check`), runs and records examples (`run`),
   counts (`stats`) and normalizes layout (`format`). Tests: ctest
   `NeverDInstructionReferenceData` (the validator and the shipped data),
@@ -179,6 +178,40 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    about the note it carries: when a vocabulary is closed, read the `notes` of
    the replies as well.
 
+   The AArch64 batches that closed the vocabulary (123 entries and 287 aliases
+   for the 410 names only SVE, SVE2, SME and SME2 instructions print; five
+   older single-name entries became aliases of the new composites) were
+   authored the same way, offline. They cover the predicate logic, counting,
+   break and `while` instructions, the element-count increments, reductions,
+   permutes and element extraction, the predicated and reversed arithmetic, the
+   SVE2 bit, complex, widening and narrowing (`b`/`t`) families, the compares,
+   `movprfx`, every contiguous, replicating, structure, first-fault, non-fault
+   and non-temporal load and store and the SVE prefetches, the FP8 and
+   BFloat16 conversions and arithmetic, and the SME tile, outer-product,
+   multi-vector, `zero`, `movaz`, ZT0 and length-register instructions. The
+   syntax of every form and the feature it needs were checked against the LLVM
+   MC tests and Capstone's names; no Arm manual and no emulator confirmed the
+   semantics (`Arm64Runner` does not cover SVE or SME), and none of the 123
+   entries has an example. Where the author was unsure the text claims less. The likeliest
+   slips: which source element lands in which result element for the multi-vector
+   forms (`sqcvt` against `sqcvtn`, `sqrshr`, `fcvtnb` and the FP8 `fcvtnt`,
+   which bytes the FP8 conversions write), which ZA vector gets which element
+   in `fmlall`, `smlall` and `bfmlal`, which element positions `svdot`, `bfvdot`
+   and `fvdot` add together, the row and column orientation of `addha` and
+   `addva`, the vector form of `movt`, the carry placement of `adclb` and
+   `adclt`, and the details of `fexpa` and `ftmad`. A composite entry stands
+   for every spelling in its alias list, so a slip in one text reaches all of
+   them. The audit also found that the old single entry for `sqxtunb` claimed
+   `FPSR.QC` is set: SVE and SME instructions never set it (only Advanced SIMD
+   saturating instructions do), and the composite `sqxtnb` entry that replaced
+   it says so.
+
+   A name that scalar, Advanced SIMD and SVE or SME instructions share
+   (`sqadd`, `fcvtn`, `sxtw`, `uxtb`, `fmlal`, `sqrshrn`) answers with the older
+   entry, because an exact key wins, and that text may not mention the SVE or
+   SME form (the `fmlalb` entry describes only the FP8 form although SVE2 has a
+   half-precision one). No one has listed these names. See open work item 5.
+
 ## How the vocabulary was swept
 
 The vocabulary table in the guide comes from decoding every instruction word
@@ -254,9 +287,9 @@ Ordered by what protects the data first, then what widens it.
    vocabulary sweep (a C program over Capstone, see below), with a documented
    recipe for the corpora, disassembled with the engine's Capstone and not the
    Python package (defect 6). Then the guide's tables can say how to refresh
-   them, and a test can hold the AArch64 non-SVE vocabulary at zero missing.
-4. **Add examples to the entries that lack one: 1,493 of 4,034** (x86 497,
-   PowerPC 294, MIPS 183, ARM 159, AArch64 157, RISC-V 151, EVM 51, SBF 1). Most of
+   them, and a test can hold the AArch64 vocabulary at zero missing.
+4. **Add examples to the entries that lack one: 1,611 of 4,152** (x86 497,
+   PowerPC 294, AArch64 275, MIPS 183, ARM 159, RISC-V 151, EVM 51, SBF 1). Most of
    the entries added by the audit have none. Take the ones a runner here can
    already run first. The itemised counts below were taken before the audit
    and are stale for x86, AArch64 and ARM; the x86 entries added since (AVX-512,
@@ -268,9 +301,16 @@ Ordered by what protects the data first, then what widens it.
      `pshufw`, `phminposuw`, `pcmpistri`, `movntdq`, `ldmxcsr`, `crc32`) and ADX
      (`adcx`, `adox`). Some have no state worth recording: `rcpps` and `rsqrtps`
      are approximations, `rdrand` and `rdtscp` are not repeatable.
-   - AArch64 67: SVE and SVE2 43 (no emulator here runs them), SM3 and SM4 9,
-     system 7, I8MM 5 (`smmla`, `ummla`, `usmmla`, `sudot`, `usdot`), MTE 2
-     (`addg`, `subg`; Unicorn has no MTE), `bc.cond`.
+   - AArch64 275: the 123 entries that closed the SVE, SVE2, SME and SME2
+     vocabulary (`Arm64Runner` covers neither SVE nor SME, and QEMU 5, behind
+     Unicorn, has no SVE2 or SME: enable SVE in the runner first and hand-work
+     the rest), and 152 older ones: SVE and SVE2 (`ld1b`,
+     `cntb`, `index`, `ptrue`, `whilelo`, ...), SM3 and SM4 9, I8MM 5 (`smmla`,
+     `ummla`, `usmmla`, `sudot`, `usdot`), the memory-tagging instructions
+     (`addg`, `subg`, `ldg`, `stg`, ...; Unicorn has no MTE), the Guarded
+     Control Stack, the system, cache, barrier and hint instructions (`at`,
+     `dc`, `ic`, `tlbi`, `hvc`, `smc`, `csdb`, ...), `ld64b`, `st64b`, the
+     `rcw*` atomics and `bc.cond`.
    - EVM 51: the environment, call, create and code opcodes need a chain state;
      give the evaluator a fixed mock environment, or write stack-effect examples
      without a `report`. Others need none and are worth a look first (`push0`,
@@ -292,11 +332,15 @@ Ordered by what protects the data first, then what widens it.
      ISA 3.0 and 3.1), SBF 1 (`callx`).
 5. **Write the missing entries.** The guide's "Limits" lists what answers
    `no_entry`, with the counts of the vocabulary table: x86-64 2 names
-   (`fstpnce` and `rmpchkd`, left out on purpose), AArch64 410
-   (SVE, SVE2, SME, SME2) and, outside the figures, ARM MVE, the PowerPC
-   Book-E, QPX, SPE, paired-single and matrix-multiply-assist instructions and
-   the other instructions the engine's Capstone modes do not print. RISC-V,
-   MIPS and PowerPC are closed: all 1,508, 1,231 and 1,633 names have an entry.
+   (`fstpnce` and `rmpchkd`, left out on purpose) and, outside the figures, ARM
+   MVE, the PowerPC Book-E, QPX, SPE, paired-single and matrix-multiply-assist
+   instructions and the other instructions the engine's Capstone modes do not
+   print. RISC-V, MIPS, PowerPC and AArch64 are closed: all 1,508, 1,231, 1,633
+   and 1,527 names have an entry. List the AArch64 names that scalar, Advanced
+   SIMD and SVE or SME instructions share (decode the SVE and SME encoding
+   space, bits 28:25 equal to 0010, or bit 31 set with bits 28:25 equal to
+   0000, and subtract the 410 SVE and SME names), then read each older entry
+   for the SVE or SME form: some describe only one of them (`fmlalb`).
    Take the rest in order of how often real code uses them. A family with
    regular operand suffixes (PowerPC `xvadddp`) can either get a candidate rule in
    `InstructionHelp.cpp` so that one entry answers all spellings, or a

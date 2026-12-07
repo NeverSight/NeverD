@@ -110,9 +110,9 @@ explained in the reply's `notes`.
 The EVM and Solana SBF references are complete: every opcode the engine defines
 has an entry (`python3 scripts/isa_help.py check --complete` compares the table
 with the engine's own opcode definitions). x86-64, ARM, RISC-V, MIPS, PowerPC
-and AArch64 outside SVE and SME answer every name the engine's Capstone prints,
-apart from the few listed under [Limits](#limits). An instruction without an
-entry is answered as `no_entry`, never guessed.
+and AArch64 (SVE, SVE2, SME and SME2 included) answer every name the engine's
+Capstone prints, apart from the few listed under [Limits](#limits). An
+instruction without an entry is answered as `no_entry`, never guessed.
 
 `python3 scripts/isa_help.py stats` prints what each table holds. An alias is
 another spelling of an entry, `Examples` counts every worked example and `Run`
@@ -121,7 +121,7 @@ the ones a machine ran (see [The data](#the-data)):
 | Family | Entries | Aliases | Examples | Run |
 |--------|--------:|--------:|---------:|----:|
 | x86, x86-64 | 1,025 | 715 | 546 | 531 |
-| AArch64 | 667 | 118 | 530 | 516 |
+| AArch64 | 785 | 410 | 530 | 516 |
 | ARM (A32/T32) | 472 | 55 | 370 | 355 |
 | MIPS | 392 | 778 | 216 | 195 |
 | RISC-V | 462 | 876 | 347 | 206 |
@@ -188,15 +188,16 @@ which the x86-64 row includes.
 | Family | Names Capstone prints | With an entry | Without |
 |--------|----------------------:|--------------:|--------:|
 | x86-64 | 1,882 | 1,880 | 2 |
-| AArch64 | 1,527 | 1,117 | 410 |
+| AArch64 | 1,527 | 1,527 | 0 |
 | ARM (A32/T32) | 6,317 | 6,315 | 2 |
 | MIPS | 1,231 | 1,231 | 0 |
 | RISC-V | 1,508 | 1,508 | 0 |
 | PowerPC | 1,633 | 1,633 | 0 |
 
 The two ARM names are Capstone's own spellings for an undefined encoding
-(`__brkdiv0`, `stm<und>`). Every AArch64 name outside SVE, SVE2, SME and SME2
-has an entry; the list under [Limits](#limits) says what the others are. MVE
+(`__brkdiv0`, `stm<und>`). Every AArch64 name has an entry, the 410 that only
+SVE, SVE2, SME and SME2 instructions print included (written offline, without
+an example: see [Limits](#limits)). MVE
 (the Armv8.1-M vector extension) is not in the figures at all: this Capstone
 build prints none of its mnemonics, so a sweep cannot count them. `check`
 does not keep these figures true either; they were taken with tools that are not
@@ -282,8 +283,8 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
   run them), the PowerPC vector, VSX, decimal floating-point,
   transactional-memory and ISA Future instructions, and the EVM opcodes that
   need a chain state. The rest are not
-  written yet: AArch64 SM3, SM4, I8MM and most of SVE, and a few x87 and
-  string-I/O instructions on x86.
+  written yet: AArch64 SM3, SM4, I8MM and every SVE, SVE2, SME and SME2
+  entry, and a few x87 and string-I/O instructions on x86.
   `python3 scripts/isa_help.py stats` shows the entry counts, and
   `neverd isa --arch=<name> <mnemonic>` shows whether an entry has an example.
 - Families other than EVM and SBF do not document every instruction. The engine
@@ -300,10 +301,17 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     examples, executes those instructions: the decoder confirms their names
     and operand shapes, but no machine confirmed the results the texts
     describe.
-  - AArch64 (410 names): SVE, SVE2, SME and SME2, including the Armv9 FP8,
-    LUTI and matrix-multiply forms that act on Z registers: `ld2b`, `whilege`,
-    `sqshrnb`, `fmopa`, `bf1cvt`, ... Every other AArch64 instruction Capstone
-    prints has an entry.
+  - AArch64 (0 names): every name this Capstone build prints has an entry,
+    including the 410 that only SVE, SVE2, SME and SME2 instructions print
+    (`ld2b`, `whilege`, `sqshrnb`, `fmopa`, `bf1cvt`, `addha`, `movt`,
+    `smopa`, ...), with the Armv9 FP8, LUTI and matrix-multiply forms that act
+    on Z registers. None of the 123 entries that closed the vocabulary has an
+    example (the examples' runner covers neither SVE nor SME), they were
+    written without the Arm manuals, and a composite entry stands for every
+    spelling in its alias list; see defect 9 in the maintenance notes. A name
+    that scalar, Advanced SIMD and SVE or SME instructions share (`sqadd`,
+    `fcvtn`, `sxtw`) answers with the older entry, whose text may not describe
+    the SVE or SME form.
   - ARM (2 names): only the spellings for an undefined encoding. MVE, the
     Armv8.1-M vector extension, is not decoded by this Capstone build, so it
     is outside the figures and has no entry (`vctp`, `vpst`, `dlstp`, `letp`
