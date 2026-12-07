@@ -297,23 +297,87 @@ constexpr llvm::StringLiteral AtomicOperations[] = {
     "ldumin", "stadd",  "stclr", "steor", "stset",  "stsmax", "stsmin",
     "stumax", "stumin", "swp",   "casp",  "cas"};
 
+/// The atomics that take the ordering letters only, with no access size: the
+/// 128-bit forms of Armv9.4 (ldclrpal) and the Translation Hardening forms
+/// (rcwscaspal), whose `s` selects the software checks and `p` a register
+/// pair.
+constexpr llvm::StringLiteral OrderedOperations[] = {
+    "ldclrp",   "ldsetp",   "swpp",    "rcwcas",   "rcwcasp",
+    "rcwclr",   "rcwclrp",  "rcwscas", "rcwscasp", "rcwsclr",
+    "rcwsclrp", "rcwset",   "rcwsetp", "rcwsset",  "rcwssetp",
+    "rcwsswp",  "rcwsswpp", "rcwswp",  "rcwswpp"};
+
+/// Reads the memory ordering that follows an atomic's operation: `a` (acquire),
+/// `l` (release) or `al` (both). Returns the spelling note, if there is one.
+Notes consumeOrdering(llvm::StringRef &Rest) {
+  Notes Written;
+  if (Rest.consume_front("al"))
+    Written.push_back("arm64.acqrel");
+  else if (Rest.consume_front("a"))
+    Written.push_back("arm64.acquire");
+  else if (Rest.consume_front("l"))
+    Written.push_back("arm64.release");
+  return Written;
+}
+
+/// FEAT_MOPS: the memory copy and memory set instructions come in three
+/// stages. The stage letter (`p`, `m` or `e`) follows the operation and the
+/// option letters follow the stage: cpyfprtwn is cpyfp (forward-only copy,
+/// prologue) with unprivileged reads and non-temporal writes, setgmtn is setgm
+/// with unprivileged, non-temporal writes. The bare spellings are entries
+/// (or aliases) of their own.
+void mopsCandidates(llvm::StringRef Base, Candidates &Out) {
+  static constexpr llvm::StringLiteral Operations[] = {"cpyf", "cpy", "setg",
+                                                       "set"};
+  for (const llvm::StringLiteral Operation : Operations) {
+    llvm::StringRef Rest = Base;
+    if (!Rest.consume_front(Operation) || Rest.empty() ||
+        llvm::StringRef("pme").find(Rest.front()) == llvm::StringRef::npos)
+      continue;
+    const std::string Key = (Operation + Rest.take_front(1)).str();
+    Rest = Rest.drop_front();
+    Notes Written;
+    if (Operation.starts_with("cpy")) {
+      // rt, wt or t make the reads, the writes or both unprivileged; rn, wn or
+      // n make them non-temporal.
+      if (Rest.consume_front("rt"))
+        Written.push_back("arm64.mops.rt");
+      else if (Rest.consume_front("wt"))
+        Written.push_back("arm64.mops.wt");
+      else if (Rest.consume_front("t"))
+        Written.push_back("arm64.mops.t");
+      if (Rest.consume_front("rn"))
+        Written.push_back("arm64.mops.rn");
+      else if (Rest.consume_front("wn"))
+        Written.push_back("arm64.mops.wn");
+      else if (Rest.consume_front("n"))
+        Written.push_back("arm64.mops.n");
+    } else {
+      // A set has writes only: t makes them unprivileged, n non-temporal.
+      if (Rest.consume_front("t"))
+        Written.push_back("arm64.mops.set.t");
+      if (Rest.consume_front("n"))
+        Written.push_back("arm64.mops.set.n");
+    }
+    if (Rest.empty() && !Written.empty())
+      add(Out, Key, Written);
+    return;
+  }
+}
+
 Candidates arm64Candidates(llvm::StringRef Base) {
   Candidates Out;
   add(Out, Base);
   const auto [Head, Condition] = Base.split('.');
-  if ((Head == "b" || Head == "bc") && isCondition(Condition))
+  // b.nv and bc.nv print the condition code 0b1111, which behaves like al.
+  if ((Head == "b" || Head == "bc") &&
+      (isCondition(Condition) || Condition == "nv"))
     add(Out, (Head + ".cond").str(), {conditionNote(Condition)});
   for (const llvm::StringLiteral Operation : AtomicOperations) {
     llvm::StringRef Rest = Base;
     if (!Rest.consume_front(Operation) || Rest.empty())
       continue;
-    Notes Written;
-    if (Rest.consume_front("al"))
-      Written.push_back("arm64.acqrel");
-    else if (Rest.consume_front("a"))
-      Written.push_back("arm64.acquire");
-    else if (Rest.consume_front("l"))
-      Written.push_back("arm64.release");
+    Notes Written = consumeOrdering(Rest);
     if (Rest == "b")
       Written.push_back("arm64.byte");
     else if (Rest == "h")
@@ -323,6 +387,17 @@ Candidates arm64Candidates(llvm::StringRef Base) {
     add(Out, Operation, Written);
     break;
   }
+  for (const llvm::StringLiteral Operation : OrderedOperations) {
+    llvm::StringRef Rest = Base;
+    if (!Rest.consume_front(Operation) || Rest.empty())
+      continue;
+    Notes Written = consumeOrdering(Rest);
+    if (!Rest.empty() || Written.empty())
+      continue;
+    add(Out, Operation, Written);
+    break;
+  }
+  mopsCandidates(Base, Out);
   return Out;
 }
 

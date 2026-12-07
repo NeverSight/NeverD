@@ -186,6 +186,42 @@ TEST_F(InstructionHelp, ReadsTheSpellingAListingWrites) {
   EXPECT_EQ(entryText(Ldaddalb, "mnemonic"), "ldadd");
   EXPECT_EQ(noteCount(Ldaddalb), 2u);
 
+  // The condition code 0b1111 prints as nv and reads like al.
+  const auto Bnv = ask("aarch64", "b.nv");
+  ASSERT_EQ(Bnv.getBoolean("found"), true);
+  EXPECT_EQ(entryText(Bnv, "mnemonic"), "b.cond");
+  EXPECT_EQ(noteCount(Bnv), 1u);
+
+  // The 128-bit and Translation Hardening atomics take an ordering only.
+  const auto Ldclrpal = ask("aarch64", "ldclrpal");
+  ASSERT_EQ(Ldclrpal.getBoolean("found"), true);
+  EXPECT_EQ(entryText(Ldclrpal, "mnemonic"), "ldclrp");
+  EXPECT_EQ(noteCount(Ldclrpal), 1u);
+  const auto Rcwsswppal = ask("aarch64", "rcwsswppal");
+  ASSERT_EQ(Rcwsswppal.getBoolean("found"), true);
+  EXPECT_EQ(entryText(Rcwsswppal, "alias_of"), "rcwswp");
+  EXPECT_EQ(noteCount(Rcwsswppal), 1u);
+  EXPECT_EQ(ask("aarch64", "ldclrpb").getBoolean("found"), false);
+
+  // FEAT_MOPS: a stage letter after the operation, option letters after it.
+  const auto Cpyfprtwn = ask("aarch64", "cpyfprtwn");
+  ASSERT_EQ(Cpyfprtwn.getBoolean("found"), true);
+  EXPECT_EQ(entryText(Cpyfprtwn, "mnemonic"), "cpyfp");
+  EXPECT_EQ(noteCount(Cpyfprtwn), 2u);
+  const auto Cpymwtrn = ask("aarch64", "cpymwtrn");
+  ASSERT_EQ(Cpymwtrn.getBoolean("found"), true);
+  EXPECT_EQ(entryText(Cpymwtrn, "alias_of"), "cpyp");
+  EXPECT_EQ(noteCount(Cpymwtrn), 2u);
+  const auto Setgetn = ask("aarch64", "setgetn");
+  ASSERT_EQ(Setgetn.getBoolean("found"), true);
+  EXPECT_EQ(entryText(Setgetn, "alias_of"), "setgp");
+  EXPECT_EQ(noteCount(Setgetn), 2u);
+  // Option letters in the wrong order, or letters that are none, leave the
+  // spelling unknown.
+  EXPECT_EQ(ask("aarch64", "cpyprn").getBoolean("found"), true);
+  EXPECT_EQ(ask("aarch64", "cpypnr").getBoolean("found"), false);
+  EXPECT_EQ(ask("aarch64", "setpx").getBoolean("found"), false);
+
   // EVM: one entry for each numbered family, the number substituted.
   const auto Push = ask("evm", "push20");
   ASSERT_EQ(Push.getBoolean("found"), true);

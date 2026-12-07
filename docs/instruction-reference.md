@@ -121,7 +121,7 @@ the ones a machine ran (see [The data](#the-data)):
 | Family | Entries | Aliases | Examples | Run |
 |--------|--------:|--------:|---------:|----:|
 | x86, x86-64 | 841 | 126 | 546 | 531 |
-| AArch64 | 548 | 7 | 501 | 494 |
+| AArch64 | 657 | 108 | 530 | 516 |
 | ARM (A32/T32) | 328 | 42 | 369 | 354 |
 | MIPS | 221 | 0 | 214 | 193 |
 | RISC-V | 330 | 0 | 347 | 206 |
@@ -254,14 +254,12 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     down-converting moves, scatters and the BF16, VNNI, IFMA and VBMI
     extensions do not), AMX, SGX, MPX, and the AMD and legacy sets 3DNow!, XOP,
     TBM and SSE4a.
-  - AArch64: of the 1,421 instruction names Capstone prints, 808 have no entry.
-    Most are SVE, SVE2 and SME instructions. The others include the memory copy
-    and set instructions (120 spellings: `cpyfp`, `setp`, ...), the
-    read-check-write atomics (`rcwcas`, ...), the memory-tagging instructions
-    other than `addg` and `subg` (`irg`, `stg`, `ldg`, ...), the unprivileged
-    loads and stores (`ldtr`, `sttr`), `ldapur` and `stlur`, the 128-bit
-    atomics (`swpp`, `ldsetp`), transactional memory (`tstart`, `tcommit`),
-    `fjcvtzs`, `sb` and `eretaa`.
+  - AArch64: of the 1,527 instruction names Capstone prints (found by decoding
+    the whole 32-bit encoding space), 430 have no entry. All of them belong to
+    SVE, SVE2, SME, SME2 or the Armv9 extensions built on them (FP8, BF16
+    arithmetic, LUTI, the SVE matrix multiplies): `ld2b`, `whilege`,
+    `sqshrnb`, `fmopa`, `bf1cvt`, ... Every other AArch64 instruction Capstone
+    prints has an entry.
   - MIPS: the TLB instructions (`tlbp`, `tlbr`, `tlbwi`), `eret`, `wait` and the
     R6 compare and select forms (`cmp.eq.s`, `sel.s`, `maddf.s`).
   - RISC-V: the vector extension, the hypervisor extension (`hlv.w`, `hsv.w`),
