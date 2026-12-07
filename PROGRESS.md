@@ -1,5 +1,12 @@
 # NeverD Daily Progress
 
+## Current snapshot — 2026-12-07T01:05:04Z
+
+- Static sample: [e4cc2e91…99c0820d](https://github.com/NeverSight/NeverD/compare/e4cc2e91...99c0820d584a239c3b1e0d60ffc15c86bd25a41f), 209 commits ahead; the changed-file response reached its 300-path limit. Reviewed the AArch64 SDK help spelling path and its unit assertions, alias targets and 11-language summaries in the changed ARM, AArch64 and x86 tables, the PE32 Capstone gitlink change, and the FAST walk storage handoff. The help path currently parses all nine embedded JSON tables on first use (20,180,561 source bytes). This is a benchmark lead, not measured latency. No new product defect was confirmed or changed; other paths were not audited.
+- Indexed since 2026-12-06T01:03:10Z: 58 open issues; two openings ([#2969](https://github.com/NeverSight/NeverD/issues/2969), [#2972](https://github.com/NeverSight/NeverD/issues/2972)) and no closures. One open dev-targeting product PR ([#2941](https://github.com/NeverSight/NeverD/pull/2941), conflicting, no requested reviewers); 18 PR openings, 20 merges and no unmerged closures after excluding progress-only #2968. Search indexing can lag, and these PR counts exclude direct integrations.
+- No exact-head checks or workflows were listed for [99c0820d](https://github.com/NeverSight/NeverD/commit/99c0820d584a239c3b1e0d60ffc15c86bd25a41f) at sampling. Existing [old Linux evidence](https://github.com/NeverSight/NeverD/actions/runs/47687123504/job/146201924334) at 9a74a477 had 80,708 passes, 28,392 skips and two Intel/KVM paging failures. An [updated MIPS candidate](https://github.com/NeverSight/NeverD/actions/runs/47692498090/job/146218581252) at 0a7989a7 had 80,608 passes and 28,535 skips, with those two Intel-only cases skipped; neither result qualifies #2941 or current dev. The older macOS selected tests had zero failures but the later capability audit failed. This review did not build, run fixtures, benchmark or dispatch CI.
+- Suggested priorities: (1) Obtain exact-current Intel/KVM execution of both paging cases and the macOS capability diagnostic; distinguish real passes from skips. (2) Qualify the PE32 Capstone change with batch versus ordinary decode parity and confirm current PE, Mach-O and ELF regression coverage. (3) Baseline cold, warm and second-family instruction help on exact native CLI/SDK/Worker builds with unchanged replies before optimizing first use.
+
 ## Current snapshot — 2026-12-06T01:03:10Z
 
 - Static sample: [ab30659c…e4cc2e91](https://github.com/NeverSight/NeverD/compare/ab30659c...e4cc2e91), 103 commits ahead; the API changed-file response is bounded. Reviewed the bounded FAST reader's function catalog and immutable fixup indexes, the read paths for linked Mach-O, PE and ELF, and refusal of relocatable input for this read helper. The two index optimizations shared no new source bug demonstrated by this review. No product code was changed; this is not a full-repository audit.
@@ -3053,3 +3060,7 @@ Reviewed the fast register lookup and value-hash changes, the PPC32 regressions,
 ## 2026-12-06
 
 See the 2026-12-06T01:03:10Z static review and existing CI snapshot above. No product code change or local execution in this review.
+
+## 2026-12-07 — static review
+
+- 2026-12-07T01:05:04Z: Added the bounded source and existing-CI snapshot above. No product code change or local execution.
