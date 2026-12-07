@@ -5,11 +5,12 @@ Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
-- CI run `47646343996` (on `8ac5a088c9`, 2026-12-06): Linux failed to link
-  `neverd` against the Capstone x86 printer wrappers (`undefined reference
-  to X86_postprinter`, `X86_get_op_access`; the Capstone fork's owner is
-  another session), so its tests did not run. When it ends, read the
-  Windows and macOS results and dispatch once more on the dev head.
+- CI run `47667391986` (on `0381743778`, 2026-12-06): macOS ran every
+  selected test (79,039 passed, none failed), then failed
+  `check_capabilities.py` on the 64 MiB CTest inventory limit that
+  `9a74a477d1` raised. Linux was cancelled in its test profile and Windows
+  in its build, both at the six-hour job limit. `1a32dbcd90` fixed the
+  Capstone link failure of `47646343996`. Dispatch once more on the dev head.
 - Dispatch with:
   `git push -f origin <head>:refs/heads/ci/return-contracts`, then
   `gh workflow run ci.yml --repo NeverSight/NeverD --ref ci/return-contracts -f use_prebuilt_llvm=true`.
@@ -800,12 +801,20 @@ typed call argument printed.
   proves these functions.
 - **Restricted source LLVM route.** `neverd_session_restrict_function` and
   then `neverd_decompile_all` with the LLVM route lowers selected SEH
-  functions natively (`b7561ac94a`). Of the 722 corpus SEH functions, 78
-  change against the analysis view there: 12 that were refused are emitted,
-  9 that were emitted are refused because LLVMC has no C spelling for
-  `llvm.seh.scope.end`, and 57 turn from structured C into machine-level C.
-  CLI, GUI and HighC routes are unchanged. Decision: keep the analysis view
-  for C output of that route, or teach LLVMC the scope markers.
+  functions natively (`b7561ac94a`). Decided 2026-12-06: LLVM C prints those
+  frames (`projectX86RegistrationFrames`), and a selection whose lowering
+  does not take, or has no C, reads its analysis view. Left:
+  - The block form reopens the enclosing tries at each `__except`
+    continuation laid out after its nest: xcpt4's `/O2` function at 0x4053F0
+    prints 103 tries where its analysis view prints 8.
+  - LLVM C has no form for the native finally inputs' `llvm.eh.sjlj.setjmp`
+    resume and inline assembly local-unwind bridge, and the source lowering
+    none for a jump out of a `__finally`: those units print the analysis
+    view with its SEH not lowered.
+  - 12 selections, xcpt4's two first `/O2` functions (0x4010C0 and the one
+    after it) in each toolset and cookie profile, print no definition in
+    their analysis view either: LLVM C refuses `C freeze operand is not
+    proved defined: cond_fr2`.
 - **Register-carried two-table loads.** `tryTwoTableSelect` skips another
   jump's memory-operand load, so a switch after a `jmp *(base,idx)` two-table
   dispatch resolves. A load that a register carries to its jump

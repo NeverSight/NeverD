@@ -54,6 +54,7 @@
 #include "LLVMCVariableEdits.h"
 #include "LLVMCWriter.h"
 #include "LLVMCX87Precision.h"
+#include "X86/LLVMCRegistrationCallbacks.h"
 
 #include "neverd/Common.h"
 #include "neverd/DataAccessWidths.h"
@@ -4008,6 +4009,10 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
       throw std::runtime_error(
           "C projection could not map the selected function into its clone");
   }
+  // C states a native x86 registration frame with __try, a filter expression
+  // and helpers given their parent's storage, never by frame recovery.
+  if (Opts.TheArch == Arch::X86)
+    llvmc::projectX86RegistrationFrames(*Projection, ProjectionOnly);
   if (HasVectors) {
     lowerCByteShuffles(*Projection);
     lowerCIntegerReductions(*Projection);

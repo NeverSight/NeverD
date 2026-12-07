@@ -41,6 +41,7 @@ add_neverd_component_library(NeverDBackendC
   LLVMC/LLVMCEmitter.cpp
   LLVMC/LLVMCValueAvailability.cpp
   LLVMC/COFF/LLVMCImageBase.cpp
+  LLVMC/X86/LLVMCRegistrationCallbacks.cpp
   LLVMC/LLVMCVariableEdits.cpp
   LLVMC/LLVMCExprWriter.cpp
   LLVMC/LLVMCFuncWriter.cpp

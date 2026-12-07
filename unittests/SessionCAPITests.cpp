@@ -15582,4 +15582,53 @@ TEST_F(SessionCAPITest, ProjectPreparationReportsSetupFailures) {
 }
 #endif
 
+/// The LLVM C unit of a session restricted to \p Entry of the windows-eh
+/// corpus image \p Image, or nothing when the corpus is absent.
+std::optional<std::string> restrictedLLVMC(neverd_session_t Session,
+                                           llvm::StringRef Image,
+                                           neverd_va_t Entry) {
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    return std::nullopt;
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh" / Image.str();
+  if (!std::filesystem::exists(Path))
+    return std::nullopt;
+  neverd_session_restrict_function(Session, Entry);
+  std::string Unit = takeString(neverd_decompile_all(
+      Session, Path.string().c_str(), /*UseLlvmRoute=*/1, 0, 0));
+  EXPECT_FALSE(Unit.empty()) << takeString(neverd_last_error(Session));
+  return Unit;
+}
+
+TEST_F(SessionCAPITest, RestrictedLLVMCPrintsANativeRegistrationFrame) {
+  // xcpt4's /Od function at 0x405A80, a __try/__except inside a
+  // __try/__finally, is lowered natively when it is the selection.
+  const auto Unit = restrictedLLVMC(
+      Session,
+      "msvc/x86/native/no-gs/o0/windows-seh-tests/"
+      "xcpt4-msvc-x86-native-no-gs-o0.exe",
+      0x405A80);
+  if (!Unit)
+    GTEST_SKIP() << "the windows-eh corpus is not configured";
+  EXPECT_EQ(Unit->find("neverd.not-decompiled"), std::string::npos) << *Unit;
+  EXPECT_NE(Unit->find("__finally"), std::string::npos) << *Unit;
+  EXPECT_NE(Unit->find("GetExceptionInformation()"), std::string::npos)
+      << *Unit;
+  EXPECT_EQ(Unit->find("seh_scope"), std::string::npos) << *Unit;
+}
+
+TEST_F(SessionCAPITest, RestrictedLLVMCReadsAnUnloweredSelectionsAnalysisView) {
+  // The /O2 /GS function at 0x405050 keeps an EH4 frame whose native
+  // lowering does not take: its unit prints the analysis view's scopes,
+  // not machine-level C without a __try.
+  const auto Unit = restrictedLLVMC(Session,
+                                    "msvc/x86/native/gs/o2/windows-seh-tests/"
+                                    "xcpt4-msvc-x86-native-gs-o2.exe",
+                                    0x405050);
+  if (!Unit)
+    GTEST_SKIP() << "the windows-eh corpus is not configured";
+  EXPECT_NE(Unit->find("__try"), std::string::npos) << *Unit;
+  EXPECT_EQ(Unit->find("not lowered"), std::string::npos) << *Unit;
+}
+
 } // namespace

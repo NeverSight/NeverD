@@ -408,6 +408,36 @@ static std::string emissionFailure(const std::exception &Error) {
   return std::string("C emission failed: ") + Error.what();
 }
 
+/// The NativeSEHSelections of \p R's run whose native lowering took but
+/// whose LLVM C cannot be written: each one the unit leaves out, or all of
+/// them when the unit has no C. Their machine-faithful attempt served that
+/// lowering alone, so their C is their analysis view's.
+static std::set<va_t> unprintedNativeSEHSelections(PipelineRunner &R,
+                                                   DebugContext *Debug) {
+  const std::set<va_t> &Selected = R.Result.NativeSEHSelections;
+  if (Selected.empty() || !R.Result.LlvmModule)
+    return Selected;
+  CEmitterOptions COpts;
+  COpts.TheArch = R.Img.Arch;
+  COpts.Format = R.Img.abiFormat();
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  COpts.RefusedDefinitions = &Refused;
+  std::string Text;
+  llvm::raw_string_ostream TextOS(Text);
+  try {
+    if (!LLVMCEmitter().emit(*R.Result.LlvmModule, TextOS, COpts, Debug,
+                             &R.Img))
+      return Selected;
+  } catch (const std::exception &) {
+    return Selected;
+  }
+  std::set<va_t> Unprinted;
+  for (const auto &Definition : Refused)
+    if (Selected.count(Definition.Entry))
+      Unprinted.insert(Definition.Entry);
+  return Unprinted;
+}
+
 static int prepareFunction(neverd_session_t Sess, neverd_va_t &FuncEntry,
                            Session::PipelineDepth Depth) {
   auto *S = toSession(Sess);
@@ -2993,7 +3023,21 @@ static const char *decompileAllImpl(neverd_session_t Sess,
       }
     }
   }
-  if (!R.run(Opts, Err, Debug)) {
+  bool Ran = R.run(Opts, Err, Debug);
+  // A selected function's machine-faithful attempt served its native SEH
+  // lowering alone. Where that lowering did not take, or took but has no C,
+  // the C reads the function in its analysis view, as a unit that does not
+  // select it does.
+  if (UseLlvmRoute) {
+    std::set<va_t> AnalysisView = unloweredNativeSEHSelections(R.Result);
+    if (AnalysisView.empty())
+      AnalysisView = unprintedNativeSEHSelections(R, Debug);
+    if (!AnalysisView.empty()) {
+      Opts.AnalysisViewEntries.insert(AnalysisView.begin(), AnalysisView.end());
+      Ran = R.run(Opts, Err, Debug);
+    }
+  }
+  if (!Ran) {
     if (S)
       S->setError(Err);
     return nullptr;

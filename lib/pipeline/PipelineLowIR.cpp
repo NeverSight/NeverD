@@ -6211,9 +6211,13 @@ void Pipeline::buildLowIR(
     LocalCFG.setX87CallGraphCache(X87Graphs);
     LocalCFG.setX87CallProofThreads(X87ProofThreads);
   };
+  // Which candidates' bodies are the machine-faithful attempt of a selected
+  // SEH scope table; each worker writes only its own candidates.
+  std::vector<uint8_t> MachineSEH(Total, 0);
   const auto build = [&](CFGBuilder &Builder, Decoder &Dec, size_t I) {
     const auto &[Entry, Name] = Candidates[I];
     const bool CxxTries = AnalysisSelection.SelectedCxxTries.count(Entry);
+    MachineSEH[I] = 0;
     if (CxxTries || AnalysisSelection.SelectedSEHScopes.count(Entry)) {
       // Resolve selected catches and scopes using the same roots and
       // continuation policy as this pass, with tentative stack and
@@ -6237,8 +6241,10 @@ void Pipeline::buildLowIR(
                           States->ChainOperationsComplete &&
                           States->IncomingFrameAccessesComplete);
       if (!Machine.AnalysisOnly && Machine.hasCompleteLiftCoverage() &&
-          Machine.UnprovenReturnAddresses.empty() && Proved)
+          Machine.UnprovenReturnAddresses.empty() && Proved) {
+        MachineSEH[I] = !CxxTries;
         return Machine;
+      }
     }
     return Builder.build(Img, Dec, Entry, Name);
   };
@@ -6721,6 +6727,9 @@ void Pipeline::buildLowIR(
   // neither a tag-dependent normalized CFG nor a caller's effect answer is
   // shared.
 
+  for (size_t I = 0; I < Total; ++I)
+    if (MachineSEH[I])
+      Result.NativeSEHSelections.insert(Candidates[I].first);
   size_t FuncCount = 0;
   // This loop changes no audit's entry and adds none.
   const auto FirstAudits =

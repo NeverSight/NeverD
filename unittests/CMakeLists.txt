@@ -509,6 +509,8 @@ if(TARGET neverd_shared)
     TypeConversionCAPITests.cpp
     LINK_LIBS neverd_shared
   )
+  target_compile_definitions(NeverDSessionCAPITests PRIVATE
+    NEVERD_BINARY_CORPUS_ROOT="${NEVERD_BINARY_CORPUS_ROOT}")
   add_neverd_unittest(NeverDSessionEmbeddedObjectTests
     SessionEmbeddedObjectTests.cpp
     LINK_LIBS neverd_shared LLVMSupport

@@ -2474,6 +2474,7 @@ add_neverd_unittest(NeverDSEHTerminationHandlerTests
   eh/SEHDefinitionOrderTests.cpp
   eh/SEHSharedTryLayoutTests.cpp
   eh/TableSEHSourceScopeTests.cpp
+  eh/X86RegistrationFrameCTests.cpp
   eh/X86SEHDisplayTests.cpp
   LINK_COMPONENTS Pipeline BackendC
 )
@@ -2481,6 +2482,8 @@ target_include_directories(NeverDSEHTerminationHandlerTests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
 
   ${CMAKE_SOURCE_DIR}/lib/ir/high/structure)
+target_compile_definitions(NeverDSEHTerminationHandlerTests PRIVATE
+  NEVERD_BINARY_CORPUS_ROOT="${NEVERD_BINARY_CORPUS_ROOT}")
 
 # Pins the format-neutral distinction between an explicitly returned semantic
 # value producer and an incidental call result left in the native return

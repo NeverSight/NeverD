@@ -16393,7 +16393,22 @@ loader metadata without running native frame/callback closure. Their state
 receipt remains incomplete with an explicit deferred-proof diagnostic.
 An explicitly selected PE32 function still runs that closure when its
 original C++ try table checks out, or, in a machine-faithful lift only, its
-SEH scope table. Display keeps the analysis view for SEH functions.
+SEH scope table. Display keeps the analysis view for SEH functions. The
+machine-faithful attempt of a scope table serves its native lowering alone
+(`PipelineResult::NativeSEHSelections`): where that lowering does not take
+(`unloweredNativeSEHSelections`), or takes but the unit's LLVM C leaves the
+function out or has no C at all, the LLVM C route of `neverd_decompile_all`
+runs again with the function in its analysis view
+(`PipelineOptions::AnalysisViewEntries`), whose scopes the source lowering
+prints, as a unit that does not select it does. A pipeline run itself keeps
+the attempt, whose chain observations stand without that lowering. Of the 796
+restricted selections of the corpus's x86 EH functions, 69 had the attempt and
+no lowering: they printed C with no `__try` (57) or C a refusal used to stand
+for (12), and print their analysis view's text again. The native finally
+inputs take the lowering, whose `llvm.eh.sjlj.setjmp` resume and inline
+assembly local-unwind bridge have no C: their units failed whole, and print
+their analysis view instead, which says it does not lower their SEH, since
+the source lowering has no form for a jump out of a `__finally` either.
 Those frames have no exceptional edges either, so a no-return proof reads a
 scope or try block in one as a handler that may resume the function.
 `PipelineAnalysis.cpp` enumerates checked external PE32 C++ callback and handler
@@ -23130,6 +23145,38 @@ says by the saved stack pointer. `lib/ir/med/X86/RegistrationDisplayJoins.cpp` t
 gives each PHI of the stack or frame pointer that every way in agrees on that one
 distance from the entry stack pointer: these joins chain through a whole function,
 and no bounded proof of where the frame is follows them.
+
+A machine-faithful source lift that selects such a function, as a session
+restricted to it and `neverd_decompile_all` with the LLVM route do and the native
+finally inputs need, lowers the frame natively instead (`MedLLVMNativeRegistration`),
+and LLVM C prints that IR. The native IR enters each block at its try level with
+an `llvm.seh.scope.begin` invoke to the level's pad and leaves it with an
+`llvm.seh.scope.end` invoke, a level's pad unwinding to the enclosing level's, and
+opens a block at no level with an `llvm.seh.scope.end` call. Its filters and
+termination handlers are callbacks (`outlineX86RegistrationCallbacks`) that reach
+the parent's escaped storage by `llvm.localrecover`: a filter finds the parent's
+frame from `llvm.frameaddress(1)` with `llvm.eh.recoverfp` and reads the exception
+pointers 20 bytes below that frame, and a termination handler is passed its
+abnormal flag and the parent's `llvm.localaddress()`. C has none of these, so LLVM
+C rewrites its private clone first (`projectX86RegistrationFrames`). A range marker
+of C opens or closes one level, so a begin becomes the `llvm.seh.try.begin` invokes
+of its pad's levels from the outermost in, and an end their `llvm.seh.try.end`
+invokes from the innermost out; the marker call, which no edge leaves, goes, as
+does the no-op invoke that keeps a scope no code runs in. A filter becomes a
+captured source filter (`LLVMSourceSEHFilter`) taking the exception pointers, which
+the `__except` passes as `GetExceptionInformation()`, and a pointer to each slot it
+recovers, which its catchpad supplies; a termination handler becomes a helper
+taking its flag and the same pointers, which each call passes. A block whose scope
+the lowering selects by the level word the frame holds on entry, a switch on one
+load of it before the begin markers and after the block, gets a copy per level
+whose exit goes where its level's case does, since C puts no block in two tries. A
+frame whose callbacks take any other shape keeps every intrinsic, and a unit that
+names what it leaves out leaves it and its callbacks out, with why. Before, the
+writer printed `llvm.localrecover` as nothing, so a callback dereferenced pointers
+it never set, and refused the parent for `llvm.seh.scope.end`; a recovery left in a
+printed function is now an intrinsic C cannot spell. Of the 796 restricted
+selections of the corpus's x86 EH functions, the 9 that refused for the scope
+markers print their tries, in C clang compiles for i686 Windows.
 
 An x86 `__CxxFrameHandler3` frame has no display facts, and the decompile view
 links no exceptional edge to its catch blocks, which lie in the function's own

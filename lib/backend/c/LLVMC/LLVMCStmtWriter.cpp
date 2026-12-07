@@ -4899,11 +4899,13 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
     OS << "}\n";
     return true;
   }
+  // A frame escape states nothing C does. A recovery names storage of
+  // another function's frame, which C reaches only through a pointer
+  // (projectX86RegistrationFrames): it is no statement to drop.
   if (IID == llvm::Intrinsic::sideeffect || IID == llvm::Intrinsic::donothing ||
       IID == llvm::Intrinsic::seh_try_begin ||
       IID == llvm::Intrinsic::seh_try_end ||
-      IID == llvm::Intrinsic::localescape ||
-      IID == llvm::Intrinsic::localrecover)
+      IID == llvm::Intrinsic::localescape)
     return true;
   if (IID == llvm::Intrinsic::returnaddress ||
       IID == llvm::Intrinsic::frameaddress) {

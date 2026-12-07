@@ -18,6 +18,7 @@
 
 #include "neverd/analysis/BinaryInterpreterSpecialization.h"
 #include "neverd/analysis/InterpreterMachineState.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/evm/analysis/EVMAnalyzer.h"
 #include "neverd/evm/bytecode/EVMBytecode.h"
@@ -33,6 +34,8 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/IR/EHPersonalities.h"
+#include "llvm/IR/Module.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/WithColor.h"
@@ -54,6 +57,28 @@
 #define DEBUG_TYPE "neverd-pipeline"
 
 namespace neverd {
+
+std::set<va_t> unloweredNativeSEHSelections(const PipelineResult &Result) {
+  std::set<va_t> Unlowered = Result.NativeSEHSelections;
+  if (!Result.Success || !Result.LlvmModule)
+    return Unlowered;
+  // A definition the native lowering took runs under the x86 SEH personality
+  // only that lowering gives it.
+  for (const llvm::Function &Function : *Result.LlvmModule) {
+    if (Function.isDeclaration() || !Function.hasPersonalityFn() ||
+        llvm::classifyEHPersonality(Function.getPersonalityFn()) !=
+            llvm::EHPersonality::MSVC_X86SEH)
+      continue;
+    auto Identity = rewrite_source::getOriginalVA(Function);
+    if (!Identity) {
+      llvm::consumeError(Identity.takeError());
+      continue;
+    }
+    if (*Identity)
+      Unlowered.erase(**Identity);
+  }
+  return Unlowered;
+}
 
 namespace {
 

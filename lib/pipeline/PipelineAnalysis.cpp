@@ -72,9 +72,11 @@ analysisRegistrationSelection(const BinaryImage &Image,
         Add(*Owner);
         // Only a machine-faithful source lift natively lowers a scope table;
         // display keeps its analysis view (frames, registers and traps would
-        // otherwise replace its structured C).
+        // otherwise replace its structured C), as does a lift whose native
+        // lowering did not take.
         size_t Work = 0;
-        if (Options.LiftMode && Owner->Registration && !Owner->Cxx &&
+        if (Options.LiftMode && !Options.AnalysisViewEntries.count(Entry) &&
+            Owner->Registration && !Owner->Cxx &&
             !Owner->Registration->Scopes.empty() &&
             coff_loader::getCheckedX86SEHScopeTableBytes(Image, *Owner, Work))
           Result.SelectedSEHScopes.insert(Entry);

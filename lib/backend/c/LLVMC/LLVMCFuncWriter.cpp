@@ -26,6 +26,7 @@
 #include "LLVMCStorage.h"
 #include "LLVMCVariableEdits.h"
 #include "LLVMCWriter.h"
+#include "X86/LLVMCRegistrationCallbacks.h"
 
 #include "neverd/Limits.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
@@ -10060,6 +10061,14 @@ dropUnreferencedFallthroughEHLabels(std::string Text,
 } // namespace
 
 void LLVMCWriter::writeFunction(llvm::Function &Fn) {
+  // A native registration frame whose callbacks C cannot state keeps its
+  // frame intrinsics. A unit that names what it leaves out says why.
+  if (LeavesOutRefusedDefinitions &&
+      Fn.hasFnAttribute(llvmc::RegistrationFrameRefusal))
+    throw std::runtime_error("x86 registration frame has no C form: " +
+                             Fn.getFnAttribute(llvmc::RegistrationFrameRefusal)
+                                 .getValueAsString()
+                                 .str());
   if (Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
     if (!EmitFunctionWrapper || Opts.TheArch != Arch::X64)
       throw std::invalid_argument(

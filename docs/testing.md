@@ -23365,6 +23365,31 @@ directory the suite also writes each function as IR and as printed C, and
 for every argument, and requires the two programs to write the same traces at
 `-O0` and `-O2` (Wine runs them on other hosts; `--compiler`, `--linker` and
 `--dlltool` name clang, lld-link and llvm-dlltool).
+`X86RegistrationFrameCTests.cpp` prints hand-written native PE32 registration
+frames as LLVM C. `X86RegistrationFrameC.NativeFramePrintsTriesAndCapturedCallbacks`
+prints a `__try`/`__finally` around a `__try`/`__except` whose filter stores the
+exception pointers in the parent's frame and whose termination handler counts in
+the parent's storage: it requires tries with no scope marker, frame address, local
+address or recovery left, the filter called in the `__except` with
+`GetExceptionInformation()` and the parent's frame object, the handler called with
+its flag on both paths, and both callbacks static helpers.
+`OtherFilterFrameReadRefusesTheWholeFrame` reads another word below the filter's
+runtime frame and requires the frame and both callbacks left out with that
+reason, and `BlockOfEitherLevelGetsOneCopyPerTry` requires a block the frame's
+level word puts in either of two scopes to print once under each try, with no
+not-lowered note. With the windows-eh corpus,
+`CorpusNativeFramePrintsItsTries` lifts xcpt4's `/Od` function at 0x405A80 as
+the machine-faithful attempt its selection asks for and requires its native
+frame to print whole, with `GetExceptionInformation()` and a `__finally`, and
+`CorpusUnloweredSelectionReadsItsAnalysisView` requires the `/O2 /GS` function
+at 0x405050, whose native lowering does not take, to be named by
+`unloweredNativeSEHSelections` and to print its tries in the analysis view.
+`SessionCAPITest.RestrictedLLVMCPrintsANativeRegistrationFrame` and
+`SessionCAPITest.RestrictedLLVMCReadsAnUnloweredSelectionsAnalysisView` print
+the same two functions through a session restricted to each and
+`neverd_decompile_all` with the LLVM route: the first whole, with its
+`__finally` and `GetExceptionInformation()`, the second in its analysis view,
+with its tries and no not-lowered note.
 `WindowsEHModesCorpus.ALabelGoesWithTheJumpThatAskedForIt` prints xcpt4's
 x86 /Od function at 0x405AE0, whose `__except` arm resumes where its try
 falls through: the text holds no `goto` and no label.

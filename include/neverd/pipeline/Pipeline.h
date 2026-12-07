@@ -191,6 +191,10 @@ struct PipelineOptions {
   /// CLI export on large PEs. Callers that later need a different subset must
   /// run a new pipeline.
   std::set<va_t> OnlyFunctionEntries;
+  /// Selected functions a machine-faithful lift keeps in their analysis
+  /// view, as printed C reads one whose native SEH scope lowering did not
+  /// take (unloweredNativeSEHSelections).
+  std::set<va_t> AnalysisViewEntries;
   /// A run restricted to OnlyFunctionEntries fails with the first of them
   /// MedIR refuses, as a view of that function should. A unit written of
   /// them as the whole program is written (neverd_decompile_functions)
@@ -445,6 +449,9 @@ struct PipelineResult {
   /// The entries omitted callees are read at beside the image's function
   /// symbols (PipelineOptions::KnownFunctionEntries).
   std::shared_ptr<const std::set<va_t>> KnownFunctionEntries;
+  /// The selected functions lifted as the machine-faithful attempt their
+  /// native SEH scope lowering asks for (analysisRegistrationSelection).
+  std::set<va_t> NativeSEHSelections;
   /// Bytes of the scalar float each prototyped import returns in the vector
   /// return register, keyed by the stub or slot a call names it by.
   SharedValue<std::map<va_t, uint16_t>> CallFloatReturns;
@@ -552,6 +559,12 @@ struct PipelineResult {
   std::string Error;
   bool Success = false;
 };
+
+/// The NativeSEHSelections of \p Result whose native SEH scope lowering did
+/// not take: all of them when the run failed. The machine-faithful attempt
+/// served that lowering alone, so printed C reads such a function in its
+/// analysis view (PipelineOptions::AnalysisViewEntries).
+std::set<va_t> unloweredNativeSEHSelections(const PipelineResult &Result);
 
 /// Why observable function optimization stopped.  Values are stable for the
 /// public result adapters built on this contract.
