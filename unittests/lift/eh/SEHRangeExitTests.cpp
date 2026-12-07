@@ -379,4 +379,63 @@ outer.end:
   EXPECT_NE(Function.find("not lowered"), std::string::npos) << Function;
 }
 
+// A closed __finally inside a closed __except prints in the lexical form,
+// whose __finally goes on unwinding where its last block ends. A cleanup
+// that branches ends the clause in two blocks: the one printed first jumps
+// to the clause's end. Before, it ran on into the next block, here the
+// store of 7.
+TEST(SEHRangeExit, ALexicalFinallyThatBranchesEndsOnceForEachWayOut) {
+  const std::string Function = printedFunction(R"ir(
+define void @branchy(i32 %a, ptr %p) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %outer unwind label %dispatch
+outer:
+  invoke void @llvm.seh.try.begin() to label %inner unwind label %pad
+inner:
+  invoke void @work(i32 1) to label %inner.end unwind label %pad
+inner.end:
+  invoke void @llvm.seh.try.end() to label %outer.end unwind label %pad
+outer.end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %dispatch
+done:
+  ret void
+handler:
+  call void @work(i32 9)
+  br label %done
+pad:
+  %cleanup = cleanuppad within none []
+  %skip = icmp eq i32 %a, 0
+  br i1 %skip, label %quit, label %store
+quit:
+  cleanupret from %cleanup unwind label %dispatch
+store:
+  store i32 7, ptr %p, align 4
+  cleanupret from %cleanup unwind label %dispatch
+dispatch:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "branchy");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Clause = braced(Function, "__finally {");
+  ASSERT_FALSE(Clause.empty()) << Function;
+  EXPECT_NE(Clause.find("= 7;"), llvm::StringRef::npos) << Function;
+  // A way out that does not jump is the clause's last statement: only a
+  // closing brace or the clause's end label follows it.
+  llvm::SmallVector<llvm::StringRef, 32> Lines;
+  Clause.split(Lines, '\n');
+  for (size_t I = 0; I + 1 < Lines.size(); ++I) {
+    if (!Lines[I].contains("/* __finally */") || Lines[I].contains("goto"))
+      continue;
+    const llvm::StringRef Next = Lines[I + 1].trim();
+    EXPECT_TRUE(Next.starts_with("}") ||
+                (Next.starts_with("seh_finally_end") && Next.ends_with(":;")))
+        << Function;
+  }
+}
+
 } // namespace

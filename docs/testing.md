@@ -23398,6 +23398,10 @@ label for a clause end nothing reaches; and
 `AFinallyThatJumpsIntoATryPrintsNoGotoIntoIt` requires a funclet that jumps
 back into its own try to print no `__try` and no goto into one. `PrintedTries.h`
 also reads a label that ends its block (`name:;`).
+`ALexicalFinallyThatBranchesEndsOnceForEachWayOut` prints a closed `__finally`
+inside a closed `__except`, whose cleanup returns in two blocks, and requires
+each cleanup return that does not jump to be followed only by a closing brace
+or the clause's end label.
 `SEHSharedTryLayoutTests.cpp` prints hand-written IR with fragmented SEH
 ranges as LLVM C and reads the text with `PrintedTries.h`, which tells which
 `__try` statements hold a line and whether any `goto` enters one:

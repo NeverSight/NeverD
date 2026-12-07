@@ -1456,7 +1456,10 @@ goto unless it goes on at the block printed next. A jump that would find no
 label, enter a try or leave the try of a `__finally` leaves the function out.
 C also runs a `__finally` when its try falls through,
 where the source already holds the normal copy, so a compact finally runs the
-cleanup under `if (AbnormalTermination())`. C counts a return or a jump out of
+cleanup under `if (AbnormalTermination())`. A cleanup that branches ends the clause in
+more than one block: a cleanup return before the clause's last printed block
+jumps to a label at the clause's end, where the `__finally` goes on unwinding,
+rather than run into the block printed after it. C counts a return or a jump out of
 the try as abnormal too: a closed finally range that can leave before its end
 marker takes the block form, and a lexical one that still could is refused.
 C forbids a jump into a `__try`, so a range that code outside enters other

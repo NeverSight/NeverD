@@ -9601,6 +9601,17 @@ void LLVMCWriter::writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent) {
 
 void LLVMCWriter::writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent) {
   llvm::BasicBlock *Dest = CR.getUnwindDest();
+  // A lexical `__finally` goes on unwinding where its last block ends; a way
+  // out of an earlier block jumps there rather than run into the next one.
+  if (InLexicalFinally && CR.getParent() != LexicalFinallyLast &&
+      (!Dest || (llvm::isa<llvm::CatchSwitchInst>(Dest->getTerminator()) &&
+                 !llvmcHandlerResumeTarget(Dest)))) {
+    if (LexicalFinallyEnd.empty())
+      LexicalFinallyEnd = freshVar("seh_finally_end");
+    emitIndent(Indent);
+    OS << "goto " << LexicalFinallyEnd << "; /* __finally */\n";
+    return;
+  }
   if (OmitCleanupRetTo.count(Dest))
     return;
   emitIndent(Indent);

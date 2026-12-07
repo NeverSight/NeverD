@@ -270,6 +270,9 @@ public:
   std::vector<EHWrapClause> collectWindowsEHWraps(const llvm::Function &Fn);
   void writeEHWrapOpen(const EHWrapClause &Clause, int Indent);
   void writeEHWrapClose(const EHWrapClause &Clause, int Indent);
+  /// Whether writeBasicBlock prints nothing for \p BB: a block folded or
+  /// inlined into another statement, or one only passing control on.
+  bool writesNoBlock(const llvm::BasicBlock &BB);
   void writeBasicBlock(const llvm::BasicBlock &BB, int Indent);
   /// Plan a complete bounded scalar CFG before rendering nested loops/ifs.
   /// Refusal leaves both the output and writer state unchanged.
@@ -1422,6 +1425,12 @@ public:
   std::map<const llvm::AllocaInst *, std::string> ForwardedFieldArgs;
   /// Cleanup-return targets printed after the wrap. The resume goto is omitted.
   std::set<const llvm::BasicBlock *> OmitCleanupRetTo;
+  /// While a lexical `__finally` clause prints: its last block, whose
+  /// cleanup return ends the clause, and the label at the clause's end that
+  /// an earlier way out jumps to, named when one does.
+  const llvm::BasicBlock *LexicalFinallyLast = nullptr;
+  bool InLexicalFinally = false;
+  std::string LexicalFinallyEnd;
   /// While a __try wraps every printed block, the flag a return out of it
   /// sets first, as its __finally reads it: C counts that return as an
   /// abnormal termination, as it does an exception.

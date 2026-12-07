@@ -1606,12 +1606,16 @@ void LLVMCWriter::writeBlockLabel(const llvm::BasicBlock &BB) {
     DeferredBlockLabels.try_emplace(&BB, OS.stream().tell());
 }
 
-void LLVMCWriter::writeBasicBlock(const llvm::BasicBlock &BB, int Indent) {
+bool LLVMCWriter::writesNoBlock(const llvm::BasicBlock &BB) {
   if (FoldedJoinArms.count(&BB) || InlinedFallthroughBlocks.count(&BB) ||
       ConditionChainBodies.count(&BB) || DuplicatedAssignBlocks.count(&BB))
-    return;
-  if (BB.getParent() && &BB != &BB.getParent()->getEntryBlock() &&
-      isPrintPassthrough(&BB) && !EHPrintedPassthroughHandlers.count(&BB))
+    return true;
+  return BB.getParent() && &BB != &BB.getParent()->getEntryBlock() &&
+         isPrintPassthrough(&BB) && !EHPrintedPassthroughHandlers.count(&BB);
+}
+
+void LLVMCWriter::writeBasicBlock(const llvm::BasicBlock &BB, int Indent) {
+  if (writesNoBlock(BB))
     return;
   const llvm::BasicBlock *LoopLatch = nullptr;
   const llvm::BasicBlock *LoopExit = nullptr;
@@ -1707,9 +1711,24 @@ void LLVMCWriter::writeEHWrapClose(const EHWrapClause &Clause, int Indent) {
     // An explicit return here would suppress unwinding and skip continuation.
     const bool AlreadyOmitted = OmitCleanupRetTo.count(nullptr);
     OmitCleanupRetTo.insert(nullptr);
-    ++Indent;
-    WriteBody();
-    --Indent;
+    {
+      llvm::SaveAndRestore<bool> Inside(InLexicalFinally, true);
+      const auto LastWritten =
+          llvm::find_if(llvm::reverse(Clause.Body),
+                        [&](const llvm::BasicBlock *BB) {
+                          return !writesNoBlock(*BB);
+                        });
+      llvm::SaveAndRestore<const llvm::BasicBlock *> Last(
+          LexicalFinallyLast, LastWritten == Clause.Body.rend()
+                                  ? nullptr
+                                  : *LastWritten);
+      llvm::SaveAndRestore<std::string> End(LexicalFinallyEnd, std::string());
+      ++Indent;
+      WriteBody();
+      --Indent;
+      if (!LexicalFinallyEnd.empty())
+        OS << LexicalFinallyEnd << ":;\n";
+    }
     if (!AlreadyOmitted)
       OmitCleanupRetTo.erase(nullptr);
     emitIndent(Indent + 1);
