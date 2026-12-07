@@ -310,7 +310,8 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     written without the Arm manuals, and a composite entry stands for every
     spelling in its alias list; see defect 9 in the maintenance notes. A name
     that scalar, Advanced SIMD and SVE or SME instructions share (`sqadd`,
-    `fcvtn`, `sxtw`) answers with the older entry. For 207 of those entries the
+    `fcvtn`, `sxtw`) answers with the older entry. For 205 of the 248 such
+    names (and for `cmpge` and `stnt1b`, which lacked a form) the entry's
     forms now list the SVE and SME shapes next to the older ones (including
     the gather and scatter addressing, the SME2 ZA and multi-vector forms and
     the tile slices), and the tips say how those forms differ: predicated and
