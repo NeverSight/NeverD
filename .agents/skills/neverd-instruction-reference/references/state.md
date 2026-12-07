@@ -208,9 +208,46 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
 
    A name that scalar, Advanced SIMD and SVE or SME instructions share
    (`sqadd`, `fcvtn`, `sxtw`, `uxtb`, `fmlal`, `sqrshrn`) answers with the older
-   entry, because an exact key wins, and that text may not mention the SVE or
-   SME form (the `fmlalb` entry describes only the FP8 form although SVE2 has a
-   half-precision one). No one has listed these names. See open work item 5.
+   entry, because an exact key wins, and the older text did not always mention
+   the SVE or SME form or contradicted it (the `fmlalb` entry described only the
+   FP8 form although SVE2 has a half-precision one). The 248 such names were
+   listed (decode the SVE and SME encoding space, bits 28:25 equal to 0010, or
+   bit 31 set with bits 28:25 equal to 0000, and subtract the 410 names only
+   SVE and SME print) and each older entry was read against the SVE or SME
+   form. 205 of the 248 names were extended, and so were `cmpge` and `stnt1b`,
+   which the reading showed to lack a form: 207 entries, none rewritten, with
+   615 `forms` (plain strings, so a new shape needs no translation; each one
+   was assembled with `llvm-mc`, which also settled the feature a form needs)
+   and 332 tips (51 distinct texts in 11 languages, appended to the entries
+   that need them). The other 43 names are 18 SVE-only
+   entries that already describe the SVE form (`cntb`, `index`, `mad`,
+   `uaddwb`, ...) and 25 aliases of entries that were extended. What the pass
+   fixed: 19 saturating entries (`sqadd`, `sqabs`, `sqshl`, `uqsub`, ...)
+   mentioned `FPSR.QC` without saying that SVE, SVE2 and SME2 never set it;
+   the SVE2 pairwise instructions (`addp`, `smaxp`, `faddp`, ...) interleave
+   their results instead of splitting them into low and high halves; `fmlalb`
+   and `fmlalt` have a half-precision form that needs no FP8; `fcmla`, `fcadd`
+   and `sqrdmlah` need no FEAT_FCMA or FEAT_RDM in their SVE form; and `adr`,
+   `rev`, `mov`, `ldr`, `str`, `cnt`, `rbit`, `sxt*`, `uxt*`, `sdiv`, `smulh`,
+   `fmov`, `bsl`, `tbl`, `ext`, the dot, matrix-multiply and AES/SM4
+   instructions and the predicate forms of `and`, `orr`, `ands` and `bics` had
+   text for the scalar or Advanced SIMD meaning only. The new forms include the
+   gather and scatter loads and stores (`ld1*`, `ldff1*`, `st1*`), the wide
+   integer compares, the vector `inc*` forms, the SME2 `whilelo`, `whilelt` and
+   `ptrue` counter forms, the SME tile-slice transfers and the SME2 ZA and
+   multi-vector forms of the arithmetic.
+   Same limits as the vocabulary batches: no Arm manual and no emulator
+   confirmed the semantics, the new entries and tips have no example, and the
+   text claims less where the author was unsure. It does not say which source
+   element lands in which result element of the narrowing and converting
+   groups (`fcvt`, `sqrshrn`, `fcvtn`), which ZA vector each source of `fmlal`
+   updates, or whether the three-operand ZA array forms of `add` and `sub`
+   overwrite or accumulate. The likeliest slips: the `fcvtl` family puts the
+   even-numbered results in the first vector and the odd-numbered ones in the
+   second (about 85% sure), `fscale` on a vector group needs FP8 (the LLVM MC
+   tests say so; the SVE form does not), what `ptrue pn8.b` sets and what
+   counter `whilelo ... vlx2` produces, and the wording of the gather and
+   scatter descriptions.
 
 ## How the vocabulary was swept
 
@@ -336,11 +373,11 @@ Ordered by what protects the data first, then what widens it.
    MVE, the PowerPC Book-E, QPX, SPE, paired-single and matrix-multiply-assist
    instructions and the other instructions the engine's Capstone modes do not
    print. RISC-V, MIPS, PowerPC and AArch64 are closed: all 1,508, 1,231, 1,633
-   and 1,527 names have an entry. List the AArch64 names that scalar, Advanced
-   SIMD and SVE or SME instructions share (decode the SVE and SME encoding
-   space, bits 28:25 equal to 0010, or bit 31 set with bits 28:25 equal to
-   0000, and subtract the 410 SVE and SME names), then read each older entry
-   for the SVE or SME form: some describe only one of them (`fmlalb`).
+   and 1,527 names have an entry. The AArch64 names that scalar, Advanced SIMD
+   and SVE or SME instructions share were read against their SVE or SME form
+   (see the notes on the vocabulary batches above); what is left there is to
+   confirm the SVE and SME texts, forms and tips against the Arm manuals or an
+   emulator that runs SVE2 and SME2, and to give them examples.
    Take the rest in order of how often real code uses them. A family with
    regular operand suffixes (PowerPC `xvadddp`) can either get a candidate rule in
    `InstructionHelp.cpp` so that one entry answers all spellings, or a

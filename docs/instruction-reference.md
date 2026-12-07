@@ -310,8 +310,16 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     written without the Arm manuals, and a composite entry stands for every
     spelling in its alias list; see defect 9 in the maintenance notes. A name
     that scalar, Advanced SIMD and SVE or SME instructions share (`sqadd`,
-    `fcvtn`, `sxtw`) answers with the older entry, whose text may not describe
-    the SVE or SME form.
+    `fcvtn`, `sxtw`) answers with the older entry. For 207 of those entries the
+    forms now list the SVE and SME shapes next to the older ones (including
+    the gather and scatter addressing, the SME2 ZA and multi-vector forms and
+    the tile slices), and the tips say how those forms differ: predicated and
+    merging, per 128-bit segment, and never setting `FPSR.QC`. That wording was
+    written without the Arm manuals, no emulator here runs it, and it does not
+    say which source lands in which result element of the packing forms
+    (`fcvt`, `sqrshrn` on a pair of vectors), which ZA vector `fmlal` updates
+    for each source, or whether the array-result forms of `add` and `sub` on
+    ZA overwrite or accumulate.
   - ARM (2 names): only the spellings for an undefined encoding. MVE, the
     Armv8.1-M vector extension, is not decoded by this Capstone build, so it
     is outside the figures and has no entry (`vctp`, `vpst`, `dlstp`, `letp`
