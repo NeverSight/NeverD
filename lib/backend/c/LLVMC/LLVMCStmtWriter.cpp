@@ -9407,8 +9407,38 @@ void LLVMCWriter::writeInvoke(llvm::InvokeInst &Invoke, const std::string &Name,
       WriteNormalCopy(From, To);
       emitIndent(Indent);
       OS << "goto " << blockLabel(It->second) << ";\n";
+    } else if (Invoke.getUnwindDest()->isLandingPad() &&
+               !joinPrintsNext(Invoke.getParent(), Invoke.getNormalDest())) {
+      // A landing pad prints as code no C path reaches and opens no C
+      // scope, so the call goes on as a branch does: by a goto, with the
+      // copies of each edge on the way.
+      writeGoto(Invoke.getParent(), Invoke.getNormalDest(), Indent, true);
+      llvm::SmallPtrSet<const llvm::BasicBlock *, 8> Seen;
+      for (const llvm::BasicBlock *To = Invoke.getNormalDest();
+           To && Seen.insert(To).second;
+           To = isPrintPassthrough(To) ? To->getTerminator()->getSuccessor(0)
+                                       : nullptr)
+        for (const llvm::Instruction &Inst : *To) {
+          const auto *Phi = llvm::dyn_cast<llvm::PHINode>(&Inst);
+          if (!Phi)
+            break;
+          KnownImmediates.erase(Phi);
+        }
     } else {
-      WriteNormalCopy(Invoke.getParent(), Invoke.getNormalDest());
+      // The walk prints no normal destination that only jumps, so the
+      // copies of the edges the call goes on through print here, before it
+      // falls through.
+      const llvm::BasicBlock *From = Invoke.getParent();
+      const llvm::BasicBlock *To = Invoke.getNormalDest();
+      WriteNormalCopy(From, To);
+      llvm::SmallPtrSet<const llvm::BasicBlock *, 8> Seen;
+      while (isPrintPassthrough(To) &&
+             !EHPrintedPassthroughHandlers.count(To) &&
+             Seen.insert(To).second) {
+        From = To;
+        To = To->getTerminator()->getSuccessor(0);
+        WriteNormalCopy(From, To);
+      }
     }
   }
 }

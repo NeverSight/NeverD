@@ -8327,6 +8327,111 @@ int main(void) {
     compileAndRun(Source, Level, {}, true);
 }
 
+// A landing pad prints as code no C path reaches, so a call's normal edge
+// is its only way on. Its destination here only jumps, past the handler
+// laid out next: before, the call ran on into the handler.
+TEST(LLVMCValues, ACallWithALandingPadGoesOnWhereItsNormalEdgeGoes) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+declare i64 @raise_when(i64)
+declare void @handled(i64)
+declare i32 @__gxx_personality_v0(...)
+define i64 @catch_value(i64 %a) personality ptr @__gxx_personality_v0 {
+entry:
+  %r = invoke i64 @raise_when(i64 %a) to label %cont unwind label %lpad
+cont:
+  br label %done
+handler:
+  call void @handled(i64 %a)
+  br label %done
+done:
+  %v = phi i64 [ %r, %cont ], [ -8, %handler ]
+  ret i64 %v
+lpad:
+  %lp = landingpad { ptr, i32 } catch ptr null
+  br label %handler
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  // The call's value reaches the join, and the call jumps there.
+  const size_t Call = Source.find("raise_when(a);");
+  const size_t Handler = Source.find("handled(a);");
+  ASSERT_NE(Call, std::string::npos) << Source;
+  ASSERT_NE(Handler, std::string::npos) << Source;
+  EXPECT_NE(Source.substr(Call, Handler - Call).find("goto L_done;"),
+            std::string::npos)
+      << Source;
+  Source += R"c(
+#include <stdlib.h>
+uint64_t raise_when(uint64_t value) { return value + 1; }
+void handled(uint64_t value) { (void)value; abort(); }
+int main(void) { return catch_value(4) == 5 ? 0 : 1; }
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
+// The same call whose destination only jumps to the block printed next: it
+// falls through, with the copy of the edge it passes on. Before, it left the
+// join's variable unset.
+TEST(LLVMCValues, ACallWithALandingPadCopiesThroughABlockThatOnlyJumps) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+declare i64 @raise_next(i64)
+declare void @handled(i64)
+declare i32 @__gxx_personality_v0(...)
+define i64 @catch_next(i64 %a) personality ptr @__gxx_personality_v0 {
+entry:
+  %got = invoke i64 @raise_next(i64 %a) to label %cont unwind label %lpad
+cont:
+  br label %done
+done:
+  %v = phi i64 [ %got, %cont ], [ -8, %handler ]
+  ret i64 %v
+handler:
+  call void @handled(i64 %a)
+  br label %done
+lpad:
+  %lp = landingpad { ptr, i32 } catch ptr null
+  br label %handler
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  const size_t Call = Source.find("raise_next(a);");
+  ASSERT_NE(Call, std::string::npos) << Source;
+  const size_t Return = Source.find("return", Call);
+  ASSERT_NE(Return, std::string::npos) << Source;
+  EXPECT_NE(Source.substr(Call, Return - Call).find(" = got"),
+            std::string::npos)
+      << Source;
+  Source += R"c(
+#include <stdlib.h>
+uint64_t raise_next(uint64_t value) { return value + 1; }
+void handled(uint64_t value) { (void)value; abort(); }
+int main(void) { return catch_next(4) == 5 ? 0 : 1; }
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
 TEST(LLVMCValues, AvailabilityPhiSwapsKeepUnknownIterationsGuarded) {
   using namespace llvm;
   LLVMContext Context;

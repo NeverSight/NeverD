@@ -856,6 +856,13 @@ The same callback oracle runs under both fresh scalar and selected LowIR undefin
 pointer cast from a widened copy of missing machine state: neither copy may
 print as a variable, the store must observe the missing state, and the
 program, compiled at O0 and O2, must trap there.
+`LLVMCValues.ACallWithALandingPadGoesOnWhereItsNormalEdgeGoes` requires a
+call that can unwind to a landing pad, whose normal destination only jumps past
+the handler laid out next, to jump to its join, and
+`ACallWithALandingPadCopiesThroughABlockThatOnlyJumps` requires one whose
+destination only jumps to the block printed next to copy its result into the
+join's variable; both programs, compiled at O0 and O2, must return the call's
+value without running the handler.
 
 `LLVMCValues.CursorLoopsKeepHeaderEffectsAndEntryLabels` compiles and executes
 cursor loops at O0/O2 with undefined-behavior checks. Conditional entry,

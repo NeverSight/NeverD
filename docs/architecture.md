@@ -9715,7 +9715,10 @@ the unwinder hands it: HighC prints a store of an unread call result as the
 call (`var_m30 = f()`, as x86 code spills a result right after the call), but
 never at a statement that a jump or the unwinder enters, after a call that
 never returns, or of the exception values, which no call returns
-(`collectUnusedCallStoreAlias`).
+(`collectUnusedCallStoreAlias`). LLVM C prints a landing pad as code no C path
+reaches, so a call that can unwind to one goes on as a branch does: by a goto
+unless its normal destination prints next, with the copies of each edge it
+passes, a destination that only jumps included.
 
 DWARF subprogram extents are collected, sorted and swept once before publication
 instead of comparing every pair during ingestion. Duplicate entries, overlaps
