@@ -913,10 +913,16 @@ bool X86Lifter::liftControl(LiftState &S, const cs_insn *Insn,
       // x64, `call dword ptr [disp32]` on i386.  Both are IAT/GOT loads.
       // A constant input lets import-name resolution see the slot rather
       // than the last value sitting in EAX (the call is not `call eax`).
-      uint64_t SlotAddr =
+      // A displacement alone is the slot's address: a 64-bit address takes
+      // it sign-extended, as the processor does (the kernel code model's
+      // `call [0xffffffff8xxxxxxx]`), and a 32-bit one, i386's or under an
+      // address-size prefix, takes its 32 bits.
+      const uint64_t SlotAddr =
           X86.operands[0].mem.base == X86_REG_RIP
               ? S.Addr + S.InsnSize +
                     static_cast<uint64_t>(X86.operands[0].mem.disp)
+          : S.AddressSize == 8
+              ? static_cast<uint64_t>(X86.operands[0].mem.disp)
               : static_cast<uint32_t>(X86.operands[0].mem.disp);
       S.emit(NdOp::INDIR_CALL, NdVar::reg(x86reg::RAX, PtrSize),
              {NdVar::cst(SlotAddr, PtrSize)});

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -117,6 +118,41 @@ TEST(X64MemoryCallTarget, ExplicitModeLoadsRipSlotWithoutChangingDefaultLift) {
   std::vector<LowOp> After;
   Dec.liftToLow(Insn, After);
   ExpectSlot(After);
+}
+
+// A slot named by a displacement alone: a 64-bit address takes it
+// sign-extended, as the processor does, and a 32-bit one, i386's or under an
+// address-size prefix, takes its 32 bits.
+TEST(X64MemoryCallTarget, AbsoluteSlotAddressExtendsAsTheProcessorDoes) {
+  const auto SlotOf = [](Arch A, const std::vector<uint8_t> &Bytes) {
+    std::optional<uint64_t> Slot;
+    Decoder Dec;
+    if (!Dec.init(A))
+      return Slot;
+    Dec.setStrict(true);
+    DecodedInsn Insn{};
+    if (Dec.decodeOneForLift(Bytes.data(), Bytes.size(), 0x4000, Insn) !=
+        static_cast<int>(Bytes.size()))
+      return Slot;
+    std::vector<LowOp> Ops;
+    Dec.liftToLow(Insn, Ops);
+    if (Ops.size() == 1 && Ops.front().Opcode == NdOp::INDIR_CALL &&
+        Ops.front().NumInputs == 1 && Ops.front().Inputs[0].isConst())
+      Slot = Ops.front().Inputs[0].Offset;
+    return Slot;
+  };
+  // call qword ptr [0xffffffff82000010], the kernel code model's form.
+  EXPECT_EQ(SlotOf(Arch::X64, {0xff, 0x14, 0x25, 0x10, 0x00, 0x00, 0x82}),
+            UINT64_C(0xffffffff82000010));
+  // call qword ptr [0x601018], a non-PIE executable's GOT slot.
+  EXPECT_EQ(SlotOf(Arch::X64, {0xff, 0x14, 0x25, 0x18, 0x10, 0x60, 0x00}),
+            UINT64_C(0x601018));
+  // addr32 call qword ptr [0x82000010]
+  EXPECT_EQ(SlotOf(Arch::X64, {0x67, 0xff, 0x14, 0x25, 0x10, 0x00, 0x00, 0x82}),
+            UINT64_C(0x82000010));
+  // call dword ptr [0x82000010] on i386
+  EXPECT_EQ(SlotOf(Arch::X86, {0xff, 0x15, 0x10, 0x00, 0x00, 0x82}),
+            UINT64_C(0x82000010));
 }
 
 TEST(X64MemoryCallTarget, RipDisplacementUsesInstructionEnd) {
