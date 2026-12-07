@@ -383,9 +383,38 @@ TEST(ItaniumHandlerBodies, APadAnotherTryAlsoDispatchesStaysInPlace) {
   EXPECT_NE(Source.find("L_401040"), std::string::npos) << Source;
 }
 
+/// \p Func with an instruction of its own, outside every call-site row,
+/// for each call that has none: the C view refuses a function with a call it
+/// cannot tell covered or not, and the pads these tests build make such calls.
+HighFunc located(HighFunc Func) {
+  va_t Next = kPad + 0x20;
+  std::function<void(const ExprPtr &)> Locate = [&](const ExprPtr &E) {
+    if (E->Kind == ExprKind::Call && !E->CallSiteAddr)
+      E->CallSiteAddr = Next++;
+    E->forEachChildExpr([&](const ExprPtr &Child) {
+      if (Child)
+        Locate(Child);
+    });
+  };
+  walkStmts(Func.Body, [&](HighStmt &S) {
+    forEachExpr(S, [&](ExprPtr &E) { Locate(E); });
+  });
+  return Func;
+}
+
+/// A call the instruction at \p Site makes.
+ExprPtr callAt(const std::string &Name, va_t Target, va_t Site,
+               bool Void = false) {
+  ExprPtr E = call(Name, Target, {}, Void);
+  E->CallSiteAddr = Site;
+  return E;
+}
+
 TEST(ItaniumHandlerBodies, PlainCKeepsThePadAndItsUnwinderValues) {
-  // C has no catch: the pad stays, labelled, and its copies of the values the
-  // unwinder hands it read them rather than an unknown.
+  // C has no catch: the pad stays, labelled, the call that may unwind into it
+  // calls through the support routine and jumps there when it does, and the
+  // pad's copies of the values the unwinder hands it read them rather than
+  // an unknown.
   std::vector<HighStmt> Pad;
   Pad.push_back(assign(6, exception()));
   Pad.push_back(statement(call("held_dtor", kDtor, {}, true)));
@@ -394,10 +423,11 @@ TEST(ItaniumHandlerBodies, PlainCKeepsThePadAndItsUnwinderValues) {
   // A cleanup-only call site has no region.
   Func.Body.erase(Func.Body.begin());
   Func.Body.insert(Func.Body.begin(),
-                   assign(1, call("risky", kRisky, {}), kCall));
-  const std::string Source = body(emit(Func, /*Structured=*/false));
-  EXPECT_NE(Source.find("L_401040: /* landing pad"), std::string::npos)
-      << Source;
+                   assign(1, callAt("risky", kRisky, kCall), kCall));
+  const std::string Source = body(emit(located(Func), /*Structured=*/false));
+  EXPECT_NE(Source.find("L_401040:"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("neverd_eh_invoke("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("goto L_401040;"), std::string::npos) << Source;
   EXPECT_NE(Source.find("held_dtor("), std::string::npos) << Source;
   EXPECT_NE(Source.find("_Unwind_Resume"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("unknown value"), std::string::npos) << Source;
@@ -407,14 +437,6 @@ constexpr va_t kOther = kEntry + 0x10;
 constexpr va_t kLater = kEntry + 0x20;
 constexpr va_t kRisky2 = 0x402200;
 constexpr va_t kRelease = 0x402300;
-
-/// A call the instruction at \p Site makes.
-ExprPtr callAt(const std::string &Name, va_t Target, va_t Site,
-               bool Void = false) {
-  ExprPtr E = call(Name, Target, {}, Void);
-  E->CallSiteAddr = Site;
-  return E;
-}
 
 /// Call sites [Site, Site + 5) landing on \p Pad with no action: a pad of 0
 /// is none, and kPad's sites only clean up.
@@ -490,9 +512,10 @@ TEST(ItaniumHandlerBodies, ACleanupOnlyPadBecomesACatchAllThatRethrows) {
   EXPECT_EQ(Source.find("_Unwind_Resume"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("L_401040"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("eh_exception"), std::string::npos) << Source;
-  // C has no try: the pad stays.
-  const std::string C = body(emit(Func, /*Structured=*/false));
-  EXPECT_NE(C.find("L_401040: /* landing pad"), std::string::npos) << C;
+  // C has no try: the pad stays, and the call jumps there when it unwinds.
+  const std::string C = body(emit(located(Func), /*Structured=*/false));
+  EXPECT_NE(C.find("L_401040:"), std::string::npos) << C;
+  EXPECT_NE(C.find("goto L_401040;"), std::string::npos) << C;
 }
 
 TEST(ItaniumHandlerBodies, ConditionalCleanupResumesTheSameException) {
@@ -794,6 +817,13 @@ TEST(ItaniumHandlerBodies, ACallOfNoInstructionKeepsTheCleanupPad) {
   EXPECT_NE(Source.find("L_401040: /* landing pad"), std::string::npos)
       << Source;
   EXPECT_NE(Source.find("_Unwind_Resume"), std::string::npos) << Source;
+  // The C view cannot say whether the pad receives that call's exception.
+  std::string C;
+  llvm::raw_string_ostream OS(C);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.StructuredExceptionSyntax = false;
+  EXPECT_THROW(HighCEmitter().emit({Func}, OS, Options), std::invalid_argument);
 }
 
 TEST(ItaniumHandlerBodies, ABranchWhoseArmsCallThroughThePadIsOneScope) {

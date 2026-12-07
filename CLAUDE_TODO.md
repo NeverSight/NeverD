@@ -906,6 +906,41 @@ typed call argument printed.
   query the distance to the function start and exhausts its candidate
   evidence.
 
+## 6a. Issue #2995: exception flow as executable C
+
+Done: both C views call each call that may unwind into a
+`__gxx_personality_v0` landing pad through `neverd_eh_invoke`
+(`resources/c-support`), and the pad reads what it delivers; the translated
+scalar fixture and the native boundary fixture run as the originals on x86-64
+Linux with libstdc++ (`NeverDItaniumSourceEHTests`). Open, in order:
+
+- **Qualify the other required C++ lanes.** macOS arm64 (libc++abi profile and
+  `neverd_eh_aarch64.S` are written but have run nowhere yet), Linux arm64,
+  and Windows x64 MSVC FH3/FH4, which needs a bridge of its own (a frame with
+  a language-specific handler that matches MSVC catchable types; catch
+  funclets run before the unwind).
+- **Calls a GCC `noexcept` table leaves out.** A call outside every call-site
+  row of a function with an LSDA terminates in the original; the IR keeps it a
+  plain call, so the C lets the exception pass. It needs an invoke to a
+  terminate pad.
+- **Refusals left.** Exception specifications, and catch types with internal
+  linkage (a descriptor name starting with `*`), leave the function out; such a
+  descriptor needs the image's own object. In HighC, `cxx_eh_probe_catch_ladder`
+  of the GCC aarch64 `-O2` probes is refused because its landing pad is the head
+  of the `while (1)` the second pad falls into, which prints no label; one call
+  in the wider set prints inside another statement.
+- **Single-function LLVM C outside EH.** The boundary fixture first used string
+  names: LLVM C then reached the strings through the original image storage
+  (`unk_0`), which a separately compiled program does not define, and assigned
+  their address to a debug-typed `const char *` member as an integer (a C
+  error). The fixture uses numbers now; both are open.
+- **Rust (`rust_eh_personality`, catch-all with selector 0) and Go
+  (`gopanic`/`deferreturn`)** keep their comment form; the issue requires both
+  routes on every supported OS. So does MinGW's SEH-based C++
+  (`__gxx_personality_seh0`, 15 pads in the GCC mingw32 `-O0` probe).
+- **Public entry points.** The CLI/SDK should report the support library a
+  unit needs, and a whole-program export should ship it.
+
 ## 7. Performance: where a whole-image decompile spends its time
 
 - `neverd decompile bash` on one thread, CPU-time sampler (2026-12-06):

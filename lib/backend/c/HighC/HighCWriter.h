@@ -433,6 +433,52 @@ public:
   /// Landing pads no clause names: their labels say the unwinder enters
   /// them, since nothing in the C jumps there.
   std::set<va_t> LandingPadLabels;
+  /// The C view of a function whose landing pads follow
+  /// __gxx_personality_v0 states their entry: each call that may unwind
+  /// into one calls through neverd_eh_invoke (HighCItaniumExceptions.cpp).
+  bool lowersItaniumExceptions(const HighFunc &Func) const;
+  /// Finds those calls, the statements whose values they are, and the pads
+  /// they enter; refuses the function when one cannot be stated.
+  void collectItaniumInvokes(const HighFunc &Func);
+  /// The pad descriptors, and the thunk and argument record of each call,
+  /// written before the function.
+  void writeItaniumSupport(const HighFunc &Func);
+  /// \p Stmt's call through neverd_eh_invoke, when it is one of them.
+  bool writeItaniumInvoke(const HighStmt &Stmt, int Indent);
+  /// The call \p S makes as its value, read through an integer view or not.
+  const HighExpr *itaniumStatementCall(const HighStmt &S) const;
+  struct ItaniumClause {
+    std::string Symbol;
+    int64_t Filter = 0;
+    bool operator==(const ItaniumClause &) const = default;
+  };
+  struct ItaniumPad {
+    std::string Name;
+    va_t Landing = 0;
+    bool Cleanup = false;
+    std::vector<ItaniumClause> Clauses;
+  };
+  struct ItaniumInvoke {
+    std::string Thunk;
+    std::string Pad;
+    va_t Landing = 0;
+    /// The operands the argument record carries, by index and field.
+    std::vector<std::pair<size_t, std::string>> Operands;
+    /// The type of the call's value its statement assigns, if it assigns it.
+    TypeRef Result;
+  };
+  std::map<const HighStmt *, ItaniumInvoke> ItaniumInvokes;
+  std::vector<ItaniumPad> ItaniumPads;
+  std::set<const HighStmt *> ItaniumInvokesPrinted;
+  /// The instructions of those calls, and the first of them rendered other
+  /// than by its thunk: a call that would hide how its pad is entered.
+  std::set<va_t> ItaniumCallSites;
+  std::optional<va_t> ItaniumCallOutsideBridge;
+  bool RenderingItaniumThunk = false;
+  /// The variables the pads read the exception and the selector from.
+  std::optional<MedVar> ItaniumException, ItaniumSelector;
+  /// What a thunk's call reads in place of its operands, by variable id.
+  std::map<int, std::string> SubstitutedVarNames;
   /// Catch continuations no try falls into: their labels say the runtime
   /// resumes there, since nothing in the C jumps there either.
   std::set<va_t> CatchContinuationLabels;

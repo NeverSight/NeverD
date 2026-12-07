@@ -692,6 +692,10 @@ void HighCWriter::forgetProvedFlagsWrittenIn(
 }
 
 void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
+  // A call that may unwind into a landing pad calls through the support
+  // routine, which says when the pad receives its exception.
+  if (!ItaniumInvokes.empty() && writeItaniumInvoke(Stmt, Indent))
+    return;
   if (const auto Field = BitFieldStatements.find(&Stmt);
       Field != BitFieldStatements.end()) {
     if (!Field->second.empty()) {
@@ -2660,7 +2664,8 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         return;
       OS << blockLabel(Addr) + ":";
       if (LandingPadLabels.count(Addr))
-        OS << " /* landing pad: the unwinder enters here */";
+        if (ItaniumInvokes.empty())
+          OS << " /* landing pad: the unwinder enters here */";
       if (CatchContinuationLabels.count(Addr))
         OS << " /* catch continuation: the runtime resumes here */";
       OS << "\n";
@@ -2837,7 +2842,8 @@ void HighCWriter::writeTryBodyUnisolated(const std::vector<HighStmt> &Stmts,
         EmittedLabels.insert(S.Addr).second) {
       OS << blockLabel(S.Addr) << ":";
       if (LandingPadLabels.count(S.Addr))
-        OS << " /* landing pad: the unwinder enters here */";
+        if (ItaniumInvokes.empty())
+          OS << " /* landing pad: the unwinder enters here */";
       if (CatchContinuationLabels.count(S.Addr))
         OS << " /* catch continuation: the runtime resumes here */";
       OS << "\n";

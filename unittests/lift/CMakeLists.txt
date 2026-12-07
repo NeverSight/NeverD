@@ -2441,6 +2441,21 @@ target_include_directories(NeverDSEHTerminationHandlerTests PRIVATE
 target_compile_definitions(NeverDSEHTerminationHandlerTests PRIVATE
   NEVERD_BINARY_CORPUS_ROOT="${NEVERD_BINARY_CORPUS_ROOT}")
 
+# C++ landing pads in translated C: the values a pad reads, LLVM C's calls
+# through the exception support routine, and the translated scalar fixture
+# run against the original.
+add_neverd_unittest(NeverDItaniumSourceEHTests
+  eh/ItaniumSourceEHTests.cpp
+
+  LINK_COMPONENTS Pipeline BackendC
+  LINK_LIBS LLVMAsmParser
+)
+target_compile_definitions(NeverDItaniumSourceEHTests PRIVATE
+  NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support")
+add_dependencies(NeverDItaniumSourceEHTests neverd)
+
 # Pins the format-neutral distinction between an explicitly returned semantic
 # value producer and an incidental call result left in the native return
 # register.  Keeping this focused avoids relinking the full lift suite.

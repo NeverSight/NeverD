@@ -4887,6 +4887,9 @@ void HighCWriter::collectValueForward(
       if (ReadsState || Assigns(UseStmt->Body) || Assigns(UseStmt->ElseBody))
         continue;
     }
+    // A call through the exception support routine stays its own statement.
+    if (ItaniumInvokes.count(C.Stmt))
+      continue;
     // A reinterpretation of one variable at its own width reads as that
     // variable; a narrowed or extended view keeps its conversion.
     const HighExpr *Fwd = C.Stmt->Val.get();
@@ -5039,7 +5042,8 @@ void HighCWriter::collectUnusedCallStoreAlias(const HighFunc &Func) {
         for (size_t I = 0; I < Body.size(); ++I) {
           const HighStmt &S = Body[I];
           if (!Analysis.OmittedCallResults.count(&S) || !S.Val ||
-              S.Val->Kind != ExprKind::Call || !S.Dst)
+              S.Val->Kind != ExprKind::Call || !S.Dst ||
+              ItaniumInvokes.count(&S))
             continue;
           // A multi-result intrinsic writes its auxiliary temporaries even
           // when the primary result is omitted. They cannot be replaced by
@@ -6348,6 +6352,7 @@ void HighCWriter::simulateCatchReaching(const HighFunc &Func) {
 
 void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   CurrentFunc = &Func;
+  collectItaniumInvokes(Func);
   FrameSlotOffsetsByName.reset();
   StatedLocalTypes.clear();
   SourceLocalClasses.clear();
@@ -6803,6 +6808,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     }
   }
 
+  writeItaniumSupport(Func);
   if (EmitFunctionWrapper && Func.Entry && !PortableInterface)
     OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
   // A definition whose identifier is not its symbol names the symbol as its
@@ -7506,6 +7512,22 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     writeStmts(Func.Body, 1);
     OS.redirect(Saved);
   }
+  // A call that may unwind into a landing pad and printed otherwise than
+  // through its thunk would hide how the pad is entered, and a jump to a pad
+  // the body prints no label for, as a loop's head, would go nowhere. A
+  // statement the body leaves out, as one after a call that never returns,
+  // runs nowhere.
+  if (ItaniumCallOutsideBridge)
+    throw std::invalid_argument(
+        "C++ exception flow has no C form: the call at 0x" +
+        llvm::utohexstr(*ItaniumCallOutsideBridge) +
+        " that may unwind into a landing pad prints outside its statement");
+  for (const HighStmt *Printed : ItaniumInvokesPrinted)
+    if (const va_t Landing = ItaniumInvokes.at(Printed).Landing;
+        !EmittedLabels.count(Landing))
+      throw std::invalid_argument(
+          "C++ exception flow has no C form: the landing pad at 0x" +
+          llvm::utohexstr(Landing) + " prints no label");
   std::unordered_set<std::string_view> BodyIdents;
   if (!DeferredDecls.empty() || !MemoryTemporaries.empty() ||
       !FrameBaseDeclaration.empty()) {

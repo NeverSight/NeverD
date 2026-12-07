@@ -1,0 +1,505 @@
+//===- HighCItaniumExceptions.cpp - Landing pads in the C view -----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// A C++ landing pad is ordinary code of its function that only the unwinder
+/// enters, with the exception object and a selector the personality routine
+/// chose. The C view states how it is entered: each call that may unwind into
+/// a landing pad calls through neverd_eh_invoke
+/// (resources/c-support/neverd_eh.h), whose frame takes the exception for that
+/// pad as __gxx_personality_v0 would, and a nonzero return jumps to the pad
+/// with what it receives. A thunk written before the function makes the
+/// original call, as the function would print it, from the operands its
+/// argument record carries. LLVM C does the same on its source clone
+/// (lowerItaniumExceptions).
+//===----------------------------------------------------------------------===//
+
+#include "HighCWriter.h"
+
+#include "neverd/backend/c/pass/HighC/HighCPasses.h"
+#include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/loader/SymbolDecoration.h"
+
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/SaveAndRestore.h"
+
+#include <functional>
+#include <stdexcept>
+
+namespace neverd {
+namespace {
+
+/// The values neverd_eh.h gives them.
+constexpr int GxxPersonalityV0 = 1; // NEVERD_EH_GXX_PERSONALITY_V0
+constexpr int CatchClause = 1;      // NEVERD_EH_CATCH
+
+/// The id of the first variable a thunk reads in place of an operand; the
+/// ids below it name the others (SubstitutedVarNames).
+constexpr int FirstSubstitutedVarId = -1000;
+
+[[noreturn]] void refuse(const std::string &Why) {
+  throw std::invalid_argument("C++ exception flow has no C form: " + Why);
+}
+
+/// Whether \p E reads a value of the function: a variable, an entry
+/// register or the entry stack. One that does not, as a constant or a
+/// string's or a global's address, means the same in the thunk.
+bool readsFunctionState(const HighExpr &E) {
+  if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi ||
+      E.Kind == ExprKind::EntryRegister || E.Kind == ExprKind::IncomingStack)
+    return true;
+  bool Reads = false;
+  E.forEachChildExpr([&](const ExprPtr &Child) {
+    Reads = Reads || (Child && readsFunctionState(*Child));
+  });
+  return Reads;
+}
+
+/// The value \p S computes as a whole statement, or null: that of an
+/// expression statement, of an assignment or of a return, or a call
+/// statement's call.
+const ExprPtr *statementValue(const HighStmt &S) {
+  const ExprPtr *Value = nullptr;
+  if (S.Kind == StmtKind::ExprStmt || S.Kind == StmtKind::Assign)
+    Value = &S.Val;
+  else if (S.Kind == StmtKind::Call)
+    Value = &S.CallExpr;
+  else if (S.Kind == StmtKind::Return)
+    Value = &S.RetVal;
+  return Value && *Value ? Value : nullptr;
+}
+
+/// \p E with the node \p Call replaced by \p Copy: the nodes on the way
+/// are copied, the others shared.
+ExprPtr replacing(const HighExpr &E, const HighExpr *Call, ExprPtr Copy) {
+  if (&E == Call)
+    return Copy;
+  auto Node = std::make_shared<HighExpr>(E);
+  auto Replace = [&](ExprPtr &Operand) {
+    if (!Operand)
+      return;
+    bool Holds = false;
+    std::function<void(const HighExpr &)> Find = [&](const HighExpr &X) {
+      Holds |= &X == Call;
+      X.forEachChildExpr([&](const ExprPtr &Child) {
+        if (Child && !Holds)
+          Find(*Child);
+      });
+    };
+    Find(*Operand);
+    if (Holds)
+      Operand = replacing(*Operand, Call, Copy);
+  };
+  for (ExprPtr &Operand : Node->Operands)
+    Replace(Operand);
+  Replace(Node->IndirectTarget);
+  return Node;
+}
+
+/// The C support interface, as resources/c-support/neverd_eh.h declares it,
+/// under that header's guard.
+constexpr const char *SupportInterface = R"c(#ifndef NEVERD_EH_H
+#define NEVERD_EH_H
+#include <stdint.h>
+typedef struct neverd_eh_clause {
+    intptr_t kind;
+    const void *type;
+    intptr_t selector;
+} neverd_eh_clause;
+typedef struct neverd_eh_pad {
+    intptr_t personality;
+    const neverd_eh_clause *clauses;
+    intptr_t count;
+    intptr_t cleanup;
+} neverd_eh_pad;
+uint32_t neverd_eh_invoke(void (*thunk)(void *), void *context,
+                          const neverd_eh_pad *pad, void **exception,
+                          intptr_t *selector);
+#endif
+)c";
+
+} // namespace
+
+const HighExpr *HighCWriter::itaniumStatementCall(const HighStmt &S) const {
+  const ExprPtr *Value = statementValue(S);
+  if (!Value)
+    return nullptr;
+  if ((*Value)->Kind == ExprKind::Call)
+    return Value->get();
+  // A call read through an integer view, `(uint32_t)f()`.
+  const HighExpr *Viewed = peelIntegerViewOps(Value->get());
+  return Viewed && Viewed->Kind == ExprKind::Call ? Viewed : nullptr;
+}
+
+bool HighCWriter::lowersItaniumExceptions(const HighFunc &Func) const {
+  return !Opts.StructuredExceptionSyntax && EmitFunctionWrapper &&
+         Func.ExceptionMetadata && Func.ExceptionMetadata->Itanium &&
+         Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
+         Func.ExceptionMetadata->Personality ==
+             ExceptionPersonality::GxxPersonalityV0;
+}
+
+void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
+  ItaniumInvokes.clear();
+  ItaniumPads.clear();
+  ItaniumInvokesPrinted.clear();
+  ItaniumCallSites.clear();
+  ItaniumCallOutsideBridge.reset();
+  ItaniumException.reset();
+  ItaniumSelector.reset();
+  if (!lowersItaniumExceptions(Func))
+    return;
+  const ExceptionFunction &EH = *Func.ExceptionMetadata;
+  const ItaniumEHInfo &Itanium = *EH.Itanium;
+  if (Itanium.ParseStatus != ExceptionParseStatus::Complete)
+    refuse("its call-site table is incomplete");
+  std::map<uint64_t, const ItaniumAction *> Actions;
+  for (const ItaniumAction &Action : Itanium.Actions)
+    Actions.emplace(Action.TableOffset, &Action);
+  std::map<uint64_t, const ItaniumTypeEntry *> Types;
+  for (const ItaniumTypeEntry &Type : Itanium.TypeTable)
+    Types.emplace(Type.Index, &Type);
+
+  // The site that protects a call: the one row of the table that holds it.
+  auto SiteOf = [&](va_t Address) -> const ItaniumCallSite * {
+    const ItaniumCallSite *Found = nullptr;
+    for (const ItaniumCallSite &Site : Itanium.CallSites)
+      if (Site.GuardedRange.contains(Address)) {
+        if (Found)
+          refuse("two call-site rows hold the call at 0x" +
+                 llvm::utohexstr(Address));
+        Found = &Site;
+      }
+    return Found && Found->LandingPadVA ? Found : nullptr;
+  };
+  // The pad a site enters: its clauses, as the action chain orders them.
+  auto PadOf = [&](const ItaniumCallSite &Site) -> std::string {
+    ItaniumPad Pad;
+    Pad.Landing = Site.LandingPadVA;
+    if (!EH.ownsCode(Site.LandingPadVA))
+      refuse("the landing pad at 0x" + llvm::utohexstr(Site.LandingPadVA) +
+             " is not code of the function");
+    Pad.Cleanup = !Site.FirstActionOffset;
+    std::set<uint64_t> Seen;
+    for (std::optional<uint64_t> Offset = Site.FirstActionOffset; Offset;) {
+      auto It = Actions.find(*Offset);
+      if (It == Actions.end() || !Seen.insert(*Offset).second)
+        refuse("a malformed action chain");
+      const ItaniumAction &Action = *It->second;
+      if (Action.isExceptionSpecification())
+        refuse("a landing pad has an exception specification");
+      if (Action.isCleanup()) {
+        Pad.Cleanup = true;
+      } else {
+        auto Type = Types.find(static_cast<uint64_t>(Action.TypeFilter));
+        if (Type == Types.end())
+          refuse("a catch names no type entry");
+        // A descriptor named by its type's name, `15CxxEhProbeError`, is
+        // the `_ZTI` object of that type, as the image spells its symbols.
+        // One of a type with internal linkage, whose name starts with `*`,
+        // has no symbol another object can name.
+        llvm::StringRef Name(Type->second->TypeName);
+        std::string Symbol;
+        if (Name.starts_with("_ZTI") || Name.starts_with("__ZTI"))
+          Symbol = Name.str();
+        else if (!Name.empty() && !Name.starts_with("*"))
+          Symbol =
+              symbolOfCName(("_ZTI" + Name).str(), Opts.Format, Opts.TheArch);
+        if (!Type->second->IsCatchAll && Symbol.empty())
+          refuse("a catch type has no symbol for its descriptor");
+        Pad.Clauses.push_back(
+            {Type->second->IsCatchAll ? std::string() : Symbol,
+             Action.TypeFilter});
+      }
+      Offset = Action.NextActionOffset;
+    }
+    for (const ItaniumPad &Known : ItaniumPads)
+      if (Known.Landing == Pad.Landing && Known.Cleanup == Pad.Cleanup &&
+          Known.Clauses == Pad.Clauses)
+        return Known.Name;
+    Pad.Name = functionIdentifier(Func) + "_eh_pad_" +
+               llvm::utohexstr(Pad.Landing) +
+               (llvm::any_of(ItaniumPads,
+                             [&](const ItaniumPad &Known) {
+                               return Known.Landing == Pad.Landing;
+                             })
+                    ? "_" + std::to_string(ItaniumPads.size())
+                    : "");
+    ItaniumPads.push_back(Pad);
+    return Pad.Name;
+  };
+
+  // Every call a landing pad may receive the exception of is the value of
+  // its own statement, which writeItaniumInvoke prints. The pads read the
+  // exception and the selector by these variables.
+  std::function<void(const HighExpr &, const HighExpr *)> CheckNested =
+      [&](const HighExpr &E, const HighExpr *Statement) {
+        if (E.Kind == ExprKind::Var && E.Var.Kind == MedVar::EHException &&
+            !ItaniumException)
+          ItaniumException = E.Var;
+        if (E.Kind == ExprKind::Var && E.Var.Kind == MedVar::EHSelector &&
+            !ItaniumSelector)
+          ItaniumSelector = E.Var;
+        if (&E != Statement && E.Kind == ExprKind::Call && E.CallSiteAddr &&
+            SiteOf(E.CallSiteAddr))
+          refuse("the call at 0x" + llvm::utohexstr(E.CallSiteAddr) +
+                 " is part of an expression");
+        E.forEachChildExpr([&](const ExprPtr &Child) {
+          if (Child)
+            CheckNested(*Child, Statement);
+        });
+      };
+  // A call no instruction makes cannot be told covered or not.
+  const bool Protects =
+      llvm::any_of(Itanium.CallSites, [](const ItaniumCallSite &Site) {
+        return Site.LandingPadVA != 0;
+      });
+  std::function<void(const HighExpr &)> CheckLocated = [&](const HighExpr &E) {
+    if (E.Kind == ExprKind::Call && !E.CallSiteAddr &&
+        E.IntrinsicId == Intrinsic::None)
+      refuse("a call no instruction makes cannot be told covered by the "
+             "call-site table or not");
+    E.forEachChildExpr([&](const ExprPtr &Child) {
+      if (Child)
+        CheckLocated(*Child);
+    });
+  };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (Protects)
+      forEachExpr(S, [&](const ExprPtr &E) { CheckLocated(*E); });
+    const HighExpr *Call = itaniumStatementCall(S);
+    if (Call && !Call->CallSiteAddr)
+      Call = nullptr;
+    forEachExpr(S, [&](const ExprPtr &E) { CheckNested(*E, Call); });
+    if (!Call)
+      return;
+    const ItaniumCallSite *Site = SiteOf(Call->CallSiteAddr);
+    if (!Site)
+      return;
+    if (Call->IntrinsicId != Intrinsic::None)
+      refuse("the call at 0x" + llvm::utohexstr(Call->CallSiteAddr) +
+             " is an intrinsic");
+    ItaniumInvoke Invoke;
+    Invoke.Pad = PadOf(*Site);
+    Invoke.Landing = Site->LandingPadVA;
+    ItaniumInvokes.emplace(&S, std::move(Invoke));
+    ItaniumCallSites.insert(Call->CallSiteAddr);
+  });
+}
+
+void HighCWriter::writeItaniumSupport(const HighFunc &Func) {
+  if (ItaniumInvokes.empty())
+    return;
+  OS << SupportInterface;
+  // Each catch type's descriptor, by an identifier of its own.
+  std::map<std::string, std::string> TypeIdentifiers;
+  for (const ItaniumPad &Pad : ItaniumPads)
+    for (const ItaniumClause &Clause : Pad.Clauses)
+      if (!Clause.Symbol.empty() && !TypeIdentifiers.count(Clause.Symbol)) {
+        const llvm::StringRef CName =
+            cNameOfSymbol(Clause.Symbol, Opts.Format, Opts.TheArch);
+        std::string Identifier = "neverd_eh_type_";
+        for (char C : CName)
+          Identifier += std::isalnum(static_cast<unsigned char>(C)) ? C : '_';
+        OS << "extern const unsigned char " << Identifier << "[] __asm__(\"";
+        OS.write_escaped(symbolOfCName(CName, Opts.Format, Opts.TheArch));
+        OS << "\");\n";
+        TypeIdentifiers.emplace(Clause.Symbol, std::move(Identifier));
+      }
+  for (const ItaniumPad &Pad : ItaniumPads) {
+    if (!Pad.Clauses.empty()) {
+      OS << "static const neverd_eh_clause " << Pad.Name << "_clauses[] = {";
+      for (size_t I = 0; I < Pad.Clauses.size(); ++I)
+        OS << (I ? ", " : "") << "{" << CatchClause << ", "
+           << (Pad.Clauses[I].Symbol.empty()
+                   ? std::string("0")
+                   : TypeIdentifiers.at(Pad.Clauses[I].Symbol))
+           << ", " << Pad.Clauses[I].Filter << "}";
+      OS << "};\n";
+    }
+    OS << "static const neverd_eh_pad " << Pad.Name << " = {"
+       << GxxPersonalityV0 << ", "
+       << (Pad.Clauses.empty() ? std::string("0") : Pad.Name + "_clauses")
+       << ", " << Pad.Clauses.size() << ", " << (Pad.Cleanup ? 1 : 0) << "};\n";
+  }
+
+  // One thunk for each call, in the order the body holds them.
+  std::vector<std::pair<const HighStmt *, ItaniumInvoke *>> Ordered;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (auto It = ItaniumInvokes.find(&S); It != ItaniumInvokes.end())
+      Ordered.push_back({&S, &It->second});
+  });
+  const std::string Owner = functionIdentifier(Func);
+  llvm::SaveAndRestore<bool> Thunks(RenderingItaniumThunk, true);
+  for (size_t Index = 0; Index < Ordered.size(); ++Index) {
+    const HighStmt &S = *Ordered[Index].first;
+    ItaniumInvoke &Invoke = *Ordered[Index].second;
+    Invoke.Thunk = Owner + "_eh_call_" + std::to_string(Index + 1);
+    // The call, reading each operand that reads the function's state from
+    // the record.
+    const HighExpr &Value = **statementValue(S);
+    const HighExpr &Made = *itaniumStatementCall(S);
+    auto Call = std::make_shared<HighExpr>(Made);
+    std::string Fields;
+    SubstitutedVarNames.clear();
+    llvm::scope_exit ForgetNames([this] { SubstitutedVarNames.clear(); });
+    // The operands, then an indirect call's target, at index
+    // Operands.size().
+    for (size_t I = 0; I <= Call->Operands.size(); ++I) {
+      const ExprPtr &Operand =
+          I < Made.Operands.size() ? Made.Operands[I] : Made.IndirectTarget;
+      if (!Operand || !readsFunctionState(*Operand))
+        continue;
+      const TypeRef Type =
+          Operand->Type ? Operand->Type
+                        : NdType::makeInt(pointerBytes(Opts.TheArch), false);
+      const std::string Field =
+          I < Made.Operands.size() ? "a" + std::to_string(I) : "target";
+      Fields += "    " + typeToC(Type) + " " + Field + ";\n";
+      Invoke.Operands.push_back({I, Field});
+      MedVar Substitute;
+      Substitute.Kind = MedVar::Temp;
+      Substitute.Id = FirstSubstitutedVarId - static_cast<int>(I);
+      Substitute.Size = Type->Size;
+      SubstitutedVarNames[Substitute.Id] = "call->" + Field;
+      (I < Call->Operands.size() ? Call->Operands[I] : Call->IndirectTarget) =
+          HighExpr::makeVar(Substitute, Type);
+    }
+    // The value the statement assigns, as the assignment printer takes it:
+    // none of a call that returns nothing or never returns, also through an
+    // integer view, or whose result the analysis left out.
+    const HighExpr *Viewed = peelIntegerViewOps(&Made);
+    if (!Viewed || Viewed->Kind != ExprKind::Call)
+      Viewed = &Made;
+    const bool Valued = !isNoreturnCallExpr(Made) &&
+                        !isNoreturnCallExpr(*Viewed) && !knownVoidCall(Made) &&
+                        !knownVoidCall(*Viewed) && !isVoidSelfCall(Made);
+    const bool Assigns = Valued && ((S.Kind == StmtKind::Assign && S.Dst &&
+                                     !Analysis.OmittedCallResults.count(&S)) ||
+                                    S.Kind == StmtKind::Return);
+    TypeRef Result;
+    if (Assigns) {
+      Result = Value.Type ? Value.Type : S.Dst ? S.Dst->Type : nullptr;
+      if (!Result)
+        refuse("the call at 0x" + llvm::utohexstr(Made.CallSiteAddr) +
+               " has no result type");
+      Fields += "    " + typeToC(Result) + " result;\n";
+    }
+    Invoke.Result = Result;
+    if (Fields.empty())
+      Fields = "    char unused;\n";
+    OS << "struct " << Invoke.Thunk << " {\n" << Fields << "};\n";
+    OS << "static void " << Invoke.Thunk << "(void *context)\n{\n";
+    OS << "    struct " << Invoke.Thunk << " *call = context;\n";
+    OS << "    (void)call;\n";
+    OS << "    ";
+    if (Assigns)
+      OS << "call->result = " << exprStr(*replacing(Value, &Made, Call))
+         << ";\n";
+    else
+      OS << callStatementText(*Call) << "\n";
+    OS << "}\n";
+  }
+}
+
+bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
+  auto It = ItaniumInvokes.find(&Stmt);
+  if (It == ItaniumInvokes.end())
+    return false;
+  const ItaniumInvoke &Invoke = It->second;
+  const HighExpr &Made = *itaniumStatementCall(Stmt);
+  if (!ItaniumInvokesPrinted.insert(&Stmt).second)
+    refuse("the call at 0x" + llvm::utohexstr(Made.CallSiteAddr) +
+           " prints twice");
+  emitIndent(Indent);
+  OS << "{\n";
+  emitIndent(Indent + 1);
+  OS << "struct " << Invoke.Thunk << " neverd_eh_call = {";
+  for (size_t I = 0; I < Invoke.Operands.size(); ++I) {
+    const size_t Index = Invoke.Operands[I].first;
+    OS << (I ? ", " : "") << "." << Invoke.Operands[I].second << " = "
+       << exprStr(Index < Made.Operands.size() ? *Made.Operands[Index]
+                                               : *Made.IndirectTarget);
+  }
+  OS << "};\n";
+  emitIndent(Indent + 1);
+  OS << "void *neverd_eh_exception;\n";
+  emitIndent(Indent + 1);
+  OS << "intptr_t neverd_eh_selector;\n";
+  emitIndent(Indent + 1);
+  OS << "if (neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
+     << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)) {\n";
+  if (ItaniumException) {
+    emitIndent(Indent + 2);
+    OS << varName(*ItaniumException) << " = (intptr_t)neverd_eh_exception;\n";
+  }
+  if (ItaniumSelector) {
+    emitIndent(Indent + 2);
+    OS << varName(*ItaniumSelector) << " = neverd_eh_selector;\n";
+  }
+  emitIndent(Indent + 2);
+  OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
+  emitIndent(Indent + 1);
+  OS << "}\n";
+  // A call that returns nothing still leaves its destination unknown, as
+  // the assignment printer says.
+  const HighExpr *Viewed = peelIntegerViewOps(&Made);
+  if (!Viewed || Viewed->Kind != ExprKind::Call)
+    Viewed = &Made;
+  if (!Invoke.Result && Stmt.Kind == StmtKind::Assign && Stmt.Dst &&
+      (knownVoidCall(Made) || knownVoidCall(*Viewed)) &&
+      !isNoreturnCallExpr(*Viewed) &&
+      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi)) {
+    const std::string Dest = varName(Stmt.Dst->Var);
+    const std::string Printed = printedForwardedVar(Dest, 0);
+    if (!UnknownOnlyNames.count(Dest) &&
+        !Analysis.OmittedCallResults.count(&Stmt) &&
+        (isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
+         DeclaredCNames.count(Printed))) {
+      emitIndent(Indent + 1);
+      OS << Printed << " = " << unknownValueText(*Stmt.Dst, "value") << ";\n";
+    }
+  }
+  // A destination nothing declares is not assigned: the call alone prints.
+  bool Copies = Invoke.Result != nullptr && Stmt.Kind == StmtKind::Assign;
+  if (Copies && Stmt.Dst &&
+      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi)) {
+    const std::string Dest = varName(Stmt.Dst->Var);
+    Copies = isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
+             DeclaredCNames.count(printedForwardedVar(Dest, 0));
+  }
+  if (Stmt.Kind == StmtKind::Return) {
+    // The return, of the call's value when the call has one.
+    HighStmt Copy = Stmt;
+    Copy.RetVal = nullptr;
+    llvm::scope_exit ForgetNames([this] { SubstitutedVarNames.clear(); });
+    if (Invoke.Result) {
+      MedVar Returned;
+      Returned.Kind = MedVar::Temp;
+      Returned.Id = FirstSubstitutedVarId + 1;
+      Returned.Size = Invoke.Result->Size;
+      SubstitutedVarNames[Returned.Id] = "neverd_eh_call.result";
+      Copy.RetVal = HighExpr::makeVar(Returned, Invoke.Result);
+    }
+    writeStmt(Copy, Indent + 1);
+  } else if (Copies) {
+    // The result, assigned as the statement would assign the call's value.
+    MedVar Returned;
+    Returned.Kind = MedVar::Temp;
+    Returned.Id = FirstSubstitutedVarId + 1;
+    Returned.Size = Invoke.Result->Size;
+    SubstitutedVarNames[Returned.Id] = "neverd_eh_call.result";
+    llvm::scope_exit ForgetNames([this] { SubstitutedVarNames.clear(); });
+    HighStmt Copy = Stmt;
+    Copy.Val = HighExpr::makeVar(Returned, Invoke.Result);
+    writeStmt(Copy, Indent + 1);
+  }
+  emitIndent(Indent);
+  OS << "}\n";
+  return true;
+}
+
+} // namespace neverd

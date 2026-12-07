@@ -18,6 +18,7 @@ add_neverd_component_library(NeverDBackendC
   HighC/HighCExprBinOp.cpp
   HighC/HighCExprWriter.cpp
   HighC/HighCIntegerConditions.cpp
+  HighC/HighCItaniumExceptions.cpp
   HighC/X86/HighCNativeMemory.cpp
   HighC/X86/HighCX87Context.cpp
   HighC/X86/HighCAnalysisDispatch.cpp
@@ -60,6 +61,7 @@ add_neverd_component_library(NeverDBackendC
   pass/LLVMC/LLVMCCommonBranches.cpp
   pass/LLVMC/LLVMCLoopPhases.cpp
   pass/LLVMC/LLVMCPadValueSlots.cpp
+  pass/LLVMC/LLVMCItaniumExceptions.cpp
   pass/LLVMC/LLVMCScalarLoopRecovery.cpp
   pass/LLVMC/LLVMCDeadStoreAnalysis.cpp
   pass/LLVMC/LLVMCHiLoCollapse.cpp

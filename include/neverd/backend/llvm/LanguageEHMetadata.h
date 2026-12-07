@@ -24,6 +24,18 @@ namespace neverd::language_eh_md {
 /// Attached to a function whose Itanium LSDA became `invoke`/`landingpad`.
 inline constexpr llvm::StringLiteral ItaniumAttachment("neverd.itanium.eh");
 
+/// Attached beside ItaniumAttachment: the entries of the LSDA's type table
+/// that the landing pads' catch clauses name. Each operand is
+/// `!{ptr <clause>, i64 <filter>, !"<symbol>"}`: the constant a `landingpad`
+/// catch clause names (null for a catch of any exception), the positive
+/// filter the action records give that entry, which the personality delivers
+/// as the selector of a landing it takes, and the symbol of the type
+/// descriptor the entry stands for ("" for a catch of any exception or a
+/// descriptor with no symbol). A C projection, which runs no personality of
+/// its own, needs both to state each pad's clauses.
+inline constexpr llvm::StringLiteral
+    ItaniumTypesAttachment("neverd.itanium.types");
+
 /// Transient marker used only while an emitted source CALL is matched back to
 /// its native address.  Module emission removes it after every function body
 /// and module-level EH finalizer have finished, before returning the module.

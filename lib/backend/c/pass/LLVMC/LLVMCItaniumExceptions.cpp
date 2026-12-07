@@ -1,0 +1,476 @@
+//===- LLVMCItaniumExceptions.cpp - Landing pads as C calls --------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// C has no invoke and no landing pad. The personality routine of a C++
+/// function decides, for the call that raised, whether the landing pad that
+/// call names takes the exception, and with which selector; the unwinder then
+/// enters the pad with the exception object. Translated C makes such a call
+/// through neverd_eh_invoke (resources/c-support/neverd_eh.h), whose frame
+/// answers for that pad with __gxx_personality_v0's rules and returns nonzero
+/// with what the pad receives when it takes the exception. This rewrites the
+/// private source clone to do so, so that each transition is a call, a load or
+/// a branch the C printer already prints.
+//===----------------------------------------------------------------------===//
+
+#include "LLVMCItaniumExceptions.h"
+
+#include "neverd/backend/llvm/LLVMSourceBody.h"
+#include "neverd/backend/llvm/LanguageEHMetadata.h"
+
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/IR/Constants.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/Instructions.h"
+#include "llvm/IR/Metadata.h"
+#include "llvm/IR/Module.h"
+
+#include <cctype>
+#include <map>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace neverd::llvmc {
+namespace {
+
+// The values neverd_eh.h gives them.
+constexpr uint64_t GxxPersonalityV0 = 1; // NEVERD_EH_GXX_PERSONALITY_V0
+constexpr uint64_t CatchClause = 1;      // NEVERD_EH_CATCH
+
+/// One catch clause as the support routine tests it.
+struct Clause {
+  /// The descriptor's symbol; empty for a catch of any exception.
+  std::string Symbol;
+  /// What the personality delivers as the selector when it takes it.
+  uint64_t Filter = 0;
+  bool operator<(const Clause &Other) const {
+    return std::tie(Symbol, Filter) < std::tie(Other.Symbol, Other.Filter);
+  }
+};
+
+/// A landing pad's clauses, in the order its action chain tests them.
+struct PadPlan {
+  std::vector<Clause> Clauses;
+  bool Cleanup = false;
+  bool operator<(const PadPlan &Other) const {
+    return std::tie(Clauses, Cleanup) < std::tie(Other.Clauses, Other.Cleanup);
+  }
+};
+
+bool isGxxPersonality(const llvm::Function &Function) {
+  const auto *Personality = llvm::dyn_cast<llvm::Function>(
+      Function.getPersonalityFn()->stripPointerCasts());
+  return Personality && (Personality->getName() == "__gxx_personality_v0" ||
+                         Personality->getName() == "___gxx_personality_v0");
+}
+
+/// \p Value as \p Type: a pointer and an integer convert by value, integers
+/// of other widths by truncation or zero extension.
+llvm::Value *convert(llvm::IRBuilder<> &Builder, llvm::Value *Value,
+                     llvm::Type *Type) {
+  llvm::Type *From = Value->getType();
+  if (From == Type)
+    return Value;
+  if (From->isPointerTy() && Type->isIntegerTy())
+    return Builder.CreatePtrToInt(Value, Type);
+  if (From->isIntegerTy() && Type->isPointerTy())
+    return Builder.CreateIntToPtr(Value, Type);
+  if (From->isIntegerTy() && Type->isIntegerTy())
+    return Builder.CreateZExtOrTrunc(Value, Type);
+  return nullptr;
+}
+
+/// Whether \p Value is computed from constants alone, by casts and address
+/// arithmetic, so that the thunk can compute it again: a string's address
+/// the lifter spells `inttoptr (ptrtoint ...)` is one.
+bool constantComputation(const llvm::Value *Value, unsigned Depth = 0) {
+  if (llvm::isa<llvm::Constant>(Value))
+    return true;
+  const auto *Inst = llvm::dyn_cast<llvm::Instruction>(Value);
+  if (!Inst || Depth > 8 ||
+      !(llvm::isa<llvm::CastInst>(Inst) ||
+        llvm::isa<llvm::GetElementPtrInst>(Inst)))
+    return false;
+  return llvm::all_of(Inst->operands(), [&](const llvm::Use &Operand) {
+    return constantComputation(Operand.get(), Depth + 1);
+  });
+}
+
+/// \p Value computed again before \p Builder's insertion point.
+llvm::Value *computeAgain(llvm::IRBuilder<> &Builder, llvm::Value *Value) {
+  auto *Inst = llvm::dyn_cast<llvm::Instruction>(Value);
+  if (!Inst)
+    return Value;
+  llvm::Instruction *Copy = Inst->clone();
+  for (llvm::Use &Operand : Copy->operands())
+    Operand.set(computeAgain(Builder, Operand.get()));
+  Builder.Insert(Copy, Inst->getName());
+  return Copy;
+}
+
+/// The name a pad's descriptor takes after its landing block.
+std::string padName(const llvm::BasicBlock &Block, unsigned Index) {
+  std::string Name;
+  for (char C : Block.getName())
+    Name += (std::isalnum(static_cast<unsigned char>(C)) ? C : '_');
+  if (Name.empty())
+    Name = "eh_pad_" + std::to_string(Index);
+  return Name;
+}
+
+} // namespace
+
+ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
+                                       std::string &Why) {
+  // Only landing pads the lifter recovered from a call-site table: its type
+  // entries say what each clause takes and delivers.
+  if (Function.isDeclaration() || !Function.hasPersonalityFn() ||
+      !isGxxPersonality(Function) ||
+      !Function.getMetadata(language_eh_md::ItaniumAttachment))
+    return ItaniumLowering::None;
+  std::vector<llvm::InvokeInst *> Invokes;
+  std::vector<llvm::LandingPadInst *> Pads;
+  std::vector<llvm::ResumeInst *> Resumes;
+  for (llvm::BasicBlock &Block : Function)
+    for (llvm::Instruction &Instruction : Block) {
+      if (auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(&Instruction))
+        Invokes.push_back(Invoke);
+      else if (auto *Pad = llvm::dyn_cast<llvm::LandingPadInst>(&Instruction))
+        Pads.push_back(Pad);
+      else if (auto *Resume = llvm::dyn_cast<llvm::ResumeInst>(&Instruction))
+        Resumes.push_back(Resume);
+      else if (Instruction.isEHPad())
+        return ItaniumLowering::None;
+    }
+  if (Invokes.empty() && Pads.empty() && Resumes.empty())
+    return ItaniumLowering::None;
+  auto Refuse = [&](std::string Reason) {
+    Why = std::move(Reason);
+    return ItaniumLowering::Refused;
+  };
+
+  // The type entries the catch clauses name.
+  std::map<const llvm::Constant *, Clause> Types;
+  if (const llvm::MDNode *Table =
+          Function.getMetadata(language_eh_md::ItaniumTypesAttachment)) {
+    for (const llvm::MDOperand &Operand : Table->operands()) {
+      const auto *Entry = llvm::dyn_cast<llvm::MDNode>(Operand.get());
+      if (!Entry || Entry->getNumOperands() != 3)
+        return Refuse("malformed landing pad type table");
+      const auto *Constant =
+          llvm::dyn_cast<llvm::ConstantAsMetadata>(Entry->getOperand(0));
+      const auto *Filter =
+          llvm::mdconst::dyn_extract<llvm::ConstantInt>(Entry->getOperand(1));
+      const auto *Symbol = llvm::dyn_cast<llvm::MDString>(Entry->getOperand(2));
+      if (!Constant || !Filter || !Symbol || Filter->isZero() ||
+          Filter->isNegative())
+        return Refuse("malformed landing pad type table");
+      const llvm::Constant *Key = Constant->getValue()->stripPointerCasts();
+      Clause Value{Symbol->getString().str(), Filter->getZExtValue()};
+      if (!Types.emplace(Key, Value).second)
+        return Refuse("two type entries name one catch clause");
+    }
+  }
+
+  const llvm::DataLayout &Layout = Function.getParent()->getDataLayout();
+  llvm::LLVMContext &Context = Function.getContext();
+  llvm::Module &Module = *Function.getParent();
+  llvm::Type *Pointer = llvm::PointerType::getUnqual(Context);
+  llvm::IntegerType *Word = Layout.getIntPtrType(Context);
+
+  std::map<const llvm::LandingPadInst *, PadPlan> Plans;
+  for (llvm::LandingPadInst *Pad : Pads) {
+    PadPlan Plan;
+    Plan.Cleanup = Pad->isCleanup();
+    for (unsigned I = 0; I < Pad->getNumClauses(); ++I) {
+      if (Pad->isFilter(I))
+        return Refuse("a landing pad has an exception specification");
+      auto It = Types.find(Pad->getClause(I)->stripPointerCasts());
+      if (It == Types.end())
+        return Refuse("a catch clause names no type entry");
+      if (It->second.Symbol.empty() &&
+          !llvm::isa<llvm::ConstantPointerNull>(Pad->getClause(I)))
+        return Refuse("a catch type has no symbol for its descriptor");
+      Plan.Clauses.push_back(It->second);
+    }
+    if (Plan.Clauses.empty() && !Plan.Cleanup)
+      return Refuse("a landing pad takes no exception");
+    for (const Clause &Taken : Plan.Clauses)
+      if (const llvm::GlobalValue *Existing =
+              Taken.Symbol.empty() ? nullptr
+                                   : Module.getNamedValue(Taken.Symbol);
+          Existing && !llvm::isa<llvm::GlobalVariable>(Existing))
+        return Refuse("a catch type's symbol names a function");
+    Plans.emplace(Pad, std::move(Plan));
+  }
+  for (llvm::InvokeInst *Invoke : Invokes) {
+    if (llvm::isa<llvm::InlineAsm>(Invoke->getCalledOperand()))
+      return Refuse("an invoke of inline assembly");
+    if (Invoke->hasOperandBundles())
+      return Refuse("an invoke with operand bundles");
+    if (!Invoke->getUnwindDest()->isLandingPad())
+      return Refuse("an invoke unwinds to no landing pad");
+    for (unsigned I = 0; I < Invoke->arg_size(); ++I)
+      if (Invoke->isInAllocaArgument(I) ||
+          Invoke->paramHasAttr(I, llvm::Attribute::Preallocated))
+        return Refuse("an invoke passes an argument in its caller's frame");
+  }
+  for (llvm::ResumeInst *Resume : Resumes)
+    if (!llvm::isa<llvm::StructType>(Resume->getValue()->getType()))
+      return Refuse("a resume of an unexpected value");
+  if (const llvm::GlobalValue *Existing =
+          Module.getNamedValue(ItaniumInvokeRoutine);
+      Existing && !llvm::isa<llvm::Function>(Existing))
+    return Refuse("the support routine's name is taken");
+  // A resume calls _Unwind_Resume as the module already declares it.
+  if (const llvm::GlobalValue *Existing =
+          Module.getNamedValue("_Unwind_Resume");
+      Existing && !Resumes.empty()) {
+    const auto *Declared = llvm::dyn_cast<llvm::Function>(Existing);
+    if (!Declared || Declared->getFunctionType()->getNumParams() != 1 ||
+        !(Declared->getFunctionType()->getParamType(0)->isPointerTy() ||
+          Declared->getFunctionType()->getParamType(0)->isIntegerTy()))
+      return Refuse("_Unwind_Resume is declared with another type");
+  }
+
+  // Commit. Everything below is total for the plans made above.
+  llvm::StructType *ClauseType =
+      llvm::StructType::getTypeByName(Context, "neverd_eh_clause");
+  if (!ClauseType)
+    ClauseType = llvm::StructType::create(Context, {Word, Pointer, Word},
+                                          "neverd_eh_clause");
+  llvm::StructType *PadType =
+      llvm::StructType::getTypeByName(Context, "neverd_eh_pad");
+  if (!PadType)
+    PadType = llvm::StructType::create(Context, {Word, Pointer, Word, Word},
+                                       "neverd_eh_pad");
+  llvm::FunctionCallee Invoker = Module.getOrInsertFunction(
+      ItaniumInvokeRoutine,
+      llvm::FunctionType::get(llvm::Type::getInt32Ty(Context),
+                              {Pointer, Pointer, Pointer, Pointer, Pointer},
+                              false));
+
+  llvm::BasicBlock &Entry = Function.getEntryBlock();
+  llvm::IRBuilder<> Allocas(&Entry, Entry.getFirstInsertionPt());
+  llvm::AllocaInst *ExceptionSlot =
+      Allocas.CreateAlloca(Pointer, nullptr, "eh_exception");
+  llvm::AllocaInst *SelectorSlot =
+      Allocas.CreateAlloca(Word, nullptr, "eh_selector");
+  // The entry block's first instruction can be an invoke this replaces:
+  // the other allocations go before one that stays.
+  Allocas.SetInsertPoint(ExceptionSlot);
+
+  // The descriptors are writable storage nothing writes: C passes their
+  // addresses to the routine's `void *` parameters, which a constant would
+  // make it warn about.
+  std::map<PadPlan, llvm::GlobalVariable *> Descriptors;
+  auto Descriptor = [&](const llvm::LandingPadInst *Pad) {
+    const PadPlan &Plan = Plans.at(Pad);
+    if (auto It = Descriptors.find(Plan); It != Descriptors.end())
+      return It->second;
+    const std::string Name = padName(*Pad->getParent(), Descriptors.size());
+    llvm::Constant *ClauseArray =
+        llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(Pointer));
+    if (!Plan.Clauses.empty()) {
+      llvm::SmallVector<llvm::Constant *, 4> Elements;
+      for (const Clause &Taken : Plan.Clauses) {
+        llvm::Constant *Type = llvm::ConstantPointerNull::get(
+            llvm::cast<llvm::PointerType>(Pointer));
+        if (!Taken.Symbol.empty())
+          Type = llvm::cast<llvm::Constant>(Module.getOrInsertGlobal(
+              Taken.Symbol, llvm::Type::getInt8Ty(Context)));
+        Elements.push_back(llvm::ConstantStruct::get(
+            ClauseType, {llvm::ConstantInt::get(Word, CatchClause), Type,
+                         llvm::ConstantInt::get(Word, Taken.Filter)}));
+      }
+      auto *ArrayType = llvm::ArrayType::get(ClauseType, Elements.size());
+      ClauseArray = new llvm::GlobalVariable(
+          Module, ArrayType, /*isConstant=*/false,
+          llvm::GlobalValue::InternalLinkage,
+          llvm::ConstantArray::get(ArrayType, Elements), Name + "_clauses");
+    }
+    auto *Global = new llvm::GlobalVariable(
+        Module, PadType, /*isConstant=*/false,
+        llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantStruct::get(
+            PadType,
+            {llvm::ConstantInt::get(Word, GxxPersonalityV0), ClauseArray,
+             llvm::ConstantInt::get(Word, Plan.Clauses.size()),
+             llvm::ConstantInt::get(Word, Plan.Cleanup ? 1 : 0)}),
+        Name);
+    Descriptors.emplace(Plan, Global);
+    return Global;
+  };
+
+  unsigned Index = 0;
+  for (llvm::InvokeInst *Invoke : Invokes) {
+    ++Index;
+    const bool Indirect = !Invoke->getCalledFunction();
+    llvm::Type *Result = Invoke->getType();
+    // The record carries each argument that is not computed from constants
+    // alone; one that is, as a string's address, means the same in the
+    // thunk.
+    llvm::SmallVector<llvm::Type *, 8> Fields;
+    llvm::SmallVector<int, 8> FieldOf;
+    for (llvm::Value *Argument : Invoke->args()) {
+      const bool Inline = constantComputation(Argument);
+      FieldOf.push_back(Inline ? -1 : static_cast<int>(Fields.size()));
+      if (!Inline)
+        Fields.push_back(Argument->getType());
+    }
+    const unsigned ResultField = Fields.size();
+    if (!Result->isVoidTy())
+      Fields.push_back(Result);
+    const unsigned CalleeField = Fields.size();
+    if (Indirect)
+      Fields.push_back(Pointer);
+    if (Fields.empty())
+      Fields.push_back(llvm::Type::getInt8Ty(Context));
+    const std::string Base =
+        (Function.getName() + "_eh_call_" + llvm::Twine(Index)).str();
+    // The record is bytes laid out as this structure would be: C reads and
+    // writes each field at its offset, as it does the frame's bytes.
+    const llvm::StructLayout *Record =
+        Layout.getStructLayout(llvm::StructType::get(Context, Fields));
+    auto FieldAt = [&](llvm::IRBuilder<> &Builder, llvm::Value *Base,
+                       unsigned Field) {
+      return Builder.CreateConstInBoundsGEP1_64(
+          llvm::Type::getInt8Ty(Context), Base,
+          Record->getElementOffset(Field));
+    };
+
+    // The thunk makes the original call from its context.
+    auto *Thunk = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(Context), {Pointer},
+                                false),
+        llvm::GlobalValue::InternalLinkage, Base, Module);
+    Thunk->addFnAttr(LLVMSourceBody);
+    llvm::Argument *Frame = Thunk->getArg(0);
+    Frame->setName("context");
+    llvm::IRBuilder<> Body(llvm::BasicBlock::Create(Context, "entry", Thunk));
+    llvm::SmallVector<llvm::Value *, 8> Passed;
+    for (unsigned I = 0; I < Invoke->arg_size(); ++I)
+      Passed.push_back(FieldOf[I] < 0
+                           ? computeAgain(Body, Invoke->getArgOperand(I))
+                           : Body.CreateLoad(Fields[FieldOf[I]],
+                                             FieldAt(Body, Frame, FieldOf[I]),
+                                             "argument" + llvm::Twine(I)));
+    llvm::Value *Callee = Invoke->getCalledOperand();
+    if (Indirect)
+      Callee =
+          Body.CreateLoad(Pointer, FieldAt(Body, Frame, CalleeField), "callee");
+    llvm::CallInst *Call =
+        Body.CreateCall(Invoke->getFunctionType(), Callee, Passed);
+    Call->setCallingConv(Invoke->getCallingConv());
+    Call->setAttributes(Invoke->getAttributes());
+    Call->setDebugLoc(Invoke->getDebugLoc());
+    if (!Result->isVoidTy())
+      Body.CreateStore(Call, FieldAt(Body, Frame, ResultField));
+    Body.CreateRetVoid();
+
+    // The call site stores the arguments, calls through the support routine
+    // and branches on what it returns.
+    llvm::BasicBlock *Site = Invoke->getParent();
+    llvm::BasicBlock *Normal = Invoke->getNormalDest();
+    llvm::BasicBlock *Landing = Invoke->getUnwindDest();
+    llvm::AllocaInst *Storage = Allocas.CreateAlloca(
+        llvm::ArrayType::get(llvm::Type::getInt8Ty(Context),
+                             Record->getSizeInBytes()),
+        nullptr, Base + "_arguments");
+    Storage->setAlignment(Record->getAlignment());
+    llvm::IRBuilder<> Builder(Invoke);
+    for (unsigned I = 0; I < Invoke->arg_size(); ++I)
+      if (FieldOf[I] >= 0)
+        Builder.CreateStore(Invoke->getArgOperand(I),
+                            FieldAt(Builder, Storage, FieldOf[I]));
+    if (Indirect)
+      Builder.CreateStore(Invoke->getCalledOperand(),
+                          FieldAt(Builder, Storage, CalleeField));
+    llvm::Value *Landed = Builder.CreateCall(
+        Invoker,
+        {Thunk, Storage, Descriptor(Landing->getLandingPadInst()),
+         ExceptionSlot, SelectorSlot},
+        "eh_landed");
+    auto *Returned = llvm::BasicBlock::Create(
+        Context, Site->getName() + ".eh.returned", &Function, Normal);
+    Builder.CreateCondBr(
+        Builder.CreateICmpNE(Landed,
+                             llvm::ConstantInt::get(Landed->getType(), 0)),
+        Landing, Returned);
+    llvm::IRBuilder<> After(Returned);
+    if (!Result->isVoidTy()) {
+      llvm::Value *Value =
+          After.CreateLoad(Result, FieldAt(After, Storage, ResultField));
+      Value->takeName(Invoke);
+      Invoke->replaceAllUsesWith(Value);
+    }
+    After.CreateBr(Normal);
+    Normal->replacePhiUsesWith(Site, Returned);
+    Invoke->eraseFromParent();
+  }
+
+  for (llvm::LandingPadInst *Pad : Pads) {
+    llvm::IRBuilder<> Builder(Pad);
+    llvm::Value *Exception =
+        Builder.CreateLoad(Pointer, ExceptionSlot, "eh_exception_value");
+    llvm::Value *Selector = Builder.CreateLoad(Word, SelectorSlot);
+    Selector = Builder.CreateZExtOrTrunc(
+        Selector,
+        llvm::cast<llvm::StructType>(Pad->getType())->getElementType(1),
+        "eh_selector_value");
+    llvm::SmallVector<llvm::User *, 4> Users(Pad->users());
+    llvm::Value *Aggregate = nullptr;
+    for (llvm::User *User : Users) {
+      auto *Extract = llvm::dyn_cast<llvm::ExtractValueInst>(User);
+      if (Extract && Extract->getNumIndices() == 1 &&
+          Extract->getIndices()[0] <= 1) {
+        llvm::Value *Field =
+            Extract->getIndices()[0] == 0 ? Exception : Selector;
+        if (Field->getType() != Extract->getType())
+          Field = convert(Builder, Field, Extract->getType());
+        Extract->replaceAllUsesWith(Field);
+        Extract->eraseFromParent();
+        continue;
+      }
+      if (!Aggregate) {
+        Aggregate = Builder.CreateInsertValue(
+            llvm::PoisonValue::get(Pad->getType()),
+            convert(Builder, Exception,
+                    llvm::cast<llvm::StructType>(Pad->getType())
+                        ->getElementType(0)),
+            0);
+        Aggregate = Builder.CreateInsertValue(Aggregate, Selector, 1);
+      }
+      User->replaceUsesOfWith(Pad, Aggregate);
+    }
+    Pad->eraseFromParent();
+  }
+
+  for (llvm::ResumeInst *Resume : Resumes) {
+    llvm::IRBuilder<> Builder(Resume);
+    llvm::Value *Exception = Builder.CreateExtractValue(Resume->getValue(), 0);
+    llvm::Function *Unwind = Module.getFunction("_Unwind_Resume");
+    if (!Unwind)
+      Unwind = llvm::Function::Create(
+          llvm::FunctionType::get(llvm::Type::getVoidTy(Context), {Pointer},
+                                  false),
+          llvm::GlobalValue::ExternalLinkage, "_Unwind_Resume", Module);
+    llvm::CallInst *Call = Builder.CreateCall(
+        Unwind, {convert(Builder, Exception,
+                         Unwind->getFunctionType()->getParamType(0))});
+    Call->setDoesNotReturn();
+    Builder.CreateUnreachable();
+    Resume->eraseFromParent();
+  }
+  Function.setPersonalityFn(nullptr);
+  return ItaniumLowering::Lowered;
+}
+
+} // namespace neverd::llvmc

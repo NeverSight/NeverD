@@ -263,6 +263,11 @@ TypeRef HighCWriter::statedVariableTypeNamed(const std::string &Name) const {
 }
 
 std::string HighCWriter::varName(const MedVar &V) const {
+  // What a thunk's call reads in place of an operand is no local.
+  if (!SubstitutedVarNames.empty() && V.Kind == MedVar::Temp)
+    if (auto It = SubstitutedVarNames.find(V.Id);
+        It != SubstitutedVarNames.end())
+      return It->second;
   const std::string Name = rawVarName(V);
   if (CurrentFunc && !Name.empty() && V.Kind != MedVar::Const &&
       V.Kind != MedVar::Unspecified && V.Size) {
@@ -296,6 +301,10 @@ std::string HighCWriter::varName(const MedVar &V) const {
 }
 
 std::string HighCWriter::rawVarName(const MedVar &V) const {
+  if (!SubstitutedVarNames.empty() && V.Kind == MedVar::Temp)
+    if (auto It = SubstitutedVarNames.find(V.Id);
+        It != SubstitutedVarNames.end())
+      return It->second;
   if (CurrentFunc &&
       isSyntheticEntryStackPointer(V, *CurrentFunc, Opts.TheArch))
     return "frame_base";
@@ -2247,6 +2256,10 @@ std::string HighCWriter::reconstructedStackMemoryStatement(const HighExpr &E) {
 }
 
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
+  // A call that may unwind into a landing pad prints only in its thunk.
+  if (!ItaniumCallSites.empty() && !RenderingItaniumThunk && E.CallSiteAddr &&
+      !ItaniumCallOutsideBridge && ItaniumCallSites.count(E.CallSiteAddr))
+    ItaniumCallOutsideBridge = E.CallSiteAddr;
   if (!E.IsIndirectCall && E.CallTarget == "__builtin_alloca" &&
       E.Operands.size() == 1 && !StackAllocationSizeHelper.empty())
     return "__builtin_alloca(" + StackAllocationSizeHelper + "(" +
@@ -7344,6 +7357,10 @@ std::string HighCWriter::unknownVarUse(const HighExpr &E,
                                        const std::string &Name,
                                        const std::string &RawName,
                                        unsigned Bytes) {
+  // A field a thunk's call reads in place of an operand holds a value.
+  if (!SubstitutedVarNames.empty() && E.Kind == ExprKind::Var &&
+      E.Var.Kind == MedVar::Temp && SubstitutedVarNames.count(E.Var.Id))
+    return {};
   if (!ReadingDeferredPayload)
     if (auto Flag = DeferredUnknownFlags.find(Name);
         Flag != DeferredUnknownFlags.end()) {
@@ -8660,6 +8677,13 @@ HighCWriter::reinterpretedBits(const TypeRef &To, const TypeRef &From,
 std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
                                      MemoryLoadDestination *Destination,
                                      bool InInitializer) {
+  // What a thunk's call reads in place of an operand is a field of its
+  // argument record, with the operand's type, and no value of the function.
+  if (!SubstitutedVarNames.empty() && E.Kind == ExprKind::Var &&
+      E.Var.Kind == MedVar::Temp)
+    if (auto It = SubstitutedVarNames.find(E.Var.Id);
+        It != SubstitutedVarNames.end())
+      return It->second;
   // On a 64-bit target the source is built on a 64-bit host, where a
   // pointer converted to uintptr_t is the unsigned 64-bit integer already.
   auto PointerInteger = [&](std::string Text) {

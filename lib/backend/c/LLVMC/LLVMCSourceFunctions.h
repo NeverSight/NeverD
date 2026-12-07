@@ -40,6 +40,16 @@ public:
             Callee->hasFnAttribute(LLVMSourceBody) &&
             Members.insert(Callee).second)
           Selected.push_back(Callee);
+        // A source body passed to a call, as the thunk of an exception
+        // support call is, is part of the unit as one it calls is.
+        if (Call)
+          for (const llvm::Value *Argument : Call->args())
+            if (const auto *Passed = llvm::dyn_cast<llvm::Function>(
+                    Argument->stripPointerCasts());
+                Passed && !Passed->isDeclaration() &&
+                Passed->hasFnAttribute(LLVMSourceBody) &&
+                Members.insert(Passed).second)
+              Selected.push_back(Passed);
       }
   }
 

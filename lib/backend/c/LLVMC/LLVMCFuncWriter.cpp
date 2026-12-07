@@ -18,6 +18,7 @@
 #include "../VariadicImportStub.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
+#include "../pass/LLVMC/LLVMCItaniumExceptions.h"
 #include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../render/ARM/AArch64SVEContextRestore.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -10111,6 +10112,12 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
       Fn.hasFnAttribute(llvmc::RegistrationFrameRefusal))
     throw std::runtime_error("x86 registration frame has no C form: " +
                              Fn.getFnAttribute(llvmc::RegistrationFrameRefusal)
+                                 .getValueAsString()
+                                 .str());
+  // A C++ landing pad C cannot enter as the personality would stays out.
+  if (Fn.hasFnAttribute(llvmc::ItaniumExceptionRefusal))
+    throw std::runtime_error("C++ exception flow has no C form: " +
+                             Fn.getFnAttribute(llvmc::ItaniumExceptionRefusal)
                                  .getValueAsString()
                                  .str());
   // A pad value without its slot would print as a variable nothing assigns.

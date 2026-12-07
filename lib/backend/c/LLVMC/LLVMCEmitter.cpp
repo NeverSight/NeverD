@@ -26,6 +26,7 @@
 #include "../dialect/CSyntax.h"
 #include "../pass/LLVMC/LLVMCBitTests.h"
 #include "../pass/LLVMC/LLVMCCommonBranches.h"
+#include "../pass/LLVMC/LLVMCItaniumExceptions.h"
 #include "../pass/LLVMC/LLVMCLoopPhases.h"
 #include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../pass/LLVMC/LLVMCScalarLoopRecovery.h"
@@ -4096,6 +4097,22 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     if (!Function.isDeclaration() && Function.hasPersonalityFn())
       if (auto Refused = llvmc::slotExceptionPadValues(Function))
         Function.addFnAttr(llvmc::PadValueRefusal, *Refused);
+  // A C++ call that may unwind into a landing pad calls through
+  // neverd_eh_invoke, which takes the exception for that pad as the
+  // personality would, and the pad reads what it delivers.
+  {
+    const llvmc::SourceFunctions Owners(ProjectionOnly);
+    std::vector<llvm::Function *> WithPads;
+    for (auto &Function : *Projection)
+      if (Owners.contains(Function) && Function.hasPersonalityFn())
+        WithPads.push_back(&Function);
+    for (llvm::Function *Function : WithPads) {
+      std::string Why;
+      if (llvmc::lowerItaniumExceptions(*Function, Why) ==
+          llvmc::ItaniumLowering::Refused)
+        Function->addFnAttr(llvmc::ItaniumExceptionRefusal, Why);
+    }
+  }
   if (HasVectors) {
     lowerCByteShuffles(*Projection);
     lowerCIntegerReductions(*Projection);

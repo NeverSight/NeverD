@@ -9739,6 +9739,59 @@ never returns, or of the exception values, which no call returns
 reaches, so a call that can unwind to one goes on as a branch does: by a goto
 unless its normal destination prints next, with the copies of each edge it
 passes, a destination that only jumps included.
+The C views enter the landing pads of `__gxx_personality_v0` as the C++
+runtime enters them. Each call that may unwind into one calls through
+`neverd_eh_invoke`, of the C support library in `resources/c-support`
+(`neverd_eh.h`). Its frame is an assembly trampoline whose unwind information
+names `neverd_eh_personality`, which answers for the pad as the program's
+personality routine answers for the original landing pad, by libstdc++'s rules
+or libc++abi's: the first catch clause that takes the exception takes it in the
+search phase and leaves its adjusted catch object where `__cxa_begin_catch`
+finds it, and a pad with only a cleanup is entered in the cleanup phase alone.
+The routine then returns nonzero with the exception object and the selector the
+personality gives that clause (the action record's filter), and the C jumps to
+the pad. The pad ends as the original does, by `__cxa_begin_catch` and
+`__cxa_end_catch` or by `_Unwind_Resume`, so the C++ runtime keeps its own
+state (`std::uncaught_exceptions()`, active catches, the identity of a
+rethrown exception), and an exception passes through translated frames as
+through native ones: translated and native frames throw and catch across each
+other with no wrapper, and a translated function keeps its native ABI. A thunk
+makes each original call from the arguments its record carries, so only a call
+that returns writes its result. LLVM C rewrites its private source clone so
+(`lowerItaniumExceptions`), reading the type entries the clauses name, with the
+filter and descriptor symbol of each, from the function's
+`neverd.itanium.types`; HighC prints the same calls
+(`HighCItaniumExceptions.cpp`), with the thunks, argument records and pad
+descriptors before the function. A thunk carries in its record the operands
+that read the function's state and computes the others, as a string's address,
+again. A catch type's descriptor is named by its symbol, or by `_ZTI` and the
+type's name where the table gives only the name (`_ZTI15CxxEhProbeError`). A
+pad with an exception specification, a catch of a type with internal linkage,
+whose descriptor no other object can name, or an incomplete call-site table
+leaves the function out with why. LLVM C lowers only the landing pads the
+lifter recovered (`neverd.itanium.eh`), whose type entries it has. HighC also
+leaves the function out where it would print such a call other than through
+its thunk, as inside another statement, where a call no instruction makes
+cannot be told covered or not, or where the body prints no label for a pad, as
+when the pad is a loop's head; a copy of the call the body does not print, as
+one after a call that never returns, runs nowhere and needs none. The translated C is compiled with
+unwind tables (`-funwind-tables`) and linked with `neverd_eh_itanium.cpp`,
+built against the program's C++ runtime, and the trampoline of the target:
+`neverd_eh_x86_64.S` for x86-64 System V, `neverd_eh_aarch64.S` for AArch64
+ELF and Mach-O. Other personalities keep the form described above. Before, the
+landing pad's reads of its exception and selector loaded slots nothing stored:
+`emitNativeItaniumEH` made slots of its own after the body had made and read
+the first ones, so the IR read undefined values, which LLVM C printed as zero,
+and HighC read variables no statement assigned. For the translated C to link,
+LLVM C now gives an external object it names for readability its symbol as an
+assembler label (`int_typeinfo __asm__("_ZTIi")`), and a callee the pipeline
+named by its debug name the image's symbol at its address (`~Cleanup` links as
+`_ZN7CleanupD2Ev`). Of the 10 Itanium C++ probe images and the 31 of the wider
+set, every function with such a pad is lowered in LLVM C and all but two in
+HighC, both whose pad is a loop's head; clang reports the same errors for the C
+of the x86-64 and AArch64 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images
+changes only where a landing pad now reads what it is handed, and that of 21 of
+the Windows EH images not at all.
 A conditional that alone enters a run of blocks prints them inside its braces,
 in function order, so inside them the block that prints next is the next of
 theirs; only after the last, where the braces close, is it the next in the

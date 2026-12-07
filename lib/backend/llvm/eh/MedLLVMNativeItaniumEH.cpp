@@ -714,6 +714,34 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
                          mdUInt(*Ctx, Pads.size(), 32), mdUInt(*Ctx, 0, 32),
                          mdUInt(*Ctx, Calls.size(), 32),
                          mdUInt(*Ctx, RequiredCalls, 32)}));
+  // Each type entry a catch clause names, with the filter its actions give
+  // it and the symbol of its descriptor, in type-table order.
+  std::map<uint64_t, const ItaniumTypeEntry *> CaughtTypes;
+  for (const std::unique_ptr<PadPlan> &Pad : Pads)
+    for (const ClausePlan &Clause : Pad->Semantics.Clauses)
+      if (Clause.Kind == ClauseKind::Catch)
+        CaughtTypes.emplace(Clause.Types.front()->Index, Clause.Types.front());
+  llvm::SmallVector<llvm::Metadata *, 4> TypeEntries;
+  for (const auto &[Index, Entry] : CaughtTypes) {
+    llvm::StringRef Name(Entry->TypeName);
+    const bool CxxRTTI =
+        !Entry->IsCatchAll && getItaniumTypeTableEntryKind(EH.Personality) ==
+                                  ItaniumTypeTableEntryKind::CxxRTTI;
+    // A descriptor named by its type's name, `15CxxEhProbeError`, is the
+    // `_ZTI` object of that type. One of a type with internal linkage, whose
+    // name starts with `*`, has no symbol another object can name.
+    std::string Symbol;
+    if (CxxRTTI && (Name.starts_with("_ZTI") || Name.starts_with("__ZTI")))
+      Symbol = typeInfoNameForLLVM(*Entry);
+    else if (CxxRTTI && !Name.empty() && !Name.starts_with("*"))
+      Symbol = ("_ZTI" + Name).str();
+    TypeEntries.push_back(llvm::MDNode::get(
+        *Ctx, {llvm::ConstantAsMetadata::get(TypeInfoConstant(*Entry)),
+               mdUInt(*Ctx, Index, 64), llvm::MDString::get(*Ctx, Symbol)}));
+  }
+  if (!TypeEntries.empty())
+    LLVMFunc.setMetadata(language_eh_md::ItaniumTypesAttachment,
+                         llvm::MDNode::get(*Ctx, TypeEntries));
   exception_rewrite::setContract(LLVMFunc,
                                  exception_rewrite::SourceState::Complete,
                                  exception_rewrite::LoweringState::Complete,
