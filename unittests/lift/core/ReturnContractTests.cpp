@@ -1392,6 +1392,143 @@ TEST(ReturnContracts, AConstantIsADeliberateValue) {
       std::vector<bool>{false});
 }
 
+TEST(ReturnContracts, ASelectOverSharedPhiGraphsKeepsItsDefinedResult) {
+  const MedVar Condition = sized(temporary(5), 1);
+  const auto Conditional = [&] {
+    return operation(NdOp::COND_BR, {}, {Condition});
+  };
+  MedVar Left = Condition;
+  MedVar Right = sized(temporary(6), 1);
+  std::vector<MedBlock> Blocks = {
+      block({operation(NdOp::INT_EQUAL, Left, {temporary(1), temporary(2)}),
+             operation(NdOp::INT_NOTEQUAL, Right, {temporary(1), temporary(2)}),
+             Conditional()},
+            {}, {1, 2}),
+      block({returning(MedVar::makeUnspecified(8, Arch::X64))}, {0}),
+      block({}, {0})};
+  // Each diamond produces two different PHIs from the same pair of
+  // definitions. Every possible SELECT arm still comes from a comparison.
+  constexpr int Diamonds = 24;
+  for (int I = 0; I < Diamonds; ++I) {
+    const int Id = 10 + 2 * I;
+    const int L = static_cast<int>(Blocks.size());
+    Blocks.back().Ops.push_back(Conditional());
+    Blocks.back().Succs = {L, L + 1};
+    Blocks.push_back(block({}, {L - 1}, {L + 2}));
+    Blocks.push_back(block({}, {L - 1}, {L + 2}));
+    MedBlock Join = block({}, {L, L + 1});
+    const MedVar NextLeft = sized(temporary(Id), 1);
+    const MedVar NextRight = sized(temporary(Id + 1), 1);
+    Join.Phis.push_back({NextLeft, {{L, Left}, {L + 1, Right}}, std::nullopt});
+    Join.Phis.push_back({NextRight, {{L, Right}, {L + 1, Left}}, std::nullopt});
+    Left = NextLeft;
+    Right = NextRight;
+    Blocks.push_back(std::move(Join));
+  }
+  const MedVar Selected = sized(temporary(7), 1);
+  Blocks.back().Ops = {
+      operation(NdOp::SELECT, Selected, {Condition, Left, Right}),
+      operation(NdOp::INT_ZEXT, rax(1), {Selected}), returning(rax(1))};
+  EXPECT_EQ(settle({function(CalleeEntry, std::move(Blocks))}),
+            std::vector<bool>{false});
+}
+
+TEST(ReturnContracts, ASelectTestDoesNotConsumeAnActualReturnValue) {
+  const MedVar Comparison = sized(temporary(3), 1);
+  const MedVar Expanded = temporary(4);
+  const MedVar Opaque = temporary(5);
+  const MedFunc F = function(
+      CalleeEntry,
+      {block({operation(NdOp::INT_EQUAL, Comparison,
+                        {temporary(1), temporary(2)}),
+              operation(NdOp::INT_ZEXT, Expanded, {Comparison}),
+              operation(NdOp::COND_BR, {}, {Comparison})},
+             {}, {1, 2}),
+       block({operation(NdOp::SELECT, rax(1), {Comparison, Expanded, Opaque}),
+              returning(rax(1))},
+             {0}),
+       block({operation(NdOp::COND_BR, {}, {Comparison})}, {0}, {3, 4}),
+       block({operation(NdOp::COPY, rax(2), {Expanded}), returning(rax(2))},
+             {2}),
+       block({returning(MedVar::makeUnspecified(8, Arch::X64))}, {2})});
+  // The SELECT's check and the COPY see Expanded at the same depth.
+  // Its use in the SELECT must not hide the deliberate second return.
+  EXPECT_EQ(settle({F}), std::vector<bool>{false});
+}
+
+TEST(ReturnContracts, AnIdlePollScratchViewCannotHideANarrowReturn) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto X0 = [&](int Version) {
+    auto Reg = inRegister(TRI.IntReturnReg, TRI.FullRegWidth, 0, Version);
+    Reg.TheArch = Image.Arch;
+    return Reg;
+  };
+  const MedVar Scratch = X0(1);
+  MedVar Address = temporary(1);
+  Address.TheArch = Image.Arch;
+  MedVar Test = sized(temporary(2), 4);
+  Test.TheArch = Image.Arch;
+  MedFunc F =
+      function(CalleeEntry,
+               {block({operation(NdOp::COND_BR, {}, {Address})}, {}, {1, 2}),
+                block({returning(X0(0))}, {0}),
+                block({operation(NdOp::LOAD, Scratch, {Address}),
+                       operation(NdOp::LOAD, Test, {Scratch}),
+                       operation(NdOp::COND_BR, {}, {Test})},
+                      {0}, {3, 4}),
+                block({}, {2}, {5}), block({}, {2}, {5}),
+                block({returning(X0(2))}, {3, 4})});
+  auto &Phi = F.Blocks.back().Phis.emplace_back(
+      PhiNode{X0(2), {{3, Scratch}, {4, sized(Scratch, 4)}}, {}});
+  const auto IsVoid = [&] {
+    PipelineResult Probe;
+    Probe.MedFuncs.push_back(F);
+    return provesOmittedIdlePollReturnsNoValue(Image, Probe, nullptr);
+  };
+  EXPECT_FALSE(IsVoid());
+  std::swap(Phi.Args.front(), Phi.Args.back());
+  EXPECT_FALSE(IsVoid());
+  Phi.Args.front().second = Scratch;
+  EXPECT_TRUE(IsVoid());
+}
+
+TEST(ReturnContracts, AForwardingLoopNeedsAnOriginToProveVoid) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  auto Entry = inRegister(TRI.IntReturnReg, TRI.FullRegWidth, 0, 0);
+  Entry.TheArch = Image.Arch;
+  auto Loop = Entry;
+  Loop.SSAVer = 1;
+  MedVar Condition = sized(temporary(1), 1);
+  Condition.TheArch = Image.Arch;
+  const auto Check = operation(NdOp::COND_BR, {}, {Condition});
+  MedFunc F =
+      function(CalleeEntry,
+               {block({Check}, {}, {1, 2}), block({returning(Entry)}, {0}),
+                block({Check}, {0, 2}, {2, 3}), block({returning(Loop)}, {2})});
+  auto &Phi =
+      F.Blocks[2].Phis.emplace_back(PhiNode{Loop, {{0, Entry}, {2, Loop}}, {}});
+  const auto IsVoid = [&] {
+    PipelineResult Probe;
+    Probe.MedFuncs.push_back(F);
+    return provesOmittedIdlePollReturnsNoValue(Image, Probe, nullptr);
+  };
+  EXPECT_TRUE(IsVoid());
+
+  // A recurrence alone supplies no origin to the join.
+  Phi.Args.front().second = Loop;
+  EXPECT_FALSE(IsVoid());
+  Phi.Args.front().second = Entry;
+  F.Blocks[2].ExceptionalPreds.push_back(
+      {-1, 0x3000, ExceptionalEdgeKind::ItaniumCatchPad});
+  EXPECT_FALSE(IsVoid());
+}
+
 TEST(ReturnContracts, AConstantBesideTheResultOfAFunctionThatReturnsNoneIsNot) {
   // sqlite3ExprAttachSubtrees: `mov $1, %eax` to store a height on one path
   // and `jmp sqlite3ExprDelete` on the other.  A function that means to

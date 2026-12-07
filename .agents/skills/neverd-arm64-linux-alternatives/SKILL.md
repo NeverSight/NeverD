@@ -135,10 +135,18 @@ Clang and GCC can erase the unused source return. When a GCC clone joins
 several exits, inspect each x0 input to the return PHI. A path that leaves
 the current-task address from SP_EL0 or the operand of a tracepoint test
 can reuse a value read inside the function. Establish an independent exit
-where a void helper clobbers x0 or where x0 was never written. Include a
-join that carries the same scratch SSA value on two edges. Exercise
-a real w0 result written before a split and carried through the shared
-exit, and confirm the caller uses it. Check both C routes on the original
+where a void helper clobbers x0 or where x0 was never written. Exercise
+an immediate duplicate PHI input and two intermediate PHIs that share the
+same scratch SSA definition before a final return join. Distinguish an
+active recurrence from a completed visit to a shared definition. Give the
+same definition full-width and narrow views and check that the low-word
+return remains visible. Exercise a real w0 result written before a split,
+carried across a preserving call and returned through the shared exit.
+Confirm the caller uses it. Add a loop whose zero-trip exit carries the
+scratch value and whose backedge carries scratch or a void call clobber.
+Verify that every forwarding PHI in the loop reaches an origin and that
+the full set of original values proves the void contract. Check a variant
+with an actual w0 update in the loop. Verify both C routes on the original
 Image and on newer linked and raw Images. For a GCC clone, also check
 the recompiled call relocation against the original dotted symbol.
 After binding a void poll, check that the surrounding tick and scheduler

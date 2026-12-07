@@ -100,6 +100,8 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <array>
+#include <bitset>
 #include <cassert>
 #include <map>
 #include <optional>
@@ -160,6 +162,39 @@ struct ReturnPath {
   unsigned Callee = ~0u;
   ReturnPath(ReturnedValue Kind, unsigned Callee = ~0u)
       : Kind(Kind), Callee(Callee) {}
+};
+
+enum class ReturnUse : uint8_t { Value, IdlePoll, DeliberateTest, Count };
+
+struct ReturnClassification {
+  static constexpr unsigned MaxDepth =
+      limits::pipeline::kPipelineReturnContractsClassifyMaxDepth;
+  using Depths = std::bitset<MaxDepth + 1>;
+  using ViewKey = std::pair<ValueKey, uint16_t>;
+
+  struct Visit {
+    // A copy can remove the idle-poll scratch interpretation. SELECT and
+    // CONCAT query deliberateness without publishing their operands as
+    // returned values. Each interpretation has its own completed visits.
+    std::array<Depths, static_cast<size_t>(ReturnUse::Count)> Completed;
+    Depths Deliberate;
+    bool Active = false;
+  };
+
+  ReturnClassification(std::vector<ReturnPath> &Paths,
+                       const MedByteDemand *OmittedBodyDemand)
+      : Paths(Paths), OmittedBodyDemand(OmittedBodyDemand) {}
+
+  std::vector<ReturnPath> &Paths;
+  const MedByteDemand *OmittedBodyDemand;
+  llvm::SmallDenseMap<ViewKey, Visit, 8> Visits;
+  bool IdlePollRecurs = false;
+
+  bool record(ReturnUse Use, ReturnPath Path) {
+    if (Use != ReturnUse::DeliberateTest)
+      Paths.push_back(Path);
+    return Path.Kind == ReturnedValue::Deliberate;
+  }
 };
 
 struct ReturnRegister {
@@ -1483,13 +1518,14 @@ private:
   void summarize(State &S, const MedByteDemand *OmittedBodyDemand) {
     FunctionFacts &F = S.Facts;
     if (S.Settles) {
+      ReturnClassification Classification(F.Paths, OmittedBodyDemand);
+      const ReturnUse Use =
+          OmittedBodyDemand ? ReturnUse::IdlePoll : ReturnUse::Value;
       for (const auto &Site : F.Returns)
         switch (Site.Origin) {
-        case ReturnRegister::Origin::Definition: {
-          std::set<ValueKey> Seen;
-          classify(F, *Site.Value, F.Paths, Seen, 0, OmittedBodyDemand);
+        case ReturnRegister::Origin::Definition:
+          classify(F, *Site.Value, Classification, Use, 0);
           break;
-        }
         case ReturnRegister::Origin::Entry:
           F.Paths.push_back(!entersReturnRegister(*S.Func)
                                 ? ReturnedValue::Unwritten
@@ -1503,8 +1539,11 @@ private:
           F.Paths.push_back(ReturnedValue::Other);
           break;
         }
+      if (Classification.IdlePollRecurs &&
+          !idlePollPhisHaveOrigins(F, Classification))
+        F.Paths.emplace_back(ReturnedValue::Other);
       // A common write can hide an entire choice behind one classified path.
-      if ((F.Paths.size() >= 3 || (F.Paths.size() == 2 && !F.Phis.empty())) &&
+      if ((F.Returns.size() >= 3 || (F.Paths.size() >= 2 && !F.Phis.empty())) &&
           llvm::any_of(F.Paths, [](const ReturnPath &P) {
             return P.Kind == ReturnedValue::Unwritten ||
                    P.Kind == ReturnedValue::Nothing ||
@@ -1846,38 +1885,112 @@ private:
            Demand.reads(Value);
   }
 
-  /// What \p Value hands back, each path a PHI joins counted on its own.
-  void classify(const FunctionFacts &F, const MedVar &Value,
-                std::vector<ReturnPath> &Paths, std::set<ValueKey> &Seen,
-                unsigned Depth,
-                const MedByteDemand *OmittedBodyDemand = nullptr) const {
-    if (Value.isConst()) {
-      Paths.push_back(ReturnedValue::Deliberate);
-      return;
+  /// Each PHI in a loop-carried return must reach a non-PHI origin. Start
+  /// with directly supplied values and follow users through the forwarding
+  /// graph. The ordinary classification checks what the origins can return.
+  static bool idlePollPhisHaveOrigins(const FunctionFacts &F,
+                                      const ReturnClassification &C) {
+    llvm::SmallPtrSet<const PhiNode *, 8> Seen, WithOrigin;
+    llvm::SmallDenseMap<const PhiNode *, llvm::SmallVector<const PhiNode *, 2>,
+                        8>
+        Users;
+    llvm::SmallVector<const PhiNode *, 8> Work;
+    const auto AddOrigin = [&](const PhiNode *Phi) {
+      if (WithOrigin.insert(Phi).second)
+        Work.push_back(Phi);
+    };
+    for (const auto &[View, Visit] : C.Visits) {
+      if (!Visit.Completed[static_cast<size_t>(ReturnUse::IdlePoll)].any())
+        continue;
+      const auto At = F.Phis.find(View.first);
+      if (At == F.Phis.end())
+        continue;
+      const auto &[Phi, Block] = At->second;
+      if (!Seen.insert(Phi).second)
+        continue;
+      if (!Block->ExceptionalPreds.empty() ||
+          !hasCompleteOrdinaryPhiInputs(
+              *Block, *Phi, {Block->Preds.begin(), Block->Preds.end()}))
+        return false;
+      for (const auto &[Pred, Arm] : Phi->Args) {
+        (void)Pred;
+        const auto From = F.Phis.find(keyOf(Arm));
+        if (From == F.Phis.end())
+          AddOrigin(Phi);
+        else
+          Users[From->second.Phi].push_back(Phi);
+      }
     }
-    if (Value.Kind == MedVar::Unspecified) {
-      Paths.push_back(ReturnedValue::Undefined);
-      return;
+    while (!Work.empty()) {
+      if (const auto It = Users.find(Work.pop_back_val()); It != Users.end())
+        for (const PhiNode *User : It->second)
+          AddOrigin(User);
     }
-    if (!F.VoidCallClobbers.empty() && F.VoidCallClobbers.count(keyOf(Value))) {
-      Paths.push_back(ReturnedValue::Nothing);
-      return;
+    return WithOrigin.size() == Seen.size();
+  }
+
+  /// Record the possible return values. A deliberateness query evaluates the
+  /// same graph without contributing paths to the function's return contract.
+  /// Only that query uses the Boolean result.
+  bool classify(const FunctionFacts &F, const MedVar &Value,
+                ReturnClassification &Classification, ReturnUse Use,
+                unsigned Depth) const {
+    if (Value.isConst())
+      return Classification.record(Use, ReturnedValue::Deliberate);
+    if (Value.Kind == MedVar::Unspecified)
+      return Classification.record(Use, ReturnedValue::Undefined);
+    const auto Key = keyOf(Value);
+    if (Depth > ReturnClassification::MaxDepth)
+      return classifyValue(F, Value, Key, Classification, Use, Depth);
+
+    // Only a full-width x0 read can still be idle-poll scratch.
+    const ReturnClassification::ViewKey View{Key, Value.Size};
+    const size_t Context = static_cast<size_t>(Use);
+    auto &Visit = Classification.Visits[View];
+    if (Visit.Active) {
+      // Idle-poll recursion follows only PHI inputs. Check the origins
+      // of that forwarding graph once all alternatives are known.
+      if (Use == ReturnUse::IdlePoll) {
+        Classification.IdlePollRecurs = true;
+        return false;
+      }
+      return Classification.record(Use, ReturnedValue::Other);
+    }
+    if (Visit.Completed[Context][Depth])
+      return Use == ReturnUse::DeliberateTest && Visit.Deliberate[Depth];
+    Visit.Active = true;
+    const bool Deliberate =
+        classifyValue(F, Value, Key, Classification, Use, Depth);
+    // Descending through a value can grow the map.
+    auto &Result = Classification.Visits.find(View)->second;
+    Result.Active = false;
+    Result.Completed[Context][Depth] = true;
+    if (Use == ReturnUse::DeliberateTest)
+      Result.Deliberate[Depth] = Deliberate;
+    return Deliberate;
+  }
+
+  bool classifyValue(const FunctionFacts &F, const MedVar &Value,
+                     const ValueKey &Key, ReturnClassification &Classification,
+                     ReturnUse Use, unsigned Depth) const {
+    const auto Record = [&](ReturnPath Path) {
+      return Classification.record(Use, Path);
+    };
+    if (!F.VoidCallClobbers.empty() && F.VoidCallClobbers.count(Key)) {
+      return Record(ReturnedValue::Nothing);
     }
     // What a stack protector check leaves in the register shows the
     // function means no value: a compiler makes the check there only where
     // the register holds no result.
     if (F.StackGuard.holds(Value)) {
-      Paths.push_back(ReturnedValue::Unwritten);
-      return;
+      return Record(ReturnedValue::Unwritten);
     }
     // The GOT address computed from the PC is nothing the function means.
     switch (i386GOTAddress(F, Value)) {
     case GOTAddressKind::Computed:
-      Paths.push_back(ReturnedValue::Undefined);
-      return;
+      return Record(ReturnedValue::Undefined);
     case GOTAddressKind::Reloaded:
-      Paths.push_back(ReturnedValue::ReloadedGOTAddress);
-      return;
+      return Record(ReturnedValue::ReloadedGOTAddress);
     case GOTAddressKind::None:
       break;
     }
@@ -1886,42 +1999,35 @@ private:
     // there, and a function with no result returns with it as it came.
     if (Value.Kind == MedVar::Param && Value.RegOff == TRI.IntReturnReg &&
         !F.WritesReturnRegister) {
-      Paths.push_back(ReturnedValue::Incoming);
-      return;
+      return Record(ReturnedValue::Incoming);
     }
-    if (Value.Kind == MedVar::Param ||
-        Depth > ::neverd::limits::pipeline::
-                    kPipelineReturnContractsClassifyMaxDepth ||
-        !Seen.insert(keyOf(Value)).second) {
-      Paths.push_back(ReturnedValue::Other);
-      return;
-    }
-    if (const auto Phi = F.Phis.find(keyOf(Value)); Phi != F.Phis.end()) {
-      // Several edges can carry the same SSA definition. Classify it once
-      // here so the cycle guard does not treat the second edge as unknown.
-      llvm::SmallDenseSet<ValueKey, 4, MedValueKeyInfo> Arms;
-      for (const auto &[Predecessor, Arm] : Phi->second.Phi->Args) {
+    if (Value.Kind == MedVar::Param || Depth > ReturnClassification::MaxDepth)
+      return Record(ReturnedValue::Other);
+    if (const auto Phi = F.Phis.find(Key); Phi != F.Phis.end()) {
+      const auto &Arms = Phi->second.Phi->Args;
+      if (Arms.empty())
+        return Record(ReturnedValue::Other);
+      for (const auto &[Predecessor, Arm] : Arms) {
         (void)Predecessor;
-        if (Arm.isConst() || Arm.Kind == MedVar::Unspecified ||
-            Arms.insert(keyOf(Arm)).second)
-          classify(F, Arm, Paths, Seen, Depth + 1, OmittedBodyDemand);
+        if (!classify(F, Arm, Classification, Use, Depth + 1) &&
+            Use == ReturnUse::DeliberateTest)
+          return false;
       }
-      return;
+      return true;
     }
     // An SMC or HVC's result under the SMC Calling Convention, as a system
     // call's, is a value where a caller reads it.
-    if (const auto Bound = F.IntrinsicOutputDefs.find(keyOf(Value));
+    if (const auto Bound = F.IntrinsicOutputDefs.find(Key);
         Bound != F.IntrinsicOutputDefs.end() && Bound->second->NumInputs >= 1 &&
         Bound->second->Inputs[0].isConst() &&
         intrinsicReturnsSmcccResults(
             static_cast<Intrinsic>(Bound->second->Inputs[0].ConstVal))) {
-      Paths.push_back(ReturnedValue::SystemCallResult);
-      return;
+      return Record(ReturnedValue::SystemCallResult);
     }
-    const auto Def = F.Defs.find(keyOf(Value));
+    const auto Def = F.Defs.find(Key);
     if (Def == F.Defs.end() ||
         (Def->second->Opcode == NdOp::COPY && Def->second->NumInputs == 1 &&
-         keyOf(Def->second->Inputs[0]) == keyOf(Value))) {
+         keyOf(Def->second->Inputs[0]) == Key)) {
       // A register as the function entered it: no value, unless a
       // parameter arrives in it.  Only the return register itself shows the
       // function means none: another register's entry value was copied
@@ -1932,55 +2038,50 @@ private:
       // version 0, as in a function that takes no parameter there.
       if (Value.Kind != MedVar::Reg ||
           (Value.SSAVer != 0 && Value.SSAVer != -1)) {
-        Paths.push_back(ReturnedValue::Other);
-        return;
+        return Record(ReturnedValue::Other);
       }
       // The frame pointer Go code was entered with is its caller's frame,
       // which Go keeps on amd64 and arm64: `runtime.getfp` is `mov rax,
       // rbp; ret`, and its callers walk the frames from what it returns.
       if (TRI.FramePointer && TRI.isFramePointer(Value.RegOff) &&
           isGoCode(Img, F.Func->Entry)) {
-        Paths.push_back(ReturnedValue::Other);
-        return;
+        return Record(ReturnedValue::Other);
       }
       const bool Parameter = llvm::any_of(F.Func->Params, [&](const MedVar &P) {
         return P.RegOff == Value.RegOff;
       });
       const bool ReturnRegister = Value.RegOff == TRI.IntReturnReg;
-      Paths.push_back(Parameter ? ReturnRegister && !F.WritesReturnRegister
-                                      ? ReturnedValue::Incoming
-                                      : ReturnedValue::Other
-                      : ReturnRegister ? ReturnedValue::Unwritten
-                                       : ReturnedValue::Undefined);
-      return;
+      return Record(Parameter        ? ReturnRegister && !F.WritesReturnRegister
+                                           ? ReturnedValue::Incoming
+                                           : ReturnedValue::Other
+                    : ReturnRegister ? ReturnedValue::Unwritten
+                                     : ReturnedValue::Undefined);
     }
     const MedOp &Op = *Def->second;
-    if (OmittedBodyDemand &&
-        isIdlePollScratch(F, Value, Op, *OmittedBodyDemand)) {
+    if (Use == ReturnUse::IdlePoll &&
+        isIdlePollScratch(F, Value, Op, *Classification.OmittedBodyDemand)) {
       // The proof still needs a separate exit with an unwritten register
       // or the clobber of a void call.
-      Paths.push_back(ReturnedValue::Undefined);
-      return;
+      return Record(ReturnedValue::Undefined);
     }
     if (isComparison(Op.Opcode)) {
-      Paths.push_back(ReturnedValue::Deliberate);
-      return;
+      return Record(ReturnedValue::Deliberate);
     }
+    const ReturnUse InputUse =
+        Use == ReturnUse::IdlePoll ? ReturnUse::Value : Use;
     switch (Op.Opcode) {
     case NdOp::COPY:
     case NdOp::INT_ZEXT:
     case NdOp::INT_SEXT:
       if (Op.NumInputs >= 1) {
-        classify(F, Op.Inputs[0], Paths, Seen, Depth + 1);
-        return;
+        return classify(F, Op.Inputs[0], Classification, InputUse, Depth + 1);
       }
       break;
     case NdOp::SUBBYTES:
       // The low bytes of what a path hands back.
       if (Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
           Op.Inputs[1].ConstVal == 0) {
-        classify(F, Op.Inputs[0], Paths, Seen, Depth + 1);
-        return;
+        return classify(F, Op.Inputs[0], Classification, InputUse, Depth + 1);
       }
       break;
     case NdOp::CONCAT: {
@@ -1988,29 +2089,20 @@ private:
       // of RAX) is what a narrow return reads.
       if (Op.NumInputs != 2)
         break;
-      std::vector<ReturnPath> Low;
-      classify(F, Op.Inputs[1], Low, Seen, Depth + 1);
-      Paths.push_back(llvm::all_of(Low,
-                                   [](const ReturnPath &V) {
-                                     return V.Kind == ReturnedValue::Deliberate;
-                                   })
-                          ? ReturnedValue::Deliberate
-                          : ReturnedValue::Other);
-      return;
+      return Record(classify(F, Op.Inputs[1], Classification,
+                             ReturnUse::DeliberateTest, Depth + 1)
+                        ? ReturnedValue::Deliberate
+                        : ReturnedValue::Other);
     }
     case NdOp::SELECT: {
       if (Op.NumInputs != 3)
         break;
-      std::vector<ReturnPath> Arms;
-      classify(F, Op.Inputs[1], Arms, Seen, Depth + 1);
-      classify(F, Op.Inputs[2], Arms, Seen, Depth + 1);
-      Paths.push_back(llvm::all_of(Arms,
-                                   [](const ReturnPath &V) {
-                                     return V.Kind == ReturnedValue::Deliberate;
-                                   })
-                          ? ReturnedValue::Deliberate
-                          : ReturnedValue::Other);
-      return;
+      const bool Deliberate = classify(F, Op.Inputs[1], Classification,
+                                       ReturnUse::DeliberateTest, Depth + 1) &&
+                              classify(F, Op.Inputs[2], Classification,
+                                       ReturnUse::DeliberateTest, Depth + 1);
+      return Record(Deliberate ? ReturnedValue::Deliberate
+                               : ReturnedValue::Other);
     }
     case NdOp::CALL:
     case NdOp::INDIR_CALL:
@@ -2018,11 +2110,9 @@ private:
       // leaves: no value the function means unless a caller reads it.
       if (F.Func->RegistrationStates && F.Func->RegistrationStates->Display &&
           F.Func->RegistrationStates->Display->NoValueCalls.count(Op.Addr)) {
-        Paths.push_back(ReturnedValue::Incoming);
-        return;
+        return Record(ReturnedValue::Incoming);
       }
-      Paths.push_back(callPath(F, Op));
-      return;
+      return Record(callPath(F, Op));
     case NdOp::INTRINSIC: {
       // An instruction run for its effect (a fence, a breakpoint) or one C
       // has no name for leaves no value the function means; the x64 debug
@@ -2034,14 +2124,12 @@ private:
                                ? static_cast<Intrinsic>(Op.Inputs[0].ConstVal)
                                : Intrinsic::None;
       if (intrinsicReturnsSystemCallResult(Id)) {
-        Paths.push_back(ReturnedValue::SystemCallResult);
-        return;
+        return Record(ReturnedValue::SystemCallResult);
       }
       if (const auto D = ppc::fixedPoint(Id)) {
-        Paths.push_back(powerPCFixedPointMedShapeIsValid(Op, Img.Arch, *D)
-                            ? ReturnedValue::Other
-                            : ReturnedValue::Undefined);
-        return;
+        return Record(powerPCFixedPointMedShapeIsValid(Op, Img.Arch, *D)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       }
       // An atomic read or conditional store can return its old value or
       // status through the integer result register. A fence has no result.
@@ -2050,13 +2138,12 @@ private:
             Op.NumInputs >= 2 && Op.Inputs[1].isConst()
                 ? integer_memory::form(Img.Arch, Id, Op.Inputs[1].ConstVal)
                 : std::nullopt;
-        Paths.push_back(Form && Op.Output.Size &&
-                                Form->matchesSignature(Op.NumInputs,
-                                                       Op.Output.Size,
-                                                       TRI.FullRegWidth)
-                            ? ReturnedValue::Other
-                            : ReturnedValue::Undefined);
-        return;
+        return Record(Form && Op.Output.Size &&
+                              Form->matchesSignature(Op.NumInputs,
+                                                     Op.Output.Size,
+                                                     TRI.FullRegWidth)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       }
       if (const auto Roles = intrinsicMemoryAccessRoles(Id)) {
         // An exclusive load and a scalar LSE operation return memory bits.
@@ -2071,37 +2158,33 @@ private:
                     (!Roles->StoredValue ||
                      Op.Inputs[Roles->StoredValue].Size == Width);
         }
-        Paths.push_back(Defined ? ReturnedValue::Other
-                                : ReturnedValue::Undefined);
-        return;
+        return Record(Defined ? ReturnedValue::Other
+                              : ReturnedValue::Undefined);
       }
       // A merge read both observes memory and defines a scalar result. An
       // unpredictable result must also remain observable so its backend can
       // reject it, rather than silently changing the function to void.
       if (Op.Output.Size && mipsScalarMedShapeIsValid(Op, Img.Arch)) {
-        Paths.push_back(ReturnedValue::Other);
-        return;
+        return Record(ReturnedValue::Other);
       }
       if (isAArch64PAuthIntrinsic(Id) || aarch64CPAOperation(Id) ||
           isAArch64PAuthLoadIntrinsic(Id) ||
           isAArch64WritebackMemoryIntrinsic(Id) ||
           isAArch64AddressMemoryIntrinsic(Id)) {
-        Paths.push_back(Img.Arch == Arch::AArch64 &&
-                                (aarch64PAuthMedShapeIsValid(Op) ||
-                                 aarch64CPAMedShapeIsValid(Op) ||
-                                 aarch64PAuthLoadMedShapeIsValid(Op) ||
-                                 aarch64WritebackMemoryMedShapeIsValid(Op) ||
-                                 aarch64AddressLoadMedShapeIsValid(Op))
-                            ? ReturnedValue::Other
-                            : ReturnedValue::Undefined);
-        return;
+        return Record(Img.Arch == Arch::AArch64 &&
+                              (aarch64PAuthMedShapeIsValid(Op) ||
+                               aarch64CPAMedShapeIsValid(Op) ||
+                               aarch64PAuthLoadMedShapeIsValid(Op) ||
+                               aarch64WritebackMemoryMedShapeIsValid(Op) ||
+                               aarch64AddressLoadMedShapeIsValid(Op))
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       }
       if (isX86DescriptorStateIntrinsic(Id)) {
-        Paths.push_back(Op.Output.Size &&
-                                x86DescriptorStateMedShapeIsValid(Op, Img.Arch)
-                            ? ReturnedValue::Other
-                            : ReturnedValue::Undefined);
-        return;
+        return Record(Op.Output.Size &&
+                              x86DescriptorStateMedShapeIsValid(Op, Img.Arch)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       }
       // A real system-instruction completion remains a value even when the
       // instruction also owns memory or processor effects. Use the same
@@ -2120,24 +2203,22 @@ private:
                Id, x86VirtualizationMedShape(Op, Img.Arch)) ||
            (Img.Arch == Arch::X64 &&
             intrinsicX86MsrAccessShapeIsValid(Id, x86MsrAccessMedShape(Op))))) {
-        Paths.push_back(ReturnedValue::Other);
-        return;
+        return Record(ReturnedValue::Other);
       }
-      Paths.push_back(Id != Intrinsic::None && Id != Intrinsic::DebugService &&
-                              Id != Intrinsic::CetRdSsp &&
-                              !x86FPStateReturnsValue(Id) &&
-                              !x87ContextReturnsValue(Id) &&
-                              !isX86SystemRegisterStore(Id) &&
-                              !intrinsicReadsSystemRegister(Id) &&
-                              (isSideeffectIntrinsic(Id) || !intrinsicCName(Id))
-                          ? ReturnedValue::Undefined
-                          : ReturnedValue::Other);
-      return;
+      return Record(Id != Intrinsic::None && Id != Intrinsic::DebugService &&
+                            Id != Intrinsic::CetRdSsp &&
+                            !x86FPStateReturnsValue(Id) &&
+                            !x87ContextReturnsValue(Id) &&
+                            !isX86SystemRegisterStore(Id) &&
+                            !intrinsicReadsSystemRegister(Id) &&
+                            (isSideeffectIntrinsic(Id) || !intrinsicCName(Id))
+                        ? ReturnedValue::Undefined
+                        : ReturnedValue::Other);
     }
     default:
       break;
     }
-    Paths.push_back(ReturnedValue::Other);
+    return Record(ReturnedValue::Other);
   }
 
   /// Whether a caller reads what a call to \p S returns.  Where a path of
