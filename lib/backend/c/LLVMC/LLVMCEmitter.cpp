@@ -441,6 +441,26 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
           ImageCalleeAddress = Addr;
       }
     }
+    // A callee the pipeline named by its debug name, as `~Cleanup`, links by
+    // no such symbol: the image's symbol at its address is the one it links
+    // by, as it is for a synthesized name.
+    if (DebugName.empty() && Fn.isDeclaration() && Img &&
+        llvm::any_of(Name, [](char C) {
+          return !std::isalnum(static_cast<unsigned char>(C)) &&
+                 !llvm::is_contained(llvm::StringRef("_$.@"), C);
+        })) {
+      auto VA = rewrite_source::getOriginalVA(Fn);
+      if (!VA) {
+        llvm::consumeError(VA.takeError());
+      } else if (*VA && !Img->findImportAt(**VA) &&
+                 !Img->findImportStubAt(**VA)) {
+        std::string FromImage = Img->getFunctionNameAt(**VA);
+        if (!FromImage.empty() && !isSynthesizedFuncName(FromImage)) {
+          DebugName = std::move(FromImage);
+          ImageCalleeAddress = **VA;
+        }
+      }
+    }
     // An image symbol carries the format's decoration; an LLVM name may have
     // lost it already.  A definition steps aside from the C runtime's names.
     llvm::StringRef CName =
@@ -2044,6 +2064,18 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
        << " " << globalNameStr(&Global);
     if (Array)
       OS << "[" << Array->getNumElements() << "]";
+    // An external object whose identifier is not its symbol, as
+    // `int_typeinfo` for `_ZTIi`, links by the symbol. Image storage keeps
+    // the names that stand for its addresses.
+    if (!Global.hasInitializer() && !Global.hasLocalLinkage() &&
+        !Global.getName().empty() && !parseNdDataSymbol(Global.getName()) &&
+        !parseNdCodePtrSymbol(Global.getName()) &&
+        globalNameStr(&Global) != Global.getName()) {
+      OS << " __asm__(\""
+         << escapeCString(symbolOfCName(cNameOfGlobal(Global.getName(), true),
+                                        Opts.Format, Opts.TheArch))
+         << "\")";
+    }
     OS << ";\n";
     if (!Global.hasInitializer())
       EmittedGlobalNames.insert(globalNameStr(&Global));
