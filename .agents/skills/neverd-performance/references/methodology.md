@@ -228,6 +228,19 @@ most time. Each step is an instruction, its reason and the case it comes from.
   a 403,896-operation Go image whose inventory needs 0.73 visits per
   operation took the fallback. Keep the fixed allowance as a floor and add an
   allowance per operation measured on the corpus.
+- **A proof that keeps nothing through a node meets the node once per path.**
+  The stable-offset proof caches no sub-proof that passes a PHI, so one
+  proof met a PHI along every path to it and walked the PHI's recurrence for
+  an initializer each time: on bash's LLVM route 16 million walks, 99.4% of
+  them a root already walked in the same proof, 419 million steps. The walk's
+  answer depends only on its root within a proof (`94d00a5cc6`, 177.7 to
+  97.0 s CPU).
+- **What every shard does over the whole unit is unit work.** Each LLVM
+  shard's `emit()` gets every function of the unit and a mask of the ones it
+  writes. Its prepasses checked every operation of every body and collected
+  the unit's data addresses again in each of bash's 150 shards, 9.5% of the
+  route's CPU in `emit`'s own loops. Make what does not depend on the mask
+  once and hand it to the shards (`533210fcdc`, 96.6 to 84.2 s CPU).
 
 ## 5. Price the lever before building it
 
@@ -452,6 +465,13 @@ exec and may fire before the program installs its handler. Run
 
 ## 6. Prove the fast path exact
 
+- **Give a memo whose exactness rests on an argument a self-checking build.**
+  Build a private library whose memo, on every reuse, recomputes the answer,
+  returns the recomputed one and counts the reuses that differ, and run it
+  over the corpus: the old program's output with the memo's error count. The
+  recurrence memo's argument (completed reach-memo entries never change,
+  published reload answers are fixed) met 113 million reuses across the 608
+  images and no difference (`94d00a5cc6`).
 - **Bound a non-monotone solve by the step that breaks it.** The module
   address solve joins a block's earlier inputs only after one block has lost a
   fact 128 times. Over 157,189 functions the 200 that never settle lose one
