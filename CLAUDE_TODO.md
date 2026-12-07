@@ -821,9 +821,19 @@ typed call argument printed.
     continuation laid out after its nest: xcpt4's `/O2` function at 0x4053F0
     prints 103 tries where its analysis view prints 8.
   - LLVM C has no form for the native finally inputs' `llvm.eh.sjlj.setjmp`
-    resume and inline assembly local-unwind bridge, and the source lowering
-    none for a jump out of a `__finally`: those units print the analysis
-    view with its SEH not lowered.
+    resume and inline assembly local-unwind bridge: those units print the
+    analysis view.
+  - After `104e3511da`..`7ce36a4318` and the x64 range bound, LLVM C prints
+    no `__try` for 32 functions of the 168 whole Windows EH images and 28 of
+    the 796 restricted x86 selections (224 and 242 before). Each refuses by
+    name: an `__except` handler whose code is also the normal path's
+    continuation, at a second level (xcpt4 `/O2` 0x405640, nested_collided);
+    an interior `__finally` call whose register words a function's
+    address-taken buffer could reach (MSVC seh_probe `/O2`: proving the
+    buffer's extent would take a bound on its indexed stores); a `__finally`
+    body that also runs as normal code at another level, and a biased frame
+    with 30 scopes (xcpt4's fwait functions and 0x401530); and the clang-cl
+    x64 seh_probe `/O2` shape still left after the bound fix.
   - The block form prints more tries once a range's end marker stores an
     exception pad value (`slotExceptionPadValues`): 95 whole Windows EH
     units printed 7,520 tries and print 8,497.

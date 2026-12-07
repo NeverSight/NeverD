@@ -94,7 +94,27 @@ void CFGBuilder::splitBlocks() {
                  : nullptr;
   const bool Registration =
       CurrentImg && CurrentImg->Arch == Arch::X86 && EH && EH->Registration;
+  // A table can name a range bound inside an instruction: clang-cl ends an
+  // x64 SEH range one byte past its last call's return address. The runtime
+  // protects an instruction whose address lies in the range, so a block ends
+  // after the instruction holding such a bound.
+  std::vector<va_t> SEHBounds;
+  if (CurrentImg)
+    if (const ExceptionFunction *Fn =
+            CurrentImg->ExceptionMetadata.findFunction(CurrentFuncEntry);
+        Fn && Fn->SEH)
+      for (const SEHScopeRecord &Scope : Fn->SEH->Scopes)
+        if (const auto Range =
+                getSemanticSEHGuardedRange(Scope, CurrentImg->Arch, *Fn)) {
+          SEHBounds.push_back(Range->Begin);
+          SEHBounds.push_back(Range->End);
+        }
+  llvm::sort(SEHBounds);
   for (auto &[Addr, Rec] : Insns) {
+    if (const auto Bound =
+            std::upper_bound(SEHBounds.begin(), SEHBounds.end(), Addr);
+        Bound != SEHBounds.end() && *Bound < Addr + Rec.Size)
+      BlockStarts.insert(Addr + Rec.Size);
     // x86 can enter after a prefix or in an immediate. Each decoded stream
     // falls through at its own instruction end, not the next address in the
     // instruction map. Split the convergence points before forming blocks.

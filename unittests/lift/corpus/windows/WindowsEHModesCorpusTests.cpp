@@ -922,6 +922,39 @@ TEST(WindowsEHModesCorpus, LLVMCPlacesLocalUnwindHandlersUnderRepeatedRanges) {
   EXPECT_FALSE(Outer.contains("__try")) << Outer.str();
 }
 
+// clang-cl's x64 nested_collided at /O0: each scope ends one byte past its
+// last call's return address, inside the jump that follows. The runtime
+// protects an instruction whose address lies in a range, so printed C takes
+// the block that ends with that jump. Before, the jump's block straddled the
+// range's last byte and LLVM C printed no __try.
+TEST(WindowsEHModesCorpus, LLVMCTakesAClangClRangeEndingInsideAnInstruction) {
+  auto ExpectationsOrErr = loadExpectations();
+  ASSERT_TRUE(static_cast<bool>(ExpectationsOrErr))
+      << toString(ExpectationsOrErr.takeError());
+  auto ExpectationOrErr =
+      selectUnique(*ExpectationsOrErr, {"nested_collided", "clang-cl", "x86_64",
+                                        "fh3", false, "o0"});
+  ASSERT_TRUE(static_cast<bool>(ExpectationOrErr))
+      << toString(ExpectationOrErr.takeError());
+  auto OutputOrErr =
+      decompileToSource(std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                            (*ExpectationOrErr)->Path,
+                        /*TimeoutSeconds=*/240, {}, /*LLVMC=*/true);
+  ASSERT_TRUE(static_cast<bool>(OutputOrErr))
+      << toString(OutputOrErr.takeError());
+  // The definition, whatever its return type: the one line that opens a body.
+  const size_t Name = OutputOrErr->find(" sub_1400010C0() {\n");
+  ASSERT_NE(Name, std::string::npos) << *OutputOrErr;
+  const size_t Start = OutputOrErr->rfind('\n', Name);
+  ASSERT_NE(Start, std::string::npos) << *OutputOrErr;
+  const std::string Function =
+      OutputOrErr->substr(Start, OutputOrErr->find("\n}\n", Start) - Start);
+  EXPECT_FALSE(StringRef(Function).contains("neverd.seh: not lowered"))
+      << Function;
+  EXPECT_TRUE(StringRef(Function).contains("} __except (")) << Function;
+  EXPECT_TRUE(StringRef(Function).contains("GetExceptionCode()")) << Function;
+}
+
 // xcpt4's Test85 and Test86 at /O2. Test85's three termination handlers end a
 // `__try` the compiler split around the return path of a loop, which its ranges
 // start and end inside; two of its scopes share one range of those parts and

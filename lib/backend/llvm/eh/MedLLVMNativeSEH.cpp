@@ -458,10 +458,21 @@ bool MedLLVMEmitter::emitNativeSEH(
       if (!BlockRange.isValid())
         continue;
       if (R.SemanticRange.overlaps(BlockRange) &&
-          !R.SemanticRange.contains(BlockRange))
-        return false;
-      if (!R.SemanticRange.contains(BlockRange))
+          !R.SemanticRange.contains(BlockRange)) {
+        // The runtime protects an instruction whose address lies in the
+        // range, and clang-cl ends one a byte past its last call's return
+        // address: printed C takes a block every instruction of which starts
+        // inside, as the CFG builder cuts after the one holding the bound.
+        const bool AllInside =
+            SourceView && R.SemanticRange.contains(Block.StartAddr) &&
+            llvm::all_of(Block.Ops, [&](const MedOp &Op) {
+              return Op.Addr == InvalidVA || R.SemanticRange.contains(Op.Addr);
+            });
+        if (!AllInside)
+          return false;
+      } else if (!R.SemanticRange.contains(BlockRange)) {
         continue;
+      }
       auto It = OriginalBlockMap.find(Block.Id);
       if (It == OriginalBlockMap.end() || !It->second ||
           It->second->getParent() != &LLVMFunc)

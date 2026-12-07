@@ -23466,6 +23466,11 @@ falls through: the text holds no `goto` and no label.
 orders: an `__except` arm that jumps past a copy of its own frame alias, and
 one that jumps past a copy between two names another definition aliased to one
 slot, print the same text alone, first and after any other definition.
+`WindowsEHModesCorpus.LLVMCTakesAClangClRangeEndingInsideAnInstruction` prints
+the LLVM C of clang-cl's x64 `/O0` nested_collided, whose scope at
+0x1400010C0 ends one byte past its call's return address, inside the jump that
+follows: the function prints its `__except` with `GetExceptionCode()` and no
+not-lowered note.
 `WindowsEHModesCorpus.LLVMCPlacesLocalUnwindHandlersUnderRepeatedRanges` reads
 the same in the LLVM C of xcpt4's MSVC x64 /O2 image: `0x1400037D0` and
 `0x140003870` print their clauses with no not-lowered note, the inner handler's
