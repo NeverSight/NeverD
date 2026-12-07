@@ -323,7 +323,8 @@ std::optional<va_t> ownRoutineOf(const BinaryImage &Img,
 
 FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
                            const BinaryImage &Img,
-                           const std::map<va_t, va_t> &ArgumentSources) {
+                           const std::map<va_t, va_t> &ArgumentSources,
+                           MedByteDemand *OmittedBodyDemand) {
   const Arch Target = Img.Arch;
   FunctionFacts Facts;
   Facts.Format = Img.Format;
@@ -331,7 +332,9 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
   Facts.StackGuard = MedStackGuard(Func, Target);
   llvm::SmallDenseSet<uint32_t, 4> VoidSites;
   std::vector<const MedOp *> Calls;
-  MedByteDemand Demand(TRI, medLeavesOtherRegisters(Func));
+  MedByteDemand CallerDemand(TRI, !OmittedBodyDemand &&
+                                      medLeavesOtherRegisters(Func));
+  MedByteDemand &Demand = OmittedBodyDemand ? *OmittedBodyDemand : CallerDemand;
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis) {
       Facts.WritesReturnRegister |= Phi.Output.Kind == MedVar::Reg &&
@@ -360,13 +363,13 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
             Target, Img.abiFormat());
         Facts.Returns.push_back(Site);
         // classify sees through the views MedByteDemand::handBack follows.
-        if (Site.Value)
+        if (Site.Value && !OmittedBodyDemand)
           Demand.handBack(*Site.Value, Func.DefinedReturnBytes);
         continue;
       }
       Demand.define(Op);
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
-        if (Op.Output.Size && !Op.Output.isConst())
+        if (!OmittedBodyDemand && Op.Output.Size && !Op.Output.isConst())
           Calls.push_back(&Op);
         if (Target == Arch::AArch64 && Op.CallSiteId &&
             isReturningVoidSourceCall(Op))
@@ -1210,7 +1213,8 @@ bool isComparison(NdOp Opcode) {
 class ReturnContracts {
 public:
   ReturnContracts(const BinaryImage &Img, PipelineResult &Result,
-                  const DebugContext *Dbg)
+                  const DebugContext *Dbg,
+                  MedByteDemand *OmittedBodyDemand = nullptr)
       : Img(Img), Result(Result), Dbg(Dbg), TRI(getTargetRegInfo(Img.Arch)) {
     // The runtime calls each termination handler the exception directory
     // names as a PTERMINATION_HANDLER, which returns nothing, and so does
@@ -1245,11 +1249,11 @@ public:
     const std::map<va_t, va_t> &ArgumentSources = Result.callArgumentSources();
     parallelForEach(States.size(), [&](auto Claim, size_t Total) {
       for (size_t I; (I = Claim()) < Total;)
-        States[I].Facts =
-            collectFacts(*States[I].Func, TRI, Img, ArgumentSources);
+        States[I].Facts = collectFacts(*States[I].Func, TRI, Img,
+                                       ArgumentSources, OmittedBodyDemand);
     });
     for (size_t I = 0; I < States.size(); ++I) {
-      summarize(States[I]);
+      summarize(States[I], OmittedBodyDemand);
       for (const auto &[Callee, Use] : States[I].Facts.CallResults)
         if (const auto Found = IndexOf.find(Callee); Found != IndexOf.end()) {
           States[Found->second].Callers.push_back(
@@ -1400,7 +1404,7 @@ private:
 
   /// Works out what each path to a return of \p S hands back, once: only a
   /// callee's answer changes it afterwards (ReturnedValue::CalleeResult).
-  void summarize(State &S) {
+  void summarize(State &S, const MedByteDemand *OmittedBodyDemand) {
     FunctionFacts &F = S.Facts;
     if (S.Settles) {
       for (const auto &Site : F.Returns) {
@@ -1417,7 +1421,7 @@ private:
           continue;
         }
         std::set<ValueKey> Seen;
-        classify(F, *Returned, F.Paths, Seen, 0);
+        classify(F, *Returned, F.Paths, Seen, 0, OmittedBodyDemand);
       }
       // A common write can hide an entire choice behind one classified path.
       if ((F.Paths.size() >= 3 || (F.Paths.size() == 2 && !F.Phis.empty())) &&
@@ -1735,10 +1739,38 @@ private:
                : GOTAddressKind::None;
   }
 
+  /// An omitted arm64 Linux idle poll can leave an address or trace test
+  /// operand in x0. The value must have a use independent of the return.
+  /// Only full-width writes qualify. A normal copy or w0 write can still
+  /// install a result, even if the value it reads had other uses.
+  bool isIdlePollScratch(const FunctionFacts &F, const MedVar &Value,
+                         const MedOp &Op, const MedByteDemand &Demand) const {
+    if (Value.Kind != MedVar::Reg || Value.RegOff != TRI.IntReturnReg ||
+        Value.Size != TRI.FullRegWidth)
+      return false;
+    if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
+      // A load through a lifter temporary can have its other uses
+      // propagated to that temporary. Only accept the load's own copy.
+      const MedVar &Input = Op.Inputs[0];
+      if (Input.Kind != MedVar::Temp || Input.Size != Value.Size)
+        return false;
+      const auto Def = F.Defs.find(keyOf(Input));
+      return Def != F.Defs.end() && Def->second->Addr == Op.Addr &&
+             Def->second->Opcode == NdOp::LOAD && Demand.reads(Input);
+    }
+    return (Op.Opcode == NdOp::LOAD || return_contract::isScalarShift(Op) ||
+            (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+             Op.Inputs[0].isConst() &&
+             static_cast<Intrinsic>(Op.Inputs[0].ConstVal) ==
+                 Intrinsic::Mrs)) &&
+           Demand.reads(Value);
+  }
+
   /// What \p Value hands back, each path a PHI joins counted on its own.
   void classify(const FunctionFacts &F, const MedVar &Value,
                 std::vector<ReturnPath> &Paths, std::set<ValueKey> &Seen,
-                unsigned Depth) const {
+                unsigned Depth,
+                const MedByteDemand *OmittedBodyDemand = nullptr) const {
     if (Value.isConst()) {
       Paths.push_back(ReturnedValue::Deliberate);
       return;
@@ -1787,7 +1819,7 @@ private:
     if (const auto Phi = F.Phis.find(keyOf(Value)); Phi != F.Phis.end()) {
       for (const auto &[Predecessor, Arm] : Phi->second.Phi->Args) {
         (void)Predecessor;
-        classify(F, Arm, Paths, Seen, Depth + 1);
+        classify(F, Arm, Paths, Seen, Depth + 1, OmittedBodyDemand);
       }
       return;
     }
@@ -1838,6 +1870,13 @@ private:
       return;
     }
     const MedOp &Op = *Def->second;
+    if (OmittedBodyDemand &&
+        isIdlePollScratch(F, Value, Op, *OmittedBodyDemand)) {
+      // The proof still needs a separate exit with an unwritten register
+      // or the clobber of a void call.
+      Paths.push_back(ReturnedValue::Undefined);
+      return;
+    }
     if (isComparison(Op.Opcode)) {
       Paths.push_back(ReturnedValue::Deliberate);
       return;
@@ -2122,10 +2161,13 @@ void settleReturnContracts(const BinaryImage &Img, PipelineResult &Result,
   ReturnContracts(Img, Result, Dbg).settle();
 }
 
-bool provesNoValueReturn(const BinaryImage &Img, PipelineResult &Probe,
-                         const DebugContext *Dbg) {
-  assert(Probe.MedFuncs.size() == 1);
-  return ReturnContracts(Img, Probe, Dbg).provesNoValueReturn();
+bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,
+                                         PipelineResult &Probe,
+                                         const DebugContext *Dbg) {
+  assert(Img.Arch == Arch::AArch64 && Probe.MedFuncs.size() == 1);
+  MedByteDemand BodyDemand(getTargetRegInfo(Img.Arch),
+                           /*OtherRegistersRead=*/false);
+  return ReturnContracts(Img, Probe, Dbg, &BodyDemand).provesNoValueReturn();
 }
 
 } // namespace neverd

@@ -886,6 +886,79 @@ def check_smccc(neverd, folder, start, base, *, idle_result, elf=False, rela=Fal
         assert "_Noreturn" in dead or "__builtin_unreachable()" in dead, dead
         assert not re.search(r"\breturn\s+(?:43|0x2b)\b", dead, re.I), dead
 
+
+def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
+    path = folder / ("idle.vmlinux" if elf else "idle.Image")
+    schedule, untyped = start + 0x220, start + 0x230
+    symbols = [(schedule, "tpreempt_schedule_notrace", 12),
+               (untyped, "tuntyped_poll_helper", 12)]
+    bodies = (
+        (schedule, ()),  # No source result.
+        (schedule, (0xD5384102, 0xB9401040, add_w0(3))),  # Real w0 result.
+        (untyped, ()),  # No exit proves void.
+    )
+    for i, (_, result) in enumerate(bodies):
+        poll = start + 0xC0 + i * 0x60
+        symbols.extend(((poll, f"tcpu_idle_poll.isra.{i + 7}", 52 + 4 * len(result)),
+                        (poll + 0x40, f"Tidle_caller_{i}", 24)))
+    data = make_image(start, contexts=True, version="6.12.0",
+                      extra_symbols=[(offset, name) for offset, name, _ in symbols])
+
+    def words(offset, *instructions):
+        struct.pack_into("<" + "I" * len(instructions), data, offset, *instructions)
+
+    # Both callees write x0. Only the named kernel routine is declared void.
+    words(schedule, BTI, 0x910003E0, RET)  # mov x0, sp
+    words(untyped, BTI, 0x528001A0, RET)  # mov w0, #13
+    for i, (callee, result) in enumerate(bodies):
+        poll = start + 0xC0 + i * 0x60
+        exit_ = poll + 40
+        # The return PHI joins the current-task pointer used by LDR, the
+        # value tested by CBZ, the trace bit tested by TBZ, or a call clobber.
+        cbz_x0 = 0xB4000000 | (((exit_ - poll - 24) // 4) << 5)
+        tbz_w0 = 0x36000000 | (((exit_ - poll - 32) // 4) << 5)
+        words(poll, BTI, PUSH_LR, 0xD5384100, 0xB9401001,  # mrs x0, then ldr w1
+              cbz_w1(poll + 16, exit_), 0xF9400400, cbz_x0,
+              0xD345FC00, tbz_w0, branch(poll + 36, callee) | 1 << 31,
+              0xD50343FF, *result, POP_LR, RET)  # msr daifclr, #3
+        caller = poll + 0x40
+        words(caller, BTI, PUSH_LR, branch(caller + 8, poll) | 1 << 31,
+              add_w0(2) if i else 0x528002E0, POP_LR, RET)
+
+    common = []
+    if elf:
+        path.write_bytes(linked_elf(data, start, base, contexts=True, extra_symbols=[
+            (name[1:], 0x12, 1, offset, size) for offset, name, size in symbols]))
+    else:
+        path.write_bytes(data)
+        common = ["--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+
+    for route in ([], ["--llvm"]):
+        def source(entry):
+            output = folder / "idle.c"
+            proc = subprocess.run([neverd, "decompile", str(path), *common, *route,
+                                   f"--func={base + entry:#x}", "-o", str(output)],
+                                  capture_output=True, text=True)
+            assert proc.returncode == 0, proc.stderr
+            return output.read_text()
+
+        for i, _ in enumerate(bodies):
+            poll = start + 0xC0 + i * 0x60
+            name = rf"cpu_idle_poll[._]isra[._]{i + 7}"
+            result = r"(?:u?int\d+_t|int)" if i else "void"
+            declaration = rf"\b{result}\s+{name}\((?:void)?\)"
+            caller = source(poll + 0x40)
+            body = source(poll)
+            assert re.search(declaration, caller), caller
+            assert f'__asm__("cpu_idle_poll.isra.{i + 7}")' in caller, caller
+            assert re.search(declaration, body), body
+            assert "__builtin_trap" not in caller + body, caller + body
+            if i:
+                assert re.search(rf"(?:=|\breturn)\s+[^;\n]*{name}\(\)", caller), caller
+            else:
+                assert re.search(rf"(?m)^\s+{name}\(\);", caller), caller
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", required=True)
@@ -902,6 +975,9 @@ def main():
             check_context_registers(args.neverd, Path(directory), start, base + 0x10000, elf=True)
             check_smccc(args.neverd, Path(directory), start, base + 0x10000,
                         idle_result=bool(base), elf=True)
+    with tempfile.TemporaryDirectory() as directory:
+        check_idle_poll_return_join(args.neverd, Path(directory), 0x140, 0)
+        check_idle_poll_return_join(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
 
 
 if __name__ == "__main__":

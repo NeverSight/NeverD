@@ -22318,11 +22318,16 @@ first four result registers available. The zero-argument contract for
 `cpu_idle_poll` leaves result recovery to the body. A caller-only selection
 uses the bounded call-signature reader and shared return-path proof before
 building register SSA. An ordinary exit that supplies no result can
-establish a void call when the other exits only leave scratch state from
-untyped calls. On AArch64 a void source call blocks recovery of a preceding
-result-register definition when the call can overwrite that register.
-Actual writes reaching the exit across preserving calls retain their value
-contract.
+establish a void call when the other exits leave untyped call state or
+full-width x0 scratch. The scratch check uses byte demand from the body
+alone, including a load address or the operand of a tracepoint test.
+It follows each arm of the exit PHI. A fresh result copy, an explicit
+w0 result, or a full-width value used only by the return keeps the
+inferred result. On AArch64 a void source call blocks recovery of a
+preceding result-register definition when the call can overwrite that
+register. Actual writes reaching the exit across preserving calls
+retain their value contract. A typed external call keeps the linked
+symbol spelling when its C identifier needs normalization.
 
 Linux static jump records give a relative patch site, a branch target and a
 tagged key. The CFG follows both the recorded branch and the NOP fallthrough.

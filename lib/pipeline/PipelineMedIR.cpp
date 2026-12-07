@@ -1677,7 +1677,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
             prepareMedStackAccesses(Func, Body, Img, MedStackProjection::Source,
                                     nullptr, false);
             inferMedTypes(Func, Img.Arch);
-            if (provesNoValueReturn(Img, Probe, Dbg))
+            if (provesOmittedIdlePollReturnsNoValue(Img, Probe, Dbg))
               VoidPolls.push_back(Body.Entry);
           } catch (const LowToMedConversionError &) {
             // A refused body does not supply a return contract.

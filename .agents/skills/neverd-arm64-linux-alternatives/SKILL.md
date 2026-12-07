@@ -131,10 +131,15 @@ different handler. Keep the existing raw-call contract for an unproved
 selector. Check declarations and callers of `cpu_idle_poll` for no
 parameters. Select `do_idle` alone and compare the call's return contract
 against the poll body. Follow x0 after the final trace and IRQ operations.
-Clang and GCC can erase the unused source return, leaving x0 from a
-void helper. Exercise a second build whose poll explicitly writes w0
-and a caller that consumes that value. Check both C routes on the
-original Image and on newer linked and raw Images.
+Clang and GCC can erase the unused source return. When a GCC clone joins
+several exits, inspect each x0 input to the return PHI. A path that leaves
+the current-task address from SP_EL0 or the operand of a tracepoint test
+can reuse a value read inside the function. Establish an independent exit
+where a void helper clobbers x0 or where x0 was never written. Test an
+otherwise similar body whose poll explicitly writes w0 and a caller that
+consumes that value. Check both C routes on the original Image and on
+newer linked and raw Images. For a GCC clone, also check the recompiled
+call relocation against the original dotted symbol.
 After binding a void poll, check that the surrounding tick and scheduler
 calls use their zero-argument declarations. Pack the helper name prefixes
 into multi-character kallsyms tokens in the flat Image fixture to exercise
