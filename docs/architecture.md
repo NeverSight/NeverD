@@ -9822,7 +9822,15 @@ code ahead of that point, which a jump there would skip; HighC then leaves the
 function out unless the pad heads a loop. HighC prints a call that may unwind
 into a pad as its own statement where both arms of a conditional return calls,
 too. When a freeze reads it, LLVM C takes an AArch64 address-mode load's result
-as the bytes it loaded, as it takes a load instruction's. Of the 10 Itanium C++ probe images, and of the 31 C++
+as the bytes it loaded, as it takes a load instruction's. LLVM C declares and
+calls a callee by its debug signature's count of parameters only where each is
+one word or one floating value: a parameter two registers carry, as Rust's
+`Box<dyn Any>` to `resume_unwind`, passes both words its calls pass, where the
+count dropped the vtable. Windows x64 passes every parameter in one slot.
+LLVM C numbers a local's name when something first reads it, so the queries
+that read values while walking a pointer-keyed map (`collectDeferredUnknowns`,
+`forwardDeadNullFieldArg`) walk in the function's and the calls' order: an
+image prints the same text in every run. Of the 10 Itanium C++ probe images, and of the 31 C++
 images of the wider set those built for x86-64 or AArch64, every function with
 such a pad is lowered in both views; clang reports the same errors for the C of the x86-64 and AArch64
 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images

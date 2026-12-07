@@ -64,6 +64,7 @@
 #include "neverd/loader/ExceptionWindowsEH.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -2971,19 +2972,24 @@ void LLVMCWriter::collectDeferredUnknowns(llvm::Function &Fn) {
   // Decide against one unchanged liveness state. Publishing an omission
   // during a pointer-keyed map traversal shortens later bounded walks, so
   // allocation addresses would decide which transports survive.
+  // The query names what it reads, and names take numbers as they are
+  // first read, so it visits the flags in the function's order too.
   std::vector<const llvm::Instruction *> UnobservedTransports;
-  for (const auto &Entry : DeferredUnknownFlags) {
-    const auto *Inst = llvm::cast<llvm::Instruction>(Entry.first);
-    const auto *Phi = llvm::dyn_cast<llvm::PHINode>(Inst);
-    const bool Unobserved =
-        Analysis.DeadFrameStores.count(Inst) ||
-        (usersAreDeadCopies(Inst) && (!Phi || !phiPrintedAsJoinCallArg(Phi)));
-    // Removing the availability flag also removes the unobserved transport.
-    // Otherwise a partial concatenation is printed as ordinary arithmetic
-    // and evaluates its missing suffix even though its copy cycle is gone.
-    if (Unobserved)
-      UnobservedTransports.push_back(Inst);
-  }
+  for (const auto &Block : Fn)
+    for (const auto &Instruction : Block) {
+      if (!DeferredUnknownFlags.count(&Instruction))
+        continue;
+      const auto *Inst = &Instruction;
+      const auto *Phi = llvm::dyn_cast<llvm::PHINode>(Inst);
+      const bool Unobserved =
+          Analysis.DeadFrameStores.count(Inst) ||
+          (usersAreDeadCopies(Inst) && (!Phi || !phiPrintedAsJoinCallArg(Phi)));
+      // Removing the availability flag also removes the unobserved transport.
+      // Otherwise a partial concatenation is printed as ordinary arithmetic
+      // and evaluates its missing suffix even though its copy cycle is gone.
+      if (Unobserved)
+        UnobservedTransports.push_back(Inst);
+    }
   for (const auto *Inst : UnobservedTransports) {
     OmittedUnknowns.insert(Inst);
     DeferredUnknownFlags.erase(Inst);
@@ -3630,6 +3636,27 @@ LLVMCWriter::debugCallee(const llvm::CallBase &Call) const {
   return std::nullopt;
 }
 
+/// Whether each parameter of \p FS is one word or one floating value, so
+/// that its calls pass one value for each. A fat pointer two registers carry,
+/// as Rust's `Box<dyn Any>`, is two, and its count of parameters no count of
+/// what its calls pass, as HighC reads a signature only where it is
+/// positional (positionalDebugSignature). Windows x64 passes every
+/// parameter in one slot, a record of another size than 1, 2, 4 or 8 bytes
+/// by reference.
+static bool oneValuePerParameter(const FunctionSym &FS, Arch TheArch,
+                                 BinaryFormat Format) {
+  if (TheArch == Arch::X64 && Format == BinaryFormat::COFF)
+    return true;
+  const uint16_t Word = getTargetRegInfo(TheArch).PointerSize;
+  return llvm::all_of(FS.Params, [&](const auto &Param) {
+    const TypeRef &Type = Param.second;
+    return Type && Type->Size <= Word &&
+           (Type->Kind == NdTypeKind::Int || Type->Kind == NdTypeKind::Ptr ||
+            Type->Kind == NdTypeKind::Float ||
+            (Type->Kind == NdTypeKind::Struct && Type->IsEnum));
+  });
+}
+
 std::optional<unsigned>
 LLVMCWriter::prototypedParamCount(const llvm::Function &Callee) const {
   // printedCallArgLimit's prototype case: parameters, and a result returned
@@ -3639,6 +3666,8 @@ LLVMCWriter::prototypedParamCount(const llvm::Function &Callee) const {
   // fewer than its fixed parameters.
   const std::optional<FunctionSym> FS = debugFunction(Callee);
   if (!FS || FS->Params.empty())
+    return std::nullopt;
+  if (!oneValuePerParameter(*FS, Opts.TheArch, Opts.Format))
     return std::nullopt;
   const bool Indirect =
       isMsvcIndirectReturn(FS->ReturnType, Opts.TheArch, Opts.Format);
@@ -3953,8 +3982,10 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
       if (const auto Layout = recordCallArguments(Call, *FS))
         return Clamp(Layout->Positions);
     // If the record declaration could not be projected, the fallback still
-    // passes the recovered machine operands. Its source arity may be smaller.
-    if (c_library::standaloneIntegerRecord(*FS, Opts))
+    // passes the recovered machine operands. Its source arity may be smaller,
+    // as it is where a parameter takes two values (prototypedParamCount).
+    if (c_library::standaloneIntegerRecord(*FS, Opts) ||
+        !oneValuePerParameter(*FS, Opts.TheArch, Opts.Format))
       return Have;
     // A pointer-encoded class return may be a real RAX pointer rather than
     // an indirect result. With no debug parameters, live integer machine
@@ -4968,14 +4999,14 @@ void LLVMCWriter::forwardDeadNullFieldArg(
     return Found == Expect;
   };
 
-  std::map<const llvm::AllocaInst *, const llvm::CallBase *> CallOf;
+  // In the order of the calls: reading a slot's text names what it reads,
+  // and names take numbers as they are first read.
+  llvm::MapVector<const llvm::AllocaInst *, const llvm::CallBase *> CallOf;
   for (const auto &Use : Uses) {
     if (!Use.first || !Use.second)
       continue;
-    auto It = CallOf.find(Use.second);
-    if (It == CallOf.end())
-      CallOf.emplace(Use.second, Use.first);
-    else if (It->second != Use.first)
+    auto [It, Inserted] = CallOf.insert({Use.second, Use.first});
+    if (!Inserted && It->second != Use.first)
       It->second = nullptr;
   }
   for (const auto &Entry : CallOf) {

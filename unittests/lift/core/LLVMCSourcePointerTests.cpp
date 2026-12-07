@@ -377,6 +377,49 @@ TEST(LLVMCSourceParameters, NarrowDebugParametersRespectObservedBits) {
       {"--target=x86_64-pc-windows-msvc", "-ffreestanding", "-std=c11"});
 }
 
+TEST(LLVMCSourceParameters, ATwoWordRecordParameterTakesBothWordsItsCallsPass) {
+  // Rust's resume_unwind takes a Box<dyn Any + Send>: a data and a vtable
+  // pointer, which two registers carry. Its debug signature's one parameter
+  // is two of the values its calls pass, so its declaration and its calls
+  // keep both; counting parameters dropped the vtable.
+  for (const Arch Architecture : {Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<int>(Architecture));
+    constexpr va_t Entry = 0x2000;
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(R"(
+declare i64 @resume(i64, i64)
+define i64 @relay(i64 %data, i64 %vtable) {
+  %result = call i64 @resume(i64 %data, i64 %vtable)
+  ret i64 %result
+}
+)",
+                                            Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    rewrite_source::setOriginalVA(*Module->getFunction("resume"), Entry);
+    PointerContext Debug;
+    auto &Source = Debug.Functions[Entry];
+    Source.Addr = Entry;
+    Source.Name = "resume";
+    Source.ReturnType = NdType::makeInt(8, false);
+    Source.Params = {
+        {"payload",
+         NdType::makeNamedRecord(
+             "alloc::boxed::Box<dyn core::any::Any + core::marker::Send>",
+             16)}};
+    CEmitterOptions Options;
+    Options.TheArch = Architecture;
+    Options.Format = BinaryFormat::ELF;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+    OS.flush();
+    EXPECT_NE(Text.find("resume(uint64_t, uint64_t)"), std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("resume(data, vtable)"), std::string::npos) << Text;
+  }
+}
+
 TEST(LLVMCSourcePointers, AddressBoundZeroArgumentStdcallKeepsItsLinkage) {
   constexpr va_t Entry = 0x2000;
   llvm::LLVMContext Context;

@@ -957,7 +957,20 @@ std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
   return Bytes;
 }
 
-TEST(ItaniumSourceEH, ARustPanicUnwindsAsTheOriginalDoes) {
+/// Builds the Rust \p Fixture with the host rustc at opt-level 2, translates
+/// each of \p Functions, with each function of the image's own their C calls
+/// that no other object can name (a crate's instance of generic drop glue),
+/// to LLVM C and to HighC, and links that C, the original image storage LLVM
+/// C reads and the support library with the rest of \p Fixture, built with
+/// `--cfg translated` so that it declares them only. For each argument list
+/// of \p Runs the program must print what the original prints and end as it
+/// ends; the original must print \p Expected in the first run. \p Routes
+/// lists the views to translate to: LLVM C (true) and HighC (false).
+void expectTranslatedRustRunsAsOriginal(
+    const char *Fixture, const std::vector<std::string> &Functions,
+    const std::vector<std::vector<std::string>> &Runs,
+    const std::string &Expected,
+    const std::vector<bool> &Routes = {true, false}) {
 #ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
   GTEST_SKIP() << "runs the translated C on x86-64 Linux";
 #else
@@ -971,21 +984,25 @@ TEST(ItaniumSourceEH, ARustPanicUnwindsAsTheOriginalDoes) {
   Scratch Dir;
   ASSERT_FALSE(Dir.Path.empty());
   const std::string Source = Dir.file("fixture.rs");
-  ASSERT_TRUE(writeFile(Source, RustFixture));
-  const std::string Expected =
-      "drop 0\ndrop 1\ndrop 2\nnormal = 7\nhook\ndrop 1\ndrop 2\n"
-      "panic = -3\nhook\ndrop 1\nmain caught 5\n";
+  ASSERT_TRUE(writeFile(Source, Fixture));
   std::string Output;
   const std::string Original = Dir.file("original");
   ASSERT_EQ(run(Rustc, {"-C", "opt-level=2", "-g", Source, "-o", Original}, Dir,
                 Output),
             0)
       << Output;
-  std::string Printed;
-  ASSERT_EQ(run(Original, {}, Dir, Printed), 0) << Printed;
-  ASSERT_EQ(Printed, Expected);
-  const auto Functions = imageFunctions(Original);
-  ASSERT_TRUE(Functions.count("outer") && Functions.count("inner"));
+  // What the original prints and how it ends, run by run.
+  std::vector<std::pair<int, std::string>> Want;
+  for (const auto &Args : Runs) {
+    std::string Printed;
+    const int Status = run(Original, Args, Dir, Printed);
+    Want.emplace_back(Status, Printed);
+  }
+  ASSERT_EQ(Want.front().first, 0) << Want.front().second;
+  ASSERT_EQ(Want.front().second, Expected);
+  const auto Symbols = imageFunctions(Original);
+  for (const std::string &Function : Functions)
+    ASSERT_TRUE(Symbols.count(Function)) << Function;
   // The support library's objects, linked as Rust links: by the C++ driver.
   for (const char *File : {"neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"})
     ASSERT_EQ(run(Clang,
@@ -997,26 +1014,24 @@ TEST(ItaniumSourceEH, ARustPanicUnwindsAsTheOriginalDoes) {
   const std::regex Label(R"re(__asm__\("([^"]+)"\))re");
   const std::regex Storage(
       R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
-  for (const bool LLVMC : {true, false}) {
+  for (const bool LLVMC : Routes) {
     SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
     std::vector<std::string> Link{
         "-C", "opt-level=2",         "--cfg", "translated", Source,
         "-o", Dir.file("translated")};
-    // inner and outer, with each function of the image's own the C calls
-    // that no other object can name, as the crate's instances of generic
-    // drop glue: the rest of the program has its own, which C cannot reach.
-    std::vector<std::string> Work{"inner", "outer"};
+    std::vector<std::string> Work = Functions;
     std::set<std::string> Chosen(Work.begin(), Work.end());
     std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
     for (size_t Next = 0; Next < Work.size(); ++Next) {
       const std::string Function = Work[Next];
       SCOPED_TRACE(Function);
+      const bool Asked = Next < Functions.size();
       const std::string Stem = "f" + std::to_string(Next);
       const std::string C = Dir.file(Stem + ".c");
-      const ImageFunction Where = Functions.at(Function);
       std::vector<std::string> Decompile{
           "decompile", "--func",
-          Next < 2 ? Function : "0x" + llvm::utohexstr(Where.Address)};
+          Asked ? Function
+                : "0x" + llvm::utohexstr(Symbols.at(Function).Address)};
       if (LLVMC)
         Decompile.push_back("--llvm");
       Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
@@ -1024,15 +1039,15 @@ TEST(ItaniumSourceEH, ARustPanicUnwindsAsTheOriginalDoes) {
       auto Text = llvm::MemoryBuffer::getFile(C);
       ASSERT_TRUE(static_cast<bool>(Text));
       const std::string Translated = (*Text)->getBuffer().str();
-      if (Next < 2)
+      if (Asked)
         EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
             << Translated;
       for (std::sregex_iterator It(Translated.begin(), Translated.end(), Label),
            End;
            It != End; ++It) {
         const std::string Symbol = (*It)[1];
-        auto Found = Functions.find(Symbol);
-        if (Found != Functions.end() && Found->second.Local &&
+        auto Found = Symbols.find(Symbol);
+        if (Found != Symbols.end() && Found->second.Local &&
             Chosen.insert(Symbol).second)
           Work.push_back(Symbol);
       }
@@ -1075,11 +1090,141 @@ TEST(ItaniumSourceEH, ARustPanicUnwindsAsTheOriginalDoes) {
                   {"-C", "link-arg=" + Dir.file(std::string(File) + ".o")});
     Link.insert(Link.end(), {"-C", "link-arg=-lstdc++"});
     ASSERT_EQ(run(Rustc, Link, Dir, Output), 0) << Output;
-    std::string Actual;
-    EXPECT_EQ(run(Dir.file("translated"), {}, Dir, Actual), 0) << Actual;
-    EXPECT_EQ(Actual, Expected);
+    for (size_t I = 0; I < Runs.size(); ++I) {
+      SCOPED_TRACE("run " + std::to_string(I));
+      std::string Actual;
+      EXPECT_EQ(run(Dir.file("translated"), Runs[I], Dir, Actual),
+                Want[I].first)
+          << Actual;
+      EXPECT_EQ(Actual, Want[I].second);
+    }
   }
 #endif
+}
+
+TEST(ItaniumSourceEH, ARustPanicUnwindsAsTheOriginalDoes) {
+  expectTranslatedRustRunsAsOriginal(
+      RustFixture, {"inner", "outer"}, {{}},
+      "drop 0\ndrop 1\ndrop 2\nnormal = 7\nhook\ndrop 1\ndrop 2\n"
+      "panic = -3\nhook\ndrop 1\nmain caught 5\n");
+}
+
+/// A payload with a destructor that a translated catch_unwind catches and
+/// resumes, and an `extern "C"` frame a panic must not leave.
+constexpr const char *RustPayloadFixture = R"rust(
+use std::panic::{self, AssertUnwindSafe};
+
+pub struct Payload(pub i32);
+impl Drop for Payload {
+    fn drop(&mut self) {
+        println!("payload {} dropped", self.0);
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+pub extern "C" fn noisy_dropped(id: i32) {
+    println!("drop {}", id);
+}
+
+pub struct Noisy(pub i32);
+impl Drop for Noisy {
+    #[inline(always)]
+    fn drop(&mut self) {
+        noisy_dropped(self.0);
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+pub extern "C-unwind" fn raise_payload(value: i32) -> i32 {
+    if value != 0 {
+        panic::panic_any(Payload(value));
+    }
+    value
+}
+
+#[cfg(not(translated))]
+#[no_mangle]
+#[inline(never)]
+pub extern "C-unwind" fn relay(value: i32) -> i32 {
+    let _guard = Noisy(1);
+    match panic::catch_unwind(AssertUnwindSafe(|| raise_payload(value))) {
+        Ok(v) => v + 1,
+        Err(payload) => panic::resume_unwind(payload),
+    }
+}
+
+#[cfg(not(translated))]
+#[no_mangle]
+#[inline(never)]
+pub extern "C" fn boundary(value: i32) -> i32 {
+    let _guard = Noisy(2);
+    raise_payload(value) + 1
+}
+
+#[cfg(translated)]
+extern "C-unwind" {
+    fn relay(value: i32) -> i32;
+}
+
+#[cfg(translated)]
+extern "C" {
+    fn boundary(value: i32) -> i32;
+}
+
+#[allow(unused_unsafe)]
+fn call_relay(v: i32) -> i32 {
+    unsafe { relay(v) }
+}
+
+#[allow(unused_unsafe)]
+fn call_boundary(v: i32) -> i32 {
+    unsafe { boundary(v) }
+}
+
+fn main() {
+    std::hint::black_box(std::ptr::drop_in_place::<Payload> as unsafe fn(*mut Payload));
+    std::hint::black_box(
+        std::ptr::drop_in_place::<Box<dyn std::any::Any + Send>>
+            as unsafe fn(*mut Box<dyn std::any::Any + Send>),
+    );
+    panic::set_hook(Box::new(|_| println!("hook")));
+    if std::env::args().count() > 1 {
+        println!("boundary = {}", call_boundary(5));
+        return;
+    }
+    println!("normal = {}", call_relay(0));
+    match panic::catch_unwind(|| call_relay(5)) {
+        Ok(v) => println!("returned {}", v),
+        Err(payload) => match payload.downcast::<Payload>() {
+            Ok(caught) => println!("main caught {}", caught.0),
+            Err(_) => println!("main caught another payload"),
+        },
+    }
+    println!("done");
+}
+)rust";
+
+TEST(ItaniumSourceEH, ARustPayloadIsResumedAndDroppedOnce) {
+  // The payload's destructor runs once, after main takes it; the hook runs
+  // for the panic and not for the resume.
+  expectTranslatedRustRunsAsOriginal(
+      RustPayloadFixture, {"relay", "boundary"}, {{}},
+      "drop 1\nnormal = 1\nhook\ndrop 1\nmain caught 5\npayload 5 dropped\n"
+      "done\n");
+}
+
+TEST(ItaniumSourceEH, ARustPanicIntoAnExternCFrameAborts) {
+  // A panic into the `extern "C"` frame runs its drop, the hook again and
+  // aborts, as in the original. HighC only: LLVM C of `boundary` stores the
+  // entry's RAX, which its alignment push saves, into a frame whose address
+  // the cleanup's drop call passes on, and fails closed there (CLAUDE_TODO).
+  expectTranslatedRustRunsAsOriginal(
+      RustPayloadFixture, {"relay", "boundary"}, {{}, {"abort"}},
+      "drop 1\nnormal = 1\nhook\ndrop 1\nmain caught 5\npayload 5 dropped\n"
+      "done\n",
+      {false});
 }
 
 } // namespace

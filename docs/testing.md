@@ -14251,6 +14251,9 @@ traps. Unproved shift, undef and poison arguments still refuse emission.
 `FreezeOfModeledSupervisorCallsKeepsOneRegisterResult` checks AArch64/ARM's exact
 supervisor-call contracts, one captured result reused by multiple consumers, and
 refusal of changed assembly or undefined inputs.
+`LLVMCSourceParameters.ATwoWordRecordParameterTakesBothWordsItsCallsPass`
+requires the declaration and the call of a callee whose debug parameter is a
+two-word record to keep both words on x86-64 and AArch64.
 `FreezeOfAnAddressModeLoadKeepsTheBytesItLoaded` takes an AArch64 address-mode
 load's result as the bytes it loaded under a freeze, and still refuses an
 undefined address. The pointer projection suite
@@ -23422,8 +23425,15 @@ their C calls (a crate's instance of drop glue, which no other object can
 name), to both views; it supplies the original loaded image storage LLVM C
 reads, from the original's loadable segments, links with rustc, and requires a
 panic to run the translated drops and stop at the translated `catch_unwind` as
-in the original. They run on x86-64 Linux with libstdc++, the Rust test only
-with a host rustc (`NEVERD_TEST_RUSTC`), and are skipped elsewhere.
+in the original. `ARustPayloadIsResumedAndDroppedOnce` translates a function
+whose `catch_unwind` resumes a `panic_any` payload with a destructor: the hook
+runs for the panic and not for the resume, and the payload's destructor runs
+once, after main takes it. `ARustPanicIntoAnExternCFrameAborts` runs the
+program again with a panic into an `extern "C"` frame, which runs its drop,
+the hook again and aborts, as the original does; it checks HighC only, since
+LLVM C fails closed at that frame's alignment push (CLAUDE_TODO). They run on
+x86-64 Linux with libstdc++, the Rust tests only with a host rustc
+(`NEVERD_TEST_RUSTC`), and are skipped elsewhere.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value
