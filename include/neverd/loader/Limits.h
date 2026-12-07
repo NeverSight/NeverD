@@ -546,9 +546,10 @@ inline constexpr int kMaxImageReadBytes = 1024 * 1024;
 // this ceiling does not change a storage query's admission or work budget.
 inline constexpr size_t kMaxReadOnlyVectorFixups = 1u << 18;
 // The sorted records one analysis shares among its workers
-// (ReadOnlyBytesIndex). They are kept once, no larger than the image's own
-// relocation inventories, so they follow images far past the per-worker
-// ceiling: above this one, each read scans every relocation of the image.
+// (ReadOnlyBytesIndex): one copy, a few words a record, beside the
+// relocation inventories the image already holds. So they follow images far
+// past the per-worker ceiling: above this one, each read scans every
+// relocation of the image.
 inline constexpr size_t kMaxSharedReadOnlyVectorFixups = 1u << 24;
 
 // lib/loader/Swift/SwiftABI.cpp
