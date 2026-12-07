@@ -23818,7 +23818,9 @@ to a pointer parameter and adds to a pointer it read;
 `__mingw_printf` and no other format's, and
 `AWholeModulesMainTakesItsAddress` a whole module's `main`; and
 `ACalleeThatReturnsNothingLeavesItsResultUndefined` calls a definition
-settled as returning nothing alone, or reads zero for its result.
+settled as returning nothing alone, or reads zero for its result, and
+`AJoinCopyOfANothingReturningCallReadsZero` requires a copy into a join that
+carries missing state, after such a call printed alone, to read zero.
 `LLVMCIntrinsicSemantics.RepMovsForwardBackwardDynamicAndOverlap` runs
 `rep movs` copies of each width and direction, overlapping ones too, and
 `RepMovsRejectsUnprovedContracts` refuses other shapes.

@@ -5575,6 +5575,70 @@ int main(void) { return add_twice() == 1 ? 0 : 1; }
   compileAndRun(Source, "-O0");
 }
 
+// A join that carries missing state prints its copies even where nothing
+// after it reads the join, and one of them reads the result of a callee
+// that returns nothing, which the call, printed alone, assigns to no
+// variable. The copy reads the undefined value the call left, zero: before,
+// it read a variable nothing assigned.
+TEST(LLVMCValues, AJoinCopyOfANothingReturningCallReadsZero) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+@count = global i64 0
+declare i64 @missing() "neverd.source.unknown-value"
+define i64 @bump(i64 %x) !neverd.function.returns-no-value !0 {
+entry:
+  %old = load i64, ptr @count
+  %new = add i64 %old, %x
+  store i64 %new, ptr @count
+  ret i64 %new
+}
+define i64 @walk(i64 %n) !neverd.function.returns-no-value !0 {
+entry:
+  %absent = call i64 @missing()
+  br label %head
+head:
+  %carry = phi i64 [ %absent, %entry ], [ %back, %latch ]
+  %i = phi i64 [ 0, %entry ], [ %next, %latch ]
+  %skip = icmp ult i64 %i, 3
+  br i1 %skip, label %latch.skip, label %work
+work:
+  %r = call i64 @bump(i64 %i)
+  br label %latch
+latch.skip:
+  br label %latch
+latch:
+  %back = phi i64 [ %carry, %latch.skip ], [ %r, %work ]
+  %next = add i64 %i, 1
+  %done = icmp eq i64 %next, %n
+  br i1 %done, label %exit, label %head
+exit:
+  ret i64 %back
+}
+!0 = !{}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  neverd::CEmitterOptions Options;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  // The call prints alone, and the copy after it reads zero.
+  const size_t Call = Source.find("    bump(i");
+  ASSERT_NE(Call, std::string::npos) << Source;
+  const size_t Copy = Source.find('\n', Call) + 1;
+  const llvm::StringRef Next =
+      llvm::StringRef(Source).substr(Copy, Source.find('\n', Copy) - Copy);
+  EXPECT_TRUE(Next.ends_with(" = ((uint64_t)0);")) << Source;
+  Source += R"(
+int main(void) {
+  walk(6);
+  return count == 3 + 4 + 5 ? 0 : 1;
+}
+)";
+  compileAndRun(Source, "-O0");
+}
+
 TEST(LLVMCValues, ReloadedFieldGuardSurvivesAnInterveningCall) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;

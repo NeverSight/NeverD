@@ -1369,6 +1369,9 @@ public:
       EHInvokeNormalGotos;
   /// Empty handler blocks whose edge effects still need statements.
   std::set<const llvm::BasicBlock *> EHPrintedPassthroughHandlers;
+  /// Calls printed alone although their result has users. A copy that still
+  /// reads one reads the undefined value the call left, zero.
+  std::set<const llvm::Value *> UnassignedCallResults;
   /// A range clause's first block that only jumps and whose jump the clause
   /// prints, and whether it prints a goto: a clause otherwise leaves its
   /// statement for the block printed next, without the edge's copies.

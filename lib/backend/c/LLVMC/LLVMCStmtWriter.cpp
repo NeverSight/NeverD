@@ -6693,6 +6693,11 @@ void LLVMCWriter::writeCallLike(llvm::CallBase &Call, const std::string &Name,
                         libc::LibCResult::Void))
       ResultLive = false;
   }
+  // A copy into a join prints even where nothing after the join reads it.
+  // One that reads this result reads what the call left: an undefined value.
+  if (!ResultLive && !NoReturn && !Call.getType()->isVoidTy() &&
+      ctorThisAddress(Call).empty())
+    UnassignedCallResults.insert(&Call);
   if (ResultLive)
     OS << Name << " = ";
   OS << callExpr(Call, /*Statement=*/!ResultLive) << ";\n";

@@ -3092,6 +3092,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   EHInvokeNormalGotos.clear();
   EHPrintedPassthroughHandlers.clear();
   EHRangeHandlerJumps.clear();
+  UnassignedCallResults.clear();
   EHMovedContinuationBlocks.clear();
   EHFallthroughLabelCandidates.clear();
   OmitCleanupRetTo.clear();

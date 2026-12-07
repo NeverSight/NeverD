@@ -3711,6 +3711,8 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       return unknownValueText(Missing ? "no recovered machine state"
                                       : "no recovered semantics");
   }
+  if (UnassignedCallResults.count(V))
+    return "((" + typeToCLLVM(V->getType()) + ")0)";
   // A parameter the signature types as a pointer is the integer the code
   // computes with.
   if (const auto *Arg = llvm::dyn_cast<llvm::Argument>(V);

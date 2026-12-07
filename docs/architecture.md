@@ -6105,6 +6105,10 @@ results that function hands back. So a callee and the callers that hand its
 result back return no value together, as `sqlite3_free` and the functions
 that end in it do, and an operation that reads the result of a call that
 returns nothing, where no byte of it reaches anything, reads zero instead.
+LLVM C prints such a call alone, and a copy into a join that still reads its
+result, as one carrying missing state prints even where nothing after the join
+reads it, reads that zero too (`UnassignedCallResults`), not a variable no
+statement assigns.
 A declaration decides first: a bound source signature, debug information, a
 routine's prototype, the MSVC rule that a destructor returns nothing, and the
 exception directory's word that a function is a termination handler, which
