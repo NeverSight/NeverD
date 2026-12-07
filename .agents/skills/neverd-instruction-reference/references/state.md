@@ -19,7 +19,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
 
   | Family | Entries | Aliases | Examples | Run |
   | --- | ---: | ---: | ---: | ---: |
-  | x86, x86-64 | 928 | 209 | 546 | 531 |
+  | x86, x86-64 | 1,025 | 715 | 546 | 531 |
   | AArch64 | 667 | 118 | 530 | 516 |
   | ARM (A32/T32) | 472 | 55 | 370 | 355 |
   | MIPS | 221 | 0 | 214 | 193 |
@@ -90,6 +90,18 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
 8. **The inspector's layout was not reviewed on screen in all 11 languages.** Tests
    cover the text it shows and an offscreen start-up covers launch. Arabic is
    right to left, and the German and Russian texts are long.
+9. **The late x86 entries were written without the Intel and AMD manuals.** The
+   batches for AMX, VIA PadLock, SHA-512, AVX-512 beyond the basics (lane,
+   permute, compress, convert, rounding and range helpers, bit counting,
+   funnel shifts, IFMA, VNNI, 4VNNIW, 4FMAPS, scatters, prefetches, `vpcmp*`),
+   AVX512ER, 3DNow!, FMA4 and XOP were authored offline: the decoder confirms
+   every name and operand shape, but no machine runs these instructions here
+   (no entry of them has an example), and the semantics came from the author's
+   knowledge. Some texts are worded on purpose to claim no more than that
+   knowledge: `vfixupimm*` (the response list), `vdbpsadbw`, `vp4dpwssd` and
+   `v4fmaddps` (register-block operands), the AMX and PadLock entries,
+   `vpermil2ps` and the rounding of `vfrcz*`. Read them against the manuals
+   before relying on them.
 
 ## How the vocabulary was swept
 
@@ -108,6 +120,11 @@ these in mind when it is repeated:
   by word: walk every prefix set, opcode map (legacy, `0F`, `0F38`, `0F3A`,
   3DNow!, VEX maps 1 to 8, EVEX maps 0 to 7, XOP maps 8 to 10), opcode and ModRM
   byte, and take the last word of the printed mnemonic (prefixes print in front).
+  Capstone names a compare predicate (`vcmpgeps`, `vpcmpnleud`, `vpcomltb`)
+  only for the immediates it has a name for, and the walk fixes the immediate at
+  0; run each compare opcode (`cmp*`, `vcmp*`, `vpcmp*`, `vpcom*`, VEX and EVEX)
+  again with imm8 0 to 31. That second probe found 271 names the walk did not
+  (1,611 + 271 = 1,882 for x86-64).
 - Record the count and the smallest word per name, never only a first hit. A
   name that has both SVE and non-SVE encodings is printed with the SVE one at the
   smallest word (`pmul`, `bfmmla`, the FP8 and LUTI names), so an AArch64 sweep
@@ -117,8 +134,12 @@ these in mind when it is repeated:
 - A mnemonic is a spelling. Classify with the engine's lookup, not with a set
   of keys, or every `vadd.i8`, `addeq` and `b.eq` will count as missing.
 - Not covered: microMIPS (its sweep did not finish), MVE (this Capstone build
-  prints none of its mnemonics), and mnemonics only a different Capstone
-  version would print.
+  prints none of its mnemonics), x86 instructions it does not decode
+  (`serialize`, `xresldtrk`, `xsusldtrk`, `rdpru`, `pcommit`, AVX512-BF16,
+  `vp2intersect`, AVX512-FP16, AVX-VNNI-INT8), and mnemonics only a different
+  Capstone version would print. Two x86 names stay without an entry on purpose:
+  `fstpnce` (an undocumented x87 encoding) and `rmpchkd`, which no manual
+  available to the audit describes.
 - Check a new entry against a primary source before it is written: the offline
   Arm A64 documentation mirror for AArch64, the Intel and AMD manuals for x86,
   Power ISA, and the Armv8-M and Armv8.1-M reference manuals for the M profile.
@@ -143,11 +164,12 @@ Ordered by what protects the data first, then what widens it.
    recipe for the corpora, disassembled with the engine's Capstone and not the
    Python package (defect 6). Then the guide's tables can say how to refresh
    them, and a test can hold the AArch64 non-SVE vocabulary at zero missing.
-4. **Add examples to the entries that lack one: 827 of 3,366** (x86 400,
+4. **Add examples to the entries that lack one: 924 of 3,463** (x86 497,
    AArch64 157, ARM 159, EVM 51, PowerPC 26, RISC-V 19, MIPS 14, SBF 1). Most of
    the entries added by the audit have none. Take the ones a runner here can
    already run first. The itemised counts below were taken before the audit
-   and are stale for x86, AArch64 and ARM.
+   and are stale for x86, AArch64 and ARM; the x86 entries added since (AVX-512,
+   AMX, 3DNow!, XOP, FMA4, PadLock) need a CPU or emulator that executes them.
    - x86 313: system 82, AVX-512 opmask `k*` 51 and x87 45 (neither emulator
      runs the first; Unicorn cannot report `st(i)`, so an x87 example would
      report through memory), prefixes 11, and 124 others. Among those, SSE
@@ -167,8 +189,8 @@ Ordered by what protects the data first, then what widens it.
    - ARM 16 (coprocessor, `rfe*`, `srs*`, `cps`), MIPS 14 (COP2, `dadd`,
      `daddi`, `dsub`, `prefx`, `synci`), PowerPC 1 (`ptesync`), SBF 1 (`callx`).
 5. **Write the missing entries.** The guide's "Limits" lists what answers
-   `no_entry`, with the counts of the vocabulary table: x86-64 397 names
-   (AVX-512 beyond the basics, AMX, 3DNow!, XOP, FMA4, VIA PadLock), AArch64 410
+   `no_entry`, with the counts of the vocabulary table: x86-64 2 names
+   (`fstpnce` and `rmpchkd`, left out on purpose), AArch64 410
    (SVE, SVE2, SME, SME2), MIPS 882 (MSA, DSP, release 6, TLB and system, EVA),
    RISC-V 1,008 (the vector extension and its crypto and bit-manipulation parts,
    CORE-V `cv.*`, hypervisor, cache-block operations), PowerPC 794 (AltiVec and

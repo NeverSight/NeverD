@@ -120,7 +120,7 @@ the ones a machine ran (see [The data](#the-data)):
 
 | Family | Entries | Aliases | Examples | Run |
 |--------|--------:|--------:|---------:|----:|
-| x86, x86-64 | 928 | 209 | 546 | 531 |
+| x86, x86-64 | 1,025 | 715 | 546 | 531 |
 | AArch64 | 667 | 118 | 530 | 516 |
 | ARM (A32/T32) | 472 | 55 | 370 | 355 |
 | MIPS | 221 | 0 | 214 | 193 |
@@ -178,9 +178,15 @@ EVEX, XOP), opcode and ModRM space. A name is a spelling, so ARM counts `addeq`,
 `addseq` and `vadd.i8` apart; nearly all of them reach their entry through the
 rules above.
 
+The x86-64 walk misses one kind of name: Capstone spells a compare as a
+predicate pseudo-op only for the immediates it has a name for (`vcmpgeps`,
+`vpcmpnleud`, `vpcomltb`, ...), and the walk fixes the immediate at 0. A second
+probe tried every compare opcode with each immediate and found 271 more names,
+which the x86-64 row includes.
+
 | Family | Names Capstone prints | With an entry | Without |
 |--------|----------------------:|--------------:|--------:|
-| x86-64 | 1,611 | 1,214 | 397 |
+| x86-64 | 1,882 | 1,880 | 2 |
 | AArch64 | 1,527 | 1,117 | 410 |
 | ARM (A32/T32) | 6,317 | 6,315 | 2 |
 | MIPS | 1,164 | 282 | 882 |
@@ -278,15 +284,17 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
 - Families other than EVM and SBF do not document every instruction. The engine
   answers `no_entry` for what is missing; the counts are those of the table in
   [Coverage of real code](#coverage-of-real-code):
-  - x86, x86-64 (397 names): most of AVX-512 beyond the basic arithmetic, the
-    opmask `k` instructions, `vpternlogd` and the gathers, which have entries.
-    Missing are the two-source permutes (`vpermi2*`, `vpermt2*`), compress and
-    expand, `vpopcnt*`, `vpconflict*`, the `vscalef*`, `vgetexp*`, `vgetmant*`,
-    `vrange*`, `vreduce*` and `vrndscale*` arithmetic, the down-converting
-    `vpmov*` moves, the scatters, the lane `vextract*`, `vinsert*` and
-    `vbroadcast*` forms, the VNNI, IFMA and 4FMAPS extensions, AVX-512ER and
-    AVX512PF; AMX (`tile*`, `tdp*`); and the AMD and legacy sets 3DNow! (except
-    `femms`), XOP, FMA4 and VIA PadLock.
+  - x86, x86-64 (2 names): `fstpnce` (an undocumented x87 encoding) and
+    `rmpchkd`, which could not be checked against a vendor manual. The
+    AVX-512, AMX, AMD (3DNow!, XOP, FMA4) and VIA PadLock families all have
+    entries now. Instructions this Capstone build does not decode at all are
+    outside the figures and have no entry: `serialize`, `xresldtrk`,
+    `xsusldtrk`, `rdpru`, `pcommit`, AVX512-BF16, `vp2intersect`, AVX512-FP16
+    and AVX-VNNI-INT8. No AVX-512, AMX, 3DNow!, XOP, FMA4 or PadLock entry has
+    an example, because neither Unicorn nor Rosetta 2, the machines behind the
+    examples, executes those instructions: the decoder confirms their names
+    and operand shapes, but no machine confirmed the results the texts
+    describe.
   - AArch64 (410 names): SVE, SVE2, SME and SME2, including the Armv9 FP8,
     LUTI and matrix-multiply forms that act on Z registers: `ld2b`, `whilege`,
     `sqshrnb`, `fmopa`, `bf1cvt`, ... Every other AArch64 instruction Capstone
