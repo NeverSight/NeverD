@@ -889,17 +889,48 @@ def check_smccc(neverd, folder, start, base, *, idle_result, elf=False, rela=Fal
 
 def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
     path = folder / ("idle.vmlinux" if elf else "idle.Image")
-    schedule, untyped = start + 0x220, start + 0x230
+    schedule, untyped = start + 0x2A0, start + 0x2B0
+    first_poll = start + 0xC0
+    bodies = []
+    for i, (callee, result, returns_value) in enumerate((
+        (schedule, (), False),
+        (schedule, (0xD5384102, 0xB9401040, add_w0(3)), True),
+        (untyped, (), True),
+    )):
+        poll = first_poll + i * 0x60
+        exit_ = poll + 40
+        # The return PHI joins the current-task pointer used by LDR, the
+        # value tested by CBZ, the trace bit tested by TBZ, or a call clobber.
+        cbz_x0 = 0xB4000000 | (((exit_ - poll - 24) // 4) << 5)
+        tbz_w0 = 0x36000000 | (((exit_ - poll - 32) // 4) << 5)
+        ops = (BTI, PUSH_LR, 0xD5384100, 0xB9401001,  # mrs x0, then ldr w1
+               cbz_w1(poll + 16, exit_), 0xF9400400, cbz_x0,
+               0xD345FC00, tbz_w0, branch(poll + 36, callee) | 1 << 31,
+               0xD50343FF, *result, POP_LR, RET)  # msr daifclr, #3
+        bodies.append((poll, ops, returns_value))
+
+    # Both predecessors of RET carry the same w0 set before the branch.
+    # Each barrier keeps the result register unchanged.
+    early = first_poll + 3 * 0x60
+    bodies.append((early, (BTI, 0xD5384102, 0xB9401040, add_w0(3), 0xB9400841,
+                           cbz_w1(early + 20, early + 32), DSB,
+                           branch(early + 28, early + 36), ISB, RET), True))
+
+    # Two predecessors carry the same x0 from MRS. The third clobbers x0
+    # in the void helper. The PHI has the same SSA operand on two edges.
+    reused = first_poll + 4 * 0x60
+    exit_ = reused + 40
+    tbnz_w1 = 0x37000001 | (((32 - 20) // 4) << 5)
+    bodies.append((reused, (BTI, PUSH_LR, 0xD5384100, 0xB9401001,
+                            cbz_w1(reused + 16, exit_), tbnz_w1,
+                            branch(reused + 24, schedule) | 1 << 31,
+                            branch(reused + 28, exit_), ISB, NOP,
+                            0xD50343FF, POP_LR, RET), False))
+
     symbols = [(schedule, "tpreempt_schedule_notrace", 12),
                (untyped, "tuntyped_poll_helper", 12)]
-    bodies = (
-        (schedule, ()),  # No source result.
-        (schedule, (0xD5384102, 0xB9401040, add_w0(3))),  # Real w0 result.
-        (untyped, ()),  # No exit proves void.
-    )
-    for i, (_, result) in enumerate(bodies):
-        poll = start + 0xC0 + i * 0x60
-        symbols.extend(((poll, f"tcpu_idle_poll.isra.{i + 7}", 52 + 4 * len(result)),
+    for i, (poll, ops, _) in enumerate(bodies):
+        symbols.extend(((poll, f"tcpu_idle_poll.isra.{i + 7}", 4 * len(ops)),
                         (poll + 0x40, f"Tidle_caller_{i}", 24)))
     data = make_image(start, contexts=True, version="6.12.0",
                       extra_symbols=[(offset, name) for offset, name, _ in symbols])
@@ -910,20 +941,11 @@ def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
     # Both callees write x0. Only the named kernel routine is declared void.
     words(schedule, BTI, 0x910003E0, RET)  # mov x0, sp
     words(untyped, BTI, 0x528001A0, RET)  # mov w0, #13
-    for i, (callee, result) in enumerate(bodies):
-        poll = start + 0xC0 + i * 0x60
-        exit_ = poll + 40
-        # The return PHI joins the current-task pointer used by LDR, the
-        # value tested by CBZ, the trace bit tested by TBZ, or a call clobber.
-        cbz_x0 = 0xB4000000 | (((exit_ - poll - 24) // 4) << 5)
-        tbz_w0 = 0x36000000 | (((exit_ - poll - 32) // 4) << 5)
-        words(poll, BTI, PUSH_LR, 0xD5384100, 0xB9401001,  # mrs x0, then ldr w1
-              cbz_w1(poll + 16, exit_), 0xF9400400, cbz_x0,
-              0xD345FC00, tbz_w0, branch(poll + 36, callee) | 1 << 31,
-              0xD50343FF, *result, POP_LR, RET)  # msr daifclr, #3
+    for poll, ops, returns_value in bodies:
+        words(poll, *ops)
         caller = poll + 0x40
         words(caller, BTI, PUSH_LR, branch(caller + 8, poll) | 1 << 31,
-              add_w0(2) if i else 0x528002E0, POP_LR, RET)
+              add_w0(2) if returns_value else 0x528002E0, POP_LR, RET)
 
     common = []
     if elf:
@@ -933,30 +955,35 @@ def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
         path.write_bytes(data)
         common = ["--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
 
-    for route in ([], ["--llvm"]):
-        def source(entry):
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        def source(entry, *more):
             output = folder / "idle.c"
-            proc = subprocess.run([neverd, "decompile", str(path), *common, *route,
+            proc = subprocess.run([neverd, "decompile", str(path), *common, *route, *more,
                                    f"--func={base + entry:#x}", "-o", str(output)],
                                   capture_output=True, text=True)
             assert proc.returncode == 0, proc.stderr
             return output.read_text()
 
-        for i, _ in enumerate(bodies):
-            poll = start + 0xC0 + i * 0x60
+        for i, (poll, _, returns_value) in enumerate(bodies):
             name = rf"cpu_idle_poll[._]isra[._]{i + 7}"
-            result = r"(?:u?int\d+_t|int)" if i else "void"
+            result = r"(?:u?int\d+_t|int)" if returns_value else "void"
             declaration = rf"\b{result}\s+{name}\((?:void)?\)"
+            call = (rf"(?:=|\breturn)\s+[^;\n]*{name}\(\)" if returns_value
+                    else rf"(?m)^\s+{name}\(\);")
             caller = source(poll + 0x40)
             body = source(poll)
             assert re.search(declaration, caller), caller
             assert f'__asm__("cpu_idle_poll.isra.{i + 7}")' in caller, caller
             assert re.search(declaration, body), body
             assert "__builtin_trap" not in caller + body, caller + body
-            if i:
-                assert re.search(rf"(?:=|\breturn)\s+[^;\n]*{name}\(\)", caller), caller
-            else:
-                assert re.search(rf"(?m)^\s+{name}\(\);", caller), caller
+            assert re.search(call, caller), caller
+            if poll == early:
+                assert re.search(r"\+\s+(?:0x)?3[UuLl]*\b", body), body
+            if not route and poll in (early, reused):
+                combined = source(poll + 0x40, "--callees")
+                assert re.search(declaration + r"\s*\{", combined), combined
+                assert re.search(call, combined), combined
+                assert "__builtin_trap" not in combined, combined
 
 
 def main():

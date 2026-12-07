@@ -22325,11 +22325,17 @@ building register SSA. An ordinary exit that supplies no result can
 establish a void call when the other exits leave untyped call state or
 full-width x0 scratch. The scratch check uses byte demand from the body
 alone, including a load address or the operand of a tracepoint test.
-It follows each arm of the exit PHI. A fresh result copy, an explicit
-w0 result, or a full-width value used only by the return keeps the
-inferred result. On AArch64 a void source call blocks recovery of a
-preceding result-register definition when the call can overwrite that
-register. Actual writes reaching the exit across preserving calls
+A PHI can receive the same SSA value on several edges, so return
+classification visits each distinct operand once at that join. A fresh
+result copy, an explicit w0 result, or a full-width value used only by
+the return keeps the inferred result.
+
+A control-flow join can carry one definition from before a split without
+a PHI for the result. Return recovery follows the predecessors to their
+last writes, PHIs, clobbers or entry values and accepts the state they
+agree on. It shares resolved block-end states across returns in the same
+body. On AArch64 a void source call ends the walk when it can overwrite
+the register. Actual writes reaching the exit across preserving calls
 retain their value contract. A typed external call keeps the linked
 symbol spelling when its C identifier needs normalization.
 
