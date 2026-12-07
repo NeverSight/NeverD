@@ -3713,6 +3713,11 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
   }
   if (UnassignedCallResults.count(V))
     return "((" + typeToCLLVM(V->getType()) + ")0)";
+  // A frame read store forwarding proved reads one stored value reads that
+  // value: forwarding drops the frame's stores, so its slot holds nothing.
+  if (const auto Fwd = Analysis.ForwardedLoads.find(V);
+      Fwd != Analysis.ForwardedLoads.end() && Fwd->second && Fwd->second != V)
+    return valueStr(Fwd->second, PointerSpelling);
   // A parameter the signature types as a pointer is the integer the code
   // computes with.
   if (const auto *Arg = llvm::dyn_cast<llvm::Argument>(V);

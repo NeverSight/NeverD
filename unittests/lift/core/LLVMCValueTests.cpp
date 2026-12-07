@@ -5752,6 +5752,81 @@ int main(void) {
     compileAndRun(Source, Level);
 }
 
+// Store forwarding proves that each frame read below reads one stored value
+// and drops the frame's stores. A read the writer also names as a frame slot
+// printed that slot, which no statement assigned since its store was
+// dropped; every forwarded read now prints the value it forwards.
+TEST(LLVMCValues, AForwardedFrameReadPrintsTheStoredValue) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+@constants = global [32 x i8] zeroinitializer
+declare i64 @allocate(i64, i64)
+define void @copy_constants() {
+frame_setup:
+  %frame = alloca [128 x i8], align 16
+  %frame_end = getelementptr inbounds i8, ptr %frame, i64 64
+  %entry_sp = ptrtoint ptr %frame_end to i64
+  br label %body
+body:
+  %sp = sub i64 %entry_sp, 64
+  %first = load volatile i128, ptr @constants, align 1
+  %second = load volatile i128, ptr getelementptr inbounds ([32 x i8], ptr @constants, i64 0, i64 16), align 1
+  %high = add i64 %sp, 48
+  %high_slot = inttoptr i64 %high to ptr
+  store i128 %first, ptr %high_slot, align 1
+  %low = add i64 %sp, 32
+  %low_slot = inttoptr i64 %low to ptr
+  store i128 %second, ptr %low_slot, align 1
+  %memory = call i64 @allocate(i64 32, i64 8)
+  %none = icmp eq i64 %memory, 0
+  br i1 %none, label %done, label %copy
+copy:
+  %low_again = add i64 %sp, 32
+  %low_read = inttoptr i64 %low_again to ptr
+  %second_again = load i128, ptr %low_read, align 1
+  %high_again = add i64 %low_again, 16
+  %high_read = inttoptr i64 %high_again to ptr
+  %first_again = load i128, ptr %high_read, align 1
+  %to_first = inttoptr i64 %memory to ptr
+  store i128 %first_again, ptr %to_first, align 1
+  %second_address = add i64 %memory, 16
+  %to_second = inttoptr i64 %second_address to ptr
+  store i128 %second_again, ptr %to_second, align 1
+  br label %done
+done:
+  ret void
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  neverd::CEmitterOptions Options;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  EXPECT_EQ(Source.find("var_m"), std::string::npos) << Source;
+  Source += R"(
+static unsigned char copied[32];
+uint64_t allocate(uint64_t size, uint64_t alignment) {
+  (void)size;
+  (void)alignment;
+  return (uint64_t)(uintptr_t)copied;
+}
+int main(void) {
+  for (int i = 0; i < 32; ++i)
+    constants[i] = (uint8_t)(i + 1);
+  copy_constants();
+  for (int i = 0; i < 32; ++i)
+    if (copied[i] != (unsigned char)(i + 1))
+      return 1;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level);
+}
+
 TEST(LLVMCValues, ReloadedFieldGuardSurvivesAnInterveningCall) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;

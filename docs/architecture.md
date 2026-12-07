@@ -1258,6 +1258,10 @@ statements, so it folds a read only when nothing but the callee reads it
 (`indirectCalleeStr`). A slot read other code reads keeps its statement and
 the call reads its variable; a table pointer other code reads keeps its
 statement, and the slot is read from its variable.
+Store forwarding (`analyzeStoreForwarding`) drops a frame's stores once it
+proves each read of the frame reads one stored value, so such a read prints
+that value before any spelling of the slot it reads, inside larger
+expressions too.
 `modelCallStructReturn` takes a call's record fields from the reads in the
 blocks only the call's block enters too, past no other call and before the
 register is written again, the blocks its rewire already follows: there an

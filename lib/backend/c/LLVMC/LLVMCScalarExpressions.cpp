@@ -108,6 +108,12 @@ LLVMCWriter::scalarExpressionText(const llvm::Value *V, bool ForceExpression,
         DeferredUnknownFlags.count(Value))
       return std::nullopt;
     --Work;
+    // A forwarded frame read is the value forwarding found, as valueStr
+    // prints it; the frame slot it reads holds nothing.
+    if (const auto Fwd = Analysis.ForwardedLoads.find(Value);
+        Fwd != Analysis.ForwardedLoads.end() && Fwd->second &&
+        Fwd->second != Value)
+      return Self(Self, Fwd->second, Depth + 1, Force);
     const unsigned Bits = Value->getType()->getIntegerBitWidth();
     if (Bits != 1 && Bits != 8 && Bits != 16 && Bits != 32 && Bits != 64)
       return std::nullopt;

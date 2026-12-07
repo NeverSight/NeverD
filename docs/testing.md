@@ -23832,6 +23832,9 @@ carries missing state, after such a call printed alone, to read zero.
 printed inside a conditional's braces, goes on at a block laid out right after
 it but outside those braces: compiled at O0 and O2, each path must return its
 own value and leave the output alone or store to it as the IR does.
+`AForwardedFrameReadPrintsTheStoredValue` copies two image constants through
+frame slots into an allocation: no frame slot may print, and compiled at O0
+and O2 the allocation must receive the constants.
 `LLVMCIntrinsicSemantics.RepMovsForwardBackwardDynamicAndOverlap` runs
 `rep movs` copies of each width and direction, overlapping ones too, and
 `RepMovsRejectsUnprovedContracts` refuses other shapes.
