@@ -1405,6 +1405,8 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
                   SourceRuntimeLinkNames.emplace(Name.str(), Hint.TargetName);
               if (!Added && Link->second != Hint.TargetName)
                 ConflictingSourceNativeSignatures.insert(Name.str());
+            } else if (!IsDefinedIdentifier && !Ex.IsIndirectCall) {
+              ExternalCallSources[Name.str()].insert(ResolvedName);
             }
             Targets.insert(Name.str());
             const SourceNativeDeclaration Declaration{
@@ -2737,12 +2739,14 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         OS << "__attribute__((noreturn)) ";
       OS << declarationToC(Signature.ReturnType, Declarator + ")");
       const auto Link = SourceRuntimeLinkNames.find(Name);
-      if (Link != SourceRuntimeLinkNames.end() && Link->second != Identifier) {
+      if (Link == SourceRuntimeLinkNames.end())
+        OS << LinkLabel;
+      else if (Link->second != Identifier) {
         OS << " __asm__(\"";
         OS.write_escaped("_" + Link->second);
         OS << "\")";
       }
-      OS << ";\n";
+      OS << ";" << LinkComment << "\n";
     } else if (!ConflictingSourceNativeSignatures.count(Name) &&
                !ConflictingDebugExternSigs.count(Name) &&
                DebugExternSigs.count(Name)) {
