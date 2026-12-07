@@ -25837,6 +25837,89 @@
     "twnli": {
       "alias": "twgei"
     },
+    "vabsdub": {
+      "group": "simd",
+      "summary": {
+        "en": "Writes the absolute difference |vA − vB| of unsigned elements to vD, element by element, treating each register as bytes (vabsdub), halfwords (vabsduh) or words (vabsduw); the result never overflows.",
+        "zh-CN": "逐元素把无符号元素的绝对差 |vA − vB| 写入 vD，把每个寄存器当作字节（vabsdub）、半字（vabsduh）或字（vabsduw）；结果不会溢出。",
+        "zh-TW": "逐元素把無號元素的絕對差 |vA − vB| 寫入 vD，把每個暫存器當作位元組（vabsdub）、半字（vabsduh）或字（vabsduw）；結果不會溢位。",
+        "ja": "符号なし要素の絶対差 |vA − vB| を要素ごとに vD へ書き込みます。各レジスタはバイト（vabsdub）、ハーフワード（vabsduh）、ワード（vabsduw）として扱い、結果がオーバーフローすることはありません。",
+        "ko": "부호 없는 요소의 절댓값 차 |vA − vB|를 요소별로 vD에 씁니다. 각 레지스터를 바이트(vabsdub), 하프워드(vabsduh), 워드(vabsduw)로 취급하며, 결과가 오버플로하는 일은 없습니다.",
+        "fr": "Écrit dans vD la différence absolue |vA − vB| des éléments non signés, élément par élément, en traitant chaque registre comme des octets (vabsdub), demi-mots (vabsduh) ou mots (vabsduw) ; le résultat ne déborde jamais.",
+        "de": "Schreibt die Absolutdifferenz |vA − vB| vorzeichenloser Elemente Element für Element nach vD, wobei jedes Register als Bytes (vabsdub), Halbwörter (vabsduh) oder Wörter (vabsduw) behandelt wird; das Ergebnis läuft nie über.",
+        "es": "Escribe en vD la diferencia absoluta |vA − vB| de elementos sin signo, elemento a elemento, tratando cada registro como bytes (vabsdub), medias palabras (vabsduh) o palabras (vabsduw); el resultado nunca desborda.",
+        "it": "Scrive in vD la differenza assoluta |vA − vB| di elementi senza segno, elemento per elemento, trattando ogni registro come byte (vabsdub), mezze parole (vabsduh) o parole (vabsduw); il risultato non va mai in overflow.",
+        "ru": "Записывает в vD абсолютную разность |vA − vB| беззнаковых элементов поэлементно, рассматривая каждый регистр как байты (vabsdub), полуслова (vabsduh) или слова (vabsduw); результат никогда не переполняется.",
+        "ar": "يكتب في vD الفرق المطلق |vA − vB| لعناصر دون إشارة عنصرًا عنصرًا، معتبرًا كل سجل بايتات (vabsdub) أو أنصاف كلمات (vabsduh) أو كلمات (vabsduw)؛ ولا تفيض النتيجة أبدًا."
+      },
+      "operation": "vD.element[i] ← |vA.element[i] − vB.element[i]|, unsigned",
+      "forms": ["vabsdub vD, vA, vB", "vabsduh vD, vA, vB", "vabsduw vD, vA, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vavgub", "vmaxub", "vsum4ubs"]
+    },
+    "vabsduh": {
+      "alias": "vabsdub"
+    },
+    "vabsduw": {
+      "alias": "vabsdub"
+    },
+    "vaddcuq": {
+      "alias": "vadduqm"
+    },
+    "vaddcuw": {
+      "group": "simd",
+      "summary": {
+        "en": "vaddcuw returns the carry out of each unsigned word addition (1 if vA + vB does not fit in 32 bits, otherwise 0), and vsubcuw returns 1 for each word where vA − vB does not borrow; the results are words and go to vD.",
+        "zh-CN": "vaddcuw 返回每个无符号字加法的进位输出（vA + vB 放不进 32 位时为 1，否则为 0），vsubcuw 对每个 vA − vB 不借位的字返回 1；结果为字，写入 vD。",
+        "zh-TW": "vaddcuw 回傳每個無號字加法的進位輸出（vA + vB 放不進 32 位元時為 1，否則為 0），vsubcuw 對每個 vA − vB 不借位的字回傳 1；結果為字，寫入 vD。",
+        "ja": "vaddcuw は符号なしワードの加算ごとのキャリーアウトを返し（vA + vB が 32 ビットに収まらなければ 1、収まれば 0）、vsubcuw は vA − vB がボローしない各ワードに対して 1 を返します。結果はワードで vD に書き込まれます。",
+        "ko": "vaddcuw는 부호 없는 워드 덧셈마다의 올림 출력을 돌려주고(vA + vB가 32비트에 들어가지 않으면 1, 아니면 0), vsubcuw는 vA − vB에서 빌림이 생기지 않는 각 워드에 대해 1을 돌려줍니다. 결과는 워드이며 vD에 씁니다.",
+        "fr": "vaddcuw renvoie la retenue sortante de chaque addition de mots non signés (1 si vA + vB ne tient pas sur 32 bits, sinon 0), et vsubcuw renvoie 1 pour chaque mot où vA − vB n'emprunte pas ; les résultats sont des mots et vont dans vD.",
+        "de": "vaddcuw liefert den Übertrag jeder vorzeichenlosen Wortaddition (1, wenn vA + vB nicht in 32 Bit passt, sonst 0), und vsubcuw liefert 1 für jedes Wort, in dem vA − vB nicht borgt; die Ergebnisse sind Wörter und gehen nach vD.",
+        "es": "vaddcuw devuelve el acarreo de salida de cada suma de palabras sin signo (1 si vA + vB no cabe en 32 bits, si no 0), y vsubcuw devuelve 1 para cada palabra en la que vA − vB no pide préstamo; los resultados son palabras y van a vD.",
+        "it": "vaddcuw restituisce il riporto in uscita di ogni somma di parole senza segno (1 se vA + vB non sta in 32 bit, altrimenti 0), e vsubcuw restituisce 1 per ogni parola in cui vA − vB non genera prestito; i risultati sono parole e vanno in vD.",
+        "ru": "vaddcuw возвращает перенос каждого сложения беззнаковых слов (1, если vA + vB не помещается в 32 бита, иначе 0), а vsubcuw возвращает 1 для каждого слова, в котором vA − vB не требует заёма; результаты — слова, они записываются в vD.",
+        "ar": "يعيد vaddcuw الحمل الخارج من كل جمع لكلمات دون إشارة (1 إذا لم يتسع vA + vB في 32 بتًا وإلا 0)، ويعيد vsubcuw القيمة 1 لكل كلمة لا يحتاج فيها vA − vB إلى استلاف؛ والنتائج كلمات وتُكتب في vD."
+      },
+      "operation": "vD.word[i] ← the carry out of vA.word[i] + vB.word[i] (vaddcuw), or 1 if vA.word[i] ≥ vB.word[i] unsigned, else 0 (vsubcuw)",
+      "forms": ["vaddcuw vD, vA, vB", "vsubcuw vD, vA, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vadduwm", "vadduqm"]
+    },
+    "vaddecuq": {
+      "alias": "vadduqm"
+    },
+    "vaddeuqm": {
+      "alias": "vadduqm"
+    },
     "vaddfp": {
       "group": "simd",
       "summary": {
@@ -25874,6 +25957,15 @@
         }
       ],
       "see": ["vsubfp", "vmaddfp", "xvaddsp"]
+    },
+    "vaddsbs": {
+      "alias": "vaddubs"
+    },
+    "vaddshs": {
+      "alias": "vaddubs"
+    },
+    "vaddsws": {
+      "alias": "vaddubs"
     },
     "vaddubm": {
       "group": "simd",
@@ -25913,6 +26005,97 @@
       ],
       "see": ["vsububm", "vand", "vcmpequb"]
     },
+    "vaddubs": {
+      "group": "simd",
+      "summary": {
+        "en": "Adds vA and vB element by element, saturating instead of wrapping: vaddubs, vadduhs and vadduws treat the registers as unsigned bytes, halfwords and words and clamp at the maximum, and vaddsbs, vaddshs and vaddsws treat them as signed values and clamp at the minimum or maximum. Any clamped element sets VSCR[SAT].",
+        "zh-CN": "逐元素把 vA 与 vB 相加，结果饱和而不是回绕：vaddubs、vadduhs 和 vadduws 把寄存器当作无符号的字节、半字和字，并在最大值处截断；vaddsbs、vaddshs 和 vaddsws 把它们当作有符号数，并在最小值或最大值处截断。任何被截断的元素都会置位 VSCR[SAT]。",
+        "zh-TW": "逐元素把 vA 與 vB 相加，結果飽和而不是回繞：vaddubs、vadduhs 和 vadduws 把暫存器當作無號的位元組、半字和字，並在最大值處截斷；vaddsbs、vaddshs 和 vaddsws 把它們當作有號數，並在最小值或最大值處截斷。任何被截斷的元素都會設定 VSCR[SAT]。",
+        "ja": "vA と vB を要素ごとに加算し、折り返さず飽和させます。vaddubs、vadduhs、vadduws はレジスタを符号なしのバイト、ハーフワード、ワードとして扱って最大値で打ち切り、vaddsbs、vaddshs、vaddsws は符号付きとして扱って最小値または最大値で打ち切ります。打ち切られた要素があると VSCR[SAT] がセットされます。",
+        "ko": "vA와 vB를 요소별로 더하되 되돌아가지 않고 포화시킵니다. vaddubs, vadduhs, vadduws는 레지스터를 부호 없는 바이트, 하프워드, 워드로 취급하여 최댓값에서 멈추고, vaddsbs, vaddshs, vaddsws는 부호 있는 값으로 취급하여 최솟값 또는 최댓값에서 멈춥니다. 잘린 요소가 하나라도 있으면 VSCR[SAT]이 설정됩니다.",
+        "fr": "Additionne vA et vB élément par élément en saturant au lieu de boucler : vaddubs, vadduhs et vadduws traitent les registres comme des octets, demi-mots et mots non signés et plafonnent au maximum, et vaddsbs, vaddshs et vaddsws les traitent comme des valeurs signées et plafonnent au minimum ou au maximum. Tout élément écrêté positionne VSCR[SAT].",
+        "de": "Addiert vA und vB Element für Element und sättigt statt überzulaufen: vaddubs, vadduhs und vadduws behandeln die Register als vorzeichenlose Bytes, Halbwörter und Wörter und begrenzen auf das Maximum, vaddsbs, vaddshs und vaddsws als vorzeichenbehaftete Werte und begrenzen auf das Minimum oder Maximum. Jedes begrenzte Element setzt VSCR[SAT].",
+        "es": "Suma vA y vB elemento a elemento saturando en lugar de dar la vuelta: vaddubs, vadduhs y vadduws tratan los registros como bytes, medias palabras y palabras sin signo y limitan al máximo, y vaddsbs, vaddshs y vaddsws los tratan como valores con signo y limitan al mínimo o al máximo. Cualquier elemento limitado activa VSCR[SAT].",
+        "it": "Somma vA e vB elemento per elemento saturando invece di tornare indietro: vaddubs, vadduhs e vadduws trattano i registri come byte, mezze parole e parole senza segno e limitano al massimo, e vaddsbs, vaddshs e vaddsws li trattano come valori con segno e limitano al minimo o al massimo. Ogni elemento limitato imposta VSCR[SAT].",
+        "ru": "Складывает vA и vB поэлементно с насыщением вместо переполнения по модулю: vaddubs, vadduhs и vadduws рассматривают регистры как беззнаковые байты, полуслова и слова и ограничивают максимумом, а vaddsbs, vaddshs и vaddsws — как знаковые значения и ограничивают минимумом или максимумом. Любой ограниченный элемент устанавливает VSCR[SAT].",
+        "ar": "يجمع vA وvB عنصرًا عنصرًا مع التشبّع بدل الالتفاف: يعامل vaddubs وvadduhs وvadduws السجلات كبايتات وأنصاف كلمات وكلمات دون إشارة ويقيّد النتيجة بالحد الأقصى، ويعاملها vaddsbs وvaddshs وvaddsws كقيم بإشارة ويقيّدها بالحد الأدنى أو الأقصى. أي عنصر مقيَّد يضبط VSCR[SAT]."
+      },
+      "operation": "vD.element[i] ← saturate(vA.element[i] + vB.element[i])",
+      "forms": [
+        "vaddubs vD, vA, vB",
+        "vadduhs vD, vA, vB",
+        "vadduws vD, vA, vB",
+        "vaddsbs vD, vA, vB",
+        "vaddshs vD, vA, vB",
+        "vaddsws vD, vA, vB"
+      ],
+      "flags": {
+        "writes": ["VSCR[SAT]"]
+      },
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        },
+        {
+          "en": "VSCR[SAT] is sticky: once an instruction sets it, it stays set until code clears it with mtvscr, so a single check after a loop tells whether any element saturated.",
+          "zh-CN": "VSCR[SAT] 是粘滞位：一旦被某条指令置位，就一直保持，直到代码用 mtvscr 清除，因此循环结束后检查一次就能知道是否有元素发生过饱和。",
+          "zh-TW": "VSCR[SAT] 是黏滯位：一旦被某條指令設定，就一直保持，直到程式碼用 mtvscr 清除，因此迴圈結束後檢查一次就能知道是否有元素發生過飽和。",
+          "ja": "VSCR[SAT] はスティッキービットです。いったん命令がセットすると、コードが mtvscr でクリアするまでセットされたままなので、ループの後で 1 回調べれば、飽和した要素があったかどうかが分かります。",
+          "ko": "VSCR[SAT]은 스티키 비트입니다. 한 번 명령이 설정하면 코드가 mtvscr로 지울 때까지 설정된 채 남으므로, 루프가 끝난 뒤 한 번만 확인하면 포화된 요소가 있었는지 알 수 있습니다.",
+          "fr": "VSCR[SAT] est collant : une fois positionné par une instruction, il le reste jusqu'à ce que le code l'efface avec mtvscr, si bien qu'un seul test après une boucle indique si un élément a saturé.",
+          "de": "VSCR[SAT] ist klebrig: Einmal von einem Befehl gesetzt, bleibt es gesetzt, bis Code es mit mtvscr löscht, sodass eine einzige Prüfung nach einer Schleife zeigt, ob irgendein Element gesättigt wurde.",
+          "es": "VSCR[SAT] es pegajoso: una vez que una instrucción lo activa, permanece activo hasta que el código lo borra con mtvscr, de modo que una sola comprobación tras un bucle indica si algún elemento saturó.",
+          "it": "VSCR[SAT] è persistente: una volta impostato da un'istruzione, resta impostato finché il codice non lo azzera con mtvscr, quindi un solo controllo dopo un ciclo dice se qualche elemento ha saturato.",
+          "ru": "VSCR[SAT] «липкий»: однажды установленный инструкцией, он остаётся установленным, пока код не сбросит его командой mtvscr, поэтому одной проверки после цикла достаточно, чтобы узнать, насыщался ли какой-либо элемент.",
+          "ar": "VSCR[SAT] بت لاصق: متى ضبطته تعليمة بقي مضبوطًا إلى أن تمسحه الشيفرة بالتعليمة mtvscr، ولذلك يكفي فحص واحد بعد حلقة لمعرفة هل تشبّع أي عنصر."
+        }
+      ],
+      "see": ["vaddubm", "vsububs", "mtvscr"]
+    },
+    "vaddudm": {
+      "group": "simd",
+      "summary": {
+        "en": "vaddudm adds and vsubudm subtracts vA and vB doubleword by doubleword (two 64-bit elements per register); each result wraps around on overflow.",
+        "zh-CN": "vaddudm 逐双字对 vA 与 vB 做加法，vsubudm 做减法（每个寄存器有两个 64 位元素）；每个结果在溢出时回绕。",
+        "zh-TW": "vaddudm 逐雙字對 vA 與 vB 做加法，vsubudm 做減法（每個暫存器有兩個 64 位元元素）；每個結果在溢位時回繞。",
+        "ja": "vaddudm は vA と vB をダブルワードごとに加算し、vsubudm は減算します（レジスタごとに 64 ビット要素が 2 つ）。各結果はオーバーフロー時に折り返されます。",
+        "ko": "vaddudm은 vA와 vB를 더블워드별로 더하고 vsubudm은 뺍니다(레지스터마다 64비트 요소가 2개). 각 결과는 오버플로 시 되돌아갑니다.",
+        "fr": "vaddudm additionne et vsubudm soustrait vA et vB double mot par double mot (deux éléments de 64 bits par registre) ; chaque résultat boucle en cas de dépassement.",
+        "de": "vaddudm addiert und vsubudm subtrahiert vA und vB Doppelwort für Doppelwort (zwei 64-Bit-Elemente pro Register); jedes Ergebnis läuft bei Überlauf über.",
+        "es": "vaddudm suma y vsubudm resta vA y vB doble palabra a doble palabra (dos elementos de 64 bits por registro); cada resultado da la vuelta si hay desbordamiento.",
+        "it": "vaddudm somma e vsubudm sottrae vA e vB doppia parola per doppia parola (due elementi a 64 bit per registro); ogni risultato torna indietro in caso di overflow.",
+        "ru": "vaddudm складывает, а vsubudm вычитает vA и vB по двойным словам (два 64-битных элемента в регистре); каждый результат при переполнении переходит через границу.",
+        "ar": "يجمع vaddudm ويطرح vsubudm القيمتين vA وvB كلمة مزدوجة بكلمة مزدوجة (عنصران بطول 64 بتًا في كل سجل)؛ وتلتف كل نتيجة عند الفيض."
+      },
+      "operation": "vD.doubleword[i] ← vA.doubleword[i] + vB.doubleword[i] (vaddudm) or − (vsubudm), modulo 2^64",
+      "forms": ["vaddudm vD, vA, vB", "vsubudm vD, vA, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vaddubm", "vsububm", "vadduqm"]
+    },
     "vadduhm": {
       "group": "simd",
       "summary": {
@@ -25951,6 +26134,52 @@
       ],
       "see": ["vsubuhm", "vand", "vcmpequh"]
     },
+    "vadduhs": {
+      "alias": "vaddubs"
+    },
+    "vadduqm": {
+      "group": "simd",
+      "summary": {
+        "en": "Quadword arithmetic: the whole 128-bit register is one number. vadduqm and vsubuqm add and subtract modulo 2^128; vaddcuq and vsubcuq return only the carry out (for a subtraction, 1 means no borrow); vaddeuqm and vsubeuqm also take a carry in from the low bit of vC, and vaddecuq and vsubecuq return the carry out of that extended operation. Chained, they build arithmetic wider than 128 bits.",
+        "zh-CN": "四字运算：整个 128 位寄存器被当作一个数。vadduqm 和 vsubuqm 按 2^128 取模做加法和减法；vaddcuq 和 vsubcuq 只返回进位输出（对减法来说，1 表示没有借位）；vaddeuqm 和 vsubeuqm 还会从 vC 的最低位取进位输入，vaddecuq 和 vsubecuq 返回这种扩展运算的进位输出。把它们串联起来可以做超过 128 位的运算。",
+        "zh-TW": "四字運算：整個 128 位元暫存器被當作一個數。vadduqm 和 vsubuqm 按 2^128 取模做加法和減法；vaddcuq 和 vsubcuq 只回傳進位輸出（對減法來說，1 表示沒有借位）；vaddeuqm 和 vsubeuqm 還會從 vC 的最低位取進位輸入，vaddecuq 和 vsubecuq 回傳這種擴展運算的進位輸出。把它們串聯起來可以做超過 128 位元的運算。",
+        "ja": "クワッドワード演算で、128 ビットのレジスタ全体を 1 つの数として扱います。vadduqm と vsubuqm は 2^128 を法として加算・減算し、vaddcuq と vsubcuq はキャリーアウトだけを返し（減算では 1 がボローなしを意味します）、vaddeuqm と vsubeuqm は vC の最下位ビットからキャリーインも受け取り、vaddecuq と vsubecuq はその拡張演算のキャリーアウトを返します。連結すれば 128 ビットより広い演算ができます。",
+        "ko": "쿼드워드 연산으로, 128비트 레지스터 전체를 하나의 수로 취급합니다. vadduqm과 vsubuqm은 2^128을 법으로 더하고 빼며, vaddcuq와 vsubcuq는 올림 출력만 돌려주고(뺄셈에서 1은 빌림 없음을 뜻합니다), vaddeuqm과 vsubeuqm은 vC의 최하위 비트에서 올림 입력도 받으며, vaddecuq와 vsubecuq는 그 확장 연산의 올림 출력을 돌려줍니다. 이어 붙이면 128비트보다 넓은 연산을 만들 수 있습니다.",
+        "fr": "Arithmétique sur quadruple mot : tout le registre de 128 bits est un seul nombre. vadduqm et vsubuqm additionnent et soustraient modulo 2^128 ; vaddcuq et vsubcuq ne renvoient que la retenue sortante (pour une soustraction, 1 signifie pas d'emprunt) ; vaddeuqm et vsubeuqm prennent aussi une retenue entrante dans le bit de poids faible de vC, et vaddecuq et vsubecuq renvoient la retenue sortante de cette opération étendue. Enchaînées, elles permettent une arithmétique plus large que 128 bits.",
+        "de": "Quadword-Arithmetik: Das ganze 128-Bit-Register ist eine einzige Zahl. vadduqm und vsubuqm addieren und subtrahieren modulo 2^128; vaddcuq und vsubcuq liefern nur den Übertrag (bei einer Subtraktion bedeutet 1 kein Borgen); vaddeuqm und vsubeuqm nehmen zusätzlich einen Eingangsübertrag aus dem niedrigsten Bit von vC, und vaddecuq und vsubecuq liefern den Ausgangsübertrag dieser erweiterten Operation. Verkettet ergeben sie Arithmetik, die breiter als 128 Bit ist.",
+        "es": "Aritmética de cuádruple palabra: todo el registro de 128 bits es un único número. vadduqm y vsubuqm suman y restan módulo 2^128; vaddcuq y vsubcuq devuelven solo el acarreo de salida (en una resta, 1 significa que no hay préstamo); vaddeuqm y vsubeuqm toman además un acarreo de entrada del bit bajo de vC, y vaddecuq y vsubecuq devuelven el acarreo de salida de esa operación extendida. Encadenadas, permiten aritmética más ancha que 128 bits.",
+        "it": "Aritmetica su quadrupla parola: l'intero registro da 128 bit è un unico numero. vadduqm e vsubuqm sommano e sottraggono modulo 2^128; vaddcuq e vsubcuq restituiscono solo il riporto in uscita (in una sottrazione, 1 significa nessun prestito); vaddeuqm e vsubeuqm prendono anche un riporto in ingresso dal bit basso di vC, e vaddecuq e vsubecuq restituiscono il riporto in uscita di quell'operazione estesa. Concatenate, permettono aritmetica più larga di 128 bit.",
+        "ru": "Арифметика над учетверённым словом: весь 128-битный регистр — одно число. vadduqm и vsubuqm складывают и вычитают по модулю 2^128; vaddcuq и vsubcuq возвращают только перенос (для вычитания 1 означает отсутствие заёма); vaddeuqm и vsubeuqm дополнительно берут входной перенос из младшего бита vC, а vaddecuq и vsubecuq возвращают перенос этой расширенной операции. Соединённые цепочкой, они дают арифметику шире 128 бит.",
+        "ar": "حساب على كلمة رباعية: السجل كله بطول 128 بتًا عدد واحد. يجمع vadduqm ويطرح vsubuqm بالمقياس 2^128؛ ويعيد vaddcuq وvsubcuq الحمل الخارج فقط (وفي الطرح تعني 1 عدم وجود استلاف)؛ ويأخذ vaddeuqm وvsubeuqm حملًا داخلًا من البت الأدنى في vC أيضًا، ويعيد vaddecuq وvsubecuq الحمل الخارج من تلك العملية الموسّعة. وبتسلسلها يمكن بناء حساب أعرض من 128 بتًا."
+      },
+      "operation": "vD ← vA + vB mod 2^128 (vadduqm); the carry out of vA + vB (vaddcuq); vA + vB + vC[127] mod 2^128 (vaddeuqm); the carry out of that (vaddecuq); the subtract forms use vA + NOT vB + 1, or + vC[127] for the extended forms",
+      "forms": [
+        "vadduqm vD, vA, vB",
+        "vaddcuq vD, vA, vB",
+        "vaddeuqm vD, vA, vB, vC",
+        "vaddecuq vD, vA, vB, vC",
+        "vsubuqm vD, vA, vB",
+        "vsubcuq vD, vA, vB",
+        "vsubeuqm vD, vA, vB, vC",
+        "vsubecuq vD, vA, vB, vC"
+      ],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vaddudm", "vaddcuw", "vadduwm"]
+    },
     "vadduwm": {
       "group": "simd",
       "summary": {
@@ -25988,6 +26217,9 @@
         }
       ],
       "see": ["vsubuwm", "vand", "vcmpequw"]
+    },
+    "vadduws": {
+      "alias": "vaddubs"
     },
     "vand": {
       "group": "logic",
@@ -26064,6 +26296,62 @@
         }
       ],
       "see": ["vand", "vnor", "xxlandc"]
+    },
+    "vavgsb": {
+      "alias": "vavgub"
+    },
+    "vavgsh": {
+      "alias": "vavgub"
+    },
+    "vavgsw": {
+      "alias": "vavgub"
+    },
+    "vavgub": {
+      "group": "simd",
+      "summary": {
+        "en": "Averages vA and vB element by element, treating each register as bytes, halfwords or words, unsigned (vavgub, vavguh, vavguw) or signed (vavgsb, vavgsh, vavgsw); the result is (vA + vB + 1) >> 1 computed without overflow, so halves round up.",
+        "zh-CN": "逐元素求 vA 与 vB 的平均值，把每个寄存器当作字节、半字或字，无符号（vavgub、vavguh、vavguw）或有符号（vavgsb、vavgsh、vavgsw）；结果为不会溢出的 (vA + vB + 1) >> 1，因此一半的情形向上取整。",
+        "zh-TW": "逐元素求 vA 與 vB 的平均值，把每個暫存器當作位元組、半字或字，無號（vavgub、vavguh、vavguw）或有號（vavgsb、vavgsh、vavgsw）；結果為不會溢位的 (vA + vB + 1) >> 1，因此一半的情形向上進位。",
+        "ja": "vA と vB の平均を要素ごとに求め、各レジスタをバイト、ハーフワードまたはワードとして扱います。符号なし（vavgub、vavguh、vavguw）と符号付き（vavgsb、vavgsh、vavgsw）があり、結果はオーバーフローなしで計算した (vA + vB + 1) >> 1 なので、端数の 0.5 は切り上げられます。",
+        "ko": "vA와 vB의 평균을 요소별로 구하며 각 레지스터를 바이트, 하프워드 또는 워드로 취급합니다. 부호 없는 형태(vavgub, vavguh, vavguw)와 부호 있는 형태(vavgsb, vavgsh, vavgsw)가 있으며, 결과는 오버플로 없이 계산한 (vA + vB + 1) >> 1이므로 0.5는 올림됩니다.",
+        "fr": "Fait la moyenne de vA et vB élément par élément, en traitant chaque registre comme des octets, demi-mots ou mots, non signés (vavgub, vavguh, vavguw) ou signés (vavgsb, vavgsh, vavgsw) ; le résultat est (vA + vB + 1) >> 1 calculé sans dépassement, donc les moitiés sont arrondies vers le haut.",
+        "de": "Bildet Element für Element den Mittelwert von vA und vB, wobei jedes Register als Bytes, Halbwörter oder Wörter behandelt wird, vorzeichenlos (vavgub, vavguh, vavguw) oder vorzeichenbehaftet (vavgsb, vavgsh, vavgsw); das Ergebnis ist (vA + vB + 1) >> 1 ohne Überlauf berechnet, Hälften werden also aufgerundet.",
+        "es": "Calcula la media de vA y vB elemento a elemento, tratando cada registro como bytes, medias palabras o palabras, sin signo (vavgub, vavguh, vavguw) o con signo (vavgsb, vavgsh, vavgsw); el resultado es (vA + vB + 1) >> 1 calculado sin desbordamiento, así que las mitades se redondean hacia arriba.",
+        "it": "Calcola la media di vA e vB elemento per elemento, trattando ogni registro come byte, mezze parole o parole, senza segno (vavgub, vavguh, vavguw) o con segno (vavgsb, vavgsh, vavgsw); il risultato è (vA + vB + 1) >> 1 calcolato senza overflow, quindi le metà vengono arrotondate per eccesso.",
+        "ru": "Вычисляет среднее vA и vB поэлементно, рассматривая каждый регистр как байты, полуслова или слова, беззнаковые (vavgub, vavguh, vavguw) или знаковые (vavgsb, vavgsh, vavgsw); результат — (vA + vB + 1) >> 1, вычисленное без переполнения, поэтому половинки округляются вверх.",
+        "ar": "يحسب متوسط vA وvB عنصرًا عنصرًا، معتبرًا كل سجل بايتات أو أنصاف كلمات أو كلمات، دون إشارة (vavgub وvavguh وvavguw) أو بإشارة (vavgsb وvavgsh وvavgsw)؛ والنتيجة هي (vA + vB + 1) >> 1 محسوبة دون فيض، فتُقرَّب الأنصاف إلى الأعلى."
+      },
+      "operation": "vD.element[i] ← (vA.element[i] + vB.element[i] + 1) >> 1, without overflow",
+      "forms": [
+        "vavgub vD, vA, vB",
+        "vavguh vD, vA, vB",
+        "vavguw vD, vA, vB",
+        "vavgsb vD, vA, vB",
+        "vavgsh vD, vA, vB",
+        "vavgsw vD, vA, vB"
+      ],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vaddubm", "vmaxub", "vabsdub"]
+    },
+    "vavguh": {
+      "alias": "vavgub"
+    },
+    "vavguw": {
+      "alias": "vavgub"
     },
     "vcfsx": {
       "group": "convert",
@@ -26643,6 +26931,118 @@
       ],
       "see": ["vcfux", "vctsxs", "xvcvdpsxds"]
     },
+    "vdivesd": {
+      "alias": "vdivesw"
+    },
+    "vdivesq": {
+      "alias": "vdivesw"
+    },
+    "vdivesw": {
+      "group": "simd",
+      "summary": {
+        "en": "Divide extended: like vdivsw and vdivuw (and the doubleword and quadword forms), but the dividend is the element of vA followed by as many zero bits as the element has, so the quotient is (vA × 2^n) / vB for an n-bit element; if the quotient does not fit, or vB is zero, the result is undefined.",
+        "zh-CN": "扩展除法：类似 vdivsw 和 vdivuw（以及双字和四字形式），但被除数是 vA 的元素后面补上与元素位数相同的零位，所以对于 n 位的元素，商为 (vA × 2^n) / vB；如果商放不下，或 vB 为零，结果未定义。",
+        "zh-TW": "擴展除法：類似 vdivsw 和 vdivuw（以及雙字和四字形式），但被除數是 vA 的元素後面補上與元素位元數相同的零位元，所以對於 n 位元的元素，商為 (vA × 2^n) / vB；如果商放不下，或 vB 為零，結果未定義。",
+        "ja": "拡張除算です。vdivsw や vdivuw（およびダブルワードとクワッドワードの形式）に似ていますが、被除数は vA の要素の後ろに、その要素と同じ数のゼロビットを付けたものなので、n ビットの要素では商は (vA × 2^n) / vB になります。商が収まらない場合や vB が 0 の場合、結果は未定義です。",
+        "ko": "확장 나눗셈입니다. vdivsw, vdivuw(와 더블워드, 쿼드워드 형태)와 비슷하지만, 피제수는 vA의 요소 뒤에 요소 비트 수만큼의 0 비트를 붙인 값이므로 n비트 요소의 몫은 (vA × 2^n) / vB입니다. 몫이 들어가지 않거나 vB가 0이면 결과는 정의되지 않습니다.",
+        "fr": "Division étendue : comme vdivsw et vdivuw (et les formes sur doubles mots et quadruples mots), mais le dividende est l'élément de vA suivi d'autant de bits à zéro que l'élément en a, de sorte que le quotient est (vA × 2^n) / vB pour un élément de n bits ; si le quotient ne tient pas, ou si vB est nul, le résultat est indéfini.",
+        "de": "Erweiterte Division: wie vdivsw und vdivuw (und die Doppelwort- und Quadword-Formen), aber der Dividend ist das Element von vA gefolgt von ebenso vielen Nullbits, wie das Element hat, sodass der Quotient bei einem n-Bit-Element (vA × 2^n) / vB ist; passt der Quotient nicht oder ist vB null, ist das Ergebnis undefiniert.",
+        "es": "División extendida: como vdivsw y vdivuw (y las formas de doble palabra y cuádruple palabra), pero el dividendo es el elemento de vA seguido de tantos bits a cero como tenga el elemento, de modo que el cociente es (vA × 2^n) / vB para un elemento de n bits; si el cociente no cabe, o vB es cero, el resultado es indefinido.",
+        "it": "Divisione estesa: come vdivsw e vdivuw (e le forme su doppia e quadrupla parola), ma il dividendo è l'elemento di vA seguito da tanti bit a zero quanti ne ha l'elemento, così il quoziente è (vA × 2^n) / vB per un elemento di n bit; se il quoziente non sta, o vB è zero, il risultato è indefinito.",
+        "ru": "Расширенное деление: как vdivsw и vdivuw (и формы для двойного и учетверённого слова), но делимое — это элемент vA, за которым следует столько же нулевых бит, сколько в самом элементе, поэтому для n-битного элемента частное равно (vA × 2^n) / vB; если частное не помещается или vB равен нулю, результат не определён.",
+        "ar": "قسمة موسّعة: مثل vdivsw وvdivuw (وصيغ الكلمة المزدوجة والكلمة الرباعية)، لكن المقسوم هو عنصر vA يليه عدد من البتات الصفرية يساوي عدد بتات العنصر، فيكون الناتج (vA × 2^n) / vB لعنصر بطول n بت؛ وإذا لم يتسع الناتج أو كان vB صفرًا فالنتيجة غير معرّفة."
+      },
+      "operation": "vD.element[i] ← (vA.element[i] × 2^n) / vB.element[i], where n is the element width in bits",
+      "forms": [
+        "vdivesw vD, vA, vB",
+        "vdiveuw vD, vA, vB",
+        "vdivesd vD, vA, vB",
+        "vdiveud vD, vA, vB",
+        "vdivesq vD, vA, vB",
+        "vdiveuq vD, vA, vB"
+      ],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vdivsw", "divwe"]
+    },
+    "vdiveud": {
+      "alias": "vdivesw"
+    },
+    "vdiveuq": {
+      "alias": "vdivesw"
+    },
+    "vdiveuw": {
+      "alias": "vdivesw"
+    },
+    "vdivsd": {
+      "alias": "vdivsw"
+    },
+    "vdivsq": {
+      "alias": "vdivsw"
+    },
+    "vdivsw": {
+      "group": "simd",
+      "summary": {
+        "en": "Divides vA by vB element by element, treating each register as words (vdivsw, vdivuw), doublewords (vdivsd, vdivud) or one quadword (vdivsq, vdivuq), signed (s) or unsigned (u); the quotient is truncated toward zero, and a division by zero or a signed overflow gives an undefined result without raising an exception.",
+        "zh-CN": "逐元素用 vA 除以 vB，把每个寄存器当作字（vdivsw、vdivuw）、双字（vdivsd、vdivud）或一个四字（vdivsq、vdivuq），有符号（s）或无符号（u）；商向零截断，除以零或有符号溢出会得到未定义的结果，但不会引发异常。",
+        "zh-TW": "逐元素用 vA 除以 vB，把每個暫存器當作字（vdivsw、vdivuw）、雙字（vdivsd、vdivud）或一個四字（vdivsq、vdivuq），有號（s）或無號（u）；商向零截斷，除以零或有號溢位會得到未定義的結果，但不會引發例外。",
+        "ja": "vA を vB で要素ごとに割ります。各レジスタをワード（vdivsw、vdivuw）、ダブルワード（vdivsd、vdivud）、または 1 つのクワッドワード（vdivsq、vdivuq）として扱い、符号付き（s）と符号なし（u）があります。商は 0 方向に切り捨てられ、ゼロ除算や符号付きオーバーフローでは結果は未定義になりますが、例外は発生しません。",
+        "ko": "vA를 vB로 요소별로 나눕니다. 각 레지스터를 워드(vdivsw, vdivuw), 더블워드(vdivsd, vdivud) 또는 쿼드워드 하나(vdivsq, vdivuq)로 취급하며, 부호 있는(s) 형태와 부호 없는(u) 형태가 있습니다. 몫은 0 쪽으로 버려지고, 0으로 나누거나 부호 있는 오버플로가 나면 결과는 정의되지 않지만 예외는 발생하지 않습니다.",
+        "fr": "Divise vA par vB élément par élément, en traitant chaque registre comme des mots (vdivsw, vdivuw), des doubles mots (vdivsd, vdivud) ou un quadruple mot (vdivsq, vdivuq), signés (s) ou non signés (u) ; le quotient est tronqué vers zéro, et une division par zéro ou un dépassement signé donne un résultat indéfini sans lever d'exception.",
+        "de": "Dividiert vA durch vB Element für Element, wobei jedes Register als Wörter (vdivsw, vdivuw), Doppelwörter (vdivsd, vdivud) oder ein Quadword (vdivsq, vdivuq) behandelt wird, vorzeichenbehaftet (s) oder vorzeichenlos (u); der Quotient wird zur Null hin abgeschnitten, und eine Division durch null oder ein vorzeichenbehafteter Überlauf ergibt ein undefiniertes Ergebnis, ohne eine Ausnahme auszulösen.",
+        "es": "Divide vA entre vB elemento a elemento, tratando cada registro como palabras (vdivsw, vdivuw), dobles palabras (vdivsd, vdivud) o una cuádruple palabra (vdivsq, vdivuq), con signo (s) o sin signo (u); el cociente se trunca hacia cero, y una división por cero o un desbordamiento con signo da un resultado indefinido sin lanzar excepción.",
+        "it": "Divide vA per vB elemento per elemento, trattando ogni registro come parole (vdivsw, vdivuw), doppie parole (vdivsd, vdivud) o una quadrupla parola (vdivsq, vdivuq), con segno (s) o senza segno (u); il quoziente è troncato verso zero, e una divisione per zero o un overflow con segno dà un risultato indefinito senza sollevare eccezioni.",
+        "ru": "Делит vA на vB поэлементно, рассматривая каждый регистр как слова (vdivsw, vdivuw), двойные слова (vdivsd, vdivud) или одно учетверённое слово (vdivsq, vdivuq), знаковые (s) или беззнаковые (u); частное усекается к нулю, а деление на ноль или знаковое переполнение даёт неопределённый результат без исключения.",
+        "ar": "يقسم vA على vB عنصرًا عنصرًا، معتبرًا كل سجل كلمات (vdivsw وvdivuw) أو كلمات مزدوجة (vdivsd وvdivud) أو كلمة رباعية واحدة (vdivsq وvdivuq)، بإشارة (s) أو دونها (u)؛ ويُقتطع الناتج نحو الصفر، وتعطي القسمة على صفر أو الفيض بإشارة نتيجة غير معرّفة دون إثارة استثناء."
+      },
+      "operation": "vD.element[i] ← vA.element[i] / vB.element[i], truncated toward zero",
+      "forms": [
+        "vdivsw vD, vA, vB",
+        "vdivuw vD, vA, vB",
+        "vdivsd vD, vA, vB",
+        "vdivud vD, vA, vB",
+        "vdivsq vD, vA, vB",
+        "vdivuq vD, vA, vB"
+      ],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vdivesw", "vmodsw", "divw"]
+    },
+    "vdivud": {
+      "alias": "vdivsw"
+    },
+    "vdivuq": {
+      "alias": "vdivsw"
+    },
+    "vdivuw": {
+      "alias": "vdivsw"
+    },
     "veqv": {
       "group": "logic",
       "summary": {
@@ -26680,6 +27080,68 @@
         }
       ],
       "see": ["vxor", "vnor", "xxleqv"]
+    },
+    "vexptefp": {
+      "alias": "vrefp"
+    },
+    "vextsb2d": {
+      "alias": "vextsb2w"
+    },
+    "vextsb2w": {
+      "group": "simd",
+      "summary": {
+        "en": "Sign-extends part of each element of vB: vextsb2w and vextsb2d take the low byte of each word or doubleword, vextsh2w and vextsh2d the low halfword, vextsw2d the low word of each doubleword, and vextsd2q the low doubleword of the whole register, widening it to a word, doubleword or quadword in vD.",
+        "zh-CN": "对 vB 每个元素的一部分做符号扩展：vextsb2w 和 vextsb2d 取每个字或双字的低字节，vextsh2w 和 vextsh2d 取低半字，vextsw2d 取每个双字的低字，vextsd2q 取整个寄存器的低双字，并在 vD 中把它扩展为字、双字或四字。",
+        "zh-TW": "對 vB 每個元素的一部分做符號擴展：vextsb2w 和 vextsb2d 取每個字或雙字的低位元組，vextsh2w 和 vextsh2d 取低半字，vextsw2d 取每個雙字的低字，vextsd2q 取整個暫存器的低雙字，並在 vD 中把它擴展為字、雙字或四字。",
+        "ja": "vB の各要素の一部を符号拡張します。vextsb2w と vextsb2d は各ワードまたはダブルワードの下位バイトを、vextsh2w と vextsh2d は下位ハーフワードを、vextsw2d は各ダブルワードの下位ワードを、vextsd2q はレジスタ全体の下位ダブルワードを取り、vD でワード、ダブルワード、またはクワッドワードに拡張します。",
+        "ko": "vB의 각 요소 일부를 부호 확장합니다. vextsb2w와 vextsb2d는 각 워드 또는 더블워드의 하위 바이트를, vextsh2w와 vextsh2d는 하위 하프워드를, vextsw2d는 각 더블워드의 하위 워드를, vextsd2q는 레지스터 전체의 하위 더블워드를 가져와 vD에서 워드, 더블워드 또는 쿼드워드로 넓힙니다.",
+        "fr": "Étend avec le signe une partie de chaque élément de vB : vextsb2w et vextsb2d prennent l'octet de poids faible de chaque mot ou double mot, vextsh2w et vextsh2d le demi-mot de poids faible, vextsw2d le mot de poids faible de chaque double mot, et vextsd2q le double mot de poids faible du registre entier, en l'élargissant dans vD en mot, double mot ou quadruple mot.",
+        "de": "Erweitert einen Teil jedes Elements von vB vorzeichenrichtig: vextsb2w und vextsb2d nehmen das niedrige Byte jedes Wortes bzw. Doppelworts, vextsh2w und vextsh2d das niedrige Halbwort, vextsw2d das niedrige Wort jedes Doppelworts und vextsd2q das niedrige Doppelwort des ganzen Registers und weiten es in vD auf ein Wort, Doppelwort oder Quadword.",
+        "es": "Extiende con signo una parte de cada elemento de vB: vextsb2w y vextsb2d toman el byte bajo de cada palabra o doble palabra, vextsh2w y vextsh2d la media palabra baja, vextsw2d la palabra baja de cada doble palabra y vextsd2q la doble palabra baja de todo el registro, ensanchándola en vD a palabra, doble palabra o cuádruple palabra.",
+        "it": "Estende con il segno una parte di ogni elemento di vB: vextsb2w e vextsb2d prendono il byte basso di ogni parola o doppia parola, vextsh2w e vextsh2d la mezza parola bassa, vextsw2d la parola bassa di ogni doppia parola e vextsd2q la doppia parola bassa dell'intero registro, allargandola in vD a parola, doppia parola o quadrupla parola.",
+        "ru": "Расширяет со знаком часть каждого элемента vB: vextsb2w и vextsb2d берут младший байт каждого слова или двойного слова, vextsh2w и vextsh2d — младшее полуслово, vextsw2d — младшее слово каждого двойного слова, а vextsd2q — младшее двойное слово всего регистра, расширяя его в vD до слова, двойного слова или учетверённого слова.",
+        "ar": "يمدّد بالإشارة جزءًا من كل عنصر في vB: يأخذ vextsb2w وvextsb2d البايت الأدنى من كل كلمة أو كلمة مزدوجة، ويأخذ vextsh2w وvextsh2d نصف الكلمة الأدنى، ويأخذ vextsw2d الكلمة الدنيا من كل كلمة مزدوجة، ويأخذ vextsd2q الكلمة المزدوجة الدنيا من السجل كله، ويوسّعها في vD إلى كلمة أو كلمة مزدوجة أو كلمة رباعية."
+      },
+      "operation": "vD.wide_element[i] ← sign_extend(the low part of vB.wide_element[i])",
+      "forms": [
+        "vextsb2w vD, vB",
+        "vextsb2d vD, vB",
+        "vextsh2w vD, vB",
+        "vextsh2d vD, vB",
+        "vextsw2d vD, vB",
+        "vextsd2q vD, vB"
+      ],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vupkhsb"]
+    },
+    "vextsd2q": {
+      "alias": "vextsb2w"
+    },
+    "vextsh2d": {
+      "alias": "vextsb2w"
+    },
+    "vextsh2w": {
+      "alias": "vextsb2w"
+    },
+    "vextsw2d": {
+      "alias": "vextsb2w"
+    },
+    "vlogefp": {
+      "alias": "vrefp"
     },
     "vmaddfp": {
       "group": "simd",
@@ -26722,6 +27184,302 @@
         }
       ],
       "see": ["vaddfp", "vsubfp", "xvmaddasp"]
+    },
+    "vmaxfp": {
+      "group": "simd",
+      "summary": {
+        "en": "Keeps the larger (vmaxfp) or smaller (vminfp) of the two single-precision values of vA and vB in each word; when one of them is a NaN the result is a NaN.",
+        "zh-CN": "在每个字中保留 vA 与 vB 两个单精度值中较大者（vmaxfp）或较小者（vminfp）；其中一个为 NaN 时，结果为 NaN。",
+        "zh-TW": "在每個字中保留 vA 與 vB 兩個單精度值中較大者（vmaxfp）或較小者（vminfp）；其中一個為 NaN 時，結果為 NaN。",
+        "ja": "各ワードで、vA と vB の 2 つの単精度値のうち大きい方（vmaxfp）または小さい方（vminfp）を残します。どちらかが NaN の場合、結果は NaN になります。",
+        "ko": "각 워드에서 vA와 vB의 두 단정밀도 값 중 큰 쪽(vmaxfp) 또는 작은 쪽(vminfp)을 남깁니다. 둘 중 하나가 NaN이면 결과는 NaN입니다.",
+        "fr": "Garde dans chaque mot le plus grand (vmaxfp) ou le plus petit (vminfp) des deux valeurs simple précision de vA et vB ; si l'une est un NaN, le résultat est un NaN.",
+        "de": "Behält in jedem Wort den größeren (vmaxfp) oder kleineren (vminfp) der beiden Werte einfacher Genauigkeit von vA und vB; ist einer davon ein NaN, ist das Ergebnis ein NaN.",
+        "es": "Conserva en cada palabra el mayor (vmaxfp) o el menor (vminfp) de los dos valores de precisión simple de vA y vB; si uno es un NaN, el resultado es un NaN.",
+        "it": "Conserva in ogni parola il maggiore (vmaxfp) o il minore (vminfp) dei due valori a precisione singola di vA e vB; se uno dei due è un NaN, il risultato è un NaN.",
+        "ru": "В каждом слове оставляет большее (vmaxfp) или меньшее (vminfp) из двух значений одинарной точности vA и vB; если одно из них NaN, результат — NaN.",
+        "ar": "يُبقي في كل كلمة القيمة الأكبر (vmaxfp) أو الأصغر (vminfp) من قيمتي vA وvB بدقة مفردة؛ وإذا كانت إحداهما NaN فالنتيجة NaN."
+      },
+      "operation": "vD.word[i] ← the larger (vmaxfp) or the smaller (vminfp) of vA.word[i] and vB.word[i]",
+      "forms": ["vmaxfp vD, vA, vB", "vminfp vD, vA, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vmaxub", "vaddfp", "vsubfp"]
+    },
+    "vmaxsb": {
+      "alias": "vmaxub"
+    },
+    "vmaxsd": {
+      "alias": "vmaxub"
+    },
+    "vmaxsh": {
+      "alias": "vmaxub"
+    },
+    "vmaxsw": {
+      "alias": "vmaxub"
+    },
+    "vmaxub": {
+      "group": "simd",
+      "summary": {
+        "en": "Keeps the larger (vmaxub, vmaxuh, vmaxuw, vmaxud and the signed vmaxsb, vmaxsh, vmaxsw, vmaxsd) or the smaller (vminub, vminuh, vminuw, vminud and the signed vminsb, vminsh, vminsw, vminsd) of the two elements of vA and vB at each position, treating the registers as bytes, halfwords, words or doublewords.",
+        "zh-CN": "在每个位置上保留 vA 与 vB 两个元素中较大者（vmaxub、vmaxuh、vmaxuw、vmaxud 以及有符号的 vmaxsb、vmaxsh、vmaxsw、vmaxsd）或较小者（vminub、vminuh、vminuw、vminud 以及有符号的 vminsb、vminsh、vminsw、vminsd），把寄存器当作字节、半字、字或双字。",
+        "zh-TW": "在每個位置上保留 vA 與 vB 兩個元素中較大者（vmaxub、vmaxuh、vmaxuw、vmaxud 以及有號的 vmaxsb、vmaxsh、vmaxsw、vmaxsd）或較小者（vminub、vminuh、vminuw、vminud 以及有號的 vminsb、vminsh、vminsw、vminsd），把暫存器當作位元組、半字、字或雙字。",
+        "ja": "各位置で、vA と vB の 2 つの要素のうち大きい方（vmaxub、vmaxuh、vmaxuw、vmaxud と、符号付きの vmaxsb、vmaxsh、vmaxsw、vmaxsd）または小さい方（vminub、vminuh、vminuw、vminud と、符号付きの vminsb、vminsh、vminsw、vminsd）を残します。レジスタはバイト、ハーフワード、ワード、ダブルワードとして扱います。",
+        "ko": "각 위치에서 vA와 vB의 두 요소 중 큰 쪽(vmaxub, vmaxuh, vmaxuw, vmaxud와 부호 있는 vmaxsb, vmaxsh, vmaxsw, vmaxsd) 또는 작은 쪽(vminub, vminuh, vminuw, vminud와 부호 있는 vminsb, vminsh, vminsw, vminsd)을 남깁니다. 레지스터는 바이트, 하프워드, 워드, 더블워드로 취급합니다.",
+        "fr": "Conserve, à chaque position, le plus grand (vmaxub, vmaxuh, vmaxuw, vmaxud et les signés vmaxsb, vmaxsh, vmaxsw, vmaxsd) ou le plus petit (vminub, vminuh, vminuw, vminud et les signés vminsb, vminsh, vminsw, vminsd) des deux éléments de vA et vB, en traitant les registres comme des octets, demi-mots, mots ou doubles mots.",
+        "de": "Behält an jeder Position das größere (vmaxub, vmaxuh, vmaxuw, vmaxud und die vorzeichenbehafteten vmaxsb, vmaxsh, vmaxsw, vmaxsd) oder das kleinere (vminub, vminuh, vminuw, vminud und die vorzeichenbehafteten vminsb, vminsh, vminsw, vminsd) der beiden Elemente von vA und vB, wobei die Register als Bytes, Halbwörter, Wörter oder Doppelwörter behandelt werden.",
+        "es": "Conserva en cada posición el mayor (vmaxub, vmaxuh, vmaxuw, vmaxud y los con signo vmaxsb, vmaxsh, vmaxsw, vmaxsd) o el menor (vminub, vminuh, vminuw, vminud y los con signo vminsb, vminsh, vminsw, vminsd) de los dos elementos de vA y vB, tratando los registros como bytes, medias palabras, palabras o dobles palabras.",
+        "it": "Conserva in ogni posizione il maggiore (vmaxub, vmaxuh, vmaxuw, vmaxud e i con segno vmaxsb, vmaxsh, vmaxsw, vmaxsd) o il minore (vminub, vminuh, vminuw, vminud e i con segno vminsb, vminsh, vminsw, vminsd) dei due elementi di vA e vB, trattando i registri come byte, mezze parole, parole o doppie parole.",
+        "ru": "В каждой позиции оставляет больший (vmaxub, vmaxuh, vmaxuw, vmaxud и знаковые vmaxsb, vmaxsh, vmaxsw, vmaxsd) или меньший (vminub, vminuh, vminuw, vminud и знаковые vminsb, vminsh, vminsw, vminsd) из двух элементов vA и vB, рассматривая регистры как байты, полуслова, слова или двойные слова.",
+        "ar": "يُبقي في كل موضع العنصر الأكبر (vmaxub وvmaxuh وvmaxuw وvmaxud وكذلك vmaxsb وvmaxsh وvmaxsw وvmaxsd بإشارة) أو الأصغر (vminub وvminuh وvminuw وvminud وكذلك vminsb وvminsh وvminsw وvminsd بإشارة) من عنصري vA وvB، معتبرًا السجلات بايتات أو أنصاف كلمات أو كلمات أو كلمات مزدوجة."
+      },
+      "operation": "vD.element[i] ← the larger (vmax…) or the smaller (vmin…) of vA.element[i] and vB.element[i]",
+      "forms": ["vmaxub vD, vA, vB", "vmaxsb vD, vA, vB", "vminub vD, vA, vB", "vminsb vD, vA, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vmaxfp", "vavgub", "vcmpgtub"]
+    },
+    "vmaxud": {
+      "alias": "vmaxub"
+    },
+    "vmaxuh": {
+      "alias": "vmaxub"
+    },
+    "vmaxuw": {
+      "alias": "vmaxub"
+    },
+    "vmhaddshs": {
+      "alias": "vmladduhm"
+    },
+    "vmhraddshs": {
+      "alias": "vmladduhm"
+    },
+    "vminfp": {
+      "alias": "vmaxfp"
+    },
+    "vminsb": {
+      "alias": "vmaxub"
+    },
+    "vminsd": {
+      "alias": "vmaxub"
+    },
+    "vminsh": {
+      "alias": "vmaxub"
+    },
+    "vminsw": {
+      "alias": "vmaxub"
+    },
+    "vminub": {
+      "alias": "vmaxub"
+    },
+    "vminud": {
+      "alias": "vmaxub"
+    },
+    "vminuh": {
+      "alias": "vmaxub"
+    },
+    "vminuw": {
+      "alias": "vmaxub"
+    },
+    "vmladduhm": {
+      "group": "simd",
+      "summary": {
+        "en": "Halfword multiply-add with a third operand vC: vmladduhm keeps the low 16 bits of vA × vB + vC, vmhaddshs adds vC to the product shifted right by 16 bits (its high half) and saturates, and vmhraddshs adds 0x4000 to the product, shifts it right by 15 bits (a Q15 multiply), then adds vC and saturates; the saturating forms set VSCR[SAT].",
+        "zh-CN": "带第三个操作数 vC 的半字乘加：vmladduhm 保留 vA × vB + vC 的低 16 位；vmhaddshs 把乘积右移 16 位（即其高半部分）后加上 vC 并做饱和；vmhraddshs 先给乘积加 0x4000，再右移 15 位（Q15 乘法），然后加上 vC 并做饱和；带饱和的形式会置位 VSCR[SAT]。",
+        "zh-TW": "帶第三個運算元 vC 的半字乘加：vmladduhm 保留 vA × vB + vC 的低 16 位元；vmhaddshs 把乘積右移 16 位元（即其高半部分）後加上 vC 並做飽和；vmhraddshs 先給乘積加 0x4000，再右移 15 位元（Q15 乘法），然後加上 vC 並做飽和；帶飽和的形式會設定 VSCR[SAT]。",
+        "ja": "第 3 オペランド vC を使うハーフワードの積和です。vmladduhm は vA × vB + vC の下位 16 ビットを残し、vmhaddshs は積を 16 ビット右シフトした値（上位半分）に vC を加えて飽和させ、vmhraddshs は積に 0x4000 を足して 15 ビット右シフトし（Q15 の乗算）、vC を加えて飽和させます。飽和する形式は VSCR[SAT] をセットします。",
+        "ko": "세 번째 피연산자 vC를 쓰는 하프워드 곱셈 덧셈입니다. vmladduhm은 vA × vB + vC의 하위 16비트를 남기고, vmhaddshs는 곱을 16비트 오른쪽으로 시프트한 값(상위 절반)에 vC를 더해 포화시키며, vmhraddshs는 곱에 0x4000을 더하고 15비트 오른쪽으로 시프트한(Q15 곱셈) 뒤 vC를 더해 포화시킵니다. 포화하는 형태는 VSCR[SAT]을 설정합니다.",
+        "fr": "Multiplication-addition de demi-mots avec un troisième opérande vC : vmladduhm garde les 16 bits de poids faible de vA × vB + vC, vmhaddshs ajoute vC au produit décalé de 16 bits vers la droite (sa moitié haute) puis sature, et vmhraddshs ajoute 0x4000 au produit, le décale de 15 bits vers la droite (une multiplication Q15), puis ajoute vC et sature ; les formes saturantes positionnent VSCR[SAT].",
+        "de": "Halbwort-Multiplikation-Addition mit einem dritten Operanden vC: vmladduhm behält die unteren 16 Bit von vA × vB + vC, vmhaddshs addiert vC zum um 16 Bit nach rechts verschobenen Produkt (seiner oberen Hälfte) und sättigt, und vmhraddshs addiert 0x4000 zum Produkt, verschiebt es um 15 Bit nach rechts (eine Q15-Multiplikation), addiert dann vC und sättigt; die sättigenden Formen setzen VSCR[SAT].",
+        "es": "Multiplicación-suma de medias palabras con un tercer operando vC: vmladduhm conserva los 16 bits bajos de vA × vB + vC, vmhaddshs suma vC al producto desplazado 16 bits a la derecha (su mitad alta) y satura, y vmhraddshs suma 0x4000 al producto, lo desplaza 15 bits a la derecha (una multiplicación Q15), suma vC y satura; las formas saturantes activan VSCR[SAT].",
+        "it": "Moltiplicazione-somma di mezze parole con un terzo operando vC: vmladduhm conserva i 16 bit bassi di vA × vB + vC, vmhaddshs somma vC al prodotto spostato di 16 bit a destra (la sua metà alta) e satura, e vmhraddshs somma 0x4000 al prodotto, lo sposta di 15 bit a destra (una moltiplicazione Q15), poi somma vC e satura; le forme saturanti impostano VSCR[SAT].",
+        "ru": "Умножение с прибавлением для полуслов с третьим операндом vC: vmladduhm оставляет младшие 16 бит значения vA × vB + vC, vmhaddshs прибавляет vC к произведению, сдвинутому вправо на 16 бит (его старшей половине), и насыщает результат, а vmhraddshs прибавляет к произведению 0x4000, сдвигает его вправо на 15 бит (умножение Q15), затем прибавляет vC и насыщает; насыщающие формы устанавливают VSCR[SAT].",
+        "ar": "ضرب وإضافة لأنصاف الكلمات مع معامل ثالث vC: يُبقي vmladduhm البتات الـ 16 الدنيا من vA × vB + vC، ويضيف vmhaddshs القيمة vC إلى الناتج المزاح 16 بتًا إلى اليمين (نصفه الأعلى) ثم يشبّع، ويضيف vmhraddshs القيمة 0x4000 إلى الناتج ثم يزيحه 15 بتًا إلى اليمين (ضرب Q15) ثم يضيف vC ويشبّع؛ وتضبط الصيغ المشبِّعة VSCR[SAT]."
+      },
+      "operation": "vD.halfword[i] ← low16(vA × vB + vC) (vmladduhm), saturate((vA × vB) >> 16 + vC) (vmhaddshs), or saturate((vA × vB + 0x4000) >> 15 + vC) (vmhraddshs)",
+      "forms": ["vmladduhm vD, vA, vB, vC", "vmhaddshs vD, vA, vB, vC", "vmhraddshs vD, vA, vB, vC"],
+      "flags": {
+        "writes": ["VSCR[SAT] (vmhaddshs, vmhraddshs)"]
+      },
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        },
+        {
+          "en": "VSCR[SAT] is sticky: once an instruction sets it, it stays set until code clears it with mtvscr, so a single check after a loop tells whether any element saturated.",
+          "zh-CN": "VSCR[SAT] 是粘滞位：一旦被某条指令置位，就一直保持，直到代码用 mtvscr 清除，因此循环结束后检查一次就能知道是否有元素发生过饱和。",
+          "zh-TW": "VSCR[SAT] 是黏滯位：一旦被某條指令設定，就一直保持，直到程式碼用 mtvscr 清除，因此迴圈結束後檢查一次就能知道是否有元素發生過飽和。",
+          "ja": "VSCR[SAT] はスティッキービットです。いったん命令がセットすると、コードが mtvscr でクリアするまでセットされたままなので、ループの後で 1 回調べれば、飽和した要素があったかどうかが分かります。",
+          "ko": "VSCR[SAT]은 스티키 비트입니다. 한 번 명령이 설정하면 코드가 mtvscr로 지울 때까지 설정된 채 남으므로, 루프가 끝난 뒤 한 번만 확인하면 포화된 요소가 있었는지 알 수 있습니다.",
+          "fr": "VSCR[SAT] est collant : une fois positionné par une instruction, il le reste jusqu'à ce que le code l'efface avec mtvscr, si bien qu'un seul test après une boucle indique si un élément a saturé.",
+          "de": "VSCR[SAT] ist klebrig: Einmal von einem Befehl gesetzt, bleibt es gesetzt, bis Code es mit mtvscr löscht, sodass eine einzige Prüfung nach einer Schleife zeigt, ob irgendein Element gesättigt wurde.",
+          "es": "VSCR[SAT] es pegajoso: una vez que una instrucción lo activa, permanece activo hasta que el código lo borra con mtvscr, de modo que una sola comprobación tras un bucle indica si algún elemento saturó.",
+          "it": "VSCR[SAT] è persistente: una volta impostato da un'istruzione, resta impostato finché il codice non lo azzera con mtvscr, quindi un solo controllo dopo un ciclo dice se qualche elemento ha saturato.",
+          "ru": "VSCR[SAT] «липкий»: однажды установленный инструкцией, он остаётся установленным, пока код не сбросит его командой mtvscr, поэтому одной проверки после цикла достаточно, чтобы узнать, насыщался ли какой-либо элемент.",
+          "ar": "VSCR[SAT] بت لاصق: متى ضبطته تعليمة بقي مضبوطًا إلى أن تمسحه الشيفرة بالتعليمة mtvscr، ولذلك يكفي فحص واحد بعد حلقة لمعرفة هل تشبّع أي عنصر."
+        }
+      ],
+      "see": ["vmsumubm", "vmulesb"]
+    },
+    "vmodsd": {
+      "alias": "vmodsw"
+    },
+    "vmodsq": {
+      "alias": "vmodsw"
+    },
+    "vmodsw": {
+      "group": "simd",
+      "summary": {
+        "en": "Remainder: writes vA modulo vB element by element, treating each register as words (vmodsw, vmoduw), doublewords (vmodsd, vmodud) or one quadword (vmodsq, vmoduq), signed (s) or unsigned (u); the signed remainder takes the sign of the dividend, and a division by zero or a signed overflow gives an undefined result.",
+        "zh-CN": "取余：逐元素把 vA 对 vB 取余的结果写入 vD，把每个寄存器当作字（vmodsw、vmoduw）、双字（vmodsd、vmodud）或一个四字（vmodsq、vmoduq），有符号（s）或无符号（u）；有符号余数与被除数同号，除以零或有符号溢出会得到未定义的结果。",
+        "zh-TW": "取餘：逐元素把 vA 對 vB 取餘的結果寫入 vD，把每個暫存器當作字（vmodsw、vmoduw）、雙字（vmodsd、vmodud）或一個四字（vmodsq、vmoduq），有號（s）或無號（u）；有號餘數與被除數同號，除以零或有號溢位會得到未定義的結果。",
+        "ja": "剰余です。vA を vB で割った剰余を要素ごとに vD へ書き込みます。各レジスタをワード（vmodsw、vmoduw）、ダブルワード（vmodsd、vmodud）、または 1 つのクワッドワード（vmodsq、vmoduq）として扱い、符号付き（s）と符号なし（u）があります。符号付きの剰余は被除数の符号を持ち、ゼロ除算や符号付きオーバーフローでは結果は未定義です。",
+        "ko": "나머지 연산입니다. vA를 vB로 나눈 나머지를 요소별로 vD에 씁니다. 각 레지스터를 워드(vmodsw, vmoduw), 더블워드(vmodsd, vmodud) 또는 쿼드워드 하나(vmodsq, vmoduq)로 취급하며, 부호 있는(s) 형태와 부호 없는(u) 형태가 있습니다. 부호 있는 나머지는 피제수의 부호를 따르고, 0으로 나누거나 부호 있는 오버플로가 나면 결과는 정의되지 않습니다.",
+        "fr": "Reste : écrit vA modulo vB élément par élément, en traitant chaque registre comme des mots (vmodsw, vmoduw), des doubles mots (vmodsd, vmodud) ou un quadruple mot (vmodsq, vmoduq), signés (s) ou non signés (u) ; le reste signé prend le signe du dividende, et une division par zéro ou un dépassement signé donne un résultat indéfini.",
+        "de": "Rest: schreibt vA modulo vB Element für Element, wobei jedes Register als Wörter (vmodsw, vmoduw), Doppelwörter (vmodsd, vmodud) oder ein Quadword (vmodsq, vmoduq) behandelt wird, vorzeichenbehaftet (s) oder vorzeichenlos (u); der vorzeichenbehaftete Rest hat das Vorzeichen des Dividenden, und eine Division durch null oder ein vorzeichenbehafteter Überlauf ergibt ein undefiniertes Ergebnis.",
+        "es": "Resto: escribe vA módulo vB elemento a elemento, tratando cada registro como palabras (vmodsw, vmoduw), dobles palabras (vmodsd, vmodud) o una cuádruple palabra (vmodsq, vmoduq), con signo (s) o sin signo (u); el resto con signo toma el signo del dividendo, y una división por cero o un desbordamiento con signo da un resultado indefinido.",
+        "it": "Resto: scrive vA modulo vB elemento per elemento, trattando ogni registro come parole (vmodsw, vmoduw), doppie parole (vmodsd, vmodud) o una quadrupla parola (vmodsq, vmoduq), con segno (s) o senza segno (u); il resto con segno prende il segno del dividendo, e una divisione per zero o un overflow con segno dà un risultato indefinito.",
+        "ru": "Остаток: записывает vA по модулю vB поэлементно, рассматривая каждый регистр как слова (vmodsw, vmoduw), двойные слова (vmodsd, vmodud) или одно учетверённое слово (vmodsq, vmoduq), знаковые (s) или беззнаковые (u); знаковый остаток имеет знак делимого, а деление на ноль или знаковое переполнение даёт неопределённый результат.",
+        "ar": "الباقي: يكتب vA بالمقياس vB عنصرًا عنصرًا، معتبرًا كل سجل كلمات (vmodsw وvmoduw) أو كلمات مزدوجة (vmodsd وvmodud) أو كلمة رباعية واحدة (vmodsq وvmoduq)، بإشارة (s) أو دونها (u)؛ ويأخذ الباقي بإشارة إشارة المقسوم، وتعطي القسمة على صفر أو الفيض بإشارة نتيجة غير معرّفة."
+      },
+      "operation": "vD.element[i] ← vA.element[i] mod vB.element[i], with the sign of the dividend",
+      "forms": [
+        "vmodsw vD, vA, vB",
+        "vmoduw vD, vA, vB",
+        "vmodsd vD, vA, vB",
+        "vmodud vD, vA, vB",
+        "vmodsq vD, vA, vB",
+        "vmoduq vD, vA, vB"
+      ],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vdivsw", "modsw", "moduw"]
+    },
+    "vmodud": {
+      "alias": "vmodsw"
+    },
+    "vmoduq": {
+      "alias": "vmodsw"
+    },
+    "vmoduw": {
+      "alias": "vmodsw"
+    },
+    "vmr": {
+      "group": "simd",
+      "summary": {
+        "en": "vmr vD, vA copies vA into vD (it is vor vD, vA, vA), and vnot vD, vA writes the bitwise complement of vA (it is vnor vD, vA, vA).",
+        "zh-CN": "vmr vD, vA 把 vA 复制到 vD（即 vor vD, vA, vA），vnot vD, vA 写入 vA 的按位取反（即 vnor vD, vA, vA）。",
+        "zh-TW": "vmr vD, vA 把 vA 複製到 vD（即 vor vD, vA, vA），vnot vD, vA 寫入 vA 的位元反相（即 vnor vD, vA, vA）。",
+        "ja": "vmr vD, vA は vA を vD にコピーし（vor vD, vA, vA と同じです）、vnot vD, vA は vA のビット反転を書き込みます（vnor vD, vA, vA と同じです）。",
+        "ko": "vmr vD, vA는 vA를 vD로 복사하고(vor vD, vA, vA와 같습니다), vnot vD, vA는 vA의 비트 반전을 씁니다(vnor vD, vA, vA와 같습니다).",
+        "fr": "vmr vD, vA copie vA dans vD (c'est vor vD, vA, vA), et vnot vD, vA écrit le complément bit à bit de vA (c'est vnor vD, vA, vA).",
+        "de": "vmr vD, vA kopiert vA nach vD (es ist vor vD, vA, vA), und vnot vD, vA schreibt das bitweise Komplement von vA (es ist vnor vD, vA, vA).",
+        "es": "vmr vD, vA copia vA en vD (es vor vD, vA, vA), y vnot vD, vA escribe el complemento bit a bit de vA (es vnor vD, vA, vA).",
+        "it": "vmr vD, vA copia vA in vD (è vor vD, vA, vA), e vnot vD, vA scrive il complemento bit a bit di vA (è vnor vD, vA, vA).",
+        "ru": "vmr vD, vA копирует vA в vD (это vor vD, vA, vA), а vnot vD, vA записывает побитовое дополнение vA (это vnor vD, vA, vA).",
+        "ar": "ينسخ vmr vD, vA القيمة vA إلى vD (وهو vor vD, vA, vA)، ويكتب vnot vD, vA المتمم بتًا ببت للقيمة vA (وهو vnor vD, vA, vA)."
+      },
+      "operation": "vD ← vA (vmr), or vD ← NOT vA (vnot)",
+      "forms": ["vmr vD, vA", "vnot vD, vA"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vor", "vnor", "xxlor"]
+    },
+    "vmrgew": {
+      "group": "simd",
+      "summary": {
+        "en": "Merges words from vA and vB into vD, alternating between them: vmrgew takes the even-numbered words (0 and 2) of both registers, and vmrgow the odd-numbered words (1 and 3), giving vA word, vB word, vA word, vB word.",
+        "zh-CN": "把 vA 与 vB 的字交替合并到 vD：vmrgew 取两个寄存器的偶数号字（0 和 2），vmrgow 取奇数号字（1 和 3），结果顺序为 vA 的字、vB 的字、vA 的字、vB 的字。",
+        "zh-TW": "把 vA 與 vB 的字交替合併到 vD：vmrgew 取兩個暫存器的偶數號字（0 和 2），vmrgow 取奇數號字（1 和 3），結果順序為 vA 的字、vB 的字、vA 的字、vB 的字。",
+        "ja": "vA と vB のワードを交互に vD へマージします。vmrgew は両レジスタの偶数番号のワード（0 と 2）を、vmrgow は奇数番号のワード（1 と 3）を取り、vA のワード、vB のワード、vA のワード、vB のワードの順に並べます。",
+        "ko": "vA와 vB의 워드를 번갈아 vD로 병합합니다. vmrgew는 두 레지스터의 짝수 번호 워드(0과 2)를, vmrgow는 홀수 번호 워드(1과 3)를 가져와 vA의 워드, vB의 워드, vA의 워드, vB의 워드 순서로 놓습니다.",
+        "fr": "Fusionne en alternance des mots de vA et vB dans vD : vmrgew prend les mots de rang pair (0 et 2) des deux registres et vmrgow les mots de rang impair (1 et 3), ce qui donne un mot de vA, un mot de vB, un mot de vA, un mot de vB.",
+        "de": "Mischt Wörter von vA und vB abwechselnd nach vD: vmrgew nimmt die geradzahligen Wörter (0 und 2) beider Register und vmrgow die ungeradzahligen (1 und 3), sodass die Reihenfolge Wort aus vA, Wort aus vB, Wort aus vA, Wort aus vB ist.",
+        "es": "Mezcla alternando palabras de vA y vB en vD: vmrgew toma las palabras de número par (0 y 2) de ambos registros y vmrgow las de número impar (1 y 3), dando una palabra de vA, una de vB, una de vA y una de vB.",
+        "it": "Fonde alternando parole di vA e vB in vD: vmrgew prende le parole di numero pari (0 e 2) di entrambi i registri e vmrgow quelle di numero dispari (1 e 3), ottenendo una parola di vA, una di vB, una di vA e una di vB.",
+        "ru": "Поочерёдно сливает слова vA и vB в vD: vmrgew берёт слова с чётными номерами (0 и 2) обоих регистров, а vmrgow — с нечётными (1 и 3), получая слово vA, слово vB, слово vA, слово vB.",
+        "ar": "يدمج كلمات vA وvB بالتناوب في vD: يأخذ vmrgew الكلمات ذات الأرقام الزوجية (0 و2) من السجلين، ويأخذ vmrgow الكلمات ذات الأرقام الفردية (1 و3)، فتكون النتيجة كلمة من vA ثم كلمة من vB ثم كلمة من vA ثم كلمة من vB."
+      },
+      "operation": "vD.word ← [vA.word[0], vB.word[0], vA.word[2], vB.word[2]] (vmrgew) or [vA.word[1], vB.word[1], vA.word[3], vB.word[3]] (vmrgow)",
+      "forms": ["vmrgew vD, vA, vB", "vmrgow vD, vA, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vmrghw", "vmrglw", "vperm"]
     },
     "vmrghb": {
       "group": "simd",
@@ -26951,6 +27709,263 @@
       ],
       "see": ["vmrghw", "xxmrglw"]
     },
+    "vmrgow": {
+      "alias": "vmrgew"
+    },
+    "vmsumcud": {
+      "alias": "vmsumubm"
+    },
+    "vmsummbm": {
+      "alias": "vmsumubm"
+    },
+    "vmsumshm": {
+      "alias": "vmsumubm"
+    },
+    "vmsumshs": {
+      "alias": "vmsumubm"
+    },
+    "vmsumubm": {
+      "group": "simd",
+      "summary": {
+        "en": "Multiply-sum: multiplies the elements of vA and vB pairwise and adds the products that fall in the same group to the matching element of vC. vmsumubm and vmsummbm sum four byte products into each word (unsigned, or signed bytes of vA with unsigned bytes of vB), vmsumuhm and vmsumshm sum two halfword products into each word, vmsumuhs and vmsumshs do the same with saturation (setting VSCR[SAT]), and vmsumudm sums two doubleword products into one quadword, with vmsumcud returning the carry out of that sum.",
+        "zh-CN": "乘加求和：把 vA 与 vB 的元素两两相乘，并把落在同一组中的乘积与 vC 的对应元素相加。vmsumubm 和 vmsummbm 把四个字节乘积累加到每个字中（无符号，或 vA 的有符号字节乘 vB 的无符号字节），vmsumuhm 和 vmsumshm 把两个半字乘积累加到每个字中，vmsumuhs 和 vmsumshs 做同样的事但带饱和（置位 VSCR[SAT]），vmsumudm 把两个双字乘积累加为一个四字，vmsumcud 则返回该和的进位输出。",
+        "zh-TW": "乘加求和：把 vA 與 vB 的元素兩兩相乘，並把落在同一組中的乘積與 vC 的對應元素相加。vmsumubm 和 vmsummbm 把四個位元組乘積累加到每個字中（無號，或 vA 的有號位元組乘 vB 的無號位元組），vmsumuhm 和 vmsumshm 把兩個半字乘積累加到每個字中，vmsumuhs 和 vmsumshs 做同樣的事但帶飽和（設定 VSCR[SAT]），vmsumudm 把兩個雙字乘積累加為一個四字，vmsumcud 則回傳該和的進位輸出。",
+        "ja": "積和命令で、vA と vB の要素を対にして乗算し、同じグループに入る積を vC の対応する要素に加えます。vmsumubm と vmsummbm は各ワードに 4 つのバイトの積を足し込み（符号なし、または vA の符号付きバイトと vB の符号なしバイト）、vmsumuhm と vmsumshm は各ワードに 2 つのハーフワードの積を足し込み、vmsumuhs と vmsumshs は同じことを飽和付きで行い（VSCR[SAT] をセット）、vmsumudm は 2 つのダブルワードの積を 1 つのクワッドワードに足し込み、vmsumcud はその和のキャリーアウトを返します。",
+        "ko": "곱셈 누산 합입니다. vA와 vB의 요소를 짝지어 곱하고, 같은 그룹에 속하는 곱을 vC의 해당 요소에 더합니다. vmsumubm과 vmsummbm은 각 워드에 바이트 곱 4개를 더하고(부호 없음, 또는 vA의 부호 있는 바이트와 vB의 부호 없는 바이트), vmsumuhm과 vmsumshm은 각 워드에 하프워드 곱 2개를 더하며, vmsumuhs와 vmsumshs는 같은 일을 포화와 함께 하고(VSCR[SAT] 설정), vmsumudm은 더블워드 곱 2개를 쿼드워드 하나에 더하고, vmsumcud는 그 합의 올림 출력을 돌려줍니다.",
+        "fr": "Multiplication-somme : multiplie deux à deux les éléments de vA et vB et ajoute les produits d'un même groupe à l'élément correspondant de vC. vmsumubm et vmsummbm additionnent quatre produits d'octets dans chaque mot (non signés, ou octets signés de vA par octets non signés de vB), vmsumuhm et vmsumshm additionnent deux produits de demi-mots dans chaque mot, vmsumuhs et vmsumshs font de même avec saturation (en positionnant VSCR[SAT]), et vmsumudm additionne deux produits de doubles mots dans un quadruple mot, vmsumcud renvoyant la retenue sortante de cette somme.",
+        "de": "Multiplizieren und Summieren: multipliziert die Elemente von vA und vB paarweise und addiert die Produkte derselben Gruppe zum passenden Element von vC. vmsumubm und vmsummbm summieren vier Byteprodukte in jedes Wort (vorzeichenlos, oder vorzeichenbehaftete Bytes von vA mit vorzeichenlosen Bytes von vB), vmsumuhm und vmsumshm summieren zwei Halbwortprodukte in jedes Wort, vmsumuhs und vmsumshs tun dasselbe mit Sättigung (und setzen VSCR[SAT]), und vmsumudm summiert zwei Doppelwortprodukte in ein Quadword, wobei vmsumcud den Übertrag dieser Summe liefert.",
+        "es": "Multiplicación-suma: multiplica por pares los elementos de vA y vB y suma los productos de un mismo grupo al elemento correspondiente de vC. vmsumubm y vmsummbm suman cuatro productos de bytes en cada palabra (sin signo, o bytes con signo de vA por bytes sin signo de vB), vmsumuhm y vmsumshm suman dos productos de medias palabras en cada palabra, vmsumuhs y vmsumshs hacen lo mismo con saturación (activando VSCR[SAT]), y vmsumudm suma dos productos de dobles palabras en una cuádruple palabra, devolviendo vmsumcud el acarreo de salida de esa suma.",
+        "it": "Moltiplicazione-somma: moltiplica a coppie gli elementi di vA e vB e somma i prodotti dello stesso gruppo all'elemento corrispondente di vC. vmsumubm e vmsummbm sommano quattro prodotti di byte in ogni parola (senza segno, oppure byte con segno di vA per byte senza segno di vB), vmsumuhm e vmsumshm sommano due prodotti di mezze parole in ogni parola, vmsumuhs e vmsumshs fanno lo stesso con saturazione (impostando VSCR[SAT]), e vmsumudm somma due prodotti di doppie parole in una quadrupla parola, mentre vmsumcud restituisce il riporto in uscita di quella somma.",
+        "ru": "Умножение с суммированием: попарно перемножает элементы vA и vB и прибавляет произведения одной группы к соответствующему элементу vC. vmsumubm и vmsummbm складывают четыре произведения байтов в каждое слово (беззнаковые или знаковые байты vA на беззнаковые байты vB), vmsumuhm и vmsumshm складывают два произведения полуслов в каждое слово, vmsumuhs и vmsumshs делают то же с насыщением (устанавливая VSCR[SAT]), а vmsumudm складывает два произведения двойных слов в одно учетверённое слово, причём vmsumcud возвращает перенос этой суммы.",
+        "ar": "ضرب وجمع: يضرب عناصر vA وvB زوجًا زوجًا ويضيف النواتج الواقعة في المجموعة نفسها إلى العنصر المقابل في vC. يجمع vmsumubm وvmsummbm أربعة نواتج بايتات في كل كلمة (دون إشارة، أو بايتات vA بإشارة مع بايتات vB دون إشارة)، ويجمع vmsumuhm وvmsumshm ناتجي نصف كلمة في كل كلمة، ويفعل vmsumuhs وvmsumshs الشيء نفسه مع التشبّع (ويضبطان VSCR[SAT])، ويجمع vmsumudm ناتجي كلمة مزدوجة في كلمة رباعية، ويعيد vmsumcud الحمل الخارج من ذلك المجموع."
+      },
+      "operation": "vD.word[i] ← vC.word[i] + the sum of the four byte products (vmsumubm, vmsummbm) or two halfword products (vmsumuhm, vmsumshm, and with saturation vmsumuhs, vmsumshs) that overlap word i",
+      "forms": [
+        "vmsumubm vD, vA, vB, vC",
+        "vmsummbm vD, vA, vB, vC",
+        "vmsumuhm vD, vA, vB, vC",
+        "vmsumshm vD, vA, vB, vC",
+        "vmsumuhs vD, vA, vB, vC",
+        "vmsumshs vD, vA, vB, vC",
+        "vmsumudm vD, vA, vB, vC",
+        "vmsumcud vD, vA, vB, vC"
+      ],
+      "flags": {
+        "writes": ["VSCR[SAT] (vmsumuhs, vmsumshs)"]
+      },
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        },
+        {
+          "en": "VSCR[SAT] is sticky: once an instruction sets it, it stays set until code clears it with mtvscr, so a single check after a loop tells whether any element saturated.",
+          "zh-CN": "VSCR[SAT] 是粘滞位：一旦被某条指令置位，就一直保持，直到代码用 mtvscr 清除，因此循环结束后检查一次就能知道是否有元素发生过饱和。",
+          "zh-TW": "VSCR[SAT] 是黏滯位：一旦被某條指令設定，就一直保持，直到程式碼用 mtvscr 清除，因此迴圈結束後檢查一次就能知道是否有元素發生過飽和。",
+          "ja": "VSCR[SAT] はスティッキービットです。いったん命令がセットすると、コードが mtvscr でクリアするまでセットされたままなので、ループの後で 1 回調べれば、飽和した要素があったかどうかが分かります。",
+          "ko": "VSCR[SAT]은 스티키 비트입니다. 한 번 명령이 설정하면 코드가 mtvscr로 지울 때까지 설정된 채 남으므로, 루프가 끝난 뒤 한 번만 확인하면 포화된 요소가 있었는지 알 수 있습니다.",
+          "fr": "VSCR[SAT] est collant : une fois positionné par une instruction, il le reste jusqu'à ce que le code l'efface avec mtvscr, si bien qu'un seul test après une boucle indique si un élément a saturé.",
+          "de": "VSCR[SAT] ist klebrig: Einmal von einem Befehl gesetzt, bleibt es gesetzt, bis Code es mit mtvscr löscht, sodass eine einzige Prüfung nach einer Schleife zeigt, ob irgendein Element gesättigt wurde.",
+          "es": "VSCR[SAT] es pegajoso: una vez que una instrucción lo activa, permanece activo hasta que el código lo borra con mtvscr, de modo que una sola comprobación tras un bucle indica si algún elemento saturó.",
+          "it": "VSCR[SAT] è persistente: una volta impostato da un'istruzione, resta impostato finché il codice non lo azzera con mtvscr, quindi un solo controllo dopo un ciclo dice se qualche elemento ha saturato.",
+          "ru": "VSCR[SAT] «липкий»: однажды установленный инструкцией, он остаётся установленным, пока код не сбросит его командой mtvscr, поэтому одной проверки после цикла достаточно, чтобы узнать, насыщался ли какой-либо элемент.",
+          "ar": "VSCR[SAT] بت لاصق: متى ضبطته تعليمة بقي مضبوطًا إلى أن تمسحه الشيفرة بالتعليمة mtvscr، ولذلك يكفي فحص واحد بعد حلقة لمعرفة هل تشبّع أي عنصر."
+        }
+      ],
+      "see": ["vmladduhm", "vmulesb", "vsum4ubs"]
+    },
+    "vmsumudm": {
+      "alias": "vmsumubm"
+    },
+    "vmsumuhm": {
+      "alias": "vmsumubm"
+    },
+    "vmsumuhs": {
+      "alias": "vmsumubm"
+    },
+    "vmul10cuq": {
+      "alias": "vmul10uq"
+    },
+    "vmul10ecuq": {
+      "alias": "vmul10uq"
+    },
+    "vmul10euq": {
+      "alias": "vmul10uq"
+    },
+    "vmul10uq": {
+      "group": "simd",
+      "summary": {
+        "en": "Decimal helpers that multiply the 128-bit unsigned number in vA by 10: vmul10uq returns the low 128 bits of the product, vmul10cuq the part above 128 bits (0 to 9), and vmul10euq and vmul10ecuq do the same after adding a decimal digit taken from vB to the product; together they convert between binary and decimal (BCD) numbers.",
+        "zh-CN": "把 vA 中的 128 位无符号数乘以 10 的十进制辅助指令：vmul10uq 返回乘积的低 128 位，vmul10cuq 返回超出 128 位的部分（0 到 9），vmul10euq 和 vmul10ecuq 则在把取自 vB 的一位十进制数字加到乘积之后做同样的事；它们配合起来可在二进制数与十进制（BCD）数之间转换。",
+        "zh-TW": "把 vA 中的 128 位元無號數乘以 10 的十進位輔助指令：vmul10uq 回傳乘積的低 128 位元，vmul10cuq 回傳超出 128 位元的部分（0 到 9），vmul10euq 和 vmul10ecuq 則在把取自 vB 的一位十進位數字加到乘積之後做同樣的事；它們配合起來可在二進位數與十進位（BCD）數之間轉換。",
+        "ja": "vA の 128 ビット符号なし数を 10 倍する 10 進補助命令です。vmul10uq は積の下位 128 ビットを、vmul10cuq は 128 ビットを超える部分（0 から 9）を返し、vmul10euq と vmul10ecuq は vB から取った 10 進 1 桁を積に加えた後で同じことを行います。組み合わせると 2 進数と 10 進（BCD）数を相互に変換できます。",
+        "ko": "vA의 128비트 부호 없는 수에 10을 곱하는 십진 보조 명령입니다. vmul10uq는 곱의 하위 128비트를, vmul10cuq는 128비트를 넘는 부분(0에서 9)을 돌려주고, vmul10euq와 vmul10ecuq는 vB에서 가져온 십진 한 자리를 곱에 더한 뒤 같은 일을 합니다. 함께 쓰면 이진수와 십진(BCD) 수 사이를 변환할 수 있습니다.",
+        "fr": "Aides décimales qui multiplient par 10 le nombre non signé de 128 bits de vA : vmul10uq renvoie les 128 bits de poids faible du produit, vmul10cuq la partie au-delà de 128 bits (0 à 9), et vmul10euq et vmul10ecuq font de même après avoir ajouté au produit un chiffre décimal pris dans vB ; ensemble, elles convertissent entre nombres binaires et décimaux (BCD).",
+        "de": "Dezimal-Helfer, die die vorzeichenlose 128-Bit-Zahl in vA mit 10 multiplizieren: vmul10uq liefert die unteren 128 Bit des Produkts, vmul10cuq den Teil oberhalb von 128 Bit (0 bis 9), und vmul10euq und vmul10ecuq tun dasselbe, nachdem sie dem Produkt eine aus vB entnommene Dezimalziffer hinzugefügt haben; zusammen wandeln sie zwischen binären und dezimalen (BCD) Zahlen um.",
+        "es": "Ayudas decimales que multiplican por 10 el número sin signo de 128 bits de vA: vmul10uq devuelve los 128 bits bajos del producto, vmul10cuq la parte por encima de 128 bits (0 a 9), y vmul10euq y vmul10ecuq hacen lo mismo tras sumar al producto un dígito decimal tomado de vB; juntas convierten entre números binarios y decimales (BCD).",
+        "it": "Aiuti decimali che moltiplicano per 10 il numero senza segno a 128 bit di vA: vmul10uq restituisce i 128 bit bassi del prodotto, vmul10cuq la parte oltre i 128 bit (da 0 a 9), e vmul10euq e vmul10ecuq fanno lo stesso dopo aver sommato al prodotto una cifra decimale presa da vB; insieme convertono tra numeri binari e decimali (BCD).",
+        "ru": "Десятичные помощники, умножающие 128-битное беззнаковое число в vA на 10: vmul10uq возвращает младшие 128 бит произведения, vmul10cuq — часть выше 128 бит (от 0 до 9), а vmul10euq и vmul10ecuq делают то же самое после добавления к произведению десятичной цифры из vB; вместе они переводят числа между двоичным и десятичным (BCD) видом.",
+        "ar": "تعليمات مساعدة عشرية تضرب العدد دون إشارة بطول 128 بتًا في vA بالعدد 10: يعيد vmul10uq البتات الـ 128 الدنيا من الناتج، ويعيد vmul10cuq الجزء الذي يتجاوز 128 بتًا (من 0 إلى 9)، ويفعل vmul10euq وvmul10ecuq الشيء نفسه بعد إضافة رقم عشري مأخوذ من vB إلى الناتج؛ وبالجمع بينها يمكن التحويل بين الأعداد الثنائية والعشرية (BCD)."
+      },
+      "operation": "vD ← (vA × 10) mod 2^128 (vmul10uq), or (vA × 10) >> 128 (vmul10cuq); the extended forms first add the decimal digit in vB[124:127] to the product",
+      "forms": ["vmul10uq vD, vA", "vmul10cuq vD, vA", "vmul10euq vD, vA, vB", "vmul10ecuq vD, vA, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vmulld", "vmulesb"]
+    },
+    "vmulesb": {
+      "group": "simd",
+      "summary": {
+        "en": "Multiplies the even-numbered (vmule…) or odd-numbered (vmulo…) elements of vA and vB, counted from the left, and writes the full-width products, twice as wide as the inputs, to vD; s marks signed and u unsigned operands, and b, h, w, d the byte, halfword, word or doubleword input size.",
+        "zh-CN": "把 vA 与 vB 中从左数起的偶数号元素（vmule…）或奇数号元素（vmulo…）相乘，并把完整宽度的乘积（宽度是输入的两倍）写入 vD；s 表示有符号操作数，u 表示无符号操作数，b、h、w、d 表示输入大小为字节、半字、字或双字。",
+        "zh-TW": "把 vA 與 vB 中從左數起的偶數號元素（vmule…）或奇數號元素（vmulo…）相乘，並把完整寬度的乘積（寬度是輸入的兩倍）寫入 vD；s 表示有號運算元，u 表示無號運算元，b、h、w、d 表示輸入大小為位元組、半字、字或雙字。",
+        "ja": "vA と vB の、左から数えて偶数番目（vmule…）または奇数番目（vmulo…）の要素を乗算し、入力の 2 倍の幅を持つ完全な積を vD に書き込みます。s は符号付き、u は符号なしのオペランドを表し、b、h、w、d は入力サイズがバイト、ハーフワード、ワード、ダブルワードであることを表します。",
+        "ko": "vA와 vB에서 왼쪽부터 센 짝수 번째 요소(vmule…) 또는 홀수 번째 요소(vmulo…)를 곱하고, 입력의 두 배 폭인 완전한 곱을 vD에 씁니다. s는 부호 있는 피연산자, u는 부호 없는 피연산자를 뜻하며, b, h, w, d는 입력 크기가 바이트, 하프워드, 워드, 더블워드임을 뜻합니다.",
+        "fr": "Multiplie les éléments de rang pair (vmule…) ou de rang impair (vmulo…) de vA et vB, comptés depuis la gauche, et écrit dans vD les produits complets, deux fois plus larges que les entrées ; s indique des opérandes signés et u non signés, et b, h, w, d la taille d'entrée en octet, demi-mot, mot ou double mot.",
+        "de": "Multipliziert die geradzahligen (vmule…) oder ungeradzahligen (vmulo…) Elemente von vA und vB, von links gezählt, und schreibt die vollbreiten Produkte, doppelt so breit wie die Eingaben, nach vD; s steht für vorzeichenbehaftete und u für vorzeichenlose Operanden, b, h, w, d für die Eingabegröße Byte, Halbwort, Wort oder Doppelwort.",
+        "es": "Multiplica los elementos de número par (vmule…) o impar (vmulo…) de vA y vB, contados desde la izquierda, y escribe en vD los productos de anchura completa, el doble de ancha que las entradas; s indica operandos con signo y u sin signo, y b, h, w, d el tamaño de entrada en byte, media palabra, palabra o doble palabra.",
+        "it": "Moltiplica gli elementi di numero pari (vmule…) o dispari (vmulo…) di vA e vB, contati da sinistra, e scrive in vD i prodotti a larghezza piena, il doppio di quella degli ingressi; s indica operandi con segno e u senza segno, e b, h, w, d la dimensione di ingresso in byte, mezza parola, parola o doppia parola.",
+        "ru": "Перемножает элементы vA и vB с чётными (vmule…) или нечётными (vmulo…) номерами, считая слева, и записывает в vD полноразрядные произведения, вдвое шире входных; s означает знаковые операнды, u — беззнаковые, а b, h, w, d — размер входа: байт, полуслово, слово или двойное слово.",
+        "ar": "يضرب العناصر ذات الأرقام الزوجية (vmule…) أو الفردية (vmulo…) في vA وvB، بالعدّ من اليسار، ويكتب في vD النواتج كاملة العرض وهي ضعف عرض المدخلات؛ يدل s على معاملات بإشارة وu على معاملات دون إشارة، وتدل b وh وw وd على حجم المدخل: بايت أو نصف كلمة أو كلمة أو كلمة مزدوجة."
+      },
+      "operation": "vD.wide_element[i] ← vA.element[2i] × vB.element[2i] (vmule…) or vA.element[2i + 1] × vB.element[2i + 1] (vmulo…), full width",
+      "forms": ["vmulesb vD, vA, vB", "vmuleub vD, vA, vB", "vmulosb vD, vA, vB", "vmuloub vD, vA, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vmuluwm", "vmulld", "vmsumubm"]
+    },
+    "vmulesd": {
+      "alias": "vmulesb"
+    },
+    "vmulesh": {
+      "alias": "vmulesb"
+    },
+    "vmulesw": {
+      "alias": "vmulesb"
+    },
+    "vmuleub": {
+      "alias": "vmulesb"
+    },
+    "vmuleud": {
+      "alias": "vmulesb"
+    },
+    "vmuleuh": {
+      "alias": "vmulesb"
+    },
+    "vmuleuw": {
+      "alias": "vmulesb"
+    },
+    "vmulhsd": {
+      "alias": "vmulld"
+    },
+    "vmulhsw": {
+      "alias": "vmulld"
+    },
+    "vmulhud": {
+      "alias": "vmulld"
+    },
+    "vmulhuw": {
+      "alias": "vmulld"
+    },
+    "vmulld": {
+      "group": "simd",
+      "summary": {
+        "en": "Multiplies vA and vB element by element and keeps part of each product: vmulld keeps the low 64 bits of each doubleword product, while vmulhsw and vmulhuw keep the high 32 bits of each signed or unsigned word product and vmulhsd and vmulhud the high 64 bits of each signed or unsigned doubleword product.",
+        "zh-CN": "逐元素把 vA 与 vB 相乘并保留乘积的一部分：vmulld 保留每个双字乘积的低 64 位；vmulhsw 和 vmulhuw 保留每个有符号或无符号字乘积的高 32 位；vmulhsd 和 vmulhud 保留每个有符号或无符号双字乘积的高 64 位。",
+        "zh-TW": "逐元素把 vA 與 vB 相乘並保留乘積的一部分：vmulld 保留每個雙字乘積的低 64 位元；vmulhsw 和 vmulhuw 保留每個有號或無號字乘積的高 32 位元；vmulhsd 和 vmulhud 保留每個有號或無號雙字乘積的高 64 位元。",
+        "ja": "vA と vB を要素ごとに乗算し、積の一部を残します。vmulld は各ダブルワードの積の下位 64 ビットを、vmulhsw と vmulhuw は符号付きまたは符号なしワードの積の上位 32 ビットを、vmulhsd と vmulhud は符号付きまたは符号なしダブルワードの積の上位 64 ビットを残します。",
+        "ko": "vA와 vB를 요소별로 곱하고 곱의 일부를 남깁니다. vmulld는 각 더블워드 곱의 하위 64비트를, vmulhsw와 vmulhuw는 부호 있는 또는 부호 없는 워드 곱의 상위 32비트를, vmulhsd와 vmulhud는 부호 있는 또는 부호 없는 더블워드 곱의 상위 64비트를 남깁니다.",
+        "fr": "Multiplie vA et vB élément par élément et garde une partie de chaque produit : vmulld garde les 64 bits de poids faible de chaque produit de doubles mots, tandis que vmulhsw et vmulhuw gardent les 32 bits de poids fort de chaque produit de mots signé ou non signé et vmulhsd et vmulhud les 64 bits de poids fort de chaque produit de doubles mots signé ou non signé.",
+        "de": "Multipliziert vA und vB Element für Element und behält einen Teil jedes Produkts: vmulld behält die unteren 64 Bit jedes Doppelwort-Produkts, vmulhsw und vmulhuw die oberen 32 Bit jedes vorzeichenbehafteten bzw. vorzeichenlosen Wortprodukts und vmulhsd und vmulhud die oberen 64 Bit jedes vorzeichenbehafteten bzw. vorzeichenlosen Doppelwortprodukts.",
+        "es": "Multiplica vA y vB elemento a elemento y conserva parte de cada producto: vmulld conserva los 64 bits bajos de cada producto de dobles palabras, mientras que vmulhsw y vmulhuw conservan los 32 bits altos de cada producto de palabras con o sin signo y vmulhsd y vmulhud los 64 bits altos de cada producto de dobles palabras con o sin signo.",
+        "it": "Moltiplica vA e vB elemento per elemento e conserva una parte di ogni prodotto: vmulld conserva i 64 bit bassi di ogni prodotto di doppie parole, mentre vmulhsw e vmulhuw conservano i 32 bit alti di ogni prodotto di parole con o senza segno e vmulhsd e vmulhud i 64 bit alti di ogni prodotto di doppie parole con o senza segno.",
+        "ru": "Перемножает vA и vB поэлементно и оставляет часть каждого произведения: vmulld оставляет младшие 64 бита произведения двойных слов, vmulhsw и vmulhuw — старшие 32 бита знакового или беззнакового произведения слов, а vmulhsd и vmulhud — старшие 64 бита знакового или беззнакового произведения двойных слов.",
+        "ar": "يضرب vA وvB عنصرًا عنصرًا ويُبقي جزءًا من كل ناتج: يُبقي vmulld البتات الـ 64 الدنيا من ناتج كل كلمة مزدوجة، ويُبقي vmulhsw وvmulhuw البتات الـ 32 العليا من ناتج كل كلمة بإشارة أو دون إشارة، ويُبقي vmulhsd وvmulhud البتات الـ 64 العليا من ناتج كل كلمة مزدوجة بإشارة أو دون إشارة."
+      },
+      "operation": "vD.element[i] ← the low half (vmulld) or the high half (vmulh…) of vA.element[i] × vB.element[i]",
+      "forms": [
+        "vmulld vD, vA, vB",
+        "vmulhsw vD, vA, vB",
+        "vmulhuw vD, vA, vB",
+        "vmulhsd vD, vA, vB",
+        "vmulhud vD, vA, vB"
+      ],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vmuluwm", "vmulesb"]
+    },
+    "vmulosb": {
+      "alias": "vmulesb"
+    },
+    "vmulosd": {
+      "alias": "vmulesb"
+    },
+    "vmulosh": {
+      "alias": "vmulesb"
+    },
+    "vmulosw": {
+      "alias": "vmulesb"
+    },
+    "vmuloub": {
+      "alias": "vmulesb"
+    },
+    "vmuloud": {
+      "alias": "vmulesb"
+    },
+    "vmulouh": {
+      "alias": "vmulesb"
+    },
+    "vmulouw": {
+      "alias": "vmulesb"
+    },
     "vmuluwm": {
       "group": "arith",
       "summary": {
@@ -27027,6 +28042,77 @@
       ],
       "see": ["vand", "vnor", "xxlnand"]
     },
+    "vnegd": {
+      "alias": "vnegw"
+    },
+    "vnegw": {
+      "group": "simd",
+      "summary": {
+        "en": "Negates each element of vB as a two's complement number and writes the results to vD: vnegw works on the four words, vnegd on the two doublewords.",
+        "zh-CN": "把 vB 的每个元素按二进制补码数取负并把结果写入 vD：vnegw 作用于四个字，vnegd 作用于两个双字。",
+        "zh-TW": "把 vB 的每個元素按二進位補數取負並把結果寫入 vD：vnegw 作用於四個字，vnegd 作用於兩個雙字。",
+        "ja": "vB の各要素を 2 の補数として符号反転し、結果を vD に書き込みます。vnegw は 4 つのワードに、vnegd は 2 つのダブルワードに作用します。",
+        "ko": "vB의 각 요소를 2의 보수로 부호 반전하여 결과를 vD에 씁니다. vnegw는 워드 4개에, vnegd는 더블워드 2개에 작용합니다.",
+        "fr": "Prend l'opposé de chaque élément de vB comme un nombre en complément à deux et écrit les résultats dans vD : vnegw agit sur les quatre mots, vnegd sur les deux doubles mots.",
+        "de": "Negiert jedes Element von vB als Zweierkomplementzahl und schreibt die Ergebnisse nach vD: vnegw arbeitet auf den vier Wörtern, vnegd auf den zwei Doppelwörtern.",
+        "es": "Niega cada elemento de vB como número en complemento a dos y escribe los resultados en vD: vnegw actúa sobre las cuatro palabras, vnegd sobre las dos dobles palabras.",
+        "it": "Nega ogni elemento di vB come numero in complemento a due e scrive i risultati in vD: vnegw agisce sulle quattro parole, vnegd sulle due doppie parole.",
+        "ru": "Меняет знак каждого элемента vB как числа в дополнительном коде и записывает результаты в vD: vnegw работает с четырьмя словами, vnegd — с двумя двойными словами.",
+        "ar": "ينفي كل عنصر من vB كعدد بمتمم الاثنين ويكتب النتائج في vD: يعمل vnegw على الكلمات الأربع ويعمل vnegd على الكلمتين المزدوجتين."
+      },
+      "operation": "vD.element[i] ← −vB.element[i]",
+      "forms": ["vnegw vD, vB", "vnegd vD, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vsubuwm", "vaddudm"]
+    },
+    "vnmsubfp": {
+      "group": "simd",
+      "summary": {
+        "en": "Negative fused multiply-subtract on four single-precision floats: each word of vD becomes −(vA × vC − vB), that is vB − vA × vC, rounded once.",
+        "zh-CN": "对四个单精度浮点数做取负的融合乘减：vD 的每个字变为 −(vA × vC − vB)，即 vB − vA × vC，只舍入一次。",
+        "zh-TW": "對四個單精度浮點數做取負的融合乘減：vD 的每個字變為 −(vA × vC − vB)，即 vB − vA × vC，只捨入一次。",
+        "ja": "4 つの単精度浮動小数点数に対する、符号反転付きの融合乗算減算です。vD の各ワードは −(vA × vC − vB)、つまり vB − vA × vC になり、丸めは 1 回だけです。",
+        "ko": "단정밀도 부동소수점 수 4개에 대한 부호 반전 융합 곱셈 뺄셈입니다. vD의 각 워드는 −(vA × vC − vB), 즉 vB − vA × vC가 되며 반올림은 한 번만 합니다.",
+        "fr": "Multiplication-soustraction fusionnée négative sur quatre flottants simple précision : chaque mot de vD devient −(vA × vC − vB), c'est-à-dire vB − vA × vC, arrondi une seule fois.",
+        "de": "Negierte verschmolzene Multiplikation-Subtraktion auf vier Gleitkommazahlen einfacher Genauigkeit: Jedes Wort von vD wird zu −(vA × vC − vB), also vB − vA × vC, nur einmal gerundet.",
+        "es": "Multiplicación-resta fusionada negativa sobre cuatro flotantes de precisión simple: cada palabra de vD pasa a ser −(vA × vC − vB), es decir vB − vA × vC, redondeada una sola vez.",
+        "it": "Moltiplicazione-sottrazione fusa negativa su quattro float a precisione singola: ogni parola di vD diventa −(vA × vC − vB), cioè vB − vA × vC, arrotondata una sola volta.",
+        "ru": "Слитное умножение с вычитанием и отрицанием для четырёх чисел с плавающей запятой одинарной точности: каждое слово vD становится −(vA × vC − vB), то есть vB − vA × vC, с одним округлением.",
+        "ar": "ضرب وطرح مدمج بإشارة سالبة على أربعة أعداد عائمة بدقة مفردة: تصبح كل كلمة من vD مساوية لـ −(vA × vC − vB) أي vB − vA × vC، مع تقريب مرة واحدة فقط."
+      },
+      "operation": "vD.word[i] ← −(vA.word[i] × vC.word[i] − vB.word[i])",
+      "forms": ["vnmsubfp vD, vA, vC, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vmaddfp", "vaddfp", "vsubfp"]
+    },
     "vnor": {
       "group": "logic",
       "summary": {
@@ -27064,6 +28150,9 @@
         }
       ],
       "see": ["vor", "vnand", "xxlnor"]
+    },
+    "vnot": {
+      "alias": "vmr"
     },
     "vor": {
       "group": "logic",
@@ -27183,6 +28272,74 @@
       ],
       "see": ["lvsl", "vsel", "vsldoi"]
     },
+    "vpermr": {
+      "group": "simd",
+      "summary": {
+        "en": "Like vperm, but the byte indexes taken from vC count from the right: each byte of vD is the byte of the 32-byte concatenation vA || vB that vC selects, with index 0 meaning the last byte of vB; this suits little-endian code.",
+        "zh-CN": "与 vperm 类似，但取自 vC 的字节索引从右侧计数：vD 的每个字节是 vC 在 32 字节拼接 vA || vB 中选出的字节，索引 0 表示 vB 的最后一个字节；这适合小端代码使用。",
+        "zh-TW": "與 vperm 類似，但取自 vC 的位元組索引從右側計數：vD 的每個位元組是 vC 在 32 位元組串接 vA || vB 中選出的位元組，索引 0 表示 vB 的最後一個位元組；這適合小端程式碼使用。",
+        "ja": "vperm に似ていますが、vC から取るバイトインデックスは右から数えます。vD の各バイトは、32 バイトの連結 vA || vB から vC が選んだバイトで、インデックス 0 は vB の最後のバイトを指します。リトルエンディアンのコードに向いています。",
+        "ko": "vperm과 비슷하지만 vC에서 가져오는 바이트 인덱스를 오른쪽부터 셉니다. vD의 각 바이트는 32바이트 연결 vA || vB에서 vC가 고른 바이트이며, 인덱스 0은 vB의 마지막 바이트를 뜻합니다. 리틀 엔디언 코드에 알맞습니다.",
+        "fr": "Comme vperm, mais les indices d'octet pris dans vC se comptent depuis la droite : chaque octet de vD est l'octet de la concaténation de 32 octets vA || vB que vC désigne, l'indice 0 signifiant le dernier octet de vB ; cela convient au code petit-boutiste.",
+        "de": "Wie vperm, aber die aus vC genommenen Byte-Indizes zählen von rechts: Jedes Byte von vD ist das Byte der 32-Byte-Verkettung vA || vB, das vC auswählt, wobei Index 0 das letzte Byte von vB bedeutet; das passt zu Little-Endian-Code.",
+        "es": "Como vperm, pero los índices de byte tomados de vC se cuentan desde la derecha: cada byte de vD es el byte de la concatenación de 32 bytes vA || vB que vC selecciona, donde el índice 0 significa el último byte de vB; encaja con el código little-endian.",
+        "it": "Come vperm, ma gli indici di byte presi da vC si contano da destra: ogni byte di vD è il byte della concatenazione di 32 byte vA || vB che vC seleziona, dove l'indice 0 indica l'ultimo byte di vB; si adatta al codice little-endian.",
+        "ru": "Как vperm, но индексы байтов, взятые из vC, считаются справа: каждый байт vD — это байт 32-байтовой конкатенации vA || vB, выбранный vC, причём индекс 0 означает последний байт vB; это удобно для кода с порядком little-endian.",
+        "ar": "مثل vperm، لكن فهارس البايتات المأخوذة من vC تُعدّ من اليمين: كل بايت في vD هو البايت الذي يختاره vC من التسلسل vA || vB بطول 32 بايتًا، ويعني الفهرس 0 آخر بايت في vB؛ وهذا يناسب الشيفرة صغيرة النهاية."
+      },
+      "operation": "vD.byte[i] ← (vA || vB).byte[31 − vC.byte[i][3:7]]",
+      "forms": ["vpermr vD, vA, vB, vC"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vperm", "vpermxor"]
+    },
+    "vpermxor": {
+      "group": "simd",
+      "summary": {
+        "en": "Permute and exclusive OR: for each byte position, the high nibble of the byte of vC selects a byte of vA, its low nibble selects a byte of vB, and vD receives the exclusive OR of the two; it is used for table-driven CRC and Galois-field arithmetic.",
+        "zh-CN": "置换并异或：对每个字节位置，vC 该字节的高半字节选出 vA 的一个字节，其低半字节选出 vB 的一个字节，vD 得到两者的异或；用于查表式 CRC 和伽罗瓦域运算。",
+        "zh-TW": "置換並互斥或：對每個位元組位置，vC 該位元組的高半位元組選出 vA 的一個位元組，其低半位元組選出 vB 的一個位元組，vD 得到兩者的互斥或；用於查表式 CRC 和伽羅瓦域運算。",
+        "ja": "並べ替えと排他的論理和です。各バイト位置で、vC のそのバイトの上位ニブルが vA のバイトを、下位ニブルが vB のバイトを選び、vD には両者の排他的論理和が入ります。テーブル方式の CRC やガロア体の演算に使われます。",
+        "ko": "치환과 배타적 논리합입니다. 각 바이트 위치에서 vC의 해당 바이트의 상위 니블이 vA의 바이트를, 하위 니블이 vB의 바이트를 고르고, vD에는 둘의 배타적 논리합이 들어갑니다. 테이블 방식 CRC와 갈루아 체 연산에 쓰입니다.",
+        "fr": "Permutation et OU exclusif : pour chaque position d'octet, le quartet haut de l'octet de vC choisit un octet de vA, son quartet bas choisit un octet de vB, et vD reçoit le OU exclusif des deux ; cela sert aux CRC pilotés par table et à l'arithmétique des corps de Galois.",
+        "de": "Permutieren und Exklusiv-ODER: Für jede Byteposition wählt das obere Nibble des Bytes von vC ein Byte von vA, sein unteres Nibble ein Byte von vB, und vD erhält das Exklusiv-ODER beider; es dient tabellengesteuerten CRC- und Galoisfeld-Berechnungen.",
+        "es": "Permutación y OR exclusivo: para cada posición de byte, el nibble alto del byte de vC elige un byte de vA, su nibble bajo elige un byte de vB, y vD recibe el OR exclusivo de ambos; se usa en CRC guiados por tabla y en aritmética de cuerpos de Galois.",
+        "it": "Permutazione e OR esclusivo: per ogni posizione di byte, il nibble alto del byte di vC sceglie un byte di vA, il suo nibble basso sceglie un byte di vB, e vD riceve l'OR esclusivo dei due; serve per i CRC guidati da tabella e per l'aritmetica dei campi di Galois.",
+        "ru": "Перестановка и исключающее ИЛИ: для каждой позиции байта старшая тетрада байта vC выбирает байт vA, младшая тетрада — байт vB, а в vD попадает исключающее ИЛИ этих двух; используется в табличных CRC и арифметике полей Галуа.",
+        "ar": "تبديل وأو حصرية: لكل موضع بايت يختار النصف البايتي الأعلى من بايت vC بايتًا من vA ويختار نصفه الأدنى بايتًا من vB، ويتلقى vD العملية «أو» الحصرية بينهما؛ وتُستخدم في CRC المعتمد على الجداول وفي حساب حقول غالوا."
+      },
+      "operation": "vD.byte[i] ← vA.byte[vC.byte[i][0:3]] XOR vB.byte[vC.byte[i][4:7]]",
+      "forms": ["vpermxor vD, vA, vB, vC"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vperm", "vpermr", "vxor"]
+    },
     "vpkuhum": {
       "group": "simd",
       "summary": {
@@ -27258,6 +28415,83 @@
         }
       ],
       "see": ["vpkuhum", "vupkhsh", "vperm"]
+    },
+    "vrefp": {
+      "group": "simd",
+      "summary": {
+        "en": "Estimates, for each of the four single-precision words of vB, the reciprocal (vrefp), the reciprocal of the square root (vrsqrtefp), the base-2 logarithm (vlogefp) or 2 raised to the value (vexptefp); the results are only accurate to about 12 bits, so code refines them with a Newton-Raphson step when it needs more.",
+        "zh-CN": "对 vB 的四个单精度字分别估算：倒数（vrefp）、平方根的倒数（vrsqrtefp）、以 2 为底的对数（vlogefp）或 2 的该值次幂（vexptefp）；结果只有大约 12 位精度，需要更高精度时代码会用一次牛顿-拉弗森迭代来修正。",
+        "zh-TW": "對 vB 的四個單精度字分別估算：倒數（vrefp）、平方根的倒數（vrsqrtefp）、以 2 為底的對數（vlogefp）或 2 的該值次方（vexptefp）；結果只有大約 12 位元精度，需要更高精度時程式碼會用一次牛頓-拉弗森迭代來修正。",
+        "ja": "vB の 4 つの単精度ワードそれぞれについて、逆数（vrefp）、平方根の逆数（vrsqrtefp）、2 を底とする対数（vlogefp）、または 2 のその値乗（vexptefp）を推定します。結果の精度は約 12 ビットしかないため、もっと精度が必要なときはコードがニュートン・ラフソン法を 1 回適用して精度を上げます。",
+        "ko": "vB의 단정밀도 워드 4개 각각에 대해 역수(vrefp), 제곱근의 역수(vrsqrtefp), 2를 밑으로 하는 로그(vlogefp) 또는 2의 해당 값 거듭제곱(vexptefp)을 추정합니다. 결과의 정밀도는 약 12비트뿐이므로 더 정밀해야 할 때는 코드가 뉴턴-랩슨 단계 한 번으로 다듬습니다.",
+        "fr": "Estime, pour chacun des quatre mots simple précision de vB, l'inverse (vrefp), l'inverse de la racine carrée (vrsqrtefp), le logarithme en base 2 (vlogefp) ou 2 élevé à la valeur (vexptefp) ; les résultats ne sont précis qu'à environ 12 bits, si bien que le code les affine par une étape de Newton-Raphson quand il lui faut plus.",
+        "de": "Schätzt für jedes der vier Wörter einfacher Genauigkeit von vB den Kehrwert (vrefp), den Kehrwert der Quadratwurzel (vrsqrtefp), den Logarithmus zur Basis 2 (vlogefp) oder 2 hoch dem Wert (vexptefp); die Ergebnisse sind nur auf etwa 12 Bit genau, deshalb verfeinert Code sie bei Bedarf mit einem Newton-Raphson-Schritt.",
+        "es": "Estima, para cada una de las cuatro palabras de precisión simple de vB, el inverso (vrefp), el inverso de la raíz cuadrada (vrsqrtefp), el logaritmo en base 2 (vlogefp) o 2 elevado al valor (vexptefp); los resultados solo son precisos a unos 12 bits, así que el código los refina con un paso de Newton-Raphson cuando necesita más.",
+        "it": "Stima, per ciascuna delle quattro parole a precisione singola di vB, il reciproco (vrefp), il reciproco della radice quadrata (vrsqrtefp), il logaritmo in base 2 (vlogefp) o 2 elevato al valore (vexptefp); i risultati sono accurati solo a circa 12 bit, quindi il codice li rifinisce con un passo di Newton-Raphson quando ne serve di più.",
+        "ru": "Оценивает для каждого из четырёх слов vB одинарной точности обратную величину (vrefp), обратную величину квадратного корня (vrsqrtefp), логарифм по основанию 2 (vlogefp) или 2 в степени значения (vexptefp); результаты точны лишь примерно до 12 бит, поэтому при необходимости код уточняет их шагом Ньютона — Рафсона.",
+        "ar": "يقدّر لكل كلمة من كلمات vB الأربع بدقة مفردة مقلوب القيمة (vrefp) أو مقلوب جذرها التربيعي (vrsqrtefp) أو لوغاريتمها للأساس 2 (vlogefp) أو العدد 2 مرفوعًا إلى القيمة (vexptefp)؛ ودقة النتائج نحو 12 بتًا فقط، لذا تحسّنها الشيفرة بخطوة نيوتن-رافسون عند الحاجة إلى المزيد."
+      },
+      "operation": "vD.word[i] ← an estimate of 1 / x (vrefp), 1 / sqrt(x) (vrsqrtefp), log2(x) (vlogefp) or 2^x (vexptefp), with x = vB.word[i]",
+      "forms": ["vrefp vD, vB", "vrsqrtefp vD, vB", "vlogefp vD, vB", "vexptefp vD, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vmaddfp", "vnmsubfp", "vrfin"]
+    },
+    "vrfim": {
+      "alias": "vrfin"
+    },
+    "vrfin": {
+      "group": "simd",
+      "summary": {
+        "en": "Rounds each single-precision word of vB to an integral value, still stored as a float: vrfin to the nearest (ties to even), vrfiz toward zero, vrfip toward plus infinity and vrfim toward minus infinity.",
+        "zh-CN": "把 vB 的每个单精度字舍入为整数值（仍以浮点数存储）：vrfin 舍入到最接近的值（平局取偶），vrfiz 向零舍入，vrfip 向正无穷舍入，vrfim 向负无穷舍入。",
+        "zh-TW": "把 vB 的每個單精度字捨入為整數值（仍以浮點數儲存）：vrfin 捨入到最接近的值（平手取偶），vrfiz 向零捨入，vrfip 向正無窮捨入，vrfim 向負無窮捨入。",
+        "ja": "vB の各単精度ワードを整数値に丸めます（格納形式は浮動小数点のままです）。vrfin は最近接（同値なら偶数へ）、vrfiz は 0 方向、vrfip は正の無限大方向、vrfim は負の無限大方向に丸めます。",
+        "ko": "vB의 각 단정밀도 워드를 정수 값으로 반올림합니다(저장 형식은 계속 부동소수점입니다). vrfin은 가장 가까운 값(동률이면 짝수), vrfiz는 0 쪽, vrfip는 양의 무한대 쪽, vrfim은 음의 무한대 쪽으로 반올림합니다.",
+        "fr": "Arrondit chaque mot simple précision de vB à une valeur entière, toujours stockée comme un flottant : vrfin au plus proche (égalité vers le pair), vrfiz vers zéro, vrfip vers plus l'infini et vrfim vers moins l'infini.",
+        "de": "Rundet jedes Wort einfacher Genauigkeit von vB auf einen ganzzahligen Wert, der weiter als Gleitkommazahl gespeichert wird: vrfin zum Nächsten (Gleichstand zur geraden Zahl), vrfiz zur Null hin, vrfip zu plus unendlich und vrfim zu minus unendlich.",
+        "es": "Redondea cada palabra de precisión simple de vB a un valor entero, que sigue almacenado como flotante: vrfin al más cercano (empates al par), vrfiz hacia cero, vrfip hacia más infinito y vrfim hacia menos infinito.",
+        "it": "Arrotonda ogni parola a precisione singola di vB a un valore intero, che resta memorizzato come float: vrfin al più vicino (pareggi al pari), vrfiz verso zero, vrfip verso più infinito e vrfim verso meno infinito.",
+        "ru": "Округляет каждое слово vB одинарной точности до целого значения, по-прежнему хранящегося как число с плавающей запятой: vrfin — к ближайшему (при равенстве к чётному), vrfiz — к нулю, vrfip — к плюс бесконечности, vrfim — к минус бесконечности.",
+        "ar": "يقرّب كل كلمة من vB بدقة مفردة إلى قيمة صحيحة تبقى مخزّنة كعدد عائم: vrfin إلى الأقرب (وعند التعادل إلى الزوجي)، وvrfiz نحو الصفر، وvrfip نحو ما لا نهاية الموجب، وvrfim نحو ما لا نهاية السالب."
+      },
+      "operation": "vD.word[i] ← vB.word[i] rounded to an integer: to nearest even (vrfin), toward zero (vrfiz), toward +infinity (vrfip) or toward −infinity (vrfim)",
+      "forms": ["vrfin vD, vB", "vrfiz vD, vB", "vrfip vD, vB", "vrfim vD, vB"],
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "see": ["vctsxs", "vcfsx", "vrefp"]
+    },
+    "vrfip": {
+      "alias": "vrfin"
+    },
+    "vrfiz": {
+      "alias": "vrfin"
     },
     "vrlb": {
       "group": "shift",
@@ -27372,6 +28606,9 @@
         }
       ],
       "see": ["vslw", "vsrw", "vperm"]
+    },
+    "vrsqrtefp": {
+      "alias": "vrefp"
     },
     "vsel": {
       "group": "simd",
@@ -28020,6 +29257,18 @@
       ],
       "see": ["vslw", "vsraw", "vperm"]
     },
+    "vsubcuq": {
+      "alias": "vadduqm"
+    },
+    "vsubcuw": {
+      "alias": "vaddcuw"
+    },
+    "vsubecuq": {
+      "alias": "vadduqm"
+    },
+    "vsubeuqm": {
+      "alias": "vadduqm"
+    },
     "vsubfp": {
       "group": "simd",
       "summary": {
@@ -28057,6 +29306,15 @@
         }
       ],
       "see": ["vaddfp", "vmaddfp", "xvsubsp"]
+    },
+    "vsubsbs": {
+      "alias": "vsububs"
+    },
+    "vsubshs": {
+      "alias": "vsububs"
+    },
+    "vsubsws": {
+      "alias": "vsububs"
     },
     "vsububm": {
       "group": "simd",
@@ -28096,6 +29354,66 @@
       ],
       "see": ["vaddubm", "vand", "vcmpequb"]
     },
+    "vsububs": {
+      "group": "simd",
+      "summary": {
+        "en": "Subtracts vB from vA element by element, saturating instead of wrapping: vsububs, vsubuhs and vsubuws treat the registers as unsigned bytes, halfwords and words and clamp at 0, and vsubsbs, vsubshs and vsubsws treat them as signed values and clamp at the minimum or maximum. Any clamped element sets VSCR[SAT].",
+        "zh-CN": "逐元素从 vA 中减去 vB，结果饱和而不是回绕：vsububs、vsubuhs 和 vsubuws 把寄存器当作无符号的字节、半字和字，并在 0 处截断；vsubsbs、vsubshs 和 vsubsws 把它们当作有符号数，并在最小值或最大值处截断。任何被截断的元素都会置位 VSCR[SAT]。",
+        "zh-TW": "逐元素從 vA 減去 vB，結果飽和而不是回繞：vsububs、vsubuhs 和 vsubuws 把暫存器當作無號的位元組、半字和字，並在 0 處截斷；vsubsbs、vsubshs 和 vsubsws 把它們當作有號數，並在最小值或最大值處截斷。任何被截斷的元素都會設定 VSCR[SAT]。",
+        "ja": "vA から vB を要素ごとに減算し、折り返さず飽和させます。vsububs、vsubuhs、vsubuws はレジスタを符号なしのバイト、ハーフワード、ワードとして扱って 0 で打ち切り、vsubsbs、vsubshs、vsubsws は符号付きとして扱って最小値または最大値で打ち切ります。打ち切られた要素があると VSCR[SAT] がセットされます。",
+        "ko": "vA에서 vB를 요소별로 빼되 되돌아가지 않고 포화시킵니다. vsububs, vsubuhs, vsubuws는 레지스터를 부호 없는 바이트, 하프워드, 워드로 취급하여 0에서 멈추고, vsubsbs, vsubshs, vsubsws는 부호 있는 값으로 취급하여 최솟값 또는 최댓값에서 멈춥니다. 잘린 요소가 하나라도 있으면 VSCR[SAT]이 설정됩니다.",
+        "fr": "Soustrait vB de vA élément par élément en saturant au lieu de boucler : vsububs, vsubuhs et vsubuws traitent les registres comme des octets, demi-mots et mots non signés et plafonnent à 0, et vsubsbs, vsubshs et vsubsws les traitent comme des valeurs signées et plafonnent au minimum ou au maximum. Tout élément écrêté positionne VSCR[SAT].",
+        "de": "Subtrahiert vB von vA Element für Element und sättigt statt überzulaufen: vsububs, vsubuhs und vsubuws behandeln die Register als vorzeichenlose Bytes, Halbwörter und Wörter und begrenzen auf 0, vsubsbs, vsubshs und vsubsws als vorzeichenbehaftete Werte und begrenzen auf das Minimum oder Maximum. Jedes begrenzte Element setzt VSCR[SAT].",
+        "es": "Resta vB de vA elemento a elemento saturando en lugar de dar la vuelta: vsububs, vsubuhs y vsubuws tratan los registros como bytes, medias palabras y palabras sin signo y limitan a 0, y vsubsbs, vsubshs y vsubsws los tratan como valores con signo y limitan al mínimo o al máximo. Cualquier elemento limitado activa VSCR[SAT].",
+        "it": "Sottrae vB da vA elemento per elemento saturando invece di tornare indietro: vsububs, vsubuhs e vsubuws trattano i registri come byte, mezze parole e parole senza segno e limitano a 0, e vsubsbs, vsubshs e vsubsws li trattano come valori con segno e limitano al minimo o al massimo. Ogni elemento limitato imposta VSCR[SAT].",
+        "ru": "Вычитает vB из vA поэлементно с насыщением вместо переполнения по модулю: vsububs, vsubuhs и vsubuws рассматривают регистры как беззнаковые байты, полуслова и слова и ограничивают значением 0, а vsubsbs, vsubshs и vsubsws — как знаковые значения и ограничивают минимумом или максимумом. Любой ограниченный элемент устанавливает VSCR[SAT].",
+        "ar": "يطرح vB من vA عنصرًا عنصرًا مع التشبّع بدل الالتفاف: يعامل vsububs وvsubuhs وvsubuws السجلات كبايتات وأنصاف كلمات وكلمات دون إشارة ويقيّد النتيجة عند 0، ويعاملها vsubsbs وvsubshs وvsubsws كقيم بإشارة ويقيّدها بالحد الأدنى أو الأقصى. أي عنصر مقيَّد يضبط VSCR[SAT]."
+      },
+      "operation": "vD.element[i] ← saturate(vA.element[i] − vB.element[i])",
+      "forms": [
+        "vsububs vD, vA, vB",
+        "vsubuhs vD, vA, vB",
+        "vsubuws vD, vA, vB",
+        "vsubsbs vD, vA, vB",
+        "vsubshs vD, vA, vB",
+        "vsubsws vD, vA, vB"
+      ],
+      "flags": {
+        "writes": ["VSCR[SAT]"]
+      },
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        },
+        {
+          "en": "VSCR[SAT] is sticky: once an instruction sets it, it stays set until code clears it with mtvscr, so a single check after a loop tells whether any element saturated.",
+          "zh-CN": "VSCR[SAT] 是粘滞位：一旦被某条指令置位，就一直保持，直到代码用 mtvscr 清除，因此循环结束后检查一次就能知道是否有元素发生过饱和。",
+          "zh-TW": "VSCR[SAT] 是黏滯位：一旦被某條指令設定，就一直保持，直到程式碼用 mtvscr 清除，因此迴圈結束後檢查一次就能知道是否有元素發生過飽和。",
+          "ja": "VSCR[SAT] はスティッキービットです。いったん命令がセットすると、コードが mtvscr でクリアするまでセットされたままなので、ループの後で 1 回調べれば、飽和した要素があったかどうかが分かります。",
+          "ko": "VSCR[SAT]은 스티키 비트입니다. 한 번 명령이 설정하면 코드가 mtvscr로 지울 때까지 설정된 채 남으므로, 루프가 끝난 뒤 한 번만 확인하면 포화된 요소가 있었는지 알 수 있습니다.",
+          "fr": "VSCR[SAT] est collant : une fois positionné par une instruction, il le reste jusqu'à ce que le code l'efface avec mtvscr, si bien qu'un seul test après une boucle indique si un élément a saturé.",
+          "de": "VSCR[SAT] ist klebrig: Einmal von einem Befehl gesetzt, bleibt es gesetzt, bis Code es mit mtvscr löscht, sodass eine einzige Prüfung nach einer Schleife zeigt, ob irgendein Element gesättigt wurde.",
+          "es": "VSCR[SAT] es pegajoso: una vez que una instrucción lo activa, permanece activo hasta que el código lo borra con mtvscr, de modo que una sola comprobación tras un bucle indica si algún elemento saturó.",
+          "it": "VSCR[SAT] è persistente: una volta impostato da un'istruzione, resta impostato finché il codice non lo azzera con mtvscr, quindi un solo controllo dopo un ciclo dice se qualche elemento ha saturato.",
+          "ru": "VSCR[SAT] «липкий»: однажды установленный инструкцией, он остаётся установленным, пока код не сбросит его командой mtvscr, поэтому одной проверки после цикла достаточно, чтобы узнать, насыщался ли какой-либо элемент.",
+          "ar": "VSCR[SAT] بت لاصق: متى ضبطته تعليمة بقي مضبوطًا إلى أن تمسحه الشيفرة بالتعليمة mtvscr، ولذلك يكفي فحص واحد بعد حلقة لمعرفة هل تشبّع أي عنصر."
+        }
+      ],
+      "see": ["vsububm", "vaddubs", "mtvscr"]
+    },
+    "vsubudm": {
+      "alias": "vaddudm"
+    },
     "vsubuhm": {
       "group": "simd",
       "summary": {
@@ -28134,6 +29452,12 @@
       ],
       "see": ["vadduhm", "vand", "vcmpequh"]
     },
+    "vsubuhs": {
+      "alias": "vsububs"
+    },
+    "vsubuqm": {
+      "alias": "vadduqm"
+    },
     "vsubuwm": {
       "group": "simd",
       "summary": {
@@ -28171,6 +29495,77 @@
         }
       ],
       "see": ["vadduwm", "vand", "vcmpequw"]
+    },
+    "vsubuws": {
+      "alias": "vsububs"
+    },
+    "vsum2sws": {
+      "alias": "vsum4ubs"
+    },
+    "vsum4sbs": {
+      "alias": "vsum4ubs"
+    },
+    "vsum4shs": {
+      "alias": "vsum4ubs"
+    },
+    "vsum4ubs": {
+      "group": "simd",
+      "summary": {
+        "en": "Sums elements of vA across and adds a word of vB, saturating: vsum4ubs and vsum4sbs add the four bytes of each word of vA (unsigned or signed) to the matching word of vB, vsum4shs adds the two halfwords of each word, vsum2sws adds the two words of each doubleword to the word of vB and puts the sums in words 1 and 3, and vsumsws adds all four words of vA to word 3 of vB and puts the sum in word 3. Words not written become 0, and a saturated sum sets VSCR[SAT].",
+        "zh-CN": "对 vA 的元素做横向求和并加上 vB 的一个字，带饱和：vsum4ubs 和 vsum4sbs 把 vA 每个字的四个字节（无符号或有符号）与 vB 的对应字相加，vsum4shs 加上每个字的两个半字，vsum2sws 把每个双字的两个字与 vB 的字相加，并把和放在字 1 和字 3，vsumsws 把 vA 的四个字与 vB 的字 3 相加，并把和放在字 3。未写入的字变为 0，饱和的和会置位 VSCR[SAT]。",
+        "zh-TW": "對 vA 的元素做橫向求和並加上 vB 的一個字，帶飽和：vsum4ubs 和 vsum4sbs 把 vA 每個字的四個位元組（無號或有號）與 vB 的對應字相加，vsum4shs 加上每個字的兩個半字，vsum2sws 把每個雙字的兩個字與 vB 的字相加，並把和放在字 1 和字 3，vsumsws 把 vA 的四個字與 vB 的字 3 相加，並把和放在字 3。未寫入的字變為 0，飽和的和會設定 VSCR[SAT]。",
+        "ja": "vA の要素を横方向に合計して vB のワードを加え、飽和させます。vsum4ubs と vsum4sbs は vA の各ワードの 4 バイト（符号なしまたは符号付き）を vB の対応するワードに加え、vsum4shs は各ワードの 2 つのハーフワードを加え、vsum2sws は各ダブルワードの 2 つのワードを vB のワードに加えて和をワード 1 と 3 に置き、vsumsws は vA の 4 つのワードすべてを vB のワード 3 に加えて和をワード 3 に置きます。書き込まれないワードは 0 になり、飽和した和は VSCR[SAT] をセットします。",
+        "ko": "vA의 요소를 가로로 합산하고 vB의 워드 하나를 더하며 포화시킵니다. vsum4ubs와 vsum4sbs는 vA의 각 워드에 든 바이트 4개(부호 없음 또는 부호 있음)를 vB의 해당 워드에 더하고, vsum4shs는 각 워드의 하프워드 2개를 더하며, vsum2sws는 각 더블워드의 워드 2개를 vB의 워드에 더해 합을 워드 1과 3에 두고, vsumsws는 vA의 워드 4개를 모두 vB의 워드 3에 더해 합을 워드 3에 둡니다. 쓰이지 않는 워드는 0이 되고, 포화된 합은 VSCR[SAT]을 설정합니다.",
+        "fr": "Additionne en travers les éléments de vA et ajoute un mot de vB, avec saturation : vsum4ubs et vsum4sbs ajoutent les quatre octets de chaque mot de vA (non signés ou signés) au mot correspondant de vB, vsum4shs ajoute les deux demi-mots de chaque mot, vsum2sws ajoute les deux mots de chaque double mot au mot de vB et place les sommes dans les mots 1 et 3, et vsumsws ajoute les quatre mots de vA au mot 3 de vB et place la somme dans le mot 3. Les mots non écrits deviennent 0, et une somme saturée positionne VSCR[SAT].",
+        "de": "Summiert die Elemente von vA quer und addiert ein Wort von vB, mit Sättigung: vsum4ubs und vsum4sbs addieren die vier Bytes jedes Wortes von vA (vorzeichenlos oder vorzeichenbehaftet) zum passenden Wort von vB, vsum4shs addiert die zwei Halbwörter jedes Wortes, vsum2sws addiert die zwei Wörter jedes Doppelworts zum Wort von vB und legt die Summen in die Wörter 1 und 3, und vsumsws addiert alle vier Wörter von vA zu Wort 3 von vB und legt die Summe in Wort 3. Nicht geschriebene Wörter werden 0, und eine gesättigte Summe setzt VSCR[SAT].",
+        "es": "Suma en horizontal los elementos de vA y añade una palabra de vB, con saturación: vsum4ubs y vsum4sbs suman los cuatro bytes de cada palabra de vA (sin signo o con signo) a la palabra correspondiente de vB, vsum4shs suma las dos medias palabras de cada palabra, vsum2sws suma las dos palabras de cada doble palabra a la palabra de vB y deja las sumas en las palabras 1 y 3, y vsumsws suma las cuatro palabras de vA a la palabra 3 de vB y deja la suma en la palabra 3. Las palabras no escritas pasan a 0, y una suma saturada activa VSCR[SAT].",
+        "it": "Somma in orizzontale gli elementi di vA e aggiunge una parola di vB, con saturazione: vsum4ubs e vsum4sbs sommano i quattro byte di ogni parola di vA (senza segno o con segno) alla parola corrispondente di vB, vsum4shs somma le due mezze parole di ogni parola, vsum2sws somma le due parole di ogni doppia parola alla parola di vB e mette le somme nelle parole 1 e 3, e vsumsws somma tutte e quattro le parole di vA alla parola 3 di vB e mette la somma nella parola 3. Le parole non scritte diventano 0, e una somma saturata imposta VSCR[SAT].",
+        "ru": "Суммирует элементы vA поперёк и прибавляет слово vB с насыщением: vsum4ubs и vsum4sbs прибавляют четыре байта каждого слова vA (беззнаковые или знаковые) к соответствующему слову vB, vsum4shs прибавляет два полуслова каждого слова, vsum2sws прибавляет два слова каждого двойного слова к слову vB и помещает суммы в слова 1 и 3, а vsumsws прибавляет все четыре слова vA к слову 3 vB и помещает сумму в слово 3. Не записанные слова становятся 0, а насыщенная сумма устанавливает VSCR[SAT].",
+        "ar": "يجمع عناصر vA أفقيًا ويضيف كلمة من vB مع التشبّع: يضيف vsum4ubs وvsum4sbs البايتات الأربعة في كل كلمة من vA (دون إشارة أو بإشارة) إلى الكلمة المقابلة في vB، ويضيف vsum4shs نصفي الكلمة في كل كلمة، ويضيف vsum2sws كلمتي كل كلمة مزدوجة إلى كلمة vB ويضع المجاميع في الكلمتين 1 و3، ويضيف vsumsws كلمات vA الأربع كلها إلى الكلمة 3 من vB ويضع المجموع في الكلمة 3. تصبح الكلمات غير المكتوبة 0، ويضبط المجموع المشبَّع VSCR[SAT]."
+      },
+      "operation": "vD.word[i] ← saturate(vB.word[i] + the sum of the vA elements that make up word i); for vsum2sws and vsumsws only the words that receive a sum are written, the others become 0",
+      "forms": [
+        "vsum4ubs vD, vA, vB",
+        "vsum4sbs vD, vA, vB",
+        "vsum4shs vD, vA, vB",
+        "vsum2sws vD, vA, vB",
+        "vsumsws vD, vA, vB"
+      ],
+      "flags": {
+        "writes": ["VSCR[SAT]"]
+      },
+      "tips": [
+        {
+          "en": "Vector registers are 128 bits wide, and the architecture numbers their elements from the left, the most significant end, even on a little-endian system, where the element at the lowest memory address is the right-most one.",
+          "zh-CN": "向量寄存器宽 128 位，架构从左侧（最高有效端）开始给元素编号，即使在小端系统上也是如此；在小端系统上，位于最低内存地址的元素是最右边的那个。",
+          "zh-TW": "向量暫存器寬 128 位元，架構從左側（最高有效端）開始給元素編號，即使在小端系統上也是如此；在小端系統上，位於最低記憶體位址的元素是最右邊的那個。",
+          "ja": "ベクトルレジスタの幅は 128 ビットで、アーキテクチャは要素を左端（最上位側）から数えます。これはリトルエンディアンのシステムでも同じで、そこでは最も低いメモリアドレスにある要素が一番右の要素になります。",
+          "ko": "벡터 레지스터의 폭은 128비트이며, 아키텍처는 요소를 왼쪽(최상위 쪽)부터 셉니다. 리틀 엔디언 시스템에서도 마찬가지이며, 그곳에서는 가장 낮은 메모리 주소에 있는 요소가 가장 오른쪽 요소입니다.",
+          "fr": "Les registres vectoriels font 128 bits, et l'architecture numérote leurs éléments depuis la gauche, l'extrémité de poids fort, y compris sur un système petit-boutiste, où l'élément à l'adresse mémoire la plus basse est le plus à droite.",
+          "de": "Vektorregister sind 128 Bit breit, und die Architektur nummeriert ihre Elemente von links, dem höchstwertigen Ende, auch auf einem Little-Endian-System, wo das Element an der niedrigsten Speicheradresse das ganz rechte ist.",
+          "es": "Los registros vectoriales tienen 128 bits, y la arquitectura numera sus elementos desde la izquierda, el extremo más significativo, incluso en un sistema little-endian, donde el elemento de la dirección de memoria más baja es el situado más a la derecha.",
+          "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
+          "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
+          "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        },
+        {
+          "en": "VSCR[SAT] is sticky: once an instruction sets it, it stays set until code clears it with mtvscr, so a single check after a loop tells whether any element saturated.",
+          "zh-CN": "VSCR[SAT] 是粘滞位：一旦被某条指令置位，就一直保持，直到代码用 mtvscr 清除，因此循环结束后检查一次就能知道是否有元素发生过饱和。",
+          "zh-TW": "VSCR[SAT] 是黏滯位：一旦被某條指令設定，就一直保持，直到程式碼用 mtvscr 清除，因此迴圈結束後檢查一次就能知道是否有元素發生過飽和。",
+          "ja": "VSCR[SAT] はスティッキービットです。いったん命令がセットすると、コードが mtvscr でクリアするまでセットされたままなので、ループの後で 1 回調べれば、飽和した要素があったかどうかが分かります。",
+          "ko": "VSCR[SAT]은 스티키 비트입니다. 한 번 명령이 설정하면 코드가 mtvscr로 지울 때까지 설정된 채 남으므로, 루프가 끝난 뒤 한 번만 확인하면 포화된 요소가 있었는지 알 수 있습니다.",
+          "fr": "VSCR[SAT] est collant : une fois positionné par une instruction, il le reste jusqu'à ce que le code l'efface avec mtvscr, si bien qu'un seul test après une boucle indique si un élément a saturé.",
+          "de": "VSCR[SAT] ist klebrig: Einmal von einem Befehl gesetzt, bleibt es gesetzt, bis Code es mit mtvscr löscht, sodass eine einzige Prüfung nach einer Schleife zeigt, ob irgendein Element gesättigt wurde.",
+          "es": "VSCR[SAT] es pegajoso: una vez que una instrucción lo activa, permanece activo hasta que el código lo borra con mtvscr, de modo que una sola comprobación tras un bucle indica si algún elemento saturó.",
+          "it": "VSCR[SAT] è persistente: una volta impostato da un'istruzione, resta impostato finché il codice non lo azzera con mtvscr, quindi un solo controllo dopo un ciclo dice se qualche elemento ha saturato.",
+          "ru": "VSCR[SAT] «липкий»: однажды установленный инструкцией, он остаётся установленным, пока код не сбросит его командой mtvscr, поэтому одной проверки после цикла достаточно, чтобы узнать, насыщался ли какой-либо элемент.",
+          "ar": "VSCR[SAT] بت لاصق: متى ضبطته تعليمة بقي مضبوطًا إلى أن تمسحه الشيفرة بالتعليمة mtvscr، ولذلك يكفي فحص واحد بعد حلقة لمعرفة هل تشبّع أي عنصر."
+        }
+      ],
+      "see": ["vmsumubm", "vaddubs"]
+    },
+    "vsumsws": {
+      "alias": "vsum4ubs"
     },
     "vupkhsb": {
       "group": "simd",

@@ -22,9 +22,9 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   | x86, x86-64 | 1,025 | 715 | 546 | 531 |
   | AArch64 | 667 | 118 | 530 | 516 |
   | ARM (A32/T32) | 472 | 55 | 370 | 355 |
-  | MIPS | 221 | 0 | 214 | 193 |
+  | MIPS | 392 | 778 | 216 | 195 |
   | RISC-V | 462 | 876 | 347 | 206 |
-  | PowerPC | 579 | 113 | 655 | 297 |
+  | PowerPC | 606 | 219 | 655 | 297 |
   | EVM | 89 | 1 | 40 | 40 |
   | Solana SBF | 80 | 0 | 83 | 83 |
 
@@ -47,7 +47,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    1.0 to 2.5 s of wall time per lookup, of which 0.34 s was CPU; the rest is not
    explained. Later lookups in the same process reuse the parsed data. The
    worker was not measured.
-2. **564 of 2,785 examples are worked out by hand.** No machine ran them and
+2. **564 of 2,787 examples are worked out by hand.** No machine ran them and
    `check` cannot compare them with one. PowerPC 358 of 655, RISC-V 141 of 347,
    MIPS 21, ARM 15, x86 15, AArch64 14. Their notes say so in every language, but
    a slip in one stays undetected. An independent evaluator written for the
@@ -117,6 +117,17 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    example `cv.add.h` answers `cv.sub.sci.b`), so a slip in one text reaches
    all of them.
 
+   The MIPS batches that closed the vocabulary (171 entries, 778 aliases: the
+   release 6 forms, the TLB, system, multithreading, virtualization and EVA
+   instructions, MIPS16, the paired-single, MSA and DSP extensions, microMIPS
+   and the MIPS I and II coprocessor 3 loads and stores) and the PowerPC AltiVec
+   integer and floating-point batch (27 entries, 106 aliases) were authored the
+   same way. Only `drotr32` and `drotrv` of them have an example. Where the
+   author was unsure the text claims less: the MSA division by zero, the
+   microMIPS 16-bit register subset and delay-slot rules, and which release
+   each `tlbinv` and `tlbinvf` form needs. Read them against the manuals before
+   relying on them.
+
 ## How the vocabulary was swept
 
 The vocabulary table in the guide comes from decoding every instruction word
@@ -132,10 +143,12 @@ these in mind when it is repeated:
   RV32E decoders need flags the engine does not set, and are not counted.
 - Spaces: AArch64, A32 (`CS_MODE_ARM | CS_MODE_V8`), PowerPC 32 and 64-bit
   (big-endian), RV32 and RV64 (`FD`, `C`, `A`, `ZBA`, `ZBB`, `ZBS`, `ZBKB`) and
-  MIPS32r2, MIPS64r2, MIPS32r6, MIPS64r6 (big-endian) take all 2^32 words, split
-  into chunks over 10 to 12 threads (the AArch64 sweep takes several minutes).
-  T32 and MIPS16 take every first halfword and, where a decoder says the
-  instruction is 32 bits wide, every second halfword. x86-64 cannot be swept
+  MIPS I to V, MIPS32 and MIPS64 releases 1, 2, 3, 5 and 6 (big-endian; release
+  6 for 64 bits with `CS_MODE_MIPS_PTR64`, as the engine sets it) take all 2^32
+  words, split into chunks over 10 to 16 threads (the AArch64 sweep takes
+  several minutes). T32, MIPS16 and microMIPS (releases 2 and 6) take every
+  first halfword and, where a decoder says the instruction is 32 bits wide,
+  every second halfword. x86-64 cannot be swept
   by word: walk every prefix set, opcode map (legacy, `0F`, `0F38`, `0F3A`,
   3DNow!, VEX maps 1 to 8, EVEX maps 0 to 7, XOP maps 8 to 10), opcode and ModRM
   byte, and take the last word of the printed mnemonic (prefixes print in front).
@@ -152,8 +165,9 @@ these in mind when it is repeated:
   audit missed 19 names for that reason.
 - A mnemonic is a spelling. Classify with the engine's lookup, not with a set
   of keys, or every `vadd.i8`, `addeq` and `b.eq` will count as missing.
-- Not covered: microMIPS (its sweep did not finish), MVE (this Capstone build
-  prints none of its mnemonics), x86 instructions it does not decode
+- Not covered: the MIPS Octeon and nanoMIPS modes and the PowerPC QPX, SPE,
+  Book-E and paired-single modes (the engine sets none of them), MVE (this
+  Capstone build prints none of its mnemonics), x86 instructions it does not decode
   (`serialize`, `xresldtrk`, `xsusldtrk`, `rdpru`, `pcommit`, AVX512-BF16,
   `vp2intersect`, AVX512-FP16, AVX-VNNI-INT8), and mnemonics only a different
   Capstone version would print. Two x86 names stay without an entry on purpose:
@@ -183,8 +197,8 @@ Ordered by what protects the data first, then what widens it.
    recipe for the corpora, disassembled with the engine's Capstone and not the
    Python package (defect 6). Then the guide's tables can say how to refresh
    them, and a test can hold the AArch64 non-SVE vocabulary at zero missing.
-4. **Add examples to the entries that lack one: 1,056 of 3,595** (x86 497,
-   ARM 159, AArch64 157, RISC-V 151, EVM 51, PowerPC 26, MIPS 14, SBF 1). Most of
+4. **Add examples to the entries that lack one: 1,252 of 3,793** (x86 497,
+   MIPS 183, ARM 159, AArch64 157, RISC-V 151, PowerPC 53, EVM 51, SBF 1). Most of
    the entries added by the audit have none. Take the ones a runner here can
    already run first. The itemised counts below were taken before the audit
    and are stale for x86, AArch64 and ARM; the x86 entries added since (AVX-512,
@@ -210,20 +224,26 @@ Ordered by what protects the data first, then what widens it.
      hypervisor 15 (`hlv.b`, `hsv.b`, `sfence.vma`, `sinval.vma`, `wfi`, `mret`,
      `sret`, `dret`, `cbo.clean`, `cbo.zero`, ...), `slli64`, `srai64`,
      `srli64`, `nop`.
-   - ARM 16 (coprocessor, `rfe*`, `srs*`, `cps`), MIPS 14 (COP2, `dadd`,
-     `daddi`, `dsub`, `prefx`, `synci`), PowerPC 1 (`ptesync`), SBF 1 (`callx`).
+   - ARM 16 (coprocessor, `rfe*`, `srs*`, `cps`), MIPS 14 before the
+     vocabulary was closed (COP2, `dadd`, `daddi`, `dsub`, `prefx`, `synci`) and
+     the 169 entries added since (MSA, DSP, microMIPS, release 6, system: no
+     emulator here runs them), PowerPC 1 before the AltiVec batch (`ptesync`)
+     and the 27 entries of that batch (the emulator has no vector unit), SBF 1
+     (`callx`).
 5. **Write the missing entries.** The guide's "Limits" lists what answers
    `no_entry`, with the counts of the vocabulary table: x86-64 2 names
    (`fstpnce` and `rmpchkd`, left out on purpose), AArch64 410
-   (SVE, SVE2, SME, SME2), MIPS 882 (MSA, DSP, release 6, TLB and system, EVA),
-   PowerPC 794 (AltiVec and VSX beyond the basics, decimal floating-point and
-   BCD, transactional memory, system instructions) and, outside the figures,
-   ARM MVE. RISC-V is closed: all 1,508 names have an entry. Take them in order of
+   (SVE, SVE2, SME, SME2), PowerPC 661 (AltiVec compare, pack, shift and crypto,
+   VSX, decimal floating-point and BCD, transactional memory, system
+   instructions) and, outside the figures, ARM MVE. RISC-V and MIPS are closed:
+   all 1,508 and all 1,231 names have an entry. Take them in order of
    how often real code uses them. A family with regular operand suffixes
-   (MIPS `add.s`, PowerPC `xvadddp`) can either get a candidate rule in
+   (PowerPC `xvadddp`) can either get a candidate rule in
    `InstructionHelp.cpp` so that one entry answers all spellings, or a
    composite entry with an alias row for every printed spelling, which is how
-   the RISC-V vector and CORE-V names were closed without an engine change.
+   the RISC-V vector and CORE-V names and the MIPS MSA, DSP and microMIPS names
+   were closed without an engine change (the MIPS `.fmt` names such as `add.s`
+   already had a candidate rule).
 6. **Machine-check the hand-worked examples.** Find a runner for the PowerPC
    vector and 64-bit instructions and the RISC-V bit-manipulation and crypto
    extensions: a newer emulator, or NeverD's own CPU emulation backends

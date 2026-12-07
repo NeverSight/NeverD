@@ -109,11 +109,12 @@ explained in the reply's `notes`.
 
 The EVM and Solana SBF references are complete: every opcode the engine defines
 has an entry (`python3 scripts/isa_help.py check --complete` compares the table
-with the engine's own opcode definitions). x86-64, ARM, RISC-V and AArch64
-outside SVE and SME answer every name the engine's Capstone prints, apart from
-the few listed under [Limits](#limits). MIPS and PowerPC document the
+with the engine's own opcode definitions). x86-64, ARM, RISC-V, MIPS and
+AArch64 outside SVE and SME answer every name the engine's Capstone prints,
+apart from the few listed under [Limits](#limits). PowerPC documents the
 instructions that code actually uses, chosen by how often they occur in real
-code, with every alias of a documented form. An instruction without an entry is
+code, with every alias of a documented form, and part of the vector unit; the
+list under Limits says what it still lacks. An instruction without an entry is
 answered as `no_entry`, never guessed.
 
 `python3 scripts/isa_help.py stats` prints what each table holds. An alias is
@@ -125,9 +126,9 @@ the ones a machine ran (see [The data](#the-data)):
 | x86, x86-64 | 1,025 | 715 | 546 | 531 |
 | AArch64 | 667 | 118 | 530 | 516 |
 | ARM (A32/T32) | 472 | 55 | 370 | 355 |
-| MIPS | 221 | 0 | 214 | 193 |
+| MIPS | 392 | 778 | 216 | 195 |
 | RISC-V | 462 | 876 | 347 | 206 |
-| PowerPC | 579 | 113 | 655 | 297 |
+| PowerPC | 606 | 219 | 655 | 297 |
 | EVM | 89 | 1 | 40 | 40 |
 | Solana SBF | 80 | 0 | 83 | 83 |
 
@@ -171,10 +172,11 @@ A sample only shows what that code uses. The whole vocabulary of the decoder was
 measured as well, by decoding every possible instruction word with the engine's
 Capstone and looking up each mnemonic it prints (the same lookup as above):
 every 32-bit word for AArch64, A32, PowerPC (32 and 64-bit, big-endian) and
-RISC-V (RV32 and RV64 with the compressed halfwords), the same for MIPS32r2,
-MIPS64r2, MIPS32r6, MIPS64r6 (big-endian) and MIPS16 (microMIPS was not
-swept), every first halfword and each second halfword that can follow it for
-T32, and for x86-64 a structured
+RISC-V (RV32 and RV64 with the compressed halfwords), the same for every MIPS
+release the engine decodes (MIPS I to V, MIPS32 and MIPS64 releases 1, 2, 3, 5
+and 6, big-endian), every first halfword and each second halfword that can
+follow it for T32, microMIPS (releases 2 and 6) and MIPS16, and for x86-64 a
+structured
 walk over the prefix, opcode-map (legacy, `0F`, `0F38`, `0F3A`, 3DNow!, VEX,
 EVEX, XOP), opcode and ModRM space. A name is a spelling, so ARM counts `addeq`,
 `addseq` and `vadd.i8` apart; nearly all of them reach their entry through the
@@ -191,9 +193,9 @@ which the x86-64 row includes.
 | x86-64 | 1,882 | 1,880 | 2 |
 | AArch64 | 1,527 | 1,117 | 410 |
 | ARM (A32/T32) | 6,317 | 6,315 | 2 |
-| MIPS | 1,164 | 282 | 882 |
+| MIPS | 1,231 | 1,231 | 0 |
 | RISC-V | 1,508 | 1,508 | 0 |
-| PowerPC | 1,633 | 839 | 794 |
+| PowerPC | 1,633 | 972 | 661 |
 
 The two ARM names are Capstone's own spellings for an undefined encoding
 (`__brkdiv0`, `stm<und>`). Every AArch64 name outside SVE, SVE2, SME and SME2
@@ -307,12 +309,20 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     Armv8.1-M vector extension, is not decoded by this Capstone build, so it
     is outside the figures and has no entry (`vctp`, `vpst`, `dlstp`, `letp`
     and the other MVE-only names).
-  - MIPS (882 names): the MIPS SIMD architecture (MSA: `ld.b`, `addv.w`,
-    `fadd.d`, ...), the DSP extension (`addq.ph`, `dpa.w.ph`, ...), the release 6
-    branches and compares (`bc`, `beqc`, `aui`, `cmp.eq.s`, `sel.s`,
-    `maddf.s`, `mod`), the TLB and exception-return instructions (`tlbp`,
-    `tlbr`, `tlbwi`, `eret`, `wait`, `ei`, `di`) and the EVA, virtualization and
-    multithreading instructions. microMIPS was not swept.
+  - MIPS (0 names): every name this Capstone build prints has an entry,
+    including the MIPS SIMD architecture (MSA: `ld.b`, `addv.w`, `fadd.d`, ...),
+    the DSP extension (`addq.ph`, `dpa.w.ph`, ...), the release 6 branches and
+    compares (`bc`, `beqc`, `aui`, `cmp.eq.s`, `sel.s`, `maddf.s`, `mod`), the
+    TLB and exception-return instructions (`tlbp`, `tlbr`, `tlbwi`, `eret`,
+    `wait`, `ei`, `di`), the EVA, virtualization and multithreading
+    instructions, microMIPS (`addu16`, `lwm16`, `jalrs16`, `bc1nezc`) and
+    MIPS16. What the engine's decoder does not print is outside the figures and
+    has no entry: an instruction that needs a Capstone mode flag the engine
+    does not set (the Octeon and nanoMIPS modes). Of the 171 entries that
+    closed the vocabulary only `drotr32` and `drotrv` have an example (no
+    emulator here runs the MSA, DSP, microMIPS or release 6 instructions), and
+    they were written without the manuals; see defect 9 in the maintenance
+    notes.
   - RISC-V (0 names): every name this Capstone build prints has an entry,
     including the vector extension (`vsetvli`, `vadd.vv`, `vle8.v`, ...) with
     its crypto and bit-manipulation parts, the hypervisor extension (`hlv.w`,
@@ -325,8 +335,11 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     None of the vector, crypto, hypervisor, cache-block and CORE-V entries has
     an example (no emulator here runs them), and they were written without the
     specification manuals; see defect 9 in the maintenance notes.
-  - PowerPC (794 names): most of AltiVec/VMX and VSX beyond the common loads,
-    stores and arithmetic (the `v*` and `xs*`/`xv*`/`xx*` families), the
+  - PowerPC (661 names): the part of AltiVec/VMX that is not integer or
+    floating-point arithmetic (compare, pack, unpack, shift, rotate, insert,
+    extract, bit counting and crypto: `vcmpgtfp`, `vpkpx`, `vsldbi`,
+    `vcipher`), VSX beyond the common loads, stores and arithmetic (the
+    `xs*`/`xv*`/`xx*` families), the
     decimal floating-point and BCD instructions (`dadd`,
     `bcdadd.`), transactional memory, the embedded and server system
     instructions (`tlbsx`, `slbmte`, `dcbfep`) and newer additions such as
