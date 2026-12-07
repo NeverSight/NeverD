@@ -16,6 +16,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "PrintedTries.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Common.h"
@@ -403,6 +404,104 @@ TEST(X86RegistrationFrameC, CorpusUnloweredSelectionReadsItsAnalysisView) {
   const Printed Unit = printModule(*View.LlvmModule, *Image);
   EXPECT_NE(Unit.Source.find("__try"), std::string::npos) << Unit.Source;
   EXPECT_EQ(Unit.Source.find("not lowered"), std::string::npos) << Unit.Source;
+}
+
+/// The definition of the function that \p Signature opens in \p Source.
+std::string definition(const std::string &Source, llvm::StringRef Signature) {
+  const size_t Start = Source.find(Signature.str() + " {");
+  if (Start == std::string::npos)
+    return {};
+  const size_t End = Source.find("\n}\n", Start);
+  return Source.substr(Start, End == std::string::npos ? End : End + 3 - Start);
+}
+
+/// The text from \p Opening to the brace that closes the block it opens.
+llvm::StringRef braced(llvm::StringRef Text, llvm::StringRef Opening) {
+  const size_t At = Text.find(Opening);
+  if (At == llvm::StringRef::npos)
+    return {};
+  int Depth = 0;
+  for (size_t I = At; I < Text.size(); ++I) {
+    if (Text[I] == '{')
+      ++Depth;
+    else if (Text[I] == '}' && --Depth == 0)
+      return Text.slice(At, I + 1);
+  }
+  return {};
+}
+
+TEST(X86RegistrationFrameC, CorpusAnalysisViewReturnsFromAFinally) {
+  // xcpt4's /Od function at 0x404840: a __try/__finally whose __finally
+  // returns when the flag its try sets and clears is still set, inside a
+  // __try/__finally inside a __try/__except. MSVC compiles the return to a
+  // local unwind, which runs the outer __finally, and a jump to the
+  // epilogue. Before, the view printed no __try: the lowering refused the
+  // jump out of the __finally, and the local unwind ended its block, so it
+  // ran no __finally either.
+  const auto Image = xcpt4("no-gs", "o0");
+  if (!Image)
+    GTEST_SKIP() << "the windows-eh corpus is not configured";
+  llvm::LLVMContext Context;
+  const auto View = sourceLift(*Image, 0x404840, Context, {0x404840});
+  ASSERT_TRUE(View.Success) << View.Error;
+  const Printed Unit = printModule(*View.LlvmModule, *Image);
+  const std::string Function =
+      definition(Unit.Source, "void sub_404840(uint32_t arg0, uint32_t arg1)");
+  ASSERT_FALSE(Function.empty()) << Unit.Source;
+  EXPECT_EQ(Function.find("not lowered"), std::string::npos) << Function;
+  EXPECT_EQ(printed_tries::jumpIntoATry(Function), "") << Function;
+  // The try sets the flag, counts, and clears it: a fault in the count
+  // leaves it set for the __finally, which reads it.
+  const size_t Inner = Function.find("} __finally {");
+  ASSERT_NE(Inner, std::string::npos) << Function;
+  const llvm::StringRef Try = llvm::StringRef(Function).take_front(Inner);
+  EXPECT_NE(Try.find("var_m24 = 1;"), llvm::StringRef::npos) << Function;
+  EXPECT_NE(Try.find("var_m24 = 0;"), llvm::StringRef::npos) << Function;
+  const llvm::StringRef Clause =
+      braced(llvm::StringRef(Function).drop_front(Inner), "__finally {");
+  ASSERT_FALSE(Clause.empty()) << Function;
+  EXPECT_NE(Clause.find("var_m24"), llvm::StringRef::npos) << Function;
+  // Its return leaves the outer __finally's try, whose termination code the
+  // local unwind runs as a copy of its own.
+  const size_t Jump = Clause.find("goto L_");
+  ASSERT_NE(Jump, llvm::StringRef::npos) << Function;
+  EXPECT_NE(Clause.take_front(Jump).rfind("neverd_seh_normal = 1;"),
+            llvm::StringRef::npos)
+      << Function;
+  size_t Tests = 0;
+  for (size_t At = Function.find("== 6)"); At != std::string::npos;
+       At = Function.find("== 6)", At + 1))
+    ++Tests;
+  EXPECT_EQ(Tests, 3u) << Function;
+}
+
+TEST(X86RegistrationFrameC, CorpusAnalysisViewFinallyThatAlwaysReturns) {
+  // xcpt4's /Od function at 0x401490: a __try/__finally whose __finally
+  // counts and returns, inside a __try/__finally. Its funclet only jumps
+  // out, so no unwind edge places it: its range does. Before, the view
+  // printed no __try.
+  const auto Image = xcpt4("no-gs", "o0");
+  if (!Image)
+    GTEST_SKIP() << "the windows-eh corpus is not configured";
+  llvm::LLVMContext Context;
+  const auto View = sourceLift(*Image, 0x401490, Context, {0x401490});
+  ASSERT_TRUE(View.Success) << View.Error;
+  const Printed Unit = printModule(*View.LlvmModule, *Image);
+  const std::string Function =
+      definition(Unit.Source, "void sub_401490(uint32_t arg0)");
+  ASSERT_FALSE(Function.empty()) << Unit.Source;
+  EXPECT_EQ(Function.find("not lowered"), std::string::npos) << Function;
+  EXPECT_EQ(printed_tries::jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Outer = braced(Function, "__try {");
+  ASSERT_FALSE(Outer.empty()) << Function;
+  const llvm::StringRef Clause = braced(Outer, "__finally {");
+  ASSERT_FALSE(Clause.empty()) << Function;
+  const size_t Jump = Clause.find("goto L_");
+  ASSERT_NE(Jump, llvm::StringRef::npos) << Function;
+  EXPECT_NE(Clause.take_front(Jump).rfind("neverd_seh_normal = 1;"),
+            llvm::StringRef::npos)
+      << Function;
+  EXPECT_EQ(Function.find("seh_cleanup_done"), std::string::npos) << Function;
 }
 
 } // namespace

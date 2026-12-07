@@ -132,6 +132,17 @@ void CFGBuilder::splitBlocks() {
         !Rec.IsCond && !Rec.IsRet && !Rec.IsInstructionGuard &&
         coff_loader::getCheckedX86SEH4EpilogueCall(*CurrentImg, *EH, Addr))
       BlockStarts.insert(Addr + Rec.Size);
+    // A handler or `__finally` body that goes on in the function itself first
+    // takes back the function's stack, `mov esp, [ebp + k]`: the code from
+    // there on is the function's, not the handler's, so it starts a block.
+    if (Registration && !EH->Cxx &&
+        (EH->Encoding == ExceptionEncoding::X86ScopeTableEH3 ||
+         EH->Encoding == ExceptionEncoding::X86ScopeTableEH4) &&
+        Rec.Mode == InstructionMode::Default &&
+        (Rec.Size == 3 || Rec.Size == 6))
+      if (const uint8_t *Code = CurrentImg->readVA(Addr, Rec.Size);
+          Code && Code[0] == 0x8B && Code[1] == (Rec.Size == 3 ? 0x65 : 0xA5))
+        BlockStarts.insert(Addr);
     if (Registration && !EH->Cxx &&
         (EH->Encoding == ExceptionEncoding::X86ScopeTableEH3 ||
          EH->Encoding == ExceptionEncoding::X86ScopeTableEH4) &&

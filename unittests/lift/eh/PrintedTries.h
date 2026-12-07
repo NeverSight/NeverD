@@ -93,9 +93,12 @@ inline std::string jumpIntoATry(llvm::StringRef Function) {
       forEachLine(Function, [&](size_t, llvm::StringRef Line,
                                 const std::vector<unsigned> &Held) {
         llvm::StringRef Text = Line.trim();
-        if (!Line.empty() && Line.front() != ' ' && Text.ends_with(":") &&
-            Text.find(' ') == llvm::StringRef::npos)
-          Labels[Text.drop_back().str()] = Held;
+        // A label alone, or one that ends its block: `name:` or `name:;`.
+        llvm::StringRef Label = Text;
+        Label.consume_back(";");
+        if (!Line.empty() && Line.front() != ' ' && Label.ends_with(":") &&
+            Label.find(' ') == llvm::StringRef::npos)
+          Labels[Label.drop_back().str()] = Held;
         else if (Text.consume_front("goto "))
           Jumps.emplace_back(
               Text.take_until([](char C) { return C == ';'; }).str(), Held);

@@ -15,6 +15,12 @@
 /// jumps prints nothing of its own, so the clause prints its jump: the
 /// edge's copies, and a goto unless it goes on at the block printed next.
 ///
+/// A `__finally`'s funclet may also jump out to the function's own code, as
+/// a `goto` or a `return` in it compiles to. That code goes on under the
+/// scopes around the `__finally`, so the clause prints a goto to it, and
+/// sets the normal-exit flag first where the goto leaves the try of another
+/// `__finally`.  A goto into a `__try` has no C form.
+///
 //===----------------------------------------------------------------------===//
 
 #include "PrintedTries.h"
@@ -230,6 +236,147 @@ pad:
   const size_t Jump = Function.find("goto L_out;", After);
   ASSERT_NE(Jump, std::string::npos) << Function;
   EXPECT_LT(Jump, Function.find("work(5)", After)) << Function;
+}
+
+/// Nested `__finally` ranges whose inner funclet jumps out to \p Exit, a block
+/// of the outer range, when %a is 3.  \p Leave is the outer range's code
+/// from that block on.
+std::string jumpOutOf(const char *Exit, const char *Leave) {
+  return std::string(R"ir(
+define void @jump_out(i32 %a, ptr %p) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %outer unwind label %opad
+outer:
+  invoke void @llvm.seh.try.begin() to label %inner unwind label %ipad
+inner:
+  invoke void @work(i32 1) to label %inner.end unwind label %ipad
+inner.end:
+  invoke void @llvm.seh.try.end() to label %inner.normal unwind label %ipad
+inner.normal:
+  invoke void @work(i32 2) to label %leave unwind label %opad
+)ir") + Leave +
+         R"ir(
+done:
+  call void @work(i32 5)
+  ret void
+ipad:
+  %ip = cleanuppad within none []
+  %jump = icmp eq i32 %a, 3
+  br i1 %jump, label %ijump, label %idone
+ijump:
+  store i32 6, ptr %p, align 4
+  br label %)ir" +
+         Exit + R"ir(
+idone:
+  cleanupret from %ip unwind label %opad
+opad:
+  %op = cleanuppad within none []
+  store i32 7, ptr %p, align 4
+  cleanupret from %op unwind to caller
+}
+)ir";
+}
+
+// The inner `__finally` jumps out to code of the outer try. The goto stays
+// inside that try, so the outer `__finally` does not run for it. Before,
+// the plan walked the jump into the function's code and printed no try.
+TEST(SEHRangeExit, AFinallyJumpsOutUnderTheTryAroundIt) {
+  const std::string Text = jumpOutOf("leave", R"ir(
+leave:
+  invoke void @work(i32 4) to label %outer.end unwind label %opad
+outer.end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %opad
+)ir");
+  const std::string Function = printedFunction(Text.c_str(), "jump_out");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(Function.find("not lowered"), std::string::npos) << Function;
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Inner = braced(Function, "__finally {");
+  ASSERT_FALSE(Inner.empty()) << Function;
+  EXPECT_NE(Inner.find("goto L_leave;"), llvm::StringRef::npos) << Function;
+  EXPECT_EQ(Inner.find("neverd_seh_normal = 1;"), llvm::StringRef::npos)
+      << Function;
+  EXPECT_NE(Function.find("L_leave:"), std::string::npos) << Function;
+}
+
+// The block the inner `__finally` jumps out to only ends the outer try, so
+// the goto lands past that try's end: it leaves the try of a `__finally`,
+// whose termination code must not run, and sets the normal-exit flag first.
+TEST(SEHRangeExit, AFinallyJumpsOutPastTheEndOfTheTryAroundIt) {
+  const std::string Text = jumpOutOf("leave", R"ir(
+leave:
+  invoke void @llvm.seh.try.end() to label %done unwind label %opad
+)ir");
+  const std::string Function = printedFunction(Text.c_str(), "jump_out");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(Function.find("not lowered"), std::string::npos) << Function;
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Inner = braced(Function, "__finally {");
+  ASSERT_FALSE(Inner.empty()) << Function;
+  const size_t Jump = Inner.find("goto L_done;");
+  ASSERT_NE(Jump, llvm::StringRef::npos) << Function;
+  const size_t Flag = Inner.take_front(Jump).rfind("neverd_seh_normal = 1;");
+  ASSERT_NE(Flag, llvm::StringRef::npos) << Function;
+  EXPECT_EQ(Inner.slice(Flag, Jump).count('\n'), 1u) << Function;
+}
+
+// A funclet that only jumps out names no scope it unwinds to: its range
+// begins in the outer try, which holds it. Before, the plan put it outside
+// every try and printed none.
+TEST(SEHRangeExit, AFinallyThatOnlyJumpsOutIsPlacedByItsRange) {
+  const std::string Function = printedFunction(R"ir(
+define void @only_jumps(ptr %p) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %outer unwind label %opad
+outer:
+  invoke void @llvm.seh.try.begin() to label %inner unwind label %ipad
+inner:
+  invoke void @work(i32 1) to label %inner.end unwind label %ipad
+inner.end:
+  invoke void @llvm.seh.try.end() to label %inner.normal unwind label %ipad
+inner.normal:
+  invoke void @work(i32 2) to label %leave unwind label %opad
+leave:
+  invoke void @llvm.seh.try.end() to label %done unwind label %opad
+done:
+  call void @work(i32 5)
+  ret void
+ipad:
+  %ip = cleanuppad within none []
+  store i32 6, ptr %p, align 4
+  br label %leave
+opad:
+  %op = cleanuppad within none []
+  store i32 7, ptr %p, align 4
+  cleanupret from %op unwind to caller
+}
+)ir",
+                                               "only_jumps");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(Function.find("not lowered"), std::string::npos) << Function;
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Outer = braced(Function, "__try {");
+  ASSERT_FALSE(Outer.empty()) << Function;
+  const llvm::StringRef Inner = braced(Outer.drop_front(1), "__finally {");
+  ASSERT_FALSE(Inner.empty()) << Function;
+  EXPECT_NE(Inner.find("goto L_done;"), llvm::StringRef::npos) << Function;
+  EXPECT_EQ(Function.find("seh_cleanup_done"), std::string::npos) << Function;
+}
+
+// A jump out of a `__finally` back into its own try has no C form: the
+// function prints no goto into a try.
+TEST(SEHRangeExit, AFinallyThatJumpsIntoATryPrintsNoGotoIntoIt) {
+  const std::string Text = jumpOutOf("inner", R"ir(
+leave:
+  invoke void @work(i32 4) to label %outer.end unwind label %opad
+outer.end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %opad
+)ir");
+  const std::string Function = printedFunction(Text.c_str(), "jump_out");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(Function.find("__try {"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("not lowered"), std::string::npos) << Function;
 }
 
 } // namespace

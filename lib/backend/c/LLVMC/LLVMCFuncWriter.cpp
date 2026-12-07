@@ -10317,6 +10317,13 @@ struct SEHBlockClause {
   /// The block a `__finally`'s handler resumes this function at by its local
   /// unwind on every way out (windows_eh_md::HandlerResume).
   const llvm::BasicBlock *ResumeTo = nullptr;
+  /// The function's own blocks a `__finally`'s body jumps out to, as a
+  /// `goto` or a `return` in it does: each goes on under the scopes around
+  /// the `__finally`.
+  llvm::SmallVector<const llvm::BasicBlock *, 2> Exits;
+  /// The funclet names no scope it unwinds to, as one that only jumps out:
+  /// Unwind is the scope its range begins in.
+  bool UnwindFromRange = false;
 };
 
 struct SEHBlockScopes {
@@ -10378,6 +10385,53 @@ std::optional<SEHBlockScopes> planSEHBlockScopes(const llvm::Function &Fn) {
             Callee->getIntrinsicID() == llvm::Intrinsic::seh_try_end;
       }
   }
+  // The function's own code: what its entry and its handlers reach along
+  // normal edges. A pad's funclet is reached only through its pad.
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 16> Parent;
+  {
+    llvm::SmallVector<const llvm::BasicBlock *, 16> Roots{&Fn.getEntryBlock()};
+    for (const auto &[Entry, Clause] : Plan.Clauses)
+      if (Clause.Handler)
+        Roots.push_back(Clause.Handler);
+    while (!Roots.empty()) {
+      const llvm::BasicBlock *BB = Roots.pop_back_val();
+      if (BB->isEHPad() || !Parent.insert(BB).second)
+        continue;
+      const llvm::Instruction *Term = BB->getTerminator();
+      if (const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term)) {
+        Roots.push_back(Invoke->getNormalDest());
+        continue;
+      }
+      if (llvm::isa<llvm::CatchSwitchInst, llvm::CatchReturnInst,
+                    llvm::CleanupReturnInst>(Term))
+        continue;
+      for (const llvm::BasicBlock *Succ : llvm::successors(BB))
+        Roots.push_back(Succ);
+    }
+  }
+  // Whether a `__finally`'s body jumps out to the function's own code, which
+  // only this plan prints.
+  const bool FinallyJumpsOut =
+      llvm::any_of(Plan.Clauses, [&](const auto &Entry) {
+        if (!Entry.second.Cleanup)
+          return false;
+        llvm::SmallPtrSet<const llvm::BasicBlock *, 16> Seen;
+        llvm::SmallVector<const llvm::BasicBlock *, 8> Work{Entry.first};
+        while (!Work.empty()) {
+          const llvm::BasicBlock *BB = Work.pop_back_val();
+          if (Parent.count(BB))
+            return true;
+          if ((BB != Entry.first && BB->isEHPad()) || !Seen.insert(BB).second)
+            continue;
+          const llvm::Instruction *Term = BB->getTerminator();
+          if (const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term))
+            Work.push_back(Invoke->getNormalDest());
+          else if (!llvm::isa<llvm::CleanupReturnInst>(Term))
+            for (const llvm::BasicBlock *Succ : llvm::successors(BB))
+              Work.push_back(Succ);
+        }
+        return false;
+      });
   // Keep the lexical renderer for a single closed range. This plan owns
   // fragmented or independently nested ranges whose block order is immaterial,
   // and a finally range that leaves before its end: only the per-block
@@ -10390,12 +10444,14 @@ std::optional<SEHBlockScopes> planSEHBlockScopes(const llvm::Function &Fn) {
     return sehRangeEnteredFromOutside(Fn, Entry.first);
   });
   if (Plan.Clauses.empty() || !Begins || !Ends ||
-      (Begins == 1 && Ends == 1 && !CleanupLeavesEarly && !EnteredMidway))
+      (Begins == 1 && Ends == 1 && !CleanupLeavesEarly && !EnteredMidway &&
+       !FinallyJumpsOut))
     return std::nullopt;
   // The existing lexical renderer also owns one closed finally nested in
   // one closed except. Preserve that compact source form when each clause
   // has exactly one marker pair.
-  if (!CleanupLeavesEarly && !EnteredMidway && Plan.Clauses.size() == 2 &&
+  if (!CleanupLeavesEarly && !EnteredMidway && !FinallyJumpsOut &&
+      Plan.Clauses.size() == 2 &&
       llvm::count_if(Plan.Clauses,
                      [](const auto &Entry) {
                        return Entry.second.Dispatch != nullptr;
@@ -10425,6 +10481,11 @@ std::optional<SEHBlockScopes> planSEHBlockScopes(const llvm::Function &Fn) {
     };
     while (!Work.empty()) {
       const auto *BB = Work.pop_back_val();
+      if (Parent.count(BB)) {
+        if (!llvm::is_contained(Clause.Exits, BB))
+          Clause.Exits.push_back(BB);
+        continue;
+      }
       if (!Seen.insert(BB).second)
         continue;
       if (BB != Entry && BB->isEHPad())
@@ -10460,6 +10521,10 @@ std::optional<SEHBlockScopes> planSEHBlockScopes(const llvm::Function &Fn) {
         return std::nullopt;
       }
     }
+    // A funclet that only jumps out names no scope it unwinds to: where its
+    // range begins says which scope holds it.
+    if (!HasUnwind)
+      Clause.UnwindFromRange = true;
     for (const auto *BB : Clause.CleanupBody) {
       if (BB != Entry)
         for (const auto *Pred : llvm::predecessors(BB))
@@ -10476,70 +10541,108 @@ std::optional<SEHBlockScopes> planSEHBlockScopes(const llvm::Function &Fn) {
       if (Next && (Next == Entry || Next->getSinglePredecessor() != BB))
         Clause.LinearCleanup = false;
     }
+    if (!Clause.Exits.empty())
+      Clause.LinearCleanup = false;
   }
   std::map<const llvm::BasicBlock *, SEHBlockScopes::Scope> Chains;
-  for (const auto &[Entry, Clause] : Plan.Clauses) {
-    auto &Chain = Chains[Entry];
-    for (const auto *Current = Entry; Current;) {
-      const auto Found = Plan.Clauses.find(Current);
-      if (Found == Plan.Clauses.end() || llvm::is_contained(Chain, Current))
-        return std::nullopt;
-      Chain.push_back(Current);
-      Current = Found->second.Unwind;
-    }
-    std::reverse(Chain.begin(), Chain.end());
-  }
-  llvm::SmallVector<std::pair<const llvm::BasicBlock *, SEHBlockScopes::Scope>,
-                    16>
-      Work{{&Fn.getEntryBlock(), {}}};
-  // A handler's code, and the code a `__finally`'s handler resumes the
-  // function at (which the lift took only outside every scope), stand
-  // outside the scopes.
-  for (const auto &[Entry, Clause] : Plan.Clauses) {
-    if (Clause.Handler)
-      Work.emplace_back(Clause.Handler, SEHBlockScopes::Scope{});
-    if (Clause.ResumeTo)
-      Work.emplace_back(Clause.ResumeTo, SEHBlockScopes::Scope{});
-  }
-  while (!Work.empty()) {
-    auto [BB, Incoming] = Work.pop_back_val();
-    auto [It, Inserted] = Plan.Protected.emplace(BB, Incoming);
-    if (!Inserted) {
-      if (It->second != Incoming)
-        return std::nullopt;
-      continue;
-    }
-    const auto *Term = BB->getTerminator();
-    if (const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term)) {
-      const auto Found = Chains.find(Invoke->getUnwindDest());
-      if (Found == Chains.end())
-        return std::nullopt;
-      const auto *Callee = Invoke->getCalledFunction();
-      const auto ID =
-          Callee ? Callee->getIntrinsicID() : llvm::Intrinsic::not_intrinsic;
-      auto Outgoing = Found->second;
-      if (ID == llvm::Intrinsic::seh_try_begin) {
-        auto Outside = Outgoing;
-        Outside.pop_back();
-        if (Incoming != Outside)
-          return std::nullopt;
-      } else {
-        if (Incoming != Outgoing)
-          return std::nullopt;
-        if (ID == llvm::Intrinsic::seh_try_end)
-          Outgoing.pop_back();
+  // A clause whose funclet names no scope it unwinds to takes the scope its
+  // range begins in, once the walk reaches its begin marker; each one found
+  // walks the function again.
+  std::set<const llvm::BasicBlock *> Placed;
+  enum class Walked { Done, Failed, Again };
+  auto WalkScopes = [&]() -> Walked {
+    Chains.clear();
+    Plan.Protected.clear();
+    for (const auto &[Entry, Clause] : Plan.Clauses) {
+      auto &Chain = Chains[Entry];
+      for (const auto *Current = Entry; Current;) {
+        const auto Found = Plan.Clauses.find(Current);
+        if (Found == Plan.Clauses.end() || llvm::is_contained(Chain, Current))
+          return Walked::Failed;
+        Chain.push_back(Current);
+        Current = Found->second.Unwind;
       }
-      Work.emplace_back(Invoke->getNormalDest(), std::move(Outgoing));
-      continue;
+      std::reverse(Chain.begin(), Chain.end());
     }
-    if (llvm::isa<llvm::CatchSwitchInst, llvm::CatchReturnInst,
-                  llvm::CleanupReturnInst, llvm::IndirectBrInst>(Term))
+    llvm::SmallVector<
+        std::pair<const llvm::BasicBlock *, SEHBlockScopes::Scope>, 16>
+        Work{{&Fn.getEntryBlock(), {}}};
+    // A handler's code, and the code a `__finally`'s handler resumes the
+    // function at (which the lift took only outside every scope), stand
+    // outside the scopes.
+    for (const auto &[Entry, Clause] : Plan.Clauses) {
+      if (Clause.Handler)
+        Work.emplace_back(Clause.Handler, SEHBlockScopes::Scope{});
+      if (Clause.ResumeTo)
+        Work.emplace_back(Clause.ResumeTo, SEHBlockScopes::Scope{});
+    }
+    while (!Work.empty()) {
+      auto [BB, Incoming] = Work.pop_back_val();
+      auto [It, Inserted] = Plan.Protected.emplace(BB, Incoming);
+      if (!Inserted) {
+        if (It->second != Incoming)
+          return Walked::Failed;
+        continue;
+      }
+      const auto *Term = BB->getTerminator();
+      if (const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term)) {
+        const auto Found = Chains.find(Invoke->getUnwindDest());
+        if (Found == Chains.end())
+          return Walked::Failed;
+        const auto *Callee = Invoke->getCalledFunction();
+        const auto ID =
+            Callee ? Callee->getIntrinsicID() : llvm::Intrinsic::not_intrinsic;
+        if (ID == llvm::Intrinsic::seh_try_begin) {
+          auto &Clause = Plan.Clauses.at(Invoke->getUnwindDest());
+          if (Clause.UnwindFromRange &&
+              Placed.insert(Invoke->getUnwindDest()).second) {
+            Clause.Unwind = Incoming.empty() ? nullptr : Incoming.back();
+            return Walked::Again;
+          }
+        }
+        auto Outgoing = Found->second;
+        if (ID == llvm::Intrinsic::seh_try_begin) {
+          auto Outside = Outgoing;
+          Outside.pop_back();
+          if (Incoming != Outside)
+            return Walked::Failed;
+        } else {
+          if (Incoming != Outgoing)
+            return Walked::Failed;
+          if (ID == llvm::Intrinsic::seh_try_end)
+            Outgoing.pop_back();
+        }
+        Work.emplace_back(Invoke->getNormalDest(), std::move(Outgoing));
+        continue;
+      }
+      if (llvm::isa<llvm::CatchSwitchInst, llvm::CatchReturnInst,
+                    llvm::CleanupReturnInst, llvm::IndirectBrInst>(Term))
+        return Walked::Failed;
+      // A return inside a finally scope sets the normal-exit flag first, as
+      // an edge out of it does.
+      for (const auto *Next : llvm::successors(BB))
+        Work.emplace_back(Next, Incoming);
+    }
+    return Walked::Done;
+  };
+  for (Walked Result = WalkScopes(); Result != Walked::Done;
+       Result = WalkScopes())
+    if (Result == Walked::Failed)
       return std::nullopt;
-    // A return inside a finally scope sets the normal-exit flag first, as an
-    // edge out of it does.
-    for (const auto *Next : llvm::successors(BB))
-      Work.emplace_back(Next, Incoming);
-  }
+  // A clause whose range no walk began places nothing it holds.
+  for (const auto &[Entry, Clause] : Plan.Clauses)
+    if (Clause.UnwindFromRange && !Placed.count(Entry))
+      return std::nullopt;
+  // A jump out of a `__finally` goes on under the scopes around it, and
+  // enters none: C forbids a jump into a `__try`.
+  for (const auto &[Entry, Clause] : Plan.Clauses)
+    for (const llvm::BasicBlock *Exit : Clause.Exits) {
+      const auto Found = Plan.Protected.find(Exit);
+      SEHBlockScopes::Scope Around = Chains.at(Entry);
+      Around.pop_back();
+      if (Found == Plan.Protected.end() || Found->second != Around)
+        return std::nullopt;
+    }
   return Plan;
 }
 
@@ -11889,9 +11992,15 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     };
     // The clause that closes the `__try` at \p Level, the outermost being 1.
     // An `__except` leaves for its handler at \p Landing, and \p Leaves says
-    // that jump leaves the try of a `__finally` around the clause.
+    // that jump leaves the try of a `__finally` around the clause.  A
+    // `__finally`'s jump out to one of the function's blocks lands at the
+    // label \p ExitJump names, which says too whether it leaves the try of a
+    // `__finally` around the clause.
+    using ExitJumpFn = llvm::function_ref<std::pair<std::string, bool>(
+        const llvm::BasicBlock *)>;
     auto WriteClause = [&](const llvm::BasicBlock *Entry, int Level,
-                           const llvm::BasicBlock *Landing, bool Leaves) {
+                           const llvm::BasicBlock *Landing, bool Leaves,
+                           ExitJumpFn ExitJump) {
       const int Indent = Level;
       const auto &Clause = BlockScopes->Clauses.at(Entry);
       KnownImmediates.clear();
@@ -11915,12 +12024,25 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                 Analysis.Inlinable.erase(&Inst);
           }
           const std::string Done = freshVar("seh_cleanup_done");
+          bool ReachesDone = false;
           auto CleanupEdge = [&](const llvm::BasicBlock *From,
                                  const llvm::BasicBlock *To, int Depth) {
             writePhiCopies(From, To, Depth);
             KnownImmediates.clear();
+            if (const auto Label = Labels.find(To); Label != Labels.end()) {
+              emitIndent(Depth);
+              OS << "goto " << Label->second << ";\n";
+              return;
+            }
+            // A jump out of the `__finally`, which runs only on an exception
+            // here: the flag is clear unless it leaves a `__finally`'s try.
+            const auto [Target, LeavesTry] = ExitJump(To);
+            if (LeavesTry) {
+              emitIndent(Depth);
+              OS << NormalExit << " = 1;\n";
+            }
             emitIndent(Depth);
-            OS << "goto " << Labels.at(To) << ";\n";
+            OS << "goto " << Target << ";\n";
           };
           for (const auto *Body : Clause.CleanupBody) {
             llvm::SaveAndRestore<const llvm::Instruction *> AtEnd(
@@ -11971,13 +12093,16 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
             } else if (llvm::isa<llvm::CleanupReturnInst>(Term)) {
               emitIndent(Indent + 2);
               OS << "goto " << Done << ";\n";
+              ReachesDone = true;
             } else if (!AfterCxxThrow) {
               // A call that does not return has said so itself.
               emitIndent(Indent + 2);
               OS << "__builtin_unreachable();\n";
             }
           }
-          OS << Done << ":;\n";
+          // A body that only jumps out never ends the clause.
+          if (ReachesDone)
+            OS << Done << ":;\n";
         } else {
           for (const auto *CleanupBB : Clause.CleanupBody) {
             llvm::SaveAndRestore<const llvm::Instruction *> AtEnd(
@@ -12224,10 +12349,13 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       const auto &Chain = *Block.Scopes;
       for (const JumpSite &Site : Block.BodyJumps)
         AddJump(Place, Chain.size(), Site.To);
-      for (size_t Level = 0; Level < Chain.size(); ++Level)
-        if (const auto &Clause = BlockScopes->Clauses.at(Chain[Level]);
-            Clause.Dispatch)
+      for (size_t Level = 0; Level < Chain.size(); ++Level) {
+        const auto &Clause = BlockScopes->Clauses.at(Chain[Level]);
+        if (Clause.Dispatch)
           AddJump(Place, Level, Clause.Handler);
+        for (const llvm::BasicBlock *Exit : Clause.Exits)
+          AddJump(Place, Level, Exit);
+      }
     }
     // Shared[Place]: the tries the block there and the next one share.
     std::vector<size_t> Shared(Layout.size(), 0);
@@ -12327,8 +12455,14 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         const auto &Clause = BlockScopes->Clauses.at(Entry);
         const llvm::BasicBlock *Landing =
             Clause.Dispatch ? LandsAt(Clause.Handler) : nullptr;
+        auto ExitJump = [&](const llvm::BasicBlock *To) {
+          const llvm::BasicBlock *Lands = LandsAt(To);
+          return std::make_pair(blockLabel(Lands),
+                                LeavesFinally(Place, Level - 1, Lands));
+        };
         WriteClause(Entry, static_cast<int>(Level), Landing,
-                    Landing && LeavesFinally(Place, Level - 1, Landing));
+                    Landing && LeavesFinally(Place, Level - 1, Landing),
+                    ExitJump);
       }
     }
   } else if (WroteScalarRegions) {

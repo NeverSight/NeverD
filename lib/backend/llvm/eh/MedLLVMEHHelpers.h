@@ -23,6 +23,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
@@ -31,6 +32,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -283,6 +285,43 @@ inline bool canMaterializeExternalDataDeclaration(const llvm::Module &Module,
          Variable->getValueType() == Type &&
          Variable->isConstant() == IsConstant &&
          Variable->getAddressSpace() == 0 && !Variable->isThreadLocal();
+}
+
+/// Make volatile each access of \p Protected code that can raise or that a
+/// handler sees at a fault.  A callback that reads the frame sees every store
+/// made before the fault, and LLVM takes no plain load or store for one that
+/// can raise, as clang's -EHa makes the accesses of a __try volatile.  A
+/// register home, an alloca other than \p Frame, is left alone: no callback
+/// can name it.  So is a load of a global the image maps, which cannot fault.
+inline void
+makeProtectedAccessesVolatile(const std::set<llvm::BasicBlock *> &Protected,
+                              const llvm::AllocaInst *Frame) {
+  const auto IsHome = [&](const llvm::Value *Pointer) {
+    const llvm::Value *Base = Pointer->stripPointerCasts();
+    return Base != Frame && llvm::isa<llvm::AllocaInst>(Base);
+  };
+  for (llvm::BasicBlock *Block : Protected)
+    for (llvm::Instruction &Instruction : *Block) {
+      if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Instruction)) {
+        if (!IsHome(Load->getPointerOperand()) &&
+            !llvm::isa<llvm::GlobalVariable>(
+                Load->getPointerOperand()->stripPointerCasts()))
+          Load->setVolatile(true);
+      } else if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Instruction)) {
+        if (!IsHome(Store->getPointerOperand()))
+          Store->setVolatile(true);
+      } else if (auto *Exchange =
+                     llvm::dyn_cast<llvm::AtomicCmpXchgInst>(&Instruction)) {
+        Exchange->setVolatile(true);
+      } else if (auto *Update =
+                     llvm::dyn_cast<llvm::AtomicRMWInst>(&Instruction)) {
+        Update->setVolatile(true);
+      } else if (auto *Memory =
+                     llvm::dyn_cast<llvm::MemIntrinsic>(&Instruction)) {
+        Memory->setVolatile(
+            llvm::ConstantInt::getTrue(Instruction.getContext()));
+      }
+    }
 }
 
 } // namespace neverd::med_llvm_eh

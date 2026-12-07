@@ -23325,6 +23325,20 @@ exited bodies in inner-to-outer order, each under its enclosing scope. The
 exceptional copy lives in a cleanup pad. Clone work is bounded per function by
 the backend limits owner. Native registration admission still requires its
 independent frame and rewrite proofs.
+A body may leave by a jump out of the `__finally`, as a `goto` or a `return` in
+it compiles to: MSVC first takes back the function's stack
+(`mov esp, [ebp - k]`), and the CFG builder starts a block there, so the code
+from there on is the function's, at the level around the scope. Each copy of
+the body and its pad jump to that block, which takes no value from the edge;
+the pad already stands inside the scopes around its own, so its jump enters
+none of them and gets no begin marker. A local unwind that ends its block
+leaves the level it unwinds to at the code it returns to, which follows it;
+before, such an unwind ran no `__finally` at all. Any instruction of a `__try`
+can raise and a handler sees the frame as the fault left it, while the IR
+draws an edge into a handler only from the scope's markers, so the lowering
+makes the protected accesses volatile by the rule native SEH lowering uses
+(`med_llvm_eh::makeProtectedAccessesVolatile`); before, a flag the try set and
+cleared reached the `__finally` as cleared.
 
 `MedLLVMSourceSEHFilter.cpp` reuses the callback closure planner for source
 filters. A marked source helper takes the exception pointers and explicit
@@ -23350,6 +23364,16 @@ LLVMC can print a closed, branching cleanup CFG in each fragmented `__finally`.
 Each printed copy has private C labels and explicit PHI edge assignments. The
 normal-exit flag skips the exceptional copy on ordinary exits, so an explicit
 local unwind cannot simply become a C jump that relies on implicit cleanup.
+A funclet may also jump out to the function's own code, what its entry and its
+handlers reach by normal edges: the plan keeps each such block as an exit of
+the clause (`SEHBlockClause::Exits`) and requires it to stand under exactly the
+scopes around the `__finally`, since C forbids a jump into a `__try`. The
+clause prints a goto to the label the block lands at, the jump counting among
+the layout's jumps, and sets the normal-exit flag first where the goto leaves
+the try of another `__finally`, whose termination code a local unwind's own
+copy runs. A funclet that only jumps out names no scope it unwinds to, so the
+scope its range begins in holds it (`UnwindFromRange`), and its clause prints
+no end label nothing reaches.
 FS/GS stores that remain in unlowered functions retain the segment and complete
 address width through assembly; unsupported widths or atomic forms fail
 explicitly. The shared Windows CRT prototype owns `_longjmpex`'s two arguments

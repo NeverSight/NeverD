@@ -23388,6 +23388,16 @@ fall into the block printed next; `AHandlerJumpsToALaterBlock` requires a
 clause whose first block only jumps to a later block to print that jump; and
 `AFinallyRangeJumpsAfterItsStatement` requires a `__finally` range whose end
 goes on at a later block to jump after the statement, not out of its try.
+The same file prints nested `__finally` ranges whose inner funclet jumps out:
+`AFinallyJumpsOutUnderTheTryAroundIt` requires a goto to the outer try's block
+from inside the inner `__finally` with no normal-exit flag set, and
+`AFinallyJumpsOutPastTheEndOfTheTryAroundIt` a goto past the outer try's end
+with the flag set on the line before it; `AFinallyThatOnlyJumpsOutIsPlacedByItsRange`
+requires a funclet with no unwind edge to print inside the outer try, with no
+label for a clause end nothing reaches; and
+`AFinallyThatJumpsIntoATryPrintsNoGotoIntoIt` requires a funclet that jumps
+back into its own try to print no `__try` and no goto into one. `PrintedTries.h`
+also reads a label that ends its block (`name:;`).
 `SEHSharedTryLayoutTests.cpp` prints hand-written IR with fragmented SEH
 ranges as LLVM C and reads the text with `PrintedTries.h`, which tells which
 `__try` statements hold a line and whether any `goto` enters one:
@@ -23423,6 +23433,14 @@ frame to print whole, with `GetExceptionInformation()` and a `__finally`, and
 `CorpusUnloweredSelectionReadsItsAnalysisView` requires the `/O2 /GS` function
 at 0x405050, whose native lowering does not take, to be named by
 `unloweredNativeSEHSelections` and to print its tries in the analysis view.
+`CorpusAnalysisViewReturnsFromAFinally` prints the `/Od` function at 0x404840 in
+its analysis view, whose inner `__finally` returns while the flag its try sets
+and clears is still set: no not-lowered note and no goto into a try, the try's
+two stores of the flag and the clause's read of it, a goto out of the clause
+after the normal-exit flag, and three copies of the outer `__finally`'s test,
+the local unwind's among them. `CorpusAnalysisViewFinallyThatAlwaysReturns`
+prints 0x401490, whose inner funclet only jumps out, with that goto inside the
+outer try and no unreached clause-end label.
 `SessionCAPITest.RestrictedLLVMCPrintsANativeRegistrationFrame` and
 `SessionCAPITest.RestrictedLLVMCReadsAnUnloweredSelectionsAnalysisView` print
 the same two functions through a session restricted to each and

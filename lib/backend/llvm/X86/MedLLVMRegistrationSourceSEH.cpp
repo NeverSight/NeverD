@@ -419,6 +419,20 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       if (!After)
         return false;
       Plan.After = *After;
+    } else if (Plan.Special && Facts.LocalUnwinds.count(Plan.Special->Addr)) {
+      // A local unwind that ends its block leaves the level it unwinds to at
+      // the code it returns to, which follows it.
+      const llvm::ArrayRef<Stretch> Next =
+          stretchesIn(Facts, Boundary, Boundary + 1);
+      if (Next.size() != 1)
+        return false;
+      const std::vector<int32_t> NextLevels =
+          Next.front().Quiet ? std::vector<int32_t>{innermostCommonScope(
+                                   Next.front().Levels, Scopes)}
+                             : sourceLevels(Next.front().Levels);
+      if (NextLevels.size() != 1)
+        return false;
+      Plan.After = NextLevels.front();
     }
     if (Plan.Level >= static_cast<int32_t>(Scopes.size()) ||
         Plan.After >= static_cast<int32_t>(Scopes.size()))
@@ -489,14 +503,23 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
           Body.insert(Id);
       if (!Body.count(RootId))
         return false;
+      // A body may leave by a jump out of the `__finally`, as a `goto` or a
+      // `return` in it compiles to: it goes on in the function itself, at the
+      // level enclosing the scope, first taking back the function's stack.
+      std::set<int> Exits;
       for (const int Id : Body) {
         const MedBlock &Block = *ById.at(Id);
         const BlockPlan &Plan = *PlanOf(Id);
         if (Plan.Special || Plan.Level != R.Parent)
           return false;
         for (const int Succ : Block.Succs)
-          if (!Body.count(Succ))
-            return false;
+          if (!Body.count(Succ)) {
+            const BlockPlan *Exit = PlanOf(Succ);
+            if (!Exit || Exit->Owner || Exit->Level != R.Parent ||
+                Succ == RootId)
+              return false;
+            Exits.insert(Succ);
+          }
         for (const int Pred : Block.Preds)
           if (!Body.count(Pred) || Id == RootId)
             return false;
@@ -511,9 +534,15 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
           !keepsItsValues(R.Body))
         return false;
       const std::set<llvm::BasicBlock *> Within(R.Body.begin(), R.Body.end());
+      std::set<llvm::BasicBlock *> ExitBlocks;
+      for (const int Id : Exits)
+        ExitBlocks.insert(Mapped.at(Id));
       for (llvm::BasicBlock *Block : R.Body) {
+        // Each copy of the body and the pad jump to the same exit, which so
+        // takes no value from the edge.
         for (llvm::BasicBlock *Succ : llvm::successors(Block))
-          if (!Within.count(Succ))
+          if (!Within.count(Succ) && (!ExitBlocks.count(Succ) ||
+                                      llvm::isa<llvm::PHINode>(Succ->front())))
             return false;
         if (Block != R.BodyEntry)
           for (llvm::BasicBlock *Pred : llvm::predecessors(Block))
@@ -997,6 +1026,16 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   for (const auto &[Block, Level] : LevelOfBlock)
     for (const int32_t Index : scopesAt(Level, Scopes))
       Regions[static_cast<size_t>(Index)].Blocks.insert(Block);
+  // Any instruction of a `__try` can raise, not only its calls, and a handler
+  // sees the frame as the fault left it, while the IR draws an edge into one
+  // only from the scope's markers: its accesses become volatile, as
+  // emitNativeSEH makes those of a protected range.
+  {
+    std::set<llvm::BasicBlock *> Protected;
+    for (const Region &R : Regions)
+      Protected.insert(R.Blocks.begin(), R.Blocks.end());
+    med_llvm_eh::makeProtectedAccessesVolatile(Protected, FrameAlloca);
+  }
   llvm::Function *TryBegin = llvm::Intrinsic::getOrInsertDeclaration(
       Mod, llvm::Intrinsic::seh_try_begin);
   llvm::Function *TryEnd = llvm::Intrinsic::getOrInsertDeclaration(
@@ -1009,6 +1048,23 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   llvm::DenseMap<const llvm::BasicBlock *, size_t> LayoutIndex;
   for (const llvm::BasicBlock &BB : Parent)
     LayoutIndex.try_emplace(&BB, LayoutIndex.size());
+  // A `__finally` body runs inside the scopes around its own: a jump out of
+  // it to code of those scopes goes on inside them, entering none.
+  std::map<const llvm::BasicBlock *, size_t> FuncletOf;
+  for (const Region &R : Regions)
+    if (R.Scope->IsFinally)
+      for (const llvm::BasicBlock *Block : R.Body)
+        FuncletOf.emplace(Block, R.Index);
+  auto FuncletWithin = [&](const llvm::BasicBlock *Block, size_t K) {
+    const auto It = FuncletOf.find(Block);
+    if (It == FuncletOf.end())
+      return false;
+    for (int P = Regions[It->second].Parent; P >= 0;
+         P = Regions[static_cast<size_t>(P)].Parent)
+      if (static_cast<size_t>(P) == K)
+        return true;
+    return false;
+  };
   for (const size_t K : Order) {
     Region &R = Regions[K];
     if (R.Blocks.empty())
@@ -1040,7 +1096,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
           if (Term->getSuccessor(I) != Target || !IsNormalSuccessor(Term, I))
             continue;
           HasNormalPred = true;
-          if (!R.Blocks.count(Pred))
+          if (!R.Blocks.count(Pred) && !FuncletWithin(Pred, K))
             Entries.push_back({Term, Target, I});
         }
       }

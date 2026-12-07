@@ -1219,33 +1219,7 @@ bool MedLLVMEmitter::emitNativeSEH(
     std::set<llvm::BasicBlock *> Protected;
     for (const Region &R : Regions)
       Protected.insert(R.Blocks.begin(), R.Blocks.end());
-    auto *True = llvm::ConstantInt::getTrue(*Ctx);
-    const auto IsHome = [&](const llvm::Value *Pointer) {
-      const llvm::Value *Base = Pointer->stripPointerCasts();
-      return Base != FrameAlloca && llvm::isa<llvm::AllocaInst>(Base);
-    };
-    for (llvm::BasicBlock *Block : Protected)
-      for (llvm::Instruction &Instruction : *Block) {
-        if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Instruction)) {
-          if (!IsHome(Load->getPointerOperand()) &&
-              !llvm::isa<llvm::GlobalVariable>(
-                  Load->getPointerOperand()->stripPointerCasts()))
-            Load->setVolatile(true);
-        } else if (auto *Store =
-                       llvm::dyn_cast<llvm::StoreInst>(&Instruction)) {
-          if (!IsHome(Store->getPointerOperand()))
-            Store->setVolatile(true);
-        } else if (auto *Exchange =
-                       llvm::dyn_cast<llvm::AtomicCmpXchgInst>(&Instruction)) {
-          Exchange->setVolatile(true);
-        } else if (auto *Update =
-                       llvm::dyn_cast<llvm::AtomicRMWInst>(&Instruction)) {
-          Update->setVolatile(true);
-        } else if (auto *Memory =
-                       llvm::dyn_cast<llvm::MemIntrinsic>(&Instruction)) {
-          Memory->setVolatile(True);
-        }
-      }
+    med_llvm_eh::makeProtectedAccessesVolatile(Protected, FrameAlloca);
   }
 
   if (AsyncFlagState == med_llvm_eh::I32ModuleFlagState::Absent)
