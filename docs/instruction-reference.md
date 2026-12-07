@@ -109,9 +109,11 @@ explained in the reply's `notes`.
 
 The EVM and Solana SBF references are complete: every opcode the engine defines
 has an entry (`python3 scripts/isa_help.py check --complete` compares the table
-with the engine's own opcode definitions). The other families document the
+with the engine's own opcode definitions). x86-64, ARM, RISC-V and AArch64
+outside SVE and SME answer every name the engine's Capstone prints, apart from
+the few listed under [Limits](#limits). MIPS and PowerPC document the
 instructions that code actually uses, chosen by how often they occur in real
-code, with every alias of a documented form; an instruction without an entry is
+code, with every alias of a documented form. An instruction without an entry is
 answered as `no_entry`, never guessed.
 
 `python3 scripts/isa_help.py stats` prints what each table holds. An alias is
@@ -124,7 +126,7 @@ the ones a machine ran (see [The data](#the-data)):
 | AArch64 | 667 | 118 | 530 | 516 |
 | ARM (A32/T32) | 472 | 55 | 370 | 355 |
 | MIPS | 221 | 0 | 214 | 193 |
-| RISC-V | 330 | 0 | 347 | 206 |
+| RISC-V | 462 | 876 | 347 | 206 |
 | PowerPC | 579 | 113 | 655 | 297 |
 | EVM | 89 | 1 | 40 | 40 |
 | Solana SBF | 80 | 0 | 83 | 83 |
@@ -190,7 +192,7 @@ which the x86-64 row includes.
 | AArch64 | 1,527 | 1,117 | 410 |
 | ARM (A32/T32) | 6,317 | 6,315 | 2 |
 | MIPS | 1,164 | 282 | 882 |
-| RISC-V | 1,508 | 500 | 1,008 |
+| RISC-V | 1,508 | 1,508 | 0 |
 | PowerPC | 1,633 | 839 | 794 |
 
 The two ARM names are Capstone's own spellings for an undefined encoding
@@ -276,9 +278,11 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
   `vmcall`, `tlbi`, `mret`, ...), the AArch64 memory-tagging instructions
   (`addg`, `subg`; Unicorn has no MTE), the 32-bit-only decimal-adjust
   instructions of x86 (`aaa`, `daa`, ...), SHA-NI and GFNI on x86 (neither
-  Unicorn nor the Rosetta 2 oracle runs them), and the EVM opcodes that need a
-  chain state. The rest are not written yet: AArch64 SM3, SM4, I8MM and most of
-  SVE, and a few x87 and string-I/O instructions on x86.
+  Unicorn nor the Rosetta 2 oracle runs them), the RISC-V vector, vector crypto,
+  hypervisor and CORE-V extensions (the emulator behind the examples does not
+  run them), and the EVM opcodes that need a chain state. The rest are not
+  written yet: AArch64 SM3, SM4, I8MM and most of SVE, and a few x87 and
+  string-I/O instructions on x86.
   `python3 scripts/isa_help.py stats` shows the entry counts, and
   `neverd isa --arch=<name> <mnemonic>` shows whether an entry has an example.
 - Families other than EVM and SBF do not document every instruction. The engine
@@ -309,10 +313,18 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     `maddf.s`, `mod`), the TLB and exception-return instructions (`tlbp`,
     `tlbr`, `tlbwi`, `eret`, `wait`, `ei`, `di`) and the EVA, virtualization and
     multithreading instructions. microMIPS was not swept.
-  - RISC-V (1,008 names): the vector extension (`vsetvli`, `vadd.vv`, `vle8.v`,
-    ...) and its crypto and bit-manipulation parts, the CORE-V `cv.*`
-    extensions, the hypervisor extension (`hlv.w`, `hsv.w`, `hinval.gvma`),
-    `cbo.clean`, `sinval.vma`, `wrs.nto` and `pause`.
+  - RISC-V (0 names): every name this Capstone build prints has an entry,
+    including the vector extension (`vsetvli`, `vadd.vv`, `vle8.v`, ...) with
+    its crypto and bit-manipulation parts, the hypervisor extension (`hlv.w`,
+    `hsv.w`, `hinval.gvma`), `cbo.clean`, `sinval.vma`, `wrs.nto`, `pause` and
+    the CORE-V `cv.*` extensions. What the engine's decoder does not print is
+    outside the figures and has no entry: the CORE-V hardware-loop
+    instructions (`cv.setup`, `cv.starti`, ...) and `cv.elw`, and every
+    instruction that needs a mode flag the engine does not set (T-Head,
+    SiFive and Ventana vendor extensions, Zcmp, Zcmt, `Zfinx`, RV32E).
+    None of the vector, crypto, hypervisor, cache-block and CORE-V entries has
+    an example (no emulator here runs them), and they were written without the
+    specification manuals; see defect 9 in the maintenance notes.
   - PowerPC (794 names): most of AltiVec/VMX and VSX beyond the common loads,
     stores and arithmetic (the `v*` and `xs*`/`xv*`/`xx*` families), the
     decimal floating-point and BCD instructions (`dadd`,

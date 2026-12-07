@@ -23,7 +23,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   | AArch64 | 667 | 118 | 530 | 516 |
   | ARM (A32/T32) | 472 | 55 | 370 | 355 |
   | MIPS | 221 | 0 | 214 | 193 |
-  | RISC-V | 330 | 0 | 347 | 206 |
+  | RISC-V | 462 | 876 | 347 | 206 |
   | PowerPC | 579 | 113 | 655 | 297 |
   | EVM | 89 | 1 | 40 | 40 |
   | Solana SBF | 80 | 0 | 83 | 83 |
@@ -90,8 +90,8 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
 8. **The inspector's layout was not reviewed on screen in all 11 languages.** Tests
    cover the text it shows and an offscreen start-up covers launch. Arabic is
    right to left, and the German and Russian texts are long.
-9. **The late x86 entries were written without the Intel and AMD manuals.** The
-   batches for AMX, VIA PadLock, SHA-512, AVX-512 beyond the basics (lane,
+9. **The late x86 and the RISC-V extension entries were written without the
+   manuals.** The x86 batches for AMX, VIA PadLock, SHA-512, AVX-512 beyond the basics (lane,
    permute, compress, convert, rounding and range helpers, bit counting,
    funnel shifts, IFMA, VNNI, 4VNNIW, 4FMAPS, scatters, prefetches, `vpcmp*`),
    AVX512ER, 3DNow!, FMA4 and XOP were authored offline: the decoder confirms
@@ -103,6 +103,20 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    `vpermil2ps` and the rounding of `vfrcz*`. Read them against the manuals
    before relying on them.
 
+   The RISC-V batches that closed the vocabulary (132 entries, 876 aliases) were
+   authored the same way, offline, from the author's knowledge of the vector,
+   vector crypto, hypervisor, cache-block, `Svinval`, `Zawrs` and CORE-V
+   specifications: the decoder confirms every name and operand shape, and none
+   of those 132 entries has an example. Where the author was unsure the text
+   claims less: the element-group arrangement of `vsha2*` and `vsm3*`, the
+   operand roles of `vaeskf2` and `vsm4k`, the shift modulus of `vwsll`, the
+   rounding detail of the fixed-point `vssra*` and `vnclip*` families, and for
+   CORE-V the exact behaviour of `cv.bitrev`, `cv.clb`, `cv.macsn` and its
+   rounding variants, `cv.shuffle2`, `cv.cplxmul` and the `div2`, `div4`, `div8`
+   forms. A composite entry stands for every spelling in its alias list (for
+   example `cv.add.h` answers `cv.sub.sci.b`), so a slip in one text reaches
+   all of them.
+
 ## How the vocabulary was swept
 
 The vocabulary table in the guide comes from decoding every instruction word
@@ -111,6 +125,11 @@ with the engine's own Capstone (`third_party/capstone`, built with
 up with the engine (`neverd_instruction_help_json`, through `ctypes`). Keep
 these in mind when it is repeated:
 
+- The RISC-V sweeps use the mode flags of `lib/decode/Decoder.cpp` (`FD`, `C`,
+  `A`, `ZBA`, `ZBB`, `ZBS`, `ZBKB`), so the 1,508 names are what the engine can
+  print. This Capstone prints the vector, vector crypto, hypervisor and CORE-V
+  names with those flags; the T-Head, SiFive, Ventana, Zcmp, Zcmt, Zfinx and
+  RV32E decoders need flags the engine does not set, and are not counted.
 - Spaces: AArch64, A32 (`CS_MODE_ARM | CS_MODE_V8`), PowerPC 32 and 64-bit
   (big-endian), RV32 and RV64 (`FD`, `C`, `A`, `ZBA`, `ZBB`, `ZBS`, `ZBKB`) and
   MIPS32r2, MIPS64r2, MIPS32r6, MIPS64r6 (big-endian) take all 2^32 words, split
@@ -164,8 +183,8 @@ Ordered by what protects the data first, then what widens it.
    recipe for the corpora, disassembled with the engine's Capstone and not the
    Python package (defect 6). Then the guide's tables can say how to refresh
    them, and a test can hold the AArch64 non-SVE vocabulary at zero missing.
-4. **Add examples to the entries that lack one: 924 of 3,463** (x86 497,
-   AArch64 157, ARM 159, EVM 51, PowerPC 26, RISC-V 19, MIPS 14, SBF 1). Most of
+4. **Add examples to the entries that lack one: 1,056 of 3,595** (x86 497,
+   ARM 159, AArch64 157, RISC-V 151, EVM 51, PowerPC 26, MIPS 14, SBF 1). Most of
    the entries added by the audit have none. Take the ones a runner here can
    already run first. The itemised counts below were taken before the audit
    and are stale for x86, AArch64 and ARM; the x86 entries added since (AVX-512,
@@ -185,20 +204,26 @@ Ordered by what protects the data first, then what widens it.
      without a `report`. Others need none and are worth a look first (`push0`,
      `sgt`, `msize`, `pc`, `jump`, `jumpi`, `jumpdest`, `dupn`, `swapn`,
      `exchange`, `stop`, `log`).
-   - RISC-V 19: scalar crypto 9, system 6, `slli64`, `srai64`, `srli64`, `nop`.
+   - RISC-V 151: the vector extension 87 and CORE-V 36 (no emulator here runs
+     either; hand-work them against the specifications and keep the rule that
+     `after` is recorded, never typed), scalar crypto 9, system and
+     hypervisor 15 (`hlv.b`, `hsv.b`, `sfence.vma`, `sinval.vma`, `wfi`, `mret`,
+     `sret`, `dret`, `cbo.clean`, `cbo.zero`, ...), `slli64`, `srai64`,
+     `srli64`, `nop`.
    - ARM 16 (coprocessor, `rfe*`, `srs*`, `cps`), MIPS 14 (COP2, `dadd`,
      `daddi`, `dsub`, `prefx`, `synci`), PowerPC 1 (`ptesync`), SBF 1 (`callx`).
 5. **Write the missing entries.** The guide's "Limits" lists what answers
    `no_entry`, with the counts of the vocabulary table: x86-64 2 names
    (`fstpnce` and `rmpchkd`, left out on purpose), AArch64 410
    (SVE, SVE2, SME, SME2), MIPS 882 (MSA, DSP, release 6, TLB and system, EVA),
-   RISC-V 1,008 (the vector extension and its crypto and bit-manipulation parts,
-   CORE-V `cv.*`, hypervisor, cache-block operations), PowerPC 794 (AltiVec and
-   VSX beyond the basics, decimal floating-point and BCD, transactional memory,
-   system instructions) and, outside the figures, ARM MVE. Take them in order of
+   PowerPC 794 (AltiVec and VSX beyond the basics, decimal floating-point and
+   BCD, transactional memory, system instructions) and, outside the figures,
+   ARM MVE. RISC-V is closed: all 1,508 names have an entry. Take them in order of
    how often real code uses them. A family with regular operand suffixes
-   (RISC-V vector `vadd.vv` and `vadd.vx`, MIPS `add.s`) needs a candidate rule
-   in `InstructionHelp.cpp` first, so that one entry answers all spellings.
+   (MIPS `add.s`, PowerPC `xvadddp`) can either get a candidate rule in
+   `InstructionHelp.cpp` so that one entry answers all spellings, or a
+   composite entry with an alias row for every printed spelling, which is how
+   the RISC-V vector and CORE-V names were closed without an engine change.
 6. **Machine-check the hand-worked examples.** Find a runner for the PowerPC
    vector and 64-bit instructions and the RISC-V bit-manipulation and crypto
    extensions: a newer emulator, or NeverD's own CPU emulation backends
