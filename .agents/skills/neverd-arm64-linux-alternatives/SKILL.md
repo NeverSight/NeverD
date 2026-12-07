@@ -129,7 +129,18 @@ registers. The Android common 5.10 ordinal table is a fallback for that
 release. Exercise a newer layout with the same ordinal referring to a
 different handler. Keep the existing raw-call contract for an unproved
 selector. Check declarations and callers of `cpu_idle_poll` for no
-parameters, and check separately whether each build still returns a value.
+parameters. Select `do_idle` alone and compare the call's return contract
+against the poll body. Follow x0 after the final trace and IRQ operations.
+Clang and GCC can erase the unused source return, leaving x0 from a
+void helper. Exercise a second build whose poll explicitly writes w0
+and a caller that consumes that value. Check both C routes on the
+original Image and on newer linked and raw Images.
+After binding a void poll, check that the surrounding tick and scheduler
+calls use their zero-argument declarations. Pack the helper name prefixes
+into multi-character kallsyms tokens in the flat Image fixture to exercise
+the compressed-name filter.
+[Linux 6.12 idle loop](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/idle.c) ·
+[Linux idle trace declaration](https://github.com/torvalds/linux/blob/v6.12/include/trace/events/power.h)
 [Arm SMCCC](https://developer.arm.com/documentation/den0028/latest) ·
 [Linux 6.12 nVHE dispatch](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/kvm/hyp/nvhe/hyp-main.c)
 

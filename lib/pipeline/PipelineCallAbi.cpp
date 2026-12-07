@@ -2243,6 +2243,28 @@ void recoverOmittedCallee(
   Into.EntryIsVariadic = valueAt(IsVariadic, Body.Entry);
 }
 
+void visitOmittedCallSignatureBodies(
+    const BinaryImage &Img, const PipelineResult &Result,
+    llvm::ArrayRef<va_t> Entries,
+    llvm::function_ref<void(const LowFunc &)> Visit) {
+  if (Img.IsRelocatable)
+    return;
+  if (OmittedCalleeMemo *Memo = Result.CalleeSignatureMemo.get())
+    Memo->adopt(Img, Result);
+  CalleeReader Reader(Img, Result);
+  if (!Reader.init())
+    return;
+  for (va_t Entry : Entries) {
+    if (!Reader.reads(Entry))
+      continue;
+    std::optional<LowFunc> Storage;
+    const LowFunc &Body = Reader.lift(Entry, Storage);
+    if (Body.hasCompleteLiftCoverage() &&
+        Body.UnsafeIndirectBranchAddresses.empty() && !Body.AnalysisOnly)
+      Visit(Body);
+  }
+}
+
 AnalysisCacheWarmup warmOmittedCallees(const BinaryImage &Img,
                                        const PipelineResult &Summaries,
                                        llvm::ArrayRef<va_t> Functions) {

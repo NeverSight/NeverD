@@ -22299,9 +22299,15 @@ the named handler in the image's host-call table determines the input count.
 Linked pointers and AArch64 relative relocations identify the same handlers
 in boot Images. Android common 5.10 uses a version-scoped fallback for Images
 without table symbols. Both C routes pin the proven input prefix and keep the
-first four result registers available. The zero-argument declaration for
-`cpu_idle_poll` supplies only the parameter contract. Its body determines
-whether the compiled function still returns a value.
+first four result registers available. The zero-argument contract for
+`cpu_idle_poll` leaves result recovery to the body. A caller-only selection
+uses the bounded call-signature reader and shared return-path proof before
+building register SSA. An ordinary exit that supplies no result can
+establish a void call when the other exits only leave scratch state from
+untyped calls. On AArch64 a void source call blocks recovery of a preceding
+result-register definition when the call can overwrite that register.
+Actual writes reaching the exit across preserving calls retain their value
+contract.
 
 Linux static jump records give a relative patch site, a branch target and a
 tagged key. The CFG follows both the recorded branch and the NOP fallthrough.

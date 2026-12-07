@@ -27,6 +27,7 @@
 #include "neverd/support/SharedValue.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <map>
 #include <memory>
@@ -45,12 +46,18 @@ struct AnalysisCacheWarmup;
 struct OmittedCalleeBodies;
 struct PipelineResult;
 struct CallArgumentConvention;
+struct LowFunc;
 struct Symbol;
 
 /// Register summaries do not necessarily bound the stack arguments. Read
 /// callee signatures for either source of call arguments, identically in
 /// selected-function recovery and cache warmup.
 bool needsCallSignatureRecovery(const CallArgumentConvention *Convention);
+/// Visit complete bounded lifts of omitted callees before source conversion.
+void visitOmittedCallSignatureBodies(
+    const BinaryImage &Img, const PipelineResult &Result,
+    llvm::ArrayRef<va_t> Entries,
+    llvm::function_ref<void(const LowFunc &)> Visit);
 /// Scalar call contracts from the image-wide inventory, including functions
 /// with no calls in the selection. A run without that inventory uses its own.
 const std::map<va_t, FixedIntegerCallArguments> &
