@@ -3335,6 +3335,9 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               ReleaseRegion.begin(), ReleaseRegion.end());
           emitIndent(Indent);
           OS << "if (" << Shown << ") {\n";
+          llvm::SaveAndRestore<
+              const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
+              InRelease(BracedRegion, &ReleaseSet);
           for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
             if (!ReleaseSet.count(&RegionBB) ||
                 InlinedFallthroughBlocks.count(&RegionBB) ||
@@ -3549,9 +3552,14 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
             if (PhiStep && SkipSet.count(PhiStep))
               InlinedFallthroughBlocks.insert(PhiStep);
           }
-          for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
-            if (SkipSet.count(&RegionBB))
-              writeBasicBlock(RegionBB, Indent + 1);
+          {
+            llvm::SaveAndRestore<
+                const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
+                InSkip(BracedRegion, &SkipSet);
+            for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
+              if (SkipSet.count(&RegionBB))
+                writeBasicBlock(RegionBB, Indent + 1);
+            }
           }
           emitIndent(Indent);
           OS << "}\n";
@@ -3598,9 +3606,14 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         }
         emitIndent(Indent);
         OS << "} else {\n";
-        for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
-          if (JoinSet.count(&RegionBB))
-            writeBasicBlock(RegionBB, Indent + 1);
+        {
+          llvm::SaveAndRestore<
+              const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
+              InJoin(BracedRegion, &JoinSet);
+          for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
+            if (JoinSet.count(&RegionBB))
+              writeBasicBlock(RegionBB, Indent + 1);
+          }
         }
         emitIndent(Indent);
         OS << "}\n";

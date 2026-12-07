@@ -9729,6 +9729,10 @@ never returns, or of the exception values, which no call returns
 reaches, so a call that can unwind to one goes on as a branch does: by a goto
 unless its normal destination prints next, with the copies of each edge it
 passes, a destination that only jumps included.
+A conditional that alone enters a run of blocks prints them inside its braces,
+in function order, so inside them the block that prints next is the next of
+theirs; only after the last, where the braces close, is it the next in the
+function (`joinPrintsNext`, `BracedRegion`).
 
 DWARF subprogram extents are collected, sorted and swept once before publication
 instead of comparing every pair during ingestion. Duplicate entries, overlaps

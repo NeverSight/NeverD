@@ -1195,6 +1195,9 @@ public:
   std::set<const llvm::AllocaInst *> JoinCallArgAllocas;
   std::map<const llvm::AllocaInst *, std::set<const llvm::BasicBlock *>>
       JoinArmBlocks;
+  /// The blocks a conditional prints inside its braces while it prints
+  /// them; no other block prints next to one of them.
+  const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *BracedRegion = nullptr;
   /// Assign-and-branch arms already printed inside a conditional.
   std::set<const llvm::BasicBlock *> FoldedJoinArms;
   /// Single-predecessor else bodies printed at the branch so their later

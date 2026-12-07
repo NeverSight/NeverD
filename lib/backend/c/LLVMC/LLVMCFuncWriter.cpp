@@ -5875,24 +5875,40 @@ bool LLVMCWriter::joinPrintsNext(const llvm::BasicBlock *From,
       !EHMovedContinuationBlocks.count(From))
     return false;
   const llvm::Function *Fn = From->getParent();
-  // Earlier blocks cannot print next; start at the queried position so late
-  // guards do not repeatedly traverse the function's complete prefix.
-  for (auto It = std::next(From->getIterator()), End = Fn->end(); It != End;
-       ++It) {
-    const llvm::BasicBlock &BB = *It;
-    if (FoldedJoinArms.count(&BB) || InlinedFallthroughBlocks.count(&BB) ||
-        ConditionChainBodies.count(&BB))
-      continue;
-    if (&BB != &Fn->getEntryBlock() && llvm::pred_empty(&BB))
-      continue;
-    if (isPrintPassthrough(&BB))
-      continue;
-    if (llvm::isa<llvm::CatchSwitchInst>(BB.getTerminator()) ||
-        isCatchPadBlock(BB) || hasCleanupPad(BB))
-      continue;
-    return &BB == Printed;
-  }
-  return false;
+  // The first block after From that prints, of those Within admits.
+  auto NextPrinted = [&](auto Within) -> const llvm::BasicBlock * {
+    // Earlier blocks cannot print next; start at the queried position so
+    // late guards do not repeatedly traverse the function's complete prefix.
+    for (auto It = std::next(From->getIterator()), End = Fn->end(); It != End;
+         ++It) {
+      const llvm::BasicBlock &BB = *It;
+      if (!Within(&BB))
+        continue;
+      if (FoldedJoinArms.count(&BB) || InlinedFallthroughBlocks.count(&BB) ||
+          ConditionChainBodies.count(&BB))
+        continue;
+      if (&BB != &Fn->getEntryBlock() && llvm::pred_empty(&BB))
+        continue;
+      if (isPrintPassthrough(&BB))
+        continue;
+      if (llvm::isa<llvm::CatchSwitchInst>(BB.getTerminator()) ||
+          isCatchPadBlock(BB) || hasCleanupPad(BB))
+        continue;
+      return &BB;
+    }
+    return nullptr;
+  };
+  // Inside a conditional's braces only that region's blocks print, in
+  // function order, so the next of them follows a block of the region. After
+  // the last, the braces close, and what follows them follows in the
+  // function's order.
+  if (BracedRegion && BracedRegion->contains(From))
+    if (const llvm::BasicBlock *Next =
+            NextPrinted([&](const llvm::BasicBlock *BB) {
+              return BracedRegion->contains(BB);
+            }))
+      return Next == Printed;
+  return NextPrinted([](const llvm::BasicBlock *) { return true; }) == Printed;
 }
 
 const llvm::BasicBlock *

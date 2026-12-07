@@ -5639,6 +5639,119 @@ int main(void) {
   compileAndRun(Source, "-O0");
 }
 
+// A conditional prints the blocks it alone enters inside its braces, in
+// function order. A block outside them that follows one of those blocks in
+// the function does not follow it in C: here the test of the count goes on
+// at `bb_15` when the count is one, laid out right after it but outside the
+// braces. Before, the test fell into the next block inside them, `bb_21`.
+TEST(LLVMCValues, ABracedBlockJumpsToABlockOutsideItsBraces) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare i32 @__neverd_source_unknown_i32() "neverd.source.unknown-value"
+define i64 @settle(i64 %count, ptr %out, i1 %bad0, i1 %direct, i1 %bad2, i1 %skip, i1 %later, i1 %unnamed, i1 %quiet, i1 %short) {
+entry:
+  br i1 %bad0, label %bad, label %bb_1
+bb_1:
+  br i1 %direct, label %bb_3, label %bb_2
+bb_2:
+  br i1 %bad2, label %bad, label %bb_3
+bb_3:
+  br i1 %skip, label %bb_23, label %bb_4
+bb_4:
+  br i1 %later, label %bb_12, label %bb_5
+bb_5:
+  br i1 %unnamed, label %bb_25, label %bb_5.to.bb_6
+bb_5.to.bb_6:
+  br label %bb_6
+bb_12.to.bb_6:
+  br label %bb_6
+bb_6:
+  br i1 %quiet, label %bb_22, label %bb_7
+bb_7:
+  br i1 %short, label %bb_20, label %bb_8
+bb_8:
+  br label %bb_9
+bb_22.to.bb_9:
+  br label %bb_9
+bb_9:
+  br i1 %quiet, label %bb_11, label %bb_10
+bb_10:
+  br label %bb_11
+bb_11:
+  ret i64 1
+bb_12:
+  br i1 %unnamed, label %bb_12.to.bb_6, label %bb_13
+bb_13:
+  br i1 %quiet, label %bb_13.to.bb_16, label %bb_14
+bb_14:
+  %notone = icmp ne i64 %count, 1
+  br i1 %notone, label %bb_14.to.bb_24, label %bb_14.to.bb_15
+bb_14.to.bb_15:
+  %unknown = call i32 @__neverd_source_unknown_i32()
+  br label %bb_15
+bb_25.to.bb_15:
+  br label %bb_15
+bb_15:
+  br label %bb_16
+bb_13.to.bb_16:
+  br label %bb_16
+bad.to.bb_16:
+  br label %bb_16
+bb_23.to.bb_16:
+  br label %bb_16
+bb_16:
+  br label %bb_17
+bb_17:
+  ret i64 0
+bad:
+  br i1 %quiet, label %bad.to.bb_16, label %bb_19
+bb_19:
+  br label %bb_17
+bb_20:
+  br label %bb_21
+bb_22.to.bb_21:
+  br label %bb_21
+bb_21:
+  store i64 7, ptr %out, align 8
+  br label %bb_9
+bb_22:
+  br i1 %short, label %bb_22.to.bb_21, label %bb_22.to.bb_9
+bb_23:
+  br i1 %quiet, label %bb_23.to.bb_16, label %bb_23.to.bb_24
+bb_14.to.bb_24:
+  br label %bb_24
+bb_23.to.bb_24:
+  br label %bb_24
+bb_24:
+  br label %bb_17
+bb_25:
+  br i1 %short, label %bb_25.to.bb_15, label %bb_26
+bb_26:
+  br label %bb_17
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  neverd::CEmitterOptions Options;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  Source += R"(
+int main(void) {
+  uint64_t out = 0;
+  if (settle(1, &out, 0, 1, 0, 0, 1, 0, 0, 0) != 0 || out != 0)
+    return 1;
+  if (settle(2, &out, 0, 1, 0, 0, 1, 0, 0, 0) != 0 || out != 0)
+    return 2;
+  return settle(1, &out, 0, 1, 0, 0, 0, 0, 0, 1) == 1 && out == 7 ? 0 : 3;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level);
+}
+
 TEST(LLVMCValues, ReloadedFieldGuardSurvivesAnInterveningCall) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;

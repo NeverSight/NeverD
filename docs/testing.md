@@ -23821,6 +23821,10 @@ to a pointer parameter and adds to a pointer it read;
 settled as returning nothing alone, or reads zero for its result, and
 `AJoinCopyOfANothingReturningCallReadsZero` requires a copy into a join that
 carries missing state, after such a call printed alone, to read zero.
+`ABracedBlockJumpsToABlockOutsideItsBraces` runs a function whose test,
+printed inside a conditional's braces, goes on at a block laid out right after
+it but outside those braces: compiled at O0 and O2, each path must return its
+own value and leave the output alone or store to it as the IR does.
 `LLVMCIntrinsicSemantics.RepMovsForwardBackwardDynamicAndOverlap` runs
 `rep movs` copies of each width and direction, overlapping ones too, and
 `RepMovsRejectsUnprovedContracts` refuses other shapes.
