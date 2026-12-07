@@ -987,9 +987,22 @@ def check_idle_poll_loop(neverd, folder, start, base, *, elf=False):
                           [(helper, "ttick_nohz_idle_exit", (BTI, ISB, RET))],
                           combined=(poll,))
 
+    # The void helper counts calls in memory and overwrites x0 with sp.
+    # Every trip then computes w0 from w19. Zero trips return the word
+    # loaded at entry.
+    rewritten = (BTI, push_x19_lr, 0xD5384102, 0xB9401040, 0xB9400853,
+                 0x34000013 | (5 << 5), branch(poll + 24, helper) | 1 << 31,
+                 0x11000E60, sub_w19_one, 0x54000001 | ((-3 & 0x7FFFF) << 5),
+                 0xD50343FF, pop_x19_lr, RET)
+    clobber = (BTI, 0xD5384101, 0xB9402022, 0x11000442, 0xB9002022,
+               0x910003E0, RET)
+    check_idle_poll_bodies(neverd, folder, start, base, elf, [(poll, rewritten, True)],
+                          [(helper, "tpreempt_schedule_notrace", clobber)],
+                          combined=(poll,), required_void_call="preempt_schedule_notrace")
+
 
 def check_idle_poll_bodies(neverd, folder, start, base, elf, bodies, helpers, *,
-                           combined=(), computed=()):
+                           combined=(), computed=(), required_void_call=None):
     path = folder / ("idle.vmlinux" if elf else "idle.Image")
     symbols = [(offset, name, 4 * len(ops)) for offset, name, ops in helpers]
     for i, (poll, ops, _) in enumerate(bodies):
@@ -1039,6 +1052,12 @@ def check_idle_poll_bodies(neverd, folder, start, base, elf, bodies, helpers, *,
             assert re.search(declaration, body), body
             assert "__builtin_trap" not in caller + body, caller + body
             assert re.search(call, caller), caller
+            if returns_value:
+                assert re.search(r"\breturn\s+[^;\s]", body), body
+            if required_void_call:
+                callee = re.escape(required_void_call)
+                assert re.search(rf"\bvoid\s+{callee}\((?:void)?\);", body), body
+                assert re.search(rf"(?m)^\s+{callee}\(\);", body), body
             if poll in computed:
                 assert re.search(r"\+\s+(?:0x)?3[UuLl]*\b", body), body
             if not route and poll in combined:
