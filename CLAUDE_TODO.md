@@ -789,6 +789,29 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
+- **LLVM route: one unresolvable slot refuses every function that builds
+  its mirror.** A code- or data-pointer slot whose target the emitter cannot
+  materialize sets the fatal flag in `buildCodePtrSegmentGlobal`, and each
+  body whose emission builds that mirror is refused (with an empty reason:
+  the message goes to `WithColor::error`, not the captured diagnostics).
+  The two stripped mingw C++ probes (`cxx_eh_probe-gcc-x86_64-w64-mingw32`
+  o0/o2) lose about 300 functions each to one slot: `.data`'s
+  `p = __DTOR_LIST__ + 1` aimed at GNU ld's -1-headed list at the end of
+  `.text`. With a symbol table `recordSymbolTableDataInCode` makes it data;
+  stripped, it stays a code pointer by design (`MinGWDataAmongCodeIsData`
+  asserts the declined case). Options for the maintainer: recognize the
+  list by structure (an all-ones word before the target, which no x86
+  instruction starts, and a zero-terminated run), or refuse only the bodies
+  that read the slot.
+- **LLVM route: serial emission for slots aimed outside lifted bodies.**
+  `requiresSerialLLVMEmission` keeps a unit serial for any code-pointer slot
+  aimed at a non-entry address, also one no lifted body covers (Go's
+  text/etext, PE pointers to unlifted CRT code). Asking for serial emission
+  only for targets inside a body's code ranges sharded 224 corpus images:
+  1,737 fewer traps and 11% less CPU, but 135 functions gained traps and the
+  two mingw probes 3 refusals each (sharded emission sees fewer callee
+  facts; each shard rebuilds a failing mirror). Kept out until those are
+  fixed (the change itself is about twenty lines of PipelinePatchLift.cpp).
 - **LLVM route: a selected callee that optimization makes direct.** bash's
   `sub_CDE90` calls `builtin_error` or `internal_error` through a selected
   pointer with two or three arguments. After optimization threads the call
