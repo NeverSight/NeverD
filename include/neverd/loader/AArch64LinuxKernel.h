@@ -113,6 +113,7 @@ enum class AArch64LinuxRoutineABI {
   KVMTimerWriteSysreg,
   KVMCPUReinit,
   CPUIdlePoll,
+  TraceCPUIdle,
   SmcccSVECheck,
   SpectreBHBHasFirmwareMitigation,
   NoReturnVoidFunction

@@ -150,6 +150,12 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
 void settleReturnContracts(const BinaryImage &Img, PipelineResult &Result,
                            const DebugContext *Dbg = nullptr);
 
+/// Source signature probe of one complete body. Require an exit that supplies
+/// no result and reject exits that define a value. An untyped call's residue
+/// on another exit cannot by itself establish a result contract.
+bool provesNoValueReturn(const BinaryImage &Img, PipelineResult &Probe,
+                         const DebugContext *Dbg);
+
 /// Mark each function returning an integer pair whose returns that leave the
 /// high half as the function was entered give the low half one constant,
 /// whose address reaches only direct calls the run converted, and whose calls

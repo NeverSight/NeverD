@@ -16,6 +16,7 @@
 #include "PipelineLowIRDetail.h"
 #include "PipelineMedAudit.h"
 #include "PipelineRegisterCalls.h"
+#include "PipelineReturnModelingDetail.h"
 #include "PipelineSEHRuntimeMemory.h"
 #include "PipelineSourceStackAccesses.h"
 #include "PipelineTrimStorage.h"
@@ -48,7 +49,9 @@
 #include "neverd/support/Diagnostic.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
@@ -332,6 +335,9 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
                                      "sleep_stack_data"))}};
   } else if (ABI == AArch64LinuxRoutineABI::BootModeInit) {
     Hint.ReturnType = U32;
+  } else if (ABI == AArch64LinuxRoutineABI::TraceCPUIdle) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"state", U32}, {"cpu_id", U32}};
   } else if (ABI == AArch64LinuxRoutineABI::IntFunction ||
              ABI == AArch64LinuxRoutineABI::UnsignedFunction) {
     Hint.ReturnType = ABI == AArch64LinuxRoutineABI::IntFunction
@@ -1637,6 +1643,53 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     Local.setFormattedCalls(&Result.FormattedCalls);
     Local.setStackProbeSlots(&StackProbeSlots);
   };
+  // The same poll routine may return a value in one kernel build and have
+  // none in another. A caller-only selection must read the omitted body
+  // before its register SSA treats the call as a definition of x0.
+  llvm::SmallDenseSet<va_t, 4> PollsToRead;
+  for (const auto &Poll : KernelEntryArguments)
+    if (!SourceCalleeFunctions.contains(Poll.first))
+      PollsToRead.insert(Poll.first);
+  llvm::SmallVector<va_t, 1> OmittedPolls;
+  for (const LowFunc &Caller : Result.LowFuncs) {
+    if (PollsToRead.empty())
+      break;
+    for (const LowBlock &Block : Caller.Blocks)
+      for (const LowOp &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
+            PollsToRead.erase(Op.Inputs[0].Offset))
+          OmittedPolls.push_back(Op.Inputs[0].Offset);
+  }
+  if (!OmittedPolls.empty()) {
+    LowToMedConverter Callee;
+    Configure(Callee);
+    llvm::SmallVector<va_t, 1> VoidPolls;
+    visitOmittedCallSignatureBodies(
+        Img, Result, OmittedPolls, [&](const LowFunc &Body) {
+          try {
+            PipelineResult Probe;
+            Probe.CallArgumentSources = Result.CallArgumentSources;
+            MedFunc &Func = Probe.MedFuncs.emplace_back(
+                Callee.convert(Body, Img.Arch, Img.abiFormat(),
+                               &KernelEntryArguments.at(Body.Entry)));
+            if (Func.SkippedSSA || Func.DoesNotReturn)
+              return;
+            prepareMedStackAccesses(Func, Body, Img, MedStackProjection::Source,
+                                    nullptr, false);
+            inferMedTypes(Func, Img.Arch);
+            if (provesNoValueReturn(Img, Probe, Dbg))
+              VoidPolls.push_back(Body.Entry);
+          } catch (const LowToMedConversionError &) {
+            // A refused body does not supply a return contract.
+          }
+        });
+    if (!VoidPolls.empty()) {
+      const auto Hint =
+          linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
+      for (va_t Entry : VoidPolls)
+        SourceCalleeHints.emplace(Entry, *Hint);
+    }
+  }
   // A projected LowIR body must remain alive until the source stack checks.
   // Each conversion owns its slot; no worker reads another worker's MedIR.
   std::vector<pipeline_detail::MIPS16CallSites> ProjectedMIPSSites(

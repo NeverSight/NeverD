@@ -83,7 +83,7 @@ def branch(site, target):
 
 def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=False,
                version="5.10.0", contexts=False, recovery=False,
-               modern_kallsyms=False, extra_symbols=()):
+               modern_kallsyms=False, extra_symbols=(), symbol_prefixes=()):
     """Write a flat Image with base-relative kallsyms and linked alt_instr records."""
     table_offset = (RECOVERY_TABLE_OFFSET if recovery else
                     CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
@@ -329,22 +329,28 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     data.extend(struct.pack("<Q", len(symbols)))
     names = len(data)
     markers = []
+    prefix_tokens = {i: prefix.encode() for i, prefix in enumerate(symbol_prefixes, 0xF0)}
     for i, (_, name) in enumerate(symbols):
         if i % 256 == 0:
             markers.append(len(data) - names)
-        length = len(name)
+        encoded = name.encode()
+        for token, prefix in prefix_tokens.items():
+            if encoded.startswith(prefix):
+                encoded = bytes([token]) + encoded[len(prefix):]
+                break
+        length = len(encoded)
         if modern_kallsyms and length >= 128:
             data.extend(bytes([(length & 127) | 128, length >> 7]))
         else:
             data.append(length)
-        data.extend(name.encode())
+        data.extend(encoded)
     align()
     data.extend(struct.pack(f"<{len(markers)}I", *markers))
     align()
     offsets, dictionary = [], bytearray()
     for i in range(256):
         offsets.append(len(dictionary))
-        dictionary.extend(bytes([i]) if i else b"")
+        dictionary.extend(prefix_tokens.get(i, bytes([i]) if i else b""))
         dictionary.append(0)
     data.extend(dictionary)
     align()
@@ -726,21 +732,23 @@ def check_embedded_address_and_call(neverd, folder, start, base):
         assert "__builtin_trap" not in void, void
 
 
-def check_smccc(neverd, folder, start, base, *, elf=False, rela=False):
+def check_smccc(neverd, folder, start, base, *, idle_result, elf=False, rela=False):
     path = folder / ("smccc.vmlinux" if elf else "smccc.Image")
     features, private, unknown = (start + n for n in (0xC0, 0xF0, 0x110))
-    idle, idle_caller, flush, unlisted = (start + n for n in (0x130, 0x150, 0x178, 0x188))
+    idle, idle_caller, flush, unlisted = (start + n for n in (0x128, 0x150, 0x178, 0x188))
     table, relocations = start + 0x1E0, start + 0x210
     idle_name = "cpu_idle_poll" if elf else "cpu_idle_poll.isra.0"
     hinted, hint = start + 0x1A0, start + 0x1C8
     guarded = start + 0x2D8
     offline, offline_caller = start + 0x308, start + 0x260
+    idle_trace, enable_irqs = start + 0x274, start + 0x1D4
+    other_trace, tick_exit = start + 0x310, start + 0x208
     symbols = [
         (features, "Tfeatures", 40),
         (private, "Tprivate_hvc", 20),
         (unknown, "Tunknown_hvc", 20),
-        (idle, "t" + idle_name, 8),
-        (idle_caller, "Tidle_caller", 24),
+        (idle, "t" + idle_name, 32 if idle_result or elf else 40),
+        (idle_caller, "Tidle_caller", 32),
         (flush, "t__kvm_nvhe_handle___kvm_flush_vm_context", 4),
         (unlisted, "t__kvm_nvhe_handle___unlisted", 4),
         (hinted, "Thinted_service", 40),
@@ -748,6 +756,10 @@ def check_smccc(neverd, folder, start, base, *, elf=False, rela=False):
         (guarded, "Tshrink_wrapped_save", 40),
         (offline, "Tarch_cpu_idle_dead", 8),
         (offline_caller, "Tcall_cpu_idle_dead", 20),
+        (idle_trace, "ttrace_cpu_idle", 12),
+        (enable_irqs, "tarch_local_irq_enable", 12),
+        (other_trace, "tother_trace", 12),
+        (tick_exit, "ttick_nohz_idle_exit", 8),
         (table, "d__kvm_nvhe_host_hcall", 24),
         (table + 24, "d" + "padding" * 22, 8),  # Two-byte compressed length.
     ]
@@ -755,7 +767,8 @@ def check_smccc(neverd, folder, start, base, *, elf=False, rela=False):
         symbols.extend(((relocations, "r__pi_rela_start", 72),
                         (relocations + 72, "r__pi_rela_end", 0)))
     data = make_image(start, contexts=True, version="6.12.0", modern_kallsyms=True,
-                      extra_symbols=[(address, typed) for address, typed, _ in symbols])
+                      extra_symbols=[(address, typed) for address, typed, _ in symbols],
+                      symbol_prefixes=("ttrace_cpu", "tarch_local_irq", "ttick_nohz_idle"))
 
     def words(offset, *instructions):
         struct.pack_into("<" + "I" * len(instructions), data, offset, *instructions)
@@ -770,9 +783,27 @@ def check_smccc(neverd, folder, start, base, *, elf=False, rela=False):
     # supplied. Slot 2 points outside the catalog and keeps the raw shape.
     words(private, BTI, 0x52800020, 0x72B8C000, 0xD4000002, RET)
     words(unknown, BTI, 0x52800040, 0x72B8C000, 0xD4000002, RET)
-    words(idle, 0x52800020, RET)  # The integer return survives this build.
+    # One build returns an explicit w0 after the trace. In the other, both
+    # paths leave scratch x0, but only one calls an untyped trace helper.
+    words(idle_trace, BTI, 0x910003E0, RET)  # mov x0, sp
+    words(enable_irqs, BTI, 0xD50343FF, RET)  # msr daifclr, #3
+    words(other_trace, BTI, 0x910003E0, RET)
+    words(tick_exit, BTI, RET)
+    if idle_result:
+        poll_end = (0x52800020,)
+    elif elf:
+        # A straight-line epilogue cannot reuse the trace's argument as a result.
+        poll_end = (branch(idle + 20, enable_irqs) | 1 << 31,)
+    else:
+        poll_end = (cbz_w1(idle + 20, idle + 28),
+                    branch(idle + 24, other_trace) | 1 << 31,
+                    branch(idle + 28, enable_irqs) | 1 << 31)
+    words(idle, BTI, PUSH_LR, 0x12800000, 0xD5384101,  # mrs x1, sp_el0
+          branch(idle + 16, idle_trace) | 1 << 31, *poll_end, POP_LR, RET)
     words(idle_caller, BTI, PUSH_LR, 0x52800920,
-          branch(idle_caller + 12, idle) | 1 << 31, POP_LR, RET)
+          branch(idle_caller + 12, idle) | 1 << 31,
+          branch(idle_caller + 16, tick_exit) | 1 << 31,
+          add_w0(2) if idle_result else 0x528002E0, POP_LR, RET)
     words(flush, RET)
     words(unlisted, RET)
     # Both routes reach SMC with the same service ID. The detour can attach
@@ -831,12 +862,22 @@ def check_smccc(neverd, folder, start, base, *, elf=False, rela=False):
         assert with_hint.count('"+r"') == 2 and with_hint.count('"=r"') == 2, with_hint
         raw = source(unknown)
         assert raw.count('"+r"') == 4 and ' __asm__("x7")' in raw, raw
-        signature = r"cpu_idle_poll(?:[._]isra[._]0)?\((?:void)?\)"
-        poll = source(idle)
-        assert re.search(r"\b(?:u?int\d+_t|int)\s+" + signature, poll), poll
-        assert re.search(r"\breturn\s+(?:0x)?1[UuLl]*\s*;", poll), poll
+        poll_name = r"cpu_idle_poll(?:[._]isra[._]0)?"
+        signature = poll_name + r"\((?:void)?\)"
+        result_type = r"(?:u?int\d+_t|int)" if idle_result else "void"
         caller = source(idle_caller)
-        assert re.search(signature.replace("(?:void)?", "") + ";", caller), caller
+        assert re.search(r"\b" + result_type + r"\s+" + signature, caller), caller
+        assert "tick_nohz_idle_exit();" in caller, caller
+        call = poll_name + r"\(\)"
+        assert "__builtin_trap" not in caller, caller
+        if idle_result:
+            assert re.search(r"(?:=|\breturn)\s+[^;\n]*" + call, caller), caller
+        else:
+            assert re.search(r"(?m)^\s+" + call + r";", caller), caller
+        poll = source(idle)
+        assert re.search(r"\b" + result_type + r"\s+" + signature, poll), poll
+        if idle_result:
+            assert re.search(r"\breturn\s+(?:0x)?1[UuLl]*\s*;", poll), poll
         saved = source(guarded)
         assert "__stack_chk_fail();" in saved, saved
         assert "__builtin_trap" not in saved, saved
@@ -854,11 +895,13 @@ def main():
             check(args.neverd, Path(directory), start, base)
             check_context_registers(args.neverd, Path(directory), start, base)
             check_embedded_address_and_call(args.neverd, Path(directory), start, base)
-            check_smccc(args.neverd, Path(directory), start, base, rela=bool(base))
+            check_smccc(args.neverd, Path(directory), start, base,
+                        idle_result=bool(base), rela=bool(base))
         with tempfile.TemporaryDirectory() as directory:
             check(args.neverd, Path(directory), start, base + 0x10000, elf=True)
             check_context_registers(args.neverd, Path(directory), start, base + 0x10000, elf=True)
-            check_smccc(args.neverd, Path(directory), start, base + 0x10000, elf=True)
+            check_smccc(args.neverd, Path(directory), start, base + 0x10000,
+                        idle_result=bool(base), elf=True)
 
 
 if __name__ == "__main__":

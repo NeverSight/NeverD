@@ -72,6 +72,7 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("create_hyp_mappings", ABI::KVMHypMappings)
       .Case("cpu_hyp_reinit", ABI::KVMCPUReinit)
       .Case("cpu_idle_poll", ABI::CPUIdlePoll)
+      .Case("trace_cpu_idle", ABI::TraceCPUIdle)
       // include/linux/cpu.h declares the terminal CPU hotplug hook.
       .Case("arch_cpu_idle_dead", ABI::NoReturnVoidFunction)
       .Case("kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg)
@@ -131,6 +132,10 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
               "mte_suspend_enter", "rcu_idle_enter", "rcu_idle_exit",
               "kvm_arm_init_debug", "kvm_vgic_init_cpu_hardware",
               "preempt_schedule_notrace"},
+             ABI::VoidFunction)
+      .Cases({"arch_local_irq_enable", "tick_nohz_idle_stop_tick",
+              "tick_nohz_idle_exit", "flush_smp_call_function_from_idle",
+              "schedule_idle"},
              ABI::VoidFunction)
       .Cases({"cpu_pm_enter", "cpu_pm_exit", "smccc_soc_init"},
              ABI::IntFunction)
@@ -319,7 +324,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'a':
           if (!matches("arm64_notify_") && !matches("abort_guest_exit_") &&
-              !matches("arch_cpu_idle_dead"))
+              !matches("arch_cpu_idle_dead") &&
+              !matches("arch_local_irq_enable"))
             continue;
           break;
         case 'b':
@@ -327,7 +333,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'f':
-          if (!matches("fpsimd_") && !matches("finish_ret_to_"))
+          if (!matches("fpsimd_") && !matches("finish_ret_to_") &&
+              !matches("flush_smp_call_function_from_idle"))
             continue;
           break;
         case 'r':
@@ -387,7 +394,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 't':
-          if (!matches("tramp_exit_") && !matches("task_work_run"))
+          if (!matches("tramp_exit_") && !matches("task_work_run") &&
+              !matches("tick_nohz_idle_") && !matches("trace_cpu_idle"))
             continue;
           break;
         case 'w':

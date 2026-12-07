@@ -73,6 +73,7 @@
 #include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedByteDemand.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedGoResults.h"
 #include "neverd/ir/med/MedIR.h"
@@ -99,6 +100,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <cassert>
 #include <map>
 #include <optional>
 #include <set>
@@ -144,6 +146,8 @@ enum class ReturnedValue : uint8_t {
   /// What a call to a function this pass settles returns: nothing defined
   /// where that function returns no value, else some other value.
   CalleeResult,
+  /// What an undeclared call with no analyzed body leaves in the register.
+  UnknownCall,
   /// Any other value.
   Other,
 };
@@ -186,6 +190,7 @@ struct FunctionFacts {
   struct ReturnSite {
     const MedBlock *Block;
     std::optional<MedVar> Value;
+    bool ClobberedByVoidCall = false;
   };
   std::vector<ReturnSite> Returns;
   bool SelectsReturnValue = false;
@@ -220,6 +225,12 @@ bool writesReturnRegister(const MedOp &Op, const MedVar &Value,
            Op.Inputs[0] == Value);
 }
 
+bool isReturningVoidSourceCall(const MedOp &Op) {
+  return (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+         !Op.DoesNotReturn && Op.SourceCallHint &&
+         Op.SourceCallHint->Signature.ReturnType->Kind == NdTypeKind::Void;
+}
+
 /// What the return register holds at the RETURN \p Index of \p Block: the
 /// RETURN's operand where that is the register, and any x86 RETURN's operand,
 /// which copy propagation may have left reading the register's source (a
@@ -227,16 +238,17 @@ bool writesReturnRegister(const MedOp &Op, const MedVar &Value,
 /// RDI); else the last full write to it on the way there.  None for the
 /// value the function entered with.  On ARM and AArch64 the operand is the
 /// return address.
-std::optional<MedVar> returnRegisterAt(const MedFunc &Func,
-                                       const MedBlock &Block, size_t Index,
-                                       const TargetRegInfo &TRI, Arch Target) {
+FunctionFacts::ReturnSite returnRegisterAt(const MedFunc &Func,
+                                           const MedBlock &Block, size_t Index,
+                                           const TargetRegInfo &TRI,
+                                           Arch Target, BinaryFormat Format) {
   const MedOp &Return = Block.Ops[Index];
   if (Return.NumInputs >= 1) {
     const MedVar &Operand = Return.Inputs[0];
     if (Operand.Kind == MedVar::Reg && Operand.RegOff == TRI.IntReturnReg)
-      return Operand;
+      return {&Block, Operand};
     if (Target == Arch::X86 || Target == Arch::X64)
-      return Operand;
+      return {&Block, Operand};
   }
   auto Writes = [&](const MedVar &Value) {
     return Value.Kind == MedVar::Reg && Value.RegOff == TRI.IntReturnReg &&
@@ -253,11 +265,17 @@ std::optional<MedVar> returnRegisterAt(const MedFunc &Func,
       const MedOp &Op = Current->Ops[I];
       if (Op.Output.Size == TRI.FullRegWidth &&
           writesReturnRegister(Op, Op.Output, TRI))
-        return Op.Output;
+        return {&Block, Op.Output};
+      // Source binding removes the result output of a void call. The call
+      // can still overwrite x0, so a preceding argument is no return value.
+      if (Target == Arch::AArch64 && isReturningVoidSourceCall(Op) &&
+          callClobbersRegister(Op, TRI.IntReturnReg, TRI.FullRegWidth, TRI,
+                               Format))
+        return {&Block, std::nullopt, true};
     }
     for (const PhiNode &Phi : Current->Phis)
       if (Writes(Phi.Output))
-        return Phi.Output;
+        return {&Block, Phi.Output};
     // Without a PHI, every path in carries one value: the one before the
     // only predecessor's end, or the entry value.
     if (Current->Preds.size() != 1)
@@ -266,7 +284,7 @@ std::optional<MedVar> returnRegisterAt(const MedFunc &Func,
     Current = Predecessor == ById.end() ? nullptr : Predecessor->second;
     End = Current ? Current->Ops.size() : 0;
   }
-  return std::nullopt;
+  return {&Block, std::nullopt};
 }
 
 /// The constant addresses \p Call reaches its callee by: a direct call's
@@ -337,22 +355,21 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
       if (Op.Opcode == NdOp::RETURN) {
         if (isRegistrationDisplayRuntimeReturn(Func, Op.Addr))
           continue;
-        const auto Returned = returnRegisterAt(
+        const auto Site = returnRegisterAt(
             Func, Block, static_cast<size_t>(&Op - Block.Ops.data()), TRI,
-            Target);
-        Facts.Returns.push_back({&Block, Returned});
+            Target, Img.abiFormat());
+        Facts.Returns.push_back(Site);
         // classify sees through the views MedByteDemand::handBack follows.
-        if (Returned)
-          Demand.handBack(*Returned, Func.DefinedReturnBytes);
+        if (Site.Value)
+          Demand.handBack(*Site.Value, Func.DefinedReturnBytes);
         continue;
       }
       Demand.define(Op);
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
         if (Op.Output.Size && !Op.Output.isConst())
           Calls.push_back(&Op);
-        if (Target == Arch::AArch64 && Op.CallSiteId && !Op.DoesNotReturn &&
-            Op.SourceCallHint &&
-            Op.SourceCallHint->Signature.ReturnType->Kind == NdTypeKind::Void)
+        if (Target == Arch::AArch64 && Op.CallSiteId &&
+            isReturningVoidSourceCall(Op))
           VoidSites.insert(Op.CallSiteId);
       }
     }
@@ -1246,6 +1263,27 @@ public:
     }
   }
 
+  bool provesNoValueReturn() const {
+    const State &S = States.front();
+    if (S.Declared)
+      return *S.Declared;
+    if (S.Func->ReturnType && S.Func->ReturnType->Kind == NdTypeKind::Void)
+      return true;
+    const auto &Paths = S.Facts.Paths;
+    return !S.Facts.SelectsReturnValue &&
+           llvm::any_of(Paths,
+                        [](const ReturnPath &Path) {
+                          return Path.Kind == ReturnedValue::Unwritten ||
+                                 Path.Kind == ReturnedValue::Nothing;
+                        }) &&
+           llvm::all_of(Paths, [](const ReturnPath &Path) {
+             return Path.Kind == ReturnedValue::Unwritten ||
+                    Path.Kind == ReturnedValue::Nothing ||
+                    Path.Kind == ReturnedValue::Undefined ||
+                    Path.Kind == ReturnedValue::UnknownCall;
+           });
+  }
+
   /// A function that hands a callee's result back returns a value only if
   /// the callee does, and the callee's result is read only if that function
   /// returns one: each answer rests on the other.  Three rules keep them
@@ -1366,6 +1404,10 @@ private:
     FunctionFacts &F = S.Facts;
     if (S.Settles) {
       for (const auto &Site : F.Returns) {
+        if (Site.ClobberedByVoidCall) {
+          F.Paths.push_back(ReturnedValue::Nothing);
+          continue;
+        }
         const auto &Returned = Site.Value;
         if (!Returned) {
           F.Paths.push_back(!entersReturnRegister(*S.Func)
@@ -1652,7 +1694,7 @@ private:
           It->second.Addend == 0)
         return Known(namedNoValue(It->second.Name).value_or(false));
     }
-    return Known(false);
+    return ReturnPath(ReturnedValue::UnknownCall);
   }
 
   /// The numbers the i386 PC-rooted proof gives the values of the function
@@ -2052,6 +2094,7 @@ private:
       case ReturnedValue::Deliberate:
         ++Deliberate;
         break;
+      case ReturnedValue::UnknownCall:
       case ReturnedValue::Other:
         break;
       }
@@ -2077,6 +2120,12 @@ private:
 void settleReturnContracts(const BinaryImage &Img, PipelineResult &Result,
                            const DebugContext *Dbg) {
   ReturnContracts(Img, Result, Dbg).settle();
+}
+
+bool provesNoValueReturn(const BinaryImage &Img, PipelineResult &Probe,
+                         const DebugContext *Dbg) {
+  assert(Probe.MedFuncs.size() == 1);
+  return ReturnContracts(Img, Probe, Dbg).provesNoValueReturn();
 }
 
 } // namespace neverd
