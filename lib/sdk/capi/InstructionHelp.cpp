@@ -401,6 +401,12 @@ Candidates arm64Candidates(llvm::StringRef Base) {
   return Out;
 }
 
+/// The A32/T32 instructions that cannot be conditional. A name that ends like
+/// one of their condition-suffixed spellings is read another way: `sbcs` is
+/// `sbc` with the S suffix, never `sb` with the `cs` condition.
+constexpr llvm::StringLiteral NeverConditional[] = {"sb",  "ssbb", "pssbb",
+                                                    "dmb", "dsb",  "isb"};
+
 Candidates armCandidates(llvm::StringRef Base) {
   Candidates Out;
   add(Out, Base);
@@ -419,6 +425,8 @@ Candidates armCandidates(llvm::StringRef Base) {
     if (Stem.size() <= Condition.size() || !Stem.ends_with(Condition))
       continue;
     const llvm::StringRef Rest = Stem.drop_back(Condition.size());
+    if (llvm::is_contained(NeverConditional, Rest))
+      continue;
     const Notes Conditional = with(Written, conditionNote(Condition));
     add(Out, Rest, Conditional);
     if (Rest.size() > 1 && Rest.ends_with('s'))

@@ -97,7 +97,7 @@
       "operation": "rD ← rA + rB; XER[CA] ← carry out",
       "forms": ["addc rD, rA, rB"],
       "flags": {
-        "writes": ["XER[CA]"]
+        "writes": ["XER[CA]", "CR0", "XER[OV]", "XER[SO]"]
       },
       "tips": [
         {
@@ -187,7 +187,7 @@
       "operation": "rD ← rA + rB + XER[CA]; XER[CA] ← carry out",
       "forms": ["adde rD, rA, rB"],
       "flags": {
-        "writes": ["XER[CA]"],
+        "writes": ["XER[CA]", "CR0", "XER[OV]", "XER[SO]"],
         "reads": ["XER[CA]"]
       },
       "tips": [
@@ -510,7 +510,7 @@
       "operation": "rD ← rA + XER[CA] − 1; XER[CA] ← carry out",
       "forms": ["addme rD, rA"],
       "flags": {
-        "writes": ["XER[CA]"],
+        "writes": ["XER[CA]", "CR0", "XER[OV]", "XER[SO]"],
         "reads": ["XER[CA]"]
       },
       "tips": [
@@ -582,7 +582,7 @@
       "operation": "rD ← rA + XER[CA]; XER[CA] ← carry out",
       "forms": ["addze rD, rA"],
       "flags": {
-        "writes": ["XER[CA]"],
+        "writes": ["XER[CA]", "CR0", "XER[OV]", "XER[SO]"],
         "reads": ["XER[CA]"]
       },
       "tips": [
@@ -14925,6 +14925,9 @@
       },
       "operation": "rA ← rS",
       "forms": ["mr rA, rS"],
+      "flags": {
+        "writes": ["CR0"]
+      },
       "tips": [
         {
           "en": "A trailing dot (add.) also records the result in condition register CR0, and an o (addo) also records signed overflow in XER; both can be used together (addo.).",
@@ -15671,6 +15674,9 @@
       },
       "operation": "rD ← high64(rA × rB) (signed)",
       "forms": ["mulhd rD, rA, rB"],
+      "flags": {
+        "writes": ["CR0"]
+      },
       "tips": [
         {
           "en": "It exists only on 64-bit PowerPC, where the general-purpose registers are 64 bits wide.",
@@ -15724,6 +15730,9 @@
       },
       "operation": "rD ← high64(rA × rB) (unsigned)",
       "forms": ["mulhdu rD, rA, rB"],
+      "flags": {
+        "writes": ["CR0"]
+      },
       "tips": [
         {
           "en": "It exists only on 64-bit PowerPC, where the general-purpose registers are 64 bits wide.",
@@ -15777,6 +15786,9 @@
       },
       "operation": "rD ← high32(low32(rA) × low32(rB)) (signed)",
       "forms": ["mulhw rD, rA, rB"],
+      "flags": {
+        "writes": ["CR0"]
+      },
       "tips": [
         {
           "en": "The w forms work on the low 32 bits of the registers, and only the low 32 bits of the result are meaningful.",
@@ -15832,6 +15844,9 @@
       },
       "operation": "rD ← high32(low32(rA) × low32(rB)) (unsigned)",
       "forms": ["mulhwu rD, rA, rB"],
+      "flags": {
+        "writes": ["CR0"]
+      },
       "tips": [
         {
           "en": "The w forms work on the low 32 bits of the registers, and only the low 32 bits of the result are meaningful.",
@@ -21481,7 +21496,7 @@
       "operation": "rD ← rA − rB; XER[CA] ← carry out",
       "forms": ["subc rD, rA, rB"],
       "flags": {
-        "writes": ["XER[CA]"]
+        "writes": ["XER[CA]", "CR0", "XER[OV]", "XER[SO]"]
       },
       "tips": [
         {
@@ -21661,7 +21676,7 @@
       "operation": "rD ← rB − rA; XER[CA] ← carry out",
       "forms": ["subfc rD, rA, rB"],
       "flags": {
-        "writes": ["XER[CA]"]
+        "writes": ["XER[CA]", "CR0", "XER[OV]", "XER[SO]"]
       },
       "tips": [
         {
@@ -21751,7 +21766,7 @@
       "operation": "rD ← ¬rA + rB + XER[CA]; XER[CA] ← carry out",
       "forms": ["subfe rD, rA, rB"],
       "flags": {
-        "writes": ["XER[CA]"],
+        "writes": ["XER[CA]", "CR0", "XER[OV]", "XER[SO]"],
         "reads": ["XER[CA]"]
       },
       "tips": [
@@ -21932,7 +21947,7 @@
       "operation": "rD ← ¬rA + XER[CA] − 1; XER[CA] ← carry out",
       "forms": ["subfme rD, rA"],
       "flags": {
-        "writes": ["XER[CA]"],
+        "writes": ["XER[CA]", "CR0", "XER[OV]", "XER[SO]"],
         "reads": ["XER[CA]"]
       },
       "tips": [
@@ -22004,7 +22019,7 @@
       "operation": "rD ← ¬rA + XER[CA]; XER[CA] ← carry out",
       "forms": ["subfze rD, rA"],
       "flags": {
-        "writes": ["XER[CA]"],
+        "writes": ["XER[CA]", "CR0", "XER[OV]", "XER[SO]"],
         "reads": ["XER[CA]"]
       },
       "tips": [

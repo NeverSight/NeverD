@@ -120,7 +120,7 @@ the ones a machine ran (see [The data](#the-data)):
 
 | Family | Entries | Aliases | Examples | Run |
 |--------|--------:|--------:|---------:|----:|
-| x86, x86-64 | 841 | 126 | 546 | 531 |
+| x86, x86-64 | 928 | 209 | 546 | 531 |
 | AArch64 | 657 | 108 | 530 | 516 |
 | ARM (A32/T32) | 328 | 42 | 369 | 354 |
 | MIPS | 221 | 0 | 214 | 193 |
@@ -252,8 +252,8 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     `vpternlogd` and the gathers have entries; the permutes, compress and
     expand, `vpopcnt`, `vpconflict`, `vscalef`/`vgetexp`-style arithmetic,
     down-converting moves, scatters and the BF16, VNNI, IFMA and VBMI
-    extensions do not), AMX, SGX, MPX, and the AMD and legacy sets 3DNow!, XOP,
-    TBM and SSE4a.
+    extensions do not), AMX, and the AMD and legacy sets 3DNow! (except
+    `femms`), XOP, FMA4 and VIA PadLock.
   - AArch64: of the 1,527 instruction names Capstone prints (found by decoding
     the whole 32-bit encoding space), 430 have no entry. All of them belong to
     SVE, SVE2, SME, SME2 or the Armv9 extensions built on them (FP8, BF16

@@ -278,6 +278,12 @@ TEST_F(InstructionHelp, ReadsTheSpellingsOfEveryFamily) {
         // The condition and the flag-setting letter of an ARM mnemonic.
         Spelling{"arm", "addeq", "arm", "add", 1},
         Spelling{"thumb", "adds", "arm", "add", 1},
+        // sbcs is sbc with the S suffix, not sb (which cannot be conditional)
+        // with the cs condition.
+        Spelling{"arm", "sbcs", "arm", "sbc", 1},
+        Spelling{"thumb", "sbcs.w", "arm", "sbc", 2},
+        Spelling{"arm", "sbcseq", "arm", "sbc", 2},
+        Spelling{"arm", "sb", "arm", "sb", 0},
         Spelling{"ppc", "lwz", "ppc", "lwz", 0},
         Spelling{"powerpc64", "stwcx.", "ppc", "stwcx.", 0}}) {
     SCOPED_TRACE(std::string(S.Architecture) + " " + S.Written);
