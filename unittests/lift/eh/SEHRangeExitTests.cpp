@@ -1,0 +1,235 @@
+//===- SEHRangeExitTests.cpp - Ways out of one closed SEH range ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// LLVM C prints one closed `llvm.seh.try.begin`/`llvm.seh.try.end` range as
+/// a `__try` statement in block order. Control leaves that statement for the
+/// block printed after it, both from the try's end and from its clause, but
+/// either may go on at another block. The try's end then jumps where its
+/// marker's normal edge goes: from inside an `__except` try, and after a
+/// `__finally` statement, which only its end reaches, since a jump out of
+/// that try runs the termination code. A clause's first block that only
+/// jumps prints nothing of its own, so the clause prints its jump: the
+/// edge's copies, and a goto unless it goes on at the block printed next.
+///
+//===----------------------------------------------------------------------===//
+
+#include "PrintedTries.h"
+#include "gtest/gtest.h"
+
+#include "neverd/Common.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+
+#include "llvm/ADT/StringRef.h"
+#include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
+#include "llvm/IR/Verifier.h"
+#include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/raw_ostream.h"
+
+#include <string>
+
+namespace {
+
+using namespace neverd;
+using printed_tries::jumpIntoATry;
+
+constexpr const char *Prelude = R"ir(
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+declare void @work(i32)
+declare void @ended(i8, ptr)
+declare void @llvm.seh.try.begin()
+declare void @llvm.seh.try.end()
+declare i32 @__C_specific_handler(...)
+)ir";
+
+/// The definition of \p Name in the LLVM C of \p Body.
+std::string printedFunction(const char *Body, llvm::StringRef Name) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(std::string(Prelude) + Body,
+                                          Diagnostic, Context);
+  if (!Module) {
+    ADD_FAILURE() << Diagnostic.getMessage().str() << " at line "
+                  << Diagnostic.getLineNo();
+    return {};
+  }
+  std::string Verification;
+  llvm::raw_string_ostream VerificationOS(Verification);
+  if (llvm::verifyModule(*Module, &VerificationOS)) {
+    ADD_FAILURE() << Verification;
+    return {};
+  }
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.TheArch = Arch::X64;
+  Options.PreserveLLVMFunctionTypes = true;
+  EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  OS.flush();
+  const size_t Start = Source.find((Name + "(").str());
+  if (Start == std::string::npos) {
+    ADD_FAILURE() << Source;
+    return {};
+  }
+  const size_t End = Source.find("\n}\n", Start);
+  return Source.substr(Start, End == std::string::npos ? End : End + 3 - Start);
+}
+
+/// The text from \p Opening to the brace that closes the block it opens.
+llvm::StringRef braced(llvm::StringRef Text, llvm::StringRef Opening) {
+  const size_t At = Text.find(Opening);
+  if (At == llvm::StringRef::npos)
+    return {};
+  int Depth = 0;
+  for (size_t I = At; I < Text.size(); ++I) {
+    if (Text[I] == '{')
+      ++Depth;
+    else if (Text[I] == '}' && --Depth == 0)
+      return Text.slice(At, I + 1);
+  }
+  return {};
+}
+
+// The handler goes on at the block printed after the statement, the try's
+// end at another one. Before, the try's end ran into the handler's block,
+// and the clause printed nothing, losing the handler's copy.
+TEST(SEHRangeExit, EachWayOutKeepsItsCopiesAndItsJump) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @split(i32 %a) personality ptr @__C_specific_handler {
+entry:
+  %raise = icmp eq i32 %a, 7
+  br i1 %raise, label %begin, label %other
+begin:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %dispatch
+body:
+  invoke void @work(i32 1) to label %end unwind label %dispatch
+end:
+  invoke void @llvm.seh.try.end() to label %out unwind label %dispatch
+other:
+  br label %join
+join:
+  %value = phi i32 [ 37, %other ], [ 41, %handler ]
+  call void @work(i32 %value)
+  %next = add i32 %value, 1
+  br label %out
+out:
+  %result = phi i32 [ %next, %join ], [ 99, %end ]
+  ret i32 %result
+handler:
+  br label %join
+dispatch:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "split");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Try = braced(Function, "__try {");
+  ASSERT_FALSE(Try.empty()) << Function;
+  // The try's end stores its own value, 99, and jumps to the return.
+  EXPECT_TRUE(Try.contains(" = 99;") || Try.contains(" = 0x63;")) << Function;
+  EXPECT_NE(Try.find("goto L_out;"), llvm::StringRef::npos) << Function;
+  // The clause sets the handler's value and falls into its block.
+  const llvm::StringRef Clause = braced(Function, "__except (");
+  ASSERT_FALSE(Clause.empty()) << Function;
+  EXPECT_NE(Clause.find(" = 0x29;"), llvm::StringRef::npos) << Function;
+  EXPECT_EQ(Clause.find("goto"), llvm::StringRef::npos) << Function;
+}
+
+// The handler goes on at a block printed later than the one after the
+// statement, which the try's end goes on at. Before, the clause printed
+// nothing and the handler returned the try's value.
+TEST(SEHRangeExit, AHandlerJumpsToALaterBlock) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @later(i32 %a) personality ptr @__C_specific_handler {
+entry:
+  %raise = icmp eq i32 %a, 7
+  br i1 %raise, label %begin, label %other
+begin:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %dispatch
+body:
+  invoke void @work(i32 1) to label %end unwind label %dispatch
+end:
+  invoke void @llvm.seh.try.end() to label %out unwind label %dispatch
+out:
+  call void @work(i32 99)
+  ret i32 99
+other:
+  br label %join
+join:
+  %value = phi i32 [ 37, %other ], [ 41, %handler ]
+  call void @work(i32 %value)
+  ret i32 %value
+handler:
+  br label %join
+dispatch:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "later");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Try = braced(Function, "__try {");
+  ASSERT_FALSE(Try.empty()) << Function;
+  EXPECT_EQ(Try.find("goto"), llvm::StringRef::npos) << Function;
+  const llvm::StringRef Clause = braced(Function, "__except (");
+  ASSERT_FALSE(Clause.empty()) << Function;
+  EXPECT_NE(Clause.find(" = 0x29;"), llvm::StringRef::npos) << Function;
+  EXPECT_NE(Clause.find("goto L_join;"), llvm::StringRef::npos) << Function;
+}
+
+// A __finally range whose end goes on at a block printed later. A goto out
+// of the try would run the termination code, so the jump follows the
+// statement, which only the try's end reaches. Before, the try's end ran
+// into the next block.
+TEST(SEHRangeExit, AFinallyRangeJumpsAfterItsStatement) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @finally_jump(i1 %c) personality ptr @__C_specific_handler {
+entry:
+  br i1 %c, label %begin, label %other
+begin:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+body:
+  invoke void @work(i32 1) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %out unwind label %pad
+other:
+  call void @work(i32 5)
+  br label %out
+out:
+  %r = phi i32 [ 7, %end ], [ 8, %other ]
+  ret i32 %r
+pad:
+  %cleanup = cleanuppad within none []
+  call void @ended(i8 1, ptr null) [ "funclet"(token %cleanup) ]
+  cleanupret from %cleanup unwind to caller
+}
+)ir",
+                                               "finally_jump");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Try = braced(Function, "__try {");
+  ASSERT_FALSE(Try.empty()) << Function;
+  EXPECT_EQ(Try.find("goto"), llvm::StringRef::npos) << Function;
+  const llvm::StringRef Clause = braced(Function, "__finally {");
+  ASSERT_FALSE(Clause.empty()) << Function;
+  const size_t After = Clause.end() - Function.data();
+  const size_t Jump = Function.find("goto L_out;", After);
+  ASSERT_NE(Jump, std::string::npos) << Function;
+  EXPECT_LT(Jump, Function.find("work(5)", After)) << Function;
+}
+
+} // namespace

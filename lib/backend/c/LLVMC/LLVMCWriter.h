@@ -1369,6 +1369,10 @@ public:
       EHInvokeNormalGotos;
   /// Empty handler blocks whose edge effects still need statements.
   std::set<const llvm::BasicBlock *> EHPrintedPassthroughHandlers;
+  /// A range clause's first block that only jumps and whose jump the clause
+  /// prints, and whether it prints a goto: a clause otherwise leaves its
+  /// statement for the block printed next, without the edge's copies.
+  std::map<const llvm::BasicBlock *, bool> EHRangeHandlerJumps;
   /// PHIs in a continuation moved beyond the EH wrap need path-local copies.
   std::set<const llvm::BasicBlock *> EHMovedContinuationBlocks;
   /// Try-end labels whose normal incoming branch was actually printed as

@@ -23358,6 +23358,14 @@ each call of the inner try, `FrozenUndefinedEdgePrints` requires a frozen pad
 value with an undefined edge to print, and
 `AggregatePadValueRefusesTheFunction` requires a pad value of aggregate type to
 leave its function out with that reason.
+`SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
+`SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
+on at another block than the one printed after the statement to store its value
+and jump from inside the try, and the clause to set the handler's value and
+fall into the block printed next; `AHandlerJumpsToALaterBlock` requires a
+clause whose first block only jumps to a later block to print that jump; and
+`AFinallyRangeJumpsAfterItsStatement` requires a `__finally` range whose end
+goes on at a later block to jump after the statement, not out of its try.
 `SEHSharedTryLayoutTests.cpp` prints hand-written IR with fragmented SEH
 ranges as LLVM C and reads the text with `PrintedTries.h`, which tells which
 `__try` statements hold a line and whether any `goto` enters one:

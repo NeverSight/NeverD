@@ -1435,7 +1435,13 @@ tries around its own, and its handler is entered from there. The normal-exit
 flag a block-form `__finally` reads is set by the jumps and returns that leave
 the try of a `__finally`, and cleared at a block under one unless every jump
 to it comes from under a `__finally` it stays under. Closed lexical ranges
-retain their compact rendering. C also runs a `__finally` when its try falls through,
+retain their compact rendering. Control leaves such a statement for the block
+printed after it. A try whose end goes on elsewhere jumps there, from inside an
+`__except` try and after a `__finally` statement, which only the try's end
+reaches; a clause whose first block only jumps prints that jump's copies, and a
+goto unless it goes on at the block printed next. A jump that would find no
+label, enter a try or leave the try of a `__finally` leaves the function out.
+C also runs a `__finally` when its try falls through,
 where the source already holds the normal copy, so a compact finally runs the
 cleanup under `if (AbnormalTermination())`. C counts a return or a jump out of
 the try as abnormal too: a closed finally range that can leave before its end
