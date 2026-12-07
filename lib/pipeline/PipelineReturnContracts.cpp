@@ -162,6 +162,18 @@ struct ReturnPath {
       : Kind(Kind), Callee(Callee) {}
 };
 
+struct ReturnRegister {
+  enum class Origin : uint8_t { Unresolved, Definition, Entry, VoidCall };
+
+  Origin From = Origin::Unresolved;
+  const MedVar *Value = nullptr;
+
+  bool operator==(const ReturnRegister &Other) const {
+    return From == Other.From &&
+           (From != Origin::Definition || *Value == *Other.Value);
+  }
+};
+
 /// One function's SSA definitions and what it does with its calls' results.
 struct FunctionFacts {
   BinaryFormat Format = BinaryFormat::Unknown;
@@ -189,15 +201,14 @@ struct FunctionFacts {
   /// The block and the value found by the shared return-register lookup.
   struct ReturnSite {
     const MedBlock *Block;
-    std::optional<MedVar> Value;
-    bool ClobberedByVoidCall = false;
+    const MedVar *Value;
+    ReturnRegister::Origin Origin;
   };
   std::vector<ReturnSite> Returns;
   bool SelectsReturnValue = false;
   bool HasScalarShift = false;
-  /// Whether any operation or PHI writes the return register.  A return
-  /// whose value no backward walk finds holds the entry value only when
-  /// none does; otherwise a join can hide a value written before it.
+  /// Whether any operation or PHI writes the return register. A function
+  /// that never writes it can hand an entry parameter back as its result.
   bool WritesReturnRegister = false;
   /// The calls whose result an operation reads though nothing depends on a
   /// byte of it, such as the rest of a register a `setcc` wrote a byte of.
@@ -231,61 +242,126 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
          Op.SourceCallHint->Signature.ReturnType->Kind == NdTypeKind::Void;
 }
 
-/// What the return register holds at the RETURN \p Index of \p Block: the
-/// RETURN's operand where that is the register, and any x86 RETURN's operand,
-/// which copy propagation may have left reading the register's source (a
-/// temporary, a constant, or another register: `mov %rdi, %rax; ret` reads
-/// RDI); else the last full write to it on the way there.  None for the
-/// value the function entered with.  On ARM and AArch64 the operand is the
-/// return address.
-FunctionFacts::ReturnSite returnRegisterAt(const MedFunc &Func,
-                                           const MedBlock &Block, size_t Index,
-                                           const TargetRegInfo &TRI,
-                                           Arch Target, BinaryFormat Format) {
-  const MedOp &Return = Block.Ops[Index];
-  if (Return.NumInputs >= 1) {
-    const MedVar &Operand = Return.Inputs[0];
-    if (Operand.Kind == MedVar::Reg && Operand.RegOff == TRI.IntReturnReg)
-      return {&Block, Operand};
-    if (Target == Arch::X86 || Target == Arch::X64)
-      return {&Block, Operand};
+/// The integer register at a return, including definitions that every edge
+/// of a join carries unchanged. Keep the answers at predecessor block ends
+/// between queries on the same function.
+class ReturnRegisterLookup {
+public:
+  ReturnRegisterLookup(const MedFunc &Func, const TargetRegInfo &TRI,
+                       BinaryFormat Format)
+      : Func(Func), TRI(TRI), Format(Format) {}
+
+  ReturnRegister at(const MedBlock &Block, size_t Index) {
+    const MedOp &Return = Block.Ops[Index];
+    if (Return.NumInputs >= 1) {
+      const MedVar &Operand = Return.Inputs[0];
+      // A link-register return usually names the destination. An x86 return
+      // names its result even after copy propagation substitutes a source.
+      if ((Operand.Kind == MedVar::Reg && Operand.RegOff == TRI.IntReturnReg) ||
+          TRI.TheArch == Arch::X86 || TRI.TheArch == Arch::X64)
+        return {Origin::Definition, &Operand};
+    }
+    if (const auto Local = definitionIn(Block, Index))
+      return *Local;
+
+    std::optional<ReturnRegister> Common;
+    llvm::SmallPtrSet<const MedBlock *, 8> Visited;
+    llvm::SmallVector<const MedBlock *, 8> Work;
+    const auto Agree = [&](ReturnRegister Register) {
+      if (Register.From == Origin::Unresolved ||
+          (Common && *Common != Register))
+        return false;
+      Common = Register;
+      return true;
+    };
+    const auto Enter = [&](const MedBlock &Current) {
+      if (!Current.ExceptionalPreds.empty())
+        return false;
+      if ((Current.Preds.empty() || &Current == &Func.Blocks.front()) &&
+          !Agree({Origin::Entry}))
+        return false;
+      for (int Pred : Current.Preds) {
+        const MedBlock *Previous = blockById(Pred);
+        if (!Previous)
+          return false;
+        if (Visited.insert(Previous).second)
+          Work.push_back(Previous);
+      }
+      return true;
+    };
+    if (!Enter(Block))
+      return {};
+    while (!Work.empty()) {
+      const MedBlock *Pred = Work.pop_back_val();
+      if (const auto Known = Ends.find(Pred); Known != Ends.end()) {
+        if (!Agree(Known->second))
+          return {};
+      } else if (const auto Local = definitionIn(*Pred, Pred->Ops.size())) {
+        Ends.try_emplace(Pred, *Local);
+        if (!Agree(*Local))
+          return {};
+      } else if (!Enter(*Pred)) {
+        return {};
+      }
+    }
+    if (!Common)
+      return {};
+    // All reachable witnesses agreed, so each transparent block visited by
+    // this walk has that same value at its end.
+    for (const MedBlock *Pred : Visited)
+      Ends.try_emplace(Pred, *Common);
+    return *Common;
   }
-  auto Writes = [&](const MedVar &Value) {
-    return Value.Kind == MedVar::Reg && Value.RegOff == TRI.IntReturnReg &&
-           Value.Size == TRI.FullRegWidth;
-  };
-  std::map<int, const MedBlock *> ById;
-  for (const MedBlock &Each : Func.Blocks)
-    ById.emplace(Each.Id, &Each);
-  std::set<int> Visited;
-  const MedBlock *Current = &Block;
-  size_t End = Index;
-  while (Current && Visited.insert(Current->Id).second) {
+
+private:
+  using Origin = ReturnRegister::Origin;
+  const MedFunc &Func;
+  const TargetRegInfo &TRI;
+  BinaryFormat Format;
+  llvm::SmallDenseMap<const MedBlock *, ReturnRegister, 8> Ends;
+  llvm::SmallDenseMap<int64_t, const MedBlock *, 8> SparseBlocks;
+
+  const MedBlock *blockById(int Id) {
+    if (Id >= 0 && static_cast<size_t>(Id) < Func.Blocks.size() &&
+        Func.Blocks[Id].Id == Id)
+      return &Func.Blocks[Id];
+    if (SparseBlocks.empty())
+      for (const MedBlock &Block : Func.Blocks)
+        SparseBlocks.try_emplace(Block.Id, &Block);
+    return SparseBlocks.lookup(Id);
+  }
+
+  std::optional<ReturnRegister> definitionIn(const MedBlock &Block,
+                                             size_t End) const {
     for (size_t I = End; I-- > 0;) {
-      const MedOp &Op = Current->Ops[I];
-      if (Op.Output.Size == TRI.FullRegWidth &&
-          writesReturnRegister(Op, Op.Output, TRI))
-        return {&Block, Op.Output};
-      // Source binding removes the result output of a void call. The call
-      // can still overwrite x0, so a preceding argument is no return value.
-      if (Target == Arch::AArch64 && isReturningVoidSourceCall(Op) &&
+      const MedOp &Op = Block.Ops[I];
+      const auto Writes = [&](const MedVar &Value) {
+        return Value.Size == TRI.FullRegWidth &&
+               writesReturnRegister(Op, Value, TRI);
+      };
+      if (Writes(Op.Output))
+        return ReturnRegister{Origin::Definition, &Op.Output};
+      for (const MedVar &Output : Op.IntrinsicOutputs)
+        if (Writes(Output))
+          return ReturnRegister{Origin::Definition, &Output};
+      // Source binding can remove the call's result output. Its register
+      // clobber still determines what reaches the exit.
+      if (TRI.TheArch == Arch::AArch64 &&
+          (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
           callClobbersRegister(Op, TRI.IntReturnReg, TRI.FullRegWidth, TRI,
                                Format))
-        return {&Block, std::nullopt, true};
+        return ReturnRegister{isReturningVoidSourceCall(Op)
+                                  ? Origin::VoidCall
+                                  : Origin::Unresolved};
     }
-    for (const PhiNode &Phi : Current->Phis)
-      if (Writes(Phi.Output))
-        return {&Block, Phi.Output};
-    // Without a PHI, every path in carries one value: the one before the
-    // only predecessor's end, or the entry value.
-    if (Current->Preds.size() != 1)
-      break;
-    const auto Predecessor = ById.find(Current->Preds.front());
-    Current = Predecessor == ById.end() ? nullptr : Predecessor->second;
-    End = Current ? Current->Ops.size() : 0;
+    for (const PhiNode &Phi : Block.Phis)
+      if (Phi.Output.Kind == MedVar::Reg &&
+          Phi.Output.RegOff == TRI.IntReturnReg &&
+          Phi.Output.Size == TRI.FullRegWidth)
+        return ReturnRegister{Origin::Definition, &Phi.Output};
+    return std::nullopt;
   }
-  return {&Block, std::nullopt};
-}
+};
 
 /// The constant addresses \p Call reaches its callee by: a direct call's
 /// target, or the slot an indirect call reads it from (`call *slot`, or a load
@@ -335,6 +411,7 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
   MedByteDemand CallerDemand(TRI, !OmittedBodyDemand &&
                                       medLeavesOtherRegisters(Func));
   MedByteDemand &Demand = OmittedBodyDemand ? *OmittedBodyDemand : CallerDemand;
+  ReturnRegisterLookup ReturnRegisters(Func, TRI, Img.abiFormat());
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis) {
       Facts.WritesReturnRegister |= Phi.Output.Kind == MedVar::Reg &&
@@ -358,13 +435,12 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
       if (Op.Opcode == NdOp::RETURN) {
         if (isRegistrationDisplayRuntimeReturn(Func, Op.Addr))
           continue;
-        const auto Site = returnRegisterAt(
-            Func, Block, static_cast<size_t>(&Op - Block.Ops.data()), TRI,
-            Target, Img.abiFormat());
-        Facts.Returns.push_back(Site);
+        const ReturnRegister Register = ReturnRegisters.at(
+            Block, static_cast<size_t>(&Op - Block.Ops.data()));
+        Facts.Returns.push_back({&Block, Register.Value, Register.From});
         // classify sees through the views MedByteDemand::handBack follows.
-        if (Site.Value && !OmittedBodyDemand)
-          Demand.handBack(*Site.Value, Func.DefinedReturnBytes);
+        if (Register.Value && !OmittedBodyDemand)
+          Demand.handBack(*Register.Value, Func.DefinedReturnBytes);
         continue;
       }
       Demand.define(Op);
@@ -986,7 +1062,7 @@ static LiteralArms literalReturnArms(const FunctionFacts &F,
     if (Site.Value && Site.Block->Succs.empty() &&
         Site.Block->ExceptionalSuccs.empty() &&
         Site.Block->Ops.back().Opcode == NdOp::RETURN)
-      Pending.push_back({Site.Block, &*Site.Value,
+      Pending.push_back({Site.Block, Site.Value,
                          llvm::maskTrailingOnes<uint64_t>(8 * Bytes), nullptr});
 
   // Every predecessor followed here has one successor leading to a return,
@@ -1407,22 +1483,26 @@ private:
   void summarize(State &S, const MedByteDemand *OmittedBodyDemand) {
     FunctionFacts &F = S.Facts;
     if (S.Settles) {
-      for (const auto &Site : F.Returns) {
-        if (Site.ClobberedByVoidCall) {
-          F.Paths.push_back(ReturnedValue::Nothing);
-          continue;
+      for (const auto &Site : F.Returns)
+        switch (Site.Origin) {
+        case ReturnRegister::Origin::Definition: {
+          std::set<ValueKey> Seen;
+          classify(F, *Site.Value, F.Paths, Seen, 0, OmittedBodyDemand);
+          break;
         }
-        const auto &Returned = Site.Value;
-        if (!Returned) {
+        case ReturnRegister::Origin::Entry:
           F.Paths.push_back(!entersReturnRegister(*S.Func)
                                 ? ReturnedValue::Unwritten
                             : F.WritesReturnRegister ? ReturnedValue::Other
                                                      : ReturnedValue::Incoming);
-          continue;
+          break;
+        case ReturnRegister::Origin::VoidCall:
+          F.Paths.push_back(ReturnedValue::Nothing);
+          break;
+        case ReturnRegister::Origin::Unresolved:
+          F.Paths.push_back(ReturnedValue::Other);
+          break;
         }
-        std::set<ValueKey> Seen;
-        classify(F, *Returned, F.Paths, Seen, 0, OmittedBodyDemand);
-      }
       // A common write can hide an entire choice behind one classified path.
       if ((F.Paths.size() >= 3 || (F.Paths.size() == 2 && !F.Phis.empty())) &&
           llvm::any_of(F.Paths, [](const ReturnPath &P) {
@@ -1817,9 +1897,14 @@ private:
       return;
     }
     if (const auto Phi = F.Phis.find(keyOf(Value)); Phi != F.Phis.end()) {
+      // Several edges can carry the same SSA definition. Classify it once
+      // here so the cycle guard does not treat the second edge as unknown.
+      llvm::SmallDenseSet<ValueKey, 4, MedValueKeyInfo> Arms;
       for (const auto &[Predecessor, Arm] : Phi->second.Phi->Args) {
         (void)Predecessor;
-        classify(F, Arm, Paths, Seen, Depth + 1, OmittedBodyDemand);
+        if (Arm.isConst() || Arm.Kind == MedVar::Unspecified ||
+            Arms.insert(keyOf(Arm)).second)
+          classify(F, Arm, Paths, Seen, Depth + 1, OmittedBodyDemand);
       }
       return;
     }
