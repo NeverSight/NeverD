@@ -9696,6 +9696,73 @@ define i64 @after_exchange(i64 %x) {
                std::runtime_error);
 }
 
+TEST(LLVMCValues, AUnitLeavesOutOnlyStorageNamingAnotherFunctionsBlock) {
+  // C spells a block's address only in a label table its own function
+  // defines. Storage another function reads, whose initializer names that
+  // block, stays declared only, with why, where the unit lists what it leaves
+  // out; it is declared extern, as a static declaration would define it as
+  // zeros, and every function is kept.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+@resume_table = internal global [2 x ptr] [ptr blockaddress(@owner, %resume), ptr null]
+define i64 @owner() {
+entry:
+  br label %resume
+resume:
+  ret i64 17
+}
+define ptr @reader(i64 %i) {
+  %slot = getelementptr [2 x ptr], ptr @resume_table, i64 0, i64 %i
+  %v = load ptr, ptr %slot
+  ret ptr %v
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  Module->setTargetTriple(llvm::Triple("x86_64-linux-gnu"));
+  Module->setDataLayout("e-m:e-p:64:64-i64:64-n8:16:32:64-S128");
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::X64;
+  Options.Format = neverd::BinaryFormat::ELF;
+  Options.EmitIncludes = false;
+  std::vector<neverd::CEmitterOptions::RefusedDefinition> Refused;
+  Options.RefusedDefinitions = &Refused;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  ASSERT_EQ(Refused.size(), 1u) << Source;
+  EXPECT_EQ(Refused.front().Name, "resume_table");
+  EXPECT_NE(Refused.front().Reason.find("blockaddress(@owner, %resume)"),
+            std::string::npos)
+      << Refused.front().Reason;
+  llvm::SmallVector<llvm::StringRef> Lines;
+  llvm::StringRef(Source).split(Lines, '\n');
+  const auto Has = [&](auto Predicate) {
+    return llvm::any_of(Lines, Predicate);
+  };
+  EXPECT_TRUE(Has([](llvm::StringRef Line) {
+    return Line.contains("extern ") && Line.ends_with(" resume_table[2];");
+  })) << Source;
+  EXPECT_FALSE(Has([](llvm::StringRef Line) {
+    return Line.contains("resume_table[2] =") ||
+           (Line.contains("static ") && Line.contains("resume_table"));
+  })) << Source;
+  EXPECT_TRUE(Has([](llvm::StringRef Line) {
+    return Line.contains("owner(") && Line.ends_with(") {");
+  })) << Source;
+  EXPECT_TRUE(Has([](llvm::StringRef Line) {
+    return Line.contains("reader(") && Line.ends_with(") {");
+  })) << Source;
+  // Without the list, the storage fails the unit.
+  Options.RefusedDefinitions = nullptr;
+  std::string Unit;
+  llvm::raw_string_ostream UnitOS(Unit);
+  EXPECT_THROW(neverd::LLVMCEmitter().emit(*Module, UnitOS, Options),
+               std::runtime_error);
+}
+
 TEST(LLVMCValues, AUnitLeavesOutOnlyTheDefinitionThatFailsVerification) {
   // A definition whose IR fails verification has no C, as one whose C throws
   // has none: a unit that lists what it leaves out names the verifier's

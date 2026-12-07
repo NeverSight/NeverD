@@ -1972,6 +1972,36 @@ void LLVMCWriter::writeLabelTables(const llvm::Function &Fn) {
 }
 
 void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
+  // Where the unit names what it leaves out, storage whose initializer names
+  // a block another function owns stays declared only, with why, as a
+  // left-out function does: C spells a block's address only in a label table
+  // of that function (collectLabelTables), and no other value stands for it.
+  // It is declared `extern`: a `static` declaration would define it as zeros.
+  llvm::DenseMap<const llvm::GlobalVariable *, std::string> RefusedGlobals;
+  if (LeavesOutRefusedDefinitions && Opts.RefusedDefinitions && !OnlyFunction)
+    for (const auto &Global : Mod.globals()) {
+      if (!Global.hasInitializer() || LabelTables.count(&Global))
+        continue;
+      llvm::SmallVector<const llvm::Constant *, 16> Work{
+          Global.getInitializer()};
+      llvm::SmallPtrSet<const llvm::Constant *, 16> Seen;
+      while (!Work.empty()) {
+        const llvm::Constant *C = Work.pop_back_val();
+        if (!Seen.insert(C).second)
+          continue;
+        if (llvm::isa<llvm::BlockAddress>(C)) {
+          std::string Reason;
+          llvm::raw_string_ostream Stream(Reason);
+          Stream << "LLVM C constant is not supported: " << *C;
+          RefusedGlobals.try_emplace(&Global, std::move(Reason));
+          break;
+        }
+        if (!llvm::isa<llvm::GlobalValue>(C))
+          for (const llvm::Use &Operand : C->operands())
+            if (const auto *Next = llvm::dyn_cast<llvm::Constant>(Operand))
+              Work.push_back(Next);
+      }
+    }
   // Forward dependencies retain the original image's storage contract and
   // provenance, including its shape validation before declaration
   // deduplication.
@@ -1998,7 +2028,9 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
     }
     OS << llvmc::storageAlignment(Global.getValueType(), Mod.getDataLayout(),
                                   Global.getAlign().valueOrOne());
-    OS << (Global.hasLocalLinkage() ? "static " : "extern ");
+    OS << (Global.hasLocalLinkage() && !RefusedGlobals.count(&Global)
+               ? "static "
+               : "extern ");
     if (Global.isConstant())
       OS << "const ";
     auto *Array = llvm::dyn_cast<llvm::ArrayType>(Global.getValueType());
@@ -2206,6 +2238,19 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
          << (GV.isConstant() ? "const " : "") << "unsigned char " << Name
          << "[];\n";
       EmittedGlobalNames.insert(Name);
+      continue;
+    }
+
+    if (const auto Refused = RefusedGlobals.find(&GV);
+        Refused != RefusedGlobals.end()) {
+      OS << imageObjectSymbolLine(Name);
+      declare(GV);
+      EmittedGlobalNames.insert(Name);
+      auto VA = parseNdDataSymbol(RawName);
+      if (!VA)
+        VA = parseNdCodePtrSymbol(RawName);
+      Opts.RefusedDefinitions->push_back(
+          {VA.value_or(0), Name, Refused->second});
       continue;
     }
 
