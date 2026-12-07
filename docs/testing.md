@@ -23449,6 +23449,10 @@ outer try and no unreached clause-end label.
 at 0x403EC0, whose normal path enters its `__finally` past the handler's reload
 of ECX and whose `__finally` returns out of the `__except` around it: no
 not-lowered note, no goto into a try, and a goto out of the clause.
+`CorpusAnalysisViewTryPastADebugBreak` prints xframe_eh_exe's `/Od` function
+at 0x401470, which starts with a check ending in `int3`, where the loader's
+range and its scan for try-level stores stop: its `__try`, its `__debugbreak()`,
+no not-lowered note and no goto into a try.
 `SessionCAPITest.RestrictedLLVMCPrintsANativeRegistrationFrame` and
 `SessionCAPITest.RestrictedLLVMCReadsAnUnloweredSelectionsAnalysisView` print
 the same two functions through a session restricted to each and
@@ -23607,7 +23611,9 @@ before the call, to refuse the try. `ACallPastAReloadAfterAnotherBodyEntersTheFi
 `ACallPastAReloadOfEitherStoredWordEntersTheFinally` require the same where the
 register's word comes from another `__finally` body's returns, is kept round a
 loop that only stores through the register, and is the first of two words the
-register was stored into. `WindowsEHModesCorpus.EveryFinallyClauseOfXcpt4HoldsItsHandlerAsCode`
+register was stored into. `ASharedBlockEndingInAQuietResetGetsItsCopies` requires
+a block that the try and the code before it both run, ending in a quiet reset
+of the level, to print in the view with no not-lowered note. `WindowsEHModesCorpus.EveryFinallyClauseOfXcpt4HoldsItsHandlerAsCode`
 holds the same for the whole of x86 `xcpt4`, with no loop that does nothing, no empty
 `__try` and every call a filter or the startup code's arm makes.
 `ClangClX86SehProbePrintsItsTries`, `X86StartupFramesPrintTheirTries` and

@@ -539,4 +539,43 @@ TEST(X86RegistrationFrameC, CorpusAnalysisViewOptimizedFinallyCallAndExit) {
   EXPECT_NE(Function.find("__except ("), std::string::npos) << Function;
 }
 
+TEST(X86RegistrationFrameC, CorpusAnalysisViewTryPastADebugBreak) {
+  // xframe_eh_exe's /Od function at 0x401470 starts with a check that ends
+  // in `int3`, where the loader's range, and so its byte scan for try-level
+  // stores, stops: the CFG builder cuts after each constant store of the
+  // level itself, so each block keeps one level. Before, the stores into the
+  // try and out of it shared a block with the code before them, and the view
+  // printed no __try.
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    GTEST_SKIP() << "the windows-eh corpus is not configured";
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/x86/native/no-gs/o0/"
+                    "windows-seh-tests/xframe_eh_exe-msvc-x86-native-no-gs-"
+                    "o0.exe";
+  if (!std::filesystem::exists(Path))
+    GTEST_SKIP() << "the windows-eh corpus is not configured";
+  auto Image = loadBinary(Path.string());
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  llvm::LLVMContext Context;
+  const auto View = sourceLift(*Image, 0x401470, Context, {0x401470});
+  ASSERT_TRUE(View.Success) << View.Error;
+  const Printed Unit = printModule(*View.LlvmModule, *Image);
+  size_t Open = std::string::npos;
+  for (size_t At = Unit.Source.find(" sub_401470(");
+       At != std::string::npos && Open == std::string::npos;
+       At = Unit.Source.find(" sub_401470(", At + 1)) {
+    const size_t LineEnd = Unit.Source.find('\n', At);
+    if (LineEnd != std::string::npos &&
+        llvm::StringRef(Unit.Source).slice(At, LineEnd).ends_with(") {"))
+      Open = At;
+  }
+  ASSERT_NE(Open, std::string::npos) << Unit.Source;
+  const size_t End = Unit.Source.find("\n}\n", Open);
+  const std::string Function = Unit.Source.substr(Open, End - Open + 3);
+  EXPECT_EQ(Function.find("not lowered"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("__try {"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("__debugbreak();"), std::string::npos) << Function;
+  EXPECT_EQ(printed_tries::jumpIntoATry(Function), "") << Function;
+}
+
 } // namespace

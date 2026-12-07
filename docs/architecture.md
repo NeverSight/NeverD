@@ -23217,7 +23217,12 @@ caller pushed, as the other way to the code after a `__try`, through its handler
 says by the saved stack pointer. `lib/ir/med/X86/RegistrationDisplayJoins.cpp` then
 gives each PHI of the stack or frame pointer that every way in agrees on that one
 distance from the entry stack pointer: these joins chain through a whole function,
-and no bounded proof of where the frame is follows them.
+and no bounded proof of where the frame is follows them. The CFG builder cuts a
+block after each store of the try level the loader's byte scan names, and after
+each constant store into the level slot it finds in the instructions
+(`constantStateStore`): the scan stops where the loader's range does, as at a
+`__debugbreak` it takes for padding, and a block that held a store the scan
+missed held two levels, which no copy of it could take.
 
 A machine-faithful source lift that selects such a function, as a session
 restricted to it and `neverd_decompile_all` with the LLVM route do and the native
@@ -23318,7 +23323,8 @@ their normal calls, local-unwind ancestors and owned filter CFGs before
 changing any blocks. Unsupported ownership, unproved levels, shared cleanup
 bodies and unrepresentable callback dependencies retain the unlowered source CFG.
 Ordinary shared tails whose stretches retain the same set of possible levels
-receive one CFG copy per active scope. Every incoming edge must establish its
+receive one CFG copy per active scope; a quiet stretch, which cannot raise,
+runs the same in each copy, as a reset of the level closing such a tail does. Every incoming edge must establish its
 level, including quiet trailing state changes. Shared cycles redirect to the
 same level's copy; captured parent storage remains shared. Address-taken blocks,
 escaping SSA values, unsupported PHIs and unproved entries refuse the complete

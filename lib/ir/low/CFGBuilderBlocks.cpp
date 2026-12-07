@@ -123,7 +123,8 @@ void CFGBuilder::splitBlocks() {
         }))
       BlockStarts.insert(Addr + Rec.Size);
     if (Registration &&
-        registration_state::stateStoreCandidate(*EH->Registration, Rec.Ops))
+        (registration_state::stateStoreCandidate(*EH->Registration, Rec.Ops) ||
+         registration_state::constantStateStore(*EH->Registration, Rec.Ops)))
       BlockStarts.insert(Addr + Rec.Size);
     if (Registration && EH->Cxx && Rec.IsCall && !Rec.IsIndirect &&
         coff_loader::getCheckedX86CxxEpilogueCall(*CurrentImg, *EH, Addr))

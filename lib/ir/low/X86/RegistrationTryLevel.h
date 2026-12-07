@@ -22,6 +22,13 @@ namespace registration_state {
 const LowOp *stateStoreCandidate(const RegistrationChainInfo &Chain,
                                  llvm::ArrayRef<LowOp> Instruction);
 
+/// An instruction-local constant write to the state coordinate, `mov dword
+/// [ebp - 4], level`, which the loader's byte scan can stop short of (as at a
+/// `__debugbreak` it takes for padding). Like stateStoreCandidate, this only
+/// identifies a CFG cut; it proves nothing of the store.
+const LowOp *constantStateStore(const RegistrationChainInfo &Chain,
+                                llvm::ArrayRef<LowOp> Instruction);
+
 } // namespace registration_state
 } // namespace neverd
 

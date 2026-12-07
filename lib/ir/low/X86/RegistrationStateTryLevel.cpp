@@ -129,6 +129,47 @@ const LowOp *stateStoreCandidate(const RegistrationChainInfo &Chain,
   return nullptr;
 }
 
+const LowOp *constantStateStore(const RegistrationChainInfo &Chain,
+                                llvm::ArrayRef<LowOp> Instruction) {
+  if (!Chain.RegistrationOffset || !Chain.TryLevelOffset ||
+      Instruction.empty() || Instruction.size() > 64 ||
+      Instruction.back().Opcode != NdOp::STORE)
+    return nullptr;
+  const LowOp &Store = Instruction.back();
+  if (Store.NumInputs != 2 || !Store.Inputs[1].isConst() ||
+      Store.Inputs[1].Size != 4 ||
+      (Store.Inputs[0].Size != 4 && Store.Inputs[0].Size != 8) ||
+      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Store.MemoryOrdering != NdMemoryOrdering::None)
+    return nullptr;
+  const unsigned Base =
+      Chain.RealignedFrame ? Chain.RealignedFrame->BaseRegister : 5;
+  if (Base > 7)
+    return nullptr;
+  FrameState State;
+  State.Registers[Base] = FrameValue::frame(
+      Chain.RealignedFrame ? Chain.RealignedFrame->BaseOffset : 0);
+  FrameTransfer Transfer(State, *Chain.RegistrationOffset);
+  Transfer.beginInstruction(Instruction.front().Addr);
+  // Only the address's own arithmetic, into temporaries, comes first.
+  for (const LowOp &Op : Instruction.drop_back()) {
+    if (Op.Addr != Instruction.front().Addr || Op.Seq < 0 ||
+        !Op.Output.isTemp() || Op.NumInputs > 2 ||
+        (Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT &&
+         Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_SUB))
+      return nullptr;
+    for (unsigned I = 0; I != Op.NumInputs; ++I)
+      if (!Op.Inputs[I].isReg() && !Op.Inputs[I].isTemp() &&
+          !Op.Inputs[I].isConst())
+        return nullptr;
+    Transfer.write(Op, Transfer.evaluate(Op, false));
+  }
+  return Store.Addr == Instruction.front().Addr &&
+                 Transfer.read(Store.Inputs[0]).Offset == Chain.TryLevelOffset
+             ? &Store
+             : nullptr;
+}
+
 bool RegistrationStateSolver::transferTryLevelStore(
     size_t I, const LowOp &Op, const FrameValue &Address,
     const FrameValue &Stored, const std::set<int32_t> &Levels, bool Unknown,

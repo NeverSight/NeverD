@@ -1295,4 +1295,33 @@ TEST(X86SEHDisplay, ACallPastAReloadOfEitherStoredWordEntersTheFinally) {
   EXPECT_FALSE(has(Text, "not lowered")) << Text;
 }
 
+// A block both the try and the code before it run, at either level, ends
+// in a quiet reset of the level, which cannot raise: each level's copy runs
+// it the same. Before, the quiet part's level kept the block from its copies.
+// if (arg0) { __try_level = 0; } *arg0 += 1; __try_level = -1;
+TEST(X86SEHDisplay, ASharedBlockEndingInAQuietResetGetsItsCopies) {
+  Frame F;
+  F.prologue();
+  F.bytes({0x8b, 0x45, 0x08, 0x85, 0xc0, 0x74, 0}); // mov eax, [ebp + 8]
+                                                    // test eax, eax; je
+  const size_t ToCommon = F.Text.size() - 1;
+  F.level(0);
+  F.landJump(ToCommon);
+  F.bytes({0x83, 0x00, 0x01}); // add dword [eax], 1
+  F.level(-1);
+  const size_t ToEnd = F.jumpForward();
+  const va_t Filter = F.here();
+  F.bytes({0xb8, 1, 0, 0, 0, 0xc3}); // mov eax, 1; ret
+  const va_t Handler = F.here();
+  F.bytes({0x8b, 0x65, 0xe8}); // mov esp, [ebp - 0x18]
+  F.addToArgument(4);
+  F.level(-1);
+  F.landJump(ToEnd);
+  F.epilogue();
+  F.scope(-1, Filter, Handler);
+  const std::string Text = analysisViewOfGuarded(F.build());
+  EXPECT_TRUE(has(Text, "__try {")) << Text;
+  EXPECT_FALSE(has(Text, "not lowered")) << Text;
+}
+
 } // namespace

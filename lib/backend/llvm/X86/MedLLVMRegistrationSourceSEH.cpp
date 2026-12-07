@@ -409,10 +409,12 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       // Quiet bridges carry those levels to later calls too, even though
       // their own instructions cannot raise. A quiet reset to one known
       // exit level already selects the next scope without copies.
+      // Code that cannot raise runs the same under any level, as a quiet
+      // reset to the exit level does in each copy.
       if (Plan.Owner || Plan.Special || Levels.size() < 2 ||
           !llvm::all_of(In,
                         [&](const Stretch &S) {
-                          return sourceLevels(S.Levels) == Levels;
+                          return S.Quiet || sourceLevels(S.Levels) == Levels;
                         }) ||
           Levels.back() >= static_cast<int32_t>(Scopes.size()))
         return false;
