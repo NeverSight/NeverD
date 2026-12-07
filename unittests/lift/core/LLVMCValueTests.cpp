@@ -8271,6 +8271,62 @@ int main(void) {
     compileAndRun(Source, Level, {}, true);
 }
 
+// A copy of missing machine state that only other copies read prints no
+// statement of its own. A copy of it that a store reads as its address is
+// the missing state there: before, the store wrote through the first copy's
+// variable, which nothing assigned.
+TEST(LLVMCValues, ACopyOfACopyOfMissingStateIsTheMissingState) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+declare i32 @missing() "neverd.source.unknown-value"
+declare i32 @callee(i32)
+define i32 @store_through(i32 %a) {
+entry:
+  %call = call i32 @callee(i32 %a)
+  %absent = call i32 @missing()
+  %wide = zext i32 %absent to i64
+  %address = inttoptr i64 %wide to ptr
+  store i32 7, ptr %address, align 1
+  ret i32 %call
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  // No variable stands for either copy, and the store observes the state.
+  EXPECT_EQ(Source.find("wide"), std::string::npos) << Source;
+  const size_t Store = Source.find(" = 7;");
+  ASSERT_NE(Store, std::string::npos) << Source;
+  const size_t Line = Source.rfind('\n', Store);
+  EXPECT_NE(
+      Source.substr(Line, Store - Line).find("no recovered machine state"),
+      std::string::npos)
+      << Source;
+  Source += R"c(
+#include <signal.h>
+#include <stdlib.h>
+uint32_t callee(uint32_t value) { return value; }
+static void expected_unknown(int code) { (void)code; _Exit(0); }
+int main(void) {
+  if (signal(SIGILL, expected_unknown) == SIG_ERR) return 3;
+#ifdef SIGTRAP
+  if (signal(SIGTRAP, expected_unknown) == SIG_ERR) return 3;
+#endif
+  (void)store_through(1);
+  return 4;
+}
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
 TEST(LLVMCValues, AvailabilityPhiSwapsKeepUnknownIterationsGuarded) {
   using namespace llvm;
   LLVMContext Context;

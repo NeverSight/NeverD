@@ -3651,6 +3651,31 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
                                    valueStr(Call->getArgOperand(1)),
                                    Opts.PrecallMemory);
   }
+  // A copy of missing machine state has no statement of its own. Printed
+  // inline, copies of it spell the missing value; one of them printed by its
+  // name names a variable nothing assigns, so the copy that reads it is the
+  // missing state its reader observes. A copy of LLVM undef keeps undef's
+  // own contract.
+  if (const auto *Copy = llvm::dyn_cast<llvm::Instruction>(V);
+      Copy && OmittedUnknowns.count(Copy) && Copy->getNumOperands() == 1 &&
+      llvm::isa<llvm::CastInst, llvm::FreezeInst>(Copy)) {
+    bool Named = !Analysis.Inlinable.count(Copy);
+    const llvm::Value *Root = Copy->getOperand(0);
+    while (const auto *Inner = llvm::dyn_cast<llvm::Instruction>(Root))
+      if (Inner->getNumOperands() == 1 &&
+          llvm::isa<llvm::CastInst, llvm::FreezeInst>(Inner)) {
+        Named |= !Analysis.Inlinable.count(Inner);
+        Root = Inner->getOperand(0);
+      } else {
+        break;
+      }
+    const auto *Call = llvm::dyn_cast<llvm::CallInst>(Root);
+    const bool Missing =
+        Call && Call->arg_empty() && llvm_source_unknown::isValue(Call);
+    if (Named && (Missing || isCallClobberValue(Root)))
+      return unknownValueText(Missing ? "no recovered machine state"
+                                      : "no recovered semantics");
+  }
   // A parameter the signature types as a pointer is the integer the code
   // computes with.
   if (const auto *Arg = llvm::dyn_cast<llvm::Argument>(V);

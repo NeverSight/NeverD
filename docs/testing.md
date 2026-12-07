@@ -852,6 +852,10 @@ The same callback oracle runs under both fresh scalar and selected LowIR undefin
 `HighSwiftEmitter.StackScalarBindingsDoNotInventPhysicalStackWrites` runs x64/ARM64 Mach-O integer, floating and mixed stack carriers through the source pipeline. `IncomingHomeSource.StackInitializationRequiresAbsenceOfAllObservers` keeps entry storage for memory reads, calls, escaping stack addresses and opaque or memory intrinsics. Pure value paths use declared parameters without inventing physical SP writes; register FP state effects remain. The macOS mobile matrix independently compiles and executes recovered Swift; successful emission alone is not execution evidence.
 
 `NeverDLLVMCValueTests` compiles and executes a recast variadic call against a separate Windows x64 ABI callee at O0/O2, with preserved LLVM types enabled and disabled. Native x64 hosts verify the floating value through the callee’s variadic argument reader; other architectures explicitly skip that execution.
+`LLVMCValues.ACopyOfACopyOfMissingStateIsTheMissingState` stores through a
+pointer cast from a widened copy of missing machine state: neither copy may
+print as a variable, the store must observe the missing state, and the
+program, compiled at O0 and O2, must trap there.
 
 `LLVMCValues.CursorLoopsKeepHeaderEffectsAndEntryLabels` compiles and executes
 cursor loops at O0/O2 with undefined-behavior checks. Conditional entry,

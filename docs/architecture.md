@@ -14397,7 +14397,9 @@ whose result LLVM may choose as zero. `LLVMSourceUnknownValue.h` owns its
 creation and recognition. Inaccessible read/write effects prevent distinct
 observations from becoming equal while leaving ordinary memory aliasing alone.
 The marker's declaration and unused results are omitted from C; an observed
-value retains an explicit unsupported expression. HighC assignments and stores
+value retains an explicit unsupported expression. Casts that only copy it print
+no statement, so an observation through them retains that expression, never a
+variable no statement assigns. HighC assignments and stores
 use the same expression rules as other observations, without a zero override.
 The serial pipeline, sharded source pipeline and deferred SDK views enable this
 source policy independently of analyst call-signature overrides. It supplies
