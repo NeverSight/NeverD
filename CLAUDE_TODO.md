@@ -789,6 +789,24 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
+- **LLVM route: a returned value that merges a function address with other
+  values is refused.** "relocatable code-address value ... has no unique
+  lifted code identity": 9 of bash's 46 refused functions. In
+  `get_original_signal` bash compares `original_signals[sig]` with
+  `initialize_traps`' address (its IMPOSSIBLE_TRAP_HANDLER); the function
+  is exported, so its RAX contract is kept, and RAX is `edi - 1`,
+  `&initialize_traps`, a call result or `&function_trace_mode[...]` by
+  path. Each arm has an exact form, but plain per-arm emission is not
+  it: `getVar` emits a role-neutral `Address` constant in executable
+  bytes raw (its use site owns the role), so the PHI would carry the
+  stale 0x9ED10. The code-identity gate in `MedLLVMCodePtrResolve.cpp`
+  therefore admits per-arm emission only when every leaf is code. A
+  value with no code role (returned, compared, stored) whose code leaves
+  are exact function entries, with no arithmetic on them, needs either
+  the use site to rebuild the selection with each code leaf as
+  `ptrtoint @function`, or the lifter to give such a `lea` exact
+  `CodeAddress` provenance and the gate to accept mixed leaves then.
+  Not yet made: it moves a role decision between layers.
 - **LLVM route: one unresolvable slot refuses every function that builds
   its mirror.** A code- or data-pointer slot whose target the emitter cannot
   materialize sets the fatal flag in `buildCodePtrSegmentGlobal`, and each
@@ -954,10 +972,20 @@ typed call argument printed.
   `std::set` visited sets by value (`frameRoot`, `summarizeFrameDomainReach`,
   whose `ActiveFrameDomains` and `AnchoredPhis` are walked in key order and
   must stay ordered). The
-  go1.16.15 darwin-arm64 cgo0 stripped opt probe takes 826 s on one thread:
-  a code-pointer slot aimed inside a function (`requiresSerialLLVMEmission`,
-  blockaddress needs the owning function in the same module) makes the
-  whole emission serial; the profile is flat (address resolution, value
-  naming, `Module::~Module` 6%, `createEntrySeed` 6%). Grouping the
-  functions such slots and their tables need into one shard would let the
-  rest run on the workers.
+  go1.16.15 darwin-arm64 cgo0 stripped opt probe's 826 s were a refusal
+  cascade from a gap target given the wrong owner section (fixed in
+  4ab53416e3): about 26 s now, still serial.
+- LLVM route (2026-12-07, bash, two threads): 177.7 to 84.2 s CPU, 100 to
+  46.5 s wall, every corpus output identical. 94d00a5cc6 keeps a
+  recurrence's initializer answer for the rest of an address proof (the
+  proof does not cache sub-proofs through PHIs, so it met the same PHI
+  along every path: 16 million walks, 99.4% repeats); 533210fcdc makes the
+  checks a shard gives bodies other shards write once per unit (each of
+  about 150 shards rescanned every operation of the unit). Left, by
+  inclusive share: the address-offset proof itself 24%;
+  `collectIndexedGlobalBase` 18%, most of it under
+  `isInductionRodataStringBase`'s per-function scan of every LOAD/STORE
+  through `phiIsSelfRecurrent`; LLVM's optimizer 17%; the LLVM-C writer
+  9%. Every shard still declares every function (`declareFunc` 1.7%):
+  declaring on demand would change which of two same-named functions
+  gets the suffix.
