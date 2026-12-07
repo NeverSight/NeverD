@@ -38,8 +38,8 @@
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/Limits.h"
-#include "neverd/support/Parallel.h"
 #include "neverd/support/SHA256.h"
+#include "neverd/support/WorkerThreadCount.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
@@ -129,9 +129,9 @@ public:
         !TableBytes(Table->NamePointerRVA, Count * sizeof(uint32_t),
                     Index.NamePointers))
       return std::nullopt;
-    Index.NameRows.assign(
-        std::min<uint32_t>(Table->AddressTableEntries, uint32_t(UINT16_MAX) + 1),
-        Unnamed);
+    Index.NameRows.assign(std::min<uint32_t>(Table->AddressTableEntries,
+                                             uint32_t(UINT16_MAX) + 1),
+                          Unnamed);
     for (size_t I = 0; I < Count; ++I) {
       const auto Ordinal = readLE<uint16_t>(Ordinals.data() + I * 2);
       if (Ordinal < Index.NameRows.size() && Index.NameRows[Ordinal] == Unnamed)
@@ -144,8 +144,8 @@ public:
                                       uint32_t ExportIndex) const {
     if (ExportIndex >= NameRows.size() || NameRows[ExportIndex] == Unnamed)
       return llvm::StringRef();
-    const auto RVA =
-        readLE<uint32_t>(NamePointers.data() + size_t(NameRows[ExportIndex]) * 4);
+    const auto RVA = readLE<uint32_t>(NamePointers.data() +
+                                      size_t(NameRows[ExportIndex]) * 4);
     uintptr_t Ptr = 0;
     if (auto Err = Obj.getRvaPtr(RVA, Ptr, "export symbol name")) {
       llvm::consumeError(std::move(Err));

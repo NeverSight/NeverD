@@ -188,6 +188,11 @@ sources are identical to r23.
 
 The r25 fork links both Linux and bare-metal n32 bitcode as ELF32. It emits GP64 o32 doubleword returns and combines the ISA and floating-point ABI flags of selected archive members across native, Full LTO and ThinLTO inputs. The o32 linker uses floating-point adapters for calls between classic and MIPS16 functions. The same compatibility checks apply when relinking an existing static ELF from its original inputs. [MIPS fork changes](https://github.com/NeverSight/llvm-project/pull/39) · [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r25).
 
+The r26 assembler and LLD emit and resolve the general-dynamic and local-dynamic
+TLS relocations used by MIPS16 o32 shared libraries in both byte orders.
+[MIPS16 TLS change](https://github.com/NeverSight/llvm-project/pull/40) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r26).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
@@ -440,11 +445,72 @@ libraries available when running the resulting executable.
 For a shared library, set `"shared": true` in the manifest. Supply its
 original link layout, ordered link inputs and rebuilt function object. LLD
 reproduces the original library with `-shared` and its recorded SONAME
-before creating the update. Keep the GNU version definitions in the layout
+before creating the update. A library linked with `-Bsymbolic` records
+`DF_SYMBOLIC`, so NeverD restores that option for both links. For a selective
+LLD policy, record the original option in the manifest as
+`"symbolicBinding": "functions"`, `"non-weak"` or `"non-weak-functions"`.
+These correspond to the three `-Bsymbolic-…` options. LLD leaves the policy
+out of the dynamic flags. Keep the GNU version definitions in the layout
 used by each mode. NeverD compares the public dynamic symbols, their versions,
 bindings and data sizes, and the version definitions and their parents.
 This check requires the loadable dynamic symbol and version tables to have
 matching ELF section headers.
+
+For a public data object, both modes preserve the alignment a consumer linker
+can infer from its allocated section and symbol address. A consumer may depend
+on that alignment when accessing the object in the library or when allocating
+storage for a copy relocation. Both modes also preserve the object's bytes
+covered by a readable `PT_LOAD`. A section layout can keep a versioned
+symbol in the file while omitting its storage from the runtime image. The
+CLI rejects that update before publishing it.
+
+With `linuxPageSize`, both modes also preserve reads that become possible
+after glibc applies GNU RELRO. The loader sets whole pages to read-only,
+rounding both ends of the last RELRO range down. An export in a load segment
+without `PF_R` can therefore be readable, even just before the declared
+RELRO start. A `section` update may move those bytes to another readable
+mapping. Moving them outside readable storage rejects the update and
+preserves the previous output.
+
+An existing consumer can also write the bytes of an exported object that its
+original library mapped writable. Both modes preserve those writable bytes
+when the object moves, including zero-filled storage. Moving them into a
+read-only load segment or the declared GNU RELRO range rejects the update.
+With `linuxPageSize`, the check also accounts for the pages that glibc protects
+after relocation at startup or at the first `dlopen`.
+With `--execute-with-sysroots`, the symbolic qualifier reads the guest's
+`AT_PAGESZ` and writes the first and last bytes of a versioned export with
+both lazy and immediate binding. On a 16 KiB guest it also opens the
+independently linked, incompatible library and checks that Linux reports
+`SEGV_ACCERR` at the requested byte. The [RELRO page qualification](evidence/mips-export-relro-pages.json)
+records the toolchain pairs, kernel builds, and observed exits.
+The 4 KiB test also moves a 128-byte object across opposite ends of RELRO.
+Each layout leaves exactly 64 bytes writable. The retained consumer writes at
+offsets 0 and 64 to check which half is writable. Both modes reject a change
+of half and preserve the last compatible output.
+
+For an exported TLS symbol, NeverD checks the alignment that its original
+section and TLS segment guarantee at startup and on dynamic allocation.
+A replacement can provide stronger alignment. Lowering the segment alignment
+or moving the symbol to a less aligned offset can break an existing consumer
+even if the symbol keeps its name, version and size. Both modes reject that
+change before publishing the library.
+
+A shared library can export two versions of the same function or object.
+For example, `hook@MIPS_1` and `hook@@MIPS_2` are both available to
+`dlvsym`. The `@@` version is the one returned by `dlsym`. Both relink
+modes preserve that choice for functions, ordinary data and thread-local
+objects. Changing an export's default version or the size of an exported
+data or thread-local object fails the public-interface check and preserves
+the prior output.
+On classic MIPS Release 2, the qualifier runs a glibc consumer linked against
+the original library for all six ABI and byte-order combinations. Its main
+thread and a worker compare direct TLS references with `dlsym` and `dlvsym`,
+write distinct values and check that each thread retains its own values
+after both relink modes, with lazy and immediate binding. The same consumer
+checks an initialized historical TLS array and a 64-byte-aligned default
+version in `.tbss`. Each thread checks all 65 zero-filled bytes before
+writing the first and last bytes.
 
 The interpreted-program qualifier links against glibc and a shared library
 that uses thread-local storage. It checks fixed-address executables and PIEs
@@ -537,6 +603,20 @@ both `build` and `execute --library-upgrades`. The build uses
 Both commands use `--emit-relocs` and optionally `--gc-releases 2 6`.
 Execution uses `--micro-qemu-dir` for the supplemental microMIPS interpreters.
 
+The same test restores the original object after each first update. It uses
+r26 LLD to reproduce the installed library and r25 LLD to link the retained
+object. A `section` rollback moves the function back to `.weight.base`. An
+`inplace` rollback restores it at the same address. Both must reproduce the
+entire r25 library byte for byte. The unchanged glibc consumer holds both
+generations open, calls each one, and checks thread-local values before and
+after reopening the restored library under lazy and immediate binding.
+With each binding policy, the consumer also tests the restored function
+against the newer generation's expected return value. For both `section`
+and `inplace`, it must exit with status 93 before renaming the file. The
+test checks that the installed and pending libraries retain their original
+bytes. The consumer joins its worker before the stack storage for the thread
+barrier goes out of scope.
+
 The CLI products matched independent r26 links in 1,580 byte comparisons
 across five Linux page sizes and both garbage collection settings. The
 original r25 callers then made 2,496 Linux-user runs, including 832
@@ -601,7 +681,7 @@ range change and preserved the previous output. Keeping the original TLS
 model allowed an `inplace` update of the same entry.
 
 The published r25 LLD can link an initial-exec MIPS16 object produced by the
-r26 candidate compiler in either mode. The library's general-dynamic and
+r26 compiler in either mode. The library's general-dynamic and
 local-dynamic TLS accesses use four relocations that r25 LLD reports as
 unknown (106–109). Both modes
 preserve the previous file when this link fails. To update an r25 original
@@ -636,10 +716,12 @@ ascending order and disjoint, including zero-filled tails. A conflicting
 layout reports the target page size and segment address. Omitting the
 field uses the target-independent MIPS checks. Read the deployment kernel's
 page size with `getconf PAGESIZE` or `getauxval(AT_PAGESZ)`. For deployment
-on several page sizes, run both checks against the same original link inputs,
-once with the smallest size for the header table and once with the largest
-size for the load mappings. On 4 KiB Linux the table can contain up to 128
-headers for o32 or n32, or 73 for n64. Non-loadable headers also count.
+on several page sizes, validate the same link inputs with each page size in
+use. In a shared library, glibc rounds both ends of GNU RELRO down to page
+boundaries. A data object that stays writable on 4 and 64 KiB kernels can
+become read-only on a 16 KiB kernel. On 4 KiB Linux the table can contain
+up to 128 headers for o32 or n32, or 73 for n64. Non-loadable headers also
+count.
 [Linux program header checks](https://github.com/gregkh/linux/blob/v6.1.128/fs/binfmt_elf.c#L466-L491).
 
 If the original maps its complete program header table in a readable
@@ -1362,11 +1444,30 @@ remains the default for r19 and r20 inputs.
   `R_MIPS_GPREL16`, `R_MIPS_SUB` and `R_MIPS_HI16` or `R_MIPS_LO16`.
   Each instruction field must match the linked GP minus the callable symbol
   and its addend. Source conversion preserves both the GOT and function
-  identities. Other packed operations and packed runtime relocations are
-  refused. Runtime relocation tables are read from
-  `PT_DYNAMIC`, including when a section table is present. Unimplemented
-  relocations (including REL32/32/64 runtime fixups) and imported data/TLS GOT
-  bindings fail explicitly. Admitted scalar COPY objects remain external
+  identities. The loader reads runtime relocation tables from
+  `PT_DYNAMIC`, including when a section table is present. A primary GOT cell
+  for an undefined, default-visible global or weak `STT_OBJECT` binds the
+  external object's address. A missing weak definition can resolve to zero.
+  A symbolic `R_MIPS_REL32` initializer adds that binding to the signed
+  pointer-width field in the ELF, including an unaligned field. n64 encodes
+  this operation as `R_MIPS_REL32` followed by `R_MIPS_64`. The same
+  relocation initializes secondary GOT entries when a program needs multiple
+  GOTs. A shared library can also define the symbol named by the relocation.
+  For a default-visible global or weak definition, the primary GOT holds the
+  library's fallback address. The executable can supply its own definition
+  of either the object or the function. The loader preserves this lookup
+  when reading a pointer initializer. Hidden and protected definitions in
+  the library keep their local targets.
+  For an imported function, a zero-addend strong binding identifies
+  the initial routine. Stores to a function-pointer variable can change its
+  subsequent call target. Whole-file relinking supports these pointers in
+  both layouts. The multi-GOT executable tests used 17,408 imported data
+  objects on o32 and n32 and 9,216 on n64. Each program also called a
+  function in the provider through a secondary GOT entry. Both provider
+  versions returned the expected sums in both byte orders. TLS symbols in
+  the primary GOT and unsupported symbolic or packed operations fail explicitly.
+  Admitted scalar COPY objects
+  remain external
   dependencies in generated C; their file bytes are not runtime initializers.
   Known libc objects retain their external header declarations. HighC rejects
   partial/overlapping access or indexed byte backings for other COPY objects

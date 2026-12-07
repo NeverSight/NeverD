@@ -14,7 +14,7 @@
 #include "FastTestImage.h"
 
 #include "neverd/support/BinaryEncoding.h"
-#include "neverd/support/Parallel.h"
+#include "neverd/support/WorkerThreadCount.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"

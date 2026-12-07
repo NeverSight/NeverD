@@ -1,0 +1,34 @@
+PHDRS {
+  headers PT_LOAD FILEHDR PHDRS FLAGS(4);
+  abiflags 0x70000003 FLAGS(4); /* PT_MIPS_ABIFLAGS */
+  code PT_LOAD FLAGS(5);
+  storage PT_LOAD FLAGS(6);
+  dynamic PT_DYNAMIC FLAGS(6);
+  immutable PT_GNU_RELRO FLAGS(4);
+}
+SECTIONS {
+  . = SIZEOF_HEADERS;
+  .MIPS.abiflags : { *(.MIPS.abiflags) } :headers :abiflags
+  .reginfo : { *(.reginfo) } :headers
+  .MIPS.options : { *(.MIPS.options) } :headers
+  .dynsym : { *(.dynsym) } :headers
+  .hash : { *(.hash) } :headers
+  .gnu.hash : { *(.gnu.hash) } :headers
+  .dynstr : { *(.dynstr) } :headers
+  .gnu.version : { *(.gnu.version) } :headers
+  .gnu.version_d : { *(.gnu.version_d) } :headers
+  .rel.dyn : { *(.rel.dyn) } :headers
+  . = ALIGN(65536);
+  CALC_SECTION : { *(.text.calc) } :code
+  .text : { *(.text .text.*) } :code
+  . = ALIGN(65536);
+  .probe : { *(.fixture.prefix) *(.fixture.value) *(.fixture.gap) } :storage
+  /* payload precedes the declared RELRO range. glibc also protects the
+     leading bytes of the first page containing .locked. */
+  .locked : { BYTE(1); . = ALIGN(4096); } :storage :immutable
+  .dynamic : { *(.dynamic) } :storage :dynamic
+  .data : { *(.data .data.*) } :storage
+  .got : { *(.got) } :storage
+  .bss : { *(.bss .bss.*) } :storage
+}
+VERSION { MIPS_1 { global: payload; calc; local: *; }; }

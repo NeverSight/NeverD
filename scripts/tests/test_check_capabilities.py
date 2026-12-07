@@ -3069,6 +3069,26 @@ int main(int argc, char **argv) {
             frozenset({"test_api.SessionTests.test_one"}),
         )
 
+    def test_python_unittest_parser_keeps_names_before_description_lines(self) -> None:
+        result = capabilities.parse_python_unittest_result(
+            "test_missing (test_api.SessionTests.test_missing)\n"
+            "test_one (test_api.SessionTests.test_one)\n"
+            "Check an ordinary result. ... ok\n"
+            "test_two (test_api.SessionTests.test_two) ... ok\n"
+            "\n----------------------------------------------------------------------\n"
+            "Ran 2 tests in 0.001s\n\nOK\n"
+        )
+
+        self.assertEqual(
+            result.runtime_names,
+            frozenset(
+                {
+                    "test_api.SessionTests.test_one",
+                    "test_api.SessionTests.test_two",
+                }
+            ),
+        )
+
     def test_python_unittest_parser_accepts_windows_line_endings(self) -> None:
         result = capabilities.parse_python_unittest_result(
             "test_one (test_api.SessionTests.test_one) ... ok\r\n"

@@ -68,7 +68,8 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                                    encoding="utf-8")
     run([linker, "-shared", "--soname", TLS_PROVIDER, "-T", "state.ld",
          "-o", TLS_PROVIDER, "state.o"], cwd=work)
-    run([*compiler, "-DWITH_IMPORTED_TLS", source.with_name("app.c"), "-o", "threaded.o"], cwd=work)
+    run([*compiler, "-isystem", include_dir, "-DWITH_IMPORTED_TLS",
+         source.with_name("app.c"), "-o", "threaded.o"], cwd=work)
     original_delta, updated_delta = weight_deltas(isa)
     migrate_tls = isa == "mips16" and update_tools is not None
     if migrate_tls:
@@ -165,6 +166,8 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     if update_tools:
         # The first update is now the input ELF. Replay its object and layout
         # with the current linker before installing the third function body.
+        retained = work / "weight-original.o"
+        shutil.copyfile(work / manifest["original"], retained)
         for first in MODES:
             previous = "weight-new-ie.o" if migrate_tls and first == "inplace" else "weight-new.o"
             shutil.copyfile(work / previous, work / "weight.o")
@@ -172,6 +175,17 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                 current, moved, section = "separate.ld", "library.ld", ".weight.base"
             else:
                 current, moved, section = "library.ld", "separate.ld", ".weight.update"
+            # Restore the retained object with the linker that produced it.
+            # The currently installed library must first reproduce with the newer linker.
+            restored = directory / f"restored-{first}.so"
+            shutil.copyfile(directory / first / soname, restored)
+            encode(path, {**manifest, "layout": current, "sectionLayout": manifest["layout"],
+                          "section": ".weight.base", "replacement": retained.name})
+            run([cli, "patch", restored, f"--relink={path}", f"--mode={first}",
+                 f"--original-linker-path={update_tools.lld}", f"--linker-path={linker}", "-o", restored], cwd=work)
+            hashes[restored.name] = digest(restored)
+            if hashes[restored.name] != hashes["original"]:
+                raise ValueError(f"{first} failed to restore the original library byte for byte")
             for second in MODES:
                 replacement = "weight-next-ie.o" if migrate_tls and first == second == "inplace" else "weight-next.o"
                 next_manifest = {**manifest, "layout": current, "sectionLayout": moved,
@@ -207,7 +221,7 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
 
 
 def execute_reload(qemu, cpu, root, consumer, original, updated, binding,
-                   original_delta, next_delta, expected_hash):
+                   original_delta, next_delta, expected_hash, *, reject_update=False):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         active, pending, provider = work / original.name, work / "next.so", work / TLS_PROVIDER
@@ -218,11 +232,18 @@ def execute_reload(qemu, cpu, root, consumer, original, updated, binding,
                                  active, pending, provider, binding, str(original_delta),
                                  "missing" if next_delta is None else str(next_delta)],
                                 capture_output=True, timeout=60)
-        code, output = ((72, b"MIPS reload version unavailable\n") if next_delta is None
-                        else (0, b"MIPS reloaded TLS\n"))
+        if reject_update:
+            code, output = 93, b""
+        elif next_delta is None:
+            code, output = 72, b"MIPS reload version unavailable\n"
+        else:
+            code, output = 0, b"MIPS reloaded TLS\n"
         if (result.returncode, result.stdout, result.stderr) != (code, output, b""):
             raise ValueError(f"{updated}/reload/{binding}: {result.returncode}, {result.stdout!r}, {result.stderr!r}")
-        if pending.exists() or digest(active) != expected_hash:
+        if reject_update:
+            if digest(active) != digest(original) or digest(pending) != expected_hash:
+                raise ValueError(f"{updated}/reload/{binding} altered a library after rejecting it")
+        elif pending.exists() or digest(active) != expected_hash:
             raise ValueError(f"{updated}/reload/{binding} did not install the expected image")
         return result.returncode
 
@@ -353,7 +374,15 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
               ("section", ".weight.update", updated_delta, "original"),
               ("inplace", ".weight.base", updated_delta, "original"),
               ("incompatible", ".weight.update", updated_delta, "original")]
+    rollbacks = {}
     if second_updates:
+        restored = {mode: directory / f"restored-{mode}.so" for mode in MODES}
+        # Older inventories contain only the forward updates.
+        if any(path.name in hashes or path.exists() for path in restored.values()):
+            for path in restored.values():
+                if hashes.get(path.name) != hashes["original"] or digest(path) != hashes["original"]:
+                    raise ValueError(f"{path} does not match the original library")
+            rollbacks = restored
         for first in MODES:
             for second in MODES:
                 # Section updates alternate between the two non-overlapping locations.
@@ -431,4 +460,12 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
                 results[f"reload/{mode}/{binding}"] = execute_reload(
                     qemu, cpu, root, reload_consumer, directory / previous / soname, library, binding,
                     original_delta if previous == "original" else updated_delta, next_delta, hashes[mode])
+    for mode, path in rollbacks.items():
+        for binding in ("lazy", "now"):
+            results[f"rollback/{mode}/{binding}"] = execute_reload(
+                qemu, cpu, root, reload_consumer, directory / mode / soname, path, binding,
+                updated_delta, original_delta, hashes["original"])
+            results[f"rollback-mismatch/{mode}/{binding}"] = execute_reload(
+                qemu, cpu, root, reload_consumer, directory / mode / soname, path, binding,
+                updated_delta, updated_delta, hashes["original"], reject_update=True)
     return results

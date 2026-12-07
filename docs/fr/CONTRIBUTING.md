@@ -1,6 +1,6 @@
 **Langues**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 84aa4f365a5d005f98dd8331f3fc33f326c2dc20c9c4d64a7c7ede509dbd0f82 -->
+<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
 
 # Contribuer à NeverD
 
@@ -257,6 +257,8 @@ loader/lifter/backend et les types C++ internes hors du SDK C pur.
   des sources dans `lib/` ou `tools/`. Leur emplacement ne garantit pas une API C SDK stable.
   Dépendances acycliques ; modèles/lecteurs centraux indépendants des sessions et transports.
   Algorithmes dans leur composant, sans dupliquer la sémantique CLI/SDK/worker. Voir [architecture](architecture.md).
+  Le code qui lit ou fixe le nombre de threads de travail du pipeline peut inclure
+  `neverd/support/WorkerThreadCount.h` indépendamment des en-têtes natifs de gestion des threads.
 - Utilisez l’espace de noms propriétaire et des noms explicites : nouveaux types/champs
   `UpperCamelCase`, fonctions `lowerCamelCase`, constantes de politique `kUpperCamelCase`.
   Respectez les interfaces existantes, contrats C/Python et conventions STL ; aucun

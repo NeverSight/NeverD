@@ -12,12 +12,14 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/FilePath.h"
 
+#include "llvm/ADT/AddressRanges.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/BinaryFormat/Magic.h"
 #include "llvm/Object/Archive.h"
 #include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Support/Alignment.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MathExtras.h"
@@ -37,6 +39,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <vector>
 
 using namespace llvm;
@@ -50,6 +53,7 @@ namespace fs = std::filesystem;
 struct LinkManifest {
   std::vector<std::string> Objects;
   std::string Original, Replacement, Function, Layout, SectionLayout, Section;
+  std::string SymbolicBindingOption;
   std::optional<uint64_t> LinuxPageSize;
   bool Shared = false;
   bool GCSections = false;
@@ -141,6 +145,17 @@ Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
           Path,
           createStringError(
               "linuxPageSize must be 4096, 8192, 16384, 32768 or 65536 bytes"));
+  }
+  if (const auto *Binding = Value->getAsObject()->get("symbolicBinding")) {
+    const auto Kind = Binding->getAsString();
+    if (!M.Shared || !Kind ||
+        (*Kind != "functions" && *Kind != "non-weak" &&
+         *Kind != "non-weak-functions"))
+      return createFileError(
+          Path,
+          createStringError("symbolicBinding requires a shared library "
+                            "and functions, non-weak or non-weak-functions"));
+    M.SymbolicBindingOption = ("-Bsymbolic-" + *Kind).str();
   }
   const auto ValidName = [](StringRef S) {
     return !S.empty() && !S.contains('\0');
@@ -234,6 +249,22 @@ struct LoadSegment {
   }
 };
 
+AddressRanges exportAccessRanges(ArrayRef<LoadSegment> Loads, uint64_t Flag,
+                                 ArrayRef<llvm::AddressRange> Relro = {}) {
+  // AddressRangesMap keeps the first covering range. RELRO is applied after
+  // relocation, and a later PT_LOAD maps over an earlier one.
+  AddressRangesMap Map;
+  for (const llvm::AddressRange &R : Relro)
+    Map.insert(R, 0);
+  for (const LoadSegment &L : llvm::reverse(Loads))
+    Map.insert({L.Address, L.Address + L.MemorySize}, L.Flags);
+  AddressRanges Ranges;
+  for (const auto &R : Map)
+    if (R.Value & Flag)
+      Ranges.insert(R.Range);
+  return Ranges;
+}
+
 struct DynamicLink {
   StringRef Interpreter;
   SmallVector<std::pair<int64_t, StringRef>, 0> Names;
@@ -241,7 +272,8 @@ struct DynamicLink {
   bool BindNow = false;
   bool operator==(const DynamicLink &) const = default;
 
-  SmallVector<std::string> linkerOptions() const {
+  SmallVector<std::string>
+  linkerOptions(StringRef SymbolicBindingOption) const {
     SmallVector<std::string> Args;
     if (Interpreter.empty())
       Args.push_back("-shared");
@@ -259,7 +291,21 @@ struct DynamicLink {
       Args.append({"-z", "now"});
     if ((Flags & ELF::DF_ORIGIN) || (Flags1 & ELF::DF_1_ORIGIN))
       Args.append({"-z", "origin"});
+    // LLD records -Bsymbolic in DT_FLAGS. Selective policies have no ELF tag.
+    if (!SymbolicBindingOption.empty())
+      Args.push_back(SymbolicBindingOption.str());
+    else if (Flags & ELF::DF_SYMBOLIC)
+      Args.push_back("-Bsymbolic");
     return Args;
+  }
+};
+
+struct ExportTLSAlignment {
+  Align Section, Startup, Dynamic;
+
+  bool preservedBy(const ExportTLSAlignment &Next) const {
+    return std::min(Section, Startup) <= Next.Startup &&
+           std::min(Section, Dynamic) <= Next.Dynamic;
   }
 };
 
@@ -270,7 +316,20 @@ struct SharedSymbol {
   std::optional<uint64_t> AbsoluteValue;
   uint8_t Binding, Type, Other;
   bool DefaultVersion;
-  std::strong_ordering operator<=>(const SharedSymbol &) const = default;
+  Align ObjectAlignment;
+  std::optional<uint64_t> ObjectAddress;
+  ExportTLSAlignment TLS;
+
+  auto identity() const {
+    return std::tie(Name, Version, DataSize, AbsoluteValue, Binding, Type,
+                    Other, DefaultVersion);
+  }
+
+  std::string versionedName() const {
+    if (Version.empty())
+      return Name.str();
+    return (Name + (DefaultVersion ? "@@" : "@") + Version).str();
+  }
 };
 
 struct SharedVersion {
@@ -280,10 +339,91 @@ struct SharedVersion {
   auto operator<=>(const SharedVersion &) const = default;
 };
 
+// Compare access by offset within each object, even when a layout moves it
+// or protects only part of it.
+bool preservesAccess(const SharedSymbol &Old, const AddressRanges &OldRanges,
+                     const SharedSymbol &New, const AddressRanges &NewRanges) {
+  const uint64_t Start = *Old.ObjectAddress, End = Start + Old.DataSize;
+  auto It =
+      llvm::partition_point(OldRanges, [Start](const llvm::AddressRange &R) {
+        return R.end() <= Start;
+      });
+  for (; It != OldRanges.end() && It->start() < End; ++It) {
+    if (!New.ObjectAddress)
+      return false;
+    const uint64_t Lo = std::max(Start, It->start()) - Start;
+    const uint64_t Hi = std::min(End, It->end()) - Start;
+    if (!NewRanges.contains({*New.ObjectAddress + Lo, *New.ObjectAddress + Hi}))
+      return false;
+  }
+  return true;
+}
+
 struct SharedInterface {
   std::vector<SharedSymbol> Symbols;
   std::vector<SharedVersion> Versions;
-  bool operator==(const SharedInterface &) const = default;
+  AddressRanges Readable, Writable;
+  std::optional<AddressRanges> LinuxReadable, LinuxWritable;
+
+  void setLinuxAccess(ArrayRef<LoadSegment> Loads,
+                      ArrayRef<llvm::AddressRange> Relro, uint64_t PageSize) {
+    // glibc sets the pages of the last PT_GNU_RELRO to PROT_READ after
+    // relocation. Both endpoints round down to the deployment page size.
+    llvm::AddressRange Pages;
+    if (!Relro.empty())
+      Pages = {alignDown(Relro.back().start(), PageSize),
+               alignDown(Relro.back().end(), PageSize)};
+    LinuxWritable = exportAccessRanges(Loads, ELF::PF_W, Pages);
+    if (Pages.empty())
+      return;
+    // mprotect changes permissions on existing storage. A RELRO header
+    // alone cannot supply the bytes of an exported object.
+    for (const LoadSegment &L : Loads) {
+      if (L.Flags & ELF::PF_R)
+        continue;
+      const uint64_t Start = std::max(L.Address, Pages.start());
+      const uint64_t End = std::min(L.Address + L.MemorySize, Pages.end());
+      if (Start < End) {
+        if (!LinuxReadable)
+          LinuxReadable = Readable;
+        LinuxReadable->insert({Start, End});
+      }
+    }
+  }
+
+  Error checkReplacement(const SharedInterface &Next) const {
+    auto ExportsChanged = [] {
+      return createStringError(
+          "relink changed shared library exports or symbol versions");
+    };
+    if (Versions != Next.Versions || Symbols.size() != Next.Symbols.size())
+      return ExportsChanged();
+    for (const auto &[Old, New] : llvm::zip_equal(Symbols, Next.Symbols)) {
+      if (Old.identity() != New.identity())
+        return ExportsChanged();
+      const bool IsTLS = Old.Type == ELF::STT_TLS;
+      if (Old.ObjectAlignment > New.ObjectAlignment ||
+          (IsTLS && !Old.TLS.preservedBy(New.TLS)))
+        return createStringError(Twine("relink reduced ") +
+                                 (IsTLS ? "TLS" : "data") + " alignment for " +
+                                 Old.versionedName());
+      if (!Old.ObjectAddress || !Old.DataSize)
+        continue;
+      if (!preservesAccess(Old, Writable, New, Next.Writable) ||
+          (LinuxWritable &&
+           !preservesAccess(Old, *LinuxWritable, New, *Next.LinuxWritable)))
+        return createStringError("relink removed write access for " +
+                                 Old.versionedName());
+      if (!preservesAccess(Old, Readable, New, Next.Readable) ||
+          (LinuxReadable &&
+           !preservesAccess(Old, *LinuxReadable, New,
+                            Next.LinuxReadable ? *Next.LinuxReadable
+                                               : Next.Readable)))
+        return createStringError("relink removed read access for " +
+                                 Old.versionedName());
+    }
+    return Error::success();
+  }
 };
 
 struct LoadLayout {
@@ -297,10 +437,9 @@ struct LoadLayout {
 // ld.so follows PT_DYNAMIC. Require the sections used by LLVM's symbol and
 // version readers to describe those same bytes before comparing public ABIs.
 template <typename ELFT>
-Expected<SharedInterface>
-readSharedInterface(const ELFObjectFile<ELFT> &Obj,
-                    const typename ELFT::Phdr &Dynamic,
-                    ArrayRef<LoadSegment> Loads) {
+Expected<SharedInterface> readSharedInterface(
+    const ELFObjectFile<ELFT> &Obj, const typename ELFT::Phdr &Dynamic,
+    ArrayRef<LoadSegment> Loads, const typename ELFT::Phdr *TLS) {
   const auto &File = Obj.getELFFile();
   auto Sections = File.sections();
   if (!Sections)
@@ -414,6 +553,56 @@ readSharedInterface(const ELFObjectFile<ELFT> &Obj,
         Versions->empty() ? VersionEntry{"", false} : std::move((*Versions)[I]);
     const uint8_t Type = S.getELFType();
     const bool Code = Type == ELF::STT_FUNC || Type == ELF::STT_GNU_IFUNC;
+    Align ObjectAlignment;
+    std::optional<uint64_t> ObjectAddress;
+    ExportTLSAlignment Alignment;
+    if (Type == ELF::STT_OBJECT && !(*Flags & SymbolRef::SF_Absolute)) {
+      auto Section = S.getSection();
+      if (!Section)
+        return Section.takeError();
+      if (*Section != Obj.section_end()) {
+        const auto &H = *Obj.getSection((*Section)->getRawDataRefImpl());
+        if (H.sh_flags & ELF::SHF_ALLOC) {
+          auto Value = S.getValue();
+          if (!Value)
+            return Value.takeError();
+          if (!rangeInBounds(*Value, S.getSize(), UINT64_MAX))
+            return createStringError("exported data address range overflows");
+          ObjectAddress = *Value;
+          const uint64_t SA = std::max<uint64_t>(1, H.sh_addralign);
+          if (!isPowerOf2_64(SA))
+            return createStringError("invalid exported data section alignment");
+          // A consumer linker uses both the section alignment and st_value
+          // when reserving storage for a copy relocation.
+          ObjectAlignment = commonAlignment(Align(SA), *Value);
+        }
+      }
+    } else if (Type == ELF::STT_TLS) {
+      auto Section = S.getSection();
+      if (!Section)
+        return Section.takeError();
+      if (!TLS || *Section == Obj.section_end())
+        return createStringError("exported TLS symbol lacks TLS storage");
+      const auto &H = *Obj.getSection((*Section)->getRawDataRefImpl());
+      auto Value = S.getValue();
+      if (!Value)
+        return Value.takeError();
+      const uint64_t SA = std::max<uint64_t>(1, H.sh_addralign);
+      if (!(H.sh_flags & ELF::SHF_TLS) || !isPowerOf2_64(SA) ||
+          H.sh_addr < TLS->p_vaddr)
+        return createStringError("invalid exported TLS section");
+      const uint64_t Start = H.sh_addr - TLS->p_vaddr;
+      if (!rangeInBounds(Start, H.sh_size, TLS->p_memsz) || *Value < Start ||
+          !rangeInBounds(*Value - Start, S.getSize(), H.sh_size))
+        return createStringError(
+            "exported TLS symbol lies outside its storage");
+      const Align Segment(std::max<uint64_t>(1, TLS->p_align));
+      // Startup TLS can retain the template address residue. A dynamically
+      // allocated block can start at the segment alignment instead.
+      Alignment = {commonAlignment(Align(SA), *Value - Start),
+                   commonAlignment(Segment, uint64_t(TLS->p_vaddr) + *Value),
+                   commonAlignment(Segment, *Value)};
+    }
     std::optional<uint64_t> Absolute;
     if (*Flags & SymbolRef::SF_Absolute) {
       auto Value = S.getValue();
@@ -423,9 +612,12 @@ readSharedInterface(const ELFObjectFile<ELFT> &Obj,
     }
     Public.Symbols.push_back({*Name, std::move(V.Name), Code ? 0 : S.getSize(),
                               Absolute, S.getBinding(), Type, S.getOther(),
-                              V.IsVerDef});
+                              V.IsVerDef, ObjectAlignment, ObjectAddress,
+                              Alignment});
   }
-  llvm::sort(Public.Symbols);
+  llvm::sort(Public.Symbols, [](const SharedSymbol &A, const SharedSymbol &B) {
+    return A.identity() < B.identity();
+  });
   return Public;
 }
 
@@ -558,8 +750,19 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
   LoadLayout Layout;
   Layout.PIE = Header.e_type == ELF::ET_DYN && !M.Shared;
   const typename ELFT::Phdr *Dynamic = nullptr;
+  const typename ELFT::Phdr *TLS = nullptr;
+  SmallVector<llvm::AddressRange, 1> Relro;
   StringRef Interpreter;
   for (const auto &P : *Headers) {
+    if (M.Shared &&
+        (P.p_type == ELF::PT_LOAD || P.p_type == ELF::PT_GNU_RELRO) &&
+        !rangeInBounds(P.p_vaddr, P.p_memsz, UINT64_MAX))
+      return createStringError(
+          "shared library segment address range overflows");
+    if (M.Shared && P.p_type == ELF::PT_GNU_RELRO) {
+      Relro.emplace_back(P.p_vaddr, uint64_t(P.p_vaddr) + P.p_memsz);
+      continue;
+    }
     if (P.p_type == ELF::PT_INTERP) {
       auto Contents = File.getSegmentContents(P);
       if (!Contents)
@@ -575,6 +778,14 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
       if (Dynamic)
         return createStringError("multiple ELF dynamic segments");
       Dynamic = &P;
+      continue;
+    }
+    if (M.Shared && P.p_type == ELF::PT_TLS) {
+      if (TLS || P.p_filesz > P.p_memsz ||
+          !rangeInBounds(P.p_offset, P.p_filesz, Obj.getData().size()) ||
+          (P.p_align && !isPowerOf2_64(P.p_align)))
+        return createStringError("invalid or duplicate ELF TLS segment");
+      TLS = &P;
       continue;
     }
     if (P.p_type != ELF::PT_LOAD)
@@ -606,9 +817,13 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
     if (M.Shared && (Link->Flags1 & ELF::DF_1_PIE))
       return createStringError("shared relink cannot use a PIE executable");
     if (M.Shared) {
-      auto Public = readSharedInterface(Obj, *Dynamic, Layout.Segments);
+      auto Public = readSharedInterface(Obj, *Dynamic, Layout.Segments, TLS);
       if (!Public)
         return Public.takeError();
+      Public->Readable = exportAccessRanges(Layout.Segments, ELF::PF_R);
+      Public->Writable = exportAccessRanges(Layout.Segments, ELF::PF_W, Relro);
+      if (LinuxPageSize)
+        Public->setLinuxAccess(Layout.Segments, Relro, *LinuxPageSize);
       Layout.Exports = std::make_unique<SharedInterface>(std::move(*Public));
     }
     Layout.Runtime = std::make_unique<DynamicLink>(std::move(*Link));
@@ -777,9 +992,9 @@ Error verifyProduct(const LinkedImage &Old, const LinkedImage &New,
   if (Old.Layout.Runtime && *Old.Layout.Runtime != *New.Layout.Runtime)
     return createStringError("relink changed the dynamic interpreter, "
                              "libraries, search path or binding flags");
-  if (M.Shared && *Old.Layout.Exports != *New.Layout.Exports)
-    return createStringError(
-        "relink changed shared library exports or symbol versions");
+  if (M.Shared)
+    if (Error E = Old.Layout.Exports->checkReplacement(*New.Layout.Exports))
+      return E;
   if (Old.Layout.MapsLinuxProgramHeaders && !New.Layout.MapsLinuxProgramHeaders)
     return createStringError(
         "relink removed the readable Linux AT_PHDR mapping");
@@ -898,7 +1113,8 @@ Error linkImage(StringRef Driver, StringRef Layout, StringRef Output,
     Args.push_back("-pie");
   SmallVector<std::string> RuntimeOptions;
   if (Original.Runtime) {
-    RuntimeOptions = Original.Runtime->linkerOptions();
+    RuntimeOptions =
+        Original.Runtime->linkerOptions(Manifest.SymbolicBindingOption);
     llvm::append_range(Args, RuntimeOptions);
   } else if (Original.PIE)
     Args.push_back("--no-dynamic-linker");

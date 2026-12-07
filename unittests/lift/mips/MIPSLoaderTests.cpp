@@ -17,6 +17,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/DWARF/EHFrame.h"
+#include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/ELF/ELFProgramMetadata.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -714,6 +715,68 @@ TEST_P(MIPSLoader, GlobalGOTSuffixBindsImportsWithoutPerCellRelocations) {
   EXPECT_EQ(llvm::toString(Loader.validateBuffer(File.buffer())), Message);
 }
 
+TEST_P(MIPSLoader, GlobalGOTObjectUsesTheDynamicSymbolBinding) {
+  using namespace llvm::ELF;
+  ELFBytes File(GetParam());
+  File.dynamicGOT();
+  const unsigned Width = File.Is64 ? 8 : 4;
+  const size_t Symbol = 0x300 + (File.Is64 ? 24 : 16);
+  const va_t Slot = 0x10380 + 2 * Width;
+  ELFLoader Loader;
+  for (bool N32 : {false, true}) {
+    if (N32 && File.Is64)
+      continue;
+    if (N32)
+      File.put(36, 0x80000020, 4); // MIPS64r2, ELFCLASS32, ABI2.
+    for (auto Binding : {STB_GLOBAL, STB_WEAK}) {
+      SCOPED_TRACE(N32);
+      SCOPED_TRACE(Binding);
+      File.Bytes[Symbol + (File.Is64 ? 4 : 12)] = (Binding << 4) | STT_OBJECT;
+      ASSERT_EQ(llvm::toString(Loader.validateBuffer(File.buffer())), "");
+      auto Image = Loader.loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      EXPECT_EQ(isMIPSN32(Image->Arch), N32);
+      EXPECT_EQ(Image->getPointerSize(), Width);
+      const auto Objects = collectDataSymbolBindings(*Image);
+      ASSERT_EQ(Objects.size(), 1u);
+      ASSERT_TRUE(Objects.contains(Slot));
+      const auto &Object = Objects.at(Slot);
+      EXPECT_EQ(Object.Name, "fixture_import");
+      EXPECT_EQ(Object.Weak, Binding == STB_WEAK);
+      EXPECT_FALSE(Object.Definition);
+      EXPECT_FALSE(Object.Immutable);
+      EXPECT_EQ(Object.Addend, 0);
+      EXPECT_EQ(Image->findImportAt(Slot), nullptr);
+      EXPECT_FALSE(Image->ImportStorageSlots.contains(Slot));
+      EXPECT_FALSE(Image->DataPtrRelocSlots.contains(Slot));
+      EXPECT_FALSE(Image->CodePtrRelocSlots.contains(Slot));
+    }
+  }
+}
+
+TEST_P(MIPSLoader, GlobalGOTRejectsSymbolsWithoutAnExternalObjectAddress) {
+  using namespace llvm::ELF;
+  ELFBytes File(GetParam());
+  File.dynamicGOT();
+  const size_t Info = 0x300 + (File.Is64 ? 24 + 4 : 16 + 12);
+  ELFLoader Loader;
+  for (auto Type : {STT_TLS, STT_GNU_IFUNC}) {
+    File.Bytes[Info] = (STB_GLOBAL << 4) | Type;
+    EXPECT_NE(llvm::toString(Loader.validateBuffer(File.buffer()))
+                  .find("unsupported imported symbol type"),
+              std::string::npos);
+  }
+  File.Bytes[Info] = (STB_LOCAL << 4) | STT_OBJECT;
+  EXPECT_NE(llvm::toString(Loader.validateBuffer(File.buffer()))
+                .find("invalid external object binding"),
+            std::string::npos);
+  File.Bytes[Info] = (STB_WEAK << 4) | STT_OBJECT;
+  File.Bytes[Info + 1] = STV_HIDDEN;
+  EXPECT_NE(llvm::toString(Loader.validateBuffer(File.buffer()))
+                .find("invalid external object binding"),
+            std::string::npos);
+}
+
 TEST_P(MIPSLoader, Packed64RelocationsAreRejectedExplicitly) {
   if (!isMIPS64(GetParam()))
     return;
@@ -737,6 +800,245 @@ TEST_P(MIPSLoader, Packed64RelocationsAreRejectedExplicitly) {
   ASSERT_FALSE(bool(Image));
   EXPECT_NE(llvm::toString(Image.takeError()).find("packed MIPS64"),
             std::string::npos);
+}
+
+void encodeSymbolPointer(ELFBytes &File, unsigned Binding,
+                         unsigned Type = llvm::ELF::STT_OBJECT) {
+  using namespace llvm::ELF;
+  File.runtimeRelocation(R_MIPS_REL32, false);
+  if (File.Is64)
+    File.Bytes[0x3ae] = R_MIPS_64;
+  File.Bytes[0x300 + (File.Is64 ? 24 + 4 : 16 + 12)] = (Binding << 4) | Type;
+}
+
+TEST_P(MIPSLoader, SharedDefinitionsUseLookupForGOTAndPointerInitializers) {
+  using namespace llvm::ELF;
+  for (bool N32 : {false, true}) {
+    for (auto Type : {STT_OBJECT, STT_FUNC}) {
+      for (auto Binding : {STB_GLOBAL, STB_WEAK}) {
+        ELFBytes File(GetParam());
+        if (File.Is64 && N32)
+          continue;
+        SCOPED_TRACE(N32);
+        SCOPED_TRACE(Type);
+        SCOPED_TRACE(Binding);
+        encodeSymbolPointer(File, Binding, Type);
+        File.put(16, ET_DYN, 2);
+        if (N32)
+          File.put(36, 0x80000020, 4);
+        const size_t Sym = 0x300 + (File.Is64 ? 24 : 16);
+        const unsigned Width = File.Is64 ? 8 : 4;
+        const va_t Target = Type == STT_FUNC ? 0x10100 : 0x103d0;
+        const va_t Slot = 0x10380 + 2 * Width;
+        constexpr va_t Field = 0x103c0;
+        File.put(Sym + (File.Is64 ? 6 : 14), 1, 2);
+        File.put(Sym + (File.Is64 ? 8 : 4), Target, Width);
+        File.put(Slot - 0x10000, Target, Width);
+        const int Addend = Type == STT_OBJECT ? -4 : 0;
+        File.put(Field - 0x10000, Addend, Width);
+        ELFLoader Loader;
+        ASSERT_EQ(llvm::toString(Loader.validateBuffer(File.buffer())), "");
+        auto Image = Loader.loadBuffer(File.buffer());
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        for (va_t Address : {Slot, Field}) {
+          EXPECT_FALSE(Image->CodePtrRelocSlots.contains(Address));
+          EXPECT_FALSE(Image->DataPtrRelocSlots.contains(Address));
+          EXPECT_EQ(Image->findImportAt(Address), nullptr);
+        }
+        const auto Objects = collectDataSymbolBindings(*Image);
+        if (Type == STT_FUNC) {
+          EXPECT_TRUE(Objects.empty());
+          EXPECT_FALSE(collectPointerVariableCallees(*Image).contains(Field));
+        } else {
+          for (va_t Address : {Slot, Field}) {
+            ASSERT_TRUE(Objects.contains(Address));
+            const auto &Object = Objects.at(Address);
+            EXPECT_EQ(Object.Name, "fixture_import");
+            EXPECT_FALSE(Object.Definition);
+            EXPECT_FALSE(Object.Weak); // Even a weak definition is present.
+            EXPECT_EQ(Object.Addend, Address == Slot ? 0 : Addend);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_P(MIPSLoader, LocallyBoundPrimaryGOTStillNamesTheImageDefinition) {
+  using namespace llvm::ELF;
+  struct Link {
+    unsigned Type, Visibility;
+    uint64_t Tag, Flags;
+  };
+  for (const auto &L : {Link{ET_EXEC, STV_DEFAULT, DT_NULL, 0},
+                        Link{ET_DYN, STV_PROTECTED, DT_NULL, 0},
+                        Link{ET_DYN, STV_HIDDEN, DT_NULL, 0},
+                        Link{ET_DYN, STV_DEFAULT, DT_SYMBOLIC, 0},
+                        Link{ET_DYN, STV_DEFAULT, DT_FLAGS, DF_SYMBOLIC},
+                        Link{ET_DYN, STV_DEFAULT, DT_FLAGS_1, DF_1_PIE}}) {
+    SCOPED_TRACE(L.Type);
+    SCOPED_TRACE(L.Visibility);
+    SCOPED_TRACE(L.Tag);
+    ELFBytes File(GetParam());
+    File.dynamicGOT();
+    const unsigned Width = File.Is64 ? 8 : 4;
+    const size_t Sym = 0x300 + (File.Is64 ? 24 : 16);
+    const va_t Slot = 0x10380 + 2 * Width;
+    File.put(16, L.Type, 2);
+    File.put(Sym + (File.Is64 ? 5 : 13), L.Visibility, 1);
+    File.put(Sym + (File.Is64 ? 6 : 14), 1, 2);
+    File.put(Sym + (File.Is64 ? 8 : 4), 0x10100, Width);
+    File.put(Slot - 0x10000, 0x10100, Width);
+    if (L.Tag != DT_NULL) {
+      const size_t Dynamic = File.Is64 ? 120 : 84;
+      File.put(0x180 + 16 * Width, L.Tag, Width);
+      File.put(0x180 + 17 * Width, L.Flags, Width);
+      File.put(Dynamic + (File.Is64 ? 32 : 16), 20 * Width, Width);
+      File.put(Dynamic + (File.Is64 ? 40 : 20), 20 * Width, Width);
+    }
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    EXPECT_TRUE(Image->CodePtrRelocSlots.contains(Slot));
+    EXPECT_EQ(Image->findImportAt(Slot), nullptr);
+  }
+}
+
+TEST_P(MIPSLoader, RuntimeObjectPointerRetainsItsOriginalSignedAddend) {
+  using namespace llvm::ELF;
+  ELFLoader Loader;
+  for (bool N32 : {false, true}) {
+    for (auto Binding : {STB_GLOBAL, STB_WEAK}) {
+      ELFBytes File(GetParam());
+      if (File.Is64 && N32)
+        continue;
+      encodeSymbolPointer(File, Binding);
+      if (N32)
+        File.put(36, 0x80000020, 4);
+      const unsigned Width = File.Is64 ? 8 : 4;
+      const va_t GOT = 0x10380 + 2 * Width;
+      for (const int64_t Addend : {0, 8, -8}) {
+        // Packed fields can start between naturally aligned words.
+        const va_t Field = Addend < 0 ? 0x103c1 : 0x103c0;
+        File.put(0x3a0, Field, Width);
+        File.put(Field - 0x10000, Addend, Width);
+        ASSERT_EQ(llvm::toString(Loader.validateBuffer(File.buffer())), "");
+        auto Image = Loader.loadBuffer(File.buffer());
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        EXPECT_EQ(isMIPSN32(Image->Arch), N32);
+        // A later store to this writable C variable must not change its
+        // relocation's initializer.
+        const std::array<uint8_t, 8> NewContents = {42};
+        ASSERT_TRUE(Image->writeVA(Field, NewContents.data(), Width));
+        const auto Objects = collectDataSymbolBindings(*Image);
+        ASSERT_EQ(Objects.size(), 2u);
+        ASSERT_TRUE(Objects.contains(GOT));
+        ASSERT_TRUE(Objects.contains(Field));
+        const auto &Pointer = Objects.at(Field);
+        EXPECT_EQ(Objects.at(GOT).Addend, 0);
+        EXPECT_EQ(Pointer.Name, "fixture_import");
+        EXPECT_EQ(Pointer.Addend, Addend);
+        EXPECT_EQ(Pointer.Weak, Binding == STB_WEAK);
+        EXPECT_FALSE(Pointer.Immutable);
+        EXPECT_FALSE(Pointer.Definition);
+        EXPECT_EQ(Image->findImportAt(Field), nullptr);
+        EXPECT_FALSE(Image->DataPtrRelocSlots.contains(Field));
+        EXPECT_FALSE(Image->CodePtrRelocSlots.contains(Field));
+      }
+    }
+  }
+}
+
+TEST_P(MIPSLoader, RuntimeFunctionPointerUsesTheOriginalBindingAndAddend) {
+  using namespace llvm::ELF;
+  constexpr va_t Field = 0x103c0;
+  ELFLoader Loader;
+  for (bool N32 : {false, true}) {
+    for (auto Binding : {STB_GLOBAL, STB_WEAK}) {
+      ELFBytes File(GetParam());
+      if (File.Is64 && N32)
+        continue;
+      encodeSymbolPointer(File, Binding, STT_FUNC);
+      if (N32)
+        File.put(36, 0x80000020, 4);
+      const unsigned Width = File.Is64 ? 8 : 4;
+      for (int Addend : {0, 4, -4}) {
+        SCOPED_TRACE(::testing::Message()
+                     << N32 << ' ' << Binding << ' ' << Addend);
+        File.put(0x3c0, uint64_t(Addend), Width);
+        ASSERT_EQ(llvm::toString(Loader.validateBuffer(File.buffer())), "");
+        auto Image = Loader.loadBuffer(File.buffer());
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        ASSERT_NE(Image->findImportAt(0x10380 + 2 * Width), nullptr);
+        EXPECT_EQ(Image->findImportAt(Field), nullptr);
+        EXPECT_FALSE(Image->ImportStorageSlots.contains(Field));
+        EXPECT_FALSE(Image->CodePtrRelocSlots.contains(Field));
+        EXPECT_FALSE(collectDataSymbolBindings(*Image).contains(Field));
+        const std::array<uint8_t, 8> NewContents = {uint8_t(Addend == 0)};
+        ASSERT_TRUE(Image->writeVA(Field, NewContents.data(), Width));
+        const auto Pointers = collectExternalFunctionPointers(*Image);
+        if (Binding == STB_GLOBAL && Addend == 0) {
+          ASSERT_TRUE(Pointers.contains(Field));
+          EXPECT_EQ(Pointers.at(Field), "fixture_import");
+          const auto Callees = collectPointerVariableCallees(*Image);
+          ASSERT_TRUE(Callees.contains(Field));
+          EXPECT_EQ(Callees.at(Field).ImportName, "fixture_import");
+        } else {
+          EXPECT_FALSE(Pointers.contains(Field));
+        }
+      }
+    }
+  }
+}
+
+TEST_P(MIPSLoader, RuntimeFunctionPointerRequiresAnExternalBinding) {
+  using namespace llvm::ELF;
+  ELFLoader Loader;
+  ELFBytes File(GetParam());
+  const size_t Symbol = 0x300 + (File.Is64 ? 24 : 16);
+  const auto Reject = [&] {
+    EXPECT_NE(llvm::toString(Loader.validateBuffer(File.buffer()))
+                  .find("invalid MIPS external function pointer binding"),
+              std::string::npos);
+  };
+  encodeSymbolPointer(File, STB_LOCAL, STT_FUNC);
+  Reject();
+  encodeSymbolPointer(File, STB_GLOBAL, STT_FUNC);
+  File.Bytes[Symbol + (File.Is64 ? 5 : 13)] = STV_HIDDEN;
+  Reject();
+  File.Bytes[Symbol + (File.Is64 ? 5 : 13)] = STV_DEFAULT;
+  File.put(Symbol, 0, 4);
+  Reject();
+}
+
+TEST_P(MIPSLoader, RuntimeObjectPointerRequiresItsOwnStorageAndPrimaryBinding) {
+  using namespace llvm::ELF;
+  ELFBytes File(GetParam());
+  encodeSymbolPointer(File, STB_GLOBAL);
+  const unsigned Width = File.Is64 ? 8 : 4;
+  ELFLoader Loader;
+  const auto Reject = [&](llvm::StringRef Reason) {
+    auto Error = Loader.validateBuffer(File.buffer());
+    ASSERT_TRUE(bool(Error));
+    EXPECT_NE(llvm::toString(std::move(Error)).find(Reason.str()),
+              std::string::npos);
+  };
+  File.put(0x180 + 15 * Width, 2, Width);
+  Reject("no primary GOT binding");
+  File.put(0x180 + 15 * Width, 1, Width);
+  for (va_t Slot : {0x10100, 0x103ff}) {
+    File.put(0x3a0, Slot, Width);
+    Reject("symbol pointer storage");
+  }
+  File.put(0x3a0, 0x10380 - 1, Width);
+  Reject("overlaps the primary GOT");
+  File.put(0x3a0, 0x103c0, Width);
+  // A second REL record writes an overlapping word even if the referenced
+  // symbol and the operation are identical.
+  File.put(0x180 + 19 * Width, 4 * Width, Width);
+  std::copy_n(File.Bytes.begin() + 0x3a0, 2 * Width,
+              File.Bytes.begin() + 0x3a0 + 2 * Width);
+  File.put(0x3a0 + 2 * Width, 0x103c1, Width);
+  Reject("overlapping MIPS runtime symbol pointer writes");
 }
 
 TEST_P(MIPSLoader, RuntimeRelocationsCannotSilentlyKeepUnresolvedAddends) {

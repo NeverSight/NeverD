@@ -155,6 +155,26 @@ void checkUCRTCallerCleanup(ImportCase C, const char *API, const char *WrongAPI,
 }
 } // namespace
 
+TEST(RegistrationImportABI, ChecksTheStackCleanupOfStartupDiagnostics) {
+  for (ImportCase C : {ImportCase{"IsDebuggerPresent", 0},
+                       ImportCase{"UnhandledExceptionFilter", 1}}) {
+    SCOPED_TRACE(C.Name);
+    ImportImage F(C, false);
+    const auto Pop = [&] {
+      return registration_abi::checkedRegistrationImportStackPop(
+          F.Image, ImportImage::IATVA);
+    };
+    EXPECT_EQ(Pop(), C.Arguments * 4);
+    EXPECT_FALSE(registration_abi::preservesRegistrationImportBindings(
+        F.Image, ImportImage::IATVA));
+    F.Image.Imports.front().Module = "application.dll";
+    EXPECT_FALSE(Pop());
+    F.Image.Imports.front().Module = "KERNEL32.dll";
+    F.Image.Imports.front().IsDelayImport = true;
+    EXPECT_FALSE(Pop());
+  }
+}
+
 TEST(RegistrationImportABI, StartupQueriesKeepOnlyBoundClockOutputs) {
   using registration_abi::checkedRegistrationImportStackPop;
   for (const char *Name :

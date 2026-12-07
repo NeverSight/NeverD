@@ -50,9 +50,20 @@ collectDataSymbolBindings(const BinaryImage &Image) {
   }
   if (!Image.isELF())
     return Bindings;
+  if (Image.MIPS)
+    for (const auto &Object : Image.MIPS->GOTDataBindings) {
+      auto &Binding = Bindings[Object.Slot];
+      Binding.Name = Object.Name;
+      Binding.Weak = Object.Weak;
+      Binding.Immutable = immutableSlot(Image, Object.Slot);
+    }
   for (const auto &Relocation : Image.Relocations) {
-    if (!isDataSlot(Image.Arch, Relocation.Type) || !Relocation.ELF ||
-        !Relocation.ELF->Symbol)
+    if (!Relocation.ELF || !Relocation.ELF->Symbol)
+      continue;
+    const bool MIPSRelative =
+        Image.MIPS && elf_loader::isMIPSRuntimeSymbolPointer(
+                          Relocation, Image.getPointerSize());
+    if (!MIPSRelative && !isDataSlot(Image.Arch, Relocation.Type))
       continue;
     const auto &Symbol = *Relocation.ELF->Symbol;
     if (!Symbol.Name || Symbol.Name->empty() ||
@@ -62,9 +73,12 @@ collectDataSymbolBindings(const BinaryImage &Image) {
       continue;
     DataSymbolBinding Binding;
     Binding.Name = *Symbol.Name;
-    Binding.Weak = Symbol.Binding == llvm::ELF::STB_WEAK;
+    Binding.Weak = Symbol.Binding == llvm::ELF::STB_WEAK &&
+                   (!MIPSRelative || !Symbol.isDefined());
     Binding.Immutable = immutableSlot(Image, Relocation.Address);
-    if (Symbol.isDefined()) {
+    // A MIPS symbolic REL32 uses the primary GOT's runtime lookup, including
+    // when the same DSO supplies a fallback definition.
+    if (Symbol.isDefined() && !MIPSRelative) {
       if (Symbol.SectionIndex >= llvm::ELF::SHN_LORESERVE ||
           !Image.readVA(Symbol.Value, 1) || Image.isCodeAddress(Symbol.Value))
         continue;
@@ -72,11 +86,13 @@ collectDataSymbolBindings(const BinaryImage &Image) {
     }
     // GLOB_DAT ignores the encoded slot for REL on x86 and ARM. AArch64
     // uses an explicit RELA addend; never borrow already relocated bytes.
-    const auto UsesAddend =
-        elf_loader::symbolRelocationValue(Image.Arch, Relocation.Type, 0, 1);
-    if (!UsesAddend)
+    if (MIPSRelative)
+      Binding.Addend = Relocation.Addend;
+    else if (const auto UsesAddend = elf_loader::symbolRelocationValue(
+                 Image.Arch, Relocation.Type, 0, 1);
+             !UsesAddend)
       throw std::invalid_argument("data relocation has no symbol-value policy");
-    if (*UsesAddend != 0) {
+    else if (*UsesAddend != 0) {
       if (!Relocation.HasExplicitAddend)
         continue;
       Binding.Addend = Relocation.Addend;
@@ -113,7 +129,10 @@ collectExternalFunctionPointers(const BinaryImage &Image) {
     return Pointers;
   std::set<va_t> Conflicts;
   for (const auto &Relocation : Image.Relocations) {
-    if (!elf_loader::isAbsoluteSymbolRelocation(Image.Arch, Relocation.Type) ||
+    const bool MIPSRelative =
+        Image.MIPS && elf_loader::isMIPSRuntimeSymbolPointer(Relocation, Width);
+    if ((!MIPSRelative && !elf_loader::isAbsoluteSymbolRelocation(
+                              Image.Arch, Relocation.Type)) ||
         !Relocation.ELF || !Relocation.ELF->Symbol)
       continue;
     // The loader may leave a weak symbol's word null.
@@ -124,9 +143,9 @@ collectExternalFunctionPointers(const BinaryImage &Image) {
     const uint8_t *Bytes = Image.readVA(Relocation.Address, Width);
     if (!Bytes)
       continue;
-    // RELA states the addend; REL keeps it in the word.
+    // The original MIPS REL addend survives later writes to a callback.
     const bool Exact =
-        Relocation.HasExplicitAddend
+        (MIPSRelative || Relocation.HasExplicitAddend)
             ? Relocation.Addend == 0
             : std::all_of(Bytes, Bytes + Width,
                           [](uint8_t Byte) { return Byte == 0; });

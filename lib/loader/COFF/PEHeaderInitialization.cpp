@@ -282,10 +282,17 @@ class HeaderInitialization {
       // MSVC x86 can retain the 64-byte directory size with a longer
       // self-sized configuration. Inspect every declared extension word.
       using PE32 = coff_load_configuration32;
+      // The Windows SDK places GuardMemcpyFunctionPointer immediately after
+      // CastGuardOsDeterminedFailureMode. LLVM r26 ends at the latter. The
+      // extension walk below accepts a zero final pointer and protects its
+      // bytes from loader writes and relocations.
+      constexpr size_t GuardMemcpyEnd =
+          offsetof(PE32, CastGuardOsDeterminedFailureMode) +
+          2 * sizeof(uint32_t);
       if (PE.Is64 || PE.FileHeader->Machine != IMAGE_FILE_MACHINE_I386 ||
           D.Size > Size ||
           Size < offsetof(PE32, GuardFlags) + sizeof(uint32_t) ||
-          Size > sizeof(PE32) || Size % sizeof(uint32_t))
+          Size > GuardMemcpyEnd || Size % sizeof(uint32_t))
         return false;
     }
     const unsigned Width = PE.Is64 ? 8 : 4;

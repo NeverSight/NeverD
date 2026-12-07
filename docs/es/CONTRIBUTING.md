@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 84aa4f365a5d005f98dd8331f3fc33f326c2dc20c9c4d64a7c7ede509dbd0f82 -->
+<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
 
 # Contribuir a NeverD
 
@@ -255,6 +255,8 @@ C++ internos fuera del SDK C puro.
   `lib/` o `tools/`. La ubicación no garantiza una API C SDK estable. Dependencias acíclicas;
   modelos/lectores centrales independientes de sesiones/transporte. Algoritmos en su componente,
   sin duplicar semántica CLI/SDK/worker. Véase [arquitectura](architecture.md).
+  El código que consulta o configura el número de hilos de trabajo de la canalización puede
+  incluir `neverd/support/WorkerThreadCount.h` con independencia de las cabeceras nativas de hilos.
 - Use el espacio de nombres propietario y nombres descriptivos: tipos/campos `UpperCamelCase`,
   funciones `lowerCamelCase`, constantes de política `kUpperCamelCase`. Respete interfaces
   existentes, contratos C/Python y convenciones STL. Ningún `using namespace` global en cabeceras.

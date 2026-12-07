@@ -209,11 +209,12 @@ message(STATUS "MIGRATED_TAG=${{NEVERD_LLVM_PREBUILT_TAG}}")
             "neverd-llvm-v23.0.0-r22",
             "neverd-llvm-v23.0.0-r23",
             "neverd-llvm-v23.0.0-r24",
+            "neverd-llvm-v23.0.0-r25",
         ):
             with self.subTest(tag=tag):
                 self.assertEqual(
                     self.configured_tag_after_migration(tag),
-                    "neverd-llvm-v23.0.0-r25",
+                    "neverd-llvm-v23.0.0-r26",
                 )
 
     def test_explicit_digest_preserves_the_selected_legacy_tag(self):
@@ -243,6 +244,7 @@ message(STATUS "MIGRATED_TAG=${{NEVERD_LLVM_PREBUILT_TAG}}")
             "neverd-llvm-v23.0.0-r22",
             "neverd-llvm-v23.0.0-r23",
             "neverd-llvm-v23.0.0-r24",
+            "neverd-llvm-v23.0.0-r25",
         ):
             with self.subTest(tag=tag):
                 self.assertEqual(
@@ -760,15 +762,15 @@ class PrebuiltLlvmDocumentationTests(unittest.TestCase):
             "macOS arm64",
             "Linux x86_64",
             "Windows x64",
-            "neverd-llvm-v23.0.0-r25",
-            "-f release_tag=neverd-llvm-v23.0.0-r26",
-            "`-r27`",
+            "neverd-llvm-v23.0.0-r26",
+            "-f release_tag=neverd-llvm-v23.0.0-r27",
+            "`-r28`",
             "cmake/NeverDLLVMPrebuilt.cmake",
             "scripts/audit_prebuilt_llvm_release.py",
             "Run the `Prebuilt LLVM Audit` workflow manually",
             "sccache",
             "GitHub Actions cache",
-            ".cache/neverd-llvm/neverd-llvm-v23.0.0-r25",
+            ".cache/neverd-llvm/neverd-llvm-v23.0.0-r26",
             "use_prebuilt_llvm",
             "builds the LLVM submodule from source by default",
             "NEVERD_LLVM_PREBUILT_SHA256",
@@ -779,7 +781,7 @@ class PrebuiltLlvmDocumentationTests(unittest.TestCase):
 
         self.assertIn("Set `use_prebuilt_llvm` to `true`", source)
         self.assertIn(
-            "-DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25", source
+            "-DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26", source
         )
         self.assertNotIn(
             "-DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0\n", source

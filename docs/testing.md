@@ -9072,6 +9072,7 @@ arguments; the second holds that pointer in RSI across another call first, as
 MSVC's `printf` does. Both C routes take the homed registers as parameters,
 contain no trap, pass all five values to each and return the machine's result
 at -O0 and -O2, and the caller decompiled alone passes all five to each too.
+The test uses the configured GNU-style host compiler, including Clang on Windows.
 `CallExitRegisters.OverwrittenEntrySpillsAreNotValueReads` keeps a function
 whose R9 spill is overwritten before its slot escapes at three parameters: a
 dead spill publishes no variadic position.
@@ -16588,6 +16589,10 @@ text, but the jump does not list it.
 
 ## Test layout
 
+The Objective-C and Swift source-call fixtures compile once and register in
+both `NeverDObjCSourceCallTests` and `NeverDLiftTests`. Either CTest label
+runs its own executable.
+
 Set `NEVERD_IR_TEST_CLANG_EXECUTABLE` to select the Clang driver for the x86
 lifted variadic-call, virtualization IR and continuation export fixtures. It
 defaults to the detected test Clang. Windows CI uses Clang 23.1.6 to read
@@ -19653,8 +19658,10 @@ The semantic fixture tests behavior rather than textual shape:
    CPU model.
 6. Compare the observable results.
 
-The main implementation is
+The common driver runs once per case through the interface in
 [`SemanticRoundTripFixture.h`](../unittests/semantic/SemanticRoundTripFixture.h).
+Each semantic test executable compiles the driver once from
+[`SemanticRoundTripFixture.cpp`](../unittests/semantic/SemanticRoundTripFixture.cpp).
 With `NEVERD_SEMANTIC_HIGHC=1` in the environment, step 4 decompiles the object
 to C on the HighC route instead and builds that C for the original target at
 `-O2` with `-fno-strict-aliasing`; the run then checks the decompiled C itself
