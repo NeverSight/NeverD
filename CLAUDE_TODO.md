@@ -5,6 +5,10 @@ Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
+- CI run `47754065675` (on `973d367992`, dispatched 2026-12-07 05:08 UTC)
+  was still in its three build-and-test jobs at 08:00 UTC. When it ends,
+  read its failures, then dispatch on the dev head, which now carries the
+  LLVM C fixes from `60057ecac4` to `3b966c77fd`.
 - CI run `47667391986` (on `0381743778`, 2026-12-06): macOS ran every
   selected test (79,039 passed, none failed), then failed
   `check_capabilities.py` on the 64 MiB CTest inventory limit that
@@ -823,6 +827,19 @@ typed call argument printed.
   - The block form prints more tries once a range's end marker stores an
     exception pad value (`slotExceptionPadValues`): 95 whole Windows EH
     units printed 7,520 tries and print 8,497.
+- **Unset reads in LLVM C (clang `-Wsometimes-uninitialized`).** After
+  `60057ecac4`, `9d7f2bd3a2`, `9542bf5e3d`, `068f40ae82`, `3cd68d0f12` and
+  `3b966c77fd`, the 796 restricted x86 EH selections show none, the 168
+  whole Windows EH images only reads guarded as `x_known ? x : trap`, and of
+  78 Itanium C++, Rust, Ada, D and Objective-C images that clang compiles,
+  154 guarded reads and 26 others, all in the aarch64-apple-darwin Rust
+  cdylibs:
+  - promoted frame slots read but never written: `OnceBox::initialize`
+    (0x30310 in the abort `-O0` cdylib) stores four i128 image constants to
+    its frame, and the C drops the stores to `var_m80` and `var_mA0` while
+    the copies into the allocation read them;
+  - a drop glue call passed `v0`, which no statement assigns (line 28707 of
+    the same unit's LLVM C).
 - **Register-carried two-table loads.** `tryTwoTableSelect` skips another
   jump's memory-operand load, so a switch after a `jmp *(base,idx)` two-table
   dispatch resolves. A load that a register carries to its jump
