@@ -863,6 +863,10 @@ the handler laid out next, to jump to its join, and
 destination only jumps to the block printed next to copy its result into the
 join's variable; both programs, compiled at O0 and O2, must return the call's
 value without running the handler.
+`LLVMCValues.ATableCallFoldsOnlyReadsNothingElseReads` calls through a table
+slot that the code also tests for null, then reads the table's next field, and
+calls two slots of one table; compiled at O0 and O2, each call must reach its
+function or be skipped, and the field and results must be the ones stored.
 
 `LLVMCValues.CursorLoopsKeepHeaderEffectsAndEntryLabels` compiles and executes
 cursor loops at O0/O2 with undefined-behavior checks. Conditional entry,

@@ -1252,6 +1252,12 @@ Only a promotion of the call's own goes; a register the function reads
 anyway, one an earlier call promoted and any value a setup wrote stay, and
 the setup's reads count through the copies propagation leaves
 (`RDX = COPY t` read as `t + 8`).
+LLVM C prints a call through a table slot with the slot's reads inside its
+callee, `*(void **)((uintptr_t)(*(void **)(obj)) + 8)`, which drops their
+statements, so it folds a read only when nothing but the callee reads it
+(`indirectCalleeStr`). A slot read other code reads keeps its statement and
+the call reads its variable; a table pointer other code reads keeps its
+statement, and the slot is read from its variable.
 `modelCallStructReturn` takes a call's record fields from the reads in the
 blocks only the call's block enters too, past no other call and before the
 register is written again, the blocks its rewire already follows: there an

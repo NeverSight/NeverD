@@ -8432,6 +8432,83 @@ int main(void) { return catch_next(4) == 5 ? 0 : 1; }
     compileAndRun(Source, Level, {}, true);
 }
 
+// A call through a table slot prints the slot's reads inside the callee, so
+// those reads lose their statements. Here code other than the call reads
+// both, the slot to test it and the table to read the next field, as drop
+// glue for a boxed trait object does: before, those reads named variables
+// nothing assigned.
+TEST(LLVMCValues, ATableCallFoldsOnlyReadsNothingElseReads) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+define i64 @drop(i64 %object, i64 %x) {
+entry:
+  %m = inttoptr i64 %object to ptr
+  %table = load i64, ptr %m, align 1
+  %first = inttoptr i64 %table to ptr
+  %slot = load i64, ptr %first, align 1
+  %none = icmp eq i64 %slot, 0
+  br i1 %none, label %size, label %call
+call:
+  %target = inttoptr i64 %slot to ptr
+  %ignored = call i64 %target(i64 %x)
+  br label %size
+size:
+  %next = add i64 %table, 8
+  %field = inttoptr i64 %next to ptr
+  %bytes = load i64, ptr %field, align 1
+  ret i64 %bytes
+}
+define i64 @two(i64 %object, i64 %x) {
+entry:
+  %m = inttoptr i64 %object to ptr
+  %table = load i64, ptr %m, align 1
+  %a1 = add i64 %table, 16
+  %s1 = inttoptr i64 %a1 to ptr
+  %f1 = load i64, ptr %s1, align 1
+  %p1 = inttoptr i64 %f1 to ptr
+  %r1 = call i64 %p1(i64 %x)
+  %a2 = add i64 %table, 24
+  %s2 = inttoptr i64 %a2 to ptr
+  %f2 = load i64, ptr %s2, align 1
+  %p2 = inttoptr i64 %f2 to ptr
+  %r2 = call i64 %p2(i64 %r1)
+  ret i64 %r2
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  neverd::CEmitterOptions Options;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  Source += R"c(
+static uint64_t seen;
+static uint64_t record(uint64_t value) { seen = value; return 0; }
+static uint64_t twice(uint64_t value) { return value * 2; }
+static uint64_t plus_one(uint64_t value) { return value + 1; }
+static uint64_t table[4];
+int main(void) {
+  uint64_t object = (uint64_t)(uintptr_t)table;
+  table[0] = (uint64_t)(uintptr_t)&record;
+  table[1] = 24;
+  if (drop((uint64_t)(uintptr_t)&object, 5) != 24 || seen != 5)
+    return 1;
+  table[0] = 0;
+  seen = 0;
+  if (drop((uint64_t)(uintptr_t)&object, 6) != 24 || seen != 0)
+    return 2;
+  table[2] = (uint64_t)(uintptr_t)&twice;
+  table[3] = (uint64_t)(uintptr_t)&plus_one;
+  return two((uint64_t)(uintptr_t)&object, 20) == 41 ? 0 : 3;
+}
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
 TEST(LLVMCValues, AvailabilityPhiSwapsKeepUnknownIterationsGuarded) {
   using namespace llvm;
   LLVMContext Context;

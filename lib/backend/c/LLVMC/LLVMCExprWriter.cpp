@@ -3389,6 +3389,25 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
     }
     return Cur;
   };
+  // Folding an instruction drops its statement, so only one that nothing
+  // but the folded expression and the call reads may fold.
+  auto ReadOnlyByTheFold = [&](const llvm::Instruction *I) {
+    for (const llvm::User *U : I->users()) {
+      const auto *Reader = llvm::dyn_cast<llvm::Instruction>(U);
+      if (Reader && llvm::is_contained(Chain, Reader))
+        continue;
+      if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(U);
+          Call && Call->getCalledOperand() == I)
+        continue;
+      return false;
+    }
+    return true;
+  };
+  auto ChainFolds = [&] {
+    return llvm::all_of(Chain, [&](const llvm::Instruction *I) {
+      return llvm::isa<llvm::StoreInst>(I) || ReadOnlyByTheFold(I);
+    });
+  };
   while (V && Seen.insert(V).second) {
     V = PeelCast(V, /*HideCasts=*/true);
     if (!V)
@@ -3429,6 +3448,8 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
         BO && (BO->getOpcode() == llvm::Instruction::Add ||
                BO->getOpcode() == llvm::Instruction::Or))
       Mark(BO);
+    if (!ChainFolds())
+      return {};
     if (MarkChain)
       for (const llvm::Instruction *I : Chain)
         if (!MaterializedExpressions.count(I))
@@ -3491,11 +3512,26 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
   if (!VtblLI || !VtblLI->isSimple() ||
       llvmAccessSize(VtblLI->getType()) != PtrSize)
     return {};
+  if (!ChainFolds())
+    return {};
+  // A table pointer that other code reads keeps its statement: the slot is
+  // read from its variable.
+  const size_t SlotPart = Chain.size();
   Mark(VtblLI);
+  bool SharedTable = false;
+  for (size_t I = SlotPart; I < Chain.size(); ++I)
+    if (!llvm::isa<llvm::StoreInst>(Chain[I]) && !ReadOnlyByTheFold(Chain[I]))
+      SharedTable = true;
+  if (SharedTable)
+    Chain.resize(SlotPart);
   const llvm::Value *Obj = PeelCast(VtblLI->getPointerOperand(),
                                     /*HideCasts=*/false);
   std::string ObjStr;
-  if (const auto *ObjLI = llvm::dyn_cast<llvm::LoadInst>(Obj)) {
+  bool TableText = false;
+  if (SharedTable) {
+    ObjStr = valueStr(VtblLI);
+    TableText = true;
+  } else if (const auto *ObjLI = llvm::dyn_cast<llvm::LoadInst>(Obj)) {
     if (auto Text = ValueTexts.find(ObjLI);
         Text != ValueTexts.end() && !Text->second.empty())
       ObjStr = Text->second;
@@ -3515,7 +3551,6 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
   }
   // The member at the object's address is what the address holds: the
   // table pointer itself, which the slot's address is read from directly.
-  bool TableText = false;
   if (ObjStr.empty())
     if (auto Acc = typedRecordAccess(Obj, PtrSize)) {
       ObjStr = Acc->Text;
