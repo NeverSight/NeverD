@@ -9830,7 +9830,21 @@ count dropped the vtable. Windows x64 passes every parameter in one slot.
 LLVM C numbers a local's name when something first reads it, so the queries
 that read values while walking a pointer-keyed map (`collectDeferredUnknowns`,
 `forwardDeadNullFieldArg`) walk in the function's and the calls' order: an
-image prints the same text in every run. Of the 10 Itanium C++ probe images, and of the 31 C++
+image prints the same text in every run. A register the platform's C
+convention leaves unspecified at a function's entry (x86-64 RAX and R11, R10
+on Windows; AArch64 X9-X17; `isUnspecifiedAtEntry`) holds nothing a caller
+chose where the function's debug signature follows that convention with a
+fixed, typed list of parameters: source output takes a read of it as any value
+(`entryRegisterUnspecified`), as of the RAX an alignment push saves, where it
+took unrecovered machine state and failed closed whenever the frame's address
+escaped. A variadic System V function reads AL, a routine named without a type
+may take anything there, as `__chkstk` takes its size in RAX, and System V's
+R10 is a nested function's static chain: those stay unrecovered. LLVM C names
+a frame slot apart from the frame's bytes only where no load or store runs
+across its start, and keeps the frame one record where an access runs into a
+debug variable from below: LLVM merges the store of an alignment push's slot
+with a local's beside it, and a separate local for that local's address, which
+a cleanup passes to its drop, never saw what the merged store wrote. Of the 10 Itanium C++ probe images, and of the 31 C++
 images of the wider set those built for x86-64 or AArch64, every function with
 such a pad is lowered in both views; clang reports the same errors for the C of the x86-64 and AArch64
 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images

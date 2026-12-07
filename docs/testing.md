@@ -14251,6 +14251,9 @@ traps. Unproved shift, undef and poison arguments still refuse emission.
 `FreezeOfModeledSupervisorCallsKeepsOneRegisterResult` checks AArch64/ARM's exact
 supervisor-call contracts, one captured result reused by multiple consumers, and
 refusal of changed assembly or undefined inputs.
+`LLVMCSourcePointers.ASlotAStoreRunsIntoStaysInTheFrame` requires the address
+of a local that a merged store runs into from below to stay in the frame's
+bytes, where that store wrote, not in a separate local.
 `LLVMCSourceParameters.ATwoWordRecordParameterTakesBothWordsItsCallsPass`
 requires the declaration and the call of a callee whose debug parameter is a
 two-word record to keep both words on x86-64 and AArch64.
@@ -23430,8 +23433,13 @@ whose `catch_unwind` resumes a `panic_any` payload with a destructor: the hook
 runs for the panic and not for the resume, and the payload's destructor runs
 once, after main takes it. `ARustPanicIntoAnExternCFrameAborts` runs the
 program again with a panic into an `extern "C"` frame, which runs its drop,
-the hook again and aborts, as the original does; it checks HighC only, since
-LLVM C fails closed at that frame's alignment push (CLAUDE_TODO). They run on
+the hook again and aborts, as the original does; that frame's alignment push
+saves the entry's RAX beside a local whose address the drop call passes on.
+`MedLLVMEntryParameters.ARegisterTheConventionLeavesUnspecifiedIsAnyValue`
+requires an x86-64 read of RAX or R11, and of R10 on Windows, at the entry of a
+function with a fixed, typed platform signature to be any value, and a
+variadic, untyped or System V R10 read, or one of an unbound argument
+register, to stay unrecovered. They run on
 x86-64 Linux with libstdc++, the Rust tests only with a host rustc
 (`NEVERD_TEST_RUSTC`), and are skipped elsewhere.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:

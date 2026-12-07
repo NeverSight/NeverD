@@ -15,8 +15,11 @@
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
+#include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/IR/IRBuilder.h"
@@ -30,6 +33,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -1259,4 +1263,98 @@ int main(void) {
     }
   }
 }
+
+TEST(MedLLVMEntryParameters,
+     ARegisterTheConventionLeavesUnspecifiedIsAnyValue) {
+  // x86-64's RAX holds nothing a caller chose at the entry of a function that
+  // follows the platform's convention with a fixed, typed list of parameters:
+  // a read of it, as an alignment push makes, is any value, not machine state
+  // left unrecovered. A variadic function reads AL's count, a routine named
+  // without a type may take anything there (__chkstk takes its size in RAX),
+  // System V's R10 is a nested function's static chain, and RDX may carry an
+  // argument the lift did not bind.
+  struct Case {
+    const char *Name;
+    uint64_t Register;
+    BinaryFormat Format;
+    bool Variadic;
+    bool Typed;
+    int Version;
+    bool Unknown;
+  };
+  const Case Cases[] = {
+      {"rax", x86reg::RAX, BinaryFormat::ELF, false, true, -1, false},
+      {"rax live-in", x86reg::RAX, BinaryFormat::ELF, false, true, 0, false},
+      {"r11", x86reg::R11, BinaryFormat::ELF, false, true, -1, false},
+      {"variadic", x86reg::RAX, BinaryFormat::ELF, true, true, -1, true},
+      {"untyped", x86reg::RAX, BinaryFormat::ELF, false, false, -1, true},
+      {"r10 System V", x86reg::R10, BinaryFormat::ELF, false, true, -1, true},
+      {"r10 Windows", x86reg::R10, BinaryFormat::COFF, false, true, -1, false},
+      {"rdx", x86reg::RDX, BinaryFormat::ELF, false, true, -1, true},
+  };
+  class Signature final : public NullDebugContext {
+  public:
+    FunctionSym Function;
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      return Address == Function.Addr ? std::optional(Function) : std::nullopt;
+    }
+    bool hasInfo() const override { return true; }
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    const TypeRef Word = NdType::makeInt(8, true);
+    MedVar Parameter;
+    Parameter.Kind = MedVar::Param;
+    Parameter.Id = 0;
+    Parameter.Size = 8;
+    Parameter.RegOff =
+        C.Format == BinaryFormat::COFF ? x86reg::RCX : x86reg::RDI;
+    Parameter.TheArch = Arch::X64;
+    MedVar Incoming;
+    Incoming.Kind = MedVar::Reg;
+    Incoming.Id = 11;
+    Incoming.SSAVer = C.Version;
+    Incoming.Size = 8;
+    Incoming.RegOff = C.Register;
+    Incoming.TheArch = Arch::X64;
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.Name = "reads_entry";
+    F.Params = {Parameter};
+    F.ReturnType = Word;
+    F.Blocks.resize(1);
+    F.Blocks[0].Id = 0;
+    F.Blocks[0].StartAddr = F.Entry;
+    MedOp Return;
+    Return.Opcode = NdOp::RETURN;
+    Return.addInput(Incoming);
+    F.Blocks[0].Ops.push_back(Return);
+    Signature Debug;
+    Debug.Function.Name = F.Name;
+    Debug.Function.Addr = F.Entry;
+    Debug.Function.IsVariadic = C.Variadic;
+    if (C.Typed) {
+      Debug.Function.ReturnType = Word;
+      Debug.Function.Params = {{"x", Word}};
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = C.Format;
+    Image.Bits = Bitness::Bits64;
+    llvm::LLVMContext Context;
+    MedLLVMEmitter Emitter;
+    Emitter.setPreserveUnknownSourceValues(true);
+    Emitter.setDebugContext(&Debug);
+    auto Module = Emitter.emit({F}, Context, "entry-scratch", Image.Arch, {},
+                               &Image, Image.Format);
+    ASSERT_TRUE(Module);
+    EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    bool Unknown = false;
+    for (const llvm::Function &Function : *Module)
+      Unknown |=
+          llvm_source_unknown::isFunction(Function) && !Function.use_empty();
+    EXPECT_EQ(Unknown, C.Unknown);
+  }
+}
+
 } // namespace

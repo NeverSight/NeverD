@@ -1217,14 +1217,13 @@ TEST(ItaniumSourceEH, ARustPayloadIsResumedAndDroppedOnce) {
 
 TEST(ItaniumSourceEH, ARustPanicIntoAnExternCFrameAborts) {
   // A panic into the `extern "C"` frame runs its drop, the hook again and
-  // aborts, as in the original. HighC only: LLVM C of `boundary` stores the
-  // entry's RAX, which its alignment push saves, into a frame whose address
-  // the cleanup's drop call passes on, and fails closed there (CLAUDE_TODO).
+  // aborts, as in the original. The frame's alignment push saves the entry's
+  // RAX, which the convention leaves unspecified, beside a local whose
+  // address the cleanup's drop call passes on.
   expectTranslatedRustRunsAsOriginal(
       RustPayloadFixture, {"relay", "boundary"}, {{}, {"abort"}},
       "drop 1\nnormal = 1\nhook\ndrop 1\nmain caught 5\npayload 5 dropped\n"
-      "done\n",
-      {false});
+      "done\n");
 }
 
 } // namespace

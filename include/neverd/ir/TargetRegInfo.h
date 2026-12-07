@@ -315,6 +315,15 @@ struct TargetRegInfo {
   /// offset-only callee-save query, except for ABIs with partially preserved
   /// FP/vector register banks (AAPCS/AAPCS64 and MIPS hard float).
   bool isCallPreserved(uint64_t RegOff, uint16_t Size) const;
+  /// Whether the platform's C calling convention leaves the integer register
+  /// at \p RegOff unspecified at a function's entry: no argument, static
+  /// chain or platform state travels in it, so a function that follows the
+  /// convention with a fixed list of parameters reads nothing its caller
+  /// chose there: x86-64's RAX (with AH) and R11, and R10 on Windows, where no
+  /// GCC nested function takes its static chain in it; AArch64's X9-X17. A
+  /// variadic System V function reads AL's count of vector registers, which
+  /// its callers must check first.
+  bool isUnspecifiedAtEntry(uint64_t RegOff, BinaryFormat Format) const;
 
   /// Number of low-order bytes preserved across a call for this register
   /// view.  Equal to Size for a fully callee-saved view and zero for a fully

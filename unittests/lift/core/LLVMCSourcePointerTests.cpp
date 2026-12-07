@@ -377,6 +377,50 @@ TEST(LLVMCSourceParameters, NarrowDebugParametersRespectObservedBits) {
       {"--target=x86_64-pc-windows-msvc", "-ffreestanding", "-std=c11"});
 }
 
+TEST(LLVMCSourcePointers, ASlotAStoreRunsIntoStaysInTheFrame) {
+  // `extern "C" fn boundary` of a Rust fixture saves RAX with an alignment
+  // push beside its guard, and LLVM merges the two stores into one: a local
+  // standing apart from the frame's bytes for the guard's address, which the
+  // cleanup passes to drop_in_place, would never hold what that store wrote.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare void @drop(ptr)
+define i32 @boundary(i32 %value) {
+entry:
+  %frame = alloca [104 x i8], align 16
+  %top = getelementptr inbounds i8, ptr %frame, i64 24
+  %rsp_init = ptrtoint ptr %top to i64
+  %saved = add i64 %rsp_init, -8
+  %slot = inttoptr i64 %saved to ptr
+  store i64 8589934592, ptr %slot, align 8
+  %at = add i64 %rsp_init, -4
+  %guard = inttoptr i64 %at to ptr
+  call void @drop(ptr %guard)
+  ret i32 1
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  rewrite_source::setOriginalVA(*Module->getFunction("boundary"), 0x1000);
+  rewrite_source::setOriginalVA(*Module->getFunction("drop"), 0x2000);
+  PointerContext Debug;
+  auto &Drop = Debug.Functions[0x2000];
+  Drop.Addr = 0x2000;
+  Drop.Name = "drop";
+  Drop.Params = {
+      {"self", NdType::makePtr(NdType::makeNamedRecord("fixture::Noisy", 4))}};
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+  OS.flush();
+  EXPECT_EQ(Text.find("var_m4"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("0x200000000"), std::string::npos) << Text;
+}
+
 TEST(LLVMCSourceParameters, ATwoWordRecordParameterTakesBothWordsItsCallsPass) {
   // Rust's resume_unwind takes a Box<dyn Any + Send>: a data and a vtable
   // pointer, which two registers carry. Its debug signature's one parameter

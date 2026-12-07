@@ -3104,6 +3104,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   FrameRecord = false;
   FrameRecordName.clear();
   OverlappingFrameAccessOffsets.clear();
+  FrameAccessExtents.clear();
   FrameDebugCache.clear();
   ThisHomes.clear();
   ValueTypes.clear();
@@ -3331,6 +3332,14 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
                                         static_cast<int64_t>(FrameBaseOffset));
           Var && Var->Type && Var->Type->Size && Var->Type->Size < Size)
         Analysis.RawFrameAllocas.insert(SyntheticFrame);
+      // So does one that runs into a variable from below, as LLVM merges the
+      // store of an alignment push's slot with a local's beside it.
+      for (uint16_t Byte = 1;
+           Byte < Size && !Analysis.RawFrameAllocas.count(SyntheticFrame);
+           ++Byte)
+        if (debugFrameVariable(static_cast<int64_t>(Offset + Byte) -
+                               static_cast<int64_t>(FrameBaseOffset)))
+          Analysis.RawFrameAllocas.insert(SyntheticFrame);
       if (Offset > std::numeric_limits<uint64_t>::max() - Size) {
         OverlappingFrameAccessOffsets.insert(Offset);
         continue;
@@ -3341,6 +3350,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   std::sort(FrameAccesses.begin(), FrameAccesses.end());
   FrameAccesses.erase(std::unique(FrameAccesses.begin(), FrameAccesses.end()),
                       FrameAccesses.end());
+  FrameAccessExtents = FrameAccesses;
   for (size_t First = 0; First < FrameAccesses.size();) {
     size_t End = First + 1;
     uint64_t Limit = FrameAccesses[First].second;

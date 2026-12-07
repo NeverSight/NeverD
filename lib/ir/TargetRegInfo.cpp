@@ -322,6 +322,21 @@ bool TargetRegInfo::isX87StackReg(uint64_t RegOff) const {
          (RegOff - x86reg::ST0) % x86reg::FPURegStride == 0;
 }
 
+bool TargetRegInfo::isUnspecifiedAtEntry(uint64_t RegOff,
+                                         BinaryFormat Format) const {
+  switch (TheArch) {
+  case Arch::X64:
+    return (RegOff >= x86reg::RAX && RegOff < x86reg::RAX + 8) ||
+           RegOff == x86reg::R11 ||
+           (Format == BinaryFormat::COFF && RegOff == x86reg::R10);
+  case Arch::AArch64:
+    return RegOff >= a64reg::X9 && RegOff <= a64reg::X17 &&
+           (RegOff - a64reg::X9) % (a64reg::X10 - a64reg::X9) == 0;
+  default:
+    return false;
+  }
+}
+
 bool TargetRegInfo::isCallPreserved(uint64_t RegOff, uint16_t Size) const {
   if (isPowerPC(TheArch) && RegOff >= PreservedCRBegin &&
       RegOff < PreservedCREnd)

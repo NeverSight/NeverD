@@ -942,16 +942,6 @@ on x86-64 Linux (`NeverDItaniumSourceEHTests`). Open, in order:
 - **Rust beyond x86-64 Linux.** The Darwin and AArch64 Linux Rust probes lower
   in both views, but none has run translated; Windows MSVC Rust uses the MSVC
   tables (see the MSVC bridge above).
-- **LLVM C at an alignment push.** `extern "C" fn boundary` of the Rust payload
-  fixture opens with `push rax`, whose slot shares bytes with a local whose
-  address the cleanup's drop call passes on: LLVM C's frame is one byte array,
-  so it takes the entry's RAX as readable through that address and fails
-  closed at the store (`no recovered machine state`), and the program traps on
-  entry. HighC's frame members keep the drop to its own member. RAX at the
-  entry of a non-variadic function the ABI leaves unspecified, or a callee
-  bound to the object it is handed, would settle it; such traps number in the
-  thousands across the LLVM C corpus. `ARustPanicIntoAnExternCFrameAborts`
-  checks HighC only until then.
 - **SEH local-unwind anchors.** `anchorDispatcherEntries` places a local
   unwind's anchor before the first statement of its block without the check
   landing pads now have, that folding moved no later code ahead of it.

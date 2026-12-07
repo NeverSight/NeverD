@@ -1347,6 +1347,9 @@ public:
   /// Different overlapping memory extents cannot become independent scalar
   /// locals. Keep unnamed views of those bytes in the shared backing frame.
   std::set<uint64_t> OverlappingFrameAccessOffsets;
+  /// The byte ranges [begin, end) of the synthetic frame the function's
+  /// loads and stores access, sorted.
+  std::vector<std::pair<uint64_t, uint64_t>> FrameAccessExtents;
   /// Exact displacement queries only; no emission order depends on this cache.
   /// The zero tag keeps every signed displacement distinct from DenseMap's
   /// empty and tombstone keys, including on hosts with a different int64_t.

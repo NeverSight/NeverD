@@ -26,6 +26,7 @@
 #include "neverd/backend/llvm/AArch64/LLVMEntryABI.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/X86/LLVMWin64CallStackInput.h"
+#include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/X86/X86RepAddresses.h"
 #include "neverd/ir/med/X86/X87ControlWord.h"
@@ -1068,6 +1069,21 @@ llvm::Value *MedLLVMEmitter::getIncomingParameter(const MedVar &V,
   return Builder.CreateOr(Bits, High, "incoming_bits");
 }
 
+bool MedLLVMEmitter::entryRegisterUnspecified(const MedVar &V) const {
+  if (!Dbg || !CurMedFunc || !CurMedFunc->Entry ||
+      !getTargetRegInfo(TargetArch)
+           .isUnspecifiedAtEntry(V.RegOff, TargetFormat))
+    return false;
+  // The signature must be the function's own and say how it is called: a
+  // routine debug information names without a type, as __chkstk takes its
+  // size in RAX, keeps what it reads unrecovered.
+  const std::optional<FunctionSym> Source =
+      Dbg->resolveFunction(CurMedFunc->Entry);
+  return Source && Source->Addr == CurMedFunc->Entry &&
+         Source->PlatformConvention && Source->ParamEntryLocations.empty() &&
+         !Source->IsVariadic && (Source->ReturnType || !Source->Params.empty());
+}
+
 llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
                                     llvm::IRBuilder<> &Builder) {
   // Validated mutable source has no image relocation. Its constants are raw
@@ -1086,7 +1102,8 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
     if (PreserveUnknownSourceValues) {
       if (auto Input = Win64CallStackInput::from(V))
         return llvm_win64_call_stack::create(Builder, *Input);
-      return llvm_source_unknown::create(Builder, Type);
+      if (V.Kind != MedVar::Reg || !entryRegisterUnspecified(V))
+        return llvm_source_unknown::create(Builder, Type);
     }
     return Builder.CreateFreeze(llvm::PoisonValue::get(Type));
   }
@@ -1598,6 +1615,9 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
     Initial = llvm::ConstantInt::get(Ty, 0);
   else if (isX87ControlWord(TargetArch, V))
     Initial = emitX87ControlRead(AllocBuilder);
+  else if (V.Kind == MedVar::Reg && V.SSAVer == 0 &&
+           entryRegisterUnspecified(V))
+    Initial = AllocBuilder.CreateFreeze(llvm::PoisonValue::get(Ty));
   else
     Initial = llvm_source_unknown::createEntrySeed(
         AllocBuilder, llvm::cast<llvm::IntegerType>(Ty));

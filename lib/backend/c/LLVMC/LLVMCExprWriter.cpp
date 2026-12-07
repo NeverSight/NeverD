@@ -2271,6 +2271,14 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
   if (!Owner && Synthesize && FrameBaseOffset != 0) {
     if (OverlappingFrameAccessOffsets.count(Off))
       return std::nullopt;
+    // A slot stands apart from the frame's bytes only where no access runs
+    // across its start: a wider store over it and the bytes below, as LLVM
+    // merges the store of an alignment push's slot with a local's beside it,
+    // writes both, and a separate local would never see it.
+    if (llvm::any_of(FrameAccessExtents, [&](const auto &Extent) {
+          return Extent.first < Off && Extent.second > Off;
+        }))
+      return std::nullopt;
     const std::string Syn = syntheticFrameSlotName(Disp);
     if (!Syn.empty() && !isReservedFrameName(Syn)) {
       // An integer SIMD spill owns all sixteen bytes even when later reads

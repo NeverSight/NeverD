@@ -548,6 +548,13 @@ private:
   llvm::Type *mapNdtype(const TypeRef &Ty);
   llvm::Value *getIncomingParameter(const MedVar &V,
                                     llvm::IRBuilder<> &Builder);
+  /// Whether \p V, the function's incoming register, holds nothing its
+  /// caller chose: a register the convention leaves unspecified at entry
+  /// (TargetRegInfo::isUnspecifiedAtEntry) of a function whose debug
+  /// signature follows the platform's convention with a fixed list of
+  /// parameters it types. Source output then takes it as any value, not as
+  /// machine state it failed to recover.
+  bool entryRegisterUnspecified(const MedVar &V) const;
   llvm::Value *getVar(const MedVar &V, llvm::IRBuilder<> &Builder);
   /// Materialize an x86 FS/GS offset as an integer expression.  Segment
   /// offsets occupy a distinct address domain: constants whose bit pattern
