@@ -151,10 +151,12 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    and the `CT` levels); `slbfee.`, `slbieg` and `slbsync`; the `wait` family;
    `rfebb` (what its `S` operand controls); the transactional-memory entries
    (`tbegin.` through `trechkpt.`); `copy`, `paste.` and `cpabort`; and the BCD
-   entries, whose CR6 conditions are stated in general terms and where the
-   operand roles of `bcdcpsgn.` (the digits of `vA` with the sign code of `vB`,
-   written from memory of the QEMU helper, not from the manual), `bcds.` and
-   `bcdtrunc.` (where in `vA` the count sits) are the likeliest slips. A
+   entries, whose CR6 conditions are stated in general terms and where `bcds.`
+   and `bcdtrunc.` (where in `vA` the count sits) are the likeliest slips.
+   Checkpoint 10 read `bcdcpsgn.` and `bcdsetsgn.` against the Power ISA 3.0B
+   text and fixed them: both leave `vD` undefined and set CR6 to `0b0001` when
+   an operand is not valid packed decimal, so SO means only that there, and
+   `bcdcpsgn.` takes the sign code over unchanged. A
    composite entry stands for every spelling in its alias list, so a slip in one
    text reaches all of them. Read them against the Power ISA manual before
    relying on them. A second reading of all 241 entries of the last batches
@@ -236,18 +238,59 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    integer compares, the vector `inc*` forms, the SME2 `whilelo`, `whilelt` and
    `ptrue` counter forms, the SME tile-slice transfers and the SME2 ZA and
    multi-vector forms of the arithmetic.
-   Same limits as the vocabulary batches: no Arm manual and no emulator
-   confirmed the semantics, the new entries and tips have no example, and the
-   text claims less where the author was unsure. It does not say which source
-   element lands in which result element of the narrowing and converting
-   groups (`fcvt`, `sqrshrn`, `fcvtn`), which ZA vector each source of `fmlal`
-   updates, or whether the three-operand ZA array forms of `add` and `sub`
-   overwrite or accumulate. The likeliest slips: the `fcvtl` family puts the
-   even-numbered results in the first vector and the odd-numbered ones in the
-   second (about 85% sure), `fscale` on a vector group needs FP8 (the LLVM MC
-   tests say so; the SVE form does not), what `ptrue pn8.b` sets and what
-   counter `whilelo ... vlx2` produces, and the wording of the gather and
-   scatter descriptions.
+   Same limits as the vocabulary batches when they were written: no Arm manual
+   and no emulator had confirmed the semantics, the new entries and tips have
+   no example (no SVE, SVE2, SME or SME2 entry has one), and the text claimed
+   less where the author was unsure.
+
+   Checkpoints 10 and 11 then checked them. Every SVE and SME mnemonic's page
+   of the Arm A64 instruction set (the 2026-03 release, one HTML page per
+   instruction with the encodings and the pseudocode) was fetched, and the 328
+   entries the sweeps wrote or extended were read against it: summary,
+   operation, forms, flags and tips. What an Apple M4 Max runs (FEAT_SME and
+   FEAT_SME2, vector length 512, streaming mode only, so no non-streaming SVE,
+   FP8 or SME2.1) was also executed, as a second oracle, in a throwaway
+   harness. Together they corrected 91 entries and added 79 forms and a net 40
+   tips on the way. The items of the old likely-slip
+   list: the `fcvtl` family does put the even-numbered results in the first
+   vector and the odd-numbered ones in the second, while `fcvt` and `bfcvt` on
+   a group write the results of the sources one after another (not
+   interleaved; `fcvtn` and `bfcvtn` do interleave) and the non-`l` FP8
+   conversions `f1cvt` and `f2cvt` write the first half of the bytes to the
+   first vector; `sqrshrn`, `sqrshrun` and `uqrshrn` on a group interleave
+   (element e of source i goes to result element 2e + i, or 4e + i for four
+   vectors); `fscale` on a vector group needs FP8 and the SVE form does not;
+   `ptrues` sets N when any element is active, Z and C when none is and clears
+   V (the old text had C wrong); `whilelo ... vlx2` writes a counter, and
+   `whilege`, `whilegt`, `whilehs` and `whilehi` count down from the top
+   element (the old text paired element 0 with `Xn`). The other corrections: `adclb` takes its
+   carry-in from the odd-numbered element of `Zm`; `clasta` with a scalar
+   destination keeps only the low bits; the SVE2 `luti2` and `luti4` table is
+   the lowest elements of `Zn` and serves the whole result; the scalar forms
+   of `movt` exist only in Debug state; the multi-vector `bfmul` needs
+   FEAT_SVE_BFSCALE; the SME2 loads and stores take strided register groups;
+   the ZA array forms of `add` and `sub` accumulate with one source and
+   replace with two; the FP8 forms of `fcvt`, `bfcvt` and `fcvtn` were missing
+   and `fcvtnb` placed its results wrongly; `fcvtx` clears the odd-numbered
+   element; `ftssel` picks 1.0 when bit 0 of `Zm` is 1; `fmaxv` also exists in
+   double precision under SVE; the ZA tile-slice forms of `ld1q` and `st1q`
+   and the multi-vector forms of `sclamp` were missing; and the ZA
+   accumulate tip of the dot-product, `fmla`, `fmls`, `fadd` and `fsub`
+   entries wrongly allowed a single destination vector. SVE2.2 and SME2.2 add
+   a zeroing (`/Z`) predicated form to more than 40 unary instructions (`abs`,
+   `neg`, `fabs`, `fcvt`, `scvtf`, `sxtb`, `rbit`, ...) and the SVE
+   `frint32x`, `frint32z`, `frint64x` and `frint64z`; only five entries had
+   mentioned them. The forms were added (each assembles with LLVM 22's
+   `llvm-mc`) with one tip in 11 languages.
+
+   What no pass could settle: a form that only a newer core runs
+   (non-streaming SVE, SVE2.1, SVE2.2, SME2.1, FP8, the matrix forms) was read
+   against the Arm page and assembled, never executed here; the 31 mnemonics
+   this Capstone build does not print (`cpy`, `fcpy`, `fdup`, `mova`, `facle`,
+   `faclt`, `expand`, `firstp`, `lastp`, `bfscale`, `pmlal`, the `*mop4*` and
+   `*tmopa` outer products, `aesemc`, `aesdimc`) still have no entry; and the
+   translations of the corrected texts are checked by the validator, not read
+   by native speakers.
 
 ## How the vocabulary was swept
 
@@ -375,9 +418,15 @@ Ordered by what protects the data first, then what widens it.
    print. RISC-V, MIPS, PowerPC and AArch64 are closed: all 1,508, 1,231, 1,633
    and 1,527 names have an entry. The AArch64 names that scalar, Advanced SIMD
    and SVE or SME instructions share were read against their SVE or SME form
-   (see the notes on the vocabulary batches above); what is left there is to
-   confirm the SVE and SME texts, forms and tips against the Arm manuals or an
-   emulator that runs SVE2 and SME2, and to give them examples.
+   (see the notes on the vocabulary batches above), and checkpoints 10 and 11
+   compared every SVE and SME text, form and tip with the Arm A64 pages and the
+   SME hardware of an Apple M4. What is left there is to execute the forms that
+   only a newer core runs (non-streaming SVE, SVE2.1, SVE2.2, SME2.1, FP8), to
+   give the entries examples, and to write the 31 names this Capstone build
+   does not print (`cpy`, `fcpy`, `fdup`, `mova`, `facle`, `faclt`, `expand`,
+   `firstp`, `lastp`, `bfscale`, `pmlal`, the `*mop4*` and `*tmopa` outer
+   products, `aesemc`, `aesdimc`): the first six are aliases of `mov`, `fmov`
+   and `facge`.
    Take the rest in order of how often real code uses them. A family with
    regular operand suffixes (PowerPC `xvadddp`) can either get a candidate rule in
    `InstructionHelp.cpp` so that one entry answers all spellings, or a

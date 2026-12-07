@@ -196,8 +196,9 @@ which the x86-64 row includes.
 
 The two ARM names are Capstone's own spellings for an undefined encoding
 (`__brkdiv0`, `stm<und>`). Every AArch64 name has an entry, the 410 that only
-SVE, SVE2, SME and SME2 instructions print included (written offline, without
-an example: see [Limits](#limits)). MVE
+SVE, SVE2, SME and SME2 instructions print included (written offline, checked
+afterwards against the Arm instruction pages, and without an example: see
+[Limits](#limits)). MVE
 (the Armv8.1-M vector extension) is not in the figures at all: this Capstone
 build prints none of its mnemonics, so a sweep cannot count them. `check`
 does not keep these figures true either; they were taken with tools that are not
@@ -306,21 +307,34 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     (`ld2b`, `whilege`, `sqshrnb`, `fmopa`, `bf1cvt`, `addha`, `movt`,
     `smopa`, ...), with the Armv9 FP8, LUTI and matrix-multiply forms that act
     on Z registers. None of the 123 entries that closed the vocabulary has an
-    example (the examples' runner covers neither SVE nor SME), they were
-    written without the Arm manuals, and a composite entry stands for every
-    spelling in its alias list; see defect 9 in the maintenance notes. A name
-    that scalar, Advanced SIMD and SVE or SME instructions share (`sqadd`,
-    `fcvtn`, `sxtw`) answers with the older entry. For 205 of the 248 such
-    names (and for `cmpge` and `stnt1b`, which lacked a form) the entry's
-    forms now list the SVE and SME shapes next to the older ones (including
-    the gather and scatter addressing, the SME2 ZA and multi-vector forms and
-    the tile slices), and the tips say how those forms differ: predicated and
-    merging, per 128-bit segment, and never setting `FPSR.QC`. That wording was
-    written without the Arm manuals, no emulator here runs it, and it does not
-    say which source lands in which result element of the packing forms
-    (`fcvt`, `sqrshrn` on a pair of vectors), which ZA vector `fmlal` updates
-    for each source, or whether the array-result forms of `add` and `sub` on
-    ZA overwrite or accumulate.
+    example (the examples' runner covers neither SVE nor SME), and a composite
+    entry stands for every spelling in its alias list; see defect 9 in the
+    maintenance notes. A name that scalar, Advanced SIMD and SVE or SME
+    instructions share (`sqadd`, `fcvtn`, `sxtw`) answers with the older
+    entry. For 205 of the 248 such names (and for `cmpge` and `stnt1b`, which
+    lacked a form) the entry's forms list the SVE and SME shapes next to the
+    older ones (including the gather and scatter addressing, the SME2 ZA and
+    multi-vector forms, the tile slices and the SVE2.2 zeroing forms), and the
+    tips say how those forms differ: predicated, merging or zeroing, per
+    128-bit segment, and never setting `FPSR.QC`.
+
+    That SVE and SME wording was written without the Arm manuals and has been
+    checked since. The 328 entries the sweeps wrote or extended were read, text
+    by text, against the Arm A64 instruction pages (release 2026-03), and what
+    an Apple M4 runs (SME and SME2 in streaming mode, vector length 512) was
+    executed there. The reading corrected 91 entries, among them the carry
+    source of `adclb`, the direction of `whilege`, the flags `ptrues` sets, the
+    result order of the packing forms (`fcvt`, `sqrshrn`), the vectors `fmlal`
+    updates, the accumulate-or-replace rule of the ZA array forms of `add` and
+    `sub`, the odd-element rule of `fcvtx`, and the selection `ftssel` makes.
+    What it could not settle: forms that only a newer core runs (non-streaming
+    SVE, SVE2.1, SVE2.2, SME2.1, FP8) were read against the Arm pages and
+    assembled with `llvm-mc`, but no machine here executed them, and the
+    translations of the corrected texts are checked by the validator, not read
+    by native speakers. Arm names this Capstone build never prints (`cpy`,
+    `fcpy`, `fdup`, `mova`, `facle`, `faclt`, `expand`, `firstp`, `lastp`,
+    `bfscale`, `pmlal`, the `*mop4*` and `*tmopa` outer products and the AES
+    `aesemc` and `aesdimc`) have no entry.
   - ARM (2 names): only the spellings for an undefined encoding. MVE, the
     Armv8.1-M vector extension, is not decoded by this Capstone build, so it
     is outside the figures and has no entry (`vctp`, `vpst`, `dlstp`, `letp`
