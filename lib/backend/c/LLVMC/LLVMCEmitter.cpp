@@ -27,6 +27,7 @@
 #include "../pass/LLVMC/LLVMCBitTests.h"
 #include "../pass/LLVMC/LLVMCCommonBranches.h"
 #include "../pass/LLVMC/LLVMCLoopPhases.h"
+#include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../pass/LLVMC/LLVMCScalarLoopRecovery.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -4013,6 +4014,11 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   // and helpers given their parent's storage, never by frame recovery.
   if (Opts.TheArch == Arch::X86)
     llvmc::projectX86RegistrationFrames(*Projection, ProjectionOnly);
+  // A clause reads what protected code last stored, never an edge's value.
+  for (auto &Function : *Projection)
+    if (!Function.isDeclaration() && Function.hasPersonalityFn())
+      if (auto Refused = llvmc::slotExceptionPadValues(Function))
+        Function.addFnAttr(llvmc::PadValueRefusal, *Refused);
   if (HasVectors) {
     lowerCByteShuffles(*Projection);
     lowerCIntegerReductions(*Projection);

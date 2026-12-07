@@ -2472,6 +2472,7 @@ add_neverd_unittest(NeverDSEHTerminationHandlerTests
   eh/ARM64SEHLocalUnwindTests.cpp
   eh/ARMSEHLocalUnwindTests.cpp
   eh/SEHDefinitionOrderTests.cpp
+  eh/ExceptionPadValueTests.cpp
   eh/SEHSharedTryLayoutTests.cpp
   eh/TableSEHSourceScopeTests.cpp
   eh/X86RegistrationFrameCTests.cpp

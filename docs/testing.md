@@ -23349,6 +23349,15 @@ x64 FH3 and FH4 tables with no try block: empty without an action, an unwind
 action table with one, on all three capabilities; behind a cookie record that
 passes unwinds only, a table the writer or IR lowering would take is refused
 for the check and a destructor-only one for its own reason.
+`ExceptionPadValueTests.cpp` prints hand-written IR whose exception pads take
+PHIs: `ExceptionPadValue.CleanupReadsTheValueEachInvokeStored` requires each
+call that can raise to follow the store of its edge's value and the
+`__finally` to read the slot, `DeclinedDispatchCarriesItsValue` requires the
+value an inner `__except` passes to an outer `__finally` to be stored before
+each call of the inner try, `FrozenUndefinedEdgePrints` requires a frozen pad
+value with an undefined edge to print, and
+`AggregatePadValueRefusesTheFunction` requires a pad value of aggregate type to
+leave its function out with that reason.
 `SEHSharedTryLayoutTests.cpp` prints hand-written IR with fragmented SEH
 ranges as LLVM C and reads the text with `PrintedTries.h`, which tells which
 `__try` statements hold a line and whether any `goto` enters one:

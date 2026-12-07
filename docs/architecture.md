@@ -1401,7 +1401,23 @@ For fragmented Windows SEH ranges, LLVM C follows the begin/end markers along
 the CFG and retains each block's complete ordered unwind chain. Independent
 handlers and a handler nested within a finally keep their own clauses. Normal
 edges assign PHIs before leaving the generated compounds; a block's finally
-executes the recovered cleanup only on unwind. A block that prints only its
+executes the recovered cleanup only on unwind. A PHI of an exception pad
+takes the value of the edge the unwind came along, which C has no place for:
+its clause reads what the protected code last wrote. So LLVM C gives each such
+PHI a volatile slot on its private clone, as WinEH preparation does before
+code generation (`slotExceptionPadValues`): the slot is zeroed on entry, which
+an undefined edge value may stand for, each edge stores its value before the
+invoke that raises or the cleanup return that ends, a dispatch that declines
+stores on each edge into it the value that edge gives it, and each use reads
+the slot. A pad value of another than scalar type, or one a pad itself would
+read, leaves its function out with why. A landing pad, which LLVM C prints as
+code no C path reaches, keeps its PHIs. Before, the clause read a variable no
+statement assigned: `__scrt_common_main_seh`'s `__except` handlers, for one,
+copied two frame bytes nothing set. Of 168 x86 and x86-64 Windows EH images,
+the LLVM C of the 95 with such a PHI changed and that of no other, 3% longer,
+with the same clang errors; of the 796 restricted selections, the 30 whose
+analysis view has one changed, and 12 of those, which LLVM C refused for the
+freeze of such a value, print. A block that prints only its
 jump, such as a range marker or what a call's continuation or a split left
 empty, runs nothing a scope could guard: it prints no `__try`, and a jump to
 it goes where it goes, so it prints no text. The first block, blocks that

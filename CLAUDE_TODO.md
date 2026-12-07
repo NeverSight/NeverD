@@ -811,10 +811,9 @@ typed call argument printed.
     resume and inline assembly local-unwind bridge, and the source lowering
     none for a jump out of a `__finally`: those units print the analysis
     view with its SEH not lowered.
-  - 12 selections, xcpt4's two first `/O2` functions (0x4010C0 and the one
-    after it) in each toolset and cookie profile, print no definition in
-    their analysis view either: LLVM C refuses `C freeze operand is not
-    proved defined: cond_fr2`.
+  - The block form prints more tries once a range's end marker stores an
+    exception pad value (`slotExceptionPadValues`): 95 whole Windows EH
+    units printed 7,520 tries and print 8,497.
 - **Register-carried two-table loads.** `tryTwoTableSelect` skips another
   jump's memory-operand load, so a switch after a `jmp *(base,idx)` two-table
   dispatch resolves. A load that a register carries to its jump

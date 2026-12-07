@@ -18,6 +18,7 @@
 #include "../VariadicImportStub.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
+#include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../render/ARM/AArch64SVEContextRestore.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86NativeFeatures.h"
@@ -10069,6 +10070,11 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
                              Fn.getFnAttribute(llvmc::RegistrationFrameRefusal)
                                  .getValueAsString()
                                  .str());
+  // A pad value without its slot would print as a variable nothing assigns.
+  if (Fn.hasFnAttribute(llvmc::PadValueRefusal))
+    throw std::runtime_error(
+        "exception pad value has no C form: " +
+        Fn.getFnAttribute(llvmc::PadValueRefusal).getValueAsString().str());
   if (Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
     if (!EmitFunctionWrapper || Opts.TheArch != Arch::X64)
       throw std::invalid_argument(
