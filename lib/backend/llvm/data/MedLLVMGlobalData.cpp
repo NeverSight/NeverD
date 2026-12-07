@@ -378,6 +378,13 @@ llvm::Constant *MedLLVMEmitter::tryResolveOwnedGlobalData(uint64_t Addr,
   if (!OwnerSeg || !OwnerSeg->isReadable())
     return nullptr;
   const Section *OwnerSec = Img->getSectionFor(OwnerVA);
+  // The loader gives a target in no section its segment as owner
+  // (classifyPointerRelocationAddress), and a segment can start where its
+  // first section does: a gap target the segment owns (a section's
+  // one-past-the-end, as Go's moduledata edata) is not that section's.
+  if (OwnerSec && OwnerVA == OwnerSeg->VA && !Img->getSectionFor(Addr) &&
+      Img->getSegmentFor(Addr) == OwnerSeg)
+    OwnerSec = nullptr;
   const uint64_t OwnerBegin = OwnerSec ? OwnerSec->VA : OwnerSeg->VA;
   const uint64_t OwnerSize = OwnerSec ? OwnerSec->Size : OwnerSeg->Size;
   if (OwnerSize > InvalidVA - OwnerBegin)

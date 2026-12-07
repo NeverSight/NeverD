@@ -8558,6 +8558,44 @@ TEST(MachOLLVMInteriorCodePointerBoundary,
   EXPECT_FALSE(PipelineTestPeer::requiresSerialLLVMEmission(Functions, Image));
 }
 
+// The loader owns a relocated target in no section by its segment, and a
+// segment can start where its first section does. A pointer to the end of a
+// later section, in the gap before the next one (Go's moduledata edata),
+// stays in that segment's storage rather than failing as outside the first
+// section.
+TEST(LLVMDataPointerInvariantBoundary, OwnsASectionGapTargetByItsSegment) {
+  BinaryImage Image = makeLLVMImage();
+  const va_t GapVA = WritableVA + 0x40;
+  for (const auto &[Name, VA] : {std::pair{"__first", WritableVA},
+                                 std::pair{"__data", WritableVA + 0x20}}) {
+    Section Data;
+    Data.Name = Name;
+    Data.SegmentName = "__DATA";
+    Data.VA = VA;
+    Data.Size = 0x20;
+    Data.FileSz = Data.Size;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Type = S_REGULAR;
+    Data.Data.assign(Data.Size, 0);
+    Image.Sections.push_back(std::move(Data));
+  }
+  writeObject(Image.Segments[1].Data, 24, GapVA);
+  Image.DataPtrRelocTargetOwners[DataVA + 24] = WritableVA;
+  MedFunc Consumer = makePointerCall("gap_owner_consumer", ImportStubVA,
+                                     {MedVar::makeConst(DataVA + 24, 8)});
+
+  llvm::LLVMContext Context;
+  testing::internal::CaptureStderr();
+  auto Module = MedLLVMEmitter().emit(
+      {Consumer}, Context, "macho-gap-owner", Arch::AArch64,
+      {{ImportStubVA, "_getopt_long"}}, &Image, BinaryFormat::MachO);
+  const std::string Diagnostic = testing::internal::GetCapturedStderr();
+  ASSERT_NE(Module, nullptr) << Diagnostic;
+  expectValidModule(*Module);
+  EXPECT_EQ(Diagnostic.find("unmaterializable"), std::string::npos)
+      << Diagnostic;
+}
+
 std::vector<uint8_t> makeChainedBlob(macho_loader::ChainedFixupsInfo &Info) {
   constexpr size_t DataOff = 0x100;
   constexpr size_t DataSize = 0x180;
