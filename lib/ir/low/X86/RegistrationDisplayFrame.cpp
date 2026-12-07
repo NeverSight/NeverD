@@ -921,7 +921,9 @@ private:
         Written = true;
         Word.reset();
       }
-      if (isCall(Op)) {
+      // A call keeps the registers its callee preserves, EBX, ESI and EDI,
+      // and the words nothing else can reach.
+      if (isCall(Op) && (isScratch(Reg) || (Word && reachable(*Word)))) {
         Word.reset();
         Written = true;
       }
@@ -991,39 +993,73 @@ private:
     return Reload;
   }
 
-  /// The frame word \p Reg holds where the op at \p Before of \p Block runs,
-  /// as all the ways there say: the word it was last loaded from or last
-  /// stored into, with no other store to that word since.  A call keeps the
-  /// registers its callee preserves, EBX, ESI and EDI, and a store through
-  /// any other address keeps the frame's words, while nothing can reach a
-  /// word below every frame address the function takes but the record's.
-  std::optional<int64_t>
-  heldWord(const LowBlock &Block, size_t Before, const NdVar &Reg,
-           std::map<int, std::optional<int64_t>> &Seen) const {
-    // The registration record's address goes to the runtime's chain, through
-    // which only the record's own words are reached.
-    const auto Reachable = [&](int64_t Word) {
-      return llvm::any_of(Facts.FrameAddressesTaken, [&](int32_t Taken) {
-        if (Taken == Facts.RecordFromFrame)
-          return Word >= Taken && Word < Taken + kRuntimeFrameAboveRecord;
-        return Taken <= Word;
-      });
-    };
-    const auto Overlaps = [&](int64_t Word, int64_t At, uint16_t Size) {
-      return At < Word + Reg.Size && Word < At + Size;
-    };
+  /// The body \p Op calls as its start does: from the start, or past the
+  /// reloads of the registers a proven interior call holds already.
+  const FinallyBody *bodyRunBy(const LowOp &Op) const {
+    if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 || !Op.Inputs[0].isConst())
+      return nullptr;
+    for (const FinallyBody &Body : Bodies)
+      if (Op.Inputs[0].Offset == Body.Root ||
+          (Body.contains(Op.Inputs[0].Offset) &&
+           Facts.InteriorCalls.count(Op.Addr)))
+        return &Body;
+    return nullptr;
+  }
+
+  /// Whether \p Op calls `_local_unwind2` or `_local_unwind4`, as their
+  /// checked contract names them.
+  bool unwindsLocally(const LowOp &Op) const {
+    return Image && isCall(Op) && Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+           Op.Inputs[0].Size == sizeof(uint32_t) &&
+           getCheckedX86LocalUnwindContract(*Image, Op.Inputs[0].Offset,
+                                            Op.Opcode == NdOp::INDIR_CALL);
+  }
+
+  /// Whether \p Reg is one the callee of a call need not keep.
+  static bool isScratch(const NdVar &Reg) {
+    const uint64_t At = locationOf(Reg).second;
+    return At == x86reg::RAX || At == x86reg::RCX || At == x86reg::RDX;
+  }
+
+  /// Whether a store through an address that is no frame word's, or a
+  /// callee, can reach the frame word \p Word: one at or above a frame
+  /// address the function takes. The registration record's address goes to
+  /// the runtime's chain, through which only the record's own words are
+  /// reached.
+  bool reachable(int64_t Word) const {
+    return llvm::any_of(Facts.FrameAddressesTaken, [&](int32_t Taken) {
+      if (Taken == Facts.RecordFromFrame)
+        return Word >= Taken && Word < Taken + kRuntimeFrameAboveRecord;
+      return Taken <= Word;
+    });
+  }
+
+  /// What is known of the frame words a register holds: the set, or nothing
+  /// yet, which a way in that has not been reached leaves (any word).
+  using HeldWords = std::optional<std::set<int64_t>>;
+
+  /// \p In after the ops before \p End of \p Block run: a register is set
+  /// from the word it is loaded from, or from nothing; storing it into a word
+  /// adds that word, and another store to a word, or one through another
+  /// address or a call that can reach it, drops it. A call keeps the
+  /// registers its callee preserves, EBX, ESI and EDI. A call of one of the
+  /// frame's bodies leaves what its returns leave.
+  HeldWords throughBlock(const LowBlock &Block, size_t End, const NdVar &Reg,
+                         HeldWords In) const {
     const auto IsReg = [&](const NdVar &V) {
       return locationOf(V) == locationOf(Reg) && V.Size == Reg.Size;
     };
-    std::optional<int64_t> Word;
-    bool Written = false;
+    const auto Drop = [&](auto Pred) {
+      if (In)
+        std::erase_if(*In, Pred);
+    };
     // Within one instruction: distances from the frame pointer, temporaries
     // loaded from a frame word, and temporaries that copy the register.
     std::map<Location, int64_t> Local;
     std::map<Location, int64_t> Loaded;
     std::set<Location> Copies;
     va_t Instruction = InvalidVA;
-    for (size_t I = 0; I < Before && I < Block.Ops.size(); ++I) {
+    for (size_t I = 0; I < End && I < Block.Ops.size(); ++I) {
       const LowOp &Op = Block.Ops[I];
       if (Op.Addr != Instruction) {
         Instruction = Op.Addr;
@@ -1031,30 +1067,64 @@ private:
         Loaded.clear();
         Copies.clear();
       }
+      if (const FinallyBody *Called = bodyRunBy(Op)) {
+        const auto Left = Reg.Size == sizeof(uint32_t)
+                              ? wordLeftByBody(*Called, Reg)
+                              : std::nullopt;
+        if (Left)
+          In = std::set<int64_t>{*Left};
+        else if (!keepsRegister(*Called, Reg))
+          In = std::set<int64_t>{};
+        else
+          Drop([&](int64_t Word) { return !keepsWord(*Called, Reg, Word); });
+        note(Op, Local);
+        continue;
+      }
       if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2) {
         const auto Slot = Local.find(locationOf(Op.Inputs[0]));
         if (Slot == Local.end()) {
-          if (Word && Reachable(*Word))
-            Word.reset();
-        } else if (IsReg(Op.Inputs[1]) ||
-                   (Copies.count(locationOf(Op.Inputs[1])) &&
-                    Op.Inputs[1].Size == Reg.Size)) {
-          Word = Slot->second;
-          Written = true;
-        } else if (Word && Overlaps(*Word, Slot->second, Op.Inputs[1].Size)) {
-          Word.reset();
+          Drop([&](int64_t Word) { return reachable(Word); });
+        } else {
+          const int64_t At = Slot->second;
+          const uint16_t Size = Op.Inputs[1].Size;
+          Drop([&](int64_t Word) {
+            return At < Word + Reg.Size && Word < At + Size;
+          });
+          if (In &&
+              (IsReg(Op.Inputs[1]) || (Copies.count(locationOf(Op.Inputs[1])) &&
+                                       Op.Inputs[1].Size == Reg.Size)))
+            In->insert(At);
         }
         continue;
       }
       if (isCall(Op)) {
-        const uint64_t At = locationOf(Reg).second;
-        if (At == x86reg::RAX || At == x86reg::RCX || At == x86reg::RDX ||
-            (Word && Reachable(*Word))) {
-          Word.reset();
-          Written = true;
-        }
+        // A local unwind runs the frame's own termination handlers, which
+        // store into its words; the routine keeps the caller's registers.
+        const bool Unwinds = unwindsLocally(Op);
+        if (isScratch(Reg))
+          In = std::set<int64_t>{};
+        else
+          Drop([&](int64_t Word) {
+            return reachable(Word) ||
+                   (Unwinds && llvm::any_of(Bodies, [&](const FinallyBody &B) {
+                      return !keepsWord(B, Reg, Word);
+                    }));
+          });
       }
-      if (Op.Output.isTemp()) {
+      if (locationOf(Op.Output) == locationOf(Reg)) {
+        In = std::set<int64_t>{};
+        if (Op.Output.Size == Reg.Size && Op.NumInputs == 1) {
+          if (Op.Opcode == NdOp::COPY) {
+            if (const auto From = Loaded.find(locationOf(Op.Inputs[0]));
+                From != Loaded.end() && Op.Inputs[0].Size == Reg.Size)
+              In->insert(From->second);
+          } else if (Op.Opcode == NdOp::LOAD) {
+            if (const auto Slot = Local.find(locationOf(Op.Inputs[0]));
+                Slot != Local.end())
+              In->insert(Slot->second);
+          }
+        }
+      } else if (Op.Output.isTemp()) {
         Loaded.erase(locationOf(Op.Output));
         Copies.erase(locationOf(Op.Output));
         if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1) {
@@ -1065,40 +1135,87 @@ private:
                    IsReg(Op.Inputs[0])) {
           Copies.insert(locationOf(Op.Output));
         }
-      } else if (locationOf(Op.Output) == locationOf(Reg)) {
-        Written = true;
-        Word.reset();
-        if (Op.Output.Size == Reg.Size && Op.NumInputs == 1) {
-          if (Op.Opcode == NdOp::COPY) {
-            if (const auto From = Loaded.find(locationOf(Op.Inputs[0]));
-                From != Loaded.end() && Op.Inputs[0].Size == Reg.Size)
-              Word = From->second;
-          } else if (Op.Opcode == NdOp::LOAD) {
-            if (const auto Slot = Local.find(locationOf(Op.Inputs[0]));
-                Slot != Local.end())
-              Word = Slot->second;
-          }
-        }
       }
       note(Op, Local);
     }
-    if (Written)
-      return Word;
-    if (const auto Known = Seen.find(Block.Id); Known != Seen.end())
-      return Known->second;
-    // A way in that loops says nothing; a join asks twice for one answer.
-    Seen[Block.Id] = std::nullopt;
-    if (Block.Preds.empty())
-      return std::nullopt;
-    std::optional<int64_t> Agreed;
-    for (const int Pred : Block.Preds) {
-      const LowBlock &From = *ById.at(Pred);
-      const auto Up = heldWord(From, From.Ops.size(), Reg, Seen);
-      if (!Up || (Agreed && Agreed != Up))
-        return std::nullopt;
-      Agreed = Up;
+    return In;
+  }
+
+  /// The frame words \p Reg holds where the op at \p Before of \p Site runs,
+  /// as every way there says: the greatest solution, so that a word a loop
+  /// keeps stays held round it. A block no edge enters, the function's entry
+  /// or one the runtime enters, starts knowing nothing.
+  std::set<int64_t> heldWords(const LowBlock &Site, size_t Before,
+                              const NdVar &Reg) const {
+    std::map<int, HeldWords> Out;
+    auto InOf = [&](const LowBlock &Block) -> HeldWords {
+      if (Block.Preds.empty())
+        return std::set<int64_t>{};
+      HeldWords In;
+      for (const int Pred : Block.Preds) {
+        const auto It = Out.find(Pred);
+        if (It == Out.end() || !It->second)
+          continue;
+        if (!In)
+          In = It->second;
+        else
+          std::erase_if(*In, [&](int64_t W) { return !It->second->count(W); });
+      }
+      return In;
+    };
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      for (const LowBlock &Block : Func.Blocks) {
+        HeldWords Next =
+            throughBlock(Block, Block.Ops.size(), Reg, InOf(Block));
+        HeldWords &Known = Out[Block.Id];
+        if (Next != Known) {
+          Known = std::move(Next);
+          Changed = true;
+        }
+      }
     }
-    return Seen[Block.Id] = Agreed;
+    return throughBlock(Site, Before, Reg, InOf(Site))
+        .value_or(std::set<int64_t>{});
+  }
+
+  /// Whether running \p Body leaves \p Reg as it was: no view of it is
+  /// written, and nothing the body calls may change a register the callee
+  /// need not keep.
+  bool keepsRegister(const FinallyBody &Body, const NdVar &Reg) const {
+    for (const int Id : Body.Blocks)
+      for (const LowOp &Op : ById.at(Id)->Ops)
+        if (locationOf(Op.Output) == locationOf(Reg) ||
+            (isCall(Op) && isScratch(Reg)))
+          return false;
+    return true;
+  }
+
+  /// Whether running \p Body keeps the frame word \p Word, which \p Reg
+  /// holds: nothing it stores or calls reaches the word.
+  bool keepsWord(const FinallyBody &Body, const NdVar &Reg,
+                 int64_t Word) const {
+    for (const int Id : Body.Blocks) {
+      std::map<Location, int64_t> Local;
+      va_t Instruction = InvalidVA;
+      for (const LowOp &Op : ById.at(Id)->Ops) {
+        if (Op.Addr != Instruction) {
+          Instruction = Op.Addr;
+          Local = {{locationOf(FP), 0}};
+        }
+        if (isCall(Op) && reachable(Word))
+          return false;
+        if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2) {
+          const auto Slot = Local.find(locationOf(Op.Inputs[0]));
+          if (Slot == Local.end() ? reachable(Word)
+                                  : Slot->second < Word + Reg.Size &&
+                                        Word < Slot->second + Op.Inputs[1].Size)
+            return false;
+        }
+        note(Op, Local);
+      }
+    }
+    return true;
   }
 
   /// The normal path of an optimized frame calls a `__finally` body past the
@@ -1107,44 +1224,79 @@ private:
   /// path holds them already.  Where each such register holds its word at
   /// the call, the call runs as a call of the body's start does.
   void readInteriorCalls() {
-    for (FinallyBody &Body : Bodies) {
+    struct Candidate {
+      const FinallyBody *Body = nullptr;
+      // The handler's reloads, by the address past each.
+      std::vector<std::pair<NdVar, int64_t>> Reloads;
+      std::map<va_t, size_t> Past;
+    };
+    std::vector<Candidate> Candidates;
+    for (const FinallyBody &Body : Bodies) {
       const auto Start = ByStart.find(Body.Root);
       if (Start == ByStart.end())
         continue;
       const LowBlock &First = *Start->second;
-      // The handler's reloads, by the address past each.
-      std::vector<std::pair<NdVar, int64_t>> Reloads;
-      std::map<va_t, size_t> Past;
+      Candidate C;
+      C.Body = &Body;
       for (const LowInstructionBoundary &Boundary :
            First.InstructionBoundaries) {
-        if (Boundary.Address != (Reloads.empty() ? Body.Root
-                                                 : std::prev(Past.end())->first))
+        if (Boundary.Address !=
+            (C.Reloads.empty() ? Body.Root : std::prev(C.Past.end())->first))
           break;
         const auto Reload = frameReload(First, Boundary);
         if (!Reload)
           break;
-        Reloads.push_back(*Reload);
-        Past[Boundary.Address + Boundary.Size] = Reloads.size();
+        C.Reloads.push_back(*Reload);
+        C.Past[Boundary.Address + Boundary.Size] = C.Reloads.size();
       }
-      for (LowBlock *Site : Body.Calls)
-        for (size_t I = 0; I < Site->Ops.size(); ++I) {
-          const LowOp &Op = Site->Ops[I];
-          if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
-              !Op.Inputs[0].isConst())
-            continue;
-          const auto Entered = Past.find(Op.Inputs[0].Offset);
-          if (Entered == Past.end())
-            continue;
-          bool Held = true;
-          for (size_t K = 0; K < Entered->second && Held; ++K) {
-            std::map<int, std::optional<int64_t>> Seen;
-            Held = heldWord(*Site, I, Reloads[K].first, Seen) ==
-                   Reloads[K].second;
-          }
-          if (Held)
-            Facts.InteriorCalls[Op.Addr] = Body.Root;
-        }
+      if (!C.Reloads.empty())
+        Candidates.push_back(std::move(C));
     }
+    // A call can follow another body's, whose returns say what it leaves
+    // where it ran as its start does: prove again until nothing more is.
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      for (const Candidate &C : Candidates)
+        for (LowBlock *Site : C.Body->Calls)
+          for (size_t I = 0; I < Site->Ops.size(); ++I) {
+            const LowOp &Op = Site->Ops[I];
+            if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
+                !Op.Inputs[0].isConst() || Facts.InteriorCalls.count(Op.Addr))
+              continue;
+            const auto Entered = C.Past.find(Op.Inputs[0].Offset);
+            if (Entered == C.Past.end())
+              continue;
+            bool Held = true;
+            for (size_t K = 0; K < Entered->second && Held; ++K)
+              Held = heldWords(*Site, I, C.Reloads[K].first)
+                         .count(C.Reloads[K].second) != 0;
+            if (Held) {
+              Facts.InteriorCalls[Op.Addr] = C.Body->Root;
+              Changed = true;
+            }
+          }
+    }
+  }
+
+  /// The frame word \p Reg holds at every `ret` of \p Body that goes back to
+  /// its call, where they all agree.
+  std::optional<int64_t> wordLeftByBody(const FinallyBody &Body,
+                                        const NdVar &Reg) const {
+    std::optional<int64_t> Word;
+    for (int Id : Body.Blocks) {
+      const LowBlock &Block = *ById.at(Id);
+      if (leavesFunction(Block) ||
+          llvm::none_of(Block.Ops, [](const LowOp &Op) {
+            return Op.Opcode == NdOp::RETURN;
+          }))
+        continue;
+      std::map<int, std::optional<int64_t>> Seen;
+      const auto Here = wordInRegister(Body, Block, Reg, Seen);
+      if (!Here || (Word && Word != Here))
+        return std::nullopt;
+      Word = Here;
+    }
+    return Word;
   }
 
   /// What ordinary flow runs from the function's entry and each runtime entry.
@@ -1294,22 +1446,8 @@ private:
             Read = readsBeforeWriting(ById.at(Site->Succs.front()), Reg);
           if (!Read)
             continue;
-          std::optional<int64_t> Word;
-          bool Agreed = true;
-          for (int Id : Body.Blocks) {
-            const LowBlock &Block = *ById.at(Id);
-            if (leavesFunction(Block) ||
-                llvm::none_of(Block.Ops, [](const LowOp &Op) {
-                  return Op.Opcode == NdOp::RETURN;
-                }))
-              continue;
-            std::map<int, std::optional<int64_t>> Seen;
-            const auto Here = wordInRegister(Body, Block, Reg, Seen);
-            if (!Here || (Word && Word != Here))
-              Agreed = false;
-            Word = Here;
-          }
-          if (!Agreed || !Word)
+          const std::optional<int64_t> Word = wordLeftByBody(Body, Reg);
+          if (!Word)
             continue;
           // `t = ebp + word; r = load t`, at the call.
           const NdVar Address = NdVar::tmp(nextTemporary(), sizeof(uint32_t));

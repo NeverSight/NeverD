@@ -1203,4 +1203,96 @@ TEST(X86SEHDisplay, ACallPastAReloadOfAnotherWordIsRefused) {
   EXPECT_TRUE(has(Text, "not lowered")) << Text;
 }
 
+// The inner __finally's body leaves EAX holding [ebp + 8], which it reloads
+// first, so the outer one's call past that reload holds its word too:
+// __try { __try { *arg0 += 1; } __finally { *arg0 += 2; } }
+// __finally { *arg0 += 4; }
+TEST(X86SEHDisplay, ACallPastAReloadAfterAnotherBodyEntersTheFinally) {
+  Frame F;
+  F.prologue();
+  F.level(0);
+  F.level(1);
+  F.addToArgument(1);
+  F.level(0);
+  const size_t ToInner = F.callForward();
+  F.level(-1);
+  const size_t ToOuter = F.callForward();
+  const size_t ToEnd = F.jumpForward();
+  const va_t Inner = F.here();
+  F.landCall(ToInner);
+  F.addToArgument(2);
+  F.bytes({0xc3});
+  const va_t Outer = F.here();
+  F.bytes({0x8b, 0x45, 0x08}); // mov eax, [ebp + 8]
+  F.landCall(ToOuter);
+  F.bytes({0x83, 0x00, 0x04}); // add dword [eax], 4
+  F.bytes({0xc3});
+  F.landJump(ToEnd);
+  F.epilogue();
+  F.scope(-1, 0, Outer);
+  F.scope(0, 0, Inner);
+  const std::string Text = analysisViewOfGuarded(F.build());
+  EXPECT_EQ(count(Text, "} __finally {"), 2u) << Text;
+  EXPECT_FALSE(has(Text, "not lowered")) << Text;
+}
+
+// EAX keeps [ebp + 8] round a loop that only stores through it:
+// __try { for (n = arg1; n; --n) *arg0 += 1; } __finally { *arg0 += 2; }
+TEST(X86SEHDisplay, ACallPastAReloadAfterALoopEntersTheFinally) {
+  Frame F;
+  F.prologue();
+  F.bytes({0x8b, 0x4d, 0x0c}); // mov ecx, [ebp + 0xc]
+  F.bytes({0x8b, 0x45, 0x08}); // mov eax, [ebp + 8]
+  F.level(0);
+  const va_t Head = F.here();
+  F.bytes({0x85, 0xc9, 0x74, 0}); // test ecx, ecx; je Out
+  const size_t ToOut = F.Text.size() - 1;
+  F.bytes({0x83, 0x00, 0x01});                                  // add [eax], 1
+  F.bytes({0x49});                                              // dec ecx
+  F.bytes({0xeb, static_cast<uint8_t>(Head - (F.here() + 2))}); // jmp Head
+  F.landJump(ToOut);
+  F.level(-1);
+  const size_t ToBody = F.callForward();
+  const size_t ToEnd = F.jumpForward();
+  const va_t Body = F.here();
+  F.bytes({0x8b, 0x45, 0x08}); // mov eax, [ebp + 8]
+  F.landCall(ToBody);
+  F.bytes({0x83, 0x00, 0x02}); // add dword [eax], 2
+  F.bytes({0xc3});
+  F.landJump(ToEnd);
+  F.epilogue();
+  F.scope(-1, 0, Body);
+  const std::string Text = analysisViewOfGuarded(F.build());
+  EXPECT_TRUE(has(Text, "} __finally {")) << Text;
+  EXPECT_FALSE(has(Text, "not lowered")) << Text;
+}
+
+// ESI holds both words it was stored into, and the call skips the reload
+// of the first: __try { a = b = 1; *arg0 += 1; }
+// __finally { *arg0 += a; }
+TEST(X86SEHDisplay, ACallPastAReloadOfEitherStoredWordEntersTheFinally) {
+  Frame F;
+  F.prologue();
+  F.bytes({0xbe, 1, 0, 0, 0}); // mov esi, 1
+  F.bytes({0x89, 0x75, 0xe4}); // mov [ebp - 0x1c], esi
+  F.bytes({0x89, 0x75, 0xe0}); // mov [ebp - 0x20], esi
+  F.level(0);
+  F.addToArgument(1);
+  F.level(-1);
+  const size_t ToBody = F.callForward();
+  const size_t ToEnd = F.jumpForward();
+  const va_t Body = F.here();
+  F.bytes({0x8b, 0x75, 0xe4}); // mov esi, [ebp - 0x1c]
+  F.landCall(ToBody);
+  F.bytes({0x8b, 0x45, 0x08}); // mov eax, [ebp + 8]
+  F.bytes({0x01, 0x30});       // add [eax], esi
+  F.bytes({0xc3});
+  F.landJump(ToEnd);
+  F.epilogue();
+  F.scope(-1, 0, Body);
+  const std::string Text = analysisViewOfGuarded(F.build());
+  EXPECT_TRUE(has(Text, "} __finally {")) << Text;
+  EXPECT_FALSE(has(Text, "not lowered")) << Text;
+}
+
 } // namespace

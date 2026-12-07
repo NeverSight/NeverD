@@ -23349,13 +23349,17 @@ that level. An optimized normal path enters a body past the frame words its
 handler first reloads into registers (`call body + 3` past
 `mov ecx, [ebp + 0xc]`), which the runtime's call finds unset. The display
 facts record such a call (`RegistrationDisplayFacts::InteriorCalls`) where each
-of those registers holds its word at the call, as every way there says: the
-word it was last loaded from or last stored into, with no other store to that
-word since, a call keeping EBX, ESI and EDI, and nothing else reaching a word
-below every frame address the function takes but the registration record's,
-which the runtime's chain takes and through which only the record's own words
-are reached. The lowering then copies the body from its start, whose reloads
-change nothing.
+of those registers holds its word at the call, as every way there says, round
+loops too (the greatest solution of `heldWords`): the words it was loaded from
+or stored into since it was set, with no other store to them since. A call
+keeps EBX, ESI and EDI, and nothing else reaches a word below every frame
+address the function takes but the registration record's, which the runtime's
+chain takes and through which only the record's own words are reached; a local
+unwind also runs the frame's termination handlers, whose stores it drops; and a
+call of one of the frame's bodies, from its start or past proven reloads,
+leaves what the body's returns leave, so that one call is proven after another
+body's. The lowering then copies the body from its start, whose reloads change
+nothing.
 
 `MedLLVMSourceSEHFilter.cpp` reuses the callback closure planner for source
 filters. A marked source helper takes the exception pointers and explicit

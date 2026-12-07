@@ -23602,7 +23602,12 @@ address, and a `push` that only makes room being no argument. In LLVM C's analys
 calls its `__finally` past `mov eax, [ebp + 8]`, with EAX holding that word, to
 print the clause with no not-lowered note, and
 `ACallPastAReloadOfAnotherWordIsRefused`, which loads `[ebp + 0xc]` into EAX
-before the call, to refuse the try. `WindowsEHModesCorpus.EveryFinallyClauseOfXcpt4HoldsItsHandlerAsCode`
+before the call, to refuse the try. `ACallPastAReloadAfterAnotherBodyEntersTheFinally`,
+`ACallPastAReloadAfterALoopEntersTheFinally` and
+`ACallPastAReloadOfEitherStoredWordEntersTheFinally` require the same where the
+register's word comes from another `__finally` body's returns, is kept round a
+loop that only stores through the register, and is the first of two words the
+register was stored into. `WindowsEHModesCorpus.EveryFinallyClauseOfXcpt4HoldsItsHandlerAsCode`
 holds the same for the whole of x86 `xcpt4`, with no loop that does nothing, no empty
 `__try` and every call a filter or the startup code's arm makes.
 `ClangClX86SehProbePrintsItsTries`, `X86StartupFramesPrintTheirTries` and
