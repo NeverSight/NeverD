@@ -564,4 +564,119 @@ TEST(ItaniumSourceEH, NativeAndTranslatedFramesShareTheUnwind) {
       "outer = 6\n~probe 3 uncaught=1\nnative caught 42 uncaught=0\n");
 }
 
+/// C compiled with -fexceptions: a frame whose cleanup __gcc_personality_v0
+/// runs while a C++ exception passes it, on to an original C++ catch.
+constexpr const char *CleanupFixtureC = R"c(
+#include <stdio.h>
+
+extern void may_throw(int value);
+void report(int *value) { printf("cleanup %d\n", *value); }
+
+#ifndef NEVERD_TRANSLATED
+__attribute__((noinline)) int c_frame(int value) {
+    int guard __attribute__((cleanup(report))) = value;
+    may_throw(value);
+    return value + 1;
+}
+#endif
+)c";
+
+constexpr const char *CleanupFixtureCxx = R"cpp(
+#include <cstdio>
+
+extern "C" int c_frame(int value);
+extern "C" void may_throw(int value) {
+    if (value)
+        throw value;
+}
+
+int main() {
+    std::printf("normal = %d\n", c_frame(0));
+    try {
+        c_frame(5);
+    } catch (int caught) {
+        std::printf("caught %d\n", caught);
+    }
+}
+)cpp";
+
+TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
+#ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
+  GTEST_SKIP() << "runs the translated C on x86-64 Linux with libstdc++";
+#else
+  const std::string Clang = NEVERD_TEST_CLANG;
+  if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
+    GTEST_SKIP() << "no host clang";
+  const std::string Support = NEVERD_C_SUPPORT_DIR;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  const std::string CSource = Dir.file("frame.c");
+  const std::string CxxSource = Dir.file("main.cpp");
+  ASSERT_TRUE(writeFile(CSource, CleanupFixtureC));
+  ASSERT_TRUE(writeFile(CxxSource, CleanupFixtureCxx));
+  const std::string Expected = "cleanup 0\nnormal = 1\ncleanup 5\ncaught 5\n";
+  for (const char *Level : {"-O0", "-O2"})
+    for (const bool LLVMC : {true, false}) {
+      SCOPED_TRACE(Level);
+      SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
+      std::string Output;
+      const std::string Original = Dir.file("original");
+      ASSERT_EQ(run(Clang,
+                    {"-std=c11", Level, "-g", "-fexceptions", "-c", CSource,
+                     "-o", Dir.file("frame.o")},
+                    Dir, Output),
+                0)
+          << Output;
+      ASSERT_EQ(run(Clang,
+                    {"--driver-mode=g++", "-std=c++17", Level, CxxSource,
+                     Dir.file("frame.o"), "-o", Original},
+                    Dir, Output),
+                0)
+          << Output;
+      std::string Printed;
+      ASSERT_EQ(run(Original, {}, Dir, Printed), 0) << Printed;
+      ASSERT_EQ(Printed, Expected);
+
+      const std::string C = Dir.file("c_frame.c");
+      std::vector<std::string> Decompile{"decompile", "--func", "c_frame"};
+      if (LLVMC)
+        Decompile.push_back("--llvm");
+      Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
+      ASSERT_EQ(run(NEVERD_BINARY, Decompile, Dir, Output), 0) << Output;
+      auto Text = llvm::MemoryBuffer::getFile(C);
+      ASSERT_TRUE(static_cast<bool>(Text));
+      const std::string Translated = (*Text)->getBuffer().str();
+      EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
+          << Translated;
+      const std::string Stripped = Dir.file("c_frame_code.c");
+      ASSERT_TRUE(writeFile(Stripped, withoutComments(Translated)));
+      ASSERT_EQ(
+          run(Clang,
+              {"-std=c11", Level, "-funwind-tables", "-fno-strict-aliasing",
+               "-c", Stripped, "-o", Dir.file("c_frame.o")},
+              Dir, Output),
+          0)
+          << Output << Translated;
+      ASSERT_EQ(run(Clang,
+                    {"-std=c11", Level, "-DNEVERD_TRANSLATED", "-c", CSource,
+                     "-o", Dir.file("rest.o")},
+                    Dir, Output),
+                0)
+          << Output;
+      const std::string Program = Dir.file("translated");
+      ASSERT_EQ(run(Clang,
+                    {"--driver-mode=g++", "-std=c++17", Level, "-I", Support,
+                     CxxSource, Dir.file("rest.o"), Dir.file("c_frame.o"),
+                     Support + "/neverd_eh_itanium.cpp",
+                     Support + "/neverd_eh_x86_64.S", "-o", Program},
+                    Dir, Output),
+                0)
+          << Output;
+      std::string Actual;
+      EXPECT_EQ(run(Program, {}, Dir, Actual), 0) << Actual;
+      EXPECT_EQ(Actual, Expected) << Translated;
+    }
+#endif
+}
+
 } // namespace

@@ -16,6 +16,7 @@
 /// (lowerItaniumExceptions).
 //===----------------------------------------------------------------------===//
 
+#include "../CExceptionSupport.h"
 #include "HighCWriter.h"
 
 #include "neverd/backend/c/pass/HighC/HighCPasses.h"
@@ -34,6 +35,7 @@ namespace {
 
 /// The values neverd_eh.h gives them.
 constexpr int GxxPersonalityV0 = 1; // NEVERD_EH_GXX_PERSONALITY_V0
+constexpr int GccPersonalityV0 = 2; // NEVERD_EH_GCC_PERSONALITY_V0
 constexpr int CatchClause = 1;      // NEVERD_EH_CATCH
 
 /// The id of the first variable a thunk reads in place of an operand; the
@@ -136,10 +138,13 @@ const HighExpr *HighCWriter::itaniumStatementCall(const HighStmt &S) const {
 
 bool HighCWriter::lowersItaniumExceptions(const HighFunc &Func) const {
   return !Opts.StructuredExceptionSyntax && EmitFunctionWrapper &&
+         hasCExceptionSupport(Opts.TheArch, Opts.Format) &&
          Func.ExceptionMetadata && Func.ExceptionMetadata->Itanium &&
          Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
-         Func.ExceptionMetadata->Personality ==
-             ExceptionPersonality::GxxPersonalityV0;
+         (Func.ExceptionMetadata->Personality ==
+              ExceptionPersonality::GxxPersonalityV0 ||
+          Func.ExceptionMetadata->Personality ==
+              ExceptionPersonality::GccPersonalityV0);
 }
 
 void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
@@ -183,8 +188,15 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
       refuse("the landing pad at 0x" + llvm::utohexstr(Site.LandingPadVA) +
              " is not code of the function");
     Pad.Cleanup = !Site.FirstActionOffset;
+    // __gcc_personality_v0 enters every pad as a cleanup and reads no action.
+    const bool CleanupOnly =
+        EH.Personality == ExceptionPersonality::GccPersonalityV0;
+    if (CleanupOnly)
+      Pad.Cleanup = true;
     std::set<uint64_t> Seen;
-    for (std::optional<uint64_t> Offset = Site.FirstActionOffset; Offset;) {
+    for (std::optional<uint64_t> Offset = CleanupOnly ? std::nullopt
+                                                      : Site.FirstActionOffset;
+         Offset;) {
       auto It = Actions.find(*Offset);
       if (It == Actions.end() || !Seen.insert(*Offset).second)
         refuse("a malformed action chain");
@@ -321,7 +333,11 @@ void HighCWriter::writeItaniumSupport(const HighFunc &Func) {
       OS << "};\n";
     }
     OS << "static const neverd_eh_pad " << Pad.Name << " = {"
-       << GxxPersonalityV0 << ", "
+       << (Func.ExceptionMetadata->Personality ==
+                   ExceptionPersonality::GccPersonalityV0
+               ? GccPersonalityV0
+               : GxxPersonalityV0)
+       << ", "
        << (Pad.Clauses.empty() ? std::string("0") : Pad.Name + "_clauses")
        << ", " << Pad.Clauses.size() << ", " << (Pad.Cleanup ? 1 : 0) << "};\n";
   }

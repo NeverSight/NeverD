@@ -188,7 +188,11 @@ neverd_eh_personality(int Version, _Unwind_Action Actions, uint64_t Class,
     return _URC_CONTINUE_UNWIND;
   const auto *Pad = reinterpret_cast<const neverd_eh_pad *>(
       _Unwind_GetGR(Context, PadRegister));
-  if (!Pad || Pad->personality != NEVERD_EH_GXX_PERSONALITY_V0)
+  // __gcc_personality_v0 takes no exception in the search phase and enters
+  // each pad as a cleanup, as a pad with no clause is entered.
+  if (!Pad ||
+      !(Pad->personality == NEVERD_EH_GXX_PERSONALITY_V0 ||
+        (Pad->personality == NEVERD_EH_GCC_PERSONALITY_V0 && !Pad->count)))
     std::abort();
 
   void *Object = nullptr;

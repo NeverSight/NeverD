@@ -42,6 +42,7 @@ namespace {
 
 // The values neverd_eh.h gives them.
 constexpr uint64_t GxxPersonalityV0 = 1; // NEVERD_EH_GXX_PERSONALITY_V0
+constexpr uint64_t GccPersonalityV0 = 2; // NEVERD_EH_GCC_PERSONALITY_V0
 constexpr uint64_t CatchClause = 1;      // NEVERD_EH_CATCH
 
 /// One catch clause as the support routine tests it.
@@ -64,11 +65,20 @@ struct PadPlan {
   }
 };
 
-bool isGxxPersonality(const llvm::Function &Function) {
+/// The profile of the support routine that follows \p Function's
+/// personality, or 0 for one it has none for.
+uint64_t personalityProfile(const llvm::Function &Function) {
   const auto *Personality = llvm::dyn_cast<llvm::Function>(
       Function.getPersonalityFn()->stripPointerCasts());
-  return Personality && (Personality->getName() == "__gxx_personality_v0" ||
-                         Personality->getName() == "___gxx_personality_v0");
+  if (!Personality)
+    return 0;
+  llvm::StringRef Name = Personality->getName();
+  Name.consume_front("_"); // Mach-O
+  if (Name == "_gxx_personality_v0")
+    return GxxPersonalityV0;
+  if (Name == "_gcc_personality_v0")
+    return GccPersonalityV0;
+  return 0;
 }
 
 /// \p Value as \p Type: a pointer and an integer convert by value, integers
@@ -132,9 +142,10 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
   // Only landing pads the lifter recovered from a call-site table: its type
   // entries say what each clause takes and delivers.
   if (Function.isDeclaration() || !Function.hasPersonalityFn() ||
-      !isGxxPersonality(Function) ||
+      !personalityProfile(Function) ||
       !Function.getMetadata(language_eh_md::ItaniumAttachment))
     return ItaniumLowering::None;
+  const uint64_t Profile = personalityProfile(Function);
   std::vector<llvm::InvokeInst *> Invokes;
   std::vector<llvm::LandingPadInst *> Pads;
   std::vector<llvm::ResumeInst *> Resumes;
@@ -189,6 +200,13 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
   for (llvm::LandingPadInst *Pad : Pads) {
     PadPlan Plan;
     Plan.Cleanup = Pad->isCleanup();
+    // __gcc_personality_v0 reads no action: it enters every pad as a cleanup,
+    // a catch of any exception too, which clang gives a cleanup's own calls.
+    if (Profile == GccPersonalityV0) {
+      Plan.Cleanup = true;
+      Plans.emplace(Pad, std::move(Plan));
+      continue;
+    }
     for (unsigned I = 0; I < Pad->getNumClauses(); ++I) {
       if (Pad->isFilter(I))
         return Refuse("a landing pad has an exception specification");
@@ -300,10 +318,9 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
         Module, PadType, /*isConstant=*/false,
         llvm::GlobalValue::InternalLinkage,
         llvm::ConstantStruct::get(
-            PadType,
-            {llvm::ConstantInt::get(Word, GxxPersonalityV0), ClauseArray,
-             llvm::ConstantInt::get(Word, Plan.Clauses.size()),
-             llvm::ConstantInt::get(Word, Plan.Cleanup ? 1 : 0)}),
+            PadType, {llvm::ConstantInt::get(Word, Profile), ClauseArray,
+                      llvm::ConstantInt::get(Word, Plan.Clauses.size()),
+                      llvm::ConstantInt::get(Word, Plan.Cleanup ? 1 : 0)}),
         Name);
     Descriptors.emplace(Plan, Global);
     return Global;

@@ -15,6 +15,7 @@
 
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 
+#include "../CExceptionSupport.h"
 #include "../CRecordCall.h"
 #include "../FloatConversion.h"
 #include "../HeaderPrototype.h"
@@ -4103,9 +4104,10 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   {
     const llvmc::SourceFunctions Owners(ProjectionOnly);
     std::vector<llvm::Function *> WithPads;
-    for (auto &Function : *Projection)
-      if (Owners.contains(Function) && Function.hasPersonalityFn())
-        WithPads.push_back(&Function);
+    if (hasCExceptionSupport(Opts.TheArch, Opts.Format))
+      for (auto &Function : *Projection)
+        if (Owners.contains(Function) && Function.hasPersonalityFn())
+          WithPads.push_back(&Function);
     for (llvm::Function *Function : WithPads) {
       std::string Why;
       if (llvmc::lowerItaniumExceptions(*Function, Why) ==

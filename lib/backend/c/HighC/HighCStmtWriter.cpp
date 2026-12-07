@@ -2676,6 +2676,18 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       DeferredFlagsProvedOne.clear();
     };
     EmitLabel(S.Addr);
+    // A loop's head no statement of its body begins at, as a landing pad the
+    // loop begins with, takes its label before the loop: a jump to it enters
+    // the loop there.
+    if (S.Kind == StmtKind::While && S.LoopHeaderAddr != S.Addr &&
+        IsGotoTarget(S.LoopHeaderAddr)) {
+      bool Labelled = false;
+      walkStmts(S.Body, [&](const HighStmt &Inner) {
+        Labelled |= Inner.Addr == S.LoopHeaderAddr;
+      });
+      if (!Labelled)
+        EmitLabel(S.LoopHeaderAddr);
+    }
     if (EmittedLabel && (stmtSuppressedAsDead(S) || stmtHiddenFromC(S))) {
       emitIndent(Indent);
       OS << ";\n";

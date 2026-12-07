@@ -23400,8 +23400,10 @@ print what the original prints: the scalar throw and catch with its cleanup,
 and an original helper's throw through a translated cleanup frame into a
 translated catch and a translated throw caught by original code, each object
 destroyed in order and `std::uncaught_exceptions()` observing the exception
-until it is caught. They run on x86-64 Linux with libstdc++ and are skipped
-elsewhere.
+until it is caught. `AC_FrameCleansUpAsTheOriginalDoes` does the same for a C
+function built with `-fexceptions`, whose `__attribute__((cleanup))` runs while
+a C++ exception passes it on to an original catch. They run on x86-64 Linux
+with libstdc++ and are skipped elsewhere.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value

@@ -36,8 +36,11 @@ extern "C" {
 #endif
 
 /* neverd_eh_pad.personality: the personality routine whose rules the pad
-   follows. __gxx_personality_v0 of the Itanium C++ ABI. */
+   follows. __gxx_personality_v0 of the Itanium C++ ABI, and
+   __gcc_personality_v0, which C compiled with -fexceptions has, whose pads
+   only clean up. */
 #define NEVERD_EH_GXX_PERSONALITY_V0 1
+#define NEVERD_EH_GCC_PERSONALITY_V0 2
 
 /* neverd_eh_clause.kind: a catch clause. Its type is the std::type_info it
    catches, or NULL to catch any exception. */

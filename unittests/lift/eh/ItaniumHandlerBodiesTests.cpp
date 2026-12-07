@@ -214,6 +214,10 @@ std::string emit(const HighFunc &Func, bool Structured = true) {
   Options.EmitIncludes = false;
   Options.EmitComments = false;
   Options.StructuredExceptionSyntax = Structured;
+  // The plain C view enters pads through the support library, which these
+  // functions' ELF x86-64 has.
+  if (!Structured)
+    Options.Format = BinaryFormat::ELF;
   EXPECT_TRUE(HighCEmitter().emit({Func}, OS, Options));
   OS.flush();
   return Source;
@@ -823,6 +827,7 @@ TEST(ItaniumHandlerBodies, ACallOfNoInstructionKeepsTheCleanupPad) {
   CEmitterOptions Options;
   Options.EmitIncludes = false;
   Options.StructuredExceptionSyntax = false;
+  Options.Format = BinaryFormat::ELF;
   EXPECT_THROW(HighCEmitter().emit({Func}, OS, Options), std::invalid_argument);
 }
 

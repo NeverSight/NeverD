@@ -919,16 +919,17 @@ Linux with libstdc++ (`NeverDItaniumSourceEHTests`). Open, in order:
   and Windows x64 MSVC FH3/FH4, which needs a bridge of its own (a frame with
   a language-specific handler that matches MSVC catchable types; catch
   funclets run before the unwind).
+- **Other targets' trampolines.** The support library implements
+  `neverd_eh_invoke` for x86-64 System V and AArch64 (ELF, Mach-O) only; C for
+  ARM's EHABI (armv7 probes), x86-32 and the others keeps its landing pads as
+  comments. EHABI needs its own personality (`_Unwind_Control_Block`).
 - **Calls a GCC `noexcept` table leaves out.** A call outside every call-site
   row of a function with an LSDA terminates in the original; the IR keeps it a
   plain call, so the C lets the exception pass. It needs an invoke to a
   terminate pad.
 - **Refusals left.** Exception specifications, and catch types with internal
   linkage (a descriptor name starting with `*`), leave the function out; such a
-  descriptor needs the image's own object. In HighC, `cxx_eh_probe_catch_ladder`
-  of the GCC aarch64 `-O2` probes is refused because its landing pad is the head
-  of the `while (1)` the second pad falls into, which prints no label; one call
-  in the wider set prints inside another statement.
+  descriptor needs the image's own object. None of the probe images has one.
 - **Single-function LLVM C outside EH.** The boundary fixture first used string
   names: LLVM C then reached the strings through the original image storage
   (`unk_0`), which a separately compiled program does not define, and assigned

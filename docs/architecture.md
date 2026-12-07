@@ -9778,7 +9778,14 @@ one after a call that never returns, runs nowhere and needs none. The translated
 unwind tables (`-funwind-tables`) and linked with `neverd_eh_itanium.cpp`,
 built against the program's C++ runtime, and the trampoline of the target:
 `neverd_eh_x86_64.S` for x86-64 System V, `neverd_eh_aarch64.S` for AArch64
-ELF and Mach-O. Other personalities keep the form described above. Before, the
+ELF and Mach-O; C for any other target, as ARM's EHABI or x86-32, keeps its
+landing pads as described above, since nothing implements the calls into them
+there (`hasCExceptionSupport`). `__gcc_personality_v0`, which C compiled with
+`-fexceptions` has, reads no action: it takes nothing in the search phase and
+enters every pad as a cleanup, a catch of any exception too, which clang gives
+a cleanup's own calls, and the C lowers its pads so. Other personalities keep
+the form described above. A loop's head no statement of its body begins at,
+as a landing pad the loop begins with, takes its label before the loop. Before, the
 landing pad's reads of its exception and selector loaded slots nothing stored:
 `emitNativeItaniumEH` made slots of its own after the body had made and read
 the first ones, so the IR read undefined values, which LLVM C printed as zero,
@@ -9786,10 +9793,10 @@ and HighC read variables no statement assigned. For the translated C to link,
 LLVM C now gives an external object it names for readability its symbol as an
 assembler label (`int_typeinfo __asm__("_ZTIi")`), and a callee the pipeline
 named by its debug name the image's symbol at its address (`~Cleanup` links as
-`_ZN7CleanupD2Ev`). Of the 10 Itanium C++ probe images and the 31 of the wider
-set, every function with such a pad is lowered in LLVM C and all but two in
-HighC, both whose pad is a loop's head; clang reports the same errors for the C
-of the x86-64 and AArch64 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images
+`_ZN7CleanupD2Ev`). Of the 10 Itanium C++ probe images, and of the 31 C++
+images of the wider set those built for x86-64 or AArch64, every function with
+such a pad is lowered in both views; clang reports the same errors for the C of the x86-64 and AArch64
+Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images
 changes only where a landing pad now reads what it is handed, and that of 21 of
 the Windows EH images not at all.
 A conditional that alone enters a run of blocks prints them inside its braces,
