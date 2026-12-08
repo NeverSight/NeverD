@@ -50,6 +50,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -403,6 +404,110 @@ va_t imageFunctionEntryContaining(const BinaryImage &Img, va_t Address) {
       Best = Start;
   return Best;
 }
+
+/// Whether \p Address ends the code of its image's text section: it lies in
+/// the padding past the section's last function, no more than
+/// kMaxCodeEndPaddingBytes past where that function ends -- by a sized
+/// function symbol, an unwind record's range, a known code range or a
+/// lifted body -- and no function starts from that end to the section's.
+/// Go's moduledata etext is such an address. No rebuilt object has it; the
+/// linker's end of text stands for it (codeEndSymbol).
+bool isCodeEndAddress(
+    const BinaryImage &Img, va_t Address,
+    const std::map<va_t, std::vector<std::pair<va_t, va_t>>> &LiftedRanges) {
+  const Section *Text = nullptr;
+  for (const Section &Sec : Img.Sections)
+    if (Sec.isExecutable() && Address >= Sec.VA &&
+        Address - Sec.VA <= Sec.Size &&
+        (Img.Format == BinaryFormat::MachO
+             ? Sec.Name == section_names::macho::Text &&
+                   Sec.SegmentName == "__TEXT"
+             : Img.Format == BinaryFormat::ELF &&
+                   Sec.Name == section_names::elf::Text))
+      Text = &Sec;
+  if (!Text || imageFunctionEntryContaining(Img, Address) != InvalidVA ||
+      isImageFunctionEntry(Img, Address) ||
+      Img.hasAuthenticatedFunctionEntryAt(Address))
+    return false;
+  // Functions do not overlap: one whose size no source gives ends before the
+  // next function starts, so only a start from the last known end on can
+  // reach the address.
+  const va_t SectionEnd = Text->VA + Text->Size;
+  std::vector<std::pair<va_t, std::optional<va_t>>> Functions;
+  for (const Symbol &Sym : Img.Symbols)
+    if (Sym.IsFunc && !Sym.IsSection) {
+      const va_t Entry = normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode);
+      Functions.push_back({Entry, Sym.Size && !Sym.IsBoundaryGuess &&
+                                          Sym.Size <= InvalidVA - Entry
+                                      ? std::optional<va_t>(Entry + Sym.Size)
+                                      : std::nullopt});
+    }
+  for (const auto &F : Img.ExceptionMetadata.Functions)
+    if (F.Kind == RuntimeFunctionKind::Primary && F.CodeRange.isValid() &&
+        F.ParseStatus != ExceptionParseStatus::Malformed)
+      Functions.push_back({F.CodeRange.Begin, F.CodeRange.End});
+  for (const auto &[Start, End] : Img.KnownCodeRanges)
+    Functions.push_back({Start, End});
+  for (const auto &[Entry, Ranges] : LiftedRanges)
+    for (const auto &[Begin, End] : Ranges)
+      Functions.push_back({Begin, End});
+  for (va_t Entry : Img.VerifiedFunctionEntries)
+    Functions.push_back({Entry, std::nullopt});
+  std::optional<va_t> LastEnd;
+  for (const auto &[Begin, End] : Functions) {
+    if (Begin < Text->VA || Begin >= SectionEnd)
+      continue;
+    if (End && Begin < Address && *End > Address)
+      return false;
+    if (End && *End <= Address)
+      LastEnd = std::max(LastEnd.value_or(*End), *End);
+  }
+  if (!LastEnd ||
+      Address - *LastEnd > ::neverd::limits::backend::kMaxCodeEndPaddingBytes)
+    return false;
+  for (const auto &[Begin, End] : Functions)
+    if (Begin >= *LastEnd && Begin < SectionEnd)
+      return false;
+  return true;
+}
+
+/// The symbol the linker of \p Format places at the end of text, or empty
+/// where the format names none.
+llvm::StringRef codeEndSymbolName(BinaryFormat Format) {
+  return Format == BinaryFormat::ELF ? "etext" : "";
+}
+
+/// Whether the module can name the code end \p Address by the end-of-text
+/// symbol: the format has one, and the name is free or already stands for
+/// this end.
+bool codeEndSymbolAvailable(const llvm::Module &Mod, BinaryFormat Format,
+                            va_t Address) {
+  const llvm::StringRef Name = codeEndSymbolName(Format);
+  if (Name.empty())
+    return false;
+  const llvm::GlobalValue *Existing = Mod.getNamedValue(Name);
+  if (!Existing)
+    return true;
+  const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(Existing);
+  return Global && Global->isDeclaration() &&
+         data_symbol::codeEnd(*Global) == Address;
+}
+
+/// The end-of-text symbol standing for the code end \p Address: an external
+/// data symbol that notes the address it stands for. Requires
+/// codeEndSymbolAvailable.
+llvm::GlobalVariable *codeEndSymbol(llvm::Module &Mod, BinaryFormat Format,
+                                    va_t Address) {
+  const llvm::StringRef Name = codeEndSymbolName(Format);
+  if (auto *Existing = Mod.getNamedGlobal(Name))
+    return Existing;
+  auto *Global = new llvm::GlobalVariable(
+      Mod, llvm::ArrayType::get(llvm::Type::getInt8Ty(Mod.getContext()), 0),
+      /*isConstant=*/false, llvm::GlobalValue::ExternalLinkage, nullptr, Name);
+  data_symbol::mark(*Global);
+  data_symbol::markCodeEnd(*Global, Address);
+  return Global;
+}
 } // namespace
 
 bool MedLLVMEmitter::verifyRelocatedImageFunctionEntry(va_t Address) {
@@ -716,6 +821,7 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     Data,
     Import,
     RuntimeCallable,
+    CodeEnd,
   };
   struct PtrSlot {
     uint64_t VA;
@@ -905,18 +1011,25 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
                      ? (!Img->isCodeAddress(TargetVA) ||
                         !Img->readVA(TargetVA, 1))
                      : !resolveImageFunctionAddress(TargetVA)) {
-        // Missing or masked code is not evidence of data. Only the loader's
-        // data-pointer role can authorize data materialization; a code slot
-        // must retain a lifted callable/block identity, including its static
-        // fallback when runtime storage can later replace the pointer.
-        if (!FatalCodePointerResolution)
-          llvm::WithColor::error()
-              << "med_llvm_emitter: relocation-proven code pointer at 0x"
-              << llvm::utohexstr(Slot.VA) << " targets unresolved address 0x"
-              << llvm::utohexstr(TargetVA)
-              << "; refusing stale-address fallback\n";
-        FatalCodePointerResolution = true;
-        return nullptr;
+        if (!StorageContract.OriginalCodeTargets &&
+            isCodeEndAddress(*Img, TargetVA, EmittedFuncCodeRanges) &&
+            codeEndSymbolAvailable(*Mod, TargetFormat, TargetVA)) {
+          Kind = PtrSlotKind::CodeEnd;
+        } else {
+          // Missing or masked code is not evidence of data. Only the loader's
+          // data-pointer role can authorize data materialization; a code slot
+          // must retain a lifted callable/block identity, including its
+          // static fallback when runtime storage can later replace the
+          // pointer.
+          if (!FatalCodePointerResolution)
+            llvm::WithColor::error()
+                << "med_llvm_emitter: relocation-proven code pointer at 0x"
+                << llvm::utohexstr(Slot.VA) << " targets unresolved address 0x"
+                << llvm::utohexstr(TargetVA)
+                << "; refusing stale-address fallback\n";
+          FatalCodePointerResolution = true;
+          return nullptr;
+        }
       }
     }
     Kept.push_back({Off, TargetVA, Kind, std::move(ImportName),
@@ -1014,6 +1127,11 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
         return nullptr;
       }
       FieldVal = llvm::ConstantExpr::getPtrToInt(Target, PtrIntTy);
+    } else if (K.Kind == PtrSlotKind::CodeEnd) {
+      // No rebuilt object has the address; the linker's end of text stands
+      // for it (isCodeEndAddress).
+      FieldVal = llvm::ConstantExpr::getPtrToInt(
+          codeEndSymbol(*Mod, TargetFormat, K.TargetVA), PtrIntTy);
     } else if (K.Kind == PtrSlotKind::SuppressedCode) {
       // A post-SSA terminal-use proof replaced every observable load of this
       // slot with the recovered switch.  Keep an addressable, layout-preserving

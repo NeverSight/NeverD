@@ -231,6 +231,10 @@ inline constexpr int
 inline constexpr int kMedLLVMCodePtrResolveLeafBudget = 128;
 inline constexpr int kMedLLVMCodePtrResolveComputeBudget = 4096;
 inline constexpr unsigned kMedLLVMCodePtrResolveMergeBudget = 256;
+/// Padding past a text section's last function within which an address
+/// still ends the section's code (Go's moduledata etext sits 15 bytes past
+/// it on arm64): the widest function alignment toolchains use.
+inline constexpr uint64_t kMaxCodeEndPaddingBytes = 64;
 
 // lib/backend/llvm/resolve/MedLLVMControlFlow.cpp
 /// Values one finite control cover may hold, and input combinations one

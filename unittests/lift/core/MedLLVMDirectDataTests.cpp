@@ -14,6 +14,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/LLVMOriginalImageStorage.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
@@ -322,6 +323,75 @@ TEST(MedLLVMDirectData, SelectedCDeclaresOriginalImageStorage) {
   Out.flush();
   EXPECT_NE(Text.find("extern unsigned char "), std::string::npos) << Text;
   EXPECT_EQ(Text.find(" = {"), std::string::npos) << Text;
+}
+
+// Go's moduledata etext points into the padding past the text section's last
+// function. No rebuilt object has that address; the linker's end of text
+// stands for it, and the C says which address it stands for. An address
+// inside the function, one past the padding a function alignment allows, one
+// before another function of the section, and a format whose linker names no
+// end of text are still refused.
+TEST(MedLLVMDirectData, TheEndOfCodeIsTheLinkersEndOfText) {
+  constexpr va_t FunctionEnd = CodeVA + 0x20;
+  constexpr va_t End = FunctionEnd + 0xF;
+  struct Case {
+    BinaryFormat Format;
+    va_t Target;
+    bool Sized;
+    bool Follower;
+    bool Kept;
+  };
+  for (const Case &C :
+       {Case{BinaryFormat::ELF, End, true, false, true},
+        Case{BinaryFormat::ELF, CodeVA + 0x10, true, false, false},
+        Case{BinaryFormat::ELF, FunctionEnd + 0x48, true, false, false},
+        Case{BinaryFormat::ELF, End, true, true, false},
+        Case{BinaryFormat::COFF, End, true, false, false}}) {
+    SCOPED_TRACE(static_cast<int>(C.Format));
+    SCOPED_TRACE(C.Target);
+    SCOPED_TRACE(C.Sized);
+    SCOPED_TRACE(C.Follower);
+    BinaryImage Image = image(Arch::X64, C.Format, /*Writable=*/true, C.Target);
+    Image.addSection(".text", CodeVA, 0x100,
+                     SegmentFlags::Readable | SegmentFlags::Executable);
+    Image.addSection(".data", DataVA, 0x80,
+                     SegmentFlags::Readable | SegmentFlags::Writable);
+    if (C.Sized)
+      Image.addSymbol("probe", CodeVA, FunctionEnd - CodeVA, /*IsFunc=*/true);
+    if (C.Follower)
+      Image.addSymbol("next", FunctionEnd + 0x40, 0, /*IsFunc=*/true);
+    // Reading the pointer needs the mirror, where it is relocated.
+    MedFunc F = function(Image);
+    load(F, Image, DataVA + 8, 8);
+    finish(F, Image);
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module = emit(Image, {F}, Context);
+    const std::string Diagnostic = testing::internal::GetCapturedStderr();
+    if (!C.Kept) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("targets unresolved address"),
+                std::string::npos)
+          << Diagnostic;
+      continue;
+    }
+    ASSERT_NE(Module, nullptr) << Diagnostic;
+    const llvm::GlobalVariable *EndOfText = Module->getNamedGlobal("etext");
+    ASSERT_NE(EndOfText, nullptr);
+    EXPECT_TRUE(EndOfText->isDeclaration());
+    EXPECT_FALSE(EndOfText->use_empty());
+    EXPECT_EQ(data_symbol::codeEnd(*EndOfText), std::optional<uint64_t>(End));
+
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+    Out.flush();
+    EXPECT_NE(Text.find("__asm__(\"etext\")"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("neverd.code-end: 0x102F"), std::string::npos) << Text;
+  }
 }
 
 TEST(MedLLVMDirectData, ARequiredPointerStillRejectsAnUnresolvedTarget) {

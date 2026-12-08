@@ -904,6 +904,12 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
       writeImageBaseDeclaration(Identifier);
       continue;
     }
+    // No rebuilt object has a code end's original address; the linker's end
+    // of text stands for it.
+    if (const auto End = data_symbol::codeEnd(Global))
+      OS << "/* neverd.code-end: 0x" << llvm::utohexstr(*End)
+         << " ends a function where none starts; the linker's end of text "
+            "stands for it */\n";
     // Address-only imports can already have a runtime declaration even when
     // no call in this module proves a machine signature. In particular, an
     // object alias for an SEH personality conflicts with the compiler's own
