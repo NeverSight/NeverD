@@ -22865,6 +22865,10 @@ register for it, and the third hands over nothing.
 runs `passGoClosureContexts` on MedIR whose block joins R26 from the entry's
 version, from one a call left, and from versions both paths set: only the last
 hands a context over, through an op that defines no variable.
+`GoInternalABI.AStaticClosureTakesNoContext` calls through a static closure, a
+constant address, and through one a register holds: only the second hands a
+context over (the go1.26.5 darwin-arm64 probe failed whole in LLVM C when the
+first named the closure as data).
 `GoAssembly.AssemblyEnteredAsAClosureReadsItsContext` lifts internal-ABI
 assembly that loads a word through the context register on x86-64 and arm64:
 it reads the context the same way.

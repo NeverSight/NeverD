@@ -6883,7 +6883,8 @@ as Go's compiler sets it at a defer statement for the deferred call at the
 function's exit, blocks later; a join of the register's versions is one only
 where each version it joins is one a path set, as arm64 joins every register.
 It goes to a call through a func value, whose target is the word at that
-value's address, the same base and offset, and to
+value's address, the same base and offset, unless the value is a constant, a
+static closure, which captures nothing and reads no context, and to
 a direct call of a function Go's compiler compiled that reads the register on
 entry; no argument takes the register, but the compiler keeps other values
 there too, as the pointer a write barrier stores, and Go assembly keeps

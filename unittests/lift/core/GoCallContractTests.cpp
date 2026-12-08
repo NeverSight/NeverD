@@ -2384,6 +2384,63 @@ TEST(GoInternalABI,
   }
 }
 
+TEST(GoInternalABI, AStaticClosureTakesNoContext) {
+  // A closure that captures nothing is a constant word holding its code
+  // (`syscall.Getwd·f`), whose code reads no context: a call through it hands
+  // none over. Handing its address over named it as data, which made LLVM C
+  // take the call through it for a direct call of its function, whose results
+  // it binds otherwise: the go1.26.5 darwin-arm64 probe failed whole. A
+  // closure the function holds in a register takes its context as before.
+  const uint64_t Context = a64reg::X26;
+  const auto Var = [](MedVar::VarKind Kind, uint64_t Register, int Id,
+                      int Version) {
+    MedVar V;
+    V.Kind = Kind;
+    V.TheArch = Arch::AArch64;
+    V.RegOff = Register;
+    V.Id = Id;
+    V.SSAVer = Version;
+    V.Size = 8;
+    return V;
+  };
+  const auto Op = [](NdOp Opcode, std::optional<MedVar> Output,
+                     std::vector<MedVar> Inputs) {
+    MedOp O;
+    O.Opcode = Opcode;
+    if (Output)
+      O.Output = *Output;
+    else
+      O.Output.Id = -1;
+    for (const MedVar &Input : Inputs)
+      O.addInput(Input);
+    return O;
+  };
+  const auto HandsOver = [&](const MedVar &Closure) {
+    MedFunc Func;
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(1);
+    MedBlock &Block = Func.Blocks[0];
+    Block.Id = 0;
+    Block.StartAddr = 0x1000;
+    Block.EndAddr = 0x1010;
+    const MedVar Code = Var(MedVar::Temp, 0, 1, 1);
+    Block.Ops.push_back(
+        Op(NdOp::COPY, Var(MedVar::Reg, Context, 26, 1), {Closure}));
+    Block.Ops.push_back(Op(NdOp::LOAD, Code, {Closure}));
+    Block.Ops.push_back(Op(NdOp::INDIR_CALL, std::nullopt, {Code}));
+    Block.Ops.push_back(Op(NdOp::RETURN, std::nullopt, {}));
+    passGoClosureContexts(Func, Context, [](va_t) { return true; });
+    return llvm::any_of(Func.Blocks[0].Ops, [](const MedOp &O) {
+      return O.Opcode == NdOp::INTRINSIC && O.NumInputs >= 1 &&
+             O.Inputs[0].isConst() &&
+             O.Inputs[0].ConstVal ==
+                 static_cast<uint64_t>(Intrinsic::GoSetClosureContext);
+    });
+  };
+  EXPECT_FALSE(HandsOver(MedVar::makeConst(0x100150AD8, 8)));
+  EXPECT_TRUE(HandsOver(Var(MedVar::Reg, a64reg::X0, 100, 0)));
+}
+
 TEST(GoInternalABI, ARegisterReadAfterACallIsNoContext) {
   // The context is the register's incoming value.  Where a function reads
   // the register only after a call that writes it, the first version of it is

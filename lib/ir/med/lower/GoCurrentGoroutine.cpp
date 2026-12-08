@@ -457,8 +457,13 @@ void passGoClosureContexts(MedFunc &Func, uint64_t Register,
     Transfer(Block, In[B], &Calls);
     // Each call that takes a context, by its index, and the context.
     std::vector<std::pair<size_t, MedVar>> HandOvers;
+    // A static closure, a constant address of a word holding its code,
+    // captures nothing and reads no context: handing its address over would
+    // only name it as data, which made LLVM C take the call through it for
+    // a direct call of its function whose results it reads otherwise.
     for (const auto &[Index, Context] : Calls)
       if (Context.Kind == Reaching::Known &&
+          !ThroughCopies(Context.Value).isConst() &&
           TakesContext(Block.Ops[Index], Context.Value))
         HandOvers.emplace_back(Index, Context.Value);
     if (HandOvers.empty())
