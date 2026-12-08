@@ -1327,8 +1327,14 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   if (!NativeRegistration &&
       !emitSourceX86RegistrationSEH(Func, *LLVMFunc, BBMap, PHICopyEdges) &&
       !emitNativeSEH(Func, *LLVMFunc, BBMap) &&
-      !emitNativeCxxEH(Func, *LLVMFunc, BBMap))
-    emitNativeItaniumEH(Func, *LLVMFunc, BBMap);
+      !emitNativeCxxEH(Func, *LLVMFunc, BBMap) &&
+      !emitNativeItaniumEH(Func, *LLVMFunc, BBMap) && Func.ExceptionMetadata &&
+      Func.ExceptionMetadata->Itanium &&
+      llvm::any_of(
+          Func.ExceptionMetadata->Itanium->CallSites,
+          [](const ItaniumCallSite &Site) { return Site.LandingPadVA != 0; }))
+    // Its landing pads have no IR form: the body keeps no handler.
+    LLVMFunc->addFnAttr(language_eh_md::ItaniumUnloweredAttribute);
 
   if (AnalysisRecoveryForSource && TargetArch == Arch::X86 &&
       TargetFormat == BinaryFormat::COFF)

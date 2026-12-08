@@ -19,6 +19,15 @@
 /// parent is the one function whose direct branches enter the fragment with
 /// the frame the fragment's rules describe there.
 ///
+/// A fragment's own call-site table, which GCC gives a cold part that holds
+/// calls a landing pad takes, becomes its parent's: the parent's lowering
+/// reads one table for the code it owns, so the fragment's rows join the
+/// parent's. A pad's code compares the selector with the filters of its own
+/// table, so the filters stay, and only a parent whose table gives the same
+/// types and specifications those filters name, with the same personality,
+/// takes them; another fragment with landing pads stays a function of its
+/// own exceptional flow.
+///
 /// A frameless function's part has no frame to begin inside: its FDE starts
 /// with the entry rule, like a function's.  GCC moves such a function's
 /// isolated trap path there (a null dereference it proved, ending in `ud2`).
@@ -173,6 +182,77 @@ bool hasLandingPads(const ExceptionFunction &F) {
          });
 }
 
+/// Whether \p Parent can take \p Fragment's call-site rows as its own: both
+/// read address-form tables by one personality, and every type entry and
+/// exception specification the two tables number alike is the same one. A
+/// landing pad's code compares the selector with the filters its own table
+/// gives, which the merged table must keep.
+bool takesCallSites(const ExceptionFunction &Parent,
+                    const ExceptionFunction &Fragment) {
+  if (!Fragment.Itanium)
+    return true;
+  if (!Parent.Itanium || !Parent.Itanium->IsCallSiteAddressForm ||
+      !Fragment.Itanium->IsCallSiteAddressForm ||
+      Parent.Personality != Fragment.Personality ||
+      Parent.PersonalityVA != Fragment.PersonalityVA ||
+      Parent.Itanium->TypeTableEntryKind !=
+          Fragment.Itanium->TypeTableEntryKind)
+    return false;
+  const auto SameType = [](const ItaniumTypeEntry &A,
+                           const ItaniumTypeEntry &B) {
+    return A.TypeInfoVA == B.TypeInfoVA &&
+           A.TypeInfoSlotVA == B.TypeInfoSlotVA &&
+           A.IsCatchAll == B.IsCatchAll && A.TypeName == B.TypeName;
+  };
+  for (const ItaniumTypeEntry &Type : Fragment.Itanium->TypeTable)
+    for (const ItaniumTypeEntry &Known : Parent.Itanium->TypeTable)
+      if (Known.Index == Type.Index && !SameType(Known, Type))
+        return false;
+  for (const ItaniumExceptionSpec &Spec : Fragment.Itanium->ExceptionSpecs)
+    for (const ItaniumExceptionSpec &Known : Parent.Itanium->ExceptionSpecs)
+      if (Known.Index == Spec.Index && Known.TypeIndices != Spec.TypeIndices)
+        return false;
+  return true;
+}
+
+/// Appends \p From's rows to \p To (takesCallSites holds): its type
+/// entries and exception specifications by their own numbers, which the
+/// filters keep, and its action records past \p To's, whose offsets only
+/// name them.
+void appendCallSites(ItaniumEHInfo &To, const ItaniumEHInfo &From) {
+  for (const ItaniumTypeEntry &Type : From.TypeTable)
+    if (llvm::none_of(To.TypeTable, [&](const ItaniumTypeEntry &Known) {
+          return Known.Index == Type.Index;
+        }))
+      To.TypeTable.push_back(Type);
+  for (const ItaniumExceptionSpec &Spec : From.ExceptionSpecs)
+    if (llvm::none_of(To.ExceptionSpecs,
+                      [&](const ItaniumExceptionSpec &Known) {
+                        return Known.Index == Spec.Index;
+                      }))
+      To.ExceptionSpecs.push_back(Spec);
+  uint64_t ActionShift = 0;
+  for (const ItaniumAction &Action : To.Actions)
+    ActionShift = std::max(ActionShift, Action.TableOffset + 1);
+  for (ItaniumAction Action : From.Actions) {
+    Action.TableOffset += ActionShift;
+    if (Action.NextActionOffset)
+      *Action.NextActionOffset += ActionShift;
+    To.Actions.push_back(Action);
+  }
+  for (ItaniumCallSite Site : From.CallSites) {
+    if (Site.FirstActionOffset)
+      *Site.FirstActionOffset += ActionShift;
+    To.CallSites.push_back(Site);
+  }
+  llvm::stable_sort(To.CallSites,
+                    [](const ItaniumCallSite &A, const ItaniumCallSite &B) {
+                      return A.GuardedRange.Begin < B.GuardedRange.Begin;
+                    });
+  if (From.ParseStatus != ExceptionParseStatus::Complete)
+    To.ParseStatus = From.ParseStatus;
+}
+
 /// Whether \p F's code ends in x86 `ud2`, the trap that ends a path GCC
 /// isolated.
 bool endsInTrap(const BinaryImage &Img, const Frame &F) {
@@ -291,11 +371,11 @@ void bindColdFragments(BinaryImage &Img) {
               normalizedRelocatedCodeTarget(Img, Slot))
         TrapParts.erase(*Target);
   }
-  // Fragments whose code a parent can take as its own.
+  // Fragments whose code a parent can take as its own: one with landing
+  // pads only when the parent takes its call sites too (below).
   std::vector<const Frame *> Fragments;
   for (const Frame &F : Frames)
-    if (!hasLandingPads(*F.Function) &&
-        (beginsMidFrame(F) || TrapParts.count(F.Function->CodeRange.Begin)))
+    if (beginsMidFrame(F) || TrapParts.count(F.Function->CodeRange.Begin))
       Fragments.push_back(&F);
   if (Fragments.empty())
     return;
@@ -327,6 +407,13 @@ void bindColdFragments(BinaryImage &Img) {
       continue;
     const Frame &Parent = **From.begin();
     ExceptionFunction &Child = Info.Functions[Fragment->Index];
+    ExceptionFunction &Owner = Info.Functions[Parent.Index];
+    if (takesCallSites(Owner, Child)) {
+      if (Child.Itanium)
+        appendCallSites(*Owner.Itanium, *Child.Itanium);
+    } else if (hasLandingPads(Child)) {
+      continue;
+    }
     Child.Kind = RuntimeFunctionKind::Fragment;
     Child.PrimaryFunctionIndex = Parent.Index;
     Info.Functions[Parent.Index].FragmentRanges.push_back(Child.CodeRange);

@@ -361,10 +361,49 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     }
     Block.Ops.insert(Block.Ops.begin(), Defs.begin(), Defs.end());
   };
+  // The unwinder enters an Itanium landing pad with the frame's preserved
+  // registers, restored by its unwind rules, and the exception pair; it
+  // leaves every other register as its own code did (the Itanium ABI's
+  // landing-pad contract, which no interprocedural register allocation
+  // crosses). Code reads one there only where the value does not matter, as
+  // clang passes a destructor that ignores `this` whatever RDI holds: any
+  // value is faithful, so 0 stands for it, and neither the protected call's
+  // clobbers nor its operands flow in.
+  const auto Overlaps = [](uint64_t Off, uint16_t Size, uint64_t Base) {
+    return Off < Base + 8 && Base < Off + Size;
+  };
+  auto InsertUnspecifiedDefs = [&](MedBlock &Block) {
+    std::vector<MedOp> Defs;
+    for (const auto &[RegOff, Ids] : RegOffToIds) {
+      if (TRI.isStackPointer(RegOff) || TRI.isFrameOrLinkReg(RegOff) ||
+          (TRI.FlagDF && RegOff == TRI.FlagDF))
+        continue;
+      for (int Id : Ids) {
+        auto VarIt = RegVarOfId.find(Id);
+        if (VarIt == RegVarOfId.end())
+          continue;
+        const MedVar &Var = VarIt->second;
+        if (Var.Size == 0 || Var.Size > 8 ||
+            Overlaps(RegOff, Var.Size, TRI.IntReturnReg) ||
+            (EHSelectorReg != 0 && Overlaps(RegOff, Var.Size, EHSelectorReg)) ||
+            TRI.callPreservedPrefixSize(RegOff, Var.Size, TargetFormat) != 0)
+          continue;
+        MedOp Def;
+        Def.Opcode = NdOp::COPY;
+        Def.Output = Var;
+        Def.addInput(
+            MedVar::makeConst(0, Var.Size, ConstantAddressProvenance::Scalar));
+        Def.Addr = Block.StartAddr;
+        Defs.push_back(Def);
+      }
+    }
+    Block.Ops.insert(Block.Ops.begin(), Defs.begin(), Defs.end());
+  };
   if (UseItaniumExceptionalFlow) {
     for (int B = 0; B < N; ++B) {
       if (!IsExceptionalTarget[B])
         continue;
+      InsertUnspecifiedDefs(Func.Blocks[B]);
       // Insert selector first so the exception definition remains the first
       // recovered register copy; neither order is semantically significant.
       if (EHSelectorReg != 0)

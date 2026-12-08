@@ -9657,15 +9657,17 @@ TEST(HighCPointerAddresses, FieldLoadViewAssignComposesIntoCondAndStore) {
   Func.Body = {Load, BindWide, Slice, Guard};
   const std::string Source = emitFunctions({Func});
   // Both the loaded value and call result have explicit producers. The view
-  // must retain its snapshot across the potentially mutating GetLength call.
+  // must retain its snapshot across the potentially mutating GetLength call,
+  // which takes the record's `this` as the CStringT* its prototype names.
   EXPECT_NE(Source.find("if (t97)"), std::string::npos) << Source;
   const auto Snapshot = Source.find("t97 = (int32_t)(this->m_completedCount);");
-  const auto Call = Source.find("GetLength(this)");
+  const auto Call = Source.find("GetLength((CStringT*)this)");
   ASSERT_NE(Snapshot, std::string::npos) << Source;
   ASSERT_NE(Call, std::string::npos) << Source;
   EXPECT_LT(Snapshot, Call) << Source;
   expectPortableStore(Source, "int32_t", "0x140008000", "t97");
-  EXPECT_EQ(Source.find("GetLength(this)", Call + 1), std::string::npos)
+  EXPECT_EQ(Source.find("GetLength((CStringT*)this)", Call + 1),
+            std::string::npos)
       << Source;
   EXPECT_NE(Source.find("this->m_completedCount"), std::string::npos) << Source;
   expectPortableStore(Source, "int64_t", "0x140008008", "Length");

@@ -5618,6 +5618,19 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
       if (const TypeRef Held = declaredParamType(Value->Var);
           FunctionPointer(Held) && declaredAs(Held, "") != Parameter())
         return "(" + Parameter() + ")" + castOperand(Text);
+  // And a name the function declares a pointer to one record, to a parameter
+  // that points to another: a constructor passes its object to its first
+  // member's, `Noisy_ctor((Noisy *)this, x)` from `Pair *this`.
+  auto RecordPointer = [](const TypeRef &Type) {
+    return Type && Type->Kind == NdTypeKind::Ptr && Type->Pointee &&
+           Type->Pointee->Kind == NdTypeKind::Struct;
+  };
+  if (RecordPointer(Expected))
+    if (const TypeRef Held = declaredTypeNamed(Text);
+        RecordPointer(Held) &&
+        Held->Pointee->SourceName != Expected->Pointee->SourceName &&
+        declaredAs(Held, "") != Parameter())
+      return "(" + Parameter() + ")" + castOperand(Text);
   return Text;
 }
 
@@ -6008,15 +6021,18 @@ std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
   }
   // A symbol the debug information names without a type returns what its
   // register holds, whole: a narrower type would drop the upper bytes of a
-  // pointer or a 64-bit result at every call.
-  TypeRef ReturnType = FS.ReturnType
-                           ? FS.ReturnType
-                           : NdType::makeInt(pointerBytes(Opts.TheArch), false);
+  // pointer or a 64-bit result at every call. Where its calls read the
+  // register pair it returns both, as line-table debug information names
+  // Rust's std routines (`catch_unwind::cleanup` returns a `Box<dyn Any>`'s
+  // data and vtable pointers in RAX:RDX).
+  const uint16_t Register = pointerBytes(Opts.TheArch);
+  TypeRef ReturnType =
+      FS.ReturnType
+          ? FS.ReturnType
+          : NdType::makeInt(PairResult ? 2 * Register : Register, false);
   // So does one whose type C cannot spell: in the register pair the calls
-  // read where it is wider than one register, as Rust's `Box<dyn Any>`
-  // returns its data and vtable pointers in RAX:RDX.
+  // read where it is wider than one register.
   if (!hasCValueLayout(ReturnType)) {
-    const uint16_t Register = pointerBytes(Opts.TheArch);
     const bool Pair = PairResult && ReturnType->Size > Register &&
                       ReturnType->Size <= 2 * Register;
     ReturnType = NdType::makeInt(Pair ? 2 * Register : Register, false);
@@ -6079,7 +6095,9 @@ std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
   else if (Emitted == 0 && !FS.Params.empty())
     Declarator += "void";
   std::string Prefix = "extern ";
-  if (Opts.TheArch == Arch::X64 &&
+  // As the definition declares it: no Microsoft convention on System V.
+  if (Opts.TheArch == Arch::X64 && Opts.Format != BinaryFormat::ELF &&
+      Opts.Format != BinaryFormat::MachO &&
       ((Msvc && Msvc->FastCall) || Member || Indirect ||
        FS.CallConv == DebugCallConv::Thiscall ||
        FS.CallConv == DebugCallConv::Fastcall))
@@ -8328,9 +8346,13 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
       // callback printed alone: its slot of that name would be a local of
       // its own that nothing assigns, where the machine reads the parent's.
       // The platform register holds the platform's state, Windows' TEB in
-      // x18, never a frame.
+      // x18, never a frame. Nor does a value no instruction left: the
+      // exception and selector a landing pad receives (GCC's pad compares
+      // RDX, the selector, with each filter), an exception code or an
+      // unspecified register.
       if (Acc != 0 && CurrentFunc->FrameSize > 0 && Cur->Var.SSAVer == 0 &&
-          Cur->Var.RenameTag < 0 && Cur->Var.Kind != MedVar::Param &&
+          Cur->Var.RenameTag < 0 &&
+          (Cur->Var.Kind == MedVar::Temp || Cur->Var.Kind == MedVar::Reg) &&
           (Cur->Var.Kind != MedVar::Reg ||
            (getTargetRegInfo(Opts.TheArch)
                 .isCallPreserved(Cur->Var.RegOff, Cur->Var.Size, Opts.Format) &&

@@ -86,6 +86,7 @@
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/LLVMSourceTypeHints.h"
+#include "neverd/backend/llvm/LanguageEHMetadata.h"
 #include "neverd/backend/llvm/PEImportShadow.h"
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/backend/llvm/X86/LLVMWin64CallStackInput.h"
@@ -414,6 +415,17 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
               FS && !FS->Name.empty())
             DebugName = FS->Name;
         }
+        // A callee of the image links by the image's symbol at its address,
+        // which the debug information may name otherwise (`thrower` for
+        // `_Z7throweri`, which the pipeline leaves synthesized beside its
+        // `.cold` part): the image's name below is that symbol.
+        if (Fn.isDeclaration() && !DebugName.empty() && Img &&
+            !Img->findImportAt(static_cast<va_t>(Addr)) &&
+            !Img->findImportStubAt(static_cast<va_t>(Addr)))
+          if (const std::string FromImage =
+                  Img->getFunctionNameAt(static_cast<va_t>(Addr));
+              !FromImage.empty() && !isSynthesizedFuncName(FromImage))
+            DebugName.clear();
         if (DebugName.empty() && Img) {
           std::string FromImage =
               Img->getFunctionNameAt(static_cast<va_t>(Addr));
@@ -968,7 +980,14 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     }
   };
   if (OnlyFunction) {
-    writeForwardDecls(Mod);
+    PendingDefinitionDeclarations.clear();
+    std::string Declarations;
+    llvm::raw_string_ostream DeclarationsOS(Declarations);
+    {
+      RestoreOutput Restore{OS, &OS.stream()};
+      OS.retarget(&DeclarationsOS);
+      writeForwardDecls(Mod);
+    }
     std::string Globals;
     llvm::raw_string_ostream GlobalsOS(Globals);
     {
@@ -986,8 +1005,25 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
       writeImportCalleeDecls(Mod);
       WriteFunctions();
     }
+    // A definition declared before its definition was written declares the
+    // prototype that definition printed: one the LLVM types spell can
+    // conflict with it, as `void *` does with a function pointer its debug
+    // information declares.
+    for (const auto &[Fn, Marker, Spelled] : PendingDefinitionDeclarations) {
+      std::string Prototype = Spelled;
+      if (auto It = DefinitionDeclarations.find(Fn);
+          It != DefinitionDeclarations.end()) {
+        llvm::StringRef Written(It->second);
+        // The declaration already carries the convention attribute.
+        Written.consume_front("__attribute__((ms_abi)) ");
+        Prototype = Written.str();
+      }
+      if (const size_t At = Declarations.find(Marker); At != std::string::npos)
+        Declarations.replace(At, Marker.size(), Prototype);
+    }
+    PendingDefinitionDeclarations.clear();
     writeReferencedImageObjects(SelectedFunctions.selected(), Tail, Globals);
-    OS << Globals << Tail;
+    OS << Declarations << Globals << Tail;
     recordSourceNames(Mod);
     return;
   }
@@ -3367,9 +3403,21 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
                Fn.isDeclaration() && Source != SourceImportPrototypes.end())
       OS << sourceImportDeclaration(Source->second, Name);
     else {
-      if (Fn.hasFnAttribute(LLVMSourceBody))
-        OS << "static ";
-      OS << sourceFunctionDeclaration(Fn, Name, Params);
+      const std::string Linkage =
+          Fn.hasFnAttribute(LLVMSourceBody) ? "static " : "";
+      if (OnlyFunction && !Fn.isDeclaration()) {
+        // Its definition decides its prototype, linkage included, as a
+        // whole unit's does, and is written after this declaration.
+        std::string Marker =
+            "\x01neverd.definition." +
+            std::to_string(PendingDefinitionDeclarations.size()) + "\x01";
+        OS << Marker;
+        PendingDefinitionDeclarations.emplace_back(
+            &Fn, std::move(Marker),
+            Linkage + sourceFunctionDeclaration(Fn, Name, Params));
+      } else {
+        OS << Linkage << sourceFunctionDeclaration(Fn, Name, Params);
+      }
     }
     // An import whose identifier is not its symbol links by the symbol, which
     // a comment spells as its language does.
@@ -4055,6 +4103,23 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   // else the verifier rejects fails the unit.
   const bool CanLeaveOut =
       namesLeftOutDefinitions(Opts, Only, false) && !Opts.LLVMSources;
+  // A definition whose landing pads did not lower keeps no handler: its C
+  // would let every exception pass where the original catches or cleans up.
+  // A unit that names what it leaves out leaves it out; another fails.
+  {
+    constexpr const char *Unlowered =
+        "C++ exception flow has no C form: its landing pads did not lower";
+    LeftOutDefinitions LeftOut;
+    for (const auto &Function : Mod)
+      if (!Function.isDeclaration() && Selected.contains(Function) &&
+          Function.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute)) {
+        if (!CanLeaveOut)
+          throw std::runtime_error(Unlowered);
+        LeftOut.emplace_back(&Function, Unlowered);
+      }
+    if (!LeftOut.empty())
+      return emitWithoutDefinitions(*this, Mod, LeftOut, Out, Opts, Dbg, Img);
+  }
   if (llvm::verifyModule(Mod, &llvm::errs())) {
     LeftOutDefinitions LeftOut;
     if (CanLeaveOut)

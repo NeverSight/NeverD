@@ -418,6 +418,22 @@ TEST(ItaniumSourceEH, ADefinitionLeftOutAfterItsPadsLowerNamesNoSupport) {
   EXPECT_TRUE(Unit.Support.empty()) << Unit.Source;
 }
 
+TEST(ItaniumSourceEH, ADefinitionWhosePadsDidNotLowerIsLeftOut) {
+  // The lifter marks a function whose call-site table names landing pads it
+  // could not lower: its body keeps no handler, so its C would let every
+  // exception pass. The unit leaves it out and says why.
+  const Printed Unit = print(R"ir(
+define i32 @f(i32 %a) "neverd.itanium.unlowered" {
+  %r = call i32 @may_throw(i32 %a)
+  ret i32 %r
+}
+)ir");
+  ASSERT_EQ(Unit.Refused.size(), 1u) << Unit.Source;
+  EXPECT_EQ(Unit.Refused.front().Name, "f");
+  EXPECT_EQ(Unit.Refused.front().Reason,
+            "C++ exception flow has no C form: its landing pads did not lower");
+}
+
 TEST(ItaniumSourceEH, EveryInvokeAfterAnEntryInvokeCallsThroughTheRoutine) {
   // The entry block is the first invoke: the allocations made for the
   // later invokes go before an instruction the rewrite keeps.
@@ -508,6 +524,10 @@ int main() {
 }
 )cpp";
 
+/// The links a C++ fixture's translated program tries, each after
+/// translating the image's functions the one before found undefined.
+constexpr unsigned kMaxTranslatedLinkRounds = 8;
+
 /// A scratch directory removed with its files.
 struct Scratch {
   llvm::SmallString<128> Path;
@@ -562,97 +582,331 @@ std::string withoutComments(const std::string &Source) {
       std::regex(R"(//[^\n]*)"), "");
 }
 
-/// Builds \p Fixture at -O0 and -O2, translates each of \p Functions to
-/// LLVM C and to HighC, and runs, for each, the program with those functions
-/// taken from the C (with its comments left out), the rest of \p Fixture (built
-/// with NEVERD_TRANSLATED defined, so that it declares them only) and the
-/// exception support library: what it prints must be what the original
-/// prints, which must be \p Expected.
-void expectTranslatedRunsAsOriginal(const char *Fixture,
-                                    std::vector<std::string> Functions,
-                                    const std::string &Expected) {
+/// The functions of \p Image by symbol: address, and whether no other object
+/// can name them (a local symbol, as a crate's own generic instance is).
+struct ImageFunction {
+  uint64_t Address = 0;
+  bool Local = false;
+};
+std::map<std::string, ImageFunction> imageFunctions(const std::string &Image) {
+  std::map<std::string, ImageFunction> Functions;
+  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
+  if (!Binary) {
+    llvm::consumeError(Binary.takeError());
+    return Functions;
+  }
+  for (const llvm::object::SymbolRef &Symbol : Binary->getBinary()->symbols()) {
+    auto Name = Symbol.getName();
+    auto Address = Symbol.getAddress();
+    auto Type = Symbol.getType();
+    auto Flags = Symbol.getFlags();
+    if (!Name || !Address || !Type || !Flags ||
+        *Type != llvm::object::SymbolRef::ST_Function || Name->empty()) {
+      if (!Name)
+        llvm::consumeError(Name.takeError());
+      if (!Address)
+        llvm::consumeError(Address.takeError());
+      if (!Type)
+        llvm::consumeError(Type.takeError());
+      if (!Flags)
+        llvm::consumeError(Flags.takeError());
+      continue;
+    }
+    Functions[Name->str()] = {*Address,
+                              !(*Flags & llvm::object::SymbolRef::SF_Global)};
+  }
+  return Functions;
+}
+
+/// The bytes of \p Image as its loadable segments lay them out from \p Base,
+/// \p Size of them: what LLVM C reads as the original loaded image storage.
+std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
+                                        uint64_t Size) {
+  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
+  if (!Binary) {
+    llvm::consumeError(Binary.takeError());
+    return std::nullopt;
+  }
+  const auto *ELF =
+      llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary());
+  if (!ELF)
+    return std::nullopt;
+  auto Headers = ELF->getELFFile().program_headers();
+  if (!Headers) {
+    llvm::consumeError(Headers.takeError());
+    return std::nullopt;
+  }
+  std::string Bytes(Size, '\0');
+  const llvm::StringRef File = ELF->getData();
+  for (const auto &Header : *Headers) {
+    if (Header.p_type != llvm::ELF::PT_LOAD || Header.p_vaddr < Base)
+      continue;
+    for (uint64_t I = 0; I < Header.p_filesz; ++I)
+      if (Header.p_vaddr - Base + I < Size && Header.p_offset + I < File.size())
+        Bytes[Header.p_vaddr - Base + I] = File[Header.p_offset + I];
+  }
+  return Bytes;
+}
+
+/// The translated part of a program: the C of some of an image's functions,
+/// each compiled with its comments left out as C11, with the local functions
+/// their C calls, which no other object can name (`__clang_call_terminate`, a
+/// crate's instance of generic drop glue), and the original loaded image
+/// storage LLVM C reads.
+class Translation {
+public:
+  Translation(std::string Clang, std::string Original, bool LLVMC,
+              const char *Level, const Scratch &Dir, std::string Support)
+      : Clang(std::move(Clang)), Original(std::move(Original)), LLVMC(LLVMC),
+        Level(Level), Dir(Dir), Support(std::move(Support)),
+        Symbols(imageFunctions(this->Original)) {}
+
+  /// Translates each of \p Functions, by name. When \p Bridged, the C of
+  /// each calls through the support routine and names the support files,
+  /// which the CLI writes into the support directory.
+  void add(const std::vector<std::string> &Functions, bool Bridged) {
+    for (const std::string &Function : Functions) {
+      ASSERT_TRUE(Symbols.count(Function)) << Function;
+      Chosen.insert(Function);
+      translate(Function, /*Asked=*/true, Bridged);
+      if (testing::Test::HasFatalFailure())
+        return;
+    }
+  }
+
+  /// Translates each function of the image that \p LinkOutput, a link's
+  /// diagnostics with its symbols left mangled, reports undefined: an inline
+  /// function only the translated code called, which the rest of the
+  /// program no longer emits. Whether it found one.
+  bool addUndefined(const std::string &LinkOutput) {
+    static const std::regex Undefined("undefined reference to `([^']+)'");
+    bool Found = false;
+    for (std::sregex_iterator
+             It(LinkOutput.begin(), LinkOutput.end(), Undefined),
+         End;
+         It != End; ++It) {
+      const std::string Symbol = (*It)[1];
+      if (!Symbols.count(Symbol) || !Chosen.insert(Symbol).second)
+        continue;
+      translate(Symbol, /*Asked=*/false, false);
+      if (testing::Test::HasFatalFailure())
+        return false;
+      Found = true;
+    }
+    return Found;
+  }
+
+  /// The objects the link needs: those of the C, and those of the image
+  /// storage it reads, from the original's segments.
+  std::vector<std::string> objects() {
+    std::vector<std::string> Result = Objects;
+    std::string Output;
+    for (const auto &[Name, Extent] : Images) {
+      auto Bytes = imageStorage(Original, Extent.first, Extent.second);
+      EXPECT_TRUE(Bytes.has_value()) << Name;
+      if (!Bytes)
+        continue;
+      const std::string Raw = Dir.file(Name + ".bin");
+      EXPECT_TRUE(writeFile(Raw, *Bytes));
+      const std::string Assembly = Dir.file(Name + "_image.S");
+      EXPECT_TRUE(writeFile(Assembly, ".section .rodata\n.globl " + Name +
+                                          "\n.p2align 4\n" + Name +
+                                          ":\n.incbin \"" + Raw + "\"\n"));
+      const std::string Object = Dir.file(Name + "_image.o");
+      EXPECT_EQ(run(Clang, {"-c", Assembly, "-o", Object}, Dir, Output), 0)
+          << Output;
+      Result.push_back(Object);
+    }
+    return Result;
+  }
+
+private:
+  void translate(const std::string &Function, bool Asked, bool Bridged) {
+    SCOPED_TRACE(Function);
+    const std::string Stem = "f" + std::to_string(Count++);
+    const std::string C = Dir.file(Stem + ".c");
+    // A function of the image's own is named by its address: two of them
+    // can have one name.
+    std::vector<std::string> Decompile{
+        "decompile", "--func",
+        Asked ? Function : "0x" + llvm::utohexstr(Symbols.at(Function).Address),
+        "--support-dir", Support};
+    if (LLVMC)
+      Decompile.push_back("--llvm");
+    Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
+    std::string Output;
+    ASSERT_EQ(run(NEVERD_BINARY, Decompile, Dir, Output), 0) << Output;
+    auto Text = llvm::MemoryBuffer::getFile(C);
+    ASSERT_TRUE(static_cast<bool>(Text));
+    const std::string Translated = (*Text)->getBuffer().str();
+    if (Asked && Bridged) {
+      EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
+          << Translated;
+      EXPECT_TRUE(llvm::StringRef(Translated)
+                      .contains("/* neverd.support: neverd_eh.h "
+                                "neverd_eh_itanium.cpp neverd_eh_x86_64.S "))
+          << Translated;
+    }
+    static const std::regex Label(R"re(__asm__\("([^"]+)"\))re");
+    static const std::regex Storage(
+        R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
+    std::vector<std::string> Locals;
+    for (std::sregex_iterator It(Translated.begin(), Translated.end(), Label),
+         End;
+         It != End; ++It) {
+      const std::string Symbol = (*It)[1];
+      auto Found = Symbols.find(Symbol);
+      if (Found != Symbols.end() && Found->second.Local &&
+          Chosen.insert(Symbol).second)
+        Locals.push_back(Symbol);
+    }
+    for (std::sregex_iterator It(Translated.begin(), Translated.end(), Storage),
+         End;
+         It != End; ++It)
+      Images[(*It)[2]] = {std::stoull((*It)[1].str(), nullptr, 16),
+                          std::stoull((*It)[3].str())};
+    const std::string Stripped = Dir.file(Stem + "_code.c");
+    ASSERT_TRUE(writeFile(Stripped, withoutComments(Translated)));
+    const std::string Object = Dir.file(Stem + ".o");
+    ASSERT_EQ(run(Clang,
+                  {"-std=c11", Level, "-funwind-tables", "-fno-strict-aliasing",
+                   "-c", Stripped, "-o", Object},
+                  Dir, Output),
+              0)
+        << Output << Translated;
+    Objects.push_back(Object);
+    for (const std::string &Local : Locals) {
+      translate(Local, /*Asked=*/false, false);
+      if (testing::Test::HasFatalFailure())
+        return;
+    }
+  }
+
+  const std::string Clang, Original;
+  const bool LLVMC;
+  const char *Level;
+  const Scratch &Dir;
+  const std::string Support;
+  const std::map<std::string, ImageFunction> Symbols;
+  std::set<std::string> Chosen;
+  std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
+  std::vector<std::string> Objects;
+  unsigned Count = 0;
+};
+
+/// The C++ compiler a fixture is built with: the host Clang, or the host's
+/// GNU C++ compiler, whose tables and code are not Clang's (a noexcept
+/// function's call-site table is empty, and a throw's path is a `.cold` part).
+enum class CxxCompiler { Clang, Gnu };
+
+/// A C++ program part of which is translated: \p Source, built with
+/// NEVERD_TRANSLATED defined, declares \p Functions only.
+struct CxxFixture {
+  const char *Source = nullptr;
+  std::vector<std::string> Functions;
+  /// What the original prints in the first of \p Runs, exiting 0.
+  std::string Expected;
+  /// The argument lists the program runs with.
+  std::vector<std::vector<std::string>> Runs = {{}};
+  CxxCompiler Compiler = CxxCompiler::Clang;
+  /// More options for each build of the fixture, as `-pthread`.
+  std::vector<std::string> Flags;
+  /// Whether each of \p Functions calls through the support routine.
+  bool Bridged = true;
+};
+
+/// Builds \p F's fixture at -O0 and -O2, translates its functions to LLVM C
+/// and to HighC with their closure (Translation), and runs, for each
+/// argument list, the program built from that C, the support library the
+/// CLI writes and the rest of the fixture: it must print what the original
+/// prints and end as it ends.
+void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
 #ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
   GTEST_SKIP() << "runs the translated C on x86-64 Linux with libstdc++";
 #else
   const std::string Clang = NEVERD_TEST_CLANG;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
     GTEST_SKIP() << "no host clang";
+  std::string Compiler = Clang;
+  std::vector<std::string> Driver{"--driver-mode=g++"};
+  if (F.Compiler == CxxCompiler::Gnu) {
+    auto Gxx = llvm::sys::findProgramByName("g++");
+    if (!Gxx)
+      GTEST_SKIP() << "no host g++";
+    Compiler = *Gxx;
+    Driver.clear();
+  }
   Scratch Dir;
   ASSERT_FALSE(Dir.Path.empty());
   // The support library is the copy the CLI writes beside the C.
   const std::string Support = Dir.file("support");
   const std::string Source = Dir.file("fixture.cpp");
-  ASSERT_TRUE(writeFile(Source, Fixture));
+  ASSERT_TRUE(writeFile(Source, F.Source));
   for (const char *Level : {"-O0", "-O2"})
     for (const bool LLVMC : {true, false}) {
       SCOPED_TRACE(Level);
       SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
       std::string Output;
       const std::string Original = Dir.file("original");
-      ASSERT_EQ(run(Clang,
-                    {"--driver-mode=g++", "-std=c++17", Level, "-g", Source,
-                     "-o", Original},
-                    Dir, Output),
-                0)
-          << Output;
-      std::string Printed;
-      ASSERT_EQ(run(Original, {}, Dir, Printed), 0) << Printed;
-      ASSERT_EQ(Printed, Expected);
-
-      std::vector<std::string> Link{"--driver-mode=g++",
-                                    "-std=c++17",
-                                    Level,
-                                    "-DNEVERD_TRANSLATED",
-                                    "-I",
-                                    Support,
-                                    Source};
-      for (const std::string &Function : Functions) {
-        SCOPED_TRACE(Function);
-        const std::string C = Dir.file(Function + ".c");
-        std::vector<std::string> Decompile{"decompile", "--func", Function,
-                                           "--support-dir", Support};
-        if (LLVMC)
-          Decompile.push_back("--llvm");
-        Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
-        ASSERT_EQ(run(NEVERD_BINARY, Decompile, Dir, Output), 0) << Output;
-        auto Text = llvm::MemoryBuffer::getFile(C);
-        ASSERT_TRUE(static_cast<bool>(Text));
-        const std::string Translated = (*Text)->getBuffer().str();
-        EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
-            << Translated;
-        EXPECT_TRUE(
-            llvm::StringRef(Translated)
-                .contains(
-                    "/* neverd.support: neverd_eh.h neverd_eh_itanium.cpp "
-                    "neverd_eh_x86_64.S "))
-            << Translated;
-        const std::string Stripped = Dir.file(Function + "_code.c");
-        ASSERT_TRUE(writeFile(Stripped, withoutComments(Translated)));
-        const std::string Object = Dir.file(Function + ".o");
-        ASSERT_EQ(run(Clang,
-                      {"-std=c11", Level, "-funwind-tables",
-                       "-fno-strict-aliasing", "-c", Stripped, "-o", Object},
-                      Dir, Output),
-                  0)
-            << Output << Translated;
-        Link.push_back(Object);
+      std::vector<std::string> Build = Driver;
+      Build.insert(Build.end(), {"-std=c++17", Level, "-g"});
+      Build.insert(Build.end(), F.Flags.begin(), F.Flags.end());
+      Build.insert(Build.end(), {Source, "-o", Original});
+      ASSERT_EQ(run(Compiler, Build, Dir, Output), 0) << Output;
+      // What the original prints and how it ends, run by run.
+      std::vector<std::pair<int, std::string>> Want;
+      for (const auto &Args : F.Runs) {
+        std::string Printed;
+        const int Status = run(Original, Args, Dir, Printed);
+        Want.emplace_back(Status, Printed);
       }
+      ASSERT_EQ(Want.front().first, 0) << Want.front().second;
+      ASSERT_EQ(Want.front().second, F.Expected);
+
+      Translation Translated(Clang, Original, LLVMC, Level, Dir, Support);
+      Translated.add(F.Functions, F.Bridged);
+      if (testing::Test::HasFatalFailure())
+        return;
+      // An inline function only the translated functions called is one the
+      // rest of the fixture no longer emits: it is translated too.
       const std::string Program = Dir.file("translated");
-      for (const char *File : {"/neverd_eh_itanium.cpp", "/neverd_eh_x86_64.S"})
-        Link.push_back(Support + File);
-      Link.insert(Link.end(), {"-o", Program});
-      ASSERT_EQ(run(Clang, Link, Dir, Output), 0) << Output;
-      std::string Actual;
-      EXPECT_EQ(run(Program, {}, Dir, Actual), 0) << Actual;
-      EXPECT_EQ(Actual, Expected);
+      int Linked = -1;
+      for (unsigned Round = 0; Round < kMaxTranslatedLinkRounds && Linked != 0;
+           ++Round) {
+        std::vector<std::string> Link = Driver;
+        Link.insert(Link.end(), {"-std=c++17", Level, "-DNEVERD_TRANSLATED",
+                                 "-Wl,--no-demangle"});
+        Link.insert(Link.end(), F.Flags.begin(), F.Flags.end());
+        Link.insert(Link.end(), {"-I", Support, Source});
+        for (const std::string &Object : Translated.objects())
+          Link.push_back(Object);
+        for (const char *File :
+             {"/neverd_eh_itanium.cpp", "/neverd_eh_x86_64.S"})
+          Link.push_back(Support + File);
+        Link.insert(Link.end(), {"-o", Program});
+        Linked = run(Compiler, Link, Dir, Output);
+        if (Linked != 0 && !Translated.addUndefined(Output))
+          break;
+        if (testing::Test::HasFatalFailure())
+          return;
+      }
+      ASSERT_EQ(Linked, 0) << Output;
+      for (size_t I = 0; I < F.Runs.size(); ++I) {
+        SCOPED_TRACE("run " + std::to_string(I));
+        std::string Actual;
+        EXPECT_EQ(run(Program, F.Runs[I], Dir, Actual), Want[I].first)
+            << Actual;
+        EXPECT_EQ(Actual, Want[I].second);
+      }
     }
 #endif
 }
 
 TEST(ItaniumSourceEH, TheScalarFixtureRunsAsTheOriginalDoes) {
   expectTranslatedRunsAsOriginal(
-      ScalarFixture, {"exception_demo"},
-      "cleanup\nnormal = 0\ncleanup\ncaught 42\nexception = 42\n");
+      {ScalarFixture,
+       {"exception_demo"},
+       "cleanup\nnormal = 0\ncleanup\ncaught 42\nexception = 42\n"});
 }
 
 /// The required native boundaries: an original C++ helper throws an int
@@ -716,10 +970,410 @@ int main() {
 
 TEST(ItaniumSourceEH, NativeAndTranslatedFramesShareTheUnwind) {
   expectTranslatedRunsAsOriginal(
-      BoundaryFixture,
-      {"translated_inner", "translated_outer", "translated_throw"},
-      "~probe 1 uncaught=1\n~probe 2 uncaught=1\ncaught 5 uncaught=0\n"
-      "outer = 6\n~probe 3 uncaught=1\nnative caught 42 uncaught=0\n");
+      {BoundaryFixture,
+       {"translated_inner", "translated_outer", "translated_throw"},
+       "~probe 1 uncaught=1\n~probe 2 uncaught=1\ncaught 5 uncaught=0\n"
+       "outer = 6\n~probe 3 uncaught=1\nnative caught 42 uncaught=0\n"});
+}
+
+/// Catches by type: a reference to a base the thrown class derives from, a
+/// value, a pointer and any exception, in order, and a copy of the base
+/// sliced from what was thrown, with each copy and destruction; an exception
+/// none of a frame's clauses takes passes on to the caller.
+constexpr const char *CatchFixture = R"cpp(
+#include <cstdio>
+
+struct Base {
+    int v;
+    explicit Base(int v) : v(v) {}
+    Base(const Base &o) : v(o.v) { std::printf("copy Base %d\n", v); }
+    virtual ~Base() { std::printf("~Base %d\n", v); }
+};
+struct Derived : Base {
+    explicit Derived(int v) : Base(v) {}
+    Derived(const Derived &o) : Base(o) { std::puts("copy Derived"); }
+    ~Derived() override { std::printf("~Derived %d\n", v); }
+};
+struct Other {};
+
+extern "C" __attribute__((noinline)) void raise_kind(int kind) {
+    switch (kind) {
+    case 0:
+        throw Derived(1);
+    case 1:
+        throw 7;
+    case 2:
+        throw Other();
+    case 3:
+        throw "text";
+    case 4:
+        throw 2.5;
+    }
+}
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) int classify(int kind) {
+    try {
+        raise_kind(kind);
+        return -1;
+    } catch (const Base &b) {
+        std::printf("base %d\n", b.v);
+        return 10 + b.v;
+    } catch (int v) {
+        std::printf("int %d\n", v);
+        return 20 + v;
+    } catch (const char *s) {
+        std::printf("text %s\n", s);
+        return 30;
+    } catch (...) {
+        std::puts("other");
+        return 40;
+    }
+}
+
+extern "C" __attribute__((noinline)) int by_value(int kind) {
+    try {
+        raise_kind(kind);
+        return -1;
+    } catch (Base b) {
+        std::printf("copy caught %d\n", b.v);
+        return b.v;
+    }
+}
+#else
+extern "C" int classify(int kind);
+extern "C" int by_value(int kind);
+#endif
+
+int main() {
+    for (int kind = 0; kind <= 5; ++kind)
+        std::printf("classify(%d) = %d\n", kind, classify(kind));
+    std::printf("by_value = %d\n", by_value(0));
+    try {
+        by_value(1);
+    } catch (int v) {
+        std::printf("main caught %d\n", v);
+    }
+}
+)cpp";
+
+TEST(ItaniumSourceEH, CatchesMatchAsTheOriginalDoes) {
+  CxxFixture F;
+  F.Source = CatchFixture;
+  F.Functions = {"classify", "by_value"};
+  F.Expected = "base 1\n"
+               "~Derived 1\n"
+               "~Base 1\n"
+               "classify(0) = 11\n"
+               "int 7\n"
+               "classify(1) = 27\n"
+               "other\n"
+               "classify(2) = 40\n"
+               "text text\n"
+               "classify(3) = 30\n"
+               "other\n"
+               "classify(4) = 40\n"
+               "classify(5) = -1\n"
+               "copy Base 1\n"
+               "copy caught 1\n"
+               "~Base 1\n"
+               "~Derived 1\n"
+               "~Base 1\n"
+               "by_value = 1\n"
+               "main caught 7\n";
+  F.Compiler = CxxCompiler::Clang;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+TEST(ItaniumSourceEH, CatchesMatchAsTheOriginalDoesWithGCC) {
+  CxxFixture F;
+  F.Source = CatchFixture;
+  F.Functions = {"classify", "by_value"};
+  F.Expected = "base 1\n"
+               "~Derived 1\n"
+               "~Base 1\n"
+               "classify(0) = 11\n"
+               "int 7\n"
+               "classify(1) = 27\n"
+               "other\n"
+               "classify(2) = 40\n"
+               "text text\n"
+               "classify(3) = 30\n"
+               "other\n"
+               "classify(4) = 40\n"
+               "classify(5) = -1\n"
+               "copy Base 1\n"
+               "copy caught 1\n"
+               "~Base 1\n"
+               "~Derived 1\n"
+               "~Base 1\n"
+               "by_value = 1\n"
+               "main caught 7\n";
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+/// Nested scopes in a loop with `continue` and `break`, and a constructor that
+/// throws after its first member is built: each object built is destroyed
+/// once, in order, on every way out.
+constexpr const char *ScopeFixture = R"cpp(
+#include <cstdio>
+
+struct Noisy {
+    int id;
+    explicit Noisy(int id) : id(id) {
+        if (id == 13)
+            throw id;
+        std::printf("+%d\n", id);
+    }
+    ~Noisy() { std::printf("-%d\n", id); }
+};
+struct Pair {
+    Noisy a, b;
+    explicit Pair(int x) : a(x), b(x + 10) {}
+};
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) int loops(int n) {
+    int total = 0;
+    for (int i = 0; i < n; ++i) {
+        Noisy outer(i);
+        try {
+            Noisy inner(100 + i);
+            if (i == 1)
+                continue;
+            if (i == 3) {
+                Pair p(3);
+                total += 1000;
+            }
+            if (i == 4)
+                break;
+            total += i;
+        } catch (int e) {
+            std::printf("caught %d at %d\n", e, i);
+            total += e;
+        }
+    }
+    return total;
+}
+#else
+extern "C" int loops(int n);
+#endif
+
+int main() { std::printf("loops = %d\n", loops(6)); }
+)cpp";
+
+TEST(ItaniumSourceEH, ScopesAndPartialConstructionCleanUpInOrder) {
+  CxxFixture F;
+  F.Source = ScopeFixture;
+  F.Functions = {"loops"};
+  F.Expected = "+0\n"
+               "+100\n"
+               "-100\n"
+               "-0\n"
+               "+1\n"
+               "+101\n"
+               "-101\n"
+               "-1\n"
+               "+2\n"
+               "+102\n"
+               "-102\n"
+               "-2\n"
+               "+3\n"
+               "+103\n"
+               "+3\n"
+               "-3\n"
+               "-103\n"
+               "caught 13 at 3\n"
+               "-3\n"
+               "+4\n"
+               "+104\n"
+               "-104\n"
+               "-4\n"
+               "loops = 15\n";
+  F.Compiler = CxxCompiler::Clang;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+/// A destructor that throws and catches its own exception while an exception
+/// unwinds through its frame: the unwind goes on, and
+/// std::uncaught_exceptions() counts the exception in flight.
+constexpr const char *CarefulFixture = R"cpp(
+#include <cstdio>
+#include <exception>
+
+struct Careful {
+    ~Careful();
+};
+Careful::~Careful() {
+    try {
+        throw 5;
+    } catch (int v) {
+        std::printf("dtor caught %d uncaught=%d\n", v,
+                    std::uncaught_exceptions());
+    }
+}
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) int careful(int x) {
+    try {
+        Careful c;
+        if (x)
+            throw x;
+        return 0;
+    } catch (int v) {
+        std::printf("caught %d uncaught=%d\n", v, std::uncaught_exceptions());
+        return v;
+    }
+}
+#else
+extern "C" int careful(int x);
+#endif
+
+int main() {
+    std::printf("careful(0) = %d\n", careful(0));
+    std::printf("careful(9) = %d\n", careful(9));
+}
+)cpp";
+
+TEST(ItaniumSourceEH, ADestructorCatchesItsOwnExceptionDuringUnwind) {
+  CxxFixture F;
+  F.Source = CarefulFixture;
+  F.Functions = {"careful"};
+  F.Expected = "dtor caught 5 uncaught=0\n"
+               "careful(0) = 0\n"
+               "dtor caught 5 uncaught=1\n"
+               "caught 9 uncaught=0\n"
+               "careful(9) = 9\n";
+  F.Compiler = CxxCompiler::Clang;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+/// Two threads that unwind through the translated frame at once, each waiting
+/// in its cleanup for the other: each catches its own exception.
+constexpr const char *ThreadFixture = R"cpp(
+#include <atomic>
+#include <cstdio>
+#include <thread>
+
+std::atomic<int> inside{0};
+
+struct Barrier {
+    ~Barrier();
+};
+// Both threads unwind at once: each waits in its cleanup for the other.
+__attribute__((noinline)) Barrier::~Barrier() {
+    inside.fetch_add(1);
+    while (inside.load() < 2) {
+    }
+}
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) int worker(int id) {
+    try {
+        Barrier b;
+        throw id;
+    } catch (int v) {
+        return v * 10;
+    }
+}
+#else
+extern "C" int worker(int id);
+#endif
+
+int main() {
+    int results[2] = {};
+    std::thread first([&] { results[0] = worker(1); });
+    std::thread second([&] { results[1] = worker(2); });
+    first.join();
+    second.join();
+    std::printf("%d %d\n", results[0], results[1]);
+}
+)cpp";
+
+TEST(ItaniumSourceEH, TwoThreadsUnwindAtOnceEachWithItsOwnException) {
+  CxxFixture F;
+  F.Source = ThreadFixture;
+  F.Functions = {"worker"};
+  F.Expected = "10 20\n";
+  F.Compiler = CxxCompiler::Clang;
+  F.Flags = {"-pthread"};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+/// A translated function that recurses and calls an original callback through
+/// a pointer, whose throw a translated frame further up catches.
+constexpr const char *RecursionFixture = R"cpp(
+#include <cstdio>
+
+struct Frame {
+    int depth;
+    ~Frame();
+};
+Frame::~Frame() { std::printf("~frame %d\n", depth); }
+
+extern "C" __attribute__((noinline)) int callback(int depth) {
+    if (depth == 0)
+        throw 100;
+    return depth;
+}
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) int descend(int depth, int (*cb)(int)) {
+    Frame f{depth};
+    if (depth == 0)
+        return cb(depth);
+    if (depth == 2) {
+        try {
+            return descend(depth - 1, cb);
+        } catch (int v) {
+            std::printf("caught %d at %d\n", v, depth);
+            return v + depth;
+        }
+    }
+    return descend(depth - 1, cb);
+}
+#else
+extern "C" int descend(int depth, int (*cb)(int));
+#endif
+
+int main() { std::printf("descend = %d\n", descend(4, callback)); }
+)cpp";
+
+TEST(ItaniumSourceEH, RecursionAndACallbackPassTheUnwind) {
+  CxxFixture F;
+  F.Source = RecursionFixture;
+  F.Functions = {"descend"};
+  F.Expected = "~frame 0\n"
+               "~frame 1\n"
+               "caught 100 at 2\n"
+               "~frame 2\n"
+               "~frame 3\n"
+               "~frame 4\n"
+               "descend = 102\n";
+  F.Compiler = CxxCompiler::Clang;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+TEST(ItaniumSourceEH, RecursionAndACallbackPassTheUnwindWithGCC) {
+  CxxFixture F;
+  F.Source = RecursionFixture;
+  F.Functions = {"descend"};
+  F.Expected = "~frame 0\n"
+               "~frame 1\n"
+               "caught 100 at 2\n"
+               "~frame 2\n"
+               "~frame 3\n"
+               "~frame 4\n"
+               "descend = 102\n";
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
 }
 
 /// C compiled with -fexceptions: a frame whose cleanup __gcc_personality_v0
@@ -933,72 +1587,6 @@ fn main() {
 }
 )rust";
 
-/// The functions of \p Image by symbol: address, and whether no other object
-/// can name them (a local symbol, as a crate's own generic instance is).
-struct ImageFunction {
-  uint64_t Address = 0;
-  bool Local = false;
-};
-std::map<std::string, ImageFunction> imageFunctions(const std::string &Image) {
-  std::map<std::string, ImageFunction> Functions;
-  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
-  if (!Binary) {
-    llvm::consumeError(Binary.takeError());
-    return Functions;
-  }
-  for (const llvm::object::SymbolRef &Symbol : Binary->getBinary()->symbols()) {
-    auto Name = Symbol.getName();
-    auto Address = Symbol.getAddress();
-    auto Type = Symbol.getType();
-    auto Flags = Symbol.getFlags();
-    if (!Name || !Address || !Type || !Flags ||
-        *Type != llvm::object::SymbolRef::ST_Function || Name->empty()) {
-      if (!Name)
-        llvm::consumeError(Name.takeError());
-      if (!Address)
-        llvm::consumeError(Address.takeError());
-      if (!Type)
-        llvm::consumeError(Type.takeError());
-      if (!Flags)
-        llvm::consumeError(Flags.takeError());
-      continue;
-    }
-    Functions[Name->str()] = {*Address,
-                              !(*Flags & llvm::object::SymbolRef::SF_Global)};
-  }
-  return Functions;
-}
-
-/// The bytes of \p Image as its loadable segments lay them out from \p Base,
-/// \p Size of them: what LLVM C reads as the original loaded image storage.
-std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
-                                        uint64_t Size) {
-  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
-  if (!Binary) {
-    llvm::consumeError(Binary.takeError());
-    return std::nullopt;
-  }
-  const auto *ELF =
-      llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary());
-  if (!ELF)
-    return std::nullopt;
-  auto Headers = ELF->getELFFile().program_headers();
-  if (!Headers) {
-    llvm::consumeError(Headers.takeError());
-    return std::nullopt;
-  }
-  std::string Bytes(Size, '\0');
-  const llvm::StringRef File = ELF->getData();
-  for (const auto &Header : *Headers) {
-    if (Header.p_type != llvm::ELF::PT_LOAD || Header.p_vaddr < Base)
-      continue;
-    for (uint64_t I = 0; I < Header.p_filesz; ++I)
-      if (Header.p_vaddr - Base + I < Size && Header.p_offset + I < File.size())
-        Bytes[Header.p_vaddr - Base + I] = File[Header.p_offset + I];
-  }
-  return Bytes;
-}
-
 /// Builds the Rust \p Fixture with the host rustc at opt-level 2, translates
 /// each of \p Functions, with each function of the image's own their C calls
 /// that no other object can name (a crate's instance of generic drop glue),
@@ -1048,91 +1636,17 @@ void expectTranslatedRustRunsAsOriginal(
   }
   ASSERT_EQ(Want.front().first, 0) << Want.front().second;
   ASSERT_EQ(Want.front().second, Expected);
-  const auto Symbols = imageFunctions(Original);
-  for (const std::string &Function : Functions)
-    ASSERT_TRUE(Symbols.count(Function)) << Function;
-  const std::regex Label(R"re(__asm__\("([^"]+)"\))re");
-  const std::regex Storage(
-      R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
   for (const bool LLVMC : Routes) {
     SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
+    Translation Translated(Clang, Original, LLVMC, "-O2", Dir, Support);
+    Translated.add(Functions, true);
+    if (testing::Test::HasFatalFailure())
+      return;
     std::vector<std::string> Link{
         "-C", "opt-level=2",         "--cfg", "translated", Source,
         "-o", Dir.file("translated")};
-    std::vector<std::string> Work = Functions;
-    std::set<std::string> Chosen(Work.begin(), Work.end());
-    std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
-    for (size_t Next = 0; Next < Work.size(); ++Next) {
-      const std::string Function = Work[Next];
-      SCOPED_TRACE(Function);
-      const bool Asked = Next < Functions.size();
-      const std::string Stem = "f" + std::to_string(Next);
-      const std::string C = Dir.file(Stem + ".c");
-      std::vector<std::string> Decompile{
-          "decompile", "--func",
-          Asked ? Function
-                : "0x" + llvm::utohexstr(Symbols.at(Function).Address),
-          "--support-dir", Support};
-      if (LLVMC)
-        Decompile.push_back("--llvm");
-      Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
-      ASSERT_EQ(run(NEVERD_BINARY, Decompile, Dir, Output), 0) << Output;
-      auto Text = llvm::MemoryBuffer::getFile(C);
-      ASSERT_TRUE(static_cast<bool>(Text));
-      const std::string Translated = (*Text)->getBuffer().str();
-      if (Asked) {
-        EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
-            << Translated;
-        EXPECT_TRUE(
-            llvm::StringRef(Translated)
-                .contains(
-                    "/* neverd.support: neverd_eh.h neverd_eh_itanium.cpp "
-                    "neverd_eh_x86_64.S "))
-            << Translated;
-      }
-      for (std::sregex_iterator It(Translated.begin(), Translated.end(), Label),
-           End;
-           It != End; ++It) {
-        const std::string Symbol = (*It)[1];
-        auto Found = Symbols.find(Symbol);
-        if (Found != Symbols.end() && Found->second.Local &&
-            Chosen.insert(Symbol).second)
-          Work.push_back(Symbol);
-      }
-      for (std::sregex_iterator
-               It(Translated.begin(), Translated.end(), Storage),
-           End;
-           It != End; ++It)
-        Images[(*It)[2]] = {std::stoull((*It)[1].str(), nullptr, 16),
-                            std::stoull((*It)[3].str())};
-      const std::string Stripped = Dir.file(Stem + "_code.c");
-      ASSERT_TRUE(writeFile(Stripped, withoutComments(Translated)));
-      const std::string Object = Dir.file(Stem + ".o");
-      ASSERT_EQ(run(Clang,
-                    {"-std=c11", "-O2", "-funwind-tables",
-                     "-fno-strict-aliasing", "-c", Stripped, "-o", Object},
-                    Dir, Output),
-                0)
-          << Output << Translated;
+    for (const std::string &Object : Translated.objects())
       Link.insert(Link.end(), {"-C", "link-arg=" + Object});
-    }
-    // The image storage the C reads, from the original's segments.
-    for (const auto &[Name, Extent] : Images) {
-      auto Bytes = imageStorage(Original, Extent.first, Extent.second);
-      ASSERT_TRUE(Bytes.has_value());
-      const std::string Raw = Dir.file(Name + ".bin");
-      ASSERT_TRUE(writeFile(Raw, *Bytes));
-      const std::string Assembly = Dir.file(Name + "_image.S");
-      ASSERT_TRUE(writeFile(Assembly, ".section .rodata\n.globl " + Name +
-                                          "\n.p2align 4\n" + Name +
-                                          ":\n.incbin \"" + Raw + "\"\n"));
-      ASSERT_EQ(run(Clang, {"-c", Assembly, "-o", Dir.file(Name + "_image.o")},
-                    Dir, Output),
-                0)
-          << Output;
-      Link.insert(Link.end(),
-                  {"-C", "link-arg=" + Dir.file(Name + "_image.o")});
-    }
     // The support library the CLI wrote, built as Rust links it: by the C++
     // driver.
     for (const char *File : {"neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"}) {

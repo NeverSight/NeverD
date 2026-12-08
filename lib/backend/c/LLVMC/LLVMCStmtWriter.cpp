@@ -2688,6 +2688,19 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               }
             }
           }
+        } else if (Member->Type && Member->Type->Size == Size) {
+          // C converts between a field the debug information declares and
+          // the other kind of word the lifted store carries only explicitly:
+          // an integer into a pointer field, as `g.name` of a guard takes a
+          // string's address the code computed, and a pointer into an
+          // integer.
+          if (Member->Type->Kind == NdTypeKind::Ptr &&
+              Stored->getType()->isIntegerTy())
+            StoredText = "(" + typeToC(Member->Type) + ")(uintptr_t)(" +
+                         StoredText + ")";
+          else if (Member->Type->Kind == NdTypeKind::Int &&
+                   Stored->getType()->isPointerTy())
+            StoredText = "(uintptr_t)(" + StoredText + ")";
         }
         emitIndent(Indent);
         if (std::string Up = inplaceIntegerUpdate(*SI, Member->Text, Stored);

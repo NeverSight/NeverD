@@ -264,6 +264,15 @@ ValuesLeftByCalls::ValuesLeftByCalls(const MedFunc &Func,
     return !Op.Dead && Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
            transports(Op.Output) && Op.Output != Op.Inputs[0];
   };
+  // A register SSA defines at the entry of a landing pad, which the unwinder
+  // leaves unspecified (MedSSA: the 0 that stands for any value), holds what
+  // no instruction set, as a call's clobber does: it supplies no argument.
+  auto padEntry = [](const MedBlock &Block, const MedOp &Op) {
+    return !Op.Dead && !Block.ExceptionalPreds.empty() && Op.OriginSeq < 0 &&
+           Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+           Op.Addr == Block.StartAddr && Op.Inputs[0].isConst() &&
+           Op.Output.Kind == MedVar::Reg && Op.Output.Size;
+  };
   size_t Expected = Func.CallClobbers.size();
   for (const MedBlock &Block : Func.Blocks) {
     Expected += Block.Phis.size();
@@ -297,6 +306,10 @@ ValuesLeftByCalls::ValuesLeftByCalls(const MedFunc &Func,
         !ResultFields.count({static_cast<int>(Clobber.Value.Kind),
                              Clobber.Value.Id, Clobber.Value.SSAVer}))
       add(Clobber.Value, {OriginKind::Register, Clobber.Value.RegOff}, true);
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (padEntry(Block, Op))
+        add(Op.Output, {OriginKind::Register, Op.Output.RegOff}, true);
 
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis)
@@ -309,7 +322,7 @@ ValuesLeftByCalls::ValuesLeftByCalls(const MedFunc &Func,
         closeInputs();
       }
     for (const MedOp &Op : Block.Ops)
-      if (copies(Op)) {
+      if (copies(Op) && !padEntry(Block, Op)) {
         add(Op.Output, {});
         Inputs.push_back(Op.Inputs[0]);
         closeInputs();

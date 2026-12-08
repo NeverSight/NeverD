@@ -124,9 +124,10 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
       return false;
   }
 
+  // A row may guard, and land in, the function's cold part as well as its
+  // primary range (ColdFragments.cpp): each lies in one part of its code.
   for (const ItaniumCallSite &Site : Itanium.CallSites)
-    if (!Site.GuardedRange.isValid() ||
-        !EH.CodeRange.contains(Site.GuardedRange))
+    if (!Site.GuardedRange.isValid() || !EH.ownsCode(Site.GuardedRange))
       return false;
 
   // Address-form LSDA call-site rows partition code.  Overlapping rows do not
@@ -260,7 +261,7 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
         return false;
       continue;
     }
-    if (!EH.CodeRange.contains(Site.LandingPadVA))
+    if (!EH.ownsCode(Site.LandingPadVA))
       return false;
     PadSemantics Semantics;
     if (!PlanSemantics(Site, Semantics))

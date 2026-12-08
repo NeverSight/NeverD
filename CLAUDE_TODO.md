@@ -945,6 +945,27 @@ on x86-64 Linux (`NeverDItaniumSourceEHTests`). Open, in order:
 - **SEH local-unwind anchors.** `anchorDispatcherEntries` places a local
   unwind's anchor before the first statement of its block without the check
   landing pads now have, that folding moved no later code ahead of it.
+- **C++ objects the ABI identifies.** A translated function that throws a
+  class (or a copy-relocated `typeinfo for int`) passes the type_info as a
+  copy: HighC defines `E_typeinfo` with a zero vtable, LLVM C reads the
+  unrelocated image storage, and LLVM C passes an image function's address
+  (`E::~E`) as a raw number. A type_info, its name and a vtable must be named
+  by symbol. Fixtures waiting on it: relay, and the GCC builds of careful,
+  threads and scopes -O2.
+- **GCC noexcept.** A GCC noexcept function's call-site table is empty: a
+  throw that reaches it ends the program in its frame, where the translated
+  frame passes it on. Needs a terminate kind for uncovered calls whose callee
+  may unwind (a may-unwind summary keeps it off calls that cannot).
+- **LLVM C frame names under GCC -O0.** DWARF frame bases GCC states as
+  `DW_OP_call_frame_cfa` land 16 bytes off: two members named `total`.
+- **HighC single-function units define image objects** ("so standalone HighC
+  can link"): linked back into the program, a global is a second copy.
+  Product decision: `extern` for objects the program defines.
+- **Landing-pad entry zeros as call setup.** MedSSA's 0 for a register the
+  unwinder leaves unspecified counts as a call leftover (MedCallLeftovers),
+  but where constant folding replaces it, an unknown callee on a GCC AArch64
+  cleanup path takes it as an argument (x3, x4 of a `std::function` manager
+  call): harmless at run time, noise in the C.
 - **Public entry points.** The SDK's units name the support files they call
   into (`neverd.support` note); libneverd embeds them
   (`neverd_c_support_file`) and `neverd decompile --support-dir` writes them.

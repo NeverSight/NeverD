@@ -23404,6 +23404,8 @@ library's files it calls into (`CEmitterOptions::SupportFiles`), which a
 refused function's unit does not;
 `ADefinitionLeftOutAfterItsPadsLowerNamesNoSupport` requires a function whose
 pads lower and whose C then fails to be left out with no support files named;
+`ADefinitionWhosePadsDidNotLowerIsLeftOut` requires a function the lifter marks
+`neverd.itanium.unlowered` to be left out with that reason;
 `EveryInvokeAfterAnEntryInvokeCallsThroughTheRoutine` requires a function whose
 entry block is its first invoke to call through the routine at every invoke (the
 rewrite once inserted the later allocations before the invoke it had removed);
@@ -23420,12 +23422,29 @@ Clang at -O0 and -O2, translate functions of it to LLVM C and to HighC, compile
 that C with its comments removed as C11, link it with the rest of the fixture
 and the support library the CLI writes beside it (`--support-dir`), and require
 the program to print what the original prints, and each translated text to name
-the support files in its `neverd.support` note: the scalar throw and catch with
-its cleanup,
+the support files in its `neverd.support` note. The harness (`Translation`)
+also translates each function of the image's own the C calls, which no other
+object can name (`__clang_call_terminate`), and each the link reports undefined:
+an inline function only the translated code called, which the rebuilt fixture
+no longer emits. The fixtures cover the scalar throw and catch with its cleanup,
 and an original helper's throw through a translated cleanup frame into a
 translated catch and a translated throw caught by original code, each object
 destroyed in order and `std::uncaught_exceptions()` observing the exception
-until it is caught. `AC_FrameCleansUpAsTheOriginalDoes` does the same for a C
+until it is caught. `CatchesMatchAsTheOriginalDoes` catches a class by a
+reference to its base, an int, a pointer and anything, in order, and a base
+sliced by value, each copy and destruction printed;
+`ScopesAndPartialConstructionCleanUpInOrder` unwinds nested scopes in a loop
+with `continue` and `break` and a constructor that throws after its first
+member;
+`ADestructorCatchesItsOwnExceptionDuringUnwind` and
+`TwoThreadsUnwindAtOnceEachWithItsOwnException` run a destructor that catches
+its own exception during an unwind and two threads unwinding through the
+translated frame at once; `RecursionAndACallbackPassTheUnwind` recurses through
+translated frames into an original callback that throws. The `WithGCC`
+variants build the fixture with the host's g++ (skipped without one), whose
+-O2 code keeps landing pads and their dispatch in `.cold` parts, starts each
+call-site row at its call and compares all of RDX with each filter.
+`AC_FrameCleansUpAsTheOriginalDoes` does the same for a C
 function built with `-fexceptions`, whose `__attribute__((cleanup))` runs while
 a C++ exception passes it on to an original catch.
 `ARustPanicUnwindsAsTheOriginalDoes` builds a Rust fixture with the host rustc
@@ -23448,6 +23467,11 @@ variadic, untyped or System V R10 read, or one of an unbound argument
 register, to stay unrecovered. They run on
 x86-64 Linux with libstdc++, the Rust tests only with a rustc
 (`NEVERD_TEST_RUSTC`, else one on `PATH`), and are skipped elsewhere.
+CI runs them with the pinned official toolchain, whose std carries line-table
+debug information only, where the distribution's rustc inlined what the
+official one calls; the test
+`HighCIntegerConversion.ATypelessResultItsCallsReadInThePairIsThePair` pins
+the declaration that broke.
 `NeverDCSupportTests` (`sdk/CSupportTests.cpp`) requires
 `neverd_c_support_file` to return each file a unit can name, for x86-64 and
 AArch64, byte for byte as `resources/c-support` holds it, and nothing for any

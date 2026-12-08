@@ -1147,8 +1147,11 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
     if (Value->getType() != WantedTy) {
       unsigned Have = Value->getType()->getIntegerBitWidth();
       unsigned Want = WantedTy->getIntegerBitWidth();
+      // The personality widens the selector, an int, with its sign.
       Value = Have > Want ? Builder.CreateTrunc(Value, WantedTy)
-                          : Builder.CreateZExt(Value, WantedTy);
+              : V.Kind == MedVar::EHSelector
+                  ? Builder.CreateSExt(Value, WantedTy)
+                  : Builder.CreateZExt(Value, WantedTy);
     }
     return Value;
   }

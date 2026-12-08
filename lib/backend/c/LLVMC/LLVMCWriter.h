@@ -55,6 +55,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1010,6 +1011,12 @@ public:
   /// Exact projected prototypes captured while rendering definitions. They
   /// include source presentation choices such as inferred void and sret.
   std::map<const llvm::Function *, std::string> DefinitionDeclarations;
+  /// One function's text declares a definition it prints before its
+  /// definition is written (a recursive call through a thunk): the marker
+  /// that declaration holds until the definition gives its prototype, and the
+  /// prototype the LLVM types spell, for a definition that is not written.
+  std::vector<std::tuple<const llvm::Function *, std::string, std::string>>
+      PendingDefinitionDeclarations;
   std::map<const llvm::GlobalVariable *, std::string> ExternalDataIdentifiers;
   /// Global declarations called as code addresses, never data objects.
   std::set<const llvm::GlobalVariable *> CallableGlobalDeclarations;

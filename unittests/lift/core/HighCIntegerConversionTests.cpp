@@ -931,6 +931,39 @@ int main(void) {
 )C");
 }
 
+TEST(HighCIntegerConversion, ATypelessResultItsCallsReadInThePairIsThePair) {
+  // Line-table debug information, as Rust's std ships with, names
+  // catch_unwind's cleanup with no type. Its calls read RAX:RDX, the data
+  // and vtable pointers of a Box<dyn Any>: the declaration returns both,
+  // where one register would leave the vtable zero.
+  class CalleeDbg : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
+      if (Addr != 0x2000)
+        return std::nullopt;
+      FunctionSym FS;
+      FS.Name = "boxed";
+      FS.Addr = Addr;
+      return FS;
+    }
+    bool hasInfo() const override { return true; }
+  } Dbg;
+  const TypeRef U64 = integer(8, false), U128 = integer(16, false);
+  auto Pair = typed(HighExpr::makeCall("boxed", 0x2000, {input()}), U128);
+  const HighFunc F =
+      function("probe", U64,
+               {assign(local(1, U128), Pair),
+                result(op(NdOp::SUBBYTES, local(1, U128), constant(8), U64))});
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit({F}, Out, Options, &Dbg));
+  Out.flush();
+  EXPECT_NE(Source.find("extern unsigned __int128 boxed("), std::string::npos)
+      << Source;
+}
+
 TEST(HighCIntegerConversion, ARecordCCannotSpellArrivesInTheRegisterPair) {
   // Rust's catch_unwind cleanup returns a Box<dyn Any>, a data and a vtable
   // pointer, which the debug information types as a record C cannot spell.

@@ -24,6 +24,13 @@ namespace neverd::language_eh_md {
 /// Attached to a function whose Itanium LSDA became `invoke`/`landingpad`.
 inline constexpr llvm::StringLiteral ItaniumAttachment("neverd.itanium.eh");
 
+/// A function attribute on a function whose LSDA names landing pads that did
+/// not become `invoke`/`landingpad` (emitNativeItaniumEH refused the table):
+/// its body keeps no handler, so a C projection would let every exception
+/// pass where the original catches or cleans up. C leaves it out.
+inline constexpr llvm::StringLiteral
+    ItaniumUnloweredAttribute("neverd.itanium.unlowered");
+
 /// Attached beside ItaniumAttachment: the entries of the LSDA's type table
 /// that the landing pads' catch clauses name. Each operand is
 /// `!{ptr <clause>, i64 <filter>, !"<symbol>"}`: the constant a `landingpad`

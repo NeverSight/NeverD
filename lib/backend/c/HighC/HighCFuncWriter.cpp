@@ -6901,13 +6901,20 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     if (Func.SourceTypeHint)
       OS << sourceConventionAttribute(Func.SourceTypeHint->Convention);
     else if (Opts.TheArch == Arch::X64 && DebugFn) {
-      const bool Member =
-          !DebugFn->Params.empty() && DebugFn->Params[0].first == "this";
+      // A Win64 member, an indirect result or a stated fastcall callee
+      // takes the Microsoft convention. On System V (ELF and Mach-O)
+      // nothing differs from the platform's one, which no attribute names.
+      const bool Win64 = Opts.Format != BinaryFormat::ELF &&
+                         Opts.Format != BinaryFormat::MachO;
+      const bool Member = Win64 && !DebugFn->Params.empty() &&
+                          DebugFn->Params[0].first == "this";
       const bool Sret =
           isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format);
       DebugCallConv CC = DebugFn->CallConv;
       if (CC == DebugCallConv::Thiscall)
         CC = DebugCallConv::Fastcall;
+      if (!Win64 && CC == DebugCallConv::Fastcall)
+        CC = DebugCallConv::Unknown;
       if (Member || Sret || CC == DebugCallConv::Fastcall)
         OS << "__fastcall ";
       else if (CC != DebugCallConv::Cdecl && CC != DebugCallConv::Unknown)

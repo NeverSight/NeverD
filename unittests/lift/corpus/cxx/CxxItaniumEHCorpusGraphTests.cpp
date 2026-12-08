@@ -52,10 +52,12 @@ TEST(CxxItaniumEHCorpus, RecoversTheCallSiteGraphOnEveryItaniumTarget) {
       for (const ItaniumCallSite &Site : Function.Itanium->CallSites) {
         EXPECT_TRUE(Site.GuardedRange.isValid());
         // A guarded range and the pad it names both belong to the frame that
-        // declared them.  Both go wrong together when the landing-pad base was
-        // resolved against the wrong anchor, which is the failure that
-        // otherwise yields plausible-looking but unrelated addresses.
-        EXPECT_TRUE(Function.CodeRange.contains(Site.GuardedRange))
+        // declared them, or to the function whose rows a bound GCC cold part
+        // joined (ColdFragments.cpp).  Both go wrong together when the
+        // landing-pad base was resolved against the wrong anchor, which is the
+        // failure that otherwise yields plausible-looking but unrelated
+        // addresses.
+        EXPECT_TRUE(Function.ownsCode(Site.GuardedRange))
             << "call site at 0x" << utohexstr(Site.GuardedRange.Begin)
             << " lies outside its frame";
         if (Site.LandingPadVA == 0)
@@ -200,12 +202,13 @@ TEST(CxxItaniumEHCorpus, RecoversTheCallSiteGraphFromArmEhabiTables) {
       if (!Function.Itanium)
         continue;
       // Language data reached through the index has to belong to the frame the
-      // index named.  Both go wrong together when the entry's own extent was
-      // taken from the wrong neighbour, which is the failure that otherwise
-      // yields a plausible table attached to the function beside it.
+      // index named, or to a cold part bound to it.  Both go wrong together
+      // when the entry's own extent was taken from the wrong neighbour, which
+      // is the failure that otherwise yields a plausible table attached to the
+      // function beside it.
       for (const ItaniumCallSite &Site : Function.Itanium->CallSites) {
         EXPECT_TRUE(Site.GuardedRange.isValid());
-        EXPECT_TRUE(Function.CodeRange.contains(Site.GuardedRange))
+        EXPECT_TRUE(Function.ownsCode(Site.GuardedRange))
             << "call site at 0x" << utohexstr(Site.GuardedRange.Begin)
             << " lies outside the frame its index entry named";
         if (Site.LandingPadVA == 0)

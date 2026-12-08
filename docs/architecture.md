@@ -1799,7 +1799,14 @@ store through a pointer it proved null, and nothing names it as a function:
 no symbol other than a `.cold` name, no direct call, no RIP-relative address
 and no relocated code pointer. An entry-like region that returns is a function
 tail-called once and stays one. Lua's reallymarkobject enters its isolated part
-from a jump table, which could not take a function entry as a case.
+from a jump table, which could not take a function entry as a case. GCC gives a
+part that holds calls a landing pad takes a call-site table of its own. Such a
+part is bound when its parent reads that table alike: the same personality,
+and the same type entry and exception specification under every filter the two
+tables both use. Its rows join the parent's with their filters, which a pad's
+code compares the selector with, and their action records after the parent's;
+the lowering then reads one table for all the code the parent owns. Another
+part with landing pads stays a function of its own.
 COFF `IMAGE_SCN_CNT_CODE` is instruction-storage evidence independently of
 page execute permission. Ownership, selected pipeline entries and SDK batch
 selection share that distinction without changing the image's page flags.
@@ -9855,7 +9862,36 @@ thread into a set of its own that the unit takes in order, and LLVM C once the
 definition's text is written, so a definition either leaves out names none.
 libneverd embeds the library (`neverd_c_support_file`), and
 `neverd decompile --support-dir DIR` writes the files a unit's note names into
-`DIR`; without the option the CLI names them on standard error. Of the 10 Itanium C++ probe images, and of the 31 C++
+`DIR`; without the option the CLI names them on standard error.
+The unwinder enters a landing pad with the frame's preserved registers and the
+exception pair, and leaves every other register as its own code did; no
+interprocedural register allocation reaches across that edge. Code reads one
+there only where the value does not matter, as clang passes a destructor that
+ignores `this` whatever RDI holds, so MedSSA defines each register the
+convention does not preserve as 0 at the pad's entry, where HighC printed a
+trap; no call takes that entry state as its setup. The personality widens the
+selector, an int, with its sign. GCC also starts a call-site row at the call
+itself:
+the row's boundary leaves the call's setup at the end of the block before it,
+which the call takes from there under any convention. HighC's guess that an
+unassigned value is the incoming stack pointer takes no value an instruction
+did not leave, as the selector is. A function whose landing pads did not lower
+keeps no handler, and LLVM C leaves it out ("its landing pads did not lower")
+where it printed the body without its handlers; the lowering reads the rows of
+the function's cold part as its own code. Linking translated functions back
+into their program found more: LLVM C labels a callee of the image by the
+image's symbol where the debug information names it otherwise, and one
+function's text declares a definition it calls before writing it, as a
+recursive call through a thunk does, by the prototype its definition prints;
+a field the debug information declares a pointer takes an integer by an
+explicit conversion. HighC declares a callee the debug information names
+with no type, as line-table debug information names Rust's std routines, to
+return the register pair where its calls read one: `catch_unwind`'s cleanup
+returns a `Box<dyn Any>` in RAX:RDX, and one register left its vtable zero.
+HighC states no Microsoft x64 convention on System V
+(ELF and Mach-O), and converts a name that points to one record when it
+passes it to a parameter that points to another, as a constructor passes its
+object to its first member's. Of the 10 Itanium C++ probe images, and of the 31 C++
 images of the wider set those built for x86-64 or AArch64, every function with
 such a pad is lowered in both views; clang reports the same errors for the C of the x86-64 and AArch64
 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images

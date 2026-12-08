@@ -355,6 +355,32 @@ void collectFullBankStackArgs(const CallArgScan &Scan,
   collectSpilledStackArgs(FullBank, Found);
 }
 
+void takePredecessorRegisters(CallArgContext &C, const MedBlock &Pred,
+                              std::vector<std::optional<MedVar>> &FoundSource) {
+  std::vector<ExprPtr> &Found = C.Found;
+  for (int J = static_cast<int>(Pred.Ops.size()) - 1; J >= 0; --J) {
+    const MedOp &Prev = Pred.Ops[static_cast<size_t>(J)];
+    if (endsCallSetup(Prev))
+      break;
+    if (isNoopRegisterCopy(Prev) || isLandingPadEntryState(Prev, Pred))
+      continue;
+    if (Prev.Output.Kind != MedVar::Reg || Prev.Output.Size == 0)
+      continue;
+    const int ArgIdx = C.IntegerSlot(Prev.Output.RegOff);
+    if (ArgIdx < 0 || ArgIdx >= C.MaxArgs || Found[ArgIdx])
+      continue;
+    if (Prev.Opcode == NdOp::COPY && Prev.NumInputs >= 1) {
+      FoundSource[ArgIdx] = Prev.Inputs[0];
+      Found[ArgIdx] = C.FromWindowValue(Prev.Inputs[0], Pred.Ops, J - 1);
+    } else {
+      FoundSource[ArgIdx] = Prev.Output;
+      Found[ArgIdx] = C.OpToExpr(Prev);
+    }
+    if (!Found[ArgIdx] || Found[ArgIdx]->Kind == ExprKind::Undef)
+      Found[ArgIdx] = C.FromWindowValue(Prev.Output, Pred.Ops, J - 1);
+  }
+}
+
 } // namespace call_args_detail
 
 int MedToHighConverter::forwardedParameterCount(
@@ -727,7 +753,8 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       ReachedBlockStart = false;
       break;
     }
-    if (call_args_detail::isNoopRegisterCopy(Prev))
+    if (call_args_detail::isNoopRegisterCopy(Prev) ||
+        call_args_detail::isLandingPadEntryState(Prev, CurBlock))
       continue;
     if (Prev.Output.Kind == MedVar::Reg && Prev.Output.Size > 0) {
       const int ArgIdx = integerSlot(Prev.Output.RegOff);
@@ -975,17 +1002,32 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
 
   // A block boundary (an EH state change, a split `cmp/jnz`) can isolate the
   // CALL from setup at the end of its single predecessor; the convention
-  // says whether to read it there.
+  // says whether to read it there. An Itanium call-site row GCC starts at
+  // the call itself draws such a boundary under every convention: the setup
+  // before it falls through to the call.
+  const bool RowStartsAtCall =
+      CurMed && CurMed->ExceptionMetadata &&
+      CurMed->ExceptionMetadata->Itanium &&
+      CurMed->ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
+      llvm::any_of(CurMed->ExceptionMetadata->Itanium->CallSites,
+                   [&](const ItaniumCallSite &Site) {
+                     return Site.GuardedRange.Begin == CurBlock.StartAddr;
+                   });
   if (ReachedBlockStart && CallIdx == 0 && CurBlock.Preds.size() == 1 &&
-      Policy && Policy->ReadsPredecessorWindow) {
+      ((Policy && Policy->ReadsPredecessorWindow) || RowStartsAtCall)) {
     for (int PredId : CurBlock.Preds) {
       const MedBlock *Pred = blockById(PredId);
       if (!Pred || Pred->Ops.empty())
         continue;
+      if (!(Policy && Policy->ReadsPredecessorWindow) &&
+          (Pred->Succs.size() != 1 || Pred->EndAddr != CurBlock.StartAddr))
+        continue;
       ExtraWindows.push_back(
           {&Pred->Ops, static_cast<int>(Pred->Ops.size()) - 1});
-      if (Policy->TakePredecessorRegisters)
+      if (Policy && Policy->TakePredecessorRegisters)
         Policy->TakePredecessorRegisters(Ctx, *Pred, FoundSource);
+      else if (RowStartsAtCall)
+        call_args_detail::takePredecessorRegisters(Ctx, *Pred, FoundSource);
     }
   }
 

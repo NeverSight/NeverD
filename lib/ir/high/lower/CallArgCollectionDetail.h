@@ -238,6 +238,17 @@ inline bool isNoopRegisterCopy(const MedOp &Op) {
          Op.Output.SSAVer == Op.Inputs[0].SSAVer;
 }
 
+/// Whether \p Op is a definition SSA gives the entry of \p Block, a landing
+/// pad the unwinder enters (MedSSA): the exception pair, or 0 for a register
+/// it leaves unspecified. No instruction set it up for a call.
+inline bool isLandingPadEntryState(const MedOp &Op, const MedBlock &Block) {
+  return !Block.ExceptionalPreds.empty() && Op.OriginSeq < 0 &&
+         Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+         Op.Addr == Block.StartAddr &&
+         (Op.Inputs[0].Kind == MedVar::EHException ||
+          Op.Inputs[0].Kind == MedVar::EHSelector || Op.Inputs[0].isConst());
+}
+
 /// True when \p Op ends the setup of a later call's arguments
 /// (endsCallArgumentSetup), as MedABIPass's barrier has it.
 inline bool endsCallSetup(const MedOp &Op) { return endsCallArgumentSetup(Op); }
@@ -256,6 +267,14 @@ void collectCallArgsARM(const CallArgScan &Scan, std::vector<ExprPtr> &Found,
 void collectCallArgsAArch64(const CallArgScan &Scan,
                             std::vector<ExprPtr> &Found,
                             std::vector<ExprPtr> &Args);
+
+/// Takes into \p C the argument registers written at the end of \p Pred, the
+/// single predecessor of a call alone at the start of its block: a boundary
+/// the exception tables draw (an IP-map state change, an Itanium call-site
+/// row GCC starts at the call) leaves the setup there. The scan stops at the
+/// setup of an earlier call.
+void takePredecessorRegisters(CallArgContext &C, const MedBlock &Pred,
+                              std::vector<std::optional<MedVar>> &FoundSource);
 
 } // namespace call_args_detail
 } // namespace neverd
