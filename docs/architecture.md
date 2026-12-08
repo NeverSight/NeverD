@@ -16348,6 +16348,36 @@ arguments, and more where the call shows more (`CalleeFacts::Counted`). How
 many words a floating argument takes the catalog does not say, so a routine
 with one is passed what the call shows.
 
+The conventions that pass arguments in registers pass the rest in words on
+the stack, and their models list those too (`ListsStackArguments`,
+`RegisterModel::listStackArgumentsByLayout`): from where the target's integer
+argument layout places the first, past any room the caller keeps for the
+registers it passes (Win64's 32 bytes, O32's 16, the 64-bit PowerPC header
+and the words that mirror the registers) and, on x86-64, the address the
+call returns to. The outgoing words lie in room the caller's frame keeps for
+them, as likely its lowest locals, so a call lists only the words its callee
+is known to take: those of a routine the Windows headers declare
+(`WindowsKernelRoutines.inc`, and for a Windows program's imports
+`WindowsUserRoutines.inc`), of a C library routine whose counts say which
+words, and of a function of the image, which takes a word it reads before it
+stores to it on some path from its start (`BlockBody::IncomingRead`), as it
+takes a register it reads before it writes it. A word it stores to first is
+room it uses, as the slots Go spills its register arguments to; a function
+that takes the address of one takes none. Each word is as wide as the
+function reads it (`ArgumentShape::StackWidths`), and a call passes a word
+its block stored at least that wide as it was stored, so the store is the
+call's. A function that leaves for another by a jump takes, of what that one
+takes, the words that reach the jump as it was passed them
+(`Summary::StackPassedOn`). With registers of four bytes an argument of two
+words starts at an even word, and a function's shape leaves out the words
+below its last that it does not take (`ArgumentShape::StackSkipped`): a call
+passes nothing there and says which word the next one it passes is. Apple's
+AArch64 convention packs stack arguments at their own sizes, Go's keeps a
+caller's saved link register where the first word would be, N32's words are
+wider than its addresses, and on a 64-bit machine that keeps the high byte
+first a narrower argument lies at the high end of its word: those images
+list none.
+
 A return may take the function's arguments off the stack with it, which
 only the instruction's bytes say (`ReturnPops`). The first pass keeps for
 each function what its returns take off, and what the functions it leaves
