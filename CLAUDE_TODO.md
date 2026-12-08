@@ -930,9 +930,17 @@ Open, in order:
   ARM's EHABI (armv7 probes), x86-32 and the others keeps its landing pads as
   comments. EHABI needs its own personality (`_Unwind_Control_Block`).
 - **Calls a GCC `noexcept` table leaves out.** A call outside every call-site
-  row of a function with an LSDA terminates in the original; the IR keeps it a
-  plain call, so the C lets the exception pass. It needs an invoke to a
-  terminate pad.
+  row of a `__gxx_personality_v0` frame ends the program. Both views end it
+  (NEVERD_EH_TERMINATE) where the table is empty, as GCC builds a noexcept
+  function holding no try block (`libc::callsOutsideTableTerminate`). A
+  noexcept function that holds a try block also leaves out the calls its
+  compiler proved cannot unwind; telling those from the ones that must end
+  the program needs the callee's nothrow declaration (DWARF has none) or a
+  may-unwind summary over the image's own functions. A leaf the image links
+  with an unwind record but no personality, as libgcc's outline atomics
+  (`__aarch64_ldadd8_acq_rel`) are, counts as a callee that may unwind, so a
+  noexcept function calls it through the terminate pad: harmless, but a proof
+  that the callee makes no call would keep the call plain.
 - **Refusals left.** Exception specifications, and catch types with internal
   linkage (a descriptor name starting with `*`), leave the function out; such a
   descriptor needs the image's own object. None of the probe images has one.
@@ -950,10 +958,6 @@ Open, in order:
 - **SEH local-unwind anchors.** `anchorDispatcherEntries` places a local
   unwind's anchor before the first statement of its block without the check
   landing pads now have, that folding moved no later code ahead of it.
-- **GCC noexcept.** A GCC noexcept function's call-site table is empty: a
-  throw that reaches it ends the program in its frame, where the translated
-  frame passes it on. Needs a terminate kind for uncovered calls whose callee
-  may unwind (a may-unwind summary keeps it off calls that cannot).
 - **Debug names of frame locals.** DWARF's `resolveVariable` takes offsets
   from the CFA, while LLVM C (`debugFrameVariable`) and HighC pass
   displacements from the entry stack pointer, 8 bytes apart on x86-64; PDB's

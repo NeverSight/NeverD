@@ -52,6 +52,12 @@ extern "C" {
 /* A filter of rust_eh_personality, which rustc gives the calls a cleanup
    makes: it takes every exception but a forced unwind. */
 #define NEVERD_EH_FILTER 2
+/* A call of a __gxx_personality_v0 frame that no row of the original
+   call-site table holds, the pad's one clause: an exception that reaches the
+   call ends the program as the C++ runtime ends it there, std::terminate
+   called with a C++ exception caught, and neverd_eh_invoke does not return.
+   GCC builds a noexcept function so. */
+#define NEVERD_EH_TERMINATE 3
 
 typedef struct neverd_eh_clause {
   intptr_t kind;

@@ -1,5 +1,6 @@
 add_neverd_unittest(NeverDLibCTests
   LibCNamesTests.cpp
+  LibCUnwindTests.cpp
 
   LINK_COMPONENTS LibC Loader
 )

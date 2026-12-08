@@ -356,6 +356,17 @@ getObjCRuntimeForPersonality(ExceptionPersonality P) {
   }
 }
 
+/// Whether a frame of personality \p P ends the program when an exception
+/// reaches one of its calls that no row of its call-site table holds.
+/// `__gxx_personality_v0` calls std::terminate there, which is how GCC builds
+/// a noexcept function: its table leaves out the calls that must not unwind,
+/// and is empty when that is all of them. `__gcc_personality_v0` lets the
+/// exception pass on. `rust_eh_personality` fails the search, which only a
+/// call LLVM proved cannot unwind reaches.
+inline bool terminatesOutsideCallSiteTable(ExceptionPersonality P) {
+  return P == ExceptionPersonality::GxxPersonalityV0;
+}
+
 /// True for a personality whose landing pads only run cleanup.  A frame with
 /// such a personality can never stop an in-flight exception, which is what
 /// lets the structurer represent it as scope-exit code instead of a handler.

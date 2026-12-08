@@ -43,6 +43,16 @@ inline constexpr llvm::StringLiteral
 inline constexpr llvm::StringLiteral
     ItaniumTypesAttachment("neverd.itanium.types");
 
+/// Attached to a call of a function with ItaniumAttachment that no row of
+/// its call-site table holds, where its personality ends the program when an
+/// exception reaches such a call (terminatesOutsideCallSiteTable), and whose
+/// callee may unwind (libc::imageCallMayUnwind). LLVM's own code generation
+/// keeps that meaning, a call outside every invoke of a function with a
+/// personality; a C projection calls it through the support routine with a
+/// pad that ends the program.
+inline constexpr llvm::StringLiteral
+    ItaniumTerminateAttachment("neverd.itanium.terminate");
+
 /// Transient marker used only while an emitted source CALL is matched back to
 /// its native address.  Module emission removes it after every function body
 /// and module-level EH finalizer have finished, before returning the module.

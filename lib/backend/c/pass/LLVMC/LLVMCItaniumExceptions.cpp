@@ -46,6 +46,7 @@ constexpr uint64_t GccPersonalityV0 = 2; // NEVERD_EH_GCC_PERSONALITY_V0
 constexpr uint64_t RustPersonality = 3;  // NEVERD_EH_RUST_PERSONALITY
 constexpr uint64_t CatchClause = 1;      // NEVERD_EH_CATCH
 constexpr uint64_t FilterClause = 2;     // NEVERD_EH_FILTER
+constexpr uint64_t TerminateClause = 3;  // NEVERD_EH_TERMINATE
 
 /// One catch clause as the support routine tests it.
 struct Clause {
@@ -157,6 +158,8 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
   std::vector<llvm::InvokeInst *> Invokes;
   std::vector<llvm::LandingPadInst *> Pads;
   std::vector<llvm::ResumeInst *> Resumes;
+  // The calls an exception ends the program at (emitNativeItaniumEH).
+  std::vector<llvm::CallInst *> Terminating;
   for (llvm::BasicBlock &Block : Function)
     for (llvm::Instruction &Instruction : Block) {
       if (auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(&Instruction))
@@ -167,13 +170,20 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
         Resumes.push_back(Resume);
       else if (Instruction.isEHPad())
         return ItaniumLowering::None;
+      else if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&Instruction);
+               Call &&
+               Call->getMetadata(language_eh_md::ItaniumTerminateAttachment))
+        Terminating.push_back(Call);
     }
-  if (Invokes.empty() && Pads.empty() && Resumes.empty())
+  if (Invokes.empty() && Pads.empty() && Resumes.empty() && Terminating.empty())
     return ItaniumLowering::None;
   auto Refuse = [&](std::string Reason) {
     Why = std::move(Reason);
     return ItaniumLowering::Refused;
   };
+  if (!Terminating.empty() && Profile != GxxPersonalityV0)
+    return Refuse("a call outside the call-site table ends the program under "
+                  "a personality the support routine does not follow there");
 
   // The type entries the catch clauses name.
   std::map<const llvm::Constant *, Clause> Types;
@@ -271,6 +281,16 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
           Invoke->paramHasAttr(I, llvm::Attribute::Preallocated))
         return Refuse("an invoke passes an argument in its caller's frame");
   }
+  for (llvm::CallInst *Call : Terminating) {
+    if (llvm::isa<llvm::InlineAsm>(Call->getCalledOperand()))
+      return Refuse("a call of inline assembly may unwind");
+    if (Call->hasOperandBundles() || Call->isMustTailCall())
+      return Refuse("a call that may unwind cannot be made from a thunk");
+    for (unsigned I = 0; I < Call->arg_size(); ++I)
+      if (Call->isInAllocaArgument(I) ||
+          Call->paramHasAttr(I, llvm::Attribute::Preallocated))
+        return Refuse("a call passes an argument in its caller's frame");
+  }
   for (llvm::ResumeInst *Resume : Resumes)
     if (!llvm::isa<llvm::StructType>(Resume->getValue()->getType()))
       return Refuse("a resume of an unexpected value");
@@ -357,17 +377,55 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
     return Global;
   };
 
+  // The descriptor of a pad that ends the program, made once.
+  llvm::GlobalVariable *TerminateDescriptor = nullptr;
+  auto Terminate = [&]() {
+    if (TerminateDescriptor)
+      return TerminateDescriptor;
+    auto *ArrayType = llvm::ArrayType::get(ClauseType, 1);
+    auto *Clauses = new llvm::GlobalVariable(
+        Module, ArrayType, /*isConstant=*/false,
+        llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantArray::get(
+            ArrayType,
+            {llvm::ConstantStruct::get(
+                ClauseType, {llvm::ConstantInt::get(Word, TerminateClause),
+                             llvm::ConstantPointerNull::get(
+                                 llvm::cast<llvm::PointerType>(Pointer)),
+                             llvm::ConstantInt::get(Word, 0)})}),
+        Function.getName() + "_eh_terminate_clauses");
+    TerminateDescriptor = new llvm::GlobalVariable(
+        Module, PadType, /*isConstant=*/false,
+        llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantStruct::get(PadType,
+                                  {llvm::ConstantInt::get(Word, Profile),
+                                   Clauses, llvm::ConstantInt::get(Word, 1),
+                                   llvm::ConstantInt::get(Word, 0)}),
+        Function.getName() + "_eh_terminate");
+    return TerminateDescriptor;
+  };
+
+  // A call made through the support routine: a thunk makes the original call
+  // from a record of its arguments that the caller fills where the call
+  // stood, then calls the routine with the pad. What the call returns, the
+  // thunk leaves in the record.
+  struct BridgedCall {
+    llvm::Value *Landed = nullptr;
+    llvm::AllocaInst *Storage = nullptr;
+    llvm::Type *Result = nullptr;
+    uint64_t ResultOffset = 0;
+  };
   unsigned Index = 0;
-  for (llvm::InvokeInst *Invoke : Invokes) {
+  auto Bridge = [&](llvm::CallBase &Original, llvm::Constant *Pad) {
     ++Index;
-    const bool Indirect = !Invoke->getCalledFunction();
-    llvm::Type *Result = Invoke->getType();
+    const bool Indirect = !Original.getCalledFunction();
+    llvm::Type *Result = Original.getType();
     // The record carries each argument that is not computed from constants
     // alone; one that is, as a string's address, means the same in the
     // thunk.
     llvm::SmallVector<llvm::Type *, 8> Fields;
     llvm::SmallVector<int, 8> FieldOf;
-    for (llvm::Value *Argument : Invoke->args()) {
+    for (llvm::Value *Argument : Original.args()) {
       const bool Inline = constantComputation(Argument);
       FieldOf.push_back(Inline ? -1 : static_cast<int>(Fields.size()));
       if (!Inline)
@@ -404,64 +462,92 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
     Frame->setName("context");
     llvm::IRBuilder<> Body(llvm::BasicBlock::Create(Context, "entry", Thunk));
     llvm::SmallVector<llvm::Value *, 8> Passed;
-    for (unsigned I = 0; I < Invoke->arg_size(); ++I)
+    for (unsigned I = 0; I < Original.arg_size(); ++I)
       Passed.push_back(FieldOf[I] < 0
-                           ? computeAgain(Body, Invoke->getArgOperand(I))
+                           ? computeAgain(Body, Original.getArgOperand(I))
                            : Body.CreateLoad(Fields[FieldOf[I]],
                                              FieldAt(Body, Frame, FieldOf[I]),
                                              "argument" + llvm::Twine(I)));
-    llvm::Value *Callee = Invoke->getCalledOperand();
+    llvm::Value *Callee = Original.getCalledOperand();
     if (Indirect)
       Callee =
           Body.CreateLoad(Pointer, FieldAt(Body, Frame, CalleeField), "callee");
     llvm::CallInst *Call =
-        Body.CreateCall(Invoke->getFunctionType(), Callee, Passed);
-    Call->setCallingConv(Invoke->getCallingConv());
-    Call->setAttributes(Invoke->getAttributes());
-    Call->setDebugLoc(Invoke->getDebugLoc());
+        Body.CreateCall(Original.getFunctionType(), Callee, Passed);
+    Call->setCallingConv(Original.getCallingConv());
+    Call->setAttributes(Original.getAttributes());
+    Call->setDebugLoc(Original.getDebugLoc());
     if (!Result->isVoidTy())
       Body.CreateStore(Call, FieldAt(Body, Frame, ResultField));
     Body.CreateRetVoid();
 
-    // The call site stores the arguments, calls through the support routine
-    // and branches on what it returns.
-    llvm::BasicBlock *Site = Invoke->getParent();
-    llvm::BasicBlock *Normal = Invoke->getNormalDest();
-    llvm::BasicBlock *Landing = Invoke->getUnwindDest();
+    // The call site stores the arguments and calls through the support
+    // routine.
     llvm::AllocaInst *Storage = Allocas.CreateAlloca(
         llvm::ArrayType::get(llvm::Type::getInt8Ty(Context),
                              Record->getSizeInBytes()),
         nullptr, Base + "_arguments");
     Storage->setAlignment(Record->getAlignment());
-    llvm::IRBuilder<> Builder(Invoke);
-    for (unsigned I = 0; I < Invoke->arg_size(); ++I)
+    llvm::IRBuilder<> Builder(&Original);
+    for (unsigned I = 0; I < Original.arg_size(); ++I)
       if (FieldOf[I] >= 0)
-        Builder.CreateStore(Invoke->getArgOperand(I),
+        Builder.CreateStore(Original.getArgOperand(I),
                             FieldAt(Builder, Storage, FieldOf[I]));
     if (Indirect)
-      Builder.CreateStore(Invoke->getCalledOperand(),
+      Builder.CreateStore(Original.getCalledOperand(),
                           FieldAt(Builder, Storage, CalleeField));
-    llvm::Value *Landed = Builder.CreateCall(
-        Invoker,
-        {Thunk, Storage, Descriptor(Landing->getLandingPadInst()),
-         ExceptionSlot, SelectorSlot},
+    BridgedCall Out;
+    Out.Landed = Builder.CreateCall(
+        Invoker, {Thunk, Storage, Pad, ExceptionSlot, SelectorSlot},
         "eh_landed");
-    auto *Returned = llvm::BasicBlock::Create(
+    Out.Storage = Storage;
+    Out.Result = Result;
+    Out.ResultOffset = Record->getElementOffset(ResultField);
+    return Out;
+  };
+  // What the bridged call returned, read from its record.
+  auto Returned = [&](llvm::IRBuilder<> &Builder, const BridgedCall &Call) {
+    return Builder.CreateLoad(
+        Call.Result,
+        Builder.CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(Context),
+                                           Call.Storage, Call.ResultOffset));
+  };
+
+  for (llvm::InvokeInst *Invoke : Invokes) {
+    llvm::BasicBlock *Site = Invoke->getParent();
+    llvm::BasicBlock *Normal = Invoke->getNormalDest();
+    llvm::BasicBlock *Landing = Invoke->getUnwindDest();
+    const BridgedCall Call =
+        Bridge(*Invoke, Descriptor(Landing->getLandingPadInst()));
+    // A nonzero return enters the landing pad.
+    llvm::IRBuilder<> Builder(Invoke);
+    auto *After = llvm::BasicBlock::Create(
         Context, Site->getName() + ".eh.returned", &Function, Normal);
     Builder.CreateCondBr(
-        Builder.CreateICmpNE(Landed,
-                             llvm::ConstantInt::get(Landed->getType(), 0)),
-        Landing, Returned);
-    llvm::IRBuilder<> After(Returned);
-    if (!Result->isVoidTy()) {
-      llvm::Value *Value =
-          After.CreateLoad(Result, FieldAt(After, Storage, ResultField));
+        Builder.CreateICmpNE(Call.Landed,
+                             llvm::ConstantInt::get(Call.Landed->getType(), 0)),
+        Landing, After);
+    llvm::IRBuilder<> Continue(After);
+    if (!Call.Result->isVoidTy()) {
+      llvm::Value *Value = Returned(Continue, Call);
       Value->takeName(Invoke);
       Invoke->replaceAllUsesWith(Value);
     }
-    After.CreateBr(Normal);
-    Normal->replacePhiUsesWith(Site, Returned);
+    Continue.CreateBr(Normal);
+    Normal->replacePhiUsesWith(Site, After);
     Invoke->eraseFromParent();
+  }
+  // The support routine ends the program when an exception reaches such a
+  // call, and otherwise returns 0.
+  for (llvm::CallInst *Original : Terminating) {
+    const BridgedCall Call = Bridge(*Original, Terminate());
+    if (!Call.Result->isVoidTy()) {
+      llvm::IRBuilder<> Builder(Original);
+      llvm::Value *Value = Returned(Builder, Call);
+      Value->takeName(Original);
+      Original->replaceAllUsesWith(Value);
+    }
+    Original->eraseFromParent();
   }
 
   for (llvm::LandingPadInst *Pad : Pads) {

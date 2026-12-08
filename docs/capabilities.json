@@ -5398,7 +5398,7 @@
         "landing pads of __gxx_personality_v0, __gcc_personality_v0 and rust_eh_personality are entered through neverd_eh_invoke only in x86-64 System V and AArch64 code of ELF and Mach-O images; other personalities and targets keep their landing pads as C no path reaches",
         "a program built from that C links with NeverD's C support library: neverd_eh_itanium.cpp, built against the program's own C++ runtime, and the target's trampoline; the unit names the files in its neverd.support note and the C itself must be built with unwind tables",
         "translated C is executed against the original only on x86-64 Linux with libstdc++ and a host clang, Rust with a rustc as well; AArch64 and Mach-O output is not executed by the tests",
-        "a throw that reaches a call outside every call-site row, or a noexcept function's call, passes through the translated frame instead of terminating the program as the C++ runtime does",
+        "a call outside every call-site row ends the program, as __gxx_personality_v0 ends it, only in a function whose call-site table is empty, as GCC builds a noexcept function holding no try block; a noexcept function that also holds a try block, whose table leaves out the calls its compiler proved cannot unwind as well, lets an exception pass at its other calls, and a call rust_eh_personality would fail its search at lets it pass too",
         "a pad with an exception specification (a filter clause) or a catch of a type the table lacks leaves its function out",
         "Go panic, defer and recover, MSVC C++ exceptions and Objective-C, Ada and D personalities are not entered from C"
       ],
@@ -5430,6 +5430,17 @@
           "target": "NeverDItaniumSourceEHTests",
           "source": "unittests/lift/eh/ItaniumSourceEHTests.cpp",
           "filter": "ItaniumSourceEH.AnExceptionSpecificationLeavesTheFunctionOut",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLibCTests",
+          "source": "unittests/libc/LibCUnwindTests.cpp",
+          "filter": "LibCUnwind.ImageFunctionsUnwindByTheirRecords",
           "platforms": [
             "darwin",
             "linux",

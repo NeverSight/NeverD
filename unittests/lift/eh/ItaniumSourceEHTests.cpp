@@ -1537,6 +1537,72 @@ TEST(ItaniumSourceEH, RecursionAndACallbackPassTheUnwindWithGCC) {
   expectTranslatedRunsAsOriginal(F);
 }
 
+/// A noexcept function that calls a function that throws: the exception ends
+/// the program in its frame, through the terminate handler the program set,
+/// as the C++ runtime ends it there. Clang states that with a landing pad of
+/// its own; GCC leaves every call out of an empty call-site table. The first
+/// run throws nothing; the second ends in the handler.
+constexpr const char *NoexceptFixture = R"cpp(
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+
+extern "C" __attribute__((noinline)) void thrower(int v) {
+    if (v)
+        throw v;
+}
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) int careless(int v) noexcept {
+    std::printf("careless %d\n", v);
+    thrower(v);
+    return v + 1;
+}
+#else
+extern "C" int careless(int v) noexcept;
+#endif
+
+[[noreturn]] void on_terminate() {
+    std::printf("terminate\n");
+    std::fflush(stdout);
+    std::_Exit(3);
+}
+
+int main(int argc, char **) {
+    std::set_terminate(on_terminate);
+    std::printf("%d\n", careless(0));
+    if (argc > 1) {
+        try {
+            careless(7);
+        } catch (int v) {
+            std::printf("caught %d\n", v);
+        }
+    }
+}
+)cpp";
+
+TEST(ItaniumSourceEH, ANoexceptFunctionEndsTheProgramAsTheOriginalDoes) {
+  CxxFixture F;
+  F.Source = NoexceptFixture;
+  F.Functions = {"careless"};
+  F.Expected = "careless 0\n1\n";
+  F.Runs = {{}, {"throw"}};
+  F.Compiler = CxxCompiler::Clang;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+TEST(ItaniumSourceEH, ANoexceptFunctionEndsTheProgramAsTheOriginalDoesWithGCC) {
+  CxxFixture F;
+  F.Source = NoexceptFixture;
+  F.Functions = {"careless"};
+  F.Expected = "careless 0\n1\n";
+  F.Runs = {{}, {"throw"}};
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
 /// C compiled with -fexceptions: a frame whose cleanup __gcc_personality_v0
 /// runs while a C++ exception passes it, on to an original C++ catch.
 constexpr const char *CleanupFixtureC = R"c(

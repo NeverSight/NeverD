@@ -1,6 +1,7 @@
 add_neverd_component_library(NeverDLibC
   LibCCallTraits.cpp
   LibCNames.cpp
+  LibCUnwind.cpp
   LibCVariant.cpp
   MinGWHeaderFunctions.cpp
 

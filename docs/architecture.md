@@ -9915,7 +9915,30 @@ function there, as an explicit code address is and as constant propagation
 already treats it (`E::~E` passed to `__cxa_throw`, `main` to
 `__libc_start_main`). A debug variable names one
 slot of LLVM C's frame record: GCC -O0's frames, whose locals DWARF places
-from the CFA, gave two slots the name `total`. Of the 10 Itanium C++ probe images, and of the 31 C++
+from the CFA, gave two slots the name `total`. `__gxx_personality_v0` ends the
+program when an exception reaches a call no row of its frame's call-site table
+holds (`terminatesOutsideCallSiteTable`), which is how GCC builds a noexcept
+function: its table leaves out the calls that must not unwind, and is empty
+when the function holds no try block. Where the table is empty
+(`libc::callsOutsideTableTerminate`), both views make each call whose callee
+may unwind through `neverd_eh_invoke` with a pad of one `NEVERD_EH_TERMINATE`
+clause; the IR marks such a call (`neverd.itanium.terminate`) and keeps it a
+call, which LLVM's own code generation already gives that meaning. The support
+library ends the program there as the C++ runtime it is built against does:
+the exception is caught and the terminate handler in effect when it was thrown
+runs, after the frames below unwind with libstdc++ and as soon as the search
+reaches the call with libc++abi. A callee cannot unwind
+(`libc::imageCallMayUnwind`) where it is a C library routine that takes no
+function, a noexcept routine of the C++ runtime or operator delete, a
+function with no unwind record, or a function whose own table is empty: those
+calls stay plain. A tail transfer is no call of the frame: the frame is gone,
+or is a part another record describes (a GCC `.cold` part), while its target
+runs, so neither view bridges it, whatever its table holds (`IsTailCall` of
+the MedIR call and of the HighIR call it lowers to). A table with rows also leaves out the calls its compiler
+proved cannot unwind, which C cannot tell from those a noexcept function that
+holds a try block must not unwind through, so such a function keeps its plain
+calls; Rust marks the calls its own personality would fail at nounwind, which
+LLVM treats as undefined behavior to unwind through. Of the 10 Itanium C++ probe images, and of the 31 C++
 images of the wider set those built for x86-64 or AArch64, every function with
 such a pad is lowered in both views; clang reports the same errors for the C of the x86-64 and AArch64
 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images

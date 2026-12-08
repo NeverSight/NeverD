@@ -7541,7 +7541,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   // through its thunk would hide how the pad is entered, and a jump to a pad
   // the body prints no label for, as a loop's head, would go nowhere. A
   // statement the body leaves out, as one after a call that never returns,
-  // runs nowhere.
+  // runs nowhere. A call an exception ends the program at enters no pad.
   if (ItaniumCallOutsideBridge)
     throw std::invalid_argument(
         "C++ exception flow has no C form: the call at 0x" +
@@ -7549,7 +7549,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         " that may unwind into a landing pad prints outside its statement");
   for (const HighStmt *Printed : ItaniumInvokesPrinted)
     if (const va_t Landing = ItaniumInvokes.at(Printed).Landing;
-        !EmittedLabels.count(Landing))
+        Landing && !EmittedLabels.count(Landing))
       throw std::invalid_argument(
           "C++ exception flow has no C form: the landing pad at 0x" +
           llvm::utohexstr(Landing) + " prints no label");

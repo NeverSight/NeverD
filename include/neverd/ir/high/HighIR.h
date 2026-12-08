@@ -124,6 +124,10 @@ struct HighExpr {
   /// The MedIR call never returns: its callee is a routine the name list
   /// knows or an internal one proved not to return.
   bool DoesNotReturn = false;
+  /// The MedIR call is a native tail transfer (MedOp::IsTailCall): a jump to
+  /// another function, or to a part of this one another unwind record
+  /// describes. No call-site table of this function covers what it runs.
+  bool IsTailCall = false;
   /// ATOMIC_ADD's source-only return-slot address, proved by MedIR. Preserve
   /// the transaction but address the compiled function's actual return slot.
   std::optional<uint16_t> SourceReturnSlotOffset;

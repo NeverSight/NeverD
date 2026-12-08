@@ -200,6 +200,7 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
     }
   auto CallExpr = HighExpr::makeCall(Callee, Target, std::move(Args));
   CallExpr->CallSiteAddr = CurOp.Addr;
+  CallExpr->IsTailCall = CurOp.IsTailCall;
   CallExpr->SourceCallHint = CurOp.SourceCallHint;
   CallExpr->VariadicVectorCount = CurOp.VariadicVectorCount;
   if (CurMed)

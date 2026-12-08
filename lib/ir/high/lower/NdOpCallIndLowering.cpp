@@ -359,6 +359,7 @@ void MedToHighConverter::lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
   auto Call = HighExpr::makeCall(
       Target.Name, Target.Addr ? Target.Addr : CurOp.Addr, std::move(Args));
   Call->CallSiteAddr = CurOp.Addr;
+  Call->IsTailCall = CurOp.IsTailCall;
   if (CurMed)
     if (const auto *Info = CurMed->findCall(CurBlock.Id, CI))
       Call->DenseIntegerStackArguments =

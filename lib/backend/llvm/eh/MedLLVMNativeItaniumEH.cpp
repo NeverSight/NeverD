@@ -13,10 +13,12 @@
 
 #include "neverd/Common.h"
 #include "neverd/backend/ExceptionRewriteContract.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/LanguageEHMetadata.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/libc/LibCUnwind.h"
 #include "neverd/loader/ExceptionInfo.h"
 
 #include "llvm/ADT/SmallVector.h"
@@ -293,12 +295,18 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   // source calls at one address, or two markers claiming one source call,
   // cannot be assigned a predecessor without inventing semantics.
   std::map<va_t, int> SourceCallOwners;
+  // A tail transfer is no call of the frame: the frame is gone, or is a part
+  // another record describes (a GCC .cold part), while its target runs, so
+  // no row of this table and no end of the program covers it.
+  std::set<va_t> TailTransfers;
   for (const MedBlock &MedBB : Func.Blocks)
     for (const MedOp &Op : MedBB.Ops) {
       if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
         continue;
       if (!SourceCallOwners.emplace(Op.Addr, MedBB.Id).second)
         return false;
+      if (Op.IsTailCall)
+        TailTransfers.insert(Op.Addr);
     }
   std::set<va_t> SeenSourceAddresses;
 
@@ -322,6 +330,26 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     return Best;
   };
 
+  // A call no row holds ends the program when an exception reaches it, under
+  // a personality that says so, where C can tell (callsOutsideTableTerminate);
+  // one whose callee cannot unwind never does.
+  const bool UncoveredCallsTerminate = libc::callsOutsideTableTerminate(EH);
+  auto CalleeMayUnwind = [&](const llvm::CallInst &Call) {
+    const auto *Callee = llvm::dyn_cast<llvm::Function>(
+        Call.getCalledOperand()->stripPointerCasts());
+    if (!Callee)
+      return true;
+    if (Img) {
+      auto Entry = rewrite_source::getOriginalVA(*Callee);
+      if (!Entry)
+        llvm::consumeError(Entry.takeError());
+      else if (*Entry && **Entry)
+        return libc::imageCallMayUnwind(*Img, **Entry);
+    }
+    return libc::externalRoutineMayUnwind(Callee->getName(), TargetFormat);
+  };
+  std::vector<llvm::CallInst *> TerminatingCalls;
+
   // Lowering names the invokes and continuations it creates in this order.
   for (const auto &[MarkedCall, Address] :
        med_llvm_eh::sourceCallsInFunctionOrder(LLVMFunc, *MarkedSourceCalls)) {
@@ -333,7 +361,7 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     if (!Call->getParent() || Call->getFunction() != &LLVMFunc)
       return false;
     if (Call->doesNotThrow() || Call->isMustTailCall() ||
-        llvm::isa<llvm::IntrinsicInst>(Call))
+        llvm::isa<llvm::IntrinsicInst>(Call) || TailTransfers.count(Address))
       continue;
     bool Ambiguous = false;
     const ItaniumCallSite *Site = InnermostSite(Address, Ambiguous);
@@ -343,11 +371,13 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
       if (!SeenProtectedCalls.insert(Call).second)
         return false;
       ProtectedCalls.push_back({Call, Owner->second, Site});
+    } else if (!Site && UncoveredCallsTerminate && CalleeMayUnwind(*Call)) {
+      TerminatingCalls.push_back(Call);
     }
   }
 
   const uint64_t RequiredCalls = ProtectedCalls.size();
-  if (RequiredCalls == 0) {
+  if (RequiredCalls == 0 && TerminatingCalls.empty()) {
     LLVMFunc.setMetadata(
         language_eh_md::ItaniumAttachment,
         llvm::MDNode::get(*Ctx, {llvm::MDString::get(*Ctx, PersonalitySymbol),
@@ -695,6 +725,9 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   }
   LLVMFunc.setPersonalityFn(
       llvm::cast<llvm::Constant>(Personality.getCallee()));
+  for (llvm::CallInst *Call : TerminatingCalls)
+    Call->setMetadata(language_eh_md::ItaniumTerminateAttachment,
+                      llvm::MDNode::get(*Ctx, {}));
 
   auto *ResultTy = llvm::StructType::get(PtrTy, I32Ty);
   auto &Entry = CurFunc->getEntryBlock();
@@ -703,10 +736,10 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   auto *ExceptionTy = sizeToType(static_cast<uint16_t>(PointerSize));
   // The body's landing-pad reads already made these slots: store into the
   // same ones, or those reads see no producer.
-  if (!EHExceptionAlloca)
+  if (!EHExceptionAlloca && !Pads.empty())
     EHExceptionAlloca =
         AllocBuilder.CreateAlloca(ExceptionTy, nullptr, "eh.exception.slot");
-  if (!EHSelectorAlloca)
+  if (!EHSelectorAlloca && !Pads.empty())
     EHSelectorAlloca =
         AllocBuilder.CreateAlloca(I32Ty, nullptr, "eh.selector.slot");
   for (const std::unique_ptr<PadPlan> &Pad : Pads) {

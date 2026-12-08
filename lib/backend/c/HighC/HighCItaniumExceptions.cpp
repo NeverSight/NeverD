@@ -21,6 +21,7 @@
 
 #include "neverd/backend/c/pass/HighC/HighCPasses.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/libc/LibCUnwind.h"
 #include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/ScopeExit.h"
@@ -39,6 +40,7 @@ constexpr int GccPersonalityV0 = 2; // NEVERD_EH_GCC_PERSONALITY_V0
 constexpr int RustPersonality = 3;  // NEVERD_EH_RUST_PERSONALITY
 constexpr int CatchClause = 1;      // NEVERD_EH_CATCH
 constexpr int FilterClause = 2;     // NEVERD_EH_FILTER
+constexpr int TerminateClause = 3;  // NEVERD_EH_TERMINATE
 
 /// The id of the first variable a thunk reads in place of an operand; the
 /// ids below it name the others (SubstitutedVarNames).
@@ -263,6 +265,34 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
     return Pad.Name;
   };
 
+  // A call no row holds, of a frame whose personality ends the program
+  // there (callsOutsideTableTerminate), and whose callee may unwind: an
+  // exception that reaches it ends the program, through a pad of its own.
+  // A tail transfer is no call of the frame: the frame is gone, or is a part
+  // another record describes (a GCC .cold part), while its target runs.
+  const bool Terminates = libc::callsOutsideTableTerminate(EH);
+  auto Ends = [&](const HighExpr &Call) {
+    if (!Terminates || Call.Kind != ExprKind::Call ||
+        Call.IntrinsicId != Intrinsic::None || Call.IsTailCall)
+      return false;
+    if (Call.IsIndirectCall || !Opts.Image)
+      return true;
+    if (Call.CallAddr)
+      return libc::imageCallMayUnwind(*Opts.Image, Call.CallAddr);
+    return libc::externalRoutineMayUnwind(Call.CallTarget, Opts.Format);
+  };
+  std::string TerminatePad;
+  auto TerminatePadName = [&]() {
+    if (TerminatePad.empty()) {
+      ItaniumPad Pad;
+      Pad.Clauses.push_back({std::string(), 0, TerminateClause});
+      Pad.Name = functionIdentifier(Func) + "_eh_terminate";
+      ItaniumPads.push_back(Pad);
+      TerminatePad = Pad.Name;
+    }
+    return TerminatePad;
+  };
+
   // Every call a landing pad may receive the exception of is the value of
   // its own statement, which writeItaniumInvoke prints. The pads read the
   // exception and the selector by these variables.
@@ -275,7 +305,7 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
             !ItaniumSelector)
           ItaniumSelector = E.Var;
         if (&E != Statement && E.Kind == ExprKind::Call && E.CallSiteAddr &&
-            SiteOf(E.CallSiteAddr))
+            !E.IsTailCall && (SiteOf(E.CallSiteAddr) || Ends(E)))
           refuse("the call at 0x" + llvm::utohexstr(E.CallSiteAddr) +
                  " is part of an expression");
         E.forEachChildExpr([&](const ExprPtr &Child) {
@@ -285,6 +315,7 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
       };
   // A call no instruction makes cannot be told covered or not.
   const bool Protects =
+      Terminates ||
       llvm::any_of(Itanium.CallSites, [](const ItaniumCallSite &Site) {
         return Site.LandingPadVA != 0;
       });
@@ -302,14 +333,21 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
     if (Protects)
       forEachExpr(S, [&](const ExprPtr &E) { CheckLocated(*E); });
     const HighExpr *Call = itaniumStatementCall(S);
-    if (Call && !Call->CallSiteAddr)
+    if (Call && (!Call->CallSiteAddr || Call->IsTailCall))
       Call = nullptr;
     forEachExpr(S, [&](const ExprPtr &E) { CheckNested(*E, Call); });
     if (!Call)
       return;
     const ItaniumCallSite *Site = SiteOf(Call->CallSiteAddr);
-    if (!Site)
+    if (!Site) {
+      if (!Ends(*Call))
+        return;
+      ItaniumInvoke Invoke;
+      Invoke.Pad = TerminatePadName();
+      ItaniumInvokes.emplace(&S, std::move(Invoke));
+      ItaniumCallSites.insert(Call->CallSiteAddr);
       return;
+    }
     if (Call->IntrinsicId != Intrinsic::None)
       refuse("the call at 0x" + llvm::utohexstr(Call->CallSiteAddr) +
              " is an intrinsic");
@@ -473,20 +511,27 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
   emitIndent(Indent + 1);
   OS << "intptr_t neverd_eh_selector;\n";
   emitIndent(Indent + 1);
-  OS << "if (neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
-     << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)) {\n";
-  if (ItaniumException) {
+  // A call an exception ends the program at enters no pad: the support
+  // routine returns 0 or does not return.
+  if (!Invoke.Landing) {
+    OS << "(void)neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
+       << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector);\n";
+  } else {
+    OS << "if (neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
+       << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)) {\n";
+    if (ItaniumException) {
+      emitIndent(Indent + 2);
+      OS << varName(*ItaniumException) << " = (intptr_t)neverd_eh_exception;\n";
+    }
+    if (ItaniumSelector) {
+      emitIndent(Indent + 2);
+      OS << varName(*ItaniumSelector) << " = neverd_eh_selector;\n";
+    }
     emitIndent(Indent + 2);
-    OS << varName(*ItaniumException) << " = (intptr_t)neverd_eh_exception;\n";
+    OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
+    emitIndent(Indent + 1);
+    OS << "}\n";
   }
-  if (ItaniumSelector) {
-    emitIndent(Indent + 2);
-    OS << varName(*ItaniumSelector) << " = neverd_eh_selector;\n";
-  }
-  emitIndent(Indent + 2);
-  OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
-  emitIndent(Indent + 1);
-  OS << "}\n";
   // A call that returns nothing still leaves its destination unknown, as
   // the assignment printer says.
   const HighExpr *Viewed = peelIntegerViewOps(&Made);

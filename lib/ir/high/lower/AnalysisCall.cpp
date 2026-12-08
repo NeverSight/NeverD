@@ -53,6 +53,7 @@ bool appendAnalysisX87Call(
                                       : "__neverd_analysis_x87_call_indirect";
   auto Call = HighExpr::makeCall(Name, 0, std::move(Inputs));
   Call->CallSiteAddr = Operation.Addr;
+  Call->IsTailCall = Operation.IsTailCall;
   Call->DoesNotReturn = Operation.DoesNotReturn;
   HighStmt Statement;
   Statement.Addr = Operation.Addr;

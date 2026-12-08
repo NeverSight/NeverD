@@ -23450,6 +23450,15 @@ function. The `WithGCC` variants build the fixture with the host's g++
 (skipped without one), whose -O2 code keeps landing pads and their dispatch in
 `.cold` parts, starts each call-site row at its call and compares all of RDX
 with each filter, and whose -O0 DWARF places locals from the CFA.
+`ANoexceptFunctionEndsTheProgramAsTheOriginalDoes` runs a noexcept function
+whose callee throws, twice: once without a throw, then with one, which must end
+in the program's terminate handler with its exit status, as the original ends;
+the GCC build's function has an empty call-site table, the Clang build's a
+terminate landing pad. `LibCUnwind.ExternalRoutinesUnwindAsTheirDeclarationsSay`
+and `LibCUnwind.ImageFunctionsUnwindByTheirRecords` (`NeverDLibCTests`)
+require the routines and image functions a call can unwind out of to be those
+`LibCUnwind.h` names, and only an empty `__gxx_personality_v0` table to end
+the program at its calls.
 `DataSymbolBindings.PartialUnitsLinkABIIdentitiesAndCopiedObjects` requires
 `collectLinkedDataObjects` to list the type_info, name, vtable and VTT of a
 type with external linkage and a copied object, each with its symbol's extent,

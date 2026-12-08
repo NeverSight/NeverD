@@ -10,7 +10,10 @@
 // so that search and cleanup run as they would through the original frame:
 // the first clause that takes the exception takes it in the search phase,
 // with the catch object it adjusts left where __cxa_begin_catch finds it,
-// and a pad with only a cleanup is entered in the cleanup phase alone.
+// and a pad with only a cleanup is entered in the cleanup phase alone. A call
+// the original call-site table leaves out (NEVERD_EH_TERMINATE) ends the
+// program where the runtime does: libstdc++ after the frames below it unwind,
+// libc++abi as soon as its search reaches it.
 //
 // Pads of __gcc_personality_v0, which only clean up, and of
 // rust_eh_personality, whose catch and filter take every exception, a filter
@@ -35,6 +38,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cxxabi.h>
+#include <exception>
 #include <typeinfo>
 #include <unwind.h>
 
@@ -162,6 +166,10 @@ const neverd_eh_clause *take(const neverd_eh_pad *Pad, _Unwind_Action Actions,
   }
   for (intptr_t I = 0; I < Pad->count; ++I) {
     const neverd_eh_clause &Clause = Pad->clauses[I];
+    // The end of the program takes every exception, a forced unwind and a
+    // foreign one too.
+    if (Clause.kind == NEVERD_EH_TERMINATE && Pad->count == 1 && !Pad->cleanup)
+      return &Clause;
     if (Clause.kind != NEVERD_EH_CATCH)
       std::abort();
     if (!Clause.type)
@@ -171,6 +179,32 @@ const neverd_eh_clause *take(const neverd_eh_pad *Pad, _Unwind_Action Actions,
       return &Clause;
   }
   return nullptr;
+}
+
+// How the C++ runtime ends the program at a call its call-site table leaves
+// out (eh_personality.cc's __cxa_call_terminate, cxa_personality.cpp's
+// call_terminate): a C++ exception is caught, and the terminate handler in
+// effect when it was thrown runs. libstdc++ ends a forced unwind and a
+// foreign exception by std::terminate alone.
+[[noreturn]] void endProgram(_Unwind_Action Actions, uint64_t Class,
+                             _Unwind_Exception *Exception) {
+#if defined(__GLIBCXX__)
+  if ((Actions & _UA_FORCE_UNWIND) || !isCxxClass(Class))
+    std::terminate();
+#else
+  (void)Actions;
+#endif
+  abi::__cxa_begin_catch(Exception);
+  if (isCxxClass(Class))
+    if (void (*Handler)() = headerOf(Exception)->terminateHandler) {
+      // As __terminate: a handler that returns or throws ends in abort.
+      try {
+        Handler();
+      } catch (...) {
+      }
+      std::abort();
+    }
+  std::terminate();
 }
 
 } // namespace
@@ -214,6 +248,19 @@ neverd_eh_personality(int Version, _Unwind_Action Actions, uint64_t Class,
                   ? &Pad->clauses[0]
                   : nullptr)
            : take(Pad, Actions, Class, Exception, &Object);
+  if (Taken && Taken->kind == NEVERD_EH_TERMINATE) {
+#if defined(__GLIBCXX__)
+    // libstdc++ takes the end of the program for a handler, and unwinds the
+    // frames below this one before it ends it here.
+    if (Actions & _UA_SEARCH_PHASE) {
+      if (isCxxClass(Class))
+        headerOf(Exception)->adjustedPtr = Object;
+      return _URC_HANDLER_FOUND;
+    }
+#endif
+    // libc++abi ends it as soon as its search reaches the call.
+    endProgram(Actions, Class, Exception);
+  }
   if (Actions & _UA_SEARCH_PHASE) {
     if (!Taken)
       return _URC_CONTINUE_UNWIND;

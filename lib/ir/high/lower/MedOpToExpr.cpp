@@ -434,6 +434,7 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
     auto Call =
         HighExpr::makeCall(calleeDisplayName(CallTarget), CallTarget, {});
     Call->CallSiteAddr = Op.Addr;
+    Call->IsTailCall = Op.IsTailCall;
     if (Op.Output.Size)
       Call->Type = sourceCallResultType(Op);
     return Call;
