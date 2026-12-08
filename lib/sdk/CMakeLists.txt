@@ -400,6 +400,7 @@ set(NEVERD_SDK_HEADERS
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIBytecode.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPI.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPICPU.h
+    ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPICSupport.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIX87.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIInstructionHelp.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIIRHelp.h
