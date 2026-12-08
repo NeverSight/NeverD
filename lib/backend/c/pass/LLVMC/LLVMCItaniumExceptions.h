@@ -21,6 +21,12 @@ namespace neverd::llvmc {
 inline constexpr llvm::StringLiteral ItaniumExceptionRefusal =
     "neverd.llvmc.itanium-eh-refusal";
 
+/// Why the C of a function the lifter marked with
+/// language_eh_md::ItaniumUnloweredAttribute cannot run as the original: its
+/// body keeps no handler, so every exception would pass it.
+inline constexpr llvm::StringLiteral ItaniumUnloweredReason =
+    "C++ exception flow has no C form: its landing pads did not lower";
+
 /// The support routine translated C calls for a call that may unwind into
 /// a landing pad (resources/c-support/neverd_eh.h).
 inline constexpr llvm::StringLiteral ItaniumInvokeRoutine = "neverd_eh_invoke";

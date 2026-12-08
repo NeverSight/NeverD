@@ -9832,7 +9832,18 @@ its last path segment (`cleanup`), by the image's symbol for it, as it calls a
 C++ method. The C of one function declares it by the image's symbol ahead of
 its definition where its identifier is another, so the rest of the program
 reaches it; a crate's own instance of generic drop glue is a local symbol that
-only that C can supply. A callee whose debug signature returns a record C
+only that C can supply. A caller that names its definitions itself, as the
+Objective-C source projection names each method's C after its
+implementation's address (`neverd_objc_imp_<address>`), the name its callers
+link by, turns that off (`CEmitterOptions::LinkDefinitionsByImageSymbol`).
+GCC 13 at -O2 moves a catch's dispatch to the cold part, which the landing
+pad jumps to after copying the exception and the selector into other
+registers. HighIR builds each single-use definition inline at its use, so
+it indexes definitions in reverse post-order from the entry, then from each
+block only an exception enters, before any block neither reaches: the
+part's blocks, laid out before the pad's, had started a walk of their own, and
+the dispatch compared a register nothing set.
+A callee whose debug signature returns a record C
 cannot spell returns the register pair its calls read where the record is two
 registers wide, as Rust's `Box<dyn Any>` returns its data and vtable pointers
 in RAX:RDX; one register lost the vtable. An argument record's field takes its
@@ -9892,7 +9903,11 @@ which the call takes from there under any convention. HighC's guess that an
 unassigned value is the incoming stack pointer takes no value an instruction
 did not leave, as the selector is. A function whose landing pads did not lower
 keeps no handler, and LLVM C leaves it out ("its landing pads did not lower")
-where it printed the body without its handlers; the lowering reads the rows of
+where it printed the body without its handlers; a unit that cannot leave a
+definition out, as one that names no left-out definitions cannot, prints it in
+its readable form marked analysis-only with that reason
+(`llvmc::ItaniumUnloweredReason`), so that one function fails no unit; the
+lowering reads the rows of
 the function's cold part as its own code. Linking translated functions back
 into their program found more: LLVM C labels a callee of the image by the
 image's symbol where the debug information names it otherwise, and one

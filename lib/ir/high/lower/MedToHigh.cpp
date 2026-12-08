@@ -1341,7 +1341,19 @@ void MedToHighConverter::buildExpressions(const MedFunc &Med) {
     for (size_t I = 0; I < Med.Blocks.size(); ++I)
       IndexOf[Med.Blocks[I].Id] = I;
     std::vector<char> Seen(Med.Blocks.size(), 0);
-    for (size_t Root = 0; Root < Med.Blocks.size(); ++Root) {
+    // The entry first, which a loop back to it may give predecessors, then
+    // each block only an exception enters, then whatever no root reaches: a
+    // block a later root alone reaches, as GCC's cold part a landing pad
+    // jumps to, takes its definitions from it.
+    std::vector<size_t> Starts;
+    if (!Med.Blocks.empty())
+      Starts.push_back(0);
+    for (size_t I = 1; I < Med.Blocks.size(); ++I)
+      if (Med.Blocks[I].Preds.empty())
+        Starts.push_back(I);
+    for (size_t I = 1; I < Med.Blocks.size(); ++I)
+      Starts.push_back(I);
+    for (const size_t Root : Starts) {
       if (Seen[Root])
         continue;
       std::vector<const MedBlock *> Post;

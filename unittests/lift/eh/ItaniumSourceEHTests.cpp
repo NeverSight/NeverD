@@ -21,6 +21,8 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
+#include "neverd/ir/high/HighIR.h"
+#include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/ExceptionInfo.h"
@@ -46,6 +48,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <optional>
 #include <regex>
@@ -176,6 +179,118 @@ TEST(ItaniumSourceEH, PadReadsTakeTheValuesTheLandingPadDelivers) {
     ASSERT_NE(Load, nullptr);
     EXPECT_EQ(Load->getPointerOperand(), PadSlots[I]);
   }
+}
+
+TEST(ItaniumSourceEH, APartAPadJumpsToReadsWhatThePadDelivers) {
+  // GCC 13 at -O2 moves a catch's dispatch to the function's cold part: the
+  // landing pad copies the selector and jumps there. The part's blocks come
+  // before the pad's, and only the pad, a root, reaches them, so HighIR built
+  // the dispatch before the copy it inlines and compared a register nothing
+  // set with 1: the C trapped.
+  constexpr va_t FunctionVA = 0x401000;
+  constexpr va_t ColdVA = 0x400F00;
+  constexpr va_t PadVA = FunctionVA + 0x20;
+  constexpr va_t MayThrowVA = 0x402000;
+  MedFunc Func;
+  Func.Entry = FunctionVA;
+  Func.Name = "cold_dispatch";
+  Func.ReturnType = NdType::makeInt(1, false);
+
+  MedVar Selector;
+  Selector.Kind = MedVar::EHSelector;
+  Selector.Id = -1;
+  Selector.Size = 4;
+  MedVar Copied;
+  Copied.Kind = MedVar::Reg;
+  Copied.TheArch = Arch::X64;
+  Copied.RegOff = x86reg::RDX;
+  Copied.Id = 30;
+  Copied.SSAVer = 2;
+  Copied.Size = 8;
+  MedVar Taken;
+  Taken.Kind = MedVar::Temp;
+  Taken.TheArch = Arch::X64;
+  Taken.Id = 1;
+  Taken.Size = 1;
+
+  MedBlock Entry;
+  Entry.Id = 0;
+  Entry.StartAddr = FunctionVA;
+  Entry.EndAddr = FunctionVA + 0x10;
+  MedOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.Addr = FunctionVA + 4;
+  Call.addInput(MedVar::makeConst(MayThrowVA, 8));
+  Entry.Ops.push_back(std::move(Call));
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = FunctionVA + 8;
+  Return.addInput(MedVar::makeConst(0, 1));
+  Entry.Ops.push_back(std::move(Return));
+  ExceptionalEdge Unwind;
+  Unwind.BlockId = 2;
+  Entry.ExceptionalSuccs.push_back(Unwind);
+
+  MedBlock Cold;
+  Cold.Id = 1;
+  Cold.StartAddr = ColdVA;
+  Cold.EndAddr = ColdVA + 0x10;
+  Cold.Preds = {2};
+  MedOp Compare;
+  Compare.Opcode = NdOp::INT_EQUAL;
+  Compare.Addr = ColdVA;
+  Compare.Output = Taken;
+  Compare.addInput(Copied);
+  Compare.addInput(MedVar::makeConst(1, 8));
+  Cold.Ops.push_back(std::move(Compare));
+  MedOp ColdReturn;
+  ColdReturn.Opcode = NdOp::RETURN;
+  ColdReturn.Addr = ColdVA + 4;
+  ColdReturn.addInput(Taken);
+  Cold.Ops.push_back(std::move(ColdReturn));
+
+  MedBlock Pad;
+  Pad.Id = 2;
+  Pad.StartAddr = PadVA;
+  Pad.EndAddr = PadVA + 0x10;
+  Pad.Succs = {1};
+  ExceptionalEdge Landed;
+  Landed.BlockId = 0;
+  Pad.ExceptionalPreds.push_back(Landed);
+  MedOp Copy;
+  Copy.Opcode = NdOp::COPY;
+  Copy.Addr = PadVA;
+  Copy.OriginSeq = -1;
+  Copy.Output = Copied;
+  Copy.addInput(Selector);
+  Pad.Ops.push_back(std::move(Copy));
+  MedOp Jump;
+  Jump.Opcode = NdOp::BRANCH;
+  Jump.Addr = PadVA + 4;
+  Jump.addInput(MedVar::makeConst(ColdVA, 8));
+  Pad.Ops.push_back(std::move(Jump));
+
+  Func.Blocks.push_back(std::move(Entry));
+  Func.Blocks.push_back(std::move(Cold));
+  Func.Blocks.push_back(std::move(Pad));
+
+  const HighFunc High = MedToHighConverter().convert(Func, Arch::X64);
+  // The part returns whether the selector the pad delivered is 1.
+  std::function<bool(const HighExpr &)> ReadsSelector = [&](const HighExpr &E) {
+    if (E.Kind == ExprKind::Var && E.Var.Kind == MedVar::EHSelector)
+      return true;
+    bool Reads = false;
+    E.forEachChildExpr([&](const ExprPtr &Child) {
+      Reads = Reads || (Child && ReadsSelector(*Child));
+    });
+    return Reads;
+  };
+  bool Found = false;
+  walkStmts(High.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Return && S.RetVal && ReadsSelector(*S.RetVal))
+      Found = true;
+  });
+  EXPECT_TRUE(Found);
 }
 
 TEST(ItaniumSourceEH, ARustPadStatesItsFirstActionAlone) {

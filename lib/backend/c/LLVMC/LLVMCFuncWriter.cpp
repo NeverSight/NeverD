@@ -48,6 +48,7 @@
 #include "neverd/backend/llvm/LLVMSourceCallValue.h"
 #include "neverd/backend/llvm/LLVMSourceSEHFilter.h"
 #include "neverd/backend/llvm/LLVMSourceTypeHints.h"
+#include "neverd/backend/llvm/LanguageEHMetadata.h"
 #include "neverd/backend/llvm/SourceFrameBytes.h"
 #include "neverd/backend/llvm/SourceImageBytes.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
@@ -251,6 +252,10 @@ bool metadataReferencesFunction(
 
 bool LLVMCWriter::isAnalysisOnlyFunction(const llvm::Function &Fn) const {
   if (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute))
+    return true;
+  // Its landing pads did not lower, and its unit cannot leave it out: the C
+  // keeps the readable form.
+  if (Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute))
     return true;
   // Its Microsoft C++ tables are stated through neverd_eh_msvc_invoke
   // (emitSourceMsvcCxx): the C runs as the original does.
@@ -10322,6 +10327,7 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
     OS << x86NativeFunctionPreamble(Fn, Opts.TheArch);
   if (GuardAnalysisOnlyFunctions && isAnalysisOnlyFunction(Fn) &&
       (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute) ||
+       Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute) ||
        functionHasWindowsEHPads(Fn) || functionNeedsAnalysisOnlyEHWrap(Fn) ||
        carriesSEHScopeTable(Fn))) {
     writeAnalysisOnlyFunction(Fn);
@@ -10335,6 +10341,10 @@ void LLVMCWriter::writeAnalysisOnlyFunction(llvm::Function &Fn) {
     if (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute))
       OS << "/* neverd.analysis-only: tentative control flow or deferred "
             "native state proof; not binary-output evidence. */\n";
+    else if (Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute))
+      OS << "/* neverd.analysis-only: recovered C++ exception flow as readable "
+            "C; "
+         << llvmc::ItaniumUnloweredReason << ". */\n";
     else if (Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal))
       OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C; "
          << Fn.getFnAttribute(windows_eh_md::MsvcSourceRefusal)

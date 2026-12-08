@@ -7056,7 +7056,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // `core_ptr_drop_in_place`: a declaration before the definition names
     // the symbol. The image's own copy of a C library routine keeps out of
     // the routine's name, which it would otherwise take from the library.
-    if (DefinedFunctionsByAddress.size() == 1 && Opts.Image && Func.Entry &&
+    if (Opts.LinkDefinitionsByImageSymbol &&
+        DefinedFunctionsByAddress.size() == 1 && Opts.Image && Func.Entry &&
         !PrecallEntry && !RecordEntry && !HeaderRoutineCopies.count(&Func))
       if (const std::string &Symbol = imageFunctionNameAt(Func.Entry);
           !Symbol.empty() && !isSynthesizedFuncName(Symbol)) {

@@ -3115,6 +3115,10 @@ requires HighC to call a Rust function DWARF names `cleanup` by the image's
 symbol for it, and `TheCOfOneFunctionDefinesItsSymbol` requires the C of one
 function, in both views, to declare it by the image's symbol ahead of its
 definition where its identifier is another, and a C function to take no label.
+`CSymbolNames.AUnitThatNamesItsDefinitionsKeepsTheirNames` requires a unit
+whose caller names its definitions itself, as the Objective-C source
+projection does (`CEmitterOptions::LinkDefinitionsByImageSymbol` off), to
+take no label, and a unit with the default to take one.
 `CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
 call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
 every argument, the unit declaring it first.
@@ -23406,6 +23410,10 @@ refused function's unit does not;
 pads lower and whose C then fails to be left out with no support files named;
 `ADefinitionWhosePadsDidNotLowerIsLeftOut` requires a function the lifter marks
 `neverd.itanium.unlowered` to be left out with that reason;
+`APartAPadJumpsToReadsWhatThePadDelivers` lowers to HighIR a function whose
+landing pad copies the selector and jumps to a cold part laid out before it,
+as GCC 13 at -O2 moves a catch's dispatch, and requires the part's return to
+read the selector the pad delivers;
 `EveryInvokeAfterAnEntryInvokeCallsThroughTheRoutine` requires a function whose
 entry block is its first invoke to call through the routine at every invoke (the
 rewrite once inserted the later allocations before the invoke it had removed);
@@ -25874,6 +25882,9 @@ and changing stretch states refuse without creating copies or EH pads.
 promote its retained input after optimization changes the protected-call count:
 the rejected native transaction stays byte-identical, both original invokes
 survive source fallback, and the strict exception contract still validates.
+In a unit that names no left-out definitions, a function whose landing pads
+did not lower keeps its readable form, marked analysis-only with that reason
+(`COutputRetainsVerifiedModulesWithIncompleteNativeLowering`).
 Runtime-call fixtures keep plain `int` parameters from the CRT prototype even
 when debug information names an enum, while ordinary user calls retain enum
 constants. This prevents optimized CRT calls from redeclaring header-owned enums.

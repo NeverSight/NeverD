@@ -212,6 +212,9 @@ const char *objcMethodsJSON(neverd_session_t Sess, size_t MaxFunctions,
     COptions.EmitRecordGuards = false;
     COptions.UseUnalignedPointers = false;
     COptions.UseDebugNames = false;
+    // Each method's C defines neverd_objc_imp_<address>, the name the
+    // projection's callers link by, not the image's symbol for the method.
+    COptions.LinkDefinitionsByImageSymbol = false;
     HighCEmitter Emitter;
     Emitter.prepareImageFunctionNames(S->Img);
     std::string NativeSource;

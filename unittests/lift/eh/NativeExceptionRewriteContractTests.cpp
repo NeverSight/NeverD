@@ -813,10 +813,17 @@ TEST(ExceptionRewriteContract,
     EXPECT_FALSE(llvm::verifyModule(*Module));
     expectOrdinaryCFG(*Module);
 
+    // A unit that names no left-out definitions keeps the function, in its
+    // readable form, and says why that form does not run as the original.
     std::string Source;
     llvm::raw_string_ostream Output(Source);
     ASSERT_TRUE(LLVMCEmitter().emit(*Module, Output, {}));
     EXPECT_NE(Source.find("unlowered_exception_contract"), std::string::npos);
+    EXPECT_NE(Source.find("neverd.analysis-only: recovered C++ exception flow "
+                          "as readable C; C++ exception flow has no C form: "
+                          "its landing pads did not lower"),
+              std::string::npos)
+        << Source;
   }
 }
 

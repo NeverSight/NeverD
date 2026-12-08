@@ -1855,6 +1855,30 @@ TEST(CSymbolNames, ARustCalleeTheDebugInformationNamesShortLinksByItsSymbol) {
   EXPECT_EQ(Source.find(" cleanup("), NotFound) << Source;
 }
 
+TEST(CSymbolNames, AUnitThatNamesItsDefinitionsKeepsTheirNames) {
+  // The Objective-C source projection names each method's C after its
+  // implementation's address, the name its callers link by: the image's
+  // symbol for the method (`-[Probe run]`) labels no definition there.
+  const BinaryImage Img = imageWith("-[Probe run]");
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.Image = &Img;
+  Options.LinkDefinitionsByImageSymbol = false;
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {function("neverd_objc_imp_1100", 0x1100, {})}, OS, Options));
+  OS.flush();
+  EXPECT_EQ(Text.find("__asm__"), NotFound) << Text;
+  EXPECT_NE(Text.find(" neverd_objc_imp_1100(void) {"), NotFound) << Text;
+  // Otherwise the unit links back by the image's symbol.
+  const std::string Linked =
+      emitFor({function("neverd_objc_imp_1100", 0x1100, {})}, BinaryFormat::ELF,
+              Arch::X64, &Img);
+  EXPECT_NE(Linked.find("__asm__(\""), NotFound) << Linked;
+}
+
 TEST(CSymbolNames, TheCOfOneFunctionDefinesItsSymbol) {
   // A translated function links back into the program by the image's symbol
   // for it where its identifier is another: Rust's drop glue for a crate's

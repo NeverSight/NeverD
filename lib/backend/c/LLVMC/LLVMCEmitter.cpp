@@ -4129,18 +4129,15 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
       namesLeftOutDefinitions(Opts, Only, false) && !Opts.LLVMSources;
   // A definition whose landing pads did not lower keeps no handler: its C
   // would let every exception pass where the original catches or cleans up.
-  // A unit that names what it leaves out leaves it out; another fails.
-  {
-    constexpr const char *Unlowered =
-        "C++ exception flow has no C form: its landing pads did not lower";
+  // A unit that names what it leaves out leaves it out; another keeps its
+  // readable form, marked analysis-only with the reason
+  // (writeAnalysisOnlyFunction), so that one function fails no unit.
+  if (CanLeaveOut) {
     LeftOutDefinitions LeftOut;
     for (const auto &Function : Mod)
       if (!Function.isDeclaration() && Selected.contains(Function) &&
-          Function.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute)) {
-        if (!CanLeaveOut)
-          throw std::runtime_error(Unlowered);
-        LeftOut.emplace_back(&Function, Unlowered);
-      }
+          Function.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute))
+        LeftOut.emplace_back(&Function, llvmc::ItaniumUnloweredReason.str());
     if (!LeftOut.empty())
       return emitWithoutDefinitions(*this, Mod, LeftOut, Out, Opts, Dbg, Img);
   }

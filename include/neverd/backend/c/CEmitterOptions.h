@@ -128,6 +128,12 @@ struct CEmitterOptions {
   /// types' definitions (RecordDefinitions) keep their guards regardless.
   bool EmitRecordGuards = true;
   bool UseDebugNames = true;
+  /// A unit of one function links back into the program by the image's
+  /// symbol for it where its identifier is another: a declaration before the
+  /// definition names the symbol (HighC). A caller that names its definitions
+  /// itself, as the Objective-C source projection names each method's C after
+  /// its implementation's address, links by those names and clears this.
+  bool LinkDefinitionsByImageSymbol = true;
   /// Structured pseudocode may use C++ exception syntax. A plain C view
   /// keeps runtime calls and renders unwind-table edges and handler entries
   /// explicitly, as the Itanium C projection already does. Platform C

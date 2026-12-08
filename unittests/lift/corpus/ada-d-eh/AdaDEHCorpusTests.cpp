@@ -108,7 +108,10 @@ TEST(AdaDEHCorpus, RecoversTheCallSiteGraphOnEveryCell) {
       Personalities.insert(getExceptionPersonalityName(Function.Personality));
       for (const ItaniumCallSite &Site : Function.Itanium->CallSites) {
         EXPECT_TRUE(Site.GuardedRange.isValid());
-        EXPECT_TRUE(Function.CodeRange.contains(Site.GuardedRange))
+        // A guarded range belongs to the frame that declared it, or to the
+        // function whose rows a bound GCC cold part joined (ColdFragments.cpp),
+        // as GNAT's -O2 parts do.
+        EXPECT_TRUE(Function.ownsCode(Site.GuardedRange))
             << "call site at 0x" << utohexstr(Site.GuardedRange.Begin)
             << " lies outside its frame";
         if (Site.LandingPadVA == 0)
