@@ -24,7 +24,9 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -344,6 +346,19 @@ struct RegisterModel {
   void (*ImportPops)(const BinaryImage &Image,
                      const llvm::DenseMap<va_t, std::string> &Imports,
                      llvm::DenseMap<va_t, int> &Pops) = nullptr;
+  /// The argument positions an import named \p Name takes, as declarations
+  /// NeverD carries for \p Image say where the C library catalog does not:
+  /// how many, one for each parameter, which of the first eight take a
+  /// floating value (bit 0 the first), and the bytes each passes. False
+  /// where they say nothing.
+  struct DeclaredPositions {
+    unsigned Count = 0;
+    unsigned Floating = 0;
+    std::array<uint8_t, 24> Bytes{};
+  };
+  bool (*DeclaredImportPositions)(const BinaryImage &Image,
+                                  llvm::StringRef Name,
+                                  DeclaredPositions &Positions) = nullptr;
   /// The registers that carry arguments are not filled in order: a
   /// function of the image takes the ones its own code reads, as
   /// compilers pass the arguments of a function they see every call of.
@@ -464,6 +479,13 @@ RegisterModel x86RegisterModel(const BinaryImage &Image);
 void x86WindowsImportPops(const BinaryImage &Image,
                           const llvm::DenseMap<va_t, std::string> &Imports,
                           llvm::DenseMap<va_t, int> &Pops);
+/// Whether \p Image is a Windows program its subsystem gives the user-mode
+/// declarations, not a driver's.
+bool windowsUserImage(const BinaryImage &Image);
+/// RegisterModel::DeclaredImportPositions of 64-bit Windows programs.
+bool x64WindowsUserImportPositions(const BinaryImage &Image,
+                                   llvm::StringRef Name,
+                                   RegisterModel::DeclaredPositions &Positions);
 RegisterModel aarch64RegisterModel(const BinaryImage &Image);
 RegisterModel armRegisterModel(const BinaryImage &Image);
 RegisterModel mipsRegisterModel(const BinaryImage &Image);

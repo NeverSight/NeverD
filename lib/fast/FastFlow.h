@@ -210,9 +210,12 @@ public:
       }
       if (S.A != NoValue)
         Visit(S.A);
-      if (S.Jump == JumpKind::Tail)
+      if (S.Jump == JumpKind::Tail) {
         for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
           Visit(Operands[llvm::countr_zero(Mask)]);
+        for (unsigned K = 0; K < S.StackArguments; ++K)
+          Visit(Operands[Operands.size() - S.StackArguments + K]);
+      }
       break;
     case StatementKind::Call:
     case StatementKind::TailCall:

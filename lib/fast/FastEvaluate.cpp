@@ -828,19 +828,28 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   // least those, and so does one whose arguments were only counted, since
   // an argument may take more than a word. One whose facts are still to
   // come is read later. A jump to something nothing is known of passes on
-  // what the function itself was passed.
-  unsigned Count = Shown;
+  // what the function itself was passed. Where the outgoing words lie in
+  // room the function's frame keeps for them, they are as likely its
+  // lowest locals: only a callee known to take words is passed any, and
+  // only those it takes.
+  const bool Pushed = Registers.ArgumentsOnStack;
+  unsigned Count = Pushed ? Shown : 0;
   unsigned Taken = 0;
-  if (Leaves && Facts)
-    if (const CalleeFacts *Own = Facts->find(Function->Entry, false))
+  // Whose shape says how wide each word's argument is.
+  const ArgumentShape *Widths = nullptr;
+  if (Pushed && Leaves && Facts)
+    if (const CalleeFacts *Own = Facts->find(Function->Entry, false)) {
       Count = Own->Arguments.Stack;
+      Widths = &Own->Arguments;
+    }
   {
     const Statement &S = Body->Statements[Id];
     if (Facts && S.A == NoValue) {
       if (const CalleeFacts *Callee = Facts->find(S.Target, S.ThroughSlot);
           Callee && Callee->ArgumentsKnown) {
         Taken = Callee->Arguments.Stack;
-        Count = Callee->Variadic || Callee->Counted
+        Widths = &Callee->Arguments;
+        Count = Pushed && (Callee->Variadic || Callee->Counted)
                     ? std::max<unsigned>(Taken, Shown)
                     : Taken;
       } else if (!Callee && !S.ThroughSlot && Facts->Later &&
@@ -854,7 +863,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
     Body->Operands.push_back(
         loadAt(Values.operation(NdOp::INT_ADD, Word, Top,
                                 Values.constant(uint64_t(K) * Word, Word)),
-               Word, 0));
+               Widths ? stackArgumentBytes(*Widths, K, Word) : Word, 0));
   Statement &S = Body->Statements[Id];
   S.StackArguments = static_cast<uint8_t>(Count);
   S.StackArgumentsTaken = static_cast<uint8_t>(std::min(Taken, Count));
@@ -1384,6 +1393,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       }
       if (Calls && Registers.ListsStackArguments)
         listStackArguments(Id, /*Leaves=*/false);
+      // A jump through an import's slot leaves for the import with the
+      // frame given back: it passes on the words above the address its own
+      // caller is returned to, as many as the import takes.
+      if (!Calls && Registers.ListsStackArguments &&
+          !Registers.ArgumentsOnStack && Body->Statements[Id].ThroughSlot &&
+          Body->Statements[Id].A == NoValue)
+        listStackArguments(Id, /*Leaves=*/true);
       if (Calls) {
         Body->Statements[Id].ChangesMemory = true;
         LastCall = Id;

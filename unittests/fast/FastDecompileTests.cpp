@@ -352,6 +352,103 @@ TEST(FastDecompile, ReadsOtherTransfersToAddressesHashMapsKeepForThemselves) {
       << Out;
 }
 
+namespace {
+/// A 64-bit Windows image of \p Subsystem whose code calls through the slot
+/// at 0x403000, bound to \p Name of \p Module.
+BinaryImage win64Caller(llvm::ArrayRef<uint8_t> Code, uint16_t Subsystem,
+                        const char *Module, const char *Name) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.DynInfo.PESubsystem = Subsystem;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.begin(), Code.end());
+  static constexpr uint8_t Slot[8] = {};
+  fasttest::mapBytes(Image, ".idata", 0x403000, SegmentFlags::Readable,
+                     std::begin(Slot), std::end(Slot));
+  Import Bound;
+  Bound.Module = Module;
+  Bound.Name = Name;
+  Bound.IATAddr = 0x403000;
+  Image.Imports.push_back(Bound);
+  return Image;
+}
+} // namespace
+
+// Win64 passes the arguments past its four registers in words on the stack,
+// above the 32 bytes the caller keeps for the registers. A call of a
+// Windows API routine the user-mode headers declare lists them, and the
+// stores that put them there are the call's.
+TEST(FastDecompile, AWin64CallOfADeclaredRoutineListsItsStackWords) {
+  // CreateFileW's sixth and fifth arguments are DWORDs, stored with
+  // four-byte moves; its seventh is a HANDLE.
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x48,                   // sub rsp, 0x48
+      0x48, 0xc7, 0x44, 0x24, 0x30, 0, 0, 0, 0, // mov qword [rsp+0x30], 0
+      0xc7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0,    // mov dword [rsp+0x28], 0x80
+      0xc7, 0x44, 0x24, 0x20, 3,    0, 0, 0,    // mov dword [rsp+0x20], 3
+      0x45, 0x31, 0xc9,                         // xor r9d, r9d
+      0x41, 0xb8, 1,    0,    0,    0,          // mov r8d, 1
+      0xba, 0,    0,    0,    0x80,             // mov edx, 0x80000000
+      0xff, 0x15, 0xcf, 0x1f, 0,    0,          // call [0x403000]
+      0x48, 0x83, 0xc4, 0x48,                   // add rsp, 0x48
+      0xc3,                                     // ret
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "CreateFileW");
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "opens"}});
+  const std::string Opens = fasttest::functionText(Out, "opens");
+  EXPECT_NE(Opens.find("CreateFileW(rcx, 0x80000000, 1, 0, 3, 0x80, 0)"),
+            std::string::npos)
+      << Out;
+  EXPECT_EQ(Opens.find("local_"), std::string::npos) << Out;
+}
+
+// A stub that only jumps through an import's slot takes what the import
+// takes, words on the stack too, and passes them on.
+TEST(FastDecompile, AWin64StubOfADeclaredRoutinePassesItsStackWordsOn) {
+  constexpr uint8_t Code[] = {
+      0xff, 0x25, 0xfa, 0x1f, 0, 0, // jmp [0x403000]
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "CreateFileW");
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "stub"}});
+  EXPECT_NE(Out.find("stub(uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t "
+                     "r9, uint32_t stack_28, uint32_t stack_30, uint64_t "
+                     "stack_38)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("CreateFileW(rcx, rdx, r8, r9, stack_28, stack_30, "
+                     "stack_38)"),
+            std::string::npos)
+      << Out;
+}
+
+TEST(FastDecompile, AWin64DriverCallOfAKernelRoutineListsItsStackWords) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x38,                   // sub rsp, 0x38
+      0x48, 0xc7, 0x44, 0x24, 0x28, 0, 0, 0, 0, // mov qword [rsp+0x28], 0
+      0x48, 0x89, 0x54, 0x24, 0x20,             // mov [rsp+0x20], rdx
+      0x45, 0x31, 0xc9,                         // xor r9d, r9d
+      0x45, 0x31, 0xc0,                         // xor r8d, r8d
+      0xba, 1,    0,    0,    0,                // mov edx, 1
+      0xff, 0x15, 0xdd, 0x1f, 0,    0,          // call [0x403000]
+      0x48, 0x83, 0xc4, 0x38,                   // add rsp, 0x38
+      0xc3,                                     // ret
+  };
+  const BinaryImage Image = win64Caller(Code, /*Native=*/1, "ntoskrnl.exe",
+                                        "ObReferenceObjectByHandle");
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "refers"}});
+  const std::string Refers = fasttest::functionText(Out, "refers");
+  EXPECT_NE(Refers.find("ObReferenceObjectByHandle(rcx, 1, 0, 0, rdx, 0)"),
+            std::string::npos)
+      << Out;
+}
+
 TEST(FastDecompile, WritesALoopWithoutGotos) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "sum_list");

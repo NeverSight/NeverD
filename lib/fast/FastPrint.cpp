@@ -3947,7 +3947,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (!First)
         Text.append(", ");
       First = false;
-      type(Word);
+      type(stackArgumentBytes(Known->Arguments, K, Word));
       Text.push_back(' ');
       slot(int64_t(K + 1) * Word + Registers.StackArgumentsFrom);
     }

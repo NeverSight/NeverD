@@ -29,6 +29,16 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   const bool Wide = Image.Arch == Arch::X64;
   Model.CallerHomesArguments = Wide && Model.Convention == BinaryFormat::COFF;
   Model.SharesArgumentPositions = Model.CallerHomesArguments;
+  // Win64 passes the arguments past its four registers in words on the
+  // stack, above the room the caller keeps there for those registers.
+  if (Model.CallerHomesArguments) {
+    Model.ListsStackArguments = true;
+    Model.StackArgumentsFrom = static_cast<unsigned>(
+        Model.Target->integerArgumentLayout(Model.Convention).CallStackBase);
+    // A program's imports take what the Windows user-mode headers declare.
+    if (windowsUserImage(Image))
+      Model.DeclaredImportPositions = x64WindowsUserImportPositions;
+  }
   // The general registers lie eight bytes apart whatever their width, a
   // register of four bytes the first cell of its slot. The flags are one
   // byte each, in the eight bytes from CF on; everything else aligns to

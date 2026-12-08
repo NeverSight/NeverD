@@ -1804,9 +1804,9 @@ bool refineArguments(const RegisterModel &Registers, ArgumentShape &Told,
 }
 
 /// What a routine the Windows headers declare (WindowsKernelRoutines.inc)
-/// takes in registers, by its name: the prototype outranks what its body
-/// reads. The parameters past the registers go on the stack after the home
-/// area, where this route places none.
+/// takes, by its name: the prototype outranks what its body reads. The
+/// parameters past the registers are words on the stack after the home
+/// area, each as wide as the prototype says.
 std::optional<ArgumentShape> declaredArguments(const BinaryImage &Image,
                                                const RegisterModel &Registers,
                                                llvm::StringRef Name) {
@@ -1817,8 +1817,17 @@ std::optional<ArgumentShape> declaredArguments(const BinaryImage &Image,
   if (!Prototype)
     return std::nullopt;
   ArgumentShape Shape;
-  Shape.Integers = std::min<unsigned>(Prototype->ArgCount,
-                                      Registers.IntegerArguments.size());
+  const unsigned Positions = Registers.IntegerArguments.size();
+  Shape.Integers = std::min<unsigned>(Prototype->ArgCount, Positions);
+  // The arguments past the registers are words on the stack, each as wide
+  // as the prototype says.
+  if (Registers.ListsStackArguments && Prototype->ArgCount > Positions) {
+    Shape.Stack = static_cast<uint8_t>(std::min<unsigned>(
+        Prototype->ArgCount - Positions, fast::limits::kMaxStackArguments));
+    for (unsigned K = 0; K < Shape.Stack; ++K)
+      setStackArgumentBytes(Shape, K, Prototype->ArgWidths[Positions + K],
+                            Registers.AddressBytes);
+  }
   return Shape;
 }
 
@@ -2220,6 +2229,37 @@ llvm::Error run(const BinaryImage &Image,
       return std::optional<CalleeFacts>(Known);
     }
     std::optional<CalleeFacts> Known = catalogFacts(Name, Variant);
+    // What declarations the route carries for the image say of a routine
+    // the catalog does not know. Each argument takes a position of its own,
+    // in an integer or a floating register for the first ones and in a word
+    // on the stack past them.
+    RegisterModel::DeclaredPositions Declaration;
+    if (!Known && Registers.DeclaredImportPositions &&
+        Registers.SharesArgumentPositions &&
+        Registers.DeclaredImportPositions(Image, Name, Declaration)) {
+      const unsigned Positions = Declaration.Count;
+      const unsigned Floating = Declaration.Floating;
+      CalleeFacts Declared;
+      Declared.Declared = true;
+      ArgumentShape &Shape = Declared.Arguments;
+      const unsigned Registered =
+          std::min<unsigned>(Positions, Registers.IntegerArguments.size());
+      for (unsigned P = 0; P < Registered; ++P)
+        ((Floating >> P) & 1 ? Shape.Floats : Shape.Integers) = P + 1;
+      for (unsigned P = 0; P < Shape.Integers; ++P)
+        if ((Floating >> P) & 1)
+          Shape.Skipped |= static_cast<uint8_t>(1u << P);
+      sharedArgumentPositions(Registers, Shape);
+      if (Registers.ListsStackArguments && Positions > Registered) {
+        Shape.Stack = static_cast<uint8_t>(std::min<unsigned>(
+            Positions - Registered, fast::limits::kMaxStackArguments));
+        for (unsigned K = 0; K < Shape.Stack; ++K)
+          if (Registered + K < Declaration.Bytes.size())
+            setStackArgumentBytes(Shape, K, Declaration.Bytes[Registered + K],
+                                  Registers.AddressBytes);
+      }
+      return std::optional<CalleeFacts>(Declared);
+    }
     if (Known && Registers.ArgumentsOnStack) {
       if (Known->Arguments.Floats != 0)
         return std::optional<CalleeFacts>();
@@ -2231,11 +2271,20 @@ llvm::Error run(const BinaryImage &Image,
       // Where it passes them in registers, the ones past the registers go
       // on the stack, at places the convention sets and the catalog's
       // counts do not give: the routine is told to take the registers'
-      // worth, as there are cells to name them.
-      Known->Arguments.Integers = std::min<unsigned>(
-          Known->Arguments.Integers, Registers.IntegerArguments.size());
-      Known->Arguments.Floats = std::min<unsigned>(
-          Known->Arguments.Floats, Registers.FloatArguments.size());
+      // worth, as there are cells to name them. Where each argument takes
+      // a position of its own, as on Win64, and all are of one kind, the
+      // positions past the registers are the words there.
+      const unsigned Integers = Known->Arguments.Integers;
+      const unsigned Floats = Known->Arguments.Floats;
+      const unsigned InRegisters = Registers.IntegerArguments.size();
+      if (Registers.ListsStackArguments && Registers.SharesArgumentPositions &&
+          (Floats == 0 || Integers == 0) && Integers + Floats > InRegisters)
+        Known->Arguments.Stack = static_cast<uint8_t>(std::min<unsigned>(
+            Integers + Floats - InRegisters, fast::limits::kMaxStackArguments));
+      Known->Arguments.Integers =
+          std::min<unsigned>(Integers, Registers.IntegerArguments.size());
+      Known->Arguments.Floats =
+          std::min<unsigned>(Floats, Registers.FloatArguments.size());
     }
     return Known;
   };

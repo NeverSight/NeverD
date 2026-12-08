@@ -97,6 +97,38 @@ std::optional<int> declaredPops(const types::TypeLibrary &Headers,
 
 } // namespace
 
+bool neverd::fast::windowsUserImage(const BinaryImage &Image) {
+  if (!Image.DynInfo.PESubsystem)
+    return false;
+  const std::optional<types::HeaderImageKind> Kind =
+      types::peHeaderImageKind(*Image.DynInfo.PESubsystem);
+  if (!Kind)
+    return false;
+  for (types::HeaderLibrary Library :
+       types::imageHeaderLibraries(*Kind, Image.Arch))
+    if (Library == types::HeaderLibrary::WindowsUserX64 ||
+        Library == types::HeaderLibrary::WindowsUserX86 ||
+        Library == types::HeaderLibrary::WindowsUserARM64)
+      return true;
+  return false;
+}
+
+bool neverd::fast::x64WindowsUserImportPositions(
+    const BinaryImage &Image, llvm::StringRef Name,
+    RegisterModel::DeclaredPositions &Positions) {
+  (void)Image;
+  const libc::WindowsUserRoutine *Routine =
+      libc::windowsUserRoutine(std::string_view(Name.data(), Name.size()));
+  if (!Routine)
+    return false;
+  Positions.Count = Routine->Positions;
+  Positions.Floating = Routine->Floating;
+  for (unsigned K = 0; K < Routine->Positions && K < Positions.Bytes.size();
+       ++K)
+    Positions.Bytes[K] = Routine->Widths[K];
+  return true;
+}
+
 void neverd::fast::x86WindowsImportPops(
     const BinaryImage &Image, const llvm::DenseMap<va_t, std::string> &Imports,
     llvm::DenseMap<va_t, int> &Pops) {

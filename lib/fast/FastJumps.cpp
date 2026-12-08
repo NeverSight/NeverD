@@ -765,8 +765,12 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   Jump.Kind = JumpKind::Unresolved;
   const llvm::ArrayRef<Value> Operands = Body.operands(S);
   // The jump leaves the function only with the stack pointer where the
-  // caller's call left it: the return address on top.
-  const Value StackPointer = Operands.empty() ? NoValue : Operands.back();
+  // caller's call left it: the return address on top. The words it passes
+  // on the stack, where it lists any, follow the stack pointer.
+  const Value StackPointer =
+      Operands.size() > S.StackArguments
+          ? Operands[Operands.size() - S.StackArguments - 1]
+          : NoValue;
   const bool FrameGivenBack = StackPointer != NoValue &&
                               Values.isStack(StackPointer) &&
                               Values.stackOffset(StackPointer) == 0;

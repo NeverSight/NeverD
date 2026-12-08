@@ -49,7 +49,34 @@ struct ArgumentShape {
   /// one (RegisterModel::SharesArgumentPositions): the floating cell of a
   /// position an integer argument takes. Bit N is the cell at position N.
   uint8_t FloatSkipped = 0;
+  /// Where a word on the stack passes a narrower argument, as a Win64 word
+  /// of eight bytes does a 32-bit one: two bits a word, the first word's in
+  /// bits 0 and 1, the bytes it passes being the address width shifted right
+  /// by them. Zero for whole words.
+  uint64_t StackWidths = 0;
 };
+
+/// The bytes stack word \p K of \p Shape passes, in words of \p Word bytes.
+inline unsigned stackArgumentBytes(const ArgumentShape &Shape, unsigned K,
+                                   unsigned Word) {
+  return K < 32 ? Word >> ((Shape.StackWidths >> (2 * K)) & 3) : Word;
+}
+
+/// Sets what stack word \p K of \p Shape passes to \p Bytes of a word of
+/// \p Word bytes; a width that is no power of two below the word leaves it
+/// whole.
+inline void setStackArgumentBytes(ArgumentShape &Shape, unsigned K,
+                                  unsigned Bytes, unsigned Word) {
+  if (K >= 32)
+    return;
+  unsigned Code = 0;
+  while (Code < 3 && (Word >> Code) > Bytes)
+    ++Code;
+  if ((Word >> Code) != Bytes)
+    Code = 0;
+  Shape.StackWidths &= ~(uint64_t(3) << (2 * K));
+  Shape.StackWidths |= uint64_t(Code) << (2 * K);
+}
 
 struct CalleeFacts {
   /// The arguments it takes, when ArgumentsKnown: a stub of an import

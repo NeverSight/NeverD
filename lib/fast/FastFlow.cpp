@@ -875,7 +875,9 @@ void FunctionFlow::secondResultsRead(
         const Statement &T = Body.Statements[I];
         if (T.Kind == StatementKind::Call)
           break;
-        if (T.Kind == StatementKind::Store && T.Space == 0 && T.Size == Word &&
+        if (T.Kind == StatementKind::Store && T.Space == 0 &&
+            (T.Size == Word ||
+             (!Registers.ArgumentsOnStack && T.Size < Word)) &&
             Values.isStack(T.A) &&
             Values.stackAfter(T.A) == Values.stackAfter(Top)) {
           Words.try_emplace(Values.stackOffset(T.A), T.B);
@@ -884,7 +886,12 @@ void FunctionFlow::secondResultsRead(
       }
       if (!Carries)
         continue;
-      for (unsigned K = 0; K < limits::kMaxStackArguments; ++K) {
+      // Where the outgoing words lie in room the frame keeps for them, a
+      // store there carries a value on only to a word the call lists.
+      const unsigned Shows = Registers.ArgumentsOnStack
+                                 ? limits::kMaxStackArguments
+                                 : S.StackArguments;
+      for (unsigned K = 0; K < Shows; ++K) {
         const auto Stored =
             Words.find(Values.stackOffset(Top) + Registers.StackArgumentsFrom +
                        int64_t(K) * Word);
@@ -1056,10 +1063,11 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
             for (const Stored &Slot : Latest)
               if (Slot.Offset == Base + int64_t(K) * Word &&
                   Body.Statements[Slot.Statement].B == Operands[First + K])
-                Candidates.push_back({Slot.Offset, Word, Slot.Statement,
-                                      K < S.StackArgumentsTaken
-                                          ? Holds::TakenWord
-                                          : Holds::ShownWord});
+                Candidates.push_back(
+                    {Slot.Offset, Body.Statements[Slot.Statement].Size,
+                     Slot.Statement,
+                     K < S.StackArgumentsTaken ? Holds::TakenWord
+                                               : Holds::ShownWord});
         }
       }
       if (S.Kind != StatementKind::Store) {
@@ -1076,7 +1084,9 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
           return Slot.Offset < At + int64_t(S.Size) &&
                  At < Slot.Offset + int64_t(Word);
         });
-        if (S.Size == Word)
+        // Where the words lie in room the frame keeps for them, a word may
+        // pass a narrower argument, stored by a narrower move.
+        if (S.Size == Word || (!Registers.ArgumentsOnStack && S.Size < Word))
           Latest.push_back({At, I});
       }
       // The address a call of the next instruction pushes for the code
@@ -1410,8 +1420,9 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
         }
       }
     }
-    Again = (Registers.PushesUnreadArguments || Registers.ArgumentsOnStack) &&
-            UnreadStore.empty() && findUnreadStores(Graph, Body);
+    Again =
+        (Registers.PushesUnreadArguments || Registers.ListsStackArguments) &&
+        UnreadStore.empty() && findUnreadStores(Graph, Body);
   }
   Analyzed = true;
   // Where the facts of the functions of the image are still to come, what
