@@ -8926,17 +8926,17 @@
       ],
       "tips": [
         {
-          "en": "SVE2.2 and SME2.2 form: with /Z (zeroing) instead of /M (merging), the inactive elements of the destination are set to 0 instead of keeping their old value, so the result no longer depends on what the destination register held before.",
-          "zh-CN": "SVE2.2 和 SME2.2 形式：用 /Z（清零）代替 /M（合并）时，目的寄存器中不活动的元素会被置为 0，而不是保持原值，所以结果不再依赖目的寄存器之前的内容。",
-          "zh-TW": "SVE2.2 和 SME2.2 形式：用 /Z（清零）代替 /M（合併）時，目的暫存器中不作用的元素會被設為 0，而不是保持原值，所以結果不再依賴目的暫存器之前的內容。",
-          "ja": "SVE2.2 と SME2.2 の形式です。/M（マージ）の代わりに /Z（ゼロ化）を使うと、デスティネーションの非アクティブな要素は元の値を保たずに 0 になるため、結果はデスティネーションレジスタが以前に持っていた内容に依存しなくなります。",
-          "ko": "SVE2.2와 SME2.2 형식입니다. /M(병합) 대신 /Z(제로화)를 쓰면 대상의 비활성 요소가 이전 값을 유지하는 대신 0이 되므로, 결과가 대상 레지스터에 전에 들어 있던 내용에 더 이상 의존하지 않습니다.",
-          "fr": "Forme SVE2.2 et SME2.2 : avec /Z (mise à zéro) au lieu de /M (fusion), les éléments inactifs de la destination sont mis à 0 au lieu de garder leur ancienne valeur, si bien que le résultat ne dépend plus de ce que le registre de destination contenait avant.",
-          "de": "SVE2.2- und SME2.2-Form: Mit /Z (Nullsetzen) statt /M (Zusammenführen) werden die inaktiven Elemente des Ziels auf 0 gesetzt, statt ihren alten Wert zu behalten, sodass das Ergebnis nicht mehr davon abhängt, was das Zielregister vorher enthielt.",
-          "es": "Forma SVE2.2 y SME2.2: con /Z (puesta a cero) en lugar de /M (fusión), los elementos inactivos del destino se ponen a 0 en vez de conservar su valor anterior, de modo que el resultado ya no depende de lo que contenía antes el registro de destino.",
-          "it": "Forma SVE2.2 e SME2.2: con /Z (azzeramento) al posto di /M (fusione), gli elementi inattivi della destinazione vengono posti a 0 invece di mantenere il vecchio valore, per cui il risultato non dipende più da ciò che il registro di destinazione conteneva prima.",
-          "ru": "Форма SVE2.2 и SME2.2: при /Z (обнулении) вместо /M (слияния) неактивные элементы приёмника устанавливаются в 0, а не сохраняют прежнее значение, поэтому результат больше не зависит от того, что содержал регистр-приёмник раньше.",
-          "ar": "صيغة SVE2.2 وSME2.2: عند استخدام /Z (التصفير) بدلًا من /M (الدمج) تُضبط العناصر غير النشطة في الوجهة على 0 بدل أن تحتفظ بقيمتها القديمة، فلا تعود النتيجة تعتمد على ما كان يحتويه سجل الوجهة من قبل."
+          "en": "With /Z (SVE2.2 or SME2.2), fcvtnt, bfcvtnt and fcvtxnt preserve every even-numbered element of Zd and zero the inactive odd-numbered elements. For fcvtx, both elements of each inactive pair are zeroed.",
+          "zh-CN": "在 SVE2.2 或 SME2.2 的 /Z 形式中，fcvtnt、bfcvtnt 和 fcvtxnt 保留 Zd 的所有偶数编号元素，并将不活动的奇数编号元素清零。fcvtx 将每个不活动元素对中的两个元素都清零。",
+          "zh-TW": "在 SVE2.2 或 SME2.2 的 /Z 形式中，fcvtnt、bfcvtnt 和 fcvtxnt 保留 Zd 的所有偶數編號元素，並將未作用的奇數編號元素清零。fcvtx 將每個未作用元素對中的兩個元素都清零。",
+          "ja": "SVE2.2 または SME2.2 の /Z 形式では、fcvtnt、bfcvtnt、fcvtxnt は Zd の偶数番号の要素をすべて保持し、非アクティブな奇数番号の要素を 0 にします。fcvtx は非アクティブな各ペアの両方の要素を 0 にします。",
+          "ko": "SVE2.2 또는 SME2.2의 /Z 형식에서 fcvtnt, bfcvtnt, fcvtxnt는 Zd의 모든 짝수 번호 요소를 유지하고 비활성 홀수 번호 요소를 0으로 만듭니다. fcvtx는 비활성 쌍마다 두 요소를 모두 0으로 만듭니다.",
+          "fr": "Dans la forme /Z (SVE2.2 ou SME2.2), fcvtnt, bfcvtnt et fcvtxnt conservent tous les éléments de rang pair de Zd et mettent à zéro les éléments inactifs de rang impair. Pour fcvtx, les deux éléments de chaque paire inactive sont mis à zéro.",
+          "de": "In der /Z-Form (SVE2.2 oder SME2.2) erhalten fcvtnt, bfcvtnt und fcvtxnt alle Elemente mit geradem Index in Zd und setzen die inaktiven Elemente mit ungeradem Index auf null. fcvtx setzt beide Elemente jedes inaktiven Paars auf null.",
+          "es": "En la forma /Z (SVE2.2 o SME2.2), fcvtnt, bfcvtnt y fcvtxnt conservan todos los elementos de índice par de Zd y ponen a cero los elementos inactivos de índice impar. fcvtx pone a cero ambos elementos de cada par inactivo.",
+          "it": "Nella forma /Z (SVE2.2 o SME2.2), fcvtnt, bfcvtnt e fcvtxnt conservano tutti gli elementi di indice pari di Zd e azzerano gli elementi inattivi di indice dispari. fcvtx azzera entrambi gli elementi di ogni coppia inattiva.",
+          "ru": "В форме /Z (SVE2.2 или SME2.2) команды fcvtnt, bfcvtnt и fcvtxnt сохраняют все элементы Zd с чётными индексами и обнуляют неактивные элементы с нечётными индексами. Команда fcvtx обнуляет оба элемента каждой неактивной пары.",
+          "ar": "في صيغة /Z ‏(SVE2.2 أو SME2.2) تحتفظ التعليمات fcvtnt وbfcvtnt وfcvtxnt بكل عناصر Zd ذات الفهارس الزوجية وتصفّر العناصر غير النشطة ذات الفهارس الفردية. وتصفّر fcvtx كلا العنصرين في كل زوج غير نشط."
         }
       ],
       "see": ["fcvtlt", "fcvtnb", "bfcvtn", "fcvtxn", "fcvtn"]

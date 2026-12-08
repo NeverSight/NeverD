@@ -336,11 +336,21 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     answers six additional Arm spellings: `cpy`, `fcpy`, `fdup`, `mova`, `facle` and `faclt`.
     [Arm A64 instruction set, 2026-03](https://developer.arm.com/documentation/ddi0602/2026-03)
 
-    Execution of forms that require non-streaming SVE, SVE2.1, SVE2.2,
-    SME2.1 or FP8 is open. So is native-speaker review. Other Arm names
-    outside the decoder's vocabulary still need entries, including
-    `expand`, `firstp`, `lastp`, `bfscale`, `pmlal`, the `*mop4*` and
-    `*tmopa` outer products, and `aesemc` and `aesdimc`.
+    Further execution checks covered representative non-streaming SVE and
+    streaming SME forms in QEMU at vector lengths of 128, 256 and 512 bits.
+    They compared register, memory and tile results for gather/scatter, ZA
+    slices, FP8 conversion and accumulation, and the newer `/Z` forms.
+    The `/Z` forms of `fcvtnt`, `bfcvtnt` and `fcvtxnt` preserve every even
+    destination element and clear inactive odd elements. Grouped FP8
+    `bfcvt` trapped in QEMU and on the Apple M4 Max used for the hardware
+    checks, so its runtime result is still open.
+
+    Representatives of 25 additional Arm names were also executed. The six
+    `*tmopa` names required local fixes to the emulator's control register
+    and indexed control slice. These 25 names still need reference entries,
+    including `expand`, `firstp`, `lastp`, `bfscale`, `pmlal`, the `*mop4*` and
+    `*tmopa` outer products, and `aesemc` and `aesdimc`. Native-speaker review
+    remains open.
   - ARM (2 names): only the spellings for an undefined encoding. MVE, the
     Armv8.1-M vector extension, is not decoded by this Capstone build, so it
     is outside the figures and has no entry (`vctp`, `vpst`, `dlstp`, `letp`

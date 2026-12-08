@@ -282,9 +282,9 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    mentioned them. The forms were added (each assembles with LLVM 22's
    `llvm-mc`) with one tip in 11 languages.
 
-   Execution of the non-streaming SVE, SVE2.1, SVE2.2, SME2.1 and FP8
-   forms is still open. Those forms were checked against the Arm instruction
-   pages and assembled. Native-speaker review of the translations is also open.
+   The [execution checks](#sve-and-sme-execution-checks) below cover
+   representatives of these forms. Native-speaker review of the translations
+   is open.
 
 ## Follow-up on the operand and specification checks
 
@@ -337,6 +337,46 @@ embedded checks, and `shapes.after.tsv` records residual layouts.
 `cleanup.json` indexes the superseded files archived with verified
 decompressed hashes and records the duplicate inputs and disposable
 oracle libraries that were removed.
+
+## SVE and SME execution checks
+
+QEMU TCG executed AArch64 fixtures at vector lengths of 128, 256 and 512 bits
+with nonzero inputs, prefilled destinations and mixed predicates where the
+forms use them. The fixtures compare the resulting register, predicate,
+memory, ZA tile and status bits with expected values calculated from the Arm
+instruction pages.
+
+- QEMU 11.1.4 passed 36 cases covering strided non-temporal loads and stores,
+  horizontal and vertical ZA slices, signed-offset gather and scatter,
+  reverse predicates and counters, multi-vector LUTI4, grouped ZERO,
+  ADCLB and ADCLT, and FP16 widening.
+- Unmodified QEMU 11.2.0-rc3 passed 304 cases for 46 mnemonics with `/Z`
+  forms, including merging controls and checks for `FPSR.QC`. The
+  `fcvtnt`, `bfcvtnt` and `fcvtxnt` tests confirmed that `/Z` preserves
+  every even destination element and zeroes inactive odd elements.
+  `fcvtx /Z` zeroes both elements of each inactive pair. The shared
+  reference tip now describes both behaviors in all 11 languages.
+- The same release candidate passed 136 cases for FP8 conversions and
+  grouped scaling, widening multiply-add and dot products. Three cases for
+  grouped `bfcvt` from BFloat16 to FP8 assembled and took an undefined-
+  instruction exception. The simulator's SME decode table lacks that
+  encoding. The 512-bit case also raised SIGILL on the Apple M4 Max.
+- The 25 names outside the saved decoder sweep had 111 cases. Unmodified
+  QEMU passed all 93 cases for 19 names. In the other 18 cases QEMU used
+  `Zm` as the `Zk` control operand and scaled the indexed bit offset
+  incorrectly for 16-bit and 8-bit source elements. A local QEMU patch
+  selected the decoded `Zk` and used offsets of `index * SVL / 8` and
+  `index * SVL / 4` bits, respectively, with SVL expressed in bits. All
+  18 cases then matched the expected ZA tiles across all six `*tmopa` names.
+  Those six forms raised SIGILL on the M4.
+- Six streaming controls passed on the Apple M4 Max at 512 bits. The other
+  14 hardware probes raised SIGILL, including the grouped FP8 `bfcvt` and
+  the six `*tmopa` probes above.
+
+These checks cover the listed operand shapes and inputs. They run outside the
+reference's worked-example runner. The 25 names still need reference entries.
+Local fixtures, raw state and the QEMU patch are in
+`build-gui-lowir-dev/isaaudit/sve-sme-runtime.DntaIF/`.
 
 ## How the vocabulary was swept
 
@@ -464,10 +504,10 @@ Ordered by what protects the data first, then what widens it.
    print. RISC-V, MIPS, PowerPC and AArch64 are closed: all 1,508, 1,231, 1,633
    and 1,527 names have an entry. On AArch64, the two Arm instruction-page
    audits cover the 328 SVE and SME entries that the vocabulary sweeps
-   wrote or extended. The follow-up added six Arm aliases. The open work
-   there includes running the forms that require newer features, giving
-   the entries worked examples, and describing the remaining 25 Arm names
-   from the earlier list (`expand`, `firstp`, `lastp`, `bfscale`,
+   wrote or extended. The follow-up added six Arm aliases and executed
+   representatives of newer forms. Open work includes checking remaining
+   operand variants, giving the entries worked examples, and describing
+   the 25 Arm names from the earlier list (`expand`, `firstp`, `lastp`, `bfscale`,
    `pmlal`, the `*mop4*` and `*tmopa` outer products, `aesemc` and `aesdimc`).
    Take the rest in order of how often real code uses them. A family with
    regular operand suffixes (PowerPC `xvadddp`) can either get a candidate rule in
