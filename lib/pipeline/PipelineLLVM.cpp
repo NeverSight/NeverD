@@ -324,30 +324,10 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
         const auto Reconciled = [&](bool Kept) {
           if (Kept)
             return true;
-          if (!Collect)
+          if (!Collect || !pipeline_detail::leaveOutRefusedBodies(
+                              Refusals, Funcs, IndexOf, Emission.Sources.get(),
+                              Shard.LeftOut))
             return false;
-          for (ResolvedCallRefusal &Refusal : Refusals) {
-            llvm::Function &Body = *Refusal.Caller;
-            auto Identity = rewrite_source::getOriginalVA(Body);
-            if (!Identity) {
-              llvm::consumeError(Identity.takeError());
-              return false;
-            }
-            const auto Index =
-                *Identity ? IndexOf.find(**Identity) : IndexOf.end();
-            if (Index == IndexOf.end() || Body.isDeclaration())
-              return false;
-            if (Emission.Sources)
-              for (auto It = Emission.Sources->Functions.begin();
-                   It != Emission.Sources->Functions.end();)
-                It = It->second == &Body ? Emission.Sources->Functions.erase(It)
-                                         : std::next(It);
-            Body.deleteBody();
-            rewrite_source::setOriginalVA(Body, Funcs[Index->second].Entry);
-            Shard.LeftOut.emplace_back(Index->second,
-                                       std::move(Refusal.Reason));
-          }
-          Refusals.clear();
           LeftOutBodies = true;
           return true;
         };
@@ -460,30 +440,11 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
     const auto Reconciled = [&](bool Kept) {
       if (Kept)
         return true;
-      if (!Collect)
+      if (!Collect ||
+          !pipeline_detail::leaveOutRefusedBodies(
+              Refusals, Funcs, IndexOf, Result.Sources.get(), Result.LeftOut,
+              [&](va_t Entry) { LinkedFunctionNames.erase(Entry); }))
         return false;
-      for (ResolvedCallRefusal &Refusal : Refusals) {
-        llvm::Function &Body = *Refusal.Caller;
-        auto Identity = rewrite_source::getOriginalVA(Body);
-        if (!Identity) {
-          llvm::consumeError(Identity.takeError());
-          return false;
-        }
-        const auto Index = *Identity ? IndexOf.find(**Identity) : IndexOf.end();
-        if (Index == IndexOf.end() || Body.isDeclaration())
-          return false;
-        const va_t Entry = Funcs[Index->second].Entry;
-        if (Result.Sources)
-          for (auto It = Result.Sources->Functions.begin();
-               It != Result.Sources->Functions.end();)
-            It = It->second == &Body ? Result.Sources->Functions.erase(It)
-                                     : std::next(It);
-        LinkedFunctionNames.erase(Entry);
-        Body.deleteBody();
-        rewrite_source::setOriginalVA(Body, Entry);
-        Result.LeftOut.emplace_back(Index->second, std::move(Refusal.Reason));
-      }
-      Refusals.clear();
       LeftOutBodies = true;
       return true;
     };
@@ -535,6 +496,37 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
     appendError("LLVM " + Phase + " failed: unknown exception");
   }
   return Result;
+}
+
+bool pipeline_detail::leaveOutRefusedBodies(
+    std::vector<ResolvedCallRefusal> &Refusals,
+    const std::vector<MedFunc> &Funcs, const std::map<va_t, size_t> &IndexOf,
+    LLVMSourceMap *Sources,
+    std::vector<std::pair<size_t, std::string>> &LeftOut,
+    llvm::function_ref<void(va_t)> Forget) {
+  for (ResolvedCallRefusal &Refusal : Refusals) {
+    llvm::Function &Body = *Refusal.Caller;
+    auto Identity = rewrite_source::getOriginalVA(Body);
+    if (!Identity) {
+      llvm::consumeError(Identity.takeError());
+      return false;
+    }
+    const auto Index = *Identity ? IndexOf.find(**Identity) : IndexOf.end();
+    if (Index == IndexOf.end() || Body.isDeclaration())
+      return false;
+    const va_t Entry = Funcs[Index->second].Entry;
+    if (Sources)
+      for (auto It = Sources->Functions.begin();
+           It != Sources->Functions.end();)
+        It = It->second == &Body ? Sources->Functions.erase(It) : std::next(It);
+    if (Forget)
+      Forget(Entry);
+    Body.deleteBody();
+    rewrite_source::setOriginalVA(Body, Entry);
+    LeftOut.emplace_back(Index->second, std::move(Refusal.Reason));
+  }
+  Refusals.clear();
+  return true;
 }
 
 } // namespace neverd

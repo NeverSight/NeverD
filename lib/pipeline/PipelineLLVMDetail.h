@@ -7,8 +7,12 @@
 #ifndef NEVERD_LIB_PIPELINE_PIPELINELLVMDETAIL_H
 #define NEVERD_LIB_PIPELINE_PIPELINELLVMDETAIL_H
 
+#include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,6 +43,30 @@ struct LLVMShardPlan {
 /// in one weighted unit. Image supplies instruction-mode address normalization.
 LLVMShardPlan planLLVMEmissionShards(const std::vector<MedFunc> &Funcs,
                                      const BinaryImage *Image = nullptr);
+
+/// Leave out each body \p Refusals names, as a unit that names what it leaves
+/// out does: the body stays declared with its source identity, \p Sources
+/// forgets it, and \p LeftOut notes why by its index in \p Funcs, which
+/// \p IndexOf gives for an entry. \p Forget hears each entry left out. False
+/// where a refused body is no definition of \p Funcs.
+bool leaveOutRefusedBodies(std::vector<ResolvedCallRefusal> &Refusals,
+                           const std::vector<MedFunc> &Funcs,
+                           const std::map<va_t, size_t> &IndexOf,
+                           LLVMSourceMap *Sources,
+                           std::vector<std::pair<size_t, std::string>> &LeftOut,
+                           llvm::function_ref<void(va_t)> Forget = {});
+
+/// Reconcile the resolved calls of a unit's optimized module and verify it,
+/// as a shard does: where \p Omit, a body whose call the module cannot
+/// reconcile is left out (leaveOutRefusedBodies) and the others are checked
+/// again. \p AfterNormalize runs between the reconciliation and the
+/// verifier. False, with \p Error, where the module stays inconsistent;
+/// \p VerifierFailed says whether the verifier refused it.
+bool reconcileOptimizedUnit(
+    llvm::Module &M, const std::vector<MedFunc> &Funcs, LLVMSourceMap *Sources,
+    bool Omit, std::vector<std::pair<size_t, std::string>> &LeftOut,
+    std::string &Error, bool &VerifierFailed,
+    llvm::function_ref<bool(std::string &)> AfterNormalize = {});
 
 } // namespace pipeline_detail
 } // namespace neverd

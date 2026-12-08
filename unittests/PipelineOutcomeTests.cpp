@@ -2300,6 +2300,71 @@ TEST(PipelineOutcome, UnreconciledShardCallLeavesOnlyItsBodyOut) {
   }
 }
 
+// A unit emitted whole reconciles its optimized calls as a shard does: where
+// it names what it leaves out, a body whose resolved call no recovered
+// binding fits is declared only, with its source identity and why, and the
+// others are kept; otherwise the unit fails.
+TEST(PipelineOutcome, UnreconciledOptimizedCallLeavesOnlyItsBodyOut) {
+  for (bool Omit : {true, false}) {
+    SCOPED_TRACE(Omit);
+    std::vector<MedFunc> Functions(2);
+    Functions[0].Entry = 0x1000;
+    Functions[0].Name = "caller";
+    Functions[1].Entry = 0x2000;
+    Functions[1].Name = "other";
+    llvm::LLVMContext Context;
+    auto Module = shardModule(Context, "caller");
+    Module->setDataLayout("e-p:64:64");
+    rewrite_source::setOriginalVA(*Module->getFunction("caller"), 0x1000);
+    // The other body calls the caller, which keeps its declaration.
+    auto *Other = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(Context), false),
+        llvm::GlobalValue::ExternalLinkage, "other", *Module);
+    llvm::IRBuilder<> OtherBuilder(
+        llvm::BasicBlock::Create(Context, "entry", Other));
+    OtherBuilder.CreateCall(Module->getFunction("caller"));
+    OtherBuilder.CreateRetVoid();
+    rewrite_source::setOriginalVA(*Other, 0x2000);
+    // The import takes two arguments; the caller's call passes one.
+    auto *I64 = llvm::Type::getInt64Ty(Context);
+    auto *Target = llvm::Function::Create(
+        llvm::FunctionType::get(I64, {I64, I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "late_import", *Module);
+    auto *Caller = Module->getFunction("caller");
+    llvm::IRBuilder<> Builder(Caller->getEntryBlock().getTerminator());
+    Builder.CreateCall(llvm::FunctionType::get(I64, {I64}, false), Target,
+                       {Builder.getInt64(7)});
+    ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+
+    std::vector<std::pair<size_t, std::string>> LeftOut;
+    std::string Error;
+    bool VerifierFailed = true;
+    testing::internal::CaptureStderr();
+    const bool Kept = pipeline_detail::reconcileOptimizedUnit(
+        *Module, Functions, nullptr, Omit, LeftOut, Error, VerifierFailed);
+    testing::internal::GetCapturedStderr();
+    EXPECT_FALSE(VerifierFailed);
+    if (!Omit) {
+      EXPECT_FALSE(Kept);
+      EXPECT_NE(Error.find("resolved call signature mismatch"),
+                std::string::npos)
+          << Error;
+      EXPECT_TRUE(LeftOut.empty());
+      continue;
+    }
+    ASSERT_TRUE(Kept) << Error;
+    EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    EXPECT_TRUE(Caller->isDeclaration());
+    auto Entry = rewrite_source::getOriginalVA(*Caller);
+    ASSERT_TRUE(bool(Entry));
+    EXPECT_EQ(*Entry, std::optional<uint64_t>(0x1000));
+    EXPECT_FALSE(Other->isDeclaration());
+    ASSERT_EQ(LeftOut.size(), 1u);
+    EXPECT_EQ(LeftOut.front().first, 0u);
+    EXPECT_FALSE(LeftOut.front().second.empty());
+  }
+}
+
 // A list of refusals names each function with a call its target cannot take
 // once, with why, and the calls of the other functions are still reconciled.
 TEST(PipelineOutcome, ResolvedCallRefusalsNameEachFunctionOnce) {

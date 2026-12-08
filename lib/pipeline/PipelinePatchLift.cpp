@@ -589,27 +589,40 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
     }
   }
 
-  if (!normalizeResolvedLLVMCalls(*Result.LlvmModule,
-                                  Result.LLVMSources.get())) {
-    Result.Error = kCallSignatureMismatch;
-    return false;
-  }
-  if (Opts.PatchMode && Img.isArm64e()) {
-    llvm::SmallVector<va_t> Admitted;
-    for (const auto &Audit : Result.FunctionAudits)
-      if (Audit.HasMedIR && Audit.MedIRVerified &&
-          Audit.UnsupportedInstructions.empty() &&
-          Audit.DecodeFailures.empty() && Audit.TruncatedPaths.empty() &&
-          Audit.UnprovenReturns.empty())
-        Admitted.push_back(Audit.Entry);
-    if (auto Error =
-            lowerMachORegisterResults(*Result.LlvmModule, Img, Admitted,
-                                      NativeRegisterEntries, Result.LowFuncs)) {
-      Result.Error = llvm::toString(std::move(Error));
+  // As a shard does, a body whose resolved call the optimized module cannot
+  // reconcile is declared only where the unit names what it leaves out, and
+  // the others are kept. A patch rewrites every function it lifts.
+  const bool OmitRefusedAfterOptimization = Opts.OmitRefusedLLVMBodies &&
+                                            !Opts.PatchMode &&
+                                            !Result.InterpreterMachineSourceABI;
+  bool MachORegisterLoweringFailed = false;
+  if (!pipeline_detail::reconcileOptimizedUnit(
+          *Result.LlvmModule, Result.MedFuncs, Result.LLVMSources.get(),
+          OmitRefusedAfterOptimization, LeftOut, Result.Error,
+          Result.LLVMVerifierFailed, [&](std::string &Error) {
+            if (!Opts.PatchMode || !Img.isArm64e())
+              return true;
+            llvm::SmallVector<va_t> Admitted;
+            for (const auto &Audit : Result.FunctionAudits)
+              if (Audit.HasMedIR && Audit.MedIRVerified &&
+                  Audit.UnsupportedInstructions.empty() &&
+                  Audit.DecodeFailures.empty() &&
+                  Audit.TruncatedPaths.empty() && Audit.UnprovenReturns.empty())
+                Admitted.push_back(Audit.Entry);
+            if (auto Lowering = lowerMachORegisterResults(
+                    *Result.LlvmModule, Img, Admitted, NativeRegisterEntries,
+                    Result.LowFuncs)) {
+              Error = llvm::toString(std::move(Lowering));
+              MachORegisterLoweringFailed = true;
+              return false;
+            }
+            return true;
+          })) {
+    if (MachORegisterLoweringFailed) {
       Result.LlvmModule.reset();
       Result.LLVMSources.reset();
-      return false;
     }
+    return false;
   }
 
   llvm::DenseSet<va_t> DefinedEntries;
@@ -643,20 +656,50 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
         Audit.LLVMDiagnostic =
             Reason.empty() ? "its body refused LLVM emission" : Reason;
 
+  return true;
+}
+
+bool pipeline_detail::reconcileOptimizedUnit(
+    llvm::Module &M, const std::vector<MedFunc> &Funcs, LLVMSourceMap *Sources,
+    bool Omit, std::vector<std::pair<size_t, std::string>> &LeftOut,
+    std::string &Error, bool &VerifierFailed,
+    llvm::function_ref<bool(std::string &)> AfterNormalize) {
+  std::map<va_t, size_t> IndexOf;
+  if (Omit)
+    for (size_t I = 0; I < Funcs.size(); ++I)
+      IndexOf.emplace(Funcs[I].Entry, I);
+  std::vector<ResolvedCallRefusal> Refusals;
+  auto *Collect = Omit ? &Refusals : nullptr;
+  bool LeftOutBodies = false;
+  const auto Reconciled = [&](bool Kept) {
+    if (Kept)
+      return true;
+    if (!Collect ||
+        !leaveOutRefusedBodies(Refusals, Funcs, IndexOf, Sources, LeftOut))
+      return false;
+    LeftOutBodies = true;
+    return true;
+  };
+  VerifierFailed = false;
+  if (!Reconciled(normalizeResolvedLLVMCalls(M, Sources, false, Collect))) {
+    Error = kCallSignatureMismatch;
+    return false;
+  }
+  if (AfterNormalize && !AfterNormalize(Error))
+    return false;
   std::string FinalVerifyError;
   llvm::raw_string_ostream FinalVerifyStream(FinalVerifyError);
-  Result.LLVMVerifierFailed =
-      llvm::verifyModule(*Result.LlvmModule, &FinalVerifyStream);
-  if (Result.LLVMVerifierFailed) {
-    Result.Error = "final LLVM verification failed: " + FinalVerifyError;
-    llvm::WithColor::warning() << "pipeline: " << Result.Error << "\n";
+  VerifierFailed = llvm::verifyModule(M, &FinalVerifyStream);
+  if (VerifierFailed) {
+    Error = "final LLVM verification failed: " + FinalVerifyError;
+    llvm::WithColor::warning() << "pipeline: " << Error << "\n";
     return false;
   }
-  if (!validateResolvedLLVMCallSignatures(*Result.LlvmModule)) {
-    Result.Error = kCallSignatureMismatch;
+  if (!Reconciled(validateResolvedLLVMCallSignatures(M, false, Collect)) ||
+      (LeftOutBodies && !validateResolvedLLVMCallSignatures(M))) {
+    Error = kCallSignatureMismatch;
     return false;
   }
-
   return true;
 }
 
