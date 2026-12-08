@@ -257,6 +257,50 @@ std::string decompileFPXX(std::optional<uint8_t> FloatingABI,
   return fasttest::decompile(Image, {{0x401000, "twice"}, {0x401010, "odd"}});
 }
 
+// O32 passes the arguments past a0 to a3 in words from 16 bytes above the
+// stack pointer, an argument of two words from an even one: a function
+// takes the words it reads, and a call passes them, the last stored in the
+// call's delay slot.
+TEST(FastMIPS, AFunctionTakesTheStackWordsItReadsPastTheHomeArea) {
+  constexpr uint32_t Words[] = {
+      0x8fa20010, // 0x401000 takes: lw $v0, 16($sp)
+      0x8fa30018, //   lw $v1, 24($sp)
+      0x03e00008, //   jr $ra
+      0x00431021, //   addu $v0, $v0, $v1
+      0x27bdffd8, // 0x401010 calls: addiu $sp, $sp, -40
+      0xafbf0024, //   sw $ra, 36($sp)
+      0x24080005, //   li $t0, 5
+      0xafa80010, //   sw $t0, 16($sp)
+      0x24080007, //   li $t0, 7
+      0x0c100400, //   jal takes
+      0xafa80018, //   sw $t0, 24($sp)
+      0x8fbf0024, //   lw $ra, 36($sp)
+      0x03e00008, //   jr $ra
+      0x27bd0028, //   addiu $sp, $sp, 40
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS32EL;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find("takes(uint32_t stack_10, uint32_t stack_18)"),
+            std::string::npos)
+      << Out;
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("takes(5, /* stack_18 */ 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
 TEST(FastMIPS, RunsTheInstructionAfterATransferBeforeIt) {
   const std::string Text = decompile();
   const std::string Callee = functionText(Text, "add_one");

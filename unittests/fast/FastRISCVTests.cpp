@@ -155,6 +155,51 @@ std::string decompile() {
   return fasttest::decompile(fixtureImage(), fixtureFunctions());
 }
 
+// RV32 passes the arguments past its registers in words of four bytes and
+// aligns one of two words: a word a function does not read below its last
+// is none it takes, and its calls pass nothing in it.
+TEST(FastRISCV, A32BitFunctionTakesOnlyTheStackWordsItReads) {
+  constexpr uint32_t Words[] = {
+      0x00012503, // 0x401000 takes: lw a0, 0(sp)
+      0x00812583, //   lw a1, 8(sp)
+      0x00b50533, //   add a0, a0, a1
+      0x00008067, //   ret
+      0xff010113, // 0x401010 calls: addi sp, sp, -16
+      0x00112623, //   sw ra, 12(sp)
+      0x00500293, //   li t0, 5
+      0x00512023, //   sw t0, 0(sp)
+      0x00700293, //   li t0, 7
+      0x00512423, //   sw t0, 8(sp)
+      0xfd9ff0ef, //   jal takes
+      0x00c12083, //   lw ra, 12(sp)
+      0x01010113, //   addi sp, sp, 16
+      0x00008067, //   ret
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  BinaryImage Image;
+  Image.Arch = Arch::RISCV32D;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.RISCV.Multiply = Image.RISCV.Atomic = Image.RISCV.Compressed = true;
+  Image.RISCV.SingleFloat = Image.RISCV.DoubleFloat = true;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find("takes(uint32_t stack_0, uint32_t stack_8)"),
+            std::string::npos)
+      << Out;
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("takes(5, /* stack_8 */ 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
 // RV64's convention passes the arguments past its registers in words from
 // where the call leaves the stack pointer: a function of the image names
 // those it reads, each as wide as it reads it, and a call that stores one

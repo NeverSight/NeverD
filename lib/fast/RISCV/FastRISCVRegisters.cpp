@@ -52,16 +52,19 @@ RegisterModel neverd::fast::riscvRegisterModel(const BinaryImage &Image) {
     Model.ProtectorFailure = "__stack_chk_fail";
   }
   Model.bindConvention();
-  // A floating argument past fa7 goes where an integer would. RV64's
-  // convention passes the arguments past its registers in words of eight
-  // bytes from where the call leaves the stack pointer; RV32 starts an
-  // argument of two words at an even word, leaving words a call does not
-  // pass. Go's convention keeps the return address a caller saved where
+  // A floating argument past fa7 goes where an integer would. The
+  // convention passes the arguments past its registers in words from where
+  // the call leaves the stack pointer; RV32 aligns an argument of two
+  // words on the stack, leaving words a call does not pass, and a
+  // function's shape leaves out the words below its last that it does not
+  // take. Go's convention keeps the return address a caller saved where
   // the first word would be: an image that carries Go's function table,
   // whose module the loader does not read for this target, lists none.
   Model.FloatsPastRegistersTakeIntegerRegisters = true;
-  if (Width == 8 && Image.Format == BinaryFormat::ELF &&
-      !go_loader::hasGoRuntimeMetadata(Image))
+  if (Image.Format == BinaryFormat::ELF &&
+      !go_loader::hasGoRuntimeMetadata(Image)) {
     Model.listStackArgumentsByLayout();
+    Model.LeavesOutUntakenStackWords = Width == 4;
+  }
   return Model;
 }

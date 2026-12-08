@@ -17,6 +17,7 @@
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/MIPSImageMetadata.h"
+#include "neverd/loader/Go/GoRuntimeEH.h"
 
 #include "llvm/BinaryFormat/ELF.h"
 
@@ -101,6 +102,21 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
     Model.ProtectorFailure = "__stack_chk_fail";
   }
   Model.bindConvention();
+  // O32 passes the arguments past a0 to a3 in words of four bytes from 16
+  // bytes above where the call leaves the stack pointer, past the room the
+  // caller keeps for those four, an argument of two words from an even
+  // one: a function's shape leaves out the words below its last that it
+  // does not take. N32 and N64 pass the arguments past their eight
+  // registers in words of eight bytes, which are not listed yet. Go's
+  // convention keeps a caller's saved return address where the first word
+  // would be: an image that carries Go's function table, whose module the
+  // loader does not read for this target, lists none.
+  if (Image.Format == BinaryFormat::ELF &&
+      (Image.Arch == Arch::MIPS32 || Image.Arch == Arch::MIPS32EL) &&
+      !go_loader::hasGoRuntimeMetadata(Image)) {
+    Model.listStackArgumentsByLayout();
+    Model.LeavesOutUntakenStackWords = true;
+  }
   // Each condition code is a truth value of its own, named as the manuals
   // name it.
   for (unsigned Code = 0; Code < MIPSConditionCodeCount; ++Code) {
