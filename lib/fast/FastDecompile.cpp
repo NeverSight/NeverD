@@ -348,7 +348,8 @@ public:
   /// narrower. \p PassedOn, where given, is what incomingWords() says it
   /// passes on where the words lie in such room, and every word elsewhere.
   unsigned stackWords(bool &Reaches, uint64_t *Widths = nullptr,
-                      uint32_t *PassedOn = nullptr) const;
+                      uint32_t *PassedOn = nullptr,
+                      uint32_t *Takes = nullptr) const;
   /// Of the words above the address its caller is returned to, bit K the
   /// word K: in \p Read those the function reads on some path from its
   /// start before it stores to them (BlockBody::IncomingRead), and in
@@ -960,10 +961,17 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   if (Registers.ListsStackArguments) {
     bool Reaches = false;
     uint64_t Widths = 0;
-    const unsigned Words = stackWords(Reaches, &Widths, &Out.StackPassedOn);
+    uint32_t Takes = 0;
+    const unsigned Words =
+        stackWords(Reaches, &Widths, &Out.StackPassedOn, &Takes);
     if (!Registers.ArgumentsOnStack) {
       Out.Arguments.Stack = static_cast<uint8_t>(Reaches ? 0 : Words);
       Out.Arguments.StackWidths = Reaches ? 0 : Widths;
+      // The words below its last that it does not read are none it takes.
+      Out.Arguments.StackSkipped =
+          !Reaches && Registers.LeavesOutUntakenStackWords
+              ? lowWords(Words) & ~Takes
+              : 0;
       // Nor does it take any through a function it leaves for.
       if (Reaches)
         Out.StackPassedOn = 0;
@@ -1130,8 +1138,8 @@ void Worker::incomingWords(uint32_t &Read, uint32_t &PassedOn,
       PassedOn |= ~(Stored[Id] | Body.Blocks[Id].IncomingStored);
 }
 
-unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths,
-                            uint32_t *PassedOn) const {
+unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths, uint32_t *PassedOn,
+                            uint32_t *Takes) const {
   const unsigned Word = Registers.AddressBytes;
   unsigned Words = 0;
   // Where the words lie in room the caller keeps for them, as on x86-64,
@@ -1146,6 +1154,8 @@ unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths,
     incomingWords(Taken, Passed, Leaves);
   if (PassedOn)
     *PassedOn = Passed;
+  if (Takes)
+    *Takes = Taken;
   // A function that reads none takes none, and where it leaves for no
   // other function, whether it takes the address of one changes nothing.
   if (InRoom && !Taken && !Leaves)
@@ -2409,7 +2419,9 @@ llvm::Error run(const BinaryImage &Image,
       // positions past the registers are the words there. Where each kind
       // has registers of its own, as System V gives them, the words are the
       // arguments past either kind's registers, in whatever order: each
-      // takes one.
+      // takes one. Where an argument of 64 bits takes two words from an
+      // even one, as with registers of four bytes, the counts do not say
+      // which words, and the routine is told to take none.
       const unsigned Integers = Known->Arguments.Integers;
       const unsigned Floats = Known->Arguments.Floats;
       const unsigned InRegisters = Registers.IntegerArguments.size();
@@ -2419,7 +2431,8 @@ llvm::Error run(const BinaryImage &Image,
         Known->Arguments.Stack = static_cast<uint8_t>(std::min<unsigned>(
             Integers + Floats - InRegisters, fast::limits::kMaxStackArguments));
       else if (Registers.ListsStackArguments &&
-               !Registers.SharesArgumentPositions) {
+               !Registers.SharesArgumentPositions &&
+               !Registers.PadsArgumentPairs) {
         const unsigned FloatsPast =
             Floats > InFloatRegisters ? Floats - InFloatRegisters : 0;
         const unsigned Words =
@@ -3095,13 +3108,22 @@ llvm::Error run(const BinaryImage &Image,
           const auto Index = IndexOf.find(Tail);
           if (Index == IndexOf.end() || Declared[I])
             continue;
+          // It takes what it takes itself and the words it leaves in place
+          // that the other takes; any other below the last is none it
+          // takes. Words are only added, so this ends.
           const ArgumentShape &To = Shape[Index->second];
-          const uint32_t Within =
-              To.Stack >= 32 ? ~uint32_t(0) : (uint32_t(1) << To.Stack) - 1;
-          const unsigned Reach = static_cast<unsigned>(
-              32 - llvm::countl_zero(Summaries[I].StackPassedOn & Within));
-          if (Shape[I].Stack < Reach) {
+          const uint32_t Takes =
+              stackWordsTaken(Shape[I]) |
+              (Summaries[I].StackPassedOn & stackWordsTaken(To));
+          const unsigned Reach = std::max<unsigned>(
+              Shape[I].Stack,
+              static_cast<unsigned>(32 - llvm::countl_zero(Takes)));
+          const uint32_t Skipped = Registers.LeavesOutUntakenStackWords
+                                       ? lowWords(Reach) & ~Takes
+                                       : 0;
+          if (Shape[I].Stack < Reach || Shape[I].StackSkipped != Skipped) {
             RaiseStack(I, To, Reach);
+            Shape[I].StackSkipped = Skipped;
             TakeStackPositions(I);
             Changed = true;
           }
@@ -3109,10 +3131,15 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I)
       if (SameName[I] != NoFunction && !Declared[I]) {
         const ArgumentShape &Own = Shape[SameName[I]];
+        // The stub takes what the definition takes, its words as well.
+        const uint32_t Skipped =
+            lowWords(std::max(Shape[I].Stack, Own.Stack)) &
+            ~(stackWordsTaken(Shape[I]) | stackWordsTaken(Own));
         if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
             Shape[I].ResultAddress < Own.ResultAddress ||
-            Shape[I].Stack < Own.Stack) {
+            Shape[I].Stack < Own.Stack || Shape[I].StackSkipped != Skipped) {
           RaiseStack(I, Own, Own.Stack);
+          Shape[I].StackSkipped = Skipped;
           // The stub only jumps there: what the definition leaves out it
           // leaves out.
           Shape[I].Skipped = Own.Skipped;

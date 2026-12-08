@@ -120,6 +120,116 @@ std::string decompile() {
                                               {Last, "last"}});
 }
 
+/// An ARM image of \p Words at 0x401000.
+BinaryImage armWordsImage(llvm::ArrayRef<uint32_t> Words) {
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::MixedARMThumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  Image.ARMCodeRegions = {
+      {0x401000, 0x401000 + Code.size(), ARMCodeRegionKind::ARM}};
+  return Image;
+}
+
+// AAPCS passes the arguments past r3 in words from the stack pointer, an
+// argument of two words from an even one: a word a function does not read
+// below its last is no argument, which its heading names none of and its
+// calls pass nothing in. The call says which word the one after it is.
+TEST(FastARM, AFunctionTakesOnlyTheStackWordsItReads) {
+  const BinaryImage Image = armWordsImage({
+      0xe59d0000, // 0x401000 takes: ldr r0, [sp]
+      0xe59d1008, //   ldr r1, [sp, #8]
+      0xe0800001, //   add r0, r0, r1
+      0xe12fff1e, //   bx lr
+      0xe92d4010, // 0x401010 calls: push {r4, lr}
+      0xe24dd010, //   sub sp, sp, #16
+      0xe3a04005, //   mov r4, #5
+      0xe58d4000, //   str r4, [sp]
+      0xe3a04007, //   mov r4, #7
+      0xe58d4008, //   str r4, [sp, #8]
+      0xebfffff4, //   bl takes
+      0xe28dd010, //   add sp, sp, #16
+      0xe8bd8010, //   pop {r4, pc}
+  });
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find("takes(uint32_t stack_0, uint32_t stack_8)"),
+            std::string::npos)
+      << Out;
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("takes(5, /* stack_8 */ 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
+// A word the callee does not take, which the caller stores anyway, stays
+// the caller's store; the words on either side are the call's.
+TEST(FastARM, ACallPassesTheWordsAroundOneItsCalleeDoesNotTake) {
+  const BinaryImage Image = armWordsImage({
+      0xe59d0000, // 0x401000 takes: ldr r0, [sp]
+      0xe59d1008, //   ldr r1, [sp, #8]
+      0xe0800001, //   add r0, r0, r1
+      0xe12fff1e, //   bx lr
+      0xe92d4010, // 0x401010 calls: push {r4, lr}
+      0xe24dd010, //   sub sp, sp, #16
+      0xe3a04005, //   mov r4, #5
+      0xe58d4000, //   str r4, [sp]
+      0xe3a04006, //   mov r4, #6
+      0xe58d4004, //   str r4, [sp, #4]
+      0xe3a04007, //   mov r4, #7
+      0xe58d4008, //   str r4, [sp, #8]
+      0xebfffff2, //   bl takes
+      0xe28dd010, //   add sp, sp, #16
+      0xe8bd8010, //   pop {r4, pc}
+  });
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("takes(5, /* stack_8 */ 7)"), std::string::npos) << Out;
+  EXPECT_NE(Calls.find(" = 6;"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find(" = 5;"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find(" = 7;"), std::string::npos) << Out;
+}
+
+// A function that stores a word for the function it jumps to takes the
+// words around it that it leaves in place, and not that one.
+TEST(FastARM, AJumpTakesTheWordsItLeavesInPlace) {
+  const BinaryImage Image = armWordsImage({
+      0xe59d0000, // 0x401000 sums: ldr r0, [sp]
+      0xe59d1004, //   ldr r1, [sp, #4]
+      0xe59d2008, //   ldr r2, [sp, #8]
+      0xe0800001, //   add r0, r0, r1
+      0xe0800002, //   add r0, r0, r2
+      0xe12fff1e, //   bx lr
+      0xe320f000, //   nop
+      0xe320f000, //   nop
+      0xe3a0c009, // 0x401020 passes: mov r12, #9
+      0xe58dc004, //   str r12, [sp, #4]
+      0xeafffff4, //   b sums
+  });
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "sums"}, {0x401020, "passes"}});
+  EXPECT_NE(Out.find("sums(uint32_t stack_0, uint32_t stack_4, "
+                     "uint32_t stack_8)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("passes(uint32_t stack_0, uint32_t stack_8)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(functionText(Out, "passes").find("sums(stack_0, 9, stack_8)"),
+            std::string::npos)
+      << Out;
+}
+
 TEST(FastARM, DirectBranchCarriesTheProvenEntryState) {
   BinaryImage Image;
   Image.Arch = Arch::ARM;

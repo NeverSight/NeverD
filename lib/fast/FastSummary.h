@@ -65,6 +65,16 @@ inline bool stackWordSkipped(const ArgumentShape &Shape, unsigned K) {
   return K < 32 && ((Shape.StackSkipped >> K) & 1);
 }
 
+/// The first \p Count stack words, as StackSkipped numbers them.
+inline uint32_t lowWords(unsigned Count) {
+  return Count >= 32 ? ~uint32_t(0) : (uint32_t(1) << Count) - 1;
+}
+
+/// The stack words \p Shape takes.
+inline uint32_t stackWordsTaken(const ArgumentShape &Shape) {
+  return lowWords(Shape.Stack) & ~Shape.StackSkipped;
+}
+
 /// The bytes stack word \p K of \p Shape passes, in words of \p Word bytes.
 inline unsigned stackArgumentBytes(const ArgumentShape &Shape, unsigned K,
                                    unsigned Word) {
