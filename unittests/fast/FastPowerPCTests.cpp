@@ -170,6 +170,51 @@ std::string decompile64() {
 // A function makes the address of its module's table from its own
 // address, which it is called with in r12: what it reads by r2 is read at
 // an address of the image.
+// The 32-bit convention passes the arguments past r10 in words from 8
+// bytes above the stack pointer, an argument of two words from an even
+// one: a function takes the words it reads, and a call passes them.
+TEST(FastPowerPC, A32BitFunctionTakesOnlyTheStackWordsItReads) {
+  constexpr uint32_t Words[] = {
+      0x80610008, // 0x401000 takes: lwz r3, 8(r1)
+      0x80810010, //   lwz r4, 16(r1)
+      0x7c632214, //   add r3, r3, r4
+      0x4e800020, //   blr
+      0x9421ffe0, // 0x401010 calls: stwu r1, -32(r1)
+      0x7c0802a6, //   mflr r0
+      0x90010024, //   stw r0, 36(r1)
+      0x39200005, //   li r9, 5
+      0x91210008, //   stw r9, 8(r1)
+      0x39200007, //   li r9, 7
+      0x91210010, //   stw r9, 16(r1)
+      0x4bffffd5, //   bl takes
+      0x80010024, //   lwz r0, 36(r1)
+      0x7c0803a6, //   mtlr r0
+      0x38210020, //   addi r1, r1, 32
+      0x4e800020, //   blr
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 4; K-- > 0;)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  BinaryImage Image;
+  Image.Arch = Arch::PPC32;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find("takes(uint32_t stack_8, uint32_t stack_10)"),
+            std::string::npos)
+      << Out;
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("takes(5, /* stack_10 */ 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
 TEST(FastPowerPC, ReadsDataByTheModuleRegister) {
   const std::string Function = functionText(decompile64(), "reads_toc");
   EXPECT_NE(Function.find("reads_toc()"), std::string::npos) << Function;

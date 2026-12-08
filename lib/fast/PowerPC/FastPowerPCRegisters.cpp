@@ -105,6 +105,18 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
     };
   }
   Model.bindConvention();
+  // The 32-bit convention passes the arguments past r3 to r10 in words of
+  // four bytes from 8 bytes above where the call leaves the stack pointer,
+  // past the back chain and the word a callee saves the link register in,
+  // an argument of two words from an even one: a function's shape leaves
+  // out the words below its last that it does not take. The 64-bit ones
+  // pass words of eight bytes past a header and the words that mirror the
+  // registers, at the high end of a word where it is narrower on a machine
+  // that keeps the high byte first, and are not listed yet.
+  if (Width == 4 && Image.Format == BinaryFormat::ELF) {
+    Model.listStackArgumentsByLayout();
+    Model.LeavesOutUntakenStackWords = true;
+  }
   // Each bit of the condition register holds a truth value, as a flag does,
   // though the register file sets no range of flags apart for them.
   for (unsigned Bit = 0; Bit < 32; ++Bit) {
