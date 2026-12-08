@@ -60,7 +60,9 @@ struct CxaException {
   int handlerSwitchValue;
   const unsigned char *actionRecord;
   const unsigned char *languageSpecificData;
-  _Unwind_Ptr catchTemp;
+  // libstdc++ spells it _Unwind_Ptr, which the unwind.h of Apple's
+  // libunwind does not declare; libc++abi's void * is as wide.
+  void *catchTemp;
   void *adjustedPtr;
   _Unwind_Exception unwindHeader;
 };
