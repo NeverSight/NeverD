@@ -385,10 +385,37 @@ std::vector<uint8_t> stackWordCode() {
   return Code;
 }
 
-// AAPCS64 passes the arguments past its registers in words from where the
-// call leaves the stack pointer: a function of the image names those it
-// reads, each as wide as it reads it, and a call that stores one passes it.
+// AAPCS64, and Windows on AArch64, pass the arguments past the registers
+// in words from where the call leaves the stack pointer: a function of the
+// image names those it reads, each as wide as it reads it, and a call that
+// stores one passes it.
 TEST(FastAArch64, AFunctionNamesTheStackWordsItReads) {
+  for (BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::COFF}) {
+    SCOPED_TRACE(Format == BinaryFormat::ELF ? "ELF" : "COFF");
+    const std::vector<uint8_t> Code = stackWordCode();
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = Format;
+    Image.Base = 0x400000;
+    Image.Entry = 0x401000;
+    fasttest::mapBytes(Image, ".text", 0x401000,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const std::string Out =
+        fasttest::decompile(Image, {{0x401000, "adds"}, {0x401010, "calls"}});
+    EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1, uint32_t stack_0)"),
+              std::string::npos)
+        << Out;
+    const std::string Calls = functionText(Out, "calls");
+    EXPECT_NE(Calls.find("adds(1, 2, 7)"), std::string::npos) << Out;
+    EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  }
+}
+
+// Apple's convention packs the arguments past the registers at their own
+// sizes, which words do not describe: a Mach-O image lists none.
+TEST(FastAArch64, AMachOImageListsNoStackWords) {
   const std::vector<uint8_t> Code = stackWordCode();
   BinaryImage Image;
   Image.Arch = Arch::AArch64;
@@ -399,14 +426,13 @@ TEST(FastAArch64, AFunctionNamesTheStackWordsItReads) {
   fasttest::mapBytes(Image, ".text", 0x401000,
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      Code.data(), Code.data() + Code.size());
+  fasttest::setFormat(Image, BinaryFormat::MachO);
   const std::string Out =
       fasttest::decompile(Image, {{0x401000, "adds"}, {0x401010, "calls"}});
-  EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1, uint32_t stack_0)"),
-            std::string::npos)
+  EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1)\n"), std::string::npos)
       << Out;
-  const std::string Calls = functionText(Out, "calls");
-  EXPECT_NE(Calls.find("adds(1, 2, 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  EXPECT_NE(functionText(Out, "calls").find("adds(1, 2)"), std::string::npos)
+      << Out;
 }
 
 // Go's convention passes words above the one a caller saved its link
