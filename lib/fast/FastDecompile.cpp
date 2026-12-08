@@ -2421,7 +2421,9 @@ llvm::Error run(const BinaryImage &Image,
       // arguments past either kind's registers, in whatever order: each
       // takes one. Where an argument of 64 bits takes two words from an
       // even one, as with registers of four bytes, the counts do not say
-      // which words, and the routine is told to take none.
+      // which words, and the routine is told to take none; nor do they
+      // where a floating argument takes a position but may go in a
+      // floating register past the integer ones, unless it takes none.
       const unsigned Integers = Known->Arguments.Integers;
       const unsigned Floats = Known->Arguments.Floats;
       const unsigned InRegisters = Registers.IntegerArguments.size();
@@ -2432,7 +2434,8 @@ llvm::Error run(const BinaryImage &Image,
             Integers + Floats - InRegisters, fast::limits::kMaxStackArguments));
       else if (Registers.ListsStackArguments &&
                !Registers.SharesArgumentPositions &&
-               !Registers.PadsArgumentPairs) {
+               !Registers.PadsArgumentPairs &&
+               (Floats == 0 || !Registers.FloatsTakeArgumentPositions)) {
         const unsigned FloatsPast =
             Floats > InFloatRegisters ? Floats - InFloatRegisters : 0;
         const unsigned Words =

@@ -384,6 +384,11 @@ struct RegisterModel {
   /// an integer would, in the next integer register while one is left and
   /// only then on the stack, as RISC-V's convention passes it.
   bool FloatsPastRegistersTakeIntegerRegisters = false;
+  /// A floating argument takes an argument position as an integer does,
+  /// as N64 and the 64-bit PowerPC conventions number them, though it may
+  /// go in a floating register past the positions the integer registers
+  /// cover.
+  bool FloatsTakeArgumentPositions = false;
   /// Where the words lie in room the caller keeps for them, a function's
   /// shape leaves out the words below its last one that it does not take
   /// (ArgumentShape::StackSkipped).

@@ -257,6 +257,48 @@ std::string decompileFPXX(std::optional<uint8_t> FloatingABI,
   return fasttest::decompile(Image, {{0x401000, "twice"}, {0x401010, "odd"}});
 }
 
+// N64 passes the arguments past its eight positions in words of eight
+// bytes from the stack pointer: a function takes the words it reads, and a
+// call passes them.
+TEST(FastMIPS, AnN64FunctionTakesTheStackWordsItReads) {
+  constexpr uint32_t Words[] = {
+      0xdfa20000, // 0x401000 takes: ld $v0, 0($sp)
+      0x03e00008, //   jr $ra
+      0x0044102d, //   daddu $v0, $v0, $a0
+      0x00000000, //   nop
+      0x67bdffe0, // 0x401010 calls: daddiu $sp, $sp, -32
+      0xffbf0018, //   sd $ra, 24($sp)
+      0x240c0007, //   li $t0, 7
+      0xffac0000, //   sd $t0, 0($sp)
+      0x24040001, //   li $a0, 1
+      0x0c100400, //   jal takes
+      0x00000000, //   nop
+      0xdfbf0018, //   ld $ra, 24($sp)
+      0x03e00008, //   jr $ra
+      0x67bd0020, //   daddiu $sp, $sp, 32
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS64EL;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find("takes(uint64_t a0, uint64_t stack_0)"), std::string::npos)
+      << Out;
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("takes(1, 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
 // O32 passes the arguments past a0 to a3 in words from 16 bytes above the
 // stack pointer, an argument of two words from an even one: a function
 // takes the words it reads, and a call passes them, the last stored in the

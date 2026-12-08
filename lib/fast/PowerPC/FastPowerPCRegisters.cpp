@@ -18,6 +18,7 @@
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
+#include "neverd/loader/Go/GoRuntimeEH.h"
 
 #include <cstdint>
 
@@ -109,13 +110,20 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
   // four bytes from 8 bytes above where the call leaves the stack pointer,
   // past the back chain and the word a callee saves the link register in,
   // an argument of two words from an even one: a function's shape leaves
-  // out the words below its last that it does not take. The 64-bit ones
-  // pass words of eight bytes past a header and the words that mirror the
-  // registers, at the high end of a word where it is narrower on a machine
-  // that keeps the high byte first, and are not listed yet.
-  if (Width == 4 && Image.Format == BinaryFormat::ELF) {
+  // out the words below its last that it does not take. ELFv2 passes words
+  // of eight bytes past a header and the words that mirror the registers,
+  // numbering floating arguments as integers; on a machine that keeps the
+  // high byte first a narrower argument lies at the high end of its word,
+  // so of the 64-bit conventions only little-endian ELFv2 is listed. Go's
+  // convention keeps a caller's saved return address where the first word
+  // would be: an image that carries Go's function table, whose module the
+  // loader does not read for this target, lists none.
+  if (Image.Format == BinaryFormat::ELF &&
+      (Width == 4 || Image.Arch == Arch::PPC64LE) &&
+      !go_loader::hasGoRuntimeMetadata(Image)) {
     Model.listStackArgumentsByLayout();
-    Model.LeavesOutUntakenStackWords = true;
+    Model.LeavesOutUntakenStackWords = Width == 4;
+    Model.FloatsTakeArgumentPositions = Width == 8;
   }
   // Each bit of the condition register holds a truth value, as a flag does,
   // though the register file sets no range of flags apart for them.

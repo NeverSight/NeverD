@@ -106,16 +106,21 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   // bytes above where the call leaves the stack pointer, past the room the
   // caller keeps for those four, an argument of two words from an even
   // one: a function's shape leaves out the words below its last that it
-  // does not take. N32 and N64 pass the arguments past their eight
-  // registers in words of eight bytes, which are not listed yet. Go's
-  // convention keeps a caller's saved return address where the first word
-  // would be: an image that carries Go's function table, whose module the
-  // loader does not read for this target, lists none.
+  // does not take. N64 passes the arguments past its eight positions, which
+  // floating arguments take as integers do, in words of eight bytes from
+  // where the call leaves the stack pointer; on a machine that keeps the
+  // high byte first a narrower argument lies at the high end of its word,
+  // and N32's words are wider than its addresses, so only little-endian N64
+  // is listed. Go's convention keeps a caller's saved return address where
+  // the first word would be: an image that carries Go's function table,
+  // whose module the loader does not read for this target, lists none.
+  const bool O32 = Image.Arch == Arch::MIPS32 || Image.Arch == Arch::MIPS32EL;
   if (Image.Format == BinaryFormat::ELF &&
-      (Image.Arch == Arch::MIPS32 || Image.Arch == Arch::MIPS32EL) &&
+      (O32 || Image.Arch == Arch::MIPS64EL) &&
       !go_loader::hasGoRuntimeMetadata(Image)) {
     Model.listStackArgumentsByLayout();
-    Model.LeavesOutUntakenStackWords = true;
+    Model.LeavesOutUntakenStackWords = O32;
+    Model.FloatsTakeArgumentPositions = !O32;
   }
   // Each condition code is a truth value of its own, named as the manuals
   // name it.

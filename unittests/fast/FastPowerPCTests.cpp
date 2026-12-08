@@ -170,6 +170,51 @@ std::string decompile64() {
 // A function makes the address of its module's table from its own
 // address, which it is called with in r12: what it reads by r2 is read at
 // an address of the image.
+// ELFv2 passes the arguments past its eight positions in words from 96
+// bytes above the stack pointer, past the header and the words that mirror
+// the registers: a function takes the words it reads, and a call passes
+// them.
+TEST(FastPowerPC, AnELFv2FunctionTakesTheStackWordsItReads) {
+  constexpr uint32_t Words[] = {
+      0xe8610060, // 0x401000 takes: ld r3, 96(r1)
+      0x7c632214, //   add r3, r3, r4
+      0x4e800020, //   blr
+      0x60000000, //   nop
+      0x7c0802a6, // 0x401010 calls: mflr r0
+      0xf8010010, //   std r0, 16(r1)
+      0xf821ff91, //   stdu r1, -112(r1)
+      0x39200007, //   li r9, 7
+      0xf9210060, //   std r9, 96(r1)
+      0x38600001, //   li r3, 1
+      0x38800002, //   li r4, 2
+      0x4bffffd5, //   bl takes
+      0x60000000, //   nop
+      0x38210070, //   addi r1, r1, 112
+      0xe8010010, //   ld r0, 16(r1)
+      0x7c0803a6, //   mtlr r0
+      0x4e800020, //   blr
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  BinaryImage Image;
+  Image.Arch = Arch::PPC64LE;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find(", uint64_t stack_60)"), std::string::npos) << Out;
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("takes(1, 2, 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
 // The 32-bit convention passes the arguments past r10 in words from 8
 // bytes above the stack pointer, an argument of two words from an even
 // one: a function takes the words it reads, and a call passes them.
