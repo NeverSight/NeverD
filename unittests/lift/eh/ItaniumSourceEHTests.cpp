@@ -1198,6 +1198,41 @@ TEST(ItaniumSourceEH, ScopesAndPartialConstructionCleanUpInOrder) {
   expectTranslatedRunsAsOriginal(F);
 }
 
+// GCC at -O0 describes the frame from the CFA, and at -O2 moves the cleanups
+// to a cold part with call-site rows of its own.
+TEST(ItaniumSourceEH, ScopesAndPartialConstructionCleanUpInOrderWithGCC) {
+  CxxFixture F;
+  F.Source = ScopeFixture;
+  F.Functions = {"loops"};
+  F.Expected = "+0\n"
+               "+100\n"
+               "-100\n"
+               "-0\n"
+               "+1\n"
+               "+101\n"
+               "-101\n"
+               "-1\n"
+               "+2\n"
+               "+102\n"
+               "-102\n"
+               "-2\n"
+               "+3\n"
+               "+103\n"
+               "+3\n"
+               "-3\n"
+               "-103\n"
+               "caught 13 at 3\n"
+               "-3\n"
+               "+4\n"
+               "+104\n"
+               "-104\n"
+               "-4\n"
+               "loops = 15\n";
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
 /// A destructor that throws and catches its own exception while an exception
 /// unwinds through its frame: the unwind goes on, and
 /// std::uncaught_exceptions() counts the exception in flight.
@@ -1253,6 +1288,20 @@ TEST(ItaniumSourceEH, ADestructorCatchesItsOwnExceptionDuringUnwind) {
   expectTranslatedRunsAsOriginal(F);
 }
 
+TEST(ItaniumSourceEH, ADestructorCatchesItsOwnExceptionDuringUnwindWithGCC) {
+  CxxFixture F;
+  F.Source = CarefulFixture;
+  F.Functions = {"careful"};
+  F.Expected = "dtor caught 5 uncaught=0\n"
+               "careful(0) = 0\n"
+               "dtor caught 5 uncaught=1\n"
+               "caught 9 uncaught=0\n"
+               "careful(9) = 9\n";
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
 /// Two threads that unwind through the translated frame at once, each waiting
 /// in its cleanup for the other: each catches its own exception.
 constexpr const char *ThreadFixture = R"cpp(
@@ -1302,6 +1351,118 @@ TEST(ItaniumSourceEH, TwoThreadsUnwindAtOnceEachWithItsOwnException) {
   F.Expected = "10 20\n";
   F.Compiler = CxxCompiler::Clang;
   F.Flags = {"-pthread"};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+TEST(ItaniumSourceEH, TwoThreadsUnwindAtOnceEachWithItsOwnExceptionWithGCC) {
+  CxxFixture F;
+  F.Source = ThreadFixture;
+  F.Functions = {"worker"};
+  F.Expected = "10 20\n";
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {"-pthread"};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+/// A translated handler that rethrows the exception it caught, throws a new
+/// one of the same type, or returns, and a frame that only cleans up: the
+/// catch matches the program's own type_info, the rethrown object is the one
+/// caught, and each object is destroyed once.
+constexpr const char *RelayFixture = R"cpp(
+#include <cstdio>
+
+struct E {
+    int id;
+    explicit E(int id) : id(id) {}
+    E(const E &o) : id(o.id) { std::puts("copy E"); }
+    ~E() { std::printf("~E %d\n", id); }
+};
+struct Guard {
+    const char *name;
+    ~Guard() { std::printf("~%s\n", name); }
+};
+
+extern "C" __attribute__((noinline)) void raise_int(int value) { throw value; }
+// The rest of the program throws an E too, so it keeps E's type_info.
+extern "C" __attribute__((noinline)) void raise_e(int id) { throw E(id); }
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) int relay(int mode) {
+    const void *seen = nullptr;
+    try {
+        try {
+            Guard g{"inner"};
+            throw E(1);
+        } catch (E &e) {
+            seen = &e;
+            Guard g{"handler"};
+            if (mode == 0)
+                throw;
+            if (mode == 1)
+                throw E(2);
+            return e.id;
+        }
+    } catch (E &e) {
+        std::printf("outer %d same=%d\n", e.id, &e == seen);
+        return 10 + e.id;
+    }
+}
+
+extern "C" __attribute__((noinline)) void pass_through(int value) {
+    Guard g{"cleanup only"};
+    raise_int(value);
+}
+#else
+extern "C" int relay(int mode);
+extern "C" void pass_through(int value);
+#endif
+
+int main() {
+    for (int mode = 0; mode < 3; ++mode)
+        std::printf("relay(%d) = %d\n", mode, relay(mode));
+    try {
+        pass_through(5);
+    } catch (int v) {
+        std::printf("main caught %d\n", v);
+    }
+}
+)cpp";
+
+constexpr const char *RelayExpected = "~inner\n"
+                                      "~handler\n"
+                                      "outer 1 same=1\n"
+                                      "~E 1\n"
+                                      "relay(0) = 11\n"
+                                      "~inner\n"
+                                      "~handler\n"
+                                      "~E 1\n"
+                                      "outer 2 same=0\n"
+                                      "~E 2\n"
+                                      "relay(1) = 12\n"
+                                      "~inner\n"
+                                      "~handler\n"
+                                      "~E 1\n"
+                                      "relay(2) = 1\n"
+                                      "~cleanup only\n"
+                                      "main caught 5\n";
+
+TEST(ItaniumSourceEH, AHandlerRethrowsTheObjectItCaught) {
+  CxxFixture F;
+  F.Source = RelayFixture;
+  F.Functions = {"relay", "pass_through"};
+  F.Expected = RelayExpected;
+  F.Compiler = CxxCompiler::Clang;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+TEST(ItaniumSourceEH, AHandlerRethrowsTheObjectItCaughtWithGCC) {
+  CxxFixture F;
+  F.Source = RelayFixture;
+  F.Functions = {"relay", "pass_through"};
+  F.Expected = RelayExpected;
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {};
   expectTranslatedRunsAsOriginal(F);
 }
 

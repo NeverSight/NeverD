@@ -62,6 +62,7 @@ add_neverd_component_library(NeverDBackendC
   pass/LLVMC/LLVMCLoopPhases.cpp
   pass/LLVMC/LLVMCPadValueSlots.cpp
   pass/LLVMC/LLVMCItaniumExceptions.cpp
+  pass/LLVMC/LLVMCLinkedObjects.cpp
   pass/LLVMC/LLVMCScalarLoopRecovery.cpp
   pass/LLVMC/LLVMCDeadStoreAnalysis.cpp
   pass/LLVMC/LLVMCHiLoCollapse.cpp

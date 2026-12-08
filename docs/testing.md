@@ -23440,10 +23440,21 @@ member;
 `TwoThreadsUnwindAtOnceEachWithItsOwnException` run a destructor that catches
 its own exception during an unwind and two threads unwinding through the
 translated frame at once; `RecursionAndACallbackPassTheUnwind` recurses through
-translated frames into an original callback that throws. The `WithGCC`
-variants build the fixture with the host's g++ (skipped without one), whose
--O2 code keeps landing pads and their dispatch in `.cold` parts, starts each
-call-site row at its call and compares all of RDX with each filter.
+translated frames into an original callback that throws;
+`AHandlerRethrowsTheObjectItCaught` rethrows the object a translated handler
+caught, throws a new one of the same class or returns, and passes an int
+through a translated frame that only cleans up: the catch matches the
+program's own type_info, which the C names by symbol, the rethrown object is
+the one caught, and the destructor `__cxa_throw` takes is the program's
+function. The `WithGCC` variants build the fixture with the host's g++
+(skipped without one), whose -O2 code keeps landing pads and their dispatch in
+`.cold` parts, starts each call-site row at its call and compares all of RDX
+with each filter, and whose -O0 DWARF places locals from the CFA.
+`DataSymbolBindings.PartialUnitsLinkABIIdentitiesAndCopiedObjects` requires
+`collectLinkedDataObjects` to list the type_info, name, vtable and VTT of a
+type with external linkage and a copied object, each with its symbol's extent,
+and nothing for a local class, an anonymous namespace, an ordinary object, an
+object with no stated extent or a relocatable object.
 `AC_FrameCleansUpAsTheOriginalDoes` does the same for a C
 function built with `-fexceptions`, whose `__attribute__((cleanup))` runs while
 a C++ exception passes it on to an original catch.

@@ -121,6 +121,39 @@ std::map<va_t, std::string> collectCopiedDataObjects(const BinaryImage &Image) {
   return Objects;
 }
 
+bool isExternalItaniumIdentitySymbol(llvm::StringRef Name) {
+  // Mach-O prefixes each symbol with an underscore.
+  if (Name.starts_with("__Z"))
+    Name = Name.drop_front();
+  if (!Name.starts_with("_ZTI") && !Name.starts_with("_ZTS") &&
+      !Name.starts_with("_ZTV") && !Name.starts_with("_ZTT"))
+    return false;
+  // `Z<function>E<entity>` is a local entity, `_GLOBAL__N` an anonymous
+  // namespace: internal linkage.
+  return !Name.drop_front(4).starts_with("Z") && !Name.contains("_GLOBAL__N");
+}
+
+std::map<va_t, LinkedDataObject>
+collectLinkedDataObjects(const BinaryImage &Image) {
+  std::map<va_t, uint64_t> Extents;
+  for (const ExactDataObjectExtent &Extent : Image.ExactDataObjects)
+    if (Extent.Size)
+      Extents.emplace(Extent.Base, Extent.Size);
+  std::map<va_t, LinkedDataObject> Objects;
+  const auto Add = [&](va_t Addr, const std::string &Name) {
+    if (const auto Extent = Extents.find(Addr); Extent != Extents.end())
+      Objects.emplace(Addr, LinkedDataObject{Name, Extent->second});
+  };
+  for (const auto &[Addr, Name] : collectCopiedDataObjects(Image))
+    Add(Addr, Name);
+  if (Image.IsRelocatable)
+    return Objects;
+  for (const Symbol &Sym : Image.Symbols)
+    if (!Sym.IsFunc && isExternalItaniumIdentitySymbol(Sym.Name))
+      Add(Sym.Addr, Sym.Name);
+  return Objects;
+}
+
 std::map<va_t, std::string>
 collectExternalFunctionPointers(const BinaryImage &Image) {
   std::map<va_t, std::string> Pointers;

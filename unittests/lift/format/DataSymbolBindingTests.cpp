@@ -1304,6 +1304,69 @@ TEST(DataSymbolBindings, ExternalFunctionPointersNeedAnExactAbsoluteSymbol) {
   }
 }
 
+// The objects C translated from part of a program names by their symbols:
+// the type_info, its name, the virtual table and the VTT of a type with
+// external linkage, and an object the dynamic loader copied (the loader
+// tells MIPS copy relocations), each with the extent its symbol states.  A
+// local class's and an anonymous namespace's have one of their own in each
+// object that uses them.
+TEST(DataSymbolBindings, PartialUnitsLinkABIIdentitiesAndCopiedObjects) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::MIPS32;
+  Image.Bits = Bitness::Bits32;
+  const auto Object = [&](const char *Name, va_t Addr, uint64_t Bytes) {
+    Symbol Sym;
+    Sym.Name = Name;
+    Sym.Addr = Addr;
+    Image.Symbols.push_back(Sym);
+    if (Bytes)
+      Image.ExactDataObjects.push_back(ExactDataObjectExtent{
+          Addr, Bytes, ExactDataObjectEvidence::ELFObjectSymbol,
+          ExactDataObjectPrecision::Storage});
+  };
+  Object("_ZTI1E", 0x3d98, 16);
+  Object("_ZTS1E", 0x2004, 3);
+  Object("_ZTV1B", 0x3d00, 24);
+  Object("_ZTT1D", 0x3d40, 16);
+  Object("_ZTIZ4mainE1L", 0x3e00, 16);
+  Object("_ZTIN12_GLOBAL__N_11AE", 0x3e10, 16);
+  Object("counter", 0x4010, 4);
+  Object("_ZTI1F", 0x3e20, 0);
+  RelocationEntry Copy;
+  Copy.Address = 0x4040;
+  Copy.Type = llvm::ELF::R_MIPS_COPY;
+  Copy.ELF.emplace();
+  auto &Copied = Copy.ELF->Symbol.emplace();
+  Copied.Name = "shared_counter";
+  Copied.Binding = llvm::ELF::STB_GLOBAL;
+  Copied.Type = llvm::ELF::STT_OBJECT;
+  Image.Relocations.push_back(Copy);
+  Image.ExactDataObjects.push_back(
+      ExactDataObjectExtent{0x4040, 4, ExactDataObjectEvidence::ELFObjectSymbol,
+                            ExactDataObjectPrecision::Storage});
+
+  std::map<va_t, std::pair<std::string, uint64_t>> Linked;
+  for (const auto &[Addr, Linkage] : collectLinkedDataObjects(Image))
+    Linked.emplace(Addr, std::pair{Linkage.Name, Linkage.Bytes});
+  const std::map<va_t, std::pair<std::string, uint64_t>> Expected{
+      {0x2004, {"_ZTS1E", 3}},
+      {0x3d00, {"_ZTV1B", 24}},
+      {0x3d40, {"_ZTT1D", 16}},
+      {0x3d98, {"_ZTI1E", 16}},
+      {0x4040, {"shared_counter", 4}}};
+  EXPECT_EQ(Linked, Expected);
+
+  // Mach-O spells each symbol with an underscore first.
+  EXPECT_TRUE(isExternalItaniumIdentitySymbol("__ZTI1E"));
+  EXPECT_FALSE(isExternalItaniumIdentitySymbol("_ZN1E3getEv"));
+  EXPECT_FALSE(isExternalItaniumIdentitySymbol("__ZTIZ4mainE1L"));
+
+  // A relocatable object's objects are its own until it is linked.
+  Image.IsRelocatable = true;
+  EXPECT_TRUE(collectLinkedDataObjects(Image).empty());
+}
+
 // A GOT slot that a RELATIVE relocation starts at a function the library
 // defines, which the linker leaves for an unrelaxed `call *f@GOTPCREL(%rip)`
 // (as Rust's and -fno-plt calls of their own routines are), is read-only once

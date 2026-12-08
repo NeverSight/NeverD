@@ -2138,6 +2138,11 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       if (!frameRecordAdmits(SlotOff, Var.Type))
         return false;
     }
+    // A variable names one object: another slot the lookup gives its name
+    // keeps bytes of its own.
+    for (const auto &[Other, Named] : FrameSlots)
+      if (Other != SlotOff && Named.Name == Var.Name)
+        return false;
     NamedFrameSlot &Slot = FrameSlots[SlotOff];
     Slot.Off = SlotOff;
     Slot.Name = Var.Name;

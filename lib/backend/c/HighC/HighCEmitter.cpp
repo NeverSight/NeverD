@@ -4560,6 +4560,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           noteFunctionAddress(Target & ~va_t{1}, Funcs);
         } else if (HeaderTarget) {
           ReachesImageBase = true;
+        } else if (linkedObjectAt(Target)) {
+          // An object the program links by its symbol, as a type_info a table
+          // points to: the slot names the program's own.
+          noteObjectExternAddress(Target);
         } else if (sizedObjectAt(Target)) {
           NoteWhole(Target, nullptr, false);
         }
@@ -4568,8 +4572,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
             Opts.Image->CodePtrRelocSlots.count(*Slot)
                 ? FunctionAddressNames.count(Target) ||
                       FunctionAddressNames.count(Target & ~va_t{1})
-                : HeaderTarget || sizedObjectAt(Target) ||
-                      ImageObjects.count(Target) ||
+                : HeaderTarget || linkedObjectAt(Target) ||
+                      sizedObjectAt(Target) || ImageObjects.count(Target) ||
                       stringLiteral(Target).has_value();
       }
     }

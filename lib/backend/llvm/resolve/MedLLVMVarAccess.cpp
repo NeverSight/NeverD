@@ -1259,6 +1259,19 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
         return llvm::UndefValue::get(sizeToType(V.Size));
       }
 
+      // An original-image view's use sites take a value as this gives it.
+      // A role-neutral address of an authenticated function entry is that
+      // function there, as an explicit code address is and as constant
+      // propagation treats it: its number names nothing in the image that
+      // runs.
+      if (V.Provenance == ConstantAddressProvenance::Address && Img &&
+          usesOriginalImageStorage() && !hasCompressedMIPSCode(Img->Mode) &&
+          Img->isCodeAddress(V.ConstVal) &&
+          Img->hasAuthenticatedFunctionEntryAt(V.ConstVal))
+        if (llvm::Constant *Code = resolveImageFunctionEntry(V.ConstVal))
+          return Builder.CreatePtrToInt(Code, sizeToType(V.Size),
+                                        "codeptr.entry");
+
       if (V.Provenance == ConstantAddressProvenance::Address && Img &&
           !usesOriginalImageStorage() && Img->isCodeAddress(V.ConstVal)) {
         // A role-neutral architectural PC is also used as the numeric base of

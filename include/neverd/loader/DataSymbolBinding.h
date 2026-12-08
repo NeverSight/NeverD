@@ -8,6 +8,8 @@
 
 #include "neverd/Common.h"
 
+#include "llvm/ADT/StringRef.h"
+
 #include <map>
 #include <optional>
 #include <string>
@@ -39,6 +41,29 @@ collectDataSymbolBindings(const BinaryImage &Image);
 /// Source emission must bind these objects externally, not initialize them
 /// from the executable's pre-relocation file bytes.
 std::map<va_t, std::string> collectCopiedDataObjects(const BinaryImage &Image);
+
+/// Whether \p Name names an object whose address the Itanium C++ ABI
+/// compares and other objects can name: the type_info (`_ZTI`), its name
+/// (`_ZTS`), the virtual table (`_ZTV`) or the VTT (`_ZTT`) of a type with
+/// external linkage (`__ZTI` on Mach-O). A type in an anonymous namespace,
+/// or a local class, has one of its own in each object that uses it.
+bool isExternalItaniumIdentitySymbol(llvm::StringRef Name);
+
+/// An object of the image that C translated from part of the program names
+/// by its symbol, never as a copy of its bytes.
+struct LinkedDataObject {
+  std::string Name;
+  uint64_t Bytes = 0;
+};
+
+/// The objects such C names by symbol, by address: each copied object
+/// (collectCopiedDataObjects), whose contents the dynamic loader brings, and
+/// each object whose identity the C++ ABI compares
+/// (isExternalItaniumIdentitySymbol), whose copy would be another object
+/// whose pointers the loader never relocated. Each with the extent its
+/// symbol states; one with none is left out.
+std::map<va_t, LinkedDataObject>
+collectLinkedDataObjects(const BinaryImage &Image);
 
 /// The pointer-width data words the dynamic loader starts at a function
 /// another module defines. An absolute symbol relocation or MIPS symbolic

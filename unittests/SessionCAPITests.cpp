@@ -14617,11 +14617,15 @@ TEST_F(SessionCAPITest, StartAloneCallsTheBoundStartupImportWithMain) {
   const std::string LLVMC = takeString(neverd_decompile_llvm(Session, Entry));
   ASSERT_FALSE(LLVMC.empty()) << takeString(neverd_last_error(Session));
   EXPECT_NE(LLVMC.find("__libc_start_main("), std::string::npos) << LLVMC;
-  // A source page retains code pointers in the original image's coordinates.
-  // Check main's exact address, not a declaration of a rebuilt function.
+  // main's address is main, which the image's symbol names, as a call of it
+  // does: the image's number for it names nothing once a position-independent
+  // image loads elsewhere.
   const int Main = neverd_func_find_by_name(Session, "main");
   ASSERT_GE(Main, 0);
-  EXPECT_NE(LLVMC.find("(uintptr_t)(0x" +
+  EXPECT_NE(LLVMC.find("(uintptr_t)((uint64_t)(void*)main), "),
+            std::string::npos)
+      << LLVMC;
+  EXPECT_EQ(LLVMC.find("(uintptr_t)(0x" +
                        llvm::utohexstr(neverd_func_entry(Session, Main)) + ")"),
             std::string::npos)
       << LLVMC;
@@ -14742,8 +14746,7 @@ TEST_F(SessionCAPITest, AnalyzedLLVMPagesEmitTheirFunctionAlone) {
   EXPECT_NE(LLVMC.find("__libc_start_main("), std::string::npos) << LLVMC;
   const int Main = neverd_func_find_by_name(Session, "main");
   ASSERT_GE(Main, 0);
-  EXPECT_NE(LLVMC.find("(uintptr_t)(0x" +
-                       llvm::utohexstr(neverd_func_entry(Session, Main)) + ")"),
+  EXPECT_NE(LLVMC.find("(uintptr_t)((uint64_t)(void*)main), "),
             std::string::npos)
       << LLVMC;
   const std::string IR = takeString(neverd_ir_llvm(Session, Entry));

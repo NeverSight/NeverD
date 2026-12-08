@@ -9891,7 +9891,31 @@ returns a `Box<dyn Any>` in RAX:RDX, and one register left its vtable zero.
 HighC states no Microsoft x64 convention on System V
 (ELF and Mach-O), and converts a name that points to one record when it
 passes it to a parameter that points to another, as a constructor passes its
-object to its first member's. Of the 10 Itanium C++ probe images, and of the 31 C++
+object to its first member's. A single function's C names each object the
+program links by its symbol by that symbol, never by a copy of its bytes or an
+offset into the image's storage: the type_info, its name, the virtual table
+and the VTT of a type with external linkage, and an object the dynamic loader
+copied (`collectLinkedDataObjects`); one a C library header declares, as
+`stdout`, stays the header's. A catch compares type_info objects, and a
+copy of one has none of the vtable pointers the loader relocates; the
+program's own object is the same in the image's process and in a program built
+again from the C. HighC declares each such object it reaches as bytes bound to
+the symbol (`extern unsigned char neverd_data__ZTI1E[] __asm__("_ZTI1E")`),
+as it does an object file's undefined data symbols, also where a pointer slot
+the loader relocates points to one, as a table of type_info pointers does,
+where it defined a copy under a name of its own; LLVM C rewrites, in its
+source clone, each address into the storage computed from literals that lies
+in such an object to an offset from a declaration of the symbol
+(`nameLinkedImageObjects`). A whole program's unit defines them as before. In
+the view of the original image that one function's LLVM C is built from, each
+use of a value takes it as the constant materializer gives it, which gave the
+address of a function entry the code took with a plain `lea` as its number, a
+stale address in a position-independent image: an authenticated entry is that
+function there, as an explicit code address is and as constant propagation
+already treats it (`E::~E` passed to `__cxa_throw`, `main` to
+`__libc_start_main`). A debug variable names one
+slot of LLVM C's frame record: GCC -O0's frames, whose locals DWARF places
+from the CFA, gave two slots the name `total`. Of the 10 Itanium C++ probe images, and of the 31 C++
 images of the wider set those built for x86-64 or AArch64, every function with
 such a pad is lowered in both views; clang reports the same errors for the C of the x86-64 and AArch64
 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images

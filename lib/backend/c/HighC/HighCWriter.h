@@ -2213,6 +2213,16 @@ public:
   /// (declaredObjectExternAt).  Each is an external backing the unit
   /// declares by the symbol and defines nothing of.
   std::set<va_t> ReachedObjectExterns;
+  /// A single function's unit names the program's objects it reaches whose
+  /// copy would be another object (collectLinkedDataObjects: copied objects
+  /// and those whose identity the C++ ABI compares) by their symbols, as it
+  /// does an object's undefined data symbols: by their base, those reached.
+  std::set<va_t> ReachedLinkedObjects;
+  mutable std::optional<std::map<va_t, LinkedDataObject>> LinkedObjects;
+  /// The linked object (above) that holds \p Addr, by its base, and the
+  /// offset of \p Addr into it; none in a whole program's unit, which
+  /// defines them.
+  std::optional<std::pair<va_t, uint64_t>> linkedObjectAt(va_t Addr) const;
   /// Note that the unit prints \p Addr, which may lie in such storage.
   void noteObjectExternAddress(va_t Addr);
   /// Add an external backing for each reached symbol, and declare them.

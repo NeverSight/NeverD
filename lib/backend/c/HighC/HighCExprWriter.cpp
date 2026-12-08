@@ -9876,7 +9876,9 @@ bool isImageDataAt(const BinaryImage &Img, va_t Addr) {
 }
 
 bool HighCWriter::isImageDataAddress(va_t Addr) const {
-  return Opts.Image && isImageDataAt(*Opts.Image, Addr);
+  // An object the unit names by its symbol is no object it defines.
+  return Opts.Image && !linkedObjectAt(Addr) &&
+         isImageDataAt(*Opts.Image, Addr);
 }
 
 std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,

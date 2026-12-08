@@ -912,8 +912,13 @@ Done: both C views call each call that may unwind into a
 `__gxx_personality_v0`, `__gcc_personality_v0` or `rust_eh_personality`
 landing pad through `neverd_eh_invoke` (`resources/c-support`), and the pad
 reads what it delivers; the translated scalar fixture, the native boundary
-fixture, the C cleanup fixture and the Rust panic fixture run as the originals
-on x86-64 Linux (`NeverDItaniumSourceEHTests`). Open, in order:
+fixture, the C cleanup fixture, the Rust panic fixture and the C++ fixtures
+built by Clang and by GCC (catches, scopes, rethrow, a destructor that catches
+during unwind, two threads, recursion through a callback) run as the originals
+on x86-64 Linux (`NeverDItaniumSourceEHTests`). A single function's C names
+the objects the program links by symbol (type_info, its name, vtables, VTTs,
+copied objects; `collectLinkedDataObjects`) by that symbol in both views.
+Open, in order:
 
 - **Qualify the other required C++ lanes.** macOS arm64 (libc++abi profile and
   `neverd_eh_aarch64.S` are written but have run nowhere yet), Linux arm64,
@@ -945,22 +950,24 @@ on x86-64 Linux (`NeverDItaniumSourceEHTests`). Open, in order:
 - **SEH local-unwind anchors.** `anchorDispatcherEntries` places a local
   unwind's anchor before the first statement of its block without the check
   landing pads now have, that folding moved no later code ahead of it.
-- **C++ objects the ABI identifies.** A translated function that throws a
-  class (or a copy-relocated `typeinfo for int`) passes the type_info as a
-  copy: HighC defines `E_typeinfo` with a zero vtable, LLVM C reads the
-  unrelocated image storage, and LLVM C passes an image function's address
-  (`E::~E`) as a raw number. A type_info, its name and a vtable must be named
-  by symbol. Fixtures waiting on it: relay, and the GCC builds of careful,
-  threads and scopes -O2.
 - **GCC noexcept.** A GCC noexcept function's call-site table is empty: a
   throw that reaches it ends the program in its frame, where the translated
   frame passes it on. Needs a terminate kind for uncovered calls whose callee
   may unwind (a may-unwind summary keeps it off calls that cannot).
-- **LLVM C frame names under GCC -O0.** DWARF frame bases GCC states as
-  `DW_OP_call_frame_cfa` land 16 bytes off: two members named `total`.
-- **HighC single-function units define image objects** ("so standalone HighC
-  can link"): linked back into the program, a global is a second copy.
-  Product decision: `extern` for objects the program defines.
+- **Debug names of frame locals.** DWARF's `resolveVariable` takes offsets
+  from the CFA, while LLVM C (`debugFrameVariable`) and HighC pass
+  displacements from the entry stack pointer, 8 bytes apart on x86-64; PDB's
+  frame-pointer offsets are a third coordinate. GCC -O0 frames (CFA frame
+  base) therefore name the wrong slot: `scopes` names `outer`'s slot `total`.
+  A name now names one slot, so the C stays valid; the lookups need one
+  coordinate (the safety object model converts with
+  `cfaOffsetFromIncomingStackPointer`).
+- **Other image objects in single-function units.** HighC defines, and LLVM
+  C reads through the image storage, every object besides those the program
+  links by symbol: linked back into the program, a mutable global is a second
+  copy. Objects with external linkage could be declared by symbol too. The
+  loader tells copy relocations on MIPS only (`NEVERD_ELF_COPY_OBJECT`): an
+  x86-64 or AArch64 object a non-PIE executable copies is no linked object.
 - **Landing-pad entry zeros as call setup.** MedSSA's 0 for a register the
   unwinder leaves unspecified counts as a call leftover (MedCallLeftovers),
   but where constant folding replaces it, an unknown callee on a GCC AArch64

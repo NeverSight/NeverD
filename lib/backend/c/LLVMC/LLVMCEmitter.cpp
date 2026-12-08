@@ -28,6 +28,7 @@
 #include "../pass/LLVMC/LLVMCBitTests.h"
 #include "../pass/LLVMC/LLVMCCommonBranches.h"
 #include "../pass/LLVMC/LLVMCItaniumExceptions.h"
+#include "../pass/LLVMC/LLVMCLinkedObjects.h"
 #include "../pass/LLVMC/LLVMCLoopPhases.h"
 #include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../pass/LLVMC/LLVMCScalarLoopRecovery.h"
@@ -4196,6 +4197,12 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
         Function->addFnAttr(llvmc::ItaniumExceptionRefusal, Why);
     }
   }
+  // A single function's C names an object the program links by its symbol,
+  // as a type_info or virtual table, by that symbol: the image's storage is
+  // that object only where its provider is the image itself.
+  if (ProjectionOnly)
+    if (const BinaryImage *Image = Img ? Img : Opts.Image)
+      llvmc::nameLinkedImageObjects(*Projection, *Image);
   if (HasVectors) {
     lowerCByteShuffles(*Projection);
     lowerCIntegerReductions(*Projection);
