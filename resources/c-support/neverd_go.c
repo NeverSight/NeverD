@@ -16,7 +16,11 @@
 
 #include "neverd_go.h"
 
+#if defined(_WIN32)
+#include <process.h>
+#else
 #include <pthread.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,14 +64,26 @@ typedef struct neverd_go_g {
   neverd_go_frame *top;
   neverd_go_panic_rec *panic;
   neverd_go_free_frame *free;
+  /* The closure context handed to the next call. */
+  void *context;
 } neverd_go_g;
 
-static _Thread_local neverd_go_g g;
+#if defined(_MSC_VER) && !defined(__clang__)
+#define NEVERD_GO_THREAD_LOCAL __declspec(thread)
+#else
+#define NEVERD_GO_THREAD_LOCAL _Thread_local
+#endif
+
+static NEVERD_GO_THREAD_LOCAL neverd_go_g g;
 
 static _Noreturn void out_of_memory(void) {
   fputs("fatal error: neverd_go: out of memory\n", stderr);
   abort();
 }
+
+void neverd_go_set_context(void *context) { g.context = context; }
+
+void *neverd_go_get_context(void) { return g.context; }
 
 static void release(neverd_go_frame *frame) {
   neverd_go_free_frame *slot = (neverd_go_free_frame *)frame;
@@ -142,8 +158,9 @@ static void *next_deferred(neverd_go_frame *frame) {
 static void *code_of(void *closure) { return *(void **)closure; }
 
 static void call_closure(void *closure) {
-  void (*code)(void *) = (void (*)(void *))code_of(closure);
-  code(closure);
+  void (*code)(void) = (void (*)(void))code_of(closure);
+  g.context = closure;
+  code();
 }
 
 void neverd_go_deferreturn(neverd_go_frame *frame) {
@@ -197,7 +214,11 @@ static _Noreturn void unwind(neverd_go_panic_rec *p) {
       free(g.free);
       g.free = next;
     }
+#if defined(_WIN32)
+    _endthreadex(0);
+#else
     pthread_exit(NULL);
+#endif
   }
   fflush(stdout);
   fputs("panic: ", stderr);

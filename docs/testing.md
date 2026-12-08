@@ -22852,12 +22852,22 @@ the same with arm64's `[x28, #48]`, where the call may change R28: it reads
 the goroutine at its entry and again after the call.
 `GoInternalABI.AClosureReadsTheContextItsCallerPasses` lifts a closure that adds
 two words it loads through RDX, and its arm64 twin through R26: its C reads
-the register at the entry and traps nowhere. These three also lift their
-images for source, and LLVM C reads each register as HighC does, with no MSVC
-block.
+the context at the entry from the support library's goroutine state
+(`neverd_go_get_context()`) and traps nowhere. These three also lift their
+images for source, and LLVM C reads the context as HighC does.
+`GoInternalABI.ACallHandsTheClosureItsContext` lifts a call through a func value
+and a call of a closure by name, each after setting RDX, a call after none, and
+a closure on the stack called blocks after its address went into RDX, as an
+open-coded deferred call at a function's exit is: both views hand the first,
+second and fourth their context with `neverd_go_set_context` and read no
+register for it, and the third hands over nothing.
+`GoInternalABI.AJoinOfTheContextRegisterIsAContextOnlyWhereEachPathSetOne`
+runs `passGoClosureContexts` on MedIR whose block joins R26 from the entry's
+version, from one a call left, and from versions both paths set: only the last
+hands a context over, through an op that defines no variable.
 `GoAssembly.AssemblyEnteredAsAClosureReadsItsContext` lifts internal-ABI
 assembly that loads a word through the context register on x86-64 and arm64:
-it reads the register the same way.
+it reads the context the same way.
 `GoAssembly.AReflectCallHelperStoresWhatItsFuncValueReturns` lifts a helper that
 loads RAX, RBX and X0 with `runtime.unspillArgs`, calls a func value through
 RDX and stores them back with `runtime.spillArgs`: neither routine is called,
@@ -23022,7 +23032,7 @@ call one way to which zeroes X0 while the other calls `main.f`: the call
 passes RAX alone.
 `GoStackABI.AClosureReadsTheContextItsCallerPasses` lifts a Go 1.15-style
 closure with a frame that adds two words it loads through RDX, and its arm64
-twin through R26: its C reads the register, names no frame word for those
+twin through R26: its C reads the context, names no frame word for those
 loads, and traps nowhere.
 `GoStackABI.AnARM64GoroutineRegisterHoldsTheCurrentGoroutine` lifts a Go
 1.15-style arm64 function that loads `[x28, #48]`: its C reads R28 and traps
@@ -23552,8 +23562,11 @@ to be the one an older call recovers, recover() through a helper or `defer
 recover()` to be nil while past a wrapper it recovers, and a deferred call that
 recovers a panic of its own to leave the first one going. A panic nothing
 recovers prints its value and ends with status 2, and Goexit on a thread runs
-its deferred calls with recover() nil and ends the thread. It skips on Windows
-and without a clang.
+its deferred calls with recover() nil and ends the thread, a POSIX thread or
+on Windows one `_beginthreadex` started. It skips without a clang. The lift
+tests that run C translated from Go build `neverd_go.c` into it
+(`compileAndRunGo` in `SourceCallExecution.h`, as `GoStackResults.*` does):
+a call through a func value hands its callee the closure context.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value

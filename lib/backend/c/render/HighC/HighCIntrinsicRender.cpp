@@ -149,12 +149,20 @@ std::string renderIntrinsicCall(Intrinsic Id, Arch TheArch,
     return goRegisterReadC(*Read);
   }
   // The closure context Go's internal ABI passes a func value in a register
-  // of its own, which C reads from that register at the closure's entry.
+  // of its own, which translated C keeps in the support library's goroutine
+  // state: a closure reads it at its entry, and a caller hands it over just
+  // before the call (resources/c-support/neverd_go.h).
   if (Id == Intrinsic::GoClosureContext) {
-    const auto Read = goRegisterRead(Id, TheArch);
-    if (!Ops.empty() || !Read)
+    if (!Ops.empty() || ResultBytes != 8)
       throw std::invalid_argument("Go closure context of a malformed shape");
-    return goRegisterReadC(*Read);
+    return std::string("(uint64_t)(uintptr_t)") + intrinsicCName(Id) + "()";
+  }
+  if (Id == Intrinsic::GoSetClosureContext) {
+    if (Ops.size() != 1)
+      throw std::invalid_argument(
+          "Go closure context handed over in a malformed shape");
+    return std::string(intrinsicCName(Id)) + "((void *)(uintptr_t)(" + Ops[0] +
+           "))";
   }
   // A Darwin thread-local variable's address, which the thunk of the
   // descriptor the operand addresses returns; the unit defines the helper

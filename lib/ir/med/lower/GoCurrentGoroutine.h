@@ -13,6 +13,10 @@
 #ifndef NEVERD_LIB_IR_MED_LOWER_GOCURRENTGOROUTINE_H
 #define NEVERD_LIB_IR_MED_LOWER_GOCURRENTGOROUTINE_H
 
+#include "neverd/Common.h"
+
+#include "llvm/ADT/STLFunctionalExtras.h"
+
 #include <cstdint>
 
 namespace neverd {
@@ -45,6 +49,21 @@ bool addressesThroughEntryRegister(const MedFunc &Func, uint64_t Register);
 /// reads what it captured through it.  A call clobbers the register, so only
 /// the read at the entry reads the context.
 void defineGoClosureContext(MedFunc &Func, uint64_t Register);
+
+/// Give each call of \p Func, a function in SSA form that Go's compiler
+/// compiled, that takes a closure context the context it passes: the value of
+/// the context register \p Register that every path to the call last set
+/// with no call since, which no argument takes (abi-internal.md).  Go's
+/// compiler sets it at a defer statement for the deferred call at the
+/// function's exit, blocks later.  A call through a func value,
+/// whose target is the word that value addresses, takes it, and so does a
+/// direct call of a function \p CalleeTakesContext names; the compiler also
+/// uses RDX for other values, as the pointer a write barrier stores.  The
+/// context passes through Intrinsic::GoSetClosureContext just before the
+/// call, as C keeps it in the goroutine's state
+/// (resources/c-support/neverd_go.h).
+void passGoClosureContexts(MedFunc &Func, uint64_t Register,
+                           llvm::function_ref<bool(va_t)> CalleeTakesContext);
 } // namespace neverd
 
 #endif // NEVERD_LIB_IR_MED_LOWER_GOCURRENTGOROUTINE_H

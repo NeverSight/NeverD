@@ -502,6 +502,10 @@ public:
   /// The pad descriptors or the Microsoft tables, and the thunk and argument
   /// record of each call, written before the function.
   void writeItaniumSupport(const HighFunc &Func);
+  /// The Go routines of the support library, declared before a function
+  /// whose C calls them (HighCGoSupport.cpp), and whether it does.
+  void writeGoSupport(const HighFunc &Func);
+  bool GoSupportWritten = false;
   void writeItaniumPads(const HighFunc &Func);
   void writeBridgeThunks(const HighFunc &Func);
   /// \p Stmt's call through neverd_eh_invoke, when it is one of them.

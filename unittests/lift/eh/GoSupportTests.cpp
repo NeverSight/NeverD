@@ -82,7 +82,6 @@ constexpr const char *Prelude = R"c(
 #endif
 #include "neverd_go.h"
 
-#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -95,12 +94,19 @@ typedef struct go_string {
 static const go_string boom = {"boom", 4};
 static const go_string again = {"again", 5};
 
-/* A closure: its code, then what it captures. */
+/* A closure: its code, then what it captures. Its code reads it on entry
+   from the context its caller handed over. */
 typedef struct closure {
-  void (*code)(void *);
+  void (*code)(void);
   int64_t *result;
   int64_t value;
 } closure;
+#define SELF ((closure *)neverd_go_get_context())
+#define CALL(c, fn)                                                            \
+  do {                                                                         \
+    neverd_go_set_context(c);                                                  \
+    fn();                                                                      \
+  } while (0)
 
 /* A frame as translated C keeps it: the open-coded defer byte, the closure
    slots, the named result and the closures, all in memory the activation
@@ -121,10 +127,11 @@ typedef struct frame {
 )c";
 
 constexpr const char *ContractProgram = R"c(
-static void recover_minus_one(void *c) {
+static void recover_minus_one(void) {
+  closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)recover_minus_one);
   if (neverd_go_recover(eligible).type)
-    *((closure *)c)->result = -1;
+    *c->result = -1;
 }
 
 static int64_t recover_in_place(int fail) {
@@ -137,7 +144,7 @@ static int64_t recover_in_place(int fail) {
     neverd_go_panic(string_type, &boom);
   f.result = 1;
   f.bits = 0;
-  recover_minus_one(&f.closures[0]);
+  CALL(&f.closures[0], recover_minus_one);
   neverd_go_leave(activation);
   return f.result;
 deferreturn:
@@ -146,8 +153,8 @@ deferreturn:
   return f.result;
 }
 
-static void times_three(void *c) { *((closure *)c)->result *= 3; }
-static void plus_seven(void *c) { *((closure *)c)->result += 7; }
+static void times_three(void) { *SELF->result *= 3; }
+static void plus_seven(void) { *SELF->result += 7; }
 
 static int64_t named_result(int64_t seed) {
   frame f = {0};
@@ -163,10 +170,8 @@ deferreturn:
   return f.result;
 }
 
-static void append_digit(void *c) {
-  closure *k = (closure *)c;
-  *k->result = *k->result * 10 + k->value;
-}
+static void append_to(closure *k) { *k->result = *k->result * 10 + k->value; }
+static void append_digit(void) { append_to(SELF); }
 
 static int64_t registered_loop(int n) {
   frame f = {0};
@@ -191,12 +196,11 @@ static int64_t deepest(int fail) {
 static int64_t middle(int fail) { return deepest(fail) + 2; }
 static int64_t outer(int fail) { return middle(fail) + 1; }
 
-static void negate_less_100(void *c) {
+static void negate_less_100(void) {
+  closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)negate_less_100);
-  if (neverd_go_recover(eligible).type) {
-    int64_t *result = ((closure *)c)->result;
-    *result = -*result - 100;
-  }
+  if (neverd_go_recover(eligible).type)
+    *c->result = -*c->result - 100;
 }
 
 static int64_t catch_deep(int fail) {
@@ -208,7 +212,7 @@ static int64_t catch_deep(int fail) {
   f.result = 5;
   f.result = outer(fail);
   f.bits = 0;
-  negate_less_100(&f.closures[0]);
+  CALL(&f.closures[0], negate_less_100);
   neverd_go_leave(activation);
   return f.result;
 deferreturn:
@@ -218,15 +222,13 @@ deferreturn:
 }
 
 /* 2 for the second panic's value, 1 for the first's. */
-static void which_recovered(void *c) {
+static void which_recovered(void) {
+  closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)which_recovered);
   const neverd_go_iface v = neverd_go_recover(eligible);
-  *((closure *)c)->result = v.data == &again ? 2 : v.data == &boom ? 1 : 0;
+  *c->result = v.data == &again ? 2 : v.data == &boom ? 1 : 0;
 }
-static void panic_again(void *c) {
-  (void)c;
-  neverd_go_panic(string_type, &again);
-}
+static void panic_again(void) { neverd_go_panic(string_type, &again); }
 
 static int64_t panic_during_defer(void) {
   frame f = {0};
@@ -246,14 +248,16 @@ static int helper_recovers(void) {
   const int eligible = neverd_go_claim((const void *)helper_recovers);
   return neverd_go_recover(eligible).type != NULL;
 }
-static void call_helper(void *c) {
+static void call_helper(void) {
+  closure *c = SELF;
   if (helper_recovers())
-    *((closure *)c)->result += 1;
+    *c->result += 1;
 }
-static void add_ten_if_recovered(void *c) {
+static void add_ten_if_recovered(void) {
+  closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)add_ten_if_recovered);
   if (neverd_go_recover(eligible).type)
-    *((closure *)c)->result += 10;
+    *c->result += 10;
 }
 
 static int64_t indirect_recover(void) {
@@ -275,15 +279,16 @@ static void recover_into(int64_t *p, int64_t tag) {
   if (neverd_go_recover(eligible).type)
     *p = tag;
 }
-static void wrapper(void *c) {
+static void wrapper(void) {
+  closure *k = SELF;
   neverd_go_wrap((const void *)wrapper, (const void *)recover_into);
-  closure *k = (closure *)c;
   recover_into(k->result, k->value);
 }
 /* defer recover(): a wrapper calls recover itself and claims nothing. */
-static void wrapper_recovers(void *c) {
+static void wrapper_recovers(void) {
+  closure *c = SELF;
   if (neverd_go_recover(0).type)
-    *((closure *)c)->result += 100;
+    *c->result += 100;
 }
 
 static int64_t via_wrapper(int64_t tag) {
@@ -313,10 +318,11 @@ deferreturn:
   return f.result;
 }
 
-static void recover_then_append(void *c) {
+static void recover_then_append(void) {
+  closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)recover_then_append);
   if (neverd_go_recover(eligible).type)
-    append_digit(c);
+    append_to(c);
 }
 
 /* The newest deferred call recovers; the older ones still run, from the
@@ -338,17 +344,19 @@ deferreturn:
 
 /* A deferred call that defers and recovers a panic of its own, and returns:
    the first panic goes on to the frame's older deferred call. */
-static void mark_and_recover(void *c) {
+static void mark_and_recover(void) {
+  closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)mark_and_recover);
   if (neverd_go_recover(eligible).data == &again)
-    *((closure *)c)->result += 1;
+    *c->result += 1;
 }
-static void contained(void *c) {
+static void contained(void) {
+  closure *c = SELF;
   frame f = {0};
   neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
-  f.closures[0] = (closure){mark_and_recover, ((closure *)c)->result, 0};
+  f.closures[0] = (closure){mark_and_recover, c->result, 0};
   f.slots[0] = &f.closures[0];
   f.bits = 1;
   neverd_go_panic(string_type, &again);
@@ -390,7 +398,7 @@ int main(void) {
   {
     int64_t untouched = 0;
     closure c = {add_ten_if_recovered, &untouched, 0};
-    add_ten_if_recovered(&c);
+    CALL(&c, add_ten_if_recovered);
     printf("recover with no panic = %lld\n", (long long)untouched);
   }
   return 0;
@@ -419,15 +427,13 @@ int main(void) {
 )c";
 
 constexpr const char *GoexitProgram = R"c(
-static void report(void *c) {
-  (void)c;
+static void report(void) {
   const int eligible = neverd_go_claim((const void *)report);
   printf("deferred, recover %s\n",
          neverd_go_recover(eligible).type ? "stopped it" : "is nil");
 }
 
-static void *goroutine(void *argument) {
-  (void)argument;
+static void goroutine(void) {
   frame f = {0};
   neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
@@ -437,17 +443,41 @@ static void *goroutine(void *argument) {
 deferreturn:
   neverd_go_deferreturn(activation);
   neverd_go_leave(activation);
-  return NULL;
 }
 
+#if defined(_WIN32)
+#include <process.h>
+#include <windows.h>
+static unsigned __stdcall start(void *argument) {
+  (void)argument;
+  goroutine();
+  return 0;
+}
+int main(void) {
+  HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, start, NULL, 0, NULL);
+  if (!thread)
+    return 3;
+  WaitForSingleObject(thread, INFINITE);
+  CloseHandle(thread);
+  puts("joined");
+  return 0;
+}
+#else
+#include <pthread.h>
+static void *start(void *argument) {
+  (void)argument;
+  goroutine();
+  return NULL;
+}
 int main(void) {
   pthread_t thread;
-  if (pthread_create(&thread, NULL, goroutine, NULL) != 0)
+  if (pthread_create(&thread, NULL, start, NULL) != 0)
     return 3;
   pthread_join(thread, NULL);
   puts("joined");
   return 0;
 }
+#endif
 )c";
 
 /// Builds \p Program with the prelude and the support library at \p Level
@@ -458,12 +488,20 @@ int buildAndRun(const Scratch &Dir, const char *Program, const char *Level,
   const std::string Source = Dir.file("program.c");
   if (!writeFile(Source, std::string(Prelude) + Program))
     return -1;
+#if defined(_WIN32)
+  const std::string Executable = Dir.file("program.exe");
+#else
   const std::string Executable = Dir.file("program");
-  const int Built = run(Clang,
-                        {"-std=c11", Level, "-I", NEVERD_C_SUPPORT_DIR, Source,
-                         std::string(NEVERD_C_SUPPORT_DIR) + "/neverd_go.c",
-                         "-pthread", "-o", Executable},
-                        Dir, Output);
+#endif
+  std::vector<std::string> Arguments = {
+      "-std=c11", Level,
+      "-I",       NEVERD_C_SUPPORT_DIR,
+      Source,     std::string(NEVERD_C_SUPPORT_DIR) + "/neverd_go.c"};
+#if !defined(_WIN32)
+  Arguments.push_back("-pthread");
+#endif
+  Arguments.insert(Arguments.end(), {"-o", Executable});
+  const int Built = run(Clang, Arguments, Dir, Output);
   if (Built != 0) {
     ADD_FAILURE() << Output;
     return -1;
@@ -471,20 +509,14 @@ int buildAndRun(const Scratch &Dir, const char *Program, const char *Level,
   return run(Executable, {}, Dir, Output);
 }
 
-/// Whether this host builds and runs the programs: POSIX threads and a
-/// clang.
+/// Whether this host builds and runs the programs: a clang.
 bool runsHere(std::string &Why) {
-#if defined(_WIN32)
-  Why = "the Go support library builds with POSIX threads";
-  return false;
-#else
   const std::string Clang = NEVERD_TEST_CLANG;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang)) {
     Why = "no host clang";
     return false;
   }
   return true;
-#endif
 }
 
 TEST(GoSupport, DeferredCallsRecoverAsTheRuntimeDoes) {

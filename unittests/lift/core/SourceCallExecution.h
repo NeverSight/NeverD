@@ -130,6 +130,22 @@ inline void compileAndRun(const std::string &Source,
   compileSource(Source, ExtraArguments, true, NeedsCallerFrame);
 }
 
+/// Builds and runs \p Source, C translated from Go, with the Go routines of
+/// NeverD's C support library in \p SupportDir (resources/c-support), which
+/// such C calls: a call through a func value hands its callee the closure
+/// context. The directory is the caller's to pass: an inline function that
+/// read a macro would take whichever translation unit's spelling the linker
+/// kept.
+inline void compileAndRunGo(const std::string &Source,
+                            llvm::StringRef SupportDir) {
+  const std::string Routines = (SupportDir + "/neverd_go.c").str();
+  llvm::SmallVector<llvm::StringRef, 2> Arguments{Routines};
+#if !defined(_WIN32)
+  Arguments.push_back("-pthread");
+#endif
+  compileAndRun(Source, Arguments);
+}
+
 inline void checkSyntax(const std::string &Source,
                         llvm::ArrayRef<llvm::StringRef> ExtraArguments = {}) {
   compileSource(Source, ExtraArguments, false);

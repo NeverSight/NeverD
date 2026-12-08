@@ -49,6 +49,7 @@
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/IntrinsicsPowerPC.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/ModRef.h"
 #include "llvm/TargetParser/Triple.h"
 
 #include <stdexcept>
@@ -529,6 +530,32 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
   if (TargetArch == Arch::AArch64 && isAArch64WritebackAuxiliaryLoad(IC))
     return emitAArch64IntrinsicValue(Op, IC, Builder);
 
+  // A call's closure context, handed over just before the call: the support
+  // library keeps it in the goroutine's state (GoClosureContext below).
+  if (IC == I::GoSetClosureContext) {
+    if (Op.NumInputs != 2 || Op.Output.Size != 0 || Op.Inputs[1].Size != 8)
+      llvm::report_fatal_error(
+          "Go closure context handed over in a malformed shape");
+    rejectEscapingAddressFragment(Op.Inputs[1], "a Go closure context");
+    llvm::FunctionCallee Set =
+        Builder.GetInsertBlock()->getModule()->getOrInsertFunction(
+            intrinsicCName(IC),
+            llvm::FunctionType::get(Builder.getVoidTy(), {Builder.getPtrTy()},
+                                    false));
+    // It writes the goroutine's state alone, which the program cannot
+    // reach: its loads and stores may move across it, the call after it not.
+    if (auto *Declared = llvm::dyn_cast<llvm::Function>(Set.getCallee())) {
+      Declared->setMemoryEffects(
+          llvm::MemoryEffects::inaccessibleMemOnly(llvm::ModRefInfo::Mod));
+      Declared->setDoesNotThrow();
+      Declared->setWillReturn();
+    }
+    llvm::Value *Context = getVar(Op.Inputs[1], Builder);
+    if (!Context->getType()->isPointerTy())
+      Context = Builder.CreateIntToPtr(Context, Builder.getPtrTy());
+    return Builder.CreateCall(Set, {Context});
+  }
+
   if (Op.Output.Size == 0)
     return refuseUnhandled();
 
@@ -548,16 +575,24 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
         {}, "go.g");
   }
   // The closure context Go's internal ABI passes a func value in a register
-  // of its own: RDX or R26, which a closure reads at its entry.
+  // of its own (RDX, R26), which translated C keeps in the support library's
+  // goroutine state: a closure reads it at its entry, and a caller hands it
+  // over just before the call (resources/c-support/neverd_go.h).
   if (IC == I::GoClosureContext) {
-    const auto Read = goRegisterRead(IC, TargetArch);
-    if (Op.NumInputs != 1 || Op.Output.Size != 8 || !Read)
+    if (Op.NumInputs != 1 || Op.Output.Size != 8)
       llvm::report_fatal_error("Go closure context of a malformed shape");
-    return Builder.CreateCall(
-        llvm::InlineAsm::get(
-            llvm::FunctionType::get(Builder.getInt64Ty(), false),
-            Read->LLVMAssembly, "=r", /*hasSideEffects=*/true),
-        {}, "go.closure");
+    llvm::FunctionCallee Get =
+        Builder.GetInsertBlock()->getModule()->getOrInsertFunction(
+            intrinsicCName(IC),
+            llvm::FunctionType::get(Builder.getPtrTy(), false));
+    if (auto *Declared = llvm::dyn_cast<llvm::Function>(Get.getCallee())) {
+      Declared->setMemoryEffects(
+          llvm::MemoryEffects::inaccessibleMemOnly(llvm::ModRefInfo::Ref));
+      Declared->setDoesNotThrow();
+      Declared->setWillReturn();
+    }
+    return Builder.CreatePtrToInt(Builder.CreateCall(Get, {}, "go.closure"),
+                                  Builder.getInt64Ty());
   }
   // A Darwin thread-local variable's address: the thunk the descriptor
   // starts with, which dyld points at tlv_get_addr, called with the

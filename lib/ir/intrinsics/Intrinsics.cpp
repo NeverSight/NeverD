@@ -85,7 +85,8 @@ struct CNameTable {
     C(Intrinsic::RISCVFPControl, "neverd_riscv_fp_control");
     C(Intrinsic::PPCFAdd, "neverd_ppc_fadd");
     C(Intrinsic::PPCFMul, "neverd_ppc_fmul");
-    C(Intrinsic::GoClosureContext, "__neverd_go_closure_context");
+    C(Intrinsic::GoClosureContext, "neverd_go_get_context");
+    C(Intrinsic::GoSetClosureContext, "neverd_go_set_context");
 
 #include "neverd/ir/intrinsics/AArch64/intrinsics_aarch64_cnames.inc"
 #include "neverd/ir/intrinsics/ARM/intrinsics_arm_cnames.inc"

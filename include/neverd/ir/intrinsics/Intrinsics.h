@@ -569,6 +569,12 @@ enum class Intrinsic : uint16_t {
   A64_SveScalarCount,
   A64_SveVectorCount,
 
+  // Append-only: hands the next call the closure context Go's internal ABI
+  // passes in RDX (x86-64) or R26 (arm64), which translated C keeps in the
+  // support library's goroutine state (neverd_go_set_context) for the
+  // closure's GoClosureContext to read (GoCurrentGoroutine.h).
+  GoSetClosureContext,
+
 #define NEVERD_MIPS_MERGE_LOAD(Id, Value, ...) Id = Value,
 #define NEVERD_MIPS_SCALAR_INTRINSIC(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.def"
@@ -1567,7 +1573,16 @@ constexpr bool preservesCallSetup(Intrinsic Id) {
          Id == Intrinsic::X87ContextRefresh ||
          Id == Intrinsic::GoCurrentGoroutine ||
          Id == Intrinsic::GoClosureContext ||
+         Id == Intrinsic::GoSetClosureContext ||
          Id == Intrinsic::DarwinThreadLocalAddress || keepsGeneralRegisters(Id);
+}
+
+/// Whether \p Id writes only state NeverD's C support library keeps, and no
+/// memory the program addresses: the hand-over of a Go closure's context
+/// (GoSetClosureContext) writes the goroutine's state. A read of the
+/// program's memory moves across it.
+constexpr bool writesOnlySupportState(Intrinsic Id) {
+  return Id == Intrinsic::GoSetClosureContext;
 }
 
 /// The control or debug register (`%cr8`, `%dr7`) that a ReadCr*/WriteCr*

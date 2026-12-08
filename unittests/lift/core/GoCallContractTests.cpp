@@ -10,6 +10,7 @@
 /// general-purpose register but the one they return buffer space in.
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/ir/med/lower/GoCurrentGoroutine.h"
 #include "../language/GoRuntimeEHTestsDetail.h"
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
@@ -2182,16 +2183,204 @@ TEST(GoInternalABI, AClosureReadsTheContextItsCallerPasses) {
     EXPECT_EQ(R.MedIRVerifierFailures, 0u);
     const std::string Text = highCBody(R, T.Img, "main_f_func1");
     ASSERT_FALSE(Text.empty());
-    EXPECT_NE(Text.find(A == Arch::X64 ? "movq %%rdx" : "mov %0, x26"),
-              std::string::npos)
-        << Text;
+    EXPECT_NE(Text.find("neverd_go_get_context()"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
     const std::string Lifted = llvmCBody(T.Img, "main_f_func1");
     ASSERT_FALSE(Lifted.empty());
-    EXPECT_NE(Lifted.find(A == Arch::X64 ? "movq %%rdx, %0" : "mov %0, x26"),
-              std::string::npos)
+    EXPECT_NE(Lifted.find("neverd_go_get_context()"), std::string::npos)
         << Lifted;
     EXPECT_EQ(Lifted.find("__asm {"), std::string::npos) << Lifted;
+  }
+}
+
+TEST(GoInternalABI, ACallHandsTheClosureItsContext) {
+  // Go sets the context register for a call through a func value and for a
+  // closure it calls by name, and for no other call: no argument takes it.
+  // Translated C hands the context over just before the call, through the
+  // support library's goroutine state, from which the closure reads it on
+  // entry; C read the register itself, which the C compiler may have used
+  // for an argument.
+  //   main.f.func1: mov rax, [rdx+8]; ret
+  //   main.g: mov rdx, rax; mov rcx, [rdx]; call rcx; ret
+  //   main.h: mov rdx, rax; call main.f.func1; ret
+  //   main.k: call main.f.func1; ret
+  // main.d calls a closure on its stack blocks after it set the register, as
+  // Go's compiler calls an open-coded deferred call at the function's exit
+  // with the context it set at the defer statement:
+  //   main.d: sub rsp, 0x18; mov [rsp+8], rax; lea rdx, [rsp+8]
+  //           test bl, bl; jne done; mov rax, [rsp+8]; call rax
+  //     done: add rsp, 0x18; ret
+  constexpr va_t F = kTextVA + 0x100;
+  constexpr va_t G = kTextVA + 0x140;
+  constexpr va_t H = kTextVA + 0x180;
+  constexpr va_t K = kTextVA + 0x1C0;
+  constexpr va_t D = kTextVA + 0x200;
+  GoTestImage T(Arch::X64);
+  T.writeText(F, {0x48, 0x8B, 0x42, 0x08, 0xC3});
+  T.writeText(G, {0x48, 0x89, 0xC2, 0x48, 0x8B, 0x0A, 0xFF, 0xD1, 0xC3});
+  const auto Call = [](va_t At, va_t To) {
+    const auto Rel = static_cast<uint32_t>(To - (At + 5));
+    return std::vector<uint8_t>{
+        0xE8, static_cast<uint8_t>(Rel), static_cast<uint8_t>(Rel >> 8),
+        static_cast<uint8_t>(Rel >> 16), static_cast<uint8_t>(Rel >> 24)};
+  };
+  std::vector<uint8_t> HBytes{0x48, 0x89, 0xC2};
+  for (const uint8_t Byte : Call(H + 3, F))
+    HBytes.push_back(Byte);
+  HBytes.push_back(0xC3);
+  T.writeText(H, HBytes);
+  std::vector<uint8_t> KBytes = Call(K, F);
+  KBytes.push_back(0xC3);
+  T.writeText(K, KBytes);
+  T.writeText(D, {0x48, 0x83, 0xEC, 0x18, 0x48, 0x89, 0x44, 0x24, 0x08, 0x48,
+                  0x8D, 0x54, 0x24, 0x08, 0x84, 0xDB, 0x75, 0x07, 0x48, 0x8B,
+                  0x44, 0x24, 0x08, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x18, 0xC3});
+  for (const auto &[Entry, Name] :
+       {std::pair{F, "main.f.func1"}, std::pair{G, "main.g"},
+        std::pair{H, "main.h"}, std::pair{K, "main.k"},
+        std::pair{D, "main.d"}}) {
+    Symbol Function = Symbol::makeFunc(Entry);
+    Function.Name = Name;
+    T.Img.Symbols.push_back(std::move(Function));
+  }
+  GoModuleInfo Module;
+  Module.PclnTabMagic = 0xFFFFFFF1u;
+  Module.RegisterArguments = true;
+  Module.GoCode = {{kTextVA, kTextVA + 0x400}};
+  T.Img.ExceptionMetadata.GoModule = std::move(Module);
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Context;
+  const PipelineResult R = Pipeline().run(T.Img, Context, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  EXPECT_EQ(R.MedIRVerifierFailures, 0u);
+  for (const char *Name : {"main_g", "main_h", "main_d"}) {
+    SCOPED_TRACE(Name);
+    const std::string Text = highCBody(R, T.Img, Name);
+    ASSERT_FALSE(Text.empty());
+    EXPECT_NE(Text.find("neverd_go_set_context("), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("%%rdx"), std::string::npos) << Text;
+    const std::string Lifted = llvmCBody(T.Img, Name);
+    ASSERT_FALSE(Lifted.empty());
+    EXPECT_NE(Lifted.find("neverd_go_set_context("), std::string::npos)
+        << Lifted;
+  }
+  const std::string Plain = highCBody(R, T.Img, "main_k");
+  ASSERT_FALSE(Plain.empty());
+  EXPECT_EQ(Plain.find("neverd_go_set_context"), std::string::npos) << Plain;
+  const std::string Closure = highCBody(R, T.Img, "main_f_func1");
+  ASSERT_FALSE(Closure.empty());
+  EXPECT_NE(Closure.find("neverd_go_get_context()"), std::string::npos)
+      << Closure;
+}
+
+TEST(GoInternalABI,
+     AJoinOfTheContextRegisterIsAContextOnlyWhereEachPathSetOne) {
+  // arm64's MedIR joins every register at a block two paths enter, R26 among
+  // them. The join is a context only where each version it joins is one a
+  // path set for a call: a version the entry or a call left there is none,
+  // and handing it over printed a read of no defined value. A direct call of
+  // compiled Go code takes the context here, as arm64's summaries track no
+  // R26.
+  const uint64_t Context = a64reg::X26;
+  const auto Reg = [&](int Version) {
+    MedVar V;
+    V.Kind = MedVar::Reg;
+    V.TheArch = Arch::AArch64;
+    V.RegOff = Context;
+    V.Id = 26;
+    V.SSAVer = Version;
+    V.Size = 8;
+    return V;
+  };
+  const auto Argument = [](uint64_t Register) {
+    MedVar V;
+    V.Kind = MedVar::Reg;
+    V.TheArch = Arch::AArch64;
+    V.RegOff = Register;
+    V.Id = static_cast<int>(Register) + 100;
+    V.SSAVer = 0;
+    V.Size = 8;
+    return V;
+  };
+  const auto Op = [](NdOp Opcode, std::optional<MedVar> Output,
+                     std::vector<MedVar> Inputs) {
+    MedOp O;
+    O.Opcode = Opcode;
+    if (Output)
+      O.Output = *Output;
+    else
+      O.Output.Id = -1;
+    for (const MedVar &Input : Inputs)
+      O.addInput(Input);
+    return O;
+  };
+  constexpr va_t Callee = 0x10000;
+  // Entry 0 branches to 1 or 2; 1 sets R26, and with \p CallsAfter calls on
+  // before it falls into 2; 2 joins R26 and calls Callee.
+  const auto Build = [&](bool EntrySets, bool CallsAfter) {
+    MedFunc Func;
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(3);
+    for (int I = 0; I < 3; ++I) {
+      Func.Blocks[I].Id = I;
+      Func.Blocks[I].StartAddr = 0x1000 + 0x10 * I;
+      Func.Blocks[I].EndAddr = Func.Blocks[I].StartAddr + 0x10;
+    }
+    Func.Blocks[0].Succs = {1, 2};
+    Func.Blocks[1].Preds = {0};
+    Func.Blocks[1].Succs = {2};
+    Func.Blocks[2].Preds = {0, 1};
+    if (EntrySets)
+      Func.Blocks[0].Ops.push_back(
+          Op(NdOp::COPY, Reg(2), {Argument(a64reg::X1)}));
+    Func.Blocks[0].Ops.push_back(
+        Op(NdOp::COND_BR, std::nullopt,
+           {MedVar::makeConst(0x1020, 8), Argument(a64reg::X2)}));
+    Func.Blocks[1].Ops.push_back(
+        Op(NdOp::COPY, Reg(3), {Argument(a64reg::X0)}));
+    if (CallsAfter)
+      Func.Blocks[1].Ops.push_back(
+          Op(NdOp::CALL, std::nullopt, {MedVar::makeConst(Callee + 0x40, 8)}));
+    PhiNode Join;
+    Join.Output = Reg(1);
+    Join.Args = {{0, Reg(EntrySets ? 2 : 0)}, {1, Reg(3)}};
+    Func.Blocks[2].Phis.push_back(Join);
+    Func.Blocks[2].Ops.push_back(
+        Op(NdOp::CALL, std::nullopt, {MedVar::makeConst(Callee, 8)}));
+    Func.Blocks[2].Ops.push_back(Op(NdOp::RETURN, std::nullopt, {}));
+    passGoClosureContexts(Func, Context, [](va_t) { return true; });
+    return Func;
+  };
+  const auto HandedOver = [](const MedBlock &Block) -> std::optional<MedVar> {
+    for (const MedOp &O : Block.Ops)
+      if (O.Opcode == NdOp::INTRINSIC && O.NumInputs == 2 &&
+          O.Inputs[0].isConst() &&
+          O.Inputs[0].ConstVal ==
+              static_cast<uint64_t>(Intrinsic::GoSetClosureContext))
+        return O.Inputs[1];
+    return std::nullopt;
+  };
+  {
+    SCOPED_TRACE("the entry's version and the one a path set");
+    const MedFunc Func = Build(/*EntrySets=*/false, /*CallsAfter=*/false);
+    EXPECT_FALSE(HandedOver(Func.Blocks[2]));
+  }
+  {
+    SCOPED_TRACE("a version a call left");
+    const MedFunc Func = Build(/*EntrySets=*/true, /*CallsAfter=*/true);
+    EXPECT_FALSE(HandedOver(Func.Blocks[2]));
+  }
+  {
+    SCOPED_TRACE("a version each path set");
+    const MedFunc Func = Build(/*EntrySets=*/true, /*CallsAfter=*/false);
+    const std::optional<MedVar> Passed = HandedOver(Func.Blocks[2]);
+    ASSERT_TRUE(Passed);
+    EXPECT_EQ(*Passed, Reg(1));
+    // The hand-over defines nothing: an op with no output names no variable.
+    for (const MedOp &O : Func.Blocks[2].Ops)
+      if (O.Opcode == NdOp::INTRINSIC)
+        EXPECT_LT(O.Output.Id, 0);
   }
 }
 
@@ -2243,9 +2432,7 @@ TEST(GoInternalABI, ARegisterReadAfterACallIsNoContext) {
     EXPECT_EQ(R.MedIRVerifierFailures, 0u);
     const std::string Text = highCBody(R, T.Img, "main_g");
     ASSERT_FALSE(Text.empty());
-    EXPECT_EQ(Text.find(A == Arch::X64 ? "movq %%rdx" : "mov %0, x26"),
-              std::string::npos)
-        << Text;
+    EXPECT_EQ(Text.find("neverd_go_get_context()"), std::string::npos) << Text;
   }
 }
 
@@ -2290,9 +2477,7 @@ TEST(GoStackABI, AClosureReadsTheContextItsCallerPasses) {
     EXPECT_EQ(R.MedIRVerifierFailures, 0u);
     const std::string Text = highCBody(R, T.Img, "main_f_func1");
     ASSERT_FALSE(Text.empty());
-    EXPECT_NE(Text.find(A == Arch::X64 ? "movq %%rdx" : "mov %0, x26"),
-              std::string::npos)
-        << Text;
+    EXPECT_NE(Text.find("neverd_go_get_context()"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("var_30"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("var_38"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
@@ -5706,9 +5891,7 @@ TEST(GoAssembly, AssemblyEnteredAsAClosureReadsItsContext) {
     EXPECT_EQ(R.MedIRVerifierFailures, 0u);
     const std::string Text = highCBody(R, T.Img, "main_eq");
     ASSERT_FALSE(Text.empty());
-    EXPECT_NE(Text.find(A == Arch::X64 ? "movq %%rdx" : "mov %0, x26"),
-              std::string::npos)
-        << Text;
+    EXPECT_NE(Text.find("neverd_go_get_context()"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
   }
 }

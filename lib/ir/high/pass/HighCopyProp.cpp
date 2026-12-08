@@ -649,12 +649,25 @@ bool inlineAdjacentLoads(HighFunc &Func) {
   auto Entered = [&](const HighStmt &S) {
     return S.Addr != 0 && S.Addr != InvalidVA && Targets.count(S.Addr);
   };
+  // A statement that writes only the support library's state, as the
+  // hand-over of a Go closure's context just before its call does: a read
+  // moves past it into the call.
+  auto WritesOnlySupportState = [](const HighStmt &S) {
+    const HighExpr *Call = S.Kind == StmtKind::Call       ? S.CallExpr.get()
+                           : S.Kind == StmtKind::ExprStmt ? S.Val.get()
+                                                          : nullptr;
+    return Call && writesOnlySupportState(Call->IntrinsicId);
+  };
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
         for (size_t I = 0; I + 1 < L.size();) {
           HighStmt &Def = L[I];
-          HighStmt &Use = L[I + 1];
+          size_t UseAt = I + 1;
+          while (UseAt + 1 < L.size() && WritesOnlySupportState(L[UseAt]) &&
+                 !Entered(L[UseAt]))
+            ++UseAt;
+          HighStmt &Use = L[UseAt];
           // The C writer may print a PHI copy away from its place, which
           // would move the read with it.
           const bool Candidate =

@@ -5,10 +5,12 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// How code reads the registers Go's internal ABI reserves: the current
-/// goroutine (R14, arm64's X28) and a closure's context (RDX, X26). LLVM
-/// reads each with inline assembly and C with the same instruction, so both
-/// spellings live here, and LLVM C knows the assembly LLVM was given.
+/// How code reads the current goroutine, which Go's internal ABI keeps in a
+/// register of its own (R14, arm64's X28). LLVM reads it with inline assembly
+/// and C with the same instruction, so both spellings live here, and LLVM C
+/// knows the assembly LLVM was given. A closure's context, which the ABI
+/// passes in RDX (X26), translated C keeps in the support library's goroutine
+/// state instead (resources/c-support/neverd_go.h).
 ///
 //===----------------------------------------------------------------------===//
 
@@ -44,9 +46,6 @@ inline std::optional<GoRegisterRead> goRegisterRead(Intrinsic Id,
   if (Id == Intrinsic::GoCurrentGoroutine)
     return X64 ? GoRegisterRead{"movq %r14, $0", "movq %%r14, %0", "__g"}
                : GoRegisterRead{"mov $0, x28", "mov %0, x28", "__g"};
-  if (Id == Intrinsic::GoClosureContext)
-    return X64 ? GoRegisterRead{"movq %rdx, $0", "movq %%rdx, %0", "__ctx"}
-               : GoRegisterRead{"mov $0, x26", "mov %0, x26", "__ctx"};
   return std::nullopt;
 }
 
@@ -54,11 +53,9 @@ inline std::optional<GoRegisterRead> goRegisterRead(Intrinsic Id,
 /// \p Assembly.
 inline std::optional<GoRegisterRead>
 goRegisterReadOfAssembly(llvm::StringRef Assembly, Arch TheArch) {
-  for (const Intrinsic Id :
-       {Intrinsic::GoCurrentGoroutine, Intrinsic::GoClosureContext})
-    if (const auto Read = goRegisterRead(Id, TheArch);
-        Read && Assembly == Read->LLVMAssembly)
-      return Read;
+  if (const auto Read = goRegisterRead(Intrinsic::GoCurrentGoroutine, TheArch);
+      Read && Assembly == Read->LLVMAssembly)
+    return Read;
   return std::nullopt;
 }
 

@@ -1087,9 +1087,14 @@ bool MedToHighConverter::memoryReadReachesCallTarget(
             frameAddress(*Use.Block, I, Op.Inputs[0]) != ReadsFrame)
           continue;
         return false;
+      case NdOp::INTRINSIC:
+        if (Op.NumInputs >= 1 && Op.Inputs[0].isConst() &&
+            writesOnlySupportState(
+                static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
+          continue;
+        return false;
       case NdOp::CALL:
       case NdOp::INDIR_CALL:
-      case NdOp::INTRINSIC:
       case NdOp::ATOMIC_XCHG:
       case NdOp::ATOMIC_ADD:
       case NdOp::ATOMIC_CMPXCHG:

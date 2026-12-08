@@ -3006,6 +3006,42 @@ MedFunc LowToMedConverter::convertFunction(
       defineGoClosureContext(Func, *ClosureContext);
       debugVerifyMedFunc(Func, "defineGoClosureContext");
     }
+    // Compiled Go code sets the closure context for each call through a func
+    // value and for each closure it calls by name, at the call or blocks
+    // before it: a function Go's compiler compiled takes it where it reads
+    // the register on entry, which no argument is.  The summaries track no
+    // arm64 R26, which Go reserves for the context; a callee without a
+    // summary takes it too.
+    if (Image && ClosureContext &&
+        (Func.StackArgumentsOnly ||
+         usesGoRegisterArguments(*Image, Low.Entry))) {
+      const std::optional<unsigned> ContextFamily =
+          gprFamilyOf(TheArch, *ClosureContext);
+      // Go assembly keeps register conventions of its own: gogo<> takes the
+      // goroutine to resume in DX, which is no closure's context.
+      const auto &GoModule = Image->ExceptionMetadata.GoModule;
+      const auto Assembled = [&](va_t Callee) {
+        if (!GoModule)
+          return false;
+        const auto &Ranges = GoModule->GoAssembly;
+        const auto After = llvm::upper_bound(
+            Ranges, Callee, [](va_t Address, const ExceptionAddressRange &R) {
+              return Address < R.Begin;
+            });
+        return After != Ranges.begin() && std::prev(After)->contains(Callee);
+      };
+      passGoClosureContexts(Func, *ClosureContext, [&](va_t Callee) {
+        if (Assembled(Callee) || (!usesGoRegisterArguments(*Image, Callee) &&
+                                  !goTakesStackArguments(*Image, Callee)))
+          return false;
+        if (!ContextFamily || !CallEntryReadGPRs)
+          return true;
+        const auto Reads = CallEntryReadGPRs->find(Callee);
+        return Reads == CallEntryReadGPRs->end() ||
+               Reads->second[*ContextFamily] != 0;
+      });
+      debugVerifyMedFunc(Func, "passGoClosureContexts");
+    }
 
     // Bind public LowIR selector occurrences only after every MedIR rewrite and
     // SSA/propagation pass has finished.  A source op that disappeared, was

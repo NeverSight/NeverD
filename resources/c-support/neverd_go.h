@@ -34,9 +34,12 @@
  * returns the results its frame holds. A panic no deferred call recovers
  * ends the process with status 2, as the runtime does.
  *
- * Go closures follow one C protocol: a closure's first word is its code, and
- * the code takes the closure as its first argument. Every function a closure
- * can name takes it, whether or not it reads it.
+ * A Go closure's first word is its code. Go's internal ABI hands the code
+ * the closure in a register of its own (RDX, arm64 R26), which no argument
+ * takes; translated C hands it over in the goroutine's state instead: the
+ * caller sets it just before the call (neverd_go_set_context), and the
+ * closure reads it on entry, before any call of its own
+ * (neverd_go_get_context). A deferred call takes no argument.
  *
  * recover() stops a panic only in the deferred call the panic made, the one
  * function past any compiler wrappers it went through. A function that
@@ -47,7 +50,9 @@
  * thread has its own activations and panics. runtime.Goexit runs the
  * goroutine's deferred calls and ends its thread.
  *
- * Build with C11 and POSIX threads.
+ * Build with C11, and with POSIX threads on a system that has them. A thread
+ * that runtime.Goexit ends was started with pthread_create, or on Windows
+ * with _beginthreadex.
  *
  *===----------------------------------------------------------------------===*/
 
@@ -66,6 +71,12 @@ typedef struct neverd_go_iface {
   const void *type;
   const void *data;
 } neverd_go_iface;
+
+/* Hands the next call the closure context it reads on entry. */
+void neverd_go_set_context(void *context);
+
+/* The closure context the caller handed: read on entry, before any call. */
+void *neverd_go_get_context(void);
 
 /* An activation of a function that defers. */
 typedef struct neverd_go_frame neverd_go_frame;

@@ -100,6 +100,7 @@
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCCallDeclaration.h"
 #include "neverd/libc/LibCFixedIntegerArguments.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -954,12 +955,27 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
                                llvm::StringRef("neverd_eh_msvc_throw_info")})
     if (const llvm::Function *Routine = Mod.getFunction(Name))
       SupportRoutines.push_back(Routine);
+  // The support library's Go routines (resources/c-support/neverd_go.h).
+  llvm::SmallVector<const llvm::Function *, 2> GoSupportRoutines;
+  for (llvm::StringRef Name : {intrinsicCName(Intrinsic::GoClosureContext),
+                               intrinsicCName(Intrinsic::GoSetClosureContext)})
+    if (const llvm::Function *Routine = Mod.getFunction(Name))
+      GoSupportRoutines.push_back(Routine);
+  const auto Calls = [](const llvm::Function &Routine,
+                        const llvm::Function &Fn) {
+    return llvm::any_of(Routine.users(), [&](const llvm::User *User) {
+      const auto *Call = llvm::dyn_cast<llvm::Instruction>(User);
+      return Call && Call->getFunction() == &Fn;
+    });
+  };
   const auto NoteSupport = [&](const llvm::Function &Fn) {
+    for (const llvm::Function *Routine : GoSupportRoutines)
+      if (Calls(*Routine, Fn)) {
+        noteGoExceptionSupport(Opts);
+        break;
+      }
     for (const llvm::Function *Routine : SupportRoutines)
-      if (llvm::any_of(Routine->users(), [&](const llvm::User *User) {
-            const auto *Call = llvm::dyn_cast<llvm::Instruction>(User);
-            return Call && Call->getFunction() == &Fn;
-          })) {
+      if (Calls(*Routine, Fn)) {
         noteCExceptionSupport(Opts);
         return;
       }

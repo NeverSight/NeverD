@@ -256,6 +256,13 @@ struct Decompiled {
   }
 };
 
+/// Builds and runs C translated from Go with the support library's Go
+/// routines, which a call through a func value calls to hand its callee the
+/// closure context.
+void compileAndRun(const std::string &Source) {
+  source_call_execution_test::compileAndRunGo(Source, NEVERD_C_SUPPORT_DIR);
+}
+
 llvm::ArrayRef<Routine> routines(Arch A) {
   return A == Arch::X64 ? llvm::ArrayRef<Routine>(X64Routines)
                         : llvm::ArrayRef<Routine>(ARM64Routines);
@@ -283,7 +290,7 @@ TEST(GoStackResults, ACallReturnsTheResultItsCalleeStores) {
       EXPECT_EQ(Add->GoStackResults[0], (MedGoStackResult{16, 8}));
       EXPECT_EQ(Add->Params.size(), 2u);
       EXPECT_EQ(D.Source.find("__builtin_trap"), std::string::npos) << D.Source;
-      source_call_execution_test::compileAndRun(D.Source + R"C(
+      compileAndRun(D.Source + R"C(
 int main(void) {
   if (main_add(3, 4) != 7)
     return 1;
@@ -310,7 +317,7 @@ TEST(GoStackResults, SeveralResultsReturnAsTheirRecord) {
       EXPECT_EQ(SumOk->GoStackResults[0], (MedGoStackResult{16, 8}));
       EXPECT_EQ(SumOk->GoStackResults[1], (MedGoStackResult{24, 1}));
       EXPECT_EQ(SumOk->MultiReturn.size(), 2u);
-      source_call_execution_test::compileAndRun(D.Source + R"C(
+      compileAndRun(D.Source + R"C(
 int main(void) {
   for (int64_t a = -3; a < 30; a += 3)
     if (main_use(a) != a + 4)
@@ -328,7 +335,7 @@ TEST(GoStackResults, AResultWrittenThroughItsAddressIsReturned) {
     SCOPED_TRACE(LLVM);
     const Decompiled D(Arch::X64, x64Code(), X64Routines, LLVM);
     ASSERT_TRUE(D.Result.Success) << D.Result.Error;
-    source_call_execution_test::compileAndRun(D.Source + R"C(
+    compileAndRun(D.Source + R"C(
 int main(void) { return main_named() != 41; }
 )C");
   }
@@ -344,7 +351,7 @@ TEST(GoStackResults, AResultReadBackIsNoParameter) {
   ASSERT_NE(Bump, nullptr);
   EXPECT_TRUE(Bump->Params.empty());
   EXPECT_TRUE(Bump->MutableStackParamHomes.empty());
-  source_call_execution_test::compileAndRun(D.Source + R"C(
+  compileAndRun(D.Source + R"C(
 int main(void) { return main_bump() != 42; }
 )C");
 }
@@ -364,7 +371,7 @@ TEST(GoStackResults, ARoutineThatJumpsOnReturnsWhatItsTargetDoes) {
     EXPECT_EQ(Wrap->GoStackResults[0], (MedGoStackResult{16, 8}));
     EXPECT_EQ(Wrap->Params.size(), 2u);
     EXPECT_EQ(D.Source.find("__builtin_trap"), std::string::npos) << D.Source;
-    source_call_execution_test::compileAndRun(D.Source + R"C(
+    compileAndRun(D.Source + R"C(
 int main(void) {
   if (main_wrap(3, 4) != 8)
     return 1;
@@ -405,7 +412,7 @@ TEST(GoStackResults, AResultPassedOnInPlaceIsTheNextCallsArgument) {
       ASSERT_NE(Pair, nullptr);
       ASSERT_EQ(Pair->GoStackResults.size(), 2u);
       EXPECT_EQ(D.Source.find("__builtin_trap"), std::string::npos) << D.Source;
-      source_call_execution_test::compileAndRun(D.Source + R"C(
+      compileAndRun(D.Source + R"C(
 int main(void) { return main_sum() != 7; }
 )C");
     }
@@ -456,7 +463,7 @@ TEST(GoStackResults, AnAssemblyRoutineReturnsTheRecordItsCallsRead) {
     EXPECT_EQ(Swap->MultiReturn.size(), 2u);
     EXPECT_EQ(D.Source.find("__int128 main_swap2("), std::string::npos)
         << D.Source;
-    source_call_execution_test::compileAndRun(D.Source + R"C(
+    compileAndRun(D.Source + R"C(
 int main(void) { return main_useswap() != 2; }
 )C");
   }
@@ -514,7 +521,7 @@ TEST(GoStackResults, ARegisterACalleeKeepsIsNoArgument) {
     ASSERT_NE(Probe, nullptr);
     EXPECT_TRUE(Probe->StackArgumentsOnly);
     EXPECT_TRUE(Probe->Params.empty());
-    source_call_execution_test::compileAndRun(D.Source + R"C(
+    compileAndRun(D.Source + R"C(
 int main(void) {
   main_probe();
   return main_viaCtz(8) != 4 || main_viaCtz(1) != 1 || main_viaCtz(0) != 65 ||
@@ -577,7 +584,7 @@ TEST(GoStackResults, ARunOfOneRoutineReturnsWhatTheImageDoes) {
               std::string::npos)
         << D.Source;
     // The routine left out is the oracle's own.
-    source_call_execution_test::compileAndRun(D.Source + (Wrapped ? R"C(
+    compileAndRun(D.Source + (Wrapped ? R"C(
 int64_t wrap(int64_t a, int64_t b) __asm__("main.wrap");
 int64_t wrap(int64_t a, int64_t b) { return a + 1 + b; }
 int main(void) {
@@ -587,7 +594,7 @@ int main(void) {
   return 0;
 }
 )C"
-                                                                  : R"C(
+                                      : R"C(
 int64_t add(int64_t a, int64_t b) __asm__("main.add");
 int64_t add(int64_t a, int64_t b) { return a + b; }
 int main(void) {

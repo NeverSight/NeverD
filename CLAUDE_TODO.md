@@ -985,11 +985,12 @@ Open, in order:
   `const char *` member as an integer (a C error); open.
 - **Go (`gopanic`/`deferreturn`/`recover`).** The support library's Go
   routines are in (`neverd_go.h`, `neverd_go.c`, `NeverDGoSupportTests`);
-  neither view calls them yet. Next, for a closed translated closure on
-  go1.27 linux/amd64 driven from a C main: closures take the closure as their
-  first argument (both views read RDX by inline assembly today and callers
-  pass none); a static funcval in image storage (`main.f.func2·f`) gets a C
-  funcval whose code word is the translated function; a function that defers
+  closures take their context from them in both views (`neverd_go_get_context`
+  on entry, `neverd_go_set_context` just before each call that sets RDX/R26,
+  `passGoClosureContexts`). Next, for a closed translated closure on go1.27
+  linux/amd64 driven from a C main: a static funcval in image storage
+  (`main.f.func2·f`) gets a C funcval whose code word is the translated
+  function; a function that defers
   keeps an activation and resumes at its deferreturn root, which LLVM C drops
   today for open-coded defers; the runtime's entries become the library's
   (`_defer.fn` at +24 for `deferprocStack`); recover claims, and wrappers hand
@@ -998,6 +999,15 @@ Open, in order:
   fixed. Then HighC, whose single function defines `runtime_rodata`, so a
   closure needs one unit; then the other OSes and ISAs. Goroutines, cgo and
   signal-delivered panics refuse.
+- **Whole-image LLVM C traps in small Go returns.** Decompiling a whole Go
+  image to LLVM C (`neverd_decompile_all`), a function that sets only a
+  byte of its result register, as `runtime.f64equal` and `memeqbody` do with
+  SETcc, can return `(x_known ? x : __builtin_trap()) | flag` with the flag
+  set to 0 just before: the upper bits it masks away are a value no path
+  defined, and the C traps on every call. The same function's C from
+  `--func` has none, and which functions trap moves with the unit
+  (`f64equal`, `c64equal`, `c128equal`, `f32equal`, `aeshashbody` across the
+  six Go A/B images), so some whole-image fact differs by shard or order.
 - **MinGW's SEH-based C++** (`__gxx_personality_seh0`, 15 pads in the GCC
   mingw32 `-O0` probe) keeps its comment form.
 - **Rust beyond x86-64 Linux.** The Darwin and AArch64 Linux Rust probes lower

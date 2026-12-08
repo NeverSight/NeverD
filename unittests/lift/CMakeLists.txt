@@ -1706,6 +1706,7 @@ target_compile_definitions(NeverDX86EVEXCryptoTests PRIVATE
 
 target_compile_definitions(NeverDLiftTests PRIVATE
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support"
   NEVERD_RUNTIME_FIXTURE_COMPILER="${NEVERD_HOST_RUNTIME_FIXTURE_COMPILER_EXECUTABLE}"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
   NEVERD_TEST_IR_CLANG="${NEVERD_IR_TEST_CLANG_EXECUTABLE}"
@@ -2470,8 +2471,7 @@ target_compile_definitions(NeverDItaniumSourceEHTests PRIVATE
 add_dependencies(NeverDItaniumSourceEHTests neverd)
 
 # Runs C written as NeverD translates Go functions against the support
-# library's Go panic, defer and recover routines; skips without a clang or
-# POSIX threads.
+# library's Go panic, defer and recover routines; skips without a clang.
 add_neverd_unittest(NeverDGoSupportTests
   eh/GoSupportTests.cpp
 

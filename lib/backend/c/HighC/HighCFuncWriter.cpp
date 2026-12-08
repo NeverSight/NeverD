@@ -6849,6 +6849,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   }
 
   writeItaniumSupport(Func);
+  writeGoSupport(Func);
   if (EmitFunctionWrapper && Func.Entry && !PortableInterface)
     OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
   // A definition whose identifier is not its symbol names the symbol as its
@@ -7607,6 +7608,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
           llvm::utohexstr(Continuation) + " prints no label");
   if (!ItaniumInvokesPrinted.empty() || MsvcSupportWritten)
     noteCExceptionSupport(Opts);
+  if (GoSupportWritten)
+    noteGoExceptionSupport(Opts);
   std::unordered_set<std::string_view> BodyIdents;
   if (!DeferredDecls.empty() || !MemoryTemporaries.empty() ||
       !FrameBaseDeclaration.empty()) {

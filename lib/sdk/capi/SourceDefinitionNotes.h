@@ -54,6 +54,11 @@ inline std::string supportNote(const std::set<std::string> &Files) {
   std::string Note = "/* neverd.support:";
   for (const std::string &File : Files)
     Note += " " + File;
+  if (Files.count("neverd_go.c") && !Files.count("neverd_eh_itanium.cpp") &&
+      !Files.count("neverd_eh_msvc.c"))
+    return Note + " (NeverD's C support library, resources/c-support: build "
+                  "neverd_go.c and this C with C11, and with POSIX threads "
+                  "where the system has them) */\n";
   if (Files.count("neverd_eh_msvc.c"))
     return Note + " (NeverD's C support library, resources/c-support: build "
                   "neverd_eh_msvc.c, neverd_eh_msvc_x86_64.S and this C with "

@@ -6872,8 +6872,27 @@ nothing. A call through a func value passes the
 value's address in RDX (R26 on arm64, `goClosureContextRegister`), through
 which a closure reads what it captured, so the incoming value of that register
 is the closure context (`defineGoClosureContext`,
-`Intrinsic::GoClosureContext`), read the same way at the entry; a call
-clobbers the register, so no read follows one. Go code before the internal
+`Intrinsic::GoClosureContext`); a call clobbers the register, so no read
+follows one. C cannot read it from the register, which the C compiler may give
+an argument, so translated C keeps it in the support library's goroutine state
+(`neverd_go.h`): the closure reads it on entry (`neverd_go_get_context`), and a
+caller hands it over just before the call (`passGoClosureContexts`,
+`Intrinsic::GoSetClosureContext`, `neverd_go_set_context`). What it hands over
+is the register's value every path to the call last set with no call since,
+as Go's compiler sets it at a defer statement for the deferred call at the
+function's exit, blocks later; a join of the register's versions is one only
+where each version it joins is one a path set, as arm64 joins every register.
+It goes to a call through a func value, whose target is the word at that
+value's address, the same base and offset, and to
+a direct call of a function Go's compiler compiled that reads the register on
+entry; no argument takes the register, but the compiler keeps other values
+there too, as the pointer a write barrier stores, and Go assembly keeps
+conventions of its own, as `gogo<>` takes the goroutine it resumes in DX. The hand-over writes only
+the support library's state (`writesOnlySupportState`), so a read of the
+program's memory moves across it into the call, and LLVM takes both routines
+as touching no memory the program addresses. HighC declares the routines a
+function calls before it, with the support header's own declarations, and a
+unit that calls them names the Go files in its `neverd.support` note. Go code before the internal
 ABI that takes no register argument (`MedFunc::StackArgumentsOnly`) reads its
 context the same way; a stub that takes registers, as Go 1.16's
 `panicSliceAlen` takes CX and DX, reads those instead. Assembly Go code
