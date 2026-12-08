@@ -71,6 +71,23 @@ TEST(GoPclnTab, PublishesOnlyMappedFunctionsWithoutAssumingARuntimeABI) {
   }
 }
 
+// A container's own symbol, as a Mach-O nlist entry, names a Go function
+// without its extent. The table gives the extent and leaves the name; a size
+// the container states stays.
+TEST(GoPclnTab, GivesAStatedSymbolTheFunctionsExtent) {
+  for (uint64_t Stated : {uint64_t{0}, uint64_t{0x30}}) {
+    SCOPED_TRACE(Stated);
+    GoTestImage T(Arch::RISCV64D);
+    T.Img.Bits = Bitness::Bits64;
+    T.Img.addSymbol("_main.work", kTextVA + 0x100, Stated, /*IsFunc=*/true);
+    T.installPclnTab(modernTable(T.Img.getPointerSize(), true));
+    parseGoExceptions(T.Img);
+    ASSERT_EQ(T.Img.Symbols.size(), 1u);
+    EXPECT_EQ(T.Img.Symbols[0].Name, "_main.work");
+    EXPECT_EQ(T.Img.Symbols[0].Size, Stated ? Stated : 0x10u);
+  }
+}
+
 TEST(GoPclnTab, FindsAlignedHeadersInMappedData) {
   for (Arch A : {Arch::AArch64, Arch::PPC32}) {
     SCOPED_TRACE(static_cast<unsigned>(A));

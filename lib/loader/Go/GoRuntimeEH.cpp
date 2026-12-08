@@ -128,9 +128,11 @@ void publishGoSymbols(BinaryImage &Img, llvm::ArrayRef<GoFunction> Funcs) {
       S.Name = It->second->Name;
       S.Origin = NameOrigin::Stated;
       S.IsFunc = true;
-      if (S.Size == 0)
-        S.Size = It->second->CodeRange.size();
     }
+    // A container's own symbol, as a Mach-O nlist entry is, can name the
+    // function without its extent; the table gives it.
+    if (S.IsFunc && S.Size == 0)
+      S.Size = It->second->CodeRange.size();
     ByEntry.erase(It);
   }
   for (const GoFunction &G : Funcs) {
