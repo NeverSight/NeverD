@@ -315,12 +315,12 @@ TEST(FastDecompile, LeavesOutACallOfAnAddressHashMapsKeepForThemselves) {
 TEST(FastDecompile, ReadsOtherTransfersToAddressesHashMapsKeepForThemselves) {
   constexpr va_t Text = 0x401000;
   constexpr uint8_t Code[] = {
-      0x48, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, // 0x401000 mov rax, -1
-      0xff, 0xd0,                               // 0x401007 call rax
-      0xc3,                                     // 0x401009 ret
-      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       // 0x40100a
-      0xff, 0x14, 0x25, 0xff, 0xff, 0xff, 0xff, // 0x401010 call [-1]
-      0xc3,                                     // 0x401017 ret
+      0x48, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff,       // 0x401000 mov rax, -1
+      0xff, 0xd0,                                     // 0x401007 call rax
+      0xc3,                                           // 0x401009 ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,             // 0x40100a
+      0xff, 0x14, 0x25, 0xff, 0xff, 0xff, 0xff,       // 0x401010 call [-1]
+      0xc3,                                           // 0x401017 ret
       0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // 0x401018
       0xe9, 0xda, 0xef, 0xbf, 0xff,                   // 0x401020 jmp -1
   };
@@ -333,10 +333,10 @@ TEST(FastDecompile, ReadsOtherTransfersToAddressesHashMapsKeepForThemselves) {
   fasttest::mapBytes(Image, ".text", Text,
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      std::begin(Code), std::end(Code));
-  const std::string Out = fasttest::decompile(
-      Image, {{0x401000, "through_register"},
-              {0x401010, "through_slot"},
-              {0x401020, "jumps"}});
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "through_register"},
+                                  {0x401010, "through_slot"},
+                                  {0x401020, "jumps"}});
   const std::string Register = fasttest::functionText(Out, "through_register");
   EXPECT_NE(Register.find("(*"), std::string::npos) << Out;
   EXPECT_EQ(Register.find("sub_FFFFFFFFFFFFFFFF"), std::string::npos) << Out;
