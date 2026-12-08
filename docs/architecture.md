@@ -9896,8 +9896,12 @@ there only where the value does not matter, as clang passes a destructor that
 ignores `this` whatever RDI holds, so MedSSA defines each register the
 convention does not preserve as 0 at the pad's entry, where HighC printed a
 trap; no call takes that entry state as its setup. The personality widens the
-selector, an int, with its sign. GCC also starts a call-site row at the call
-itself:
+selector, an int, with its sign (`_Unwind_SetGR` takes an `_Unwind_Word`), so
+MedSSA defines a view of its register wider than the int as the selector
+sign-extended (`INT_SEXT`): GCC 13.4 at -O2 spills all of RDX at a pad and
+compares all of it with a catch's selector, where a copy had left HighC
+storing four bytes of it and comparing eight. GCC also starts a call-site row
+at the call itself:
 the row's boundary leaves the call's setup at the end of the block before it,
 which the call takes from there under any convention. HighC's guess that an
 unassigned value is the incoming stack pointer takes no value an instruction

@@ -23448,7 +23448,10 @@ reference to its base, an int, a pointer and anything, in order, and a base
 sliced by value, each copy and destruction printed;
 `ScopesAndPartialConstructionCleanUpInOrder` unwinds nested scopes in a loop
 with `continue` and `break` and a constructor that throws after its first
-member;
+member (GCC 13.4's -O2 build of it spills and compares all of RDX, the
+selector sign-extended, which
+`LowToMedSSA.ModelsItaniumLandingPadRegistersAsExceptionalLiveIns` requires
+of a landing pad's wide read of the selector's register);
 `ADestructorCatchesItsOwnExceptionDuringUnwind` and
 `TwoThreadsUnwindAtOnceEachWithItsOwnException` run a destructor that catches
 its own exception during an unwind and two threads unwinding through the

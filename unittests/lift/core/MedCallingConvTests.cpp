@@ -8352,6 +8352,7 @@ TEST(LowToMedSSA, ModelsItaniumLandingPadRegistersAsExceptionalLiveIns) {
   EXPECT_EQ(Med.Blocks[1].ExceptionalPreds[0].BlockId, 0);
   bool SawException = false;
   bool SawSelector = false;
+  bool SawWideSelector = false;
   bool SawFlowingFramePointer = false;
   bool SawHandlerFrameLiveIn = false;
   for (const MedBlock &Block : Med.Blocks) {
@@ -8370,6 +8371,13 @@ TEST(LowToMedSSA, ModelsItaniumLandingPadRegistersAsExceptionalLiveIns) {
         if (Op.Inputs[I].Kind == MedVar::EHSelector) {
           SawSelector = true;
           EXPECT_EQ(Op.Inputs[I].Size, 4u);
+          // The personality routine sets all of X1 from the int selector
+          // (`_Unwind_SetGR`), so the handler's read of X1 is the selector
+          // sign-extended, not a 4-byte value with an unknown upper half.
+          if (Op.Output.Size > 4) {
+            SawWideSelector = true;
+            EXPECT_EQ(Op.Opcode, NdOp::INT_SEXT);
+          }
         }
         SawFlowingFramePointer |= Block.Id == 1 &&
                                   Op.Inputs[I].Kind == MedVar::Reg &&
@@ -8379,6 +8387,7 @@ TEST(LowToMedSSA, ModelsItaniumLandingPadRegistersAsExceptionalLiveIns) {
   }
   EXPECT_TRUE(SawException);
   EXPECT_TRUE(SawSelector);
+  EXPECT_TRUE(SawWideSelector);
   EXPECT_TRUE(SawFlowingFramePointer);
   EXPECT_FALSE(SawHandlerFrameLiveIn);
   EXPECT_TRUE(verifyMedFunc(Med, "test-itanium-landing-pad-live-ins"));

@@ -242,6 +242,12 @@ inline bool isNoopRegisterCopy(const MedOp &Op) {
 /// pad the unwinder enters (MedSSA): the exception pair, or 0 for a register
 /// it leaves unspecified. No instruction set it up for a call.
 inline bool isLandingPadEntryState(const MedOp &Op, const MedBlock &Block) {
+  // A view of the selector's register wider than the selector takes it
+  // sign-extended.
+  if (Op.Opcode == NdOp::INT_SEXT)
+    return !Block.ExceptionalPreds.empty() && Op.OriginSeq < 0 &&
+           Op.NumInputs == 1 && Op.Addr == Block.StartAddr &&
+           Op.Inputs[0].Kind == MedVar::EHSelector;
   return !Block.ExceptionalPreds.empty() && Op.OriginSeq < 0 &&
          Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
          Op.Addr == Block.StartAddr &&

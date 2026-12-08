@@ -331,6 +331,14 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   // the protected call's ordinary register values, while all preserved frame
   // registers continue to flow over the exceptional edge.
   const uint64_t EHSelectorReg = secondIntegerResultRegister(TRI);
+  // The selector is an int. The personality routine sets the whole register
+  // from it (`_Unwind_SetGR` takes an `_Unwind_Word`), so a wider view of the
+  // register holds it sign-extended, as GCC's comparison of all of RDX with
+  // a catch's selector reads it.
+  constexpr uint16_t SelectorBytes = 4;
+  const auto SelectorOpcode = [&](const MedVar &View) {
+    return View.Size > SelectorBytes ? NdOp::INT_SEXT : NdOp::COPY;
+  };
   auto InsertEHDefs = [&](MedBlock &Block, uint64_t RegOff,
                           MedVar::VarKind Kind) {
     auto IdsIt = RegOffToIds.find(RegOff);
@@ -354,7 +362,10 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       // 32-bit exception object.  Keeping the pseudo-value pointer-sized lets
       // call-ABI recovery pass the full object to __cxa_begin_catch while the
       // COPY into W0 still truncates naturally.
-      Input.Size = Kind == MedVar::EHException ? TRI.PointerSize : 4;
+      Input.Size =
+          Kind == MedVar::EHException ? TRI.PointerSize : SelectorBytes;
+      if (Kind == MedVar::EHSelector)
+        Def.Opcode = SelectorOpcode(Def.Output);
       Def.addInput(Input);
       Def.Addr = Block.StartAddr;
       Defs.push_back(Def);
@@ -1030,7 +1041,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           Input.Kind = MedVar::EHSelector;
           Input.Id = -1;
           Input.SSAVer = 0;
-          Input.Size = 4;
+          Input.Size = SelectorBytes;
         }
         // Both x86 calling conventions enter a function with DF clear, so
         // its incoming value is known rather than a parameter.  Only the
@@ -1046,6 +1057,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         if (IsWindowsRuntimeRoot && UnwinderSets(Input))
           Input = MedVar::makeUnspecified(Input.Size, TargetArch);
         Init.addInput(Input);
+        if (Input.Kind == MedVar::EHSelector)
+          Init.Opcode = SelectorOpcode(Init.Output);
         if (Input.Kind == MedVar::Reg && Input.RegOff == TRI.StackPointer) {
           auto Offset = SEHFrameOffsets.find(Root);
           if (Offset != SEHFrameOffsets.end()) {
