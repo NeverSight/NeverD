@@ -49,6 +49,16 @@ most time. Each step is an instruction, its reason and the case it comes from.
   The r23 and r24 MIPS relink checks ran
   byte-identical launchers with different builds of `libneverd.dylib`.
   Unit-test binaries link the archives statically and need their own link.
+- **Evict the libraries before comparing peak memory.** Peak RSS (`%M`)
+  counts the library's file-backed pages, and a kernel that maps a whole
+  large folio on a fault makes that count depend on how each file reached
+  the page cache. Two `libneverd.so` builds whose code sections differed by
+  18 KB measured 6 MB apart for `--version` alone and 10 to 13 MB apart on
+  every input, including inputs the change could not reach; with both
+  evicted from the page cache they measured the same. Call
+  `posix_fadvise(POSIX_FADV_DONTNEED)` on each variant's library before the
+  first run, then alternate; read the anonymous mappings in
+  `/proc/PID/smaps` when the file-backed ones still differ.
 - **Confirm the code runs in the request.** The MBA simplifier takes 0% of a
   default decompile; a change there matters only with the symbolic mode on. A
   1,500-view sample lacked the one function that reset a session cache and
