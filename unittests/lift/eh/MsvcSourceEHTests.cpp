@@ -5,9 +5,10 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// C++ fixtures built for x64 Windows with Microsoft C++ exceptions
-/// (__CxxFrameHandler3), part of which NeverD translates to HighC: the
-/// program built from that C, NeverD's support library (neverd_eh_msvc) and
-/// the rest of the fixture must print what the original prints. The lane
+/// (__CxxFrameHandler3), part of which NeverD translates to HighC and to
+/// LLVM C: the program built from that C, NeverD's support library
+/// (neverd_eh_msvc) and the rest of the fixture must print what the original
+/// prints. The lane
 /// cross-builds with clang and lld-link, against import libraries of the C and
 /// C++ runtime DLLs Windows and Wine export, and runs the programs under Wine.
 //===----------------------------------------------------------------------===//
@@ -16,12 +17,16 @@
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Object/COFF.h"
+#include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <functional>
+#include <map>
 #include <optional>
 #include <regex>
 #include <string>
@@ -159,6 +164,43 @@ constexpr const char *Headers[][2] = {
                  "typedef neverd_jmp_buf_part jmp_buf[16];\n"},
 };
 
+/// The bytes of the PE \p Image as its headers and sections lay them out
+/// from \p Base, \p Size of them: what LLVM C reads as the original loaded
+/// image storage.
+std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
+                                        uint64_t Size) {
+  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
+  if (!Binary) {
+    llvm::consumeError(Binary.takeError());
+    return std::nullopt;
+  }
+  const auto *COFF =
+      llvm::dyn_cast<llvm::object::COFFObjectFile>(Binary->getBinary());
+  if (!COFF || !COFF->getPE32PlusHeader())
+    return std::nullopt;
+  const uint64_t ImageBase = COFF->getImageBase();
+  const llvm::StringRef File = COFF->getData();
+  std::string Bytes(Size, '\0');
+  auto Place = [&](uint64_t Address, llvm::StringRef Data) {
+    for (uint64_t I = 0; I < Data.size(); ++I)
+      if (Address + I >= Base && Address + I - Base < Size)
+        Bytes[Address + I - Base] = Data[I];
+  };
+  Place(ImageBase, File.take_front(COFF->getPE32PlusHeader()->SizeOfHeaders));
+  for (const llvm::object::SectionRef &Section : COFF->sections()) {
+    const llvm::object::coff_section *Header = COFF->getCOFFSection(Section);
+    llvm::ArrayRef<uint8_t> Contents;
+    if (llvm::Error Error = COFF->getSectionContents(Header, Contents)) {
+      llvm::consumeError(std::move(Error));
+      return std::nullopt;
+    }
+    Place(ImageBase + Header->VirtualAddress,
+          llvm::StringRef(reinterpret_cast<const char *>(Contents.data()),
+                          Contents.size()));
+  }
+  return Bytes;
+}
+
 /// A C++ program part of which is translated: \p Source, built with
 /// NEVERD_TRANSLATED defined, declares \p Functions only.
 struct MsvcFixture {
@@ -168,13 +210,205 @@ struct MsvcFixture {
   std::string Expected;
 };
 
+/// What a lane builds a translated program with: a C or assembly file to an
+/// object, objects to a program, and a program run to what it printed.
+struct LaneSteps {
+  std::function<int(const std::vector<std::string> &, const std::string &,
+                    const std::string &)>
+      CompileC;
+  std::function<int(const std::vector<std::string> &, const std::string &)>
+      Link;
+  std::function<int(const std::string &, std::string &)> Run;
+  /// The options translated C compiles with besides the support library's
+  /// directory: the headers a lane gives it.
+  std::vector<std::string> COptions;
+};
+
+/// Translates \p F's functions in \p Original to HighC and to LLVM C, and
+/// runs each program built from that C, the support library the CLI writes,
+/// \p Rest and, for LLVM C, the original loaded image storage it names: it
+/// must print \p Want and end as the original ends.
+void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
+                               const std::string &Original,
+                               const std::vector<std::string> &Rest,
+                               const std::string &Want,
+                               const LaneSteps &Steps) {
+  const std::string Support = Dir.file("support");
+  std::string Output;
+  for (const bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
+    const std::string Route = LLVMC ? "l" : "h";
+    std::vector<std::string> Objects;
+    std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
+    for (size_t I = 0; I < F.Functions.size(); ++I) {
+      SCOPED_TRACE(F.Functions[I]);
+      const std::string Stem = Route + "f" + std::to_string(I);
+      const std::string C = Dir.file(Stem + ".c");
+      std::vector<std::string> Decompile{"decompile", "--func", F.Functions[I],
+                                         "--support-dir", Support};
+      if (LLVMC)
+        Decompile.push_back("--llvm");
+      Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
+      ASSERT_EQ(run(NEVERD_BINARY, Decompile, Dir, Output), 0) << Output;
+      auto Text = llvm::MemoryBuffer::getFile(C);
+      ASSERT_TRUE(static_cast<bool>(Text));
+      const std::string Translated = (*Text)->getBuffer().str();
+      EXPECT_TRUE(llvm::StringRef(Translated)
+                      .contains("/* neverd.support: neverd_eh_msvc.c "
+                                "neverd_eh_msvc.h neverd_eh_msvc_x86_64.S "))
+          << Translated;
+      static const std::regex Storage(
+          R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
+      for (std::sregex_iterator
+               It(Translated.begin(), Translated.end(), Storage),
+           End;
+           It != End; ++It)
+        Images[(*It)[2]] = {std::stoull((*It)[1].str(), nullptr, 16),
+                            std::stoull((*It)[3].str())};
+      // The C, compiled without its comments.
+      const std::string Code = Dir.file(Stem + "_code.c");
+      ASSERT_TRUE(writeFile(Code, withoutComments(Translated)));
+      const std::string Object = Dir.file(Stem + ".obj");
+      std::vector<std::string> Options = Steps.COptions;
+      Options.insert(Options.end(), {"-O1", "-I", Support, "-Wno-everything"});
+      ASSERT_EQ(Steps.CompileC(Options, Code, Object), 0) << Translated;
+      Objects.push_back(Object);
+    }
+    for (const auto &[Name, Extent] : Images) {
+      const std::optional<std::string> Bytes =
+          imageStorage(Original, Extent.first, Extent.second);
+      ASSERT_TRUE(Bytes.has_value()) << Name;
+      const std::string Raw = Dir.file(Route + Name + ".bin");
+      ASSERT_TRUE(writeFile(Raw, *Bytes));
+      // The assembler reads a backslash in a string as an escape.
+      llvm::SmallString<128> Slashed(Raw);
+      llvm::sys::path::native(Slashed, llvm::sys::path::Style::posix);
+      const std::string Assembly = Dir.file(Route + Name + "_image.S");
+      ASSERT_TRUE(writeFile(Assembly, ".section .rdata,\"dr\"\n.globl " + Name +
+                                          "\n.p2align 4\n" + Name +
+                                          ":\n.incbin \"" +
+                                          Slashed.str().str() + "\"\n"));
+      const std::string Object = Dir.file(Route + Name + "_image.obj");
+      ASSERT_EQ(Steps.CompileC({}, Assembly, Object), 0);
+      Objects.push_back(Object);
+    }
+    const std::string FrameHandler = Dir.file(Route + "neverd_eh_msvc.obj");
+    const std::string Trampoline =
+        Dir.file(Route + "neverd_eh_msvc_x86_64.obj");
+    std::vector<std::string> SupportOptions = Steps.COptions;
+    SupportOptions.insert(SupportOptions.end(), {"-O2", "-I", Support});
+    ASSERT_EQ(Steps.CompileC(SupportOptions, Support + "/neverd_eh_msvc.c",
+                             FrameHandler),
+              0);
+    ASSERT_EQ(
+        Steps.CompileC({}, Support + "/neverd_eh_msvc_x86_64.S", Trampoline),
+        0);
+    Objects.insert(Objects.end(), Rest.begin(), Rest.end());
+    Objects.insert(Objects.end(), {FrameHandler, Trampoline});
+    const std::string Program = Dir.file(Route + "translated.exe");
+    ASSERT_EQ(Steps.Link(Objects, Program), 0);
+    std::string Actual;
+    EXPECT_EQ(Steps.Run(Program, Actual), 0) << Actual;
+    EXPECT_EQ(Actual, Want);
+  }
+}
+
+/// A Windows program writes its stdout in text mode: lines end in CR LF.
+std::string withoutCarriageReturns(const std::string &Printed) {
+  std::string Lines;
+  for (size_t I = 0; I < Printed.size(); ++I)
+    if (Printed[I] != '\r' || I + 1 == Printed.size() || Printed[I + 1] != '\n')
+      Lines += Printed[I];
+  return Lines;
+}
+
+/// Builds \p F's fixture with MSVC, as __CxxFrameHandler4 tables (MSVC's own
+/// for x64) and as __CxxFrameHandler3 ones (/d2FH4-), at /Od and /O2, links
+/// every program with the Microsoft runtime and runs it on this host; the
+/// translated C builds with clang. Only x64 Windows calls it.
+[[maybe_unused]] void expectNativeRunsAsOriginal(const MsvcFixture &F) {
+  const std::string Clang = NEVERD_TEST_CLANG;
+  const auto CL = llvm::sys::findProgramByName("cl");
+  if (!CL || Clang.empty() || !llvm::sys::fs::can_execute(Clang))
+    GTEST_SKIP() << "needs cl, as the MSVC developer environment gives it, "
+                    "and clang";
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  const std::string Source = Dir.file("fixture.cpp");
+  ASSERT_TRUE(writeFile(Source, F.Source));
+  std::string Output;
+  // The fixture's own entry stands for the runtime's under Wine: here the
+  // runtime starts the program.
+  const std::vector<std::string> Runtime{"/nologo", "/EHsc", "/MD", "/Zi",
+                                         "/DmainCRTStartup=neverd_wine_entry"};
+  // printf of the legacy C library, and the C++ library's
+  // std::uncaught_exceptions, which the fixtures declare themselves.
+  const std::vector<std::string> Libraries{"legacy_stdio_definitions.lib",
+                                           "msvcprt.lib"};
+  LaneSteps Steps;
+  Steps.CompileC = [&](const std::vector<std::string> &Options,
+                       const std::string &In, const std::string &Object) {
+    std::vector<std::string> Args{"--target=x86_64-pc-windows-msvc",
+                                  "-fms-extensions"};
+    Args.insert(Args.end(), Options.begin(), Options.end());
+    Args.insert(Args.end(), {"-c", In, "-o", Object});
+    const int Status = run(Clang, Args, Dir, Output);
+    EXPECT_EQ(Status, 0) << Output;
+    return Status;
+  };
+  Steps.Link = [&](const std::vector<std::string> &Objects,
+                   const std::string &Image) {
+    std::vector<std::string> Args{"/nologo", "/MD", "/Fe" + Image};
+    Args.insert(Args.end(), Objects.begin(), Objects.end());
+    Args.insert(Args.end(), Libraries.begin(), Libraries.end());
+    Args.insert(Args.end(), {"/link", "/DEBUG", "/INCREMENTAL:NO"});
+    const int Status = run(*CL, Args, Dir, Output);
+    EXPECT_EQ(Status, 0) << Output;
+    return Status;
+  };
+  Steps.Run = [&](const std::string &Image, std::string &Printed) {
+    const int Status = run(Image, {}, Dir, Printed);
+    Printed = withoutCarriageReturns(Printed);
+    return Status;
+  };
+  for (const bool FH3 : {false, true})
+    for (const char *Level : {"/Od", "/O2"}) {
+      SCOPED_TRACE(FH3 ? "__CxxFrameHandler3" : "__CxxFrameHandler4");
+      SCOPED_TRACE(Level);
+      std::vector<std::string> Options = Runtime;
+      Options.push_back(Level);
+      if (FH3)
+        Options.push_back("/d2FH4-");
+      const std::string Whole = Dir.file("original.obj");
+      std::vector<std::string> Args = Options;
+      Args.insert(Args.end(), {"/c", Source, "/Fo" + Whole});
+      ASSERT_EQ(run(*CL, Args, Dir, Output), 0) << Output;
+      const std::string Original = Dir.file("original.exe");
+      ASSERT_EQ(Steps.Link({Whole}, Original), 0);
+      std::string Want;
+      ASSERT_EQ(Steps.Run(Original, Want), 0) << Want;
+      ASSERT_EQ(Want, F.Expected);
+      const std::string Rest = Dir.file("rest.obj");
+      Args = Options;
+      Args.insert(Args.end(),
+                  {"/DNEVERD_TRANSLATED", "/c", Source, "/Fo" + Rest});
+      ASSERT_EQ(run(*CL, Args, Dir, Output), 0) << Output;
+      expectRoutesRunAsOriginal(F, Dir, Original, {Rest}, Want, Steps);
+    }
+}
+
 /// Builds \p F's fixture at -O0 and -O2, translates its functions to HighC
-/// and runs the program built from that C, the support library the CLI
-/// writes and the rest of the fixture: it must print what the original prints
-/// and end as it ends.
+/// and to LLVM C, and runs the program built from each C, the support library
+/// the CLI writes and the rest of the fixture: it must print what the
+/// original prints and end as it ends. On Windows MSVC builds the fixture and
+/// the programs run on the host (expectNativeRunsAsOriginal); on Linux clang
+/// builds it and they run under Wine.
 void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
-#if !defined(__linux__) || !defined(__x86_64__)
-  GTEST_SKIP() << "runs x64 Windows programs under Wine on x86-64 Linux";
+#if defined(_WIN32) && defined(_M_X64)
+  expectNativeRunsAsOriginal(F);
+#elif !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "runs x64 Windows programs under Wine on x86-64 Linux, or "
+                  "natively on x64 Windows";
 #else
   std::string Missing;
   const std::optional<Lane> Tools = findLane(Missing);
@@ -182,7 +416,6 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     GTEST_SKIP() << Missing;
   Scratch Dir;
   ASSERT_FALSE(Dir.Path.empty());
-  const std::string Support = Dir.file("support");
   const std::string Include = Dir.file("include");
   ASSERT_FALSE(llvm::sys::fs::create_directories(Include));
   for (const auto &[Name, Text] : Headers)
@@ -213,7 +446,9 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     std::vector<std::string> Args = Target;
     Args.insert(Args.end(), Options.begin(), Options.end());
     Args.insert(Args.end(), {"-c", In, "-o", Object});
-    return run(Tools->Clang, Args, Dir, Output);
+    const int Status = run(Tools->Clang, Args, Dir, Output);
+    EXPECT_EQ(Status, 0) << Output;
+    return Status;
   };
   auto Link = [&](std::vector<std::string> Objects, const std::string &Image,
                   bool Debug) {
@@ -223,27 +458,30 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
       Args.insert(Args.end(), {"-debug", "-pdb:" + Image + ".pdb"});
     Args.insert(Args.end(), Objects.begin(), Objects.end());
     Args.insert(Args.end(), Libraries.begin(), Libraries.end());
-    return run(Tools->Link, Args, Dir, Output);
+    const int Status = run(Tools->Link, Args, Dir, Output);
+    EXPECT_EQ(Status, 0) << Output;
+    return Status;
   };
-  // A Windows program writes its stdout in text mode: lines end in CR LF.
-  auto Run = [&](const std::string &Image, std::string &Printed) {
-    // A program that crashes ends at once rather than wait in winedbg.
+  LaneSteps Steps;
+  Steps.CompileC = Compile;
+  Steps.Link = [&](const std::vector<std::string> &Objects,
+                   const std::string &Image) {
+    return Link(Objects, Image, false);
+  };
+  // A program that crashes ends at once rather than wait in winedbg.
+  Steps.Run = [&](const std::string &Image, std::string &Printed) {
     const int Status = run(Tools->Env,
                            {"WINEDEBUG=-all", "WINEDLLOVERRIDES=winedbg.exe=d",
                             Tools->Wine, Image},
                            Dir, Printed);
-    std::string Lines;
-    for (size_t I = 0; I < Printed.size(); ++I)
-      if (Printed[I] != '\r' || I + 1 == Printed.size() ||
-          Printed[I + 1] != '\n')
-        Lines += Printed[I];
-    Printed = std::move(Lines);
+    Printed = withoutCarriageReturns(Printed);
     return Status;
   };
+  Steps.COptions = {"-isystem", Include};
   const std::string Shim = Dir.file("shims.obj");
   std::vector<std::string> ShimArgs = Cxx;
   ShimArgs.push_back("-O1");
-  ASSERT_EQ(Compile(ShimArgs, ShimSource, Shim), 0) << Output;
+  ASSERT_EQ(Compile(ShimArgs, ShimSource, Shim), 0);
 
   for (const char *Level : {"-O0", "-O2"}) {
     SCOPED_TRACE(Level);
@@ -251,59 +489,17 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     std::vector<std::string> Options = Cxx;
     Options.push_back(Level);
     const std::string Whole = Dir.file("original.obj");
-    ASSERT_EQ(Compile(Options, Source, Whole), 0) << Output;
+    ASSERT_EQ(Compile(Options, Source, Whole), 0);
     const std::string Original = Dir.file("original.exe");
-    ASSERT_EQ(Link({Whole, Shim}, Original, true), 0) << Output;
+    ASSERT_EQ(Link({Whole, Shim}, Original, true), 0);
     std::string Want;
-    ASSERT_EQ(Run(Original, Want), 0) << Want;
+    ASSERT_EQ(Steps.Run(Original, Want), 0) << Want;
     ASSERT_EQ(Want, F.Expected);
-
-    // Each function, as HighC with the support library it names.
-    std::vector<std::string> Objects;
-    for (size_t I = 0; I < F.Functions.size(); ++I) {
-      SCOPED_TRACE(F.Functions[I]);
-      const std::string C = Dir.file("f" + std::to_string(I) + ".c");
-      ASSERT_EQ(run(NEVERD_BINARY,
-                    {"decompile", "--func", F.Functions[I], "--support-dir",
-                     Support, "--language=c", "-o", C, Original},
-                    Dir, Output),
-                0)
-          << Output;
-      auto Text = llvm::MemoryBuffer::getFile(C);
-      ASSERT_TRUE(static_cast<bool>(Text));
-      EXPECT_TRUE(llvm::StringRef((*Text)->getBuffer())
-                      .contains("/* neverd.support: neverd_eh_msvc.c "
-                                "neverd_eh_msvc.h neverd_eh_msvc_x86_64.S "))
-          << (*Text)->getBuffer().str();
-      // The C, compiled without its comments.
-      const std::string Code = Dir.file("f" + std::to_string(I) + "_code.c");
-      ASSERT_TRUE(writeFile(Code, withoutComments((*Text)->getBuffer().str())));
-      const std::string Object = Dir.file("f" + std::to_string(I) + ".obj");
-      ASSERT_EQ(Compile({"-O1", "-isystem", Include, "-I", Support,
-                         "-Wno-everything"},
-                        Code, Object),
-                0)
-          << Output;
-      Objects.push_back(Object);
-    }
-    const std::string FrameHandler = Dir.file("neverd_eh_msvc.obj");
-    const std::string Trampoline = Dir.file("neverd_eh_msvc_x86_64.obj");
-    ASSERT_EQ(Compile({"-O2", "-I", Support}, Support + "/neverd_eh_msvc.c",
-                      FrameHandler),
-              0)
-        << Output;
-    ASSERT_EQ(Compile({}, Support + "/neverd_eh_msvc_x86_64.S", Trampoline), 0)
-        << Output;
     std::vector<std::string> RestOptions = Options;
     RestOptions.push_back("-DNEVERD_TRANSLATED");
     const std::string Rest = Dir.file("rest.obj");
-    ASSERT_EQ(Compile(RestOptions, Source, Rest), 0) << Output;
-    Objects.insert(Objects.end(), {Rest, Shim, FrameHandler, Trampoline});
-    const std::string Program = Dir.file("translated.exe");
-    ASSERT_EQ(Link(Objects, Program, false), 0) << Output;
-    std::string Actual;
-    EXPECT_EQ(Run(Program, Actual), 0) << Actual;
-    EXPECT_EQ(Actual, Want);
+    ASSERT_EQ(Compile(RestOptions, Source, Rest), 0);
+    expectRoutesRunAsOriginal(F, Dir, Original, {Rest, Shim}, Want, Steps);
   }
 #endif
 }

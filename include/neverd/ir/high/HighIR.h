@@ -768,6 +768,10 @@ struct HighFunc {
   /// MedFunc::SEHLocalUnwindExits.
   std::vector<MedSEHLocalUnwindExit> SEHLocalUnwindExits;
   std::set<va_t> CxxContinuationTargets;
+  /// A function with Microsoft C++ tables: the continuations it returns as a
+  /// catch funclet (catchFuncletReturns); none when one return gives a value
+  /// computed otherwise.
+  std::optional<std::vector<va_t>> CxxCatchReturns;
   unsigned StructuredExceptionRegions = 0;
   unsigned UnstructuredExceptionRegions = 0;
   /// The case values of one recovered switch, in the coordinate its `switch`

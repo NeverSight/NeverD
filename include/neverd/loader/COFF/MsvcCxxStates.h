@@ -1,0 +1,85 @@
+//===- MsvcCxxStates.h - Microsoft C++ exception states ---------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+/// \file
+/// What translated C follows of a function's Microsoft C++ exception tables
+/// (__CxxFrameHandler3, __CxxFrameHandler4): whether they have a C form,
+/// which part of the frame the function is, the state the runtime finds each
+/// of its calls in and which try blocks an exception there meets. HighC and
+/// LLVM C both state the tables through neverd_eh_msvc_invoke
+/// (resources/c-support/neverd_eh_msvc.h) by these rules.
+
+#ifndef NEVERD_LOADER_COFF_MSVCCXXSTATES_H
+#define NEVERD_LOADER_COFF_MSVCCXXSTATES_H
+
+#include "neverd/Common.h"
+#include "neverd/loader/ExceptionFunction.h"
+
+#include <cstdint>
+#include <string>
+
+namespace neverd {
+struct BinaryImage;
+namespace coff_loader {
+
+/// The handler adjectives neverd_eh_msvc.h gives meaning to: HT_IsConst,
+/// HT_IsVolatile, HT_IsUnaligned and HT_IsReference, with the values the
+/// runtime gives them.
+inline constexpr uint32_t MsvcHandlerQualifiers = 0xF;
+/// HT_IsStdDotDot: catch (...), which names no type.
+inline constexpr uint32_t MsvcCatchAllAdjective = 0x40;
+
+/// Why translated C cannot state the tables of \p EH, or empty when it can:
+/// tables the loader did not read whole, states that form no one unwind
+/// graph, an exception specification (which calls `unexpected` rather than
+/// select a catch), a frame aligned at run time, a try block without a catch,
+/// a catch that names a type descriptor \p Image does not hold, or a catch
+/// with adjectives other than the qualifiers, a reference and catch-all.
+std::string msvcCxxTablesRefusal(const ExceptionFunction &EH,
+                                 const BinaryImage &Image);
+
+/// What a function is to the tables it shares with its funclets.
+enum class MsvcCxxRole : uint8_t {
+  /// The function whose body the tries hold.
+  Parent,
+  /// A catch block, which the runtime calls with its parent's establisher
+  /// frame and which returns where its parent goes on.
+  CatchBlock,
+  /// An unwind action, which runs while an exception unwinds: an exception
+  /// that leaves it ends the program (__FrameUnwindToState), so its calls
+  /// meet no try.
+  UnwindAction,
+};
+
+struct MsvcCxxPart {
+  MsvcCxxRole Role = MsvcCxxRole::Parent;
+  /// The lowest state whose try blocks an exception raised by the part's
+  /// calls meets, and down to which the part unwinds before the exception
+  /// leaves it: -1 for the parent, and for an FH4 catch funclet that numbers
+  /// its own states; for a catch block the tables list, the state after its
+  /// try's, which the catch block runs in. The invoke the catch block runs in
+  /// answers for the states below.
+  int32_t Floor = -1;
+};
+
+/// What the function at \p Entry is to the tables \p Cxx.
+MsvcCxxPart msvcCxxPart(const CxxExceptionInfo &Cxx, va_t Entry);
+
+/// The state the IP map of \p Cxx gives \p Address. The state of a call is
+/// the state of the address it returns to: the runtime reads a frame's state
+/// from where the frame resumes.
+int32_t msvcCxxStateAt(const CxxExceptionInfo &Cxx, va_t Address);
+
+/// Whether an exception a call of a part with \p Floor raises in \p State
+/// meets \p Try: the try holds the state and begins at the floor or above. A
+/// try around a catch block is its parent's, whose continuation the catch
+/// block cannot reach.
+bool msvcCxxTryMeets(const CxxTryBlock &Try, int32_t State, int32_t Floor);
+
+} // namespace coff_loader
+} // namespace neverd
+
+#endif // NEVERD_LOADER_COFF_MSVCCXXSTATES_H

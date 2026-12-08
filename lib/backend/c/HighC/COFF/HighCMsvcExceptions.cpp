@@ -19,12 +19,12 @@
 /// of the Itanium bridge (HighCItaniumExceptions.cpp).
 //===----------------------------------------------------------------------===//
 
-#include "../../../../ir/high/pass/HighFlowGraph.h"
 #include "../../CExceptionSupport.h"
 #include "../HighCWriter.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 
@@ -42,13 +42,6 @@ namespace {
 }
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
-
-/// The handler adjectives neverd_eh_msvc.h gives meaning to: HT_IsConst,
-/// HT_IsVolatile, HT_IsUnaligned and HT_IsReference, with the values the
-/// runtime gives them (NEVERD_EH_MSVC_CONST and the others).
-constexpr uint32_t HandlerAdjectives = 0x1 | 0x2 | 0x4 | 0x8;
-/// HT_IsStdDotDot: catch (...), which names no type.
-constexpr uint32_t CatchAllAdjective = 0x40;
 
 /// The interface, as resources/c-support/neverd_eh_msvc.h declares it, which
 /// the C prints before the tables so that it compiles alone.
@@ -316,14 +309,9 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
   MsvcEstablisherBytes = 0;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
   const CxxExceptionInfo &Cxx = *EH.Cxx;
-  if (EH.ParseStatus != ExceptionParseStatus::Complete)
-    refuse("its tables are incomplete");
-  if (!Cxx.hasValidStateGraph())
-    refuse("its states do not form one unwind graph");
-  if (Cxx.hasExceptionSpecification())
-    refuse("it declares an exception specification");
-  if (Cxx.HasDynamicStackAlignment)
-    refuse("its frame is aligned at run time");
+  if (std::string Why = coff_loader::msvcCxxTablesRefusal(EH, *Opts.Image);
+      !Why.empty())
+    refuse(Why);
   // What the tables name, as C names them (writeMsvcSupport).
   auto Nameable = [&](va_t Address) {
     return DefinedFunctionsByAddress.count(Address) ||
@@ -334,54 +322,19 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
         !Nameable(Action.ActionVA))
       refuse("the unwind action at " + hex(Action.ActionVA) +
              " is in no function of the unit and has no symbol");
-  for (const CxxTryBlock &Try : Cxx.TryBlocks) {
-    if (Try.Handlers.empty())
-      refuse("a try block has no catch");
-    for (const CxxCatchHandler &Handler : Try.Handlers) {
+  for (const CxxTryBlock &Try : Cxx.TryBlocks)
+    for (const CxxCatchHandler &Handler : Try.Handlers)
       if (!Handler.HandlerVA || !Nameable(Handler.HandlerVA))
         refuse("the catch block at " + hex(Handler.HandlerVA) +
                " is in no function of the unit and has no symbol");
-      if (Handler.TypeDescriptorVA) {
-        if (!coff_loader::readTypeDescriptorName(*Opts.Image,
-                                                 Handler.TypeDescriptorVA))
-          refuse("the catch at " + hex(Handler.HandlerVA) +
-                 " names a type descriptor the image does not hold");
-        if (Handler.Adjectives & ~HandlerAdjectives)
-          refuse("the catch at " + hex(Handler.HandlerVA) +
-                 " has adjectives 0x" + llvm::utohexstr(Handler.Adjectives));
-      } else if (Handler.Adjectives &
-                 ~(HandlerAdjectives | CatchAllAdjective)) {
-        refuse("the catch at " + hex(Handler.HandlerVA) + " has adjectives 0x" +
-               llvm::utohexstr(Handler.Adjectives));
-      }
-    }
-  }
-  if (Cxx.IPMap.empty())
+  // An unwind action's calls stay plain; a catch block passes on the frame
+  // it is given and unwinds down to its floor (msvcCxxPart).
+  const coff_loader::MsvcCxxPart Part =
+      coff_loader::msvcCxxPart(Cxx, Func.Entry);
+  if (Part.Role == coff_loader::MsvcCxxRole::UnwindAction || Cxx.IPMap.empty())
     return;
-  // An unwind action runs while an exception unwinds, and an exception that
-  // leaves it ends the program (__FrameUnwindToState): its calls are plain,
-  // whatever state the IP map gives its code.
-  for (const CxxUnwindAction &Action : Cxx.UnwindMap)
-    if (Action.Kind == CxxUnwindAction::ActionKind::Direct &&
-        Action.ActionVA == Func.Entry)
-      return;
-  // A catch block is a funclet the runtime calls with its parent's
-  // establisher frame: its calls pass that frame, and unwind the states of
-  // the catch block, down to the state it runs in, whose invoke unwinds the
-  // rest.
-  for (const CxxTryBlock &Try : Cxx.TryBlocks)
-    for (const CxxCatchHandler &Handler : Try.Handlers)
-      if (Handler.HandlerVA == Func.Entry) {
-        MsvcCatchFunclet = true;
-        MsvcFloor = Try.TryHigh + 1;
-      }
-  // An FH4 catch funclet with a FuncInfo of its own, whose tries do not
-  // list it, numbers its own states; the invoke that runs it unwinds its
-  // parent's.
-  if (Cxx.IsCatchFunclet && !MsvcCatchFunclet) {
-    MsvcCatchFunclet = true;
-    MsvcFloor = -1;
-  }
+  MsvcCatchFunclet = Part.Role == coff_loader::MsvcCxxRole::CatchBlock;
+  MsvcFloor = Part.Floor;
   if (MsvcCatchFunclet) {
     const auto &Registers =
         getTargetRegInfo(Opts.TheArch).integerParamRegs(Opts.Format);
@@ -401,8 +354,8 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
     MsvcEstablisherBytes = Frame->EstablisherBytes;
   }
 
-  // The state at a call is the state the IP map gives its return address:
-  // the runtime reads the state from the address a frame resumes at.
+  // The state at a call is the state of its return address
+  // (msvcCxxStateAt).
   Decoder Decode;
   if (!Decode.init(*Opts.Image))
     refuse("its instructions cannot be decoded");
@@ -422,13 +375,7 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
     return Call + static_cast<va_t>(Size);
   };
   auto StateAt = [&](va_t Address) {
-    int32_t State = -1;
-    for (const CxxIPState &Entry : Cxx.IPMap) {
-      if (Entry.IP > Address)
-        break;
-      State = Entry.State;
-    }
-    return State;
+    return coff_loader::msvcCxxStateAt(Cxx, Address);
   };
   // Where a catch block of a try that holds a state returns: the
   // continuations the analysis found (CxxContinuationTargets), those FH4
@@ -444,8 +391,7 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
         Continuations.push_back(Continuation);
     };
     for (const CxxTryBlock &Try : Cxx.TryBlocks) {
-      // A try around a catch block is its parent's (neverd_eh_msvc.c).
-      if (State < Try.TryLow || State > Try.TryHigh || Try.TryLow < MsvcFloor)
+      if (!coff_loader::msvcCxxTryMeets(Try, State, MsvcFloor))
         continue;
       for (const CxxCatchHandler &Handler : Try.Handlers) {
         const auto Funclet = DefinedFunctionsByAddress.find(Handler.HandlerVA);
@@ -457,35 +403,13 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
         for (va_t Continuation : Handler.ContinuationVAs)
           Note(Continuation);
         if (Funclet != DefinedFunctionsByAddress.end()) {
-          // Only a return the catch block reaches: none follows a call
-          // that does not return, as a rethrow.
-          const HighFlowGraph Flow(Funclet->second->Body, isNoReturnCallStmt);
-          std::set<const HighStmt *> Reached;
-          if (Flow.Complete) {
-            std::vector<size_t> Work = {Flow.Entry};
-            std::vector<bool> Seen(Flow.Nodes.size(), false);
-            while (!Work.empty()) {
-              const size_t Node = Work.back();
-              Work.pop_back();
-              if (Node >= Seen.size() || Seen[Node])
-                continue;
-              Seen[Node] = true;
-              if (Flow.Nodes[Node].Statement)
-                Reached.insert(Flow.Nodes[Node].Statement);
-              for (size_t Next : Flow.Nodes[Node].Successors)
-                Work.push_back(Next);
-            }
-          }
-          walkStmts(Funclet->second->Body, [&](const HighStmt &S) {
-            if (S.Kind != StmtKind::Return || !S.RetVal ||
-                (Flow.Complete && !Reached.count(&S)))
-              return;
-            const HighExpr *Value = unwrapIntegerView(S.RetVal.get());
-            if (!Value || Value->Kind != ExprKind::Const)
-              refuse("the catch block at " + hex(Handler.HandlerVA) +
-                     " returns a continuation its code computes");
-            Note(Value->ConstVal);
-          });
+          const std::optional<std::vector<va_t>> &Returns =
+              Funclet->second->CxxCatchReturns;
+          if (!Returns)
+            refuse("the catch block at " + hex(Handler.HandlerVA) +
+                   " returns a continuation its code computes");
+          for (va_t Continuation : *Returns)
+            Note(Continuation);
         }
         if (Continuations.empty())
           refuse("the catch at " + hex(Handler.HandlerVA) + " of the call at " +
@@ -676,32 +600,20 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
   OS << "};\n";
   for (size_t I = 0; I < Cxx.TryBlocks.size(); ++I) {
     const CxxTryBlock &Try = Cxx.TryBlocks[I];
-    if (Try.Handlers.empty())
-      refuse("a try block has no catch");
     OS << "static const neverd_eh_msvc_handler " << Table << "_try_" << I
        << "[] = {";
     for (size_t J = 0; J < Try.Handlers.size(); ++J) {
+      // The tables' rules held when the function was planned
+      // (msvcCxxTablesRefusal): the image holds each type's name.
       const CxxCatchHandler &Handler = Try.Handlers[J];
       std::string Type = "0";
-      if (Handler.TypeDescriptorVA) {
-        const std::optional<llvm::StringRef> Name =
-            coff_loader::readTypeDescriptorName(*Opts.Image,
-                                                Handler.TypeDescriptorVA);
-        if (!Name)
-          refuse("the catch at " + hex(Handler.HandlerVA) +
-                 " names a type descriptor the image does not hold");
-        Type = cString(*Name);
-        if (Handler.Adjectives & ~HandlerAdjectives)
-          refuse("the catch at " + hex(Handler.HandlerVA) +
-                 " has adjectives 0x" + llvm::utohexstr(Handler.Adjectives));
-      } else if (Handler.Adjectives &
-                 ~(HandlerAdjectives | CatchAllAdjective)) {
-        refuse("the catch at " + hex(Handler.HandlerVA) + " has adjectives 0x" +
-               llvm::utohexstr(Handler.Adjectives));
-      }
+      if (Handler.TypeDescriptorVA)
+        Type = cString(*coff_loader::readTypeDescriptorName(
+            *Opts.Image, Handler.TypeDescriptorVA));
       OS << (J ? ", " : "") << "{0x"
-         << llvm::utohexstr(Handler.Adjectives & HandlerAdjectives) << ", "
-         << Type << ", " << Handler.CatchObjectOffset
+         << llvm::utohexstr(Handler.Adjectives &
+                            coff_loader::MsvcHandlerQualifiers)
+         << ", " << Type << ", " << Handler.CatchObjectOffset
          << ", (uintptr_t (*)(uintptr_t, uintptr_t))"
          << FunctionNamed(Handler.HandlerVA, "catch block") << "}";
     }

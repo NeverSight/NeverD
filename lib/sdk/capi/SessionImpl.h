@@ -1567,6 +1567,38 @@ struct Session {
                                                  llvm::utohexstr(Entry)));
       return nullptr;
     }
+    // A function's Microsoft C++ tables name its funclets, its catch blocks
+    // and unwind funclets, which its printed C calls through the tables and
+    // the unit defines (emitSourceMsvcCxx).
+    if (OriginalImageStorage) {
+      std::map<va_t, size_t> ByEntry;
+      std::vector<size_t> Work;
+      for (size_t I = 0; I < Mask.size(); ++I) {
+        ByEntry.emplace(PipeResult.MedFuncs[I].Entry, I);
+        if (Mask[I])
+          Work.push_back(I);
+      }
+      while (!Work.empty()) {
+        const MedFunc &Func = PipeResult.MedFuncs[Work.back()];
+        Work.pop_back();
+        if (!Func.ExceptionMetadata || !Func.ExceptionMetadata->Cxx)
+          continue;
+        const auto Add = [&](va_t Part) {
+          if (const auto It = ByEntry.find(Part);
+              It != ByEntry.end() && !Mask[It->second]) {
+            Mask[It->second] = 1;
+            Work.push_back(It->second);
+          }
+        };
+        const CxxExceptionInfo &Cxx = *Func.ExceptionMetadata->Cxx;
+        for (const CxxUnwindAction &Action : Cxx.UnwindMap)
+          if (Action.Kind == CxxUnwindAction::ActionKind::Direct)
+            Add(Action.ActionVA);
+        for (const CxxTryBlock &Try : Cxx.TryBlocks)
+          for (const CxxCatchHandler &Handler : Try.Handlers)
+            Add(Handler.HandlerVA);
+      }
+    }
     FunctionLlvmModule Built;
     Built.Entry = Entry;
     Built.NoOpt = NoOpt;

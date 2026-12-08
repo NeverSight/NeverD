@@ -46,6 +46,8 @@
 #include "neverd/ir/med/MedMutableSource.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
+#include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/DataSymbolBinding.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -363,6 +365,21 @@ private:
   bool
   emitNativeCxxEH(const MedFunc &Func, llvm::Function &LLVMFunc,
                   const std::map<int, llvm::BasicBlock *> &OriginalBlockMap);
+  /// Printed C's view of a function with Microsoft C++ tables: each call in
+  /// a state through neverd_eh_msvc_invoke and each throw's ThrowInfo stated
+  /// again (MedLLVMSourceMsvcCxx.cpp). The unit is planned from MedIR before
+  /// any body (planSourceMsvcCxx); a function and its funclets are lowered
+  /// together or not at all (finalizeSourceMsvcCxx).
+  void planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
+                         const std::vector<char> *BodyMask);
+  bool
+  emitSourceMsvcCxx(const MedFunc &Func, llvm::Function &LLVMFunc,
+                    const std::map<int, llvm::BasicBlock *> &OriginalBlockMap);
+  void finalizeSourceMsvcCxx();
+  llvm::Function *sourceMsvcFunction(va_t Address);
+  llvm::GlobalVariable *sourceMsvcThrowDescriptor(va_t ThrowInfo);
+  llvm::GlobalVariable *sourceMsvcFunctionTable(const MedFunc &Func,
+                                                llvm::Function &LLVMFunc);
   /// Lower a decoded Itanium LSDA to the landing-pad EH model: a personality,
   /// an `invoke` for every call the call-site table protects, and a
   /// `landingpad` carrying the clauses the action chain names.  Rust rides the
@@ -2736,6 +2753,42 @@ private:
   std::map<va_t, const MedFunc *> SEHCallbackBodies;
   /// sehCallbackReadsOnlyArguments's answers by callback entry.
   std::map<va_t, bool> SEHCallbackReadsOnlyArguments;
+  /// Source views: what emitSourceMsvcCxx makes of each function of the unit
+  /// with Microsoft C++ tables (planSourceMsvcCxx).
+  struct SourceMsvcCall {
+    int32_t State = -1;
+    std::vector<va_t> Continuations;
+  };
+  struct SourceMsvcPlan {
+    /// Why the function keeps its readable form; empty when it is lowered.
+    std::string Refusal;
+    coff_loader::MsvcCxxPart Part;
+    /// A catch block: whether it takes the establisher frame it passes on.
+    bool FrameParameter = false;
+    /// The parent: how far below its entry stack pointer the establisher
+    /// frame lies.
+    uint64_t EstablisherBytes = 0;
+    /// Each call in a state, by its address.
+    std::map<va_t, SourceMsvcCall> Calls;
+    /// A catch block: the continuations it returns, numbers its parent's
+    /// switch compares rather than addresses the C reads.
+    std::set<va_t> CatchReturns;
+    va_t NativeFuncInfoVA = 0;
+  };
+  bool isSourceMsvcContinuation(uint64_t Value) const;
+  /// Whether every constant that reaches \p Value through copies and joins
+  /// is a continuation the current catch funclet returns
+  /// (isSourceMsvcContinuation): a number as they are.
+  bool isSourceMsvcContinuationValue(const MedVar &Value) const;
+  std::map<va_t, SourceMsvcPlan> SourceMsvcPlans;
+  /// Each function's throws the C states again: call address to ThrowInfo.
+  std::map<va_t, std::map<va_t, va_t>> SourceMsvcThrows;
+  std::map<va_t, coff_loader::X64ThrowInfo> SourceMsvcThrowInfos;
+  std::map<va_t, llvm::GlobalVariable *> SourceMsvcThrowDescriptors;
+  /// The functions whose bodies the unit holds, by entry.
+  std::map<va_t, const MedFunc *> SourceMsvcBodies;
+  /// The FuncInfos a function's IR refused, with why.
+  std::map<va_t, std::string> SourceMsvcPoisoned;
   llvm::AllocaInst *EHSelectorAlloca = nullptr;
 
   // Dynamic (VLA / alloca) allocation bases of the current function, keyed by

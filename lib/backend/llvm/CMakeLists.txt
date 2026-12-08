@@ -91,6 +91,7 @@ add_neverd_component_library(NeverDBackendLLVM
   eh/MedLLVMNativeCxxEH.cpp
   eh/MedLLVMNativeItaniumEH.cpp
   eh/MedLLVMNativeSEH.cpp
+  eh/MedLLVMSourceMsvcCxx.cpp
   X86/MedLLVMRegistrationIncoming.cpp
   X86/MedLLVMRegistrationSEHProof.cpp
   X86/MedLLVMRegistrationSEHFrameStores.cpp

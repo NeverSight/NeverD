@@ -23447,9 +23447,11 @@ TEST(LLVMCPointerAddresses, AtlCalleeUsesSharedPrototypeAndArity) {
   EXPECT_NE(Source.find("extern __fastcall bool IsEmpty(CStringT* this);"),
             std::string::npos)
       << Source;
-  EXPECT_NE(
-      Source.find("extern __fastcall void CStringT_dtor(CStringT* this);"),
-      std::string::npos)
+  // The destructor's C name is spelled from its symbol, which a label names
+  // for the linker.
+  EXPECT_NE(Source.find("extern __fastcall void CStringT_dtor(CStringT* this) "
+                        "__asm__(\"??1?$CStringT@H@@QEAA@XZ\");"),
+            std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("extern int IsEmpty"), std::string::npos) << Source;
   const auto IsEmptyAt = Source.rfind("IsEmpty(");

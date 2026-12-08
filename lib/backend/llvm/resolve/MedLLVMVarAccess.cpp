@@ -1167,6 +1167,11 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
     auto rawConstant = [&]() -> llvm::ConstantInt * {
       return rawIntegerConstant(*Ctx, sizeToType(V.Size), V.ConstVal);
     };
+    // A continuation a Microsoft catch funclet returns is a number its
+    // parent's switch compares (emitSourceMsvcCxx), not an address into the
+    // image the C reads.
+    if (isSourceMsvcContinuation(V.ConstVal))
+      return rawConstant();
     // A pointer-width constant above the heuristic threshold, or one the
     // loader proved is a relocation target inside read-only data, is a real
     // pointer rather than an integer literal — resolve it to the embedded

@@ -1741,6 +1741,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   for (const auto &[Entry, Declaration] : OmittedDeclarations)
     declareFunc(*Declaration);
   initializeCxxContinuationPlans(Funcs, BodyMask);
+  planSourceMsvcCxx(Funcs, BodyMask);
   SEHCallbackBodies.clear();
   SEHCallbackReadsOnlyArguments.clear();
   for (const MedFunc &Func : Funcs)
@@ -1853,6 +1854,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   }
   ActiveCxxContinuationPlan.reset();
   finalizeCxxContinuationPlans();
+  finalizeSourceMsvcCxx();
   SEHCallbackBodies.clear();
   // Printed C says which code a handler's local unwind resumes its parent at
   // that nothing printed in the parent leads to.

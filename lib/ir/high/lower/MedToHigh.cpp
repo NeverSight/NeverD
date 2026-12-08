@@ -39,6 +39,7 @@
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
+#include "neverd/ir/med/MedCatchReturns.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
@@ -2108,6 +2109,11 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.SEHLocalUnwindExits = Med.SEHLocalUnwindExits;
   for (const auto &Entry : Med.CxxContinuationEntries)
     Func.CxxContinuationTargets.insert(Entry.Target);
+  // Any function of an x64 PE can be a catch funclet another's tables name,
+  // with no C++ tables of its own (an FH4 catch funclet's unwind record names
+  // no handler).
+  if (TheArch == Arch::X64 && Image && Image->Format == BinaryFormat::COFF)
+    Func.CxxCatchReturns = catchFuncletReturns(Med);
   // A catch-all handler can fall into a tail also reached by its protected
   // code. Keep that protected region together before ordinary if recovery
   // nests only its prefix and leaves the shared continuation at outer scope.

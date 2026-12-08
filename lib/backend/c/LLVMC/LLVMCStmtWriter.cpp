@@ -6684,9 +6684,28 @@ void LLVMCWriter::writeCallLike(llvm::CallBase &Call, const std::string &Name,
     }
   }
 
-  if (isMsvcCxxThrowCallName(CalleeName) ||
-      (Call.getCalledFunction() &&
-       isMsvcCxxThrowCallName(Call.getCalledFunction()->getName()))) {
+  // A throw printed C states again (emitSourceMsvcCxx) is the call it is,
+  // in a function whose tables the C lowers, in a thunk the support routine
+  // calls, or with the records neverd_eh_msvc_throw_info builds; elsewhere
+  // it reads as C++ spells it.
+  const auto StatedThrow = [&] {
+    const llvm::Function *Caller = Call.getFunction();
+    if (Caller->hasFnAttribute(windows_eh_md::MsvcSourceLowered) ||
+        Caller->hasFnAttribute(LLVMSourceBody))
+      return true;
+    if (Call.arg_size() < 2)
+      return false;
+    const llvm::Value *Info = Call.getArgOperand(1)->stripPointerCasts();
+    if (const auto *Cast = llvm::dyn_cast<llvm::PtrToIntInst>(Info))
+      Info = Cast->getOperand(0);
+    const auto *Made = llvm::dyn_cast<llvm::CallBase>(Info);
+    return Made && Made->getCalledFunction() &&
+           Made->getCalledFunction()->getName() == "neverd_eh_msvc_throw_info";
+  };
+  if ((isMsvcCxxThrowCallName(CalleeName) ||
+       (Call.getCalledFunction() &&
+        isMsvcCxxThrowCallName(Call.getCalledFunction()->getName()))) &&
+      !StatedThrow()) {
     emitIndent(Indent);
     OS << "throw";
     if (Call.arg_size() > 0) {

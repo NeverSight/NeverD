@@ -10009,8 +10009,27 @@ gives or no statement of the function begins at, or a call in a state no
 instruction makes, keep their function's readable form, with the reason in
 its analysis-only note
 (`collectMsvcExceptionReferences`); a function and its catch funclets, which
-share one FuncInfo and its states, are lowered together or not at all. LLVM C
-keeps the readable form of these funclets.
+share one FuncInfo and its states, are lowered together or not at all. HighC
+and LLVM C follow one set of table rules (`coff_loader::msvcCxxTablesRefusal`,
+`msvcCxxPart`, `msvcCxxStateAt`, `msvcCxxTryMeets`) and one MedIR fact of where
+a catch funclet returns (`catchFuncletReturns`), which follows copies and joins
+to the constants they carry, as a catch ladder's funclet returns one of two.
+LLVM C states the tables in the module printed C is made from
+(`emitSourceMsvcCxx`, planned for the whole unit by `planSourceMsvcCxx`): each
+call in a state calls through a thunk with a record of bytes, the tables are
+constant globals that name the funclets, which the unit defines
+(`MsvcSourceFunclets`, `SourceFunctions`), the frame's address passes to the
+call, so every frame slot stays memory LLVM keeps across it, and a switch on
+the continuation is the edge an exception takes to its block. A catch
+funclet's continuations, and the joins of them it returns, stay numbers
+(`isSourceMsvcContinuation`, `isSourceMsvcContinuationValue`), not addresses
+into the original image's storage or code identities to prove, and a single
+function's module
+holds the bodies of the funclets its tables name. A function the IR cannot
+lower so takes the rest of its FuncInfo with it into the readable form
+(`finalizeSourceMsvcCxx`). Whole-image LLVM C, whose source projection
+emits the unit in shards, plans every function in each shard, so that a
+FuncInfo whose parts other shards hold lowers alike in all of them.
 A conditional that alone enters a run of blocks prints them inside its braces,
 in function order, so inside them the block that prints next is the next of
 theirs; only after the last, where the braces close, is it the next in the

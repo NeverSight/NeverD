@@ -178,6 +178,12 @@ llvm::Function *MedLLVMEmitter::resolveLiftedFunctionEntry(va_t Address) const {
 }
 
 llvm::Constant *MedLLVMEmitter::resolveLiftedCodeAddress(va_t Address) {
+  // A continuation a Microsoft catch funclet returns is the number its
+  // parent's switch compares (emitSourceMsvcCxx), whatever code is there.
+  if (isSourceMsvcContinuation(Address))
+    return llvm::ConstantExpr::getIntToPtr(
+        llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx), Address),
+        llvm::PointerType::get(*Ctx, 0));
   // Address-of code in an original-image view keeps the image's byte layout.
   // A newly compiled block label plus an old PC-relative displacement would
   // point into unrelated storage. Direct calls still resolve function entries
@@ -3274,6 +3280,10 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
   // among several actual entry points without proving that all paths name
   // one rebuilt function or block; retain that value and its normal uses.
   if (usesOriginalImageStorage() && !V.isConst())
+    return getVar(V, Builder);
+  // A join of the continuations a Microsoft catch funclet returns is a
+  // number its parent's switch compares (emitSourceMsvcCxx), as they are.
+  if (!V.isConst() && isSourceMsvcContinuationValue(V))
     return getVar(V, Builder);
   // Most observable integer values are pure runtime scalars. Avoid running the
   // richer identity/convergence proof unless the complete structural graph

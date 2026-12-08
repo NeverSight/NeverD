@@ -23469,13 +23469,20 @@ extent, and an address of another part to begin no function.
 `NeverDMsvcSourceEHTests` builds C++ fixtures for x64 Windows with clang and
 lld-link, against import libraries it makes from module definitions of
 msvcrt, vcruntime140 and msvcp140, translates their functions with Microsoft
-C++ tables to HighC at -O0 and -O2, links that C with the support library the
-CLI writes and the rest of the fixture, and runs both programs under Wine:
-each must print what the original prints. The fixtures cover a scalar catch
-with its cleanup and continuation, cleanups and a rethrow on the unwind,
-catches of a class by reference and by value, throws native catches take,
-and a catch ladder with catch blocks that hold objects and tries of their
-own. The suite skips where clang, lld-link or Wine is missing.
+C++ tables to HighC and to LLVM C at -O0 and -O2, links each C with the
+support library the CLI writes, the rest of the fixture and, for LLVM C, the
+original loaded image storage it names, built from the PE's headers and
+sections, and runs the programs under Wine: each must print what the
+original prints. The fixtures cover a scalar catch with its cleanup and
+continuation, cleanups and a rethrow on the unwind, catches of a class by
+reference and by value, throws native catches take, a catch ladder with
+catch blocks that hold objects and tries of their own, and a throw from a
+catch block that a try around it takes. On x64 Windows the suite builds
+the fixtures with MSVC instead, as __CxxFrameHandler4 tables and, with
+/d2FH4-, as __CxxFrameHandler3 ones, at /Od and /O2, links each program with
+the Microsoft runtime and runs it natively, where the MSVC developer
+environment gives cl. Elsewhere it skips where clang, lld-link or Wine is
+missing.
 `DataSymbolBindings.PartialUnitsLinkABIIdentitiesAndCopiedObjects` requires
 `collectLinkedDataObjects` to list the type_info, name, vtable and VTT of a
 type with external linkage and a copied object, each with its symbol's extent,

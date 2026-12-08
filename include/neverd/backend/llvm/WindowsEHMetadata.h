@@ -34,6 +34,18 @@ inline constexpr llvm::StringLiteral
 /// `__finally` whose pad unwinds to the switch.
 inline constexpr llvm::StringLiteral
     HandlerResume("neverd.source.handler-resume");
+/// Source-only, on a function with Microsoft C++ tables: printed C states
+/// its calls in states through neverd_eh_msvc_invoke (emitSourceMsvcCxx).
+inline constexpr llvm::StringLiteral
+    MsvcSourceLowered("neverd.source.msvc-eh-lowered");
+/// Source-only, on a function with Microsoft C++ tables: why printed C keeps
+/// their readable form.
+inline constexpr llvm::StringLiteral
+    MsvcSourceRefusal("neverd.source.msvc-eh-refusal");
+/// Source-only, on such a function: the funclets its tables name, its catch
+/// blocks and unwind funclets, which a unit that prints it defines.
+inline constexpr llvm::StringLiteral
+    MsvcSourceFunclets("neverd.source.msvc-funclets");
 inline constexpr llvm::StringLiteral
     NativeAttachment("neverd.windows.eh.native");
 inline constexpr llvm::StringLiteral

@@ -946,15 +946,23 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     Opts.SupportFiles->clear();
   // A definition the unit prints that calls the exception support routine
   // links with its library; one it leaves out calls nothing.
-  const llvm::Function *SupportRoutine =
-      Mod.getFunction(llvmc::ItaniumInvokeRoutine);
+  // The Itanium bridge and the Microsoft one (emitSourceMsvcCxx), whose
+  // thunks and descriptors the unit's functions pass to its routines.
+  llvm::SmallVector<const llvm::Function *, 3> SupportRoutines;
+  for (llvm::StringRef Name : {llvm::StringRef(llvmc::ItaniumInvokeRoutine),
+                               llvm::StringRef("neverd_eh_msvc_invoke"),
+                               llvm::StringRef("neverd_eh_msvc_throw_info")})
+    if (const llvm::Function *Routine = Mod.getFunction(Name))
+      SupportRoutines.push_back(Routine);
   const auto NoteSupport = [&](const llvm::Function &Fn) {
-    if (SupportRoutine &&
-        llvm::any_of(SupportRoutine->users(), [&](const llvm::User *User) {
-          const auto *Call = llvm::dyn_cast<llvm::Instruction>(User);
-          return Call && Call->getFunction() == &Fn;
-        }))
-      noteCExceptionSupport(Opts);
+    for (const llvm::Function *Routine : SupportRoutines)
+      if (llvm::any_of(Routine->users(), [&](const llvm::User *User) {
+            const auto *Call = llvm::dyn_cast<llvm::Instruction>(User);
+            return Call && Call->getFunction() == &Fn;
+          })) {
+        noteCExceptionSupport(Opts);
+        return;
+      }
   };
   auto WriteFunctions = [&] {
     for (auto &Fn : Mod) {
@@ -3288,6 +3296,28 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
   const c_library::ImportPops StdcallPops =
       Img ? c_library::stdcallImportPops(*Img) : c_library::ImportPops();
   std::set<std::string> SyntheticRecords;
+  // An import whose identifier is not its symbol links by the symbol, which
+  // a comment spells as its language does: the label and the comment.
+  const auto LinkLabel = [&](const llvm::Function &Fn, llvm::StringRef Name) {
+    std::pair<std::string, std::string> Spelled;
+    if (!Fn.isDeclaration())
+      return Spelled;
+    // Identifier allocation may have recovered the image symbol from a
+    // synthesized LLVM declaration. The linker label must use that same
+    // identity, including when another declaration already uses its stem.
+    const llvm::StringRef CName = FunctionSymbolNames.at(&Fn);
+    if (!linksByLabel(CName, Name))
+      return Spelled;
+    llvm::raw_string_ostream Label(Spelled.first);
+    Label << " __asm__(\"";
+    Label.write_escaped(symbolOfCName(CName, Opts.Format, Opts.TheArch));
+    Label << "\")";
+    // A name that reads as the label spells it needs no comment.
+    if (const std::string Readable = demangledComment(CName);
+        Opts.EmitComments && !Readable.empty() && Readable != CName)
+      Spelled.second = " /* " + Readable + " */";
+    return Spelled;
+  };
   for (auto &Fn : Mod) {
     if (OnlyFunction) {
       // Selected fragments need declarations for their referenced providers,
@@ -3371,8 +3401,9 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
           SyntheticRecords.insert(Record).second)
         OS << "typedef struct " << Record << " " << Record << ";\n";
       OS << msvcSyntheticPrototype(Name, *Msvc,
-                                   Opts.TheArch == Arch::X64 && Msvc->FastCall)
-         << ";\n";
+                                   Opts.TheArch == Arch::X64 && Msvc->FastCall);
+      const auto [Label, Comment] = LinkLabel(Fn, Name);
+      OS << Label << ";" << Comment << "\n";
       continue;
     }
 
@@ -3430,26 +3461,8 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
         OS << Linkage << sourceFunctionDeclaration(Fn, Name, Params);
       }
     }
-    // An import whose identifier is not its symbol links by the symbol, which
-    // a comment spells as its language does.
-    std::string Comment;
-    if (Fn.isDeclaration()) {
-      // Identifier allocation may have recovered the image symbol from a
-      // synthesized LLVM declaration. The linker label must use that same
-      // identity, including when another declaration already uses its stem.
-      const llvm::StringRef CName = FunctionSymbolNames.at(&Fn);
-      if (linksByLabel(CName, Name)) {
-        std::string Label;
-        llvm::raw_string_ostream(Label).write_escaped(
-            symbolOfCName(CName, Opts.Format, Opts.TheArch));
-        OS << " __asm__(\"" << Label << "\")";
-        // A name that reads as the label spells it needs no comment.
-        if (const std::string Readable = demangledComment(CName);
-            Opts.EmitComments && !Readable.empty() && Readable != CName)
-          Comment = " /* " + Readable + " */";
-      }
-    }
-    OS << ";" << Comment << "\n";
+    const auto [Label, Comment] = LinkLabel(Fn, Name);
+    OS << Label << ";" << Comment << "\n";
   }
 }
 

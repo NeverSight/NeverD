@@ -70,6 +70,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/Demangle/MicrosoftDemangle.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/EHPersonalities.h"
@@ -251,6 +252,11 @@ bool metadataReferencesFunction(
 bool LLVMCWriter::isAnalysisOnlyFunction(const llvm::Function &Fn) const {
   if (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute))
     return true;
+  // Its Microsoft C++ tables are stated through neverd_eh_msvc_invoke
+  // (emitSourceMsvcCxx): the C runs as the original does.
+  if (Fn.hasFnAttribute(windows_eh_md::MsvcSourceLowered) &&
+      !Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal))
+    return false;
   if (Fn.getMetadata(windows_eh_md::FunctionAttachment) ||
       Fn.getMetadata(windows_eh_md::NativeAttachment))
     return true;
@@ -3890,6 +3896,32 @@ bool LLVMCWriter::isResultParamValue(const llvm::Value *V) const {
   return Fn && Fn->arg_size() > 1 && Inner == Fn->getArg(1);
 }
 
+namespace {
+/// The arguments a call of the MSVC member function \p Symbol passes,
+/// `this` first, as its decorated name states them: ??0Derived@@QEAA@H@Z
+/// states Derived::Derived(int). None for a name that does not decode so.
+std::optional<unsigned> msvcMemberArgCount(llvm::StringRef Symbol) {
+  if (!Symbol.starts_with("?"))
+    return std::nullopt;
+  std::string_view Remaining(Symbol.data(), Symbol.size());
+  llvm::ms_demangle::Demangler Demangler;
+  const llvm::ms_demangle::SymbolNode *Node = Demangler.parse(Remaining);
+  if (Demangler.Error || !Remaining.empty() || !Node ||
+      Node->kind() != llvm::ms_demangle::NodeKind::FunctionSymbol)
+    return std::nullopt;
+  const auto *Function =
+      static_cast<const llvm::ms_demangle::FunctionSymbolNode *>(Node);
+  const llvm::ms_demangle::FunctionSignatureNode *Signature =
+      Function->Signature;
+  if (!Signature || Signature->IsVariadic ||
+      (Signature->FunctionClass &
+       (llvm::ms_demangle::FC_Global | llvm::ms_demangle::FC_Static)))
+    return std::nullopt;
+  return static_cast<unsigned>(
+      (Signature->Params ? Signature->Params->Count : 0) + 1);
+}
+} // namespace
+
 unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
                                           llvm::StringRef CalleeName) const {
   const unsigned Have = Call.arg_size();
@@ -3902,6 +3934,17 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
   auto Clamp = [&](size_t Limit) {
     return static_cast<unsigned>(std::min(Limit, static_cast<size_t>(Have)));
   };
+  // A constructor or destructor passes the parameters its symbol states,
+  // whatever they look like: C runs the call, which needs them.
+  unsigned Declared = 0;
+  if (Msvc && (Msvc->Kind == MsvcCalleeKind::Ctor ||
+               Msvc->Kind == MsvcCalleeKind::Dtor))
+    if (const llvm::Function *Callee = Call.getCalledFunction())
+      if (const auto Symbol = FunctionSymbolNames.find(Callee);
+          Symbol != FunctionSymbolNames.end())
+        if (const std::optional<unsigned> Count =
+                msvcMemberArgCount(Symbol->second))
+          Declared = Clamp(*Count);
   if (Msvc && Msvc->Kind == MsvcCalleeKind::Format && Have >= 2) {
     if (auto VA = imageDataVA(Call.getArgOperand(1))) {
       if (auto Lit = stringLiteralAt(Img, Dbg, *VA, /*AllowEmpty=*/false)) {
@@ -4034,10 +4077,12 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
         return Have;
       // Ctor overloads share one C stem. Keep recovered wchar/copy extras
       // the same way MSVC CtorDrop does; do not cap them to a 1-param
-      // default-ctor FunctionSym.
+      // default-ctor FunctionSym. The parameters the debug signature states
+      // after `this`, as Derived::Derived(int)'s int, are passed whatever
+      // they look like.
       if (Msvc && Msvc->ArityKind == MsvcArityKind::CtorDrop)
-        return static_cast<unsigned>(
-            msvcPrintedArgLimit(*Msvc, Have, UnknownAt, KeepExtra));
+        return std::max(Declared, static_cast<unsigned>(msvcPrintedArgLimit(
+                                      *Msvc, Have, UnknownAt, KeepExtra)));
       if (Indirect && Member) {
         const unsigned SretIdx = 1;
         if (SretIdx < Have &&
@@ -4051,8 +4096,8 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
     }
   }
   if (Msvc)
-    return static_cast<unsigned>(
-        msvcPrintedArgLimit(*Msvc, Have, UnknownAt, KeepExtra));
+    return std::max(Declared, static_cast<unsigned>(msvcPrintedArgLimit(
+                                  *Msvc, Have, UnknownAt, KeepExtra)));
   // The arity tables know symbols; a C++ callee's C name is its stem.
   const auto *Callee = Call.getCalledFunction();
   auto Arity = libc::libcArityForSymbol(Callee ? Callee->getName() : CalleeName,
@@ -10290,6 +10335,11 @@ void LLVMCWriter::writeAnalysisOnlyFunction(llvm::Function &Fn) {
     if (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute))
       OS << "/* neverd.analysis-only: tentative control flow or deferred "
             "native state proof; not binary-output evidence. */\n";
+    else if (Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal))
+      OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C; "
+         << Fn.getFnAttribute(windows_eh_md::MsvcSourceRefusal)
+                .getValueAsString()
+         << ". */\n";
     else
       OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C. "
             "*/\n";

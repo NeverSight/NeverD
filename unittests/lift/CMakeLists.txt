@@ -2475,6 +2475,7 @@ add_neverd_unittest(NeverDMsvcSourceEHTests
   eh/MsvcSourceEHTests.cpp
 
   LINK_COMPONENTS Support
+  LINK_LIBS LLVMObject
   TIMEOUT 1800
 )
 target_compile_definitions(NeverDMsvcSourceEHTests PRIVATE

@@ -932,8 +932,10 @@ Open, in order:
 - **Microsoft C++ exceptions.** HighC lowers FH3/FH4 functions through
   `neverd_eh_msvc_invoke`; `NeverDMsvcSourceEHTests` runs clang-built FH3
   fixtures under Wine, so CI Linux skips it. Tables the C cannot state keep
-  the readable form with the reason in the analysis-only note. Open: LLVM C
-  still prints the readable funclet form; a native Windows lane (fixtures
+  the readable form with the reason in the analysis-only note. LLVM C
+  lowers them in the module printed C is made from (emitSourceMsvcCxx),
+  single functions and whole images alike. Open: the native Windows lane
+  of NeverDMsvcSourceEHTests (fixtures
   built by cl.exe for FH4 and by rustc for x86_64-pc-windows-msvc panics,
   whose catches name `rust_panic`; translated C by clang-cl) is the only
   qualification of FH4 and Rust on Windows; catch blocks embedded in their
