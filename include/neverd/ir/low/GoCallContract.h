@@ -38,6 +38,15 @@ namespace neverd {
 /// pointer.  Go code for other targets keeps the platform contract.
 bool isGoCode(const BinaryImage &Img, va_t Address);
 
+/// The Go function a static closure at \p Address calls, if it is one: a
+/// read-only word holding the entry of Go code (`main.f.func1·f`, named so
+/// where the image keeps symbols), which a func value of a closure that
+/// captures nothing addresses. Translated C holds no copy of that code, so
+/// both C views give the closure a word of their own holding the translated
+/// function.
+std::optional<va_t> goStaticClosureFunction(const BinaryImage &Img,
+                                            va_t Address);
+
 /// The runtime write barrier routine at \p Entry, if the Go `pclntab` names
 /// one there (GoModuleInfo::WriteBarriers).
 const GoWriteBarrier *goWriteBarrierAt(const BinaryImage &Img, va_t Entry);

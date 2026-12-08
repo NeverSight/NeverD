@@ -6912,42 +6912,68 @@ follow ABI0 and use X15 as scratch, and calls from Go 1.17 and earlier code do
 not get the X15 guarantee. A restricted PE load skips the Go metadata and keeps the
 platform contract.
 
-Printed LLVM C states a Go function's defer, panic and recover flow through
-the support library (`emitSourceGo`, `MedLLVMSourceGo.cpp`, from the table
-both views read, `GoSupportRoutines.h`), on x86-64 code of the internal ABI.
-Each call of a runtime entry the table names calls its routine instead:
-`runtime.gopanic` `neverd_go_panic`, `runtime.deferproc` and
-`runtime.deferprocStack` `neverd_go_deferproc` with the record's function
-value (`GoDeferFunctionOffset`), `runtime.deferreturn`
-`neverd_go_deferreturn`, `runtime.gorecover` `neverd_go_recover`, which
-returns the value's type word, the one register a call's result holds here,
-and the allocators, throws and write barriers theirs. A function that defers
-starts an activation as it is entered (`neverd_go_enter`), with its frame,
-whose memory a recovery resumes with, and its open-coded defer byte and
-slots, which the record measures from varp, the word below the return
-address; its own `_setjmp` returns again after a recovery and then enters the
-deferreturn path, the block the record names, which an exceptional edge from
-each block that may panic enters (`ExceptionalEdgeKind::GoDeferReturn`). Where
-that block also ends the normal path, as with registered deferred calls, the
-recovery enters a copy of it, which first stores again what it reads of the
-body's values, the stack pointer and the frame's addresses, from the entry
-stack pointer (`stackPointerSeeds`), as `runtime.recovery` resumes the frame on
-its own stack pointer; a value only the body computes refuses the function.
-The activation ends before each return (`neverd_go_leave`). A runtime entry is
-known by its symbol, from the image where a stripped image's single function
-names a callee by its address; where its routine returns nothing, as
+Both C views state a Go function's defer, panic and recover flow through the
+support library, on x86-64 code of the internal ABI. What the function's
+MedIR and record say is decided once (`goSourceFlow`, `MedGoSourceFlow.h`):
+the calls of the runtime entries the table names (`GoRuntimeEntries.h`), the
+deferreturn path and whether the normal path ends in it too, where the
+open-coded defer byte and slots lie, which the record measures from varp, the
+word below the return address, whether the function calls recover() or is a
+wrapper the toolchain generated (`GoModuleInfo::WrapperEntries`, internal/abi's
+FuncIDWrapper, the last FuncID), and why the flow has no C form where it has
+none. LLVM C lowers it as it emits the function (`emitSourceGo`,
+`MedLLVMSourceGo.cpp`), HighC from the HighIR function MedToHigh gives it
+(`HighFunc::GoSource`, `HighCGoSupport.cpp`), each checking only what its own
+form can say, with the routines' names both read (`GoSupportRoutines.h`).
+Each call of a runtime entry calls its routine instead: `runtime.gopanic`
+`neverd_go_panic`, `runtime.deferproc` and `runtime.deferprocStack`
+`neverd_go_deferproc` with the record's function value
+(`GoDeferFunctionOffset`), `runtime.deferreturn` `neverd_go_deferreturn`,
+`runtime.gorecover` `neverd_go_recover`, which returns the value's type word,
+the one register a call's result holds here, and the allocators, throws and
+write barriers theirs; a runtime entry is known by its symbol, from the image
+where a stripped image's single function names a callee by its address. A
+function that defers starts an activation as it is entered
+(`neverd_go_enter`), with its frame, whose memory a recovery resumes with, and
+its open-coded defer byte and slots; its own `_setjmp` returns again after a
+recovery and then enters the deferreturn path, the block the record names,
+which an exceptional edge from each block that may panic enters
+(`ExceptionalEdgeKind::GoDeferReturn`). The path reads of the body's values
+only the stack pointer and the frame's addresses computed from it, as
+`runtime.recovery` resumes the frame on its own stack pointer
+(`GoSourceFlow::Seeds`); a value only the body computes refuses the function.
+LLVM C stores each such value again from the entry stack pointer where the
+recovery enters, which is a copy of the path where the normal path ends in it
+too, as with registered deferred calls; where its routine returns nothing, as
 `neverd_go_deferreturn`, 0 stands for the register the call's result was,
-which nothing reads. A function that calls recover() claims the deferred call
-it is on entry (`neverd_go_claim`), and a wrapper the toolchain generated
-(`GoModuleInfo::WrapperEntries`, internal/abi's FuncIDWrapper, the last
-FuncID) hands its claim to the function it calls (`neverd_go_wrap`). A static
-closure, a read-only word holding its function's entry, becomes a C word
-holding the translated function (`sourceGoFuncValue`), as the support library
-calls a closure through its word. What the support library cannot state, as
-a layout of open-coded defers before Go 1.22's or a read of recover()'s data
-word, marks the function (`GoSourceRefusalAttribute`): a unit that names what
-it leaves out leaves it out, another prints its readable form analysis-only
-with the reason.
+which nothing reads. HighC jumps to the path's label, whose code reads those
+values as members of the frame storage the activation keeps in memory, and
+refuses a path that prints another local of the body (`checkGoRecoveryPath`).
+LLVM C ends the activation before each return (`neverd_go_leave`), HighC as
+the function returns by any return, by the cleanup of the variable that holds
+it (`__attribute__((cleanup(neverd_go_end)))`). A function that calls
+recover() claims the deferred call it is on entry (`neverd_go_claim`), and a
+wrapper hands its claim to the function it calls (`neverd_go_wrap`). A static
+closure, a read-only word holding its function's entry
+(`goStaticClosureFunction`), becomes a C word holding the translated function
+(`sourceGoFuncValue`, `collectGoStaticClosures`), as the support library calls
+a closure through its word. What the support library cannot state, as a
+layout of open-coded defers before Go 1.22's or a read of recover()'s data
+word, keeps the function's readable form: LLVM C marks it
+(`GoSourceRefusalAttribute`), and a unit that names what it leaves out leaves
+it out, another prints it analysis-only with the reason, as HighC does
+(`GoRefusals`).
+
+A HighC unit of one function of such an image reads the image's data from the
+original loaded image storage, the one external byte array spanning the
+image's segments that LLVM C's units of one function read, named as LLVM C
+names it (`unk_<base>`, `readsOriginalImageStorage`): Go's runtime compares
+type descriptors, interface tables and closures by address, and the image's
+data holds absolute addresses into itself, so a copy a unit of one function
+defined would be another object, and two units would define it twice. The
+unit defines none of the image's bytes but those of an object a C library
+header declares or another module defines, and a function's address stays the
+translated function.
 
 On x86-64, Go code also takes its integer arguments in Go's registers, in
 Go's order: RAX, RBX, RCX, RDI, RSI, R8, R9, R10, R11, and on arm64 R0-R15.

@@ -4841,6 +4841,9 @@ std::string HighCWriter::addrStr(const HighExpr &E, int ParentPrec,
   if (auto VA = constAddress(E)) {
     if (!ProjectImageBacking)
       return constStr(*VA, E.Type);
+    if (const auto Closure = GoStaticClosures.find(*VA);
+        Closure != GoStaticClosures.end())
+      return "&" + Closure->second.Name;
     if (auto Backing = imageBackingAddress(*VA))
       return *Backing;
   }
@@ -8844,6 +8847,24 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         E.Type->Kind == NdTypeKind::Int &&
         E.Type->Size < getTargetRegInfo(Opts.TheArch).PointerSize)
       return constStr(E.ConstVal, E.Type);
+    // A static Go closure is the unit's word holding the translated function
+    // (collectGoStaticClosures), which the image's copy of it is not.
+    if (const auto Closure = GoStaticClosures.find(E.ConstVal);
+        Closure != GoStaticClosures.end()) {
+      const std::string Address = "&" + Closure->second.Name;
+      if (PointerArgumentOperands.count(&E))
+        return Address;
+      if (E.Type && E.Type->Kind == NdTypeKind::Int) {
+        if (!E.Type->IsSigned && !E.Type->IsEnum &&
+            E.Type->Size == sizeof(uint64_t))
+          return typedText(E, "(uintptr_t)" + Address, E.Type->Size,
+                           /*IsSigned=*/false);
+        return "(" + typeToC(E.Type) + ")(uintptr_t)(" + Address + ")";
+      }
+      return IntegerViewOperands.count(&E)
+                 ? PointerInteger("(uintptr_t)" + Address)
+                 : Address;
+    }
     // A relocation that names an object and subtracts from it (i386
     // `SA@GOTOFF - 1` for `SA[i - 1]`) leaves an address before the object's
     // section: the object's address less the distance, whatever lies at the
@@ -10164,6 +10185,13 @@ std::optional<std::string> HighCWriter::imageBackingAddress(va_t Addr) const {
       return "&" + Backing.Name + "[" +
              std::to_string(Backing.Pad + (Addr - Backing.Base)) + "]";
   }
+  // Any other address of the image, one past its end included, lies in the
+  // original loaded image storage, by its offset there as the image's
+  // addresses read: but a function's, which is the translated function.
+  if (OriginalImageStorage && Addr >= OriginalImageStorage->Base &&
+      Addr <= OriginalImageStorage->End && !FunctionAddressNames.count(Addr))
+    return "&" + OriginalImageStorage->Name + "[0x" +
+           llvm::utohexstr(Addr - OriginalImageStorage->Base) + "]";
   return std::nullopt;
 }
 

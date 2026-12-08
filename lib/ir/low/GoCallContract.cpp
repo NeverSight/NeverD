@@ -16,6 +16,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/Go/GoCode.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -140,6 +141,29 @@ bool isGoCode(const BinaryImage &Img, va_t Address) {
   if (!Module || (Img.Arch != Arch::X64 && Img.Arch != Arch::AArch64))
     return false;
   return holdsGoCode(*Module, Address);
+}
+
+std::optional<va_t> goStaticClosureFunction(const BinaryImage &Img,
+                                            va_t Address) {
+  const auto &Module = Img.ExceptionMetadata.GoModule;
+  if (!Module || !Module->RegisterArguments || Img.Arch != Arch::X64)
+    return std::nullopt;
+  const Segment *Holder = Img.getSegmentFor(Address);
+  if (!Holder || Holder->isWritable() || Img.isCodeAddress(Address))
+    return std::nullopt;
+  // Go's linker names each one after its function with a `·f` suffix.
+  if (const Symbol *Named = Img.findSymbolAt(Address);
+      Named && !Named->Name.empty() &&
+      !llvm::StringRef(Named->Name)
+           .ends_with("\xC2\xB7"
+                      "f"))
+    return std::nullopt;
+  const std::optional<uint64_t> Word =
+      readImmutableBranchScalar(Img, Address, 8);
+  if (!Word || !isGoCode(Img, *Word) ||
+      !Img.hasAuthenticatedFunctionEntryAt(*Word))
+    return std::nullopt;
+  return *Word;
 }
 
 const GoWriteBarrier *goWriteBarrierAt(const BinaryImage &Img, va_t Entry) {

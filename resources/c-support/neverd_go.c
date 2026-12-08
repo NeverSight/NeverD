@@ -133,6 +133,8 @@ void neverd_go_leave(neverd_go_frame *frame) {
   release(frame);
 }
 
+void neverd_go_end(neverd_go_frame **frame) { neverd_go_leave(*frame); }
+
 void neverd_go_deferproc(neverd_go_frame *frame, void *closure) {
   neverd_go_defer *d = (neverd_go_defer *)malloc(sizeof *d);
   if (!d)

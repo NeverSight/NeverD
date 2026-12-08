@@ -40,6 +40,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCatchReturns.h"
+#include "neverd/ir/med/MedGoSourceFlow.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
@@ -2131,6 +2132,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // no handler).
   if (TheArch == Arch::X64 && Image && Image->Format == BinaryFormat::COFF)
     Func.CxxCatchReturns = catchFuncletReturns(Med);
+  if (Image)
+    Func.GoSource = goSourceFlow(Med, *Image);
   // A catch-all handler can fall into a tail also reached by its protected
   // code. Keep that protected region together before ordinary if recovery
   // nests only its prefix and leaves the shared continuation at outer scope.

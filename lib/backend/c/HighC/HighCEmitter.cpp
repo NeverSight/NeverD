@@ -2008,6 +2008,10 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
   for (const auto &F : Funcs)
     if (vaStartForwarder(F))
       Headers.insert("stdarg.h");
+  // A Go activation's setjmp fills a jmp_buf (writeGoEntry).
+  for (const auto &F : Funcs)
+    if (lowersGoExceptions(F) && F.GoSource->Defers)
+      Headers.insert("setjmp.h");
 
   for (auto &Name : CallTargets) {
     if (DefinedFunctionsByIdentifier.count(Name) ||
@@ -4791,6 +4795,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   FinishGroup();
   addImageBaseBacking();
   addObjectExternBackings();
+  addOriginalImageStorage();
 }
 
 void HighCWriter::noteFunctionAddress(va_t Addr,
@@ -4851,6 +4856,20 @@ bool HighCWriter::imageFunctionOwnsLinkIdentifier(llvm::StringRef Name) {
 void HighCWriter::writeImageObjects() {
   writeImageBaseDeclaration();
   writeObjectExternDeclarations();
+  // The original loaded image storage, declared as LLVM C declares it, so
+  // that units of either view link to the one array its provider supplies.
+  if (OriginalImageStorage) {
+    const std::string Symbol =
+        "unk_" + llvm::utohexstr(OriginalImageStorage->Base);
+    if (Opts.EmitComments)
+      OS << "/* neverd.image: 0x" << llvm::utohexstr(OriginalImageStorage->Base)
+         << " (original loaded image storage) */\n";
+    OS << "extern uint8_t " << OriginalImageStorage->Name << "["
+       << OriginalImageStorage->End - OriginalImageStorage->Base << "]";
+    if (OriginalImageStorage->Name != Symbol)
+      OS << " __asm__(\"" << Symbol << "\")";
+    OS << ";\n";
+  }
   for (const auto &[Base, Object] : OriginalMemoryObjects) {
     (void)Base;
     const auto &[Storage, Name] = Object;
@@ -5549,7 +5568,9 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   prepareRecordDefinitions(Funcs);
   prepareFunctionIdentifiers(Funcs);
   collectImageObjects(Funcs);
+  collectGoStaticClosures(Funcs);
   collectMsvcExceptionReferences(Funcs);
+  collectGoExceptionReferences(Funcs);
   collectMemoryTypes(Funcs);
   discoverHiddenCxxThrowCtors(Funcs);
   writeIncludes(Funcs);
@@ -5662,6 +5683,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   writeRegistrationEntryDeclarations(Funcs);
   writeForwardDecls(Funcs);
   writeImageObjects();
+  writeGoStaticClosures();
 
   // Every identifier a call can take is declared: the definitions, and each
   // copy of this writer that prints some of them, reuse callIdentifier's

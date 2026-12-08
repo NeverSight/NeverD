@@ -4,17 +4,39 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Declares the Go routines of NeverD's C support library
-/// (resources/c-support/neverd_go.h) that a function's C calls, before the
-/// function: the closure context Go's internal ABI passes in a register of
-/// its own, which translated C keeps in the goroutine's state.
+/// A Go function's C states what the Go runtime does for it through the Go
+/// routines of NeverD's C support library (resources/c-support/neverd_go.h):
+/// the closure context Go's internal ABI passes in a register of its own,
+/// which translated C keeps in the goroutine's state, and the defer, panic
+/// and recover flow goSourceFlow decides for both C views. Each call of a
+/// runtime entry the table names (GoRuntimeEntries.h) calls its routine
+/// instead; a function that defers starts an activation on entry, whose own
+/// setjmp returns again after a recovery and then jumps to the function's
+/// deferreturn path, and which ends as the function returns; a function that
+/// calls recover() claims, on entry, the deferred call it is, and a compiler
+/// wrapper hands the claim on to the function it calls. A static closure's
+/// word is a word of the unit holding the translated function. LLVM C does
+/// the same on its source clone (emitSourceGo).
+///
+/// A unit of one such function reads the image's data where the image holds
+/// it, the original loaded image storage LLVM C's units read too: Go's
+/// runtime compares type descriptors, interface tables and closures by
+/// address, and the image's data holds absolute addresses into itself, so a
+/// copy a unit of one function defined would be another object, and two
+/// units would define it twice.
 //===----------------------------------------------------------------------===//
 
 #include "HighCWriter.h"
 
+#include "neverd/backend/GoSupportRoutines.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/GoCallContract.h"
+
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/StringExtras.h"
 
 #include <functional>
+#include <stdexcept>
 
 using namespace neverd;
 
@@ -46,16 +68,501 @@ GoRoutinesCalled goRoutinesCalled(const HighFunc &Func) {
   return Called;
 }
 
+std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
+
+[[noreturn]] void refuse(const std::string &Why) {
+  throw std::invalid_argument("Go defer, panic and recover have no C form: " +
+                              Why);
+}
+
+/// The names the lowering gives the activation and the claim.
+constexpr const char *Activation = "neverd_go_activation";
+constexpr const char *Eligible = "neverd_go_eligible";
+
+/// The id of the variable a routine's value prints as (SubstitutedVarNames).
+constexpr int RoutineValueVarId = -2000;
+
+/// Whether the routine for \p Call returns a value: a recovered value's type
+/// word, or an allocation.
+bool routineReturnsValue(GoSupportCall Call) {
+  return Call == GoSupportCall::Recover || Call == GoSupportCall::NewObject ||
+         Call == GoSupportCall::Malloc;
+}
+
 } // namespace
+
+bool HighCWriter::statesGoRuntime() const {
+  if (!Opts.Image || Opts.StructuredExceptionSyntax ||
+      Opts.TheArch != Arch::X64)
+    return false;
+  const auto &Module = Opts.Image->ExceptionMetadata.GoModule;
+  return Module && Module->RegisterArguments;
+}
+
+bool HighCWriter::readsOriginalImageStorage() const {
+  return statesGoRuntime() && !Opts.WholeProgram && !Opts.Image->IsRelocatable;
+}
+
+void HighCWriter::addOriginalImageStorage() {
+  OriginalImageStorage.reset();
+  if (!readsOriginalImageStorage())
+    return;
+  // One span over every segment, as LLVM C's storage (originalImageStorage):
+  // a linked image keeps the distances between its regions.
+  va_t Begin = InvalidVA, End = 0;
+  for (const Segment &Seg : Opts.Image->Segments) {
+    const uint64_t Size = Seg.Size ? Seg.Size : Seg.Data.size();
+    if (!Size)
+      continue;
+    if (Size > InvalidVA - Seg.VA)
+      return;
+    Begin = std::min(Begin, Seg.VA);
+    End = std::max(End, Seg.VA + Size);
+  }
+  if (Begin >= End)
+    return;
+  OriginalImageStorage =
+      OriginalImage{Begin, End,
+                    GlobalIdentifierAllocator.allocate(
+                        "unk_" + llvm::utohexstr(Begin), "unk")};
+  // The unit defines none of the image's bytes: the objects a C library
+  // header declares, and those another module or the linker defines, stay
+  // what they are.
+  std::erase_if(ImageBackings, [](const ImageBacking &Backing) {
+    return !Backing.Header && !Backing.External;
+  });
+}
+
+void HighCWriter::collectGoStaticClosures(const std::vector<HighFunc> &Funcs) {
+  GoStaticClosures.clear();
+  if (!statesGoRuntime())
+    return;
+  const uint16_t PointerBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
+  HighExprSet Seen;
+  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
+    if (!E || !Seen.insert(E.get()).second)
+      return;
+    for (const ExprPtr &Operand : E->Operands)
+      Visit(Operand);
+    Visit(E->IndirectTarget);
+    // A number the machine computes with names no closure.
+    if (E->Kind != ExprKind::Const ||
+        E->ConstProvenance == ConstantAddressProvenance::Scalar ||
+        E->ConstProvenance == ConstantAddressProvenance::AddressFragment ||
+        (E->Type && E->Type->Size != PointerBytes) ||
+        GoStaticClosures.count(E->ConstVal))
+      return;
+    const std::optional<va_t> Function =
+        goStaticClosureFunction(*Opts.Image, E->ConstVal);
+    if (!Function)
+      return;
+    noteFunctionAddress(*Function, Funcs, /*ProvenCodeAddress=*/true);
+    if (!FunctionAddressNames.count(*Function))
+      return;
+    GoStaticClosures.emplace(
+        E->ConstVal,
+        GoStaticClosure{*Function,
+                        GlobalIdentifierAllocator.allocate(
+                            "neverd_go_funcval_" + llvm::utohexstr(E->ConstVal),
+                            "neverd_go_funcval")});
+  };
+  for (const HighFunc &Func : Funcs)
+    walkStmts(Func.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
+}
+
+void HighCWriter::writeGoStaticClosures() {
+  for (const auto &[Address, Closure] : GoStaticClosures) {
+    if (Opts.EmitComments)
+      OS << "/* neverd.go.closure: " << hex(Address)
+         << " holds the translated function */\n";
+    OS << "static void *const " << Closure.Name << " = (void *)"
+       << functionAddressIdentifier(FunctionAddressNames.at(Closure.Function))
+       << ";\n";
+  }
+}
+
+bool HighCWriter::lowersGoExceptions(const HighFunc &Func) const {
+  return EmitFunctionWrapper && statesGoRuntime() && Func.GoSource &&
+         Func.GoSource->Refusal.empty() && !GoRefusals.count(&Func);
+}
+
+void HighCWriter::collectGoExceptionReferences(
+    const std::vector<HighFunc> &Funcs) {
+  GoRefusals.clear();
+  if (!statesGoRuntime())
+    return;
+  // A flow with no C form keeps its readable form, saying why
+  // (writeAnalysisOnlyFunction).
+  for (const HighFunc &Func : Funcs) {
+    if (!Func.GoSource)
+      continue;
+    if (!Func.GoSource->Refusal.empty()) {
+      GoRefusals.emplace(&Func, Func.GoSource->Refusal);
+      continue;
+    }
+    try {
+      (void)planGoLowering(Func);
+    } catch (const std::invalid_argument &Refusal) {
+      GoRefusals.emplace(&Func, Refusal.what());
+    }
+  }
+}
+
+HighCWriter::GoLowering
+HighCWriter::planGoLowering(const HighFunc &Func) const {
+  const GoSourceFlow &Flow = *Func.GoSource;
+  GoLowering Plan;
+  // The runtime entry the image's symbol at a call's target names.
+  auto EntryCalled = [&](const HighExpr &Call) -> std::optional<GoSupportCall> {
+    if (Call.IsIndirectCall || !Call.CallAddr || Call.CallAddr == InvalidVA)
+      return std::nullopt;
+    const Symbol *Named = imageSymbolAt(Call.CallAddr);
+    return Named ? goSupportCallFor(Named->Name) : std::nullopt;
+  };
+  // Each call of a runtime entry, and each a wrapper makes, is the value of
+  // its own statement, which writeGoStatement prints.
+  std::function<void(const HighExpr &, const HighExpr *)> Nested =
+      [&](const HighExpr &E, const HighExpr *Statement) {
+        if (&E != Statement && E.Kind == ExprKind::Call &&
+            E.IntrinsicId == Intrinsic::None &&
+            ((E.CallSiteAddr && Flow.Calls.count(E.CallSiteAddr)) ||
+             EntryCalled(E) || Flow.Wrapper))
+          refuse("the call at " + hex(E.CallSiteAddr) +
+                 " is part of an expression");
+        E.forEachChildExpr([&](const ExprPtr &Child) {
+          if (Child)
+            Nested(*Child, Statement);
+        });
+      };
+  std::set<va_t> Seen;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    const HighExpr *Call = itaniumStatementCall(S);
+    if (Call && Call->IntrinsicId != Intrinsic::None)
+      Call = nullptr;
+    forEachExpr(S, [&](const ExprPtr &E) {
+      if (E)
+        Nested(*E, Call);
+    });
+    if (!Call)
+      return;
+    const auto Listed = Call->CallSiteAddr ? Flow.Calls.find(Call->CallSiteAddr)
+                                           : Flow.Calls.end();
+    if (Listed == Flow.Calls.end()) {
+      if (EntryCalled(*Call))
+        refuse("the call at " + hex(Call->CallSiteAddr) +
+               " names a runtime entry its MedIR calls nowhere");
+      if (Flow.Wrapper)
+        Plan.Wrapped.insert(&S);
+      return;
+    }
+    if (!Seen.insert(Call->CallSiteAddr).second)
+      refuse("the call at " + hex(Call->CallSiteAddr) + " prints twice");
+    if (const auto Arity = goSupportCallArity(Listed->second);
+        Arity && Call->Operands.size() != *Arity)
+      refuse("the call at " + hex(Call->CallSiteAddr) + " passes " +
+             std::to_string(Call->Operands.size()) + " arguments");
+    if (!routineReturnsValue(Listed->second) && S.Kind == StmtKind::Return &&
+        S.RetVal)
+      refuse("the call at " + hex(Call->CallSiteAddr) + " is a returned value");
+    Plan.Calls.emplace(&S, Listed->second);
+  });
+  if (!Flow.Defers)
+    return Plan;
+
+  // A recovery jumps to the deferreturn path, which runs straight on to a
+  // return: what it reads of the body's values, goSourceFlow found the
+  // frame's addresses, which checkGoRecoveryPath finds printed so.
+  std::function<bool(const std::vector<HighStmt> &)> Find =
+      [&](const std::vector<HighStmt> &Stmts) {
+        for (size_t I = 0; I < Stmts.size(); ++I) {
+          if (Stmts[I].Addr == Flow.DeferReturn) {
+            Plan.Path = &Stmts;
+            Plan.PathAt = I;
+            return true;
+          }
+          for (const std::vector<HighStmt> *List :
+               {&Stmts[I].Body, &Stmts[I].ElseBody, &Stmts[I].DefaultBody})
+            if (Find(*List))
+              return true;
+          for (const SwitchCase &Case : Stmts[I].Cases)
+            if (Find(Case.Body))
+              return true;
+        }
+        return false;
+      };
+  if (!Find(Func.Body))
+    refuse("its deferreturn path at " + hex(Flow.DeferReturn) +
+           " prints no statement");
+  bool Returns = false;
+  for (size_t I = Plan.PathAt; I < Plan.Path->size() && !Returns; ++I) {
+    const HighStmt &S = (*Plan.Path)[I];
+    switch (S.Kind) {
+    case StmtKind::Assign:
+    case StmtKind::Call:
+    case StmtKind::ExprStmt:
+    case StmtKind::Store:
+    case StmtKind::Nop:
+      break;
+    case StmtKind::Block:
+      if (!S.Body.empty())
+        refuse("its deferreturn path at " + hex(Flow.DeferReturn) +
+               " runs no straight line to a return");
+      break;
+    case StmtKind::Return:
+      Returns = true;
+      break;
+    default:
+      refuse("its deferreturn path at " + hex(Flow.DeferReturn) +
+             " runs no straight line to a return");
+    }
+  }
+  if (!Returns)
+    refuse("its deferreturn path at " + hex(Flow.DeferReturn) +
+           " runs no straight line to a return");
+  // The activation addresses the frame, as the original's deferreturn reads
+  // it: the open-coded calls' bits and closures lie in it.
+  if (Flow.OpenBits && Func.FrameSize <= 0)
+    refuse("its open-coded deferred calls lie in no frame");
+  return Plan;
+}
+
+void HighCWriter::checkGoRecoveryPath(const HighFunc &Func) {
+  if (!GoLowered || !GoLowered->Path)
+    return;
+  const va_t Resume = Func.GoSource->DeferReturn;
+  // What the path computes itself, and the parameters the body never
+  // assigns, hold what they held before the setjmp.
+  std::set<std::string> Assigned, Defined;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Assign && S.Dst &&
+        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
+      Assigned.insert(varName(S.Dst->Var));
+  });
+  std::function<void(const HighExpr &)> Reads = [&](const HighExpr &E) {
+    // An address of the frame prints as one in its storage.
+    if (certifiedFrameStorageDisplacement(E))
+      return;
+    if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
+      const std::string Name = varName(E.Var);
+      if (!Defined.count(Name) &&
+          (E.Var.Kind != MedVar::Param || Assigned.count(Name)))
+        refuse("its deferreturn path at " + hex(Resume) + " reads " + Name +
+               ", which only its body computes");
+    }
+    E.forEachChildExpr([&](const ExprPtr &Child) {
+      if (Child)
+        Reads(*Child);
+    });
+  };
+  const std::vector<HighStmt> &Path = *GoLowered->Path;
+  for (size_t I = GoLowered->PathAt; I < Path.size(); ++I) {
+    const HighStmt &S = Path[I];
+    forEachRhsExpr(S, [&](const ExprPtr &E) {
+      if (E)
+        Reads(*E);
+    });
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind != ExprKind::Var &&
+        S.Dst->Kind != ExprKind::Phi)
+      Reads(*S.Dst);
+    if (S.StoreAddr)
+      Reads(*S.StoreAddr);
+    if (S.Kind == StmtKind::Assign && S.Dst &&
+        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
+      Defined.insert(varName(S.Dst->Var));
+    if (S.Kind == StmtKind::Return)
+      break;
+  }
+}
+
+void HighCWriter::writeGoEntry(const HighFunc &Func,
+                               std::optional<uint64_t> FrameBaseOffset) {
+  if (!GoLowered)
+    return;
+  const GoSourceFlow &Flow = *Func.GoSource;
+  const std::string Self = "(const void *)&" + functionIdentifier(Func);
+  if (Flow.Recovers) {
+    emitIndent(1);
+    OS << "int " << Eligible << " = neverd_go_claim(" << Self << ");\n";
+  }
+  if (!Flow.Defers)
+    return;
+  const bool Storage = FrameBaseOffset.has_value();
+  const auto At = [&](int64_t EntryOffset) {
+    const int64_t Offset = static_cast<int64_t>(*FrameBaseOffset) + EntryOffset;
+    if (Offset < 0)
+      refuse("its open-coded deferred calls lie outside its frame");
+    return "(uint8_t *)&" + kFrameStorageName.str() + " + " +
+           std::to_string(Offset);
+  };
+  std::string Locals = "0", Bits = "0", Slots = "0";
+  if (Storage)
+    Locals = "(void *)&" + kFrameStorageName.str();
+  if (Flow.OpenBits && Flow.OpenSlots) {
+    if (!Storage)
+      refuse("its open-coded deferred calls lie in no frame");
+    Bits = "(volatile uint8_t *)(" + At(*Flow.OpenBits) + ")";
+    Slots = "(void *const volatile *)(" + At(*Flow.OpenSlots) + ")";
+  }
+  // The activation ends as the function returns, by whichever return.
+  emitIndent(1);
+  OS << "neverd_go_frame *" << Activation
+     << " __attribute__((cleanup(neverd_go_end))) = neverd_go_enter(" << Locals
+     << ", " << Bits << ", " << Slots << ");\n";
+  emitIndent(1);
+  OS << "if (_setjmp(*neverd_go_resume(" << Activation << ")))\n";
+  emitIndent(2);
+  OS << "goto L_" << llvm::utohexstr(Flow.DeferReturn) << ";\n";
+}
+
+bool HighCWriter::writeGoStatement(const HighStmt &Stmt, int Indent) {
+  const auto Lowered = GoLowered->Calls.find(&Stmt);
+  if (Lowered == GoLowered->Calls.end()) {
+    // A wrapper of a deferred call hands its claim to the function it calls.
+    if (GoLowered->Wrapped.count(&Stmt)) {
+      const HighExpr &Call = *itaniumStatementCall(Stmt);
+      emitIndent(Indent);
+      OS << "neverd_go_wrap((const void *)&" << functionIdentifier(*CurrentFunc)
+         << ", ";
+      if (Call.IsIndirectCall && Call.IndirectTarget)
+        OS << "(const void *)(uintptr_t)"
+           << castOperandText(exprStr(*Call.IndirectTarget));
+      else
+        OS << "(const void *)&" << callIdentifier(Call);
+      OS << ");\n";
+    }
+    return false;
+  }
+  const GoSupportCall Kind = Lowered->second;
+  const HighExpr &Call = *itaniumStatementCall(Stmt);
+  const auto Pointer = [&](size_t I) {
+    return "(const void *)(uintptr_t)" +
+           castOperandText(exprStr(*Call.Operands[I]));
+  };
+  const auto Word = [&](size_t I) {
+    return "(uintptr_t)" + castOperandText(exprStr(*Call.Operands[I]));
+  };
+  std::string Text = goSupportRoutine(Kind);
+  switch (Kind) {
+  case GoSupportCall::Panic:
+    Text += "(" + Pointer(0) + ", " + Pointer(1) + ")";
+    break;
+  case GoSupportCall::Recover:
+    Text += std::string("(") + Eligible + ", 0)";
+    break;
+  case GoSupportCall::DeferProc:
+    Text += std::string("(") + Activation + ", (void *)" + Word(0) + ")";
+    break;
+  case GoSupportCall::DeferProcStack:
+    // The function value the record holds (GoDeferFunctionOffset).
+    Text += std::string("(") + Activation +
+            ", *(void *const *)((const uint8_t *)" + Pointer(0) + " + " +
+            std::to_string(GoDeferFunctionOffset) + "))";
+    break;
+  case GoSupportCall::DeferReturn:
+    Text += std::string("(") + Activation + ")";
+    break;
+  case GoSupportCall::Goexit:
+  case GoSupportCall::WriteBarrier:
+    Text += "()";
+    break;
+  case GoSupportCall::Throw:
+    Text += "((const char *)" + Pointer(0) + ", " + Word(1) + ")";
+    break;
+  case GoSupportCall::NewObject:
+    Text += "(" + Pointer(0) + ")";
+    break;
+  case GoSupportCall::Malloc:
+    Text += "(" + Word(0) + ", " + Pointer(1) + ", (int)" +
+            castOperandText(exprStr(*Call.Operands[2])) + ")";
+    break;
+  }
+  // A routine's value takes the call's place in the statement, as a word;
+  // one whose destination the C declares nothing for prints alone.
+  if (routineReturnsValue(Kind)) {
+    bool Assigns = Stmt.Kind == StmtKind::Return ||
+                   (Stmt.Kind == StmtKind::Assign && Stmt.Dst &&
+                    !Analysis.OmittedCallResults.count(&Stmt));
+    if (Assigns && Stmt.Kind == StmtKind::Assign &&
+        (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi)) {
+      const std::string Dest = varName(Stmt.Dst->Var);
+      Assigns = isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
+                DeclaredCNames.count(printedForwardedVar(Dest, 0));
+    }
+    if (Assigns) {
+      MedVar Value;
+      Value.Kind = MedVar::Temp;
+      Value.Id = RoutineValueVarId;
+      Value.Size = getTargetRegInfo(Opts.TheArch).PointerSize;
+      SubstitutedVarNames[Value.Id] = "(uintptr_t)" + Text;
+      llvm::scope_exit Forget(
+          [this] { SubstitutedVarNames.erase(RoutineValueVarId); });
+      HighStmt Copy = Stmt;
+      auto Read = HighExpr::makeVar(
+          Value, NdType::makeInt(Value.Size, /*Signed=*/false));
+      if (Stmt.Kind == StmtKind::Return)
+        Copy.RetVal = Read;
+      else
+        Copy.Val = Read;
+      writeStmt(Copy, Indent);
+      return true;
+    }
+  }
+  emitIndent(Indent);
+  OS << Text << ";\n";
+  // Where the routine returns nothing, as neverd_go_deferreturn, the register
+  // the call's result stands for holds what the runtime's entry left in it,
+  // which nothing reads: a function with results loads them from its frame
+  // after deferreturn, and the callers of one without read none. Any value
+  // is faithful, so 0 stands for it, as in LLVM C.
+  if (!routineReturnsValue(Kind) && !goSupportCallEnds(Kind) &&
+      Stmt.Kind == StmtKind::Assign && Stmt.Dst &&
+      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi) &&
+      !Analysis.OmittedCallResults.count(&Stmt)) {
+    const std::string Dest = varName(Stmt.Dst->Var);
+    if (isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
+        DeclaredCNames.count(printedForwardedVar(Dest, 0)) ||
+        DeferredUnknownFlags.count(Dest)) {
+      auto Zero = HighExpr::makeConst(0, Stmt.Dst->Var.Size);
+      Zero->Type = Stmt.Dst->Type ? Stmt.Dst->Type
+                                  : NdType::makeInt(Stmt.Dst->Var.Size, false);
+      HighStmt Copy = Stmt;
+      Copy.Val = std::move(Zero);
+      writeStmt(Copy, Indent);
+    }
+  }
+  return true;
+}
 
 void HighCWriter::writeGoSupport(const HighFunc &Func) {
   const GoRoutinesCalled Called = goRoutinesCalled(Func);
-  GoSupportWritten = Called.GetContext || Called.SetContext;
-  // The support header's own declarations, which a unit that includes it
-  // repeats: C allows that, and a closure, which most Go functions call or
-  // are, takes two lines rather than the whole interface.
+  // The routines the function's C calls, in the header's order.
+  std::set<std::string> Routines;
   if (Called.GetContext)
-    OS << "void *neverd_go_get_context(void);\n";
+    Routines.insert("neverd_go_get_context");
   if (Called.SetContext)
-    OS << "void neverd_go_set_context(void *context);\n";
+    Routines.insert("neverd_go_set_context");
+  if (GoLowered) {
+    for (const auto &[Stmt, Call] : GoLowered->Calls)
+      Routines.insert(goSupportRoutine(Call));
+    if (Func.GoSource->Defers)
+      Routines.insert({"neverd_go_enter", "neverd_go_resume", "neverd_go_end"});
+    if (Func.GoSource->Recovers)
+      Routines.insert("neverd_go_claim");
+    if (!GoLowered->Wrapped.empty())
+      Routines.insert("neverd_go_wrap");
+  }
+  GoSupportWritten = !Routines.empty();
+  // The support header's own declarations, which a unit that includes it
+  // repeats, as C allows: a function takes the lines of those it calls.
+  bool Typedef = false;
+  for (const llvm::StringRef Name : goSupportRoutineNames()) {
+    if (!Routines.count(Name.str()))
+      continue;
+    const llvm::StringRef Declaration = goSupportDeclaration(Name);
+    if (!Typedef && Declaration.contains("neverd_go_frame")) {
+      OS << GoSupportFrameTypedef << "\n";
+      Typedef = true;
+    }
+    OS << Declaration << "\n";
+  }
 }

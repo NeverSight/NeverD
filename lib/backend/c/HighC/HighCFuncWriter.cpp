@@ -501,6 +501,9 @@ int HighCWriter::indirectReturnParamId(const FunctionSym &FS) const {
 bool HighCWriter::isAnalysisOnlyFunction(const HighFunc &Func) const {
   if (Func.AnalysisOnly)
     return true;
+  // A Go flow the C cannot state keeps its readable form.
+  if (GoRefusals.count(&Func))
+    return true;
   // C++ tables the C lowers (lowersMsvcExceptions) are executable C.
   if (lowersMsvcExceptions(Func)) {
     bool HasSEH = false;
@@ -651,6 +654,9 @@ void HighCWriter::collectLabelTargets(const HighFunc &Func) {
           if (Func.ExceptionMetadata->ownsCode(Continuation))
             GotoTargets.insert(Continuation);
   }
+  // A recovery jumps to a Go function's deferreturn path (writeGoEntry).
+  if (GoLowered && Func.GoSource->Defers)
+    GotoTargets.insert(Func.GoSource->DeferReturn);
   FallthroughTryExits.clear();
   {
     std::set<std::pair<va_t, va_t>> Kept;
@@ -1461,6 +1467,10 @@ void HighCWriter::writeAnalysisOnlyFunction(const HighFunc &Func) {
              Refusal != MsvcRefusals.end())
       OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C; "
          << Refusal->second << ". */\n";
+    else if (const auto Go = GoRefusals.find(&Func); Go != GoRefusals.end())
+      OS << "/* neverd.analysis-only: recovered Go defer, panic and recover "
+            "as readable C; "
+         << Go->second << ". */\n";
     else
       OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C. "
             "*/\n";
@@ -4923,8 +4933,11 @@ void HighCWriter::collectValueForward(
       if (ReadsState || Assigns(UseStmt->Body) || Assigns(UseStmt->ElseBody))
         continue;
     }
-    // A call through the exception support routine stays its own statement.
-    if (ItaniumInvokes.count(C.Stmt))
+    // A call through the exception support routine stays its own statement,
+    // as does one a Go function's C states through the support library.
+    if (ItaniumInvokes.count(C.Stmt) ||
+        (GoLowered &&
+         (GoLowered->Calls.count(C.Stmt) || GoLowered->Wrapped.count(C.Stmt))))
       continue;
     // A reinterpretation of one variable at its own width reads as that
     // variable; a narrowed or extended view keeps its conversion.
@@ -5079,7 +5092,9 @@ void HighCWriter::collectUnusedCallStoreAlias(const HighFunc &Func) {
           const HighStmt &S = Body[I];
           if (!Analysis.OmittedCallResults.count(&S) || !S.Val ||
               S.Val->Kind != ExprKind::Call || !S.Dst ||
-              ItaniumInvokes.count(&S))
+              ItaniumInvokes.count(&S) ||
+              (GoLowered &&
+               (GoLowered->Calls.count(&S) || GoLowered->Wrapped.count(&S))))
             continue;
           // A multi-result intrinsic writes its auxiliary temporaries even
           // when the primary result is omitted. They cannot be replaced by
@@ -6389,6 +6404,10 @@ void HighCWriter::simulateCatchReaching(const HighFunc &Func) {
 void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   CurrentFunc = &Func;
   collectItaniumInvokes(Func);
+  // A Go function's flow, planned with the unit (collectGoExceptionReferences).
+  GoLowered.reset();
+  if (lowersGoExceptions(Func))
+    GoLowered = planGoLowering(Func);
   FrameSlotOffsetsByName.reset();
   StatedLocalTypes.clear();
   SourceLocalClasses.clear();
@@ -6719,6 +6738,11 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   // The funclets an invoke runs read the frame at the offsets the original's
   // read its establisher frame at.
   if (!MsvcInvokes.empty() && !MsvcCatchFunclet)
+    NeedsFrameStorage = true;
+  // A Go activation keeps the frame's address: the deferreturn path a
+  // recovery jumps to reads the function's results from it, and the
+  // open-coded deferred calls' bits and closures lie in it.
+  if (GoLowered && Func.GoSource->Defers)
     NeedsFrameStorage = true;
   FrameStorageActive = NeedsFrameStorage;
   // A certified frame address prints as the storage member it names at each
@@ -7136,6 +7160,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   // The storage's base, declared once the body shows it reads it: every
   // access a member names reaches the storage through the member.
   std::string FrameBaseDeclaration;
+  std::optional<uint64_t> GoFrameBase;
   if (NeedsFrameStorage && (Func.FrameSize > 0 || Func.FrameHeadroom > 0)) {
     uint64_t LowerSize = checkedStackAlign(
         Func.FrameSize > 0 ? static_cast<uint64_t>(Func.FrameSize) : 0);
@@ -7145,6 +7170,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         syntheticEntryStackResidue(Opts.TheArch, Opts.Format, Func.EntryKind);
     uint64_t FrameBaseOffset = checkedStackAdd(LowerSize, EntryResidue);
     uint64_t StorageSize = checkedStackAdd(FrameBaseOffset, UpperSize);
+    GoFrameBase = FrameBaseOffset;
     collectFrameRecordMembers(Func, FrameBaseOffset, StorageSize);
     // The establisher frame, as far below the entry stack pointer in the
     // storage as in the original.
@@ -7568,6 +7594,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   collectDeferredUnknowns(Func);
   collectBitFieldStatements(Func);
 
+  // A Go recovery's path reads the frame as the projection prints it.
+  checkGoRecoveryPath(Func);
   // Frame projection can hide an ordinary-edge PHI copy after a try. Settle
   // clause exits against the statements that will actually be printed, and
   // the labels with them: one that only a jump the first pass kept asked for
@@ -7606,6 +7634,12 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       throw std::invalid_argument(
           "Microsoft C++ exception flow has no C form: the continuation at 0x" +
           llvm::utohexstr(Continuation) + " prints no label");
+  if (GoLowered && Func.GoSource->Defers &&
+      !EmittedLabels.count(Func.GoSource->DeferReturn))
+    throw std::invalid_argument(
+        "Go defer, panic and recover have no C form: the deferreturn path at "
+        "0x" +
+        llvm::utohexstr(Func.GoSource->DeferReturn) + " prints no label");
   if (!ItaniumInvokesPrinted.empty() || MsvcSupportWritten)
     noteCExceptionSupport(Opts);
   if (GoSupportWritten)
@@ -7654,6 +7688,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     emitIndent(1);
     OS << "va_start(arguments, " << VaStartLastNamed << ");\n";
   }
+  // A Go function's claim and activation begin as it is entered.
+  writeGoEntry(Func, GoFrameBase);
   if (SourceRecorder && SourceRecorder->recordsPositions())
     SourceRecorder->appendPositionBuffer(FirstBodyAnchor, Body.size(),
                                          OS.tell());

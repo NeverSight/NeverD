@@ -1,0 +1,140 @@
+//===- GoRuntimeEntries.h - Go runtime entries C states ---------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The Go runtime entries whose effects translated C states through the
+/// support library's Go routines (resources/c-support/neverd_go.h): which
+/// entry a call names, what it takes and whether it returns. The analysis of
+/// a Go function's defer, panic and recover flow (MedGoSourceFlow.h) and
+/// both C views read this one table; the routines' names are the C views'
+/// (backend/GoSupportRoutines.h).
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_IR_GORUNTIMEENTRIES_H
+#define NEVERD_IR_GORUNTIMEENTRIES_H
+
+#include "llvm/ADT/StringRef.h"
+
+#include <cstdint>
+#include <optional>
+
+namespace neverd {
+
+/// What translated C calls in place of a Go runtime entry.
+enum class GoSupportCall : uint8_t {
+  /// runtime.gopanic(e any): neverd_go_panic(type, data).
+  Panic,
+  /// runtime.gorecover() any: neverd_go_recover(eligible, data), with the
+  /// claim the calling function made on its entry; it returns the value's
+  /// type word, the one register a call's result holds here.
+  Recover,
+  /// runtime.deferproc(fn func()): neverd_go_deferproc(frame, fn).
+  DeferProc,
+  /// runtime.deferprocStack(d *_defer): neverd_go_deferproc(frame, d.fn),
+  /// the word at GoDeferFunctionOffset of the record.
+  DeferProcStack,
+  /// runtime.deferreturn(): neverd_go_deferreturn(frame).
+  DeferReturn,
+  /// runtime.Goexit(): neverd_go_goexit().
+  Goexit,
+  /// runtime.throw(s string) and runtime.fatal(s string):
+  /// neverd_go_throw(s.ptr, s.len).
+  Throw,
+  /// runtime.newobject(typ *_type): neverd_go_newobject(typ).
+  NewObject,
+  /// runtime.mallocgc(size, typ, needzero) and the allocators Go's compiler
+  /// calls by size class with the same arguments:
+  /// neverd_go_malloc(size, typ, needzero).
+  Malloc,
+  /// runtime.gcWriteBarrier and gcWriteBarrier1 to 8, which code calls only
+  /// while runtime.writeBarrier is enabled: neverd_go_write_barrier().
+  WriteBarrier,
+};
+
+/// Where a `_defer` record holds the function value it defers on a 64-bit
+/// target, Go 1.14 and later (src/runtime/runtime2.go: heap and rangefunc,
+/// then sp, pc and fn), which runtime.deferprocStack's record carries.
+inline constexpr uint64_t GoDeferFunctionOffset = 24;
+
+/// Whether \p Call ends its caller's path: the routine never returns.
+inline bool goSupportCallEnds(GoSupportCall Call) {
+  return Call == GoSupportCall::Panic || Call == GoSupportCall::Goexit ||
+         Call == GoSupportCall::Throw || Call == GoSupportCall::WriteBarrier;
+}
+
+/// Whether \p Call takes the activation of the function that makes it.
+inline bool goSupportCallTakesFrame(GoSupportCall Call) {
+  return Call == GoSupportCall::DeferProc ||
+         Call == GoSupportCall::DeferProcStack ||
+         Call == GoSupportCall::DeferReturn;
+}
+
+/// The support routine translated C calls in place of the Go runtime entry
+/// \p Name (`runtime.gopanic`), if any.
+inline std::optional<GoSupportCall> goSupportCallFor(llvm::StringRef Name) {
+  if (!Name.consume_front("runtime."))
+    return std::nullopt;
+  if (Name == "gopanic")
+    return GoSupportCall::Panic;
+  if (Name == "gorecover")
+    return GoSupportCall::Recover;
+  if (Name == "deferproc")
+    return GoSupportCall::DeferProc;
+  if (Name == "deferprocStack")
+    return GoSupportCall::DeferProcStack;
+  if (Name == "deferreturn")
+    return GoSupportCall::DeferReturn;
+  if (Name == "Goexit")
+    return GoSupportCall::Goexit;
+  if (Name == "throw" || Name == "fatal")
+    return GoSupportCall::Throw;
+  if (Name == "newobject")
+    return GoSupportCall::NewObject;
+  // The size classes of Go 1.26's generated allocators
+  // (src/runtime/malloc_generated.go) end in their class number.
+  const auto SizeClass = [&](llvm::StringRef Family) {
+    llvm::StringRef Rest = Name;
+    return Rest.consume_front(Family) && !Rest.empty() &&
+           Rest.find_first_not_of("0123456789") == llvm::StringRef::npos;
+  };
+  if (Name == "mallocgc" || SizeClass("mallocgcSmallScanNoHeaderSC") ||
+      SizeClass("mallocgcSmallNoScanSC") || SizeClass("mallocgcTinySC"))
+    return GoSupportCall::Malloc;
+  if (Name == "gcWriteBarrier" || SizeClass("gcWriteBarrier"))
+    return GoSupportCall::WriteBarrier;
+  return std::nullopt;
+}
+
+/// How many arguments a call of the entry \p Call passes under Go's
+/// internal ABI: an interface value, a string and an allocation's size, type
+/// and zeroing are two, two and three registers. None for a write barrier: a
+/// buffer barrier passes the bytes it wants in the register it returns them
+/// in, which a call may or may not list.
+inline std::optional<unsigned> goSupportCallArity(GoSupportCall Call) {
+  switch (Call) {
+  case GoSupportCall::Panic:
+  case GoSupportCall::Throw:
+    return 2;
+  case GoSupportCall::DeferProc:
+  case GoSupportCall::DeferProcStack:
+  case GoSupportCall::NewObject:
+    return 1;
+  case GoSupportCall::Recover:
+  case GoSupportCall::DeferReturn:
+  case GoSupportCall::Goexit:
+    return 0;
+  case GoSupportCall::Malloc:
+    return 3;
+  case GoSupportCall::WriteBarrier:
+    return std::nullopt;
+  }
+  return std::nullopt;
+}
+
+} // namespace neverd
+
+#endif // NEVERD_IR_GORUNTIMEENTRIES_H

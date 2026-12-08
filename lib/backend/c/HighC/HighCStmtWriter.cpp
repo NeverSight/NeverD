@@ -713,6 +713,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
   // routine, which says when the pad receives its exception.
   if (!ItaniumInvokes.empty() && writeItaniumInvoke(Stmt, Indent))
     return;
+  // So does a call of a Go runtime entry, through its Go routine.
+  if (GoLowered && writeGoStatement(Stmt, Indent))
+    return;
   if (const auto Field = BitFieldStatements.find(&Stmt);
       Field != BitFieldStatements.end()) {
     if (!Field->second.empty()) {
@@ -2648,7 +2651,9 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         const bool Bridged =
             ItaniumInvokes.count(AssignCall) ||
             (ThenJoin && ItaniumInvokes.count(ThenJoin)) ||
-            (ThenLiveAssign && ItaniumInvokes.count(ThenLiveAssign));
+            (ThenLiveAssign && ItaniumInvokes.count(ThenLiveAssign)) ||
+            (GoLowered && (GoLowered->Calls.count(AssignCall) ||
+                           GoLowered->Wrapped.count(AssignCall)));
         if (ThenSinks && (ThenVal || InferredVoid) && ElseLive == 1 &&
             AssignCall && MatchesCall && !knownVoidCall(*AssignCall->Val) &&
             !Bridged) {

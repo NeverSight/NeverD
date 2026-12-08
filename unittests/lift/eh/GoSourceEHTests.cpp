@@ -65,10 +65,10 @@ bool writeFile(const std::string &Path, llvm::StringRef Text) {
 
 /// Runs \p Program with \p Args in \p Dir's environment: its exit status,
 /// with what it printed in \p Output.
-int run(llvm::StringRef Program, const std::vector<std::string> &Args,
-        const Scratch &Dir, std::string &Output,
-        std::optional<llvm::ArrayRef<llvm::StringRef>> Environment =
-            std::nullopt) {
+int run(
+    llvm::StringRef Program, const std::vector<std::string> &Args,
+    const Scratch &Dir, std::string &Output,
+    std::optional<llvm::ArrayRef<llvm::StringRef>> Environment = std::nullopt) {
   const std::string Captured = Dir.file("output.txt");
   (void)llvm::sys::fs::remove(Captured);
   std::vector<llvm::StringRef> Argv{Program};
@@ -113,6 +113,14 @@ std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
         Bytes[Header.p_vaddr - Base + I] = File[Header.p_offset + I];
   }
   return Bytes;
+}
+
+/// \p Source without its comments: the defer, panic and recover flow must
+/// be code.
+std::string withoutComments(const std::string &Source) {
+  return std::regex_replace(
+      std::regex_replace(Source, std::regex(R"(/\*[\s\S]*?\*/)"), " "),
+      std::regex(R"(//[^\n]*)"), "");
 }
 
 /// A Go program, and what a C main that calls its translated functions
@@ -306,11 +314,15 @@ bool runsHere(std::string &Go, std::string &Why) {
 #endif
 }
 
-/// The program \p F translated: builds the original, translates its asked
-/// functions and those the link reports undefined, and runs the C main
-/// against them at \p Level. What each printed goes to \p Want and \p Got.
-void translateAndRun(const GoFixture &F, const char *Level, std::string &Want,
-                     std::string &Got) {
+/// The C views a fixture runs through.
+enum class View { HighC, LLVMC };
+
+/// The program \p F translated to \p Into: builds the original, translates
+/// its asked functions and those the link reports undefined, and runs the C
+/// main against them at \p Level. What each printed goes to \p Want and
+/// \p Got.
+void translateAndRun(const GoFixture &F, View Into, const char *Level,
+                     std::string &Want, std::string &Got) {
   std::string Go, Why;
   if (!runsHere(Go, Why))
     GTEST_SKIP() << Why;
@@ -350,17 +362,16 @@ void translateAndRun(const GoFixture &F, const char *Level, std::string &Want,
     SCOPED_TRACE(Function);
     const std::string Stem = "f" + std::to_string(Count++);
     const std::string C = Dir.file(Stem + ".c");
-    ASSERT_EQ(run(NEVERD_BINARY,
-                  {"decompile", "--func", Function, "--llvm", "--language=c",
-                   "--support-dir", Support, "-o", C, Original},
-                  Dir, Output),
-              0)
-        << Output;
+    std::vector<std::string> Arguments = {"decompile", "--func", Function};
+    if (Into == View::LLVMC)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(), {"--language=c", "--support-dir", Support,
+                                       "-o", C, Original});
+    ASSERT_EQ(run(NEVERD_BINARY, Arguments, Dir, Output), 0) << Output;
     auto Text = llvm::MemoryBuffer::getFile(C);
     ASSERT_TRUE(static_cast<bool>(Text));
     const std::string Source = (*Text)->getBuffer().str();
-    EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos)
-        << Source;
+    EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
     static const std::regex Storage(
         R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
     for (std::sregex_iterator It(Source.begin(), Source.end(), Storage), End;
@@ -369,10 +380,13 @@ void translateAndRun(const GoFixture &F, const char *Level, std::string &Want,
       Base = std::stoull((*It)[1].str(), nullptr, 16);
       Size = std::max<uint64_t>(Size, std::stoull((*It)[3].str()));
     }
+    // Compiled without its comments, as C11.
+    const std::string Stripped = Dir.file(Stem + "_code.c");
+    ASSERT_TRUE(writeFile(Stripped, withoutComments(Source)));
     const std::string Object = Dir.file(Stem + ".o");
     ASSERT_EQ(run(Clang,
-                  {"-std=c11", Level, "-fno-strict-aliasing", "-w", "-c", C,
-                   "-o", Object},
+                  {"-std=c11", Level, "-fno-strict-aliasing", "-w", "-c",
+                   Stripped, "-o", Object},
                   Dir, Output),
               0)
         << Output << Source;
@@ -441,14 +455,16 @@ TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
                      "main.catchDeep", "main.panicDuringDefer",
                      "main.indirectRecover", "main.viaWrapper"},
                     DeferDriver};
-  for (const char *Level : {"-O0", "-O2"}) {
-    SCOPED_TRACE(Level);
-    std::string Want, Got;
-    translateAndRun(F, Level, Want, Got);
-    if (testing::Test::IsSkipped() || testing::Test::HasFatalFailure())
-      return;
-    EXPECT_EQ(Got, Want);
-  }
+  for (const View Into : {View::HighC, View::LLVMC})
+    for (const char *Level : {"-O0", "-O2"}) {
+      SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+      SCOPED_TRACE(Level);
+      std::string Want, Got;
+      translateAndRun(F, Into, Level, Want, Got);
+      if (testing::Test::IsSkipped() || testing::Test::HasFatalFailure())
+        return;
+      EXPECT_EQ(Got, Want);
+    }
 }
 
 } // namespace

@@ -1,0 +1,244 @@
+//===- MedGoSourceFlow.cpp - Go defer, panic and recover as C -------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "neverd/ir/med/MedGoSourceFlow.h"
+
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/GoCallContract.h"
+#include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/BinaryImage.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <tuple>
+
+using namespace neverd;
+
+namespace {
+
+std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
+
+/// The image's symbol for the target of \p Op, a direct call, or empty.
+std::string calleeSymbol(const BinaryImage &Img, const MedOp &Op) {
+  if (Op.Opcode != NdOp::CALL || Op.NumInputs < 1 || !Op.Inputs[0].isConst())
+    return std::string();
+  const Symbol *Named = Img.findSymbolAt(Op.Inputs[0].ConstVal);
+  return Named ? Named->Name : std::string();
+}
+
+/// What \p Path, a deferreturn path the normal path ends in too, reads of the
+/// body's values, each as an offset from the entry stack pointer, through
+/// copies and constant additions; none when it reads anything else.
+std::optional<std::vector<std::pair<MedVar, int64_t>>>
+stackPointerSeeds(const MedFunc &Func, const MedBlock &Path, Arch A) {
+  // A variable as MedVar compares it.
+  using Key = std::tuple<int, int, int>;
+  const auto KeyOf = [](const MedVar &V) {
+    return Key{static_cast<int>(V.Kind), V.Id, V.SSAVer};
+  };
+  std::map<Key, const MedOp *> Defs;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (Op.Output.Id >= 0 && !Op.Output.isConst())
+        Defs.emplace(KeyOf(Op.Output), &Op);
+  const uint64_t StackPointer = getTargetRegInfo(A).StackPointer;
+  // \p V as an offset from the entry stack pointer.
+  const auto Offset = [&](MedVar V) -> std::optional<int64_t> {
+    int64_t Sum = 0;
+    for (unsigned Steps = 0; Steps < 32; ++Steps) {
+      if (V.Kind == MedVar::Reg && V.RegOff == StackPointer && V.SSAVer == 0)
+        return Sum;
+      const auto Def = Defs.find(KeyOf(V));
+      if (Def == Defs.end() || Def->second->NumInputs < 1)
+        return std::nullopt;
+      const MedOp &Op = *Def->second;
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
+        V = Op.Inputs[0];
+        continue;
+      }
+      if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+          Op.NumInputs == 2 && Op.Inputs[1].isConst()) {
+        const auto Constant = static_cast<int64_t>(Op.Inputs[1].ConstVal);
+        Sum += Op.Opcode == NdOp::INT_ADD ? Constant : -Constant;
+        V = Op.Inputs[0];
+        continue;
+      }
+      return std::nullopt;
+    }
+    return std::nullopt;
+  };
+  std::vector<std::pair<MedVar, int64_t>> Seeds;
+  std::set<Key> Defined, Seeded;
+  if (!Path.Phis.empty())
+    return std::nullopt;
+  for (const MedOp &Op : Path.Ops) {
+    for (unsigned I = 0; I < Op.NumInputs; ++I) {
+      const MedVar &Input = Op.Inputs[I];
+      if (Input.isConst() || Input.Id < 0 || Defined.count(KeyOf(Input)) ||
+          Seeded.count(KeyOf(Input)))
+        continue;
+      // The intrinsic's constant first operand names it, not a value.
+      if (Op.Opcode == NdOp::INTRINSIC && I == 0)
+        continue;
+      // The entry stack pointer is the frame's own, set before anything
+      // runs.
+      if (Input.Kind == MedVar::Reg && Input.RegOff == StackPointer &&
+          Input.SSAVer == 0)
+        continue;
+      const auto At = Offset(Input);
+      if (!At)
+        return std::nullopt;
+      Seeded.insert(KeyOf(Input));
+      Seeds.emplace_back(Input, *At);
+    }
+    if (Op.Output.Id >= 0 && !Op.Output.isConst())
+      Defined.insert(KeyOf(Op.Output));
+  }
+  return Seeds;
+}
+
+/// Whether \p Func reads the data word of a value recover() returns: Go
+/// returns an interface value in RAX and RBX, and the call of gorecover
+/// leaves the data word in the second, which C's result does not carry.
+bool recoverDataWordRead(const MedFunc &Func, const BinaryImage &Img) {
+  std::set<int> Sites;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (goSupportCallFor(calleeSymbol(Img, Op)) == GoSupportCall::Recover)
+        Sites.insert(Op.CallSiteId);
+  if (Sites.empty())
+    return false;
+  std::set<std::pair<int, int>> Words;
+  for (const MedCallClobber &Clobber : Func.CallClobbers)
+    if (Sites.count(Clobber.CallSiteId) && Clobber.Value.Kind == MedVar::Reg &&
+        Clobber.Value.RegOff == x86reg::RBX)
+      Words.emplace(Clobber.Value.Id, Clobber.Value.SSAVer);
+  const auto Reads = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && Words.count({V.Id, V.SSAVer});
+  };
+  for (const MedBlock &Block : Func.Blocks) {
+    for (const PhiNode &Phi : Block.Phis)
+      for (const auto &[Pred, Arg] : Phi.Args)
+        if (Reads(Arg))
+          return true;
+    for (const MedOp &Op : Block.Ops)
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (Reads(Op.Inputs[I]))
+          return true;
+  }
+  return false;
+}
+
+} // namespace
+
+std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
+                                                 const BinaryImage &Img) {
+  if (Img.Arch != Arch::X64)
+    return std::nullopt;
+  const auto &Module = Img.ExceptionMetadata.GoModule;
+  if (!Module || !Module->RegisterArguments ||
+      !usesGoRegisterArguments(Img, Func.Entry))
+    return std::nullopt;
+  const GoFunctionEH *Go = Func.ExceptionMetadata && Func.ExceptionMetadata->Go
+                               ? &*Func.ExceptionMetadata->Go
+                               : nullptr;
+
+  // The calls of the runtime's entries, and of the functions it calls
+  // otherwise.
+  std::vector<std::pair<std::string, GoSupportCall>> Runtime;
+  std::map<va_t, GoSupportCall> Calls;
+  std::vector<std::string> Others;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      if (Op.Opcode == NdOp::INDIR_CALL) {
+        Others.emplace_back();
+        continue;
+      }
+      if (Op.Opcode != NdOp::CALL)
+        continue;
+      std::string Symbol = calleeSymbol(Img, Op);
+      if (const auto Kind = goSupportCallFor(Symbol)) {
+        Runtime.emplace_back(std::move(Symbol), *Kind);
+        Calls.emplace(Op.Addr, *Kind);
+      } else {
+        Others.push_back(std::move(Symbol));
+      }
+    }
+  GoSourceFlow Flow;
+  Flow.Calls = std::move(Calls);
+  Flow.Defers = Go && Go->DeferReturnOffset;
+  Flow.Wrapper = std::binary_search(Module->WrapperEntries.begin(),
+                                    Module->WrapperEntries.end(), Func.Entry);
+  Flow.Recovers = llvm::any_of(Runtime, [](const auto &Call) {
+    return Call.second == GoSupportCall::Recover;
+  });
+  if (Runtime.empty() && !Flow.Defers && !(Flow.Wrapper && !Others.empty()))
+    return std::nullopt;
+
+  auto Refuse = [&](const std::string &Why) {
+    Flow.Refusal = "Go defer, panic and recover have no C form: " + Why;
+    return Flow;
+  };
+  for (const std::string &Symbol : Others)
+    if (llvm::StringRef(Symbol).starts_with("runtime.defer"))
+      return Refuse("it calls " + Symbol +
+                    ", which the support library has no routine for");
+  for (const auto &[Symbol, Kind] : Runtime)
+    if (goSupportCallTakesFrame(Kind) && !Flow.Defers)
+      return Refuse("it calls " + Symbol +
+                    " but its record names no deferreturn call");
+  // C returns recover()'s type word, the register a call's result holds
+  // here: a read of the data word after the call reads none.
+  if (Flow.Recovers && recoverDataWordRead(Func, Img))
+    return Refuse("it reads the data word of recover()'s value");
+  if (!Flow.Defers)
+    return Flow;
+
+  // A recovery enters the deferreturn path by an exceptional edge from each
+  // block that may panic.
+  Flow.DeferReturn =
+      Func.ExceptionMetadata->CodeRange.Begin + *Go->DeferReturnOffset;
+  const MedBlock *Path = nullptr;
+  for (const MedBlock &Block : Func.Blocks)
+    if (Block.StartAddr == Flow.DeferReturn &&
+        llvm::all_of(Block.ExceptionalPreds, [](const ExceptionalEdge &E) {
+          return E.Kind == ExceptionalEdgeKind::GoDeferReturn;
+        }))
+      Path = &Block;
+  if (!Path || Path == &Func.Blocks.front() || !Path->Phis.empty())
+    return Refuse("its deferreturn path at " + hex(Flow.DeferReturn) +
+                  " begins no block without a join");
+  Flow.DeferReturnBlock = Path->Id;
+  Flow.Shared = !Path->Preds.empty();
+  // Where the normal path ends in it too, the path returns.
+  if (Flow.Shared &&
+      (Path->Ops.empty() || Path->Ops.back().Opcode != NdOp::RETURN))
+    return Refuse("its deferreturn path at " + hex(Flow.DeferReturn) +
+                  " ends in no return");
+  // It reads of the body's values only what the runtime resumes it with.
+  auto Seeds = stackPointerSeeds(Func, *Path, Img.Arch);
+  if (!Seeds)
+    return Refuse("its deferreturn path at " + hex(Flow.DeferReturn) +
+                  " reads a value only its body computes");
+  Flow.Seeds = std::move(*Seeds);
+  if (Go->OpenCodedDeferInfo) {
+    const GoOpenCodedDeferInfo &Info = *Go->OpenCodedDeferInfo;
+    if (Info.Layout != GoOpenCodedDeferLayout::Contiguous)
+      return Refuse("its open-coded deferred calls follow a layout before Go "
+                    "1.22's");
+    // The record measures from varp, the word below the return address the
+    // entry stack pointer addresses: the saved frame pointer, below which
+    // the frame's variables lie.
+    constexpr int64_t VarP = -8;
+    Flow.OpenBits = VarP - static_cast<int64_t>(Info.DeferBitsOffset);
+    Flow.OpenSlots = VarP - static_cast<int64_t>(Info.SlotsOffset);
+  }
+  return Flow;
+}

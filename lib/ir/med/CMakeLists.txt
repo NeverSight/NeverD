@@ -9,6 +9,7 @@ add_neverd_component_library(NeverDIRMed
   X86/PortableX87Validation.cpp
   MedLibraryRecognition.cpp
   MedCatchReturns.cpp
+  MedGoSourceFlow.cpp
   MedComLibraryRecognition.cpp
   MedDispatchSlots.cpp
   MedDynamicStack.cpp

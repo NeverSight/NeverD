@@ -29,6 +29,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/debug/DebugContext.h"
+#include "neverd/ir/GoRuntimeEntries.h"
 #include "neverd/ir/high/HighPointerTypeInference.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCNames.h"
@@ -506,6 +507,69 @@ public:
   /// whose C calls them (HighCGoSupport.cpp), and whether it does.
   void writeGoSupport(const HighFunc &Func);
   bool GoSupportWritten = false;
+  /// Whether the unit's C states the Go runtime's effects through the
+  /// support library's Go routines: a plain C unit of an x86-64 Go image of
+  /// the register ABI (HighCGoSupport.cpp).
+  bool statesGoRuntime() const;
+  /// Whether a unit of one such function reads the image's data from the
+  /// original loaded image storage, as LLVM C's does: one external byte
+  /// array spanning the image's segments, which its provider supplies.
+  bool readsOriginalImageStorage() const;
+  struct OriginalImage {
+    va_t Base = 0;
+    va_t End = 0;
+    std::string Name;
+  };
+  std::optional<OriginalImage> OriginalImageStorage;
+  void addOriginalImageStorage();
+  /// The static Go closures the unit's addresses name
+  /// (goStaticClosureFunction), by address: the function each calls, and the
+  /// word holding the translated function the unit gives it.
+  struct GoStaticClosure {
+    va_t Function = 0;
+    std::string Name;
+  };
+  std::map<va_t, GoStaticClosure> GoStaticClosures;
+  void collectGoStaticClosures(const std::vector<HighFunc> &Funcs);
+  void writeGoStaticClosures();
+  /// Whether the C lowers \p Func's Go defer, panic and recover flow
+  /// (HighFunc::GoSource) through the support library.
+  bool lowersGoExceptions(const HighFunc &Func) const;
+  /// Plans each function's lowering before any is written: one whose flow
+  /// has no C form keeps its readable form, saying why (GoRefusals).
+  void collectGoExceptionReferences(const std::vector<HighFunc> &Funcs);
+  std::map<const HighFunc *, std::string> GoRefusals;
+  /// How the C lowers one function's flow.
+  struct GoLowering {
+    /// The statements that call a runtime entry, and which.
+    std::map<const HighStmt *, GoSupportCall> Calls;
+    /// A wrapper's statements that call a function it hands its claim to.
+    std::set<const HighStmt *> Wrapped;
+    /// The statements of the deferreturn path a recovery jumps to: from
+    /// PathAt in Path on to its return.
+    const std::vector<HighStmt> *Path = nullptr;
+    size_t PathAt = 0;
+  };
+  /// \p Func's lowering; throws std::invalid_argument where its flow has no
+  /// C form.
+  GoLowering planGoLowering(const HighFunc &Func) const;
+  /// The lowering of the function being written.
+  std::optional<GoLowering> GoLowered;
+  /// The activation and claim the function starts on entry, before its
+  /// body: the entry stack pointer lies \p FrameBaseOffset bytes into its
+  /// frame storage, where it declares one.
+  void writeGoEntry(const HighFunc &Func,
+                    std::optional<uint64_t> FrameBaseOffset);
+  /// Refuses \p Func where a value its deferreturn path reads of the body
+  /// prints as a local rather than an address of its frame storage, which
+  /// the setjmp a recovery returns from keeps: once the frame projection is
+  /// settled.
+  void checkGoRecoveryPath(const HighFunc &Func);
+  /// \p Stmt through the support library, when it calls a runtime entry or
+  /// is a wrapper's call.
+  bool writeGoStatement(const HighStmt &Stmt, int Indent);
+  /// The activation's end, before a return.
+  void writeGoLeave(int Indent);
   void writeItaniumPads(const HighFunc &Func);
   void writeBridgeThunks(const HighFunc &Func);
   /// \p Stmt's call through neverd_eh_invoke, when it is one of them.

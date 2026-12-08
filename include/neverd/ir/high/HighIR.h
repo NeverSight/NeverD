@@ -22,6 +22,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/AArch64/AArch64ReturnProtection.h"
+#include "neverd/ir/med/MedGoSourceFlow.h"
 #include "neverd/ir/med/MedIR.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -772,6 +773,9 @@ struct HighFunc {
   /// catch funclet (catchFuncletReturns); none when one return gives a value
   /// computed otherwise.
   std::optional<std::vector<va_t>> CxxCatchReturns;
+  /// A Go function's defer, panic and recover flow, as C states it
+  /// (goSourceFlow); none where it has none to state.
+  std::optional<GoSourceFlow> GoSource;
   unsigned StructuredExceptionRegions = 0;
   unsigned UnstructuredExceptionRegions = 0;
   /// The case values of one recovered switch, in the coordinate its `switch`

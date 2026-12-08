@@ -90,6 +90,11 @@ jmp_buf *neverd_go_resume(neverd_go_frame *frame);
 /* Ends the activation, before each return of the function. */
 void neverd_go_leave(neverd_go_frame *frame);
 
+/* Ends the activation *frame holds: the cleanup C runs as the function that
+   started it returns, where the variable holding it carries
+   __attribute__((cleanup(neverd_go_end))). */
+void neverd_go_end(neverd_go_frame **frame);
+
 /* Registers a deferred call of the frame: runtime.deferproc's closure, or
    the function value of runtime.deferprocStack's record. */
 void neverd_go_deferproc(neverd_go_frame *frame, void *closure);

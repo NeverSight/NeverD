@@ -985,17 +985,21 @@ Open, in order:
   `const char *` member as an integer (a C error); open.
 - **Go (`gopanic`/`deferreturn`/`recover`).** The support library's Go
   routines are in (`neverd_go.h`, `neverd_go.c`, `NeverDGoSupportTests`, on
-  Windows too); closures take their context from them in both views, and
-  printed LLVM C states defer, panic and recover through them on x86-64
-  (`emitSourceGo`), which `NeverDGoSourceEHTests` runs against the original
-  on x86-64 Linux. Open, in order: HighC (single-function HighC defines
-  `runtime_rodata`, so the closed program needs one unit or the LLVM C image
-  storage contract); macOS (the `_setjmp` prototype LLVM C prints is glibc's,
-  `struct __jmp_buf_tag`), Windows and arm64 (varp and R26); recover()'s data
-  word (refused: C returns the type word); two-result Go functions return only
-  their first result in C; a panic nothing recovers prints its value through
-  image storage, whose strings hold the original's addresses. Goroutines, cgo
-  and signal-delivered panics refuse.
+  Windows too); closures take their context from them in both views, and both
+  views state defer, panic and recover through them on x86-64 (`goSourceFlow`
+  decides, `emitSourceGo` and `HighCGoSupport.cpp` lower; a HighC unit of one
+  Go function reads the original image storage LLVM C's does), which
+  `NeverDGoSourceEHTests` runs against the original on x86-64 Linux. Open, in
+  order: macOS (the `_setjmp` prototype LLVM C prints is glibc's,
+  `struct __jmp_buf_tag`, and the support library pairs `_setjmp` with
+  `longjmp`, which on Darwin restores a signal mask `_setjmp` never saved),
+  Windows (MSVC's `longjmp` unwinds) and arm64 (varp and R26); recover()'s
+  data word (refused: C returns the type word); two-result Go functions
+  return only their first result in C; a panic nothing recovers prints its
+  value through image storage, whose strings hold the original's addresses;
+  HighC prints the statements after a write barrier routine, which never
+  returns, as if it did (dead code). Goroutines, cgo and signal-delivered
+  panics refuse.
 - **Whole-image LLVM C traps in small Go returns.** Decompiling a whole Go
   image to LLVM C (`neverd_decompile_all`), a function that sets only a
   byte of its result register, as `runtime.f64equal` and `memeqbody` do with

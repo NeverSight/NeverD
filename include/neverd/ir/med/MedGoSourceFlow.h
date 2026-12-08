@@ -1,0 +1,77 @@
+//===- MedGoSourceFlow.h - Go defer, panic and recover as C -----*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+/// \file
+/// What C states of a Go function's defer, panic and recover flow through
+/// the support library's Go routines (resources/c-support/neverd_go.h), as
+/// the function's MedIR and its record say, decided once for both C views:
+/// LLVM C reads it as it emits the function (emitSourceGo), HighC from the
+/// HighIR function MedToHigh gives it (HighFunc::GoSource). Each view adds
+/// only what its own form can or cannot say.
+
+#ifndef NEVERD_IR_MED_MEDGOSOURCEFLOW_H
+#define NEVERD_IR_MED_MEDGOSOURCEFLOW_H
+
+#include "neverd/Common.h"
+#include "neverd/ir/GoRuntimeEntries.h"
+#include "neverd/ir/med/MedIR.h"
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace neverd {
+struct BinaryImage;
+
+/// A Go function's defer, panic and recover flow, as C states it.
+struct GoSourceFlow {
+  /// Why C cannot state the flow; empty where it can. The view then keeps
+  /// the function's readable form and marks it analysis-only with this.
+  std::string Refusal;
+  /// Whether the function defers: its record names its deferreturn call.
+  bool Defers = false;
+  /// Whether it calls recover(): it claims, on entry, the deferred call it
+  /// is.
+  bool Recovers = false;
+  /// Whether it is a wrapper the toolchain generated
+  /// (GoModuleInfo::WrapperEntries): it hands its claim to what it calls.
+  bool Wrapper = false;
+  /// The calls of runtime entries the table names, by the address of the
+  /// call instruction: each calls its support routine instead.
+  std::map<va_t, GoSupportCall> Calls;
+  /// Where a function that defers resumes after a recovery: the first
+  /// instruction of its deferreturn path (GoFunctionEH::DeferReturnOffset).
+  va_t DeferReturn = InvalidVA;
+  /// The MedIR block that begins that path.
+  int DeferReturnBlock = -1;
+  /// Whether the normal path ends in that path too, as with registered
+  /// deferred calls.
+  bool Shared = false;
+  /// Where the open-coded deferred calls' bits and closure slots lie, as
+  /// offsets from the entry stack pointer: Go 1.22's contiguous layout below
+  /// varp, the saved frame pointer's word below the return address.
+  std::optional<int64_t> OpenBits, OpenSlots;
+  /// What the deferreturn path reads of the body's values, each the entry
+  /// stack pointer plus an offset: runtime.recovery resumes the frame on its
+  /// own stack pointer, and the addresses in it follow from that. A view
+  /// that keeps such a value where the body sets it after the activation's
+  /// setjmp sets it again where a recovery enters.
+  std::vector<std::pair<MedVar, int64_t>> Seeds;
+};
+
+/// The flow of \p Func, a function of \p Img, or none where it has none to
+/// state: it is no Go code of x86-64's register ABI, or it calls no runtime
+/// entry the table names (GoRuntimeEntries.h), defers nothing, and is no
+/// wrapper that calls a function.
+std::optional<GoSourceFlow> goSourceFlow(const MedFunc &Func,
+                                         const BinaryImage &Img);
+
+} // namespace neverd
+
+#endif // NEVERD_IR_MED_MEDGOSOURCEFLOW_H

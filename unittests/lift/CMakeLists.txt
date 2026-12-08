@@ -2482,8 +2482,8 @@ target_compile_definitions(NeverDGoSupportTests PRIVATE
   NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support")
 
 # Builds a Go program with the host's Go toolchain, translates its functions
-# that defer, panic and recover to LLVM C and runs that C against what the
-# original prints; skips without go or clang, and off x86-64 Linux.
+# that defer, panic and recover to HighC and to LLVM C and runs that C against
+# what the original prints; skips without go or clang, and off x86-64 Linux.
 add_neverd_unittest(NeverDGoSourceEHTests
   eh/GoSourceEHTests.cpp
 

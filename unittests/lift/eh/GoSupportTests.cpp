@@ -14,6 +14,8 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/backend/GoSupportRoutines.h"
+
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/FileSystem.h"
@@ -545,6 +547,34 @@ TEST(GoSupport, APanicNothingRecoversEndsTheProcessWithStatusTwo) {
   std::string Output;
   EXPECT_EQ(buildAndRun(Dir, FatalProgram, "-O2", Output), 2) << Output;
   EXPECT_EQ(Output, "before\npanic: boom\n");
+}
+
+/// Each routine's declaration both C views repeat before a function that
+/// calls it, compiled after the header's own: C requires the two to agree.
+TEST(GoSupport, TheDeclarationsTheViewsRepeatAreTheHeaders) {
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  std::string Unit = "#include \"neverd_go.h\"\n";
+  Unit += neverd::GoSupportFrameTypedef;
+  Unit += "\n";
+  for (const llvm::StringRef Name : neverd::goSupportRoutineNames()) {
+    const char *Declaration = neverd::goSupportDeclaration(Name);
+    ASSERT_NE(Declaration, nullptr) << Name.str();
+    Unit += Declaration;
+    Unit += "\n";
+  }
+  const std::string Source = Dir.file("declarations.c");
+  ASSERT_TRUE(writeFile(Source, Unit));
+  std::string Output;
+  EXPECT_EQ(run(NEVERD_TEST_CLANG,
+                {"-std=c11", "-fsyntax-only", "-Werror", "-I",
+                 NEVERD_C_SUPPORT_DIR, Source},
+                Dir, Output),
+            0)
+      << Output << Unit;
 }
 
 TEST(GoSupport, GoexitRunsTheDeferredCallsAndEndsTheThread) {

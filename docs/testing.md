@@ -23573,10 +23573,12 @@ tests that run C translated from Go build `neverd_go.c` into it
 a call through a func value hands its callee the closure context.
 `NeverDGoSourceEHTests` (`eh/GoSourceEHTests.cpp`) builds a Go program with
 the host's Go toolchain and translates the functions of it that defer, panic
-and recover to LLVM C with the CLI, then each function the link names
-undefined, and fails where that is a function of the Go runtime the support
-library does not stand for. It links the C with the original image's storage
-and `neverd_go.c`, runs it from a C main that prints what the program's main
+and recover to HighC and to LLVM C with the CLI, one function a unit, then
+each function the link names undefined, and fails where that is a function of
+the Go runtime the support library does not stand for, or where a unit marks
+a function analysis-only. It compiles each unit without its comments as C11,
+links each view's C with the original image's storage both declare and
+`neverd_go.c`, runs it from a C main that prints what the program's main
 prints, and requires the two to print the same, at -O0 and -O2:
 `GoSourceEH.DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes` recovers a
 panic in place, rewrites named results in deferred calls, registers deferred
