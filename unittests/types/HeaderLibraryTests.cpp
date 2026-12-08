@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 using namespace neverd::types;
 
@@ -60,14 +61,20 @@ std::optional<uint64_t> win64Bytes(const TypeLibrary &Library,
   return Size;
 }
 
-/// The argument positions a Win64 call of \p Function passes and which of
-/// the first four take a floating value, as WindowsUserRoutines.inc records
-/// them: one position for each parameter, floating where the parameter is
-/// a float or a double.  None for a variadic routine, one whose result goes
-/// to memory through a hidden first argument, or one with a parameter or
-/// result whose type does not resolve.
-std::optional<std::pair<unsigned, unsigned>>
-win64Positions(const TypeLibrary &Library, const FunctionDef &Function) {
+/// What a Win64 call of \p Function passes, as WindowsUserRoutines.inc
+/// records it: which of the first four positions take a floating value, and
+/// the bytes each parameter passes, one position each.
+struct Win64Positions {
+  unsigned Floating = 0;
+  std::vector<uint64_t> Widths;
+};
+
+/// The positions of \p Function: floating where the parameter is a float or
+/// a double.  None for a variadic routine, one whose result goes to memory
+/// through a hidden first argument, or one with a parameter or result whose
+/// type or size does not resolve.
+std::optional<Win64Positions> win64Positions(const TypeLibrary &Library,
+                                             const FunctionDef &Function) {
   if (Function.Variadic)
     return std::nullopt;
   // A typedef's chain followed to what it names; null where it breaks.
@@ -102,22 +109,26 @@ win64Positions(const TypeLibrary &Library, const FunctionDef &Function) {
     if (!Result || InMemory(*Result))
       return std::nullopt;
   }
-  unsigned Floating = 0;
+  Win64Positions Positions;
   for (size_t I = 0; I < Function.Params.size(); ++I) {
     if (!Function.Params[I].Type)
       return std::nullopt;
     const TypeExpr *Type = Resolved(*Function.Params[I].Type);
     if (!Type)
       return std::nullopt;
+    const std::optional<uint64_t> Bytes =
+        win64Bytes(Library, *Function.Params[I].Type);
+    if (!Bytes || (*Bytes != 1 && *Bytes != 2 && *Bytes != 4 && *Bytes != 8))
+      return std::nullopt;
+    Positions.Widths.push_back(*Bytes);
     if (Type->Kind != TypeExprKind::Builtin)
       continue;
     if (Type->TheBuiltin == Builtin::Half)
       return std::nullopt;
     if (builtinInfo(Type->TheBuiltin).Class == BuiltinClass::Float && I < 4)
-      Floating |= 1u << I;
+      Positions.Floating |= 1u << I;
   }
-  return std::pair<unsigned, unsigned>(
-      static_cast<unsigned>(Function.Params.size()), Floating);
+  return Positions;
 }
 
 } // namespace
@@ -1319,19 +1330,19 @@ TEST(HeaderLibrary, WindowsUserRoutinesListEveryStackPassingDeclaration) {
   // the same positions for every row.
   const TypeLibrary *User = headerLibrary(HeaderLibrary::WindowsUserX64);
   ASSERT_NE(User, nullptr);
-  std::map<std::string, std::pair<unsigned, unsigned>> Declared;
+  std::map<std::string, Win64Positions> Declared;
   for (const auto &Entry : User->prototypes())
-    if (const auto Positions = win64Positions(*User, *Entry.second);
-        Positions && Positions->first > 4)
-      Declared.emplace(Entry.first().str(), *Positions);
+    if (auto Positions = win64Positions(*User, *Entry.second);
+        Positions && Positions->Widths.size() > 4)
+      Declared.emplace(Entry.first().str(), std::move(*Positions));
   struct Row {
     llvm::StringRef Name;
-    unsigned Positions;
     unsigned Floating;
+    std::vector<uint64_t> Widths;
   };
   const Row Rows[] = {
-#define ND_WINDOWS_USER_ROUTINE(Name, Positions, Floating)                     \
-  {Name, Positions, Floating},
+#define ND_WINDOWS_USER_ROUTINE(Name, Floating, ...)                           \
+  {Name, Floating, {__VA_ARGS__}},
 #include "neverd/libc/WindowsUserRoutines.inc"
 #undef ND_WINDOWS_USER_ROUTINE
   };
@@ -1344,19 +1355,24 @@ TEST(HeaderLibrary, WindowsUserRoutinesListEveryStackPassingDeclaration) {
     Listed.insert(R.Name);
     const auto Found = Declared.find(R.Name.str());
     ASSERT_NE(Found, Declared.end());
-    EXPECT_EQ(R.Positions, Found->second.first);
-    EXPECT_EQ(R.Floating, Found->second.second);
+    EXPECT_EQ(R.Floating, Found->second.Floating);
+    EXPECT_EQ(R.Widths, Found->second.Widths);
     const auto *Routine = neverd::libc::windowsUserRoutine(R.Name);
     ASSERT_NE(Routine, nullptr);
-    EXPECT_EQ(Routine->Positions, R.Positions);
     EXPECT_EQ(Routine->Floating, R.Floating);
+    ASSERT_EQ(Routine->Positions, R.Widths.size());
+    for (size_t K = 0; K < R.Widths.size(); ++K)
+      EXPECT_EQ(Routine->Widths[K], R.Widths[K]) << "parameter " << K;
   }
   std::string Missing;
   for (const auto &[Name, Positions] : Declared)
-    if (!Listed.contains(Name))
-      Missing += "ND_WINDOWS_USER_ROUTINE(\"" + Name + "\", " +
-                 std::to_string(Positions.first) + ", 0x" +
-                 llvm::utohexstr(Positions.second) + ")\n";
+    if (!Listed.contains(Name)) {
+      Missing += "ND_WINDOWS_USER_ROUTINE(\"" + Name + "\", 0x" +
+                 llvm::utohexstr(Positions.Floating);
+      for (uint64_t Bytes : Positions.Widths)
+        Missing += ", " + std::to_string(Bytes);
+      Missing += ")\n";
+    }
   EXPECT_TRUE(Missing.empty()) << "declarations without a row:\n" << Missing;
   EXPECT_EQ(neverd::libc::windowsUserRoutine("CreateFile"), nullptr);
 }

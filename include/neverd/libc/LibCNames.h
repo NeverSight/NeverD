@@ -232,13 +232,15 @@ struct WindowsKernelPrototype {
 const WindowsKernelPrototype *windowsKernelPrototype(std::string_view Name);
 
 /// A 64-bit Windows user-mode routine that passes arguments on the stack
-/// (WindowsUserRoutines.inc): how many argument positions it takes, one for
-/// each parameter, and which of the first four take a floating value, in an
-/// XMM register rather than an integer one (bit 0 the first).
+/// (WindowsUserRoutines.inc): which of its first four argument positions
+/// take a floating value, in an XMM register rather than an integer one
+/// (bit 0 the first), and the bytes the Win64 ABI passes for each parameter,
+/// one position each, in order.
 struct WindowsUserRoutine {
   std::string_view Name;
-  uint8_t Positions = 0;
   uint8_t Floating = 0;
+  uint8_t Positions = 0;
+  std::array<uint8_t, 24> Widths{};
 };
 
 /// The x64 user-mode routine \p Name of more than four argument positions,

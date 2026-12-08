@@ -517,9 +517,19 @@ const WindowsKernelPrototype *windowsKernelPrototype(std::string_view Name) {
 }
 
 namespace {
+template <typename... Widths>
+constexpr WindowsUserRoutine
+makeWindowsUserRoutine(std::string_view Name, unsigned Floating, Widths... W) {
+  static_assert(sizeof...(W) <= 24, "too many routine parameters");
+  WindowsUserRoutine R{Name,
+                       static_cast<uint8_t>(Floating),
+                       static_cast<uint8_t>(sizeof...(W)),
+                       {static_cast<uint8_t>(W)...}};
+  return R;
+}
 constexpr WindowsUserRoutine WindowsUserRoutines[] = {
-#define ND_WINDOWS_USER_ROUTINE(Name, Positions, Floating)                     \
-  {Name, Positions, Floating},
+#define ND_WINDOWS_USER_ROUTINE(Name, Floating, ...)                           \
+  makeWindowsUserRoutine(Name, Floating, __VA_ARGS__),
 #include "neverd/libc/WindowsUserRoutines.inc"
 #undef ND_WINDOWS_USER_ROUTINE
 };

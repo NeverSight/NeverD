@@ -5887,10 +5887,10 @@ additional registry/file/memory declarations in Microsoft WDK 10.0.26100.0.
 The separate `WindowsNativeRoutines.inc` retains its phnt declaration provenance.
 `WindowsUserRoutines.inc` lists the x64 user-mode routines of the bundled
 `windows-user-x64` library that take more than the four argument positions
-Win64 passes in registers: how many positions each takes and which of the first
-four are floating. It leaves out variadic routines and those whose result goes
-to memory through a hidden first argument, and the fast route reads it without
-parsing the header library. The
+Win64 passes in registers: which of the first four positions are floating and
+the bytes each parameter passes, one position each. It leaves out variadic
+routines and those whose result goes to memory through a hidden first
+argument, and the fast route reads it without parsing the header library. The
 conflicting DDK/phnt widths of `ZwFlushInstructionCache` do not authorize a
 fixed contract. Exact
 register widths and the complete stack prefix propagate through ordinary
