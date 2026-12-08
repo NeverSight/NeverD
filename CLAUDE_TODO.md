@@ -819,15 +819,20 @@ typed call argument printed.
   32, darwin stripped 772 to 28); a serial retry's left-out body names its
   labels as address plus offset (b570a2a2b6; Go c-shared 1081 to 194,
   liblua 31 to 7); Go symtab images take pclntab extents for stated symbols
-  (c54c87f56c; darwin symtab 771 to 28). Left: the two stripped mingw C++
-  probes (`cxx_eh_probe-gcc-x86_64-w64-mingw32` o0/o2) lose about 300
-  functions each to `.data`'s `p = __DTOR_LIST__ + 1` aimed at GNU ld's
-  -1-headed list at the end of `.text`; with a symbol table
-  `recordSymbolTableDataInCode` makes it data, stripped it stays a code
-  pointer (`MinGWDataAmongCodeIsData` asserts the declined case). A
-  structural rule (an all-ones word before the target, which starts no x86
-  instruction, then relocated words and a zero) would cover it. The clang
-  armv7 o0 stripped probe loses 18 to a slot whose owner has no extent.
+  (c54c87f56c; darwin symtab 771 to 28); the stripped mingw C++ probes'
+  GNU ld constructor lists are recognized by structure (9608dc4e80; 303
+  and 316 to 7). Left: the clang armv7 o0 stripped probe loses 18 to a slot
+  whose owner has no extent.
+- **ARM: functions GNU ld's merged `.ARM.exidx` entries join.** The linker
+  merges equal adjacent `.ARM.exidx` entries, so in the stripped GCC armv7
+  o2 C++ probe the empty destructors after `sub_11D8` (`bx lr` at 0x11E4,
+  0x11E8, 0x11EC, 0x11F0) read as its interior. Their Thumb pointers,
+  made by `add rN, pc` and passed to `__aeabi_atexit`, name labels of
+  `sub_11D8`, so five callers stay refused ("has no lifted code identity";
+  e9e0521ea7 keeps that refusal at the copy, since a call that drops the
+  mode bit would pass a block address of another function). Function
+  discovery should start a function at each such address-taken Thumb
+  entry inside a merged range.
 - **LLVM route: serial emission for slots aimed outside lifted bodies.**
   `requiresSerialLLVMEmission` keeps a unit serial for any code-pointer slot
   aimed at a non-entry address, also one no lifted body covers (Go's
