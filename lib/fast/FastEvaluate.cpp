@@ -821,17 +821,22 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   // has given its frame back: the words lie above the address the
   // function's own caller is returned to, as they did for it.
   const unsigned Past = (Leaves ? Word : 0) + Registers.StackArgumentsFrom;
-  const Value Top =
-      Past ? Values.operation(NdOp::INT_ADD, Word, cell(Registers.StackPointer),
-                              Values.constant(Past, Word))
-           : cell(Registers.StackPointer);
-  // What the call shows: the words from the stack pointer up that the
-  // block stored since its last call, as far as they go without a gap. A
-  // register a call must give back, stored as the function found it, is a
-  // saved register and no argument: as the block found it where no path
-  // from the function's start to the block may have written it.
+  const auto First = [&] {
+    return Past ? Values.operation(NdOp::INT_ADD, Word,
+                                   cell(Registers.StackPointer),
+                                   Values.constant(Past, Word))
+                : cell(Registers.StackPointer);
+  };
+  // Where arguments are pushed, what the call shows: the words from the
+  // stack pointer up that the block stored since its last call, as far as
+  // they go without a gap. A register a call must give back, stored as the
+  // function found it, is a saved register and no argument: as the block
+  // found it where no path from the function's start to the block may have
+  // written it.
+  const bool Pushed = Registers.ArgumentsOnStack;
+  Value Top = Pushed ? First() : NoValue;
   unsigned Shown = 0;
-  if (!Leaves && Values.isStack(Top))
+  if (Pushed && !Leaves && Values.isStack(Top))
     for (int64_t At = Values.stackOffset(Top);
          Shown < fast::limits::kMaxStackArguments;) {
       const auto Stored = llvm::find_if(Frame, [&](const FrameSlot &Slot) {
@@ -856,7 +861,6 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   // room the function's frame keeps for them, they are as likely its
   // lowest locals: only a callee known to take words is passed any, and
   // only those it takes.
-  const bool Pushed = Registers.ArgumentsOnStack;
   unsigned Count = Pushed ? Shown : 0;
   unsigned Taken = 0;
   // Whose shape says how wide each word's argument is.
@@ -883,6 +887,8 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
     }
   }
   Count = std::min(Count, fast::limits::kMaxStackArguments);
+  if (Count && Top == NoValue)
+    Top = First();
   for (unsigned K = 0; K < Count; ++K)
     Body->Operands.push_back(
         loadAt(Values.operation(NdOp::INT_ADD, Word, Top,
