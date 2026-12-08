@@ -203,6 +203,11 @@ public:
   void setMaskedBodiesOwnedElsewhere(bool Owned) {
     MaskedBodiesOwnedElsewhere = Owned;
   }
+  /// Whether every body the mask leaves out is left out of the whole unit,
+  /// written by no module, as the bodies a serial unit's retry refused are.
+  /// The program only declares such a function, so a label inside it is the
+  /// function's address plus the offset (resolveDeclaredFunctionInterior).
+  void setMaskedBodiesLeftOut(bool LeftOut) { MaskedBodiesLeftOut = LeftOut; }
 
   /// What every shard of one unit would find alike in all of its bodies:
   /// that each passes the checks emit() makes of a body another module
@@ -2636,6 +2641,9 @@ private:
   std::optional<size_t> ActiveCxxContinuationPlan;
   std::vector<RefusedBody> RefusedBodies;
   bool MaskedBodiesOwnedElsewhere = false;
+  bool MaskedBodiesLeftOut = false;
+  /// Entries of the bodies this emission leaves out of the unit.
+  std::set<va_t> LeftOutEntries;
   std::shared_ptr<const CheckedUnit> CheckedUnitFacts;
   /// Bodies emit() checked (test observability).
   size_t CheckedBodies = 0;

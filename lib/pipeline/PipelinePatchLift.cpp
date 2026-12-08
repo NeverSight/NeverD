@@ -483,6 +483,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
           !Img.IsRelocatable && !Img.isArm64e());
       // The mask holds only bodies the unit notes left out.
       MedEmitter.setMaskedBodiesOwnedElsewhere(!Mask.empty());
+      MedEmitter.setMaskedBodiesLeftOut(!Mask.empty());
       MedEmitter.setPreserveUnknownSourceValues(Opts.SourceProjection &&
                                                 !Opts.PatchMode);
       MedEmitter.setAnalysisRecoveryForSource(Opts.SourceProjection &&

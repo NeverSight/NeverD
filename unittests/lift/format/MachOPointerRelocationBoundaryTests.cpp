@@ -14922,6 +14922,84 @@ TEST(LLVMDataPointerInvariantBoundary,
       }
 }
 
+// A serial unit's retry leaves out the bodies it refused. The program then
+// only declares such a function, so a label inside it that its table names
+// is the function's address plus the offset, and the mirror holding the
+// table, which a body beside it needs, emits. A body another module writes
+// still needs its own labels.
+TEST(LLVMDataPointerInvariantBoundary, ALeftOutBodysTableNeedsNoLabels) {
+  AuthenticatedTargetLoadFixture Fixture;
+  // No load of the table is certified as the dispatch's own, so a module
+  // that wrote the body would keep the slots for it.
+  Fixture.Func.JumpTables.front().AuthenticatedTableLoads.clear();
+  Fixture.Image.addSymbol(Fixture.Func.Name, Fixture.Func.Entry,
+                          0x320 - Fixture.Func.Entry, /*IsFunc=*/true);
+  constexpr va_t BesideVA = 0x2010;
+  constexpr va_t ReaderVA = 0x340;
+  const uint64_t Stored = Fixture.Func.Entry;
+  std::memcpy(Fixture.Image.Segments[1].Data.data() + (BesideVA - 0x2000),
+              &Stored, sizeof(Stored));
+  Fixture.Image.CodePtrRelocSlots.insert(BesideVA);
+
+  MedFunc Reader;
+  Reader.Name = "reads_beside_the_table";
+  Reader.Entry = ReaderVA;
+  Reader.ReturnType = NdType::makeVoid();
+  MedBlock Block;
+  Block.Id = 0;
+  Block.StartAddr = ReaderVA;
+  Block.EndAddr = ReaderVA + 0x10;
+  MedOp Load;
+  Load.Opcode = NdOp::LOAD;
+  Load.Addr = ReaderVA;
+  Load.Output.Kind = MedVar::Temp;
+  Load.Output.Id = 1;
+  Load.Output.SSAVer = 1;
+  Load.Output.Size = 8;
+  Load.addInput(
+      MedVar::makeConst(BesideVA, 8, ConstantAddressProvenance::DataAddress));
+  Block.Ops.push_back(Load);
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = ReaderVA + 4;
+  Block.Ops.push_back(Return);
+  Reader.Blocks.push_back(std::move(Block));
+
+  const std::vector<MedFunc> Unit = {Fixture.Func, Reader};
+  const std::vector<char> Mask = {0, 1};
+  for (bool LeftOut : {false, true}) {
+    SCOPED_TRACE(LeftOut);
+    MedLLVMEmitter Emitter;
+    Emitter.setMaskedBodiesOwnedElsewhere(true);
+    Emitter.setMaskedBodiesLeftOut(LeftOut);
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module = Emitter.emit(Unit, Context, "left-out-table", Arch::X64, {},
+                               &Fixture.Image, BinaryFormat::ELF,
+                               /*MergeableGlobals=*/false, &Mask);
+    const std::string Diagnostic = testing::internal::GetCapturedStderr();
+    if (!LeftOut) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("targets unresolved address 0x300"),
+                std::string::npos)
+          << Diagnostic;
+      continue;
+    }
+    ASSERT_NE(Module, nullptr) << Diagnostic;
+    expectValidModule(*Module);
+    const llvm::Function *Body = Module->getFunction(Reader.Name);
+    ASSERT_NE(Body, nullptr);
+    EXPECT_FALSE(Body->isDeclaration());
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    Module->print(Out, nullptr);
+    EXPECT_NE(Text.find("getelementptr (i8, ptr @" + Fixture.Func.Name +
+                        ", i64 640)"),
+              std::string::npos)
+        << Text;
+  }
+}
+
 TEST(LLVMDataPointerInvariantBoundary,
      WalksAPhiComponentOnceForEveryPathThatMeetsIt) {
   // Six two-way selections over the nested component's header give 64 paths

@@ -572,9 +572,10 @@ llvm::Constant *MedLLVMEmitter::resolveDeclaredFunctionInterior(va_t Address) {
   // computed-goto targets names -- is that function's address plus the
   // offset: only the function jumps there, and lifted, it gives its blocks
   // their own identities.  A function lifted here whose block did not
-  // resolve stays unresolved.
+  // resolve stays unresolved; one the unit leaves out is only declared.
   const va_t Owner = imageFunctionEntryContaining(*Img, Address);
-  if (Owner == InvalidVA || resolveLiftedFunctionEntry(Owner))
+  if (Owner == InvalidVA ||
+      (resolveLiftedFunctionEntry(Owner) && !LeftOutEntries.count(Owner)))
     return nullptr;
   const Symbol *Named = imageFunctionSymbolsAt(Owner).first;
   llvm::Function *Function = materializeImageFunctionDeclaration(

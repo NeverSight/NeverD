@@ -1212,6 +1212,11 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   bool WritesMISA = false, PreserveDSPControl = false;
   std::tie(WritesMISA, PreserveDSPControl) =
       checkBodies(Funcs, TheArch, Img_, BodyMask, Unit);
+  LeftOutEntries.clear();
+  if (MaskedBodiesLeftOut && BodyMask)
+    for (size_t Index = 0; Index != Funcs.size(); ++Index)
+      if (!(*BodyMask)[Index])
+        LeftOutEntries.insert(Funcs[Index].Entry);
 
   Ctx = &LCtx;
   auto Mod_ = std::make_unique<llvm::Module>(ModName, LCtx);
