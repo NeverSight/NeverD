@@ -569,6 +569,23 @@ bool MedLLVMEmitter::hasObjectDataProvenance(uint64_t VA) const {
   return Img && Img->hasObjectDataProvenance(VA);
 }
 
+bool MedLLVMEmitter::constantNamesNoImageObject(const MedVar &Value) const {
+  if (!Img || Img->LoadsAtLinkAddress ||
+      !(Img->isELF() || Img->isCOFF() || Img->isMachO()))
+    return false;
+  // A copy names what it copies; anything else, as a load, is not decided.
+  MedVar Current = Value;
+  std::set<AddressProvenanceVarKey> Seen;
+  while (!Current.isConst()) {
+    const MedOp *Def = CurMedFunc ? lookupDef(Current) : nullptr;
+    if (!Def || Def->Opcode != NdOp::COPY || Def->NumInputs < 1 ||
+        !Seen.insert(addressProvenanceVarKey(Current)).second)
+      return false;
+    Current = Def->Inputs[0];
+  }
+  return !isAddressProvenance(Current.Provenance);
+}
+
 bool MedLLVMEmitter::isMaterializableReadOnlyDataAddress(uint64_t VA) const {
   if (!Img)
     return false;

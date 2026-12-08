@@ -723,6 +723,299 @@ TEST(MedLLVMDirectData, NullablePreviousPointerKeepsNullInLowMappedImage) {
       }
 }
 
+TEST(MedLLVMDirectData, AnUnrelocatedOffsetNamesNoTableInARelocatedImage) {
+  // A PIE linked at zero maps its headers' read-only segment over small
+  // numbers, so `[r8 + 0x532]`, with r8 a loaded pointer, reads like a table
+  // indexed by a pointer. The loader moves every address the code of such an
+  // image names without a relocation; a displacement with no address
+  // provenance names none, scalar or of unknown role, so the read goes
+  // through r8 alone.
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+      for (ConstantAddressProvenance Role :
+           {ConstantAddressProvenance::Scalar,
+            ConstantAddressProvenance::Unknown})
+        for (bool Fixed : {false, true}) {
+          SCOPED_TRACE(static_cast<int>(A));
+          SCOPED_TRACE(static_cast<int>(Format));
+          SCOPED_TRACE(static_cast<int>(Role));
+          SCOPED_TRACE(Fixed ? "runs where linked" : "relocated");
+          BinaryImage Image = image(A, Format);
+          Image.LoadsAtLinkAddress = Fixed;
+          Segment Headers;
+          Headers.VA = 0;
+          Headers.Size = Headers.FileSz = 0x1000;
+          Headers.Data.assign(Headers.Size, 0x5a);
+          Headers.Flags = SegmentFlags::Readable;
+          Image.Segments.insert(Image.Segments.begin(), Headers);
+
+          MedFunc F = function(Image);
+          F.CC = A == Arch::AArch64 ? CallingConv::ARM_AAPCS
+                                    : CallingConv::SysV_AMD64;
+          F.ReturnType = NdType::makeInt(8, false);
+          auto Value = [&](int Id, unsigned Size = 8) {
+            MedVar V;
+            V.Kind = MedVar::Temp;
+            V.TheArch = A;
+            V.Id = Id;
+            V.SSAVer = 1;
+            V.Size = Size;
+            return V;
+          };
+          auto Add = [&](NdOp Opcode, MedVar Output,
+                         std::initializer_list<MedVar> Inputs) {
+            MedOp Op;
+            Op.Opcode = Opcode;
+            Op.Output = Output;
+            Op.Addr = CodeVA + F.Blocks.front().Ops.size();
+            for (const MedVar &Input : Inputs)
+              Op.addInput(Input);
+            F.Blocks.front().Ops.push_back(Op);
+          };
+          MedVar Object = Value(0);
+          Object.Kind = MedVar::Param;
+          Object.RegOff = getTargetRegInfo(A).integerParamRegs(Format)[0];
+          F.Params.push_back(Object);
+          Add(NdOp::LOAD, Value(1), {Object});
+          Add(NdOp::INT_ADD, Value(2),
+              {Value(1), MedVar::makeConst(0x532, 8, Role)});
+          Add(NdOp::LOAD, Value(3, 2), {Value(2)});
+          Add(NdOp::INT_ZEXT, Value(4), {Value(3, 2)});
+          MedVar Result = Value(5);
+          Result.Kind = MedVar::Reg;
+          Result.RegOff = getTargetRegInfo(A).IntReturnReg;
+          Add(NdOp::COPY, Result, {Value(4)});
+          Add(NdOp::RETURN, {}, {Result});
+
+          llvm::LLVMContext Context;
+          testing::internal::CaptureStderr();
+          auto Module = emit(Image, {F}, Context);
+          const std::string Diagnostic = testing::internal::GetCapturedStderr();
+          if (Fixed)
+            continue;
+          ASSERT_NE(Module, nullptr) << Diagnostic;
+          unsigned FieldReads = 0;
+          for (auto &BB : *Module->getFunction("probe"))
+            for (auto &I : BB)
+              if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(&I);
+                  Load && Load->getType()->isIntegerTy(16)) {
+                const llvm::Value *Object =
+                    llvm::getUnderlyingObject(Load->getPointerOperand());
+                if (llvm::isa<llvm::AllocaInst>(Object))
+                  continue;
+                ++FieldReads;
+                EXPECT_FALSE(llvm::isa<llvm::GlobalVariable>(Object));
+              }
+          EXPECT_EQ(FieldReads, 1u);
+          // Nor does the offset become an address the body names.
+          for (auto &BB : *Module->getFunction("probe"))
+            for (auto &I : BB)
+              for (const llvm::Value *Operand : I.operands()) {
+                llvm::SmallVector<const llvm::Value *, 8> Work{Operand};
+                while (!Work.empty()) {
+                  const llvm::Value *Current = Work.pop_back_val();
+                  EXPECT_FALSE(llvm::isa<llvm::GlobalVariable>(Current))
+                      << I.getOpcodeName();
+                  if (const auto *Expr =
+                          llvm::dyn_cast<llvm::ConstantExpr>(Current))
+                    for (const llvm::Value *Nested : Expr->operands())
+                      Work.push_back(Nested);
+                }
+              }
+        }
+}
+
+TEST(MedLLVMDirectData, ANumberAmongARelocatedImagesHeadersStaysANumber) {
+  // bash, a PIE linked at zero, returns 99999 and clamps to 0x8000 with
+  // numbers that its first read-only segment covers. No relocation moves
+  // them with the image, so they stay numbers.
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(static_cast<int>(Format));
+      constexpr va_t Number = 0x1869f;
+      constexpr va_t Entry = 0x40000;
+      BinaryImage Image;
+      Image.Arch = A;
+      Image.Format = Format;
+      Image.Bits = Bitness::Bits64;
+      Segment Headers;
+      Headers.VA = 0;
+      Headers.Size = Headers.FileSz = 0x20000;
+      Headers.Data.assign(Headers.Size, 0x5a);
+      Headers.Flags = SegmentFlags::Readable;
+      Image.Segments.push_back(Headers);
+      Segment Code;
+      Code.VA = Entry;
+      Code.Size = Code.FileSz = 0x1000;
+      Code.Data.resize(Code.Size);
+      Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+      Image.Segments.push_back(Code);
+
+      MedFunc F;
+      F.Entry = Entry;
+      F.Name = "probe";
+      F.CC =
+          A == Arch::AArch64 ? CallingConv::ARM_AAPCS : CallingConv::SysV_AMD64;
+      F.ReturnType = NdType::makeInt(8, false);
+      F.Blocks.resize(1);
+      F.Blocks.front().Id = 0;
+      F.Blocks.front().StartAddr = Entry;
+      F.Blocks.front().EndAddr = Entry + 8;
+      MedVar Result;
+      Result.Kind = MedVar::Reg;
+      Result.TheArch = A;
+      Result.Id = 1;
+      Result.SSAVer = 1;
+      Result.Size = 8;
+      Result.RegOff = getTargetRegInfo(A).IntReturnReg;
+      MedOp Copy;
+      Copy.Opcode = NdOp::COPY;
+      Copy.Addr = Entry;
+      Copy.Output = Result;
+      Copy.addInput(
+          MedVar::makeConst(Number, 8, ConstantAddressProvenance::Unknown));
+      F.Blocks.front().Ops.push_back(Copy);
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = Entry + 4;
+      Return.addInput(Result);
+      F.Blocks.front().Ops.push_back(Return);
+
+      llvm::LLVMContext Context;
+      auto Module = emit(Image, {F}, Context);
+      ASSERT_NE(Module, nullptr);
+      const llvm::Function *Emitted = Module->getFunction("probe");
+      ASSERT_NE(Emitted, nullptr);
+      bool NamesGlobal = false;
+      for (const auto &BB : *Emitted)
+        for (const auto &I : BB)
+          for (const llvm::Value *Operand : I.operands()) {
+            llvm::SmallVector<const llvm::Value *, 8> Work{Operand};
+            while (!Work.empty()) {
+              const llvm::Value *Current = Work.pop_back_val();
+              NamesGlobal |= llvm::isa<llvm::GlobalVariable>(Current);
+              if (const auto *Expr =
+                      llvm::dyn_cast<llvm::ConstantExpr>(Current))
+                for (const llvm::Value *Nested : Expr->operands())
+                  Work.push_back(Nested);
+            }
+          }
+      EXPECT_FALSE(NamesGlobal);
+    }
+}
+
+TEST(MedLLVMDirectData, AWalkFromANumberIsNoWalkOverTheHeaders) {
+  // bash's zmapfd grows a buffer's size from 0x1000 by 0x2000; the number
+  // lies in a read-only segment of the PIE's headers, so the induction
+  // resolver read the size as a pointer walking them. A walk that starts at
+  // a number with no relocation is none over the image's data.
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(static_cast<int>(Format));
+      constexpr va_t Entry = 0x40000;
+      BinaryImage Image;
+      Image.Arch = A;
+      Image.Format = Format;
+      Image.Bits = Bitness::Bits64;
+      Segment Headers;
+      Headers.VA = 0;
+      Headers.Size = Headers.FileSz = 0x20000;
+      Headers.Data.assign(Headers.Size, 0x5a);
+      Headers.Flags = SegmentFlags::Readable;
+      Image.Segments.push_back(Headers);
+      Segment Code;
+      Code.VA = Entry;
+      Code.Size = Code.FileSz = 0x1000;
+      Code.Data.resize(Code.Size);
+      Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+      Image.Segments.push_back(Code);
+
+      MedFunc F;
+      F.Entry = Entry;
+      F.Name = "probe";
+      F.CC =
+          A == Arch::AArch64 ? CallingConv::ARM_AAPCS : CallingConv::SysV_AMD64;
+      F.ReturnType = NdType::makeInt(8, false);
+      F.Blocks.resize(4);
+      for (int I = 0; I != 4; ++I) {
+        F.Blocks[I].Id = I;
+        F.Blocks[I].StartAddr = Entry + I * 0x20;
+        F.Blocks[I].EndAddr = Entry + (I + 1) * 0x20;
+      }
+      F.Blocks[0].Succs = {1};
+      F.Blocks[1].Preds = {0, 2};
+      F.Blocks[1].Succs = {3, 2};
+      F.Blocks[2].Preds = {1};
+      F.Blocks[2].Succs = {1};
+      F.Blocks[3].Preds = {1};
+      auto Value = [&](int Id, unsigned Size = 8) {
+        MedVar V;
+        V.Kind = MedVar::Temp;
+        V.TheArch = A;
+        V.Id = Id;
+        V.SSAVer = 1;
+        V.Size = Size;
+        return V;
+      };
+      auto Add = [&](unsigned Block, NdOp Opcode, MedVar Output,
+                     std::initializer_list<MedVar> Inputs) {
+        MedOp Op;
+        Op.Opcode = Opcode;
+        Op.Output = Output;
+        Op.Addr = F.Blocks[Block].StartAddr + F.Blocks[Block].Ops.size();
+        for (const MedVar &Input : Inputs)
+          Op.addInput(Input);
+        F.Blocks[Block].Ops.push_back(Op);
+      };
+      auto Scalar = [](uint64_t Bits, unsigned Size = 8) {
+        return MedVar::makeConst(Bits, Size, ConstantAddressProvenance::Scalar);
+      };
+      Add(0, NdOp::BRANCH, {}, {Scalar(F.Blocks[1].StartAddr)});
+      F.Blocks[1].Phis.push_back(
+          {Value(1),
+           {{0,
+             MedVar::makeConst(0x1000, 8, ConstantAddressProvenance::Unknown)},
+            {2, Value(2)}}});
+      Add(1, NdOp::LOAD, Value(3, 1), {Value(1)});
+      Add(1, NdOp::INT_NOTEQUAL, Value(4, 1), {Value(3, 1), Scalar(0, 1)});
+      Add(1, NdOp::COND_BR, {}, {Scalar(F.Blocks[2].StartAddr), Value(4, 1)});
+      Add(2, NdOp::INT_ADD, Value(2), {Value(1), Scalar(0x2000)});
+      Add(2, NdOp::BRANCH, {}, {Scalar(F.Blocks[1].StartAddr)});
+      Add(3, NdOp::INT_ZEXT, Value(5), {Value(3, 1)});
+      MedVar Result = Value(6);
+      Result.Kind = MedVar::Reg;
+      Result.RegOff = getTargetRegInfo(A).IntReturnReg;
+      Add(3, NdOp::COPY, Result, {Value(5)});
+      Add(3, NdOp::RETURN, {}, {Result});
+
+      llvm::LLVMContext Context;
+      testing::internal::CaptureStderr();
+      auto Module = emit(Image, {F}, Context);
+      const std::string Diagnostic = testing::internal::GetCapturedStderr();
+      ASSERT_NE(Module, nullptr) << Diagnostic;
+      bool NamesGlobal = false;
+      for (const auto &BB : *Module->getFunction("probe"))
+        for (const auto &I : BB)
+          for (const llvm::Value *Operand : I.operands()) {
+            llvm::SmallVector<const llvm::Value *, 8> Work{Operand};
+            while (!Work.empty()) {
+              const llvm::Value *Current = Work.pop_back_val();
+              NamesGlobal |= llvm::isa<llvm::GlobalVariable>(Current);
+              if (const auto *Expr =
+                      llvm::dyn_cast<llvm::ConstantExpr>(Current))
+                for (const llvm::Value *Nested : Expr->operands())
+                  Work.push_back(Nested);
+            }
+          }
+      EXPECT_FALSE(NamesGlobal);
+    }
+}
+
 TEST(MedLLVMDirectData, MutableMirrorPointerSurvivesRepeatedCalls) {
 #if !defined(__aarch64__) && !defined(__arm64__)
   GTEST_SKIP() << "The independent assembly oracle requires an AArch64 host";

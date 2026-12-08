@@ -1526,6 +1526,9 @@ BinaryImage makeChainedImage() {
   Image.Arch = Arch::AArch64;
   Image.Format = BinaryFormat::MachO;
   Image.Bits = Bitness::Bits64;
+  // Its unclassified constants name addresses, as an image's that runs
+  // where it is linked do (MedLLVMEmitter::constantNamesNoImageObject).
+  Image.LoadsAtLinkAddress = true;
   Image.DynInfo.NeededLibs.push_back("/usr/lib/libSystem.B.dylib");
 
   Segment Text;
@@ -1858,6 +1861,9 @@ makeSpilledConstTableImage(Arch TargetArch,
   Image.Format = Format;
   Image.Bits = Bitness::Bits64;
   Image.Base = TextVA;
+  // Its unclassified constants name addresses, as an image's that runs
+  // where it is linked do (MedLLVMEmitter::constantNamesNoImageObject).
+  Image.LoadsAtLinkAddress = true;
   const bool IsMachO = Format == BinaryFormat::MachO;
   const bool TableInText = IsMachO && !PointerTable;
   const uint64_t FirstTarget = SpilledConstTableVA + 0x10;
@@ -28382,6 +28388,9 @@ BinaryImage makeScalarDisplacementImage(Arch Architecture,
                    ? Bitness::Bits32
                    : Bitness::Bits64;
   Image.Base = 0x4000;
+  // Its unclassified constants name addresses, as an image's that runs
+  // where it is linked do (MedLLVMEmitter::constantNamesNoImageObject).
+  Image.LoadsAtLinkAddress = true;
   auto addRange = [&](const char *Name, uint64_t Address, uint64_t Size,
                       SegmentFlags Flags) {
     Segment Seg;

@@ -6937,7 +6937,10 @@ bool MedLLVMEmitter::collectIndexedGlobalBaseUncached(
   // Image membership describes the bytes, not this operand's role. Reuse the
   // occurrence model that emission already follows before nominating a
   // numeric constant as a base, including copied and spilled displacements.
+  // A constant that names no object of a relocated image is a number too.
   auto isScalarOccurrence = [&](const MedVar &Occurrence) {
+    if (constantNamesNoImageObject(Occurrence))
+      return true;
     if (Occurrence.isConst())
       return Occurrence.Provenance == ConstantAddressProvenance::Scalar;
     return summarizeConstantProvenance(Occurrence).Model ==

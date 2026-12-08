@@ -1299,6 +1299,10 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
         return rawConstant();
       return failUnresolvableDataConstant();
     }
+    // A relocated image names none of its objects by a constant without
+    // address provenance (constantNamesNoImageObject): its number stays.
+    if (constantNamesNoImageObject(V))
+      return rawConstant();
     if (getVarSymbolizesDataConstant(V.ConstVal, V.Size)) {
       // A constant that falls in an EXECUTABLE segment is a genuine pointer
       // only when it actually reaches a memory-access address — a

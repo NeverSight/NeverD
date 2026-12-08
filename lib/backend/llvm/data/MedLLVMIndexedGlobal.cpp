@@ -668,6 +668,13 @@ MedLLVMEmitter::tryResolveInductionGlobalPtr(const MedVar &AddrVar,
           phiIncomingIsRecurrent(*Phi, Pred, Arg))
         continue;
       SawInitialization = true;
+      // A number a relocated image's code names starts no walk over its data,
+      // though it lands in the bytes of its headers
+      // (constantNamesNoImageObject).
+      if (constantNamesNoImageObject(Arg)) {
+        SawInvalidInitialization = true;
+        continue;
+      }
       auto Recovered = recoverBase(Arg, /*DirectConstantBypassesGetVar=*/true);
       if (!Recovered) {
         SawInvalidInitialization = true;

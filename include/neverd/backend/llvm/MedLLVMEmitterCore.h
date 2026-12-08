@@ -989,6 +989,15 @@ private:
   /// from masquerading as data addresses while preserving segment-only images.
   bool hasObjectDataProvenance(uint64_t VA) const;
 
+  /// Whether \p Value, a constant or a copy of one, names no object of the
+  /// image. A loader that relocates an ELF, PE or Mach-O
+  /// image moves every address its code names without a relocation, so there
+  /// a constant with no address provenance (a relocation or a PC-relative
+  /// form gives one) is a number, though a PIE linked at zero maps its
+  /// headers' read-only segment over small ones such as a field's offset or
+  /// an allocation's size.
+  bool constantNamesNoImageObject(const MedVar &Value) const;
+
   /// True when \p VA names a file-backed data byte with immutable runtime
   /// semantics and a concrete global-data materialization route.  This unifies
   /// ordinary rodata (including data sections inside an executable Mach-O

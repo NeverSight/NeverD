@@ -521,11 +521,22 @@ int pointer_table_lane(int input) {
   auto Valid = runPipelineWithEvidenceBudget(Image, 256);
   ASSERT_TRUE(Valid.Result.Success) << Valid.Result.Error;
 
+  // Without its relocation a slot holds only the word the file stores, as
+  // any unrelocated data word does. The lift keeps that word, and only the
+  // two relocated slots still name their arrays.
+  auto PointerFields = [](const std::string &IR) {
+    size_t Count = 0;
+    for (size_t At = IR.find("ptrtoint (ptr"); At != std::string::npos;
+         At = IR.find("ptrtoint (ptr", At + 1))
+      ++Count;
+    return Count;
+  };
   const uint64_t MissingSlot = *Image.DataPtrRelocSlots.begin();
   Image.DataPtrRelocSlots.erase(MissingSlot);
   auto Incomplete = runPipelineWithEvidenceBudget(Image, 256);
-  EXPECT_FALSE(Incomplete.Result.Success)
-      << "an array without a data-pointer relocation is unproved";
+  ASSERT_TRUE(Incomplete.Result.Success) << Incomplete.Result.Error;
+  EXPECT_EQ(PointerFields(Incomplete.LLVMIR) + 1, PointerFields(Valid.LLVMIR))
+      << Incomplete.LLVMIR;
   Image.DataPtrRelocSlots.insert(MissingSlot);
 
   Image.CodePtrRelocSlots.insert(MissingSlot);

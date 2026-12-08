@@ -540,6 +540,8 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
   auto readOnlyBaseIdentity =
       [&](const MedVar &Occurrence,
           uint64_t VA) -> std::optional<ReadOnlyBaseIdentity> {
+    if (constantNamesNoImageObject(Occurrence))
+      return std::nullopt;
     const uint16_t PointerSize = getTargetRegInfo(TargetArch).PointerSize;
     if (Occurrence.Size != 0 && PointerSize != 0 &&
         Occurrence.Size < PointerSize && Occurrence.Size < 8 &&
@@ -1045,7 +1047,8 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
       // .text range or with a linked ELF's header PT_LOAD.  It remains a scalar
       // unless getVar itself will relocate it; exact object data is still
       // independent address provenance even when kept raw.
-      if (V.Provenance == ConstantAddressProvenance::Scalar)
+      if (V.Provenance == ConstantAddressProvenance::Scalar ||
+          constantNamesNoImageObject(V))
         return BaseProof::NoBase;
       // A role-neutral architectural-PC seed can be the numeric offset side
       // of a table address (`getpc + GOTOFF`).  It is not a second pointer
