@@ -449,85 +449,133 @@ TEST(FastDecompile, AWin64StubOfADeclaredRoutinePassesItsStackWordsOn) {
 }
 
 namespace {
-/// Gives \p Image the unwind record of the function [Begin, End) whose
-/// call at [Call, After) lands at \p Pad, with \p Rules for its frame.
-void landsAt(BinaryImage &Image, va_t Begin, va_t End, va_t Call, va_t After,
-             va_t Pad, std::vector<CFIInstruction> Rules = {}) {
+/// An unwind record of the function [Begin, End) whose calls at the
+/// Guarded ranges land at Pad.
+struct Landing {
+  va_t Begin = 0;
+  va_t End = 0;
+  std::vector<std::pair<va_t, va_t>> Guarded;
+  va_t Pad = 0;
+  /// The rules of its frame, and whether a description of it is at hand.
+  std::vector<CFIInstruction> Rules = {};
+  bool Described = true;
+  ExceptionPersonality Personality = ExceptionPersonality::GxxPersonalityV0;
+};
+
+/// Gives \p Image the unwind record \p L describes.
+void landsAt(BinaryImage &Image, const Landing &L) {
   ExceptionFunction Unwind;
-  Unwind.CodeRange = {Begin, End};
+  Unwind.CodeRange = {L.Begin, L.End};
+  Unwind.Encoding = ExceptionEncoding::DwarfFDE;
+  Unwind.Personality = L.Personality;
   ItaniumEHInfo Table;
   Table.IsCallSiteAddressForm = true;
-  ItaniumCallSite Site;
-  Site.GuardedRange = {Call, After};
-  Site.LandingPadVA = Pad;
-  Table.CallSites.push_back(Site);
+  for (const auto &[Begin, End] : L.Guarded) {
+    ItaniumCallSite Site;
+    Site.GuardedRange = {Begin, End};
+    Site.LandingPadVA = L.Pad;
+    Table.CallSites.push_back(Site);
+  }
   Unwind.Itanium = Table;
-  DwarfFDE Frame;
-  Frame.InitialLocation = Begin;
-  Frame.AddressRange = End - Begin;
-  Frame.Instructions = std::move(Rules);
-  Unwind.Dwarf = Frame;
+  if (L.Described) {
+    DwarfFDE Frame;
+    Frame.InitialLocation = L.Begin;
+    Frame.AddressRange = L.End - L.Begin;
+    Frame.Instructions = L.Rules;
+    Unwind.Dwarf = Frame;
+  }
   Image.ExceptionMetadata.Functions.push_back(Unwind);
   Image.ExceptionMetadata.rebuildIndex();
 }
+
+constexpr uint8_t LandingCode[] = {
+    0x53,                         // 0x401000 f1: push rbx
+    0xbb, 7,    0,    0,    0,    //   mov ebx, 7
+    0xe8, 0x35, 0,    0,    0,    //   call g
+    0x5b,                         //   pop rbx
+    0xc3,                         //   ret
+    0x48, 0x89, 0xdf,             // 0x40100d pad: mov rdi, rbx
+    0x48, 0x89, 0xc6,             //   mov rsi, rax
+    0xe8, 0x38, 0,    0,    0,    //   call h
+    0x0f, 0x0b,                   //   ud2
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+    0xcc,                         // to 0x401020
+    0x53,                         // 0x401020 f2: push rbx
+    0x48, 0x89, 0xfb,             //   mov rbx, rdi
+    0xe8, 0x17, 0,    0,    0,    //   call g
+    0x5b,                         //   pop rbx
+    0xc3,                         //   ret
+    0x48, 0x89, 0xdf,             // 0x40102b pad: mov rdi, rbx
+    0x48, 0x89, 0xc6,             //   mov rsi, rax
+    0xe8, 0x1a, 0,    0,    0,    //   call h
+    0x0f, 0x0b,                   //   ud2
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+    0xcc, 0xcc, 0xcc,             // to 0x401040
+    0xc3,                         // 0x401040 g: ret
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401050
+    0x48, 0x8d, 0x04, 0x37,       // 0x401050 h: lea rax, [rdi+rsi]
+    0x48, 0x01, 0xd0,             //   add rax, rdx
+    0xc3,                         //   ret
+};
 } // namespace
 
 // A landing pad of a table of call sites starts with the exception object
 // and its selector in the integer result registers, and each register a
 // call keeps as it was at the call that threw: a constant every such call
-// held there, and otherwise what the unwinder put back.
+// held there, and otherwise what the unwinder put back. A range of the pad
+// over code no path reaches, as the padding after f1, raises from nowhere.
 TEST(FastDecompile, ALandingPadNamesTheExceptionAndTheRegistersKept) {
-  constexpr uint8_t Code[] = {
-      0x53,                         // 0x401000 f1: push rbx
-      0xbb, 7,    0,    0,    0,    //   mov ebx, 7
-      0xe8, 0x35, 0,    0,    0,    //   call g
-      0x5b,                         //   pop rbx
-      0xc3,                         //   ret
-      0x48, 0x89, 0xdf,             // 0x40100d pad: mov rdi, rbx
-      0x48, 0x89, 0xc6,             //   mov rsi, rax
-      0xe8, 0x38, 0,    0,    0,    //   call h
-      0x0f, 0x0b,                   //   ud2
-      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
-      0xcc,                         // to 0x401020
-      0x53,                         // 0x401020 f2: push rbx
-      0x48, 0x89, 0xfb,             //   mov rbx, rdi
-      0xe8, 0x17, 0,    0,    0,    //   call g
-      0x5b,                         //   pop rbx
-      0xc3,                         //   ret
-      0x48, 0x89, 0xdf,             // 0x40102b pad: mov rdi, rbx
-      0x48, 0x89, 0xc6,             //   mov rsi, rax
-      0xe8, 0x1a, 0,    0,    0,    //   call h
-      0x0f, 0x0b,                   //   ud2
-      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
-      0xcc, 0xcc, 0xcc,             // to 0x401040
-      0xc3,                         // 0x401040 g: ret
-      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
-      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
-      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401050
-      0x48, 0x8d, 0x04, 0x37,       // 0x401050 h: lea rax, [rdi+rsi]
-      0x48, 0x01, 0xd0,             //   add rax, rdx
-      0xc3,                         //   ret
-  };
-  BinaryImage Image = sysvCaller(Code, "puts");
-  landsAt(Image, 0x401000, 0x401020, 0x401006, 0x40100b, 0x40100d);
-  landsAt(Image, 0x401020, 0x401040, 0x401024, 0x401029, 0x40102b);
-  const std::string Out = fasttest::decompile(
-      Image,
-      {{0x401000, "f1"}, {0x401020, "f2"}, {0x401040, "g"}, {0x401050, "h"}});
-  EXPECT_NE(
-      fasttest::functionText(Out, "f1").find("h(7, eh_exception, eh_selector)"),
-      std::string::npos)
-      << Out;
-  EXPECT_NE(fasttest::functionText(Out, "f2").find(
-                "h(__restored_by_unwind(rbx), eh_exception, eh_selector)"),
-            std::string::npos)
-      << Out;
+  for (bool Padding : {false, true}) {
+    SCOPED_TRACE(Padding);
+    BinaryImage Image = sysvCaller(LandingCode, "puts");
+    Landing First{0x401000, 0x401020, {{0x401006, 0x40100b}}, 0x40100d};
+    if (Padding)
+      First.Guarded.push_back({0x40101a, 0x401020});
+    landsAt(Image, First);
+    landsAt(Image, {0x401020, 0x401040, {{0x401024, 0x401029}}, 0x40102b});
+    const std::string Out = fasttest::decompile(
+        Image,
+        {{0x401000, "f1"}, {0x401020, "f2"}, {0x401040, "g"}, {0x401050, "h"}});
+    EXPECT_NE(fasttest::functionText(Out, "f1").find(
+                  "h(7, eh_exception, eh_selector)"),
+              std::string::npos)
+        << Out;
+    EXPECT_NE(fasttest::functionText(Out, "f2").find(
+                  "h(__restored_by_unwind(rbx), eh_exception, eh_selector)"),
+              std::string::npos)
+        << Out;
+  }
+}
+
+// What the calls a pad covers held is what it starts with only where the
+// calls are all that raise into it: not under a personality that lets a
+// fault of any instruction raise, as Ada's does, and not where a range of
+// the pad holds no call, as only such a fault raises from there.
+TEST(FastDecompile, ALandingPadAFaultMayEnterKeepsTheRegistersRestored) {
+  for (int Case = 0; Case < 2; ++Case) {
+    SCOPED_TRACE(Case);
+    BinaryImage Image = sysvCaller(LandingCode, "puts");
+    Landing L{0x401000, 0x401020, {{0x401006, 0x40100b}}, 0x40100d};
+    if (Case == 0)
+      L.Personality = ExceptionPersonality::GnatPersonalityV0;
+    else
+      L.Guarded.push_back({0x401000, 0x401006});
+    landsAt(Image, L);
+    const std::string Out = fasttest::decompile(
+        Image, {{0x401000, "f1"}, {0x401040, "g"}, {0x401050, "h"}});
+    EXPECT_NE(fasttest::functionText(Out, "f1").find(
+                  "h(__restored_by_unwind(rbx), eh_exception, eh_selector)"),
+              std::string::npos)
+        << Out;
+  }
 }
 
 // The unwinder enters a landing pad with the stack pointer where the call
 // that threw returns to, less the arguments pushed for it, which the frame's
 // description says it takes off: the pad reads the frame as the function
-// laid it out.
+// laid it out. Without the description it is not known.
 TEST(FastDecompile, ALandingPadStartsWithThePushedArgumentsTakenOff) {
   constexpr uint8_t Code[] = {
       0x48, 0x83, 0xec, 0x18,       // 0x401000 f: sub rsp, 24
@@ -553,17 +601,26 @@ TEST(FastDecompile, ALandingPadStartsWithThePushedArgumentsTakenOff) {
       0x48, 0x89, 0xf8,             // 0x401050 h: mov rax, rdi
       0xc3,                         //   ret
   };
-  BinaryImage Image = sysvCaller(Code, "puts");
   CFIInstruction Pushed;
   Pushed.Kind = CFIOpKind::GnuArgsSize;
   Pushed.CodeOffset = 0xf;
   Pushed.Offset = 8;
-  landsAt(Image, 0x401000, 0x401040, 0x40100f, 0x401014, 0x401019, {Pushed});
-  const std::string Out = fasttest::decompile(
-      Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
-  const std::string Text = fasttest::functionText(Out, "f");
-  EXPECT_NE(Text.find("local_10 = 5;"), std::string::npos) << Out;
-  EXPECT_NE(Text.find("h(local_10)"), std::string::npos) << Out;
+  for (bool Described : {true, false}) {
+    SCOPED_TRACE(Described);
+    BinaryImage Image = sysvCaller(Code, "puts");
+    Landing L{0x401000, 0x401040, {{0x40100f, 0x401014}}, 0x401019};
+    L.Rules = {Pushed};
+    L.Described = Described;
+    landsAt(Image, L);
+    const std::string Out = fasttest::decompile(
+        Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
+    const std::string Text = fasttest::functionText(Out, "f");
+    EXPECT_NE(Text.find("local_10 = 5;"), std::string::npos) << Out;
+    if (Described)
+      EXPECT_NE(Text.find("h(local_10)"), std::string::npos) << Out;
+    else
+      EXPECT_EQ(Text.find("h(local_"), std::string::npos) << Out;
+  }
 }
 
 // A function of the image names the words it reads above its home area,

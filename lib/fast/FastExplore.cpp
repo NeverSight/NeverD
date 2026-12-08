@@ -287,6 +287,34 @@ bool FunctionExplorer::neverReturnsThrough(va_t Slot) {
   return Answer->second;
 }
 
+namespace {
+
+/// Whether only calls raise into the landing pads of a function whose
+/// personality routine is \p Personality: its compilers make no other
+/// instruction a place an exception starts.
+bool raisesFromCallsOnly(ExceptionPersonality Personality) {
+  switch (Personality) {
+  case ExceptionPersonality::GxxPersonalityV0:
+  case ExceptionPersonality::GxxPersonalitySEH0:
+  case ExceptionPersonality::GxxPersonalitySJ0:
+  case ExceptionPersonality::GccPersonalityV0:
+  case ExceptionPersonality::GccPersonalitySEH0:
+  case ExceptionPersonality::GccPersonalitySJ0:
+  case ExceptionPersonality::ObjCPersonalityV0:
+  case ExceptionPersonality::GnuObjCPersonalityV0:
+  case ExceptionPersonality::GnuObjCPersonalitySEH0:
+  case ExceptionPersonality::GnuObjCPersonalitySJ0:
+  case ExceptionPersonality::GNUstepObjCPersonalityV0:
+  case ExceptionPersonality::GNUstepObjCXXPersonalityV0:
+  case ExceptionPersonality::RustEhPersonality:
+    return true;
+  default:
+    return false;
+  }
+}
+
+} // namespace
+
 void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
   Function.clear();
   // The walk before this one stopped among instructions the decoder was
@@ -384,6 +412,9 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
         Joined.push_back(Range);
     Function.GuardedCode = std::move(Joined);
     // What the unwinder takes off the stack entering a pad from each call.
+    // Without the frame's description, only a record that cannot describe
+    // pushed arguments, on a target whose calls are not passed them pushed,
+    // says that it takes nothing off.
     if (!Function.LandingRanges.empty() && Unwind->Dwarf) {
       const DwarfFDE &Frame = *Unwind->Dwarf;
       Function.PushedArgumentBytesKnown =
@@ -393,7 +424,12 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
           Function.PushedArgumentBytes.push_back(
               {Frame.InitialLocation + Rule.CodeOffset,
                static_cast<uint64_t>(Rule.Offset)});
+    } else if (!Function.LandingRanges.empty()) {
+      Function.PushedArgumentBytesKnown =
+          Unwind->Encoding != ExceptionEncoding::DwarfFDE &&
+          Image.Arch != Arch::X86;
     }
+    Function.LandingFromCallsOnly = raisesFromCallsOnly(Unwind->Personality);
     for (va_t Address : llvm::reverse(Function.ExceptionEntries))
       Pending.push_back({Address, std::nullopt});
   }

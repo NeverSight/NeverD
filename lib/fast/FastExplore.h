@@ -145,6 +145,11 @@ struct ExploredFunction {
   /// frame's description could not be read whole.
   std::vector<std::pair<va_t, uint64_t>> PushedArgumentBytes;
   bool PushedArgumentBytesKnown = true;
+  /// Whether only the calls of that code raise into its pads, as the
+  /// personalities of C, C++, Objective-C and Rust have it. Ada's and D's,
+  /// and one not known, may be entered from a fault of any instruction there,
+  /// where a register need not hold what it held at the calls.
+  bool LandingFromCallsOnly = false;
   /// An operation reads or writes a register the route does not follow.
   bool UsesUnfollowed = false;
   /// An operation reads or makes a floating value, or may, as a bitwise
@@ -170,6 +175,7 @@ struct ExploredFunction {
     GuardedCode.clear();
     PushedArgumentBytes.clear();
     PushedArgumentBytesKnown = true;
+    LandingFromCallsOnly = false;
     UsesUnfollowed = false;
     Floating = false;
     Intrinsics = false;

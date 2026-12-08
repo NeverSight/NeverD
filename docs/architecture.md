@@ -16408,9 +16408,16 @@ unwinder enters it (`BlockEvaluator::enterLandingPad`). The registers
 names the main pipeline gives them. A register a call keeps holds what it held
 at the call that threw: where every call the pad covers held the same constant
 or frame address, the pad starts knowing it, and otherwise the register prints
-as `__restored_by_unwind(rbx)`. The stack pointer is where the throwing call
-returns to, less the arguments pushed for it, which `DW_CFA_GNU_args_size` in
-the function's frame description says the unwinder takes off. Before, a pad
+as `__restored_by_unwind(rbx)`. That holds only where calls are all that raise
+into the pad: under a personality of C, C++, Objective-C or Rust
+(`ExploredFunction::LandingFromCallsOnly`), and where each range of the pad
+that holds code the walk reached holds a call. Ada's and D's personalities let
+a fault of any instruction raise, so their pads start knowing no register. The
+stack pointer is where the throwing call returns to, less the arguments pushed
+for it, which `DW_CFA_GNU_args_size` in the function's frame description says
+the unwinder takes off; without that description it is known only for a record
+that cannot describe pushed arguments, on a target other than 32-bit x86. Any
+other register a pad reads prints as itself, where `MedSSA` puts 0. Before, a pad
 read its frame through unknown registers, so C++ functions printed frame
 slots as raw stack-pointer offsets and lost the parameters stored to them.
 Rust's records on MSVC tables name as pads the funclets the runtime calls with

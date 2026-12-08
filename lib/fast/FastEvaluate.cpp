@@ -168,7 +168,13 @@ std::optional<uint64_t> BlockEvaluator::pushedArgumentBytes(va_t At) const {
 
 void BlockEvaluator::enterLandingPad(va_t Pad) {
   // What each call the pad covers kept; nothing where one of them is not
-  // read yet.
+  // read yet, where a range of the pad holds code but no call, as only a
+  // fault of another instruction can raise from there, or where the
+  // personality lets any instruction raise. A range holding no code the walk
+  // reached raises from nowhere it knows of: code no path reaches, or code a
+  // later pass reaches and evaluates this again with.
+  if (!Function->LandingFromCallsOnly)
+    return;
   if (!ThrowingCallsSorted) {
     llvm::stable_sort(ThrowingCalls,
                       [](const ThrowingCall &L, const ThrowingCall &R) {
@@ -187,12 +193,14 @@ void BlockEvaluator::enterLandingPad(va_t Pad) {
       [](const ExploredFunction::LandingRange &L,
          const ExploredFunction::LandingRange &R) { return L.Pad < R.Pad; });
   for (const ExploredFunction::LandingRange &Range :
-       llvm::make_range(Ranges.first, Ranges.second))
+       llvm::make_range(Ranges.first, Ranges.second)) {
+    bool RangeCode = false, RangeCalls = false;
     for (auto It = llvm::lower_bound(Instructions, Range.Begin,
                                      [](const ExploredInstruction &I, va_t A) {
                                        return I.Address < A;
                                      });
          It != Instructions.end() && It->Address < Range.End; ++It) {
+      RangeCode = true;
       if (!It->Calls)
         continue;
       const auto Kept =
@@ -202,7 +210,11 @@ void BlockEvaluator::enterLandingPad(va_t Pad) {
         return;
       for (const ThrowingCall &Call : llvm::make_range(Kept.first, Kept.second))
         Covered.push_back(Call.FirstKept);
+      RangeCalls = true;
     }
+    if (RangeCode && !RangeCalls)
+      return;
+  }
   if (Covered.empty())
     return;
   // As every edge into a block gives it, only a constant or an address of
