@@ -2274,14 +2274,24 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
       Ranges.emplace_back(Range.LowPC, Range.HighPC);
   if (Ranges.empty())
     return;
+  // A function in parts, as GCC's hot/cold partitioning makes it, lists them
+  // in DW_AT_ranges with the part it is entered at first, which need not be
+  // the lowest: the linker places `.text.unlikely` before `.text`.  An
+  // address-form DW_AT_entry_pc inside the ranges states the entry outright.
+  va_t Addr = Ranges.front().first;
+  if (const std::optional<uint64_t> EntryPC =
+          llvm::dwarf::toAddress(Die.find(llvm::dwarf::DW_AT_entry_pc)))
+    if (llvm::any_of(Ranges, [&](const AddressRange &Range) {
+          return Range.first <= *EntryPC && *EntryPC < Range.second;
+        }))
+      Addr = *EntryPC;
   std::sort(Ranges.begin(), Ranges.end());
-  const va_t Addr = Ranges.front().first;
-  const va_t High =
-      std::max_element(Ranges.begin(), Ranges.end(),
-                       [](const AddressRange &A, const AddressRange &B) {
-                         return A.second < B.second;
-                       })
-          ->second;
+  // The function's extent is the part it is entered at; the ranges keep the
+  // others (functionsContaining).
+  va_t High = Addr;
+  for (const AddressRange &Range : Ranges)
+    if (Range.first <= Addr && Addr < Range.second)
+      High = std::max(High, Range.second);
 
   FunctionSym Sym;
   Sym.Addr = Addr;

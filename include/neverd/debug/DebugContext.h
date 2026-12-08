@@ -98,6 +98,15 @@ struct FunctionSym {
   bool contains(va_t Address) const {
     return Address >= Addr && Address - Addr < Size;
   }
+  /// Whether the function is entered at \p Address, as its declaration
+  /// describes it: its entry, or an address in the part it is entered at (a
+  /// PowerPC64 ELFv2 local entry).  Another part of a function in parts
+  /// (GCC's `foo.cold`, which resolveFunction gives the function for) is
+  /// entered by a jump, with the registers the jump leaves.  A function of no
+  /// recorded extent is taken at its word.
+  bool enteredAt(va_t Address) const {
+    return Address == Addr || !Size || contains(Address);
+  }
 };
 
 /// TPI LF_PROCEDURE / LF_MFUNCTION argument types own display arity.

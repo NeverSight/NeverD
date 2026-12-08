@@ -153,8 +153,8 @@ DebugVirtualCallArguments debugVirtualCallArguments(
       }))
     return Result;
   const auto Entry = Debug.resolveFunction(Function.Entry);
-  if (!Entry || !Entry->PlatformConvention || Entry->IsVariadic ||
-      Entry->Params.empty())
+  if (!Entry || !Entry->enteredAt(Function.Entry) ||
+      !Entry->PlatformConvention || Entry->IsVariadic || Entry->Params.empty())
     return Result;
   std::vector<TypeRef> Parameters;
   for (const auto &[Name, Type] : Entry->Params)

@@ -117,7 +117,8 @@ void refineSourcePointerParameters(const BinaryImage &Image,
     // An explicit entry declaration owns its parameter types, including an
     // integer deliberately converted to a pointer inside the function.
     if (const auto Declared = Debug->resolveFunction(Function.Entry);
-        Declared && !Declared->Params.empty())
+        Declared && Declared->enteredAt(Function.Entry) &&
+        !Declared->Params.empty())
       continue;
     Candidates.push_back({I, HasDeclaredImport, {}});
     uint64_t Weight = 0;

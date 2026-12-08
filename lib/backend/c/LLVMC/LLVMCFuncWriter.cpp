@@ -3132,7 +3132,8 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
       FunctionEntry = static_cast<va_t>(**VAOr);
   }
   if (Dbg && FunctionEntry) {
-    if (auto FS = Dbg->resolveFunction(*FunctionEntry)) {
+    if (auto FS = Dbg->resolveFunction(*FunctionEntry);
+        FS && FS->enteredAt(*FunctionEntry)) {
       DebugFn = std::move(*FS);
       // The declaration names the arguments by position.  An i386 function
       // declared to take every argument on the stack takes no register: one
@@ -3483,8 +3484,10 @@ LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
   // An object's first function sits at address zero, an entry like any.
   if (!*Entry)
     return Types;
-  const auto Signature =
+  std::optional<FunctionSym> Signature =
       Dbg ? Dbg->resolveFunction(static_cast<va_t>(**Entry)) : std::nullopt;
+  if (Signature && !Signature->enteredAt(static_cast<va_t>(**Entry)))
+    Signature.reset();
   if (!Signature) {
     if (!Selected)
       return Types;
@@ -3593,20 +3596,28 @@ std::optional<FunctionSym>
 LLVMCWriter::debugFunction(const llvm::Function &Callee) const {
   if (!Dbg)
     return std::nullopt;
+  // A jump into another part of a function in parts calls no function the
+  // declaration describes (FunctionSym::enteredAt).
+  const auto EnteredAt = [&](va_t Address) -> std::optional<FunctionSym> {
+    std::optional<FunctionSym> FS = Dbg->resolveFunction(Address);
+    if (FS && !FS->enteredAt(Address))
+      FS.reset();
+    return FS;
+  };
   if (auto VAOr = rewrite_source::getOriginalVA(Callee)) {
     if (*VAOr)
-      if (auto FS = Dbg->resolveFunction(static_cast<va_t>(**VAOr)))
+      if (auto FS = EnteredAt(static_cast<va_t>(**VAOr)))
         return FS;
   }
   if (auto Slot = parseNdCodePtrSymbol(Callee.getName()))
-    if (auto FS = Dbg->resolveFunction(*Slot))
+    if (auto FS = EnteredAt(*Slot))
       return FS;
   llvm::StringRef Hex = Callee.getName();
   if (Hex.consume_front(kAutoFuncPrefix) ||
       Hex.consume_front(kAutoFuncPrefixEVM)) {
     uint64_t Addr = 0;
     if (!Hex.empty() && !Hex.getAsInteger(16, Addr) && Addr)
-      if (auto FS = Dbg->resolveFunction(static_cast<va_t>(Addr)))
+      if (auto FS = EnteredAt(static_cast<va_t>(Addr)))
         return FS;
   }
   return std::nullopt;

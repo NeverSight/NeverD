@@ -1350,7 +1350,8 @@ std::map<va_t, unsigned> settledCalleeIntegerArity(
         if (Param.RegOff == Registers[K])
           Count = std::max(Count, static_cast<unsigned>(K + 1));
     if (const auto Declared =
-            Dbg ? Dbg->resolveFunction(Callee.Entry) : std::nullopt) {
+            Dbg ? Dbg->resolveFunction(Callee.Entry) : std::nullopt;
+        Declared && Declared->enteredAt(Callee.Entry)) {
       if (Declared->IsVariadic || !Declared->PlatformConvention ||
           !Declared->ParamEntryLocations.empty())
         continue;

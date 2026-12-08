@@ -941,6 +941,11 @@ Open, in order:
   (`__aarch64_ldadd8_acq_rel`) are, counts as a callee that may unwind, so a
   noexcept function calls it through the terminate pad: harmless, but a proof
   that the callee makes no call would keep the call plain.
+- **Cold parts entered by a jump.** A `.cold` part GCC gives a name of its own
+  stays a function, entered with the registers its hot part leaves: its
+  parameters are those analysis finds it reads, and C calls it by its local
+  symbol, so a translation linked with the rest of the program translates it
+  too. Binding it to its parent, as an unnamed part is, would keep the jump.
 - **Refusals left.** Exception specifications, and catch types with internal
   linkage (a descriptor name starting with `*`), leave the function out; such a
   descriptor needs the image's own object. None of the probe images has one.

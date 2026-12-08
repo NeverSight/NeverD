@@ -23458,7 +23458,14 @@ terminate landing pad. `LibCUnwind.ExternalRoutinesUnwindAsTheirDeclarationsSay`
 and `LibCUnwind.ImageFunctionsUnwindByTheirRecords` (`NeverDLibCTests`)
 require the routines and image functions a call can unwind out of to be those
 `LibCUnwind.h` names, and only an empty `__gxx_personality_v0` table to end
-the program at its calls.
+the program at its calls. `AColdPartThrowsPastItsHotPartWithGCC` builds a
+function whose throw GCC moves to a `.cold` part, which leaves the hot part an
+empty call-site table: what the cold part throws must pass the hot part, whose
+jump to it neither view ends the program at, on to the caller.
+`DWARFFunctionEntries.AFunctionInPartsIsEnteredWhereItsDWARFSays`
+(`NeverDDebugInfoTests`) requires a DWARF function in parts to be entered at the
+first part its ranges list, or at its `DW_AT_entry_pc`, with that part's
+extent, and an address of another part to begin no function.
 `DataSymbolBindings.PartialUnitsLinkABIIdentitiesAndCopiedObjects` requires
 `collectLinkedDataObjects` to list the type_info, name, vtable and VTT of a
 type with external linkage and a copied object, each with its symbol's extent,

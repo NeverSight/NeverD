@@ -4124,6 +4124,10 @@ HighCWriter::debugFunctionCalled(const HighExpr &E) const {
   if (Function && E.IsIndirectCall && Function->Addr &&
       Function->Addr != E.CallAddr)
     return std::nullopt;
+  // A jump into another part of a function in parts calls no function the
+  // declaration describes.
+  if (Function && !Function->enteredAt(E.CallAddr))
+    return std::nullopt;
   return Function;
 }
 

@@ -4514,6 +4514,21 @@ object extents do not. `debug/CompressedSections` expands SHF_COMPRESSED
 sections before the DWARF reader sees them, since the LLVM NeverD links may
 lack the decompressors.
 
+A DWARF subprogram in parts, as GCC's hot/cold partitioning emits one, lists
+them in `DW_AT_ranges` with the part it is entered at first and states its
+entry nowhere else; the linker places `.text.unlikely` before `.text`, so that
+part need not be the lowest. The reader enters the function at an address-form
+`DW_AT_entry_pc` inside its ranges, else at the first range listed, and gives
+it that part's extent; its ranges keep the others, so `resolveFunction` gives
+the function for an address of any part. A declaration describes the function
+where it is entered (`FunctionSym::enteredAt`): at its entry, or in the part it
+is entered at, as a PowerPC64 ELFv2 local entry is. A jump into another part,
+which both C views show as a call of GCC's `foo.cold`, takes none of the
+function's name, parameters or return. The reader used to enter such a
+function at its lowest part: the cold part took the function's name and its
+declaration, the entry took neither, and single-function LLVM C, which named
+the cold part's address after the function, called the function from itself.
+
 DWARF function parameters and callback parameters retain unknown types when
 their type attribute is absent or its reference is malformed, including an
 inherited declaration. The reader does not substitute a four-byte integer.

@@ -310,7 +310,11 @@ unsigned countedBits(const HighExpr &Operand) {
 std::optional<FunctionSym>
 HighCWriter::debugFunction(const HighFunc &Function) const {
   const auto *Debug = functionDebugContext(Function);
-  return Debug ? Debug->resolveFunction(Function.Entry) : std::nullopt;
+  std::optional<FunctionSym> Declared =
+      Debug ? Debug->resolveFunction(Function.Entry) : std::nullopt;
+  if (Declared && !Declared->enteredAt(Function.Entry))
+    return std::nullopt;
+  return Declared;
 }
 
 std::optional<mips::CRecordEntry>

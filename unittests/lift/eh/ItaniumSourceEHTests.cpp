@@ -1603,6 +1603,56 @@ TEST(ItaniumSourceEH, ANoexceptFunctionEndsTheProgramAsTheOriginalDoesWithGCC) {
   expectTranslatedRunsAsOriginal(F);
 }
 
+/// GCC at -O2 moves a throw, and the cleanup it runs, into a .cold part with
+/// an unwind record of its own. The hot part then makes no call, so its
+/// call-site table is empty; its jump to the cold part is no call of the
+/// frame that table describes. What the cold part throws passes the hot part
+/// on to the caller, and does not end the program.
+constexpr const char *ColdPartFixture = R"cpp(
+#include <cstdio>
+
+struct Error {
+    long v;
+};
+struct Guard {
+    long v;
+    ~Guard();
+};
+Guard::~Guard() { std::printf("~guard %ld\n", v); }
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) long relay(long v) {
+    if (v == 7) {
+        Guard g{v};
+        throw Error{v * 6};
+    }
+    return v + 1;
+}
+#else
+extern "C" long relay(long v);
+#endif
+
+int main(int argc, char **) {
+    std::printf("relay %ld\n", relay(argc));
+    try {
+        relay(argc + 6);
+    } catch (const Error &e) {
+        std::printf("caught %ld\n", e.v);
+    }
+}
+)cpp";
+
+TEST(ItaniumSourceEH, AColdPartThrowsPastItsHotPartWithGCC) {
+  CxxFixture F;
+  F.Source = ColdPartFixture;
+  F.Functions = {"relay"};
+  F.Expected = "relay 2\n~guard 7\ncaught 42\n";
+  F.Compiler = CxxCompiler::Gnu;
+  // At -O2 the hot part calls nothing through the support routine.
+  F.Bridged = false;
+  expectTranslatedRunsAsOriginal(F);
+}
+
 /// C compiled with -fexceptions: a frame whose cleanup __gcc_personality_v0
 /// runs while a C++ exception passes it, on to an original C++ catch.
 constexpr const char *CleanupFixtureC = R"c(

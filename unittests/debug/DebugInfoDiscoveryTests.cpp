@@ -53,7 +53,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <tuple>
 #include <vector>
@@ -819,7 +821,8 @@ template <typename ELFT>
 std::vector<uint8_t>
 makeELFWithDWARFFor(const std::vector<uint8_t> &Abbrev,
                     const std::vector<uint8_t> &Info, uint16_t Machine,
-                    const std::vector<uint8_t> &Line = {}) {
+                    const std::vector<uint8_t> &Line = {},
+                    const std::vector<uint8_t> &Ranges = {}) {
   using Elf_Ehdr = typename ELFT::Ehdr;
   using Elf_Shdr = typename ELFT::Shdr;
   using namespace llvm::ELF;
@@ -836,21 +839,26 @@ makeELFWithDWARFFor(const std::vector<uint8_t> &Abbrev,
   const uint32_t InfoName = appendName(SectionNames, ".debug_info");
   const uint32_t LineName =
       Line.empty() ? 0 : appendName(SectionNames, ".debug_line");
+  const uint32_t RangesName =
+      Ranges.empty() ? 0 : appendName(SectionNames, ".debug_ranges");
   const uint32_t ShstrtabName = appendName(SectionNames, ".shstrtab");
 
-  // A line table, where a fixture has one, is the section after the info.
-  const size_t SectionCount = Line.empty() ? 5 : 6;
+  // A line table and range lists, where a fixture has them, are the sections
+  // after the info, in that order.
   constexpr size_t TextSection = 1;
   constexpr size_t AbbrevSection = 2;
   constexpr size_t InfoSection = 3;
   constexpr size_t LineSection = 4;
+  const size_t RangesSection = LineSection + (Line.empty() ? 0 : 1);
+  const size_t SectionCount = RangesSection + (Ranges.empty() ? 0 : 1) + 1;
   const size_t SectionNameTableSection = SectionCount - 1;
   constexpr size_t TextSize = 16;
   const size_t TextOffset = llvm::alignTo(sizeof(Elf_Ehdr), 16);
   const size_t AbbrevOffset = TextOffset + TextSize;
   const size_t InfoOffset = AbbrevOffset + Abbrev.size();
   const size_t LineOffset = InfoOffset + Info.size();
-  const size_t SectionNameTableOffset = LineOffset + Line.size();
+  const size_t RangesOffset = LineOffset + Line.size();
+  const size_t SectionNameTableOffset = RangesOffset + Ranges.size();
   const size_t SectionTableOffset = llvm::alignTo(
       SectionNameTableOffset + SectionNames.size(), alignof(Elf_Shdr));
   std::vector<uint8_t> Bytes(
@@ -876,6 +884,8 @@ makeELFWithDWARFFor(const std::vector<uint8_t> &Abbrev,
   std::memcpy(Bytes.data() + InfoOffset, Info.data(), Info.size());
   if (!Line.empty())
     std::memcpy(Bytes.data() + LineOffset, Line.data(), Line.size());
+  if (!Ranges.empty())
+    std::memcpy(Bytes.data() + RangesOffset, Ranges.data(), Ranges.size());
   std::memcpy(Bytes.data() + SectionNameTableOffset, SectionNames.data(),
               SectionNames.size());
 
@@ -903,6 +913,13 @@ makeELFWithDWARFFor(const std::vector<uint8_t> &Abbrev,
     Sections[LineSection].sh_offset = LineOffset;
     Sections[LineSection].sh_size = Line.size();
     Sections[LineSection].sh_addralign = 1;
+  }
+  if (!Ranges.empty()) {
+    Sections[RangesSection].sh_name = RangesName;
+    Sections[RangesSection].sh_type = SHT_PROGBITS;
+    Sections[RangesSection].sh_offset = RangesOffset;
+    Sections[RangesSection].sh_size = Ranges.size();
+    Sections[RangesSection].sh_addralign = 1;
   }
   Sections[SectionNameTableSection].sh_name = ShstrtabName;
   Sections[SectionNameTableSection].sh_type = SHT_STRTAB;
@@ -2471,6 +2488,81 @@ TEST(DebugInfoKindNameTest, NamesEveryKind) {
   EXPECT_STREQ(debugInfoKindName(DebugInfoKind::DWARF), "dwarf");
   EXPECT_STREQ(debugInfoKindName(DebugInfoKind::PDB), "pdb");
   EXPECT_STREQ(debugInfoKindName(DebugInfoKind::Map), "map");
+}
+
+/// Two functions in parts, as GCC's hot/cold partitioning emits them. The
+/// DW_AT_ranges of `relay` list the part it is entered at first, though the
+/// linker placed its cold part lower; the DW_AT_entry_pc of `entered` states
+/// its entry, in its second part.
+std::vector<uint8_t> makeELFDWARFSplitFunctionFixture() {
+  using namespace llvm::dwarf;
+  std::vector<uint8_t> Abbrev, Info, Ranges;
+  const auto declare =
+      [&](unsigned Code, Tag TheTag, bool Children,
+          std::initializer_list<std::pair<Attribute, Form>> Attributes) {
+        appendULEB(Abbrev, Code);
+        appendULEB(Abbrev, TheTag);
+        Abbrev.push_back(Children ? DW_CHILDREN_yes : DW_CHILDREN_no);
+        for (const auto &[Attr, Form] : Attributes)
+          appendAttributeSpec(Abbrev, Attr, Form);
+        Abbrev.insert(Abbrev.end(), {0, 0});
+      };
+  declare(1, DW_TAG_compile_unit, true,
+          {{DW_AT_language, DW_FORM_data2}, {DW_AT_low_pc, DW_FORM_addr}});
+  declare(2, DW_TAG_subprogram, false,
+          {{DW_AT_name, DW_FORM_string}, {DW_AT_ranges, DW_FORM_sec_offset}});
+  declare(3, DW_TAG_subprogram, false,
+          {{DW_AT_name, DW_FORM_string},
+           {DW_AT_ranges, DW_FORM_sec_offset},
+           {DW_AT_entry_pc, DW_FORM_addr}});
+  Abbrev.push_back(0);
+  const auto name = [&](llvm::StringRef Name) {
+    Info.insert(Info.end(), Name.begin(), Name.end());
+    Info.push_back(0);
+  };
+  appendU32LE(Info, 0);
+  appendU16LE(Info, 4);
+  appendU32LE(Info, 0);
+  Info.push_back(8);
+  appendULEB(Info, 1);
+  appendU16LE(Info, DW_LANG_C99);
+  appendU64LE(Info, 0);
+  appendULEB(Info, 2);
+  name("relay");
+  appendU32LE(Info, 0);
+  appendULEB(Info, 3);
+  name("entered");
+  appendU32LE(Info, 48);
+  appendU64LE(Info, 0x100e);
+  Info.push_back(0);
+  patchU32LE(Info, 0, static_cast<uint32_t>(Info.size() - 4));
+  for (const uint64_t Bound : {0x1008, 0x100c, 0x1000, 0x1004, 0, 0, 0x1004,
+                               0x1008, 0x100c, 0x1010, 0, 0})
+    appendU64LE(Ranges, Bound);
+  return makeELFWithDWARFFor<llvm::object::ELF64LE>(
+      Abbrev, Info, llvm::ELF::EM_X86_64, {}, Ranges);
+}
+
+// Each function is entered where its DWARF says, and spans the part it is
+// entered at; an address of another part is in the function and begins
+// none, so it takes no name of its own.
+TEST(DWARFFunctionEntries, AFunctionInPartsIsEnteredWhereItsDWARFSays) {
+  ScratchDir Dir;
+  const std::vector<uint8_t> Bytes = makeELFDWARFSplitFunctionFixture();
+  const std::filesystem::path Binary = Dir.writeBytes("split.elf", Bytes);
+  const std::unique_ptr<DWARFDebugContext> Context = DWARFDebugContext::load(
+      Binary, BinaryFormat::ELF, DWARFLoadTrust::InImage, Bytes);
+  ASSERT_NE(Context, nullptr);
+  std::map<std::string, std::pair<va_t, uint64_t>> Entries;
+  for (const FunctionSym &Function : Context->allFunctions())
+    Entries[Function.Name] = {Function.Addr, Function.Size};
+  EXPECT_EQ(Entries["relay"], std::make_pair(va_t(0x1008), uint64_t(4)));
+  EXPECT_EQ(Entries["entered"], std::make_pair(va_t(0x100e), uint64_t(2)));
+  const std::optional<FunctionSym> Cold = Context->resolveFunction(0x1000);
+  ASSERT_TRUE(Cold.has_value());
+  EXPECT_EQ(Cold->Addr, va_t(0x1008));
+  EXPECT_EQ(Context->functionName(0x1000), std::nullopt);
+  EXPECT_EQ(Context->functionName(0x1008), std::optional<std::string>("relay"));
 }
 
 TEST(DWARFSubprogramExtentRegistry,
