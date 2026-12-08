@@ -47,6 +47,13 @@ inline std::set<std::string> cExceptionSupportFiles(Arch Target,
                                   : "neverd_eh_x86_64.S"};
 }
 
+/// The support library's files that C translated from Go functions calls
+/// in place of the runtime's panic, defer and recover entries: the interface
+/// and the goroutine state, built with C11 and POSIX threads.
+inline std::set<std::string> goExceptionSupportFiles() {
+  return {"neverd_go.h", "neverd_go.c"};
+}
+
 /// Records in \p Opts that the unit calls into the support library.
 inline void noteCExceptionSupport(const CEmitterOptions &Opts) {
   if (Opts.SupportFiles)

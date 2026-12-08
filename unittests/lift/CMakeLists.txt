@@ -2469,6 +2469,18 @@ target_compile_definitions(NeverDItaniumSourceEHTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 add_dependencies(NeverDItaniumSourceEHTests neverd)
 
+# Runs C written as NeverD translates Go functions against the support
+# library's Go panic, defer and recover routines; skips without a clang or
+# POSIX threads.
+add_neverd_unittest(NeverDGoSupportTests
+  eh/GoSupportTests.cpp
+
+  LINK_COMPONENTS Support
+)
+target_compile_definitions(NeverDGoSupportTests PRIVATE
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support")
+
 # Runs translated Microsoft C++ exception flow as x64 Windows programs under
 # Wine; skips where clang, lld-link or Wine is missing.
 add_neverd_unittest(NeverDMsvcSourceEHTests

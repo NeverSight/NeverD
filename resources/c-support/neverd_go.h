@@ -1,0 +1,131 @@
+/*===- neverd_go.h - Go panic, defer and recover for translated C ---------===*
+ *
+ * NeverD Decompiler
+ *
+ *===----------------------------------------------------------------------===*
+ *
+ * What C that NeverD translates from Go functions calls in place of the Go
+ * runtime's panic, defer and recover entries. The C stays C:
+ *
+ *     neverd_go_frame *frame = neverd_go_enter(&defer_bits, &slots[0]);
+ *     if (_setjmp(*neverd_go_resume(frame)))
+ *         goto deferreturn;
+ *     ...
+ *     neverd_go_panic(type, data);
+ *     ...
+ *   deferreturn:
+ *     neverd_go_deferreturn(frame);
+ *     neverd_go_leave(frame);
+ *     return result;
+ *
+ * A function that defers keeps an activation from its entry until it
+ * returns. Its deferred calls are open-coded, as a bit of the frame's defer
+ * byte and a closure in the slot of that bit, slot k at slots[k], or
+ * registered, as runtime.deferproc and runtime.deferprocStack register them
+ * (neverd_go_deferproc). The setjmp is the function's own, in its own body:
+ * a recovery resumes there, past the frames it discards.
+ *
+ * neverd_go_panic runs the pending deferred calls of each activation from
+ * the newest, each once and the newest first, taking each off its frame
+ * before it calls it, as the runtime does: an open-coded one by clearing its
+ * bit. A deferred call that recovers ends the panic, and every panic that
+ * began in that activation or a newer one; the function resumes at its
+ * deferreturn path, which runs the frame's remaining deferred calls and
+ * returns the results its frame holds. A panic no deferred call recovers
+ * ends the process with status 2, as the runtime does.
+ *
+ * Go closures follow one C protocol: a closure's first word is its code, and
+ * the code takes the closure as its first argument. Every function a closure
+ * can name takes it, whether or not it reads it.
+ *
+ * recover() stops a panic only in the deferred call the panic made, the one
+ * function past any compiler wrappers it went through. A function that
+ * recovers claims the call on its entry (neverd_go_claim); a wrapper of a
+ * deferred call hands the claim to the function it calls (neverd_go_wrap).
+ *
+ * The state is the goroutine's, and a thread is a goroutine here: each
+ * thread has its own activations and panics. runtime.Goexit runs the
+ * goroutine's deferred calls and ends its thread.
+ *
+ * Build with C11 and POSIX threads.
+ *
+ *===----------------------------------------------------------------------===*/
+
+#ifndef NEVERD_GO_H
+#define NEVERD_GO_H
+
+#include <setjmp.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* An interface value: its type descriptor and its data word. */
+typedef struct neverd_go_iface {
+  const void *type;
+  const void *data;
+} neverd_go_iface;
+
+/* An activation of a function that defers. */
+typedef struct neverd_go_frame neverd_go_frame;
+
+/* Starts the activation of a function whose frame holds its open-coded
+   defer byte at open_bits and the closure of bit k at open_slots[k]; both
+   null for a function whose deferred calls are all registered. */
+neverd_go_frame *neverd_go_enter(volatile uint8_t *open_bits,
+                                 void *const volatile *open_slots);
+
+/* The buffer the function's own setjmp fills: a recovery returns there. */
+jmp_buf *neverd_go_resume(neverd_go_frame *frame);
+
+/* Ends the activation, before each return of the function. */
+void neverd_go_leave(neverd_go_frame *frame);
+
+/* Registers a deferred call of the frame: runtime.deferproc's closure, or
+   the function value of runtime.deferprocStack's record. */
+void neverd_go_deferproc(neverd_go_frame *frame, void *closure);
+
+/* Runs the frame's pending deferred calls, the newest first:
+   runtime.deferreturn. */
+void neverd_go_deferreturn(neverd_go_frame *frame);
+
+/* runtime.gopanic of the interface value (type, data). */
+_Noreturn void neverd_go_panic(const void *type, const void *data);
+
+/* Whether the panic now running made this call of self as its deferred call,
+   which recover() may stop: called once on entry by a function that
+   recovers. */
+int neverd_go_claim(const void *self);
+
+/* On entry to a compiler wrapper self of a deferred call: the call's claim
+   passes to the function callee the wrapper calls. */
+void neverd_go_wrap(const void *self, const void *callee);
+
+/* runtime.gorecover: the panic's value, which it ends, when eligible, the
+   claim of the function that calls it, holds for a panic not yet recovered;
+   otherwise the nil interface. */
+neverd_go_iface neverd_go_recover(int eligible);
+
+/* runtime.Goexit: runs the goroutine's deferred calls, then ends its
+   thread. recover() is nil for it. */
+_Noreturn void neverd_go_goexit(void);
+
+/* runtime.throw and runtime.fatal: ends the process with status 2. */
+_Noreturn void neverd_go_throw(const char *message, uintptr_t length);
+
+/* runtime.newobject: a zeroed object of the type's size. */
+void *neverd_go_newobject(const void *type);
+
+/* runtime.mallocgc and the allocators the compiler calls by size class. */
+void *neverd_go_malloc(uintptr_t size, const void *type, int zero);
+
+/* A write barrier: translated C reads runtime.writeBarrier from the image,
+   where no collector ever enabled it, so a call here is a fault. */
+_Noreturn void neverd_go_write_barrier(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* NEVERD_GO_H */

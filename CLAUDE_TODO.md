@@ -978,9 +978,23 @@ Open, in order:
   original's loadable segments supply: the Rust test links an `.incbin` of
   them. LLVM C also assigned a string's address to a debug-typed
   `const char *` member as an integer (a C error); open.
-- **Go (`gopanic`/`deferreturn`/`recover`)** keeps its comment form; the issue
-  requires both routes on every supported OS. So does MinGW's SEH-based C++
-  (`__gxx_personality_seh0`, 15 pads in the GCC mingw32 `-O0` probe).
+- **Go (`gopanic`/`deferreturn`/`recover`).** The support library's Go
+  routines are in (`neverd_go.h`, `neverd_go.c`, `NeverDGoSupportTests`);
+  neither view calls them yet. Next, for a closed translated closure on
+  go1.27 linux/amd64 driven from a C main: closures take the closure as their
+  first argument (both views read RDX by inline assembly today and callers
+  pass none); a static funcval in image storage (`main.f.func2·f`) gets a C
+  funcval whose code word is the translated function; a function that defers
+  keeps an activation and resumes at its deferreturn root, which LLVM C drops
+  today for open-coded defers; the runtime's entries become the library's
+  (`_defer.fn` at +24 for `deferprocStack`); recover claims, and wrappers hand
+  their claim on. Two-result Go functions return only their first result in
+  C (a `(bool, int)` function), so fixtures keep one result until that is
+  fixed. Then HighC, whose single function defines `runtime_rodata`, so a
+  closure needs one unit; then the other OSes and ISAs. Goroutines, cgo and
+  signal-delivered panics refuse.
+- **MinGW's SEH-based C++** (`__gxx_personality_seh0`, 15 pads in the GCC
+  mingw32 `-O0` probe) keeps its comment form.
 - **Rust beyond x86-64 Linux.** The Darwin and AArch64 Linux Rust probes lower
   in both views, but none has run translated; Windows MSVC Rust uses the MSVC
   tables (see the MSVC bridge above).

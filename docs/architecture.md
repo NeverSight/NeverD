@@ -10030,6 +10030,28 @@ lower so takes the rest of its FuncInfo with it into the readable form
 (`finalizeSourceMsvcCxx`). Whole-image LLVM C, whose source projection
 emits the unit in shards, plans every function in each shard, so that a
 FuncInfo whose parts other shards hold lowers alike in all of them.
+The support library's Go routines (`neverd_go.h`, `neverd_go.c`) hold a
+goroutine's panics and the activations of the functions that defer, one
+goroutine per thread, by go1.27's rules (src/runtime/panic.go). A function
+that defers starts an activation with its frame's open-coded defer byte and
+closure slots (`neverd_go_enter`), fills its own `jmp_buf` in its own body
+(`neverd_go_resume`), registers what `deferproc` and `deferprocStack` defer
+(`neverd_go_deferproc`), runs its deferred calls on return
+(`neverd_go_deferreturn`) and ends the activation (`neverd_go_leave`); the
+library keeps the record, so C need not know a platform's `jmp_buf`.
+`neverd_go_panic` runs the pending deferred calls of each activation from the
+newest, each taken off its frame before it runs, an open-coded one by clearing
+its bit. A deferred call that recovers ends that panic and every panic begun in
+that activation or a newer one, as the runtime's `recovery` drops the panics
+that started below the recovering frame, and the function resumes at its
+deferreturn path. recover() is eligible only in the deferred call the panic
+made, past the compiler's wrappers: the panic records the closure's code, a
+function that recovers claims the call on entry (`neverd_go_claim`), and a
+wrapper hands the claim to the function it calls (`neverd_go_wrap`); a helper
+the deferred call calls, or `defer recover()`, claims nothing. A closure is the
+first argument of its code. Goexit runs the goroutine's deferred calls, with
+recover() nil, and ends the thread; a panic nothing recovers prints its value,
+a string as the runtime prints one, and ends the process with status 2.
 A conditional that alone enters a run of blocks prints them inside its braces,
 in function order, so inside them the block that prints next is the next of
 theirs; only after the last, where the braces close, is it the next in the

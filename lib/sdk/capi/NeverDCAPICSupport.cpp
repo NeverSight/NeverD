@@ -40,6 +40,12 @@ constexpr unsigned char MsvcFrameData[] = {
 constexpr unsigned char MsvcX86_64Data[] = {
 #include "neverd_eh_msvc_x86_64.S.inc"
 };
+constexpr unsigned char GoInterfaceData[] = {
+#include "neverd_go.h.inc"
+};
+constexpr unsigned char GoRuntimeData[] = {
+#include "neverd_go.c.inc"
+};
 
 template <size_t N> llvm::StringRef bytes(const unsigned char (&Data)[N]) {
   return llvm::StringRef(reinterpret_cast<const char *>(Data), N);
@@ -63,6 +69,8 @@ const char *neverd_c_support_file(const char *Name) {
       {"neverd_eh_msvc.h", bytes(MsvcInterfaceData)},
       {"neverd_eh_msvc.c", bytes(MsvcFrameData)},
       {"neverd_eh_msvc_x86_64.S", bytes(MsvcX86_64Data)},
+      {"neverd_go.h", bytes(GoInterfaceData)},
+      {"neverd_go.c", bytes(GoRuntimeData)},
   };
   const auto *File = llvm::find_if(
       Files, [&](const SupportFile &F) { return F.Name == Name; });

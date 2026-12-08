@@ -1,0 +1,526 @@
+//===- GoSupportTests.cpp - Go panic, defer and recover support -----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Runs C written as NeverD translates Go functions against the support
+/// library's Go routines (resources/c-support/neverd_go.c): deferred calls
+/// in Go's order and once each, recovery at a frame's deferreturn path past
+/// frames that defer nothing, a panic raised by a deferred call, recover()
+/// eligible only in the deferred call itself or past a wrapper, the end of a
+/// panic nothing recovers, and Goexit on a thread.
+//===----------------------------------------------------------------------===//
+
+#include "gtest/gtest.h"
+
+#include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
+#include "llvm/Support/Program.h"
+#include "llvm/Support/raw_ostream.h"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Scratch {
+  llvm::SmallString<128> Path;
+  Scratch() {
+    if (llvm::sys::fs::createUniqueDirectory("neverd-go-support", Path))
+      Path.clear();
+  }
+  ~Scratch() {
+    if (!Path.empty())
+      (void)llvm::sys::fs::remove_directories(Path);
+  }
+  std::string file(llvm::StringRef Name) const {
+    llvm::SmallString<128> File(Path);
+    llvm::sys::path::append(File, Name);
+    return File.str().str();
+  }
+};
+
+bool writeFile(const std::string &Path, llvm::StringRef Text) {
+  std::error_code EC;
+  llvm::raw_fd_ostream OS(Path, EC);
+  if (EC)
+    return false;
+  OS << Text;
+  return true;
+}
+
+/// Runs \p Program with \p Args; its exit status, with what it printed in
+/// \p Output.
+int run(llvm::StringRef Program, const std::vector<std::string> &Args,
+        const Scratch &Dir, std::string &Output) {
+  const std::string Captured = Dir.file("output.txt");
+  (void)llvm::sys::fs::remove(Captured);
+  std::vector<llvm::StringRef> Argv{Program};
+  for (const std::string &Arg : Args)
+    Argv.push_back(Arg);
+  std::optional<llvm::StringRef> Redirects[] = {
+      std::nullopt, llvm::StringRef(Captured), llvm::StringRef(Captured)};
+  std::string Error;
+  const int Status = llvm::sys::ExecuteAndWait(Program, Argv, std::nullopt,
+                                               Redirects, 120, 0, &Error);
+  Output = Error;
+  if (auto Buffer = llvm::MemoryBuffer::getFile(Captured))
+    Output += (*Buffer)->getBuffer().str();
+  return Status;
+}
+
+/// What the programs share: a string's type descriptor and two strings,
+/// closures as Go lays them out, and a frame whose memory a recovery reads.
+constexpr const char *Prelude = R"c(
+#if !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1
+#endif
+#include "neverd_go.h"
+
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+
+/* internal/abi.Type: Size_ first, Kind_ (24, a string) at +23. */
+static const uint8_t string_type[48] = {[0] = 16, [23] = 24};
+typedef struct go_string {
+  const char *text;
+  uintptr_t length;
+} go_string;
+static const go_string boom = {"boom", 4};
+static const go_string again = {"again", 5};
+
+/* A closure: its code, then what it captures. */
+typedef struct closure {
+  void (*code)(void *);
+  int64_t *result;
+  int64_t value;
+} closure;
+
+/* A frame as translated C keeps it: the open-coded defer byte, the closure
+   slots, the named result and the closures, all in memory the activation
+   reaches. */
+typedef struct frame {
+  uint8_t bits;
+  void *slots[8];
+  int64_t result;
+  closure closures[8];
+} frame;
+
+#define DEFER(f, k, fn, v)                                                     \
+  do {                                                                         \
+    (f).closures[k] = (closure){fn, &(f).result, v};                           \
+    (f).slots[k] = &(f).closures[k];                                           \
+    (f).bits |= (uint8_t)(1u << (k));                                          \
+  } while (0)
+)c";
+
+constexpr const char *ContractProgram = R"c(
+static void recover_minus_one(void *c) {
+  const int eligible = neverd_go_claim((const void *)recover_minus_one);
+  if (neverd_go_recover(eligible).type)
+    *((closure *)c)->result = -1;
+}
+
+static int64_t recover_in_place(int fail) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, recover_minus_one, 0);
+  if (fail)
+    neverd_go_panic(string_type, &boom);
+  f.result = 1;
+  f.bits = 0;
+  recover_minus_one(&f.closures[0]);
+  neverd_go_leave(activation);
+  return f.result;
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+static void times_three(void *c) { *((closure *)c)->result *= 3; }
+static void plus_seven(void *c) { *((closure *)c)->result += 7; }
+
+static int64_t named_result(int64_t seed) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, times_three, 0);
+  DEFER(f, 1, plus_seven, 0);
+  f.result = seed;
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+static void append_digit(void *c) {
+  closure *k = (closure *)c;
+  *k->result = *k->result * 10 + k->value;
+}
+
+static int64_t registered_loop(int n) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(NULL, NULL);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  for (int k = 0; k < n; ++k) {
+    f.closures[k] = (closure){append_digit, &f.result, k};
+    neverd_go_deferproc(activation, &f.closures[k]);
+  }
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+static int64_t deepest(int fail) {
+  if (fail)
+    neverd_go_panic(string_type, &boom);
+  return 1;
+}
+static int64_t middle(int fail) { return deepest(fail) + 2; }
+static int64_t outer(int fail) { return middle(fail) + 1; }
+
+static void negate_less_100(void *c) {
+  const int eligible = neverd_go_claim((const void *)negate_less_100);
+  if (neverd_go_recover(eligible).type) {
+    int64_t *result = ((closure *)c)->result;
+    *result = -*result - 100;
+  }
+}
+
+static int64_t catch_deep(int fail) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, negate_less_100, 0);
+  f.result = 5;
+  f.result = outer(fail);
+  f.bits = 0;
+  negate_less_100(&f.closures[0]);
+  neverd_go_leave(activation);
+  return f.result;
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+/* 2 for the second panic's value, 1 for the first's. */
+static void which_recovered(void *c) {
+  const int eligible = neverd_go_claim((const void *)which_recovered);
+  const neverd_go_iface v = neverd_go_recover(eligible);
+  *((closure *)c)->result = v.data == &again ? 2 : v.data == &boom ? 1 : 0;
+}
+static void panic_again(void *c) {
+  (void)c;
+  neverd_go_panic(string_type, &again);
+}
+
+static int64_t panic_during_defer(void) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, which_recovered, 0);
+  DEFER(f, 1, panic_again, 0);
+  neverd_go_panic(string_type, &boom);
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+static int helper_recovers(void) {
+  const int eligible = neverd_go_claim((const void *)helper_recovers);
+  return neverd_go_recover(eligible).type != NULL;
+}
+static void call_helper(void *c) {
+  if (helper_recovers())
+    *((closure *)c)->result += 1;
+}
+static void add_ten_if_recovered(void *c) {
+  const int eligible = neverd_go_claim((const void *)add_ten_if_recovered);
+  if (neverd_go_recover(eligible).type)
+    *((closure *)c)->result += 10;
+}
+
+static int64_t indirect_recover(void) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, add_ten_if_recovered, 0);
+  DEFER(f, 1, call_helper, 0);
+  neverd_go_panic(string_type, &boom);
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+static void recover_into(int64_t *p, int64_t tag) {
+  const int eligible = neverd_go_claim((const void *)recover_into);
+  if (neverd_go_recover(eligible).type)
+    *p = tag;
+}
+static void wrapper(void *c) {
+  neverd_go_wrap((const void *)wrapper, (const void *)recover_into);
+  closure *k = (closure *)c;
+  recover_into(k->result, k->value);
+}
+/* defer recover(): a wrapper calls recover itself and claims nothing. */
+static void wrapper_recovers(void *c) {
+  if (neverd_go_recover(0).type)
+    *((closure *)c)->result += 100;
+}
+
+static int64_t via_wrapper(int64_t tag) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, wrapper, tag);
+  neverd_go_panic(string_type, &boom);
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+static int64_t deferred_recover_builtin(void) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, add_ten_if_recovered, 0);
+  DEFER(f, 1, wrapper_recovers, 0);
+  neverd_go_panic(string_type, &boom);
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+static void recover_then_append(void *c) {
+  const int eligible = neverd_go_claim((const void *)recover_then_append);
+  if (neverd_go_recover(eligible).type)
+    append_digit(c);
+}
+
+/* The newest deferred call recovers; the older ones still run, from the
+   deferreturn path. */
+static int64_t defers_after_recovery(void) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, append_digit, 1);
+  DEFER(f, 1, append_digit, 2);
+  DEFER(f, 2, recover_then_append, 3);
+  neverd_go_panic(string_type, &boom);
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+/* A deferred call that defers and recovers a panic of its own, and returns:
+   the first panic goes on to the frame's older deferred call. */
+static void mark_and_recover(void *c) {
+  const int eligible = neverd_go_claim((const void *)mark_and_recover);
+  if (neverd_go_recover(eligible).data == &again)
+    *((closure *)c)->result += 1;
+}
+static void contained(void *c) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  f.closures[0] = (closure){mark_and_recover, ((closure *)c)->result, 0};
+  f.slots[0] = &f.closures[0];
+  f.bits = 1;
+  neverd_go_panic(string_type, &again);
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+}
+
+static int64_t panic_contained_in_defer(void) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, add_ten_if_recovered, 0);
+  DEFER(f, 1, contained, 0);
+  neverd_go_panic(string_type, &boom);
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+int main(void) {
+  printf("recover_in_place(1) = %lld\n", (long long)recover_in_place(1));
+  printf("recover_in_place(0) = %lld\n", (long long)recover_in_place(0));
+  printf("named_result(5) = %lld\n", (long long)named_result(5));
+  printf("registered_loop(4) = %lld\n", (long long)registered_loop(4));
+  printf("catch_deep(1) = %lld\n", (long long)catch_deep(1));
+  printf("catch_deep(0) = %lld\n", (long long)catch_deep(0));
+  printf("panic_during_defer() = %lld\n", (long long)panic_during_defer());
+  printf("indirect_recover() = %lld\n", (long long)indirect_recover());
+  printf("via_wrapper(9) = %lld\n", (long long)via_wrapper(9));
+  printf("deferred_recover_builtin() = %lld\n",
+         (long long)deferred_recover_builtin());
+  printf("defers_after_recovery() = %lld\n",
+         (long long)defers_after_recovery());
+  printf("panic_contained_in_defer() = %lld\n",
+         (long long)panic_contained_in_defer());
+  {
+    int64_t untouched = 0;
+    closure c = {add_ten_if_recovered, &untouched, 0};
+    add_ten_if_recovered(&c);
+    printf("recover with no panic = %lld\n", (long long)untouched);
+  }
+  return 0;
+}
+)c";
+
+constexpr const char *ContractExpected = "recover_in_place(1) = -1\n"
+                                         "recover_in_place(0) = 1\n"
+                                         "named_result(5) = 36\n"
+                                         "registered_loop(4) = 3210\n"
+                                         "catch_deep(1) = -105\n"
+                                         "catch_deep(0) = 4\n"
+                                         "panic_during_defer() = 2\n"
+                                         "indirect_recover() = 10\n"
+                                         "via_wrapper(9) = 9\n"
+                                         "deferred_recover_builtin() = 10\n"
+                                         "defers_after_recovery() = 321\n"
+                                         "panic_contained_in_defer() = 11\n"
+                                         "recover with no panic = 0\n";
+
+constexpr const char *FatalProgram = R"c(
+int main(void) {
+  puts("before");
+  neverd_go_panic(string_type, &boom);
+}
+)c";
+
+constexpr const char *GoexitProgram = R"c(
+static void report(void *c) {
+  (void)c;
+  const int eligible = neverd_go_claim((const void *)report);
+  printf("deferred, recover %s\n",
+         neverd_go_recover(eligible).type ? "stopped it" : "is nil");
+}
+
+static void *goroutine(void *argument) {
+  (void)argument;
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  DEFER(f, 0, report, 0);
+  neverd_go_goexit();
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return NULL;
+}
+
+int main(void) {
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, goroutine, NULL) != 0)
+    return 3;
+  pthread_join(thread, NULL);
+  puts("joined");
+  return 0;
+}
+)c";
+
+/// Builds \p Program with the prelude and the support library at \p Level
+/// and runs it: its exit status, with what it printed in \p Output.
+int buildAndRun(const Scratch &Dir, const char *Program, const char *Level,
+                std::string &Output) {
+  const std::string Clang = NEVERD_TEST_CLANG;
+  const std::string Source = Dir.file("program.c");
+  if (!writeFile(Source, std::string(Prelude) + Program))
+    return -1;
+  const std::string Executable = Dir.file("program");
+  const int Built = run(Clang,
+                        {"-std=c11", Level, "-I", NEVERD_C_SUPPORT_DIR, Source,
+                         std::string(NEVERD_C_SUPPORT_DIR) + "/neverd_go.c",
+                         "-pthread", "-o", Executable},
+                        Dir, Output);
+  if (Built != 0) {
+    ADD_FAILURE() << Output;
+    return -1;
+  }
+  return run(Executable, {}, Dir, Output);
+}
+
+/// Whether this host builds and runs the programs: POSIX threads and a
+/// clang.
+bool runsHere(std::string &Why) {
+#if defined(_WIN32)
+  Why = "the Go support library builds with POSIX threads";
+  return false;
+#else
+  const std::string Clang = NEVERD_TEST_CLANG;
+  if (Clang.empty() || !llvm::sys::fs::can_execute(Clang)) {
+    Why = "no host clang";
+    return false;
+  }
+  return true;
+#endif
+}
+
+TEST(GoSupport, DeferredCallsRecoverAsTheRuntimeDoes) {
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  for (const char *Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level);
+    std::string Output;
+    EXPECT_EQ(buildAndRun(Dir, ContractProgram, Level, Output), 0) << Output;
+    EXPECT_EQ(Output, ContractExpected);
+  }
+}
+
+TEST(GoSupport, APanicNothingRecoversEndsTheProcessWithStatusTwo) {
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  std::string Output;
+  EXPECT_EQ(buildAndRun(Dir, FatalProgram, "-O2", Output), 2) << Output;
+  EXPECT_EQ(Output, "before\npanic: boom\n");
+}
+
+TEST(GoSupport, GoexitRunsTheDeferredCallsAndEndsTheThread) {
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  std::string Output;
+  EXPECT_EQ(buildAndRun(Dir, GoexitProgram, "-O2", Output), 0) << Output;
+  EXPECT_EQ(Output, "deferred, recover is nil\njoined\n");
+}
+
+} // namespace

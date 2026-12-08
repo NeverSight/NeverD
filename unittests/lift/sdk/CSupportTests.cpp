@@ -30,6 +30,19 @@ std::optional<std::string> take(const char *Text) {
   return Copy;
 }
 
+/// Expects libneverd to serve \p Name byte for byte as the file it is built
+/// from.
+void expectServed(const std::string &Name) {
+  SCOPED_TRACE(Name);
+  const std::optional<std::string> Text =
+      take(neverd_c_support_file(Name.c_str()));
+  ASSERT_TRUE(Text.has_value());
+  auto File = llvm::MemoryBuffer::getFile(std::string(NEVERD_C_SUPPORT_DIR) +
+                                          "/" + Name);
+  ASSERT_TRUE(static_cast<bool>(File)) << File.getError().message();
+  EXPECT_EQ(*Text, (*File)->getBuffer().str());
+}
+
 TEST(CSupport, EveryFileAUnitNamesIsTheOneItIsBuiltFrom) {
   // The Itanium bridge's files for each of its ISAs, and the Microsoft
   // one's for x64 Windows.
@@ -39,16 +52,11 @@ TEST(CSupport, EveryFileAUnitNamesIsTheOneItIsBuiltFrom) {
       {neverd::Arch::X64, neverd::BinaryFormat::COFF}};
   for (const auto &[Target, Format] : Targets)
     for (const std::string &Name :
-         neverd::cExceptionSupportFiles(Target, Format)) {
-      SCOPED_TRACE(Name);
-      const std::optional<std::string> Text =
-          take(neverd_c_support_file(Name.c_str()));
-      ASSERT_TRUE(Text.has_value());
-      auto File = llvm::MemoryBuffer::getFile(
-          std::string(NEVERD_C_SUPPORT_DIR) + "/" + Name);
-      ASSERT_TRUE(static_cast<bool>(File)) << File.getError().message();
-      EXPECT_EQ(*Text, (*File)->getBuffer().str());
-    }
+         neverd::cExceptionSupportFiles(Target, Format))
+      expectServed(Name);
+  // The Go routines, whatever the target.
+  for (const std::string &Name : neverd::goExceptionSupportFiles())
+    expectServed(Name);
 }
 
 TEST(CSupport, NoOtherNameHasAFile) {

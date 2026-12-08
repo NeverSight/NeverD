@@ -151,7 +151,8 @@ set_property(SOURCE capi/IRHelp.cpp APPEND PROPERTY
 # translated C links with where its `neverd.support` note names them.
 set(NEVERD_C_SUPPORT_FILES
     neverd_eh.h neverd_eh_itanium.cpp neverd_eh_x86_64.S neverd_eh_aarch64.S
-    neverd_eh_msvc.h neverd_eh_msvc.c neverd_eh_msvc_x86_64.S)
+    neverd_eh_msvc.h neverd_eh_msvc.c neverd_eh_msvc_x86_64.S
+    neverd_go.h neverd_go.c)
 set(NEVERD_C_SUPPORT_EMBED_DIR "${CMAKE_CURRENT_BINARY_DIR}/c_support")
 set(NEVERD_C_SUPPORT_INCLUDES)
 foreach(_file IN LISTS NEVERD_C_SUPPORT_FILES)

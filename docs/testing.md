@@ -23527,8 +23527,19 @@ official one calls; the test
 the declaration that broke.
 `NeverDCSupportTests` (`sdk/CSupportTests.cpp`) requires
 `neverd_c_support_file` to return each file a unit can name, for x86-64 and
-AArch64, byte for byte as `resources/c-support` holds it, and nothing for any
-other name.
+AArch64 and for Go, byte for byte as `resources/c-support` holds it, and
+nothing for any other name.
+`NeverDGoSupportTests` (`eh/GoSupportTests.cpp`) builds C written as NeverD
+translates Go functions with `neverd_go.c`, at -O0 and -O2, and requires the
+deferred calls to run in Go's order and once each, open-coded and registered,
+a recovery two frames down to resume its function at the deferreturn path with
+the frame's older deferred calls still to run, a panic a deferred call raises
+to be the one an older call recovers, recover() through a helper or `defer
+recover()` to be nil while past a wrapper it recovers, and a deferred call that
+recovers a panic of its own to leave the first one going. A panic nothing
+recovers prints its value and ends with status 2, and Goexit on a thread runs
+its deferred calls with recover() nil and ends the thread. It skips on Windows
+and without a clang.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value
