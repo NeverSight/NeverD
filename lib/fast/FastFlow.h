@@ -286,8 +286,11 @@ private:
 
   unsigned track(uint32_t Cell);
   /// Finds the stores storesUnread() answers for, from the reads counted
-  /// with every store taken to read what it stores; false when there are
-  /// none.
+  /// with every store taken to read what it stores. True where that
+  /// changes what a block reads: where one stores an argument as the
+  /// function was passed it. A word a transfer lists the transfer reads
+  /// too, and the address a call of the next instruction pushes is no
+  /// value the function was passed.
   bool findUnreadStores(const FunctionGraph &Graph, const FunctionBody &Body);
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.

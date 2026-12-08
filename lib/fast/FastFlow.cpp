@@ -1029,6 +1029,9 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     unsigned Size;
     uint32_t Statement;
     Holds What;
+    // It stores an argument cell's incoming value, which nothing else in
+    // its block may read.
+    bool Argument = false;
   };
   llvm::SmallVector<Candidate, 8> Candidates;
   const auto IsArgument = [&](uint32_t Cell) {
@@ -1099,7 +1102,7 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       if (Stored.Kind == ValueKind::Entry && Stored.B == Id &&
           S.Size == Registers.cellBytes(Stored.A) && IsArgument(Stored.A) &&
           !writtenOnEntry(Id, Stored.A))
-        Candidates.push_back({At, S.Size, I, Holds::Nothing});
+        Candidates.push_back({At, S.Size, I, Holds::Nothing, true});
     }
   }
   if (Candidates.empty())
@@ -1137,9 +1140,12 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
   if (Candidates.empty())
     return false;
   UnreadStore.assign(Body.Statements.size(), 0);
-  for (const Candidate &C : Candidates)
+  bool Changes = false;
+  for (const Candidate &C : Candidates) {
     UnreadStore[C.Statement] = 1;
-  return true;
+    Changes |= C.Argument;
+  }
+  return Changes;
 }
 
 void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
@@ -1358,7 +1364,8 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
                        Statements.back().Jump == JumpKind::Unresolved);
   }
   // What is read, with every store taken to read what it stores; and once
-  // more where that shows a store of an argument to be one nothing reads.
+  // more where that shows a store of an argument as the function was
+  // passed it to be one nothing reads.
   for (bool Again = true; Again;) {
     // What each block's statements read, whatever is live after it; and
     // while the facts of later functions are to come, what they read but
