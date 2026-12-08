@@ -609,19 +609,25 @@ TEST(ItaniumSourceEH, ACatchOfATypeTheTableLacksLeavesTheFunctionOut) {
 #define NEVERD_ITANIUM_SOURCE_EH_RUNS 1
 #endif
 
+/// How C that calls into the support library begins its note for a fixture
+/// built for this host's architecture: the files in name order. Translation
+/// checks it, and Translation compiles on every host, as the fixtures it
+/// serves run only where NEVERD_ITANIUM_SOURCE_EH_RUNS says.
+#if defined(__aarch64__)
+constexpr const char *HostSupportNote =
+    "/* neverd.support: neverd_eh.h neverd_eh_aarch64.S neverd_eh_itanium.cpp ";
+#else
+constexpr const char *HostSupportNote =
+    "/* neverd.support: neverd_eh.h neverd_eh_itanium.cpp neverd_eh_x86_64.S ";
+#endif
+
 #ifdef NEVERD_ITANIUM_SOURCE_EH_RUNS
 /// The support library's trampoline for this host, and the C++ library its
 /// programs link.
 #if defined(__aarch64__)
 constexpr const char *HostTrampoline = "neverd_eh_aarch64.S";
-/// How C that calls into the support library begins its note on this host:
-/// the files in name order.
-constexpr const char *HostSupportNote =
-    "/* neverd.support: neverd_eh.h neverd_eh_aarch64.S neverd_eh_itanium.cpp ";
 #else
 constexpr const char *HostTrampoline = "neverd_eh_x86_64.S";
-constexpr const char *HostSupportNote =
-    "/* neverd.support: neverd_eh.h neverd_eh_itanium.cpp neverd_eh_x86_64.S ";
 #endif
 #if defined(__APPLE__)
 constexpr const char *HostCxxLibrary = "-lc++";
