@@ -935,7 +935,9 @@ Open, in order:
   the readable form with the reason in the analysis-only note. LLVM C
   lowers them in the module printed C is made from (emitSourceMsvcCxx),
   single functions and whole images alike. Open: the native Windows lane
-  of NeverDMsvcSourceEHTests (fixtures
+  of NeverDMsvcSourceEHTests (with the Rust panic fixture) and the arm64
+  macOS lane of NeverDItaniumSourceEHTests run only on CI, untried there
+  yet (fixtures
   built by cl.exe for FH4 and by rustc for x86_64-pc-windows-msvc panics,
   whose catches name `rust_panic`; translated C by clang-cl) is the only
   qualification of FH4 and Rust on Windows; catch blocks embedded in their

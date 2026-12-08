@@ -15,6 +15,7 @@
 
 #include "gtest/gtest.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Object/COFF.h"
@@ -25,10 +26,13 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <optional>
 #include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -216,7 +220,10 @@ struct LaneSteps {
   std::function<int(const std::vector<std::string> &, const std::string &,
                     const std::string &)>
       CompileC;
-  std::function<int(const std::vector<std::string> &, const std::string &)>
+  /// Links the objects to the program; what the linker printed goes to the
+  /// last argument.
+  std::function<int(const std::vector<std::string> &, const std::string &,
+                    std::string &)>
       Link;
   std::function<int(const std::string &, std::string &)> Run;
   /// The options translated C compiles with besides the support library's
@@ -224,10 +231,32 @@ struct LaneSteps {
   std::vector<std::string> COptions;
 };
 
+/// The functions a failed link of a translated program names as undefined,
+/// as link.exe (`unresolved external symbol sym referenced in`, a decorated
+/// name in parentheses after its undecorated one) and lld-link (`undefined
+/// symbol: sym`) report them.
+std::vector<std::string> undefinedSymbols(const std::string &LinkOutput) {
+  static const std::regex Undefined(
+      R"re(unresolved external symbol (?:"[^"]*" \()?([^\s()"]+)\)? referenced|undefined symbol: ([^\s]+))re");
+  std::vector<std::string> Symbols;
+  for (std::sregex_iterator It(LinkOutput.begin(), LinkOutput.end(), Undefined),
+       End;
+       It != End; ++It)
+    Symbols.push_back((*It)[1].matched ? (*It)[1].str() : (*It)[2].str());
+  return Symbols;
+}
+
+/// The links a translated program tries, each after translating the
+/// functions of the image the one before found undefined.
+constexpr unsigned kMaxLinkRounds = 6;
+
 /// Translates \p F's functions in \p Original to HighC and to LLVM C, and
 /// runs each program built from that C, the support library the CLI writes,
 /// \p Rest and, for LLVM C, the original loaded image storage it names: it
-/// must print \p Want and end as the original ends.
+/// must print \p Want and end as the original ends. A function of the image
+/// the translated ones call that the rest of the program does not define, as
+/// a Rust crate's own drop glue, is translated too, after a link that misses
+/// it.
 void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
                                const std::string &Original,
                                const std::vector<std::string> &Rest,
@@ -240,11 +269,13 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
     const std::string Route = LLVMC ? "l" : "h";
     std::vector<std::string> Objects;
     std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
-    for (size_t I = 0; I < F.Functions.size(); ++I) {
-      SCOPED_TRACE(F.Functions[I]);
-      const std::string Stem = Route + "f" + std::to_string(I);
+    std::set<std::string> Asked;
+    auto Translate = [&](const std::string &Function) {
+      SCOPED_TRACE(Function);
+      const std::string Stem = Route + "f" + std::to_string(Asked.size());
+      Asked.insert(Function);
       const std::string C = Dir.file(Stem + ".c");
-      std::vector<std::string> Decompile{"decompile", "--func", F.Functions[I],
+      std::vector<std::string> Decompile{"decompile", "--func", Function,
                                          "--support-dir", Support};
       if (LLVMC)
         Decompile.push_back("--llvm");
@@ -253,18 +284,23 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       auto Text = llvm::MemoryBuffer::getFile(C);
       ASSERT_TRUE(static_cast<bool>(Text));
       const std::string Translated = (*Text)->getBuffer().str();
-      EXPECT_TRUE(llvm::StringRef(Translated)
-                      .contains("/* neverd.support: neverd_eh_msvc.c "
-                                "neverd_eh_msvc.h neverd_eh_msvc_x86_64.S "))
-          << Translated;
+      if (llvm::is_contained(F.Functions, Function))
+        EXPECT_TRUE(llvm::StringRef(Translated)
+                        .contains("/* neverd.support: neverd_eh_msvc.c "
+                                  "neverd_eh_msvc.h neverd_eh_msvc_x86_64.S "))
+            << Translated;
       static const std::regex Storage(
           R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
       for (std::sregex_iterator
                It(Translated.begin(), Translated.end(), Storage),
            End;
-           It != End; ++It)
-        Images[(*It)[2]] = {std::stoull((*It)[1].str(), nullptr, 16),
-                            std::stoull((*It)[3].str())};
+           It != End; ++It) {
+        // Each function's C declares as much of the storage as it reads.
+        std::pair<uint64_t, uint64_t> &Extent = Images[(*It)[2]];
+        Extent.first = std::stoull((*It)[1].str(), nullptr, 16);
+        Extent.second =
+            std::max<uint64_t>(Extent.second, std::stoull((*It)[3].str()));
+      }
       // The C, compiled without its comments.
       const std::string Code = Dir.file(Stem + "_code.c");
       ASSERT_TRUE(writeFile(Code, withoutComments(Translated)));
@@ -273,24 +309,11 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       Options.insert(Options.end(), {"-O1", "-I", Support, "-Wno-everything"});
       ASSERT_EQ(Steps.CompileC(Options, Code, Object), 0) << Translated;
       Objects.push_back(Object);
-    }
-    for (const auto &[Name, Extent] : Images) {
-      const std::optional<std::string> Bytes =
-          imageStorage(Original, Extent.first, Extent.second);
-      ASSERT_TRUE(Bytes.has_value()) << Name;
-      const std::string Raw = Dir.file(Route + Name + ".bin");
-      ASSERT_TRUE(writeFile(Raw, *Bytes));
-      // The assembler reads a backslash in a string as an escape.
-      llvm::SmallString<128> Slashed(Raw);
-      llvm::sys::path::native(Slashed, llvm::sys::path::Style::posix);
-      const std::string Assembly = Dir.file(Route + Name + "_image.S");
-      ASSERT_TRUE(writeFile(Assembly, ".section .rdata,\"dr\"\n.globl " + Name +
-                                          "\n.p2align 4\n" + Name +
-                                          ":\n.incbin \"" +
-                                          Slashed.str().str() + "\"\n"));
-      const std::string Object = Dir.file(Route + Name + "_image.obj");
-      ASSERT_EQ(Steps.CompileC({}, Assembly, Object), 0);
-      Objects.push_back(Object);
+    };
+    for (const std::string &Function : F.Functions) {
+      Translate(Function);
+      if (testing::Test::HasFatalFailure())
+        return;
     }
     const std::string FrameHandler = Dir.file(Route + "neverd_eh_msvc.obj");
     const std::string Trampoline =
@@ -303,10 +326,53 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
     ASSERT_EQ(
         Steps.CompileC({}, Support + "/neverd_eh_msvc_x86_64.S", Trampoline),
         0);
-    Objects.insert(Objects.end(), Rest.begin(), Rest.end());
-    Objects.insert(Objects.end(), {FrameHandler, Trampoline});
     const std::string Program = Dir.file(Route + "translated.exe");
-    ASSERT_EQ(Steps.Link(Objects, Program), 0);
+    int Linked = -1;
+    std::string Printed;
+    // The storage objects built from this original, by the extent each
+    // holds: a lane builds its fixture at several levels in one directory.
+    std::map<std::string, std::pair<uint64_t, uint64_t>> Built;
+    for (unsigned Round = 0; Round < kMaxLinkRounds && Linked != 0; ++Round) {
+      std::vector<std::string> Linking = Objects;
+      for (const auto &[Name, Extent] : Images) {
+        const std::string Object = Dir.file(Route + Name + "_image.obj");
+        const auto Known = Built.find(Name);
+        if (Known == Built.end() || Known->second != Extent) {
+          const std::optional<std::string> Bytes =
+              imageStorage(Original, Extent.first, Extent.second);
+          ASSERT_TRUE(Bytes.has_value()) << Name;
+          const std::string Raw = Dir.file(Route + Name + ".bin");
+          ASSERT_TRUE(writeFile(Raw, *Bytes));
+          // The assembler reads a backslash in a string as an escape.
+          llvm::SmallString<128> Slashed(Raw);
+          llvm::sys::path::native(Slashed, llvm::sys::path::Style::posix);
+          const std::string Assembly = Dir.file(Route + Name + "_image.S");
+          ASSERT_TRUE(writeFile(Assembly, ".section .rdata,\"dr\"\n.globl " +
+                                              Name + "\n.p2align 4\n" + Name +
+                                              ":\n.incbin \"" +
+                                              Slashed.str().str() + "\"\n"));
+          ASSERT_EQ(Steps.CompileC({}, Assembly, Object), 0);
+          Built[Name] = Extent;
+        }
+        Linking.push_back(Object);
+      }
+      Linking.insert(Linking.end(), Rest.begin(), Rest.end());
+      Linking.insert(Linking.end(), {FrameHandler, Trampoline});
+      Linked = Steps.Link(Linking, Program, Printed);
+      if (Linked == 0)
+        break;
+      bool Added = false;
+      for (const std::string &Symbol : undefinedSymbols(Printed))
+        if (!Asked.count(Symbol)) {
+          Translate(Symbol);
+          if (testing::Test::HasFatalFailure())
+            return;
+          Added = true;
+        }
+      if (!Added)
+        break;
+    }
+    ASSERT_EQ(Linked, 0) << Printed;
     std::string Actual;
     EXPECT_EQ(Steps.Run(Program, Actual), 0) << Actual;
     EXPECT_EQ(Actual, Want);
@@ -357,14 +423,12 @@ std::string withoutCarriageReturns(const std::string &Printed) {
     return Status;
   };
   Steps.Link = [&](const std::vector<std::string> &Objects,
-                   const std::string &Image) {
+                   const std::string &Image, std::string &Printed) {
     std::vector<std::string> Args{"/nologo", "/MD", "/Fe" + Image};
     Args.insert(Args.end(), Objects.begin(), Objects.end());
     Args.insert(Args.end(), Libraries.begin(), Libraries.end());
     Args.insert(Args.end(), {"/link", "/DEBUG", "/INCREMENTAL:NO"});
-    const int Status = run(*CL, Args, Dir, Output);
-    EXPECT_EQ(Status, 0) << Output;
-    return Status;
+    return run(*CL, Args, Dir, Printed);
   };
   Steps.Run = [&](const std::string &Image, std::string &Printed) {
     const int Status = run(Image, {}, Dir, Printed);
@@ -384,7 +448,7 @@ std::string withoutCarriageReturns(const std::string &Printed) {
       Args.insert(Args.end(), {"/c", Source, "/Fo" + Whole});
       ASSERT_EQ(run(*CL, Args, Dir, Output), 0) << Output;
       const std::string Original = Dir.file("original.exe");
-      ASSERT_EQ(Steps.Link({Whole}, Original), 0);
+      ASSERT_EQ(Steps.Link({Whole}, Original, Output), 0) << Output;
       std::string Want;
       ASSERT_EQ(Steps.Run(Original, Want), 0) << Want;
       ASSERT_EQ(Want, F.Expected);
@@ -453,20 +517,21 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
   auto Link = [&](std::vector<std::string> Objects, const std::string &Image,
                   bool Debug) {
     std::vector<std::string> Args{"-nologo", "-entry:mainCRTStartup",
-                                  "-subsystem:console", "-out:" + Image};
+                                  "-subsystem:console", "-demangle:no",
+                                  "-out:" + Image};
     if (Debug)
       Args.insert(Args.end(), {"-debug", "-pdb:" + Image + ".pdb"});
     Args.insert(Args.end(), Objects.begin(), Objects.end());
     Args.insert(Args.end(), Libraries.begin(), Libraries.end());
-    const int Status = run(Tools->Link, Args, Dir, Output);
-    EXPECT_EQ(Status, 0) << Output;
-    return Status;
+    return run(Tools->Link, Args, Dir, Output);
   };
   LaneSteps Steps;
   Steps.CompileC = Compile;
   Steps.Link = [&](const std::vector<std::string> &Objects,
-                   const std::string &Image) {
-    return Link(Objects, Image, false);
+                   const std::string &Image, std::string &Printed) {
+    const int Status = Link(Objects, Image, false);
+    Printed = Output;
+    return Status;
   };
   // A program that crashes ends at once rather than wait in winedbg.
   Steps.Run = [&](const std::string &Image, std::string &Printed) {
@@ -491,7 +556,7 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     const std::string Whole = Dir.file("original.obj");
     ASSERT_EQ(Compile(Options, Source, Whole), 0);
     const std::string Original = Dir.file("original.exe");
-    ASSERT_EQ(Link({Whole, Shim}, Original, true), 0);
+    ASSERT_EQ(Link({Whole, Shim}, Original, true), 0) << Output;
     std::string Want;
     ASSERT_EQ(Steps.Run(Original, Want), 0) << Want;
     ASSERT_EQ(Want, F.Expected);
@@ -981,6 +1046,164 @@ TEST(MsvcSourceEH, ACatchBlockThrowsToAnOuterTryOfItsFunction) {
                                   "+30\n"
                                   "-30\n"
                                   "main other\n"});
+}
+
+/// The Rust program of the Itanium source tests, as rustc builds it for x64
+/// Windows: its panics are Microsoft C++ exceptions, which catch_unwind
+/// catches by rust_panic's type descriptor. inner's Noisy drops as the panic
+/// passes it, outer's catch_unwind takes it and reads its payload, and a panic
+/// of inner alone reaches main's own catch_unwind.
+constexpr const char *RustFixture = R"rust(
+use std::panic;
+
+#[no_mangle]
+#[inline(never)]
+pub extern "C" fn noisy_dropped(id: i32) {
+    println!("drop {}", id);
+}
+
+pub struct Noisy(pub i32);
+impl Drop for Noisy {
+    #[inline(always)]
+    fn drop(&mut self) {
+        noisy_dropped(self.0);
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+pub extern "C-unwind" fn rust_raise(value: i32) -> i32 {
+    if value != 0 {
+        panic::panic_any(value);
+    }
+    value
+}
+
+#[cfg(not(translated))]
+#[no_mangle]
+#[inline(never)]
+pub extern "C-unwind" fn inner(fail: i32) -> i32 {
+    let _a = Noisy(1);
+    rust_raise(fail) + 7
+}
+
+#[cfg(not(translated))]
+#[no_mangle]
+#[inline(never)]
+pub extern "C-unwind" fn outer(fail: i32) -> i32 {
+    let _b = Noisy(2);
+    match panic::catch_unwind(|| inner(fail)) {
+        Ok(v) => v,
+        Err(payload) => match payload.downcast::<i32>() {
+            Ok(v) => -*v,
+            Err(_) => -1000,
+        },
+    }
+}
+
+#[cfg(translated)]
+extern "C-unwind" {
+    fn inner(fail: i32) -> i32;
+    fn outer(fail: i32) -> i32;
+}
+
+#[allow(unused_unsafe)]
+fn call_outer(v: i32) -> i32 {
+    unsafe { outer(v) }
+}
+
+#[allow(unused_unsafe)]
+fn call_inner(v: i32) -> i32 {
+    unsafe { inner(v) }
+}
+
+fn main() {
+    std::hint::black_box(std::ptr::drop_in_place::<Noisy> as unsafe fn(*mut Noisy));
+    std::hint::black_box(
+        std::ptr::drop_in_place::<Box<dyn std::any::Any + Send>>
+            as unsafe fn(*mut Box<dyn std::any::Any + Send>),
+    );
+    panic::set_hook(Box::new(|_| println!("hook")));
+    {
+        let _first = Noisy(0);
+    }
+    println!("normal = {}", call_outer(0));
+    println!("panic = {}", call_outer(3));
+    match panic::catch_unwind(|| call_inner(5)) {
+        Ok(v) => println!("returned {}", v),
+        Err(payload) => match payload.downcast::<i32>() {
+            Ok(v) => println!("main caught {}", *v),
+            Err(_) => println!("main caught something else"),
+        },
+    }
+}
+)rust";
+
+/// Builds the Rust fixture for x64 Windows with the host's rustc and runs
+/// both routes' programs natively. Only x64 Windows calls it.
+[[maybe_unused]] void expectRustRunsAsOriginal() {
+  const std::string Clang = NEVERD_TEST_CLANG;
+  // The rustc the environment names, as the source dialect tests take it,
+  // else one on PATH.
+  std::string Rustc;
+  if (const char *FromEnv = std::getenv("NEVERD_TEST_RUSTC"))
+    Rustc = FromEnv;
+  else if (auto Found = llvm::sys::findProgramByName("rustc"))
+    Rustc = *Found;
+  if (Clang.empty() || !llvm::sys::fs::can_execute(Clang) || Rustc.empty())
+    GTEST_SKIP() << "needs clang and rustc";
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  const std::string Source = Dir.file("fixture.rs");
+  ASSERT_TRUE(writeFile(Source, RustFixture));
+  std::string Output;
+  LaneSteps Steps;
+  Steps.CompileC = [&](const std::vector<std::string> &Options,
+                       const std::string &In, const std::string &Object) {
+    std::vector<std::string> Args{"--target=x86_64-pc-windows-msvc",
+                                  "-fms-extensions"};
+    Args.insert(Args.end(), Options.begin(), Options.end());
+    Args.insert(Args.end(), {"-c", In, "-o", Object});
+    const int Status = run(Clang, Args, Dir, Output);
+    EXPECT_EQ(Status, 0) << Output;
+    return Status;
+  };
+  // rustc links the rest of the program, built to declare the translated
+  // functions only, with the objects it is given.
+  Steps.Link = [&](const std::vector<std::string> &Objects,
+                   const std::string &Image, std::string &Printed) {
+    std::vector<std::string> Args{"-C",   "opt-level=2", "--cfg", "translated",
+                                  Source, "-o",          Image};
+    for (const std::string &Object : Objects)
+      Args.insert(Args.end(), {"-C", "link-arg=" + Object});
+    return run(Rustc, Args, Dir, Printed);
+  };
+  Steps.Run = [&](const std::string &Image, std::string &Printed) {
+    const int Status = run(Image, {}, Dir, Printed);
+    Printed = withoutCarriageReturns(Printed);
+    return Status;
+  };
+  const std::string Original = Dir.file("original.exe");
+  ASSERT_EQ(run(Rustc, {"-C", "opt-level=2", "-g", Source, "-o", Original}, Dir,
+                Output),
+            0)
+      << Output;
+  const std::string Expected =
+      "drop 0\ndrop 1\ndrop 2\nnormal = 7\nhook\ndrop 1\ndrop 2\n"
+      "panic = -3\nhook\ndrop 1\nmain caught 5\n";
+  std::string Want;
+  ASSERT_EQ(Steps.Run(Original, Want), 0) << Want;
+  ASSERT_EQ(Want, Expected);
+  expectRoutesRunAsOriginal({RustFixture, {"inner", "outer"}, Expected}, Dir,
+                            Original, {}, Want, Steps);
+}
+
+TEST(MsvcSourceEH, ARustPanicUnwindsAsTheOriginalDoes) {
+#if defined(_WIN32) && defined(_M_X64)
+  expectRustRunsAsOriginal();
+#else
+  GTEST_SKIP() << "builds Rust for x64 Windows on an x64 Windows host";
+#endif
 }
 
 } // namespace

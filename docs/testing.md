@@ -23422,7 +23422,12 @@ Clang at -O0 and -O2, translate functions of it to LLVM C and to HighC, compile
 that C with its comments removed as C11, link it with the rest of the fixture
 and the support library the CLI writes beside it (`--support-dir`), and require
 the program to print what the original prints, and each translated text to name
-the support files in its `neverd.support` note. The harness (`Translation`)
+the support files in its `neverd.support` note. On arm64 macOS the fixtures
+build with the host Clang against libc++abi: the harness reads the original
+loaded image storage from the Mach-O segments, links the AArch64 trampoline,
+maps the undefined symbols ld64 reports, demangled, back to the image's
+symbols, and skips the `WithGCC` variants, where g++ is Apple's Clang.
+The harness (`Translation`)
 also translates each function of the image's own the C calls, which no other
 object can name (`__clang_call_terminate`), and each the link reports undefined:
 an inline function only the translated code called, which the rebuilt fixture
@@ -23481,8 +23486,12 @@ catch block that a try around it takes. On x64 Windows the suite builds
 the fixtures with MSVC instead, as __CxxFrameHandler4 tables and, with
 /d2FH4-, as __CxxFrameHandler3 ones, at /Od and /O2, links each program with
 the Microsoft runtime and runs it natively, where the MSVC developer
-environment gives cl. Elsewhere it skips where clang, lld-link or Wine is
-missing.
+environment gives cl, and builds the Rust panic fixture with rustc for
+x86_64-pc-windows-msvc, whose panics are Microsoft C++ exceptions that
+`catch_unwind` catches by rust_panic's type descriptor. A function of the
+image the translated ones call that the rest of a program does not define, as
+a crate's own drop glue, is translated after the link that misses it.
+Elsewhere it skips where clang, lld-link or Wine is missing.
 `DataSymbolBindings.PartialUnitsLinkABIIdentitiesAndCopiedObjects` requires
 `collectLinkedDataObjects` to list the type_info, name, vtable and VTT of a
 type with external linkage and a copied object, each with its symbol's extent,

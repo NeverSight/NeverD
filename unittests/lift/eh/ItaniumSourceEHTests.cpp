@@ -29,12 +29,14 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/Demangle/Demangle.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Object/MachO.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -487,8 +489,30 @@ TEST(ItaniumSourceEH, ACatchOfATypeTheTableLacksLeavesTheFunctionOut) {
 
 // --- Translated C that runs ------------------------------------------------
 
-#if defined(__x86_64__) && defined(__linux__) && defined(__GLIBCXX__)
+#if (defined(__x86_64__) && defined(__linux__) && defined(__GLIBCXX__)) ||     \
+    (defined(__aarch64__) && defined(__APPLE__))
 #define NEVERD_ITANIUM_SOURCE_EH_RUNS 1
+#endif
+
+#ifdef NEVERD_ITANIUM_SOURCE_EH_RUNS
+/// The support library's trampoline for this host, and the C++ library its
+/// programs link.
+#if defined(__aarch64__)
+constexpr const char *HostTrampoline = "neverd_eh_aarch64.S";
+/// How C that calls into the support library begins its note on this host:
+/// the files in name order.
+constexpr const char *HostSupportNote =
+    "/* neverd.support: neverd_eh.h neverd_eh_aarch64.S neverd_eh_itanium.cpp ";
+#else
+constexpr const char *HostTrampoline = "neverd_eh_x86_64.S";
+constexpr const char *HostSupportNote =
+    "/* neverd.support: neverd_eh.h neverd_eh_itanium.cpp neverd_eh_x86_64.S ";
+#endif
+#if defined(__APPLE__)
+constexpr const char *HostCxxLibrary = "-lc++";
+#else
+constexpr const char *HostCxxLibrary = "-lstdc++";
+#endif
 #endif
 
 /// The scalar fixture of the C++ exception lowering: exception_demo is the
@@ -618,6 +642,16 @@ std::map<std::string, ImageFunction> imageFunctions(const std::string &Image) {
   return Functions;
 }
 
+/// The symbol a C name has in this host's objects: Mach-O's begins with an
+/// underscore.
+[[maybe_unused]] std::string symbolOf(const std::string &CName) {
+#if defined(__APPLE__)
+  return "_" + CName;
+#else
+  return CName;
+#endif
+}
+
 /// The bytes of \p Image as its loadable segments lay them out from \p Base,
 /// \p Size of them: what LLVM C reads as the original loaded image storage.
 std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
@@ -626,6 +660,22 @@ std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
   if (!Binary) {
     llvm::consumeError(Binary.takeError());
     return std::nullopt;
+  }
+  if (const auto *MachO =
+          llvm::dyn_cast<llvm::object::MachOObjectFile>(Binary->getBinary())) {
+    std::string Bytes(Size, '\0');
+    const llvm::StringRef File = MachO->getData();
+    for (const auto &Command : MachO->load_commands()) {
+      if (Command.C.cmd != llvm::MachO::LC_SEGMENT_64)
+        continue;
+      const llvm::MachO::segment_command_64 Segment =
+          MachO->getSegment64LoadCommand(Command);
+      for (uint64_t I = 0; I < Segment.filesize; ++I)
+        if (Segment.vmaddr + I >= Base && Segment.vmaddr + I - Base < Size &&
+            Segment.fileoff + I < File.size())
+          Bytes[Segment.vmaddr + I - Base] = File[Segment.fileoff + I];
+    }
+    return Bytes;
   }
   const auto *ELF =
       llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary());
@@ -666,8 +716,8 @@ public:
   /// which the CLI writes into the support directory.
   void add(const std::vector<std::string> &Functions, bool Bridged) {
     for (const std::string &Function : Functions) {
-      ASSERT_TRUE(Symbols.count(Function)) << Function;
-      Chosen.insert(Function);
+      ASSERT_TRUE(Symbols.count(symbolOf(Function))) << Function;
+      Chosen.insert(symbolOf(Function));
       translate(Function, /*Asked=*/true, Bridged);
       if (testing::Test::HasFatalFailure())
         return;
@@ -675,23 +725,41 @@ public:
   }
 
   /// Translates each function of the image that \p LinkOutput, a link's
-  /// diagnostics with its symbols left mangled, reports undefined: an inline
-  /// function only the translated code called, which the rest of the
-  /// program no longer emits. Whether it found one.
+  /// diagnostics, reports undefined: an inline function only the translated
+  /// code called, which the rest of the program no longer emits. Whether it
+  /// found one.
   bool addUndefined(const std::string &LinkOutput) {
-    static const std::regex Undefined("undefined reference to `([^']+)'");
+    // GNU ld's `undefined reference to `sym'`, the symbols left mangled, and
+    // ld64's `"sym", referenced from:`, which spells a C++ symbol as
+    // __cxa_demangle does without its Mach-O underscore: the Clang driver
+    // asks it to, with no option to stop it.
+    static const std::regex Undefined(
+        "undefined reference to `([^']+)'|\"([^\"]+)\", referenced from:");
+    if (Spellings.empty())
+      for (const auto &[Symbol, Function] : Symbols)
+        if (llvm::StringRef(Symbol).starts_with("__Z"))
+          Spellings.emplace(llvm::demangle(Symbol.substr(1)), Symbol);
     bool Found = false;
     for (std::sregex_iterator
              It(LinkOutput.begin(), LinkOutput.end(), Undefined),
          End;
          It != End; ++It) {
-      const std::string Symbol = (*It)[1];
-      if (!Symbols.count(Symbol) || !Chosen.insert(Symbol).second)
-        continue;
-      translate(Symbol, /*Asked=*/false, false);
-      if (testing::Test::HasFatalFailure())
-        return false;
-      Found = true;
+      const std::string Reported = (*It)[1].matched ? (*It)[1] : (*It)[2];
+      // The variants of a constructor or destructor share one spelling.
+      std::vector<std::string> Named;
+      if (Symbols.count(Reported))
+        Named.push_back(Reported);
+      const auto Spelled = Spellings.equal_range(Reported);
+      for (auto Variant = Spelled.first; Variant != Spelled.second; ++Variant)
+        Named.push_back(Variant->second);
+      for (const std::string &Symbol : Named) {
+        if (!Chosen.insert(Symbol).second)
+          continue;
+        translate(Symbol, /*Asked=*/false, false);
+        if (testing::Test::HasFatalFailure())
+          return false;
+        Found = true;
+      }
     }
     return Found;
   }
@@ -709,8 +777,13 @@ public:
       const std::string Raw = Dir.file(Name + ".bin");
       EXPECT_TRUE(writeFile(Raw, *Bytes));
       const std::string Assembly = Dir.file(Name + "_image.S");
-      EXPECT_TRUE(writeFile(Assembly, ".section .rodata\n.globl " + Name +
-                                          "\n.p2align 4\n" + Name +
+#if defined(__APPLE__)
+      const std::string Section = "__TEXT,__const", Label = "_" + Name;
+#else
+      const std::string Section = ".rodata", Label = Name;
+#endif
+      EXPECT_TRUE(writeFile(Assembly, ".section " + Section + "\n.globl " +
+                                          Label + "\n.p2align 4\n" + Label +
                                           ":\n.incbin \"" + Raw + "\"\n"));
       const std::string Object = Dir.file(Name + "_image.o");
       EXPECT_EQ(run(Clang, {"-c", Assembly, "-o", Object}, Dir, Output), 0)
@@ -742,9 +815,7 @@ private:
     if (Asked && Bridged) {
       EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
           << Translated;
-      EXPECT_TRUE(llvm::StringRef(Translated)
-                      .contains("/* neverd.support: neverd_eh.h "
-                                "neverd_eh_itanium.cpp neverd_eh_x86_64.S "))
+      EXPECT_TRUE(llvm::StringRef(Translated).contains(HostSupportNote))
           << Translated;
     }
     static const std::regex Label(R"re(__asm__\("([^"]+)"\))re");
@@ -788,6 +859,8 @@ private:
   const Scratch &Dir;
   const std::string Support;
   const std::map<std::string, ImageFunction> Symbols;
+  /// The image's C++ symbols by how ld64 reports them.
+  std::multimap<std::string, std::string> Spellings;
   std::set<std::string> Chosen;
   std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
   std::vector<std::string> Objects;
@@ -822,7 +895,8 @@ struct CxxFixture {
 /// prints and end as it ends.
 void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
 #ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
-  GTEST_SKIP() << "runs the translated C on x86-64 Linux with libstdc++";
+  GTEST_SKIP() << "runs the translated C on x86-64 Linux with libstdc++ "
+                  "or on arm64 macOS";
 #else
   const std::string Clang = NEVERD_TEST_CLANG;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
@@ -830,6 +904,9 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
   std::string Compiler = Clang;
   std::vector<std::string> Driver{"--driver-mode=g++"};
   if (F.Compiler == CxxCompiler::Gnu) {
+#if defined(__APPLE__)
+    GTEST_SKIP() << "g++ is Apple's clang on macOS";
+#endif
     auto Gxx = llvm::sys::findProgramByName("g++");
     if (!Gxx)
       GTEST_SKIP() << "no host g++";
@@ -874,15 +951,16 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
       for (unsigned Round = 0; Round < kMaxTranslatedLinkRounds && Linked != 0;
            ++Round) {
         std::vector<std::string> Link = Driver;
-        Link.insert(Link.end(), {"-std=c++17", Level, "-DNEVERD_TRANSLATED",
-                                 "-Wl,--no-demangle"});
+        Link.insert(Link.end(), {"-std=c++17", Level, "-DNEVERD_TRANSLATED"});
+#if !defined(__APPLE__)
+        Link.push_back("-Wl,--no-demangle");
+#endif
         Link.insert(Link.end(), F.Flags.begin(), F.Flags.end());
         Link.insert(Link.end(), {"-I", Support, Source});
         for (const std::string &Object : Translated.objects())
           Link.push_back(Object);
-        for (const char *File :
-             {"/neverd_eh_itanium.cpp", "/neverd_eh_x86_64.S"})
-          Link.push_back(Support + File);
+        for (const char *File : {"neverd_eh_itanium.cpp", HostTrampoline})
+          Link.push_back(Support + "/" + File);
         Link.insert(Link.end(), {"-o", Program});
         Linked = run(Compiler, Link, Dir, Output);
         if (Linked != 0 && !Translated.addUndefined(Output))
@@ -1691,7 +1769,8 @@ int main() {
 
 TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
 #ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
-  GTEST_SKIP() << "runs the translated C on x86-64 Linux with libstdc++";
+  GTEST_SKIP() << "runs the translated C on x86-64 Linux with libstdc++ "
+                  "or on arm64 macOS";
 #else
   const std::string Clang = NEVERD_TEST_CLANG;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
@@ -1758,7 +1837,7 @@ TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
                     {"--driver-mode=g++", "-std=c++17", Level, "-I", Support,
                      CxxSource, Dir.file("rest.o"), Dir.file("c_frame.o"),
                      Support + "/neverd_eh_itanium.cpp",
-                     Support + "/neverd_eh_x86_64.S", "-o", Program},
+                     Support + "/" + HostTrampoline, "-o", Program},
                     Dir, Output),
                 0)
           << Output;
@@ -1879,7 +1958,8 @@ void expectTranslatedRustRunsAsOriginal(
     const std::string &Expected,
     const std::vector<bool> &Routes = {true, false}) {
 #ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
-  GTEST_SKIP() << "runs the translated C on x86-64 Linux";
+  GTEST_SKIP() << "runs the translated C on x86-64 Linux or on arm64 "
+                  "macOS";
 #else
   const std::string Clang = NEVERD_TEST_CLANG;
   // The rustc the environment names, as the source dialect tests take it,
@@ -1926,7 +2006,7 @@ void expectTranslatedRustRunsAsOriginal(
       Link.insert(Link.end(), {"-C", "link-arg=" + Object});
     // The support library the CLI wrote, built as Rust links it: by the C++
     // driver.
-    for (const char *File : {"neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"}) {
+    for (const char *File : {"neverd_eh_itanium.cpp", HostTrampoline}) {
       const std::string Object = Dir.file(std::string(File) + ".o");
       ASSERT_EQ(run(Clang,
                     {"--driver-mode=g++", "-O2", "-c", Support + "/" + File,
@@ -1936,7 +2016,7 @@ void expectTranslatedRustRunsAsOriginal(
           << Output;
       Link.insert(Link.end(), {"-C", "link-arg=" + Object});
     }
-    Link.insert(Link.end(), {"-C", "link-arg=-lstdc++"});
+    Link.insert(Link.end(), {"-C", std::string("link-arg=") + HostCxxLibrary});
     ASSERT_EQ(run(Rustc, Link, Dir, Output), 0) << Output;
     for (size_t I = 0; I < Runs.size(); ++I) {
       SCOPED_TRACE("run " + std::to_string(I));
