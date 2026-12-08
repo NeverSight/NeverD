@@ -155,6 +155,52 @@ std::string decompile() {
   return fasttest::decompile(fixtureImage(), fixtureFunctions());
 }
 
+// RV64's convention passes the arguments past its registers in words from
+// where the call leaves the stack pointer: a function of the image names
+// those it reads, each as wide as it reads it, and a call that stores one
+// passes it.
+TEST(FastRISCV, AFunctionNamesTheStackWordsItReads) {
+  constexpr uint32_t Words[] = {
+      0x00012503, // 0x401000 adds: lw a0, 0(sp)
+      0x00b5053b, //   addw a0, a0, a1
+      0x00008067, //   ret
+      0x00000013, //   nop
+      0xff010113, // 0x401010 calls: addi sp, sp, -16
+      0x00113423, //   sd ra, 8(sp)
+      0x00700293, //   li t0, 7
+      0x00512023, //   sw t0, 0(sp)
+      0x00100513, //   li a0, 1
+      0x00200593, //   li a1, 2
+      0xfd9ff0ef, //   jal adds
+      0x00813083, //   ld ra, 8(sp)
+      0x01010113, //   addi sp, sp, 16
+      0x00008067, //   ret
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  BinaryImage Image;
+  Image.Arch = Arch::RISCV64D;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.RISCV.Multiply = Image.RISCV.Atomic = Image.RISCV.Compressed = true;
+  Image.RISCV.SingleFloat = Image.RISCV.DoubleFloat = true;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "adds"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find("adds(uint64_t a0, uint64_t a1, uint32_t stack_0)"),
+            std::string::npos)
+      << Out;
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("adds(1, 2, 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
 TEST(FastRISCV, ReturnsThroughTheLinkRegister) {
   const std::string Function = functionText(decompile(), "add_one");
   EXPECT_NE(Function.find("add_one(uint64_t a0)"), std::string::npos)

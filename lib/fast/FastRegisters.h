@@ -380,6 +380,10 @@ struct RegisterModel {
   bool ListsStackArguments = false;
   unsigned StackArgumentsFrom = 0;
   unsigned StackArgumentsAtEntry = 0;
+  /// A floating argument past the floating argument registers goes where
+  /// an integer would, in the next integer register while one is left and
+  /// only then on the stack, as RISC-V's convention passes it.
+  bool FloatsPastRegistersTakeIntegerRegisters = false;
   /// Lists stack arguments where the target's integer argument layout
   /// places them for the convention.
   void listStackArgumentsByLayout();

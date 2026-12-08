@@ -2419,11 +2419,19 @@ llvm::Error run(const BinaryImage &Image,
         Known->Arguments.Stack = static_cast<uint8_t>(std::min<unsigned>(
             Integers + Floats - InRegisters, fast::limits::kMaxStackArguments));
       else if (Registers.ListsStackArguments &&
-               !Registers.SharesArgumentPositions)
-        Known->Arguments.Stack = static_cast<uint8_t>(std::min<unsigned>(
-            (Integers > InRegisters ? Integers - InRegisters : 0) +
-                (Floats > InFloatRegisters ? Floats - InFloatRegisters : 0),
-            fast::limits::kMaxStackArguments));
+               !Registers.SharesArgumentPositions) {
+        const unsigned FloatsPast =
+            Floats > InFloatRegisters ? Floats - InFloatRegisters : 0;
+        const unsigned Words =
+            Registers.FloatsPastRegistersTakeIntegerRegisters
+                ? (Integers + FloatsPast > InRegisters
+                       ? Integers + FloatsPast - InRegisters
+                       : 0)
+                : (Integers > InRegisters ? Integers - InRegisters : 0) +
+                      FloatsPast;
+        Known->Arguments.Stack = static_cast<uint8_t>(
+            std::min<unsigned>(Words, fast::limits::kMaxStackArguments));
+      }
       Known->Arguments.Integers =
           std::min<unsigned>(Integers, Registers.IntegerArguments.size());
       Known->Arguments.Floats =
