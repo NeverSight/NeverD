@@ -169,6 +169,14 @@ void parseSymbolTable(const llvm::object::COFFObjectFile &Obj, BinaryImage &Img,
 /// code, become pointers to data (recordDataPointerTargets).
 void recordSymbolTableDataInCode(BinaryImage &Img);
 
+/// Record, for an x86 or x64 image, the lists GNU ld keeps among code that
+/// its symbol table, stripped, no longer names: an all-ones word, which
+/// starts no instruction, relocated pointers, and a zero word, as
+/// __CTOR_LIST__ and __DTOR_LIST__ are, where a relocated pointer in data
+/// names the head or its first entry. Each becomes data, and the pointers to
+/// and in it are published as recordSymbolTableDataInCode publishes them.
+void recordStructuralDataInCode(BinaryImage &Img);
+
 /// Records in Img.ConstantCodeSlots each `__imp_X` variable of an x86 or x64
 /// image's symbol table, MinGW's for a function its runtime supplies in place
 /// of an import (__MINGW_IMP_SYMBOL), that holds one of the image's function

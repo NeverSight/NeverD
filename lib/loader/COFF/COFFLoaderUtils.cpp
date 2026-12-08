@@ -566,6 +566,38 @@ void parseSymbolTable(const COFFObjectFile &Obj, BinaryImage &Img,
                           << " symbols from symbol table\n");
 }
 
+namespace {
+/// Publish what the relocated pointers to and in data objects among code are,
+/// once \p InData says which addresses those objects hold.
+void publishDataInCodePointers(BinaryImage &Img,
+                               llvm::function_ref<bool(va_t)> InData) {
+  // A pointer to such an object, or into it, points to data.
+  recordDataPointerTargets(Img, InData);
+  // A pointer such an object holds, which the base relocations recorded as
+  // an instruction's operand for its section's sake, is a pointer slot of
+  // data: GNU ld's __CTOR_LIST__ lists the constructors to run.
+  const uint32_t Width = Img.getPointerSize();
+  std::vector<AbsolutePointerRelocationEffect> Slots;
+  for (const auto &[SlotVA, Field] : Img.CodeAddressRelocOperands)
+    if (Field.Width == Width && !Field.PCRelativeFromInstructionEnd &&
+        Field.Kind == RelocatedAddressFieldKind::Generic && InData(SlotVA))
+      Slots.push_back(decideAbsolutePointerRelocation(
+          Img, SlotVA, Field.TargetVA, Field.TargetOwnerVA, [&](va_t Addr) {
+            PointerRelocationAddressClass Class =
+                classifyPointerRelocationAddress(Img, Addr);
+            if (Addr == SlotVA)
+              Class.Executable = false;
+            return Class;
+          }));
+  for (const AbsolutePointerRelocationEffect &Slot : Slots)
+    if (Slot.What != AbsolutePointerRelocationEffect::Kind::None) {
+      Img.CodeAddressRelocOperands.erase(Slot.SlotVA);
+      applyAbsolutePointerRelocation(Img, Slot);
+    }
+}
+
+} // namespace
+
 void recordSymbolTableDataInCode(BinaryImage &Img) {
   if (Img.IsRelocatable || !Img.ReadsStaticSymbols)
     return;
@@ -609,29 +641,76 @@ void recordSymbolTableDataInCode(BinaryImage &Img) {
     const auto Next = std::upper_bound(Starts.begin(), Starts.end(), Start);
     return Next == Starts.end() || *Next > Addr;
   };
-  // A pointer to such an object, or into it, points to data.
-  recordDataPointerTargets(Img, InData);
-  // A pointer such an object holds, which the base relocations recorded as
-  // an instruction's operand for its section's sake, is a pointer slot of
-  // data: GNU ld's __CTOR_LIST__ lists the constructors to run.
+  publishDataInCodePointers(Img, InData);
+}
+
+void recordStructuralDataInCode(BinaryImage &Img) {
+  if (Img.IsRelocatable || (Img.Arch != Arch::X86 && Img.Arch != Arch::X64))
+    return;
   const uint32_t Width = Img.getPointerSize();
-  std::vector<AbsolutePointerRelocationEffect> Slots;
-  for (const auto &[SlotVA, Field] : Img.CodeAddressRelocOperands)
-    if (Field.Width == Width && !Field.PCRelativeFromInstructionEnd &&
-        Field.Kind == RelocatedAddressFieldKind::Generic && InData(SlotVA))
-      Slots.push_back(decideAbsolutePointerRelocation(
-          Img, SlotVA, Field.TargetVA, Field.TargetOwnerVA, [&](va_t Addr) {
-            PointerRelocationAddressClass Class =
-                classifyPointerRelocationAddress(Img, Addr);
-            if (Addr == SlotVA)
-              Class.Executable = false;
-            return Class;
-          }));
-  for (const AbsolutePointerRelocationEffect &Slot : Slots)
-    if (Slot.What != AbsolutePointerRelocationEffect::Kind::None) {
-      Img.CodeAddressRelocOperands.erase(Slot.SlotVA);
-      applyAbsolutePointerRelocation(Img, Slot);
+  const uint64_t AllOnes = Width == 8 ? ~uint64_t{0} : uint64_t{0xFFFFFFFF};
+  const auto word = [&](va_t VA) -> std::optional<uint64_t> {
+    const uint8_t *Bytes = Img.readVA(VA, Width);
+    if (!Bytes)
+      return std::nullopt;
+    return readPtr(Bytes, Width == 8);
+  };
+  // The end of the list each tried address heads, past its zero word, or
+  // none; and the lists found.
+  std::map<va_t, std::optional<va_t>> Tried;
+  std::map<va_t, va_t> Lists;
+  const auto listAt = [&](va_t Head) -> std::optional<va_t> {
+    if (auto Known = Tried.find(Head); Known != Tried.end())
+      return Known->second;
+    Tried[Head] = std::nullopt;
+    if (!Img.isCodeAddress(Head) || word(Head) != AllOnes)
+      return std::nullopt;
+    for (va_t At = Head + Width; Img.isCodeAddress(At); At += Width) {
+      const std::optional<uint64_t> Value = word(At);
+      if (!Value)
+        return std::nullopt;
+      if (*Value == 0)
+        return Tried[Head] = Lists[Head] = At + Width;
+      const auto Field = Img.CodeAddressRelocOperands.find(At);
+      if (Field == Img.CodeAddressRelocOperands.end() ||
+          Field->second.Width != Width ||
+          Field->second.PCRelativeFromInstructionEnd ||
+          Field->second.Kind != RelocatedAddressFieldKind::Generic)
+        return std::nullopt;
     }
+    return std::nullopt;
+  };
+  // A relocated pointer in data names the list's head or its first entry,
+  // as GNU ld's __do_global_dtors takes __DTOR_LIST__ + 1.
+  std::vector<va_t> Objects;
+  for (va_t Slot : Img.CodePtrRelocSlots) {
+    if (Img.isCodeAddress(Slot))
+      continue;
+    const std::optional<uint64_t> Target = word(Slot);
+    if (!Target || !Img.isCodeAddress(*Target))
+      continue;
+    for (va_t Head :
+         {static_cast<va_t>(*Target), static_cast<va_t>(*Target - Width)}) {
+      if (Head > *Target)
+        continue;
+      if (const std::optional<va_t> End = listAt(Head)) {
+        if (*Target < *End)
+          Objects.push_back(Head);
+        break;
+      }
+    }
+  }
+  llvm::sort(Objects);
+  Objects.erase(std::unique(Objects.begin(), Objects.end()), Objects.end());
+  if (Objects.empty() || !recordDataInCode(Img, Objects))
+    return;
+  publishDataInCodePointers(Img, [&](va_t Addr) {
+    const auto List = Lists.upper_bound(Addr);
+    if (List == Lists.begin())
+      return false;
+    const auto &[Head, End] = *std::prev(List);
+    return Img.DataInCode.count(Head) && Addr < End;
+  });
 }
 
 void recordConstantCodeSlots(BinaryImage &Img) {

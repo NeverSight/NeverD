@@ -1223,6 +1223,7 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   // labels as functions. One loader pass owns CALL/JMP slot evidence in both
   // executable and ordinary data sections.
   coff_loader::recordSymbolTableDataInCode(Img);
+  coff_loader::recordStructuralDataInCode(Img);
   coff_loader::recordRelocatedPointerRunsInCode(Img);
   coff_loader::recordIndexedTableBasesInCode(Img);
   readAArch64LinuxKernelMetadata(

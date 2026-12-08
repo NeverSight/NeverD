@@ -429,11 +429,15 @@ TEST(StaticSymbolTableTest, MinGWDataAmongCodeIsData) {
     EXPECT_TRUE(Image.CodePtrRelocSlots.count(Entry));
     EXPECT_FALSE(Image.CodeAddressRelocOperands.count(Entry));
 
-    // Declined, the symbol table says nothing of the table.
+    // Declined, the symbol table says nothing of the table, but its
+    // structure does: GNU ld's all-ones head, which starts no instruction,
+    // a relocated entry and a zero word.
     const auto Declined = load(readBytes(Path), /*ReadStaticSymbols=*/false);
-    EXPECT_TRUE(Declined.DataInCode.empty());
-    EXPECT_TRUE(Declined.CodePtrRelocSlots.count(Ref->Addr));
-    EXPECT_TRUE(Declined.CodeAddressRelocOperands.count(Entry));
+    EXPECT_EQ(Declined.DataInCode, (std::set<va_t>{Table->Addr}));
+    EXPECT_TRUE(Declined.DataPtrRelocSlots.count(Ref->Addr));
+    EXPECT_FALSE(Declined.CodePtrRelocSlots.count(Ref->Addr));
+    EXPECT_TRUE(Declined.CodePtrRelocSlots.count(Entry));
+    EXPECT_FALSE(Declined.CodeAddressRelocOperands.count(Entry));
   }
 }
 

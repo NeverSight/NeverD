@@ -251,7 +251,87 @@ BinaryImage makeCodeRelocationImage(
   return Img;
 }
 
+/// A COFF image of \p A whose .text holds \p Words, pointer-wide, at 0x1040,
+/// those \p Relocated says relocated, and whose .data holds at 0x3000 a
+/// relocated pointer to \p Pointee.
+BinaryImage makeListImage(Arch A, std::vector<uint64_t> Words,
+                          std::vector<bool> Relocated, va_t Pointee) {
+  BinaryImage Img;
+  Img.Format = BinaryFormat::COFF;
+  Img.Arch = A;
+  Img.Bits = A == Arch::X64 ? Bitness::Bits64 : Bitness::Bits32;
+  const SegmentFlags Code = SegmentFlags::Readable | SegmentFlags::Executable;
+  const SegmentFlags Writable = SegmentFlags::Readable | SegmentFlags::Writable;
+  addSegment(Img, 0x1000, 0x100, Code);
+  addOwner(Img, ".text", 0x1000, 0x100, Code);
+  addSegment(Img, 0x3000, 0x100, Writable);
+  addOwner(Img, ".data", 0x3000, 0x100, Writable);
+  const uint32_t Width = Img.getPointerSize();
+  std::vector<AbsolutePointerRelocation> Pointers;
+  for (size_t I = 0; I != Words.size(); ++I) {
+    std::memcpy(Img.Segments[0].Data.data() + 0x40 + I * Width, &Words[I],
+                Width);
+    if (Relocated[I])
+      Pointers.push_back({0x1040 + I * Width, Words[I], InvalidVA});
+  }
+  const uint64_t Value = Pointee;
+  std::memcpy(Img.Segments[1].Data.data(), &Value, Width);
+  Pointers.push_back({0x3000, Pointee, InvalidVA});
+  recordAbsolutePointerRelocations(Img, Pointers);
+  return Img;
+}
+
 } // namespace
+
+TEST(PointerRelocationBatch, GNULdListsAmongStrippedCodeAreData) {
+  // GNU ld heads __CTOR_LIST__ and __DTOR_LIST__ in .text with an all-ones
+  // word, which starts no instruction, lists relocated pointers and ends with
+  // a zero word; __do_global_dtors keeps __DTOR_LIST__ + 1 in .data. A
+  // stripped image names no list, and its structure says what it is.
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const uint32_t Width = A == Arch::X64 ? 8 : 4;
+    const uint64_t Ones = Width == 8 ? ~uint64_t{0} : 0xFFFFFFFFu;
+    const va_t Head = 0x1040, First = Head + Width;
+    struct Case {
+      std::vector<uint64_t> Words;
+      std::vector<bool> Relocated;
+      va_t Pointee;
+      bool List;
+    };
+    const Case Cases[] = {
+        {{Ones, 0x1000, 0}, {false, true, false}, First, true},
+        {{Ones, 0x1000, 0}, {false, true, false}, Head, true},
+        {{Ones, 0}, {false, false}, First, true},  // an empty list
+        {{0x1000, 0}, {true, false}, Head, false}, // no head
+        {{Ones, 0x1000, 0x1234}, {false, true, false}, First, false}, // no end
+        {{Ones, 0x1000, 0}, {false, false, false}, First, false}, // unrelocated
+        {{Ones, 0, 0x1000}, {false, false, true}, Head + 2 * Width, false},
+    };
+    for (const Case &C : Cases) {
+      SCOPED_TRACE(C.Words.size());
+      SCOPED_TRACE(C.Pointee - Head);
+      BinaryImage Img = makeListImage(A, C.Words, C.Relocated, C.Pointee);
+      ASSERT_TRUE(Img.CodePtrRelocSlots.count(0x3000));
+      coff_loader::recordStructuralDataInCode(Img);
+      if (!C.List) {
+        EXPECT_TRUE(Img.DataInCode.empty());
+        EXPECT_TRUE(Img.CodePtrRelocSlots.count(0x3000));
+        continue;
+      }
+      EXPECT_EQ(Img.DataInCode, (std::set<va_t>{Head}));
+      // The pointer to the list points to data.
+      EXPECT_TRUE(Img.DataPtrRelocSlots.count(0x3000));
+      EXPECT_FALSE(Img.CodePtrRelocSlots.count(0x3000));
+      // A listed entry is a slot holding code, not an operand.
+      for (size_t I = 0; I != C.Words.size(); ++I)
+        if (C.Relocated[I]) {
+          EXPECT_TRUE(Img.CodePtrRelocSlots.count(Head + I * Width));
+          EXPECT_FALSE(Img.CodeAddressRelocOperands.count(Head + I * Width));
+        }
+    }
+  }
+}
 
 TEST(PointerRelocationBatch, PointerRunsAmongCodeAreData) {
   // MSVC places an i386 switch's jump table in .text after its function.  A
