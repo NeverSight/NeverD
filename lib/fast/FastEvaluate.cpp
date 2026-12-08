@@ -890,6 +890,11 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   if (Count && Top == NoValue)
     Top = First();
   for (unsigned K = 0; K < Count; ++K) {
+    // A word the callee does not take is passed as nothing.
+    if (Widths && stackWordSkipped(*Widths, K)) {
+      Body->Operands.push_back(NoValue);
+      continue;
+    }
     const Value Address = Values.operation(
         NdOp::INT_ADD, Word, Top, Values.constant(uint64_t(K) * Word, Word));
     unsigned Bytes = Widths ? stackArgumentBytes(*Widths, K, Word) : Word;

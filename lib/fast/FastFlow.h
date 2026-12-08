@@ -214,7 +214,9 @@ public:
         for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
           Visit(Operands[llvm::countr_zero(Mask)]);
         for (unsigned K = 0; K < S.StackArguments; ++K)
-          Visit(Operands[Operands.size() - S.StackArguments + K]);
+          if (const Value V = Operands[Operands.size() - S.StackArguments + K];
+              V != NoValue)
+            Visit(V);
       }
       break;
     case StatementKind::Call:
@@ -225,9 +227,11 @@ public:
       for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
         Visit(Operands[llvm::countr_zero(Mask)]);
       // The words passed on the stack follow the registers' values and
-      // the stack pointer.
+      // the stack pointer; one the callee does not take is none.
       for (unsigned K = 0; K < S.StackArguments; ++K)
-        Visit(Operands[Operands.size() - S.StackArguments + K]);
+        if (const Value V = Operands[Operands.size() - S.StackArguments + K];
+            V != NoValue)
+          Visit(V);
       break;
     }
     case StatementKind::Return:

@@ -897,6 +897,10 @@ void FunctionFlow::secondResultsRead(
                        int64_t(K) * Word);
         if (Stored == Words.end())
           break;
+        // A word the callee does not take carries nothing to it.
+        if (K < S.StackArguments &&
+            Operands[Operands.size() - S.StackArguments + K] == NoValue)
+          continue;
         Carried(Stored->second, static_cast<uint8_t>(K), true);
       }
     }

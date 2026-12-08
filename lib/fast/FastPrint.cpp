@@ -2163,9 +2163,28 @@ void FunctionPrinter::arguments(const Statement &S) {
     if (!((Shape.FloatSkipped >> I) & 1))
       Argument(Operands[Registers.IntegerArguments.size() + I], UINT32_MAX,
                /*FloatCell=*/true);
-  // The words passed on the stack, the one at the stack pointer first.
-  for (unsigned K = 0; K < S.StackArguments; ++K)
-    Argument(Operands[Operands.size() - S.StackArguments + K]);
+  // The words passed on the stack, the one at the stack pointer first. A
+  // word the callee does not take is passed as nothing, and the one after
+  // it says which word of the callee's it is.
+  bool WordLeftOut = false;
+  for (unsigned K = 0; K < S.StackArguments; ++K) {
+    const Value V = Operands[Operands.size() - S.StackArguments + K];
+    if (V == NoValue) {
+      WordLeftOut = true;
+      continue;
+    }
+    if (WordLeftOut) {
+      if (!First)
+        Out->append(", ");
+      First = true;
+      Out->append("/* stack_");
+      hex(uint64_t(K) * Registers.AddressBytes +
+          Registers.StackArgumentsAtEntry);
+      Out->append(" */ ");
+      WordLeftOut = false;
+    }
+    Argument(V);
+  }
   Out->push_back(')');
 }
 
@@ -3944,6 +3963,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
           Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
     const unsigned Word = Registers.AddressBytes;
     for (unsigned K = 0; K < Known->Arguments.Stack; ++K) {
+      // A word it does not take is no parameter.
+      if (stackWordSkipped(Known->Arguments, K))
+        continue;
       if (!First)
         Text.append(", ");
       First = false;

@@ -54,7 +54,16 @@ struct ArgumentShape {
   /// bits 0 and 1, the bytes it passes being the address width shifted right
   /// by them. Zero for whole words.
   uint64_t StackWidths = 0;
+  /// The words among the Stack ones it does not take, as the padding a
+  /// convention leaves before an argument of two words: bit K is word K. A
+  /// call passes none of them and its heading names none.
+  uint32_t StackSkipped = 0;
 };
+
+/// Whether \p Shape does not take its stack word \p K.
+inline bool stackWordSkipped(const ArgumentShape &Shape, unsigned K) {
+  return K < 32 && ((Shape.StackSkipped >> K) & 1);
+}
 
 /// The bytes stack word \p K of \p Shape passes, in words of \p Word bytes.
 inline unsigned stackArgumentBytes(const ArgumentShape &Shape, unsigned K,
