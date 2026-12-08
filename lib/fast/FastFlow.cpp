@@ -863,7 +863,7 @@ void FunctionFlow::secondResultsRead(
       // The words of a call on the stack: what its block stored from the
       // stack pointer up since its last call, as far as they go without a
       // gap. Before the callee's facts are known the call lists none.
-      if (S.Kind != StatementKind::Call || !Registers.ArgumentsOnStack)
+      if (S.Kind != StatementKind::Call || !Registers.ListsStackArguments)
         continue;
       const Value Top = Operands[Operands.size() - S.StackArguments - 1];
       if (!Values.isStack(Top))
@@ -886,7 +886,8 @@ void FunctionFlow::secondResultsRead(
         continue;
       for (unsigned K = 0; K < limits::kMaxStackArguments; ++K) {
         const auto Stored =
-            Words.find(Values.stackOffset(Top) + int64_t(K) * Word);
+            Words.find(Values.stackOffset(Top) + Registers.StackArgumentsFrom +
+                       int64_t(K) * Word);
         if (Stored == Words.end())
           break;
         Carried(Stored->second, static_cast<uint8_t>(K), true);
@@ -1049,6 +1050,7 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
         // function's own caller is returned to where the transfer leaves.
         if (const Value Top = Operands[First - 1]; Values.isStack(Top)) {
           const int64_t Base = Values.stackOffset(Top) +
+                               Registers.StackArgumentsFrom +
                                (S.Kind == StatementKind::Call ? 0 : Word);
           for (unsigned K = 0; K < S.StackArguments; ++K)
             for (const Stored &Slot : Latest)
@@ -1069,7 +1071,7 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       if (S.Space != 0 || !Values.isStack(S.A))
         continue;
       const int64_t At = Values.stackOffset(S.A);
-      if (Registers.ArgumentsOnStack) {
+      if (Registers.ListsStackArguments) {
         llvm::erase_if(Latest, [&](const Stored &Slot) {
           return Slot.Offset < At + int64_t(S.Size) &&
                  At < Slot.Offset + int64_t(Word);

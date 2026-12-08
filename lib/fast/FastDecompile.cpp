@@ -1042,11 +1042,13 @@ unsigned Worker::stackWords(bool &Reaches) const {
   const unsigned Word = Registers.AddressBytes;
   unsigned Words = 0;
   // An access of the bytes [Offset, Offset + Size) from the stack pointer
-  // the function starts with.
+  // the function starts with. The words start above the address the call
+  // returns to, past any room the convention keeps there for registers.
+  const int64_t First = int64_t(Word) + Registers.StackArgumentsFrom;
   const auto Access = [&](int64_t Offset, unsigned Size) {
-    if (Offset + int64_t(Size) <= int64_t(Word))
+    if (Offset + int64_t(Size) <= First)
       return;
-    const uint64_t Past = static_cast<uint64_t>(Offset + Size - Word);
+    const uint64_t Past = static_cast<uint64_t>(Offset + Size - First);
     const uint64_t Count = (Past + Word - 1) / Word;
     if (Count > fast::limits::kMaxStackArguments)
       Reaches = true;
@@ -1055,8 +1057,7 @@ unsigned Worker::stackWords(bool &Reaches) const {
   };
   // The address of a word up there, used as a value.
   const auto Value = [&](fast::Value V) {
-    if (V != NoValue && Values.isStack(V) &&
-        Values.stackOffset(V) >= int64_t(Word))
+    if (V != NoValue && Values.isStack(V) && Values.stackOffset(V) >= First)
       Reaches = true;
   };
   for (fast::Value V = 1; V < Values.size(); ++V) {
@@ -2851,7 +2852,7 @@ llvm::Error run(const BinaryImage &Image,
     Changed = false;
     // The words on the stack are still there for a function another
     // leaves for by a jump: the one that leaves is passed them too.
-    if (Registers.ArgumentsOnStack)
+    if (Registers.ListsStackArguments)
       for (size_t I = 0; I < Count; ++I)
         for (va_t Tail : Summaries[I].Tails)
           if (const auto Index = IndexOf.find(Tail);

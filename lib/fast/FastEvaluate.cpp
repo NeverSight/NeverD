@@ -792,13 +792,15 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
 
 void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   const unsigned Word = Registers.AddressBytes;
-  // A call's words start at the stack pointer. A jump that leaves the
-  // function has given its frame back: the words lie above the address
-  // the function's own caller is returned to, as they did for it.
-  const Value Top = Leaves ? Values.operation(NdOp::INT_ADD, Word,
-                                              cell(Registers.StackPointer),
-                                              Values.constant(Word, Word))
-                           : cell(Registers.StackPointer);
+  // A call's words start at the stack pointer, past any room the
+  // convention keeps there for registers. A jump that leaves the function
+  // has given its frame back: the words lie above the address the
+  // function's own caller is returned to, as they did for it.
+  const unsigned Past = (Leaves ? Word : 0) + Registers.StackArgumentsFrom;
+  const Value Top =
+      Past ? Values.operation(NdOp::INT_ADD, Word, cell(Registers.StackPointer),
+                              Values.constant(Past, Word))
+           : cell(Registers.StackPointer);
   // What the call shows: the words from the stack pointer up that the
   // block stored since its last call, as far as they go without a gap. A
   // register a call must give back, stored as the function found it, is a
@@ -1275,7 +1277,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         const uint32_t Id = addStatement(StatementKind::TailCall, Insn.Address);
         Body->Statements[Id].Target = Insn.Target;
         snapshotArguments(Body->Statements[Id]);
-        if (Registers.ArgumentsOnStack)
+        if (Registers.ListsStackArguments)
           listStackArguments(Id, /*Leaves=*/true);
       }
       break;
@@ -1335,7 +1337,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Leaves) {
         Body->Statements[Id].Target = *Named;
         snapshotArguments(Body->Statements[Id]);
-        if (Registers.ArgumentsOnStack)
+        if (Registers.ListsStackArguments)
           listStackArguments(Id, /*Leaves=*/true);
         break;
       }
@@ -1380,7 +1382,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           S.Size = static_cast<uint8_t>(2 * S.Size);
         snapshotArguments(S);
       }
-      if (Calls && Registers.ArgumentsOnStack)
+      if (Calls && Registers.ListsStackArguments)
         listStackArguments(Id, /*Leaves=*/false);
       if (Calls) {
         Body->Statements[Id].ChangesMemory = true;
@@ -1510,7 +1512,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
     const uint32_t Id = addStatement(StatementKind::RunsInto, Insn.Address);
     Body->Statements[Id].Target = Insn.Address + Insn.Size;
     snapshotArguments(Body->Statements[Id]);
-    if (Registers.ArgumentsOnStack)
+    if (Registers.ListsStackArguments)
       listStackArguments(Id, /*Leaves=*/true);
   } else if (Insn.Leaves == Transfer::Stop) {
     addStatement(StatementKind::Stop, Insn.Address);

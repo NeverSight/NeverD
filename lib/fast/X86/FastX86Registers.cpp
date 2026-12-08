@@ -118,6 +118,7 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   if (!Wide) {
     Model.CallPreserved[Model.StackPointer] = 1;
     Model.ArgumentsOnStack = true;
+    Model.ListsStackArguments = true;
     // A Windows routine may take its arguments off the stack as it
     // returns, as stdcall, fastcall and thiscall have it: a call of one
     // nothing is known of may have taken off any of them.
