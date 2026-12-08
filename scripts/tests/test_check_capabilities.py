@@ -3256,6 +3256,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "emulation.linux-process": "experimental",
                 "emulation.windows-driver-initialization": "experimental",
                 "exception.itanium.ada-d": "experimental",
+                "exception.itanium.c-source": "experimental",
                 "exception.rewrite.end-to-end": "unsupported",
                 "rewrite.interactive-byte-overlay": "experimental",
                 "safety.binary-sanitizer-publication": "experimental",
@@ -3683,6 +3684,12 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 ],
             },
             "exception.itanium.ada-d": no_surfaces,
+            "exception.itanium.c-source": {
+                "c": ["neverd_c_support_file"],
+                "python": [],
+                "cli": ["neverd decompile --support-dir"],
+                "json": [],
+            },
             "exception.rewrite.end-to-end": no_surfaces,
             "safety.binary-sanitizer-publication": {
                 "c": [
