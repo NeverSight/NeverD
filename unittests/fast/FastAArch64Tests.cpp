@@ -453,14 +453,21 @@ TEST(FastAArch64, AGoImageListsNoStackWords) {
   T.installPclnTab(
       buildPclnTab(kGo116Magic, {Adds, Calls}, kTextVA + 0x38, /*MinLC=*/4)
           .Bytes);
+  // A restricted read leaves the module out, and the table is asked.
+  BinaryImage Restricted = T.Img;
+  Restricted.Format = BinaryFormat::COFF;
+  Restricted.LoadOnlyFunctionEntries = {kTextVA, kTextVA + 0x10};
   go_loader::parseGoExceptions(T.Img);
   ASSERT_TRUE(T.Img.ExceptionMetadata.GoModule.has_value());
-  const std::string Out = fasttest::decompile(
-      T.Img, {{kTextVA, "adds"}, {kTextVA + 0x10, "calls"}});
-  EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1)\n"), std::string::npos)
-      << Out;
-  EXPECT_NE(functionText(Out, "calls").find("adds(1, 2)"), std::string::npos)
-      << Out;
+  ASSERT_FALSE(Restricted.ExceptionMetadata.GoModule.has_value());
+  for (const BinaryImage *Image : {&T.Img, &Restricted}) {
+    const std::string Out = fasttest::decompile(
+        *Image, {{kTextVA, "adds"}, {kTextVA + 0x10, "calls"}});
+    EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1)\n"), std::string::npos)
+        << Out;
+    EXPECT_NE(functionText(Out, "calls").find("adds(1, 2)"), std::string::npos)
+        << Out;
+  }
 }
 
 TEST(FastAArch64, ReturnsThroughTheLinkRegister) {

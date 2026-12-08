@@ -501,6 +501,10 @@ void x86WindowsImportPops(const BinaryImage &Image,
 /// Whether \p Image is a Windows program its subsystem gives the user-mode
 /// declarations, not a driver's.
 bool windowsUserImage(const BinaryImage &Image);
+/// Whether the Go runtime's function table describes \p Image: the module
+/// the loader read from it, or, where a restricted read left that out, the
+/// table itself.
+bool goRuntimeImage(const BinaryImage &Image);
 /// RegisterModel::DeclaredImportPositions of 64-bit Windows programs.
 bool x64WindowsUserImportPositions(const BinaryImage &Image,
                                    llvm::StringRef Name,

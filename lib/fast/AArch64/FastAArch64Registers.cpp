@@ -54,7 +54,7 @@ RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
   // read lists none.
   if ((Image.Format == BinaryFormat::ELF ||
        Image.Format == BinaryFormat::COFF) &&
-      !Image.ExceptionMetadata.GoModule)
+      !goRuntimeImage(Image))
     Model.listStackArgumentsByLayout();
   // A result of two registers comes back in X0 and X1.
   uint32_t Second = UINT32_MAX;

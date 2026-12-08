@@ -77,7 +77,7 @@ RegisterModel neverd::fast::armRegisterModel(const BinaryImage &Image) {
   // would be: an image whose Go module the loader read lists none.
   if ((Image.Format == BinaryFormat::ELF ||
        Image.Format == BinaryFormat::COFF) &&
-      !Image.ExceptionMetadata.GoModule) {
+      !goRuntimeImage(Image)) {
     Model.listStackArgumentsByLayout();
     Model.LeavesOutUntakenStackWords = true;
   }

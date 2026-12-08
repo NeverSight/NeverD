@@ -15,6 +15,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/Go/GoRuntimeEH.h"
 
 #include <algorithm>
 
@@ -34,6 +35,13 @@ bool RegisterModel::locateInRanges(uint64_t Offset, uint32_t &Cell,
       return true;
     }
   return false;
+}
+
+bool neverd::fast::goRuntimeImage(const BinaryImage &Image) {
+  if (Image.ExceptionMetadata.GoModule)
+    return true;
+  return !Image.LoadOnlyFunctionEntries.empty() &&
+         go_loader::hasGoRuntimeMetadata(Image);
 }
 
 void RegisterModel::listStackArgumentsByLayout() {
