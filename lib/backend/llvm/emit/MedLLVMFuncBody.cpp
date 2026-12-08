@@ -464,6 +464,7 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   if (SourceMap)
     SourceMap->Functions[Func.Entry] = LLVMFunc;
   VarAllocs.clear();
+  DeferredCodeCopies.clear();
   CallSiteAddrs.clear();
   RegistrationChainIR.clear();
   RegistrationIncomingIR.clear();
@@ -1351,6 +1352,8 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
             llvm::ConstantInt::get(CurFunc->getReturnType(), 0));
     }
   }
+
+  settleDeferredCodeCopies(EntrySeeds);
 
   // Exception edges are now complete. Remove only entry seeds that no read
   // can observe, before LLVM's SSA promotion sees two definitions per slot.

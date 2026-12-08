@@ -189,6 +189,10 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
 
   // Only machine instruction outputs write the physical error result. SSA edge
   // copies and call-clobber bookkeeping update the value map independently.
+  auto WritesDarwinErrorRegister = [&](const MedVar &Output) {
+    return Op.OriginSeq >= 0 && Output.Kind == MedVar::Reg &&
+           Output.RegOff == a64reg::X21 && Img && Img->isArm64e();
+  };
   auto SetOutput = [&](const MedVar &Output, llvm::Value *Value) {
     if (NativeVariadicStack)
       if (auto *Pointer = VariadicAddress(darwinVariadicStackDefinition(
@@ -196,8 +200,7 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
               CurMedFunc->EntryKind)))
         Value = Builder.CreatePtrToInt(Pointer, sizeToType(Output.Size));
     setVar(Output, Value, Builder);
-    if (Op.OriginSeq >= 0 && Output.Kind == MedVar::Reg &&
-        Output.RegOff == a64reg::X21 && Img && Img->isArm64e())
+    if (WritesDarwinErrorRegister(Output))
       writeDarwinAArch64ErrorRegister(Builder, getVar(Output, Builder));
   };
   auto GetInput = [&](uint8_t Idx) -> llvm::Value * {
@@ -355,6 +358,27 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       }
       if (KnownFunction)
         mips::requireNumericCodePointerSource(Img, Normalized);
+    }
+    // A code address no rebuilt code names, as the return PC a SYSCALL
+    // leaves in RCX, refuses the body where it is read. Store nothing, so
+    // that a copy nothing reads, a clobber nobody looks at, refuses nothing;
+    // a read of its slot refuses the body (settleDeferredCodeCopies). An
+    // output SetOutput does more for is stored, as Darwin's error register.
+    if (!KnownFunction && Input.isConst() && Op.Output.Size != 0 &&
+        Input.Size == Op.Output.Size && !NativeVariadicStack &&
+        !WritesDarwinErrorRegister(Op.Output) && namesNoCode(Input)) {
+      // A version-zero output has no slot yet (emitFunc leaves version zero
+      // to getVar); make it as setVar would.
+      llvm::AllocaInst *&Slot =
+          VarAllocs[std::make_pair(Op.Output.Id, Op.Output.SSAVer)];
+      if (!Slot) {
+        llvm::BasicBlock &Entry = CurFunc->getEntryBlock();
+        llvm::IRBuilder<> AllocBuilder(&Entry, Entry.begin());
+        Slot = AllocBuilder.CreateAlloca(sizeToType(Op.Output.Size), nullptr,
+                                         Op.Output.display());
+      }
+      DeferredCodeCopies.push_back({Input, Slot});
+      break;
     }
     Result = KnownFunction ? Builder.CreatePtrToInt(KnownFunction,
                                                     sizeToType(Op.Output.Size),

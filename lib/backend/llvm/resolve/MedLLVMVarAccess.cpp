@@ -1254,13 +1254,7 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
         // A string literal among the code is data a symbol names.
         if (llvm::Constant *Literal = resolveSymbolStringLiteral(V.ConstVal))
           return Builder.CreatePtrToInt(Literal, sizeToType(V.Size), "literal");
-        if (!FatalCodePointerResolution && !FatalDataPointerResolution)
-          syncError() << "med_llvm_emitter: relocatable code address 0x"
-                      << llvm::utohexstr(V.ConstVal) << " in "
-                      << CurMedFunc->Name
-                      << " has no lifted code identity; refusing stale-address "
-                         "fallback\n";
-        FatalCodePointerResolution = true;
+        refuseCodeAddress(V);
         return llvm::UndefValue::get(sizeToType(V.Size));
       }
 
@@ -1680,6 +1674,52 @@ bool MedLLVMEmitter::prepareMutableBlockValues(llvm::IRBuilder<> &Builder) {
     MutableValueBlock = Block;
   }
   return true;
+}
+
+bool MedLLVMEmitter::namesNoCode(const MedVar &V) {
+  // getVar's tests in its order, without their effects.
+  if (!V.isConst() || !CurMedFunc || CurMedFunc->SkippedSSA ||
+      isSourceMsvcContinuation(V.ConstVal) || isOriginalImagePageAddress(V) ||
+      !isCodeAddressProvenance(V.Provenance) || !Img ||
+      hasCompressedMIPSCode(Img->Mode))
+    return false;
+  const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
+  if (V.Size != 0 && PointerSize != 0 && V.Size < PointerSize)
+    return false;
+  const auto namesCode = [&](va_t Address) {
+    return resolveImageFunctionEntry(Address) ||
+           resolveImageFunctionAddress(Address) ||
+           resolveSymbolStringLiteral(Address);
+  };
+  if (namesCode(V.ConstVal))
+    return false;
+  // A reader that drops the mode bit of a Thumb pointer finds the code at
+  // its instruction (tryResolveCodeAddressValue).
+  const va_t Normalized =
+      normalizeCodeAddress(V.ConstVal, Img->Arch, Img->Mode);
+  return Normalized == V.ConstVal || !namesCode(Normalized);
+}
+
+void MedLLVMEmitter::refuseCodeAddress(const MedVar &V) {
+  if (!FatalCodePointerResolution && !FatalDataPointerResolution)
+    syncError() << "med_llvm_emitter: relocatable code address 0x"
+                << llvm::utohexstr(V.ConstVal) << " in " << CurMedFunc->Name
+                << " has no lifted code identity; refusing stale-address "
+                   "fallback\n";
+  FatalCodePointerResolution = true;
+}
+
+void MedLLVMEmitter::settleDeferredCodeCopies(
+    llvm::ArrayRef<llvm::StoreInst *> EntrySeeds) {
+  // A read of the copy's output through its slot, by getVar or another
+  // route, wants the value the copy did not store. A reader that follows the
+  // copy to its address finds no code there either (namesNoCode).
+  for (const DeferredCodeCopy &Copy : DeferredCodeCopies)
+    for (const llvm::User *User : Copy.Slot->users())
+      if (!llvm::is_contained(EntrySeeds, User)) {
+        refuseCodeAddress(Copy.Address);
+        return;
+      }
 }
 
 void MedLLVMEmitter::setVar(const MedVar &V, llvm::Value *Val,

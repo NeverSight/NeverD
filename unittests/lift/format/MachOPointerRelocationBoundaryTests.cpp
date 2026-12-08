@@ -16,6 +16,8 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/loader/MachO/MachOArm64e.h"
 #include "neverd/loader/MachO/MachOLoaderUtils.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -25904,11 +25906,14 @@ TEST(LLVMCodePointerInvariantBoundary,
     const char *PhiDiagnostic;
     const char *SelectDiagnostic;
   };
+  // The arm's copy of unlifted code stores nothing; the merge that reads it
+  // refuses.
   const Case Cases[] = {
       {"unlifted-code",
        MedVar::makeConst(ExecutableLayoutOnlyVA, PointerSize,
                          ConstantAddressProvenance::CodeAddress),
-       "has no lifted code identity", "has no unique lifted code identity"},
+       "has no unique lifted code identity",
+       "has no unique lifted code identity"},
       {"data-address",
        MedVar::makeConst(SpilledConstTableVA, PointerSize,
                          ConstantAddressProvenance::DataAddress),
@@ -25947,6 +25952,236 @@ TEST(LLVMCodePointerInvariantBoundary,
         EXPECT_NE(Diagnostic.find(ExpectedDiagnostic), std::string::npos)
             << Diagnostic;
       }
+}
+
+TEST(LLVMCodePointerInvariantBoundary, ACopyOfUnnamedCodeRefusesWhereRead) {
+  // A SYSCALL leaves the address after it in RCX, and no rebuilt code names
+  // that address: a read of it refuses the body. A copy nothing reads, as
+  // that clobber mostly is, refuses nothing, whatever version its output has.
+  enum class Read { Nothing, Returned, NarrowView };
+  for (BinaryFormat Format :
+       {BinaryFormat::MachO, BinaryFormat::ELF, BinaryFormat::COFF})
+    for (Arch TargetArch : {Arch::X64, Arch::AArch64})
+      for (int Version : {1, 0})
+        for (Read What : {Read::Nothing, Read::Returned, Read::NarrowView}) {
+          SCOPED_TRACE(formatTraceName(Format));
+          SCOPED_TRACE(TargetArch == Arch::AArch64 ? "arm64" : "x86_64");
+          SCOPED_TRACE(Version);
+          SCOPED_TRACE(What == Read::Nothing    ? "nothing"
+                       : What == Read::Returned ? "returned"
+                                                : "narrow view");
+          BinaryImage Image = makeSpilledConstTableImage(TargetArch, Format);
+          ASSERT_TRUE(Image.hasExecutableCodeOwnerAt(ExecutableLayoutOnlyVA));
+          const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
+          const uint16_t PointerSize = static_cast<uint16_t>(TRI.PointerSize);
+          auto reg = [&](int Id, uint64_t RegOff, uint16_t Size) {
+            MedVar V;
+            V.Kind = MedVar::Reg;
+            V.TheArch = TargetArch;
+            V.Id = Id;
+            V.SSAVer = 1;
+            V.Size = Size;
+            V.RegOff = RegOff;
+            return V;
+          };
+          const uint64_t Clobbered = TRI.IntParamRegs[3];
+          MedVar Clobber = reg(300, Clobbered, PointerSize);
+          Clobber.SSAVer = Version;
+
+          MedFunc Func;
+          Func.Entry = CallerVA;
+          Func.Name = "syscall_clobber";
+          Func.ReturnType = NdType::makeInt(PointerSize);
+          MedBlock Block;
+          Block.Id = 0;
+          Block.StartAddr = CallerVA;
+          Block.EndAddr = CallerVA + 12;
+          MedOp WriteClobber;
+          WriteClobber.Opcode = NdOp::COPY;
+          WriteClobber.Addr = CallerVA;
+          WriteClobber.Output = Clobber;
+          WriteClobber.addInput(
+              MedVar::makeConst(ExecutableLayoutOnlyVA, PointerSize,
+                                ConstantAddressProvenance::CodeAddress));
+          Block.Ops.push_back(std::move(WriteClobber));
+          MedOp WriteReturn;
+          WriteReturn.Opcode = NdOp::COPY;
+          WriteReturn.Addr = CallerVA + 4;
+          WriteReturn.Output = reg(301, TRI.IntReturnReg, PointerSize);
+          if (What == Read::Nothing)
+            WriteReturn.addInput(MedVar::makeConst(
+                7, PointerSize, ConstantAddressProvenance::Scalar));
+          else if (What == Read::Returned)
+            WriteReturn.addInput(Clobber);
+          else {
+            // A narrower view that nothing writes reads the register it is
+            // part of (getVar).
+            WriteReturn.Opcode = NdOp::INT_ZEXT;
+            WriteReturn.addInput(reg(302, Clobbered, 4));
+          }
+          Block.Ops.push_back(std::move(WriteReturn));
+          MedOp Return;
+          Return.Opcode = NdOp::RETURN;
+          Return.Addr = CallerVA + 8;
+          Block.Ops.push_back(std::move(Return));
+          Func.Blocks.push_back(std::move(Block));
+
+          llvm::LLVMContext Context;
+          testing::internal::CaptureStderr();
+          auto Module =
+              MedLLVMEmitter().emit({Func}, Context, "syscall-clobber",
+                                    TargetArch, {}, &Image, Format);
+          const std::string Diagnostic = testing::internal::GetCapturedStderr();
+          if (What != Read::Nothing) {
+            EXPECT_EQ(Module, nullptr);
+            EXPECT_NE(Diagnostic.find("lifted code identity"),
+                      std::string::npos)
+                << Diagnostic;
+            continue;
+          }
+          ASSERT_NE(Module, nullptr) << Diagnostic;
+          const llvm::Function *Emitted =
+              Module->getFunction("syscall_clobber");
+          ASSERT_NE(Emitted, nullptr);
+          EXPECT_FALSE(Emitted->isDeclaration());
+          for (const llvm::BasicBlock &BB : *Emitted)
+            for (const llvm::Instruction &I : BB)
+              for (const llvm::Value *Operand : I.operands())
+                if (const auto *Int =
+                        llvm::dyn_cast<llvm::ConstantInt>(Operand))
+                  EXPECT_NE(Int->getZExtValue(), ExecutableLayoutOnlyVA);
+        }
+}
+
+TEST(LLVMCodePointerInvariantBoundary,
+     ACopyIntoDarwinsErrorRegisterRefusesUnread) {
+  // On arm64e a write of X21 also sets the error register the caller reads,
+  // so a copy of code no rebuilt code names refuses though the body reads
+  // nothing it wrote.
+  BinaryImage Image =
+      makeSpilledConstTableImage(Arch::AArch64, BinaryFormat::MachO);
+  Image.MachOCPUSubtype = macho_loader::arm64e::kCPUSubtype;
+  ASSERT_TRUE(Image.isArm64e());
+  ASSERT_TRUE(Image.hasExecutableCodeOwnerAt(ExecutableLayoutOnlyVA));
+  MedVar ErrorRegister;
+  ErrorRegister.Kind = MedVar::Reg;
+  ErrorRegister.TheArch = Arch::AArch64;
+  ErrorRegister.Id = 300;
+  ErrorRegister.SSAVer = 1;
+  ErrorRegister.Size = 8;
+  ErrorRegister.RegOff = a64reg::X21;
+  MedFunc Func;
+  Func.Entry = CallerVA;
+  Func.Name = "error_register_copy";
+  Func.ReturnType = NdType::makeVoid();
+  MedBlock Block;
+  Block.Id = 0;
+  Block.StartAddr = CallerVA;
+  Block.EndAddr = CallerVA + 8;
+  MedOp Copy;
+  Copy.Opcode = NdOp::COPY;
+  Copy.Addr = CallerVA;
+  Copy.OriginSeq = 0;
+  Copy.Output = ErrorRegister;
+  Copy.addInput(MedVar::makeConst(ExecutableLayoutOnlyVA, 8,
+                                  ConstantAddressProvenance::CodeAddress));
+  Block.Ops.push_back(std::move(Copy));
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = CallerVA + 4;
+  Block.Ops.push_back(std::move(Return));
+  Func.Blocks.push_back(std::move(Block));
+
+  llvm::LLVMContext Context;
+  testing::internal::CaptureStderr();
+  auto Module =
+      MedLLVMEmitter().emit({Func}, Context, "error-register-copy",
+                            Arch::AArch64, {}, &Image, BinaryFormat::MachO);
+  const std::string Diagnostic = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(Module, nullptr);
+  EXPECT_NE(Diagnostic.find("has no lifted code identity"), std::string::npos)
+      << Diagnostic;
+}
+
+TEST(LLVMCodePointerInvariantBoundary,
+     AThumbPointerToAnotherFunctionsLabelRefusesAtItsCopy) {
+  // GNU ld merges equal .ARM.exidx entries, so the empty functions GCC lays
+  // out after another one can read as its interior. A Thumb pointer to one
+  // names a label of that function there, which C names only inside it: its
+  // copy still refuses, though a call that is passed it drops the mode bit.
+  constexpr va_t TextStart = 0x1000;
+  constexpr va_t OwnerVA = TextStart;
+  constexpr va_t InteriorVA = TextStart + 0xC;
+  constexpr va_t ConsumerVA = TextStart + 0x40;
+  constexpr va_t StubVA = TextStart + 0x80;
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = TextStart;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = TextStart;
+  Text.Size = 0x100;
+  Text.FileSz = Text.Size;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0);
+  Image.Segments.push_back(std::move(Text));
+  addImportStub(Image, "atexit", StubVA);
+
+  MedVar Argument;
+  Argument.Kind = MedVar::Reg;
+  Argument.TheArch = Arch::ARM;
+  Argument.Id = 300;
+  Argument.SSAVer = 1;
+  Argument.Size = 4;
+  Argument.RegOff = getTargetRegInfo(Arch::ARM).IntParamRegs[0];
+  MedFunc Consumer;
+  Consumer.Entry = ConsumerVA;
+  Consumer.Name = "thumb_consumer";
+  Consumer.ReturnType = NdType::makeVoid();
+  MedBlock Block;
+  Block.Id = 0;
+  Block.StartAddr = ConsumerVA;
+  Block.EndAddr = ConsumerVA + 12;
+  MedOp Copy;
+  Copy.Opcode = NdOp::COPY;
+  Copy.Addr = ConsumerVA;
+  Copy.Output = Argument;
+  Copy.addInput(MedVar::makeConst(InteriorVA | 1, 4,
+                                  ConstantAddressProvenance::CodeAddress));
+  Block.Ops.push_back(std::move(Copy));
+  MedOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.Addr = ConsumerVA + 4;
+  Call.addInput(MedVar::makeConst(StubVA, 4));
+  Block.Ops.push_back(std::move(Call));
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = ConsumerVA + 8;
+  Block.Ops.push_back(std::move(Return));
+  Consumer.Blocks.push_back(std::move(Block));
+  MedCallInfo Info;
+  Info.BlockId = 0;
+  Info.OpIdx = 1;
+  Info.TargetAddr = StubVA;
+  Info.TargetName = "atexit";
+  Info.Args = {Argument};
+  Consumer.CallInfos.push_back(std::move(Info));
+  MedFunc Owner = makeReturnFunction("thumb_owner", OwnerVA, InteriorVA);
+
+  llvm::LLVMContext Context;
+  testing::internal::CaptureStderr();
+  auto Module = MedLLVMEmitter().emit(
+      {Consumer, Owner}, Context, "thumb-interior-copy", Arch::ARM,
+      {{StubVA, "atexit"}}, &Image, BinaryFormat::ELF);
+  const std::string Diagnostic = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(Module, nullptr);
+  EXPECT_NE(Diagnostic.find("relocatable code address 0x100D in "
+                            "thumb_consumer has no lifted code identity"),
+            std::string::npos)
+      << Diagnostic;
 }
 
 TEST(LLVMCodePointerInvariantBoundary,

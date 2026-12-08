@@ -578,6 +578,15 @@ private:
   /// machine state it failed to recover.
   bool entryRegisterUnspecified(const MedVar &V) const;
   llvm::Value *getVar(const MedVar &V, llvm::IRBuilder<> &Builder);
+  /// Whether no function, lifted block or symbol's literal among the code
+  /// names the code address \p V, with its mode bit or without: getVar
+  /// refuses it, and no reader finds code there either.
+  bool namesNoCode(const MedVar &V);
+  /// Refuse the body for the code address \p V, as getVar does.
+  void refuseCodeAddress(const MedVar &V);
+  /// Refuse the body if anything but its entry seed (\p EntrySeeds) uses
+  /// the slot of a copy emitOp did not store.
+  void settleDeferredCodeCopies(llvm::ArrayRef<llvm::StoreInst *> EntrySeeds);
   /// Materialize an x86 FS/GS offset as an integer expression.  Segment
   /// offsets occupy a distinct address domain: constants whose bit pattern
   /// happens to equal an image VA must not be rewritten to ptrtoint(@global)
@@ -2553,6 +2562,13 @@ private:
   std::optional<MedVar> MutableReturnValue;
   std::map<const MedFunc *, MedMutableSourcePlan> MutableSourcePlans;
   std::map<std::pair<int, int>, llvm::AllocaInst *> VarAllocs;
+  /// A COPY of a code address getVar refuses, which emitOp did not store:
+  /// the address and the slot it leaves unwritten.
+  struct DeferredCodeCopy {
+    MedVar Address;
+    llvm::AllocaInst *Slot = nullptr;
+  };
+  std::vector<DeferredCodeCopy> DeferredCodeCopies;
 
   // Validated mutable slots never escape. Within one append-only LLVM block,
   // forward their exact values and retain only the last private store. Entry
