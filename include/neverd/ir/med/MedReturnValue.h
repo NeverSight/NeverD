@@ -17,13 +17,6 @@
 
 namespace neverd {
 
-/// The second carrier of a proven integer pair. AAPCS64 lists X1 in its
-/// result bank without treating every scalar return as a read of X1.
-inline uint64_t secondIntegerResultRegister(const TargetRegInfo &TRI) {
-  return TRI.IntReturnRegs.size() > 1 ? TRI.IntReturnRegs[1]
-                                      : TRI.IntReturnReg2;
-}
-
 inline bool isWholeIntegerReturnPair(llvm::ArrayRef<MedReturnReg> Fields,
                                      const TargetRegInfo &TRI) {
   const uint64_t Second = secondIntegerResultRegister(TRI);

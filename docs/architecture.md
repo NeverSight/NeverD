@@ -23546,6 +23546,15 @@ Synchronous catches sample their retained throwing calls, so nonvolatile values
 come from the actual call rather than a neighbouring reindexed block. Missing
 source effects or throwing calls fail the conversion explicitly.
 
+An Itanium landing pad takes the exception object and its selector in the
+registers `landingPadRegisters` names: the first two integer result registers,
+and on MIPS A0 and A1, where GCC and LLVM hand them over
+(`__builtin_eh_return_data_regno`). `MedSSA` defines them at each exceptional
+target as `MedVar::EHException` and `MedVar::EHSelector`. The preserved
+registers flow over the exceptional edges. A pad reads any other register only
+where its value does not matter, so 0 stands for it. The fast route reads the
+same definition.
+
 A Windows x64, ARM or AArch64 SEH handler root gives each nonvolatile register
 the one SSA version it has on entry to every protected block when no protected
 operation writes it, and an unknown value otherwise (`MedSSA`). ARM and AArch64

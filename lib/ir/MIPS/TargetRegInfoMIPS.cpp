@@ -79,6 +79,10 @@ const TargetRegInfo &getMIPSRegInfo(Arch Target) {
       Info.FPABIRegWidth = 8;
       Info.IntReturnReg = mipsreg::V0;
       Info.IntReturnReg2 = mipsreg::V1;
+      // GCC and LLVM hand a landing pad the exception object and its
+      // selector in the first two argument registers, not in V0 and V1.
+      Info.LandingPadExceptionReg = mipsreg::A0;
+      Info.LandingPadSelectorReg = mipsreg::A1;
       Info.IntegerReturnPairHighFirst = !archLittleEndian(Targets[I]);
       Info.IntReturnRegs = ReturnRegisters;
       Info.CalleeSaveRegs =

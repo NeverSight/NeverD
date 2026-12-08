@@ -325,12 +325,15 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     }
   }
 
-  // An Itanium landing pad overwrites the target ABI's first two integer
-  // result registers with {exception object, selector}.  Define those values
-  // at every exceptional target before liveness/SSA construction so they kill
+  // An Itanium landing pad overwrites the target's landing-pad registers
+  // (landingPadRegisters: the first two integer result registers, A0 and A1
+  // on MIPS) with {exception object, selector}.  Define those values at
+  // every exceptional target before liveness/SSA construction so they kill
   // the protected call's ordinary register values, while all preserved frame
   // registers continue to flow over the exceptional edge.
-  const uint64_t EHSelectorReg = secondIntegerResultRegister(TRI);
+  const std::pair<uint64_t, uint64_t> PadRegisters = landingPadRegisters(TRI);
+  const uint64_t EHExceptionReg = PadRegisters.first;
+  const uint64_t EHSelectorReg = PadRegisters.second;
   // The selector is an int. The personality routine sets the whole register
   // from it (`_Unwind_SetGR` takes an `_Unwind_Word`), so a wider view of the
   // register holds it sign-extended, as GCC's comparison of all of RDX with
@@ -395,7 +398,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           continue;
         const MedVar &Var = VarIt->second;
         if (Var.Size == 0 || Var.Size > 8 ||
-            Overlaps(RegOff, Var.Size, TRI.IntReturnReg) ||
+            Overlaps(RegOff, Var.Size, EHExceptionReg) ||
             (EHSelectorReg != 0 && Overlaps(RegOff, Var.Size, EHSelectorReg)) ||
             TRI.callPreservedPrefixSize(RegOff, Var.Size, TargetFormat) != 0)
           continue;
@@ -419,7 +422,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       // recovered register copy; neither order is semantically significant.
       if (EHSelectorReg != 0)
         InsertEHDefs(Func.Blocks[B], EHSelectorReg, MedVar::EHSelector);
-      InsertEHDefs(Func.Blocks[B], TRI.IntReturnReg, MedVar::EHException);
+      InsertEHDefs(Func.Blocks[B], EHExceptionReg, MedVar::EHException);
     }
   }
 
@@ -1031,7 +1034,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         RegistrationRoots.initialize(Init, IsWindowsRuntimeRoot, Callback,
                                      RestoredCxxSP);
         if (IsItaniumEHRoot && Input.Kind == MedVar::Reg &&
-            Input.RegOff == TRI.IntReturnReg) {
+            Input.RegOff == EHExceptionReg) {
           Input.Kind = MedVar::EHException;
           Input.Id = -1;
           Input.SSAVer = 0;

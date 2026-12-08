@@ -227,6 +227,14 @@ struct TargetRegInfo {
   llvm::ArrayRef<uint64_t> IntReturnRegs = {};
   llvm::ArrayRef<uint64_t> FPReturnRegs = {};
 
+  /// Where the unwinder enters an Itanium landing pad with the exception
+  /// object and its selector (__builtin_eh_return_data_regno(0) and (1)),
+  /// when that is not the first two integer result registers: MIPS enters
+  /// one with them in A0 and A1. Zero otherwise; landingPadRegisters() gives
+  /// the pair either way. Set by getTargetRegInfo().
+  uint64_t LandingPadExceptionReg = 0;
+  uint64_t LandingPadSelectorReg = 0;
+
   /// Maximum byte width of one architectural vector container.  This is
   /// deliberately separate from FPABIRegWidth: x86 ZMM state is 64 bytes,
   /// while ordinary ABI floating-point values still travel in low XMM views.
@@ -512,6 +520,23 @@ struct TargetRegInfo {
 
 /// Return the register info table for the given architecture.
 const TargetRegInfo &getTargetRegInfo(Arch TheArch);
+
+/// The second carrier of a proven integer pair. AAPCS64 lists X1 in its
+/// result bank without treating every scalar return as a read of X1.
+inline uint64_t secondIntegerResultRegister(const TargetRegInfo &TRI) {
+  return TRI.IntReturnRegs.size() > 1 ? TRI.IntReturnRegs[1]
+                                      : TRI.IntReturnReg2;
+}
+
+/// The registers the unwinder enters an Itanium landing pad with the
+/// exception object and its selector in; the selector's is zero where the
+/// target has none.
+inline std::pair<uint64_t, uint64_t>
+landingPadRegisters(const TargetRegInfo &TRI) {
+  if (TRI.LandingPadExceptionReg != 0)
+    return {TRI.LandingPadExceptionReg, TRI.LandingPadSelectorReg};
+  return {TRI.IntReturnReg, secondIntegerResultRegister(TRI)};
+}
 
 } // namespace neverd
 

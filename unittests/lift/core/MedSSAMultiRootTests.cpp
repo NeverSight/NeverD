@@ -25,6 +25,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryLoading.h"
@@ -134,6 +135,75 @@ TEST(MedSSAMultiRoot, SharedHandlersRetainEveryDistinctExceptionalPredecessor) {
     }
     EXPECT_TRUE(verifyMedFunc(Med, "shared-exception-handlers"));
   }
+}
+
+// GCC and LLVM hand a MIPS landing pad the exception object and its
+// selector in A0 and A1, the first two argument registers, where the other
+// targets have them in the first two integer result registers: the pad's
+// reads of A0 and A1 take them rather than what the protected call left.
+TEST(MedSSAMultiRoot, AMIPSLandingPadTakesTheExceptionInA0AndA1) {
+  constexpr Arch Target = Arch::MIPS32EL;
+  const auto Op = [](NdOp Code, NdVar Out, std::initializer_list<NdVar> In) {
+    LowOp Result;
+    Result.Opcode = Code;
+    Result.Output = Out;
+    for (const NdVar &Input : In)
+      Result.addInput(Input);
+    return Result;
+  };
+  const NdVar A0 = NdVar::reg(mipsreg::A0, 4);
+  const NdVar A1 = NdVar::reg(mipsreg::A1, 4);
+  const NdVar V0 = NdVar::reg(mipsreg::V0, 4);
+  const NdVar S0 = NdVar::reg(mipsreg::S0, 4);
+  LowFunc Low;
+  Low.Entry = 0x1000;
+  Low.Name = "mips_landing_pad";
+  Low.Blocks.resize(2);
+  LowBlock &Body = Low.Blocks[0];
+  LowBlock &Pad = Low.Blocks[1];
+  Body.Id = 0;
+  Body.StartAddr = 0x1000;
+  Body.EndAddr = 0x1010;
+  Pad.Id = 1;
+  Pad.StartAddr = 0x1010;
+  Pad.EndAddr = 0x1020;
+  Body.Ops.push_back(Op(NdOp::COPY, A0, {NdVar::cst(7, 4)}));
+  Body.Ops.push_back(Op(NdOp::COPY, A1, {NdVar::cst(9, 4)}));
+  Body.Ops.push_back(Op(NdOp::CALL, NdVar{}, {NdVar::cst(0x2000, 4)}));
+  Body.Ops.push_back(Op(NdOp::RETURN, NdVar{}, {NdVar::scalar(0, 4)}));
+  const ExceptionalEdge Edge{1, Pad.StartAddr, ExceptionalEdgeKind::CxxCleanup,
+                             0, 3};
+  Body.ExceptionalSuccs.push_back(Edge);
+  ExceptionalEdge Incoming = Edge;
+  Incoming.BlockId = 0;
+  Pad.ExceptionalPreds.push_back(Incoming);
+  Pad.Ops.push_back(Op(NdOp::INT_ADD, S0, {A0, A1}));
+  Pad.Ops.push_back(Op(NdOp::COPY, V0, {S0}));
+  Pad.Ops.push_back(Op(NdOp::RETURN, NdVar{}, {NdVar::scalar(0, 4)}));
+  ItaniumEHInfo Table;
+  Table.IsCallSiteAddressForm = true;
+  Low.ExceptionMetadata = ExceptionFunction{};
+  Low.ExceptionMetadata->Itanium = Table;
+  const auto Med = LowToMedConverter().convert(Low, Target);
+  ASSERT_EQ(Med.Blocks.size(), 2u);
+  // What the pad defines each register from where it starts.
+  const auto TakenFrom = [&](uint64_t Register) -> std::optional<MedVar> {
+    for (const MedOp &Def : Med.Blocks[1].Ops)
+      if (Def.Output.Kind == MedVar::Reg && Def.Output.RegOff == Register &&
+          Def.NumInputs == 1)
+        return Def.Inputs[0];
+    return std::nullopt;
+  };
+  const std::optional<MedVar> Exception = TakenFrom(mipsreg::A0);
+  const std::optional<MedVar> Selector = TakenFrom(mipsreg::A1);
+  ASSERT_TRUE(Exception && Selector);
+  EXPECT_EQ(Exception->Kind, MedVar::EHException);
+  EXPECT_EQ(Selector->Kind, MedVar::EHSelector);
+  const auto [ExceptionReg, SelectorReg] =
+      landingPadRegisters(getTargetRegInfo(Target));
+  EXPECT_EQ(ExceptionReg, mipsreg::A0);
+  EXPECT_EQ(SelectorReg, mipsreg::A1);
+  EXPECT_TRUE(verifyMedFunc(Med, "mips-landing-pad"));
 }
 
 TEST(MedSSAMultiRoot, MergesDefinitionsFromIndependentSourcesAtAJoin) {
