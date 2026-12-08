@@ -8,8 +8,10 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -25,12 +27,14 @@ namespace {
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
 
-/// The image's symbol for the target of \p Op, a direct call, or empty.
+/// The C name of the image's symbol for the target of \p Op, a direct call,
+/// or empty: Mach-O's symbols carry an underscore the runtime's names do not.
 std::string calleeSymbol(const BinaryImage &Img, const MedOp &Op) {
   if (Op.Opcode != NdOp::CALL || Op.NumInputs < 1 || !Op.Inputs[0].isConst())
     return std::string();
   const Symbol *Named = Img.findSymbolAt(Op.Inputs[0].ConstVal);
-  return Named ? Named->Name : std::string();
+  return Named ? cNameOfSymbol(Named->Name, Img.Format, Img.Arch).str()
+               : std::string();
 }
 
 /// What \p Path, a deferreturn path the normal path ends in too, reads of the
@@ -63,8 +67,15 @@ stackPointerSeeds(const MedFunc &Func, const MedBlock &Path, Arch A) {
         V = Op.Inputs[0];
         continue;
       }
+      // A constant narrower than the sum adds the same however it widens
+      // only with its sign bit clear.
+      const MedVar &Constant = Op.Inputs[Op.NumInputs > 1 ? 1 : 0];
+      const bool Exact = Constant.Size == Op.Output.Size ||
+                         (Constant.Size && Constant.Size < Op.Output.Size &&
+                          Constant.Size < 8 &&
+                          (Constant.ConstVal >> (Constant.Size * 8 - 1)) == 0);
       if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
-          Op.NumInputs == 2 && Op.Inputs[1].isConst()) {
+          Op.NumInputs == 2 && Op.Inputs[1].isConst() && Exact) {
         const auto Constant = static_cast<int64_t>(Op.Inputs[1].ConstVal);
         Sum += Op.Opcode == NdOp::INT_ADD ? Constant : -Constant;
         V = Op.Inputs[0];
@@ -105,9 +116,12 @@ stackPointerSeeds(const MedFunc &Func, const MedBlock &Path, Arch A) {
 }
 
 /// Whether \p Func reads the data word of a value recover() returns: Go
-/// returns an interface value in RAX and RBX, and the call of gorecover
-/// leaves the data word in the second, which C's result does not carry.
+/// returns an interface value in two registers, RAX and RBX on x86-64 and X0
+/// and X1 on arm64, and the call of gorecover leaves the data word in the
+/// second, which C's result does not carry.
 bool recoverDataWordRead(const MedFunc &Func, const BinaryImage &Img) {
+  const uint64_t DataWord =
+      Img.Arch == Arch::AArch64 ? a64reg::X1 : x86reg::RBX;
   std::set<int> Sites;
   for (const MedBlock &Block : Func.Blocks)
     for (const MedOp &Op : Block.Ops)
@@ -118,21 +132,30 @@ bool recoverDataWordRead(const MedFunc &Func, const BinaryImage &Img) {
   std::set<std::pair<int, int>> Words;
   for (const MedCallClobber &Clobber : Func.CallClobbers)
     if (Sites.count(Clobber.CallSiteId) && Clobber.Value.Kind == MedVar::Reg &&
-        Clobber.Value.RegOff == x86reg::RBX)
+        Clobber.Value.RegOff == DataWord)
       Words.emplace(Clobber.Value.Id, Clobber.Value.SSAVer);
-  const auto Reads = [&](const MedVar &V) {
+  // A join of the word passes it on, and is no read: arm64's MedIR joins
+  // every register where paths meet, used or not.
+  const auto Carries = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && Words.count({V.Id, V.SSAVer});
   };
-  for (const MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
-      for (const auto &[Pred, Arg] : Phi.Args)
-        if (Reads(Arg))
-          return true;
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (const MedBlock &Block : Func.Blocks)
+      for (const PhiNode &Phi : Block.Phis)
+        if (Phi.Output.Kind == MedVar::Reg && !Carries(Phi.Output) &&
+            llvm::any_of(Phi.Args, [&](const auto &Arg) {
+              return Carries(Arg.second);
+            })) {
+          Words.emplace(Phi.Output.Id, Phi.Output.SSAVer);
+          Changed = true;
+        }
+  }
+  for (const MedBlock &Block : Func.Blocks)
     for (const MedOp &Op : Block.Ops)
       for (unsigned I = 0; I < Op.NumInputs; ++I)
-        if (Reads(Op.Inputs[I]))
+        if (Carries(Op.Inputs[I]))
           return true;
-  }
   return false;
 }
 
@@ -140,7 +163,7 @@ bool recoverDataWordRead(const MedFunc &Func, const BinaryImage &Img) {
 
 std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
                                                  const BinaryImage &Img) {
-  if (Img.Arch != Arch::X64)
+  if (Img.Arch != Arch::X64 && Img.Arch != Arch::AArch64)
     return std::nullopt;
   const auto &Module = Img.ExceptionMetadata.GoModule;
   if (!Module || !Module->RegisterArguments ||
@@ -233,9 +256,11 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
     if (Info.Layout != GoOpenCodedDeferLayout::Contiguous)
       return Refuse("its open-coded deferred calls follow a layout before Go "
                     "1.22's");
-    // The record measures from varp, the word below the return address the
-    // entry stack pointer addresses: the saved frame pointer, below which
-    // the frame's variables lie.
+    // The record measures from varp, the word below the entry stack pointer:
+    // on x86-64, below the return address it addresses, the saved frame
+    // pointer, below which the frame's variables lie. Go's arm64 code keeps
+    // its frame pointer's word there too, below the stack pointer, so that
+    // its layout mimics x86's (src/runtime/traceback.go).
     constexpr int64_t VarP = -8;
     Flow.OpenBits = VarP - static_cast<int64_t>(Info.DeferBitsOffset);
     Flow.OpenSlots = VarP - static_cast<int64_t>(Info.SlotsOffset);

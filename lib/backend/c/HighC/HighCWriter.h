@@ -781,6 +781,11 @@ public:
                          SourceVariable *>
       RecordedSourceVariables;
   std::map<std::pair<va_t, std::string>, unsigned> SourceLocalClasses;
+  /// The C identifier the debug information's name \p Name for a local
+  /// spells: \p Name, or, where C cannot spell it, as Go names a variable a
+  /// closure captures by reference (`&x`) and an unnamed result (`~r0`), its
+  /// canonical C spelling.
+  static std::string debugVariableCName(llvm::StringRef Name);
   std::string debugNameForDisplacement(const HighFunc &Function,
                                        int64_t Disp) const;
   TypeRef debugTypeForDisplacement(const HighFunc &Function,

@@ -31,6 +31,7 @@
 #include "neverd/backend/GoSupportRoutines.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
@@ -93,7 +94,7 @@ bool routineReturnsValue(GoSupportCall Call) {
 
 bool HighCWriter::statesGoRuntime() const {
   if (!Opts.Image || Opts.StructuredExceptionSyntax ||
-      Opts.TheArch != Arch::X64)
+      (Opts.TheArch != Arch::X64 && Opts.TheArch != Arch::AArch64))
     return false;
   const auto &Module = Opts.Image->ExceptionMetadata.GoModule;
   return Module && Module->RegisterArguments;
@@ -112,7 +113,10 @@ void HighCWriter::addOriginalImageStorage() {
   va_t Begin = InvalidVA, End = 0;
   for (const Segment &Seg : Opts.Image->Segments) {
     const uint64_t Size = Seg.Size ? Seg.Size : Seg.Data.size();
-    if (!Size)
+    // A region the program cannot touch holds nothing it reads, as Mach-O's
+    // __PAGEZERO.
+    if (!Size ||
+        (!Seg.isReadable() && !Seg.isWritable() && !Seg.isExecutable()))
       continue;
     if (Size > InvalidVA - Seg.VA)
       return;
@@ -217,7 +221,9 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
     if (Call.IsIndirectCall || !Call.CallAddr || Call.CallAddr == InvalidVA)
       return std::nullopt;
     const Symbol *Named = imageSymbolAt(Call.CallAddr);
-    return Named ? goSupportCallFor(Named->Name) : std::nullopt;
+    return Named ? goSupportCallFor(cNameOfSymbol(
+                       Named->Name, Opts.Image->Format, Opts.Image->Arch))
+                 : std::nullopt;
   };
   // Each call of a runtime entry, and each a wrapper makes, is the value of
   // its own statement, which writeGoStatement prints.
@@ -234,7 +240,8 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
             Nested(*Child, Statement);
         });
       };
-  std::set<va_t> Seen;
+  // A call HighIR copied, as into each arm a small tail ends, is lowered in
+  // each copy: each runs on its own path.
   walkStmts(Func.Body, [&](const HighStmt &S) {
     const HighExpr *Call = itaniumStatementCall(S);
     if (Call && Call->IntrinsicId != Intrinsic::None)
@@ -255,8 +262,6 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
         Plan.Wrapped.insert(&S);
       return;
     }
-    if (!Seen.insert(Call->CallSiteAddr).second)
-      refuse("the call at " + hex(Call->CallSiteAddr) + " prints twice");
     if (const auto Arity = goSupportCallArity(Listed->second);
         Arity && Call->Operands.size() != *Arity)
       refuse("the call at " + hex(Call->CallSiteAddr) + " passes " +
@@ -408,8 +413,12 @@ void HighCWriter::writeGoEntry(const HighFunc &Func,
   OS << "neverd_go_frame *" << Activation
      << " __attribute__((cleanup(neverd_go_end))) = neverd_go_enter(" << Locals
      << ", " << Bits << ", " << Slots << ");\n";
+  // _setjmp keeps no signal mask, which the support library's _longjmp
+  // restores none of; Windows's setjmp passes the frame its longjmp unwinds
+  // to, as MinGW's two-argument _setjmp takes it.
   emitIndent(1);
-  OS << "if (_setjmp(*neverd_go_resume(" << Activation << ")))\n";
+  OS << "if (" << (Opts.Format == BinaryFormat::COFF ? "setjmp" : "_setjmp")
+     << "(*neverd_go_resume(" << Activation << ")))\n";
   emitIndent(2);
   OS << "goto L_" << llvm::utohexstr(Flow.DeferReturn) << ";\n";
 }
@@ -475,6 +484,43 @@ bool HighCWriter::writeGoStatement(const HighStmt &Stmt, int Indent) {
     Text += "(" + Word(0) + ", " + Pointer(1) + ", (int)" +
             castOperandText(exprStr(*Call.Operands[2])) + ")";
     break;
+  }
+  // recover()'s value is an interface, two words Go returns in two
+  // registers; where the IR keeps the call's whole result, as unoptimized
+  // code does, the data word comes from the routine's out-parameter, into
+  // the destination's second word.
+  const uint16_t PointerBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
+  if (Kind == GoSupportCall::Recover && Stmt.Kind == StmtKind::Assign &&
+      Stmt.Dst && Stmt.Dst->Type && Stmt.Dst->Type->Size == 2 * PointerBytes &&
+      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi)) {
+    const std::string Dest = varName(Stmt.Dst->Var);
+    const bool Declared =
+        !Analysis.OmittedCallResults.count(&Stmt) &&
+        (isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
+         DeclaredCNames.count(printedForwardedVar(Dest, 0)));
+    if (!Declared) {
+      emitIndent(Indent);
+      OS << Text << ";\n";
+      return true;
+    }
+    const std::string Printed = exprStr(*Stmt.Dst);
+    emitIndent(Indent);
+    OS << "{\n";
+    emitIndent(Indent + 1);
+    OS << "const void *neverd_go_data;\n";
+    emitIndent(Indent + 1);
+    OS << "const void *neverd_go_type = " << goSupportRoutine(Kind) << "("
+       << Eligible << ", &neverd_go_data);\n";
+    emitIndent(Indent + 1);
+    OS << "__builtin_memcpy((char *)&" << Printed
+       << ", &neverd_go_type, sizeof neverd_go_type);\n";
+    emitIndent(Indent + 1);
+    OS << "__builtin_memcpy((char *)&" << Printed
+       << " + sizeof neverd_go_type, &neverd_go_data, sizeof "
+          "neverd_go_data);\n";
+    emitIndent(Indent);
+    OS << "}\n";
+    return true;
   }
   // A routine's value takes the call's place in the statement, as a word;
   // one whose destination the C declares nothing for prints alone.

@@ -986,20 +986,23 @@ Open, in order:
 - **Go (`gopanic`/`deferreturn`/`recover`).** The support library's Go
   routines are in (`neverd_go.h`, `neverd_go.c`, `NeverDGoSupportTests`, on
   Windows too); closures take their context from them in both views, and both
-  views state defer, panic and recover through them on x86-64 (`goSourceFlow`
-  decides, `emitSourceGo` and `HighCGoSupport.cpp` lower; a HighC unit of one
-  Go function reads the original image storage LLVM C's does), which
-  `NeverDGoSourceEHTests` runs against the original on x86-64 Linux. Open, in
-  order: macOS (the `_setjmp` prototype LLVM C prints is glibc's,
-  `struct __jmp_buf_tag`, and the support library pairs `_setjmp` with
-  `longjmp`, which on Darwin restores a signal mask `_setjmp` never saved),
-  Windows (MSVC's `longjmp` unwinds) and arm64 (varp and R26); recover()'s
-  data word (refused: C returns the type word); two-result Go functions
-  return only their first result in C; a panic nothing recovers prints its
-  value through image storage, whose strings hold the original's addresses;
-  HighC prints the statements after a write barrier routine, which never
-  returns, as if it did (dead code). Goroutines, cgo and signal-delivered
-  panics refuse.
+  views state defer, panic and recover through them on x86-64 and arm64
+  (`goSourceFlow` decides, `emitSourceGo` and `HighCGoSupport.cpp` lower; a
+  HighC unit of one Go function reads the original image storage LLVM C's
+  does). `NeverDGoSourceEHTests` runs the fixture against the original on
+  x86-64 Linux here, optimized and `-N -l`; its Windows builds, translated,
+  built with clang's MinGW target and run under Wine, print the same in both
+  views, and its linux/arm64 builds translate and compile in both views. Open,
+  in order: the macOS and Windows CI lanes have not yet run the test (it now
+  runs there), and Linux arm64 has no runner; recover()'s data word read from
+  the second register after a call whose result holds only the first, as
+  optimized code reads it (refused; a call whose result keeps both, as
+  unoptimized code's does, gets both); two-result Go functions return only their first
+  result in C; a panic nothing recovers prints its value through image
+  storage, whose strings hold the original's addresses; HighC prints the
+  statements after a write barrier routine, which never returns, as if it did
+  (dead code), and declares the runtime entries whose calls it rewrote.
+  Goroutines, cgo and signal-delivered panics refuse.
 - **Whole-image LLVM C traps in small Go returns.** Decompiling a whole Go
   image to LLVM C (`neverd_decompile_all`), a function that sets only a
   byte of its result register, as `runtime.f64equal` and `memeqbody` do with

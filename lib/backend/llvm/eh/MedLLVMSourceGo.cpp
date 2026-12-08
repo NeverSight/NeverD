@@ -29,6 +29,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitterCore.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/MedGoSourceFlow.h"
+#include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
@@ -67,18 +68,21 @@ bool availableAtEntryEnd(const llvm::Value *Value,
   });
 }
 
-/// The image's symbol for \p Callee: its name, or, where the module names it
-/// by its address, as a stripped image's single function names its callees
-/// (`sub_481EC0`), the image's symbol there.
+/// The C name of the image's symbol for \p Callee: its name, or, where the
+/// module names it by its address, as a stripped image's single function
+/// names its callees (`sub_481EC0`), the image's symbol there; Mach-O's
+/// symbols carry an underscore the runtime's names do not.
 std::string calleeSymbol(const BinaryImage &Img, const llvm::Function &Callee) {
   const llvm::StringRef Name = Callee.getName();
   llvm::StringRef Digits = Name;
   uint64_t Address = 0;
   if (!isSynthesizedFuncName(Name) || !Digits.consume_front(kAutoFuncPrefix) ||
       Digits.getAsInteger(16, Address))
-    return Name.str();
+    return cNameOfSymbol(Name, Img.Format, Img.Arch).str();
   const Symbol *Named = Img.findSymbolAt(Address);
-  return Named && !Named->Name.empty() ? Named->Name : Name.str();
+  return cNameOfSymbol(Named && !Named->Name.empty() ? Named->Name : Name,
+                       Img.Format, Img.Arch)
+      .str();
 }
 
 /// The module's routine \p Name, declared with \p Type.
@@ -91,7 +95,8 @@ llvm::Function *routine(llvm::Module &Module, llvm::StringRef Name,
 } // namespace
 
 llvm::Constant *MedLLVMEmitter::sourceGoFuncValue(va_t Address) {
-  if (!AnalysisRecoveryForSource || TargetArch != Arch::X64 || !Img || !Mod)
+  if (!AnalysisRecoveryForSource ||
+      (TargetArch != Arch::X64 && TargetArch != Arch::AArch64) || !Img || !Mod)
     return nullptr;
   if (const auto Known = SourceGoFuncValues.find(Address);
       Known != SourceGoFuncValues.end())
@@ -118,7 +123,8 @@ llvm::Constant *MedLLVMEmitter::sourceGoFuncValue(va_t Address) {
 bool MedLLVMEmitter::emitSourceGo(
     const MedFunc &Func, llvm::Function &LLVMFunc,
     const std::map<int, llvm::BasicBlock *> &BlockMap) {
-  if (!AnalysisRecoveryForSource || TargetArch != Arch::X64 || !Img || !Mod)
+  if (!AnalysisRecoveryForSource ||
+      (TargetArch != Arch::X64 && TargetArch != Arch::AArch64) || !Img || !Mod)
     return false;
   // What the function's MedIR and record say, as HighC reads them too.
   const std::optional<GoSourceFlow> Flow = goSourceFlow(Func, *Img);
@@ -310,8 +316,12 @@ bool MedLLVMEmitter::emitSourceGo(
         B.CreateCall(routine(*Mod, "neverd_go_resume",
                              llvm::FunctionType::get(Ptr, {Ptr}, false)),
                      {Frame}, "go.resume");
-    llvm::Function *SetJmp =
-        routine(*Mod, "_setjmp", llvm::FunctionType::get(I32, {Ptr}, false));
+    // _setjmp keeps no signal mask, which the support library's _longjmp
+    // restores none of; Windows's setjmp passes the frame its longjmp
+    // unwinds to, as MinGW's two-argument _setjmp takes it.
+    llvm::Function *SetJmp = routine(
+        *Mod, Img->abiFormat() == BinaryFormat::COFF ? "setjmp" : "_setjmp",
+        llvm::FunctionType::get(I32, {Ptr}, false));
     SetJmp->addFnAttr(llvm::Attribute::ReturnsTwice);
     llvm::CallInst *Saved = B.CreateCall(SetJmp, {Buffer}, "go.setjmp");
     Saved->addFnAttr(llvm::Attribute::ReturnsTwice);
@@ -333,11 +343,42 @@ bool MedLLVMEmitter::emitSourceGo(
           routine(*Mod, Name, llvm::FunctionType::get(Void, {Ptr, Ptr}, false)),
           {ToPtr(B, Call->getArgOperand(0)), ToPtr(B, Call->getArgOperand(1))});
       break;
-    case GoSupportCall::Recover:
-      New = B.CreateCall(
-          routine(*Mod, Name, llvm::FunctionType::get(Ptr, {I32, Ptr}, false)),
-          {Eligible, llvm::ConstantPointerNull::get(Ptr)}, "go.recovered");
-      break;
+    case GoSupportCall::Recover: {
+      llvm::Function *Recover =
+          routine(*Mod, Name, llvm::FunctionType::get(Ptr, {I32, Ptr}, false));
+      // recover()'s value is an interface, two words Go returns in two
+      // registers; where the IR keeps the call's whole result, as
+      // unoptimized code does, the data word comes from the routine's
+      // out-parameter.
+      llvm::Type *Want = Call->getType();
+      auto *Pair = llvm::dyn_cast<llvm::StructType>(Want);
+      const bool Words = (Pair && Pair->getNumElements() == 2 &&
+                          Pair->getElementType(0)->isIntegerTy(64) &&
+                          Pair->getElementType(1)->isIntegerTy(64)) ||
+                         Want->isIntegerTy(128);
+      if (!Words) {
+        New = B.CreateCall(Recover,
+                           {Eligible, llvm::ConstantPointerNull::get(Ptr)},
+                           "go.recovered");
+        break;
+      }
+      llvm::AllocaInst *Data = EB.CreateAlloca(Ptr, nullptr, "go.recover.data");
+      New = B.CreateCall(Recover, {Eligible, Data}, "go.recovered");
+      llvm::Value *Type = B.CreatePtrToInt(New, I64);
+      llvm::Value *Word = B.CreatePtrToInt(B.CreateLoad(Ptr, Data), I64);
+      llvm::Value *Value = nullptr;
+      if (Pair) {
+        Value = B.CreateInsertValue(llvm::PoisonValue::get(Pair), Type, 0);
+        Value = B.CreateInsertValue(Value, Word, 1);
+      } else {
+        auto *I128 = llvm::Type::getInt128Ty(*Ctx);
+        Value = B.CreateOr(B.CreateZExt(Type, I128),
+                           B.CreateShl(B.CreateZExt(Word, I128), 64));
+      }
+      Call->replaceAllUsesWith(Value);
+      Call->eraseFromParent();
+      continue;
+    }
     case GoSupportCall::DeferProc:
       New = B.CreateCall(
           routine(*Mod, Name, llvm::FunctionType::get(Void, {Ptr, Ptr}, false)),

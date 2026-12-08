@@ -25,6 +25,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Translated C saves its activation's state with _setjmp, which keeps no
+   signal mask: the jump back is _longjmp, which restores none. Darwin's
+   longjmp would restore a mask _setjmp never saved. On Windows translated C
+   calls setjmp, which names the frame longjmp unwinds to. */
+#if defined(_WIN32)
+#define NEVERD_GO_LONGJMP longjmp
+#else
+#define NEVERD_GO_LONGJMP _longjmp
+#endif
+
 typedef struct neverd_go_defer {
   void *closure;
   struct neverd_go_defer *next;
@@ -211,7 +221,7 @@ static _Noreturn void unwind(neverd_go_panic_rec *p) {
         while (g.panic && g.panic->start_depth >= frame->depth)
           g.panic = g.panic->link;
         g.top = frame;
-        longjmp(frame->resume, 1);
+        NEVERD_GO_LONGJMP(frame->resume, 1);
       }
     }
     /* The panic passes the activation: its function never resumes. */

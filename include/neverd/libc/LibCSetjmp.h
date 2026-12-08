@@ -13,7 +13,7 @@ inline constexpr std::string_view kSetjmpHeader = "setjmp.h";
 
 /// The GNU C Library's sigsetjmp macro calls __sigsetjmp.
 inline constexpr std::array kSetjmpFunctions = {
-    "longjmp", "setjmp", "siglongjmp", "sigsetjmp", "__sigsetjmp",
+    "longjmp", "setjmp", "siglongjmp", "sigsetjmp", "__sigsetjmp", "_setjmp",
 };
 
 /// The setjmp.h functions whose arguments are the same in every C library.

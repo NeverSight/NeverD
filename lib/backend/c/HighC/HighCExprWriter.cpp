@@ -192,6 +192,14 @@ std::string frameStorageAddress(int64_t Displacement) {
          std::to_string(Magnitude) + ")";
 }
 
+std::string HighCWriter::debugVariableCName(llvm::StringRef Name) {
+  const bool Spelled = !Name.empty() && !llvm::isDigit(Name.front()) &&
+                       llvm::all_of(Name.bytes(), [](unsigned char Ch) {
+                         return isCProjectionIdentifierByte(Ch);
+                       });
+  return Spelled ? Name.str() : canonicalizeCProjectionIdentifier(Name, "var");
+}
+
 std::string HighCWriter::debugNameForDisplacement(const HighFunc &Function,
                                                   int64_t Disp) const {
   auto *Debug = functionDebugContext(Function);
@@ -200,7 +208,7 @@ std::string HighCWriter::debugNameForDisplacement(const HighFunc &Function,
   auto Accept = [](const std::optional<VariableSym> &Var) -> std::string {
     if (!Var || Var->Name.empty() || Var->IsParam)
       return {};
-    return Var->Name;
+    return debugVariableCName(Var->Name);
   };
   if (CurrentFunc && CurrentFunc->FrameSize > 0) {
     if (const std::string Name = Accept(Debug->resolveStackPointerVariable(

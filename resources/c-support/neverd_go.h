@@ -23,7 +23,9 @@
  * byte and a closure in the slot of that bit, slot k at slots[k], or
  * registered, as runtime.deferproc and runtime.deferprocStack register them
  * (neverd_go_deferproc). The setjmp is the function's own, in its own body:
- * a recovery resumes there, past the frames it discards.
+ * a recovery resumes there, past the frames it discards. It is _setjmp,
+ * which keeps no signal mask, but on Windows, whose setjmp names the frame
+ * its longjmp unwinds to.
  *
  * neverd_go_panic runs the pending deferred calls of each activation from
  * the newest, each once and the newest first, taking each off its frame

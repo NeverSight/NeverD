@@ -23579,13 +23579,18 @@ the Go runtime the support library does not stand for, or where a unit marks
 a function analysis-only. It compiles each unit without its comments as C11,
 links each view's C with the original image's storage both declare and
 `neverd_go.c`, runs it from a C main that prints what the program's main
-prints, and requires the two to print the same, at -O0 and -O2:
+prints, and requires the two to print the same, at -O0 and -O2, for the
+program built optimized, with open-coded deferred calls, and as
+`-gcflags='all=-N -l'` builds it, registering every deferred call and keeping
+every value in the frame:
 `GoSourceEH.DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes` recovers a
 panic in place, rewrites named results in deferred calls, registers deferred
 calls in a loop and past the open-coded limit, recovers two frames down,
 panics while a panic unwinds, recovers only in the deferred call itself, and
-through a compiler wrapper. It skips without go or clang, and off x86-64
-Linux.
+through a compiler wrapper. It runs on x86-64 and arm64 Linux and macOS and
+on x86-64 Windows, reading the storage from each format's segments or
+sections and naming symbols as each format spells them, and skips without go
+or clang, and elsewhere.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value

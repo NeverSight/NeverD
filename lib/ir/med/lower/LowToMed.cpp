@@ -26,6 +26,7 @@
 #include "PowerPC/ELFCalls.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/GoRuntimeEntries.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
@@ -3033,6 +3034,11 @@ MedFunc LowToMedConverter::convertFunction(
       passGoClosureContexts(Func, *ClosureContext, [&](va_t Callee) {
         if (Assembled(Callee) || (!usesGoRegisterArguments(*Image, Callee) &&
                                   !goTakesStackArguments(*Image, Callee)))
+          return false;
+        // A runtime entry the support library stands for is no closure.
+        if (const Symbol *Named = Image->findSymbolAt(Callee);
+            Named && goSupportCallFor(cNameOfSymbol(Named->Name, Image->Format,
+                                                    Image->Arch)))
           return false;
         if (!ContextFamily || !CallEntryReadGPRs)
           return true;

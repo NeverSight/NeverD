@@ -269,6 +269,16 @@ void defineGoCurrentGoroutine(MedFunc &Func, uint64_t Register) {
                         /*AfterCalls=*/true);
 }
 
+/// Whether the constant \p Offset adds the same to a value of \p Bytes
+/// however it widens: as wide as the value, or narrower with its sign bit
+/// clear, as the immediate arm64's `add x26, sp, #0x30` gives.
+static bool exactOffset(const MedVar &Offset, uint16_t Bytes) {
+  if (Offset.Size == Bytes)
+    return true;
+  return Offset.Size && Offset.Size < Bytes && Offset.Size < 8 &&
+         (Offset.ConstVal >> (Offset.Size * 8 - 1)) == 0;
+}
+
 void defineGoClosureContext(MedFunc &Func, uint64_t Register) {
   defineGoRegisterValue(Func, Register, Intrinsic::GoClosureContext,
                         /*AfterCalls=*/false);
@@ -304,8 +314,8 @@ void passGoClosureContexts(MedFunc &Func, uint64_t Register,
         Defs[KeyOf(Op.Output)] = {Op.Opcode, Op.Inputs[0], std::nullopt};
       } else if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
                  Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
-                 Op.Inputs[1].Size == Op.Output.Size &&
-                 Op.Output.Size == GoroutineBytes) {
+                 Op.Output.Size == GoroutineBytes &&
+                 exactOffset(Op.Inputs[1], Op.Output.Size)) {
         const auto Constant = static_cast<int64_t>(Op.Inputs[1].ConstVal);
         Defs[KeyOf(Op.Output)] = {Op.Opcode, Op.Inputs[0],
                                   Op.Opcode == NdOp::INT_ADD ? Constant

@@ -5,13 +5,14 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Builds a Go program with the host's Go toolchain, translates the functions
-/// of it that defer, panic and recover to LLVM C, and runs that C from a C
-/// main that prints what the program's main prints, linked with the support
-/// library's Go routines and the original image's storage: the two must
-/// print the same. Every function the translated C calls is translated too,
-/// as the link names them; a call of the Go runtime the support library does
-/// not stand for fails the test. Skips without go or clang, and on a host
-/// other than x86-64 Linux.
+/// of it that defer, panic and recover to HighC and to LLVM C, and runs that
+/// C from a C main that prints what the program's main prints, linked with
+/// the support library's Go routines and the original image's storage: the
+/// two must print the same. Every function the translated C calls is
+/// translated too, as the link names them; a call of the Go runtime the
+/// support library does not stand for fails the test. Runs on x86-64 and
+/// arm64 Linux and macOS and on x86-64 Windows, each with its own image
+/// format; skips without go or clang, and elsewhere.
 //===----------------------------------------------------------------------===//
 
 #include "gtest/gtest.h"
@@ -20,7 +21,9 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/Object/COFF.h"
 #include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Object/MachO.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -28,6 +31,7 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <regex>
@@ -63,6 +67,21 @@ bool writeFile(const std::string &Path, llvm::StringRef Text) {
   return true;
 }
 
+/// What this host's executables end in.
+#if defined(_WIN32)
+constexpr const char *ExecutableSuffix = ".exe";
+#else
+constexpr const char *ExecutableSuffix = "";
+#endif
+
+/// What a C name's symbol begins with in this host's objects: Mach-O's with
+/// an underscore, which the image's symbols carry too.
+#if defined(__APPLE__)
+constexpr llvm::StringLiteral SymbolPrefix = "_";
+#else
+constexpr llvm::StringLiteral SymbolPrefix = "";
+#endif
+
 /// Runs \p Program with \p Args in \p Dir's environment: its exit status,
 /// with what it printed in \p Output.
 int run(
@@ -93,6 +112,48 @@ std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
   if (!Binary) {
     llvm::consumeError(Binary.takeError());
     return std::nullopt;
+  }
+  const auto Place = [&](std::string &Bytes, uint64_t Address,
+                         llvm::StringRef Data) {
+    for (uint64_t I = 0; I < Data.size(); ++I)
+      if (Address + I >= Base && Address + I - Base < Size)
+        Bytes[Address + I - Base] = Data[I];
+  };
+  if (const auto *MachO =
+          llvm::dyn_cast<llvm::object::MachOObjectFile>(Binary->getBinary())) {
+    std::string Bytes(Size, '\0');
+    const llvm::StringRef File = MachO->getData();
+    for (const auto &Command : MachO->load_commands()) {
+      if (Command.C.cmd != llvm::MachO::LC_SEGMENT_64)
+        continue;
+      const llvm::MachO::segment_command_64 Segment =
+          MachO->getSegment64LoadCommand(Command);
+      if (Segment.fileoff < File.size())
+        Place(Bytes, Segment.vmaddr,
+              File.substr(Segment.fileoff, Segment.filesize));
+    }
+    return Bytes;
+  }
+  // A PE image's sections lie at their addresses from the image base, each
+  // as long as its virtual size where the file holds more.
+  if (const auto *COFF =
+          llvm::dyn_cast<llvm::object::COFFObjectFile>(Binary->getBinary())) {
+    std::string Bytes(Size, '\0');
+    for (const llvm::object::SectionRef &Section : COFF->sections()) {
+      const llvm::object::coff_section *Header = COFF->getCOFFSection(Section);
+      llvm::ArrayRef<uint8_t> Contents;
+      if (llvm::Error Error = COFF->getSectionContents(Header, Contents)) {
+        llvm::consumeError(std::move(Error));
+        continue;
+      }
+      uint64_t Length = Contents.size();
+      if (Header->VirtualSize && Header->VirtualSize < Length)
+        Length = Header->VirtualSize;
+      Place(Bytes, COFF->getImageBase() + Header->VirtualAddress,
+            llvm::StringRef(reinterpret_cast<const char *>(Contents.data()),
+                            Length));
+    }
+    return Bytes;
   }
   const auto *ELF =
       llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary());
@@ -262,14 +323,21 @@ func main() {
 constexpr const char *DeferDriver = R"c(#include <stdint.h>
 #include <stdio.h>
 
-uint64_t main_recoverInPlace(uint32_t) __asm__("main.recoverInPlace");
-uint64_t main_namedResultRewrite(uint64_t) __asm__("main.namedResultRewrite");
-uint64_t main_heapDefersInLoop(uint64_t) __asm__("main.heapDefersInLoop");
-uint64_t main_overThreshold(uint64_t) __asm__("main.overThreshold");
-uint64_t main_catchDeep(uint32_t) __asm__("main.catchDeep");
-uint32_t main_panicDuringDefer(void) __asm__("main.panicDuringDefer");
-uint64_t main_indirectRecover(void) __asm__("main.indirectRecover");
-uint64_t main_viaWrapper(uint64_t) __asm__("main.viaWrapper");
+/* The image's symbols, as Mach-O spells them with an underscore. */
+#if defined(__APPLE__)
+#define GO(name) __asm__("_" name)
+#else
+#define GO(name) __asm__(name)
+#endif
+
+uint64_t main_recoverInPlace(uint32_t) GO("main.recoverInPlace");
+uint64_t main_namedResultRewrite(uint64_t) GO("main.namedResultRewrite");
+uint64_t main_heapDefersInLoop(uint64_t) GO("main.heapDefersInLoop");
+uint64_t main_overThreshold(uint64_t) GO("main.overThreshold");
+uint64_t main_catchDeep(uint32_t) GO("main.catchDeep");
+uint32_t main_panicDuringDefer(void) GO("main.panicDuringDefer");
+uint64_t main_indirectRecover(void) GO("main.indirectRecover");
+uint64_t main_viaWrapper(uint64_t) GO("main.viaWrapper");
 
 static long long word(uint64_t value) { return (long long)(int64_t)value; }
 static const char *boolean(uint32_t value) {
@@ -293,10 +361,13 @@ int main(void) {
 )c";
 
 /// Whether this host builds, translates and runs the programs, with the Go
-/// toolchain \p Go found: x86-64 Linux, go and clang.
+/// toolchain \p Go found: one of the hosts above, go and clang.
 bool runsHere(std::string &Go, std::string &Why) {
-#if !defined(__linux__) || !defined(__x86_64__)
-  Why = "the Go lowering runs translated Go on x86-64 Linux";
+#if !(((defined(__linux__) || defined(__APPLE__)) &&                           \
+       (defined(__x86_64__) || defined(__aarch64__))) ||                       \
+      (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))))
+  Why = "the Go lowering runs translated Go on x86-64 and arm64 Linux and "
+        "macOS, and on x86-64 Windows";
   return false;
 #else
   const std::string Clang = NEVERD_TEST_CLANG;
@@ -317,12 +388,12 @@ bool runsHere(std::string &Go, std::string &Why) {
 /// The C views a fixture runs through.
 enum class View { HighC, LLVMC };
 
-/// The program \p F translated to \p Into: builds the original, translates
-/// its asked functions and those the link reports undefined, and runs the C
-/// main against them at \p Level. What each printed goes to \p Want and
-/// \p Got.
-void translateAndRun(const GoFixture &F, View Into, const char *Level,
-                     std::string &Want, std::string &Got) {
+/// The program \p F, built with the compiler flags \p GoFlags, translated to
+/// \p Into: builds the original, translates its asked functions and those
+/// the link reports undefined, and runs the C main against them at \p Level.
+/// What each printed goes to \p Want and \p Got.
+void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
+                     const char *Level, std::string &Want, std::string &Got) {
   std::string Go, Why;
   if (!runsHere(Go, Why))
     GTEST_SKIP() << Why;
@@ -331,12 +402,16 @@ void translateAndRun(const GoFixture &F, View Into, const char *Level,
   ASSERT_FALSE(Dir.Path.empty());
   ASSERT_TRUE(writeFile(Dir.file("main.go"), F.Source));
   ASSERT_TRUE(writeFile(Dir.file("go.mod"), "module fixture\n\ngo 1.22\n"));
-  const std::string Original = Dir.file("original");
+  const std::string Original =
+      Dir.file(std::string("original") + ExecutableSuffix);
   std::string Output;
-  // The toolchain builds from the scratch directory with its own caches.
+  // The toolchain builds from the scratch directory with its own caches, in
+  // what of the host's environment it needs.
   const std::string Cache = Dir.file("gocache"), Path = Dir.file("gopath");
   std::vector<std::string> Variables;
-  for (const char *Name : {"PATH", "HOME", "TMPDIR"})
+  for (const char *Name :
+       {"PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SystemRoot", "USERPROFILE",
+        "LOCALAPPDATA", "APPDATA", "PATHEXT", "ComSpec"})
     if (const char *Value = std::getenv(Name))
       Variables.push_back(std::string(Name) + "=" + Value);
   Variables.push_back("GOCACHE=" + Cache);
@@ -345,12 +420,12 @@ void translateAndRun(const GoFixture &F, View Into, const char *Level,
   Variables.push_back("GOTOOLCHAIN=local");
   Variables.push_back("CGO_ENABLED=0");
   std::vector<llvm::StringRef> Environment(Variables.begin(), Variables.end());
-  ASSERT_EQ(run(Go,
-                {"build", "-C", Dir.Path.str().str(), "-trimpath", "-o",
-                 Original, "."},
-                Dir, Output, Environment),
-            0)
-      << Output;
+  std::vector<std::string> Build = {"build", "-C", Dir.Path.str().str(),
+                                    "-trimpath"};
+  if (!GoFlags.empty())
+    Build.insert(Build.end(), {"-gcflags", GoFlags.str()});
+  Build.insert(Build.end(), {"-o", Original, "."});
+  ASSERT_EQ(run(Go, Build, Dir, Output, Environment), 0) << Output;
   ASSERT_EQ(run(Original, {}, Dir, Want), 0) << Want;
 
   const std::string Support = Dir.file("support");
@@ -373,7 +448,7 @@ void translateAndRun(const GoFixture &F, View Into, const char *Level,
     const std::string Source = (*Text)->getBuffer().str();
     EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
     static const std::regex Storage(
-        R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
+        R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*(?:_Alignas\(\d+\)\s*)?extern uint8_t (\w+)\[(\d+)\])re");
     for (std::sregex_iterator It(Source.begin(), Source.end(), Storage), End;
          It != End; ++It) {
       auto &[Base, Size] = Images[(*It)[2]];
@@ -400,8 +475,14 @@ void translateAndRun(const GoFixture &F, View Into, const char *Level,
   }
   const std::string Driver = Dir.file("driver.c");
   ASSERT_TRUE(writeFile(Driver, F.Driver));
-  const std::string Program = Dir.file("translated");
-  static const std::regex Undefined("undefined reference to `([^']+)'");
+  const std::string Program =
+      Dir.file(std::string("translated") + ExecutableSuffix);
+  // GNU ld's `undefined reference to `sym'`, ld64's `"sym", referenced
+  // from:`, lld's and lld-link's `undefined symbol: sym`, and link.exe's
+  // `unresolved external symbol sym`.
+  static const std::regex Undefined(
+      "undefined reference to `([^']+)'|\"([^\"]+)\", referenced from:|"
+      "undefined symbol: ([^\\s]+)|unresolved external symbol ([^\\s]+)");
   int Linked = -1;
   for (unsigned Round = 0; Round < 8 && Linked != 0; ++Round) {
     std::vector<std::string> Storage;
@@ -411,9 +492,23 @@ void translateAndRun(const GoFixture &F, View Into, const char *Level,
       const std::string Raw = Dir.file(Name + ".bin");
       ASSERT_TRUE(writeFile(Raw, *Bytes));
       const std::string Assembly = Dir.file(Name + "_image.S");
-      ASSERT_TRUE(writeFile(Assembly, ".section .rodata\n.globl " + Name +
-                                          "\n.p2align 4\n" + Name +
-                                          ":\n.incbin \"" + Raw + "\"\n"));
+      // Read-only bytes, as aligned as a page, which the declaration may
+      // ask of the image's base.
+#if defined(__APPLE__)
+      const std::string Section = "__TEXT,__const";
+#elif defined(_WIN32)
+      const std::string Section = ".rdata,\"dr\"";
+#else
+      const std::string Section = ".rodata";
+#endif
+      const std::string Label = SymbolPrefix.str() + Name;
+      // The assembler reads a backslash in a string as an escape, and
+      // Windows takes forward slashes too.
+      std::string Included = Raw;
+      std::replace(Included.begin(), Included.end(), '\\', '/');
+      ASSERT_TRUE(writeFile(Assembly, ".section " + Section + "\n.globl " +
+                                          Label + "\n.p2align 12\n" + Label +
+                                          ":\n.incbin \"" + Included + "\"\n"));
       const std::string Object = Dir.file(Name + "_image.o");
       ASSERT_EQ(run(Clang, {"-c", Assembly, "-o", Object}, Dir, Output), 0)
           << Output;
@@ -422,15 +517,26 @@ void translateAndRun(const GoFixture &F, View Into, const char *Level,
     std::vector<std::string> Link = {Level, Driver};
     Link.insert(Link.end(), Objects.begin(), Objects.end());
     Link.insert(Link.end(), Storage.begin(), Storage.end());
-    Link.insert(Link.end(), {"-I", Support, Support + "/neverd_go.c",
-                             "-pthread", "-o", Program});
+    Link.insert(Link.end(), {"-I", Support, Support + "/neverd_go.c"});
+#if !defined(_WIN32)
+    Link.push_back("-pthread");
+#endif
+    Link.insert(Link.end(), {"-o", Program});
     Linked = run(Clang, Link, Dir, Output);
     if (Linked == 0)
       break;
     std::set<std::string> Missing;
     for (std::sregex_iterator It(Output.begin(), Output.end(), Undefined), End;
          It != End; ++It)
-      Missing.insert((*It)[1]);
+      for (size_t Group = 1; Group < It->size(); ++Group)
+        if ((*It)[Group].matched) {
+          // The function's name, as the image's symbol is named on the
+          // command line, without Mach-O's underscore.
+          const std::string Reported = (*It)[Group].str();
+          llvm::StringRef Symbol = Reported;
+          Symbol.consume_front(SymbolPrefix);
+          Missing.insert(Symbol.str());
+        }
     ASSERT_FALSE(Missing.empty()) << Output;
     for (const std::string &Symbol : Missing) {
       // The Go runtime is the support library's to stand for.
@@ -455,16 +561,20 @@ TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
                      "main.catchDeep", "main.panicDuringDefer",
                      "main.indirectRecover", "main.viaWrapper"},
                     DeferDriver};
-  for (const View Into : {View::HighC, View::LLVMC})
-    for (const char *Level : {"-O0", "-O2"}) {
-      SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
-      SCOPED_TRACE(Level);
-      std::string Want, Got;
-      translateAndRun(F, Into, Level, Want, Got);
-      if (testing::Test::IsSkipped() || testing::Test::HasFatalFailure())
-        return;
-      EXPECT_EQ(Got, Want);
-    }
+  // Optimized, with open-coded deferred calls, and as `-N -l` builds it,
+  // registering every deferred call and keeping every value in the frame.
+  for (const char *GoFlags : {"", "all=-N -l"})
+    for (const View Into : {View::HighC, View::LLVMC})
+      for (const char *Level : {"-O0", "-O2"}) {
+        SCOPED_TRACE(*GoFlags ? "unoptimized Go" : "optimized Go");
+        SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+        SCOPED_TRACE(Level);
+        std::string Want, Got;
+        translateAndRun(F, GoFlags, Into, Level, Want, Got);
+        if (testing::Test::IsSkipped() || testing::Test::HasFatalFailure())
+          return;
+        EXPECT_EQ(Got, Want);
+      }
 }
 
 } // namespace

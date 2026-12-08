@@ -513,9 +513,18 @@ bool HighCWriter::isAnalysisOnlyFunction(const HighFunc &Func) const {
     if (!HasSEH)
       return false;
   }
+  // A Go record on a Windows unwind record is the Go lowering's, which states
+  // its flow or keeps it readable with its own reason (GoRefusals): no
+  // Windows dispatch.
   if (Func.ExceptionMetadata &&
-      carriesWindowsLanguageSemantics(*Func.ExceptionMetadata))
-    return true;
+      carriesWindowsLanguageSemantics(*Func.ExceptionMetadata)) {
+    if (!Func.ExceptionMetadata->Go)
+      return true;
+    ExceptionFunction Rest = *Func.ExceptionMetadata;
+    Rest.Go.reset();
+    if (carriesWindowsLanguageSemantics(Rest))
+      return true;
+  }
 
   bool HasWindowsRegion = false;
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
@@ -1760,7 +1769,7 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
       for (int64_t Disp : Disps) {
         const auto Var = Debug->resolveStackPointerVariable(
             Func.Entry, Disp + static_cast<int64_t>(Func.FrameSize));
-        if (!Var || Var->IsParam || Var->Name != Name)
+        if (!Var || Var->IsParam || debugVariableCName(Var->Name) != Name)
           continue;
         if (SPMatch)
           AmbiguousSPMatch = true;

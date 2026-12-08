@@ -6883,10 +6883,12 @@ as Go's compiler sets it at a defer statement for the deferred call at the
 function's exit, blocks later; a join of the register's versions is one only
 where each version it joins is one a path set, as arm64 joins every register.
 It goes to a call through a func value, whose target is the word at that
-value's address, the same base and offset, unless the value is a constant, a
-static closure, which captures nothing and reads no context, and to
-a direct call of a function Go's compiler compiled that reads the register on
-entry; no argument takes the register, but the compiler keeps other values
+value's address, the same base and offset (a constant added narrower than the
+address only with its sign bit clear, as arm64's `add x26, sp, #0x30` adds
+it), unless the value is a constant, a static closure, which captures nothing
+and reads no context, and to a direct call of a function Go's compiler
+compiled that reads the register on entry, but a runtime entry the support
+library stands for; no argument takes the register, but the compiler keeps other values
 there too, as the pointer a write barrier stores, and Go assembly keeps
 conventions of its own, as `gogo<>` takes the goroutine it resumes in DX. The hand-over writes only
 the support library's state (`writesOnlySupportState`), so a read of the
@@ -6913,12 +6915,16 @@ not get the X15 guarantee. A restricted PE load skips the Go metadata and keeps 
 platform contract.
 
 Both C views state a Go function's defer, panic and recover flow through the
-support library, on x86-64 code of the internal ABI. What the function's
-MedIR and record say is decided once (`goSourceFlow`, `MedGoSourceFlow.h`):
-the calls of the runtime entries the table names (`GoRuntimeEntries.h`), the
+support library, on x86-64 and arm64 code of the internal ABI. What the
+function's MedIR and record say is decided once (`goSourceFlow`,
+`MedGoSourceFlow.h`):
+the calls of the runtime entries the table names (`GoRuntimeEntries.h`), each
+known by the C name of its symbol (Mach-O's carries an underscore), the
 deferreturn path and whether the normal path ends in it too, where the
 open-coded defer byte and slots lie, which the record measures from varp, the
-word below the return address, whether the function calls recover() or is a
+word below the entry stack pointer (on x86-64 below the return address; Go's
+arm64 code keeps its frame pointer's word there too, mimicking x86), whether
+the function calls recover() or is a
 wrapper the toolchain generated (`GoModuleInfo::WrapperEntries`, internal/abi's
 FuncIDWrapper, the last FuncID), and why the flow has no C form where it has
 none. LLVM C lowers it as it emits the function (`emitSourceGo`,
@@ -6930,12 +6936,16 @@ Each call of a runtime entry calls its routine instead: `runtime.gopanic`
 `neverd_go_deferproc` with the record's function value
 (`GoDeferFunctionOffset`), `runtime.deferreturn` `neverd_go_deferreturn`,
 `runtime.gorecover` `neverd_go_recover`, which returns the value's type word,
-the one register a call's result holds here, and the allocators, throws and
+the one register a call's result holds here, or gives the data word too where
+the call's result keeps both registers, as unoptimized code's does, through
+its out-parameter, and the allocators, throws and
 write barriers theirs; a runtime entry is known by its symbol, from the image
 where a stripped image's single function names a callee by its address. A
 function that defers starts an activation as it is entered
 (`neverd_go_enter`), with its frame, whose memory a recovery resumes with, and
-its open-coded defer byte and slots; its own `_setjmp` returns again after a
+its open-coded defer byte and slots; its own `_setjmp`, which keeps no signal
+mask, as the support library's `_longjmp` restores none (Windows's `setjmp`,
+which names the frame its `longjmp` unwinds to), returns again after a
 recovery and then enters the deferreturn path, the block the record names,
 which an exceptional edge from each block that may panic enters
 (`ExceptionalEdgeKind::GoDeferReturn`). The path reads of the body's values
@@ -6954,20 +6964,25 @@ the function returns by any return, by the cleanup of the variable that holds
 it (`__attribute__((cleanup(neverd_go_end)))`). A function that calls
 recover() claims the deferred call it is on entry (`neverd_go_claim`), and a
 wrapper hands its claim to the function it calls (`neverd_go_wrap`). A static
-closure, a read-only word holding its function's entry
-(`goStaticClosureFunction`), becomes a C word holding the translated function
-(`sourceGoFuncValue`, `collectGoStaticClosures`), as the support library calls
-a closure through its word. What the support library cannot state, as a
-layout of open-coded defers before Go 1.22's or a read of recover()'s data
-word, keeps the function's readable form: LLVM C marks it
+closure, a word that keeps what loading left in it holding its function's
+entry (`goStaticClosureFunction`; a position-independent image's word, as
+Windows and macOS builds have, is what the loader relocates it to), becomes a
+C word holding the translated function (`sourceGoFuncValue`,
+`collectGoStaticClosures`), as the support library calls a closure through
+its word. What the support library cannot state, as a layout of open-coded
+defers before Go 1.22's or a read of recover()'s data word (RBX, arm64's X1;
+a join of it nothing reads is no read, as arm64's MedIR joins every
+register), keeps the function's readable form: LLVM C marks it
 (`GoSourceRefusalAttribute`), and a unit that names what it leaves out leaves
 it out, another prints it analysis-only with the reason, as HighC does
-(`GoRefusals`).
+(`GoRefusals`). On Windows a Go function's record rides on its unwind record,
+and is the Go lowering's: it makes no Windows dispatch.
 
 A HighC unit of one function of such an image reads the image's data from the
 original loaded image storage, the one external byte array spanning the
 image's segments that LLVM C's units of one function read, named as LLVM C
-names it (`unk_<base>`, `readsOriginalImageStorage`): Go's runtime compares
+names it (`unk_<base>`, `readsOriginalImageStorage`), and leaving out a region
+the program cannot touch, as Mach-O's `__PAGEZERO`, which would start it at 0: Go's runtime compares
 type descriptors, interface tables and closures by address, and the image's
 data holds absolute addresses into itself, so a copy a unit of one function
 defined would be another object, and two units would define it twice. The

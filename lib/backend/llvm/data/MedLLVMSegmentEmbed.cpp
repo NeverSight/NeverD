@@ -104,7 +104,10 @@ MedLLVMEmitter::originalImageStorage(uint64_t OwnerVA) {
   uint64_t Begin = InvalidVA, End = 0;
   for (const Segment &Seg : Img->Segments) {
     const uint64_t Size = Seg.Size ? Seg.Size : Seg.Data.size();
-    if (!Size)
+    // A region the program cannot touch holds nothing it reads, as Mach-O's
+    // __PAGEZERO, whose four gigabytes below the image would start it at 0.
+    if (!Size ||
+        (!Seg.isReadable() && !Seg.isWritable() && !Seg.isExecutable()))
       continue;
     if (Size > InvalidVA - Seg.VA)
       return {nullptr, 0};

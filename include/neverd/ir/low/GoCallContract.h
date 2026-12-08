@@ -39,11 +39,12 @@ namespace neverd {
 bool isGoCode(const BinaryImage &Img, va_t Address);
 
 /// The Go function a static closure at \p Address calls, if it is one: a
-/// read-only word holding the entry of Go code (`main.f.func1·f`, named so
-/// where the image keeps symbols), which a func value of a closure that
-/// captures nothing addresses. Translated C holds no copy of that code, so
-/// both C views give the closure a word of their own holding the translated
-/// function.
+/// word that keeps what loading left in it, holding the entry of Go code
+/// (`main.f.func1·f`, named so where the image keeps symbols), which a func
+/// value of a closure that captures nothing addresses; a position-independent
+/// image's word is what the loader relocates it to. Translated C holds no
+/// copy of that code, so both C views give the closure a word of their own
+/// holding the translated function.
 std::optional<va_t> goStaticClosureFunction(const BinaryImage &Img,
                                             va_t Address);
 
