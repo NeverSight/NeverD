@@ -5704,6 +5704,10 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
     walkStmts(Funcs[I].Body, [&](const HighStmt &) { ++Weight[I]; });
   std::vector<std::string> Texts(Funcs.size());
   std::vector<std::vector<TypeRef>> Wanted(WantedRecords ? Funcs.size() : 0);
+  // Each definition notes the support files it calls into in a set of its
+  // own, which the unit takes only from the definitions it keeps.
+  std::vector<std::set<std::string>> Support(Opts.SupportFiles ? Funcs.size()
+                                                               : 0);
   std::vector<std::exception_ptr> Failures(Funcs.size());
   // The texts of the expressions the declarations printed are state each
   // definition clears before its own: clear them once instead of copying.
@@ -5727,6 +5731,7 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
         continue;
       llvm::raw_string_ostream Text(Texts[I]);
       Worker->WantedRecords = WantedRecords ? &Wanted[I] : nullptr;
+      Worker->Opts.SupportFiles = Opts.SupportFiles ? &Support[I] : nullptr;
       llvm::raw_ostream *Previous = Worker->OS.redirect(&Text);
       try {
         Worker->writeFunction(Funcs[I]);
@@ -5767,6 +5772,8 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
     if (WantedRecords)
       WantedRecords->insert(WantedRecords->end(), Wanted[I].begin(),
                             Wanted[I].end());
+    if (Opts.SupportFiles)
+      Opts.SupportFiles->insert(Support[I].begin(), Support[I].end());
   }
   return true;
 }
@@ -6075,7 +6082,8 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
   std::vector<TypeRef> Extra;
   std::set<std::string> Asked;
   auto Render = [&](llvm::raw_ostream &OS, CSourceRecorder *Recorder,
-                    std::vector<TypeRef> *Wanted = nullptr) {
+                    std::vector<TypeRef> *Wanted = nullptr,
+                    std::set<std::string> *Support = nullptr) {
     // The definitions the unit leaves out are those whose requirements
     // failed, then those of the text it keeps.
     if (Opts.RefusedDefinitions)
@@ -6118,6 +6126,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
                   Prepared ? PreparedRelocations.get() : nullptr);
     W.ExtraRecords = Extra;
     W.WantedRecords = Wanted;
+    W.Opts.SupportFiles = Support;
     W.prepareFunctionReturns(Working);
     W.writeAll(Working);
   };
@@ -6136,16 +6145,22 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
       }
     return Any;
   };
+  // The support files the kept text calls into: those of the rendering that
+  // printed it.
+  std::set<std::string> Support;
   if (!Opts.SourceMap) {
     std::string Text;
     for (unsigned Pass = 0;; ++Pass) {
       Text.clear();
+      Support.clear();
       llvm::raw_string_ostream TextOS(Text);
       std::vector<TypeRef> Wanted;
-      Render(TextOS, nullptr, Collects(Pass) ? &Wanted : nullptr);
+      Render(TextOS, nullptr, Collects(Pass) ? &Wanted : nullptr, &Support);
       if (!Grew(Wanted))
         break;
     }
+    if (Opts.SupportFiles)
+      *Opts.SupportFiles = std::move(Support);
     Out << Text;
     return true;
   }
@@ -6153,6 +6168,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
   std::optional<CSourceRecorder> Positions;
   for (unsigned Pass = 0;; ++Pass) {
     Ordinary.clear();
+    Support.clear();
     llvm::raw_string_ostream OrdinaryOS(Ordinary);
     Positions.reset();
     if (!Opts.SourceMap->Recognitions ||
@@ -6170,10 +6186,13 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
     // mapping failures.
     std::vector<TypeRef> Wanted;
     Render(OrdinaryOS, Positions ? &*Positions : nullptr,
-           Collects(Pass) ? &Wanted : nullptr);
+           Collects(Pass) ? &Wanted : nullptr, &Support);
     if (!Grew(Wanted))
       break;
   }
+  // The renderings that record positions print the same text again.
+  if (Opts.SupportFiles)
+    *Opts.SupportFiles = std::move(Support);
   if (Positions && Positions->finishPositions(Ordinary)) {
     Out << Ordinary;
     return true;

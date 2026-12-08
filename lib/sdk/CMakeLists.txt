@@ -13,6 +13,7 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPIX87.cpp
     capi/NeverDCAPIInstructionHelp.cpp
     capi/InstructionHelp.cpp
+    capi/NeverDCAPICSupport.cpp
     capi/NeverDCAPIIRHelp.cpp
     capi/IRHelp.cpp
     capi/NeverDCAPIContinuation.cpp
@@ -144,6 +145,31 @@ set_source_files_properties(capi/IRHelp.cpp PROPERTIES
     OBJECT_DEPENDS "${NEVERD_IR_HELP_INCLUDES}")
 set_property(SOURCE capi/IRHelp.cpp APPEND PROPERTY
     INCLUDE_DIRECTORIES "${NEVERD_IR_HELP_DIR}")
+
+# NeverD's C support library (resources/c-support), embedded the same way:
+# neverd_c_support_file() hands a caller that has only libneverd the files
+# translated C links with where its `neverd.support` note names them.
+set(NEVERD_C_SUPPORT_FILES
+    neverd_eh.h neverd_eh_itanium.cpp neverd_eh_x86_64.S neverd_eh_aarch64.S)
+set(NEVERD_C_SUPPORT_EMBED_DIR "${CMAKE_CURRENT_BINARY_DIR}/c_support")
+set(NEVERD_C_SUPPORT_INCLUDES)
+foreach(_file IN LISTS NEVERD_C_SUPPORT_FILES)
+    set(_input "${PROJECT_SOURCE_DIR}/resources/c-support/${_file}")
+    set(_output "${NEVERD_C_SUPPORT_EMBED_DIR}/${_file}.inc")
+    add_custom_command(
+        OUTPUT "${_output}"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_input}" "-DOUTPUT=${_output}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
+        DEPENDS "${_input}" "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
+        COMMENT "Embedding ${_file} of the C support library"
+        VERBATIM)
+    list(APPEND NEVERD_C_SUPPORT_INCLUDES "${_output}")
+endforeach()
+list(APPEND NEVERD_SDK_SOURCES ${NEVERD_C_SUPPORT_INCLUDES})
+set_source_files_properties(capi/NeverDCAPICSupport.cpp PROPERTIES
+    OBJECT_DEPENDS "${NEVERD_C_SUPPORT_INCLUDES}")
+set_property(SOURCE capi/NeverDCAPICSupport.cpp APPEND PROPERTY
+    INCLUDE_DIRECTORIES "${NEVERD_C_SUPPORT_EMBED_DIR}")
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDProjectDatabase.cmake)
 neverd_add_project_database()

@@ -1,0 +1,34 @@
+//===- NeverDCAPICSupport.h - NeverD's C support library -----------*- C
+//-*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// The files of NeverD's C support library, as this build embeds them: what a
+/// program built from translated C links with where the C calls into the
+/// library, as C that enters landing pads calls neverd_eh_invoke. A unit names
+/// the files it needs in its `neverd.support` note.
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_SDK_CAPI_C_SUPPORT_H
+#define NEVERD_SDK_CAPI_C_SUPPORT_H
+
+#include "neverd/sdk/NeverDCAPISession.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// The text of the support library's file \p Name, one a `neverd.support`
+/// note names: `neverd_eh.h`, the interface; `neverd_eh_itanium.cpp`, the
+/// personality, built against the program's C++ runtime; and the trampolines
+/// `neverd_eh_x86_64.S` and `neverd_eh_aarch64.S`. Release the owned text with
+/// neverd_free_string(). NULL for another name.
+NEVERD_API const char *neverd_c_support_file(const char *Name);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // NEVERD_SDK_CAPI_C_SUPPORT_H

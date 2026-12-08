@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CDeferredValue.h"
+#include "../CExceptionSupport.h"
 #include "../HeaderPrototype.h"
 #include "../VariadicImportStub.h"
 #include "../X86/X64DispatchFrame.h"
@@ -7545,6 +7546,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       throw std::invalid_argument(
           "C++ exception flow has no C form: the landing pad at 0x" +
           llvm::utohexstr(Landing) + " prints no label");
+  if (!ItaniumInvokesPrinted.empty())
+    noteCExceptionSupport(Opts);
   std::unordered_set<std::string_view> BodyIdents;
   if (!DeferredDecls.empty() || !MemoryTemporaries.empty() ||
       !FrameBaseDeclaration.empty()) {

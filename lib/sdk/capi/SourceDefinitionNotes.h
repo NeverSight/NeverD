@@ -11,6 +11,7 @@
 
 #include "llvm/ADT/StringExtras.h"
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,20 @@ inline std::string refusedDefinitionNotes(
                                 : Definition.Name,
         Definition.Entry, "c-emission-failed; " + Definition.Reason);
   return Notes.empty() ? Notes : Notes + "\n";
+}
+
+/// The note naming the files of NeverD's C support library that the text's
+/// code calls into (CEmitterOptions::SupportFiles), which a program built
+/// from the text links with too; empty when it calls none.
+inline std::string supportNote(const std::set<std::string> &Files) {
+  if (Files.empty())
+    return {};
+  std::string Note = "/* neverd.support:";
+  for (const std::string &File : Files)
+    Note += " " + File;
+  return Note + " (NeverD's C support library, resources/c-support: build "
+                "neverd_eh_itanium.cpp against the program's C++ runtime, "
+                "and this C with unwind tables) */\n";
 }
 
 } // namespace neverd::sdk

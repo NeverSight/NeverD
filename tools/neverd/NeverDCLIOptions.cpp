@@ -870,6 +870,12 @@ cl::opt<bool>
     LlvmRoute("llvm", cl::desc("Emit LLVM-to-C (goto-style) instead of HighC"),
               cl::sub(DecompileCmd), cl::sub(ExportCmd));
 
+cl::opt<std::string> SupportDir(
+    "support-dir",
+    cl::desc("Write the files of NeverD's C support library that the "
+             "output's neverd.support note names into this directory"),
+    cl::value_desc("dir"), cl::sub(DecompileCmd));
+
 cl::opt<std::string> X64Continuation(
     "x64-continuation",
     cl::desc("Export explicit x64 state C from a request JSON; --func selects "

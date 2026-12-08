@@ -43,6 +43,7 @@
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <regex>
@@ -305,6 +306,7 @@ declare void @_Unwind_Resume(ptr)
 struct Printed {
   std::string Source;
   std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  std::set<std::string> Support;
 };
 
 /// The LLVM C of \p Body as a whole unit that names what it leaves out.
@@ -331,6 +333,7 @@ Printed print(const std::string &Body) {
   Options.TheArch = Arch::X64;
   Options.Format = BinaryFormat::ELF;
   Options.RefusedDefinitions = &Result.Refused;
+  Options.SupportFiles = &Result.Support;
   EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
   OS.flush();
   return Result;
@@ -385,6 +388,34 @@ TEST(ItaniumSourceEH, AnInvokeCallsThroughTheSupportRoutine) {
   EXPECT_TRUE(Source.contains("_Unwind_Resume(")) << Unit.Source;
   EXPECT_FALSE(Source.contains("landingpad")) << Unit.Source;
   EXPECT_FALSE(Source.contains("unhandled")) << Unit.Source;
+  // The unit names the support library it calls into.
+  EXPECT_EQ(Unit.Support,
+            (std::set<std::string>{"neverd_eh.h", "neverd_eh_itanium.cpp",
+                                   "neverd_eh_x86_64.S"}));
+}
+
+TEST(ItaniumSourceEH, ADefinitionLeftOutAfterItsPadsLowerNamesNoSupport) {
+  // The pads lower, then the C of the exchange fails: the unit leaves the
+  // definition out, and with it its call into the support library.
+  std::string Body = catchingFunction("cleanup catch ptr @_ZTIi", kTypes);
+  const std::string Done = "done:\n  ret i32 %r\n";
+  ASSERT_NE(Body.find(Done), std::string::npos);
+  Body.replace(Body.find(Done), Done.size(),
+               "done:\n  %x = cmpxchg ptr @slot, i64 0, i64 1 "
+               "syncscope(\"singlethread\") seq_cst seq_cst\n"
+               "  ret i32 %r\n");
+  const Printed Unit = print("@slot = global i64 0\n" + Body);
+  ASSERT_EQ(Unit.Refused.size(), 1u) << Unit.Source;
+  EXPECT_EQ(Unit.Refused.front().Reason, "unsupported LLVM C cmpxchg shape");
+  // No code the unit prints calls through the routine: only its declaration
+  // names it.
+  llvm::SmallVector<llvm::StringRef> Lines;
+  llvm::StringRef(Unit.Source).split(Lines, '\n');
+  for (const llvm::StringRef Line : Lines)
+    if (Line.contains("neverd_eh_invoke("))
+      EXPECT_TRUE(Line.trim().starts_with("uint32_t neverd_eh_invoke("))
+          << Line.str();
+  EXPECT_TRUE(Unit.Support.empty()) << Unit.Source;
 }
 
 TEST(ItaniumSourceEH, EveryInvokeAfterAnEntryInvokeCallsThroughTheRoutine) {
@@ -423,6 +454,8 @@ TEST(ItaniumSourceEH, AnExceptionSpecificationLeavesTheFunctionOut) {
   const Printed Unit =
       print(catchingFunction("filter [1 x ptr] [ptr @_ZTIi]", kTypes));
   ASSERT_EQ(Unit.Refused.size(), 1u) << Unit.Source;
+  // Nothing the unit prints calls into the support library.
+  EXPECT_TRUE(Unit.Support.empty()) << Unit.Source;
   EXPECT_NE(Unit.Refused.front().Reason.find("exception specification"),
             std::string::npos)
       << Unit.Refused.front().Reason;
@@ -544,9 +577,10 @@ void expectTranslatedRunsAsOriginal(const char *Fixture,
   const std::string Clang = NEVERD_TEST_CLANG;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
     GTEST_SKIP() << "no host clang";
-  const std::string Support = NEVERD_C_SUPPORT_DIR;
   Scratch Dir;
   ASSERT_FALSE(Dir.Path.empty());
+  // The support library is the copy the CLI writes beside the C.
+  const std::string Support = Dir.file("support");
   const std::string Source = Dir.file("fixture.cpp");
   ASSERT_TRUE(writeFile(Source, Fixture));
   for (const char *Level : {"-O0", "-O2"})
@@ -575,7 +609,8 @@ void expectTranslatedRunsAsOriginal(const char *Fixture,
       for (const std::string &Function : Functions) {
         SCOPED_TRACE(Function);
         const std::string C = Dir.file(Function + ".c");
-        std::vector<std::string> Decompile{"decompile", "--func", Function};
+        std::vector<std::string> Decompile{"decompile", "--func", Function,
+                                           "--support-dir", Support};
         if (LLVMC)
           Decompile.push_back("--llvm");
         Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
@@ -584,6 +619,12 @@ void expectTranslatedRunsAsOriginal(const char *Fixture,
         ASSERT_TRUE(static_cast<bool>(Text));
         const std::string Translated = (*Text)->getBuffer().str();
         EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
+            << Translated;
+        EXPECT_TRUE(
+            llvm::StringRef(Translated)
+                .contains(
+                    "/* neverd.support: neverd_eh.h neverd_eh_itanium.cpp "
+                    "neverd_eh_x86_64.S "))
             << Translated;
         const std::string Stripped = Dir.file(Function + "_code.c");
         ASSERT_TRUE(writeFile(Stripped, withoutComments(Translated)));
@@ -724,9 +765,9 @@ TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
   const std::string Clang = NEVERD_TEST_CLANG;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
     GTEST_SKIP() << "no host clang";
-  const std::string Support = NEVERD_C_SUPPORT_DIR;
   Scratch Dir;
   ASSERT_FALSE(Dir.Path.empty());
+  const std::string Support = Dir.file("support");
   const std::string CSource = Dir.file("frame.c");
   const std::string CxxSource = Dir.file("main.cpp");
   ASSERT_TRUE(writeFile(CSource, CleanupFixtureC));
@@ -755,7 +796,8 @@ TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
       ASSERT_EQ(Printed, Expected);
 
       const std::string C = Dir.file("c_frame.c");
-      std::vector<std::string> Decompile{"decompile", "--func", "c_frame"};
+      std::vector<std::string> Decompile{"decompile", "--func", "c_frame",
+                                         "--support-dir", Support};
       if (LLVMC)
         Decompile.push_back("--llvm");
       Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
@@ -975,14 +1017,20 @@ void expectTranslatedRustRunsAsOriginal(
   GTEST_SKIP() << "runs the translated C on x86-64 Linux";
 #else
   const std::string Clang = NEVERD_TEST_CLANG;
-  const std::string Rustc = NEVERD_TEST_RUSTC;
+  // The rustc the environment names, as the source dialect tests take it,
+  // else one on PATH.
+  std::string Rustc;
+  if (const char *FromEnv = std::getenv("NEVERD_TEST_RUSTC"))
+    Rustc = FromEnv;
+  else if (auto Found = llvm::sys::findProgramByName("rustc"))
+    Rustc = *Found;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
     GTEST_SKIP() << "no host clang";
   if (Rustc.empty() || !llvm::sys::fs::can_execute(Rustc))
     GTEST_SKIP() << "no host rustc";
-  const std::string Support = NEVERD_C_SUPPORT_DIR;
   Scratch Dir;
   ASSERT_FALSE(Dir.Path.empty());
+  const std::string Support = Dir.file("support");
   const std::string Source = Dir.file("fixture.rs");
   ASSERT_TRUE(writeFile(Source, Fixture));
   std::string Output;
@@ -1003,14 +1051,6 @@ void expectTranslatedRustRunsAsOriginal(
   const auto Symbols = imageFunctions(Original);
   for (const std::string &Function : Functions)
     ASSERT_TRUE(Symbols.count(Function)) << Function;
-  // The support library's objects, linked as Rust links: by the C++ driver.
-  for (const char *File : {"neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"})
-    ASSERT_EQ(run(Clang,
-                  {"--driver-mode=g++", "-O2", "-c", Support + "/" + File, "-I",
-                   Support, "-o", Dir.file(std::string(File) + ".o")},
-                  Dir, Output),
-              0)
-        << Output;
   const std::regex Label(R"re(__asm__\("([^"]+)"\))re");
   const std::regex Storage(
       R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
@@ -1031,7 +1071,8 @@ void expectTranslatedRustRunsAsOriginal(
       std::vector<std::string> Decompile{
           "decompile", "--func",
           Asked ? Function
-                : "0x" + llvm::utohexstr(Symbols.at(Function).Address)};
+                : "0x" + llvm::utohexstr(Symbols.at(Function).Address),
+          "--support-dir", Support};
       if (LLVMC)
         Decompile.push_back("--llvm");
       Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
@@ -1039,9 +1080,16 @@ void expectTranslatedRustRunsAsOriginal(
       auto Text = llvm::MemoryBuffer::getFile(C);
       ASSERT_TRUE(static_cast<bool>(Text));
       const std::string Translated = (*Text)->getBuffer().str();
-      if (Asked)
+      if (Asked) {
         EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
             << Translated;
+        EXPECT_TRUE(
+            llvm::StringRef(Translated)
+                .contains(
+                    "/* neverd.support: neverd_eh.h neverd_eh_itanium.cpp "
+                    "neverd_eh_x86_64.S "))
+            << Translated;
+      }
       for (std::sregex_iterator It(Translated.begin(), Translated.end(), Label),
            End;
            It != End; ++It) {
@@ -1085,9 +1133,18 @@ void expectTranslatedRustRunsAsOriginal(
       Link.insert(Link.end(),
                   {"-C", "link-arg=" + Dir.file(Name + "_image.o")});
     }
-    for (const char *File : {"neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"})
-      Link.insert(Link.end(),
-                  {"-C", "link-arg=" + Dir.file(std::string(File) + ".o")});
+    // The support library the CLI wrote, built as Rust links it: by the C++
+    // driver.
+    for (const char *File : {"neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"}) {
+      const std::string Object = Dir.file(std::string(File) + ".o");
+      ASSERT_EQ(run(Clang,
+                    {"--driver-mode=g++", "-O2", "-c", Support + "/" + File,
+                     "-I", Support, "-o", Object},
+                    Dir, Output),
+                0)
+          << Output;
+      Link.insert(Link.end(), {"-C", "link-arg=" + Object});
+    }
     Link.insert(Link.end(), {"-C", "link-arg=-lstdc++"});
     ASSERT_EQ(run(Rustc, Link, Dir, Output), 0) << Output;
     for (size_t I = 0; I < Runs.size(); ++I) {

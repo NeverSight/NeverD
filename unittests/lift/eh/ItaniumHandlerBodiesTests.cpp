@@ -12,9 +12,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "gtest/gtest.h"
-
 #include "../core/SourceCallExecution.h"
+#include "gtest/gtest.h"
 
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -24,6 +23,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -435,6 +435,31 @@ TEST(ItaniumHandlerBodies, PlainCKeepsThePadAndItsUnwinderValues) {
   EXPECT_NE(Source.find("held_dtor("), std::string::npos) << Source;
   EXPECT_NE(Source.find("_Unwind_Resume"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("unknown value"), std::string::npos) << Source;
+  // The unit names the support library its bridged call calls into, whether
+  // it writes its definitions in turn or, leaving out each that fails, on a
+  // writer per definition; one it leaves out calls nothing.
+  const auto SupportOf = [&](const HighFunc &Function, bool Refusing) {
+    std::set<std::string> Support;
+    std::vector<CEmitterOptions::RefusedDefinition> Refused;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    CEmitterOptions Options;
+    Options.EmitIncludes = false;
+    Options.StructuredExceptionSyntax = false;
+    Options.Format = BinaryFormat::ELF;
+    Options.SupportFiles = &Support;
+    if (Refusing)
+      Options.RefusedDefinitions = &Refused;
+    EXPECT_TRUE(HighCEmitter().emit({located(Function)}, OS, Options));
+    return Support;
+  };
+  const std::set<std::string> Files{"neverd_eh.h", "neverd_eh_itanium.cpp",
+                                    "neverd_eh_x86_64.S"};
+  EXPECT_EQ(SupportOf(Func, false), Files);
+  EXPECT_EQ(SupportOf(Func, true), Files);
+  HighFunc Failed = Func;
+  Failed.ConversionFailure = "a test failure";
+  EXPECT_TRUE(SupportOf(Failed, true).empty());
 }
 
 constexpr va_t kOther = kEntry + 0x10;

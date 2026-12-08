@@ -5382,6 +5382,106 @@
       }
     },
     {
+      "id": "exception.itanium.c-source",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "exception-rewrite",
+      "targets": [
+        "x86_64",
+        "aarch64"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/testing.md"
+      ],
+      "limitations": [
+        "landing pads of __gxx_personality_v0, __gcc_personality_v0 and rust_eh_personality are entered through neverd_eh_invoke only in x86-64 System V and AArch64 code of ELF and Mach-O images; other personalities and targets keep their landing pads as C no path reaches",
+        "a program built from that C links with NeverD's C support library: neverd_eh_itanium.cpp, built against the program's own C++ runtime, and the target's trampoline; the unit names the files in its neverd.support note and the C itself must be built with unwind tables",
+        "translated C is executed against the original only on x86-64 Linux with libstdc++ and a host clang, Rust with a rustc as well; AArch64 and Mach-O output is not executed by the tests",
+        "a throw that reaches a call outside every call-site row, or a noexcept function's call, passes through the translated frame instead of terminating the program as the C++ runtime does",
+        "a pad with an exception specification (a filter clause) or a catch of a type the table lacks leaves its function out",
+        "Go panic, defer and recover, MSVC C++ exceptions and Objective-C, Ada and D personalities are not entered from C"
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDItaniumSourceEHTests",
+          "source": "unittests/lift/eh/ItaniumSourceEHTests.cpp",
+          "filter": "ItaniumSourceEH.AnInvokeCallsThroughTheSupportRoutine",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDItaniumSourceEHTests",
+          "source": "unittests/lift/eh/ItaniumSourceEHTests.cpp",
+          "filter": "ItaniumSourceEH.ADefinitionLeftOutAfterItsPadsLowerNamesNoSupport",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDItaniumSourceEHTests",
+          "source": "unittests/lift/eh/ItaniumSourceEHTests.cpp",
+          "filter": "ItaniumSourceEH.AnExceptionSpecificationLeavesTheFunctionOut",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDItaniumHandlerTests",
+          "source": "unittests/lift/eh/ItaniumHandlerBodiesTests.cpp",
+          "filter": "ItaniumHandlerBodies.PlainCKeepsThePadAndItsUnwinderValues",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCSupportTests",
+          "source": "unittests/lift/sdk/CSupportTests.cpp",
+          "filter": "CSupport.EveryFileAUnitNamesIsTheOneItIsBuiltFrom",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCSupportTests",
+          "source": "unittests/lift/sdk/CSupportTests.cpp",
+          "filter": "CSupport.NoOtherNameHasAFile",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_c_support_file"
+        ],
+        "python": [],
+        "cli": [
+          "neverd decompile --support-dir"
+        ],
+        "json": []
+      }
+    },
+    {
       "id": "llvm.semantic.synthesis-rewrite",
       "kind": "rewrite",
       "status": "supported",

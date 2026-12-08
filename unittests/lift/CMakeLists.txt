@@ -145,6 +145,20 @@ if(TARGET neverd_shared AND TARGET neverd)
     target_link_libraries(NeverDIRHelpTests PRIVATE LLVMSupport)
   endif()
   add_dependencies(NeverDIRHelpTests neverd)
+
+  # NeverD's C support library as libneverd embeds it: each file a unit's
+  # `neverd.support` note can name, byte for byte the one it is built from.
+  add_neverd_unittest(NeverDCSupportTests
+    sdk/CSupportTests.cpp
+    LINK_LIBS neverd_shared)
+  target_include_directories(NeverDCSupportTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/lib/backend/c
+    ${LLVM_INCLUDE_DIRS})
+  target_compile_definitions(NeverDCSupportTests PRIVATE
+    NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support")
+  if(NOT APPLE)
+    target_link_libraries(NeverDCSupportTests PRIVATE LLVMSupport)
+  endif()
 endif()
 
 # The worked examples of the IR reference record what a Python evaluator
@@ -2450,15 +2464,9 @@ add_neverd_unittest(NeverDItaniumSourceEHTests
   LINK_COMPONENTS Pipeline BackendC
   LINK_LIBS LLVMAsmParser LLVMObject
 )
-find_program(_neverd_test_rustc NAMES rustc)
-if(NOT _neverd_test_rustc)
-  set(_neverd_test_rustc "")
-endif()
 target_compile_definitions(NeverDItaniumSourceEHTests PRIVATE
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
-  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
-  NEVERD_TEST_RUSTC="${_neverd_test_rustc}"
-  NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support")
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 add_dependencies(NeverDItaniumSourceEHTests neverd)
 
 # Pins the format-neutral distinction between an explicitly returned semantic

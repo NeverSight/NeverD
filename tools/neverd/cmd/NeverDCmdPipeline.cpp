@@ -58,6 +58,53 @@ namespace {
 
 int PluginExecutableAnchor;
 
+/// Write the files the `neverd.support` note of \p Text names into
+/// --support-dir, from the copy libneverd embeds; without the option, a note
+/// on standard error names them. Nonzero when one cannot be written.
+int writeSupportFiles(StringRef Text) {
+  constexpr StringRef Marker = "/* neverd.support:";
+  const size_t At = Text.find(Marker);
+  if (At == StringRef::npos)
+    return 0;
+  // The file names, up to the note's explanation in parentheses.
+  const StringRef Names = Text.substr(At + Marker.size())
+                              .take_until([](char C) { return C == '('; })
+                              .trim();
+  SmallVector<StringRef, 4> Files;
+  Names.split(Files, ' ', -1, /*KeepEmpty=*/false);
+  if (SupportDir.empty()) {
+    errs() << "note: the C calls into NeverD's C support library ("
+           << join(Files, ", ") << "); --support-dir writes them\n";
+    return 0;
+  }
+  if (std::error_code EC = sys::fs::create_directories(SupportDir)) {
+    WithColor::error() << "cannot create " << SupportDir.getValue() << ": "
+                       << EC.message() << "\n";
+    return 1;
+  }
+  for (const StringRef File : Files) {
+    const char *Body = neverd_c_support_file(File.str().c_str());
+    if (!Body) {
+      WithColor::error() << "no support file " << File << "\n";
+      return 1;
+    }
+    SmallString<256> Path(SupportDir.getValue());
+    sys::path::append(Path, File);
+    std::error_code EC;
+    raw_fd_ostream OS(Path, EC);
+    if (EC) {
+      neverd_free_string(Body);
+      WithColor::error() << "cannot open " << Path << ": " << EC.message()
+                         << "\n";
+      return 1;
+    }
+    OS << Body;
+    neverd_free_string(Body);
+  }
+  outs() << "Support files written to " << SupportDir.getValue() << "\n";
+  return 0;
+}
+
 bool isMissingOptionalValue(StringRef Value) {
   return Value.size() == 1 && Value.front() == '\0';
 }
@@ -1477,7 +1524,10 @@ int runDecompile(neverd_session_t Sess) {
   } else {
     outs() << Printed;
   }
+  const int Shipped = writeSupportFiles(Printed);
   neverd_free_string(Source);
+  if (Shipped)
+    return Shipped;
   return 0;
 }
 

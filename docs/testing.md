@@ -23399,7 +23399,11 @@ pads in translated C. `PadReadsTakeTheValuesTheLandingPadDelivers` requires a
 handler's reads of the exception and the selector to load the slots the landing
 pad stores; `AnInvokeCallsThroughTheSupportRoutine` requires LLVM C of
 hand-written IR to call `neverd_eh_invoke` through a thunk and resume through
-`_Unwind_Resume`, with no landing pad left;
+`_Unwind_Resume`, with no landing pad left, and the unit to name the support
+library's files it calls into (`CEmitterOptions::SupportFiles`), which a
+refused function's unit does not;
+`ADefinitionLeftOutAfterItsPadsLowerNamesNoSupport` requires a function whose
+pads lower and whose C then fails to be left out with no support files named;
 `EveryInvokeAfterAnEntryInvokeCallsThroughTheRoutine` requires a function whose
 entry block is its first invoke to call through the routine at every invoke (the
 rewrite once inserted the later allocations before the invoke it had removed);
@@ -23414,8 +23418,10 @@ their function out with why. `TheScalarFixtureRunsAsTheOriginalDoes` and
 `NativeAndTranslatedFramesShareTheUnwind` build a C++ fixture with the host
 Clang at -O0 and -O2, translate functions of it to LLVM C and to HighC, compile
 that C with its comments removed as C11, link it with the rest of the fixture
-and the support library in `resources/c-support`, and require the program to
-print what the original prints: the scalar throw and catch with its cleanup,
+and the support library the CLI writes beside it (`--support-dir`), and require
+the program to print what the original prints, and each translated text to name
+the support files in its `neverd.support` note: the scalar throw and catch with
+its cleanup,
 and an original helper's throw through a translated cleanup frame into a
 translated catch and a translated throw caught by original code, each object
 destroyed in order and `std::uncaught_exceptions()` observing the exception
@@ -23440,8 +23446,12 @@ requires an x86-64 read of RAX or R11, and of R10 on Windows, at the entry of a
 function with a fixed, typed platform signature to be any value, and a
 variadic, untyped or System V R10 read, or one of an unbound argument
 register, to stay unrecovered. They run on
-x86-64 Linux with libstdc++, the Rust tests only with a host rustc
-(`NEVERD_TEST_RUSTC`), and are skipped elsewhere.
+x86-64 Linux with libstdc++, the Rust tests only with a rustc
+(`NEVERD_TEST_RUSTC`, else one on `PATH`), and are skipped elsewhere.
+`NeverDCSupportTests` (`sdk/CSupportTests.cpp`) requires
+`neverd_c_support_file` to return each file a unit can name, for x86-64 and
+AArch64, byte for byte as `resources/c-support` holds it, and nothing for any
+other name.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value
@@ -23964,7 +23974,8 @@ The latter must not become an uninitialized MSVC funclet-frame slot.
 pad that only cleans up as `try { … } catch (...) { cleanup; throw; }` and
 keeps it labelled in C, where the call that may unwind into it jumps there
 when `neverd_eh_invoke` returns nonzero, as it does in
-`PlainCKeepsThePadAndItsUnwinderValues`; `ArmsReturningTheirCallsCallThroughThePad`
+`PlainCKeepsThePadAndItsUnwinderValues`, whose unit names the support files;
+`ArmsReturningTheirCallsCallThroughThePad`
 requires each arm's call of `if (c) v = f(); else v = g(); return v;` to call
 through the routine rather than print as `return f();`.
 `ACleanupScopeHoldsNoCallItsPadDoesNotCover` keeps a

@@ -919,6 +919,20 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
   LeavesOutRefusedDefinitions = Refusing;
   if (Opts.RefusedDefinitions)
     Opts.RefusedDefinitions->clear();
+  if (Opts.SupportFiles)
+    Opts.SupportFiles->clear();
+  // A definition the unit prints that calls the exception support routine
+  // links with its library; one it leaves out calls nothing.
+  const llvm::Function *SupportRoutine =
+      Mod.getFunction(llvmc::ItaniumInvokeRoutine);
+  const auto NoteSupport = [&](const llvm::Function &Fn) {
+    if (SupportRoutine &&
+        llvm::any_of(SupportRoutine->users(), [&](const llvm::User *User) {
+          const auto *Call = llvm::dyn_cast<llvm::Instruction>(User);
+          return Call && Call->getFunction() == &Fn;
+        }))
+      noteCExceptionSupport(Opts);
+  };
   auto WriteFunctions = [&] {
     for (auto &Fn : Mod) {
       if (Fn.isDeclaration())
@@ -938,6 +952,7 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
           continue;
         }
         OS << Text << "\n";
+        NoteSupport(Fn);
         continue;
       }
       auto Event = SourceRecorder ? SourceRecorder->function(Fn) : std::nullopt;
@@ -949,6 +964,7 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
       if (Event)
         OS << SourceRecorder->end(*Event);
       OS << "\n";
+      NoteSupport(Fn);
     }
   };
   if (OnlyFunction) {

@@ -234,6 +234,11 @@ struct CEmitterOptions {
   /// funclets inside their parents, or in a function whose body fills
   /// another's `__finally`.
   std::vector<RefusedDefinition> *RefusedDefinitions = nullptr;
+  /// Receives the files of NeverD's C support library (resources/c-support)
+  /// that the code the unit prints calls into, as C that enters landing pads
+  /// calls neverd_eh_invoke: a program built from that code links with them.
+  /// A definition the unit leaves out calls none.
+  std::set<std::string> *SupportFiles = nullptr;
   /// Given the named records a unit's types reach, through pointers and
   /// arrays, the definitions the program's local types give them.  A record
   /// left out, as one the local types do not define or define otherwise

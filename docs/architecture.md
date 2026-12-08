@@ -9844,7 +9844,18 @@ a frame slot apart from the frame's bytes only where no load or store runs
 across its start, and keeps the frame one record where an access runs into a
 debug variable from below: LLVM merges the store of an alignment push's slot
 with a local's beside it, and a separate local for that local's address, which
-a cleanup passes to its drop, never saw what the merged store wrote. Of the 10 Itanium C++ probe images, and of the 31 C++
+a cleanup passes to its drop, never saw what the merged store wrote. A unit
+whose code calls into the support library names the files it needs in a
+`/* neverd.support: ... */` note (`CEmitterOptions::SupportFiles`): at the head
+of a whole unit, beside its refusal notes, and after one function's text, where
+a note before it would move every position its source map records. Each view
+notes the files for a definition it prints that calls through the routine:
+HighC from the rendering whose text it keeps, a definition written on a worker
+thread into a set of its own that the unit takes in order, and LLVM C once the
+definition's text is written, so a definition either leaves out names none.
+libneverd embeds the library (`neverd_c_support_file`), and
+`neverd decompile --support-dir DIR` writes the files a unit's note names into
+`DIR`; without the option the CLI names them on standard error. Of the 10 Itanium C++ probe images, and of the 31 C++
 images of the wider set those built for x86-64 or AArch64, every function with
 such a pad is lowered in both views; clang reports the same errors for the C of the x86-64 and AArch64
 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images

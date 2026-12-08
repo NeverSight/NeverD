@@ -945,8 +945,12 @@ on x86-64 Linux (`NeverDItaniumSourceEHTests`). Open, in order:
 - **SEH local-unwind anchors.** `anchorDispatcherEntries` places a local
   unwind's anchor before the first statement of its block without the check
   landing pads now have, that folding moved no later code ahead of it.
-- **Public entry points.** The CLI/SDK should report the support library a
-  unit needs, and a whole-program export should ship it.
+- **Public entry points.** The SDK's units name the support files they call
+  into (`neverd.support` note); libneverd embeds them
+  (`neverd_c_support_file`) and `neverd decompile --support-dir` writes them.
+  Open: an export from the GUI that writes them beside the C. LLVM C keeps
+  the thunks of a definition it leaves out while writing it (unused static
+  functions) and the routine's declaration.
 
 ## 7. Performance: where a whole-image decompile spends its time
 

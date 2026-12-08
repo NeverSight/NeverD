@@ -2691,6 +2691,12 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_c_support_file",
+    "const char *",
+    ["const char *"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_instruction_help_json",
     "const char *",
     ["neverd_session_t", "const char *", "const char *", "const char *"],

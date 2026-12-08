@@ -1239,8 +1239,13 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
       return Definitions;
     };
   }
+  // The support files the function calls into, named after it: a note
+  // before it would move every position the source map records.
+  std::set<std::string> SupportFiles;
+  Opts.SupportFiles = &SupportFiles;
   try {
     S->cEmitter().emit(Single, OS, Opts, Debug);
+    OS << supportNote(SupportFiles);
     if (SourceMap)
       validateSourceStackBindings(S->SourceOptions.StackFrame, *SourceMap,
                                   FuncEntry, "HighC");
@@ -1442,11 +1447,14 @@ static const char *decompileLlvmC(neverd_session_t Sess, neverd_va_t FuncEntry,
       return Definitions;
     };
   }
+  std::set<std::string> SupportFiles;
+  Opts.SupportFiles = &SupportFiles;
   try {
     LLVMCEmitter Emitter;
     // IR the verifier rejects has no C; the function's source is not empty.
     if (!Emitter.emit(*Native->Module, OS, Opts, Debug, &S->Img, LF))
       throw std::runtime_error("LLVM IR failed verification");
+    OS << supportNote(SupportFiles);
     if (SourceMap)
       validateSourceStackBindings(S->SourceOptions.StackFrame, *SourceMap,
                                   FuncEntry, "LLVM C");
@@ -3171,6 +3179,8 @@ static const char *decompileAllImpl(neverd_session_t Sess,
     // and named.
     std::vector<CEmitterOptions::RefusedDefinition> RefusedDefinitions;
     COpts.RefusedDefinitions = &RefusedDefinitions;
+    std::set<std::string> SupportFiles;
+    COpts.SupportFiles = &SupportFiles;
     std::string Unit;
     try {
       llvm::raw_string_ostream UnitOS(Unit);
@@ -3185,7 +3195,8 @@ static const char *decompileAllImpl(neverd_session_t Sess,
       return nullptr;
     }
     OS << leftOutDefinitionNotes(R.Result)
-       << refusedDefinitionNotes(RefusedDefinitions) << Unit;
+       << refusedDefinitionNotes(RefusedDefinitions)
+       << supportNote(SupportFiles) << Unit;
   } else {
     CEmitterOptions COpts;
     COpts.TheArch = R.Img.Arch;
@@ -3203,6 +3214,8 @@ static const char *decompileAllImpl(neverd_session_t Sess,
     // function the pipeline refused is.
     std::vector<CEmitterOptions::RefusedDefinition> RefusedDefinitions;
     COpts.RefusedDefinitions = &RefusedDefinitions;
+    std::set<std::string> SupportFiles;
+    COpts.SupportFiles = &SupportFiles;
     std::string Unit;
     try {
       llvm::raw_string_ostream UnitOS(Unit);
@@ -3213,7 +3226,8 @@ static const char *decompileAllImpl(neverd_session_t Sess,
         S->setError(emissionFailure(Error));
       return nullptr;
     }
-    OS << refusedDefinitionNotes(RefusedDefinitions) << Unit;
+    OS << refusedDefinitionNotes(RefusedDefinitions)
+       << supportNote(SupportFiles) << Unit;
     if (Dialect) {
       SourceDialectOptions Options;
       Options.Dialect = *Dialect;

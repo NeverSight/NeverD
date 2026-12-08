@@ -12,6 +12,10 @@
 #define NEVERD_LIB_BACKEND_C_CEXCEPTIONSUPPORT_H
 
 #include "neverd/Common.h"
+#include "neverd/backend/c/CEmitterOptions.h"
+
+#include <set>
+#include <string>
 
 namespace neverd {
 
@@ -22,6 +26,22 @@ namespace neverd {
 inline bool hasCExceptionSupport(Arch Target, BinaryFormat Format) {
   return (Target == Arch::X64 || Target == Arch::AArch64) &&
          (Format == BinaryFormat::ELF || Format == BinaryFormat::MachO);
+}
+
+/// The support library's files that C calling neverd_eh_invoke, built for
+/// \p Target, links with: the interface, the personality built against the
+/// program's C++ runtime, and the target's trampoline.
+inline std::set<std::string> cExceptionSupportFiles(Arch Target) {
+  return {"neverd_eh.h", "neverd_eh_itanium.cpp",
+          Target == Arch::AArch64 ? "neverd_eh_aarch64.S"
+                                  : "neverd_eh_x86_64.S"};
+}
+
+/// Records in \p Opts that the unit calls neverd_eh_invoke.
+inline void noteCExceptionSupport(const CEmitterOptions &Opts) {
+  if (Opts.SupportFiles)
+    for (const std::string &File : cExceptionSupportFiles(Opts.TheArch))
+      Opts.SupportFiles->insert(File);
 }
 
 } // namespace neverd
