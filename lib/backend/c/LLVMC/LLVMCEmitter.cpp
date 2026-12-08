@@ -63,6 +63,7 @@
 #include "neverd/Common.h"
 #include "neverd/DataAccessWidths.h"
 #include "neverd/backend/DataSymbolMetadata.h"
+#include "neverd/backend/GoSupportRoutines.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
 #include "neverd/backend/LLVMOriginalImageStorage.h"
 #include "neverd/backend/Limits.h"
@@ -956,9 +957,8 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     if (const llvm::Function *Routine = Mod.getFunction(Name))
       SupportRoutines.push_back(Routine);
   // The support library's Go routines (resources/c-support/neverd_go.h).
-  llvm::SmallVector<const llvm::Function *, 2> GoSupportRoutines;
-  for (llvm::StringRef Name : {intrinsicCName(Intrinsic::GoClosureContext),
-                               intrinsicCName(Intrinsic::GoSetClosureContext)})
+  llvm::SmallVector<const llvm::Function *, 4> GoSupportRoutines;
+  for (llvm::StringRef Name : goSupportRoutineNames())
     if (const llvm::Function *Routine = Mod.getFunction(Name))
       GoSupportRoutines.push_back(Routine);
   const auto Calls = [](const llvm::Function &Routine,
@@ -4151,9 +4151,15 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   if (CanLeaveOut) {
     LeftOutDefinitions LeftOut;
     for (const auto &Function : Mod)
-      if (!Function.isDeclaration() && Selected.contains(Function) &&
-          Function.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute))
-        LeftOut.emplace_back(&Function, llvmc::ItaniumUnloweredReason.str());
+      if (!Function.isDeclaration() && Selected.contains(Function)) {
+        if (Function.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute))
+          LeftOut.emplace_back(&Function, llvmc::ItaniumUnloweredReason.str());
+        else if (Function.hasFnAttribute(GoSourceRefusalAttribute))
+          LeftOut.emplace_back(&Function,
+                               Function.getFnAttribute(GoSourceRefusalAttribute)
+                                   .getValueAsString()
+                                   .str());
+      }
     if (!LeftOut.empty())
       return emitWithoutDefinitions(*this, Mod, LeftOut, Out, Opts, Dbg, Img);
   }

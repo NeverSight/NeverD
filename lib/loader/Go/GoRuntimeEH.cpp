@@ -406,6 +406,17 @@ void parseGoExceptions(BinaryImage &Img) {
       else
         Assembly.push_back(Range);
     Module.GoAssembly = std::move(Assembly);
+    // FuncIDWrapper is the last FuncID, and every image has wrappers.
+    uint8_t Wrapper = 0;
+    for (const GoFunction &G : Funcs)
+      Wrapper = std::max(Wrapper, G.Raw.FuncID);
+    if (Wrapper)
+      for (const GoFunction &G : Funcs)
+        if (G.Raw.FuncID == Wrapper && G.CodeRange.isValid())
+          Module.WrapperEntries.push_back(G.CodeRange.Begin);
+    llvm::sort(Module.WrapperEntries);
+    Module.WrapperEntries.erase(llvm::unique(Module.WrapperEntries),
+                                Module.WrapperEntries.end());
   }
   if (TextBaseProven)
     for (const GoFunction &G : Funcs) {

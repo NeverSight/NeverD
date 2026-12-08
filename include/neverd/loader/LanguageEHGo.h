@@ -378,6 +378,12 @@ struct GoModuleInfo {
   /// (`FuncFlagAsm`), sorted, with adjacent functions merged.  Go 1.18 added
   /// the flag, so an earlier image records none.
   std::vector<ExceptionAddressRange> GoAssembly;
+  /// Entries of the functions Go's toolchain generated rather than the
+  /// program wrote, sorted: deferred-call wrappers, method values, type
+  /// equality.  Their records give internal/abi's FuncIDWrapper, the last
+  /// FuncID of every release, which the runtime's recover() looks past for
+  /// the deferred call a panic made.  Recorded from Go 1.18 on.
+  std::vector<va_t> WrapperEntries;
   /// Entries of the runtime's stack-growth routines a function's prologue
   /// calls (`runtime.morestack`, `runtime.morestack_noctxt`,
   /// `runtime.morestackc`), sorted.  Empty unless the text base is proven.

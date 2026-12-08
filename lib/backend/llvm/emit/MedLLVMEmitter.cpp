@@ -1742,6 +1742,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     declareFunc(*Declaration);
   initializeCxxContinuationPlans(Funcs, BodyMask);
   planSourceMsvcCxx(Funcs, BodyMask);
+  SourceGoFuncValues.clear();
   SEHCallbackBodies.clear();
   SEHCallbackReadsOnlyArguments.clear();
   for (const MedFunc &Func : Funcs)

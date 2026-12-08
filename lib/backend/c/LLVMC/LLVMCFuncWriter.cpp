@@ -31,6 +31,7 @@
 #include "X86/LLVMCRegistrationCallbacks.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/GoSupportRoutines.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
 #include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/Limits.h"
@@ -254,8 +255,10 @@ bool LLVMCWriter::isAnalysisOnlyFunction(const llvm::Function &Fn) const {
   if (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute))
     return true;
   // Its landing pads did not lower, and its unit cannot leave it out: the C
-  // keeps the readable form.
-  if (Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute))
+  // keeps the readable form. So does a Go function whose defer, panic or
+  // recover flow the support library cannot state (emitSourceGo).
+  if (Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute) ||
+      Fn.hasFnAttribute(GoSourceRefusalAttribute))
     return true;
   // Its Microsoft C++ tables are stated through neverd_eh_msvc_invoke
   // (emitSourceMsvcCxx): the C runs as the original does.
@@ -10328,6 +10331,7 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
   if (GuardAnalysisOnlyFunctions && isAnalysisOnlyFunction(Fn) &&
       (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute) ||
        Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute) ||
+       Fn.hasFnAttribute(GoSourceRefusalAttribute) ||
        functionHasWindowsEHPads(Fn) || functionNeedsAnalysisOnlyEHWrap(Fn) ||
        carriesSEHScopeTable(Fn))) {
     writeAnalysisOnlyFunction(Fn);
@@ -10345,6 +10349,11 @@ void LLVMCWriter::writeAnalysisOnlyFunction(llvm::Function &Fn) {
       OS << "/* neverd.analysis-only: recovered C++ exception flow as readable "
             "C; "
          << llvmc::ItaniumUnloweredReason << ". */\n";
+    else if (Fn.hasFnAttribute(GoSourceRefusalAttribute))
+      OS << "/* neverd.analysis-only: recovered Go defer, panic and recover as "
+            "readable C; "
+         << Fn.getFnAttribute(GoSourceRefusalAttribute).getValueAsString()
+         << ". */\n";
     else if (Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal))
       OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C; "
          << Fn.getFnAttribute(windows_eh_md::MsvcSourceRefusal)

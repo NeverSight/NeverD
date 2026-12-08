@@ -2481,6 +2481,21 @@ target_compile_definitions(NeverDGoSupportTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
   NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support")
 
+# Builds a Go program with the host's Go toolchain, translates its functions
+# that defer, panic and recover to LLVM C and runs that C against what the
+# original prints; skips without go or clang, and off x86-64 Linux.
+add_neverd_unittest(NeverDGoSourceEHTests
+  eh/GoSourceEHTests.cpp
+
+  LINK_COMPONENTS Support
+  LINK_LIBS LLVMObject
+  TIMEOUT 1800
+)
+target_compile_definitions(NeverDGoSourceEHTests PRIVATE
+  NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+add_dependencies(NeverDGoSourceEHTests neverd)
+
 # Runs translated Microsoft C++ exception flow as x64 Windows programs under
 # Wine; skips where clang, lld-link or Wine is missing.
 add_neverd_unittest(NeverDMsvcSourceEHTests

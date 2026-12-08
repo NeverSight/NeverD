@@ -1329,6 +1329,7 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       !emitSourceX86RegistrationSEH(Func, *LLVMFunc, BBMap, PHICopyEdges) &&
       !emitNativeSEH(Func, *LLVMFunc, BBMap) &&
       !emitSourceMsvcCxx(Func, *LLVMFunc, BBMap) &&
+      !emitSourceGo(Func, *LLVMFunc, BBMap) &&
       !emitNativeCxxEH(Func, *LLVMFunc, BBMap) &&
       !emitNativeItaniumEH(Func, *LLVMFunc, BBMap) && Func.ExceptionMetadata &&
       Func.ExceptionMetadata->Itanium &&

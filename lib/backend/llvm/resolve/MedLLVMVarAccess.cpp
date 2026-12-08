@@ -1282,6 +1282,12 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
         return rawConstant();
       }
 
+      // A static Go closure holds its function's entry, which printed C
+      // holds no code at: its C word holds the translated function.
+      if (llvm::Constant *FuncValue = sourceGoFuncValue(V.ConstVal))
+        return Builder.CreatePtrToInt(FuncValue, sizeToType(V.Size),
+                                      "go.funcval");
+
       uint64_t Address = 0;
       uint64_t OwnerVA = InvalidVA;
       if (resolveMaterializableDataAddress(V, Address, &OwnerVA))

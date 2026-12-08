@@ -984,21 +984,18 @@ Open, in order:
   them. LLVM C also assigned a string's address to a debug-typed
   `const char *` member as an integer (a C error); open.
 - **Go (`gopanic`/`deferreturn`/`recover`).** The support library's Go
-  routines are in (`neverd_go.h`, `neverd_go.c`, `NeverDGoSupportTests`);
-  closures take their context from them in both views (`neverd_go_get_context`
-  on entry, `neverd_go_set_context` just before each call that sets RDX/R26,
-  `passGoClosureContexts`). Next, for a closed translated closure on go1.27
-  linux/amd64 driven from a C main: a static funcval in image storage
-  (`main.f.func2·f`) gets a C funcval whose code word is the translated
-  function; a function that defers
-  keeps an activation and resumes at its deferreturn root, which LLVM C drops
-  today for open-coded defers; the runtime's entries become the library's
-  (`_defer.fn` at +24 for `deferprocStack`); recover claims, and wrappers hand
-  their claim on. Two-result Go functions return only their first result in
-  C (a `(bool, int)` function), so fixtures keep one result until that is
-  fixed. Then HighC, whose single function defines `runtime_rodata`, so a
-  closure needs one unit; then the other OSes and ISAs. Goroutines, cgo and
-  signal-delivered panics refuse.
+  routines are in (`neverd_go.h`, `neverd_go.c`, `NeverDGoSupportTests`, on
+  Windows too); closures take their context from them in both views, and
+  printed LLVM C states defer, panic and recover through them on x86-64
+  (`emitSourceGo`), which `NeverDGoSourceEHTests` runs against the original
+  on x86-64 Linux. Open, in order: HighC (single-function HighC defines
+  `runtime_rodata`, so the closed program needs one unit or the LLVM C image
+  storage contract); macOS (the `_setjmp` prototype LLVM C prints is glibc's,
+  `struct __jmp_buf_tag`), Windows and arm64 (varp and R26); recover()'s data
+  word (refused: C returns the type word); two-result Go functions return only
+  their first result in C; a panic nothing recovers prints its value through
+  image storage, whose strings hold the original's addresses. Goroutines, cgo
+  and signal-delivered panics refuse.
 - **Whole-image LLVM C traps in small Go returns.** Decompiling a whole Go
   image to LLVM C (`neverd_decompile_all`), a function that sets only a
   byte of its result register, as `runtime.f64equal` and `memeqbody` do with

@@ -35,11 +35,19 @@ struct neverd_go_frame {
   /* How many activations this one and those below it make. */
   unsigned depth;
   jmp_buf resume;
+  /* The function's locals, which a recovery resumes with. */
+  void *locals;
   volatile uint8_t *open_bits;
   void *const volatile *open_slots;
   /* Registered deferred calls, newest first. */
   neverd_go_defer *defers;
 };
+
+/* An interface value: its type descriptor and its data word. */
+typedef struct neverd_go_iface {
+  const void *type;
+  const void *data;
+} neverd_go_iface;
 
 typedef struct neverd_go_panic_rec {
   neverd_go_iface value;
@@ -91,7 +99,7 @@ static void release(neverd_go_frame *frame) {
   g.free = slot;
 }
 
-neverd_go_frame *neverd_go_enter(volatile uint8_t *open_bits,
+neverd_go_frame *neverd_go_enter(void *locals, volatile uint8_t *open_bits,
                                  void *const volatile *open_slots) {
   neverd_go_frame *frame;
   if (g.free) {
@@ -106,6 +114,7 @@ neverd_go_frame *neverd_go_enter(volatile uint8_t *open_bits,
   }
   frame->outer = g.top;
   frame->depth = g.top ? g.top->depth + 1 : 1;
+  frame->locals = locals;
   frame->open_bits = open_bits;
   frame->open_slots = open_slots;
   frame->defers = NULL;
@@ -265,13 +274,17 @@ void neverd_go_wrap(const void *self, const void *callee) {
     p->claim = callee;
 }
 
-neverd_go_iface neverd_go_recover(int eligible) {
-  neverd_go_iface none = {NULL, NULL};
+const void *neverd_go_recover(int eligible, const void **data) {
   neverd_go_panic_rec *p = g.panic;
-  if (!eligible || !p || p->goexit || p->recovered)
-    return none;
+  if (!eligible || !p || p->goexit || p->recovered) {
+    if (data)
+      *data = NULL;
+    return NULL;
+  }
   p->recovered = 1;
-  return p->value;
+  if (data)
+    *data = p->value.data;
+  return p->value.type;
 }
 
 _Noreturn void neverd_go_throw(const char *message, uintptr_t length) {

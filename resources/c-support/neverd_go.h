@@ -7,7 +7,7 @@
  * What C that NeverD translates from Go functions calls in place of the Go
  * runtime's panic, defer and recover entries. The C stays C:
  *
- *     neverd_go_frame *frame = neverd_go_enter(&defer_bits, &slots[0]);
+ *     neverd_go_frame *frame = neverd_go_enter(&locals, &defer_bits, &slots[0]);
  *     if (_setjmp(*neverd_go_resume(frame)))
  *         goto deferreturn;
  *     ...
@@ -66,12 +66,6 @@
 extern "C" {
 #endif
 
-/* An interface value: its type descriptor and its data word. */
-typedef struct neverd_go_iface {
-  const void *type;
-  const void *data;
-} neverd_go_iface;
-
 /* Hands the next call the closure context it reads on entry. */
 void neverd_go_set_context(void *context);
 
@@ -81,10 +75,13 @@ void *neverd_go_get_context(void);
 /* An activation of a function that defers. */
 typedef struct neverd_go_frame neverd_go_frame;
 
-/* Starts the activation of a function whose frame holds its open-coded
-   defer byte at open_bits and the closure of bit k at open_slots[k]; both
-   null for a function whose deferred calls are all registered. */
-neverd_go_frame *neverd_go_enter(volatile uint8_t *open_bits,
+/* Starts the activation of a function whose frame, its locals, holds its
+   open-coded defer byte at open_bits and the closure of bit k at
+   open_slots[k]; both null for a function whose deferred calls are all
+   registered. The activation keeps the address of the locals, so C keeps
+   them in memory across each call a recovery may resume past: the
+   function's deferreturn path reads its results from there. */
+neverd_go_frame *neverd_go_enter(void *locals, volatile uint8_t *open_bits,
                                  void *const volatile *open_slots);
 
 /* The buffer the function's own setjmp fills: a recovery returns there. */
@@ -113,10 +110,12 @@ int neverd_go_claim(const void *self);
    passes to the function callee the wrapper calls. */
 void neverd_go_wrap(const void *self, const void *callee);
 
-/* runtime.gorecover: the panic's value, which it ends, when eligible, the
-   claim of the function that calls it, holds for a panic not yet recovered;
-   otherwise the nil interface. */
-neverd_go_iface neverd_go_recover(int eligible);
+/* runtime.gorecover: the type word of the panic's value, which it ends,
+   when eligible, the claim of the function that calls it, holds for a panic
+   not yet recovered; otherwise null, the nil interface. The value's data
+   word goes to *data where data is not null: Go returns the two words in two
+   registers, which C returns no pair in on every ABI. */
+const void *neverd_go_recover(int eligible, const void **data);
 
 /* runtime.Goexit: runs the goroutine's deferred calls, then ends its
    thread. recover() is nil for it. */

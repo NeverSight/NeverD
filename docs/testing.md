@@ -23571,6 +23571,19 @@ on Windows one `_beginthreadex` started. It skips without a clang. The lift
 tests that run C translated from Go build `neverd_go.c` into it
 (`compileAndRunGo` in `SourceCallExecution.h`, as `GoStackResults.*` does):
 a call through a func value hands its callee the closure context.
+`NeverDGoSourceEHTests` (`eh/GoSourceEHTests.cpp`) builds a Go program with
+the host's Go toolchain and translates the functions of it that defer, panic
+and recover to LLVM C with the CLI, then each function the link names
+undefined, and fails where that is a function of the Go runtime the support
+library does not stand for. It links the C with the original image's storage
+and `neverd_go.c`, runs it from a C main that prints what the program's main
+prints, and requires the two to print the same, at -O0 and -O2:
+`GoSourceEH.DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes` recovers a
+panic in place, rewrites named results in deferred calls, registers deferred
+calls in a loop and past the open-coded limit, recovers two frames down,
+panics while a panic unwinds, recovers only in the deferred call itself, and
+through a compiler wrapper. It skips without go or clang, and off x86-64
+Linux.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value

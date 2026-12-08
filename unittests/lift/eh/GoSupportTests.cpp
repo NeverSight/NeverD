@@ -130,13 +130,13 @@ constexpr const char *ContractProgram = R"c(
 static void recover_minus_one(void) {
   closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)recover_minus_one);
-  if (neverd_go_recover(eligible).type)
+  if (neverd_go_recover(eligible, NULL))
     *c->result = -1;
 }
 
 static int64_t recover_in_place(int fail) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, recover_minus_one, 0);
@@ -158,7 +158,7 @@ static void plus_seven(void) { *SELF->result += 7; }
 
 static int64_t named_result(int64_t seed) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, times_three, 0);
@@ -175,7 +175,7 @@ static void append_digit(void) { append_to(SELF); }
 
 static int64_t registered_loop(int n) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(NULL, NULL);
+  neverd_go_frame *activation = neverd_go_enter(&f, NULL, NULL);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   for (int k = 0; k < n; ++k) {
@@ -199,13 +199,13 @@ static int64_t outer(int fail) { return middle(fail) + 1; }
 static void negate_less_100(void) {
   closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)negate_less_100);
-  if (neverd_go_recover(eligible).type)
+  if (neverd_go_recover(eligible, NULL))
     *c->result = -*c->result - 100;
 }
 
 static int64_t catch_deep(int fail) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, negate_less_100, 0);
@@ -225,14 +225,15 @@ deferreturn:
 static void which_recovered(void) {
   closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)which_recovered);
-  const neverd_go_iface v = neverd_go_recover(eligible);
-  *c->result = v.data == &again ? 2 : v.data == &boom ? 1 : 0;
+  const void *data = NULL;
+  neverd_go_recover(eligible, &data);
+  *c->result = data == &again ? 2 : data == &boom ? 1 : 0;
 }
 static void panic_again(void) { neverd_go_panic(string_type, &again); }
 
 static int64_t panic_during_defer(void) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, which_recovered, 0);
@@ -246,7 +247,7 @@ deferreturn:
 
 static int helper_recovers(void) {
   const int eligible = neverd_go_claim((const void *)helper_recovers);
-  return neverd_go_recover(eligible).type != NULL;
+  return neverd_go_recover(eligible, NULL) != NULL;
 }
 static void call_helper(void) {
   closure *c = SELF;
@@ -256,13 +257,13 @@ static void call_helper(void) {
 static void add_ten_if_recovered(void) {
   closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)add_ten_if_recovered);
-  if (neverd_go_recover(eligible).type)
+  if (neverd_go_recover(eligible, NULL))
     *c->result += 10;
 }
 
 static int64_t indirect_recover(void) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, add_ten_if_recovered, 0);
@@ -276,7 +277,7 @@ deferreturn:
 
 static void recover_into(int64_t *p, int64_t tag) {
   const int eligible = neverd_go_claim((const void *)recover_into);
-  if (neverd_go_recover(eligible).type)
+  if (neverd_go_recover(eligible, NULL))
     *p = tag;
 }
 static void wrapper(void) {
@@ -287,13 +288,13 @@ static void wrapper(void) {
 /* defer recover(): a wrapper calls recover itself and claims nothing. */
 static void wrapper_recovers(void) {
   closure *c = SELF;
-  if (neverd_go_recover(0).type)
+  if (neverd_go_recover(0, NULL))
     *c->result += 100;
 }
 
 static int64_t via_wrapper(int64_t tag) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, wrapper, tag);
@@ -306,7 +307,7 @@ deferreturn:
 
 static int64_t deferred_recover_builtin(void) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, add_ten_if_recovered, 0);
@@ -321,7 +322,7 @@ deferreturn:
 static void recover_then_append(void) {
   closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)recover_then_append);
-  if (neverd_go_recover(eligible).type)
+  if (neverd_go_recover(eligible, NULL))
     append_to(c);
 }
 
@@ -329,7 +330,7 @@ static void recover_then_append(void) {
    deferreturn path. */
 static int64_t defers_after_recovery(void) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, append_digit, 1);
@@ -347,13 +348,15 @@ deferreturn:
 static void mark_and_recover(void) {
   closure *c = SELF;
   const int eligible = neverd_go_claim((const void *)mark_and_recover);
-  if (neverd_go_recover(eligible).data == &again)
+  const void *data = NULL;
+  neverd_go_recover(eligible, &data);
+  if (data == &again)
     *c->result += 1;
 }
 static void contained(void) {
   closure *c = SELF;
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   f.closures[0] = (closure){mark_and_recover, c->result, 0};
@@ -367,7 +370,7 @@ deferreturn:
 
 static int64_t panic_contained_in_defer(void) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, add_ten_if_recovered, 0);
@@ -430,12 +433,12 @@ constexpr const char *GoexitProgram = R"c(
 static void report(void) {
   const int eligible = neverd_go_claim((const void *)report);
   printf("deferred, recover %s\n",
-         neverd_go_recover(eligible).type ? "stopped it" : "is nil");
+         neverd_go_recover(eligible, NULL) ? "stopped it" : "is nil");
 }
 
 static void goroutine(void) {
   frame f = {0};
-  neverd_go_frame *activation = neverd_go_enter(&f.bits, f.slots);
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
   if (_setjmp(*neverd_go_resume(activation)))
     goto deferreturn;
   DEFER(f, 0, report, 0);

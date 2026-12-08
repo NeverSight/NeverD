@@ -376,6 +376,22 @@ private:
   emitSourceMsvcCxx(const MedFunc &Func, llvm::Function &LLVMFunc,
                     const std::map<int, llvm::BasicBlock *> &OriginalBlockMap);
   void finalizeSourceMsvcCxx();
+  /// Printed C's view of a Go function that defers, panics or recovers: the
+  /// runtime's entries become the support library's Go routines, and a
+  /// function that defers keeps an activation whose setjmp a recovery
+  /// returns to (MedLLVMSourceGo.cpp).
+  bool emitSourceGo(const MedFunc &Func, llvm::Function &LLVMFunc,
+                    const std::map<int, llvm::BasicBlock *> &OriginalBlockMap);
+  /// The C word holding the translated function that the static Go closure
+  /// at \p Address names; null where \p Address is no such closure.
+  llvm::Constant *sourceGoFuncValue(va_t Address);
+  /// Whether \p Func reads the data word of a value recover() returns.
+  bool recoverDataWordRead(const MedFunc &Func) const;
+  /// Each variable \p Path reads that its own ops do not define, as an
+  /// offset from \p Func's entry stack pointer through copies and constant
+  /// additions; none where one is no such address.
+  std::optional<std::vector<std::pair<MedVar, int64_t>>>
+  stackPointerSeeds(const MedFunc &Func, const MedBlock &Path) const;
   llvm::Function *sourceMsvcFunction(va_t Address);
   llvm::GlobalVariable *sourceMsvcThrowDescriptor(va_t ThrowInfo);
   llvm::GlobalVariable *sourceMsvcFunctionTable(const MedFunc &Func,
@@ -2769,6 +2785,8 @@ private:
   std::map<va_t, const MedFunc *> SEHCallbackBodies;
   /// sehCallbackReadsOnlyArguments's answers by callback entry.
   std::map<va_t, bool> SEHCallbackReadsOnlyArguments;
+  /// Source views: the C words sourceGoFuncValue made, by closure address.
+  std::map<va_t, llvm::Constant *> SourceGoFuncValues;
   /// Source views: what emitSourceMsvcCxx makes of each function of the unit
   /// with Microsoft C++ tables (planSourceMsvcCxx).
   struct SourceMsvcCall {
