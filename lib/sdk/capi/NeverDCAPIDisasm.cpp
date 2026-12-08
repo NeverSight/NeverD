@@ -14,6 +14,7 @@
 #include "InstructionFlow.h"
 #include "JSONText.h"
 #include "SessionImpl.h"
+#include "X86TextOutput.h"
 
 #include "neverd/Limits.h"
 #include "neverd/decode/NativeOperands.h"
@@ -54,7 +55,7 @@ namespace {
 /// \p Raw, the operands of the instruction at \p Addr, with the enumerators
 /// the user chose naming the immediates \p Immediate types.
 std::string enumOperands(
-    Session &S, va_t Addr, const std::string &Raw,
+    Session &S, va_t Addr, llvm::StringRef Raw,
     llvm::function_ref<std::optional<NativeImmediate>(unsigned)> Immediate) {
   // An instruction without an enumerator keeps the decoder's text as is.
   const auto At = S.OperandFormats.find(Addr);
@@ -62,7 +63,7 @@ std::string enumOperands(
       llvm::none_of(At->second, [](const auto &Entry) {
         return Entry.second.Base == "enum";
       }))
-    return Raw;
+    return Raw.str();
   // Operands as clients count them: commas outside brackets, braces and
   // parentheses separate them.
   std::vector<std::string> Parts;
@@ -75,7 +76,7 @@ std::string enumOperands(
     else if ((C == ']' || C == '}' || C == ')') && Depth > 0)
       --Depth;
     if (N == Raw.size() || (C == ',' && Depth == 0)) {
-      Parts.push_back(llvm::StringRef(Raw).slice(Start, N).trim().str());
+      Parts.push_back(Raw.slice(Start, N).trim().str());
       Start = N + 1;
     }
   }
@@ -109,7 +110,7 @@ std::string enumOperands(
     }
   }
   if (!Changed)
-    return Raw;
+    return Raw.str();
   std::string Result;
   for (const auto &Part : Parts) {
     if (!Result.empty())
@@ -120,14 +121,30 @@ std::string enumOperands(
 }
 
 std::string displayOperands(Session &S, const Decoder &D,
-                            const DecodedInsn &I) {
+                            const DecodedInsn &I, llvm::StringRef Operands) {
   std::optional<NativeOperands> Facts;
   return enumOperands(
-      S, I.Addr, I.Raw ? I.Raw->op_str : "", [&](unsigned Index) {
+      S, I.Addr, Operands, [&](unsigned Index) {
         if (!Facts)
           Facts = describeNativeOperands(D, I, S.Img.Arch, false);
         return nativeImmediateAt(*Facts, I, S.Img.Arch, Index);
       });
+}
+
+struct InstructionText {
+  llvm::StringRef Mnemonic;
+  llvm::StringRef Operands;
+};
+
+InstructionText instructionText(const cs_insn *Raw, Arch A) {
+  if (!Raw)
+    return {};
+  if (A == Arch::X64) {
+    size_t Mnemonic, Operands;
+    X86_textSize(Raw, &Mnemonic, &Operands);
+    return {{Raw->mnemonic, Mnemonic}, {Raw->op_str, Operands}};
+  }
+  return {Raw->mnemonic, Raw->op_str};
 }
 
 std::string evmBytes(const evm::LowInstruction &Instruction) {
@@ -189,11 +206,14 @@ llvm::json::Object nativeInstructionRow(Session *S, const DecodedInsn &DI,
   llvm::json::Object Obj;
   Obj["addr"] = vaHex(DI.Addr);
   Obj["size"] = Sz;
-  Obj["mnemonic"] = std::string(DI.Raw ? DI.Raw->mnemonic : "");
-  Obj["op_str"] = std::string(DI.Raw ? DI.Raw->op_str : "");
-  const auto Display = displayOperands(*S, S->Dec, DI);
-  if (DI.Raw && Display != DI.Raw->op_str)
-    Obj["display_op_str"] = Display;
+  const InstructionText Text = instructionText(DI.Raw, S->Img.Arch);
+  Obj["mnemonic"] = Text.Mnemonic.str();
+  Obj["op_str"] = Text.Operands.str();
+  if (DI.Raw && !S->OperandFormats.empty()) {
+    const auto Display = displayOperands(*S, S->Dec, DI, Text.Operands);
+    if (Display != Text.Operands)
+      Obj["display_op_str"] = Display;
+  }
   Obj["bytes"] = BytesHex;
   if ((Options & NEVERD_DISASM_OPERANDS) &&
       (S->Img.Arch == Arch::X86 || S->Img.Arch == Arch::X64) && DI.Raw &&
@@ -1011,12 +1031,18 @@ const char *neverd_disasm_text(neverd_session_t Sess,
       OS << llvm::format("%02x ", Bytes[I]);
     for (int I = Sz; I < 8; ++I)
       OS << "   ";
-    OS << " " << (Insn.Raw ? Insn.Raw->mnemonic : "");
-    if (Insn.Raw && Insn.Raw->op_str[0])
-      OS << "\t" << displayOperands(*S, S->Dec, Insn);
+    const InstructionText Text = instructionText(Insn.Raw, S->Img.Arch);
+    OS << " " << Text.Mnemonic;
+    if (!Text.Operands.empty()) {
+      OS << "\t";
+      if (S->OperandFormats.empty())
+        OS << Text.Operands;
+      else
+        OS << displayOperands(*S, S->Dec, Insn, Text.Operands);
+    }
 
-    if (Annotate && Insn.Raw && Insn.Raw->op_str[0]) {
-      std::string OpStr(Insn.Raw->op_str);
+    if (Annotate && !Text.Operands.empty()) {
+      const llvm::StringRef OpStr = Text.Operands;
       auto HexPos = OpStr.find("0x");
       if (HexPos != std::string::npos) {
         size_t HexBegin = HexPos + 2;

@@ -196,6 +196,7 @@ endif()
 
 target_include_directories(neverd_shared
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+            "$<TARGET_PROPERTY:capstone_static,SOURCE_DIR>/arch/X86"
     PUBLIC  ${CMAKE_SOURCE_DIR}/include
             ${LLVM_INCLUDE_DIRS}
             $<TARGET_PROPERTY:capstone_static,INTERFACE_INCLUDE_DIRECTORIES>)
