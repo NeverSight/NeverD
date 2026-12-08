@@ -18,6 +18,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -30,8 +31,15 @@ std::optional<std::string> take(const char *Text) {
 }
 
 TEST(CSupport, EveryFileAUnitNamesIsTheOneItIsBuiltFrom) {
-  for (const neverd::Arch Target : {neverd::Arch::X64, neverd::Arch::AArch64})
-    for (const std::string &Name : neverd::cExceptionSupportFiles(Target)) {
+  // The Itanium bridge's files for each of its ISAs, and the Microsoft
+  // one's for x64 Windows.
+  const std::pair<neverd::Arch, neverd::BinaryFormat> Targets[] = {
+      {neverd::Arch::X64, neverd::BinaryFormat::ELF},
+      {neverd::Arch::AArch64, neverd::BinaryFormat::ELF},
+      {neverd::Arch::X64, neverd::BinaryFormat::COFF}};
+  for (const auto &[Target, Format] : Targets)
+    for (const std::string &Name :
+         neverd::cExceptionSupportFiles(Target, Format)) {
       SCOPED_TRACE(Name);
       const std::optional<std::string> Text =
           take(neverd_c_support_file(Name.c_str()));
