@@ -617,24 +617,41 @@
     "addpt": {
       "group": "arith",
       "summary": {
-        "en": "Add checked pointer (FEAT_CPA): adds an offset, Xm shifted left by 0 to 7 bits, to the base pointer in Xn and writes the result to Xd; Xd and Xn can be sp. When checked pointer arithmetic is enabled (SCTLR2_ELx.CPTA) and the addition would change the top byte of the pointer (bits 63:56), the result is made non-canonical, so using it as an address faults instead of silently reaching memory outside the object. subpt subtracts the offset. The SVE forms (addpt and subpt on z registers) do the same for each active 64-bit element. No flags are changed.",
-        "zh-CN": "加上受检指针（FEAT_CPA）：把偏移量（Xm 左移 0 到 7 位）加到 Xn 中的基址指针上，结果写入 Xd；Xd 和 Xn 可以是 sp。启用受检指针运算（SCTLR2_ELx.CPTA）后，如果加法会改变指针的最高字节（位 63:56），结果就会被改成非规范（non-canonical）地址，这样把它当作地址使用时会触发异常，而不会悄悄访问对象之外的内存。subpt 改为减去偏移量。SVE 形式（作用于 z 寄存器的 addpt 和 subpt）对每个活动的 64 位的元素做同样的事。不影响任何标志位。",
-        "zh-TW": "加上受檢指標（FEAT_CPA）：把偏移量（Xm 左移 0 到 7 位元）加到 Xn 中的基底指標上，結果寫入 Xd；Xd 和 Xn 可以是 sp。啟用受檢指標運算（SCTLR2_ELx.CPTA）後，如果加法會改變指標的最高位元組（位元 63:56），結果就會被改成非規範（non-canonical）位址，這樣把它當作位址使用時會觸發例外，而不會悄悄存取物件之外的記憶體。subpt 改為減去偏移量。SVE 形式（作用於 z 暫存器的 addpt 和 subpt）對每個作用中的 64 位元的元素做同樣的事。不影響任何旗標。",
-        "ja": "チェック付きポインタの加算です（FEAT_CPA）。Xn のベースポインタにオフセット（Xm を 0 から 7 ビット左シフトした値）を加えて Xd に書き込みます。Xd と Xn は sp でも構いません。チェック付きポインタ演算が有効（SCTLR2_ELx.CPTA）で、加算によってポインタの最上位バイト（ビット 63:56）が変わる場合、結果は非カノニカル（non-canonical）アドレスにされるため、アドレスとして使うとオブジェクトの外のメモリに黙ってアクセスせず、フォールトになります。subpt はオフセットを引きます。SVE 形式（z レジスタに対する addpt と subpt）は、アクティブな 64 ビット要素ごとに同じ処理をします。フラグは変化しません。",
-        "ko": "검사 포인터 덧셈(FEAT_CPA)입니다. Xn의 기준 포인터에 오프셋(Xm을 0에서 7비트까지 왼쪽으로 시프트한 값)을 더해 Xd에 씁니다. Xd와 Xn은 sp일 수 있습니다. 검사 포인터 연산이 켜져 있고(SCTLR2_ELx.CPTA) 덧셈이 포인터의 최상위 바이트(비트 63:56)를 바꾸게 되면, 결과가 비정규(non-canonical) 주소로 바뀌므로 주소로 사용할 때 객체 바깥의 메모리에 조용히 접근하는 대신 폴트가 발생합니다. subpt는 오프셋을 뺍니다. SVE 형식(z 레지스터에 대한 addpt와 subpt)은 활성 64비트 요소마다 같은 일을 합니다. 플래그는 바뀌지 않습니다.",
-        "fr": "Addition de pointeur vérifiée (FEAT_CPA) : ajoute un décalage, Xm décalé à gauche de 0 à 7 bits, au pointeur de base de Xn et écrit le résultat dans Xd ; Xd et Xn peuvent être sp. Quand l'arithmétique de pointeurs vérifiée est activée (SCTLR2_ELx.CPTA) et que l'addition modifierait l'octet de poids fort du pointeur (bits 63:56), le résultat est rendu non canonique (non-canonical) : l'utiliser comme adresse provoque un défaut au lieu d'atteindre silencieusement de la mémoire en dehors de l'objet. subpt soustrait le décalage. Les formes SVE (addpt et subpt sur des registres z) font de même pour chaque élément actif de 64 bits. Aucun indicateur n'est modifié.",
-        "de": "Geprüfte Zeigeraddition (FEAT_CPA): addiert einen Offset, Xm um 0 bis 7 Bit nach links geschoben, zum Basiszeiger in Xn und schreibt das Ergebnis nach Xd; Xd und Xn können sp sein. Ist die geprüfte Zeigerarithmetik aktiviert (SCTLR2_ELx.CPTA) und würde die Addition das oberste Byte des Zeigers (Bits 63:56) ändern, wird das Ergebnis zu einer nicht kanonischen (non-canonical) Adresse gemacht, sodass seine Verwendung als Adresse einen Fehler auslöst, statt stillschweigend auf Speicher außerhalb des Objekts zuzugreifen. subpt subtrahiert den Offset. Die SVE-Formen (addpt und subpt auf z-Registern) tun dasselbe für jedes aktive 64-Bit-Element. Es werden keine Flags verändert.",
-        "es": "Suma de puntero comprobada (FEAT_CPA): suma un desplazamiento, Xm desplazado a la izquierda de 0 a 7 bits, al puntero base de Xn y escribe el resultado en Xd; Xd y Xn pueden ser sp. Cuando la aritmética de punteros comprobada está activada (SCTLR2_ELx.CPTA) y la suma cambiaría el byte superior del puntero (bits 63:56), el resultado se convierte en una dirección no canónica (non-canonical), de modo que usarlo como dirección provoca un fallo en lugar de acceder en silencio a memoria fuera del objeto. subpt resta el desplazamiento. Las formas SVE (addpt y subpt sobre registros z) hacen lo mismo con cada elemento activo de 64 bits. No cambia ningún indicador.",
-        "it": "Addizione di puntatore verificata (FEAT_CPA): somma un offset, Xm spostato a sinistra da 0 a 7 bit, al puntatore base in Xn e scrive il risultato in Xd; Xd e Xn possono essere sp. Quando l'aritmetica dei puntatori verificata è abilitata (SCTLR2_ELx.CPTA) e la somma cambierebbe il byte più alto del puntatore (bit 63:56), il risultato viene reso non canonico (non-canonical), così usarlo come indirizzo causa un errore invece di raggiungere in silenzio memoria fuori dall'oggetto. subpt sottrae l'offset. Le forme SVE (addpt e subpt sui registri z) fanno lo stesso per ogni elemento attivo da 64 bit. Nessun flag viene modificato.",
-        "ru": "Проверяемое сложение указателя (FEAT_CPA): прибавляет смещение — Xm, сдвинутый влево на число бит от 0 до 7, — к базовому указателю в Xn и записывает результат в Xd; Xd и Xn могут быть sp. Если проверяемая арифметика указателей включена (SCTLR2_ELx.CPTA), а сложение изменило бы старший байт указателя (биты 63:56), результат делается неканоническим (non-canonical) адресом, поэтому его использование как адреса вызывает сбой, а не тихо обращается к памяти за пределами объекта. subpt вычитает смещение. SVE-формы (addpt и subpt над регистрами z) делают то же для каждого активного 64-битного элемента. Флаги не изменяются.",
-        "ar": "جمع مؤشر مفحوص (FEAT_CPA): يضيف إزاحة، هي Xm مزاحًا إلى اليسار من 0 إلى 7 بتات، إلى المؤشر الأساسي في Xn ويكتب الناتج في Xd؛ ويجوز أن يكون كلٌّ من Xd وXn هو sp. عندما تكون حسابات المؤشرات المفحوصة مفعّلة (SCTLR2_ELx.CPTA) وكان الجمع سيغيّر البايت الأعلى من المؤشر (البتات 63:56) يُجعل الناتج عنوانًا غير قياسي (non-canonical)، فيسبب استخدامه كعنوان عطلًا بدل أن يصل بصمت إلى ذاكرة خارج الكائن. يطرح subpt الإزاحة. وتفعل صيغ SVE (addpt وsubpt على السجلات z) الشيء نفسه لكل عنصر نشط من 64 بت. لا تتغير أي أعلام."
+        "en": "Checked pointer addition (FEAT_CPA) adds Xm shifted left by 0 to 7 bits to Xn and writes Xd. Xd and Xn can be sp. subpt subtracts the shifted operand. When checking is enabled, a change in the pointer's top byte or a previously marked base makes the result invalid for address use. The condition flags are unchanged.",
+        "zh-CN": "受检指针加法（FEAT_CPA）将 Xm 左移 0 到 7 位后加到 Xn，结果写入 Xd。Xd 和 Xn 可以是 sp。subpt 减去移位后的操作数。启用检查时，指针最高字节发生变化或基址已被标为无效，都会使结果不能用作地址。条件标志保持不变。",
+        "zh-TW": "受檢指標加法（FEAT_CPA）將 Xm 左移 0 到 7 位元後加到 Xn，結果寫入 Xd。Xd 和 Xn 可以是 sp。subpt 減去移位後的運算元。啟用檢查時，指標最高位元組發生變化或基底已被標為無效，都會使結果無法用作位址。條件旗標保持不變。",
+        "ja": "チェック付きポインタ加算（FEAT_CPA）は Xm を 0 から 7 ビット左シフトして Xn に加え、Xd に書き込みます。Xd と Xn は sp でも構いません。subpt はシフト後の値を引きます。チェックが有効な場合、ポインタの最上位バイトが変化するか、基点がすでに無効とマークされていれば、結果はアドレスとして無効になります。条件フラグは変化しません。",
+        "ko": "검사 포인터 덧셈(FEAT_CPA)은 Xm을 0에서 7비트까지 왼쪽으로 시프트해 Xn에 더하고 Xd에 기록합니다. Xd와 Xn은 sp일 수 있습니다. subpt는 시프트한 피연산자를 뺍니다. 검사 기능이 활성화되면 포인터의 최상위 바이트가 바뀌거나 기준이 이미 무효로 표시되었을 때 결과를 주소로 사용할 수 없습니다. 조건 플래그는 그대로입니다.",
+        "fr": "L’addition de pointeur vérifiée (FEAT_CPA) ajoute à Xn la valeur de Xm décalée de 0 à 7 bits vers la gauche et écrit Xd. Xd et Xn peuvent être sp. subpt soustrait l’opérande décalé. Lorsque la vérification est active, un changement de l’octet de poids fort du pointeur ou une base déjà marquée invalide rend le résultat inutilisable comme adresse. Les indicateurs de condition restent inchangés.",
+        "de": "Die geprüfte Zeigeraddition (FEAT_CPA) addiert Xm, um 0 bis 7 Bit nach links verschoben, zu Xn und schreibt Xd. Xd und Xn können sp sein. subpt subtrahiert den verschobenen Operanden. Bei aktiver Prüfung ist das Ergebnis als Adresse ungültig, wenn sich das oberste Byte des Zeigers ändert oder die Basis bereits als ungültig markiert war. Die Bedingungsflags bleiben unverändert.",
+        "es": "La suma de puntero comprobada (FEAT_CPA) suma a Xn el valor de Xm desplazado de 0 a 7 bits a la izquierda y escribe Xd. Xd y Xn pueden ser sp. subpt resta el operando desplazado. Con la comprobación activa, un cambio en el byte superior del puntero o una base ya marcada como inválida impide usar el resultado como dirección. Los indicadores de condición no cambian.",
+        "it": "L’addizione di puntatore verificata (FEAT_CPA) aggiunge a Xn il valore di Xm spostato a sinistra da 0 a 7 bit e scrive Xd. Xd e Xn possono essere sp. subpt sottrae l’operando spostato. Se la verifica è attiva, una modifica al byte più alto del puntatore o una base già marcata come non valida rende il risultato inutilizzabile come indirizzo. I flag di condizione restano invariati.",
+        "ru": "Проверяемое сложение указателя (FEAT_CPA) прибавляет к Xn значение Xm, сдвинутое влево на число бит от 0 до 7, и записывает Xd. Xd и Xn могут быть sp. subpt вычитает сдвинутый операнд. При включённой проверке изменение старшего байта указателя или уже помеченная недопустимой база делают результат недопустимым адресом. Флаги условий не меняются.",
+        "ar": "يجمع جمع المؤشر المفحوص (FEAT_CPA) قيمة Xm المزاحة يساراً من 0 إلى 7 بتات مع Xn ويكتب الناتج في Xd. ويمكن أن يكون Xd وXn هما sp. وتطرح subpt المعامل المزاح. وعند تفعيل الفحص يصبح الناتج غير صالح كعنوان إذا تغيّر البايت الأعلى للمؤشر أو كان الأساس موسوماً مسبقاً بأنه غير صالح. تبقى أعلام الشرط كما هي."
       },
-      "operation": "Xd ← Xn + (Xm << amount), made non-canonical if the top byte changes (subpt: −)",
+      "operation": "Xd ← PointerAddCheck(Xn ± (Xm << amount), Xn) (addpt: +; subpt: −)",
       "forms": [
         "addpt Xd|sp, Xn|sp, Xm{, lsl #amount}",
         "subpt Xd|sp, Xn|sp, Xm{, lsl #amount}",
         "addpt Zdn.d, Pg/m, Zdn.d, Zm.d",
-        "subpt Zdn.d, Pg/m, Zdn.d, Zm.d"
+        "addpt Zd.D, Zn.D, Zm.D",
+        "subpt Zdn.d, Pg/m, Zdn.d, Zm.d",
+        "subpt Zd.D, Zn.D, Zm.D"
+      ],
+      "tips": [
+        {
+          "en": "The SVE forms perform the checked operation on each 64-bit element. The unpredicated forms use all elements. The predicated /M forms update the active elements and preserve the inactive destination elements.",
+          "zh-CN": "SVE 形式对每个 64 位元素执行受检运算。无谓词形式处理全部元素，带 /M 的形式只更新活动元素并保留目标中的非活动元素。",
+          "zh-TW": "SVE 形式對每個 64 位元元素執行受檢運算。無述詞形式處理全部元素，帶 /M 的形式只更新作用中的元素並保留目標中的其他元素。",
+          "ja": "SVE 形式は各 64 ビット要素にチェック付き演算を行います。述語なしの形式は全要素を処理し、/M 付きの形式はアクティブな要素だけを更新して他の宛先要素を保持します。",
+          "ko": "SVE 형식은 64비트 요소별로 검사 연산을 수행합니다. 술어 없는 형식은 모든 요소를 처리하고, /M 형식은 활성 요소만 갱신하며 대상의 비활성 요소는 유지합니다.",
+          "fr": "Les formes SVE effectuent l’opération vérifiée par élément de 64 bits. Les formes sans prédicat traitent tous les éléments. Les formes avec /M mettent à jour les éléments actifs et conservent les éléments de destination inactifs.",
+          "de": "Die SVE-Formen führen die geprüfte Operation für jedes 64-Bit-Element aus. Ohne Prädikat werden alle Elemente verarbeitet. Mit /M werden die aktiven Zielelemente aktualisiert und die inaktiven beibehalten.",
+          "es": "Las formas SVE realizan la operación comprobada por elemento de 64 bits. Las formas sin predicado procesan todos los elementos. Las formas con /M actualizan los activos y conservan los elementos inactivos del destino.",
+          "it": "Le forme SVE eseguono l’operazione verificata per elemento di 64 bit. Le forme senza predicato elaborano tutti gli elementi. Le forme con /M aggiornano gli elementi attivi e conservano quelli inattivi della destinazione.",
+          "ru": "Формы SVE выполняют проверяемую операцию по 64-битным элементам. Формы без предиката обрабатывают все элементы. Формы с /M обновляют активные элементы и сохраняют неактивные элементы назначения.",
+          "ar": "تنفذ صيغ SVE العملية المفحوصة لكل عنصر بعرض 64 بتاً. تعالج الصيغ بلا مسند كل العناصر، وتحدّث صيغ /M العناصر النشطة مع إبقاء عناصر الوجهة غير النشطة."
+        }
       ],
       "examples": [
         {
@@ -2306,17 +2323,49 @@
       "forms": [
         "bfadd Zd.H, Zn.H, Zm.H",
         "bfadd Zdn.H, Pg/M, Zdn.H, Zm.H",
+        "bfadd za.h[Wv, off, vgx2], {Zm1.H-Zm2.H}",
+        "bfadd za.h[Wv, off, vgx4], {Zm1.H-Zm4.H}",
         "bfsub Zdn.H, Pg/M, Zdn.H, Zm.H",
+        "bfsub za.h[Wv, off, vgx2], {Zm1.H-Zm2.H}",
+        "bfsub za.h[Wv, off, vgx4], {Zm1.H-Zm4.H}",
         "bfmul Zd.H, Zn.H, Zm.H",
         "bfmul Zd.H, Zn.H, Zm.H[imm]",
         "bfmax Zdn.H, Pg/M, Zdn.H, Zm.H",
+        "bfmax {Zdn1.H-Zdn2.H}, {Zdn1.H-Zdn2.H}, Zm.H",
+        "bfmax {Zdn1.H-Zdn4.H}, {Zdn1.H-Zdn4.H}, Zm.H",
+        "bfmax {Zdn1.H-Zdn2.H}, {Zdn1.H-Zdn2.H}, {Zm1.H-Zm2.H}",
+        "bfmax {Zdn1.H-Zdn4.H}, {Zdn1.H-Zdn4.H}, {Zm1.H-Zm4.H}",
         "bfmaxnm Zdn.H, Pg/M, Zdn.H, Zm.H",
+        "bfmaxnm {Zdn1.H-Zdn2.H}, {Zdn1.H-Zdn2.H}, Zm.H",
+        "bfmaxnm {Zdn1.H-Zdn4.H}, {Zdn1.H-Zdn4.H}, Zm.H",
+        "bfmaxnm {Zdn1.H-Zdn2.H}, {Zdn1.H-Zdn2.H}, {Zm1.H-Zm2.H}",
+        "bfmaxnm {Zdn1.H-Zdn4.H}, {Zdn1.H-Zdn4.H}, {Zm1.H-Zm4.H}",
         "bfmin Zdn.H, Pg/M, Zdn.H, Zm.H",
+        "bfmin {Zdn1.H-Zdn2.H}, {Zdn1.H-Zdn2.H}, Zm.H",
+        "bfmin {Zdn1.H-Zdn4.H}, {Zdn1.H-Zdn4.H}, Zm.H",
+        "bfmin {Zdn1.H-Zdn2.H}, {Zdn1.H-Zdn2.H}, {Zm1.H-Zm2.H}",
+        "bfmin {Zdn1.H-Zdn4.H}, {Zdn1.H-Zdn4.H}, {Zm1.H-Zm4.H}",
         "bfminnm Zdn.H, Pg/M, Zdn.H, Zm.H",
+        "bfminnm {Zdn1.H-Zdn2.H}, {Zdn1.H-Zdn2.H}, Zm.H",
+        "bfminnm {Zdn1.H-Zdn4.H}, {Zdn1.H-Zdn4.H}, Zm.H",
+        "bfminnm {Zdn1.H-Zdn2.H}, {Zdn1.H-Zdn2.H}, {Zm1.H-Zm2.H}",
+        "bfminnm {Zdn1.H-Zdn4.H}, {Zdn1.H-Zdn4.H}, {Zm1.H-Zm4.H}",
         "bfmla Zda.H, Pg/M, Zn.H, Zm.H",
         "bfmla Zda.H, Zn.H, Zm.H[imm]",
+        "bfmla za.h[Wv, off, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "bfmla za.h[Wv, off, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]",
+        "bfmla za.h[Wv, off, vgx2], {Zn1.H-Zn2.H}, Zm.H",
+        "bfmla za.h[Wv, off, vgx4], {Zn1.H-Zn4.H}, Zm.H",
+        "bfmla za.h[Wv, off, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
+        "bfmla za.h[Wv, off, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}",
         "bfmls Zda.H, Pg/M, Zn.H, Zm.H",
-        "bfmls Zda.H, Zn.H, Zm.H[imm]"
+        "bfmls Zda.H, Zn.H, Zm.H[imm]",
+        "bfmls za.h[Wv, off, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "bfmls za.h[Wv, off, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]",
+        "bfmls za.h[Wv, off, vgx2], {Zn1.H-Zn2.H}, Zm.H",
+        "bfmls za.h[Wv, off, vgx4], {Zn1.H-Zn4.H}, Zm.H",
+        "bfmls za.h[Wv, off, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
+        "bfmls za.h[Wv, off, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}"
       ],
       "see": ["fadd", "fmul", "fmla", "fmax", "fmaxnm", "bfdot"]
     },
@@ -2648,7 +2697,15 @@
         "bfmlal za.s[Wv, off:off+1], Zn.H, Zm.H[imm]",
         "bfmlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H",
         "bfmlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}",
-        "bfmlsl za.s[Wv, off:off+1], Zn.H, Zm.H"
+        "bfmlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "bfmlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]",
+        "bfmlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H",
+        "bfmlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
+        "bfmlsl za.s[Wv, off:off+1], Zn.H, Zm.H",
+        "bfmlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "bfmlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]",
+        "bfmlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H",
+        "bfmlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}"
       ],
       "see": ["bfmlalb", "bfmlslb", "fmlall", "bfdot"]
     },
@@ -4697,7 +4754,7 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا كان العنصران المتناظران في Vn وVm متساويين (وفي الصيغة #0 إذا كان عنصر Vn صفرًا)، وعلى 0 خلاف ذلك. والنتيجة قناع يمكن استخدامه مع and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] == Vm[i] ? −1 : 0",
-      "forms": ["cmeq Vd.T, Vn.T, Vm.T", "cmeq Vd.T, Vn.T, #0"],
+      "forms": ["cmeq Vd.T, Vn.T, Vm.T", "cmeq Vd.T, Vn.T, #0", "cmeq Dd, Dn, Dm", "cmeq Dd, Dn, #0"],
       "tips": [
         {
           "en": "The suffix after a register (8b, 16b, 4h, 8h, 2s, 4s, 2d) gives the lane count and width: b = 8 bits, h = 16, s = 32, d = 64. The 64-bit forms (8b, 4h, 2s) clear the upper half of the destination.",
@@ -4752,7 +4809,7 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا كان عنصر Vn أكبر من عنصر Vm أو يساويه بمقارنة ذات إشارة (وفي الصيغة #0 أكبر من الصفر أو يساويه)، وعلى 0 خلاف ذلك. والنتيجة قناع يمكن استخدامه مع and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] ≥ Vm[i] ? −1 : 0 (signed)",
-      "forms": ["cmge Vd.T, Vn.T, Vm.T", "cmge Vd.T, Vn.T, #0"],
+      "forms": ["cmge Vd.T, Vn.T, Vm.T", "cmge Vd.T, Vn.T, #0", "cmge Dd, Dn, Dm", "cmge Dd, Dn, #0"],
       "examples": [
         {
           "asm": "cmge v0.4s, v1.4s, v2.4s",
@@ -4792,7 +4849,7 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا كان عنصر Vn أكبر من عنصر Vm بمقارنة ذات إشارة (وفي الصيغة #0 أكبر من الصفر)، وعلى 0 خلاف ذلك. والنتيجة قناع يمكن استخدامه مع and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] > Vm[i] ? −1 : 0 (signed)",
-      "forms": ["cmgt Vd.T, Vn.T, Vm.T", "cmgt Vd.T, Vn.T, #0"],
+      "forms": ["cmgt Vd.T, Vn.T, Vm.T", "cmgt Vd.T, Vn.T, #0", "cmgt Dd, Dn, Dm", "cmgt Dd, Dn, #0"],
       "examples": [
         {
           "asm": "cmgt v0.4s, v1.4s, v2.4s",
@@ -4832,7 +4889,7 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا كان عنصر Vn أكبر من عنصر Vm بمقارنة عديمة الإشارة، وعلى 0 خلاف ذلك. والنتيجة قناع يمكن استخدامه مع and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] > Vm[i] ? −1 : 0 (unsigned)",
-      "forms": ["cmhi Vd.T, Vn.T, Vm.T"],
+      "forms": ["cmhi Vd.T, Vn.T, Vm.T", "cmhi Dd, Dn, Dm"],
       "examples": [
         {
           "asm": "cmhi v0.4s, v1.4s, v2.4s",
@@ -4872,7 +4929,7 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا كان عنصر Vn أكبر من عنصر Vm أو يساويه بمقارنة عديمة الإشارة، وعلى 0 خلاف ذلك. والنتيجة قناع يمكن استخدامه مع and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] ≥ Vm[i] ? −1 : 0 (unsigned)",
-      "forms": ["cmhs Vd.T, Vn.T, Vm.T"],
+      "forms": ["cmhs Vd.T, Vn.T, Vm.T", "cmhs Dd, Dn, Dm"],
       "examples": [
         {
           "asm": "cmhs v0.4s, v1.4s, v2.4s",
@@ -4936,7 +4993,7 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا كان عنصر Vn أصغر من الصفر أو يساويه، وعلى 0 خلاف ذلك. والنتيجة قناع يمكن استخدامه مع and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] ≤ 0 ? −1 : 0",
-      "forms": ["cmle Vd.T, Vn.T, #0"],
+      "forms": ["cmle Vd.T, Vn.T, #0", "cmle Dd, Dn, #0"],
       "examples": [
         {
           "asm": "cmle v0.4s, v1.4s, #0",
@@ -4976,7 +5033,7 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا كان عنصر Vn أصغر من الصفر أي أن بت الإشارة فيه مضبوط، وعلى 0 خلاف ذلك. والنتيجة قناع يمكن استخدامه مع and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] < 0 ? −1 : 0",
-      "forms": ["cmlt Vd.T, Vn.T, #0"],
+      "forms": ["cmlt Vd.T, Vn.T, #0", "cmlt Dd, Dn, #0"],
       "examples": [
         {
           "asm": "cmlt v0.4s, v1.4s, #0",
@@ -5281,7 +5338,7 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا كان AND على مستوى البتات للعنصرين المتناظرين في Vn وVm لا يساوي الصفر، وعلى 0 خلاف ذلك. والنتيجة قناع يمكن استخدامه مع and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← (Vn[i] & Vm[i]) != 0 ? −1 : 0",
-      "forms": ["cmtst Vd.T, Vn.T, Vm.T"],
+      "forms": ["cmtst Vd.T, Vn.T, Vm.T", "cmtst Dd, Dn, Dm"],
       "examples": [
         {
           "asm": "cmtst v0.4s, v1.4s, v2.4s",
@@ -5367,7 +5424,13 @@
         "ar": "لكل بايت، يعدّ البتات المضبوطة على 1 ويكتب العدد في Vd (عدّ البتات). وجمع البايتات بـ addv يعطي popcount للسجل كاملًا. لا تتغير أي أعلام."
       },
       "operation": "Vd.B[i] ← popcount(Vn.B[i])",
-      "forms": ["cnt Vd.8b|16b, Vn.8b|16b", "cnt Zd.T, Pg/M, Zn.T", "cnt Zd.T, Pg/Z, Zn.T"],
+      "forms": [
+        "cnt Vd.8b|16b, Vn.8b|16b",
+        "cnt Zd.T, Pg/M, Zn.T",
+        "cnt Zd.T, Pg/Z, Zn.T",
+        "cnt Xd, Xn",
+        "cnt Wd, Wn"
+      ],
       "tips": [
         {
           "en": "SVE form: the same operation on each active element of a scalable vector, applied to every element on its own, whatever the element size in the suffix. The governing predicate chooses the elements, and with /M (merging) the others keep their old value in the destination.",
@@ -5394,6 +5457,19 @@
           "it": "Forma SVE2.2 e SME2.2: con /Z (azzeramento) al posto di /M (fusione), gli elementi inattivi della destinazione vengono posti a 0 invece di mantenere il vecchio valore, per cui il risultato non dipende più da ciò che il registro di destinazione conteneva prima.",
           "ru": "Форма SVE2.2 и SME2.2: при /Z (обнулении) вместо /M (слияния) неактивные элементы приёмника устанавливаются в 0, а не сохраняют прежнее значение, поэтому результат больше не зависит от того, что содержал регистр-приёмник раньше.",
           "ar": "صيغة SVE2.2 وSME2.2: عند استخدام /Z (التصفير) بدلًا من /M (الدمج) تُضبط العناصر غير النشطة في الوجهة على 0 بدل أن تحتفظ بقيمتها القديمة، فلا تعود النتيجة تعتمد على ما كان يحتويه سجل الوجهة من قبل."
+        },
+        {
+          "en": "The scalar form (FEAT_CSSC) counts all set bits in a W or X register and writes one integer result.",
+          "zh-CN": "标量形式（FEAT_CSSC）统计 W 或 X 寄存器中所有置位的位，写入一个整数计数。",
+          "zh-TW": "純量形式（FEAT_CSSC）計算 W 或 X 暫存器中所有設為 1 的位元，寫入一個整數計數。",
+          "ja": "スカラー形式（FEAT_CSSC）は W または X レジスタ全体のセットビットを数え、整数の個数として書き込みます。",
+          "ko": "스칼라 형식(FEAT_CSSC)은 W 또는 X 레지스터에서 설정된 비트를 모두 세어 정수 하나로 기록합니다.",
+          "fr": "La forme scalaire (FEAT_CSSC) compte tous les bits à un d’un registre W ou X et écrit un unique résultat entier.",
+          "de": "Die skalare Form (FEAT_CSSC) zählt alle gesetzten Bits in einem W- oder X-Register und schreibt ein ganzzahliges Ergebnis.",
+          "es": "La forma escalar (FEAT_CSSC) cuenta todos los bits activos de un registro W o X y escribe un único resultado entero.",
+          "it": "La forma scalare (FEAT_CSSC) conta tutti i bit impostati in un registro W o X e scrive un unico risultato intero.",
+          "ru": "Скалярная форма (FEAT_CSSC) считает все установленные биты регистра W или X и записывает одно целое значение.",
+          "ar": "تحصي الصيغة القياسية (FEAT_CSSC) جميع البتات المضبوطة في سجل W أو X وتكتب نتيجة صحيحة واحدة."
         }
       ],
       "examples": [
@@ -5538,6 +5614,9 @@
     },
     "cpp": {
       "alias": "cfp"
+    },
+    "cpy": {
+      "alias": "mov"
     },
     "cpye": {
       "alias": "cpyp"
@@ -6539,7 +6618,22 @@
         "ar": "حاجز مزامنة البيانات: أقوى من dmb، ينتظر اكتمال كل عمليات الوصول السابقة للذاكرة (وصيانة ذواكر التخزين المؤقت أو TLB) قبل تنفيذ أي تعليمة لاحقة. لا تتغير أي أعلام."
       },
       "operation": "wait for earlier memory accesses to complete",
-      "forms": ["dsb <option>"],
+      "forms": ["dsb <option>", "dsb oshnxs|nshnxs|ishnxs|synxs"],
+      "tips": [
+        {
+          "en": "With FEAT_XS, the nXS variants order the same accesses as their ordinary barrier forms. Their completion requirement covers the prior accesses whose XS attribute is 0.",
+          "zh-CN": "在 FEAT_XS 中，nXS 变体和普通屏障形式约束相同的访存顺序。完成条件只覆盖先前 XS 属性为 0 的访存。",
+          "zh-TW": "在 FEAT_XS 中，nXS 變體與一般屏障形式對相同的存取進行排序。完成條件涵蓋先前 XS 屬性為 0 的存取。",
+          "ja": "FEAT_XS の nXS 形式は通常のバリア形式と同じメモリアクセスを順序付けます。完了を待つ対象は XS 属性が 0 の先行アクセスです。",
+          "ko": "FEAT_XS의 nXS 변형은 일반 배리어 형식과 같은 메모리 접근의 순서를 지정합니다. 완료 조건은 XS 속성이 0인 이전 접근에 적용됩니다.",
+          "fr": "Avec FEAT_XS, les variantes nXS ordonnent les mêmes accès que les barrières ordinaires. L’exigence d’achèvement porte sur les accès précédents dont l’attribut XS vaut 0.",
+          "de": "Mit FEAT_XS ordnen die nXS-Varianten dieselben Zugriffe wie die gewöhnlichen Barrieren. Die Abschlussbedingung erfasst die früheren Zugriffe mit dem XS-Attribut 0.",
+          "es": "Con FEAT_XS, las variantes nXS ordenan los mismos accesos que las barreras normales. El requisito de finalización se aplica a los accesos anteriores cuyo atributo XS vale 0.",
+          "it": "Con FEAT_XS, le varianti nXS ordinano gli stessi accessi delle normali barriere. Il requisito di completamento riguarda gli accessi precedenti con attributo XS pari a 0.",
+          "ru": "При FEAT_XS варианты nXS упорядочивают те же обращения, что и обычные барьеры. Условие завершения относится к предыдущим обращениям с атрибутом XS, равным 0.",
+          "ar": "مع FEAT_XS ترتب صيغ nXS عمليات الوصول نفسها التي ترتبها صيغ الحاجز العادية. ويشمل شرط الاكتمال عمليات الوصول السابقة ذات السمة XS المساوية لـ 0."
+        }
+      ],
       "examples": [
         {
           "asm": "dsb sy",
@@ -7318,7 +7412,10 @@
         "facge Hd|Sd|Dd, Hn|Sn|Dn, Hm|Sm|Dm",
         "facgt Vd.T, Vn.T, Vm.T",
         "facge Pd.T, Pg/Z, Zn.T, Zm.T",
-        "facgt Pd.T, Pg/Z, Zn.T, Zm.T"
+        "facgt Pd.T, Pg/Z, Zn.T, Zm.T",
+        "facgt Hd|Sd|Dd, Hn|Sn|Dn, Hm|Sm|Dm",
+        "facle Pd.T, Pg/Z, Zm.T, Zn.T",
+        "faclt Pd.T, Pg/Z, Zm.T, Zn.T"
       ],
       "tips": [
         {
@@ -7333,6 +7430,19 @@
           "it": "Forma SVE: il risultato è un registro di predicato con un bit per elemento, impostato dove il confronto vale per un elemento che il predicato di controllo segna come attivo e azzerato altrove. Non modifica i flag di condizione.",
           "ru": "Форма SVE: результат — регистр предиката с одним битом на элемент: бит установлен там, где сравнение выполняется для элемента, отмеченного управляющим предикатом как активный, а во всех остальных местах сброшен. Флаги условий не изменяются.",
           "ar": "صيغة SVE: النتيجة سجل مسند فيه بت واحد لكل عنصر، يُضبط حيث تتحقق المقارنة لعنصر يعلّمه المسند المتحكم نشطًا، ويُمسح في كل ما عدا ذلك. ولا تتغير أعلام الشروط."
+        },
+        {
+          "en": "The SVE spellings facle and faclt reverse the source operands of facge and facgt. With their written operand order they test less than or equal and less than, respectively.",
+          "zh-CN": "SVE 拼写 facle 和 faclt 分别交换了 facge 和 facgt 的源操作数。按书写顺序比较时，它们分别测试小于等于和小于。",
+          "zh-TW": "SVE 拼法 facle 和 faclt 分別交換 facge 和 facgt 的來源運算元。按書寫順序比較時，兩者分別測試小於等於和小於。",
+          "ja": "SVE の facle と faclt は facge と facgt のソースの順序を入れ替えた表記です。記述されたオペランド順では、それぞれ以下と未満を判定します。",
+          "ko": "SVE의 facle과 faclt는 facge와 facgt의 소스 피연산자 순서를 바꾼 표기입니다. 코드에 쓰인 순서로 보면 각각 작거나 같음과 작음을 검사합니다.",
+          "fr": "Les graphies SVE facle et faclt inversent les opérandes sources de facge et facgt. Dans l’ordre écrit, elles testent respectivement inférieur ou égal, et strictement inférieur.",
+          "de": "Die SVE-Schreibweisen facle und faclt vertauschen die Quelloperanden von facge bzw. facgt. In der geschriebenen Operandenreihenfolge prüfen sie auf kleiner oder gleich bzw. kleiner.",
+          "es": "Las grafías SVE facle y faclt invierten los operandos fuente de facge y facgt. En el orden escrito prueban menor o igual y estrictamente menor, respectivamente.",
+          "it": "Le grafie SVE facle e faclt invertono gli operandi sorgente di facge e facgt. Nell’ordine scritto verificano rispettivamente minore o uguale e strettamente minore.",
+          "ru": "В написаниях SVE facle и faclt исходные операнды facge и facgt меняются местами. В записанном порядке сравнения это соответственно «меньше или равно» и «меньше».",
+          "ar": "تعكس صيغتا SVE، facle وfaclt، ترتيب معاملي المصدر في facge وfacgt على الترتيب. وبحسب الترتيب المكتوب تختبران الأصغر أو المساوي، والأصغر حصراً."
         }
       ],
       "examples": [
@@ -7359,6 +7469,12 @@
       "see": ["fcmge", "fcmgt", "bsl"]
     },
     "facgt": {
+      "alias": "facge"
+    },
+    "facle": {
+      "alias": "facge"
+    },
+    "faclt": {
       "alias": "facge"
     },
     "fadd": {
@@ -7766,7 +7882,11 @@
         "fcmeq Vd.T, Vn.T, Vm.T",
         "fcmeq Vd.T, Vn.T, #0.0",
         "fcmeq Pd.T, Pg/Z, Zn.T, Zm.T",
-        "fcmeq Pd.T, Pg/Z, Zn.T, #0.0"
+        "fcmeq Pd.T, Pg/Z, Zn.T, #0.0",
+        "fcmeq Hd, Hn, Hm",
+        "fcmeq Sd|Dd, Sn|Dn, Sm|Dm",
+        "fcmeq Hd, Hn, #0.0",
+        "fcmeq Sd|Dd, Sn|Dn, #0.0"
       ],
       "tips": [
         {
@@ -7826,7 +7946,11 @@
         "fcmge Vd.T, Vn.T, Vm.T",
         "fcmge Vd.T, Vn.T, #0.0",
         "fcmge Pd.T, Pg/Z, Zn.T, Zm.T",
-        "fcmge Pd.T, Pg/Z, Zn.T, #0.0"
+        "fcmge Pd.T, Pg/Z, Zn.T, #0.0",
+        "fcmge Hd, Hn, Hm",
+        "fcmge Sd|Dd, Sn|Dn, Sm|Dm",
+        "fcmge Hd, Hn, #0.0",
+        "fcmge Sd|Dd, Sn|Dn, #0.0"
       ],
       "tips": [
         {
@@ -7886,7 +8010,11 @@
         "fcmgt Vd.T, Vn.T, Vm.T",
         "fcmgt Vd.T, Vn.T, #0.0",
         "fcmgt Pd.T, Pg/Z, Zn.T, Zm.T",
-        "fcmgt Pd.T, Pg/Z, Zn.T, #0.0"
+        "fcmgt Pd.T, Pg/Z, Zn.T, #0.0",
+        "fcmgt Hd, Hn, Hm",
+        "fcmgt Sd|Dd, Sn|Dn, Sm|Dm",
+        "fcmgt Hd, Hn, #0.0",
+        "fcmgt Sd|Dd, Sn|Dn, #0.0"
       ],
       "tips": [
         {
@@ -8045,7 +8173,13 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا أصغر من الصفر أو يساويه (صيغة #0.0 فقط) العنصر العائم في Vn، وعلى 0 خلاف ذلك (المقارنة مع NaN خاطئة). والنتيجة قناع لـ and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Fn[i] OP Fm[i] ? −1 : 0",
-      "forms": ["fcmle Vd.T, Vn.T, #0.0", "fcmle Pd.T, Pg/Z, Zn.T, Zm.T", "fcmle Pd.T, Pg/Z, Zn.T, #0.0"],
+      "forms": [
+        "fcmle Vd.T, Vn.T, #0.0",
+        "fcmle Pd.T, Pg/Z, Zn.T, Zm.T",
+        "fcmle Pd.T, Pg/Z, Zn.T, #0.0",
+        "fcmle Hd, Hn, #0.0",
+        "fcmle Sd|Dd, Sn|Dn, #0.0"
+      ],
       "tips": [
         {
           "en": "SVE form: the result is a predicate register with one bit per element, set where the comparison holds for an element that the governing predicate marks active and clear everywhere else. It does not change the condition flags.",
@@ -8100,7 +8234,13 @@
         "ar": "لكل مسار، يضبط كل بتات عنصر Vd على 1 إذا أصغر من الصفر (صيغة #0.0 فقط) العنصر العائم في Vn، وعلى 0 خلاف ذلك (المقارنة مع NaN خاطئة). والنتيجة قناع لـ and وbsl وbit. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Fn[i] OP Fm[i] ? −1 : 0",
-      "forms": ["fcmlt Vd.T, Vn.T, #0.0", "fcmlt Pd.T, Pg/Z, Zn.T, Zm.T", "fcmlt Pd.T, Pg/Z, Zn.T, #0.0"],
+      "forms": [
+        "fcmlt Vd.T, Vn.T, #0.0",
+        "fcmlt Pd.T, Pg/Z, Zn.T, Zm.T",
+        "fcmlt Pd.T, Pg/Z, Zn.T, #0.0",
+        "fcmlt Hd, Hn, #0.0",
+        "fcmlt Sd|Dd, Sn|Dn, #0.0"
+      ],
       "tips": [
         {
           "en": "SVE form: the result is a predicate register with one bit per element, set where the comparison holds for an element that the governing predicate marks active and clear everywhere else. It does not change the condition flags.",
@@ -8207,6 +8347,9 @@
     "fcmuo": {
       "alias": "fcmne"
     },
+    "fcpy": {
+      "alias": "fmov"
+    },
     "fcsel": {
       "group": "float",
       "summary": {
@@ -8276,7 +8419,8 @@
         "fcvt Zd.H, {Zn1.S-Zn2.S}",
         "fcvt Zd.B, {Zn1.H-Zn2.H}",
         "fcvt Zd.B, {Zn1.S-Zn4.S}",
-        "fcvt Zd.T, Pg/Z, Zn.Tb"
+        "fcvt Zd.T, Pg/Z, Zn.Tb",
+        "fcvt {Zd1.S-Zd2.S}, Zn.H"
       ],
       "tips": [
         {
@@ -8317,6 +8461,19 @@
           "it": "Forma SVE2.2 e SME2.2: con /Z (azzeramento) al posto di /M (fusione), gli elementi inattivi della destinazione vengono posti a 0 invece di mantenere il vecchio valore, per cui il risultato non dipende più da ciò che il registro di destinazione conteneva prima.",
           "ru": "Форма SVE2.2 и SME2.2: при /Z (обнулении) вместо /M (слияния) неактивные элементы приёмника устанавливаются в 0, а не сохраняют прежнее значение, поэтому результат больше не зависит от того, что содержал регистр-приёмник раньше.",
           "ar": "صيغة SVE2.2 وSME2.2: عند استخدام /Z (التصفير) بدلًا من /M (الدمج) تُضبط العناصر غير النشطة في الوجهة على 0 بدل أن تحتفظ بقيمتها القديمة، فلا تعود النتيجة تعتمد على ما كان يحتويه سجل الوجهة من قبل."
+        },
+        {
+          "en": "The FEAT_SME_F16F16 form of fcvt widens FP16 to FP32. The converted lower half of the source goes in the first destination vector and the converted upper half goes in the second.",
+          "zh-CN": "FEAT_SME_F16F16 的 fcvt 形式将 FP16 扩展为 FP32。源向量低半部分的转换结果写入第一个目标向量，高半部分的结果写入第二个。",
+          "zh-TW": "FEAT_SME_F16F16 的 fcvt 形式將 FP16 擴展成 FP32。來源向量低半部的轉換結果寫入第一個目標向量，高半部的結果寫入第二個。",
+          "ja": "FEAT_SME_F16F16 の fcvt 形式は FP16 を FP32 に拡張します。変換後の下半分は第 1 宛先ベクトルに、上半分は第 2 宛先ベクトルに入ります。",
+          "ko": "FEAT_SME_F16F16의 fcvt 형식은 FP16을 FP32로 확장합니다. 소스의 하위 절반을 변환한 결과는 첫 번째 대상 벡터에, 상위 절반의 결과는 두 번째에 들어갑니다.",
+          "fr": "La forme fcvt de FEAT_SME_F16F16 élargit FP16 en FP32. La moitié basse convertie va dans le premier vecteur de destination et la moitié haute dans le second.",
+          "de": "Die fcvt-Form von FEAT_SME_F16F16 erweitert FP16 zu FP32. Die umgewandelte untere Hälfte der Quelle gelangt in den ersten Zielvektor, die umgewandelte obere in den zweiten.",
+          "es": "La forma fcvt de FEAT_SME_F16F16 amplía FP16 a FP32. La mitad inferior convertida va al primer vector de destino y la superior al segundo.",
+          "it": "La forma fcvt di FEAT_SME_F16F16 estende FP16 a FP32. La metà bassa convertita va nel primo vettore di destinazione e la metà alta nel secondo.",
+          "ru": "Форма fcvt с FEAT_SME_F16F16 расширяет FP16 до FP32. Преобразованная младшая половина источника идёт в первый вектор назначения, старшая — во второй.",
+          "ar": "توسّع صيغة fcvt في FEAT_SME_F16F16 قيم FP16 إلى FP32. يوضع النصف الأدنى بعد التحويل في متجه الوجهة الأول، ويوضع النصف الأعلى في المتجه الثاني."
         }
       ],
       "examples": [
@@ -8619,7 +8776,11 @@
         "fcvtn Vd.Tb, Vn.Ta",
         "fcvtn Zd.H, {Zn1.S-Zn2.S}",
         "fcvtn Zd.B, {Zn1.H-Zn2.H}",
-        "fcvtn Zd.B, {Zn1.S-Zn4.S}"
+        "fcvtn Zd.B, {Zn1.S-Zn4.S}",
+        "fcvtn Vd.8B, Vn.4H, Vm.4H",
+        "fcvtn Vd.16B, Vn.8H, Vm.8H",
+        "fcvtn Vd.8B, Vn.4S, Vm.4S",
+        "fcvtn2 Vd.16B, Vn.4S, Vm.4S"
       ],
       "tips": [
         {
@@ -8634,6 +8795,19 @@
           "it": "Le forme SME2 e FP8 convertono tra un vettore e un gruppo di due (le forme FP8 con restringimento accettano anche un gruppo di quattro): fcvt e bfcvt restringono un gruppo di vettori in uno, con i risultati della prima sorgente nella parte bassa della destinazione, seguiti da quelli della sorgente successiva, mentre fcvtn e bfcvtn intercalano i risultati delle sorgenti; fcvtl, f1cvtl, f2cvtl, bf1cvtl e bf2cvtl allargano un vettore in una coppia, con gli elementi di numero pari che vanno al primo vettore e quelli di numero dispari al secondo.",
           "ru": "Формы SME2 и FP8 преобразуют между одним вектором и группой из двух (сужающие формы FP8 принимают и группу из четырёх): fcvt и bfcvt сужают группу векторов в один, помещая результаты первого источника в самую младшую часть приёмника, а следом результаты следующего источника, тогда как fcvtn и bfcvtn чередуют результаты источников; fcvtl, f1cvtl, f2cvtl, bf1cvtl и bf2cvtl расширяют один вектор в пару, и элементы с чётными номерами попадают в первый вектор, а с нечётными — во второй.",
           "ar": "تحوّل صيغتا SME2 وFP8 بين متجه واحد ومجموعة من اثنين (وتقبل صيغ FP8 التضييقية مجموعة من أربعة أيضًا): تضيّق fcvt وbfcvt مجموعة من المتجهات إلى متجه واحد، فتوضع نتائج المصدر الأول في أدنى جزء من الوجهة وتليها نتائج المصدر التالي، بينما تدمج fcvtn وbfcvtn نتائج المصادر بالتناوب؛ وتوسّع fcvtl وf1cvtl وf2cvtl وbf1cvtl وbf2cvtl متجهًا واحدًا إلى زوج، فتذهب العناصر ذات الأرقام الزوجية إلى المتجه الأول والفردية إلى الثاني."
+        },
+        {
+          "en": "The Advanced SIMD FP8 forms convert elements from two FP16 or FP32 source vectors. The results from the first source precede those from the second. With FP16 inputs the result fills 64 or 128 bits and any remaining upper bits are cleared. With FP32 inputs, fcvtn writes the low half and clears the high half, and fcvtn2 writes the high half and preserves the low half. FPMR controls scaling and the FP8 format.",
+          "zh-CN": "Advanced SIMD 的 FP8 形式转换两个 FP16 或 FP32 源向量的元素。第一个源的结果排在第二个之前。FP16 输入产生 64 或 128 位结果，剩余高位清零。对于 FP32 输入，fcvtn 写入低半并清零高半，fcvtn2 写入高半并保留低半。FPMR 控制缩放和 FP8 格式。",
+          "zh-TW": "Advanced SIMD 的 FP8 形式轉換兩個 FP16 或 FP32 來源向量的元素。第一個來源的結果排在第二個之前。FP16 輸入產生 64 或 128 位元結果，剩餘高位元清為零。對於 FP32 輸入，fcvtn 寫入低半部並清除高半部，fcvtn2 寫入高半部並保留低半部。FPMR 控制縮放與 FP8 格式。",
+          "ja": "Advanced SIMD の FP8 形式は 2 つの FP16 または FP32 ソースベクトルを変換し、第 1 ソースの結果を第 2 ソースの結果の前に並べます。FP16 入力では結果が 64 または 128 ビットを占め、残りの上位ビットをクリアします。FP32 入力では fcvtn が下半分に書き込んで上半分をクリアし、fcvtn2 が上半分に書き込んで下半分を保持します。FPMR がスケーリングと FP8 形式を制御します。",
+          "ko": "Advanced SIMD의 FP8 형식은 두 FP16 또는 FP32 소스 벡터의 요소를 변환합니다. 첫 소스의 결과가 둘째 소스의 결과보다 앞에 옵니다. FP16 입력의 결과는 64 또는 128비트를 채우고 나머지 상위 비트는 지워집니다. FP32 입력에서 fcvtn은 하위 절반에 쓰고 상위 절반을 지우며, fcvtn2는 상위 절반에 쓰고 하위 절반을 유지합니다. FPMR은 스케일과 FP8 형식을 제어합니다.",
+          "fr": "Les formes FP8 d’Advanced SIMD convertissent les éléments de deux vecteurs sources FP16 ou FP32. Les résultats de la première source précèdent ceux de la seconde. Avec des entrées FP16, le résultat occupe 64 ou 128 bits et les bits hauts restants sont mis à zéro. Avec des entrées FP32, fcvtn remplit la moitié basse et efface la moitié haute, tandis que fcvtn2 remplit la moitié haute et conserve la partie basse. FPMR contrôle la mise à l’échelle et le format FP8.",
+          "de": "Die FP8-Formen von Advanced SIMD wandeln Elemente aus zwei FP16- oder FP32-Quellvektoren um. Die Ergebnisse der ersten Quelle stehen vor denen der zweiten. Bei FP16-Eingaben füllt das Ergebnis 64 oder 128 Bit und übrige obere Bits werden gelöscht. Bei FP32-Eingaben schreibt fcvtn die untere Hälfte und löscht die obere. fcvtn2 schreibt die obere Hälfte und erhält die untere. FPMR steuert Skalierung und FP8-Format.",
+          "es": "Las formas FP8 de Advanced SIMD convierten los elementos de dos vectores fuente FP16 o FP32. Los resultados de la primera fuente preceden a los de la segunda. Con entradas FP16 el resultado ocupa 64 o 128 bits y se ponen a cero los bits superiores restantes. Con entradas FP32, fcvtn escribe la mitad inferior y borra la superior, y fcvtn2 escribe la mitad superior y conserva la inferior. FPMR controla el escalado y el formato FP8.",
+          "it": "Le forme FP8 di Advanced SIMD convertono gli elementi di due vettori sorgente FP16 o FP32. I risultati della prima sorgente precedono quelli della seconda. Con ingressi FP16 il risultato occupa 64 o 128 bit e gli eventuali bit alti rimanenti sono azzerati. Con ingressi FP32, fcvtn scrive la metà bassa e azzera quella alta, mentre fcvtn2 scrive la metà alta e conserva quella bassa. FPMR controlla la scala e il formato FP8.",
+          "ru": "Формы FP8 в Advanced SIMD преобразуют элементы двух исходных векторов FP16 или FP32. Результаты первого источника идут перед результатами второго. Для входов FP16 результат занимает 64 или 128 бит, а оставшиеся старшие биты обнуляются. Для входов FP32 fcvtn записывает младшую половину и обнуляет старшую, а fcvtn2 записывает старшую и сохраняет младшую. FPMR управляет масштабированием и форматом FP8.",
+          "ar": "تحوّل صيغ FP8 في Advanced SIMD عناصر متجهي مصدر من نوع FP16 أو FP32. تسبق نتائج المصدر الأول نتائج المصدر الثاني. مع دخل FP16 تشغل النتيجة 64 أو 128 بتاً وتصفّر البتات العليا المتبقية. ومع دخل FP32 تكتب fcvtn النصف الأدنى وتصفّر النصف الأعلى، وتكتب fcvtn2 النصف الأعلى وتبقي النصف الأدنى. يتحكم FPMR في التحجيم وصيغة FP8."
         }
       ],
       "examples": [
@@ -8745,6 +8919,7 @@
         "fcvtxnt Zd.S, Pg/M, Zn.D",
         "fcvtnt Zd.H, Pg/Z, Zn.S",
         "fcvtnt Zd.S, Pg/Z, Zn.D",
+        "fcvtnt Zd.B, {Zn1.S-Zn2.S}",
         "bfcvtnt Zd.H, Pg/Z, Zn.S",
         "fcvtx Zd.S, Pg/Z, Zn.D",
         "fcvtxnt Zd.S, Pg/Z, Zn.D"
@@ -9270,6 +9445,9 @@
         }
       ],
       "see": ["bfdot", "fmlalb", "fmlallbb"]
+    },
+    "fdup": {
+      "alias": "fmov"
     },
     "fexpa": {
       "group": "simd",
@@ -10065,12 +10243,18 @@
         "fmlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "fmlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H",
         "fmlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}",
+        "fmlal za.h[Wv, off:off+1, vgx2], {Zn1.B-Zn2.B}, Zm.B[imm]",
+        "fmlal za.h[Wv, off:off+1, vgx4], {Zn1.B-Zn4.B}, Zm.B[imm]",
+        "fmlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "fmlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]",
         "fmlsl za.s[Wv, off:off+1], Zn.H, Zm.H",
         "fmlsl za.s[Wv, off:off+1], Zn.H, Zm.H[imm]",
         "fmlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H",
         "fmlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "fmlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H",
-        "fmlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}"
+        "fmlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}",
+        "fmlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "fmlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]"
       ],
       "tips": [
         {
@@ -10098,6 +10282,19 @@
           "it": "Nelle forme SME2 per elemento, l'elemento (o il gruppo di elementi) viene scelto separatamente all'interno di ogni segmento da 128 bit della seconda sorgente: l'indice seleziona la stessa posizione in ogni segmento.",
           "ru": "В формах SME2 с индексом элемента элемент (или группа элементов) выбирается отдельно внутри каждого 128-битного сегмента второго источника: индекс указывает одну и ту же позицию в каждом сегменте.",
           "ar": "في صيغ SME2 ذات فهرس العنصر يُختار العنصر (أو مجموعة العناصر) بشكل منفصل داخل كل مقطع بعرض 128 بت من المصدر الثاني: يحدد الفهرس الموضع نفسه في كل مقطع."
+        },
+        {
+          "en": "With FEAT_SME_F8F16, fmlal can multiply FP8 inputs and add the widened products to half-precision ZA elements. FPMR selects the input formats.",
+          "zh-CN": "在 FEAT_SME_F8F16 中，fmlal 可以将 FP8 输入相乘，并将扩展后的乘积加到半精度 ZA 元素中。FPMR 选择输入格式。",
+          "zh-TW": "在 FEAT_SME_F8F16 中，fmlal 可以將 FP8 輸入相乘，並把擴展後的乘積加到半精度 ZA 元素中。FPMR 選擇輸入格式。",
+          "ja": "FEAT_SME_F8F16 では fmlal が FP8 入力を乗算し、拡張された積を半精度の ZA 要素に加えます。FPMR により入力形式が選択されます。",
+          "ko": "FEAT_SME_F8F16에서 fmlal은 FP8 입력을 곱하고 확장된 곱을 반정밀도 ZA 요소에 더할 수 있습니다. FPMR이 입력 형식을 선택합니다.",
+          "fr": "Avec FEAT_SME_F8F16, fmlal peut multiplier des entrées FP8 et ajouter les produits élargis aux éléments ZA en demi-précision. FPMR sélectionne les formats d’entrée.",
+          "de": "Mit FEAT_SME_F8F16 kann fmlal FP8-Eingaben multiplizieren und die erweiterten Produkte zu ZA-Elementen in halber Genauigkeit addieren. FPMR wählt die Eingabeformate.",
+          "es": "Con FEAT_SME_F8F16, fmlal puede multiplicar entradas FP8 y sumar los productos ampliados a elementos ZA de media precisión. FPMR selecciona los formatos de entrada.",
+          "it": "Con FEAT_SME_F8F16, fmlal può moltiplicare ingressi FP8 e aggiungere i prodotti estesi a elementi ZA in mezza precisione. FPMR seleziona i formati di ingresso.",
+          "ru": "С FEAT_SME_F8F16 инструкция fmlal может умножать входы FP8 и прибавлять расширенные произведения к элементам ZA половинной точности. FPMR выбирает форматы входов.",
+          "ar": "مع FEAT_SME_F8F16 تستطيع fmlal ضرب مدخلات FP8 وإضافة النواتج الموسّعة إلى عناصر ZA نصفية الدقة. يختار FPMR صيغ الإدخال."
         }
       ],
       "examples": [
@@ -10209,7 +10406,11 @@
         "fmlall za.s[Wv, off:off+3], Zn.B, Zm.B",
         "fmlall za.s[Wv, off:off+3], Zn.B, Zm.B[imm]",
         "fmlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, Zm.B",
-        "fmlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, {Zm1.B-Zm4.B}"
+        "fmlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, {Zm1.B-Zm4.B}",
+        "fmlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, Zm.B[imm]",
+        "fmlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B[imm]",
+        "fmlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B",
+        "fmlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, {Zm1.B-Zm2.B}"
       ],
       "see": ["fmlallbb", "fdot", "fmlalb"]
     },
@@ -10299,7 +10500,9 @@
         "fmls za.T[Wv, off, vgx2], {Zn1.T-Zn2.T}, {Zm1.T-Zm2.T}",
         "fmls za.T[Wv, off, vgx4], {Zn1.T-Zn4.T}, {Zm1.T-Zm4.T}",
         "fmls za.T[Wv, off, vgx2], {Zn1.T-Zn2.T}, Zm.T[imm]",
-        "fmls za.T[Wv, off, vgx4], {Zn1.T-Zn4.T}, Zm.T[imm]"
+        "fmls za.T[Wv, off, vgx4], {Zn1.T-Zn4.T}, Zm.T[imm]",
+        "fmls Hd, Hn, Vm.H[index]",
+        "fmls Sd|Dd, Sn|Dn, Vm.Ts[index]"
       ],
       "tips": [
         {
@@ -10470,11 +10673,16 @@
         "fmov Fd, Fn",
         "fmov Wd|Xd, Sn|Dn",
         "fmov Sd|Dd, Wn|Xn",
-        "fmov Fd, #imm",
         "fmov Vd.T, #imm",
         "fmov Xd, Vn.D[1]",
         "fmov Zd.T, #imm",
-        "fmov Zd.T, Pg/M, #imm"
+        "fmov Zd.T, Pg/M, #imm",
+        "fmov Vd.D[1], Xn",
+        "fmov Hd, #imm",
+        "fmov Sd, #imm",
+        "fmov Dd, #imm",
+        "fcpy Zd.T, Pg/M, #imm",
+        "fdup Zd.T, #imm"
       ],
       "tips": [
         {
@@ -10583,7 +10791,9 @@
         "fmul Zdn.T, Pg/M, Zdn.T, Zm.T",
         "fmul Zd.T, Zn.T, Zm.T",
         "fmul Zdn.T, Pg/M, Zdn.T, #imm",
-        "fmul Zd.T, Zn.T, Zm.T[index]"
+        "fmul Zd.T, Zn.T, Zm.T[index]",
+        "fmul Hd, Hn, Vm.H[index]",
+        "fmul Sd|Dd, Sn|Dn, Vm.Ts[index]"
       ],
       "tips": [
         {
@@ -10669,7 +10879,9 @@
         "fmulx Hd|Sd|Dd, Hn|Sn|Dn, Hm|Sm|Dm",
         "fmulx Vd.T, Vn.T, Vm.T",
         "fmulx Vd.T, Vn.T, Vm.Ts[index]",
-        "fmulx Zdn.T, Pg/M, Zdn.T, Zm.T"
+        "fmulx Zdn.T, Pg/M, Zdn.T, Zm.T",
+        "fmulx Hd, Hn, Vm.H[index]",
+        "fmulx Sd|Dd, Sn|Dn, Vm.Ts[index]"
       ],
       "tips": [
         {
@@ -12603,7 +12815,7 @@
         "ar": "تضيف (incp) أو تطرح (decp) عدد العناصر الصحيحة في المسند Pm إلى سجل قياسي Xdn أو إلى كل عنصر في متجه Zdn (SVE)؛ وتقدّم عدّاد الحلقة بعدد العناصر التي عالجها تكرار واحد فعلًا. لا تتغير أي أعلام."
       },
       "operation": "Xdn ← Xdn ± number of true elements of Pm, or Zdn[i] ← Zdn[i] ± the same number",
-      "forms": ["incp Xdn, Pm.T", "incp Zdn.T, Pm", "decp Xdn, Pm.T", "decp Zdn.T, Pm"],
+      "forms": ["incp Xdn, Pm.T", "incp Zdn.T, Pm.T", "decp Xdn, Pm.T", "decp Zdn.T, Pm.T"],
       "see": ["cntp", "sqincp", "incb"]
     },
     "incw": {
@@ -12656,7 +12868,12 @@
         "ar": "تملأ متجهًا بمتتالية خطية: العنصر i يساوي base + i × step حيث يأتي base وstep من سجلات عامة الغرض أو قيم فورية صغيرة."
       },
       "operation": "Zd[i] ← base + i × step",
-      "forms": ["index Zd.T, #imm, #imm", "index Zd.T, Wn|Xn, Wm|Xm"],
+      "forms": [
+        "index Zd.T, #imm, #imm",
+        "index Zd.T, Wn|Xn, Wm|Xm",
+        "index Zd.T, #imm, Wm|Xm",
+        "index Zd.T, Wn|Xn, #imm"
+      ],
       "see": ["whilelt", "mad"]
     },
     "insr": {
@@ -12812,7 +13029,13 @@
         "ar": "يحمّل عناصر من الذاكرة إلى سجل متجه واحد حتى أربعة دون فك التشبيك: تذهب العناصر المتتالية إلى مسارات متتالية. وصيغة المسار الواحد تحمّل عنصرًا واحدًا في مسار واحد وتترك بقية المسارات دون تغيير. لا تتغير أي أعلام."
       },
       "operation": "Vt… ← memory[Xn] (1 per structure)",
-      "forms": ["ld1 {Vt.T}, [Xn|sp]", "ld1 {Vt.T}, [Xn|sp], #imm", "ld1 {Vt.T}[index], [Xn|sp]"],
+      "forms": [
+        "ld1 {Vt.T}, [Xn|sp]",
+        "ld1 {Vt.T}, [Xn|sp], #imm",
+        "ld1 {Vt.T}[index], [Xn|sp]",
+        "ld1 {Vt.T}, [Xn|sp], Xm",
+        "ld1 {Vt.B}[index], [Xn|sp], Xm"
+      ],
       "tips": [
         {
           "en": "The address register may be post-incremented by the number of bytes transferred or by a register; the list of registers must be consecutive (wrapping from v31 to v0).",
@@ -12891,12 +13114,12 @@
         "ld1b {Zt.T}, Pg/Z, [Xn|sp, Xm, lsl #n]",
         "ld1b {Zt1.B-Zt2.B}, PNg/Z, [Xn|sp, Xm]",
         "ld1b {Zt1.B-Zt4.B}, PNg/Z, [Xn|sp{, #imm, mul vl}]",
-        "ld1b {za0h.b[Wv, off]}, Pg/Z, [Xn|sp, Xm]",
-        "ld1b {za0v.b[Wv, off]}, Pg/Z, [Xn|sp, Xm]",
         "ld1b {Zt.S}, Pg/Z, [Xn|sp, Zm.S, uxtw|sxtw]",
         "ld1b {Zt.D}, Pg/Z, [Xn|sp, Zm.D, uxtw|sxtw]",
         "ld1b {Zt.D}, Pg/Z, [Xn|sp, Zm.D]",
-        "ld1b {Zt.T}, Pg/Z, [Zn.T{, #imm}]"
+        "ld1b {Zt.T}, Pg/Z, [Zn.T{, #imm}]",
+        "ld1b {za0h.b[Ws, off]}, Pg/Z, [Xn|sp{, Xm}]",
+        "ld1b {za0v.b[Ws, off]}, Pg/Z, [Xn|sp{, Xm}]"
       ],
       "tips": [
         {
@@ -12975,11 +13198,11 @@
         "ld1d {Zt.T}, Pg/Z, [Xn|sp, Xm, lsl #n]",
         "ld1d {Zt1.D-Zt2.D}, PNg/Z, [Xn|sp, Xm, lsl #3]",
         "ld1d {Zt1.D-Zt4.D}, PNg/Z, [Xn|sp{, #imm, mul vl}]",
-        "ld1d {za0h.d[Wv, off]}, Pg/Z, [Xn|sp, Xm, lsl #3]",
-        "ld1d {za0v.d[Wv, off]}, Pg/Z, [Xn|sp, Xm, lsl #3]",
         "ld1d {Zt.D}, Pg/Z, [Xn|sp, Zm.D, uxtw|sxtw{ #3}]",
         "ld1d {Zt.D}, Pg/Z, [Xn|sp, Zm.D{, lsl #3}]",
-        "ld1d {Zt.D}, Pg/Z, [Zn.D{, #imm}]"
+        "ld1d {Zt.D}, Pg/Z, [Zn.D{, #imm}]",
+        "ld1d {za0h.d[Ws, off]}, Pg/Z, [Xn|sp{, Xm, lsl #3}]",
+        "ld1d {za0v.d[Ws, off]}, Pg/Z, [Xn|sp{, Xm, lsl #3}]"
       ],
       "tips": [
         {
@@ -13045,12 +13268,12 @@
         "ld1h {Zt.T}, Pg/Z, [Xn|sp, Xm, lsl #n]",
         "ld1h {Zt1.H-Zt2.H}, PNg/Z, [Xn|sp, Xm, lsl #1]",
         "ld1h {Zt1.H-Zt4.H}, PNg/Z, [Xn|sp{, #imm, mul vl}]",
-        "ld1h {za0h.h[Wv, off]}, Pg/Z, [Xn|sp, Xm, lsl #1]",
-        "ld1h {za0v.h[Wv, off]}, Pg/Z, [Xn|sp, Xm, lsl #1]",
         "ld1h {Zt.S}, Pg/Z, [Xn|sp, Zm.S, uxtw|sxtw{ #1}]",
         "ld1h {Zt.D}, Pg/Z, [Xn|sp, Zm.D, uxtw|sxtw{ #1}]",
         "ld1h {Zt.D}, Pg/Z, [Xn|sp, Zm.D{, lsl #1}]",
-        "ld1h {Zt.T}, Pg/Z, [Zn.T{, #imm}]"
+        "ld1h {Zt.T}, Pg/Z, [Zn.T{, #imm}]",
+        "ld1h {za0h.h[Ws, off]}, Pg/Z, [Xn|sp{, Xm, lsl #1}]",
+        "ld1h {za0v.h[Ws, off]}, Pg/Z, [Xn|sp{, Xm, lsl #1}]"
       ],
       "tips": [
         {
@@ -13149,7 +13372,7 @@
         "ar": "يحمّل عنصرًا واحدًا من الذاكرة ويكرّره في كل مسار من السجل. لا تتغير أي أعلام."
       },
       "operation": "Vt… ← replicate(memory[Xn])",
-      "forms": ["ld1r {Vt.T}, [Xn|sp]", "ld1r {Vt.T}, [Xn|sp], #imm"],
+      "forms": ["ld1r {Vt.T}, [Xn|sp]", "ld1r {Vt.T}, [Xn|sp], #imm", "ld1r {Vt.T}, [Xn|sp], Xm"],
       "examples": [
         {
           "asm": "ld1r {v0.4s}, [x0]",
@@ -13307,7 +13530,10 @@
         "ld1sb {Zt.S}, Pg/Z, [Xn|sp, Zm.S, uxtw|sxtw]",
         "ld1sb {Zt.D}, Pg/Z, [Xn|sp, Zm.D, uxtw|sxtw]",
         "ld1sb {Zt.D}, Pg/Z, [Xn|sp, Zm.D]",
-        "ld1sb {Zt.T}, Pg/Z, [Zn.T{, #imm}]"
+        "ld1sb {Zt.T}, Pg/Z, [Zn.T{, #imm}]",
+        "ld1sb {Zt.H}, Pg/Z, [Xn|sp, Xm]",
+        "ld1sb {Zt.S}, Pg/Z, [Xn|sp, Xm]",
+        "ld1sb {Zt.D}, Pg/Z, [Xn|sp, Xm]"
       ],
       "tips": [
         {
@@ -13347,7 +13573,9 @@
         "ld1sh {Zt.S}, Pg/Z, [Xn|sp, Zm.S, uxtw|sxtw{ #1}]",
         "ld1sh {Zt.D}, Pg/Z, [Xn|sp, Zm.D, uxtw|sxtw{ #1}]",
         "ld1sh {Zt.D}, Pg/Z, [Xn|sp, Zm.D{, lsl #1}]",
-        "ld1sh {Zt.T}, Pg/Z, [Zn.T{, #imm}]"
+        "ld1sh {Zt.T}, Pg/Z, [Zn.T{, #imm}]",
+        "ld1sh {Zt.S}, Pg/Z, [Xn|sp, Xm, lsl #1]",
+        "ld1sh {Zt.D}, Pg/Z, [Xn|sp, Xm, lsl #1]"
       ],
       "tips": [
         {
@@ -13386,7 +13614,8 @@
         "ld1sw {Zt.T}, Pg/Z, [Xn|sp, #imm, mul vl]",
         "ld1sw {Zt.D}, Pg/Z, [Xn|sp, Zm.D, uxtw|sxtw{ #2}]",
         "ld1sw {Zt.D}, Pg/Z, [Xn|sp, Zm.D{, lsl #2}]",
-        "ld1sw {Zt.D}, Pg/Z, [Zn.D{, #imm}]"
+        "ld1sw {Zt.D}, Pg/Z, [Zn.D{, #imm}]",
+        "ld1sw {Zt.D}, Pg/Z, [Xn|sp, Xm, lsl #2]"
       ],
       "tips": [
         {
@@ -13426,12 +13655,12 @@
         "ld1w {Zt.T}, Pg/Z, [Xn|sp, Xm, lsl #n]",
         "ld1w {Zt1.S-Zt2.S}, PNg/Z, [Xn|sp, Xm, lsl #2]",
         "ld1w {Zt1.S-Zt4.S}, PNg/Z, [Xn|sp{, #imm, mul vl}]",
-        "ld1w {za0h.s[Wv, off]}, Pg/Z, [Xn|sp, Xm, lsl #2]",
-        "ld1w {za0v.s[Wv, off]}, Pg/Z, [Xn|sp, Xm, lsl #2]",
         "ld1w {Zt.S}, Pg/Z, [Xn|sp, Zm.S, uxtw|sxtw{ #2}]",
         "ld1w {Zt.D}, Pg/Z, [Xn|sp, Zm.D, uxtw|sxtw{ #2}]",
         "ld1w {Zt.D}, Pg/Z, [Xn|sp, Zm.D{, lsl #2}]",
-        "ld1w {Zt.T}, Pg/Z, [Zn.T{, #imm}]"
+        "ld1w {Zt.T}, Pg/Z, [Zn.T{, #imm}]",
+        "ld1w {za0h.s[Ws, off]}, Pg/Z, [Xn|sp{, Xm, lsl #2}]",
+        "ld1w {za0v.s[Ws, off]}, Pg/Z, [Xn|sp{, Xm, lsl #2}]"
       ],
       "tips": [
         {
@@ -13495,7 +13724,9 @@
       "forms": [
         "ld2 {Vt.T, Vt2.T}, [Xn|sp]",
         "ld2 {Vt.T, Vt2.T}, [Xn|sp], #imm",
-        "ld2 {Vt.T, Vt2.T}[index], [Xn|sp]"
+        "ld2 {Vt.T, Vt2.T}[index], [Xn|sp]",
+        "ld2 {Vt.T, Vt2.T}, [Xn|sp], Xm",
+        "ld2 {Vt.B, Vt2.B}[index], [Xn|sp], Xm"
       ],
       "tips": [
         {
@@ -13590,7 +13821,11 @@
         "ar": "يحمّل بنية واحدة من عنصرين (2) من الذاكرة ويكرّر عنصريها في كل مسارات سجلين. لا تتغير أي أعلام."
       },
       "operation": "Vt… ← replicate(memory[Xn])",
-      "forms": ["ld2r {Vt.T, Vt2.T}, [Xn|sp]", "ld2r {Vt.T, Vt2.T}, [Xn|sp], #imm"],
+      "forms": [
+        "ld2r {Vt.T, Vt2.T}, [Xn|sp]",
+        "ld2r {Vt.T, Vt2.T}, [Xn|sp], #imm",
+        "ld2r {Vt.T, Vt2.T}, [Xn|sp], Xm"
+      ],
       "examples": [
         {
           "asm": "ld2r {v0.4s, v1.4s}, [x0]",
@@ -13636,7 +13871,9 @@
       "forms": [
         "ld3 {Vt.T, Vt2.T, Vt3.T}, [Xn|sp]",
         "ld3 {Vt.T, Vt2.T, Vt3.T}, [Xn|sp], #imm",
-        "ld3 {Vt.T, Vt2.T, Vt3.T}[index], [Xn|sp]"
+        "ld3 {Vt.T, Vt2.T, Vt3.T}[index], [Xn|sp]",
+        "ld3 {Vt.T, Vt2.T, Vt3.T}, [Xn|sp], Xm",
+        "ld3 {Vt.B, Vt2.B, Vt3.B}[index], [Xn|sp], Xm"
       ],
       "tips": [
         {
@@ -13736,7 +13973,7 @@
         "ar": "يحمّل بنية واحدة من 3 عناصر من الذاكرة ويكرّر عناصرها الثلاثة في كل مسارات ثلاثة سجلات. لا تتغير أي أعلام."
       },
       "operation": "Vt… ← replicate(memory[Xn])",
-      "forms": ["ld3r {Vt.T, Vt2.T, Vt3.T}, [Xn|sp]"],
+      "forms": ["ld3r {Vt.T, Vt2.T, Vt3.T}, [Xn|sp]", "ld3r {Vt.T, Vt2.T, Vt3.T}, [Xn|sp], Xm"],
       "examples": [
         {
           "asm": "ld3r {v0.4s, v1.4s, v2.4s}, [x0]",
@@ -13791,7 +14028,9 @@
       "forms": [
         "ld4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp]",
         "ld4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp], #imm",
-        "ld4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}[index], [Xn|sp]"
+        "ld4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}[index], [Xn|sp]",
+        "ld4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp], Xm",
+        "ld4 {Vt.B, Vt2.B, Vt3.B, Vt4.B}[index], [Xn|sp], Xm"
       ],
       "tips": [
         {
@@ -13893,7 +14132,11 @@
         "ar": "يحمّل بنية واحدة من 4 عناصر من الذاكرة ويكرّر عناصرها الأربعة في كل مسارات أربعة سجلات. لا تتغير أي أعلام."
       },
       "operation": "Vt… ← replicate(memory[Xn])",
-      "forms": ["ld4r {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp]", "ld4r {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp], #imm"],
+      "forms": [
+        "ld4r {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp]",
+        "ld4r {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp], #imm",
+        "ld4r {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp], Xm"
+      ],
       "examples": [
         {
           "asm": "ld4r {v0.4s, v1.4s, v2.4s, v3.4s}, [x0]",
@@ -14877,9 +15120,40 @@
         "ldnt1b {Zt.B}, Pg/Z, [Xn|sp{, #imm, mul vl}]",
         "ldnt1b {Zt.B}, Pg/Z, [Xn|sp, Xm]",
         "ldnt1h {Zt.H}, Pg/Z, [Xn|sp, Xm, lsl #1]",
+        "ldnt1h {Zt1.H-Zt2.H}, PNg/Z, [Xn|sp, Xm, lsl #1]",
+        "ldnt1h {Zt1.H-Zt4.H}, PNg/Z, [Xn|sp, Xm, lsl #1]",
+        "ldnt1h {Zt1.H, Zt2.H}, PNg/Z, [Xn|sp, Xm, lsl #1]",
+        "ldnt1h {Zt1.H, Zt2.H, Zt3.H, Zt4.H}, PNg/Z, [Xn|sp, Xm, lsl #1]",
         "ldnt1w {Zt.S}, Pg/Z, [Zn.S{, Xm}]",
+        "ldnt1w {Zt1.S-Zt2.S}, PNg/Z, [Xn|sp, Xm, lsl #2]",
+        "ldnt1w {Zt1.S-Zt4.S}, PNg/Z, [Xn|sp, Xm, lsl #2]",
+        "ldnt1w {Zt1.S, Zt2.S}, PNg/Z, [Xn|sp, Xm, lsl #2]",
+        "ldnt1w {Zt1.S, Zt2.S, Zt3.S, Zt4.S}, PNg/Z, [Xn|sp, Xm, lsl #2]",
         "ldnt1d {Zt.D}, Pg/Z, [Zn.D{, Xm}]",
-        "ldnt1b {Zt1.B, Zt2.B}, PNg/Z, [Xn|sp{, #imm, mul vl}]"
+        "ldnt1d {Zt1.D-Zt2.D}, PNg/Z, [Xn|sp, Xm, lsl #3]",
+        "ldnt1d {Zt1.D-Zt4.D}, PNg/Z, [Xn|sp, Xm, lsl #3]",
+        "ldnt1d {Zt1.D, Zt2.D}, PNg/Z, [Xn|sp, Xm, lsl #3]",
+        "ldnt1d {Zt1.D, Zt2.D, Zt3.D, Zt4.D}, PNg/Z, [Xn|sp, Xm, lsl #3]",
+        "ldnt1b {Zt1.B, Zt2.B}, PNg/Z, [Xn|sp{, #imm, mul vl}]",
+        "ldnt1b {Zt1.B-Zt2.B}, PNg/Z, [Xn|sp, Xm]",
+        "ldnt1b {Zt1.B-Zt4.B}, PNg/Z, [Xn|sp, Xm]",
+        "ldnt1b {Zt1.B, Zt2.B}, PNg/Z, [Xn|sp, Xm]",
+        "ldnt1b {Zt1.B, Zt2.B, Zt3.B, Zt4.B}, PNg/Z, [Xn|sp, Xm]"
+      ],
+      "tips": [
+        {
+          "en": "SME2 form: transfers a group of two or four vector registers at once, governed by a predicate-as-counter register (pn8 to pn15) instead of an ordinary predicate; the counter says how many elements, counted over the whole group, are active. The registers are consecutive, or in the strided forms spaced 8 apart for a group of two (z0 and z8) and 4 apart for a group of four (z0, z4, z8 and z12).",
+          "zh-CN": "SME2 形式：一次传送由两个或四个向量寄存器组成的一组，由谓词计数器寄存器（pn8 到 pn15）而不是普通谓词控制；计数值表示整个组中共有多少个元素是活动的。这些寄存器是连续的，在步进形式中则是两个一组时相隔 8（z0 和 z8）、四个一组时相隔 4（z0、z4、z8 和 z12）。",
+          "zh-TW": "SME2 形式：一次傳送由兩個或四個向量暫存器組成的一組，由謂詞計數器暫存器（pn8 到 pn15）而不是普通謂詞控制；計數值表示整個組中共有多少個元素是作用中的。這些暫存器是連續的，在步進形式中則是兩個一組時相隔 8（z0 和 z8）、四個一組時相隔 4（z0、z4、z8 和 z12）。",
+          "ja": "SME2 形式です。二本または四本のベクタレジスタのグループを一度に転送し、通常のプレディケートではなくプレディケートカウンタレジスタ（pn8 から pn15）で制御します。カウンタは、グループ全体で数えて何個の要素がアクティブかを表します。レジスタは連続していますが、ストライド形式では二本のグループで 8 おき（z0 と z8）、四本のグループで 4 おき（z0、z4、z8、z12）になります。",
+          "ko": "SME2 형식입니다. 벡터 레지스터 두 개 또는 네 개의 그룹을 한 번에 전송하며, 일반 프레디케이트가 아니라 프레디케이트 카운터 레지스터(pn8에서 pn15)로 제어합니다. 카운터는 그룹 전체에서 센 활성 요소의 수를 나타냅니다. 레지스터는 연속되어 있으며, 스트라이드 형식에서는 두 개 그룹이면 8 간격(z0과 z8), 네 개 그룹이면 4 간격(z0, z4, z8, z12)입니다.",
+          "fr": "Forme SME2 : transfère d'un coup un groupe de deux ou quatre registres vectoriels, sous le contrôle d'un registre prédicat-compteur (pn8 à pn15) au lieu d'un prédicat ordinaire ; le compteur indique combien d'éléments, comptés sur tout le groupe, sont actifs. Les registres sont consécutifs, ou, dans les formes à pas, espacés de 8 pour un groupe de deux (z0 et z8) et de 4 pour un groupe de quatre (z0, z4, z8 et z12).",
+          "de": "SME2-Form: überträgt eine Gruppe aus zwei oder vier Vektorregistern auf einmal, gesteuert von einem Prädikat-als-Zähler-Register (pn8 bis pn15) statt von einem gewöhnlichen Prädikat; der Zähler gibt an, wie viele Elemente, über die ganze Gruppe gezählt, aktiv sind. Die Register sind aufeinanderfolgend oder in den Formen mit Schrittweite bei einer Zweiergruppe um 8 (z0 und z8) und bei einer Vierergruppe um 4 (z0, z4, z8 und z12) versetzt.",
+          "es": "Forma SME2: transfiere de una vez un grupo de dos o cuatro registros vectoriales, controlado por un registro de predicado como contador (pn8 a pn15) en lugar de un predicado ordinario; el contador indica cuántos elementos, contados en todo el grupo, están activos. Los registros son consecutivos o, en las formas con paso, están separados 8 en un grupo de dos (z0 y z8) y 4 en un grupo de cuatro (z0, z4, z8 y z12).",
+          "it": "Forma SME2: trasferisce in una volta un gruppo di due o quattro registri vettoriali, controllato da un registro predicato-contatore (pn8-pn15) invece di un predicato ordinario; il contatore indica quanti elementi, contati sull'intero gruppo, sono attivi. I registri sono consecutivi oppure, nelle forme con passo, distanziati di 8 in un gruppo di due (z0 e z8) e di 4 in un gruppo di quattro (z0, z4, z8 e z12).",
+          "ru": "Форма SME2: пересылает сразу группу из двух или четырёх векторных регистров под управлением регистра предиката-счётчика (pn8–pn15) вместо обычного предиката; счётчик показывает, сколько элементов, считая по всей группе, активно. Регистры идут подряд или, в формах с шагом, отстоят на 8 в группе из двух (z0 и z8) и на 4 в группе из четырёх (z0, z4, z8 и z12).",
+          "ar": "صيغة SME2: تنقل مجموعة من سجلين أو أربعة سجلات متجهة دفعة واحدة، يتحكم بها سجل مسند-عدّاد (من pn8 إلى pn15) بدل مسند عادي؛ ويبيّن العدّاد كم عنصرًا نشطًا، محسوبًا على المجموعة كلها. والسجلات متتالية، أو تتباعد في الصيغ ذات الخطوة بمقدار 8 في مجموعة من اثنين (z0 وz8) وبمقدار 4 في مجموعة من أربعة (z0 وz4 وz8 وz12)."
+        }
       ],
       "see": ["stnt1b", "ldnt1sb", "ld1b"]
     },
@@ -15020,7 +15294,7 @@
         "ar": "يحمّل كلمتين متتاليتين بطول 32 بت ويمدّد كلًّا منهما بالإشارة في سجل بطول 64 بت. لا تتغير أي أعلام."
       },
       "operation": "Xt1 ← sext(memory32[address]); Xt2 ← sext(memory32[address + 4])",
-      "forms": ["ldpsw Xt1, Xt2, [Xn{, #imm}]"],
+      "forms": ["ldpsw Xt1, Xt2, [Xn{, #imm}]", "ldpsw Xt1, Xt2, [Xn|sp, #imm]!"],
       "examples": [
         {
           "asm": "ldpsw x1, x2, [x0]",
@@ -15332,7 +15606,7 @@
         "ar": "يحمّل بايتًا واحدًا من الذاكرة ويمدّده بالأصفار ثم يكتبه في سجل الوجهة. لا تتغير أي أعلام."
       },
       "operation": "Xt ← zero_extend(memory[address])",
-      "forms": ["ldrb Wt|Xt, [Xn{, #imm}]", "ldrb Wt|Xt, [Xn, Xm{, extend {#amount}}]"],
+      "forms": ["ldrb Wt|Xt, [Xn{, #imm}]", "ldrb Wt|Xt, [Xn, Xm{, extend {#amount}}]", "ldrb Wt, [Xn|sp, #simm]!"],
       "tips": [
         {
           "en": "Addressing modes: [Xn], [Xn, #offset], [Xn, Xm, lsl #n] with an optional extend, pre-index [Xn, #offset]! (the base is updated before the access) and post-index [Xn], #offset (the base is updated after it).",
@@ -15387,7 +15661,7 @@
         "ar": "يحمّل نصف كلمة (16 بت) من الذاكرة ويمدّده بالأصفار ثم يكتبه في سجل الوجهة. لا تتغير أي أعلام."
       },
       "operation": "Xt ← zero_extend(memory[address])",
-      "forms": ["ldrh Wt|Xt, [Xn{, #imm}]", "ldrh Wt|Xt, [Xn, Xm{, extend {#amount}}]"],
+      "forms": ["ldrh Wt|Xt, [Xn{, #imm}]", "ldrh Wt|Xt, [Xn, Xm{, extend {#amount}}]", "ldrh Wt, [Xn|sp, #simm]!"],
       "tips": [
         {
           "en": "Addressing modes: [Xn], [Xn, #offset], [Xn, Xm, lsl #n] with an optional extend, pre-index [Xn, #offset]! (the base is updated before the access) and post-index [Xn], #offset (the base is updated after it).",
@@ -15442,7 +15716,11 @@
         "ar": "يحمّل بايتًا واحدًا من الذاكرة ويمدّده بالإشارة ثم يكتبه في سجل الوجهة. لا تتغير أي أعلام."
       },
       "operation": "Xt ← sign_extend(memory[address])",
-      "forms": ["ldrsb Wt|Xt, [Xn{, #imm}]", "ldrsb Wt|Xt, [Xn, Xm{, extend {#amount}}]"],
+      "forms": [
+        "ldrsb Wt|Xt, [Xn{, #imm}]",
+        "ldrsb Wt|Xt, [Xn, Xm{, extend {#amount}}]",
+        "ldrsb Xt, [Xn|sp, #simm]!"
+      ],
       "tips": [
         {
           "en": "Addressing modes: [Xn], [Xn, #offset], [Xn, Xm, lsl #n] with an optional extend, pre-index [Xn, #offset]! (the base is updated before the access) and post-index [Xn], #offset (the base is updated after it).",
@@ -15497,7 +15775,11 @@
         "ar": "يحمّل نصف كلمة (16 بت) من الذاكرة ويمدّده بالإشارة ثم يكتبه في سجل الوجهة. لا تتغير أي أعلام."
       },
       "operation": "Xt ← sign_extend(memory[address])",
-      "forms": ["ldrsh Wt|Xt, [Xn{, #imm}]", "ldrsh Wt|Xt, [Xn, Xm{, extend {#amount}}]"],
+      "forms": [
+        "ldrsh Wt|Xt, [Xn{, #imm}]",
+        "ldrsh Wt|Xt, [Xn, Xm{, extend {#amount}}]",
+        "ldrsh Xt, [Xn|sp, #simm]!"
+      ],
       "tips": [
         {
           "en": "Addressing modes: [Xn], [Xn, #offset], [Xn, Xm, lsl #n] with an optional extend, pre-index [Xn, #offset]! (the base is updated before the access) and post-index [Xn], #offset (the base is updated after it).",
@@ -15552,7 +15834,12 @@
         "ar": "يحمّل كلمة (32 بت) من الذاكرة ويمدّده بالإشارة ثم يكتبه في سجل الوجهة. لا تتغير أي أعلام."
       },
       "operation": "Xt ← sign_extend(memory[address])",
-      "forms": ["ldrsw Xt, [Xn{, #imm}]", "ldrsw Xt, [Xn, Xm{, extend {#amount}}]"],
+      "forms": [
+        "ldrsw Xt, [Xn{, #imm}]",
+        "ldrsw Xt, [Xn, Xm{, extend {#amount}}]",
+        "ldrsw Xt, [Xn|sp, #simm]!",
+        "ldrsw Xt, label"
+      ],
       "tips": [
         {
           "en": "Addressing modes: [Xn], [Xn, #offset], [Xn, Xm, lsl #n] with an optional extend, pre-index [Xn, #offset]! (the base is updated before the access) and post-index [Xn], #offset (the base is updated after it).",
@@ -15566,6 +15853,19 @@
           "it": "Modi di indirizzamento: [Xn], [Xn, #spostamento], [Xn, Xm, lsl #n] con estensione facoltativa, preindicizzato [Xn, #spostamento]! (la base viene aggiornata prima dell'accesso) e postindicizzato [Xn], #spostamento (dopo l'accesso).",
           "ru": "Режимы адресации: [Xn], [Xn, #смещение], [Xn, Xm, lsl #n] с необязательным расширением, преиндексный [Xn, #смещение]! (база обновляется до доступа) и постиндексный [Xn], #смещение (после доступа).",
           "ar": "أنماط العنونة: [Xn] و[Xn, #إزاحة] و[Xn, Xm, lsl #n] مع تمديد اختياري، والفهرسة المسبقة [Xn, #إزاحة]! (تُحدَّث القاعدة قبل الوصول) والفهرسة اللاحقة [Xn], #إزاحة (بعد الوصول)."
+        },
+        {
+          "en": "The literal form adds a signed offset to PC to find the word in memory.",
+          "zh-CN": "文字加载形式将有符号偏移量加到 PC，得到待加载字的内存地址。",
+          "zh-TW": "常值載入形式把帶正負號的偏移量加到 PC，得到待載入字組的記憶體位址。",
+          "ja": "リテラル形式は PC に符号付きオフセットを加え、メモリ上のワードのアドレスを求めます。",
+          "ko": "리터럴 형식은 PC에 부호 있는 오프셋을 더해 메모리에서 워드의 주소를 구합니다.",
+          "fr": "La forme littérale ajoute un décalage signé à PC pour trouver le mot en mémoire.",
+          "de": "Die Literalform addiert einen vorzeichenbehafteten Offset zu PC und ermittelt so die Speicheradresse des Worts.",
+          "es": "La forma literal suma un desplazamiento con signo a PC para localizar la palabra en memoria.",
+          "it": "La forma letterale somma un offset con segno a PC per trovare la parola in memoria.",
+          "ru": "Форма с литералом прибавляет знаковое смещение к PC и получает адрес слова в памяти.",
+          "ar": "تضيف صيغة التحميل الحرفي إزاحة موقّعة إلى PC لتحديد عنوان الكلمة في الذاكرة."
         }
       ],
       "examples": [
@@ -16668,7 +16968,9 @@
         "luti4 Zd.T, {Zn1.T, Zn2.T}, Zm[index]",
         "luti4 Zd.T, zt0, Zn[index]",
         "luti4 {Zd1.T-Zd2.T}, zt0, Zn[index]",
-        "luti4 {Zd1.T-Zd4.T}, zt0, Zn[index]"
+        "luti4 {Zd1.T-Zd4.T}, zt0, Zn[index]",
+        "luti4 {Zd1.B-Zd4.B}, zt0, {Zn1-Zn2}",
+        "luti4 {Zd1.B, Zd2.B, Zd3.B, Zd4.B}, zt0, {Zn1-Zn2}"
       ],
       "tips": [
         {
@@ -17024,7 +17326,21 @@
         "mov Pd.B, Pn.B",
         "mov Pd.B, Pg/Z, Pn.B",
         "mov za0h.b[Wv, off], Pg/M, Zn.B",
-        "mov Zd.B, Pg/M, za0h.b[Wv, off]"
+        "mov Zd.B, Pg/M, za0h.b[Wv, off]",
+        "mov Zd.T, Pg/Z, #imm{, lsl #8}",
+        "mov Zd.T, Pg/M, #imm{, lsl #8}",
+        "mov Zd.T, Pg/M, Wn|Xn|WSP|SP",
+        "mov Zd.T, Pg/M, Bn|Hn|Sn|Dn",
+        "mov Vd.Ts[index], Wn|Xn",
+        "mov {Zd1.B-Zd2.B}, za0h.b[Ws, off:off+1]",
+        "mov {Zd1.B-Zd4.B}, za0h.b[Ws, off:off+3]",
+        "mov {Zd1.D-Zd2.D}, za.d[Wv, off, vgx2]",
+        "mov {Zd1.D-Zd4.D}, za.d[Wv, off, vgx4]",
+        "mov za0h.b[Ws, off:off+1], {Zn1.B-Zn2.B}",
+        "mov za0h.b[Ws, off:off+3], {Zn1.B-Zn4.B}",
+        "mov za.d[Wv, off, vgx2], {Zn1.D-Zn2.D}",
+        "mov za.d[Wv, off, vgx4], {Zn1.D-Zn4.D}",
+        "mov Pd.B, Pg/M, Pn.B"
       ],
       "tips": [
         {
@@ -17078,6 +17394,19 @@
           "it": "Anche le forme SVE e SME sono alias: mov Zd.D, Zn.D è un orr di un registro con se stesso; mov con un immediato, un registro generale o un elemento di vettore come sorgente riempie ogni elemento (dup); mov Zd.T, Pg/M, Zn.T copia gli elementi attivi e mantiene gli altri (sel); mov Pd.B, Pn.B copia un predicato. Le forme SME con una tessera ZA spostano una riga o una colonna della tessera verso o da un vettore (mova).",
           "ru": "Формы SVE и SME тоже являются псевдонимами: mov Zd.D, Zn.D — это orr регистра с самим собой; mov, у которого источник — непосредственное значение, регистр общего назначения или элемент вектора, заполняет каждый элемент (dup); mov Zd.T, Pg/M, Zn.T копирует активные элементы и сохраняет остальные (sel); mov Pd.B, Pn.B копирует предикат. Формы SME с плиткой ZA переносят строку или столбец плитки в вектор или из вектора (mova).",
           "ar": "صيغ SVE وSME أيضًا أسماء بديلة: mov Zd.D, Zn.D هي orr لسجل مع نفسه؛ وmov التي مصدرها قيمة فورية أو سجل عام أو عنصر من متجه تملأ كل عنصر (dup)؛ وmov Zd.T, Pg/M, Zn.T تنسخ العناصر النشطة وتبقي الباقي (sel)؛ وmov Pd.B, Pn.B تنسخ مسندًا. وصيغ SME التي تستخدم بلاطة ZA تنقل صفًا أو عمودًا من البلاطة إلى متجه أو منه (mova)."
+        },
+        {
+          "en": "The predicated cpy spelling copies a register or integer immediate to the active elements. /M preserves other elements and the immediate /Z form clears them. The SME2 mova forms transfer groups of Z registers to or from ZA.",
+          "zh-CN": "带谓词的 cpy 拼写将寄存器值或整数立即数复制到活动元素。/M 保留其他元素，立即数的 /Z 形式将它们清零。SME2 的 mova 形式在成组的 Z 寄存器与 ZA 之间传送数据。",
+          "zh-TW": "帶述詞的 cpy 拼法將暫存器值或整數立即值複製到作用中的元素。/M 保留其他元素，立即值的 /Z 形式將它們清零。SME2 的 mova 形式在成組的 Z 暫存器與 ZA 之間傳送資料。",
+          "ja": "述語付きの cpy はレジスタまたは整数即値をアクティブな要素に複写します。/M は他の要素を保持し、即値の /Z 形式はそれらをクリアします。SME2 の mova 形式は Z レジスタのグループと ZA の間で転送します。",
+          "ko": "술어가 있는 cpy 표기는 레지스터나 정수 즉시값을 활성 요소에 복사합니다. /M은 다른 요소를 유지하고 즉시값 /Z 형식은 해당 요소를 지웁니다. SME2의 mova 형식은 Z 레지스터 그룹과 ZA 사이에서 데이터를 옮깁니다.",
+          "fr": "La graphie prédicatée cpy copie un registre ou un immédiat entier dans les éléments actifs. /M conserve les autres éléments et la forme immédiate avec /Z les met à zéro. Les formes mova de SME2 transfèrent des groupes de registres Z vers ou depuis ZA.",
+          "de": "Die prädizierte Schreibweise cpy kopiert ein Register oder einen ganzzahligen Sofortwert in die aktiven Elemente. /M erhält die übrigen Elemente, die Sofortwertform mit /Z löscht sie. Die mova-Formen von SME2 übertragen Gruppen von Z-Registern zu oder von ZA.",
+          "es": "La grafía predicada cpy copia un registro o un inmediato entero a los elementos activos. /M conserva los otros elementos y la forma inmediata con /Z los pone a cero. Las formas mova de SME2 transfieren grupos de registros Z hacia o desde ZA.",
+          "it": "La grafia predicata cpy copia un registro o un immediato intero negli elementi attivi. /M conserva gli altri elementi e la forma immediata con /Z li azzera. Le forme mova di SME2 trasferiscono gruppi di registri Z da o verso ZA.",
+          "ru": "Написание cpy с предикатом копирует значение регистра или целый непосредственный операнд в активные элементы. /M сохраняет остальные элементы, а непосредственная форма с /Z обнуляет их. Формы mova в SME2 пересылают группы регистров Z в ZA или из него.",
+          "ar": "تنسخ صيغة cpy ذات المسند سجلاً أو قيمة صحيحة فورية إلى العناصر النشطة. تبقي /M العناصر الأخرى، وتصفّرها صيغة القيمة الفورية مع /Z. وتنقل صيغ mova في SME2 مجموعات سجلات Z من ZA أو إليه."
         }
       ],
       "examples": [
@@ -17103,6 +17432,9 @@
       ],
       "see": ["movz", "movk", "orr", "mvn", "umov", "dup"]
     },
+    "mova": {
+      "alias": "mov"
+    },
     "movaz": {
       "group": "simd",
       "summary": {
@@ -17123,7 +17455,8 @@
         "movaz Zd.B, za0h.b[Wv, off]",
         "movaz Zd.B, za0v.b[Wv, off]",
         "movaz {Zd1.B-Zd2.B}, za0h.b[Wv, off:off+1]",
-        "movaz {Zd1.D-Zd2.D}, za.d[Wv, off, vgx2]"
+        "movaz {Zd1.D-Zd2.D}, za.d[Wv, off, vgx2]",
+        "movaz {Zd1.D-Zd4.D}, za.d[Wv, off, vgx4]"
       ],
       "see": ["zero", "movt"]
     },
@@ -17290,20 +17623,20 @@
     "movt": {
       "group": "simd",
       "summary": {
-        "en": "Move data to or from the lookup table register ZT0 (SME2; the vector form needs FEAT_SME_LUTv2): movt reads 8 bytes of ZT0 at a byte offset that is a multiple of 8 into a general-purpose register, or writes a general-purpose register to those 8 bytes, but both of these forms raise an undefined-instruction exception outside Debug state, so only a debugger can run them. The vector form, the one that works in normal code, writes a whole vector to ZT0 at an offset counted in vector lengths; with offset 0 it also clears the part of ZT0 above the vector length. ZT0 is the 512-bit table that the SME2 forms of luti2 and luti4 read. No flags are changed.",
-        "zh-CN": "在查找表寄存器 ZT0 与其他寄存器之间移动数据（SME2；向量形式需要 FEAT_SME_LUTv2）：movt 把 ZT0 中按字节偏移（8 的倍数）处的 8 个字节读入通用寄存器，或把通用寄存器写入这 8 个字节，但这两种形式在调试状态之外都会引发未定义指令异常，所以只有调试器能执行它们。在普通代码中可用的是向量形式：它在以向量长度计数的偏移处把整个向量写入 ZT0；偏移为 0 时还会清除 ZT0 中超出向量长度的部分。ZT0 是 luti2 和 luti4 的 SME2 形式所读取的 512 位表。不影响任何标志位。",
-        "zh-TW": "在查找表暫存器 ZT0 與其他暫存器之間移動資料（SME2；向量形式需要 FEAT_SME_LUTv2）：movt 把 ZT0 中按位元組位移（8 的倍數）處的 8 個位元組讀入通用暫存器，或把通用暫存器寫入這 8 個位元組，但這兩種形式在除錯狀態之外都會引發未定義指令例外，所以只有除錯器能執行它們。在一般程式碼中可用的是向量形式：它在以向量長度計數的位移處把整個向量寫入 ZT0；位移為 0 時還會清除 ZT0 中超出向量長度的部分。ZT0 是 luti2 和 luti4 的 SME2 形式所讀取的 512 位元表。不影響任何旗標。",
-        "ja": "ルックアップテーブルレジスタ ZT0 との間でデータを移動します（SME2。ベクトル形式には FEAT_SME_LUTv2 が必要）。movt は 8 の倍数のバイトオフセットにある ZT0 の 8 バイトを汎用レジスタに読み込むか、汎用レジスタをその 8 バイトに書き込みますが、この 2 つの形式はデバッグ状態以外では未定義命令例外になるため、実行できるのはデバッガだけです。通常のコードで使えるのはベクトル形式で、ベクトル長単位で数えたオフセットで ZT0 にベクトル全体を書き込み、オフセットが 0 のときは ZT0 のベクトル長より上の部分もクリアします。ZT0 は luti2 と luti4 の SME2 形式が読む 512 ビットのテーブルです。フラグは変化しません。",
-        "ko": "룩업 테이블 레지스터 ZT0와 다른 레지스터 사이에서 데이터를 옮깁니다(SME2, 벡터 형식은 FEAT_SME_LUTv2 필요). movt는 8의 배수인 바이트 오프셋에 있는 ZT0의 8바이트를 범용 레지스터로 읽거나 범용 레지스터를 그 8바이트에 쓰는데, 이 두 형식은 디버그 상태 밖에서는 정의되지 않은 명령 예외를 일으키므로 디버거만 실행할 수 있습니다. 일반 코드에서 동작하는 것은 벡터 형식으로, 벡터 길이 단위로 센 오프셋에서 ZT0에 벡터 전체를 쓰며, 오프셋이 0이면 ZT0에서 벡터 길이보다 위쪽 부분도 지웁니다. ZT0는 luti2와 luti4의 SME2 형식이 읽는 512비트 테이블입니다. 플래그는 바뀌지 않습니다.",
-        "fr": "Déplace des données vers ou depuis le registre de table de recherche ZT0 (SME2 ; la forme vectorielle exige FEAT_SME_LUTv2) : movt lit dans un registre général 8 octets de ZT0 à un décalage en octets multiple de 8, ou écrit un registre général dans ces 8 octets, mais ces deux formes lèvent une exception d'instruction indéfinie hors de l'état de débogage, si bien que seul un débogueur peut les exécuter. La forme vectorielle, la seule qui fonctionne dans du code normal, écrit un vecteur entier dans ZT0 à un décalage compté en longueurs de vecteur ; avec le décalage 0, elle met aussi à zéro la partie de ZT0 au-delà de la longueur de vecteur. ZT0 est la table de 512 bits que lisent les formes SME2 de luti2 et luti4. Aucun indicateur n'est modifié.",
-        "de": "Verschiebt Daten zum oder vom Nachschlagetabellenregister ZT0 (SME2; die Vektorform benötigt FEAT_SME_LUTv2): movt liest 8 Bytes von ZT0 an einem Byte-Offset, der ein Vielfaches von 8 ist, in ein Allzweckregister oder schreibt ein Allzweckregister in diese 8 Bytes, doch beide Formen lösen außerhalb des Debug-Zustands eine Ausnahme für undefinierte Befehle aus, sodass nur ein Debugger sie ausführen kann. Die Vektorform, die im normalen Code funktioniert, schreibt einen ganzen Vektor an einem in Vektorlängen gezählten Offset nach ZT0; mit dem Offset 0 löscht sie außerdem den Teil von ZT0 oberhalb der Vektorlänge. ZT0 ist die 512-Bit-Tabelle, die die SME2-Formen von luti2 und luti4 lesen. Es werden keine Flags verändert.",
-        "es": "Mueve datos hacia o desde el registro de tabla de búsqueda ZT0 (SME2; la forma vectorial necesita FEAT_SME_LUTv2): movt lee en un registro de propósito general 8 bytes de ZT0 en un desplazamiento en bytes múltiplo de 8, o escribe un registro de propósito general en esos 8 bytes, pero estas dos formas provocan una excepción de instrucción indefinida fuera del estado de depuración, así que solo un depurador puede ejecutarlas. La forma vectorial, la que funciona en código normal, escribe un vector entero en ZT0 en un desplazamiento contado en longitudes de vector; con el desplazamiento 0 también borra la parte de ZT0 por encima de la longitud de vector. ZT0 es la tabla de 512 bits que leen las formas SME2 de luti2 y luti4. No cambia ningún indicador.",
-        "it": "Sposta dati verso o dal registro della tabella di ricerca ZT0 (SME2; la forma vettoriale richiede FEAT_SME_LUTv2): movt legge in un registro generale 8 byte di ZT0 a un offset in byte multiplo di 8, oppure scrive un registro generale in quegli 8 byte, ma entrambe queste forme generano un'eccezione di istruzione non definita fuori dallo stato di debug, quindi solo un debugger può eseguirle. La forma vettoriale, quella che funziona nel codice normale, scrive un intero vettore in ZT0 a un offset contato in lunghezze di vettore; con offset 0 azzera anche la parte di ZT0 oltre la lunghezza del vettore. ZT0 è la tabella da 512 bit che leggono le forme SME2 di luti2 e luti4. Nessun flag viene modificato.",
-        "ru": "Перемещает данные в регистр таблицы поиска ZT0 или из него (SME2; векторная форма требует FEAT_SME_LUTv2): movt читает в регистр общего назначения 8 байтов ZT0 по смещению в байтах, кратному 8, либо записывает регистр общего назначения в эти 8 байтов, но обе эти формы вызывают исключение неопределённой инструкции вне состояния отладки, так что выполнить их может только отладчик. Векторная форма, единственная работающая в обычном коде, записывает в ZT0 целый вектор по смещению, считаемому в длинах вектора; при смещении 0 она также обнуляет часть ZT0 выше длины вектора. ZT0 — это 512-битная таблица, которую читают формы SME2 у luti2 и luti4. Флаги не изменяются.",
-        "ar": "ينقل بيانات من سجل جدول البحث ZT0 أو إليه (SME2؛ وتتطلب الصيغة المتجهية FEAT_SME_LUTv2): تقرأ movt 8 بايتات من ZT0 عند إزاحة بالبايت من مضاعفات 8 إلى سجل عام، أو تكتب سجلًا عامًا في هذه البايتات، لكن هاتين الصيغتين كلتيهما تثيران استثناء تعليمة غير معرّفة خارج حالة التنقيح، فلا يستطيع تنفيذهما إلا مُنقّح. أما الصيغة المتجهية، وهي التي تعمل في الشيفرة العادية، فتكتب متجهًا كاملًا في ZT0 عند إزاحة تُعدّ بأطوال المتجه؛ ومع الإزاحة 0 تمسح أيضًا الجزء من ZT0 الواقع فوق طول المتجه. ZT0 هو جدول بعرض 512 بت تقرؤه صيغ SME2 من luti2 وluti4. لا تتغير أي أعلام."
+        "en": "Moves data to or from the 512-bit SME2 lookup table register ZT0. Each general-purpose register form transfers 8 bytes at a byte offset that is a multiple of 8 and is available in Debug state. The FEAT_SME_LUTv2 vector form copies up to 512 low bits from Zt. Its vector-length offset wraps within ZT0. At offset 0, the form clears any table bits above the copied value. No condition flags change.",
+        "zh-CN": "在 512 位的 SME2 查找表寄存器 ZT0 与其他寄存器之间传送数据。通用寄存器形式每次传送 8 字节，字节偏移量是 8 的倍数，并且只能在 Debug 状态使用。FEAT_SME_LUTv2 的向量形式从 Zt 复制最多 512 个低位，按向量长度计算的偏移量在 ZT0 内回绕。偏移量为 0 时将复制值以上的位清零。条件标志不变。",
+        "zh-TW": "在 512 位元的 SME2 查找表暫存器 ZT0 與其他暫存器之間傳送資料。通用暫存器形式每次傳送 8 位元組，位元組偏移量是 8 的倍數，並且只能在 Debug 狀態使用。FEAT_SME_LUTv2 的向量形式從 Zt 複製最多 512 個低位元，按向量長度計算的偏移量在 ZT0 內繞回。偏移量為 0 時將複製值以上的位元清為零。條件旗標維持不變。",
+        "ja": "512 ビットの SME2 ルックアップテーブルレジスタ ZT0 との間でデータを移します。汎用レジスタ形式は Debug 状態で利用でき、8 の倍数のバイトオフセットで 8 バイトを転送します。FEAT_SME_LUTv2 のベクトル形式は Zt の下位から最大 512 ビットを複写します。ベクトル長単位のオフセットは ZT0 内で折り返します。オフセット 0 では複写した値より上のビットをクリアします。条件フラグは変化しません。",
+        "ko": "512비트 SME2 조회 테이블 레지스터 ZT0으로 데이터를 보내거나 가져옵니다. 범용 레지스터 형식은 Debug 상태에서 사용할 수 있으며 8의 배수인 바이트 오프셋에서 8바이트를 전송합니다. FEAT_SME_LUTv2 벡터 형식은 Zt의 하위 최대 512비트를 복사합니다. 벡터 길이 단위의 오프셋은 ZT0 안에서 순환합니다. 오프셋이 0이면 복사한 값보다 위에 있는 비트를 지웁니다. 조건 플래그는 그대로입니다.",
+        "fr": "Transfère des données depuis ou vers ZT0, le registre de table SME2 de 512 bits. Chaque forme à registre général transfère 8 octets à un déplacement multiple de 8 et est disponible en état Debug. La forme vectorielle FEAT_SME_LUTv2 copie jusqu’à 512 bits bas de Zt. Le déplacement en longueurs vectorielles se replie dans ZT0. Au déplacement 0, elle efface les bits au-dessus de la valeur copiée. Les indicateurs de condition sont conservés.",
+        "de": "Überträgt Daten zu oder von ZT0, dem 512-Bit-Tabellenregister von SME2. Die Formen mit Universalregistern übertragen im Debug-Zustand 8 Byte an einem Byte-Offset, der ein Vielfaches von 8 ist. Die FEAT_SME_LUTv2-Vektorform kopiert bis zu 512 untere Bits aus Zt. Der Offset in Vektorlängen läuft in ZT0 zyklisch um. Bei Offset 0 löscht die Form die Bits oberhalb des kopierten Werts. Die Bedingungsflags bleiben erhalten.",
+        "es": "Mueve datos hacia o desde ZT0, el registro de tabla de SME2 de 512 bits. Cada forma con registro general transfiere 8 bytes en un desplazamiento en bytes múltiplo de 8 y está disponible en estado Debug. La forma vectorial FEAT_SME_LUTv2 copia hasta 512 bits bajos de Zt. El desplazamiento medido en longitudes de vector se ajusta dentro de ZT0. En el desplazamiento 0 borra los bits por encima del valor copiado. Los indicadores de condición se conservan.",
+        "it": "Trasferisce dati da o verso ZT0, il registro della tabella SME2 da 512 bit. Ogni forma con registro generale trasferisce 8 byte a un offset in byte multiplo di 8 ed è disponibile in stato Debug. La forma vettoriale FEAT_SME_LUTv2 copia fino a 512 bit bassi di Zt. L’offset in lunghezze vettoriali si avvolge all’interno di ZT0. All’offset 0 azzera i bit sopra il valore copiato. I flag di condizione restano invariati.",
+        "ru": "Переносит данные в 512-битный табличный регистр ZT0 из SME2 или из него. Формы с регистром общего назначения доступны в состоянии Debug и переносят по 8 байт со смещением, кратным 8. Векторная форма FEAT_SME_LUTv2 копирует до 512 младших битов Zt. Смещение в единицах длины вектора циклически ограничено размером ZT0. При смещении 0 биты выше скопированного значения обнуляются. Флаги условий сохраняются.",
+        "ar": "تنقل البيانات من سجل جدول البحث ZT0 في SME2 أو إليه، وعرضه 512 بتاً. تنقل صيغة سجل الأغراض العامة 8 بايتات بإزاحة بالبايت هي مضاعف للعدد 8، وتتاح في حالة Debug. تنسخ الصيغة المتجهية FEAT_SME_LUTv2 ما يصل إلى 512 من البتات الدنيا من Zt. وتلتف الإزاحة المقاسة بأطوال المتجهات ضمن ZT0. عند الإزاحة 0 تصفّر البتات فوق القيمة المنسوخة. تبقى أعلام الشرط كما هي."
       },
       "operation": "Xt ← ZT0 bytes [off, off+7] and ZT0 bytes [off, off+7] ← Xt (Debug state only); or ZT0 vector at off × VL ← Zt (offset 0 also clears the rest of ZT0)",
-      "forms": ["movt Xt, ZT0[off]", "movt ZT0[off], Xt", "movt ZT0[off, MUL VL], Zt"],
+      "forms": ["movt Xt, ZT0[off]", "movt ZT0[off], Xt", "movt zt0{[off, mul vl]}, Zt"],
       "see": ["luti2", "luti4", "movaz"]
     },
     "movz": {
@@ -17593,7 +17926,9 @@
         "mul Vd.T, Vn.T, Vm.T",
         "mul Zdn.T, Pg/M, Zdn.T, Zm.T",
         "mul Zd.T, Zn.T, Zm.T",
-        "mul Zdn.T, Zdn.T, #imm"
+        "mul Zdn.T, Zdn.T, #imm",
+        "mul Vd.T, Vn.T, Vm.Ts[index]",
+        "mul Zd.H, Zn.H, Zm.H[imm]"
       ],
       "tips": [
         {
@@ -17662,7 +17997,7 @@
         "ar": "يكتب النفي البتّي للمصدر في الوجهة (اسم مستعار لـ orn مع سجل الصفر)."
       },
       "operation": "Xd ← ~(Xm shifted)",
-      "forms": ["mvn Xd, Xm{, shift #amount}", "mvn Wd, Wm{, shift #amount}"],
+      "forms": ["mvn Xd, Xm{, shift #amount}", "mvn Wd, Wm{, shift #amount}", "mvn Vd.T, Vn.T"],
       "examples": [
         {
           "asm": "mvn w0, w1",
@@ -17750,7 +18085,8 @@
         "orrs Pd.B, Pg/Z, Pn.B, Pm.B",
         "eors Pd.B, Pg/Z, Pn.B, Pm.B",
         "nots Pd.B, Pg/Z, Pn.B",
-        "movs Pd.B, Pg/Z, Pn.B"
+        "movs Pd.B, Pg/Z, Pn.B",
+        "movs Pd.B, Pn.B"
       ],
       "flags": {
         "writes": ["N (s forms)", "Z (s forms)", "C (s forms)", "V (s forms)"]
@@ -18137,7 +18473,8 @@
         "orr Zdn.T, Pg/M, Zdn.T, Zm.T",
         "orr Zd.D, Zn.D, Zm.D",
         "orr Zdn.T, Zdn.T, #bitmask",
-        "orr Pd.B, Pg/Z, Pn.B, Pm.B"
+        "orr Pd.B, Pg/Z, Pn.B, Pm.B",
+        "orr Vd.T, #imm8{, lsl #amount}"
       ],
       "tips": [
         {
@@ -19070,7 +19407,33 @@
         "ar": "جلب مسبق للذاكرة: يلمّح إلى أن عنوانًا سيُقرأ أو يُكتب قريبًا ليجلبه التخزين المؤقت مسبقًا. لا يسبب أي عطل ولا يغيّر السجلات أو الذاكرة. لا تتغير أي أعلام."
       },
       "operation": "prefetch(address, type, target, policy)",
-      "forms": ["prfm <type><target><policy>, [Xn{, #imm}]", "prfm #imm5, [Xn{, #imm}]"],
+      "forms": [
+        "prfm <type><target><policy>, [Xn{, #imm}]",
+        "prfm #imm5, [Xn{, #imm}]",
+        "prfm <prfop>, label",
+        "prfm <prfop>, [Xn|sp, Wm, uxtw|sxtw{ #3}]",
+        "prfm <prfop>, [Xn|sp, Xm{, lsl #3}]",
+        "prfm <prfop>, [Xn|sp, Xm, sxtx{ #3}]",
+        "prfm #imm5, label",
+        "prfm #imm5, [Xn|sp, Wm, uxtw|sxtw{ #3}]",
+        "prfm #imm5, [Xn|sp, Xm{, lsl #3}]",
+        "prfm #imm5, [Xn|sp, Xm, sxtx{ #3}]"
+      ],
+      "tips": [
+        {
+          "en": "The register-indexed form adds an extended or shifted register value to the base. The literal form computes its address from PC and a signed immediate offset.",
+          "zh-CN": "寄存器索引形式把扩展或移位后的寄存器值加到基址。文字形式用 PC 和有符号立即数偏移量计算地址。",
+          "zh-TW": "暫存器索引形式把擴展或移位後的暫存器值加到基底。常值形式用 PC 和帶正負號的立即偏移量計算位址。",
+          "ja": "レジスタ索引形式は拡張またはシフトしたレジスタ値をベースに加えます。リテラル形式は PC と符号付き即値オフセットからアドレスを計算します。",
+          "ko": "레지스터 인덱스 형식은 확장하거나 시프트한 레지스터 값을 베이스에 더합니다. 리터럴 형식은 PC와 부호 있는 즉시 오프셋으로 주소를 계산합니다.",
+          "fr": "La forme indexée ajoute à la base une valeur de registre étendue ou décalée. La forme littérale calcule son adresse à partir de PC et d’un déplacement immédiat signé.",
+          "de": "Die registerindizierte Form addiert einen erweiterten oder verschobenen Registerwert zur Basis. Die Literalform berechnet die Adresse aus PC und einem vorzeichenbehafteten Sofortoffset.",
+          "es": "La forma indexada por registro suma a la base un valor de registro extendido o desplazado. La forma literal calcula su dirección con PC y un desplazamiento inmediato con signo.",
+          "it": "La forma indicizzata da registro aggiunge alla base un valore di registro esteso o traslato. La forma letterale calcola l’indirizzo con PC e un offset immediato con segno.",
+          "ru": "Форма с регистровым индексом прибавляет к базе расширенное или сдвинутое значение регистра. Литеральная форма вычисляет адрес из PC и знакового непосредственного смещения.",
+          "ar": "تضيف الصيغة المفهرسة بسجل قيمة سجل موسّعة أو مزاحة إلى الأساس. وتحسب الصيغة الحرفية عنوانها من PC وإزاحة فورية ذات إشارة."
+        }
+      ],
       "examples": [
         {
           "asm": "prfm pldl1keep, [x0]",
@@ -23240,7 +23603,11 @@
         "smax {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, Zm.T",
         "smax {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, Zm.T",
         "smax {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, {Zm1.T-Zm2.T}",
-        "smax {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}"
+        "smax {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}",
+        "smax Xd, Xn, #simm",
+        "smax Xd, Xn, Xm",
+        "smax Wd, Wn, #simm",
+        "smax Wd, Wn, Wm"
       ],
       "tips": [
         {
@@ -23268,6 +23635,19 @@
           "it": "Forma SME2: opera su un gruppo di due o quattro registri vettoriali consecutivi (un elenco di registri) e applica l'operazione a ogni registro del gruppo.",
           "ru": "Форма SME2: работает с группой из двух или четырёх последовательных векторных регистров (списком регистров) и применяет операцию к каждому регистру группы.",
           "ar": "صيغة SME2: تعمل على مجموعة من سجلين أو أربعة سجلات متجهة متتالية (قائمة سجلات) وتطبّق العملية على كل سجل في المجموعة."
+        },
+        {
+          "en": "The scalar forms (FEAT_CSSC) select the smaller or larger of two whole W or X values. The second operand can be a register or an 8-bit immediate.",
+          "zh-CN": "标量形式（FEAT_CSSC）比较两个完整的 W 或 X 宽度的值，选出较小值或较大值。第二个操作数可以是寄存器或 8 位立即数。",
+          "zh-TW": "純量形式（FEAT_CSSC）比較兩個完整的 W 或 X 寬度的值，選出較小值或較大值。第二個運算元可以是暫存器或 8 位元立即值。",
+          "ja": "スカラー形式（FEAT_CSSC）は W または X の幅で 2 つの値を比較し、小さい方または大きい方を選びます。第 2 オペランドはレジスタまたは 8 ビットの即値です。",
+          "ko": "스칼라 형식(FEAT_CSSC)은 W 또는 X 너비의 두 값 전체를 비교해 더 작은 값이나 더 큰 값을 고릅니다. 두 번째 피연산자는 레지스터나 8비트 즉시값입니다.",
+          "fr": "Les formes scalaires (FEAT_CSSC) choisissent la plus petite ou la plus grande des deux valeurs de largeur W ou X. Le second opérande peut être un registre ou une valeur immédiate sur 8 bits.",
+          "de": "Die skalaren Formen (FEAT_CSSC) wählen den kleineren oder größeren von zwei vollständigen W- oder X-Werten. Der zweite Operand kann ein Register oder ein 8-Bit-Sofortwert sein.",
+          "es": "Las formas escalares (FEAT_CSSC) eligen el menor o el mayor de dos valores completos de ancho W o X. El segundo operando puede ser un registro o un inmediato de 8 bits.",
+          "it": "Le forme scalari (FEAT_CSSC) scelgono il minore o il maggiore fra due valori interi di ampiezza W o X. Il secondo operando può essere un registro o un immediato a 8 bit.",
+          "ru": "Скалярные формы (FEAT_CSSC) выбирают меньшее или большее из двух значений полной ширины W или X. Второй операнд — регистр или 8-битное непосредственное значение.",
+          "ar": "تختار الصيغ القياسية (FEAT_CSSC) القيمة الأصغر أو الأكبر من قيمتين بعرض سجل W أو X كاملاً. ويمكن أن يكون المعامل الثاني سجلاً أو قيمة فورية بعرض 8 بتات."
         }
       ],
       "examples": [
@@ -23448,22 +23828,13 @@
         "smin {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, Zm.T",
         "smin {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, Zm.T",
         "smin {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, {Zm1.T-Zm2.T}",
-        "smin {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}"
+        "smin {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}",
+        "smin Xd, Xn, #simm",
+        "smin Xd, Xn, Xm",
+        "smin Wd, Wn, #simm",
+        "smin Wd, Wn, Wm"
       ],
       "tips": [
-        {
-          "en": "The suffix after a register (8b, 16b, 4h, 8h, 2s, 4s, 2d) gives the lane count and width: b = 8 bits, h = 16, s = 32, d = 64. The 64-bit forms (8b, 4h, 2s) clear the upper half of the destination.",
-          "zh-CN": "寄存器后的后缀（8b、16b、4h、8h、2s、4s、2d）给出通道数和宽度：b = 8 位，h = 16，s = 32，d = 64。64 位形式（8b、4h、2s）会清零目的寄存器的高半部分。",
-          "zh-TW": "暫存器後的後綴（8b、16b、4h、8h、2s、4s、2d）給出通道數和寬度：b = 8 位元，h = 16，s = 32，d = 64。64 位元形式（8b、4h、2s）會清零目的暫存器的高半部分。",
-          "ja": "レジスタの後ろのサフィックス（8b、16b、4h、8h、2s、4s、2d）はレーン数と幅を表します。b = 8 ビット、h = 16、s = 32、d = 64 です。64 ビット形式（8b、4h、2s）はデスティネーションの上位半分をクリアします。",
-          "ko": "레지스터 뒤의 접미사(8b, 16b, 4h, 8h, 2s, 4s, 2d)는 레인 수와 너비를 나타냅니다. b = 8비트, h = 16, s = 32, d = 64입니다. 64비트 형식(8b, 4h, 2s)은 대상의 상위 절반을 지웁니다.",
-          "fr": "Le suffixe après un registre (8b, 16b, 4h, 8h, 2s, 4s, 2d) donne le nombre et la largeur des voies : b = 8 bits, h = 16, s = 32, d = 64. Les formes 64 bits (8b, 4h, 2s) effacent la moitié haute de la destination.",
-          "de": "Das Suffix hinter einem Register (8b, 16b, 4h, 8h, 2s, 4s, 2d) gibt Anzahl und Breite der Lanes an: b = 8 Bit, h = 16, s = 32, d = 64. Die 64-Bit-Formen (8b, 4h, 2s) löschen die obere Hälfte des Ziels.",
-          "es": "El sufijo tras un registro (8b, 16b, 4h, 8h, 2s, 4s, 2d) indica el número y el ancho de los carriles: b = 8 bits, h = 16, s = 32, d = 64. Las formas de 64 bits (8b, 4h, 2s) borran la mitad superior del destino.",
-          "it": "Il suffisso dopo un registro (8b, 16b, 4h, 8h, 2s, 4s, 2d) indica numero e larghezza delle corsie: b = 8 bit, h = 16, s = 32, d = 64. Le forme a 64 bit (8b, 4h, 2s) azzerano la metà alta della destinazione.",
-          "ru": "Суффикс после регистра (8b, 16b, 4h, 8h, 2s, 4s, 2d) задаёт число и ширину линий: b = 8 бит, h = 16, s = 32, d = 64. 64-битные формы (8b, 4h, 2s) очищают старшую половину приёмника.",
-          "ar": "اللاحقة بعد السجل (8b وَ16b وَ4h وَ8h وَ2s وَ4s وَ2d) تحدد عدد المسارات وعرضها: b = 8 بتات، h = 16، s = 32، d = 64. الصيغ ذات 64 بت (8b وَ4h وَ2s) تمسح النصف العلوي من الوجهة."
-        },
         {
           "en": "SVE form: the same operation on whole scalable vectors under a governing predicate. Only the elements that the predicate marks active are computed, and with /M (merging) the other elements of the destination keep their old value. The destination is also the first source.",
           "zh-CN": "SVE 形式：在控制谓词的作用下，对整个可伸缩向量做同样的运算。只计算谓词标记为活动的元素，使用 /M（合并）时，目的寄存器的其他元素保持原值。目的寄存器同时也是第一个源操作数。",
@@ -23489,6 +23860,19 @@
           "it": "Forma SME2: opera su un gruppo di due o quattro registri vettoriali consecutivi (un elenco di registri) e applica l'operazione a ogni registro del gruppo.",
           "ru": "Форма SME2: работает с группой из двух или четырёх последовательных векторных регистров (списком регистров) и применяет операцию к каждому регистру группы.",
           "ar": "صيغة SME2: تعمل على مجموعة من سجلين أو أربعة سجلات متجهة متتالية (قائمة سجلات) وتطبّق العملية على كل سجل في المجموعة."
+        },
+        {
+          "en": "The scalar forms (FEAT_CSSC) select the smaller or larger of two whole W or X values. The second operand can be a register or an 8-bit immediate.",
+          "zh-CN": "标量形式（FEAT_CSSC）比较两个完整的 W 或 X 宽度的值，选出较小值或较大值。第二个操作数可以是寄存器或 8 位立即数。",
+          "zh-TW": "純量形式（FEAT_CSSC）比較兩個完整的 W 或 X 寬度的值，選出較小值或較大值。第二個運算元可以是暫存器或 8 位元立即值。",
+          "ja": "スカラー形式（FEAT_CSSC）は W または X の幅で 2 つの値を比較し、小さい方または大きい方を選びます。第 2 オペランドはレジスタまたは 8 ビットの即値です。",
+          "ko": "스칼라 형식(FEAT_CSSC)은 W 또는 X 너비의 두 값 전체를 비교해 더 작은 값이나 더 큰 값을 고릅니다. 두 번째 피연산자는 레지스터나 8비트 즉시값입니다.",
+          "fr": "Les formes scalaires (FEAT_CSSC) choisissent la plus petite ou la plus grande des deux valeurs de largeur W ou X. Le second opérande peut être un registre ou une valeur immédiate sur 8 bits.",
+          "de": "Die skalaren Formen (FEAT_CSSC) wählen den kleineren oder größeren von zwei vollständigen W- oder X-Werten. Der zweite Operand kann ein Register oder ein 8-Bit-Sofortwert sein.",
+          "es": "Las formas escalares (FEAT_CSSC) eligen el menor o el mayor de dos valores completos de ancho W o X. El segundo operando puede ser un registro o un inmediato de 8 bits.",
+          "it": "Le forme scalari (FEAT_CSSC) scelgono il minore o il maggiore fra due valori interi di ampiezza W o X. Il secondo operando può essere un registro o un immediato a 8 bit.",
+          "ru": "Скалярные формы (FEAT_CSSC) выбирают меньшее или большее из двух значений полной ширины W или X. Второй операнд — регистр или 8-битное непосредственное значение.",
+          "ar": "تختار الصيغ القياسية (FEAT_CSSC) القيمة الأصغر أو الأكبر من قيمتين بعرض سجل W أو X كاملاً. ويمكن أن يكون المعامل الثاني سجلاً أو قيمة فورية بعرض 8 بتات."
         }
       ],
       "examples": [
@@ -23650,7 +24034,10 @@
         "smlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H",
         "smlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "smlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H",
-        "smlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}"
+        "smlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}",
+        "smlal Vd.Ta, Vn.Tb, Vm.Ts[index]",
+        "smlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "smlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]"
       ],
       "tips": [
         {
@@ -23723,7 +24110,7 @@
         "ar": "لكل مسار، يضرب العنصرين المتناظرين في Vn وVm إلى نواتج بضعف العرض ويضيفها إلى عناصر Vd ذات العرض المضاعف. تُعامل العناصر كأعداد صحيحة ذات إشارة. الصيغة ذات 2 تأخذ عناصر المصدر من النصف العلوي لسجلات المصدر بدلًا من النصف السفلي. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vd[i] + Vn[i] · Vm[i] (widened)",
-      "forms": ["smlal2 Vd.Ta, Vn.Tb, Vm.Tb"],
+      "forms": ["smlal2 Vd.Ta, Vn.Tb, Vm.Tb", "smlal2 Vd.Ta, Vn.Tb, Vm.Ts[index]"],
       "examples": [
         {
           "asm": "smlal2 v0.4s, v1.8h, v2.8h",
@@ -23803,11 +24190,50 @@
         "smlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, Zm.B",
         "smlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, {Zm1.B-Zm4.B}",
         "smlall za.d[Wv, off:off+3], Zn.H, Zm.H",
+        "smlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, Zm.B[imm]",
+        "smlall za.d[Wv, off:off+3, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "smlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B[imm]",
+        "smlall za.d[Wv, off:off+3, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]",
+        "smlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B",
+        "smlall za.d[Wv, off:off+3, vgx4], {Zn1.H-Zn4.H}, Zm.H",
+        "smlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, {Zm1.B-Zm2.B}",
+        "smlall za.d[Wv, off:off+3, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "smlsll za.s[Wv, off:off+3], Zn.B, Zm.B",
+        "smlsll za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, Zm.B[imm]",
+        "smlsll za.d[Wv, off:off+3, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "smlsll za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B[imm]",
+        "smlsll za.d[Wv, off:off+3, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]",
+        "smlsll za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B",
+        "smlsll za.d[Wv, off:off+3, vgx4], {Zn1.H-Zn4.H}, Zm.H",
+        "smlsll za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, {Zm1.B-Zm2.B}",
+        "smlsll za.d[Wv, off:off+3, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "umlall za.s[Wv, off:off+3], Zn.B, Zm.B",
+        "umlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, Zm.B[imm]",
+        "umlall za.d[Wv, off:off+3, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "umlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B[imm]",
+        "umlall za.d[Wv, off:off+3, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]",
+        "umlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B",
+        "umlall za.d[Wv, off:off+3, vgx4], {Zn1.H-Zn4.H}, Zm.H",
+        "umlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, {Zm1.B-Zm2.B}",
+        "umlall za.d[Wv, off:off+3, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "umlsll za.s[Wv, off:off+3], Zn.B, Zm.B",
+        "umlsll za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, Zm.B[imm]",
+        "umlsll za.d[Wv, off:off+3, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "umlsll za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B[imm]",
+        "umlsll za.d[Wv, off:off+3, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]",
+        "umlsll za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B",
+        "umlsll za.d[Wv, off:off+3, vgx4], {Zn1.H-Zn4.H}, Zm.H",
+        "umlsll za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, {Zm1.B-Zm2.B}",
+        "umlsll za.d[Wv, off:off+3, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "usmlall za.s[Wv, off:off+3], Zn.B, Zm.B",
-        "sumlall za.s[Wv, off:off+3], Zn.B, Zm.B[imm]"
+        "usmlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, Zm.B[imm]",
+        "usmlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B[imm]",
+        "usmlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B",
+        "usmlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, {Zm1.B-Zm2.B}",
+        "sumlall za.s[Wv, off:off+3], Zn.B, Zm.B[imm]",
+        "sumlall za.s[Wv, off:off+3, vgx2], {Zn1.B-Zn2.B}, Zm.B[imm]",
+        "sumlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B[imm]",
+        "sumlall za.s[Wv, off:off+3, vgx4], {Zn1.B-Zn4.B}, Zm.B"
       ],
       "see": ["smopa", "fmlall", "smlal", "sdot"]
     },
@@ -23837,7 +24263,10 @@
         "smlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H",
         "smlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "smlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H",
-        "smlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}"
+        "smlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}",
+        "smlsl Vd.Ta, Vn.Tb, Vm.Ts[index]",
+        "smlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "smlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]"
       ],
       "tips": [
         {
@@ -23910,7 +24339,7 @@
         "ar": "لكل مسار، يضرب العنصرين المتناظرين في Vn وVm إلى نواتج بضعف العرض ويطرحها من عناصر Vd ذات العرض المضاعف. تُعامل العناصر كأعداد صحيحة ذات إشارة. الصيغة ذات 2 تأخذ عناصر المصدر من النصف العلوي لسجلات المصدر بدلًا من النصف السفلي. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vd[i] − Vn[i] · Vm[i] (widened)",
-      "forms": ["smlsl2 Vd.Ta, Vn.Tb, Vm.Tb"],
+      "forms": ["smlsl2 Vd.Ta, Vn.Tb, Vm.Tb", "smlsl2 Vd.Ta, Vn.Tb, Vm.Ts[index]"],
       "examples": [
         {
           "asm": "smlsl2 v0.2d, v1.4s, v2.4s",
@@ -24253,7 +24682,7 @@
         "ar": "ضرب طويل بإشارة: يضرب قيمتين بطول 32 بت بإشارة وينتج حاصلًا بطول 64 بت (اسم مستعار لـ smaddl). تُوسّع الصيغة المتجهة كل مسار. لا تتغير أي أعلام."
       },
       "operation": "Xd ← sign_extend(Wn) × sign_extend(Wm)",
-      "forms": ["smull Xd, Wn, Wm", "smull Vd.T, Vn.Tb, Vm.Tb"],
+      "forms": ["smull Xd, Wn, Wm", "smull Vd.T, Vn.Tb, Vm.Tb", "smull Vd.Ta, Vn.Tb, Vm.Ts[index]"],
       "examples": [
         {
           "asm": "smull x0, w1, w2",
@@ -24293,7 +24722,7 @@
         "ar": "لكل مسار، يضرب العنصرين المتناظرين في Vn وVm ويكتب النواتج موسّعة إلى ضعف حجم العنصر في Vd؛ ولا تضيع أي بتات بسبب الاقتطاع. تُعامل العناصر كأعداد صحيحة ذات إشارة. الصيغة ذات 2 تأخذ عناصر المصدر من النصف العلوي لسجلات المصدر بدلًا من النصف السفلي. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] · Vm[i] (widened)",
-      "forms": ["smull2 Vd.Ta, Vn.Tb, Vm.Tb"],
+      "forms": ["smull2 Vd.Ta, Vn.Tb, Vm.Tb", "smull2 Vd.Ta, Vn.Tb, Vm.Ts[index]"],
       "examples": [
         {
           "asm": "smull2 v0.2d, v1.4s, v2.4s",
@@ -24471,7 +24900,8 @@
         "sqadd Vd.T, Vn.T, Vm.T",
         "sqadd Zd.T, Zn.T, Zm.T",
         "sqadd Zdn.T, Zdn.T, #imm{, lsl #8}",
-        "sqadd Zdn.T, Pg/M, Zdn.T, Zm.T"
+        "sqadd Zdn.T, Pg/M, Zdn.T, Zm.T",
+        "sqadd Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, Bm|Hm|Sm|Dm"
       ],
       "tips": [
         {
@@ -24625,8 +25055,12 @@
         "sqdmlal Vd.Ta, Vn.Tb, Vm.Tb",
         "sqdmlal2 Vd.Ta, Vn.Tb, Vm.Tb",
         "sqdmlsl Vd.Ta, Vn.Tb, Vm.Tb",
+        "sqdmlsl Sd|Dd, Hn|Sn, Vm.Ts[index]",
+        "sqdmlsl Sd|Dd, Hn|Sn, Hm|Sm",
         "sqdmlsl2 Vd.Ta, Vn.Tb, Vm.Tb",
-        "sqdmlal Vd.Ta, Vn.Tb, Vm.Ts[index]"
+        "sqdmlal Vd.Ta, Vn.Tb, Vm.Ts[index]",
+        "sqdmlal Sd|Dd, Hn|Sn, Vm.Ts[index]",
+        "sqdmlal Sd|Dd, Hn|Sn, Hm|Sm"
       ],
       "see": ["sqdmull", "smlal"]
     },
@@ -24705,7 +25139,10 @@
         "sqdmulh {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, Zm.T",
         "sqdmulh {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, Zm.T",
         "sqdmulh {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, {Zm1.T-Zm2.T}",
-        "sqdmulh {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}"
+        "sqdmulh {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}",
+        "sqdmulh Hd|Sd, Hn|Sn, Vm.Ts[index]",
+        "sqdmulh Vd.T, Vn.T, Vm.Ts[index]",
+        "sqdmulh Hd|Sd, Hn|Sn, Hm|Sm"
       ],
       "tips": [
         {
@@ -24804,7 +25241,8 @@
         "sqdmull Vd.Ta, Vn.Tb, Vm.Tb",
         "sqdmull2 Vd.Ta, Vn.Tb, Vm.Tb",
         "sqdmull Vd.Ta, Vn.Tb, Vm.Ts[index]",
-        "sqdmull Sd|Dd, Hn|Sn, Hm|Sm"
+        "sqdmull Sd|Dd, Hn|Sn, Hm|Sm",
+        "sqdmull Sd|Dd, Hn|Sn, Vm.Ts[index]"
       ],
       "examples": [
         {
@@ -24911,12 +25349,14 @@
       "forms": [
         "sqincp Xdn, Pm.T, Wdn",
         "sqincp Xdn, Pm.T",
-        "sqincp Zdn.T, Pm",
+        "sqincp Zdn.T, Pm.T",
         "sqdecp Xdn, Pm.T, Wdn",
+        "sqdecp Zdn.T, Pm.T",
         "uqincp Wdn, Pm.T",
         "uqincp Xdn, Pm.T",
-        "uqincp Zdn.T, Pm",
-        "uqdecp Wdn, Pm.T"
+        "uqincp Zdn.T, Pm.T",
+        "uqdecp Wdn, Pm.T",
+        "uqdecp Zdn.T, Pm.T"
       ],
       "see": ["incp", "cntp", "sqincb"]
     },
@@ -24939,7 +25379,12 @@
         "ar": "لكل مسار، يعكس إشارة العنصر ذي الإشارة في Vn مع الإشباع: تصبح القيمة الأكثر سلبية هي الأكثر إيجابية بدل أن تبقى سالبة. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate(−Vn[i])",
-      "forms": ["sqneg Vd.T, Vn.T", "sqneg Zd.T, Pg/M, Zn.T", "sqneg Zd.T, Pg/Z, Zn.T"],
+      "forms": [
+        "sqneg Vd.T, Vn.T",
+        "sqneg Zd.T, Pg/M, Zn.T",
+        "sqneg Zd.T, Pg/Z, Zn.T",
+        "sqneg Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn"
+      ],
       "tips": [
         {
           "en": "SVE form: the same operation on each active element of a scalable vector, applied to every element on its own, whatever the element size in the suffix. The governing predicate chooses the elements, and with /M (merging) the others keep their old value in the destination.",
@@ -25029,8 +25474,12 @@
         "sqrdmlsh Vd.T, Vn.T, Vm.T",
         "sqrdmlah Zda.T, Zn.T, Zm.T",
         "sqrdmlah Zda.T, Zn.T, Zm.T[index]",
+        "sqrdmlah Hd|Sd, Hn|Sn, Vm.Ts[index]",
+        "sqrdmlah Hd|Sd, Hn|Sn, Hm|Sm",
         "sqrdmlsh Zda.T, Zn.T, Zm.T",
-        "sqrdmlsh Zda.T, Zn.T, Zm.T[index]"
+        "sqrdmlsh Zda.T, Zn.T, Zm.T[index]",
+        "sqrdmlsh Hd|Sd, Hn|Sn, Vm.Ts[index]",
+        "sqrdmlsh Hd|Sd, Hn|Sn, Hm|Sm"
       ],
       "tips": [
         {
@@ -25132,7 +25581,14 @@
         "ar": "لكل مسار، يضرب العناصر المتناظرة ذات الإشارة في Vn وVm ويضاعف الناتج ويكتب نصفه العلوي في Vd مع الإشباع (لا يفيض إلا -1 × -1). وهو الضرب الكسري بالفاصلة الثابتة (Q15 أو Q31). إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. تُقرَّب النتيجة قبل أخذ النصف العلوي. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← sat((2 · Vn[i] · Vm[i]) >> esize)",
-      "forms": ["sqrdmulh Vd.T, Vn.T, Vm.T", "sqrdmulh Zd.T, Zn.T, Zm.T", "sqrdmulh Zd.T, Zn.T, Zm.T[index]"],
+      "forms": [
+        "sqrdmulh Vd.T, Vn.T, Vm.T",
+        "sqrdmulh Zd.T, Zn.T, Zm.T",
+        "sqrdmulh Zd.T, Zn.T, Zm.T[index]",
+        "sqrdmulh Hd|Sd, Hn|Sn, Vm.Ts[index]",
+        "sqrdmulh Vd.T, Vn.T, Vm.Ts[index]",
+        "sqrdmulh Hd|Sd, Hn|Sn, Hm|Sm"
+      ],
       "tips": [
         {
           "en": "SVE form: the same operation on whole scalable vectors with no predicate, so every element is processed. The element size comes from the suffix (b, h, s or d), and the implementation chooses the vector length: any multiple of 128 bits from 128 to 2048.",
@@ -25213,7 +25669,11 @@
         "ar": "لكل مسار، يزيح عنصر Vn إلى اليسار بالمقدار ذي الإشارة الموجود في البايت الأدنى من العنصر المقابل في Vm؛ والمقدار السالب يعني إزاحة لليمين (حسابية للعناصر ذات الإشارة ومنطقية لعديمة الإشارة). تُعامل العناصر كأعداد صحيحة ذات إشارة. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. الإزاحة لليمين تقرّب إلى أقرب قيمة بدل الاقتطاع. الإزاحة لليسار التي كانت ستفيض تُشبَع بدل إسقاط البتات. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] << (signed byte of Vm[i])",
-      "forms": ["sqrshl Vd.T, Vn.T, Vm.T", "sqrshl Zdn.T, Pg/M, Zdn.T, Zm.T"],
+      "forms": [
+        "sqrshl Vd.T, Vn.T, Vm.T",
+        "sqrshl Zdn.T, Pg/M, Zdn.T, Zm.T",
+        "sqrshl Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, Bm|Hm|Sm|Dm"
+      ],
       "tips": [
         {
           "en": "SVE form: the same operation on whole scalable vectors under a governing predicate. Only the elements that the predicate marks active are computed, and with /M (merging) the other elements of the destination keep their old value. The destination is also the first source.",
@@ -25312,7 +25772,8 @@
       "forms": [
         "sqrshrn Vd.Tb, Vn.Ta, #shift",
         "sqrshrn Zd.H, {Zn1.S-Zn2.S}, #shift",
-        "sqrshrn Zd.B, {Zn1.S-Zn4.S}, #shift"
+        "sqrshrn Zd.B, {Zn1.S-Zn4.S}, #shift",
+        "sqrshrn Bd|Hd|Sd, Hn|Sn|Dn, #shift"
       ],
       "tips": [
         {
@@ -25446,7 +25907,8 @@
       "forms": [
         "sqrshrun Vd.Tb, Vn.Ta, #shift",
         "sqrshrun Zd.H, {Zn1.S-Zn2.S}, #shift",
-        "sqrshrun Zd.B, {Zn1.S-Zn4.S}, #shift"
+        "sqrshrun Zd.B, {Zn1.S-Zn4.S}, #shift",
+        "sqrshrun Bd|Hd|Sd, Hn|Sn|Dn, #shift"
       ],
       "tips": [
         {
@@ -25565,7 +26027,9 @@
         "sqshl Vd.T, Vn.T, Vm.T",
         "sqshl Vd.T, Vn.T, #shift",
         "sqshl Zdn.T, Pg/M, Zdn.T, Zm.T",
-        "sqshl Zdn.T, Pg/M, Zdn.T, #imm"
+        "sqshl Zdn.T, Pg/M, Zdn.T, #imm",
+        "sqshl Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, #shift",
+        "sqshl Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, Bm|Hm|Sm|Dm"
       ],
       "tips": [
         {
@@ -25656,7 +26120,11 @@
         "ar": "يزيح كل عنصر ذي إشارة في Vn إلى اليسار بقيمة فورية ويشبع النتيجة إلى المدى عديم الإشارة (المدخلات السالبة تعطي 0). إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate_unsigned(Vn[i] << imm)",
-      "forms": ["sqshlu Vd.T, Vn.T, #shift", "sqshlu Zdn.T, Pg/M, Zdn.T, #imm"],
+      "forms": [
+        "sqshlu Vd.T, Vn.T, #shift",
+        "sqshlu Zdn.T, Pg/M, Zdn.T, #imm",
+        "sqshlu Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, #shift"
+      ],
       "tips": [
         {
           "en": "SVE form: the same operation on whole scalable vectors under a governing predicate. Only the elements that the predicate marks active are computed, and with /M (merging) the other elements of the destination keep their old value. The destination is also the first source.",
@@ -25724,7 +26192,7 @@
         "ar": "يزيح كل عنصر في Vn إلى اليمين بقيمة فورية ثم يضيّقه إلى نصف العرض مع الإشباع ويكتب النتائج في Vd. تُعامل العناصر كأعداد صحيحة ذات إشارة. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate(Vn[i] >> imm)",
-      "forms": ["sqshrn Vd.Tb, Vn.Ta, #shift"],
+      "forms": ["sqshrn Vd.Tb, Vn.Ta, #shift", "sqshrn Bd|Hd|Sd, Hn|Sn|Dn, #shift"],
       "examples": [
         {
           "asm": "sqshrn v0.4h, v1.4s, #4",
@@ -25835,7 +26303,7 @@
         "ar": "يزيح كل عنصر ذي إشارة في Vn إلى اليمين بقيمة فورية ثم يضيّقه إلى نصف العرض مع الإشباع إلى المدى عديم الإشارة (تصبح القيم السالبة 0) ويكتب النتائج في Vd. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate_unsigned(Vn[i] >> imm)",
-      "forms": ["sqshrun Vd.Tb, Vn.Ta, #shift"],
+      "forms": ["sqshrun Vd.Tb, Vn.Ta, #shift", "sqshrun Bd|Hd|Sd, Hn|Sn|Dn, #shift"],
       "examples": [
         {
           "asm": "sqshrun v0.4h, v1.4s, #4",
@@ -25946,7 +26414,8 @@
         "sqsub Vd.T, Vn.T, Vm.T",
         "sqsub Zd.T, Zn.T, Zm.T",
         "sqsub Zdn.T, Zdn.T, #imm{, lsl #8}",
-        "sqsub Zdn.T, Pg/M, Zdn.T, Zm.T"
+        "sqsub Zdn.T, Pg/M, Zdn.T, Zm.T",
+        "sqsub Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, Bm|Hm|Sm|Dm"
       ],
       "tips": [
         {
@@ -26031,7 +26500,7 @@
         "ar": "يضيّق كل عنصر ذي إشارة في Vn إلى نصف العرض مع الإشباع إلى المدى ذي الإشارة ويكتب النتائج في Vd. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate_signed(Vn[i])",
-      "forms": ["sqxtn Vd.Tb, Vn.Ta"],
+      "forms": ["sqxtn Vd.Tb, Vn.Ta", "sqxtn Bd|Hd|Sd, Hn|Sn|Dn"],
       "examples": [
         {
           "asm": "sqxtn v0.4h, v1.4s",
@@ -26140,7 +26609,7 @@
         "ar": "يضيّق كل عنصر ذي إشارة في Vn إلى نصف العرض مع الإشباع إلى المدى عديم الإشارة (تصبح القيم السالبة 0) ويكتب النتائج في Vd. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate_unsigned(signed Vn[i])",
-      "forms": ["sqxtun Vd.Tb, Vn.Ta"],
+      "forms": ["sqxtun Vd.Tb, Vn.Ta", "sqxtun Bd|Hd|Sd, Hn|Sn|Dn"],
       "examples": [
         {
           "asm": "sqxtun v0.4h, v1.4s",
@@ -26342,7 +26811,8 @@
         "srshl {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, Zm.T",
         "srshl {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, Zm.T",
         "srshl {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, {Zm1.T-Zm2.T}",
-        "srshl {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}"
+        "srshl {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}",
+        "srshl Dd, Dn, Dm"
       ],
       "tips": [
         {
@@ -26566,7 +27036,7 @@
         "ar": "لكل مسار، يزيح عنصر Vn إلى اليسار بالمقدار ذي الإشارة الموجود في البايت الأدنى من العنصر المقابل في Vm؛ والمقدار السالب يعني إزاحة لليمين (حسابية للعناصر ذات الإشارة ومنطقية لعديمة الإشارة). تُعامل العناصر كأعداد صحيحة ذات إشارة. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] << (signed byte of Vm[i])",
-      "forms": ["sshl Vd.T, Vn.T, Vm.T"],
+      "forms": ["sshl Vd.T, Vn.T, Vm.T", "sshl Dd, Dn, Dm"],
       "examples": [
         {
           "asm": "sshl v0.4s, v1.4s, v2.4s",
@@ -27009,7 +27479,13 @@
         "ar": "يخزّن سجل متجه واحدًا حتى أربعة في الذاكرة دون تشبيك: تذهب المسارات المتتالية إلى عناوين متتالية. وصيغة المسار الواحد تخزّن مسارًا واحدًا. لا تتغير أي أعلام."
       },
       "operation": "memory[Xn] ← Vt… (1 per structure)",
-      "forms": ["st1 {Vt.T}, [Xn|sp]", "st1 {Vt.T}, [Xn|sp], #imm", "st1 {Vt.T}[index], [Xn|sp]"],
+      "forms": [
+        "st1 {Vt.T}, [Xn|sp]",
+        "st1 {Vt.T}, [Xn|sp], #imm",
+        "st1 {Vt.T}[index], [Xn|sp]",
+        "st1 {Vt.T}, [Xn|sp], Xm",
+        "st1 {Vt.B}[index], [Xn|sp], Xm"
+      ],
       "tips": [
         {
           "en": "The address register may be post-incremented by the number of bytes transferred or by a register; the list of registers must be consecutive (wrapping from v31 to v0).",
@@ -27069,12 +27545,12 @@
         "st1b {Zt.T}, Pg, [Xn|sp, Xm, lsl #n]",
         "st1b {Zt1.B-Zt2.B}, PNg, [Xn|sp, Xm]",
         "st1b {Zt1.B-Zt4.B}, PNg, [Xn|sp{, #imm, mul vl}]",
-        "st1b {za0h.b[Wv, off]}, Pg, [Xn|sp, Xm]",
-        "st1b {za0v.b[Wv, off]}, Pg, [Xn|sp, Xm]",
         "st1b {Zt.S}, Pg, [Xn|sp, Zm.S, uxtw|sxtw]",
         "st1b {Zt.D}, Pg, [Xn|sp, Zm.D, uxtw|sxtw]",
         "st1b {Zt.D}, Pg, [Xn|sp, Zm.D]",
-        "st1b {Zt.T}, Pg, [Zn.T{, #imm}]"
+        "st1b {Zt.T}, Pg, [Zn.T{, #imm}]",
+        "st1b {za0h.b[Ws, off]}, Pg, [Xn|sp{, Xm}]",
+        "st1b {za0v.b[Ws, off]}, Pg, [Xn|sp{, Xm}]"
       ],
       "tips": [
         {
@@ -27140,11 +27616,11 @@
         "st1d {Zt.T}, Pg, [Xn|sp, Xm, lsl #n]",
         "st1d {Zt1.D-Zt2.D}, PNg, [Xn|sp, Xm, lsl #3]",
         "st1d {Zt1.D-Zt4.D}, PNg, [Xn|sp{, #imm, mul vl}]",
-        "st1d {za0h.d[Wv, off]}, Pg, [Xn|sp, Xm, lsl #3]",
-        "st1d {za0v.d[Wv, off]}, Pg, [Xn|sp, Xm, lsl #3]",
         "st1d {Zt.D}, Pg, [Xn|sp, Zm.D, uxtw|sxtw{ #3}]",
         "st1d {Zt.D}, Pg, [Xn|sp, Zm.D{, lsl #3}]",
-        "st1d {Zt.D}, Pg, [Zn.D{, #imm}]"
+        "st1d {Zt.D}, Pg, [Zn.D{, #imm}]",
+        "st1d {za0h.d[Ws, off]}, Pg, [Xn|sp{, Xm, lsl #3}]",
+        "st1d {za0v.d[Ws, off]}, Pg, [Xn|sp{, Xm, lsl #3}]"
       ],
       "tips": [
         {
@@ -27210,12 +27686,12 @@
         "st1h {Zt.T}, Pg, [Xn|sp, Xm, lsl #n]",
         "st1h {Zt1.H-Zt2.H}, PNg, [Xn|sp, Xm, lsl #1]",
         "st1h {Zt1.H-Zt4.H}, PNg, [Xn|sp{, #imm, mul vl}]",
-        "st1h {za0h.h[Wv, off]}, Pg, [Xn|sp, Xm, lsl #1]",
-        "st1h {za0v.h[Wv, off]}, Pg, [Xn|sp, Xm, lsl #1]",
         "st1h {Zt.S}, Pg, [Xn|sp, Zm.S, uxtw|sxtw{ #1}]",
         "st1h {Zt.D}, Pg, [Xn|sp, Zm.D, uxtw|sxtw{ #1}]",
         "st1h {Zt.D}, Pg, [Xn|sp, Zm.D{, lsl #1}]",
-        "st1h {Zt.T}, Pg, [Zn.T{, #imm}]"
+        "st1h {Zt.T}, Pg, [Zn.T{, #imm}]",
+        "st1h {za0h.h[Ws, off]}, Pg, [Xn|sp{, Xm, lsl #1}]",
+        "st1h {za0v.h[Ws, off]}, Pg, [Xn|sp{, Xm, lsl #1}]"
       ],
       "tips": [
         {
@@ -27319,12 +27795,12 @@
         "st1w {Zt.T}, Pg, [Xn|sp, Xm, lsl #n]",
         "st1w {Zt1.S-Zt2.S}, PNg, [Xn|sp, Xm, lsl #2]",
         "st1w {Zt1.S-Zt4.S}, PNg, [Xn|sp{, #imm, mul vl}]",
-        "st1w {za0h.s[Wv, off]}, Pg, [Xn|sp, Xm, lsl #2]",
-        "st1w {za0v.s[Wv, off]}, Pg, [Xn|sp, Xm, lsl #2]",
         "st1w {Zt.S}, Pg, [Xn|sp, Zm.S, uxtw|sxtw{ #2}]",
         "st1w {Zt.D}, Pg, [Xn|sp, Zm.D, uxtw|sxtw{ #2}]",
         "st1w {Zt.D}, Pg, [Xn|sp, Zm.D{, lsl #2}]",
-        "st1w {Zt.T}, Pg, [Zn.T{, #imm}]"
+        "st1w {Zt.T}, Pg, [Zn.T{, #imm}]",
+        "st1w {za0h.s[Ws, off]}, Pg, [Xn|sp{, Xm, lsl #2}]",
+        "st1w {za0v.s[Ws, off]}, Pg, [Xn|sp{, Xm, lsl #2}]"
       ],
       "tips": [
         {
@@ -27388,7 +27864,9 @@
       "forms": [
         "st2 {Vt.T, Vt2.T}, [Xn|sp]",
         "st2 {Vt.T, Vt2.T}, [Xn|sp], #imm",
-        "st2 {Vt.T, Vt2.T}[index], [Xn|sp]"
+        "st2 {Vt.T, Vt2.T}[index], [Xn|sp]",
+        "st2 {Vt.T, Vt2.T}, [Xn|sp], Xm",
+        "st2 {Vt.B, Vt2.B}[index], [Xn|sp], Xm"
       ],
       "tips": [
         {
@@ -27495,7 +27973,9 @@
       "forms": [
         "st3 {Vt.T, Vt2.T, Vt3.T}, [Xn|sp]",
         "st3 {Vt.T, Vt2.T, Vt3.T}, [Xn|sp], #imm",
-        "st3 {Vt.T, Vt2.T, Vt3.T}[index], [Xn|sp]"
+        "st3 {Vt.T, Vt2.T, Vt3.T}[index], [Xn|sp]",
+        "st3 {Vt.T, Vt2.T, Vt3.T}, [Xn|sp], Xm",
+        "st3 {Vt.B, Vt2.B, Vt3.B}[index], [Xn|sp], Xm"
       ],
       "tips": [
         {
@@ -27601,7 +28081,9 @@
       "forms": [
         "st4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp]",
         "st4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp], #imm",
-        "st4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}[index], [Xn|sp]"
+        "st4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}[index], [Xn|sp]",
+        "st4 {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn|sp], Xm",
+        "st4 {Vt.B, Vt2.B, Vt3.B, Vt4.B}[index], [Xn|sp], Xm"
       ],
       "tips": [
         {
@@ -28003,7 +28485,22 @@
         "ar": "تخزين مع إطلاق: يخزّن أدنى 32 أو 64 بت من السجل؛ وتُلاحظ كل عمليات الوصول السابقة للذاكرة قبله. لا تتغير أي أعلام."
       },
       "operation": "memory[Xn] ← Xt (release)",
-      "forms": ["stlr Xt|Wt, [Xn|sp]"],
+      "forms": ["stlr Xt|Wt, [Xn|sp]", "stlr Wt, [Xn|sp, #-4]!", "stlr Xt, [Xn|sp, #-8]!"],
+      "tips": [
+        {
+          "en": "With FEAT_LRCPC3, the pre-index form stores at the adjusted address and writes it back to the base register. The fixed offset is −4 for Wt and −8 for Xt.",
+          "zh-CN": "在 FEAT_LRCPC3 中，前变址形式将值存到调整后的地址，并将该地址写回基址寄存器。固定偏移量对 Wt 为 −4，对 Xt 为 −8。",
+          "zh-TW": "在 FEAT_LRCPC3 中，前置索引形式將值存到調整後的位址，並將該位址寫回基底暫存器。固定偏移量對 Wt 為 −4，對 Xt 為 −8。",
+          "ja": "FEAT_LRCPC3 のプリインデックス形式は、調整後のアドレスに格納し、そのアドレスをベースレジスタに書き戻します。固定オフセットは Wt で −4、Xt で −8 です。",
+          "ko": "FEAT_LRCPC3의 사전 인덱스 형식은 조정된 주소에 저장하고 그 주소를 베이스 레지스터에 되씁니다. 고정 오프셋은 Wt에서 −4, Xt에서 −8입니다.",
+          "fr": "Avec FEAT_LRCPC3, la forme pré-indexée stocke à l’adresse ajustée et réécrit cette adresse dans le registre de base. Le décalage fixe vaut −4 pour Wt et −8 pour Xt.",
+          "de": "Mit FEAT_LRCPC3 speichert die vorindizierte Form an der angepassten Adresse und schreibt sie in das Basisregister zurück. Der feste Offset ist −4 für Wt und −8 für Xt.",
+          "es": "Con FEAT_LRCPC3, la forma preindexada almacena en la dirección ajustada y la escribe de vuelta en el registro base. El desplazamiento fijo es −4 para Wt y −8 para Xt.",
+          "it": "Con FEAT_LRCPC3, la forma preindicizzata memorizza all’indirizzo aggiornato e lo riscrive nel registro base. L’offset fisso è −4 per Wt e −8 per Xt.",
+          "ru": "С FEAT_LRCPC3 форма с предындексацией записывает значение по скорректированному адресу и сохраняет этот адрес в базовом регистре. Смещение равно −4 для Wt и −8 для Xt.",
+          "ar": "مع FEAT_LRCPC3، تخزّن صيغة الفهرسة المسبقة في العنوان المعدّل وتعيد كتابته في سجل الأساس. الإزاحة الثابتة هي −4 لـ Wt و−8 لـ Xt."
+        }
+      ],
       "examples": [
         {
           "asm": "stlr x1, [x0]",
@@ -28560,7 +29057,7 @@
         "ar": "يخزّن في الذاكرة أدنى بايت من السجل. لا تتغير أي أعلام."
       },
       "operation": "memory[address] ← Wt[low bits]",
-      "forms": ["strb Wt, [Xn{, #imm}]", "strb Wt, [Xn, Xm{, extend {#amount}}]"],
+      "forms": ["strb Wt, [Xn{, #imm}]", "strb Wt, [Xn, Xm{, extend {#amount}}]", "strb Wt, [Xn|sp, #simm]!"],
       "tips": [
         {
           "en": "Addressing modes: [Xn], [Xn, #offset], [Xn, Xm, lsl #n] with an optional extend, pre-index [Xn, #offset]! (the base is updated before the access) and post-index [Xn], #offset (the base is updated after it).",
@@ -28615,7 +29112,7 @@
         "ar": "يخزّن في الذاكرة أدنى نصف كلمة (16 بت) من السجل. لا تتغير أي أعلام."
       },
       "operation": "memory[address] ← Wt[low bits]",
-      "forms": ["strh Wt, [Xn{, #imm}]", "strh Wt, [Xn, Xm{, extend {#amount}}]"],
+      "forms": ["strh Wt, [Xn{, #imm}]", "strh Wt, [Xn, Xm{, extend {#amount}}]", "strh Wt, [Xn|sp, #simm]!"],
       "tips": [
         {
           "en": "Addressing modes: [Xn], [Xn, #offset], [Xn, Xm, lsl #n] with an optional extend, pre-index [Xn, #offset]! (the base is updated before the access) and post-index [Xn], #offset (the base is updated after it).",
@@ -29763,7 +30260,9 @@
         "uunpklo Zd.T, Zn.Tb",
         "uunpkhi Zd.T, Zn.Tb",
         "sunpk {Zd1.T, Zd2.T}, Zn.Tb",
-        "uunpk {Zd1.T, Zd2.T}, Zn.Tb"
+        "sunpk {Zd1.T-Zd4.T}, {Zn1.Tb-Zn2.Tb}",
+        "uunpk {Zd1.T, Zd2.T}, Zn.Tb",
+        "uunpk {Zd1.T-Zd4.T}, {Zn1.Tb-Zn2.Tb}"
       ],
       "see": ["punpklo", "zip1", "uaddwb"]
     },
@@ -29783,7 +30282,7 @@
         "ar": "لكل مسار، يضيف العنصر عديم الإشارة في Vn إلى العنصر ذي الإشارة في Vd ويشبع النتيجة إلى المدى ذي الإشارة. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate_signed(Vd[i] + Vn[i])",
-      "forms": ["suqadd Vd.T, Vn.T", "suqadd Zdn.T, Pg/M, Zdn.T, Zm.T"],
+      "forms": ["suqadd Vd.T, Vn.T", "suqadd Zdn.T, Pg/M, Zdn.T, Zm.T", "suqadd Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn"],
       "tips": [
         {
           "en": "SVE form: the same operation on whole scalable vectors under a governing predicate. Only the elements that the predicate marks active are computed, and with /M (merging) the other elements of the destination keep their old value. The destination is also the first source.",
@@ -32209,7 +32708,11 @@
         "umax {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, Zm.T",
         "umax {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, Zm.T",
         "umax {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, {Zm1.T-Zm2.T}",
-        "umax {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}"
+        "umax {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}",
+        "umax Xd, Xn, #uimm",
+        "umax Xd, Xn, Xm",
+        "umax Wd, Wn, #uimm",
+        "umax Wd, Wn, Wm"
       ],
       "tips": [
         {
@@ -32237,6 +32740,19 @@
           "it": "Forma SME2: opera su un gruppo di due o quattro registri vettoriali consecutivi (un elenco di registri) e applica l'operazione a ogni registro del gruppo.",
           "ru": "Форма SME2: работает с группой из двух или четырёх последовательных векторных регистров (списком регистров) и применяет операцию к каждому регистру группы.",
           "ar": "صيغة SME2: تعمل على مجموعة من سجلين أو أربعة سجلات متجهة متتالية (قائمة سجلات) وتطبّق العملية على كل سجل في المجموعة."
+        },
+        {
+          "en": "The scalar forms (FEAT_CSSC) select the smaller or larger of two whole W or X values. The second operand can be a register or an 8-bit immediate.",
+          "zh-CN": "标量形式（FEAT_CSSC）比较两个完整的 W 或 X 宽度的值，选出较小值或较大值。第二个操作数可以是寄存器或 8 位立即数。",
+          "zh-TW": "純量形式（FEAT_CSSC）比較兩個完整的 W 或 X 寬度的值，選出較小值或較大值。第二個運算元可以是暫存器或 8 位元立即值。",
+          "ja": "スカラー形式（FEAT_CSSC）は W または X の幅で 2 つの値を比較し、小さい方または大きい方を選びます。第 2 オペランドはレジスタまたは 8 ビットの即値です。",
+          "ko": "스칼라 형식(FEAT_CSSC)은 W 또는 X 너비의 두 값 전체를 비교해 더 작은 값이나 더 큰 값을 고릅니다. 두 번째 피연산자는 레지스터나 8비트 즉시값입니다.",
+          "fr": "Les formes scalaires (FEAT_CSSC) choisissent la plus petite ou la plus grande des deux valeurs de largeur W ou X. Le second opérande peut être un registre ou une valeur immédiate sur 8 bits.",
+          "de": "Die skalaren Formen (FEAT_CSSC) wählen den kleineren oder größeren von zwei vollständigen W- oder X-Werten. Der zweite Operand kann ein Register oder ein 8-Bit-Sofortwert sein.",
+          "es": "Las formas escalares (FEAT_CSSC) eligen el menor o el mayor de dos valores completos de ancho W o X. El segundo operando puede ser un registro o un inmediato de 8 bits.",
+          "it": "Le forme scalari (FEAT_CSSC) scelgono il minore o il maggiore fra due valori interi di ampiezza W o X. Il secondo operando può essere un registro o un immediato a 8 bit.",
+          "ru": "Скалярные формы (FEAT_CSSC) выбирают меньшее или большее из двух значений полной ширины W или X. Второй операнд — регистр или 8-битное непосредственное значение.",
+          "ar": "تختار الصيغ القياسية (FEAT_CSSC) القيمة الأصغر أو الأكبر من قيمتين بعرض سجل W أو X كاملاً. ويمكن أن يكون المعامل الثاني سجلاً أو قيمة فورية بعرض 8 بتات."
         }
       ],
       "examples": [
@@ -32398,22 +32914,13 @@
         "umin {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, Zm.T",
         "umin {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, Zm.T",
         "umin {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, {Zm1.T-Zm2.T}",
-        "umin {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}"
+        "umin {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}",
+        "umin Xd, Xn, #uimm",
+        "umin Xd, Xn, Xm",
+        "umin Wd, Wn, #uimm",
+        "umin Wd, Wn, Wm"
       ],
       "tips": [
-        {
-          "en": "The suffix after a register (8b, 16b, 4h, 8h, 2s, 4s, 2d) gives the lane count and width: b = 8 bits, h = 16, s = 32, d = 64. The 64-bit forms (8b, 4h, 2s) clear the upper half of the destination.",
-          "zh-CN": "寄存器后的后缀（8b、16b、4h、8h、2s、4s、2d）给出通道数和宽度：b = 8 位，h = 16，s = 32，d = 64。64 位形式（8b、4h、2s）会清零目的寄存器的高半部分。",
-          "zh-TW": "暫存器後的後綴（8b、16b、4h、8h、2s、4s、2d）給出通道數和寬度：b = 8 位元，h = 16，s = 32，d = 64。64 位元形式（8b、4h、2s）會清零目的暫存器的高半部分。",
-          "ja": "レジスタの後ろのサフィックス（8b、16b、4h、8h、2s、4s、2d）はレーン数と幅を表します。b = 8 ビット、h = 16、s = 32、d = 64 です。64 ビット形式（8b、4h、2s）はデスティネーションの上位半分をクリアします。",
-          "ko": "레지스터 뒤의 접미사(8b, 16b, 4h, 8h, 2s, 4s, 2d)는 레인 수와 너비를 나타냅니다. b = 8비트, h = 16, s = 32, d = 64입니다. 64비트 형식(8b, 4h, 2s)은 대상의 상위 절반을 지웁니다.",
-          "fr": "Le suffixe après un registre (8b, 16b, 4h, 8h, 2s, 4s, 2d) donne le nombre et la largeur des voies : b = 8 bits, h = 16, s = 32, d = 64. Les formes 64 bits (8b, 4h, 2s) effacent la moitié haute de la destination.",
-          "de": "Das Suffix hinter einem Register (8b, 16b, 4h, 8h, 2s, 4s, 2d) gibt Anzahl und Breite der Lanes an: b = 8 Bit, h = 16, s = 32, d = 64. Die 64-Bit-Formen (8b, 4h, 2s) löschen die obere Hälfte des Ziels.",
-          "es": "El sufijo tras un registro (8b, 16b, 4h, 8h, 2s, 4s, 2d) indica el número y el ancho de los carriles: b = 8 bits, h = 16, s = 32, d = 64. Las formas de 64 bits (8b, 4h, 2s) borran la mitad superior del destino.",
-          "it": "Il suffisso dopo un registro (8b, 16b, 4h, 8h, 2s, 4s, 2d) indica numero e larghezza delle corsie: b = 8 bit, h = 16, s = 32, d = 64. Le forme a 64 bit (8b, 4h, 2s) azzerano la metà alta della destinazione.",
-          "ru": "Суффикс после регистра (8b, 16b, 4h, 8h, 2s, 4s, 2d) задаёт число и ширину линий: b = 8 бит, h = 16, s = 32, d = 64. 64-битные формы (8b, 4h, 2s) очищают старшую половину приёмника.",
-          "ar": "اللاحقة بعد السجل (8b وَ16b وَ4h وَ8h وَ2s وَ4s وَ2d) تحدد عدد المسارات وعرضها: b = 8 بتات، h = 16، s = 32، d = 64. الصيغ ذات 64 بت (8b وَ4h وَ2s) تمسح النصف العلوي من الوجهة."
-        },
         {
           "en": "SVE form: the same operation on whole scalable vectors under a governing predicate. Only the elements that the predicate marks active are computed, and with /M (merging) the other elements of the destination keep their old value. The destination is also the first source.",
           "zh-CN": "SVE 形式：在控制谓词的作用下，对整个可伸缩向量做同样的运算。只计算谓词标记为活动的元素，使用 /M（合并）时，目的寄存器的其他元素保持原值。目的寄存器同时也是第一个源操作数。",
@@ -32439,6 +32946,19 @@
           "it": "Forma SME2: opera su un gruppo di due o quattro registri vettoriali consecutivi (un elenco di registri) e applica l'operazione a ogni registro del gruppo.",
           "ru": "Форма SME2: работает с группой из двух или четырёх последовательных векторных регистров (списком регистров) и применяет операцию к каждому регистру группы.",
           "ar": "صيغة SME2: تعمل على مجموعة من سجلين أو أربعة سجلات متجهة متتالية (قائمة سجلات) وتطبّق العملية على كل سجل في المجموعة."
+        },
+        {
+          "en": "The scalar forms (FEAT_CSSC) select the smaller or larger of two whole W or X values. The second operand can be a register or an 8-bit immediate.",
+          "zh-CN": "标量形式（FEAT_CSSC）比较两个完整的 W 或 X 宽度的值，选出较小值或较大值。第二个操作数可以是寄存器或 8 位立即数。",
+          "zh-TW": "純量形式（FEAT_CSSC）比較兩個完整的 W 或 X 寬度的值，選出較小值或較大值。第二個運算元可以是暫存器或 8 位元立即值。",
+          "ja": "スカラー形式（FEAT_CSSC）は W または X の幅で 2 つの値を比較し、小さい方または大きい方を選びます。第 2 オペランドはレジスタまたは 8 ビットの即値です。",
+          "ko": "스칼라 형식(FEAT_CSSC)은 W 또는 X 너비의 두 값 전체를 비교해 더 작은 값이나 더 큰 값을 고릅니다. 두 번째 피연산자는 레지스터나 8비트 즉시값입니다.",
+          "fr": "Les formes scalaires (FEAT_CSSC) choisissent la plus petite ou la plus grande des deux valeurs de largeur W ou X. Le second opérande peut être un registre ou une valeur immédiate sur 8 bits.",
+          "de": "Die skalaren Formen (FEAT_CSSC) wählen den kleineren oder größeren von zwei vollständigen W- oder X-Werten. Der zweite Operand kann ein Register oder ein 8-Bit-Sofortwert sein.",
+          "es": "Las formas escalares (FEAT_CSSC) eligen el menor o el mayor de dos valores completos de ancho W o X. El segundo operando puede ser un registro o un inmediato de 8 bits.",
+          "it": "Le forme scalari (FEAT_CSSC) scelgono il minore o il maggiore fra due valori interi di ampiezza W o X. Il secondo operando può essere un registro o un immediato a 8 bit.",
+          "ru": "Скалярные формы (FEAT_CSSC) выбирают меньшее или большее из двух значений полной ширины W или X. Второй операнд — регистр или 8-битное непосредственное значение.",
+          "ar": "تختار الصيغ القياسية (FEAT_CSSC) القيمة الأصغر أو الأكبر من قيمتين بعرض سجل W أو X كاملاً. ويمكن أن يكون المعامل الثاني سجلاً أو قيمة فورية بعرض 8 بتات."
         }
       ],
       "examples": [
@@ -32600,7 +33120,10 @@
         "umlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H",
         "umlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "umlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H",
-        "umlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}"
+        "umlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}",
+        "umlal Vd.Ta, Vn.Tb, Vm.Ts[index]",
+        "umlal za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "umlal za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]"
       ],
       "tips": [
         {
@@ -32673,7 +33196,7 @@
         "ar": "لكل مسار، يضرب العنصرين المتناظرين في Vn وVm إلى نواتج بضعف العرض ويضيفها إلى عناصر Vd ذات العرض المضاعف. تُعامل العناصر كأعداد صحيحة عديمة الإشارة. الصيغة ذات 2 تأخذ عناصر المصدر من النصف العلوي لسجلات المصدر بدلًا من النصف السفلي. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vd[i] + Vn[i] · Vm[i] (widened)",
-      "forms": ["umlal2 Vd.Ta, Vn.Tb, Vm.Tb"],
+      "forms": ["umlal2 Vd.Ta, Vn.Tb, Vm.Tb", "umlal2 Vd.Ta, Vn.Tb, Vm.Ts[index]"],
       "examples": [
         {
           "asm": "umlal2 v0.2d, v1.4s, v2.4s",
@@ -32733,7 +33256,10 @@
         "umlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H",
         "umlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, {Zm1.H-Zm2.H}",
         "umlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H",
-        "umlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}"
+        "umlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, {Zm1.H-Zm4.H}",
+        "umlsl Vd.Ta, Vn.Tb, Vm.Ts[index]",
+        "umlsl za.s[Wv, off:off+1, vgx2], {Zn1.H-Zn2.H}, Zm.H[imm]",
+        "umlsl za.s[Wv, off:off+1, vgx4], {Zn1.H-Zn4.H}, Zm.H[imm]"
       ],
       "tips": [
         {
@@ -32806,7 +33332,7 @@
         "ar": "لكل مسار، يضرب العنصرين المتناظرين في Vn وVm إلى نواتج بضعف العرض ويطرحها من عناصر Vd ذات العرض المضاعف. تُعامل العناصر كأعداد صحيحة عديمة الإشارة. الصيغة ذات 2 تأخذ عناصر المصدر من النصف العلوي لسجلات المصدر بدلًا من النصف السفلي. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vd[i] − Vn[i] · Vm[i] (widened)",
-      "forms": ["umlsl2 Vd.Ta, Vn.Tb, Vm.Tb"],
+      "forms": ["umlsl2 Vd.Ta, Vn.Tb, Vm.Tb", "umlsl2 Vd.Ta, Vn.Tb, Vm.Ts[index]"],
       "examples": [
         {
           "asm": "umlsl2 v0.2d, v1.4s, v2.4s",
@@ -33100,7 +33626,7 @@
         "ar": "ضرب طويل بدون إشارة: يضرب قيمتين بطول 32 بت بدون إشارة وينتج حاصلًا بطول 64 بت (اسم مستعار لـ umaddl). تُوسّع الصيغة المتجهة كل مسار. لا تتغير أي أعلام."
       },
       "operation": "Xd ← zero_extend(Wn) × zero_extend(Wm)",
-      "forms": ["umull Xd, Wn, Wm", "umull Vd.T, Vn.Tb, Vm.Tb"],
+      "forms": ["umull Xd, Wn, Wm", "umull Vd.T, Vn.Tb, Vm.Tb", "umull Vd.Ta, Vn.Tb, Vm.Ts[index]"],
       "examples": [
         {
           "asm": "umull x0, w1, w2",
@@ -33140,7 +33666,7 @@
         "ar": "لكل مسار، يضرب العنصرين المتناظرين في Vn وVm ويكتب النواتج موسّعة إلى ضعف حجم العنصر في Vd؛ ولا تضيع أي بتات بسبب الاقتطاع. تُعامل العناصر كأعداد صحيحة عديمة الإشارة. الصيغة ذات 2 تأخذ عناصر المصدر من النصف العلوي لسجلات المصدر بدلًا من النصف السفلي. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] · Vm[i] (widened)",
-      "forms": ["umull2 Vd.Ta, Vn.Tb, Vm.Tb"],
+      "forms": ["umull2 Vd.Ta, Vn.Tb, Vm.Tb", "umull2 Vd.Ta, Vn.Tb, Vm.Ts[index]"],
       "examples": [
         {
           "asm": "umull2 v0.2d, v1.4s, v2.4s",
@@ -33190,7 +33716,8 @@
         "uqadd Vd.T, Vn.T, Vm.T",
         "uqadd Zd.T, Zn.T, Zm.T",
         "uqadd Zdn.T, Zdn.T, #imm{, lsl #8}",
-        "uqadd Zdn.T, Pg/M, Zdn.T, Zm.T"
+        "uqadd Zdn.T, Pg/M, Zdn.T, Zm.T",
+        "uqadd Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, Bm|Hm|Sm|Dm"
       ],
       "tips": [
         {
@@ -33321,7 +33848,11 @@
         "ar": "لكل مسار، يزيح عنصر Vn إلى اليسار بالمقدار ذي الإشارة الموجود في البايت الأدنى من العنصر المقابل في Vm؛ والمقدار السالب يعني إزاحة لليمين (حسابية للعناصر ذات الإشارة ومنطقية لعديمة الإشارة). تُعامل العناصر كأعداد صحيحة عديمة الإشارة. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. الإزاحة لليمين تقرّب إلى أقرب قيمة بدل الاقتطاع. الإزاحة لليسار التي كانت ستفيض تُشبَع بدل إسقاط البتات. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] << (signed byte of Vm[i])",
-      "forms": ["uqrshl Vd.T, Vn.T, Vm.T", "uqrshl Zdn.T, Pg/M, Zdn.T, Zm.T"],
+      "forms": [
+        "uqrshl Vd.T, Vn.T, Vm.T",
+        "uqrshl Zdn.T, Pg/M, Zdn.T, Zm.T",
+        "uqrshl Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, Bm|Hm|Sm|Dm"
+      ],
       "tips": [
         {
           "en": "SVE form: the same operation on whole scalable vectors under a governing predicate. Only the elements that the predicate marks active are computed, and with /M (merging) the other elements of the destination keep their old value. The destination is also the first source.",
@@ -33398,7 +33929,8 @@
       "forms": [
         "uqrshrn Vd.Tb, Vn.Ta, #shift",
         "uqrshrn Zd.H, {Zn1.S-Zn2.S}, #shift",
-        "uqrshrn Zd.B, {Zn1.S-Zn4.S}, #shift"
+        "uqrshrn Zd.B, {Zn1.S-Zn4.S}, #shift",
+        "uqrshrn Bd|Hd|Sd, Hn|Sn|Dn, #shift"
       ],
       "tips": [
         {
@@ -33517,7 +34049,9 @@
         "uqshl Vd.T, Vn.T, Vm.T",
         "uqshl Vd.T, Vn.T, #shift",
         "uqshl Zdn.T, Pg/M, Zdn.T, Zm.T",
-        "uqshl Zdn.T, Pg/M, Zdn.T, #imm"
+        "uqshl Zdn.T, Pg/M, Zdn.T, #imm",
+        "uqshl Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, #shift",
+        "uqshl Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, Bm|Hm|Sm|Dm"
       ],
       "tips": [
         {
@@ -33608,7 +34142,7 @@
         "ar": "يزيح كل عنصر في Vn إلى اليمين بقيمة فورية ثم يضيّقه إلى نصف العرض مع الإشباع ويكتب النتائج في Vd. تُعامل العناصر كأعداد صحيحة عديمة الإشارة. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate(Vn[i] >> imm)",
-      "forms": ["uqshrn Vd.Tb, Vn.Ta, #shift"],
+      "forms": ["uqshrn Vd.Tb, Vn.Ta, #shift", "uqshrn Bd|Hd|Sd, Hn|Sn|Dn, #shift"],
       "examples": [
         {
           "asm": "uqshrn v0.4h, v1.4s, #4",
@@ -33698,7 +34232,8 @@
         "uqsub Vd.T, Vn.T, Vm.T",
         "uqsub Zd.T, Zn.T, Zm.T",
         "uqsub Zdn.T, Zdn.T, #imm{, lsl #8}",
-        "uqsub Zdn.T, Pg/M, Zdn.T, Zm.T"
+        "uqsub Zdn.T, Pg/M, Zdn.T, Zm.T",
+        "uqsub Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn, Bm|Hm|Sm|Dm"
       ],
       "tips": [
         {
@@ -33783,7 +34318,7 @@
         "ar": "يضيّق كل عنصر عديم الإشارة في Vn إلى نصف العرض مع الإشباع إلى المدى عديم الإشارة ويكتب النتائج في Vd. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate_unsigned(Vn[i])",
-      "forms": ["uqxtn Vd.Tb, Vn.Ta"],
+      "forms": ["uqxtn Vd.Tb, Vn.Ta", "uqxtn Bd|Hd|Sd, Hn|Sn|Dn"],
       "examples": [
         {
           "asm": "uqxtn v0.4h, v1.4s",
@@ -33998,7 +34533,8 @@
         "urshl {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, Zm.T",
         "urshl {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, Zm.T",
         "urshl {Zdn1.T-Zdn2.T}, {Zdn1.T-Zdn2.T}, {Zm1.T-Zm2.T}",
-        "urshl {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}"
+        "urshl {Zdn1.T-Zdn4.T}, {Zdn1.T-Zdn4.T}, {Zm1.T-Zm4.T}",
+        "urshl Dd, Dn, Dm"
       ],
       "tips": [
         {
@@ -34285,7 +34821,7 @@
         "ar": "لكل مسار، يزيح عنصر Vn إلى اليسار بالمقدار ذي الإشارة الموجود في البايت الأدنى من العنصر المقابل في Vm؛ والمقدار السالب يعني إزاحة لليمين (حسابية للعناصر ذات الإشارة ومنطقية لعديمة الإشارة). تُعامل العناصر كأعداد صحيحة عديمة الإشارة. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← Vn[i] << (signed byte of Vm[i])",
-      "forms": ["ushl Vd.T, Vn.T, Vm.T"],
+      "forms": ["ushl Vd.T, Vn.T, Vm.T", "ushl Dd, Dn, Dm"],
       "examples": [
         {
           "asm": "ushl v0.4s, v1.4s, v2.4s",
@@ -34494,7 +35030,7 @@
         "ar": "لكل مسار، يضيف العنصر ذا الإشارة في Vn إلى العنصر عديم الإشارة في Vd ويشبع النتيجة إلى المدى عديم الإشارة. إذا حدث إشباع في أي نتيجة يُضبط العلم اللاصق FPSR.QC. لا تتغير أي أعلام."
       },
       "operation": "Vd[i] ← saturate_unsigned(Vd[i] + Vn[i])",
-      "forms": ["usqadd Vd.T, Vn.T", "usqadd Zdn.T, Pg/M, Zdn.T, Zm.T"],
+      "forms": ["usqadd Vd.T, Vn.T", "usqadd Zdn.T, Pg/M, Zdn.T, Zm.T", "usqadd Bd|Hd|Sd|Dd, Bn|Hn|Sn|Dn"],
       "tips": [
         {
           "en": "SVE form: the same operation on whole scalable vectors under a governing predicate. Only the elements that the predicate marks active are computed, and with /M (merging) the other elements of the destination keep their old value. The destination is also the first source.",
@@ -35820,14 +36356,36 @@
         "ru": "Обнуляет состояние ZA (SME): zero со списком плиток с 64-битными элементами, например za0.d и za1.d, очищает эти плитки вместе с перекрывающимися плитками других размеров элементов, а zero со списком za очищает весь массив ZA; формы SME2.1, например zero za.d[w8, 0, vgx2], очищают векторы или группы векторов массива ZA, которые выбираются базовым регистром и смещением. Флаги не изменяются.",
         "ar": "يصفّر حالة ZA (SME): تمسح zero مع قائمة بلاطات ذات عناصر 64 بت مثل za0.d وza1.d تلك البلاطات مع البلاطات المتداخلة من أحجام العناصر الأخرى، وتمسح zero مع القائمة za مصفوفة ZA كلها؛ وتمسح صيغ SME2.1 مثل zero za.d[w8, 0, vgx2] متجهات مصفوفة ZA أو مجموعات المتجهات التي يحددها سجل أساسي وإزاحة. لا تتغير أي أعلام."
       },
-      "operation": "the selected ZA tiles, vectors or the whole ZA array ← 0",
+      "operation": "Selected ZA tiles or vectors ← 0; zero {zt0}: ZT0 ← 0",
       "forms": [
         "zero {za}",
         "zero {za0.d, za1.d}",
         "zero za.d[Wv, off]",
         "zero za.d[Wv, off:off+1]",
         "zero za.d[Wv, off, vgx2]",
-        "zero za.d[Wv, off, vgx4]"
+        "zero za.d[Wv, off, vgx4]",
+        "zero {}",
+        "zero {zt0}",
+        "zero za.d[Wv, off:off+1, vgx2]",
+        "zero za.d[Wv, off:off+1, vgx4]",
+        "zero za.d[Wv, off:off+3]",
+        "zero za.d[Wv, off:off+3, vgx2]",
+        "zero za.d[Wv, off:off+3, vgx4]"
+      ],
+      "tips": [
+        {
+          "en": "In the tile-mask form, the empty list selects zero tiles. The SME2 form with ZT0 clears all 512 bits of the lookup table register.",
+          "zh-CN": "在分块掩码形式中，空列表选择零个分块。带 ZT0 的 SME2 形式将查找表寄存器的全部 512 位清零。",
+          "zh-TW": "在圖塊遮罩形式中，空清單選擇零個圖塊。帶 ZT0 的 SME2 形式將查找表暫存器的全部 512 位元清零。",
+          "ja": "タイルマスク形式の空リストはタイルを選択しません。ZT0 を使う SME2 形式は、ルックアップテーブルレジスタの 512 ビットすべてをクリアします。",
+          "ko": "타일 마스크 형식에서 빈 목록은 타일을 하나도 선택하지 않습니다. ZT0을 사용하는 SME2 형식은 조회 테이블 레지스터의 512비트를 모두 지웁니다.",
+          "fr": "Dans la forme à masque de tuiles, la liste vide sélectionne zéro tuile. La forme SME2 avec ZT0 efface les 512 bits du registre de table de correspondance.",
+          "de": "In der Kachelmaskenform wählt die leere Liste keine Kachel aus. Die SME2-Form mit ZT0 löscht alle 512 Bits des Tabellenregisters.",
+          "es": "En la forma con máscara de mosaicos, la lista vacía selecciona cero mosaicos. La forma SME2 con ZT0 borra los 512 bits del registro de tabla.",
+          "it": "Nella forma con maschera di riquadri, l’elenco vuoto seleziona zero riquadri. La forma SME2 con ZT0 azzera tutti i 512 bit del registro della tabella.",
+          "ru": "В форме с маской плиток пустой список выбирает ноль плиток. Форма SME2 с ZT0 обнуляет все 512 бит регистра таблицы.",
+          "ar": "في صيغة قناع البلاطات تختار القائمة الفارغة صفراً من البلاطات. وتصفّر صيغة SME2 مع ZT0 البتات الـ 512 كلها في سجل جدول البحث."
+        }
       ],
       "see": ["movaz", "smstart"]
     },

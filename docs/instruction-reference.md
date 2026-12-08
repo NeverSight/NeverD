@@ -121,7 +121,7 @@ the ones a machine ran (see [The data](#the-data)):
 | Family | Entries | Aliases | Examples | Run |
 |--------|--------:|--------:|---------:|----:|
 | x86, x86-64 | 1,025 | 715 | 546 | 531 |
-| AArch64 | 785 | 410 | 530 | 516 |
+| AArch64 | 785 | 416 | 530 | 516 |
 | ARM (A32/T32) | 472 | 55 | 370 | 355 |
 | MIPS | 392 | 778 | 216 | 195 |
 | RISC-V | 462 | 876 | 347 | 206 |
@@ -327,14 +327,20 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     result order of the packing forms (`fcvt`, `sqrshrn`), the vectors `fmlal`
     updates, the accumulate-or-replace rule of the ZA array forms of `add` and
     `sub`, the odd-element rule of `fcvtx`, and the selection `ftssel` makes.
-    What it could not settle: forms that only a newer core runs (non-streaming
-    SVE, SVE2.1, SVE2.2, SME2.1, FP8) were read against the Arm pages and
-    assembled with `llvm-mc`, but no machine here executed them, and the
-    translations of the corrected texts are checked by the validator, not read
-    by native speakers. Arm names this Capstone build never prints (`cpy`,
-    `fcpy`, `fdup`, `mova`, `facle`, `faclt`, `expand`, `firstp`, `lastp`,
-    `bfscale`, `pmlal`, the `*mop4*` and `*tmopa` outer products and the AES
-    `aesemc` and `aesdimc`) have no entry.
+
+    A follow-up compared Capstone's operand layouts with the Arm instruction
+    pages and assembled 337 new or revised forms with LLVM 22. They include
+    scalar `cnt` and min/max, Advanced SIMD FP8 narrowing, SME2 register
+    groups and ZA operands, unpredicated `addpt` and `subpt`, and
+    pre-indexed `stlr`, and system forms such as `zero {zt0}`. The reference also
+    answers six additional Arm spellings: `cpy`, `fcpy`, `fdup`, `mova`, `facle` and `faclt`.
+    [Arm A64 instruction set, 2026-03](https://developer.arm.com/documentation/ddi0602/2026-03)
+
+    Execution of forms that require non-streaming SVE, SVE2.1, SVE2.2,
+    SME2.1 or FP8 is open. So is native-speaker review. Other Arm names
+    outside the decoder's vocabulary still need entries, including
+    `expand`, `firstp`, `lastp`, `bfscale`, `pmlal`, the `*mop4*` and
+    `*tmopa` outer products, and `aesemc` and `aesdimc`.
   - ARM (2 names): only the spellings for an undefined encoding. MVE, the
     Armv8.1-M vector extension, is not decoded by this Capstone build, so it
     is outside the figures and has no entry (`vctp`, `vpst`, `dlstp`, `letp`
@@ -362,9 +368,13 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     instructions (`cv.setup`, `cv.starti`, ...) and `cv.elw`, and every
     instruction that needs a mode flag the engine does not set (T-Head,
     SiFive and Ventana vendor extensions, Zcmp, Zcmt, `Zfinx`, RV32E).
-    None of the vector, crypto, hypervisor, cache-block and CORE-V entries has
-    an example (no emulator here runs them), and they were written without the
-    specification manuals; see defect 9 in the maintenance notes.
+    The vector, crypto, hypervisor, cache-block and CORE-V entries still
+    need runnable examples. A manual check clarified immediate handling in
+    `vaeskf1.vi`, `vaeskf2.vi` and `vsm4k.vi`, result width in `vwsll`,
+    and shift and rounding rules in `vnclip` and `vssr*`. The maintenance
+    notes track the rest of the semantic review.
+    [RISC-V vector specification](https://docs.riscv.org/reference/isa/v20250508/unpriv/v-st-ext.html)
+    [RISC-V vector cryptography specification](https://docs.riscv.org/reference/isa/v20250508/unpriv/vector-crypto.html)
   - PowerPC (0 names): every name this Capstone build prints has an entry,
     including the whole of AltiVec/VMX (`vcmpgtfp`, `vpkpx`, `vsldbi`,
     `vcipher`) and VSX (`xvadddp`, `xxperm`, the quad-precision `xsaddqp`),

@@ -19928,6 +19928,19 @@
           "it": "Questa istruzione appartiene all'estensione Zvkned; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению Zvkned; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد Zvkned؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        },
+        {
+          "en": "The low 4 immediate bits select the round. The range is 1–10 for vaeskf1 and 2–14 for vaeskf2. Values outside the respective range are folded into it by flipping bit 3. Bit 4 is ignored.",
+          "zh-CN": "立即数的低 4 位选择轮次。vaeskf1 的范围是 1–10，vaeskf2 的范围是 2–14。超出各自范围的编码通过翻转第 3 位映射到有效范围。第 4 位被忽略。",
+          "zh-TW": "立即值的低 4 位元選擇輪次。vaeskf1 的範圍是 1–10，vaeskf2 的範圍是 2–14。超出各自範圍的編碼透過反轉第 3 位元映射到有效範圍。第 4 位元會被忽略。",
+          "ja": "即値の下位 4 ビットでラウンドを選びます。vaeskf1 は 1–10、vaeskf2 は 2–14 です。範囲外の値はビット 3 を反転して有効範囲に写します。ビット 4 は無視します。",
+          "ko": "즉시값의 하위 4비트로 라운드를 고릅니다. vaeskf1의 범위는 1–10, vaeskf2의 범위는 2–14입니다. 범위를 벗어난 값은 3번 비트를 반전해 범위 안으로 옮깁니다. 4번 비트는 무시합니다.",
+          "fr": "Les 4 bits bas de l’immédiat choisissent le tour. La plage est de 1–10 pour vaeskf1 et de 2–14 pour vaeskf2. Hors plage, on inverse le bit 3 pour obtenir une valeur valide. Le bit 4 est ignoré.",
+          "de": "Die unteren 4 Bits des Sofortwerts wählen die Runde. Der Bereich ist 1–10 für vaeskf1 und 2–14 für vaeskf2. Werte außerhalb des jeweiligen Bereichs gelangen durch Invertieren von Bit 3 hinein. Bit 4 wird ignoriert.",
+          "es": "Los 4 bits bajos del inmediato seleccionan la ronda. El intervalo es 1–10 para vaeskf1 y 2–14 para vaeskf2. Los valores fuera del intervalo se ajustan invirtiendo el bit 3. Se ignora el bit 4.",
+          "it": "I 4 bit bassi dell’immediato selezionano il round. L’intervallo è 1–10 per vaeskf1 e 2–14 per vaeskf2. I valori fuori intervallo rientrano invertendo il bit 3. Il bit 4 viene ignorato.",
+          "ru": "Младшие 4 бита непосредственного операнда выбирают раунд. Диапазон составляет 1–10 для vaeskf1 и 2–14 для vaeskf2. Значения вне диапазона приводятся к нему инверсией бита 3. Бит 4 игнорируется.",
+          "ar": "تختار البتات الدنيا الأربعة (4) من القيمة الفورية الجولة. النطاق هو 1–10 لـ vaeskf1 و2–14 لـ vaeskf2. تُعاد القيم الخارجة عن النطاق بقلب البت 3، ويُتجاهل البت 4."
         }
       ],
       "see": ["vaesef.vv", "aes64ks1i", "aes64ks2"]
@@ -23730,7 +23743,7 @@
         "ru": "Сужающее усечение: каждый элемент vs2 шириной 2×SEW бит сдвигается вправо на второй операнд, округляется в соответствии с режимом округления с фиксированной точкой в vxrm, а затем ограничивается диапазоном SEW бит, при этом флаг vxsat устанавливается, если пришлось ограничить значение. vnclip считает элементы знаковыми, а vnclipu беззнаковыми. Формы .wv, .wx и .wi берут величину сдвига из векторного регистра, скалярного регистра или 5-битного непосредственного значения соответственно.",
         "ar": "اقتطاع مع تضييق العرض: يُزاح كل عنصر من vs2 عرضه 2×SEW بتًا إلى اليمين بمقدار المعامل الثاني ويُقرَّب وفق وضع تقريب الفاصلة الثابتة في vxrm ثم يُقيَّد بنطاق SEW بتًا، ويُضبط العلم vxsat إن لزم التقييد. تعامل vnclip العناصر بإشارة وتعاملها vnclipu بلا إشارة. تأخذ الصيغ .wv و.wx و.wi مقدار الإزاحة من سجل متجهات أو سجل قياسي أو قيمة فورية من 5 بتات على الترتيب."
       },
-      "operation": "vd[i] ← clamp((vs2[i] >> op[i]) rounded by vxrm) to the range of SEW bits, vs2[i] being 2×SEW bits wide",
+      "operation": "vd[i] ← clamp to SEW bits (round_shift(vs2[i], op[i] mod (2×SEW), vxrm)), for each active element i < vl",
       "forms": [
         "vnclip.wv vd, vs2, vs1{, v0.t}",
         "vnclip.wx vd, vs2, rs1{, v0.t}",
@@ -23768,6 +23781,19 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        },
+        {
+          "en": "vxrm controls an increment added to the shifted value. rnu chooses the nearest value with ties up, rne with ties to even. rdn keeps the shifted value. rod sets the low bit if any discarded bit was set.",
+          "zh-CN": "vxrm 控制加到移位值上的增量。rnu 舍入到最近值，中点向上；rne 的中点舍入到偶数。rdn 保留移位值。rod 在任何被移出的位为 1 时置位结果最低位。",
+          "zh-TW": "vxrm 控制加到移位值上的增量。rnu 捨入到最近值，中點向上；rne 的中點捨入到偶數。rdn 保留移位值。rod 在任何移出的位元為 1 時設定結果最低位元。",
+          "ja": "vxrm はシフト後の値に加える増分を制御します。rnu は最も近い値に丸め、同距離では上側を選びます。rne は同距離で偶数を選びます。rdn はシフト値を維持します。rod は捨てたビットにセット済みのものがあれば最下位ビットをセットします。",
+          "ko": "vxrm은 시프트한 값에 더하는 증가분을 제어합니다. rnu는 가장 가까운 값으로 반올림하고 동점은 위쪽으로, rne은 동점을 짝수로 처리합니다. rdn은 시프트한 값을 유지합니다. rod는 버린 비트 중 설정된 것이 있으면 최하위 비트를 설정합니다.",
+          "fr": "vxrm contrôle l’incrément ajouté à la valeur décalée. rnu arrondit au plus proche, un milieu vers le haut, et rne un milieu vers le pair. rdn garde la valeur décalée. rod met le bit bas à un si un bit écarté était à un.",
+          "de": "vxrm steuert den zum verschobenen Wert addierten Zuschlag. rnu rundet zum nächsten Wert, bei Gleichstand aufwärts, und rne bei Gleichstand zur geraden Zahl. rdn behält den verschobenen Wert. rod setzt das niederwertigste Bit, falls ein verworfenes Bit gesetzt war.",
+          "es": "vxrm controla el incremento que se suma al valor desplazado. rnu redondea al más próximo y resuelve el empate hacia arriba, mientras que rne lo resuelve hacia el par. rdn conserva el valor desplazado. rod activa el bit bajo si estaba activo algún bit descartado.",
+          "it": "vxrm controlla l’incremento sommato al valore spostato. rnu arrotonda al valore più vicino e a metà sceglie quello superiore, rne a metà quello pari. rdn mantiene il valore spostato. rod imposta il bit meno significativo se un bit scartato era impostato.",
+          "ru": "vxrm управляет прибавкой к сдвинутому значению. rnu округляет к ближайшему с выбором большего при равном расстоянии, rne в этом случае выбирает чётное. rdn сохраняет сдвинутое значение. rod устанавливает младший бит, если был установлен любой отброшенный бит.",
+          "ar": "يتحكم vxrm في الزيادة التي تضاف إلى القيمة المزاحة. يختار rnu الأقرب، وعند التعادل الأعلى، ويختار rne العدد الزوجي عند التعادل. يبقي rdn القيمة المزاحة. ويضبط rod البت الأدنى إذا كان أي بت مستبعد مضبوطاً."
         }
       ],
       "see": ["vnsrl.wv", "vssrl.vv", "vsadd.vv"]
@@ -24612,7 +24638,7 @@
         "ar": "خطوة من الشفرة الكتلية SM4 على مجموعات عناصر من أربع كلمات بعرض 32 بتًا (SEW = 32): تحسب vsm4k أربعة مفاتيح جولات من جدول المفاتيح انطلاقًا من الأربعة السابقة في vs2، وقيمتها الفورية هي رقم مجموعة الجولات (من 0 إلى 7)؛ وتنفّذ vsm4r أربع جولات من تشفير SM4 أو فك تشفيره على الحالات في vd بمفاتيح الجولات الأربعة في vs2 (.vv: مجموعة مفاتيح جولات لكل حالة، .vs: أول مجموعة في vs2 للجميع)."
       },
       "operation": "vd ← the next four round keys (vsm4k) or the states after four SM4 rounds with the round keys of vs2 (vsm4r)",
-      "forms": ["vsm4k.vi vd, vs2, uimm3", "vsm4r.vv vd, vs2", "vsm4r.vs vd, vs2"],
+      "forms": ["vsm4k.vi vd, vs2, uimm5", "vsm4r.vv vd, vs2", "vsm4r.vs vd, vs2"],
       "tips": [
         {
           "en": "The operation works on element groups, for example four 32-bit elements (128 bits) for AES, not on single elements, so vl and vstart must be multiples of the group size.",
@@ -24639,6 +24665,19 @@
           "it": "Questa istruzione appartiene all'estensione Zvksed; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению Zvksed; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد Zvksed؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        },
+        {
+          "en": "vsm4k takes the round-group number from low bits uimm[2:0] and ignores uimm[4:3]. For example, an immediate of 9 selects group 1 and produces round keys 4 through 7.",
+          "zh-CN": "vsm4k 从低位 uimm[2:0] 取轮组编号，忽略 uimm[4:3]。例如，立即数 9 选择组 1，产生第 4 到 7 个轮密钥。",
+          "zh-TW": "vsm4k 從低位元 uimm[2:0] 取得輪組編號，忽略 uimm[4:3]。例如，立即值 9 選擇組 1，產生第 4 到 7 個輪金鑰。",
+          "ja": "vsm4k は下位ビット uimm[2:0] からラウンドグループ番号を取り、uimm[4:3] を無視します。例えば即値 9 はグループ 1 を選び、ラウンド鍵 4 から 7 を生成します。",
+          "ko": "vsm4k는 하위 비트 uimm[2:0]에서 라운드 그룹 번호를 가져오고 uimm[4:3]은 무시합니다. 예를 들어 즉시값 9는 그룹 1을 골라 4번부터 7번까지의 라운드 키를 만듭니다.",
+          "fr": "vsm4k tire le numéro de groupe de tours des bits bas uimm[2:0] et ignore uimm[4:3]. Par exemple, l’immédiat 9 choisit le groupe 1 et produit les clés de tour 4 à 7.",
+          "de": "vsm4k liest die Rundengruppennummer aus den unteren Bits uimm[2:0] und ignoriert uimm[4:3]. Der Sofortwert 9 wählt zum Beispiel Gruppe 1 und erzeugt die Rundenschlüssel 4 bis 7.",
+          "es": "vsm4k toma el número de grupo de rondas de los bits bajos uimm[2:0] e ignora uimm[4:3]. Por ejemplo, el inmediato 9 selecciona el grupo 1 y produce las claves de ronda 4 a 7.",
+          "it": "vsm4k legge il numero del gruppo di round dai bit bassi uimm[2:0] e ignora uimm[4:3]. Per esempio, l’immediato 9 seleziona il gruppo 1 e produce le chiavi di round da 4 a 7.",
+          "ru": "vsm4k берёт номер группы раундов из младших битов uimm[2:0] и игнорирует uimm[4:3]. Например, непосредственное значение 9 выбирает группу 1 и вырабатывает раундовые ключи с 4 по 7.",
+          "ar": "تأخذ vsm4k رقم مجموعة الجولات من البتات الدنيا uimm[2:0] وتتجاهل uimm[4:3]. مثلاً تختار القيمة الفورية 9 المجموعة 1 وتنتج مفاتيح الجولات من 4 إلى 7."
         }
       ],
       "see": ["sm4ed", "sm4ks"]
@@ -25072,6 +25111,19 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        },
+        {
+          "en": "vxrm controls an increment added to the shifted value. rnu chooses the nearest value with ties up, rne with ties to even. rdn keeps the shifted value. rod sets the low bit if any discarded bit was set.",
+          "zh-CN": "vxrm 控制加到移位值上的增量。rnu 舍入到最近值，中点向上；rne 的中点舍入到偶数。rdn 保留移位值。rod 在任何被移出的位为 1 时置位结果最低位。",
+          "zh-TW": "vxrm 控制加到移位值上的增量。rnu 捨入到最近值，中點向上；rne 的中點捨入到偶數。rdn 保留移位值。rod 在任何移出的位元為 1 時設定結果最低位元。",
+          "ja": "vxrm はシフト後の値に加える増分を制御します。rnu は最も近い値に丸め、同距離では上側を選びます。rne は同距離で偶数を選びます。rdn はシフト値を維持します。rod は捨てたビットにセット済みのものがあれば最下位ビットをセットします。",
+          "ko": "vxrm은 시프트한 값에 더하는 증가분을 제어합니다. rnu는 가장 가까운 값으로 반올림하고 동점은 위쪽으로, rne은 동점을 짝수로 처리합니다. rdn은 시프트한 값을 유지합니다. rod는 버린 비트 중 설정된 것이 있으면 최하위 비트를 설정합니다.",
+          "fr": "vxrm contrôle l’incrément ajouté à la valeur décalée. rnu arrondit au plus proche, un milieu vers le haut, et rne un milieu vers le pair. rdn garde la valeur décalée. rod met le bit bas à un si un bit écarté était à un.",
+          "de": "vxrm steuert den zum verschobenen Wert addierten Zuschlag. rnu rundet zum nächsten Wert, bei Gleichstand aufwärts, und rne bei Gleichstand zur geraden Zahl. rdn behält den verschobenen Wert. rod setzt das niederwertigste Bit, falls ein verworfenes Bit gesetzt war.",
+          "es": "vxrm controla el incremento que se suma al valor desplazado. rnu redondea al más próximo y resuelve el empate hacia arriba, mientras que rne lo resuelve hacia el par. rdn conserva el valor desplazado. rod activa el bit bajo si estaba activo algún bit descartado.",
+          "it": "vxrm controlla l’incremento sommato al valore spostato. rnu arrotonda al valore più vicino e a metà sceglie quello superiore, rne a metà quello pari. rdn mantiene il valore spostato. rod imposta il bit meno significativo se un bit scartato era impostato.",
+          "ru": "vxrm управляет прибавкой к сдвинутому значению. rnu округляет к ближайшему с выбором большего при равном расстоянии, rne в этом случае выбирает чётное. rdn сохраняет сдвинутое значение. rod устанавливает младший бит, если был установлен любой отброшенный бит.",
+          "ar": "يتحكم vxrm في الزيادة التي تضاف إلى القيمة المزاحة. يختار rnu الأقرب، وعند التعادل الأعلى، ويختار rne العدد الزوجي عند التعادل. يبقي rdn القيمة المزاحة. ويضبط rod البت الأدنى إذا كان أي بت مستبعد مضبوطاً."
         }
       ],
       "see": ["vsrl.vv", "vsra.vv", "vnclip.wv"]
@@ -25739,19 +25791,19 @@
     "vwsll.vv": {
       "group": "shift",
       "summary": {
-        "en": "Widening shift left: zero-extends every SEW-bit element of vs2 to 2×SEW bits and shifts it left by the second operand taken modulo 2×SEW, so no bit is lost. The second operand is vs1 (.vv), a scalar register (.vx) or a 5-bit immediate (.vi).",
-        "zh-CN": "扩宽左移：把 vs2 的每个 SEW 位元素零扩展到 2×SEW 位，再按第二个操作数（对 2×SEW 取模）左移，因此不会丢失任何位。第二个操作数是 vs1（.vv）、标量寄存器（.vx）或 5 位立即数（.vi）。",
-        "zh-TW": "擴寬左移：把 vs2 的每個 SEW 位元元素零擴充到 2×SEW 位元，再按第二個運算元（對 2×SEW 取模）左移，因此不會遺失任何位元。第二個運算元是 vs1（.vv）、純量暫存器（.vx）或 5 位元立即值（.vi）。",
-        "ja": "幅を広げる左シフトです。vs2 の SEW ビットの各要素を 2×SEW ビットにゼロ拡張し、2×SEW を法とした 2 番目のオペランドだけ左シフトするので、失われるビットはありません。2 番目のオペランドは vs1（.vv）、スカラレジスタ（.vx）、または 5 ビットの即値（.vi）です。",
-        "ko": "폭을 넓히는 왼쪽 시프트입니다. vs2의 SEW 비트 요소마다 2×SEW 비트로 0 확장한 뒤 2×SEW로 나눈 나머지를 쓰는 두 번째 피연산자만큼 왼쪽으로 시프트하므로 잃는 비트가 없습니다. 두 번째 피연산자는 vs1(.vv), 스칼라 레지스터(.vx) 또는 5비트 즉값(.vi)입니다.",
-        "fr": "Décalage à gauche élargissant : étend avec des zéros chaque élément de SEW bits de vs2 à 2×SEW bits et le décale à gauche du second opérande pris modulo 2×SEW, si bien qu'aucun bit n'est perdu. Le second opérande est vs1 (.vv), un registre scalaire (.vx) ou un immédiat de 5 bits (.vi).",
-        "de": "Verbreiternde Linksverschiebung: Erweitert jedes SEW Bits breite Element von vs2 mit Nullen auf 2×SEW Bits und verschiebt es um den zweiten Operanden modulo 2×SEW nach links, sodass kein Bit verloren geht. Der zweite Operand ist vs1 (.vv), ein Skalarregister (.vx) oder ein 5-Bit-Direktwert (.vi).",
-        "es": "Desplazamiento a la izquierda con ensanchamiento: extiende con ceros cada elemento de SEW bits de vs2 a 2×SEW bits y lo desplaza a la izquierda según el segundo operando tomado módulo 2×SEW, de modo que no se pierde ningún bit. El segundo operando es vs1 (.vv), un registro escalar (.vx) o un inmediato de 5 bits (.vi).",
-        "it": "Scorrimento a sinistra con ampliamento: estende con zeri ogni elemento di SEW bit di vs2 a 2×SEW bit e lo fa scorrere a sinistra del secondo operando preso modulo 2×SEW, così nessun bit va perso. Il secondo operando è vs1 (.vv), un registro scalare (.vx) o un immediato a 5 bit (.vi).",
-        "ru": "Расширяющий сдвиг влево: дополняет нулями каждый элемент vs2 шириной SEW бит до 2×SEW бит и сдвигает его влево на второй операнд по модулю 2×SEW, поэтому ни один бит не теряется. Второй операнд это vs1 (.vv), скалярный регистр (.vx) или 5-битное непосредственное значение (.vi).",
-        "ar": "إزاحة إلى اليسار مع توسيع العرض: يُمدَّد كل عنصر من vs2 عرضه SEW بتًا بالأصفار إلى 2×SEW بتًا ثم يُزاح إلى اليسار بمقدار المعامل الثاني بترديد 2×SEW، فلا يضيع أي بت. المعامل الثاني هو vs1 (.vv) أو سجل قياسي (.vx) أو قيمة فورية من 5 بتات (.vi)."
+        "en": "Widening shift left: zero-extends each SEW-bit element of vs2 to 2×SEW bits, then shifts left using the second operand modulo 2×SEW. Only the low 2×SEW bits of the shifted result are kept. The shift comes from vs1 (.vv), a scalar register (.vx) or a 5-bit immediate (.vi).",
+        "zh-CN": "宽化左移：将 vs2 的每个 SEW 位元素零扩展到 2×SEW 位，再按第二个操作数对 2×SEW 取模后的值左移。结果只保留移位后的低 2×SEW 位。移位量来自 vs1（.vv）、标量寄存器（.vx）或 5 位立即数（.vi）。",
+        "zh-TW": "加寬左移：將 vs2 的每個 SEW 位元元素零擴展至 2×SEW 位元，再依第二個運算元對 2×SEW 取模後的值左移。結果只保留移位後的低 2×SEW 位元。移位量來自 vs1（.vv）、純量暫存器（.vx）或 5 位元立即值（.vi）。",
+        "ja": "幅を広げて左シフトします。vs2 の各 SEW ビット要素を 2×SEW ビットにゼロ拡張し、第 2 オペランドを 2×SEW で割った余りだけ左シフトします。結果の下位 2×SEW ビットを保持します。シフト量は vs1（.vv）、スカラーレジスタ（.vx）、または 5 ビット即値（.vi）から得ます。",
+        "ko": "확장 왼쪽 시프트입니다. vs2의 각 SEW비트 요소를 2×SEW비트로 0 확장하고 두 번째 피연산자를 2×SEW로 나눈 나머지만큼 왼쪽으로 시프트합니다. 결과의 하위 2×SEW비트만 유지합니다. 시프트 양은 vs1(.vv), 스칼라 레지스터(.vx) 또는 5비트 즉시값(.vi)에서 가져옵니다.",
+        "fr": "Décalage à gauche avec élargissement : étend par des zéros chaque élément de SEW bits de vs2 à 2×SEW bits, puis le décale du second opérande modulo 2×SEW. Le résultat conserve les 2×SEW bits de poids faible. Le décalage vient de vs1 (.vv), d’un registre scalaire (.vx) ou d’un immédiat sur 5 bits (.vi).",
+        "de": "Erweiternde Linksverschiebung: Erweitert jedes SEW-Bit-Element von vs2 mit Nullen auf 2×SEW Bit und verschiebt es um den zweiten Operanden modulo 2×SEW nach links. Die unteren 2×SEW Bit des Ergebnisses bleiben erhalten. Die Verschiebungsweite stammt aus vs1 (.vv), einem Skalarregister (.vx) oder einem 5-Bit-Sofortwert (.vi).",
+        "es": "Desplazamiento a la izquierda con ampliación: extiende con ceros cada elemento de SEW bits de vs2 a 2×SEW bits y lo desplaza según el segundo operando módulo 2×SEW. Se conservan los 2×SEW bits bajos del resultado. El desplazamiento procede de vs1 (.vv), de un registro escalar (.vx) o de un inmediato de 5 bits (.vi).",
+        "it": "Scorrimento a sinistra con estensione: estende con zeri ogni elemento di SEW bit di vs2 a 2×SEW bit, poi lo sposta del secondo operando modulo 2×SEW. Il risultato conserva i 2×SEW bit bassi. Lo scorrimento proviene da vs1 (.vv), da un registro scalare (.vx) o da un immediato a 5 bit (.vi).",
+        "ru": "Расширяющий сдвиг влево: каждый элемент vs2 шириной SEW бит расширяется нулями до 2×SEW бит и сдвигается на второй операнд по модулю 2×SEW. В результате сохраняются младшие 2×SEW бит. Величина сдвига берётся из vs1 (.vv), скалярного регистра (.vx) или 5-битного непосредственного операнда (.vi).",
+        "ar": "إزاحة يسارية مع توسيع: توسّع كل عنصر بعرض SEW بتاً في vs2 بالأصفار إلى 2×SEW بتاً، ثم تزيحه بمقدار المعامل الثاني بترديد 2×SEW. تُحفظ البتات الدنيا وعددها 2×SEW من الناتج. يأتي مقدار الإزاحة من vs1 (.vv) أو سجل قياسي (.vx) أو قيمة فورية بعرض 5 بتات (.vi)."
       },
-      "operation": "vd[i] (2×SEW bits) ← zero-extended vs2[i] << (op[i] mod 2×SEW), for each active element i < vl",
+      "operation": "vd[i] ← (zero_extend(vs2[i]) << (op[i] mod (2×SEW))) mod 2^(2×SEW), for each active i < vl",
       "forms": [
         "vwsll.vv vd, vs2, vs1{, v0.t}",
         "vwsll.vx vd, vs2, rs1{, v0.t}",

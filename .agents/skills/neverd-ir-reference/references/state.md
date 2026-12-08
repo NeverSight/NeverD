@@ -52,17 +52,11 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
    only.** `check` proves presence, script, preserved literals and placeholders.
    It cannot tell a wrong term or an inexact sentence, and no native speaker has
    read them.
-2. **39 of the 151 examples are not confirmed by the engine.** The examples are
-   computed by the evaluator in `ir_help.py`, which was written from the
-   operation definitions. `NeverDIRReferenceExampleTests` replays them on
-   `NdOpEmulator` and 112 agree. The other 39 are the 4 examples of `BRANCH`,
-   `COND_BR` and `INDIR_BR` (they show `pc`, which the executor does not report)
-   and the 35 of 14 floating-point operations the executor has no model of:
-   `FLOAT_CEIL`, `FLOAT_EQUAL`, `FLOAT_FLOAT2FLOAT`, `FLOAT_FLOOR`,
-   `FLOAT_ISNAN`, `FLOAT_LESSEQUAL`, `FLOAT_MAX`, `FLOAT_MAXNUM`, `FLOAT_MIN`,
-   `FLOAT_MINNUM`, `FLOAT_NOTEQUAL`, `FLOAT_ROUND`, `FLOAT_ROUNDEVEN`,
-   `FLOAT_TRUNC`. NaN, signed-zero and rounding examples among them rest on the
-   Python evaluator and a reading of the definitions only.
+2. **The in-tree executor test confirms 112 of 151 examples.**
+   `NeverDIRReferenceExampleTests` replays them on `NdOpEmulator`. Four
+   branch examples use a program counter, and 35 examples exercise floating
+   operations the executor declines. The separate audit below checked their
+   recorded values. Automated coverage of those paths is open.
 3. **A LowIR window line explains the operation, not its operands.** The window
    prints `OPCODE -> (space:offset:size)…` numbers, so `parseIRLine` cannot name
    registers or constants and the formula stays generic there. The inspector's
@@ -136,10 +130,29 @@ the notation of the LowIR window, the flag versions and the `; prologue save`
 and `; return address` notes of the MedIR window, and the LowIR window in the
 `lowir` topic.
 
-Not covered by the audit: the translations (defect 1), the 39 examples the
-engine does not confirm (defect 2), and the MIPS, PowerPC and RISC-V lifters,
-which no note names; they were read only for the claims about every lifter
-(`NOP`, the operations nobody emits).
+The follow-up audited all 39 examples outside the in-tree executor test.
+The 35 floating-point examples matched equivalent LLVM 22 operations at
+`-O0` and `-O2`, comparing exact result bits for numbers and zero signs,
+and checking the NaN class for NaN results. The four control-flow examples
+matched the program counter after the equivalent `b`, `cbnz` and `br`
+instructions in Unicorn 2.1.4. The oracle programs ran from an ignored build
+directory.
+
+Two more probes passed a quiet or signaling NaN and a number into LLVM
+`minnum` and `maxnum` on arm64 macOS. Both returned the number with the
+quiet NaN and a quieted NaN with the signaling NaN. The `FLOAT_MINNUM` and
+`FLOAT_MAXNUM` summaries now describe the distinction in all 11 languages
+and allow for backend behavior on signaling inputs.
+[LLVM floating-point min/max intrinsics](https://llvm.org/docs/LangRef.html#floating-point-min-max-intrinsics-comparison)
+
+The final Release build passed all 16 IR reference CTest cases and all
+48 Python unit tests. The float, branch and NaN receipts are
+`ir-oracle.log` and `ir-nan-oracle.log` under the local
+`build-gui-lowir-dev/isaaudit/resume12.mPDSUO/` directory.
+
+Native-speaker review and the operation mappings of the MIPS, PowerPC and
+RISC-V lifters are open. Those lifters were read for the claims that concern
+all architectures, including `NOP` and the operations they do not emit.
 
 ## Open work
 

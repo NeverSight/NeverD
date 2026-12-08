@@ -210,19 +210,13 @@ To add an operation, add its entry with all 11 texts, run `format`, `run
   source spells them: MedIR window lines and the inspector's rows do; a LowIR
   window line spells its operands as `(space:offset:size)` numbers, so it
   explains the operation alone.
-- The examples are computed by the reference evaluator in `scripts/ir_help.py`,
-  written from the operation definitions, and the engine's own concrete executor
-  replays them (`NeverDIRReferenceExampleTests`): 112 of the 151 agree. The
-  executor ends its linear run at a branch, so the examples of `BRANCH`,
-  `COND_BR` and `INDIR_BR`, which show only the program counter, are not
-  replayed; and it has no model of 14 floating-point operations
-  (`FLOAT_CEIL`, `FLOAT_EQUAL`, `FLOAT_FLOAT2FLOAT`, `FLOAT_FLOOR`,
-  `FLOAT_ISNAN`, `FLOAT_LESSEQUAL`, `FLOAT_MAX`, `FLOAT_MAXNUM`, `FLOAT_MIN`,
-  `FLOAT_MINNUM`, `FLOAT_NOTEQUAL`, `FLOAT_ROUND`, `FLOAT_ROUNDEVEN`,
-  `FLOAT_TRUNC`), whose 35 examples rest on the evaluator alone. `CALL`,
-  `INDIR_CALL`, `RETURN`, `NOP`, `INTRINSIC`, `CAST` and `PHI` have no example.
-  The sizes and flags a particular lifter produces are the lifter's choice; the
-  entries say what the operation does for any operands.
+- The reference evaluator in `scripts/ir_help.py` computes 151 examples.
+  `NeverDIRReferenceExampleTests` confirms 112 with the engine's linear
+  executor. A separate audit also checked the 35 floating-point examples
+  the executor declines using equivalent LLVM operations at `-O0` and
+  `-O2`, and the four branch examples using equivalent AArch64 instructions
+  in Unicorn. `CALL`, `INDIR_CALL`, `RETURN`, `NOP`, `INTRINSIC`, `CAST` and
+  `PHI` still need examples.
 - An intrinsic is explained as a kind of operation, not one by one: the
   operations a named intrinsic hides are not described here.
 - Translations are written into the data ahead of time; the validator checks

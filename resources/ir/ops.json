@@ -1763,17 +1763,17 @@
     "FLOAT_MAXNUM": {
       "group": "float",
       "summary": {
-        "en": "Returns the larger of the two numbers (IEEE maxNum). If exactly one input is NaN, the other (the number) is returned.",
-        "zh-CN": "取两个数中较大的一个（IEEE 的 maxNum）。如果恰好有一个输入是 NaN，则结果是另一个（数值）。",
-        "zh-TW": "取兩個數中較大的一個（IEEE 的 maxNum）。如果恰好有一個輸入是 NaN，則結果是另一個（數值）。",
-        "ja": "2 つの数のうち大きい方を返します（IEEE の maxNum）。ちょうど一方の入力が NaN の場合は、もう一方（数値）を返します。",
-        "ko": "두 수 중 큰 쪽을 돌려줍니다(IEEE maxNum). 입력 중 정확히 하나만 NaN이면 다른 쪽(숫자)을 돌려줍니다.",
-        "fr": "Renvoie le plus grand des deux nombres (maxNum IEEE). Si exactement une entrée est NaN, l'autre (le nombre) est renvoyée.",
-        "de": "Liefert die größere der beiden Zahlen (IEEE-maxNum). Ist genau eine Eingabe NaN, wird die andere (die Zahl) geliefert.",
-        "es": "Devuelve el mayor de los dos números (maxNum IEEE). Si exactamente una entrada es NaN, se devuelve la otra (el número).",
-        "it": "Restituisce il maggiore dei due numeri (maxNum IEEE). Se esattamente un ingresso è NaN, viene restituito l'altro (il numero).",
-        "ru": "Возвращает большее из двух чисел (IEEE maxNum). Если ровно один вход — NaN, возвращается другой (число).",
-        "ar": "يعيد الأكبر من العددين (maxNum في IEEE). إذا كان أحد المُدخَلين فقط NaN فيُعاد الآخر (العدد)."
+        "en": "Returns the larger of two numbers (IEEE maxNum). A single quiet NaN yields the numeric input. Two NaNs yield a NaN. A signaling NaN may propagate, depending on the backend.",
+        "zh-CN": "返回两个数中的较大值（IEEE maxNum）。只有一个静默 NaN 时返回另一个数值。两个 NaN 得到 NaN。信号 NaN 可能传播，具体取决于后端。",
+        "zh-TW": "傳回兩個數中的較大值（IEEE maxNum）。只有一個靜默 NaN 時傳回另一個數值。兩個 NaN 產生 NaN。信號 NaN 可能傳播，視後端而定。",
+        "ja": "2 つの数値のうち大きい方を返します（IEEE maxNum）。静かな NaN が片方だけなら数値側を返します。両方が NaN なら NaN になります。シグナリング NaN はバックエンドによって伝播することがあります。",
+        "ko": "두 수 중 큰 값을 반환합니다(IEEE maxNum). 조용한 NaN이 하나뿐이면 수치 입력을 반환합니다. 두 입력이 NaN이면 NaN이 나옵니다. 시그널링 NaN은 백엔드에 따라 전파될 수 있습니다.",
+        "fr": "Renvoie le plus grand des deux nombres (IEEE maxNum). Un seul NaN silencieux donne l’entrée numérique. Deux NaN donnent un NaN. Un NaN signalant peut se propager selon le backend.",
+        "de": "Gibt den größeren Wert der beiden Zahlen zurück (IEEE maxNum). Ein einzelnes stilles NaN liefert die numerische Eingabe. Zwei NaNs liefern ein NaN. Ein signalisierendes NaN kann je nach Backend weitergegeben werden.",
+        "es": "Devuelve el mayor de los dos números (IEEE maxNum). Un único NaN silencioso da la entrada numérica. Dos NaN producen un NaN. Un NaN señalizador puede propagarse según el backend.",
+        "it": "Restituisce il maggiore dei due numeri (IEEE maxNum). Un solo NaN silenzioso restituisce l’ingresso numerico. Due NaN producono un NaN. Un NaN segnalante può propagarsi a seconda del backend.",
+        "ru": "Возвращает большее из двух чисел (IEEE maxNum). При одном тихом NaN результатом является числовой операнд. Два NaN дают NaN. Сигнальный NaN может распространяться в зависимости от бэкенда.",
+        "ar": "تعيد أكبر العددين (IEEE maxNum). عند ورود NaN هادئ واحد، تكون النتيجة المُدخل العددي. ويعطي ورود قيمتي NaN ناتجاً من نوع NaN. وقد ينتقل NaN الإشاري بحسب الواجهة الخلفية."
       },
       "operation": "{out} = maxNum({a}, {b})",
       "inputs": [
@@ -1891,17 +1891,17 @@
     "FLOAT_MINNUM": {
       "group": "float",
       "summary": {
-        "en": "Returns the smaller of the two numbers (IEEE minNum). If exactly one input is NaN, the other (the number) is returned.",
-        "zh-CN": "取两个数中较小的一个（IEEE 的 minNum）。如果恰好有一个输入是 NaN，则结果是另一个（数值）。",
-        "zh-TW": "取兩個數中較小的一個（IEEE 的 minNum）。如果恰好有一個輸入是 NaN，則結果是另一個（數值）。",
-        "ja": "2 つの数のうち小さい方を返します（IEEE の minNum）。ちょうど一方の入力が NaN の場合は、もう一方（数値）を返します。",
-        "ko": "두 수 중 작은 쪽을 돌려줍니다(IEEE minNum). 입력 중 정확히 하나만 NaN이면 다른 쪽(숫자)을 돌려줍니다.",
-        "fr": "Renvoie le plus petit des deux nombres (minNum IEEE). Si exactement une entrée est NaN, l'autre (le nombre) est renvoyée.",
-        "de": "Liefert die kleinere der beiden Zahlen (IEEE-minNum). Ist genau eine Eingabe NaN, wird die andere (die Zahl) geliefert.",
-        "es": "Devuelve el menor de los dos números (minNum IEEE). Si exactamente una entrada es NaN, se devuelve la otra (el número).",
-        "it": "Restituisce il minore dei due numeri (minNum IEEE). Se esattamente un ingresso è NaN, viene restituito l'altro (il numero).",
-        "ru": "Возвращает меньшее из двух чисел (IEEE minNum). Если ровно один вход — NaN, возвращается другой (число).",
-        "ar": "يعيد الأصغر من العددين (minNum في IEEE). إذا كان أحد المُدخَلين فقط NaN فيُعاد الآخر (العدد)."
+        "en": "Returns the smaller of two numbers (IEEE minNum). A single quiet NaN yields the numeric input. Two NaNs yield a NaN. A signaling NaN may propagate, depending on the backend.",
+        "zh-CN": "返回两个数中的较小值（IEEE minNum）。只有一个静默 NaN 时返回另一个数值。两个 NaN 得到 NaN。信号 NaN 可能传播，具体取决于后端。",
+        "zh-TW": "傳回兩個數中的較小值（IEEE minNum）。只有一個靜默 NaN 時傳回另一個數值。兩個 NaN 產生 NaN。信號 NaN 可能傳播，視後端而定。",
+        "ja": "2 つの数値のうち小さい方を返します（IEEE minNum）。静かな NaN が片方だけなら数値側を返します。両方が NaN なら NaN になります。シグナリング NaN はバックエンドによって伝播することがあります。",
+        "ko": "두 수 중 작은 값을 반환합니다(IEEE minNum). 조용한 NaN이 하나뿐이면 수치 입력을 반환합니다. 두 입력이 NaN이면 NaN이 나옵니다. 시그널링 NaN은 백엔드에 따라 전파될 수 있습니다.",
+        "fr": "Renvoie le plus petit des deux nombres (IEEE minNum). Un seul NaN silencieux donne l’entrée numérique. Deux NaN donnent un NaN. Un NaN signalant peut se propager selon le backend.",
+        "de": "Gibt den kleineren Wert der beiden Zahlen zurück (IEEE minNum). Ein einzelnes stilles NaN liefert die numerische Eingabe. Zwei NaNs liefern ein NaN. Ein signalisierendes NaN kann je nach Backend weitergegeben werden.",
+        "es": "Devuelve el menor de los dos números (IEEE minNum). Un único NaN silencioso da la entrada numérica. Dos NaN producen un NaN. Un NaN señalizador puede propagarse según el backend.",
+        "it": "Restituisce il minore dei due numeri (IEEE minNum). Un solo NaN silenzioso restituisce l’ingresso numerico. Due NaN producono un NaN. Un NaN segnalante può propagarsi a seconda del backend.",
+        "ru": "Возвращает меньшее из двух чисел (IEEE minNum). При одном тихом NaN результатом является числовой операнд. Два NaN дают NaN. Сигнальный NaN может распространяться в зависимости от бэкенда.",
+        "ar": "تعيد أصغر العددين (IEEE minNum). عند ورود NaN هادئ واحد، تكون النتيجة المُدخل العددي. ويعطي ورود قيمتي NaN ناتجاً من نوع NaN. وقد ينتقل NaN الإشاري بحسب الواجهة الخلفية."
       },
       "operation": "{out} = minNum({a}, {b})",
       "inputs": [

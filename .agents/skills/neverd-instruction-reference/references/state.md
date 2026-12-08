@@ -20,7 +20,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   | Family | Entries | Aliases | Examples | Run |
   | --- | ---: | ---: | ---: | ---: |
   | x86, x86-64 | 1,025 | 715 | 546 | 531 |
-  | AArch64 | 785 | 410 | 530 | 516 |
+  | AArch64 | 785 | 416 | 530 | 516 |
   | ARM (A32/T32) | 472 | 55 | 370 | 355 |
   | MIPS | 392 | 778 | 216 | 195 |
   | RISC-V | 462 | 876 | 347 | 206 |
@@ -110,11 +110,10 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    authored the same way, offline, from the author's knowledge of the vector,
    vector crypto, hypervisor, cache-block, `Svinval`, `Zawrs` and CORE-V
    specifications: the decoder confirms every name and operand shape, and none
-   of those 132 entries has an example. Where the author was unsure the text
-   claims less: the element-group arrangement of `vsha2*` and `vsm3*`, the
-   operand roles of `vaeskf2` and `vsm4k`, the shift modulus of `vwsll`, the
-   rounding detail of the fixed-point `vssra*` and `vnclip*` families, and for
-   CORE-V the exact behaviour of `cv.bitrev`, `cv.clb`, `cv.macsn` and its
+   of those 132 entries has an example. The follow-up below checked several
+   vector crypto and fixed-point entries against the specifications. Open
+   checks include the element-group arrangement of `vsha2*` and `vsm3*`
+   and the CORE-V behaviour of `cv.bitrev`, `cv.clb`, `cv.macsn` and its
    rounding variants, `cv.shuffle2`, `cv.cplxmul` and the `div2`, `div4`, `div8`
    forms. A composite entry stands for every spelling in its alias list (for
    example `cv.add.h` answers `cv.sub.sci.b`), so a slip in one text reaches
@@ -283,14 +282,61 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    mentioned them. The forms were added (each assembles with LLVM 22's
    `llvm-mc`) with one tip in 11 languages.
 
-   What no pass could settle: a form that only a newer core runs
-   (non-streaming SVE, SVE2.1, SVE2.2, SME2.1, FP8, the matrix forms) was read
-   against the Arm page and assembled, never executed here; the 31 mnemonics
-   this Capstone build does not print (`cpy`, `fcpy`, `fdup`, `mova`, `facle`,
-   `faclt`, `expand`, `firstp`, `lastp`, `bfscale`, `pmlal`, the `*mop4*` and
-   `*tmopa` outer products, `aesemc`, `aesdimc`) still have no entry; and the
-   translations of the corrected texts are checked by the validator, not read
-   by native speakers.
+   Execution of the non-streaming SVE, SVE2.1, SVE2.2, SME2.1 and FP8
+   forms is still open. Those forms were checked against the Arm instruction
+   pages and assembled. Native-speaker review of the translations is also open.
+
+## Follow-up on the operand and specification checks
+
+- The AArch64 audit started with the saved Capstone operand sweep and the
+  checkpoint 12 dry run. It added 337 forms across 122 entries and replaced
+  22 older rows. LLVM 22.1.6 assembled a concrete instruction for each form.
+  The forms include scalar CSSC, scalar and indexed Advanced SIMD, SME2
+  register groups, ZA tile addressing and scalar-indexed SVE loads.
+  The FP16 three-operand `fcvtn` has paired arrangements. Its FP32 form
+  has an `fcvtn2` variant that writes the upper half. The two encodings
+  now have their own forms and explanation. `addpt` and `subpt` now
+  explain previously detected pointer overflow and both SVE predicate forms.
+  The two fixed write-back offsets of `stlr` are documented. The system
+  forms include `dsb` with nXS, `prfm` with indexed and PC-relative
+  addresses, `movt` with its optional offset and 512-bit limit, and
+  `zero {zt0}` and the empty-mask and grouped ZA forms of `zero`.
+  [Arm A64 instruction set, 2026-03](https://developer.arm.com/documentation/ddi0602/2026-03)
+  [Arm checked pointer arithmetic](https://support.arm.com/documentation/ddi0487/mb/-Part-D-The-AArch64-System-Level-Architecture/-Chapter-D8-The-AArch64-Virtual-Memory-System-Architecture/-D8-11-Checked-Pointer-Arithmetic)
+- Six additional Arm spellings resolve to the corresponding entries.
+  `cpy` and `mova` reach `mov`, `fcpy` and `fdup` reach `fmov`, and
+  `facle` and `faclt` reach the absolute-compare entry with a note about
+  their reversed source operands. The instruction pages and the saved
+  decoder sweep document different vocabularies. The other 25 names from
+  the list of missing Arm spellings still need entries.
+- The RISC-V check read `vaeskf1.vi`/`vaeskf2.vi`, `vsm4k.vi`,
+  `vwsll`, `vssrl`/`vssra` and `vnclip`/`vnclipu` against the ratified
+  vector and vector cryptography specifications. The notes now explain
+  the AES round-number folding, the low three bits of the five-bit SM4
+  immediate, and the fixed-point rounding increments. The `vwsll` result
+  retains only the low twice-element-width bits after the shift. The
+  `vnclip` shift count uses the width of the wide input. LLVM 22 assembled
+  representatives of each change, including a five-bit SM4 immediate
+  with both ignored upper bits set.
+  [RISC-V vector specification](https://docs.riscv.org/reference/isa/v20250508/unpriv/v-st-ext.html)
+  [RISC-V vector cryptography specification](https://docs.riscv.org/reference/isa/v20250508/unpriv/vector-crypto.html)
+
+The Release rebuild passed the 30 ISA and IR reference CTest cases.
+The rebuilt C API resolved all 1,527 saved AArch64 decoder names and the
+six new aliases in all 11 languages. It returned every assembled form.
+The operand comparison flagged 27 of 2,885 normalized layouts. These rows
+involve system operands or optional syntax, reserved encodings such as
+`isb #0`, Capstone's unbracketed GCS store operands, or its
+`sdsb <undefined>` output. The comparison collapses widths and register
+lists, so it measures layout coverage for the saved sweep.
+The full ISA replay ran 2,223 examples with zero failures.
+
+Local receipts are in `build-gui-lowir-dev/isaaudit/resume12.mPDSUO/`.
+`forms.final.tsv` records assembly witnesses, `lookup.log` records the
+embedded checks, and `shapes.after.tsv` records residual layouts.
+`cleanup.json` indexes the superseded files archived with verified
+decompressed hashes and records the duplicate inputs and disposable
+oracle libraries that were removed.
 
 ## How the vocabulary was swept
 
@@ -416,17 +462,13 @@ Ordered by what protects the data first, then what widens it.
    MVE, the PowerPC Book-E, QPX, SPE, paired-single and matrix-multiply-assist
    instructions and the other instructions the engine's Capstone modes do not
    print. RISC-V, MIPS, PowerPC and AArch64 are closed: all 1,508, 1,231, 1,633
-   and 1,527 names have an entry. The AArch64 names that scalar, Advanced SIMD
-   and SVE or SME instructions share were read against their SVE or SME form
-   (see the notes on the vocabulary batches above), and checkpoints 10 and 11
-   compared every SVE and SME text, form and tip with the Arm A64 pages and the
-   SME hardware of an Apple M4. What is left there is to execute the forms that
-   only a newer core runs (non-streaming SVE, SVE2.1, SVE2.2, SME2.1, FP8), to
-   give the entries examples, and to write the 31 names this Capstone build
-   does not print (`cpy`, `fcpy`, `fdup`, `mova`, `facle`, `faclt`, `expand`,
-   `firstp`, `lastp`, `bfscale`, `pmlal`, the `*mop4*` and `*tmopa` outer
-   products, `aesemc`, `aesdimc`): the first six are aliases of `mov`, `fmov`
-   and `facge`.
+   and 1,527 names have an entry. On AArch64, the two Arm instruction-page
+   audits cover the 328 SVE and SME entries that the vocabulary sweeps
+   wrote or extended. The follow-up added six Arm aliases. The open work
+   there includes running the forms that require newer features, giving
+   the entries worked examples, and describing the remaining 25 Arm names
+   from the earlier list (`expand`, `firstp`, `lastp`, `bfscale`,
+   `pmlal`, the `*mop4*` and `*tmopa` outer products, `aesemc` and `aesdimc`).
    Take the rest in order of how often real code uses them. A family with
    regular operand suffixes (PowerPC `xvadddp`) can either get a candidate rule in
    `InstructionHelp.cpp` so that one entry answers all spellings, or a
