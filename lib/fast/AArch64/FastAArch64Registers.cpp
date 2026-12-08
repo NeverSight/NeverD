@@ -45,6 +45,14 @@ RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
     Model.ProtectorFailure = "__stack_chk_fail";
   }
   Model.bindConvention();
+  // AAPCS64 passes the arguments past its eight integer and eight floating
+  // registers in words of eight bytes from where the call leaves the stack
+  // pointer. Apple's convention packs them at their own sizes, and Go's
+  // passes its words above the one its caller saved the link register in;
+  // words from the stack pointer describe neither, and an image whose Go
+  // module the loader read lists none.
+  if (Image.Format == BinaryFormat::ELF && !Image.ExceptionMetadata.GoModule)
+    Model.listStackArgumentsByLayout();
   // A result of two registers comes back in X0 and X1.
   uint32_t Second = UINT32_MAX;
   unsigned Within = 0;

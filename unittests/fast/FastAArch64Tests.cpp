@@ -14,6 +14,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../lift/language/GoRuntimeEHTestsDetail.h"
 #include "FastTestImage.h"
 
 #include "neverd/fast/Limits.h"
@@ -356,6 +357,84 @@ TEST(FastAArch64, DeepTailChainYieldsToWholeProgramAnalysis) {
   auto Page = fast::fastDecompileViewFunction(Image, Listed, Top);
   ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
   EXPECT_FALSE(Page->has_value());
+}
+
+/// adds at \p Base reads the first word on the stack and its first two
+/// registers; calls at \p Base + 0x10 stores 7 there and calls it.
+std::vector<uint8_t> stackWordCode() {
+  constexpr uint32_t Words[] = {
+      0xb94003e0, // adds: ldr w0, [sp]
+      0x0b010000, //   add w0, w0, w1
+      0xd65f03c0, //   ret
+      0xd503201f, //   nop
+      0xa9bf7bfd, // calls: stp x29, x30, [sp, #-16]!
+      0xd10043ff, //   sub sp, sp, #16
+      0x528000e8, //   mov w8, #7
+      0xb90003e8, //   str w8, [sp]
+      0x52800020, //   mov w0, #1
+      0x52800041, //   mov w1, #2
+      0x97fffff6, //   bl adds
+      0x910043ff, //   add sp, sp, #16
+      0xa8c17bfd, //   ldp x29, x30, [sp], #16
+      0xd65f03c0, //   ret
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  return Code;
+}
+
+// AAPCS64 passes the arguments past its registers in words from where the
+// call leaves the stack pointer: a function of the image names those it
+// reads, each as wide as it reads it, and a call that stores one passes it.
+TEST(FastAArch64, AFunctionNamesTheStackWordsItReads) {
+  const std::vector<uint8_t> Code = stackWordCode();
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "adds"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1, uint32_t stack_0)"),
+            std::string::npos)
+      << Out;
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("adds(1, 2, 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
+// Go's convention passes words above the one a caller saved its link
+// register in, which words from the stack pointer do not describe: an image
+// whose Go module the loader read lists none.
+TEST(FastAArch64, AGoImageListsNoStackWords) {
+  using namespace go_eh_test;
+  GoTestImage T(Arch::AArch64);
+  T.writeText(kTextVA, stackWordCode());
+  GoFuncSpec Adds;
+  Adds.Name = "main.adds";
+  Adds.EntryVA = kTextVA;
+  Adds.PcSP.Steps = {{0, 0x10}};
+  GoFuncSpec Calls;
+  Calls.Name = "main.calls";
+  Calls.EntryVA = kTextVA + 0x10;
+  Calls.PcSP.Steps = {{0, 0x28}};
+  T.installPclnTab(
+      buildPclnTab(kGo116Magic, {Adds, Calls}, kTextVA + 0x38, /*MinLC=*/4)
+          .Bytes);
+  go_loader::parseGoExceptions(T.Img);
+  ASSERT_TRUE(T.Img.ExceptionMetadata.GoModule.has_value());
+  const std::string Out = fasttest::decompile(
+      T.Img, {{kTextVA, "adds"}, {kTextVA + 0x10, "calls"}});
+  EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1)\n"), std::string::npos)
+      << Out;
+  EXPECT_NE(functionText(Out, "calls").find("adds(1, 2)"), std::string::npos)
+      << Out;
 }
 
 TEST(FastAArch64, ReturnsThroughTheLinkRegister) {
