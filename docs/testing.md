@@ -9672,7 +9672,10 @@ program's own record ranks before a header record the accesses fit as
 exactly.
 `HeaderLibrary.DeclaresTheKernelRoutinesTheCallAnalysisFixes` checks that the
 kernel's headers and `WindowsKernelRoutines.inc` agree on the bytes each
-parameter of a routine both know takes, and
+parameter of a routine both know takes,
+`HeaderLibrary.WindowsUserRoutinesListEveryStackPassingDeclaration` checks
+`WindowsUserRoutines.inc` against the `windows-user-x64` declarations both
+ways and prints the rows a regenerated header needs, and
 `ReturnContracts.ACallToAFunctionDeclaredVoidElsewhereHandsBackNoValue` and
 `AStubOfAnImportDeclaredVoidReturnsNoValue` cover the return contracts that
 read declarations. `ReturnContracts.ACalleeAndTheCallerThatHandsItsResultBackReturnNone`,

@@ -5884,7 +5884,13 @@ The fixed Win64 contracts in `WindowsKernelRoutines.inc` additionally bound
 ambient implementation-register observations. Its native-service section covers
 the unambiguous Zw declarations in the bundled DDK library and the eight
 additional registry/file/memory declarations in Microsoft WDK 10.0.26100.0.
-The separate `WindowsNativeRoutines.inc` retains its phnt declaration provenance. The
+The separate `WindowsNativeRoutines.inc` retains its phnt declaration provenance.
+`WindowsUserRoutines.inc` lists the x64 user-mode routines of the bundled
+`windows-user-x64` library that take more than the four argument positions
+Win64 passes in registers: how many positions each takes and which of the first
+four are floating. It leaves out variadic routines and those whose result goes
+to memory through a hidden first argument, and the fast route reads it without
+parsing the header library. The
 conflicting DDK/phnt widths of `ZwFlushInstructionCache` do not authorize a
 fixed contract. Exact
 register widths and the complete stack prefix propagate through ordinary

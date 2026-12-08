@@ -12,7 +12,12 @@
 #include "neverd/types/TypeParse.h"
 #include "neverd/types/TypeRender.h"
 
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringSet.h"
+
+#include <map>
 #include <memory>
+#include <string>
 
 using namespace neverd::types;
 
@@ -53,6 +58,66 @@ std::optional<uint64_t> win64Bytes(const TypeLibrary &Library,
   if (Record && Size && *Size != 1 && *Size != 2 && *Size != 4 && *Size != 8)
     return 8;
   return Size;
+}
+
+/// The argument positions a Win64 call of \p Function passes and which of
+/// the first four take a floating value, as WindowsUserRoutines.inc records
+/// them: one position for each parameter, floating where the parameter is
+/// a float or a double.  None for a variadic routine, one whose result goes
+/// to memory through a hidden first argument, or one with a parameter or
+/// result whose type does not resolve.
+std::optional<std::pair<unsigned, unsigned>>
+win64Positions(const TypeLibrary &Library, const FunctionDef &Function) {
+  if (Function.Variadic)
+    return std::nullopt;
+  // A typedef's chain followed to what it names; null where it breaks.
+  const auto Resolved = [&](const TypeExpr &Type) -> const TypeExpr * {
+    const TypeExpr *Named = &Type;
+    for (unsigned Depth = 0; Named->Kind == TypeExprKind::Named &&
+                             Named->NamedKind == TypeKind::Typedef;
+         ++Depth) {
+      const LocalType *Typedef = Library.find(Named->Name);
+      if (Depth == 32 || !Typedef || Typedef->Kind != TypeKind::Typedef ||
+          !Typedef->Target)
+        return nullptr;
+      Named = Typedef->Target.get();
+    }
+    return Named;
+  };
+  const auto InMemory = [&](const TypeExpr &Type) {
+    const bool Record = Type.Kind == TypeExprKind::Record ||
+                        (Type.Kind == TypeExprKind::Named &&
+                         (Type.NamedKind == TypeKind::Struct ||
+                          Type.NamedKind == TypeKind::Union));
+    const bool Complex =
+        Type.Kind == TypeExprKind::Builtin &&
+        builtinInfo(Type.TheBuiltin).Class == BuiltinClass::Complex;
+    if (!Record && !Complex)
+      return false;
+    const std::optional<uint64_t> Size = Library.sizeOf(Type);
+    return !Size || (*Size != 1 && *Size != 2 && *Size != 4 && *Size != 8);
+  };
+  if (Function.Return) {
+    const TypeExpr *Result = Resolved(*Function.Return);
+    if (!Result || InMemory(*Result))
+      return std::nullopt;
+  }
+  unsigned Floating = 0;
+  for (size_t I = 0; I < Function.Params.size(); ++I) {
+    if (!Function.Params[I].Type)
+      return std::nullopt;
+    const TypeExpr *Type = Resolved(*Function.Params[I].Type);
+    if (!Type)
+      return std::nullopt;
+    if (Type->Kind != TypeExprKind::Builtin)
+      continue;
+    if (Type->TheBuiltin == Builtin::Half)
+      return std::nullopt;
+    if (builtinInfo(Type->TheBuiltin).Class == BuiltinClass::Float && I < 4)
+      Floating |= 1u << I;
+  }
+  return std::pair<unsigned, unsigned>(
+      static_cast<unsigned>(Function.Params.size()), Floating);
 }
 
 } // namespace
@@ -1244,6 +1309,56 @@ TEST(HeaderLibrary, DeclaresTheKernelRoutinesTheCallAnalysisFixes) {
           << R.Name.str() << " parameter " << I;
   }
   EXPECT_GT(Declared, 0u);
+}
+
+TEST(HeaderLibrary, WindowsUserRoutinesListEveryStackPassingDeclaration) {
+  // WindowsUserRoutines.inc gives the fast route the argument positions of
+  // the x64 user-mode routines that pass some on the stack, which it reads
+  // without the header library; the library declares them, and the two must
+  // agree both ways: a row for every such declaration, and a declaration of
+  // the same positions for every row.
+  const TypeLibrary *User = headerLibrary(HeaderLibrary::WindowsUserX64);
+  ASSERT_NE(User, nullptr);
+  std::map<std::string, std::pair<unsigned, unsigned>> Declared;
+  for (const auto &Entry : User->prototypes())
+    if (const auto Positions = win64Positions(*User, *Entry.second);
+        Positions && Positions->first > 4)
+      Declared.emplace(Entry.first().str(), *Positions);
+  struct Row {
+    llvm::StringRef Name;
+    unsigned Positions;
+    unsigned Floating;
+  };
+  const Row Rows[] = {
+#define ND_WINDOWS_USER_ROUTINE(Name, Positions, Floating)                     \
+  {Name, Positions, Floating},
+#include "neverd/libc/WindowsUserRoutines.inc"
+#undef ND_WINDOWS_USER_ROUTINE
+  };
+  llvm::StringSet<> Listed;
+  for (size_t I = 0; I < std::size(Rows); ++I) {
+    const Row &R = Rows[I];
+    SCOPED_TRACE(R.Name.str());
+    if (I)
+      EXPECT_LT(Rows[I - 1].Name, R.Name) << "the rows are sorted by name";
+    Listed.insert(R.Name);
+    const auto Found = Declared.find(R.Name.str());
+    ASSERT_NE(Found, Declared.end());
+    EXPECT_EQ(R.Positions, Found->second.first);
+    EXPECT_EQ(R.Floating, Found->second.second);
+    const auto *Routine = neverd::libc::windowsUserRoutine(R.Name);
+    ASSERT_NE(Routine, nullptr);
+    EXPECT_EQ(Routine->Positions, R.Positions);
+    EXPECT_EQ(Routine->Floating, R.Floating);
+  }
+  std::string Missing;
+  for (const auto &[Name, Positions] : Declared)
+    if (!Listed.contains(Name))
+      Missing += "ND_WINDOWS_USER_ROUTINE(\"" + Name + "\", " +
+                 std::to_string(Positions.first) + ", 0x" +
+                 llvm::utohexstr(Positions.second) + ")\n";
+  EXPECT_TRUE(Missing.empty()) << "declarations without a row:\n" << Missing;
+  EXPECT_EQ(neverd::libc::windowsUserRoutine("CreateFile"), nullptr);
 }
 
 TEST(HeaderLibrary, NativeServiceContractsMatchTheirBundledDeclarations) {

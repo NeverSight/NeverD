@@ -231,6 +231,21 @@ struct WindowsKernelPrototype {
 /// The WDK prototype of \p Name, or null.  Leading underscores are ignored.
 const WindowsKernelPrototype *windowsKernelPrototype(std::string_view Name);
 
+/// A 64-bit Windows user-mode routine that passes arguments on the stack
+/// (WindowsUserRoutines.inc): how many argument positions it takes, one for
+/// each parameter, and which of the first four take a floating value, in an
+/// XMM register rather than an integer one (bit 0 the first).
+struct WindowsUserRoutine {
+  std::string_view Name;
+  uint8_t Positions = 0;
+  uint8_t Floating = 0;
+};
+
+/// The x64 user-mode routine \p Name of more than four argument positions,
+/// as the bundled Windows headers declare it, or null.  The name is matched
+/// as the import names it.
+const WindowsUserRoutine *windowsUserRoutine(std::string_view Name);
+
 /// True for an indirect-call dispatcher such as MSVC Control Flow Guard's
 /// `_guard_dispatch_icall`, which jumps to RAX with the caller's arguments.
 bool isIndirectCallDispatchThunk(std::string_view Name);

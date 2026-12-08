@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <set>
 #include <string_view>
 #include <unordered_map>
@@ -513,6 +514,27 @@ const WindowsKernelPrototype *windowsKernelPrototype(std::string_view Name) {
   }();
   const auto Found = ByName.find(stripLeadingUnderscores(Name));
   return Found == ByName.end() ? nullptr : Found->second;
+}
+
+namespace {
+constexpr WindowsUserRoutine WindowsUserRoutines[] = {
+#define ND_WINDOWS_USER_ROUTINE(Name, Positions, Floating)                     \
+  {Name, Positions, Floating},
+#include "neverd/libc/WindowsUserRoutines.inc"
+#undef ND_WINDOWS_USER_ROUTINE
+};
+} // namespace
+
+const WindowsUserRoutine *windowsUserRoutine(std::string_view Name) {
+  // The rows are sorted by name (HeaderLibraryTests checks it).
+  const auto *Found = std::lower_bound(
+      std::begin(WindowsUserRoutines), std::end(WindowsUserRoutines), Name,
+      [](const WindowsUserRoutine &Row, std::string_view Key) {
+        return Row.Name < Key;
+      });
+  return Found != std::end(WindowsUserRoutines) && Found->Name == Name
+             ? Found
+             : nullptr;
 }
 
 bool isIndirectCallDispatchThunk(std::string_view Name) {
