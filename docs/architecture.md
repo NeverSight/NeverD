@@ -15329,10 +15329,11 @@ emitted again with that body masked off, and the LLVM C unit notes it first
 emitter refuses before it builds any module, as an original SP memory
 operation with an image (`llvm-emission-failed; immediate original memory
 requires a runtime GPR value or a complete occurrence-bound image span`).
-A relocated code pointer into the padding past an ELF text section's last
+A relocated code pointer into the padding past a text section's last
 function, where no function starts (Go's moduledata `etext`), has no rebuilt
-address either, but it names the end of code: the linker's `etext` stands
-for it, and the LLVM C notes the address it replaces (`neverd.code-end`).
+address either, but it names the end of code: the linker's end of text
+stands for it, `etext` on ELF and `section$end$__TEXT$__text` on Mach-O, and
+the LLVM C notes the address it replaces (`neverd.code-end`).
 The emitter names every refused body it writes before it throws the first
 one's reason. A shard checks only the bodies it writes, since the shards'
 masks partition the unit, and a retry only the bodies it keeps; a module

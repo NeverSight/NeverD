@@ -472,9 +472,17 @@ bool isCodeEndAddress(
 }
 
 /// The symbol the linker of \p Format places at the end of text, or empty
-/// where the format names none.
+/// where the format names none: GNU ld and lld define `etext`, and ld64
+/// defines `section$end$__TEXT$__text`, a name no underscore decorates.
 llvm::StringRef codeEndSymbolName(BinaryFormat Format) {
-  return Format == BinaryFormat::ELF ? "etext" : "";
+  switch (Format) {
+  case BinaryFormat::ELF:
+    return "etext";
+  case BinaryFormat::MachO:
+    return "\01section$end$__TEXT$__text";
+  default:
+    return "";
+  }
 }
 
 /// Whether the module can name the code end \p Address by the end-of-text

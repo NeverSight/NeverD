@@ -343,6 +343,7 @@ TEST(MedLLVMDirectData, TheEndOfCodeIsTheLinkersEndOfText) {
   };
   for (const Case &C :
        {Case{BinaryFormat::ELF, End, true, false, true},
+        Case{BinaryFormat::MachO, End, true, false, true},
         Case{BinaryFormat::ELF, CodeVA + 0x10, true, false, false},
         Case{BinaryFormat::ELF, FunctionEnd + 0x48, true, false, false},
         Case{BinaryFormat::ELF, End, true, true, false},
@@ -351,11 +352,16 @@ TEST(MedLLVMDirectData, TheEndOfCodeIsTheLinkersEndOfText) {
     SCOPED_TRACE(C.Target);
     SCOPED_TRACE(C.Sized);
     SCOPED_TRACE(C.Follower);
+    const bool MachO = C.Format == BinaryFormat::MachO;
     BinaryImage Image = image(Arch::X64, C.Format, /*Writable=*/true, C.Target);
-    Image.addSection(".text", CodeVA, 0x100,
-                     SegmentFlags::Readable | SegmentFlags::Executable);
-    Image.addSection(".data", DataVA, 0x80,
-                     SegmentFlags::Readable | SegmentFlags::Writable);
+    Image
+        .addSection(MachO ? "__text" : ".text", CodeVA, 0x100,
+                    SegmentFlags::Readable | SegmentFlags::Executable)
+        .SegmentName = MachO ? "__TEXT" : "";
+    Image
+        .addSection(MachO ? "__data" : ".data", DataVA, 0x80,
+                    SegmentFlags::Readable | SegmentFlags::Writable)
+        .SegmentName = MachO ? "__DATA" : "";
     if (C.Sized)
       Image.addSymbol("probe", CodeVA, FunctionEnd - CodeVA, /*IsFunc=*/true);
     if (C.Follower)
@@ -376,7 +382,10 @@ TEST(MedLLVMDirectData, TheEndOfCodeIsTheLinkersEndOfText) {
       continue;
     }
     ASSERT_NE(Module, nullptr) << Diagnostic;
-    const llvm::GlobalVariable *EndOfText = Module->getNamedGlobal("etext");
+    // ld64's name takes no underscore: LLVM keeps it verbatim.
+    const std::string Symbol = MachO ? "section$end$__TEXT$__text" : "etext";
+    const llvm::GlobalVariable *EndOfText =
+        Module->getNamedGlobal(MachO ? "\01" + Symbol : Symbol);
     ASSERT_NE(EndOfText, nullptr);
     EXPECT_TRUE(EndOfText->isDeclaration());
     EXPECT_FALSE(EndOfText->use_empty());
@@ -389,7 +398,8 @@ TEST(MedLLVMDirectData, TheEndOfCodeIsTheLinkersEndOfText) {
     llvm::raw_string_ostream Out(Text);
     ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
     Out.flush();
-    EXPECT_NE(Text.find("__asm__(\"etext\")"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("__asm__(\"" + Symbol + "\")"), std::string::npos)
+        << Text;
     EXPECT_NE(Text.find("neverd.code-end: 0x102F"), std::string::npos) << Text;
   }
 }

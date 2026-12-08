@@ -920,10 +920,14 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
                                    Opts.Format);
     else
       OS << "unsigned char " << Identifier << "[]";
-    // The label is the symbol, with the underscore a format gives a C name.
+    // The label is the symbol, with the underscore a format gives a C name;
+    // a name LLVM keeps verbatim (`\01`) is the symbol itself.
+    llvm::StringRef Raw = Global.getName();
     OS << " __asm__(\""
-       << escapeCString(symbolOfCName(cNameOfGlobal(Global.getName(), true),
-                                      Opts.Format, Opts.TheArch))
+       << escapeCString(Raw.consume_front("\01")
+                            ? Raw.str()
+                            : symbolOfCName(cNameOfGlobal(Raw, true),
+                                            Opts.Format, Opts.TheArch))
        << "\")";
     if (Global.hasExternalWeakLinkage())
       OS << " __attribute__((weak))";
