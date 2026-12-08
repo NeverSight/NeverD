@@ -812,15 +812,22 @@ typed call argument printed.
   materialize sets the fatal flag in `buildCodePtrSegmentGlobal`, and each
   body whose emission builds that mirror is refused (with an empty reason:
   the message goes to `WithColor::error`, not the captured diagnostics).
-  The two stripped mingw C++ probes (`cxx_eh_probe-gcc-x86_64-w64-mingw32`
-  o0/o2) lose about 300 functions each to one slot: `.data`'s
-  `p = __DTOR_LIST__ + 1` aimed at GNU ld's -1-headed list at the end of
-  `.text`. With a symbol table `recordSymbolTableDataInCode` makes it data;
-  stripped, it stays a code pointer by design (`MinGWDataAmongCodeIsData`
-  asserts the declined case). Options for the maintainer: recognize the
-  list by structure (an all-ones word before the target, which no x86
-  instruction starts, and a zero-terminated run), or refuse only the bodies
-  that read the slot.
+  Fixed 2026-12-08 for three causes (corpus refusals in parentheses): Go
+  moduledata etext in the padding past a text section's last function now
+  names the linker's end of text, ELF `etext` / ld64
+  `section$end$__TEXT$__text` (5b7c7bfb89, 2705f5f11c; linux-arm64 925 to
+  32, darwin stripped 772 to 28); a serial retry's left-out body names its
+  labels as address plus offset (b570a2a2b6; Go c-shared 1081 to 194,
+  liblua 31 to 7); Go symtab images take pclntab extents for stated symbols
+  (c54c87f56c; darwin symtab 771 to 28). Left: the two stripped mingw C++
+  probes (`cxx_eh_probe-gcc-x86_64-w64-mingw32` o0/o2) lose about 300
+  functions each to `.data`'s `p = __DTOR_LIST__ + 1` aimed at GNU ld's
+  -1-headed list at the end of `.text`; with a symbol table
+  `recordSymbolTableDataInCode` makes it data, stripped it stays a code
+  pointer (`MinGWDataAmongCodeIsData` asserts the declined case). A
+  structural rule (an all-ones word before the target, which starts no x86
+  instruction, then relocated words and a zero) would cover it. The clang
+  armv7 o0 stripped probe loses 18 to a slot whose owner has no extent.
 - **LLVM route: serial emission for slots aimed outside lifted bodies.**
   `requiresSerialLLVMEmission` keeps a unit serial for any code-pointer slot
   aimed at a non-entry address, also one no lifted body covers (Go's
