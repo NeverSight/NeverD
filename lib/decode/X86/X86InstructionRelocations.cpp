@@ -55,9 +55,13 @@ void addFixedImageDisplacement(const BinaryImage &Img, const DecodedInsn &DI,
   if (AddressBytes < 8)
     Target &= (uint64_t(1) << (AddressBytes * 8)) - 1;
   // The image's own headers are its data whether or not they are mapped.
+  // A segment nothing may access, as Mach-O's __PAGEZERO below the image,
+  // holds no object: a displacement there is a number, as the offset of a
+  // field in the structure a register points to.
   const Segment *Seg = Img.getSegmentFor(Target);
   if ((!Seg && !Img.imageBaseOffset(Target)) ||
-      Target < limits::kMinGlobalDataAddr)
+      Target < limits::kMinGlobalDataAddr ||
+      (Seg && Seg->Flags == SegmentFlags::None))
     return;
   // A relocation the loader recorded for the field already owns it.
   const va_t FieldVA = DI.Addr + Offset;

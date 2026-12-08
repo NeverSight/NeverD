@@ -10,6 +10,7 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/decode/Decoder.h"
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -75,6 +76,59 @@ void expectLinearSelection(const BinaryImage &Image, va_t Start,
     EXPECT_EQ(A.TargetOwnerVA, E.TargetOwnerVA);
     EXPECT_EQ(A.PCRelativeFromInstructionEnd, E.PCRelativeFromInstructionEnd);
   }
+}
+
+TEST(InstructionRelocations, AFixedImagesDisplacementIntoPageZeroIsANumber) {
+  // Mach-O's __PAGEZERO maps nothing below the image. In an image that loads
+  // at its link address a displacement there, as the offset of a field in
+  // the structure a register points to, is a number; one into __DATA is the
+  // address of the data there.
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::MachO;
+  Image.Bits = Bitness::Bits64;
+  Image.LoadsAtLinkAddress = true;
+  auto addSegment = [&](const char *Name, va_t VA, uint64_t Size,
+                        SegmentFlags Flags, std::vector<uint8_t> Bytes) {
+    Segment S;
+    S.Name = Name;
+    S.VA = VA;
+    S.Size = Size;
+    S.FileSz = Bytes.size();
+    S.Data = std::move(Bytes);
+    S.Flags = Flags;
+    Image.Segments.push_back(std::move(S));
+  };
+  addSegment("__PAGEZERO", 0, 0x1000000, SegmentFlags::None, {});
+  // cmp qword ptr [r11 + 0x2558], r12
+  // mov rax, qword ptr [rcx + 0x1001010]
+  std::vector<uint8_t> Text = {0x4d, 0x39, 0xa3, 0x58, 0x25, 0x00, 0x00,
+                               0x48, 0x8b, 0x81, 0x10, 0x10, 0x00, 0x01};
+  Text.resize(0x40, 0xcc);
+  addSegment("__TEXT", 0x1000000, 0x40,
+             SegmentFlags::Readable | SegmentFlags::Executable,
+             std::move(Text));
+  addSegment("__DATA", 0x1001000, 0x40,
+             SegmentFlags::Readable | SegmentFlags::Writable,
+             std::vector<uint8_t>(0x40));
+
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Image));
+  auto decodeAt = [&](va_t Address) {
+    const Segment &Text = Image.Segments[1];
+    const size_t Offset = static_cast<size_t>(Address - Text.VA);
+    DecodedInsn Insn{};
+    EXPECT_TRUE(Dec.decodeOne(Text.Data.data() + Offset,
+                              Text.Data.size() - Offset, Address, Insn));
+    return Insn;
+  };
+  EXPECT_TRUE(
+      instructionRelocations(Image, decodeAt(0x1000000)).Addresses.empty());
+  const auto Data = instructionRelocations(Image, decodeAt(0x1000007));
+  ASSERT_EQ(Data.Addresses.size(), 1u);
+  EXPECT_EQ(Data.Addresses.front().TargetVA, 0x1001010u);
+  EXPECT_EQ(Data.Addresses.front().Provenance,
+            ConstantAddressProvenance::DataAddress);
 }
 
 TEST(InstructionRelocations, AllArchitecturesKeepHalfOpenFieldSelection) {
