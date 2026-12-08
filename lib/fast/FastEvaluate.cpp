@@ -889,11 +889,24 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   Count = std::min(Count, fast::limits::kMaxStackArguments);
   if (Count && Top == NoValue)
     Top = First();
-  for (unsigned K = 0; K < Count; ++K)
-    Body->Operands.push_back(
-        loadAt(Values.operation(NdOp::INT_ADD, Word, Top,
-                                Values.constant(uint64_t(K) * Word, Word)),
-               Widths ? stackArgumentBytes(*Widths, K, Word) : Word, 0));
+  for (unsigned K = 0; K < Count; ++K) {
+    const Value Address = Values.operation(
+        NdOp::INT_ADD, Word, Top, Values.constant(uint64_t(K) * Word, Word));
+    unsigned Bytes = Widths ? stackArgumentBytes(*Widths, K, Word) : Word;
+    // A word the block stored as wide as the callee reads it or wider, as
+    // a push stores a whole word for a narrower argument, is passed as it
+    // was stored: what the callee reads of it is that value's.
+    if (Bytes < Word && Values.isStack(Address))
+      for (const FrameSlot &Slot : Frame)
+        if (Slot.Offset == Values.stackOffset(Address) &&
+            Slot.After == Values.stackAfter(Address)) {
+          const unsigned Stored = Values.node(Slot.V).Size;
+          if (Stored > Bytes && Stored <= Word)
+            Bytes = Stored;
+          break;
+        }
+    Body->Operands.push_back(loadAt(Address, Bytes, 0));
+  }
   Statement &S = Body->Statements[Id];
   S.StackArguments = static_cast<uint8_t>(Count);
   S.StackArgumentsTaken = static_cast<uint8_t>(std::min(Taken, Count));

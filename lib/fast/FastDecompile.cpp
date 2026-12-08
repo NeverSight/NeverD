@@ -111,6 +111,11 @@ struct Summary {
   static constexpr int NoReturns = -2;
   int OwnPops = NoReturns;
   std::vector<va_t> Tails;
+  /// Where the words a call lists lie in room the caller keeps for them:
+  /// bit K set where word K, as the function was passed it, reaches a jump
+  /// of it that leaves for another function on some path. It takes of
+  /// what that function takes only those words.
+  uint32_t StackPassedOn = ~uint32_t(0);
   /// Where a callee may take its arguments off the stack: the import slots
   /// it leaves through by a jump, and whether it leaves by a jump to what
   /// nothing is known of, or one the walk did not follow.
@@ -340,12 +345,17 @@ public:
   /// the words a call lists. Where \p Widths is given, it says what each
   /// word passes as ArgumentShape::StackWidths does: less than a word where
   /// every access of it starts at its first byte and the widest is
-  /// narrower.
-  unsigned stackWords(bool &Reaches, uint64_t *Widths = nullptr) const;
+  /// narrower. \p PassedOn, where given, is what incomingWords() says it
+  /// passes on where the words lie in such room, and every word elsewhere.
+  unsigned stackWords(bool &Reaches, uint64_t *Widths = nullptr,
+                      uint32_t *PassedOn = nullptr) const;
   /// Of the words above the address its caller is returned to, bit K the
-  /// word K: those the function reads on some path from its start before
-  /// it stores to them (BlockBody::IncomingRead).
-  uint32_t incomingWordsRead() const;
+  /// word K: in \p Read those the function reads on some path from its
+  /// start before it stores to them (BlockBody::IncomingRead), and in
+  /// \p PassedOn those that reach, as it was passed them, a jump of it
+  /// that leaves for another function on some path, as Summary keeps them.
+  /// \p Leaves says whether it has such a jump.
+  void incomingWords(uint32_t &Read, uint32_t &PassedOn, bool &Leaves) const;
   /// The function's instructions and where each leads, as FastWalk.h
   /// describes.
   void walk(std::string &Text) const;
@@ -950,10 +960,13 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   if (Registers.ListsStackArguments) {
     bool Reaches = false;
     uint64_t Widths = 0;
-    const unsigned Words = stackWords(Reaches, &Widths);
+    const unsigned Words = stackWords(Reaches, &Widths, &Out.StackPassedOn);
     if (!Registers.ArgumentsOnStack) {
       Out.Arguments.Stack = static_cast<uint8_t>(Reaches ? 0 : Words);
       Out.Arguments.StackWidths = Reaches ? 0 : Widths;
+      // Nor does it take any through a function it leaves for.
+      if (Reaches)
+        Out.StackPassedOn = 0;
     } else {
       Out.Arguments.Stack = static_cast<uint8_t>(Words);
       if (Reaches && !Out.Variadic) {
@@ -1058,12 +1071,34 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   }
 }
 
-uint32_t Worker::incomingWordsRead() const {
-  uint32_t Read = 0;
-  for (uint32_t Id : Graph.Order)
+void Worker::incomingWords(uint32_t &Read, uint32_t &PassedOn,
+                           bool &Leaves) const {
+  Read = 0;
+  PassedOn = ~uint32_t(0);
+  Leaves = false;
+  // A jump that leaves the function ends its block, past every store of
+  // the block.
+  const auto EndsLeaving = [&](uint32_t Id) {
+    const llvm::ArrayRef<Statement> Statements =
+        Body.statements(Body.Blocks[Id]);
+    if (Statements.empty())
+      return false;
+    const Statement &Last = Statements.back();
+    return Last.Kind == StatementKind::TailCall ||
+           Last.Kind == StatementKind::RunsInto ||
+           (Last.Kind == StatementKind::ComputedJump &&
+            Last.Jump == JumpKind::Tail);
+  };
+  uint32_t AnyStored = 0;
+  for (uint32_t Id : Graph.Order) {
     Read |= Body.Blocks[Id].IncomingRead;
-  if (!Read)
-    return 0;
+    AnyStored |= Body.Blocks[Id].IncomingStored;
+    Leaves |= EndsLeaving(Id);
+  }
+  // Where the function stores none, it reads each as it was passed and
+  // leaves each in place.
+  if (!AnyStored)
+    return;
   // The words stored to on every path from the start to where each block
   // starts; a path starts at the entry and where unwinding enters.
   llvm::SmallVector<uint32_t, 64> Stored(Graph.Blocks.size(), ~uint32_t(0));
@@ -1084,13 +1119,19 @@ uint32_t Worker::incomingWordsRead() const {
       }
     }
   }
-  uint32_t Taken = 0;
+  Read = 0;
   for (uint32_t Id : Graph.Order)
-    Taken |= Body.Blocks[Id].IncomingRead & ~Stored[Id];
-  return Taken;
+    Read |= Body.Blocks[Id].IncomingRead & ~Stored[Id];
+  if (!Leaves)
+    return;
+  PassedOn = 0;
+  for (uint32_t Id : Graph.Order)
+    if (EndsLeaving(Id))
+      PassedOn |= ~(Stored[Id] | Body.Blocks[Id].IncomingStored);
 }
 
-unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths) const {
+unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths,
+                            uint32_t *PassedOn) const {
   const unsigned Word = Registers.AddressBytes;
   unsigned Words = 0;
   // Where the words lie in room the caller keeps for them, as on x86-64,
@@ -1099,8 +1140,15 @@ unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths) const {
   // it: a word it stores to first is room it uses, as the one Go spills a
   // register argument to. The accesses then say only how wide each is.
   const bool InRoom = !Registers.ArgumentsOnStack;
-  const uint32_t Taken = InRoom ? incomingWordsRead() : 0;
-  if (InRoom && !Taken)
+  uint32_t Taken = 0, Passed = ~uint32_t(0);
+  bool Leaves = false;
+  if (InRoom)
+    incomingWords(Taken, Passed, Leaves);
+  if (PassedOn)
+    *PassedOn = Passed;
+  // A function that reads none takes none, and where it leaves for no
+  // other function, whether it takes the address of one changes nothing.
+  if (InRoom && !Taken && !Leaves)
     return 0;
   // The widest access of each word, where every one starts at its first
   // byte and stays in it; a word accessed otherwise is whole.
@@ -2358,14 +2406,24 @@ llvm::Error run(const BinaryImage &Image,
       // counts do not give: the routine is told to take the registers'
       // worth, as there are cells to name them. Where each argument takes
       // a position of its own, as on Win64, and all are of one kind, the
-      // positions past the registers are the words there.
+      // positions past the registers are the words there. Where each kind
+      // has registers of its own, as System V gives them, the words are the
+      // arguments past either kind's registers, in whatever order: each
+      // takes one.
       const unsigned Integers = Known->Arguments.Integers;
       const unsigned Floats = Known->Arguments.Floats;
       const unsigned InRegisters = Registers.IntegerArguments.size();
+      const unsigned InFloatRegisters = Registers.FloatArguments.size();
       if (Registers.ListsStackArguments && Registers.SharesArgumentPositions &&
           (Floats == 0 || Integers == 0) && Integers + Floats > InRegisters)
         Known->Arguments.Stack = static_cast<uint8_t>(std::min<unsigned>(
             Integers + Floats - InRegisters, fast::limits::kMaxStackArguments));
+      else if (Registers.ListsStackArguments &&
+               !Registers.SharesArgumentPositions)
+        Known->Arguments.Stack = static_cast<uint8_t>(std::min<unsigned>(
+            (Integers > InRegisters ? Integers - InRegisters : 0) +
+                (Floats > InFloatRegisters ? Floats - InFloatRegisters : 0),
+            fast::limits::kMaxStackArguments));
       Known->Arguments.Integers =
           std::min<unsigned>(Integers, Registers.IntegerArguments.size());
       Known->Arguments.Floats =
@@ -2891,20 +2949,21 @@ llvm::Error run(const BinaryImage &Image,
   };
   for (size_t I = 0; I < Count; ++I)
     TakeStackPositions(I);
-  // Raises the words function I takes on the stack to those \p From takes,
-  // where it leaves for that function with them in place: a word it takes
-  // itself is as wide as the wider of the two, and one it only leaves in
-  // place as wide as \p From takes it.
-  const auto RaiseStack = [&](size_t I, const ArgumentShape &From) {
+  // Raises the words function I takes on the stack to the first \p Words
+  // of those \p From takes, where it leaves for that function with them in
+  // place: a word it takes itself is as wide as the wider of the two, and
+  // one it only leaves in place as wide as \p From takes it.
+  const auto RaiseStack = [&](size_t I, const ArgumentShape &From,
+                              unsigned Words) {
     ArgumentShape &Of = Shape[I];
     const unsigned Word = Registers.AddressBytes;
-    for (unsigned K = 0; K < From.Stack; ++K) {
+    for (unsigned K = 0; K < Words; ++K) {
       unsigned Bytes = stackArgumentBytes(From, K, Word);
       if (K < Of.Stack)
         Bytes = std::max(Bytes, stackArgumentBytes(Of, K, Word));
       setStackArgumentBytes(Of, K, Bytes, Word);
     }
-    Of.Stack = std::max(Of.Stack, From.Stack);
+    Of.Stack = std::max<uint8_t>(Of.Stack, static_cast<uint8_t>(Words));
   };
   // Where each argument position has one register, a function that takes
   // an integer at a position takes no floating argument there.
@@ -3020,24 +3079,32 @@ llvm::Error run(const BinaryImage &Image,
   for (bool Changed = true; Changed;) {
     Changed = false;
     // The words on the stack are still there for a function another
-    // leaves for by a jump: the one that leaves is passed them too.
+    // leaves for by a jump: the one that leaves is passed them too, as far
+    // as it leaves them in place as it was passed them.
     if (Registers.ListsStackArguments)
       for (size_t I = 0; I < Count; ++I)
-        for (va_t Tail : Summaries[I].Tails)
-          if (const auto Index = IndexOf.find(Tail);
-              Index != IndexOf.end() && !Declared[I] &&
-              Shape[I].Stack < Shape[Index->second].Stack) {
-            RaiseStack(I, Shape[Index->second]);
+        for (va_t Tail : Summaries[I].Tails) {
+          const auto Index = IndexOf.find(Tail);
+          if (Index == IndexOf.end() || Declared[I])
+            continue;
+          const ArgumentShape &To = Shape[Index->second];
+          const uint32_t Within =
+              To.Stack >= 32 ? ~uint32_t(0) : (uint32_t(1) << To.Stack) - 1;
+          const unsigned Reach = static_cast<unsigned>(
+              32 - llvm::countl_zero(Summaries[I].StackPassedOn & Within));
+          if (Shape[I].Stack < Reach) {
+            RaiseStack(I, To, Reach);
             TakeStackPositions(I);
             Changed = true;
           }
+        }
     for (size_t I = 0; I < Count; ++I)
       if (SameName[I] != NoFunction && !Declared[I]) {
         const ArgumentShape &Own = Shape[SameName[I]];
         if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
             Shape[I].ResultAddress < Own.ResultAddress ||
             Shape[I].Stack < Own.Stack) {
-          RaiseStack(I, Own);
+          RaiseStack(I, Own, Own.Stack);
           // The stub only jumps there: what the definition leaves out it
           // leaves out.
           Shape[I].Skipped = Own.Skipped;

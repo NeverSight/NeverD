@@ -377,6 +377,26 @@ BinaryImage win64Caller(llvm::ArrayRef<uint8_t> Code, uint16_t Subsystem,
   Image.Imports.push_back(Bound);
   return Image;
 }
+
+/// A System V x86-64 image whose code calls through the slot at 0x403000,
+/// bound to \p Name.
+BinaryImage sysvCaller(llvm::ArrayRef<uint8_t> Code, const char *Name) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.begin(), Code.end());
+  static constexpr uint8_t Slot[8] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slot), std::end(Slot));
+  fasttest::bindImport(Image, Name, 0x403000);
+  return Image;
+}
 } // namespace
 
 // Win64 passes the arguments past its four registers in words on the stack,
@@ -516,6 +536,133 @@ TEST(FastDecompile, AWin64FunctionReadingAStackWordOnSomePathTakesIt) {
                      "r9, uint64_t stack_28)"),
             std::string::npos)
       << Out;
+}
+
+// A caller that stores a whole word for a narrower argument passes what
+// it stored.
+TEST(FastDecompile, AWin64CallPassesAWholeWordStoredForANarrowerArgument) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x48,                      // sub rsp, 0x48
+      0x48, 0xc7, 0x44, 0x24, 0x30, 0,    0, 0, 0, // mov qword [rsp+0x30], 0
+      0x48, 0xc7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0, // mov qword [rsp+0x28], 0x80
+      0x48, 0xc7, 0x44, 0x24, 0x20, 3,    0, 0, 0, // mov qword [rsp+0x20], 3
+      0x45, 0x31, 0xc9,                            // xor r9d, r9d
+      0x41, 0xb8, 1,    0,    0,    0,             // mov r8d, 1
+      0xba, 0,    0,    0,    0x80,                // mov edx, 0x80000000
+      0xff, 0x15, 0xcd, 0x1f, 0,    0,             // call [0x403000]
+      0x48, 0x83, 0xc4, 0x48,                      // add rsp, 0x48
+      0xc3,                                        // ret
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "CreateFileW");
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "opens"}});
+  const std::string Opens = fasttest::functionText(Out, "opens");
+  EXPECT_NE(Opens.find("CreateFileW(rcx, 0x80000000, 1, 0, 3, 0x80, 0)"),
+            std::string::npos)
+      << Out;
+  EXPECT_EQ(Opens.find("local_"), std::string::npos) << Out;
+}
+
+// System V passes the integer arguments past its six registers in words
+// from where the call leaves the stack pointer: a function of the image
+// names those it reads, and a call that pushes one passes it.
+TEST(FastDecompile, ASystemVFunctionNamesTheStackWordsItReads) {
+  constexpr uint8_t Code[] = {
+      0x8b, 0x44, 0x24, 0x08,                               // mov eax, [rsp+8]
+      0x01, 0xf8,                                           // add eax, edi
+      0xc3,                                                 // ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401010
+      0x48, 0x83, 0xec, 0x08,                               // sub rsp, 8
+      0x6a, 0x07,                                           // push 7
+      0xbf, 1,    0,    0,    0,                            // mov edi, 1
+      0xbe, 2,    0,    0,    0,                            // mov esi, 2
+      0xba, 3,    0,    0,    0,                            // mov edx, 3
+      0xb9, 4,    0,    0,    0,                            // mov ecx, 4
+      0x41, 0xb8, 5,    0,    0,    0,                      // mov r8d, 5
+      0x41, 0xb9, 6,    0,    0,    0,                      // mov r9d, 6
+      0xe8, 0xc5, 0xff, 0xff, 0xff,                         // call 0x401000
+      0x48, 0x83, 0xc4, 0x10,                               // add rsp, 0x10
+      0xc3,                                                 // ret
+  };
+  const BinaryImage Image = sysvCaller(Code, "puts");
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "adds"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find("adds(uint64_t rdi, uint32_t stack_8)"), std::string::npos)
+      << Out;
+  const std::string Calls = fasttest::functionText(Out, "calls");
+  EXPECT_NE(Calls.find("adds(1, 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
+// A function that stores a word for the function it then jumps to passes
+// its own value there, not one it was passed: it takes no such word, and
+// its callers list none.
+TEST(FastDecompile, AJumpPassesOnOnlyTheStackWordsLeftAsTheyWerePassed) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x8b, 0x44, 0x24, 0x08,                   // mov rax, [rsp+8]
+      0xc3,                                           // ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401010
+      0xcc, 0xcc,                                     //
+      0x48, 0x89, 0x7c, 0x24, 0x08,                   // mov [rsp+8], rdi
+      0xe9, 0xe6, 0xff, 0xff, 0xff,                   // jmp 0x401000
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,             // to 0x401020
+      0xbf, 5,    0,    0,    0,                      // mov edi, 5
+      0xe8, 0xe6, 0xff, 0xff, 0xff,                   // call 0x401010
+      0xc3,                                           // ret
+  };
+  const BinaryImage Image = sysvCaller(Code, "puts");
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "reads"}, {0x401010, "stores"}, {0x401020, "calls"}});
+  EXPECT_NE(Out.find("reads(uint64_t stack_8)"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("stores(uint64_t rdi)\n"), std::string::npos) << Out;
+  const std::string Calls = fasttest::functionText(Out, "calls");
+  EXPECT_NE(Calls.find("stores(5)"), std::string::npos) << Out;
+}
+
+// A function that takes the address of a word it was passed may take any
+// number of them: it takes none, not even through a function it leaves for.
+TEST(FastDecompile, AFunctionReachingItsStackWordsPassesNoneOn) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x8b, 0x44, 0x24, 0x08,                   // mov rax, [rsp+8]
+      0xc3,                                           // ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401010
+      0xcc, 0xcc,                                     //
+      0x48, 0x8d, 0x44, 0x24, 0x08,                   // lea rax, [rsp+8]
+      0x48, 0x89, 0x07,                               // mov [rdi], rax
+      0xe9, 0xe3, 0xff, 0xff, 0xff,                   // jmp 0x401000
+      0xcc, 0xcc, 0xcc,                               // to 0x401020
+      0xbf, 5,    0,    0,    0,                      // mov edi, 5
+      0xe8, 0xe6, 0xff, 0xff, 0xff,                   // call 0x401010
+      0xc3,                                           // ret
+  };
+  const BinaryImage Image = sysvCaller(Code, "puts");
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "reads"}, {0x401010, "escapes"}, {0x401020, "calls"}});
+  EXPECT_NE(Out.find("escapes(uint64_t rdi)\n"), std::string::npos) << Out;
+  const std::string Calls = fasttest::functionText(Out, "calls");
+  EXPECT_NE(Calls.find("escapes(5)"), std::string::npos) << Out;
+}
+
+// A System V call of a C library routine with more integer arguments than
+// registers lists the rest on the stack.
+TEST(FastDecompile, ASystemVCallOfACatalogRoutineListsItsStackWords) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x08,                   // sub rsp, 8
+      0x6a, 0x00,                               // push 0
+      0x45, 0x31, 0xc0,                         // xor r8d, r8d
+      0x31, 0xc9,                               // xor ecx, ecx
+      0x48, 0xc7, 0xc7, 0x00, 0x11, 0x40, 0x00, // mov rdi, 0x401100
+      0xff, 0x15, 0xe8, 0x1f, 0,    0,          // call [0x403000]
+      0x48, 0x83, 0xc4, 0x10,                   // add rsp, 0x10
+      0xc3,                                     // ret
+  };
+  const BinaryImage Image = sysvCaller(Code, "__libc_start_main");
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "starts"}});
+  const std::string Starts = fasttest::functionText(Out, "starts");
+  EXPECT_NE(Starts.find("__libc_start_main(0x401100, rsi, rdx, 0, 0, r9, 0)"),
+            std::string::npos)
+      << Out;
+  EXPECT_EQ(Starts.find("local_"), std::string::npos) << Out;
 }
 
 TEST(FastDecompile, AWin64DriverCallOfAKernelRoutineListsItsStackWords) {
@@ -2297,10 +2444,10 @@ TEST(FastDecompile, AWindowsPrototypeOutranksWhatTheBodyReads) {
 }
 
 // The catalog says __libc_start_main takes seven integer arguments; the
-// convention passes six in registers and the seventh on the stack. A call
-// through the routine's slot passes the six: a floating register that
-// carries no argument of it is no seventh.
-TEST(FastDecompile, ACatalogRoutinePassesNoMoreArgumentsThanTheRegisters) {
+// convention passes six in registers and the seventh in the word at the
+// stack pointer, which here holds the address start returns to. A floating
+// register that carries no argument of it is no seventh.
+TEST(FastDecompile, ACatalogRoutinePassesItsSeventhArgumentOnTheStack) {
   //   start: mov edi, 1; mov esi, 2; mov edx, 3; mov ecx, 4; mov r8d, 5;
   //          mov r9d, 6; call [rip + slot]; ret
   constexpr uint8_t Bytes[] = {0xbf, 0x01, 0x00, 0x00, 0x00, 0xbe, 0x02, 0x00,
@@ -2325,8 +2472,9 @@ TEST(FastDecompile, ACatalogRoutinePassesNoMoreArgumentsThanTheRegisters) {
   fasttest::bindImport(Image, "__libc_start_main", Slot);
   const std::string Function =
       functionText(fasttest::decompile(Image, {{Start, "start"}}), "start");
-  EXPECT_NE(Function.find("__libc_start_main(1, 2, 3, 4, 5, 6)"),
-            std::string::npos)
+  EXPECT_NE(
+      Function.find("__libc_start_main(1, 2, 3, 4, 5, 6, return_address)"),
+      std::string::npos)
       << Function;
   EXPECT_EQ(Function.find("xmm"), std::string::npos) << Function;
 }
