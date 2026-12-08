@@ -120,8 +120,9 @@ std::string decompile() {
                                               {Last, "last"}});
 }
 
-/// An ARM image of \p Words at 0x401000.
-BinaryImage armWordsImage(llvm::ArrayRef<uint32_t> Words) {
+/// An ARM image of \p Words at 0x401000, in \p Format.
+BinaryImage armWordsImage(llvm::ArrayRef<uint32_t> Words,
+                          BinaryFormat Format = BinaryFormat::ELF) {
   std::vector<uint8_t> Code;
   for (uint32_t Word : Words)
     for (unsigned K = 0; K < 4; ++K)
@@ -129,7 +130,7 @@ BinaryImage armWordsImage(llvm::ArrayRef<uint32_t> Words) {
   BinaryImage Image;
   Image.Arch = Arch::ARM;
   Image.Bits = Bitness::Bits32;
-  Image.Format = BinaryFormat::ELF;
+  Image.Format = Format;
   Image.Mode = InstructionMode::MixedARMThumb;
   Image.Base = 0x400000;
   Image.Entry = 0x401000;
@@ -141,34 +142,41 @@ BinaryImage armWordsImage(llvm::ArrayRef<uint32_t> Words) {
   return Image;
 }
 
-// AAPCS passes the arguments past r3 in words from the stack pointer, an
-// argument of two words from an even one: a word a function does not read
-// below its last is no argument, which its heading names none of and its
-// calls pass nothing in. The call says which word the one after it is.
+// AAPCS, and Windows on ARM, pass the arguments past r3 in words from the
+// stack pointer, an argument of two words from an even one: a word a
+// function does not read below its last is no argument, which its heading
+// names none of and its calls pass nothing in. The call says which word
+// the one after it is.
 TEST(FastARM, AFunctionTakesOnlyTheStackWordsItReads) {
-  const BinaryImage Image = armWordsImage({
-      0xe59d0000, // 0x401000 takes: ldr r0, [sp]
-      0xe59d1008, //   ldr r1, [sp, #8]
-      0xe0800001, //   add r0, r0, r1
-      0xe12fff1e, //   bx lr
-      0xe92d4010, // 0x401010 calls: push {r4, lr}
-      0xe24dd010, //   sub sp, sp, #16
-      0xe3a04005, //   mov r4, #5
-      0xe58d4000, //   str r4, [sp]
-      0xe3a04007, //   mov r4, #7
-      0xe58d4008, //   str r4, [sp, #8]
-      0xebfffff4, //   bl takes
-      0xe28dd010, //   add sp, sp, #16
-      0xe8bd8010, //   pop {r4, pc}
-  });
-  const std::string Out =
-      fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
-  EXPECT_NE(Out.find("takes(uint32_t stack_0, uint32_t stack_8)"),
-            std::string::npos)
-      << Out;
-  const std::string Calls = functionText(Out, "calls");
-  EXPECT_NE(Calls.find("takes(5, /* stack_8 */ 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  for (BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::COFF}) {
+    SCOPED_TRACE(Format == BinaryFormat::ELF ? "ELF" : "COFF");
+    const BinaryImage Image = armWordsImage(
+        {
+            0xe59d0000, // 0x401000 takes: ldr r0, [sp]
+            0xe59d1008, //   ldr r1, [sp, #8]
+            0xe0800001, //   add r0, r0, r1
+            0xe12fff1e, //   bx lr
+            0xe92d4010, // 0x401010 calls: push {r4, lr}
+            0xe24dd010, //   sub sp, sp, #16
+            0xe3a04005, //   mov r4, #5
+            0xe58d4000, //   str r4, [sp]
+            0xe3a04007, //   mov r4, #7
+            0xe58d4008, //   str r4, [sp, #8]
+            0xebfffff4, //   bl takes
+            0xe28dd010, //   add sp, sp, #16
+            0xe8bd8010, //   pop {r4, pc}
+        },
+        Format);
+    const std::string Out =
+        fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
+    EXPECT_NE(Out.find("takes(uint32_t stack_0, uint32_t stack_8)"),
+              std::string::npos)
+        << Out;
+    const std::string Calls = functionText(Out, "calls");
+    EXPECT_NE(Calls.find("takes(5, /* stack_8 */ 7)"), std::string::npos)
+        << Out;
+    EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  }
 }
 
 // A word the callee does not take, which the caller stores anyway, stays

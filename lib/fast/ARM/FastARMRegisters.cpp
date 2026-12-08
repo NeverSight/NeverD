@@ -70,12 +70,14 @@ RegisterModel neverd::fast::armRegisterModel(const BinaryImage &Image) {
   Model.bindConvention();
   // AAPCS passes the arguments past r0 to r3 in words of four bytes from
   // where the call leaves the stack pointer, an argument of two words from
-  // an even one: the word that leaves before it no one passes, and a
-  // function's shape leaves out the words below its last that it does not
-  // take. Go's convention keeps a caller's saved link register where the
-  // first word would be: an image whose Go module the loader read lists
-  // none.
-  if (Image.Format == BinaryFormat::ELF && !Image.ExceptionMetadata.GoModule) {
+  // an even one, and Windows passes a function's named arguments so too:
+  // the word that leaves before it no one passes, and a function's shape
+  // leaves out the words below its last that it does not take. Go's
+  // convention keeps a caller's saved link register where the first word
+  // would be: an image whose Go module the loader read lists none.
+  if ((Image.Format == BinaryFormat::ELF ||
+       Image.Format == BinaryFormat::COFF) &&
+      !Image.ExceptionMetadata.GoModule) {
     Model.listStackArgumentsByLayout();
     Model.LeavesOutUntakenStackWords = true;
   }
