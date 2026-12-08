@@ -9959,6 +9959,58 @@ such a pad is lowered in both views; clang reports the same errors for the C of 
 Linux images as before. The LLVM C of Ada, D, Objective-C and Rust images
 changes only where a landing pad now reads what it is handed, and that of 21 of
 the Windows EH images not at all.
+A function with Microsoft C++ exception tables (`__CxxFrameHandler3` or
+`__CxxFrameHandler4`) is in a state at each instruction, by its IP-to-state
+map, and its catch blocks and unwind actions are funclets the runtime calls
+with its establisher frame. HighC calls each call that is in a state through
+`neverd_eh_msvc_invoke` (`neverd_eh_msvc.h`, `COFF/HighCMsvcExceptions.cpp`),
+with the state the map gives the call's return address, as the runtime reads
+it, the function's tables, each funclet a C function, and the address in its C
+frame where the original's establisher frame lies: the frame storage, which
+mirrors the original frame, as far below the entry stack pointer as the unwind
+codes allocate before the establisher frame (`decodeX64UnwindFrame`). Every
+slot of such a frame is the storage's memory, since a funclet reads the frame
+at any offset, a spill the body never reads back included. The trampoline's
+language handler asks the function's try blocks about a C++ exception as
+`__CxxFrameHandler3` asks the original's (by the decorated type names and the
+qualifiers), builds the catch object with the exception counted in flight
+(`__processing_throw`), as the runtime counts it while it builds one, and hands
+the exception to `__CxxFrameHandler3` with a catch of anything of its own, whose
+funclet runs the translated catch block before the frames below unwind, as a
+Microsoft catch funclet runs. The invoke then returns the continuation the
+block returned, which a switch turns into a jump to that continuation's label.
+A catch funclet's own calls go through the invoke too, with the frame the
+funclet is given and a floor: the state its catch block runs in, below which
+the invoke that ran the block unwinds. That invoke asks only the try blocks
+inside the catch block; a try around it is its parent's, whose continuation
+the catch funclet cannot reach, and the invoke the block runs in asks it once
+the exception leaves the block. An unwind funclet's calls stay plain, whatever
+state the map gives its code: an exception that leaves an unwind action ends
+the program (`__FrameUnwindToState`). A throw states its ThrowInfo again with
+addresses (`coff_loader::readX64ThrowInfo`, `neverd_eh_msvc_throw_info`),
+since the image's records hold offsets from their image: the support library
+builds the runtime's records in its own module on first use, and the copy
+constructors and destructor they name are named by the image's symbol, as an
+address, since a C name can be an overload's. Only a symbol the image states
+names a function so; a throw whose ThrowInfo names a function the unit does
+not define and no stated symbol names keeps the image's record. The return contracts settle a
+C++ unwind funclet void, as the runtime discards what it returns. A single
+function's C names a COFF vftable by its symbol, with the extent its entries
+give (`coff_loader::externalVFTables`), as the address of a class's vftable is
+its identity. A catch matches a type descriptor by its name, as the runtime
+does, MSVC's decorated names and Rust's `rust_panic` alike; a catch block
+returns the continuations the analysis found, the FH4 tables give, or the
+unit's catch funclet returns as constants. An FH4 catch funclet with a
+FuncInfo of its own lowers as a catch funclet of its own states. Tables with
+no executable C form, as with an exception specification, a frame aligned at
+run time, a catch adjective other than the qualifiers, a reference and
+catch-all, a catch block embedded in its parent, a continuation no evidence
+gives or no statement of the function begins at, or a call in a state no
+instruction makes, keep their function's readable form, with the reason in
+its analysis-only note
+(`collectMsvcExceptionReferences`); a function and its catch funclets, which
+share one FuncInfo and its states, are lowered together or not at all. LLVM C
+keeps the readable form of these funclets.
 A conditional that alone enters a run of blocks prints them inside its braces,
 in function order, so inside them the block that prints next is the next of
 theirs; only after the last, where the braces close, is it the next in the

@@ -928,10 +928,23 @@ copied objects; `collectLinkedDataObjects`) by that symbol in both views.
 Open, in order:
 
 - **Qualify the other required C++ lanes.** macOS arm64 (libc++abi profile and
-  `neverd_eh_aarch64.S` are written but have run nowhere yet), Linux arm64,
-  and Windows x64 MSVC FH3/FH4, which needs a bridge of its own (a frame with
-  a language-specific handler that matches MSVC catchable types; catch
-  funclets run before the unwind).
+  `neverd_eh_aarch64.S` are written but have run nowhere yet) and Linux arm64.
+- **Microsoft C++ exceptions.** HighC lowers FH3/FH4 functions through
+  `neverd_eh_msvc_invoke`; `NeverDMsvcSourceEHTests` runs clang-built FH3
+  fixtures under Wine, so CI Linux skips it. Tables the C cannot state keep
+  the readable form with the reason in the analysis-only note. Open: LLVM C
+  still prints the readable funclet form; a native Windows lane (fixtures
+  built by cl.exe for FH4 and by rustc for x86_64-pc-windows-msvc panics,
+  whose catches name `rust_panic`; translated C by clang-cl) is the only
+  qualification of FH4 and Rust on Windows; catch blocks embedded in their
+  parent; exception specifications; frames aligned at run time; FH4
+  destructor unwind actions are written but no fixture reaches them; Rust
+  fills its ThrowInfo at run time, which a single function's C cannot state
+  again; continuation roots from a catch funclet's code where the tables
+  give none (the MSVC FH4 catch-all of the corpus probe at 0x140002BD2
+  returns 0x1400012CC, which a dead second `lea` follows, and its parent
+  holds no code there); an exception that leaves a translated unwind
+  funclet should end the program as `__FrameUnwindToState` does.
 - **Other targets' trampolines.** The support library implements
   `neverd_eh_invoke` for x86-64 System V and AArch64 (ELF, Mach-O) only; C for
   ARM's EHABI (armv7 probes), x86-32 and the others keeps its landing pads as

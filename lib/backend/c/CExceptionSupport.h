@@ -28,19 +28,30 @@ inline bool hasCExceptionSupport(Arch Target, BinaryFormat Format) {
          (Format == BinaryFormat::ELF || Format == BinaryFormat::MachO);
 }
 
-/// The support library's files that C calling neverd_eh_invoke, built for
-/// \p Target, links with: the interface, the personality built against the
+/// Whether the support library implements neverd_eh_msvc_invoke and
+/// neverd_eh_msvc_throw_info for C built for \p Target in \p Format: x64
+/// Windows, whose Microsoft C++ runtime (vcruntime) the C links with.
+inline bool hasMsvcCExceptionSupport(Arch Target, BinaryFormat Format) {
+  return Target == Arch::X64 && Format == BinaryFormat::COFF;
+}
+
+/// The support library's files that C calling into it, built for \p Target
+/// in \p Format, links with: the interface, the routines built against the
 /// program's C++ runtime, and the target's trampoline.
-inline std::set<std::string> cExceptionSupportFiles(Arch Target) {
+inline std::set<std::string> cExceptionSupportFiles(Arch Target,
+                                                    BinaryFormat Format) {
+  if (hasMsvcCExceptionSupport(Target, Format))
+    return {"neverd_eh_msvc.h", "neverd_eh_msvc.c", "neverd_eh_msvc_x86_64.S"};
   return {"neverd_eh.h", "neverd_eh_itanium.cpp",
           Target == Arch::AArch64 ? "neverd_eh_aarch64.S"
                                   : "neverd_eh_x86_64.S"};
 }
 
-/// Records in \p Opts that the unit calls neverd_eh_invoke.
+/// Records in \p Opts that the unit calls into the support library.
 inline void noteCExceptionSupport(const CEmitterOptions &Opts) {
   if (Opts.SupportFiles)
-    for (const std::string &File : cExceptionSupportFiles(Opts.TheArch))
+    for (const std::string &File :
+         cExceptionSupportFiles(Opts.TheArch, Opts.Format))
       Opts.SupportFiles->insert(File);
 }
 

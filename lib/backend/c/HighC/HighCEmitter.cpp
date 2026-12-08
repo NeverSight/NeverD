@@ -5549,6 +5549,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   prepareRecordDefinitions(Funcs);
   prepareFunctionIdentifiers(Funcs);
   collectImageObjects(Funcs);
+  collectMsvcExceptionReferences(Funcs);
   collectMemoryTypes(Funcs);
   discoverHiddenCxxThrowCtors(Funcs);
   writeIncludes(Funcs);

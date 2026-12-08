@@ -2469,6 +2469,19 @@ target_compile_definitions(NeverDItaniumSourceEHTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 add_dependencies(NeverDItaniumSourceEHTests neverd)
 
+# Runs translated Microsoft C++ exception flow as x64 Windows programs under
+# Wine; skips where clang, lld-link or Wine is missing.
+add_neverd_unittest(NeverDMsvcSourceEHTests
+  eh/MsvcSourceEHTests.cpp
+
+  LINK_COMPONENTS Support
+  TIMEOUT 1800
+)
+target_compile_definitions(NeverDMsvcSourceEHTests PRIVATE
+  NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+add_dependencies(NeverDMsvcSourceEHTests neverd)
+
 # Pins the format-neutral distinction between an explicitly returned semantic
 # value producer and an incidental call result left in the native return
 # register.  Keeping this focused avoids relinking the full lift suite.

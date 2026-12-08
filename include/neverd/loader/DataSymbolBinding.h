@@ -59,9 +59,10 @@ struct LinkedDataObject {
 /// The objects such C names by symbol, by address: each copied object
 /// (collectCopiedDataObjects), whose contents the dynamic loader brings, and
 /// each object whose identity the C++ ABI compares
-/// (isExternalItaniumIdentitySymbol), whose copy would be another object
-/// whose pointers the loader never relocated. Each with the extent its
-/// symbol states; one with none is left out.
+/// (isExternalItaniumIdentitySymbol, and a COFF image's external vftables,
+/// coff_loader::externalVFTables), whose copy would be another object whose
+/// pointers the loader never relocated. Each with the extent its symbol
+/// states, or for a vftable its entries give; one with none is left out.
 std::map<va_t, LinkedDataObject>
 collectLinkedDataObjects(const BinaryImage &Image);
 

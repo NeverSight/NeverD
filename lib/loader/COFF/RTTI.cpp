@@ -46,8 +46,60 @@ bool isRecordTypeName(llvm::StringRef Type) {
 
 std::optional<llvm::StringRef> readRecordTypeName(const BinaryImage &Img,
                                                   uint64_t Address) {
+  std::optional<llvm::StringRef> Type =
+      coff_loader::readTypeDescriptorName(Img, Address);
+  if (!Type || !Type->consume_front(".") || !isRecordTypeName(*Type))
+    return std::nullopt;
+  return Type;
+}
+
+bool fitsImageOffsets(const BinaryImage &Img, uint64_t Address) {
+  return Img.isCOFF() && Img.Arch == Arch::X64 && Img.is64Bit() &&
+         Img.Base <= std::numeric_limits<uint64_t>::max() -
+                         std::numeric_limits<uint32_t>::max() &&
+         Address >= Img.Base &&
+         Address - Img.Base <= std::numeric_limits<uint32_t>::max();
+}
+
+} // namespace
+
+std::map<uint64_t, std::pair<std::string, uint64_t>>
+neverd::coff_loader::externalVFTables(const BinaryImage &Img) {
+  std::map<uint64_t, std::pair<std::string, uint64_t>> Tables;
+  if (!Img.isCOFF() || !Img.is64Bit())
+    return Tables;
+  std::vector<uint64_t> Starts;
+  for (const Symbol &Sym : Img.Symbols)
+    Starts.push_back(Sym.Addr);
+  llvm::sort(Starts);
+  for (const Symbol &Sym : Img.Symbols) {
+    // An anonymous namespace (`?A0x...@`) gives its classes internal
+    // linkage.
+    const llvm::StringRef Name(Sym.Name);
+    if (Sym.IsFunc || !Name.starts_with("??_7") || Name.contains("?A0x"))
+      continue;
+    const auto Next = std::upper_bound(Starts.begin(), Starts.end(), Sym.Addr);
+    const uint64_t End =
+        Next == Starts.end() ? std::numeric_limits<uint64_t>::max() : *Next;
+    uint64_t Bytes = 0;
+    while (End - Sym.Addr >= Bytes + sizeof(uint64_t)) {
+      const uint8_t *Entry = Img.readVA(Sym.Addr + Bytes, sizeof(uint64_t));
+      if (!Entry || !Img.isCodeAddress(readLE<uint64_t>(Entry)))
+        break;
+      Bytes += sizeof(uint64_t);
+    }
+    if (Bytes)
+      Tables.emplace(Sym.Addr, std::make_pair(Sym.Name, Bytes));
+  }
+  return Tables;
+}
+
+std::optional<llvm::StringRef>
+neverd::coff_loader::readTypeDescriptorName(const BinaryImage &Img,
+                                            uint64_t Address) {
   constexpr size_t NameOffset = 2 * sizeof(uint64_t);
-  if (!readData(Img, Address, NameOffset + 1, false))
+  if (!fitsImageOffsets(Img, Address) ||
+      !readData(Img, Address, NameOffset + 1, false))
     return std::nullopt;
   const Segment *Seg = Img.getSegmentFor(Address);
   const size_t Offset = static_cast<size_t>(Address - Seg->VA) + NameOffset;
@@ -60,12 +112,84 @@ std::optional<llvm::StringRef> readRecordTypeName(const BinaryImage &Img,
   if (End == Name + Bound)
     return std::nullopt;
   llvm::StringRef Type(Name, End - Name);
-  if (!Type.consume_front(".") || !isRecordTypeName(Type))
+  if (Type.empty() ||
+      llvm::any_of(Type, [](unsigned char C) { return C <= ' ' || C > '~'; }))
     return std::nullopt;
   return Type;
 }
 
-} // namespace
+std::optional<coff_loader::X64ThrowInfo>
+neverd::coff_loader::readX64ThrowInfo(const BinaryImage &Img,
+                                      uint64_t Address) {
+  constexpr size_t ThrowSize = 4 * sizeof(uint32_t);
+  constexpr size_t CatchableSize = 7 * sizeof(uint32_t);
+  // TI_IsConst, TI_IsVolatile and TI_IsUnaligned; TI_IsPure and TI_IsWinRT
+  // throw what C cannot.
+  constexpr uint32_t KnownAttributes = 0x1 | 0x2 | 0x4;
+  // CT_IsSimpleType, CT_ByReferenceOnly, CT_HasVirtualBase and the
+  // std::bad_alloc marker; CT_IsWinRTHandle is not C's.
+  constexpr uint32_t KnownProperties = 0x1 | 0x2 | 0x4 | 0x10;
+  if (!fitsImageOffsets(Img, Address))
+    return std::nullopt;
+  const uint8_t *Throw = readData(Img, Address, ThrowSize);
+  if (!Throw || (readLE<uint32_t>(Throw) & ~KnownAttributes) ||
+      readLE<uint32_t>(Throw + 8))
+    return std::nullopt;
+  X64ThrowInfo Result;
+  Result.Attributes = readLE<uint32_t>(Throw);
+  if (const uint32_t Destructor = readLE<uint32_t>(Throw + 4)) {
+    Result.Destructor = Img.rvaToVA(Destructor);
+    if (!Img.isCodeAddress(Result.Destructor))
+      return std::nullopt;
+  }
+  const uint32_t ArrayRVA = readLE<uint32_t>(Throw + 12);
+  const uint64_t ArrayVA = Img.rvaToVA(ArrayRVA);
+  const uint8_t *Array =
+      ArrayRVA ? readData(Img, ArrayVA, sizeof(uint32_t)) : nullptr;
+  if (!Array)
+    return std::nullopt;
+  const uint32_t Count = readLE<uint32_t>(Array);
+  if (!Count || Count > limits::loader::kMsvcThrowInfoMaxCatchableTypes)
+    return std::nullopt;
+  Array = readData(Img, ArrayVA, (size_t(Count) + 1) * sizeof(uint32_t));
+  if (!Array)
+    return std::nullopt;
+  for (uint32_t I = 0; I < Count; ++I) {
+    const uint32_t CatchableRVA = readLE<uint32_t>(Array + (size_t(I) + 1) * 4);
+    const uint8_t *Catchable =
+        CatchableRVA ? readData(Img, Img.rvaToVA(CatchableRVA), CatchableSize)
+                     : nullptr;
+    if (!Catchable)
+      return std::nullopt;
+    X64CatchableType Type;
+    Type.Properties = readLE<uint32_t>(Catchable);
+    const uint32_t TypeRVA = readLE<uint32_t>(Catchable + 4);
+    if ((Type.Properties & ~KnownProperties) || !TypeRVA)
+      return std::nullopt;
+    Type.TypeDescriptor = Img.rvaToVA(TypeRVA);
+    const std::optional<llvm::StringRef> Name =
+        readTypeDescriptorName(Img, Type.TypeDescriptor);
+    if (!Name)
+      return std::nullopt;
+    Type.DecoratedName = *Name;
+    Type.MemberDisplacement =
+        static_cast<int32_t>(readLE<uint32_t>(Catchable + 8));
+    Type.VBTableDisplacement =
+        static_cast<int32_t>(readLE<uint32_t>(Catchable + 12));
+    Type.VBEntryDisplacement =
+        static_cast<int32_t>(readLE<uint32_t>(Catchable + 16));
+    Type.Size = readLE<uint32_t>(Catchable + 20);
+    if (!Type.Size || Type.Size > uint32_t(std::numeric_limits<int32_t>::max()))
+      return std::nullopt;
+    if (const uint32_t Copy = readLE<uint32_t>(Catchable + 24)) {
+      Type.CopyFunction = Img.rvaToVA(Copy);
+      if (!Img.isCodeAddress(Type.CopyFunction))
+        return std::nullopt;
+    }
+    Result.CatchableTypes.push_back(Type);
+  }
+  return Result;
+}
 
 std::optional<llvm::StringRef>
 neverd::coff_loader::readPrimaryVTableTypeName(const BinaryImage &Img,

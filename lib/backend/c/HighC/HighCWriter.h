@@ -32,6 +32,7 @@
 #include "neverd/ir/high/HighPointerTypeInference.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 
@@ -437,12 +438,72 @@ public:
   /// __gxx_personality_v0 states their entry: each call that may unwind
   /// into one calls through neverd_eh_invoke (HighCItaniumExceptions.cpp).
   bool lowersItaniumExceptions(const HighFunc &Func) const;
+  /// The C view of a function whose Microsoft C++ tables (FH3 or FH4) state
+  /// its try blocks and unwind actions by state: each call in a state calls
+  /// through neverd_eh_msvc_invoke (COFF/HighCMsvcExceptions.cpp). The calls
+  /// share the thunks and records of ItaniumInvokes.
+  bool lowersMsvcExceptions(const HighFunc &Func) const;
+  /// Before the declarations: notes the functions the unit's Microsoft
+  /// tables and throws name, and the throws whose ThrowInfo the C states
+  /// again with addresses, whose copies of the image's records then go.
+  void collectMsvcExceptionReferences(const std::vector<HighFunc> &Funcs);
+  /// Finds the calls the tables cover, with their states and the
+  /// continuations a catch of theirs returns; refuses the function when one
+  /// cannot be stated.
+  void collectMsvcInvokes(const HighFunc &Func);
+  /// The interface, the function's tables and the descriptors of its
+  /// throws, written before the function.
+  void writeMsvcSupport(const HighFunc &Func);
+  /// \p Stmt's call through neverd_eh_msvc_invoke, with its record named
+  /// neverd_eh_call, and the jump to the continuation a catch returns.
+  void writeMsvcInvokeCall(const HighStmt &Stmt, const std::string &Thunk,
+                           int Indent);
+  struct MsvcInvoke {
+    int32_t State = -1;
+    std::vector<va_t> Continuations;
+  };
+  std::map<const HighStmt *, MsvcInvoke> MsvcInvokes;
+  /// The identifier the function's tables print under, once a call they
+  /// cover is found.
+  std::string MsvcFunctionTable;
+  /// How far below the entry stack pointer the function's establisher frame
+  /// lies, and that address in the C frame, as the invokes pass it.
+  uint64_t MsvcEstablisherBytes = 0;
+  std::string MsvcEstablisherFrame;
+  /// The state below which another invoke unwinds the function: -1, or in a
+  /// catch funclet, the state its catch block runs in.
+  int32_t MsvcFloor = -1;
+  bool MsvcCatchFunclet = false;
+  /// The catch funclet's parameter that holds its parent's frame.
+  int MsvcFrameParam = -1;
+  /// The ThrowInfo each of the unit's throw operands names, and what the
+  /// records there state.
+  std::map<const HighExpr *, va_t> MsvcThrowOperands;
+  std::map<va_t, coff_loader::X64ThrowInfo> MsvcThrowInfos;
+  /// The image's symbols of the functions those name outside the unit.
+  std::map<va_t, std::string> MsvcFunctionSymbols;
+  /// Why the tables of a function have no executable C form, for those that
+  /// keep their readable form (collectMsvcExceptionReferences).
+  std::map<const HighFunc *, std::string> MsvcRefusals;
+  /// collectMsvcInvokes' work: the calls in states, with \p Record; without,
+  /// only whether the C can state them (refuses otherwise).
+  void planMsvcInvokes(const HighFunc &Func, bool Record);
+  /// The image's symbol of the function at \p Address, or empty.
+  std::string imageFunctionSymbol(va_t Address);
+  /// The descriptor of \p ThrowInfo the current function's C states.
+  std::string msvcThrowDescriptor(va_t ThrowInfo) const;
+  /// The continuations the printed invokes jump to, which must print labels,
+  /// and whether the function's C calls into the support library.
+  std::set<va_t> MsvcContinuationJumps;
+  bool MsvcSupportWritten = false;
   /// Finds those calls, the statements whose values they are, and the pads
   /// they enter; refuses the function when one cannot be stated.
   void collectItaniumInvokes(const HighFunc &Func);
-  /// The pad descriptors, and the thunk and argument record of each call,
-  /// written before the function.
+  /// The pad descriptors or the Microsoft tables, and the thunk and argument
+  /// record of each call, written before the function.
   void writeItaniumSupport(const HighFunc &Func);
+  void writeItaniumPads(const HighFunc &Func);
+  void writeBridgeThunks(const HighFunc &Func);
   /// \p Stmt's call through neverd_eh_invoke, when it is one of them.
   bool writeItaniumInvoke(const HighStmt &Stmt, int Indent);
   /// The call \p S makes as its value, read through an integer view or not.

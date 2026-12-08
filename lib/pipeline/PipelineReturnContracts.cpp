@@ -1347,6 +1347,14 @@ public:
           else if (Scope.Kind == SEHScopeKind::Filter &&
                    Scope.FilterOrFinallyVA)
             ExceptionFilters.insert(Scope.FilterOrFinallyVA);
+    // A Microsoft C++ unwind funclet the runtime calls on unwinding a state
+    // returns nothing it reads; a catch funclet returns its continuation.
+    for (const ExceptionFunction &EH : Img.ExceptionMetadata.Functions)
+      if (EH.Cxx)
+        for (const CxxUnwindAction &Action : EH.Cxx->UnwindMap)
+          if (Action.Kind == CxxUnwindAction::ActionKind::Direct &&
+              Action.ActionVA)
+            CxxUnwindFunclets.insert(Action.ActionVA);
     // One answer for each entry: the first function at it.
     for (size_t I = 0; I < Result.MedFuncs.size(); ++I) {
       const MedFunc &Func = Result.MedFuncs[I];
@@ -1516,9 +1524,10 @@ private:
   std::map<va_t, bool> Declared;
   std::map<va_t, std::string> Names;
   /// The functions the exception directory names as termination handlers,
-  /// and as filters.
+  /// as filters, and as C++ unwind funclets.
   std::set<va_t> TerminationHandlers;
   std::set<va_t> ExceptionFilters;
+  std::set<va_t> CxxUnwindFunclets;
 
   /// Works out what each path to a return of \p S hands back, once: only a
   /// callee's answer changes it afterwards (ReturnedValue::CalleeResult).
@@ -1744,7 +1753,8 @@ private:
         return Debug->ReturnType->Kind == NdTypeKind::Void;
     const bool Termination = TerminationHandlers.contains(Func.Entry);
     const bool Filter = ExceptionFilters.contains(Func.Entry);
-    if (isMsvcDestructorName(Func.Name) || (Termination && !Filter))
+    if (isMsvcDestructorName(Func.Name) || (Termination && !Filter) ||
+        (CxxUnwindFunclets.contains(Func.Entry) && !Filter))
       return true;
     if (Filter && !Termination)
       return false;

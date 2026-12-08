@@ -501,6 +501,15 @@ int HighCWriter::indirectReturnParamId(const FunctionSym &FS) const {
 bool HighCWriter::isAnalysisOnlyFunction(const HighFunc &Func) const {
   if (Func.AnalysisOnly)
     return true;
+  // C++ tables the C lowers (lowersMsvcExceptions) are executable C.
+  if (lowersMsvcExceptions(Func)) {
+    bool HasSEH = false;
+    walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+      HasSEH |= Stmt.Kind == StmtKind::SEHTry;
+    });
+    if (!HasSEH)
+      return false;
+  }
   if (Func.ExceptionMetadata &&
       carriesWindowsLanguageSemantics(*Func.ExceptionMetadata))
     return true;
@@ -629,6 +638,18 @@ void HighCWriter::collectLabelTargets(const HighFunc &Func) {
           }
         };
     Visit(Func.Body);
+  }
+  // Each continuation a catch of lowered tables returns, which an invoke
+  // jumps to (writeMsvcInvokeCall).
+  if (lowersMsvcExceptions(Func)) {
+    for (va_t Continuation : Func.CxxContinuationTargets)
+      if (Func.ExceptionMetadata->ownsCode(Continuation))
+        GotoTargets.insert(Continuation);
+    for (const CxxTryBlock &Try : Func.ExceptionMetadata->Cxx->TryBlocks)
+      for (const CxxCatchHandler &Handler : Try.Handlers)
+        for (va_t Continuation : Handler.ContinuationVAs)
+          if (Func.ExceptionMetadata->ownsCode(Continuation))
+            GotoTargets.insert(Continuation);
   }
   FallthroughTryExits.clear();
   {
@@ -1436,6 +1457,10 @@ void HighCWriter::writeAnalysisOnlyFunction(const HighFunc &Func) {
     if (Func.AnalysisOnly)
       OS << "/* neverd.analysis-only: tentative control flow or deferred "
             "native state proof; not binary-output evidence. */\n";
+    else if (const auto Refusal = MsvcRefusals.find(&Func);
+             Refusal != MsvcRefusals.end())
+      OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C; "
+         << Refusal->second << ". */\n";
     else
       OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C. "
             "*/\n";
@@ -1843,6 +1868,12 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
       SharedFrameStorage.insert(Slot.Name);
   for (auto &[Disp, Slot] : FrameSlots)
     if (SharedFrameStorage.count(Slot.Name))
+      Slot.AddressTaken = true;
+  // The funclets an invoke runs read the frame at any offset from the
+  // establisher frame, a spill this body never reads back included: each slot
+  // is the frame's memory, which no copy forwarding stands in for.
+  if (!MsvcInvokes.empty() && !MsvcCatchFunclet)
+    for (auto &[Disp, Slot] : FrameSlots)
       Slot.AddressTaken = true;
   indexFrameSlotNames();
 }
@@ -6685,6 +6716,10 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     InEHClauseBody = Saved;
   };
   WalkFrameUses(Func.Body, false);
+  // The funclets an invoke runs read the frame at the offsets the original's
+  // read its establisher frame at.
+  if (!MsvcInvokes.empty() && !MsvcCatchFunclet)
+    NeedsFrameStorage = true;
   FrameStorageActive = NeedsFrameStorage;
   // A certified frame address prints as the storage member it names at each
   // use, rather than through the variable the machine kept it in:
@@ -7109,6 +7144,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     uint64_t FrameBaseOffset = checkedStackAdd(LowerSize, EntryResidue);
     uint64_t StorageSize = checkedStackAdd(FrameBaseOffset, UpperSize);
     collectFrameRecordMembers(Func, FrameBaseOffset, StorageSize);
+    // The establisher frame, as far below the entry stack pointer in the
+    // storage as in the original.
+    if (!MsvcInvokes.empty() && !MsvcCatchFunclet &&
+        MsvcEstablisherBytes <= FrameBaseOffset)
+      MsvcEstablisherFrame =
+          "(void *)((uint8_t *)&" + kFrameStorageName.str() + " + " +
+          std::to_string(FrameBaseOffset - MsvcEstablisherBytes) + ")";
     const std::string FrameBaseInit =
         hasMIPS32BitAddressIn64BitGPR(Opts.TheArch)
             ? "const int64_t frame_base = (int64_t)(intptr_t)"
@@ -7557,7 +7599,12 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       throw std::invalid_argument(
           "C++ exception flow has no C form: the landing pad at 0x" +
           llvm::utohexstr(Landing) + " prints no label");
-  if (!ItaniumInvokesPrinted.empty())
+  for (va_t Continuation : MsvcContinuationJumps)
+    if (!EmittedLabels.count(Continuation))
+      throw std::invalid_argument(
+          "Microsoft C++ exception flow has no C form: the continuation at 0x" +
+          llvm::utohexstr(Continuation) + " prints no label");
+  if (!ItaniumInvokesPrinted.empty() || MsvcSupportWritten)
     noteCExceptionSupport(Opts);
   std::unordered_set<std::string_view> BodyIdents;
   if (!DeferredDecls.empty() || !MemoryTemporaries.empty() ||

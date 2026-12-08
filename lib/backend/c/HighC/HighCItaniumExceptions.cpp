@@ -161,6 +161,8 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
   ItaniumCallOutsideBridge.reset();
   ItaniumException.reset();
   ItaniumSelector.reset();
+  // A function with Microsoft tables states its calls by state.
+  collectMsvcInvokes(Func);
   if (!lowersItaniumExceptions(Func))
     return;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
@@ -360,8 +362,15 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
 }
 
 void HighCWriter::writeItaniumSupport(const HighFunc &Func) {
+  writeMsvcSupport(Func);
   if (ItaniumInvokes.empty())
     return;
+  if (MsvcInvokes.empty())
+    writeItaniumPads(Func);
+  writeBridgeThunks(Func);
+}
+
+void HighCWriter::writeItaniumPads(const HighFunc &Func) {
   OS << SupportInterface;
   // Each catch type's descriptor, by an identifier of its own.
   std::map<std::string, std::string> TypeIdentifiers;
@@ -401,7 +410,9 @@ void HighCWriter::writeItaniumSupport(const HighFunc &Func) {
        << (Pad.Clauses.empty() ? std::string("0") : Pad.Name + "_clauses")
        << ", " << Pad.Clauses.size() << ", " << (Pad.Cleanup ? 1 : 0) << "};\n";
   }
+}
 
+void HighCWriter::writeBridgeThunks(const HighFunc &Func) {
   // One thunk for each call, in the order the body holds them.
   std::vector<std::pair<const HighStmt *, ItaniumInvoke *>> Ordered;
   walkStmts(Func.Body, [&](const HighStmt &S) {
@@ -506,31 +517,36 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
                             Operand.Type);
   }
   OS << "};\n";
-  emitIndent(Indent + 1);
-  OS << "void *neverd_eh_exception;\n";
-  emitIndent(Indent + 1);
-  OS << "intptr_t neverd_eh_selector;\n";
-  emitIndent(Indent + 1);
-  // A call an exception ends the program at enters no pad: the support
-  // routine returns 0 or does not return.
-  if (!Invoke.Landing) {
-    OS << "(void)neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
-       << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector);\n";
+  if (MsvcInvokes.count(&Stmt)) {
+    writeMsvcInvokeCall(Stmt, Invoke.Thunk, Indent + 1);
   } else {
-    OS << "if (neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
-       << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)) {\n";
-    if (ItaniumException) {
-      emitIndent(Indent + 2);
-      OS << varName(*ItaniumException) << " = (intptr_t)neverd_eh_exception;\n";
-    }
-    if (ItaniumSelector) {
-      emitIndent(Indent + 2);
-      OS << varName(*ItaniumSelector) << " = neverd_eh_selector;\n";
-    }
-    emitIndent(Indent + 2);
-    OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
     emitIndent(Indent + 1);
-    OS << "}\n";
+    OS << "void *neverd_eh_exception;\n";
+    emitIndent(Indent + 1);
+    OS << "intptr_t neverd_eh_selector;\n";
+    emitIndent(Indent + 1);
+    // A call an exception ends the program at enters no pad: the support
+    // routine returns 0 or does not return.
+    if (!Invoke.Landing) {
+      OS << "(void)neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
+         << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector);\n";
+    } else {
+      OS << "if (neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
+         << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)) {\n";
+      if (ItaniumException) {
+        emitIndent(Indent + 2);
+        OS << varName(*ItaniumException)
+           << " = (intptr_t)neverd_eh_exception;\n";
+      }
+      if (ItaniumSelector) {
+        emitIndent(Indent + 2);
+        OS << varName(*ItaniumSelector) << " = neverd_eh_selector;\n";
+      }
+      emitIndent(Indent + 2);
+      OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
+      emitIndent(Indent + 1);
+      OS << "}\n";
+    }
   }
   // A call that returns nothing still leaves its destination unknown, as
   // the assignment printer says.

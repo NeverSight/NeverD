@@ -31,6 +31,15 @@ constexpr unsigned char X86_64Data[] = {
 constexpr unsigned char AArch64Data[] = {
 #include "neverd_eh_aarch64.S.inc"
 };
+constexpr unsigned char MsvcInterfaceData[] = {
+#include "neverd_eh_msvc.h.inc"
+};
+constexpr unsigned char MsvcFrameData[] = {
+#include "neverd_eh_msvc.c.inc"
+};
+constexpr unsigned char MsvcX86_64Data[] = {
+#include "neverd_eh_msvc_x86_64.S.inc"
+};
 
 template <size_t N> llvm::StringRef bytes(const unsigned char (&Data)[N]) {
   return llvm::StringRef(reinterpret_cast<const char *>(Data), N);
@@ -51,6 +60,9 @@ const char *neverd_c_support_file(const char *Name) {
       {"neverd_eh_itanium.cpp", bytes(PersonalityData)},
       {"neverd_eh_x86_64.S", bytes(X86_64Data)},
       {"neverd_eh_aarch64.S", bytes(AArch64Data)},
+      {"neverd_eh_msvc.h", bytes(MsvcInterfaceData)},
+      {"neverd_eh_msvc.c", bytes(MsvcFrameData)},
+      {"neverd_eh_msvc_x86_64.S", bytes(MsvcX86_64Data)},
   };
   const auto *File = llvm::find_if(
       Files, [&](const SupportFile &F) { return F.Name == Name; });

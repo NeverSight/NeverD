@@ -23466,6 +23466,16 @@ jump to it neither view ends the program at, on to the caller.
 (`NeverDDebugInfoTests`) requires a DWARF function in parts to be entered at the
 first part its ranges list, or at its `DW_AT_entry_pc`, with that part's
 extent, and an address of another part to begin no function.
+`NeverDMsvcSourceEHTests` builds C++ fixtures for x64 Windows with clang and
+lld-link, against import libraries it makes from module definitions of
+msvcrt, vcruntime140 and msvcp140, translates their functions with Microsoft
+C++ tables to HighC at -O0 and -O2, links that C with the support library the
+CLI writes and the rest of the fixture, and runs both programs under Wine:
+each must print what the original prints. The fixtures cover a scalar catch
+with its cleanup and continuation, cleanups and a rethrow on the unwind,
+catches of a class by reference and by value, throws native catches take,
+and a catch ladder with catch blocks that hold objects and tries of their
+own. The suite skips where clang, lld-link or Wine is missing.
 `DataSymbolBindings.PartialUnitsLinkABIIdentitiesAndCopiedObjects` requires
 `collectLinkedDataObjects` to list the type_info, name, vtable and VTT of a
 type with external linkage and a copied object, each with its symbol's extent,

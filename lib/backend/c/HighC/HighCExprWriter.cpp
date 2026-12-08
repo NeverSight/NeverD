@@ -8606,6 +8606,13 @@ bool HighCWriter::isNamedFrameMemory(const HighExpr &E) const {
 std::string HighCWriter::exprStr(const HighExpr &E, int ParentPrec,
                                  MemoryLoadDestination *Destination,
                                  bool InInitializer) {
+  // A throw's ThrowInfo, which the C states again with addresses
+  // (collectMsvcExceptionReferences).
+  if (!MsvcThrowOperands.empty() && CurrentFunc)
+    if (const auto Throw = MsvcThrowOperands.find(&E);
+        Throw != MsvcThrowOperands.end())
+      return "(uintptr_t)neverd_eh_msvc_throw_info(&" +
+             msvcThrowDescriptor(Throw->second) + ")";
   PrintedIntegerTypes.erase(&E);
   UntypedArithmeticTexts.erase(&E);
   UnsignedCarrierTexts.erase(&E);

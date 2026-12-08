@@ -16,7 +16,11 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
+#include <map>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace neverd {
 
@@ -57,6 +61,54 @@ std::optional<ThrowInfoType> throwInfoTypeName(llvm::StringRef Name);
 /// type descriptors. Unsupported scalar/virtual-base layouts remain unknown.
 std::optional<ThrowInfoType> readThrowInfoType(const BinaryImage &Img,
                                                uint64_t Address);
+
+/// The name a type descriptor holds, borrowing image bytes: MSVC's decorated
+/// name, its leading dot included (`.H`, `.?AUE@@`), or another compiler's,
+/// as Rust names its panic `rust_panic`. The runtime matches catches by it.
+std::optional<llvm::StringRef> readTypeDescriptorName(const BinaryImage &Img,
+                                                      uint64_t Address);
+
+/// One type of a thrown object's catchable types, as an x64 CatchableType
+/// states it.
+struct X64CatchableType {
+  uint32_t Properties = 0;
+  uint64_t TypeDescriptor = 0;
+  /// The descriptor's decorated name (readTypeDescriptorName).
+  llvm::StringRef DecoratedName;
+  /// Where the object of this type lies in the thrown one (a PMD).
+  int32_t MemberDisplacement = 0;
+  int32_t VBTableDisplacement = -1;
+  int32_t VBEntryDisplacement = 0;
+  uint32_t Size = 0;
+  /// The copy constructor, or 0.
+  uint64_t CopyFunction = 0;
+};
+
+/// A thrown type, as the x64 ThrowInfo `_CxxThrowException` reads states it:
+/// what a translation must state again, with addresses, for the runtime of
+/// another image.
+struct X64ThrowInfo {
+  uint32_t Attributes = 0;
+  /// The thrown object's destructor, or 0.
+  uint64_t Destructor = 0;
+  std::vector<X64CatchableType> CatchableTypes;
+};
+
+/// The vftables of the classes another object of the program can name
+/// (`??_7` symbols outside an anonymous namespace), by address, with the
+/// extent their entries give them: the words from the symbol that point to
+/// code, up to the next symbol. The address of a class's vftable is its
+/// identity, which a copy would not have.
+std::map<uint64_t, std::pair<std::string, uint64_t>>
+externalVFTables(const BinaryImage &Img);
+
+/// Reads the ThrowInfo at \p Address and its catchable types, scalar,
+/// pointer and record alike. A WinRT or pure (managed) throw, a catchable
+/// type with properties the runtime gives no meaning to C, a forward
+/// compatibility entry, or a record outside the image's read-only data has
+/// no reading.
+std::optional<X64ThrowInfo> readX64ThrowInfo(const BinaryImage &Img,
+                                             uint64_t Address);
 
 } // namespace coff_loader
 } // namespace neverd

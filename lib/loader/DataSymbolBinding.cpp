@@ -6,6 +6,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -151,6 +152,9 @@ collectLinkedDataObjects(const BinaryImage &Image) {
   for (const Symbol &Sym : Image.Symbols)
     if (!Sym.IsFunc && isExternalItaniumIdentitySymbol(Sym.Name))
       Add(Sym.Addr, Sym.Name);
+  // A COFF symbol states no extent: a vftable's is its entries'.
+  for (const auto &[Addr, Table] : coff_loader::externalVFTables(Image))
+    Objects.emplace(Addr, LinkedDataObject{Table.first, Table.second});
   return Objects;
 }
 

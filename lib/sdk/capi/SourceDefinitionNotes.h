@@ -54,6 +54,11 @@ inline std::string supportNote(const std::set<std::string> &Files) {
   std::string Note = "/* neverd.support:";
   for (const std::string &File : Files)
     Note += " " + File;
+  if (Files.count("neverd_eh_msvc.c"))
+    return Note + " (NeverD's C support library, resources/c-support: build "
+                  "neverd_eh_msvc.c, neverd_eh_msvc_x86_64.S and this C with "
+                  "clang for x64 Windows, and link with the Microsoft C++ "
+                  "runtime) */\n";
   return Note + " (NeverD's C support library, resources/c-support: build "
                 "neverd_eh_itanium.cpp against the program's C++ runtime, "
                 "and this C with unwind tables) */\n";

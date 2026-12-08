@@ -1053,7 +1053,23 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
   // expression; unlike C++ catch funclets they are not themselves printed in
   // this view, so keep them out of the requested set.
   std::set<va_t> SEHFuncletSources;
-  for (size_t I = 0; I < Needed.size(); ++I)
+  for (size_t I = 0; I < Needed.size(); ++I) {
+    // A function's Microsoft C++ tables name its funclets, each state's
+    // unwind funclet among them, whether or not a region of the body names
+    // it; the lowered C names them all (writeMsvcSupport).
+    if (const auto &EH = Needed[I]->ExceptionMetadata; EH && EH->Cxx) {
+      const auto Add = [&](va_t Entry) {
+        if (const HighFunc *Funclet = Entry ? handlerAt(Entry) : nullptr;
+            Funclet && Included.insert(Entry).second)
+          Needed.push_back(Funclet);
+      };
+      for (const CxxUnwindAction &Action : EH->Cxx->UnwindMap)
+        if (Action.Kind == CxxUnwindAction::ActionKind::Direct)
+          Add(Action.ActionVA);
+      for (const CxxTryBlock &Try : EH->Cxx->TryBlocks)
+        for (const CxxCatchHandler &Handler : Try.Handlers)
+          Add(Handler.HandlerVA);
+    }
     walkStmts(Needed[I]->Body, [&](const HighStmt &Stmt) {
       if (Stmt.Kind == StmtKind::SEHTry) {
         for (const auto &Clause : Stmt.EHClauses)
@@ -1079,6 +1095,7 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
           Needed.push_back(Handler);
       }
     });
+  }
   std::vector<HighFunc> Related;
   Related.reserve(Needed.size());
   for (const HighFunc *Func : Needed)

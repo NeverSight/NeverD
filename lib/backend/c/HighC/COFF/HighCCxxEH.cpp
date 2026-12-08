@@ -92,6 +92,23 @@ void HighCWriter::writeCExceptionRegion(const HighStmt &Stmt, int Indent) {
   const std::vector<va_t> OuterLeave = std::move(LeaveTargets);
   LeaveTargets.clear();
   llvm::scope_exit Restore([&] { LeaveTargets = OuterLeave; });
+  // Lowered tables state the region by the state each invoke passes
+  // (writeMsvcInvokeCall), and the catch blocks are their funclets: the
+  // body is plain C.
+  if (CurrentFunc && lowersMsvcExceptions(*CurrentFunc)) {
+    if (Opts.EmitComments) {
+      emitIndent(Indent);
+      OS << "/* C++ try region [0x" << llvm::utohexstr(Stmt.EHRange.Begin)
+         << ", 0x" << llvm::utohexstr(Stmt.EHRange.End)
+         << "): its calls pass their states to neverd_eh_msvc_invoke */\n";
+    }
+    emitIndent(Indent);
+    OS << "{\n";
+    writeTryBody(Stmt.Body, Indent + 1);
+    emitIndent(Indent);
+    OS << "}\n";
+    return;
+  }
   emitIndent(Indent);
   OS << "/* C++ unwind-table region [0x" << llvm::utohexstr(Stmt.EHRange.Begin)
      << ", 0x" << llvm::utohexstr(Stmt.EHRange.End)
