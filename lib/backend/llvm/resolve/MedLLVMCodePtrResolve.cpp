@@ -187,9 +187,18 @@ llvm::Constant *MedLLVMEmitter::resolveLiftedCodeAddress(va_t Address) {
   // Address-of code in an original-image view keeps the image's byte layout.
   // A newly compiled block label plus an old PC-relative displacement would
   // point into unrelated storage. Direct calls still resolve function entries
-  // through their separate callable-identity path.
-  if (usesOriginalImageStorage() && Img->isCodeAddress(Address))
+  // through their separate callable-identity path, and so does the address
+  // of an authenticated function entry, as getVar resolves a role-neutral one:
+  // its number names nothing in the image that runs, and a Go func value's
+  // code word, which a function that never returns stores and never calls,
+  // holds it.
+  if (usesOriginalImageStorage() && Img->isCodeAddress(Address)) {
+    if (!hasCompressedMIPSCode(Img->Mode) &&
+        Img->hasAuthenticatedFunctionEntryAt(Address))
+      if (llvm::Function *Function = resolveImageFunctionEntry(Address))
+        return Function;
     return tryResolveGlobalData(Address);
+  }
 
   if (ConflictingLiftedCodeBlocks.count(Address))
     return nullptr;

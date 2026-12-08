@@ -998,8 +998,11 @@ Open, in order:
   the second register after a call whose result holds only the first, as
   optimized code reads it (refused; a call whose result keeps both, as
   unoptimized code's does, gets both); two-result Go functions return only their first
-  result in C; a panic nothing recovers prints its value through image
-  storage, whose strings hold the original's addresses; HighC prints the
+  result in C; goroutines the translated code starts (`go`, channels) are no
+  support routine (the test's threads stand for them); the image storage's
+  provider must relocate the image's addresses in it (the test's does from PE
+  base relocations and Mach-O rebases, and places an ELF executable's at its
+  address), and a code address in data stays the original's code; HighC prints the
   statements after a write barrier routine, which never returns, as if it did
   (dead code), and declares the runtime entries whose calls it rewrote.
   Goroutines, cgo and signal-delivered panics refuse.

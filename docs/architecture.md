@@ -822,7 +822,16 @@ retains the instruction-selection contract used by the C routes.
 Source LLVM may retain loaded-image data in one external byte array, preserving
 overlapping scalar fields, pointer cells and original address differences.
 `LLVMOriginalImageStorage.h` owns the marker and its admission checks. This is
-an original-image source view, not a relocated reconstruction. A full-width
+an original-image source view, not a relocated reconstruction: the array's
+provider supplies the image's bytes and relocates the image's own addresses
+in them to the array, or places the array at the image's address, as
+`NeverDGoSourceEHTests`' provider does (from PE base relocations and Mach-O
+rebases, or by placing an ELF executable's storage at its address). The span
+leaves out regions the program cannot touch, as Mach-O's `__PAGEZERO`. Code
+in it keeps the image's byte layout, but the address of an authenticated
+function entry names the function, whichever path resolves it
+(`resolveLiftedCodeAddress` as `getVar`): a Go func value's code word, which a
+function that never returns stores without calling it, is the function. A full-width
 AArch64 ADRP page containing readable mapped storage can use this shared coordinate
 system, including loop PHIs and cursor comparisons, when the image-span base is
 page aligned. Its external declaration carries the 4096-byte alignment contract

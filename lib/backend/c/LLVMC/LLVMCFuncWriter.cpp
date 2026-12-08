@@ -4381,6 +4381,18 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
           ValueTexts[LI] = getName(LI);
           continue;
         }
+        // A read store forwarding proved reads one stored value is that
+        // value: forwarding drops the slot's stores, so naming the slot would
+        // read a variable nothing assigns.
+        if (Analysis.ForwardedLoads.count(LI)) {
+          if (auto Acc = frameSlotAccess(LI->getPointerOperand(),
+                                         llvmAccessSize(LI->getType()),
+                                         /*AddressOf=*/false,
+                                         /*Synthesize=*/false,
+                                         /*Overlay=*/false, LI->getType()))
+            ValueTypes[LI] = Acc->Type;
+          continue;
+        }
         const uint16_t Size = llvmAccessSize(LI->getType());
         if (auto Acc = typedLoadAccess(*LI)) {
           ValueTypes[LI] = Acc->Type;
@@ -4531,7 +4543,8 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
     for (auto &BB : Fn) {
       for (auto &Inst : BB) {
         auto *LI = llvm::dyn_cast<llvm::LoadInst>(&Inst);
-        if (!LI || !LI->isSimple())
+        // A forwarded read is the value forwarding gives it (above).
+        if (!LI || !LI->isSimple() || Analysis.ForwardedLoads.count(LI))
           continue;
         const uint16_t Size = llvmAccessSize(LI->getType());
         if (auto Acc = typedLoadAccess(*LI)) {

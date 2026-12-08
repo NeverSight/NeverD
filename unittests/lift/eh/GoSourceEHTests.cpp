@@ -20,12 +20,14 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Object/MachO.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
@@ -176,6 +178,64 @@ std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
   return Bytes;
 }
 
+/// The absolute addresses \p Image keeps in its storage from \p Base,
+/// \p Size bytes (\p Bytes): each slot's offset there and the offset of the
+/// address it holds, as the loader's records of a position-independent image
+/// name them, PE base relocations and Mach-O rebases. None for an image that
+/// keeps no such record, as an ELF executable linked at its address, which
+/// its storage takes instead.
+std::optional<std::vector<std::pair<uint64_t, uint64_t>>>
+imagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
+              const std::string &Bytes) {
+  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
+  if (!Binary) {
+    llvm::consumeError(Binary.takeError());
+    return std::nullopt;
+  }
+  std::vector<std::pair<uint64_t, uint64_t>> Pointers;
+  // The address a slot of the storage holds, where it holds one of the image.
+  const auto Note = [&](uint64_t Slot) {
+    if (Slot < Base || Slot - Base + 8 > Size)
+      return;
+    uint64_t Value = 0;
+    for (unsigned I = 0; I < 8; ++I)
+      Value |= uint64_t(uint8_t(Bytes[Slot - Base + I])) << (8 * I);
+    if (Value >= Base && Value - Base <= Size)
+      Pointers.emplace_back(Slot - Base, Value - Base);
+  };
+  if (auto *MachO =
+          llvm::dyn_cast<llvm::object::MachOObjectFile>(Binary->getBinary())) {
+    llvm::Error Error = llvm::Error::success();
+    for (const llvm::object::MachORebaseEntry &Entry :
+         MachO->rebaseTable(Error))
+      Note(Entry.address());
+    if (Error) {
+      llvm::consumeError(std::move(Error));
+      return std::nullopt;
+    }
+    return Pointers;
+  }
+  if (const auto *COFF =
+          llvm::dyn_cast<llvm::object::COFFObjectFile>(Binary->getBinary())) {
+    for (const llvm::object::BaseRelocRef &Reloc : COFF->base_relocs()) {
+      uint8_t Type = 0;
+      uint32_t RVA = 0;
+      if (llvm::Error Error = Reloc.getType(Type)) {
+        llvm::consumeError(std::move(Error));
+        return std::nullopt;
+      }
+      if (llvm::Error Error = Reloc.getRVA(RVA)) {
+        llvm::consumeError(std::move(Error));
+        return std::nullopt;
+      }
+      if (Type == llvm::COFF::IMAGE_REL_BASED_DIR64)
+        Note(COFF->getImageBase() + RVA);
+    }
+    return Pointers;
+  }
+  return std::nullopt;
+}
+
 /// \p Source without its comments: the defer, panic and recover flow must
 /// be code.
 std::string withoutComments(const std::string &Source) {
@@ -195,10 +255,17 @@ struct GoFixture {
 /// Recovers a panic in place, rewrites named results in deferred calls,
 /// registers deferred calls in a loop and past the open-coded limit,
 /// recovers two frames down, panics while a panic unwinds, recovers only in
-/// the deferred call itself, and through a compiler wrapper.
+/// the deferred call itself, and through a compiler wrapper; ends a
+/// goroutine with Goexit, whose deferred calls run and recover nothing;
+/// recovers in two goroutines at once, each its own panics; and, run with an
+/// argument, panics with nothing to recover it.
 constexpr const char *DeferFixture = R"go(package main
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"runtime"
+)
 
 //go:noinline
 func recoverInPlace(boom bool) (result int) {
@@ -306,7 +373,35 @@ func viaWrapper(tag int) (result int) {
 	panic("wrapped")
 }
 
+//go:noinline
+func goexitWithDefer(p *int) {
+	defer func() {
+		if recover() == nil {
+			*p += 7
+		}
+	}()
+	defer func() { *p += 30 }()
+	runtime.Goexit()
+}
+
+//go:noinline
+func catchLoop(n int) (sum int) {
+	for i := 0; i < n; i++ {
+		sum += catchDeep(i%3 == 0)
+	}
+	return sum
+}
+
+//go:noinline
+func crash(code int) int {
+	defer func() { code++ }()
+	panic("unrecovered")
+}
+
 func main() {
+	if len(os.Args) > 1 {
+		crash(1)
+	}
 	fmt.Println("recoverInPlace(true) =", recoverInPlace(true))
 	fmt.Println("recoverInPlace(false) =", recoverInPlace(false))
 	fmt.Println("namedResultRewrite(5) =", namedResultRewrite(5))
@@ -317,11 +412,32 @@ func main() {
 	fmt.Println("panicDuringDefer() =", panicDuringDefer())
 	fmt.Println("indirectRecover() =", indirectRecover())
 	fmt.Println("viaWrapper(9) =", viaWrapper(9))
+	var g int
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		goexitWithDefer(&g)
+	}()
+	<-done
+	fmt.Println("goexitWithDefer =", g)
+	results := make(chan int)
+	for k := 0; k < 2; k++ {
+		go func() { results <- catchLoop(3000) }()
+	}
+	a, b := <-results, <-results
+	fmt.Println("catchLoop(3000) twice at once =", a, b)
 }
 )go";
 
 constexpr const char *DeferDriver = R"c(#include <stdint.h>
 #include <stdio.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN 1
+#include <process.h>
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
 /* The image's symbols, as Mach-O spells them with an underscore. */
 #if defined(__APPLE__)
@@ -338,14 +454,48 @@ uint64_t main_catchDeep(uint32_t) GO("main.catchDeep");
 uint32_t main_panicDuringDefer(void) GO("main.panicDuringDefer");
 uint64_t main_indirectRecover(void) GO("main.indirectRecover");
 uint64_t main_viaWrapper(uint64_t) GO("main.viaWrapper");
+void main_goexitWithDefer(int64_t *) GO("main.goexitWithDefer");
+uint64_t main_catchLoop(uint64_t) GO("main.catchLoop");
+uint64_t main_crash(uint64_t) GO("main.crash");
+
+/* Threads stand for the goroutines the original starts: each has its own
+   goroutine state in the support library. */
+static int64_t goexit_value;
+static void goexit_body(void *arg) { (void)arg; main_goexitWithDefer(&goexit_value); }
+static void loop_body(void *arg) { *(int64_t *)arg = (int64_t)main_catchLoop(3000); }
+#if defined(_WIN32)
+typedef HANDLE thread;
+static unsigned __stdcall goexit_entry(void *arg) { goexit_body(arg); return 0; }
+static unsigned __stdcall loop_entry(void *arg) { loop_body(arg); return 0; }
+static thread start(unsigned(__stdcall *entry)(void *), void *arg) {
+  return (HANDLE)_beginthreadex(NULL, 0, entry, arg, 0, NULL);
+}
+static void join(thread t) {
+  WaitForSingleObject(t, INFINITE);
+  CloseHandle(t);
+}
+#else
+typedef pthread_t thread;
+static void *goexit_entry(void *arg) { goexit_body(arg); return NULL; }
+static void *loop_entry(void *arg) { loop_body(arg); return NULL; }
+static thread start(void *(*entry)(void *), void *arg) {
+  pthread_t t;
+  pthread_create(&t, NULL, entry, arg);
+  return t;
+}
+static void join(thread t) { pthread_join(t, NULL); }
+#endif
 
 static long long word(uint64_t value) { return (long long)(int64_t)value; }
-static const char *boolean(uint32_t value) {
+static const char *truth(uint32_t value) {
   return (value & 0xff) ? "true" : "false";
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  (void)argv;
   setvbuf(stdout, NULL, _IOLBF, 0);
+  if (argc > 1)
+    main_crash(1);
   printf("recoverInPlace(true) = %lld\n", word(main_recoverInPlace(1)));
   printf("recoverInPlace(false) = %lld\n", word(main_recoverInPlace(0)));
   printf("namedResultRewrite(5) = %lld\n", word(main_namedResultRewrite(5)));
@@ -353,9 +503,18 @@ int main(void) {
   printf("overThreshold(3) = %lld\n", word(main_overThreshold(3)));
   printf("catchDeep(true) = %lld\n", word(main_catchDeep(1)));
   printf("catchDeep(false) = %lld\n", word(main_catchDeep(0)));
-  printf("panicDuringDefer() = %s\n", boolean(main_panicDuringDefer()));
+  printf("panicDuringDefer() = %s\n", truth(main_panicDuringDefer()));
   printf("indirectRecover() = %lld\n", word(main_indirectRecover()));
   printf("viaWrapper(9) = %lld\n", word(main_viaWrapper(9)));
+  thread goexit = start(goexit_entry, NULL);
+  join(goexit);
+  printf("goexitWithDefer = %lld\n", (long long)goexit_value);
+  int64_t sums[2];
+  thread loops[2] = {start(loop_entry, &sums[0]), start(loop_entry, &sums[1])};
+  join(loops[0]);
+  join(loops[1]);
+  printf("catchLoop(3000) twice at once = %lld %lld\n", (long long)sums[0],
+         (long long)sums[1]);
   return 0;
 }
 )c";
@@ -486,21 +645,58 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
   int Linked = -1;
   for (unsigned Round = 0; Round < 8 && Linked != 0; ++Round) {
     std::vector<std::string> Storage;
+    // The storage that sits at the image's own address, and the end above
+    // which the program's own code goes instead.
+    std::vector<std::pair<uint64_t, uint64_t>> Placed;
     for (const auto &[Name, Extent] : Images) {
       const auto Bytes = imageStorage(Original, Extent.first, Extent.second);
       ASSERT_TRUE(Bytes.has_value()) << Name;
       const std::string Raw = Dir.file(Name + ".bin");
       ASSERT_TRUE(writeFile(Raw, *Bytes));
       const std::string Assembly = Dir.file(Name + "_image.S");
-      // Read-only bytes, as aligned as a page, which the declaration may
-      // ask of the image's base.
+      // The storage's provider owns its relocation: the image's own
+      // addresses in it must address the storage, as a recovered panic's
+      // string does its bytes. A constructor stores each one again from the
+      // image's records; an image with none, an ELF executable, has the
+      // storage at its address instead (Placed), which the link keeps free.
+      // Writable bytes, as aligned as a page, which the declaration may ask
+      // of the image's base.
+      const auto Pointers =
+          imagePointers(Original, Extent.first, Extent.second, *Bytes);
 #if defined(__APPLE__)
-      const std::string Section = "__TEXT,__const";
+      const std::string Section = "__DATA,__data";
 #elif defined(_WIN32)
-      const std::string Section = ".rdata,\"dr\"";
+      const std::string Section = ".data";
 #else
-      const std::string Section = ".rodata";
+      const std::string Section =
+          Pointers ? ".data" : ".neverd_image,\"aw\",@progbits";
+      if (!Pointers)
+        Placed.emplace_back(Extent.first, Extent.first + Extent.second);
 #endif
+      if (Pointers) {
+        std::string Table;
+        for (const auto &[Slot, Target] : *Pointers)
+          Table += "    {" + std::to_string(Slot) + "u, " +
+                   std::to_string(Target) + "u},\n";
+        const std::string Relocation = Dir.file(Name + "_relocate.c");
+        ASSERT_TRUE(writeFile(
+            Relocation,
+            "#include <stddef.h>\n#include <stdint.h>\nextern uint8_t " + Name +
+                "[];\nstatic const uint64_t neverd_pointers[][2] = {\n" +
+                Table +
+                "    {0u, 0u}};\n__attribute__((constructor)) static void "
+                "neverd_relocate(void) {\n  for (size_t i = 0; i + 1 < "
+                "sizeof neverd_pointers / sizeof neverd_pointers[0]; ++i)\n"
+                "    *(uint64_t *)(" +
+                Name + " + neverd_pointers[i][0]) = (uint64_t)(uintptr_t)(" +
+                Name + " + neverd_pointers[i][1]);\n}\n"));
+        const std::string RelocationObject = Dir.file(Name + "_relocate.o");
+        ASSERT_EQ(
+            run(Clang, {"-c", Relocation, "-o", RelocationObject}, Dir, Output),
+            0)
+            << Output;
+        Storage.push_back(RelocationObject);
+      }
       const std::string Label = SymbolPrefix.str() + Name;
       // The assembler reads a backslash in a string as an escape, and
       // Windows takes forward slashes too.
@@ -521,6 +717,19 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
 #if !defined(_WIN32)
     Link.push_back("-pthread");
 #endif
+    // A placed storage keeps its address, and the program's segments start
+    // above it.
+    uint64_t Above = 0;
+    for (const auto &[Begin, End] : Placed) {
+      Link.push_back("-Wl,--section-start=.neverd_image=0x" +
+                     llvm::utohexstr(Begin));
+      Above = std::max(Above, End);
+    }
+    if (!Placed.empty())
+      Link.insert(Link.end(),
+                  {"-no-pie", "-Wl,-Ttext-segment=0x" +
+                                  llvm::utohexstr(llvm::alignTo(
+                                      Above + 0x1000000, 0x1000000))});
     Link.insert(Link.end(), {"-o", Program});
     Linked = run(Clang, Link, Dir, Output);
     if (Linked == 0)
@@ -552,6 +761,19 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
   }
   ASSERT_EQ(Linked, 0) << Output;
   EXPECT_EQ(run(Program, {}, Dir, Got), 0) << Got;
+  // A panic nothing recovers ends the process with status 2 after its
+  // message, the first line each prints when run with an argument; the
+  // runtime's goroutine trace follows only the original's.
+  std::string WantFatal, GotFatal;
+  const int WantStatus = run(Original, {"crash"}, Dir, WantFatal);
+  const int GotStatus = run(Program, {"crash"}, Dir, GotFatal);
+  const auto FirstLine = [](const std::string &Text) {
+    return Text.substr(0, Text.find('\n'));
+  };
+  Want +=
+      "exit " + std::to_string(WantStatus) + ": " + FirstLine(WantFatal) + "\n";
+  Got +=
+      "exit " + std::to_string(GotStatus) + ": " + FirstLine(GotFatal) + "\n";
 }
 
 TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
@@ -559,7 +781,8 @@ TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
                     {"main.recoverInPlace", "main.namedResultRewrite",
                      "main.heapDefersInLoop", "main.overThreshold",
                      "main.catchDeep", "main.panicDuringDefer",
-                     "main.indirectRecover", "main.viaWrapper"},
+                     "main.indirectRecover", "main.viaWrapper",
+                     "main.goexitWithDefer", "main.catchLoop", "main.crash"},
                     DeferDriver};
   // Optimized, with open-coded deferred calls, and as `-N -l` builds it,
   // registering every deferred call and keeping every value in the frame.
