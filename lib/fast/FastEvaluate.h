@@ -239,6 +239,13 @@ struct BlockBody {
   uint8_t ResultUses[3] = {0, 0, 0};
   /// The memory order where it ends.
   uint32_t OrderOut = 0;
+  /// Of the words above the address the function's caller is returned to
+  /// that a call lists (RegisterModel::ListsStackArguments), bit K the
+  /// word K: those the block reads before it stores to them, which hold
+  /// what they held where it started, and those it stores to. A word
+  /// stored to in part counts as stored.
+  uint32_t IncomingRead = 0;
+  uint32_t IncomingStored = 0;
   bool Evaluated = false;
 };
 
@@ -490,6 +497,11 @@ private:
   void setCell(uint32_t Cell, Value V, unsigned Part);
   Value entryValue(uint32_t Cell);
   Value loadAt(Value Address, unsigned Size, uint8_t Space);
+  /// The words above the address the function's caller is returned to
+  /// that the bytes [Offset, Offset + Size) from the stack pointer it
+  /// starts with take part of, as BlockBody::IncomingRead counts them; none
+  /// where calls list no such words.
+  uint32_t incomingWords(int64_t Offset, unsigned Size) const;
   /// Whether the branch that is the only way into the block being evaluated
   /// says \p V, a value the block reads, is a number, no NaN: \p Below is
   /// then a bound made positive that it says the number's magnitude is less

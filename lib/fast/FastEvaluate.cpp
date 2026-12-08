@@ -653,6 +653,24 @@ std::optional<double> BlockEvaluator::positiveBound(Value K) const {
   return Bound;
 }
 
+uint32_t BlockEvaluator::incomingWords(int64_t Offset, unsigned Size) const {
+  if (!Registers.ListsStackArguments || Size == 0)
+    return 0;
+  const int64_t Word = Registers.AddressBytes;
+  // The first lies past the return address and any room the convention
+  // keeps for registers; a word past the last a call lists is none.
+  const int64_t First = Word + Registers.StackArgumentsFrom;
+  const int64_t Last = First + int64_t(fast::limits::kMaxStackArguments) * Word;
+  const int64_t End = std::min(Offset + int64_t(Size), Last);
+  if (End <= First || Offset >= Last)
+    return 0;
+  const unsigned Low =
+      Offset > First ? static_cast<unsigned>((Offset - First) / Word) : 0;
+  const unsigned High = static_cast<unsigned>((End - First + Word - 1) / Word);
+  return static_cast<uint32_t>(((uint64_t(1) << High) - 1) &
+                               ~((uint64_t(1) << Low) - 1));
+}
+
 Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
   // The slot the convention keeps the module register in, where what it
   // holds is known: no callee writes it.
@@ -674,6 +692,10 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
       if (Slot.Offset == Offset && Slot.After == After &&
           Values.node(Slot.V).Size == Size)
         return Slot.V;
+    if (After == 0) {
+      BlockBody &Out = Body->Blocks[Current];
+      Out.IncomingRead |= incomingWords(Offset, Size) & ~Out.IncomingStored;
+    }
     // A slot taken to hold a constant, in a block every path enters past a
     // block that stores it.
     if (Given && Size == Registers.AddressBytes && After == 0)
@@ -734,6 +756,8 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
               Offset < Slot.Offset + Values.node(Slot.V).Size);
     });
     Frame.push_back({Offset, V, After});
+    if (After == 0)
+      Body->Blocks[Current].IncomingStored |= incomingWords(Offset, S.Size);
     // The slot the convention keeps the module register in now holds
     // this; a store that only overlaps it leaves it unknown.
     if (Registers.ModuleSave != UINT32_MAX)
@@ -1553,6 +1577,8 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   WideLostTick = 0;
   Frame.clear();
   EntryFacts.clear();
+  Out.IncomingRead = 0;
+  Out.IncomingStored = 0;
 
   // What every edge into the block agrees a cell holds. An edge whose
   // source is not evaluated yet (it closes a loop) is assumed to agree on

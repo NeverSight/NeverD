@@ -49,6 +49,7 @@
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <limits>
@@ -333,9 +334,18 @@ public:
   /// left out for what it does.
   void walkedCallees(Summary &Out) const;
   /// The words above the address its caller's call returns to that the
-  /// function reads or writes; \p Reaches is set where it takes the
-  /// address of one, or accesses one past the words a call lists.
-  unsigned stackWords(bool &Reaches) const;
+  /// function reads or writes, or, where they lie in room the caller keeps
+  /// for them, those it reads before it stores to them (incomingWordsRead);
+  /// \p Reaches is set where it takes the address of one, or reads one past
+  /// the words a call lists. Where \p Widths is given, it says what each
+  /// word passes as ArgumentShape::StackWidths does: less than a word where
+  /// every access of it starts at its first byte and the widest is
+  /// narrower.
+  unsigned stackWords(bool &Reaches, uint64_t *Widths = nullptr) const;
+  /// Of the words above the address its caller is returned to, bit K the
+  /// word K: those the function reads on some path from its start before
+  /// it stores to them (BlockBody::IncomingRead).
+  uint32_t incomingWordsRead() const;
   /// The function's instructions and where each leads, as FastWalk.h
   /// describes.
   void walk(std::string &Text) const;
@@ -933,13 +943,23 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   }
   // Where arguments are passed on the stack: the words above the address
   // the call returns to that it reads or writes. Where it takes the
-  // address of one, it may reach any number of them.
-  if (Registers.ArgumentsOnStack) {
+  // address of one, it may reach any number of them. Where the caller's
+  // frame keeps room for the words, as on x86-64, so may a structure
+  // passed in that room: how many words the function takes is then not
+  // known, and it names none.
+  if (Registers.ListsStackArguments) {
     bool Reaches = false;
-    Out.Arguments.Stack = static_cast<uint8_t>(stackWords(Reaches));
-    if (Reaches && !Out.Variadic) {
-      Out.Variadic = true;
-      Out.Named = static_cast<uint8_t>(Out.Arguments.Integers);
+    uint64_t Widths = 0;
+    const unsigned Words = stackWords(Reaches, &Widths);
+    if (!Registers.ArgumentsOnStack) {
+      Out.Arguments.Stack = static_cast<uint8_t>(Reaches ? 0 : Words);
+      Out.Arguments.StackWidths = Reaches ? 0 : Widths;
+    } else {
+      Out.Arguments.Stack = static_cast<uint8_t>(Words);
+      if (Reaches && !Out.Variadic) {
+        Out.Variadic = true;
+        Out.Named = static_cast<uint8_t>(Out.Arguments.Integers);
+      }
     }
   }
   Out.MayReturn = false;
@@ -1038,9 +1058,53 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   }
 }
 
-unsigned Worker::stackWords(bool &Reaches) const {
+uint32_t Worker::incomingWordsRead() const {
+  uint32_t Read = 0;
+  for (uint32_t Id : Graph.Order)
+    Read |= Body.Blocks[Id].IncomingRead;
+  if (!Read)
+    return 0;
+  // The words stored to on every path from the start to where each block
+  // starts; a path starts at the entry and where unwinding enters.
+  llvm::SmallVector<uint32_t, 64> Stored(Graph.Blocks.size(), ~uint32_t(0));
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (uint32_t Id : Graph.Order) {
+      const Block &B = Graph.Blocks[Id];
+      uint32_t In = 0;
+      if (Id != Graph.Entry && !B.ExceptionEntry) {
+        In = ~uint32_t(0);
+        for (uint32_t Pred : Graph.preds(B))
+          if (Graph.Blocks[Pred].OrderIndex != NoBlock)
+            In &= Stored[Pred] | Body.Blocks[Pred].IncomingStored;
+      }
+      if (In != Stored[Id]) {
+        Stored[Id] = In;
+        Changed = true;
+      }
+    }
+  }
+  uint32_t Taken = 0;
+  for (uint32_t Id : Graph.Order)
+    Taken |= Body.Blocks[Id].IncomingRead & ~Stored[Id];
+  return Taken;
+}
+
+unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths) const {
   const unsigned Word = Registers.AddressBytes;
   unsigned Words = 0;
+  // Where the words lie in room the caller keeps for them, as on x86-64,
+  // the function takes those it reads before it stores to them on some
+  // path from its start, as it takes a register it reads before it writes
+  // it: a word it stores to first is room it uses, as the one Go spills a
+  // register argument to. The accesses then say only how wide each is.
+  const bool InRoom = !Registers.ArgumentsOnStack;
+  const uint32_t Taken = InRoom ? incomingWordsRead() : 0;
+  if (InRoom && !Taken)
+    return 0;
+  // The widest access of each word, where every one starts at its first
+  // byte and stays in it; a word accessed otherwise is whole.
+  std::array<uint8_t, fast::limits::kMaxStackArguments> Widest{};
   // An access of the bytes [Offset, Offset + Size) from the stack pointer
   // the function starts with. The words start above the address the call
   // returns to, past any room the convention keeps there for registers.
@@ -1050,10 +1114,19 @@ unsigned Worker::stackWords(bool &Reaches) const {
       return;
     const uint64_t Past = static_cast<uint64_t>(Offset + Size - First);
     const uint64_t Count = (Past + Word - 1) / Word;
-    if (Count > fast::limits::kMaxStackArguments)
+    if (Count > fast::limits::kMaxStackArguments) {
       Reaches = true;
+      return;
+    }
+    Words = std::max(Words, static_cast<unsigned>(Count));
+    const uint64_t Start =
+        Offset > First ? static_cast<uint64_t>(Offset - First) : 0;
+    const uint64_t Low = Start / Word;
+    if (Offset >= First && Start % Word == 0 && Size < Word && Low < Count)
+      Widest[Low] = std::max<uint8_t>(Widest[Low], static_cast<uint8_t>(Size));
     else
-      Words = std::max(Words, static_cast<unsigned>(Count));
+      for (uint64_t K = Low; K < Count; ++K)
+        Widest[K] = static_cast<uint8_t>(Word);
   };
   // The address of a word up there, used as a value.
   const auto Value = [&](fast::Value V) {
@@ -1064,7 +1137,8 @@ unsigned Worker::stackWords(bool &Reaches) const {
     const ValueNode &N = Values.node(V);
     switch (N.Kind) {
     case ValueKind::Load:
-      if (N.Aux == 0 && Values.isStack(N.A))
+      if (N.Aux == 0 && Values.isStack(N.A) &&
+          (!InRoom || Values.stackAfter(N.A) == 0))
         Access(Values.stackOffset(N.A), N.Size);
       break;
     case ValueKind::Operation:
@@ -1086,10 +1160,12 @@ unsigned Worker::stackWords(bool &Reaches) const {
   }
   for (const Statement &S : Body.Statements) {
     if (S.Kind == StatementKind::Store) {
-      if (S.Space == 0 && Values.isStack(S.A))
-        Access(Values.stackOffset(S.A), S.Size);
-      else
+      if (S.Space == 0 && Values.isStack(S.A)) {
+        if (!InRoom)
+          Access(Values.stackOffset(S.A), S.Size);
+      } else {
         Value(S.A);
+      }
       Value(S.B);
       continue;
     }
@@ -1114,6 +1190,15 @@ unsigned Worker::stackWords(bool &Reaches) const {
     if (Out.Cell != Registers.StackPointer &&
         Out.Cell != Registers.FramePointer)
       Value(Out.V);
+  if (InRoom)
+    Words = static_cast<unsigned>(32 - llvm::countl_zero(Taken));
+  if (Widths) {
+    ArgumentShape Shape;
+    for (unsigned K = 0; K < Words; ++K)
+      if (Widest[K] != 0 && Widest[K] < Word)
+        setStackArgumentBytes(Shape, K, Widest[K], Word);
+    *Widths = Shape.StackWidths;
+  }
   return Words;
 }
 
@@ -2787,6 +2872,41 @@ llvm::Error run(const BinaryImage &Image,
             ((1u << std::min(Shape[I].Integers, 8u)) - 1) &
             ~unsigned(Shape[I].Skipped) & ~unsigned(Summaries[I].IntegerReads));
   // Where each argument position has one register, a function that takes
+  // words on the stack takes every position before them: the floating cell
+  // at one where it takes that, and otherwise the integer cell, which it is
+  // counted at only where it neither reads nor passes the cell on.
+  const auto TakeStackPositions = [&](size_t I) {
+    ArgumentShape &Of = Shape[I];
+    if (!Registers.SharesArgumentPositions || !Registers.ListsStackArguments ||
+        Of.Stack == 0 || SavesAll[I] || Declared[I])
+      return;
+    const unsigned Positions = Registers.IntegerArguments.size();
+    for (unsigned K = Of.Integers; K < Positions && K < 8; ++K) {
+      if (K < Of.Floats && !((Of.FloatSkipped >> K) & 1))
+        Of.Skipped |= static_cast<uint8_t>(1u << K);
+      else
+        Implied[I] |= static_cast<uint8_t>(1u << K);
+    }
+    Of.Integers = std::max(Of.Integers, Positions);
+  };
+  for (size_t I = 0; I < Count; ++I)
+    TakeStackPositions(I);
+  // Raises the words function I takes on the stack to those \p From takes,
+  // where it leaves for that function with them in place: a word it takes
+  // itself is as wide as the wider of the two, and one it only leaves in
+  // place as wide as \p From takes it.
+  const auto RaiseStack = [&](size_t I, const ArgumentShape &From) {
+    ArgumentShape &Of = Shape[I];
+    const unsigned Word = Registers.AddressBytes;
+    for (unsigned K = 0; K < From.Stack; ++K) {
+      unsigned Bytes = stackArgumentBytes(From, K, Word);
+      if (K < Of.Stack)
+        Bytes = std::max(Bytes, stackArgumentBytes(Of, K, Word));
+      setStackArgumentBytes(Of, K, Bytes, Word);
+    }
+    Of.Stack = std::max(Of.Stack, From.Stack);
+  };
+  // Where each argument position has one register, a function that takes
   // an integer at a position takes no floating argument there.
   const auto TakesIntegerAt = [&](size_t I, unsigned P) {
     return Registers.SharesArgumentPositions && P < Shape[I].Integers &&
@@ -2905,9 +3025,10 @@ llvm::Error run(const BinaryImage &Image,
       for (size_t I = 0; I < Count; ++I)
         for (va_t Tail : Summaries[I].Tails)
           if (const auto Index = IndexOf.find(Tail);
-              Index != IndexOf.end() &&
+              Index != IndexOf.end() && !Declared[I] &&
               Shape[I].Stack < Shape[Index->second].Stack) {
-            Shape[I].Stack = Shape[Index->second].Stack;
+            RaiseStack(I, Shape[Index->second]);
+            TakeStackPositions(I);
             Changed = true;
           }
     for (size_t I = 0; I < Count; ++I)
@@ -2916,7 +3037,7 @@ llvm::Error run(const BinaryImage &Image,
         if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
             Shape[I].ResultAddress < Own.ResultAddress ||
             Shape[I].Stack < Own.Stack) {
-          Shape[I].Stack = std::max(Shape[I].Stack, Own.Stack);
+          RaiseStack(I, Own);
           // The stub only jumps there: what the definition leaves out it
           // leaves out.
           Shape[I].Skipped = Own.Skipped;

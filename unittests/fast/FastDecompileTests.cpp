@@ -428,6 +428,96 @@ TEST(FastDecompile, AWin64StubOfADeclaredRoutinePassesItsStackWordsOn) {
       << Out;
 }
 
+// A function of the image names the words it reads above its home area,
+// each as wide as it reads it, and takes every register position before
+// them; its callers list them.
+TEST(FastDecompile, AWin64FunctionNamesTheStackWordsItReads) {
+  constexpr uint8_t Code[] = {
+      0x8b, 0x44, 0x24, 0x28, // mov eax, [rsp+0x28]
+      0x01, 0xc8,             // add eax, ecx
+      0xc3,                   // ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401010
+      0x48, 0x83, 0xec, 0x38,                               // sub rsp, 0x38
+      0xc7, 0x44, 0x24, 0x20, 7,    0,    0,    0, // mov dword [rsp+0x20], 7
+      0xb9, 1,    0,    0,    0,                   // mov ecx, 1
+      0xba, 2,    0,    0,    0,                   // mov edx, 2
+      0x41, 0xb8, 3,    0,    0,    0,             // mov r8d, 3
+      0x41, 0xb9, 4,    0,    0,    0,             // mov r9d, 4
+      0xe8, 0xc9, 0xff, 0xff, 0xff,                // call 0x401000
+      0x48, 0x83, 0xc4, 0x38,                      // add rsp, 0x38
+      0xc3,                                        // ret
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "Sleep");
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "adds"}, {0x401010, "calls"}});
+  EXPECT_NE(Out.find("adds(uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t "
+                     "r9, uint32_t stack_28)"),
+            std::string::npos)
+      << Out;
+  const std::string Calls = fasttest::functionText(Out, "calls");
+  EXPECT_NE(Calls.find("adds(1, 2, 3, 4, 7)"), std::string::npos) << Out;
+  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+}
+
+// A word the function stores to on every path before it reads it is room
+// it uses, as Go's spills of register arguments are: it takes no argument
+// there, and its callers list none.
+TEST(FastDecompile, AWin64FunctionStoringAStackWordFirstTakesNone) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x89, 0x4c, 0x24, 0x28,          // mov [rsp+0x28], rcx
+      0x85, 0xc9,                            // test ecx, ecx
+      0x74, 0x0e,                            // je 0x401017
+      0x48, 0x83, 0xec, 0x28,                // sub rsp, 0x28
+      0xff, 0x15, 0xed, 0x1f, 0,    0,       // call [0x403000]
+      0x48, 0x83, 0xc4, 0x28,                // add rsp, 0x28
+      0x48, 0x8b, 0x44, 0x24, 0x28,          // mov rax, [rsp+0x28]
+      0xc3,                                  // ret
+      0xcc, 0xcc, 0xcc,                      // to 0x401020
+      0x48, 0x83, 0xec, 0x38,                // sub rsp, 0x38
+      0xc7, 0x44, 0x24, 0x20, 7,    0, 0, 0, // mov dword [rsp+0x20], 7
+      0xb9, 1,    0,    0,    0,             // mov ecx, 1
+      0xe8, 0xca, 0xff, 0xff, 0xff,          // call 0x401000
+      0x48, 0x83, 0xc4, 0x38,                // add rsp, 0x38
+      0xc3,                                  // ret
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "Sleep");
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "spills"}, {0x401020, "calls"}});
+  EXPECT_NE(Out.find("spills(uint64_t rcx)\n"), std::string::npos) << Out;
+  const std::string Calls = fasttest::functionText(Out, "calls");
+  EXPECT_NE(Calls.find("spills(1)"), std::string::npos) << Out;
+}
+
+// A word the function reads before it stores to it, on any path from its
+// start, holds an argument.
+TEST(FastDecompile, AWin64FunctionReadingAStackWordOnSomePathTakesIt) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x8b, 0x44, 0x24, 0x28,             // mov rax, [rsp+0x28]
+      0x48, 0xc7, 0x44, 0x24, 0x28, 0, 0, 0, 0, // mov qword [rsp+0x28], 0
+      0xc3,                                     // ret
+      0xcc,                                     // to 0x401010
+      0x85, 0xc9,                               // test ecx, ecx
+      0x74, 0x05,                               // je 0x401019
+      0x48, 0x89, 0x54, 0x24, 0x28,             // mov [rsp+0x28], rdx
+      0x48, 0x8b, 0x44, 0x24, 0x28,             // mov rax, [rsp+0x28]
+      0xc3,                                     // ret
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "Sleep");
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "overwrites"}, {0x401010, "joins"}});
+  EXPECT_NE(Out.find("overwrites(uint64_t rcx, uint64_t rdx, uint64_t r8, "
+                     "uint64_t r9, uint64_t stack_28)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("joins(uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t "
+                     "r9, uint64_t stack_28)"),
+            std::string::npos)
+      << Out;
+}
+
 TEST(FastDecompile, AWin64DriverCallOfAKernelRoutineListsItsStackWords) {
   constexpr uint8_t Code[] = {
       0x48, 0x83, 0xec, 0x38,                   // sub rsp, 0x38
