@@ -4118,14 +4118,24 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
       // authenticated callable slots. Audit each unknown field separately and
       // require every call to test the same loaded SSA value for non-null;
       // neither an adjacent code slot nor the guard alone supplies its role.
+      const unsigned Width = Img->getPointerSize();
+      const bool WholeUnadjustedLoad =
+          SlotRoles.Complete && SlotRoles.ValueAdjustment == 0 &&
+          !SlotRoles.Slots.empty() && SlotRoles.SawUnknown &&
+          !SlotRoles.SawData && !SlotRoles.SawConflict && Width != 0 &&
+          Width <= 8 && SlotRoles.Load && SlotRoles.Load->Output.Size == Width;
+      const auto IsWritableNullField = [&](uint64_t Slot) {
+        const Segment *Seg = Img->getSegmentFor(Slot);
+        const Section *Sec = Img->getSectionFor(Slot);
+        if (!Seg || !Seg->isWritable() || Seg->isExecutable() ||
+            (Sec && (!Sec->isWritable() || Sec->isExecutable())))
+          return false;
+        const uint8_t *Bytes = Img->readVA(Slot, Width);
+        return Bytes && std::all_of(Bytes, Bytes + Width,
+                                    [](uint8_t B) { return B == 0; });
+      };
       const auto IsNullableRuntimeDomain = [&]() {
-        const unsigned Width = Img->getPointerSize();
-        if (!SlotRoles.Complete || SlotRoles.ValueAdjustment != 0 ||
-            SlotRoles.Slots.empty() || !SlotRoles.SawUnknown ||
-            SlotRoles.SawData || SlotRoles.SawConflict || Width == 0 ||
-            Width > 8 || !SlotRoles.Load ||
-            SlotRoles.Load->Output.Size != Width ||
-            !valueHasNonNullIndirectCallGuards(V))
+        if (!WholeUnadjustedLoad || !valueHasNonNullIndirectCallGuards(V))
           return false;
         for (uint64_t Slot : SlotRoles.Slots) {
           if (Img->CodePtrRelocSlots.count(Slot) ||
@@ -4133,19 +4143,22 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
               ExternalFunctionPointerSlots.count(Slot) ||
               Img->hasRuntimeCallablePointerSlotAt(Slot))
             continue;
-          const Segment *Seg = Img->getSegmentFor(Slot);
-          const Section *Sec = Img->getSectionFor(Slot);
-          if (!Seg || !Seg->isWritable() || Seg->isExecutable() ||
-              (Sec && (!Sec->isWritable() || Sec->isExecutable())))
-            return false;
-          const uint8_t *Bytes = Img->readVA(Slot, Width);
-          if (!Bytes || !std::all_of(Bytes, Bytes + Width,
-                                     [](uint8_t B) { return B == 0; }))
+          if (!IsWritableNullField(Slot))
             return false;
         }
         return true;
       };
       if (IsNullableRuntimeDomain())
+        return getVar(V, Builder);
+      // A hook: the one slot the load can read, which the program writes at
+      // run time and the image leaves null and unrelocated. No code identity
+      // is lost; the call reads what the program stored, as the original
+      // does, whether or not it tests it first. A lane selecting several
+      // slots still needs the guard above.
+      if (WholeUnadjustedLoad && SlotRoles.Slots.size() == 1 &&
+          !SlotRoles.SawCode && !SlotRoles.SawImport &&
+          !SlotRoles.SawRuntimeCallable &&
+          IsWritableNullField(*SlotRoles.Slots.begin()))
         return getVar(V, Builder);
 
       if (!FatalCodePointerResolution && !FatalDataPointerResolution) {

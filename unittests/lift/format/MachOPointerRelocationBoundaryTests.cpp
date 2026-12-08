@@ -24733,8 +24733,11 @@ TEST(LLVMCodePointerInvariantBoundary,
             C == Case::WritableSlot || C == Case::ReadOnlySlot ||
             C == Case::NonzeroSlot || C == Case::DataPointerSlot ||
             C == Case::UnguardedSlot;
+        // A writable null slot the load alone reads is a hook the program
+        // fills: its call needs no guard (ACallThroughAHookNeedsNoGuard).
         const bool Expected = C == Case::Valid || C == Case::WritableSlot ||
-                              C == Case::NotEqual || C == Case::SwappedZero;
+                              C == Case::UnguardedSlot || C == Case::NotEqual ||
+                              C == Case::SwappedZero;
         const uint16_t Width = getTargetRegInfo(A).PointerSize;
         BinaryImage Image;
         Image.Arch = A;
@@ -25044,9 +25047,11 @@ TEST(LLVMCodePointerInvariantBoundary,
         auto Module = MedLLVMEmitter().emit({F}, Context, "guarded-callback", A,
                                             {}, &Image, Format);
         const auto Diagnostic = testing::internal::GetCapturedStderr();
+        // The reload reads a writable null slot alone: a hook the program
+        // fills, whose call needs no guard (ACallThroughAHookNeedsNoGuard).
         const bool Expected = C == Case::Diamond ||
                               C == Case::InterveningCall || C == Case::Loop ||
-                              C == Case::EveryArm;
+                              C == Case::EveryArm || C == Case::Reload;
         EXPECT_EQ(Module != nullptr, Expected) << Diagnostic;
         if (Module)
           expectValidModule(*Module);
@@ -25222,6 +25227,117 @@ TEST(LLVMCodePointerInvariantBoundary,
           std::set<const llvm::Value *> Seen;
           EXPECT_TRUE(valueReferencesSpecificGlobal(
               Calls.front()->getCalledOperand(), Mirror, Seen));
+        }
+      }
+}
+
+// A hook is the one slot a load can read, which the program writes at run
+// time and the image leaves null and unrelocated: a call through it reads
+// what the program stored, as the original does, tested first or not. A slot
+// that holds bytes, one that cannot be written, an adjusted value and a
+// narrow one still refuse.
+TEST(LLVMCodePointerInvariantBoundary, ACallThroughAHookNeedsNoGuard) {
+  enum class Case { Hook, Nonzero, ReadOnly, Adjusted, Narrow };
+  for (Arch A : {Arch::X64, Arch::AArch64})
+    for (BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::MachO})
+      for (Case C : {Case::Hook, Case::Nonzero, Case::ReadOnly, Case::Adjusted,
+                     Case::Narrow}) {
+        SCOPED_TRACE(std::to_string(static_cast<int>(A)) + "/" +
+                     formatTraceName(Format) + "/" +
+                     std::to_string(static_cast<int>(C)));
+        const unsigned Width = getTargetRegInfo(A).PointerSize;
+        constexpr uint64_t TableVA = 0x4000, TargetVA = 0x2000;
+        BinaryImage Image;
+        Image.Arch = A;
+        Image.Format = Format;
+        Image.Bits = Bitness::Bits64;
+        Segment Text;
+        Text.VA = 0x100;
+        Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+        Text.Data.resize(0x2000);
+        Text.Size = Text.FileSz = Text.Data.size();
+        Image.Segments.push_back(Text);
+        Segment Data;
+        Data.VA = TableVA;
+        Data.Name = C == Case::ReadOnly ? ".rodata" : ".data";
+        Data.Flags = SegmentFlags::Readable;
+        if (C != Case::ReadOnly)
+          Data.Flags = Data.Flags | SegmentFlags::Writable;
+        Data.Data.resize(2 * Width, 0);
+        Data.Size = Data.FileSz = Data.Data.size();
+        // A relocated neighbour makes the storage a pointer table.
+        std::memcpy(Data.Data.data() + Width, &TargetVA, Width);
+        Image.CodePtrRelocSlots.insert(TableVA + Width);
+        if (C == Case::Nonzero)
+          Data.Data[0] = 1;
+        Image.Segments.push_back(Data);
+        Image.RelocDataAddrs.insert(TableVA);
+        Image.CodeRefTargets.insert(TargetVA);
+        Section S;
+        S.VA = TableVA;
+        S.Name = Data.Name;
+        S.Size = S.FileSz = Data.Size;
+        S.Flags = Data.Flags;
+        Image.Sections.push_back(S);
+        auto v = [&](int Id, unsigned Size = 0) {
+          MedVar V;
+          V.Kind = MedVar::Temp;
+          V.Id = Id;
+          V.SSAVer = 1;
+          V.TheArch = A;
+          V.Size = Size ? Size : Width;
+          return V;
+        };
+        MedFunc F;
+        F.Name = "calls_a_hook";
+        F.Entry = 0x100;
+        F.ReturnType = NdType::makeVoid();
+        F.Blocks.resize(1);
+        F.Blocks[0].Id = 0;
+        F.Blocks[0].StartAddr = 0x100;
+        F.Blocks[0].EndAddr = 0x140;
+        auto op = [&](NdOp Code, MedVar Out,
+                      std::initializer_list<MedVar> Inputs) {
+          MedOp O;
+          O.Opcode = Code;
+          O.Output = Out;
+          O.Addr = 0x100 + F.Blocks[0].Ops.size();
+          for (const auto &V : Inputs)
+            O.addInput(V);
+          F.Blocks[0].Ops.push_back(O);
+        };
+        MedVar Loaded = v(1, C == Case::Narrow ? Width / 2 : Width);
+        op(NdOp::LOAD, Loaded,
+           {MedVar::makeConst(TableVA, Width,
+                              ConstantAddressProvenance::DataAddress)});
+        MedVar Called = Loaded;
+        if (C == Case::Adjusted) {
+          op(NdOp::INT_ADD, v(2),
+             {Loaded,
+              MedVar::makeConst(1, Width, ConstantAddressProvenance::Scalar)});
+          Called = v(2);
+        }
+        op(NdOp::INDIR_CALL, {}, {Called});
+        op(NdOp::RETURN, {}, {});
+        llvm::LLVMContext Context;
+        testing::internal::CaptureStderr();
+        auto M = MedLLVMEmitter().emit(
+            {F, makeReturnFunction("hook_neighbour", TargetVA)}, Context,
+            "hook-call", A, {}, &Image, Format);
+        const auto Diagnostic = testing::internal::GetCapturedStderr();
+        EXPECT_EQ(M != nullptr, C == Case::Hook) << Diagnostic;
+        if (M) {
+          expectValidModule(*M);
+          auto Calls = callsIn(*M->getFunction(F.Name));
+          ASSERT_EQ(Calls.size(), 1u);
+          EXPECT_EQ(Calls.front()->getCalledFunction(), nullptr);
+          // The call reads the slot's own storage.
+          llvm::GlobalVariable *Storage = M->getNamedGlobal(
+              (kNdCodePtrPrefix + llvm::utohexstr(TableVA) + ".bytes").str());
+          ASSERT_NE(Storage, nullptr);
+          std::set<const llvm::Value *> Seen;
+          EXPECT_TRUE(valueReferencesSpecificGlobal(
+              Calls.front()->getCalledOperand(), Storage, Seen));
         }
       }
 }
