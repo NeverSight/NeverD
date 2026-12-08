@@ -448,6 +448,124 @@ TEST(FastDecompile, AWin64StubOfADeclaredRoutinePassesItsStackWordsOn) {
       << Out;
 }
 
+namespace {
+/// Gives \p Image the unwind record of the function [Begin, End) whose
+/// call at [Call, After) lands at \p Pad, with \p Rules for its frame.
+void landsAt(BinaryImage &Image, va_t Begin, va_t End, va_t Call, va_t After,
+             va_t Pad, std::vector<CFIInstruction> Rules = {}) {
+  ExceptionFunction Unwind;
+  Unwind.CodeRange = {Begin, End};
+  ItaniumEHInfo Table;
+  Table.IsCallSiteAddressForm = true;
+  ItaniumCallSite Site;
+  Site.GuardedRange = {Call, After};
+  Site.LandingPadVA = Pad;
+  Table.CallSites.push_back(Site);
+  Unwind.Itanium = Table;
+  DwarfFDE Frame;
+  Frame.InitialLocation = Begin;
+  Frame.AddressRange = End - Begin;
+  Frame.Instructions = std::move(Rules);
+  Unwind.Dwarf = Frame;
+  Image.ExceptionMetadata.Functions.push_back(Unwind);
+  Image.ExceptionMetadata.rebuildIndex();
+}
+} // namespace
+
+// A landing pad of a table of call sites starts with the exception object
+// and its selector in the integer result registers, and each register a
+// call keeps as it was at the call that threw: a constant every such call
+// held there, and otherwise what the unwinder put back.
+TEST(FastDecompile, ALandingPadNamesTheExceptionAndTheRegistersKept) {
+  constexpr uint8_t Code[] = {
+      0x53,                         // 0x401000 f1: push rbx
+      0xbb, 7,    0,    0,    0,    //   mov ebx, 7
+      0xe8, 0x35, 0,    0,    0,    //   call g
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0x48, 0x89, 0xdf,             // 0x40100d pad: mov rdi, rbx
+      0x48, 0x89, 0xc6,             //   mov rsi, rax
+      0xe8, 0x38, 0,    0,    0,    //   call h
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc,                         // to 0x401020
+      0x53,                         // 0x401020 f2: push rbx
+      0x48, 0x89, 0xfb,             //   mov rbx, rdi
+      0xe8, 0x17, 0,    0,    0,    //   call g
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0x48, 0x89, 0xdf,             // 0x40102b pad: mov rdi, rbx
+      0x48, 0x89, 0xc6,             //   mov rsi, rax
+      0xe8, 0x1a, 0,    0,    0,    //   call h
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc,             // to 0x401040
+      0xc3,                         // 0x401040 g: ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401050
+      0x48, 0x8d, 0x04, 0x37,       // 0x401050 h: lea rax, [rdi+rsi]
+      0x48, 0x01, 0xd0,             //   add rax, rdx
+      0xc3,                         //   ret
+  };
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, 0x401000, 0x401020, 0x401006, 0x40100b, 0x40100d);
+  landsAt(Image, 0x401020, 0x401040, 0x401024, 0x401029, 0x40102b);
+  const std::string Out = fasttest::decompile(
+      Image,
+      {{0x401000, "f1"}, {0x401020, "f2"}, {0x401040, "g"}, {0x401050, "h"}});
+  EXPECT_NE(
+      fasttest::functionText(Out, "f1").find("h(7, eh_exception, eh_selector)"),
+      std::string::npos)
+      << Out;
+  EXPECT_NE(fasttest::functionText(Out, "f2").find(
+                "h(__restored_by_unwind(rbx), eh_exception, eh_selector)"),
+            std::string::npos)
+      << Out;
+}
+
+// The unwinder enters a landing pad with the stack pointer where the call
+// that threw returns to, less the arguments pushed for it, which the frame's
+// description says it takes off: the pad reads the frame as the function
+// laid it out.
+TEST(FastDecompile, ALandingPadStartsWithThePushedArgumentsTakenOff) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x18,       // 0x401000 f: sub rsp, 24
+      0x48, 0xc7, 0x44, 0x24, 0x08, //   mov qword [rsp+8], 5
+      0x05, 0,    0,    0,          //
+      0x6a, 0x09,                   //   push 9
+      0xe8, 0x2c, 0,    0,    0,    // 0x40100f: call g
+      0x48, 0x83, 0xc4, 0x20,       //   add rsp, 32
+      0xc3,                         //   ret
+      0x48, 0x8b, 0x7c, 0x24, 0x08, // 0x401019 pad: mov rdi, [rsp+8]
+      0xe8, 0x2d, 0,    0,    0,    //   call h
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc,                   // to 0x401040
+      0xc3,                         // 0x401040 g: ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401050
+      0x48, 0x89, 0xf8,             // 0x401050 h: mov rax, rdi
+      0xc3,                         //   ret
+  };
+  BinaryImage Image = sysvCaller(Code, "puts");
+  CFIInstruction Pushed;
+  Pushed.Kind = CFIOpKind::GnuArgsSize;
+  Pushed.CodeOffset = 0xf;
+  Pushed.Offset = 8;
+  landsAt(Image, 0x401000, 0x401040, 0x40100f, 0x401014, 0x401019, {Pushed});
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
+  const std::string Text = fasttest::functionText(Out, "f");
+  EXPECT_NE(Text.find("local_10 = 5;"), std::string::npos) << Out;
+  EXPECT_NE(Text.find("h(local_10)"), std::string::npos) << Out;
+}
+
 // A function of the image names the words it reads above its home area,
 // each as wide as it reads it, and takes every register position before
 // them; its callers list them.

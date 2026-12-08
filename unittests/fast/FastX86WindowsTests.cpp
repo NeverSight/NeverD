@@ -566,4 +566,47 @@ TEST(FastX86Windows, ReadsACallWhoseCallerReleasesItsWordsAsLeavingThem) {
       << Text;
 }
 
+// Rust's records on MSVC tables name as its pads the funclets the runtime
+// calls with the frame they clean up in RDX: none is a landing pad of an
+// Itanium table, entered with an exception object and its selector.
+TEST(FastX86Windows, ARustFuncletOnMSVCTablesIsNoLandingPad) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x28,             // 0x401000 f: sub rsp, 40
+      0xe8, 0x17, 0,    0,    0,          //   call g
+      0x48, 0x83, 0xc4, 0x28,             //   add rsp, 40
+      0xc3,                               //   ret
+      0x48, 0x8b, 0x82, 0xf0, 0x01, 0, 0, // 0x40100e: mov rax, [rdx+0x1f0]
+      0xc3,                               //   ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       // to 0x401020
+      0xc3,                               // 0x401020 g: ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  ExceptionFunction Unwind;
+  Unwind.CodeRange = {0x401000, 0x401020};
+  RustFunctionEH Rust;
+  Rust.UsesMSVCTables = true;
+  RustLandingPad Funclet;
+  Funclet.GuardedRange = Unwind.CodeRange;
+  Funclet.PadVA = 0x40100e;
+  Funclet.Kind = RustLandingPadKind::DropGlue;
+  Rust.LandingPads.push_back(Funclet);
+  Unwind.Rust = Rust;
+  Image.ExceptionMetadata.Functions.push_back(Unwind);
+  Image.ExceptionMetadata.rebuildIndex();
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "f"}, {0x401020, "g"}});
+  const std::string Text = functionText(Out, "f");
+  EXPECT_NE(Text.find("rdx + 0x1f0"), std::string::npos) << Out;
+  EXPECT_EQ(Text.find("eh_selector"), std::string::npos) << Out;
+}
+
 } // namespace

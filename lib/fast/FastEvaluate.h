@@ -496,6 +496,25 @@ private:
   void settle(uint32_t Cell);
   void setCell(uint32_t Cell, Value V, unsigned Part);
   Value entryValue(uint32_t Cell);
+  /// The constant or address of the frame \p Cell holds where the block
+  /// is, leaving its state as it was; NoValue where it holds another value.
+  Value heldFact(uint32_t Cell);
+  /// Whether a landing pad of the function covers the call at \p At.
+  bool coveredByLandingPad(va_t At) const;
+  /// Keeps, at the call at \p At, which a landing pad covers, the facts
+  /// heldFact() gives of each cell a call keeps and of the stack pointer, as
+  /// the unwinder enters the pad with them.
+  void keepAtThrowingCall(va_t At);
+  /// The bytes of arguments pushed for the call at \p At that the unwinder
+  /// takes off the stack as it enters a landing pad, or nothing where the
+  /// frame's description does not say.
+  std::optional<uint64_t> pushedArgumentBytes(va_t At) const;
+  /// Where the landing pad at \p Pad starts, no path of the function
+  /// reaching it: each cell a call keeps holds there what it held at the
+  /// call that threw, and the stack pointer where that call returns to;
+  /// where every call the pad covers kept one fact of a cell, the block
+  /// starts knowing it.
+  void enterLandingPad(va_t Pad);
   Value loadAt(Value Address, unsigned Size, uint8_t Space);
   /// The words above the address the function's caller is returned to
   /// that the bytes [Offset, Offset + Size) from the stack pointer it
@@ -550,6 +569,18 @@ private:
 
   uint32_t Current = NoBlock;
   std::vector<CellState> Cells;
+  /// The cells a call keeps, and at each call a landing pad covers, read so
+  /// far, what they held there: KeptCells.size() values from FirstKept.
+  std::vector<uint32_t> KeptCells;
+  struct ThrowingCall {
+    va_t At = 0;
+    uint32_t FirstKept = 0;
+  };
+  llvm::SmallVector<ThrowingCall, 8> ThrowingCalls;
+  /// Whether ThrowingCalls is by address, as a landing pad looks its calls
+  /// up in it.
+  bool ThrowingCallsSorted = true;
+  std::vector<Value> KeptValues;
   std::vector<uint32_t> Touched;
   /// The cells of Touched, a bit each: the block's end reads them in order
   /// from these rather than sorting the list.

@@ -101,6 +101,122 @@ bool BlockEvaluator::fail(std::string Reason) {
   return false;
 }
 
+Value BlockEvaluator::heldFact(uint32_t Cell) {
+  const CellState &S = Cells[Cell];
+  // A call wrote it since: what that call left, which no edge carries.
+  if (lostTick(Cell) > S.Stamp)
+    return NoValue;
+  Value V = NoValue;
+  if (!S.Touched || S.V == NoValue) {
+    if (const Value *Known = EntryFacts.find(Cell))
+      V = *Known;
+  } else if (S.Low == NoValue && S.Part == 0 &&
+             Values.node(S.V).Size == Registers.cellBytes(Cell)) {
+    V = S.V;
+  }
+  return V != NoValue && (Values.isConstant(V) || Values.isStack(V)) ? V
+                                                                     : NoValue;
+}
+
+bool BlockEvaluator::coveredByLandingPad(va_t At) const {
+  const auto &Code = Function->GuardedCode;
+  const auto After =
+      llvm::upper_bound(Code, At, [](va_t A, const std::pair<va_t, va_t> &R) {
+        return A < R.first;
+      });
+  return After != Code.begin() && At < std::prev(After)->second;
+}
+
+void BlockEvaluator::keepAtThrowingCall(va_t At) {
+  if (KeptCells.empty()) {
+    for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell)
+      if (Registers.CallPreserved[Cell] && Cell != Registers.StackPointer)
+        KeptCells.push_back(Cell);
+    // The stack pointer last, which the unwinder sets apart from them.
+    if (Registers.StackPointer < Registers.CellCount)
+      KeptCells.push_back(Registers.StackPointer);
+  }
+  if (!ThrowingCalls.empty() && At < ThrowingCalls.back().At)
+    ThrowingCallsSorted = false;
+  ThrowingCalls.push_back({At, static_cast<uint32_t>(KeptValues.size())});
+  for (uint32_t Cell : KeptCells) {
+    Value V = heldFact(Cell);
+    if (Cell == Registers.StackPointer && V != NoValue) {
+      // It enters the pad where the call returns to, with the arguments
+      // pushed for the call taken off as the frame's description says.
+      const std::optional<uint64_t> Pushed = pushedArgumentBytes(At);
+      V = !Pushed || !Values.isStack(V)
+              ? NoValue
+              : Values.stack(Values.stackOffset(V) +
+                                 static_cast<int64_t>(*Pushed),
+                             Values.node(V).Size, Values.stackAfter(V));
+    }
+    KeptValues.push_back(V);
+  }
+}
+
+std::optional<uint64_t> BlockEvaluator::pushedArgumentBytes(va_t At) const {
+  if (!Function->PushedArgumentBytesKnown)
+    return std::nullopt;
+  const auto &Sizes = Function->PushedArgumentBytes;
+  const auto After = llvm::upper_bound(
+      Sizes, At, [](va_t A, const std::pair<va_t, uint64_t> &Size) {
+        return A < Size.first;
+      });
+  return After == Sizes.begin() ? 0 : std::prev(After)->second;
+}
+
+void BlockEvaluator::enterLandingPad(va_t Pad) {
+  // What each call the pad covers kept; nothing where one of them is not
+  // read yet.
+  if (!ThrowingCallsSorted) {
+    llvm::stable_sort(ThrowingCalls,
+                      [](const ThrowingCall &L, const ThrowingCall &R) {
+                        return L.At < R.At;
+                      });
+    ThrowingCallsSorted = true;
+  }
+  const auto ByAt = [](const ThrowingCall &L, const ThrowingCall &R) {
+    return L.At < R.At;
+  };
+  llvm::SmallVector<uint32_t, 8> Covered;
+  const auto &Instructions = Function->Instructions;
+  const auto Ranges = std::equal_range(
+      Function->LandingRanges.begin(), Function->LandingRanges.end(),
+      ExploredFunction::LandingRange{0, 0, Pad},
+      [](const ExploredFunction::LandingRange &L,
+         const ExploredFunction::LandingRange &R) { return L.Pad < R.Pad; });
+  for (const ExploredFunction::LandingRange &Range :
+       llvm::make_range(Ranges.first, Ranges.second))
+    for (auto It = llvm::lower_bound(Instructions, Range.Begin,
+                                     [](const ExploredInstruction &I, va_t A) {
+                                       return I.Address < A;
+                                     });
+         It != Instructions.end() && It->Address < Range.End; ++It) {
+      if (!It->Calls)
+        continue;
+      const auto Kept =
+          std::equal_range(ThrowingCalls.begin(), ThrowingCalls.end(),
+                           ThrowingCall{It->Address, 0}, ByAt);
+      if (Kept.first == Kept.second)
+        return;
+      for (const ThrowingCall &Call : llvm::make_range(Kept.first, Kept.second))
+        Covered.push_back(Call.FirstKept);
+    }
+  if (Covered.empty())
+    return;
+  // As every edge into a block gives it, only a constant or an address of
+  // the frame: another value another block computed the block cannot read
+  // again where it starts.
+  for (size_t K = 0; K < KeptCells.size(); ++K) {
+    const Value V = KeptValues[Covered.front() + K];
+    if (V != NoValue && llvm::all_of(Covered, [&](uint32_t First) {
+          return KeptValues[First + K] == V;
+        }))
+      EntryFacts[KeptCells[K]] = V;
+  }
+}
+
 Value BlockEvaluator::entryValue(uint32_t Cell) {
   if (const Value *Known = EntryFacts.find(Cell))
     return *Known;
@@ -1391,6 +1507,9 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                                        : Leaves ? StatementKind::TailCall
                                                 : StatementKind::ComputedJump,
                                        Insn.Address);
+      if (Calls && !Function->LandingRanges.empty() &&
+          coveredByLandingPad(Insn.Address))
+        keepAtThrowingCall(Insn.Address);
       if (Leaves) {
         Body->Statements[Id].Target = *Named;
         snapshotArguments(Body->Statements[Id]);
@@ -1718,6 +1837,8 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     if (B.PredCount == 1 && Body->Blocks[Graph->Preds[B.FirstPred]].Evaluated)
       SinglePred = Graph->Preds[B.FirstPred];
   }
+  if (B.LandingPad && B.PredCount == 0)
+    enterLandingPad(Function->Instructions[B.First].Address);
   if (B.ExceptionEntry && Registers.FrameAboveRegistration &&
       Registers.FramePointer != UINT32_MAX &&
       std::binary_search(Function->FrameEntries.begin(),
@@ -1961,6 +2082,9 @@ bool BlockEvaluator::evaluateOnce() {
   NextOrder = 0;
   AssumedWhy.clear();
   GivenConstants.clear();
+  ThrowingCalls.clear();
+  ThrowingCallsSorted = true;
+  KeptValues.clear();
   LostAddresses = 0;
   // Where each slot that is taken to hold a constant holds it: in the
   // blocks no path reaches from where paths start without passing a block

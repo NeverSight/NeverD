@@ -238,6 +238,10 @@ struct RegisterModel {
   uint32_t IntegerResult = UINT32_MAX;
   uint32_t IntegerResultHigh = UINT32_MAX;
   uint32_t FloatResult = UINT32_MAX;
+  /// The cells the unwinder enters an Itanium landing pad with the exception
+  /// object and its selector in (landingPadRegisters), or UINT32_MAX.
+  uint32_t ExceptionObject = UINT32_MAX;
+  uint32_t ExceptionSelector = UINT32_MAX;
   /// Whether the machine keeps the low byte of a value first in memory.
   /// Where the convention returns a value of two registers, the integer
   /// result cell then holds its low half and IntegerResultHigh its high

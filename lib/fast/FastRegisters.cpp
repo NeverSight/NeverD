@@ -117,6 +117,9 @@ void RegisterModel::bindConvention() {
   IntegerResultHigh =
       Target->IntReturnReg2 ? CellOf(Target->IntReturnReg2) : UINT32_MAX;
   FloatResult = Target->FPReturnReg ? CellOf(Target->FPReturnReg) : UINT32_MAX;
+  const std::pair<uint64_t, uint64_t> Pad = landingPadRegisters(*Target);
+  ExceptionObject = CellOf(Pad.first);
+  ExceptionSelector = Pad.second ? CellOf(Pad.second) : UINT32_MAX;
 
   // A cell is preserved when the convention preserves every byte of it.
   for (const TargetRegisterRange &Kept :

@@ -16393,6 +16393,20 @@ wider than its addresses, and on a 64-bit machine that keeps the high byte
 first a narrower argument lies at the high end of its word: those images
 list none.
 
+An Itanium landing pad that no path of its function reaches starts as the
+unwinder enters it (`BlockEvaluator::enterLandingPad`). The registers
+`landingPadRegisters` names print as `eh_exception` and `eh_selector`, the
+names the main pipeline gives them. A register a call keeps holds what it held
+at the call that threw: where every call the pad covers held the same constant
+or frame address, the pad starts knowing it, and otherwise the register prints
+as `__restored_by_unwind(rbx)`. The stack pointer is where the throwing call
+returns to, less the arguments pushed for it, which `DW_CFA_GNU_args_size` in
+the function's frame description says the unwinder takes off. Before, a pad
+read its frame through unknown registers, so C++ functions printed frame
+slots as raw stack-pointer offsets and lost the parameters stored to them.
+Rust's records on MSVC tables name as pads the funclets the runtime calls with
+the frame they clean up in RDX; those are no landing pads.
+
 A return may take the function's arguments off the stack with it, which
 only the instruction's bytes say (`ReturnPops`). The first pass keeps for
 each function what its returns take off, and what the functions it leaves

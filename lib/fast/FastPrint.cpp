@@ -227,6 +227,35 @@ void FunctionPrinter::temp(uint32_t Number) {
   decimal(Number);
 }
 
+void FunctionPrinter::entryName(const ValueNode &N) {
+  // A landing pad no path of the function reaches starts with the exception
+  // object and its selector, named as the main pipeline names them, and
+  // each cell a call keeps as the unwinder puts it back: what it held at
+  // the call that threw, which the evaluation knows where every such call
+  // held one constant or address of the frame.
+  if (N.B < Graph->Blocks.size()) {
+    const Block &G = Graph->Blocks[N.B];
+    if (G.LandingPad && G.PredCount == 0) {
+      if (N.A == Registers.ExceptionObject) {
+        Out->append("eh_exception");
+        return;
+      }
+      if (N.A == Registers.ExceptionSelector) {
+        Out->append("eh_selector");
+        return;
+      }
+      if (N.A < Registers.CallPreserved.size() &&
+          Registers.CallPreserved[N.A]) {
+        Out->append("__restored_by_unwind(");
+        cellName(N.A);
+        Out->push_back(')');
+        return;
+      }
+    }
+  }
+  cellName(N.A);
+}
+
 void FunctionPrinter::label(uint32_t Block) {
   Out->append("L_");
   hex(Function->Instructions[Graph->Blocks[Block].First].Address);
@@ -736,7 +765,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     return typed(N.Size, PrecUnary);
   }
   case ValueKind::Entry:
-    cellName(N.A);
+    entryName(N);
     return typed(Registers.cellBytes(N.A), PrecPrimary);
   case ValueKind::Load: {
     const bool Wrapped = PrecUnary < Parent;
@@ -1699,7 +1728,7 @@ FunctionPrinter::Shown FunctionPrinter::floatValue(Value V, unsigned Parent,
     case ValueKind::Operation:
       return floatBody(V, Parent);
     case ValueKind::Entry:
-      cellName(N.A);
+      entryName(N);
       return T;
     case ValueKind::Load: {
       // A number the image keeps in memory it never changes.

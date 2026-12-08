@@ -97,6 +97,10 @@ void FunctionGraph::build(
   for (va_t Address : Function.ExceptionEntries)
     if (const uint32_t B = BlockAt(Address); B != NoBlock)
       Blocks[B].ExceptionEntry = true;
+  for (const ExploredFunction::LandingRange &Range : Function.LandingRanges)
+    if (const uint32_t B = BlockAt(Range.Pad);
+        B != NoBlock && Blocks[B].ExceptionEntry)
+      Blocks[B].LandingPad = true;
   for (Block &B : Blocks) {
     const uint32_t LastIndex = B.First + B.Count - 1;
     const ExploredInstruction &Last = Instructions[LastIndex];

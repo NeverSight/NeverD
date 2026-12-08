@@ -30,6 +30,7 @@
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
+#include <tuple>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -350,6 +351,49 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
         std::unique(Function.ExceptionEntries.begin(),
                     Function.ExceptionEntries.end()),
         Function.ExceptionEntries.end());
+    // The landing pads of an Itanium table of call sites, with the code each
+    // serves. Rust's on such a table are its pads; those on MSVC tables are
+    // funclets the runtime calls with the frame they clean up, which no
+    // landing pad's registers describe.
+    const auto Land = [&](const ExceptionAddressRange &Range, va_t Pad) {
+      if (Pad != 0 && Unwind->ownsCode(Pad) && Range.Begin < Range.End)
+        Function.LandingRanges.push_back({Range.Begin, Range.End, Pad});
+    };
+    if (Unwind->Itanium && Unwind->Itanium->IsCallSiteAddressForm)
+      for (const ItaniumCallSite &Site : Unwind->Itanium->CallSites)
+        Land(Site.GuardedRange, Site.LandingPadVA);
+    const auto Key = [](const ExploredFunction::LandingRange &R) {
+      return std::make_tuple(R.Pad, R.Begin, R.End);
+    };
+    llvm::sort(Function.LandingRanges,
+               [&](const auto &L, const auto &R) { return Key(L) < Key(R); });
+    Function.LandingRanges.erase(std::unique(Function.LandingRanges.begin(),
+                                             Function.LandingRanges.end(),
+                                             [&](const auto &L, const auto &R) {
+                                               return Key(L) == Key(R);
+                                             }),
+                                 Function.LandingRanges.end());
+    for (const ExploredFunction::LandingRange &Range : Function.LandingRanges)
+      Function.GuardedCode.push_back({Range.Begin, Range.End});
+    llvm::sort(Function.GuardedCode);
+    std::vector<std::pair<va_t, va_t>> Joined;
+    for (const std::pair<va_t, va_t> &Range : Function.GuardedCode)
+      if (!Joined.empty() && Range.first <= Joined.back().second)
+        Joined.back().second = std::max(Joined.back().second, Range.second);
+      else
+        Joined.push_back(Range);
+    Function.GuardedCode = std::move(Joined);
+    // What the unwinder takes off the stack entering a pad from each call.
+    if (!Function.LandingRanges.empty() && Unwind->Dwarf) {
+      const DwarfFDE &Frame = *Unwind->Dwarf;
+      Function.PushedArgumentBytesKnown =
+          Frame.ParseStatus == ExceptionParseStatus::Complete;
+      for (const CFIInstruction &Rule : Frame.Instructions)
+        if (Rule.Kind == CFIOpKind::GnuArgsSize)
+          Function.PushedArgumentBytes.push_back(
+              {Frame.InitialLocation + Rule.CodeOffset,
+               static_cast<uint64_t>(Rule.Offset)});
+    }
     for (va_t Address : llvm::reverse(Function.ExceptionEntries))
       Pending.push_back({Address, std::nullopt});
   }

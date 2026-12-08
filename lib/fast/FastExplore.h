@@ -125,6 +125,26 @@ struct ExploredFunction {
   /// Those of them the runtime enters with the frame the function set up,
   /// as 32-bit SEH enters an __except body. Ascending.
   std::vector<va_t> FrameEntries;
+  /// Those of them that are landing pads of an Itanium table of call sites,
+  /// each with code a call in which lands there: the runtime enters one with
+  /// the exception object and its selector in the registers
+  /// landingPadRegisters() names, and each register a call keeps as it held
+  /// it at the call that threw. By pad, then by Begin.
+  struct LandingRange {
+    va_t Begin = 0;
+    va_t End = 0;
+    va_t Pad = 0;
+  };
+  std::vector<LandingRange> LandingRanges;
+  /// The code a landing pad covers: the ranges of LandingRanges, joined
+  /// where they meet or overlap, by Begin.
+  std::vector<std::pair<va_t, va_t>> GuardedCode;
+  /// Where the unwinder, entering a landing pad from a call at or past each
+  /// address, takes this many bytes of arguments pushed for the call off the
+  /// stack, as DWARF's GNU_args_size says; by address. Known unless the
+  /// frame's description could not be read whole.
+  std::vector<std::pair<va_t, uint64_t>> PushedArgumentBytes;
+  bool PushedArgumentBytesKnown = true;
   /// An operation reads or writes a register the route does not follow.
   bool UsesUnfollowed = false;
   /// An operation reads or makes a floating value, or may, as a bitwise
@@ -146,6 +166,10 @@ struct ExploredFunction {
     Ops.clear();
     ExceptionEntries.clear();
     FrameEntries.clear();
+    LandingRanges.clear();
+    GuardedCode.clear();
+    PushedArgumentBytes.clear();
+    PushedArgumentBytesKnown = true;
     UsesUnfollowed = false;
     Floating = false;
     Intrinsics = false;

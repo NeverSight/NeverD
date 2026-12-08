@@ -50,6 +50,9 @@ struct Block {
   uint32_t Dominator = NoBlock;
   /// Unwinding enters the function here.
   bool ExceptionEntry = false;
+  /// As a landing pad of a table of call sites
+  /// (ExploredFunction::LandingRanges).
+  bool LandingPad = false;
 };
 
 struct FunctionGraph {

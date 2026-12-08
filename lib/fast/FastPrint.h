@@ -313,6 +313,9 @@ private:
   void callee(const Statement &S);
   void arguments(const Statement &S);
   void label(uint32_t Block);
+  /// The name of an entry value \p N: its cell's, or what a landing pad
+  /// starts with in it.
+  void entryName(const ValueNode &N);
   void indent();
   void hex(uint64_t Bits);
   void decimal(uint64_t Bits);
