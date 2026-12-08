@@ -22,8 +22,11 @@ extern "C" {
 
 /// The text of the support library's file \p Name, one a `neverd.support`
 /// note names: `neverd_eh.h`, the interface; `neverd_eh_itanium.cpp`, the
-/// personality, built against the program's C++ runtime; and the trampolines
-/// `neverd_eh_x86_64.S` and `neverd_eh_aarch64.S`. Release the owned text with
+/// personality, built against the program's C++ runtime; the trampolines
+/// `neverd_eh_x86_64.S` and `neverd_eh_aarch64.S`; for Microsoft C++ tables
+/// on x64 Windows, `neverd_eh_msvc.h`, `neverd_eh_msvc.c` and
+/// `neverd_eh_msvc_x86_64.S`; and for Go's defer, panic and recover,
+/// `neverd_go.h` and `neverd_go.c`. Release the owned text with
 /// neverd_free_string(). NULL for another name.
 NEVERD_API const char *neverd_c_support_file(const char *Name);
 

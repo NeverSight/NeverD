@@ -520,7 +520,10 @@ int main(int argc, char **argv) {
 )c";
 
 /// Whether this host builds, translates and runs the programs, with the Go
-/// toolchain \p Go found: one of the hosts above, go and clang.
+/// toolchain \p Go found: one of the hosts above, clang, and the go command
+/// the environment names for this test (NEVERD_TEST_GO_EH), as a lane pins
+/// the release it qualifies, else the one it names for the source tests
+/// (NEVERD_TEST_GO), else one on PATH.
 bool runsHere(std::string &Go, std::string &Why) {
 #if !(((defined(__linux__) || defined(__APPLE__)) &&                           \
        (defined(__x86_64__) || defined(__aarch64__))) ||                       \
@@ -534,6 +537,15 @@ bool runsHere(std::string &Go, std::string &Why) {
     Why = "no host clang";
     return false;
   }
+  for (const char *Variable : {"NEVERD_TEST_GO_EH", "NEVERD_TEST_GO"})
+    if (const char *FromEnv = std::getenv(Variable)) {
+      Go = FromEnv;
+      if (!llvm::sys::fs::can_execute(Go)) {
+        Why = std::string(Variable) + " names no program";
+        return false;
+      }
+      return true;
+    }
   auto Found = llvm::sys::findProgramByName("go");
   if (!Found) {
     Why = "no host Go toolchain";
@@ -584,6 +596,12 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
   if (!GoFlags.empty())
     Build.insert(Build.end(), {"-gcflags", GoFlags.str()});
   Build.insert(Build.end(), {"-o", Original, "."});
+  // The release the lane qualifies, with each result.
+  std::string Release;
+  ASSERT_EQ(run(Go, {"version"}, Dir, Release, Environment), 0) << Release;
+  Release = llvm::StringRef(Release).trim().str();
+  SCOPED_TRACE(Release);
+  testing::Test::RecordProperty("GoToolchain", Release);
   ASSERT_EQ(run(Go, Build, Dir, Output, Environment), 0) << Output;
   ASSERT_EQ(run(Original, {}, Dir, Want), 0) << Want;
 

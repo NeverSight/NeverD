@@ -242,6 +242,20 @@ jobs:
         with:
           python-version: ${{ matrix.python_version }}
 
+      # NeverDGoSourceEHTests builds its fixture with the Go EH corpus's
+      # release, whose defer layouts and recover ABI each lane qualifies
+      # (NEVERD_TEST_GO_EH); the later setup puts the source differential
+      # tests' release on PATH.
+      - name: Set up Go for exception source tests
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26.5'
+          cache: false
+
+      - name: Pin Go for exception source tests
+        shell: bash
+        run: echo "NEVERD_TEST_GO_EH=$(go env GOROOT)/bin/go$(go env GOEXE)" >> "$GITHUB_ENV"
+
       - name: Set up Go for source differential tests
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
@@ -257,6 +271,7 @@ jobs:
           mkdir -p build-ci/source-dialects
           rustup run "$RUST_TOOLCHAIN" rustc --version > build-ci/source-dialects/toolchains.txt
           go version >> build-ci/source-dialects/toolchains.txt
+          env -u GOROOT "$NEVERD_TEST_GO_EH" version >> build-ci/source-dialects/toolchains.txt
           cat build-ci/source-dialects/toolchains.txt
         env:
           RUST_TOOLCHAIN: '1.93.1'

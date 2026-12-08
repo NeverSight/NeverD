@@ -23546,8 +23546,8 @@ requires an x86-64 read of RAX or R11, and of R10 on Windows, at the entry of a
 function with a fixed, typed platform signature to be any value, and a
 variadic, untyped or System V R10 read, or one of an unbound argument
 register, to stay unrecovered. They run on
-x86-64 Linux with libstdc++, the Rust tests only with a rustc
-(`NEVERD_TEST_RUSTC`, else one on `PATH`), and are skipped elsewhere.
+x86-64 Linux with libstdc++ and on arm64 macOS, the Rust tests only with a
+rustc (`NEVERD_TEST_RUSTC`, else one on `PATH`), and are skipped elsewhere.
 CI runs them with the pinned official toolchain, whose std carries line-table
 debug information only, where the distribution's rustc inlined what the
 official one calls; the test
@@ -23572,7 +23572,11 @@ tests that run C translated from Go build `neverd_go.c` into it
 (`compileAndRunGo` in `SourceCallExecution.h`, as `GoStackResults.*` does):
 a call through a func value hands its callee the closure context.
 `NeverDGoSourceEHTests` (`eh/GoSourceEHTests.cpp`) builds a Go program with
-the host's Go toolchain and translates the functions of it that defer, panic
+the go command `NEVERD_TEST_GO_EH` names, else `NEVERD_TEST_GO`, else one on
+`PATH`, and records its release as the test's `GoToolchain` property; CI
+pins the Go EH corpus's release, Go 1.26.5, whose defer layouts and recover
+ABI each lane qualifies, apart from the release the source differential
+tests use. It translates the functions of it that defer, panic
 and recover to HighC and to LLVM C with the CLI, one function a unit, then
 each function the link names undefined, and fails where that is a function of
 the Go runtime the support library does not stand for, or where a unit marks
@@ -23597,7 +23601,9 @@ constructor, or placed at the image's address for an ELF executable, so the
 image's addresses in it, as a panic's string, address it. It runs on x86-64 and arm64 Linux and macOS and
 on x86-64 Windows, reading the storage from each format's segments or
 sections and naming symbols as each format spells them, and skips without go
-or clang, and elsewhere.
+or clang, and elsewhere. Here, Go 1.26.5 and 1.27.2 builds pass on x86-64
+Linux, and their Windows builds under Wine; linux/arm64 builds translate,
+compile and link in both views but have no runner.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value

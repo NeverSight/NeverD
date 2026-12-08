@@ -990,7 +990,9 @@ Open, in order:
   (`goSourceFlow` decides, `emitSourceGo` and `HighCGoSupport.cpp` lower; a
   HighC unit of one Go function reads the original image storage LLVM C's
   does). `NeverDGoSourceEHTests` runs the fixture against the original on
-  x86-64 Linux here, optimized and `-N -l`; its Windows builds, translated,
+  x86-64 Linux here, optimized and `-N -l`, built by Go 1.26.5, the Go EH
+  corpus's release, which CI pins for it (`NEVERD_TEST_GO_EH`), and by
+  1.27.2; its Windows builds, translated,
   built with clang's MinGW target and run under Wine, print the same in both
   views, and its linux/arm64 builds translate and compile in both views. Open,
   in order: the macOS and Windows CI lanes have not yet run the test (it now
