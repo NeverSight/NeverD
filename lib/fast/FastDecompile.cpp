@@ -1156,7 +1156,7 @@ unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths,
   // An access of the bytes [Offset, Offset + Size) from the stack pointer
   // the function starts with. The words start above the address the call
   // returns to, past any room the convention keeps there for registers.
-  const int64_t First = int64_t(Word) + Registers.StackArgumentsFrom;
+  const int64_t First = Registers.StackArgumentsAtEntry;
   const auto Access = [&](int64_t Offset, unsigned Size) {
     if (Offset + int64_t(Size) <= First)
       return;

@@ -34,9 +34,7 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   // its four registers, System V from where the call leaves the stack
   // pointer.
   if (Wide) {
-    Model.ListsStackArguments = true;
-    Model.StackArgumentsFrom = static_cast<unsigned>(
-        Model.Target->integerArgumentLayout(Model.Convention).CallStackBase);
+    Model.listStackArgumentsByLayout();
     // A Windows program's imports take what the Windows user-mode headers
     // declare.
     if (Model.CallerHomesArguments && windowsUserImage(Image))
@@ -131,7 +129,7 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   if (!Wide) {
     Model.CallPreserved[Model.StackPointer] = 1;
     Model.ArgumentsOnStack = true;
-    Model.ListsStackArguments = true;
+    Model.listStackArgumentsByLayout();
     // A Windows routine may take its arguments off the stack as it
     // returns, as stdcall, fastcall and thiscall have it: a call of one
     // nothing is known of may have taken off any of them.

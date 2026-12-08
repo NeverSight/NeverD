@@ -3949,7 +3949,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       First = false;
       type(stackArgumentBytes(Known->Arguments, K, Word));
       Text.push_back(' ');
-      slot(int64_t(K + 1) * Word + Registers.StackArgumentsFrom);
+      slot(int64_t(K) * Word + Registers.StackArgumentsAtEntry);
     }
     if (Variadic && Known->Arguments.Stack != 0)
       Text.append(", ...");

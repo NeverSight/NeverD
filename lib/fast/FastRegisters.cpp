@@ -36,6 +36,14 @@ bool RegisterModel::locateInRanges(uint64_t Offset, uint32_t &Cell,
   return false;
 }
 
+void RegisterModel::listStackArgumentsByLayout() {
+  const IntegerArgumentLayout Layout =
+      Target->integerArgumentLayout(Convention);
+  ListsStackArguments = true;
+  StackArgumentsFrom = static_cast<unsigned>(Layout.CallStackBase);
+  StackArgumentsAtEntry = static_cast<unsigned>(Layout.EntryStackBase);
+}
+
 void RegisterModel::bindConvention() {
   CellCount = 0;
   for (const CellRange &Range : Ranges)

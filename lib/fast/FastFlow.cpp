@@ -1059,9 +1059,10 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
         // The words start at the stack pointer, or past the address the
         // function's own caller is returned to where the transfer leaves.
         if (const Value Top = Operands[First - 1]; Values.isStack(Top)) {
-          const int64_t Base = Values.stackOffset(Top) +
-                               Registers.StackArgumentsFrom +
-                               (S.Kind == StatementKind::Call ? 0 : Word);
+          const int64_t Base =
+              Values.stackOffset(Top) + (S.Kind == StatementKind::Call
+                                             ? Registers.StackArgumentsFrom
+                                             : Registers.StackArgumentsAtEntry);
           for (unsigned K = 0; K < S.StackArguments; ++K)
             for (const Stored &Slot : Latest)
               if (Slot.Offset == Base + int64_t(K) * Word &&

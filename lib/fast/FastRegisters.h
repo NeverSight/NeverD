@@ -373,10 +373,16 @@ struct RegisterModel {
   /// A call lists what it passes in words on the stack, and a function
   /// names the words it reads there as parameters: the first lies
   /// StackArgumentsFrom bytes above where a call leaves the stack pointer,
-  /// past any room the convention keeps there for the registers it passes.
+  /// past any room the convention keeps there for the registers it passes,
+  /// and StackArgumentsAtEntry bytes above where the callee starts with it,
+  /// past the address the call returns to where that is on the stack too.
   /// Every convention with ArgumentsOnStack lists them.
   bool ListsStackArguments = false;
   unsigned StackArgumentsFrom = 0;
+  unsigned StackArgumentsAtEntry = 0;
+  /// Lists stack arguments where the target's integer argument layout
+  /// places them for the convention.
+  void listStackArgumentsByLayout();
   /// Whether the instruction at \p Bytes only takes the address of the
   /// instruction after it, as a call of that instruction does, which
   /// position-independent code makes its own address with: the lifter

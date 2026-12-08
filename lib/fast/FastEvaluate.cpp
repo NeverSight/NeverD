@@ -657,9 +657,8 @@ uint32_t BlockEvaluator::incomingWords(int64_t Offset, unsigned Size) const {
   if (!Registers.ListsStackArguments || Size == 0)
     return 0;
   const int64_t Word = Registers.AddressBytes;
-  // The first lies past the return address and any room the convention
-  // keeps for registers; a word past the last a call lists is none.
-  const int64_t First = Word + Registers.StackArgumentsFrom;
+  // A word past the last a call lists is none.
+  const int64_t First = Registers.StackArgumentsAtEntry;
   const int64_t Last = First + int64_t(fast::limits::kMaxStackArguments) * Word;
   const int64_t End = std::min(Offset + int64_t(Size), Last);
   if (End <= First || Offset >= Last)
@@ -820,7 +819,8 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   // convention keeps there for registers. A jump that leaves the function
   // has given its frame back: the words lie above the address the
   // function's own caller is returned to, as they did for it.
-  const unsigned Past = (Leaves ? Word : 0) + Registers.StackArgumentsFrom;
+  const unsigned Past =
+      Leaves ? Registers.StackArgumentsAtEntry : Registers.StackArgumentsFrom;
   const auto First = [&] {
     return Past ? Values.operation(NdOp::INT_ADD, Word,
                                    cell(Registers.StackPointer),
