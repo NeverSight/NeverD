@@ -22866,6 +22866,11 @@ its first; a lift for the machine keeps the goroutine's read.
 that calls `runtime.gorecover` with its argument pointer in RAX, as Go 1.25 and
 earlier do: both views call `neverd_go_recover`, mark nothing analysis-only,
 and run it outside a deferred call, where it recovers nothing.
+`GoInternalABI.AThrowNoPathReachesIsNoMismatch` lifts darwin-arm64's
+`runtime.makeAddrRange`, which throws behind a test its constants decide: LLVM
+C prints no such call, where the MedIR keeps one, and neither view marks the
+function analysis-only (LLVM C requires its IR to call each runtime entry no
+more often than the MedIR); an arm64 host runs both views' C.
 `GoInternalABI.AClosureReadsTheContextItsCallerPasses` lifts a closure that adds
 two words it loads through RDX, and its arm64 twin through R26: its C reads
 the context at the entry from the support library's goroutine state

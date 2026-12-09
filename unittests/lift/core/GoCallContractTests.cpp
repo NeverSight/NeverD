@@ -2052,6 +2052,48 @@ int main(void) {
   }
 }
 
+TEST(GoInternalABI, AThrowNoPathReachesIsNoMismatch) {
+  // runtime.makeAddrRange on darwin-arm64, whose arena base offset is zero,
+  // tests `base - 0 >= base` and throws where it fails:
+  //   main.f: str x30, [sp, #-0x20]!; stur x29, [sp, #-8]; sub x29, sp, #8
+  //     cmp x0, x0; cset x2, ls; cmp x1, x1; cset x3, ls; eor x2, x2, x3
+  //     tbnz w2, #0, fail; ldur x29, [sp, #-8]; ldr x30, [sp], #0x20; ret
+  //   fail: mov x0, xzr; mov x1, #4; bl runtime.throw; nop
+  //   runtime.throw: add x2, x0, x1; brk #0
+  // LLVM C prints no block no path reaches, so its IR calls runtime.throw
+  // nowhere, where the MedIR still does: it marked the function
+  // analysis-only for calling the runtime otherwise than its MedIR.
+  constexpr va_t F = kTextVA + 0x100;
+  constexpr va_t Throw = F + 16 * 4;
+  GoTestImage T(Arch::AArch64);
+  T.writeText(F,
+              words({0xF81E0FFE, 0xF81F83FD, 0xD10023FD, 0xEB00001F, 0x9A9F87E2,
+                     0xEB01003F, 0x9A9F87E3, 0xCA030042, 0x37000082, 0xF85F83FD,
+                     0xF84207FE, 0xD65F03C0, 0xAA1F03E0, 0xD2800081, 0x94000002,
+                     0xD503201F, 0x8B010002, 0xD4200000}));
+  for (const auto &[Entry, Name] :
+       {std::pair{F, "main.f"}, std::pair{Throw, "runtime.throw"}}) {
+    Symbol Function = Symbol::makeFunc(Entry);
+    Function.Name = Name;
+    T.Img.Symbols.push_back(std::move(Function));
+  }
+  GoModuleInfo Module;
+  Module.PclnTabMagic = 0xFFFFFFF1u;
+  Module.RegisterArguments = true;
+  Module.GoCode = {{kTextVA, kTextVA + 0x400}};
+  Module.FrameArguments = {{F, 16, 2}, {Throw, 16, 2}};
+  T.Img.ExceptionMetadata.GoModule = std::move(Module);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Source = sourceUnit(T.Img, LLVM);
+    ASSERT_FALSE(definitionBody(Source, "main_f").empty()) << Source;
+    EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
+    runTranslatedGo(Arch::AArch64, Source + R"C(
+int main(void) { return main_f(5, 6) != 5; }
+)C");
+  }
+}
+
 TEST(GoInternalABI, RecoverOfGo125TakesItsCallersArgumentPointer) {
   // runtime.gorecover of Go 1.25 and earlier takes the argument pointer of
   // the function that calls it, which the runtime compares with the

@@ -163,10 +163,20 @@ bool MedLLVMEmitter::emitSourceGo(
       }
     Others.push_back(Call);
   }
-  // Everything the C cannot say is found before anything changes.
-  if (Runtime.size() != Flow->Calls.size())
-    return Refuse("its IR calls the runtime's entries otherwise than its "
-                  "MedIR");
+  // Everything the C cannot say is found before anything changes. The IR
+  // calls each entry no more often than the MedIR, whose calls the flow
+  // read: the emitter prints no block that no path reaches, as a throw
+  // behind a test its constants decide.
+  std::map<GoSupportCall, size_t> Listed;
+  for (const auto &[Address, Kind] : Flow->Calls)
+    ++Listed[Kind];
+  for (const auto &[Call, Kind] : Runtime) {
+    size_t &Left = Listed[Kind];
+    if (!Left)
+      return Refuse("its IR calls the runtime's entries otherwise than its "
+                    "MedIR");
+    --Left;
+  }
   for (const auto &[Call, Kind] : Runtime) {
     const std::string Symbol = calleeSymbol(*Img, *Call->getCalledFunction());
     if (!goSupportCallPasses(Kind, Call->arg_size()))
