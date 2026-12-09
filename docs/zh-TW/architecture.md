@@ -638,6 +638,10 @@ PE、ELF 與 Mach-O 各自具備格式特定的例外元件，但 NeverD 尚未�
 `invoke`/`landingpad` 子句。corpus-proven 是另一層聲明，不能由 personality 辨識
 或原生 lowering 自行推出。
 
+## C 中的可執行例外流程
+
+兩種 C 視圖都把 C++ 例外、Rust panic 以及 Go 的 defer、panic 和 recover 寫成可執行的 C 控制流程。Itanium（`__gxx_personality_v0`）與 Rust（`rust_eh_personality`）landing pad 所在函式的每個可能展開的呼叫都經由 `neverd_eh_invoke`；Microsoft C++ 的 FH3/FH4 表經由 `neverd_eh_msvc_invoke`；Go 函式以 `neverd_go_*` 常式取代執行階段的 defer、panic 和 recover 進入點。單元在 `/* neverd.support: ... */` 註解中列出它呼叫的 NeverD C 支援程式庫檔案；`neverd decompile --support-dir DIR`、SDK 的 `neverd_c_support_file` 以及工作台的「建立 C 檔案」都會寫出這些檔案。Go 單元還以 `/* neverd.callable: c (...) */` 說明其函式採用平台 C 呼叫慣例，原生 Go 呼叫端需要包裝。視圖無法表達的部分保留可讀形式，並以 analysis-only 註明原因。各作業系統、編譯器與執行階段的執行資格記錄於 [testing.md](testing.md)。
+
 ## 元件對照
 
 實驗性行動 CLI 在 `tools/neverd/mobile` 中負責 APK/DEX 類別清單和程式碼參照查詢。

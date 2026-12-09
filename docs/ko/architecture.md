@@ -682,6 +682,10 @@ GDC, DMD, LDC의 address-form LSDA는 파싱할 수 있습니다. type-table 슬
 address-form `invoke`/`landingpad` 절을 방출합니다. corpus-proven은 별도의 주장이며
 personality 인식이나 native lowering에서 추론하면 안 됩니다.
 
+## C의 실행 가능한 예외 흐름
+
+두 C 뷰 모두 C++ 예외, Rust panic, Go의 defer·panic·recover를 실행 가능한 C 제어 흐름으로 표현합니다. Itanium(`__gxx_personality_v0`)과 Rust(`rust_eh_personality`) landing pad가 있는 함수의 되감기 가능한 각 호출은 `neverd_eh_invoke`를 거칩니다. Microsoft C++의 FH3/FH4 테이블은 `neverd_eh_msvc_invoke`를 거치며, Go 함수는 런타임의 defer·panic·recover 진입점 대신 `neverd_go_*` 루틴을 호출합니다. 단위는 호출하는 NeverD C 지원 라이브러리 파일을 `/* neverd.support: ... */` 주석에 나열하고, `neverd decompile --support-dir DIR`, SDK의 `neverd_c_support_file`, 워크벤치의 'C 파일 만들기'가 이 파일들을 씁니다. Go 단위는 `/* neverd.callable: c (...) */`로 함수가 플랫폼 C 호출 규약을 따르므로 네이티브 Go 호출자에게는 래퍼가 필요함을 밝힙니다. 뷰가 표현할 수 없는 부분은 읽을 수 있는 형태로 남고 이유와 함께 analysis-only로 표시됩니다. OS, 컴파일러, 런타임별 실행 검증은 [testing.md](testing.md)에 기록되어 있습니다.
+
 ## 구성 요소 맵
 
 실험적 모바일 CLI는 `tools/neverd/mobile`에서 APK/DEX 클래스 목록과 코드 참조 쿼리를 담당합니다.

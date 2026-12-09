@@ -736,6 +736,10 @@ PE、ELF 与 Mach-O 各自具备格式特定的异常组件，但 NeverD 尚未�
 `invoke`/`landingpad` 子句。corpus-proven 是另一层声明，不能由 personality 识别
 或原生 lowering 自行推出。
 
+## C 中的可执行异常流
+
+两种 C 视图都把 C++ 异常、Rust panic 以及 Go 的 defer、panic 和 recover 写成可执行的 C 控制流。Itanium（`__gxx_personality_v0`）与 Rust（`rust_eh_personality`）landing pad 所在函数的每个可能展开的调用都经由 `neverd_eh_invoke`；Microsoft C++ 的 FH3/FH4 表经由 `neverd_eh_msvc_invoke`；Go 函数以 `neverd_go_*` 例程代替运行时的 defer、panic 和 recover 入口。单元在 `/* neverd.support: ... */` 注释中列出它调用的 NeverD C 支持库文件；`neverd decompile --support-dir DIR`、SDK 的 `neverd_c_support_file` 以及工作台的“创建 C 文件”都会写出这些文件。Go 单元还用 `/* neverd.callable: c (...) */` 说明其函数采用平台 C 调用约定，原生 Go 调用方需要包装。视图无法表达的部分保留可读形式，并以 analysis-only 注明原因。各操作系统、编译器与运行时的执行资格记录在 [testing.md](testing.md)。
+
 ## 组件映射
 
 实验性移动 CLI 的 APK/DEX 类清单与代码引用查询由 `tools/neverd/mobile` 负责，两者与恢复流程共用 DEX 封装/MUTF-8 读取器和 ZIP 元数据验证器。类清单只构造类身份；引用查询在现有指令解码器中观察池操作数，共用类/成员归属与控制流检查，不另设指令宽度解码器。两种模式都生成紧凑的控制流事实，恢复模式还构造拥有独立数据的指令；查询在校验所有操作数后只保留选中的引用。

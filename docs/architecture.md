@@ -21025,6 +21025,24 @@ Concrete bytes establish no allocation ownership, lifetime, immutable data or
 disjointness. These remain separate proof obligations or explicit environment
 contracts. Symbolic execution depends on neither an emulator nor a loader.
 
+## Executable exception flow in C
+
+Both C views state C++ exceptions, Rust panics and Go's defer, panic and
+recover as executable C control flow. In a function with Itanium
+(`__gxx_personality_v0`) or Rust (`rust_eh_personality`) landing pads, each
+call that may unwind goes through `neverd_eh_invoke`; Microsoft C++ FH3/FH4
+tables go through `neverd_eh_msvc_invoke`; Go functions call the `neverd_go_*`
+routines in place of the runtime's defer, panic and recover entries. A unit
+names the files of NeverD's C support library it calls into in a `/*
+neverd.support: ... */` note, which `neverd decompile --support-dir DIR`, the
+SDK's `neverd_c_support_file` and the workbench's Create C file write. A Go
+unit also says, in `/* neverd.callable: c (...) */`, that its functions take
+the platform's C calling convention, so a native Go caller needs a wrapper.
+What a view cannot state keeps its readable form and is named analysis-only
+with the reason. The sections above give each language's lowering;
+[testing.md](testing.md) records the execution qualification by operating
+system, compiler and runtime.
+
 ## Component map
 
 The experimental mobile CLI owns APK/DEX class inventory and code-reference

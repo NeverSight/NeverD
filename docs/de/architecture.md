@@ -788,6 +788,10 @@ parsebar; Type-Table-Slots bleiben undurchsichtig (`Exception_Id` /
 corpus-proven ist eine eigene Aussage und folgt weder aus der
 Personality-Erkennung noch aus dem nativen Lowering.
 
+## Ausführbarer Ausnahmefluss in C
+
+Beide C-Ansichten geben C++-Ausnahmen, Rust-Panics sowie Gos defer, panic und recover als ausführbaren C-Kontrollfluss aus. In einer Funktion mit Itanium- (`__gxx_personality_v0`) oder Rust-Landing-Pads (`rust_eh_personality`) läuft jeder Aufruf, der abwickeln kann, über `neverd_eh_invoke`; Microsoft-C++-Tabellen (FH3/FH4) laufen über `neverd_eh_msvc_invoke`; Go-Funktionen rufen statt der defer-, panic- und recover-Einträge der Laufzeit die Routinen `neverd_go_*` auf. Eine Einheit nennt die Dateien der C-Unterstützungsbibliothek von NeverD, die sie aufruft, in einem Vermerk `/* neverd.support: ... */`; `neverd decompile --support-dir DIR`, `neverd_c_support_file` des SDK und „C-Datei erstellen“ der Workbench schreiben sie. Eine Go-Einheit sagt außerdem mit `/* neverd.callable: c (...) */`, dass ihre Funktionen die C-Aufrufkonvention der Plattform nutzen und ein nativer Go-Aufrufer einen Wrapper braucht. Was eine Ansicht nicht ausdrücken kann, bleibt lesbar und wird mit Grund als analysis-only markiert. Die Ausführungsqualifikation nach Betriebssystem, Compiler und Laufzeit steht in [testing.md](testing.md).
+
 ## Komponentenübersicht
 
 Die experimentelle mobile CLI verwaltet APK-/DEX-Klasseninventare und

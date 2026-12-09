@@ -791,6 +791,10 @@ clauses `invoke`/`landingpad` en forme d’adresse. Le statut corpus-proven est
 une affirmation distincte et ne découle ni de la reconnaissance de personnalité
 ni du lowering natif.
 
+## Flux d’exceptions exécutable en C
+
+Les deux vues C expriment les exceptions C++, les panics Rust ainsi que defer, panic et recover de Go sous forme de flot de contrôle C exécutable. Dans une fonction dotée de landing pads Itanium (`__gxx_personality_v0`) ou Rust (`rust_eh_personality`), chaque appel susceptible de dérouler passe par `neverd_eh_invoke` ; les tables Microsoft C++ FH3/FH4 passent par `neverd_eh_msvc_invoke` ; les fonctions Go appellent les routines `neverd_go_*` au lieu des entrées defer, panic et recover du runtime. Une unité nomme dans une note `/* neverd.support: ... */` les fichiers de la bibliothèque de prise en charge C de NeverD qu’elle appelle ; `neverd decompile --support-dir DIR`, `neverd_c_support_file` du SDK et « Créer un fichier C » de l’atelier les écrivent. Une unité Go indique aussi, par `/* neverd.callable: c (...) */`, que ses fonctions suivent la convention d’appel C de la plateforme, si bien qu’un appelant Go natif a besoin d’un adaptateur. Ce qu’une vue ne peut pas exprimer reste lisible et est marqué analysis-only avec sa raison. La qualification d’exécution par système, compilateur et runtime figure dans [testing.md](testing.md).
+
 ## Carte des composants
 
 La CLI mobile expérimentale gère l’inventaire des classes APK/DEX et les

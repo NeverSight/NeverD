@@ -700,6 +700,10 @@ reconstruction は LLVM の `personality` と address-form の `invoke`/`landing
 節を出力します。corpus-proven は別の主張であり、personality 認識や native
 lowering から導いてはなりません。
 
+## C での実行可能な例外フロー
+
+両方の C ビューは、C++ 例外、Rust の panic、Go の defer・panic・recover を実行可能な C の制御フローとして記述します。Itanium（`__gxx_personality_v0`）と Rust（`rust_eh_personality`）の landing pad を持つ関数では、巻き戻し得る各呼び出しが `neverd_eh_invoke` を経由します。Microsoft C++ の FH3/FH4 テーブルは `neverd_eh_msvc_invoke` を経由し、Go の関数はランタイムの defer・panic・recover の入口の代わりに `neverd_go_*` ルーチンを呼びます。ユニットは呼び出す NeverD の C サポートライブラリのファイルを `/* neverd.support: ... */` 注記に列挙し、`neverd decompile --support-dir DIR`、SDK の `neverd_c_support_file`、ワークベンチの「C ファイルを作成」がそれらを書き出します。Go のユニットは `/* neverd.callable: c (...) */` で、関数がプラットフォームの C 呼び出し規約を取るためネイティブの Go 呼び出し元にはラッパーが必要であることも示します。ビューが表現できない部分は読める形のまま残り、理由とともに analysis-only と記されます。OS、コンパイラ、ランタイムごとの実行検証は [testing.md](testing.md) に記録されています。
+
 ## コンポーネントマップ
 
 実験的なモバイル CLI は `tools/neverd/mobile` で APK/DEX のクラス一覧とコード参照クエリーを担当します。

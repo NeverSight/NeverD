@@ -783,6 +783,10 @@ ricostruzione nativa emette `personality` LLVM più clausole
 distinta e non è implicato dal riconoscimento della personality né dal lowering
 nativo.
 
+## Flusso delle eccezioni eseguibile in C
+
+Entrambe le viste C esprimono le eccezioni C++, i panic di Rust e defer, panic e recover di Go come flusso di controllo C eseguibile. In una funzione con landing pad Itanium (`__gxx_personality_v0`) o Rust (`rust_eh_personality`), ogni chiamata che può srotolare passa per `neverd_eh_invoke`; le tabelle Microsoft C++ FH3/FH4 passano per `neverd_eh_msvc_invoke`; le funzioni Go chiamano le routine `neverd_go_*` al posto degli ingressi defer, panic e recover del runtime. Un'unità elenca in una nota `/* neverd.support: ... */` i file della libreria di supporto C di NeverD che chiama; `neverd decompile --support-dir DIR`, `neverd_c_support_file` dell'SDK e «Crea file C» del banco di lavoro li scrivono. Un'unità Go dichiara inoltre, con `/* neverd.callable: c (...) */`, che le sue funzioni seguono la convenzione di chiamata C della piattaforma, quindi un chiamante Go nativo ha bisogno di un adattatore. Ciò che una vista non può esprimere resta leggibile ed è segnato come analysis-only con il motivo. La qualificazione d'esecuzione per sistema, compilatore e runtime è registrata in [testing.md](testing.md).
+
 ## Mappa dei componenti
 
 La CLI mobile sperimentale gestisce le query di inventario delle classi e dei

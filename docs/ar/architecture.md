@@ -698,6 +698,10 @@ type-table غير شفافة (`Exception_Id` / `Exception_Data` في GNAT و`Cla
 corpus-proven ادعاء منفصل ولا تُستنتج من التعرف على personality أو من lowering
 الأصلي.
 
+## تدفق الاستثناءات القابل للتنفيذ في C
+
+يعبّر عرضا C كلاهما عن استثناءات C++ وحالات panic في Rust وعن defer وpanic وrecover في Go بوصفها تدفق تحكم C قابلًا للتنفيذ. في الدالة التي تحتوي landing pads من Itanium (`__gxx_personality_v0`) أو Rust (`rust_eh_personality`) يمر كل استدعاء قد يفكّ المكدس عبر `neverd_eh_invoke`؛ وتمر جداول Microsoft C++ من نوع FH3/FH4 عبر `neverd_eh_msvc_invoke`؛ وتستدعي دوال Go الإجراءات `neverd_go_*` بدلًا من مداخل defer وpanic وrecover في بيئة التشغيل. تسمّي الوحدة في ملاحظة `/* neverd.support: ... */` ملفات مكتبة دعم C في NeverD التي تستدعيها، ويكتبها كل من `neverd decompile --support-dir DIR` والدالة `neverd_c_support_file` في SDK وأمر «إنشاء ملف C» في منضدة العمل. وتذكر وحدة Go أيضًا عبر `/* neverd.callable: c (...) */` أن دوالها تتبع اصطلاح استدعاء C الخاص بالمنصة، فيحتاج مستدعي Go الأصلي إلى غلاف. ما لا يستطيع العرض التعبير عنه يبقى مقروءًا ويُعلَّم analysis-only مع السبب. ويُسجَّل تأهيل التنفيذ لكل نظام تشغيل ومترجم وبيئة تشغيل في [testing.md](testing.md).
+
 ## خريطة المكونات
 
 تتولى واجهة CLI التجريبية للأجهزة المحمولة استعلامات جرد الفئات والمراجع في
