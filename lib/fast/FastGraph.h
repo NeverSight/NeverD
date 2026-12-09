@@ -63,6 +63,13 @@ struct FunctionGraph {
   /// The reachable blocks in reverse post-order from the entry, then from
   /// each exception entry no earlier block reaches.
   std::vector<uint32_t> Order;
+  /// Order, but for the blocks only exception entries reach, where two or
+  /// more such entries lead to them: those in reverse post-order from the
+  /// entries taken together, with an edge from each block to every landing
+  /// pad that covers a call of it, so that a block two entries lead to comes
+  /// after both and a pad after the calls it covers. Empty where it would
+  /// be Order.
+  std::vector<uint32_t> EvaluationOrder;
   uint32_t Entry = NoBlock;
 
   /// Cuts \p Function into blocks. \p CaseTargets lists, for each computed
@@ -71,6 +78,12 @@ struct FunctionGraph {
   void build(const ExploredFunction &Function,
              llvm::ArrayRef<std::pair<va_t, std::vector<va_t>>> CaseTargets);
 
+  /// The order an evaluation reads the blocks in, each after its
+  /// predecessors but for those whose edges close loops.
+  llvm::ArrayRef<uint32_t> evaluationOrder() const {
+    return EvaluationOrder.empty() ? llvm::ArrayRef<uint32_t>(Order)
+                                   : llvm::ArrayRef<uint32_t>(EvaluationOrder);
+  }
   llvm::ArrayRef<uint32_t> preds(const Block &B) const {
     return llvm::ArrayRef<uint32_t>(Preds).slice(B.FirstPred, B.PredCount);
   }
@@ -100,6 +113,12 @@ private:
   std::vector<uint32_t> BlockOf;
   std::vector<uint32_t> Stack;
   std::vector<uint32_t> Cursor;
+  std::vector<uint8_t> Seen;
+  /// Each block whose calls a landing pad covers, with the pad; and by
+  /// block, whether it is a pad that covers a call of a block only
+  /// exception entries reach.
+  std::vector<std::pair<uint32_t, uint32_t>> Covering;
+  std::vector<uint8_t> Awaited;
 };
 
 } // namespace neverd::fast

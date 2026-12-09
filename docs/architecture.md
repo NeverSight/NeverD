@@ -16457,10 +16457,15 @@ unwinder enters it (`BlockEvaluator::enterLandingPad`). The registers
 `landingPadRegisters` names print as `eh_exception` and `eh_selector`, the
 names the main pipeline gives them. Every pad of a function starts with the
 same two values, so a block only pads lead to, as the catch past a test of
-the selector or a block two pads jump to, reads them by those names too; a
-block evaluated before one of the pads it is reached from assumes that pad
-brings them unchanged and drops the assumption if it does not
-(`AssumedBy::Exception`). A register a pad copies one of them into holds it
+the selector or a block two pads jump to, reads them by those names too. The
+evaluation reads a block only exception entries reach after each entry that
+leads to it, and a landing pad after the calls it covers, which tell it what
+the unwinder puts back; where a pad also leads to the block of such a call,
+another entry leading there, the block comes first
+(`FunctionGraph::EvaluationOrder`). The text keeps the graph's order. A
+block evaluated before one of its predecessors, as where an edge closes a
+loop or such a pad leads back, assumes that predecessor brings them
+unchanged and drops the assumption if it does not (`AssumedBy::Exception`). A register a pad copies one of them into holds it
 as it would hold a constant, across the calls that leave the register
 alone, as a pad keeps the object for `_Unwind_Resume` while it runs
 destructors; and where the convention drops a store of an argument into a

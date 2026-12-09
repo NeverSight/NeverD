@@ -2072,17 +2072,18 @@ void BlockEvaluator::knowBlockWrites() {
 }
 
 uint64_t BlockEvaluator::writtenBefore(uint32_t Wanted) {
-  // The blocks are evaluated in the graph's order, so a predecessor that
-  // comes later closes a loop, and a block other than the start that
-  // nothing comes before is where the function is also entered: either
-  // may bring any cell written.
+  // The blocks are evaluated in the graph's evaluation order, so a
+  // predecessor that comes later closes a loop, and a block other than the
+  // start that nothing comes before is where the function is also entered:
+  // either may bring any cell written.
+  const llvm::ArrayRef<uint32_t> Order = Graph->evaluationOrder();
   if (WrittenUpTo == 0) {
     knowBlockWrites();
     WrittenBefore.assign(Graph->Blocks.size(), 0);
     WrittenKnown.assign(Graph->Blocks.size(), 0);
   }
-  while (!WrittenKnown[Wanted] && WrittenUpTo < Graph->Order.size()) {
-    const uint32_t Id = Graph->Order[WrittenUpTo++];
+  while (!WrittenKnown[Wanted] && WrittenUpTo < Order.size()) {
+    const uint32_t Id = Order[WrittenUpTo++];
     const Block &B = Graph->Blocks[Id];
     uint64_t Written =
         Id != Graph->Entry && Graph->preds(B).empty() ? ~uint64_t(0) : 0;
@@ -2180,7 +2181,7 @@ bool BlockEvaluator::evaluateOnce() {
         Reached = !Reached;
       SlotCovered.push_back(std::move(Open));
     }
-  for (uint32_t Id : G.Order)
+  for (uint32_t Id : G.evaluationOrder())
     if (!evaluateBlock(Id)) {
       // Leave the cell table clean for the next function.
       for (uint32_t Cell : Touched)

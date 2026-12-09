@@ -699,6 +699,133 @@ TEST(FastDecompile, ABlockOnlyPadsLeadToKeepsTheException) {
   EXPECT_EQ(F5.find("rax"), std::string::npos) << Out;
 }
 
+// A block two pads jump to is evaluated after both, though one of them comes
+// after it in the graph's order: it knows what both pads leave in a
+// register, as the exception object each copies there.
+TEST(FastDecompile, ABlockTwoPadsJumpToKnowsTheExceptionBothCopied) {
+  std::vector<uint8_t> Code = {
+      0x53,                   // 0x401000 f: push rbx
+      0xe8, 0x3a, 0,    0, 0, //   call g
+      0xe8, 0x35, 0,    0, 0, //   call g
+      0x5b,                   //   pop rbx
+      0xc3,                   //   ret
+      0x49, 0x89, 0xc6,       // 0x40100d pad: mov r14, rax
+      0xeb, 0x05,             //   jmp 0x401017
+      0x49, 0x89, 0xc6,       // 0x401012 pad: mov r14, rax
+      0xeb, 0x00,             //   jmp 0x401017
+      0x4c, 0x89, 0xf7,       // 0x401017: mov rdi, r14
+      0xe8, 0x31, 0,    0, 0, //   call h
+      0x0f, 0x0b,             //   ud2
+  };
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3); // 0x401040 g: ret
+  Code.resize(0x50, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x89, 0xf8, 0xc3}) // 0x401050 h
+    Code.push_back(Byte);
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401001, 0x401006}}, 0x40100d});
+  // The second call lands at the second pad.
+  ExceptionFunction &One = Image.ExceptionMetadata.Functions.back();
+  ItaniumCallSite Second;
+  Second.GuardedRange = {0x401006, 0x40100b};
+  Second.LandingPadVA = 0x401012;
+  One.Itanium->CallSites.push_back(Second);
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("h(eh_exception)"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("r14"), std::string::npos) << Out;
+}
+
+// A landing pad is evaluated after the calls it covers, which tell it what
+// the unwinder puts back, though it comes before them in the graph's order:
+// here the call is in a block two later pads jump to.
+TEST(FastDecompile, ALandingPadIsEvaluatedAfterTheCallsItCovers) {
+  std::vector<uint8_t> Code = {
+      0x53,                   // 0x401000 f: push rbx
+      0xe8, 0x3a, 0,    0, 0, //   call g
+      0xe8, 0x35, 0,    0, 0, //   call g
+      0x5b,                   //   pop rbx
+      0xc3,                   //   ret
+      0x48, 0x89, 0xdf,       // 0x40100d pad: mov rdi, rbx
+      0x48, 0x89, 0xc6,       //   mov rsi, rax
+      0xe8, 0x38, 0,    0, 0, //   call h
+      0x0f, 0x0b,             //   ud2
+      0xeb, 0x02,             // 0x40101a pad: jmp 0x40101e
+      0xeb, 0x00,             // 0x40101c pad: jmp 0x40101e
+      0xbb, 7,    0,    0, 0, // 0x40101e: mov ebx, 7
+      0xe8, 0x18, 0,    0, 0, //   call g
+      0x0f, 0x0b,             //   ud2
+  };
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3); // 0x401040 g: ret
+  Code.resize(0x50, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x8d, 0x04, 0x37, // 0x401050 h
+                             0x48, 0x01, 0xd0, 0xc3})
+    Code.push_back(Byte);
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401001, 0x401006}}, 0x40101a});
+  ExceptionFunction &One = Image.ExceptionMetadata.Functions.back();
+  ItaniumCallSite Second;
+  Second.GuardedRange = {0x401006, 0x40100b};
+  Second.LandingPadVA = 0x40101c;
+  One.Itanium->CallSites.push_back(Second);
+  // The call past the join lands at the first pad.
+  ItaniumCallSite Third;
+  Third.GuardedRange = {0x401023, 0x401028};
+  Third.LandingPadVA = 0x40100d;
+  One.Itanium->CallSites.push_back(Third);
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
+  EXPECT_NE(
+      fasttest::functionText(Out, "f").find("h(7, eh_exception, eh_selector)"),
+      std::string::npos)
+      << Out;
+}
+
+// Where a pad covers a call of a block it also leads to, the block another
+// pad leads to is read first and the pad after it, so the pad starts knowing
+// what the call kept, as it does where nothing leads back.
+TEST(FastDecompile, APadCoveringACallOfABlockItLeadsToComesAfterIt) {
+  std::vector<uint8_t> Code = {
+      0x53,                         // 0x401000 f: push rbx
+      0xe8, 0x3a, 0,    0,    0,    //   call g
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0xeb, 0x06,                   // 0x401008 pad: jmp 0x401010
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc,                         // to 0x401010
+      0xbb, 7,    0,    0,    0,    // 0x401010: mov ebx, 7
+      0xe8, 0x26, 0,    0,    0,    //   call g
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc,       // to 0x401020
+      0x48, 0x89, 0xdf,             // 0x401020 pad: mov rdi, rbx
+      0x48, 0x89, 0xc6,             //   mov rsi, rax
+      0xe8, 0x25, 0,    0,    0,    //   call h
+      0xeb, 0xe3,                   //   jmp 0x401010
+  };
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3); // 0x401040 g: ret
+  Code.resize(0x50, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x8d, 0x04, 0x37, // 0x401050 h
+                             0x48, 0x01, 0xd0, 0xc3})
+    Code.push_back(Byte);
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401001, 0x401006}}, 0x401008});
+  // The call of the block the first pad jumps to lands at the second pad.
+  ExceptionFunction &One = Image.ExceptionMetadata.Functions.back();
+  ItaniumCallSite Second;
+  Second.GuardedRange = {0x401015, 0x40101a};
+  Second.LandingPadVA = 0x401020;
+  One.Itanium->CallSites.push_back(Second);
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
+  EXPECT_NE(
+      fasttest::functionText(Out, "f").find("h(7, eh_exception, eh_selector)"),
+      std::string::npos)
+      << Out;
+}
+
 // A register a call keeps holds what the unwinder put back in a pad, and
 // so it does in a block only that pad leads to, as the catch past a test of
 // the selector: neither reads a register nothing set.

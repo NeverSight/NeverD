@@ -11,6 +11,8 @@
 
 #include "FastGraph.h"
 
+#include "llvm/ADT/STLExtras.h"
+
 #include <algorithm>
 
 using namespace neverd;
@@ -139,16 +141,17 @@ void FunctionGraph::build(
       Preds[To.FirstPred + To.PredCount++] = Id;
     });
 
-  // Reverse post-order by an explicit stack: post-order first, then
-  // reversed in place for each root.
+  // Reverse post-order by an explicit stack: the post-order of the blocks
+  // Root reaches that no walk reached before, appended to Into, then
+  // reversed in place.
   Cursor.assign(Blocks.size(), 0);
-  auto Walk = [&](uint32_t Root) {
-    if (Root == NoBlock || Blocks[Root].OrderIndex != NoBlock)
+  Seen.assign(Blocks.size(), 0);
+  auto PostOrder = [&](uint32_t Root, std::vector<uint32_t> &Into) {
+    if (Root == NoBlock || Seen[Root])
       return;
-    const size_t Begin = Order.size();
     Stack.clear();
     Stack.push_back(Root);
-    Blocks[Root].OrderIndex = 0;
+    Seen[Root] = 1;
     while (!Stack.empty()) {
       const uint32_t Id = Stack.back();
       const Block &B = Blocks[Id];
@@ -166,24 +169,119 @@ void FunctionGraph::build(
           S = B.Taken;
         else
           S = B.Next;
-        if (Blocks[S].OrderIndex == NoBlock) {
-          Blocks[S].OrderIndex = 0;
+        if (!Seen[S]) {
+          Seen[S] = 1;
           Stack.push_back(S);
           Pushed = true;
           break;
         }
       }
       if (!Pushed) {
-        Order.push_back(Id);
+        Into.push_back(Id);
         Stack.pop_back();
       }
     }
-    std::reverse(Order.begin() + Begin, Order.end());
   };
-  Walk(Entry);
+  PostOrder(Entry, Order);
+  std::reverse(Order.begin(), Order.end());
+  const size_t FromEntry = Order.size();
+  unsigned Unwinding = 0;
   for (uint32_t Id = 0; Id < Blocks.size(); ++Id)
-    if (Blocks[Id].ExceptionEntry)
-      Walk(Id);
+    if (Blocks[Id].ExceptionEntry && !Seen[Id]) {
+      const size_t Begin = Order.size();
+      PostOrder(Id, Order);
+      std::reverse(Order.begin() + Begin, Order.end());
+      ++Unwinding;
+    }
+  // The evaluation reads the blocks only exception entries reach as the
+  // children of one root, the last entry first, with an edge from each
+  // block to every landing pad that covers a call of it: a block two
+  // entries lead to comes after both, as one two ways from the entry lead
+  // to does, and a pad after the calls that tell it what the unwinder puts
+  // back.
+  EvaluationOrder.clear();
+  if (Unwinding > 1) {
+    Covering.clear();
+    for (const ExploredFunction::LandingRange &Range : Function.LandingRanges) {
+      const uint32_t Pad = BlockAt(Range.Pad);
+      if (Pad == NoBlock || !Blocks[Pad].LandingPad)
+        continue;
+      for (auto It = llvm::lower_bound(Instructions, Range.Begin,
+                                       [](const ExploredInstruction &I,
+                                          va_t A) { return I.Address < A; });
+           It != Instructions.end() && It->Address < Range.End; ++It)
+        if (It->Calls)
+          Covering.push_back({BlockOf[It - Instructions.begin()], Pad});
+    }
+    llvm::sort(Covering);
+    Covering.erase(std::unique(Covering.begin(), Covering.end()),
+                   Covering.end());
+    EvaluationOrder.assign(Order.begin(), Order.begin() + FromEntry);
+    std::fill(Seen.begin(), Seen.end(), 0);
+    for (size_t I = 0; I < FromEntry; ++I)
+      Seen[Order[I]] = 1;
+    std::fill(Cursor.begin(), Cursor.end(), 0);
+    const auto Walk = [&](uint32_t Root) {
+      if (Seen[Root])
+        return;
+      Stack.clear();
+      Stack.push_back(Root);
+      Seen[Root] = 1;
+      while (!Stack.empty()) {
+        const uint32_t Id = Stack.back();
+        const Block &B = Blocks[Id];
+        const auto Pads = std::equal_range(
+            Covering.begin(), Covering.end(), std::make_pair(Id, uint32_t(0)),
+            [](const std::pair<uint32_t, uint32_t> &L,
+               const std::pair<uint32_t, uint32_t> &R) {
+              return L.first < R.first;
+            });
+        const uint32_t Thrown = static_cast<uint32_t>(Pads.second - Pads.first);
+        const uint32_t Successors =
+            Thrown + B.CaseCount + (B.Taken != NoBlock) + (B.Next != NoBlock);
+        bool Pushed = false;
+        while (Cursor[Id] < Successors) {
+          // The pads first, so that they come after the block's own way on.
+          const uint32_t K = Cursor[Id]++;
+          uint32_t S;
+          if (K < Thrown)
+            S = (Pads.first + K)->second;
+          else if (K - Thrown < B.CaseCount)
+            S = Cases[B.FirstCase + K - Thrown];
+          else if (B.Taken != NoBlock && K - Thrown == B.CaseCount)
+            S = B.Taken;
+          else
+            S = B.Next;
+          if (!Seen[S]) {
+            Seen[S] = 1;
+            Stack.push_back(S);
+            Pushed = true;
+            break;
+          }
+        }
+        if (!Pushed) {
+          EvaluationOrder.push_back(Id);
+          Stack.pop_back();
+        }
+      }
+    };
+    // A pad that covers a call of a block only exception entries reach is
+    // walked from that block where another entry leads to it: where the
+    // block also leads back to the pad, the block is read first and assumes
+    // what the pad brings it, and the pad then starts knowing what the call
+    // kept. Such a pad nothing else leads to is walked last.
+    Awaited.assign(Blocks.size(), 0);
+    for (const auto &[From, Pad] : Covering)
+      if (!Seen[From])
+        Awaited[Pad] = 1;
+    for (uint32_t Id = static_cast<uint32_t>(Blocks.size()); Id-- > 0;)
+      if (Blocks[Id].ExceptionEntry && !Awaited[Id])
+        Walk(Id);
+    for (uint32_t Id = static_cast<uint32_t>(Blocks.size()); Id-- > 0;)
+      if (Blocks[Id].ExceptionEntry)
+        Walk(Id);
+    std::reverse(EvaluationOrder.begin() + FromEntry, EvaluationOrder.end());
+  }
   for (uint32_t I = 0; I < Order.size(); ++I)
     Blocks[Order[I]].OrderIndex = I;
 
