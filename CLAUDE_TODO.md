@@ -1007,7 +1007,11 @@ Open, in order:
   address), and a code address in data stays the original's code; HighC prints the
   statements after a write barrier routine, which never returns, as if it did
   (dead code), and declares the runtime entries whose calls it rewrote.
-  Goroutines, cgo and signal-delivered panics refuse.
+  Goroutines, cgo and signal-delivered panics refuse; panic(nil), a
+  `*runtime.PanicNilError` since Go 1.21 whose type descriptor the support
+  library cannot name, ends the program as a fatal error does (the image's
+  `type:*runtime.PanicNilError`, which `runtime.gopanic` loads, would give
+  recover() its value).
 - **Whole-image LLVM C traps in small Go returns.** Decompiling a whole Go
   image to LLVM C (`neverd_decompile_all`), a function that sets only a
   byte of its result register, as `runtime.f64equal` and `memeqbody` do with

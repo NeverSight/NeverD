@@ -105,7 +105,9 @@ void neverd_go_deferproc(neverd_go_frame *frame, void *closure);
    runtime.deferreturn. */
 void neverd_go_deferreturn(neverd_go_frame *frame);
 
-/* runtime.gopanic of the interface value (type, data). */
+/* runtime.gopanic of the interface value (type, data). panic(nil), which
+   Go 1.21 made a *runtime.PanicNilError, a type the library cannot name,
+   ends the process with status 2 as a fatal error does. */
 _Noreturn void neverd_go_panic(const void *type, const void *data);
 
 /* Whether the panic now running made this call of self as its deferred call,

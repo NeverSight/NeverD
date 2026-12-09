@@ -23575,7 +23575,9 @@ the frame's older deferred calls still to run, a panic a deferred call raises
 to be the one an older call recovers, recover() through a helper or `defer
 recover()` to be nil while past a wrapper it recovers, and a deferred call that
 recovers a panic of its own to leave the first one going. A panic nothing
-recovers prints its value and ends with status 2, and Goexit on a thread runs
+recovers prints its value and ends with status 2, a panic of nil ends it as a
+fatal error does (Go 1.21 made it a `*runtime.PanicNilError`, which the
+library cannot name), and Goexit on a thread runs
 its deferred calls with recover() nil and ends the thread, a POSIX thread or
 on Windows one `_beginthreadex` started. It skips without a clang. The lift
 tests that run C translated from Go build `neverd_go.c` into it

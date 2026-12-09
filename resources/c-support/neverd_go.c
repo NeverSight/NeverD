@@ -258,6 +258,16 @@ static _Noreturn void begin(neverd_go_panic_rec *p) {
 }
 
 _Noreturn void neverd_go_panic(const void *type, const void *data) {
+  /* Since Go 1.21 panic(nil) panics with a *runtime.PanicNilError, a value of
+     a type the image defines and the library cannot name, which recover()
+     returns as non-nil: rather than recover a nil value, the program ends
+     here as a fatal error does. */
+  if (!type) {
+    static const char nil_panic[] =
+        "neverd_go: panic(nil), a *runtime.PanicNilError since Go 1.21, has "
+        "no value here";
+    neverd_go_throw(nil_panic, sizeof nil_panic - 1);
+  }
   neverd_go_panic_rec record;
   memset(&record, 0, sizeof record);
   record.value.type = type;

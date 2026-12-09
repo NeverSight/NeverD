@@ -431,6 +431,13 @@ int main(void) {
 }
 )c";
 
+constexpr const char *NilPanicProgram = R"c(
+int main(void) {
+  puts("before");
+  neverd_go_panic(NULL, NULL);
+}
+)c";
+
 constexpr const char *GoexitProgram = R"c(
 static void report(void) {
   const int eligible = neverd_go_claim((const void *)report);
@@ -547,6 +554,22 @@ TEST(GoSupport, APanicNothingRecoversEndsTheProcessWithStatusTwo) {
   std::string Output;
   EXPECT_EQ(buildAndRun(Dir, FatalProgram, "-O2", Output), 2) << Output;
   EXPECT_EQ(Output, "before\npanic: boom\n");
+}
+
+TEST(GoSupport, APanicOfNilEndsTheProcessAsAFatalError) {
+  // Go 1.21 made panic(nil) a *runtime.PanicNilError, which recover() returns
+  // as non-nil and the library cannot name: the program ends, rather than
+  // recover a nil value.
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  std::string Output;
+  EXPECT_EQ(buildAndRun(Dir, NilPanicProgram, "-O2", Output), 2) << Output;
+  EXPECT_EQ(Output,
+            "before\nfatal error: neverd_go: panic(nil), a "
+            "*runtime.PanicNilError since Go 1.21, has no value here\n");
 }
 
 /// Each routine's declaration both C views repeat before a function that

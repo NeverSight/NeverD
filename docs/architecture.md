@@ -6941,7 +6941,10 @@ none. LLVM C lowers it as it emits the function (`emitSourceGo`,
 (`HighFunc::GoSource`, `HighCGoSupport.cpp`), each checking only what its own
 form can say, with the routines' names both read (`GoSupportRoutines.h`).
 Each call of a runtime entry calls its routine instead: `runtime.gopanic`
-`neverd_go_panic`, `runtime.deferproc` and `runtime.deferprocStack`
+`neverd_go_panic` (whose panic(nil), which Go 1.21 made a
+`*runtime.PanicNilError`, a type the support library cannot name, ends the
+process as a fatal error does instead of recovering a nil value),
+`runtime.deferproc` and `runtime.deferprocStack`
 `neverd_go_deferproc` with the record's function value
 (`GoDeferFunctionOffset`), `runtime.deferreturn` `neverd_go_deferreturn`,
 `runtime.gorecover` `neverd_go_recover`, which returns the value's type word,
