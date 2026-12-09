@@ -13081,6 +13081,18 @@ out of budget and protects every slot; the witness elides a table's LOAD only
 where its slots are suppressible, except for a table among the code, which
 often has no mirror at all, and whose LOAD only the switch reads needs none.
 
+Data an executable segment keeps beside its code becomes one global the
+same way: Mach-O's `__TEXT` holds `__const`, `__cstring` and Go's
+`__gopclntab` after `__text`, each section taking the segment's protection,
+and an ELF text segment may hold `.rodata`. Past the embed limit, a constant
+there takes the global of the run of sections around it that hold no
+instructions (`embedExecDataRun`, `dataSectionRunAt`, by each section's
+attributes: `sectionHoldsInstructions`), not a copy of up to 4 KiB of its
+own, which a Go image's moduledata, pointing into `__gopclntab` at thousands
+of addresses, multiplied a hundredfold (the go1.26.5 darwin-arm64 probe's
+LLVM C from 119.6 MB to 22.5 MB). A run that holds a relocated pointer keeps
+the routes below.
+
 A table among the code that is read as data, not elided, still mirrors. The
 whole executable segment cannot become one global past the single-global
 embed limit (1 MiB), but the table's own object can: the run of consecutive

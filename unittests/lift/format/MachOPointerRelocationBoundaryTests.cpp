@@ -11130,6 +11130,113 @@ TEST(MachOLLVMDataPointerBoundary,
       << Diagnostic;
 }
 
+TEST(MachOLLVMDataPointerBoundary,
+     AnOversizedTextSegmentKeepsItsConstantsTogether) {
+  // A __TEXT segment past the embed cap holds __text and, after it, __const,
+  // which takes the segment's protection, as a linked image's sections do.
+  // Two loads read constants a byte apart there, as Go's moduledata points
+  // into __gopclntab: each took its own copy of kMaxEmbeddedDataLen bytes,
+  // and a Go image's LLVM C held thousands; both read the one global of the
+  // section run that holds no instructions.
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::MachO;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = TextVA;
+  constexpr uint64_t ConstSize = 0x1800;
+  const uint64_t SegmentSize = limits::kMaxSingleGlobalEmbedLen + 0x2000;
+  const uint64_t ConstVA = TextVA + SegmentSize - ConstSize;
+  Segment Text;
+  Text.Name = "__TEXT";
+  Text.VA = TextVA;
+  Text.Size = SegmentSize;
+  Text.FileSz = SegmentSize;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(static_cast<size_t>(SegmentSize), 0);
+  for (uint64_t I = 0; I < ConstSize; ++I)
+    Text.Data[ConstVA - TextVA + I] = static_cast<uint8_t>(I * 7 + 1);
+  Image.Segments.push_back(std::move(Text));
+  Section Code;
+  Code.Name = "__text";
+  Code.SegmentName = "__TEXT";
+  Code.VA = TextVA;
+  Code.Size = ConstVA - TextVA;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Type = llvm::MachO::S_ATTR_PURE_INSTRUCTIONS |
+              llvm::MachO::S_ATTR_SOME_INSTRUCTIONS;
+  Image.Sections.push_back(Code);
+  Section Const = Code;
+  Const.Name = "__const";
+  Const.VA = ConstVA;
+  Const.Size = ConstSize;
+  Const.Type = llvm::MachO::S_REGULAR;
+  Image.Sections.push_back(Const);
+
+  MedFunc Func;
+  Func.Entry = CallerVA;
+  Func.Name = "two_constants";
+  Func.ReturnType = NdType::makeInt(8);
+  auto Temp = [](int Id, uint16_t Size) {
+    MedVar V;
+    V.Kind = MedVar::Temp;
+    V.TheArch = Arch::AArch64;
+    V.Id = Id;
+    V.SSAVer = 1;
+    V.Size = Size;
+    return V;
+  };
+  MedBlock Block;
+  Block.Id = 0;
+  Block.StartAddr = CallerVA;
+  MedOp Word;
+  Word.Opcode = NdOp::LOAD;
+  Word.Addr = CallerVA;
+  Word.Output = Temp(1, 8);
+  Word.addInput(MedVar::makeConst(ConstVA + 0x60, 8));
+  Block.Ops.push_back(Word);
+  MedOp Next = Word;
+  Next.Addr = CallerVA + 4;
+  Next.Output = Temp(2, 8);
+  Next.NumInputs = 0;
+  Next.addInput(MedVar::makeConst(ConstVA + 0x61, 8));
+  Block.Ops.push_back(Next);
+  MedOp Sum;
+  Sum.Opcode = NdOp::INT_ADD;
+  Sum.Addr = CallerVA + 8;
+  Sum.Output = Temp(3, 8);
+  Sum.addInput(Temp(1, 8));
+  Sum.addInput(Temp(2, 8));
+  Block.Ops.push_back(Sum);
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = CallerVA + 12;
+  Return.addInput(Temp(3, 8));
+  Block.Ops.push_back(Return);
+  Block.EndAddr = CallerVA + 16;
+  Func.Blocks.push_back(std::move(Block));
+
+  llvm::LLVMContext Context;
+  testing::internal::CaptureStderr();
+  auto Module =
+      MedLLVMEmitter().emit({Func}, Context, "macho-oversized-text-constants",
+                            Arch::AArch64, {}, &Image, BinaryFormat::MachO);
+  std::string Diagnostic = testing::internal::GetCapturedStderr();
+  ASSERT_NE(Module, nullptr) << Diagnostic;
+  expectValidModule(*Module);
+  std::vector<const llvm::GlobalVariable *> Data;
+  for (const llvm::GlobalVariable &Global : Module->globals())
+    if (Global.getName().starts_with(kNdDataPrefix))
+      Data.push_back(&Global);
+  ASSERT_EQ(Data.size(), 1u) << Diagnostic;
+  EXPECT_TRUE(Data.front()->isConstant());
+  const auto *Array =
+      llvm::dyn_cast<llvm::ArrayType>(Data.front()->getValueType());
+  ASSERT_NE(Array, nullptr);
+  EXPECT_EQ(Array->getNumElements(), ConstSize);
+  EXPECT_EQ(Data.front()->getName(),
+            (kNdDataPrefix + llvm::utohexstr(ConstVA)).str() + ".rodata");
+}
+
 TEST(MachOLLVMDataPointerBoundary, AllowsSelfCopyScalarTableOffset) {
   for (Arch TargetArch : {Arch::AArch64, Arch::X64}) {
     SCOPED_TRACE(TargetArch == Arch::AArch64 ? "arm64" : "x86_64");

@@ -437,6 +437,15 @@ llvm::Constant *MedLLVMEmitter::tryResolveOwnedGlobalData(uint64_t Addr,
     RunStart = OutVA;
   } else if (OwnerSeg->isExecutable()) {
     std::tie(RunGV, RunStart) = embedExecSegmentRun(OwnerSeg);
+    // The owner's data run, which holds the address through one past it.
+    if (!RunGV) {
+      std::tie(RunGV, RunStart) = embedExecDataRun(OwnerSeg, OwnerVA);
+      if (RunGV &&
+          (Addr < RunStart ||
+           Addr - RunStart > llvm::cast<llvm::ArrayType>(RunGV->getValueType())
+                                 ->getNumElements()))
+        RunGV = nullptr;
+    }
   } else {
     std::tie(RunGV, RunStart) = embedRodataRun(OwnerSeg->VA);
   }
@@ -811,7 +820,12 @@ llvm::Constant *MedLLVMEmitter::tryResolveGlobalData(uint64_t Addr,
   // the per-constant `[Addr, segment_end]` copy below, duplicating the pool
   // O(N) times (one overlapping global per load → tens of KB of `.rodata`).
   if (IsConst && Seg->isExecutable() && Off > 0) {
-    if (auto [RunGV, RunStart] = embedExecSegmentRun(Seg); RunGV) {
+    auto [RunGV, RunStart] = embedExecSegmentRun(Seg);
+    // A segment past the embed cap keeps its data sections together still:
+    // Mach-O's __TEXT holds __const and Go's __gopclntab beside __text.
+    if (!RunGV)
+      std::tie(RunGV, RunStart) = embedExecDataRun(Seg, Addr);
+    if (RunGV) {
       auto *I64 = llvm::Type::getInt64Ty(*Ctx);
       auto *Zero = llvm::ConstantInt::get(I64, 0);
       llvm::Constant *Indices[] = {

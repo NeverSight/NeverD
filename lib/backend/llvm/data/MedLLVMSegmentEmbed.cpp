@@ -18,6 +18,7 @@
 #include "neverd/backend/LLVMOriginalImageStorage.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/DataSectionRun.h"
 #include "neverd/object/SectionNames.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-global-data"
@@ -317,6 +318,41 @@ MedLLVMEmitter::embedExecSegmentRun(const Segment *Seg) {
   markSharedLocal(GV);
   SegmentDataGlobals[RunStart] = GV;
   return {GV, RunStart};
+}
+
+std::pair<llvm::GlobalVariable *, uint64_t>
+MedLLVMEmitter::embedExecDataRun(const Segment *Seg, uint64_t Addr) {
+  if (!Img || !Seg || !Seg->isExecutable())
+    return {nullptr, 0};
+  const auto [Begin, End] = dataSectionRunAt(*Img, Addr);
+  if (Begin >= End || Begin < Seg->VA || End - Seg->VA > Seg->Data.size() ||
+      End - Begin > limits::kMaxSingleGlobalEmbedLen)
+    return {nullptr, 0};
+  if (auto It = ExecDataRunGlobals.find(Begin); It != ExecDataRunGlobals.end())
+    return {It->second, Begin};
+  // A relocated pointer keeps its own route (the code segment's pointer-table
+  // mirror, or a refusal), never raw bytes that hold its original address.
+  const auto Holds = [&](const std::set<uint64_t> &Slots) {
+    auto It = Slots.lower_bound(Begin);
+    return It != Slots.end() && *It < End;
+  };
+  if (Holds(Img->CodePtrRelocSlots) || Holds(Img->DataPtrRelocSlots) ||
+      Img->hasMachOAuthenticatedPointerIn(Begin, End - Begin))
+    return {nullptr, 0};
+  auto *ArrTy = llvm::ArrayType::get(llvm::Type::getInt8Ty(*Ctx), End - Begin);
+  auto *Init = llvm::ConstantDataArray::get(
+      *Ctx, llvm::ArrayRef<uint8_t>(Seg->Data.data() + (Begin - Seg->VA),
+                                    End - Begin));
+  auto *GV = new llvm::GlobalVariable(
+      *Mod, ArrTy, /*isConstant=*/true, dataLinkage(), Init,
+      (kNdDataPrefix + llvm::utohexstr(Begin)).str() +
+          section_names::elf::Rodata);
+  // Aligned as its first section is, an aligned access to it stays aligned.
+  GV->setAlignment(llvm::Align(uint64_t(1) << llvm::countr_zero(
+                                   Begin | limits::kMaxEmbeddedDataAlignment)));
+  markSharedLocal(GV);
+  ExecDataRunGlobals[Begin] = GV;
+  return {GV, Begin};
 }
 
 bool MedLLVMEmitter::isMutableDataSeg(const Segment *S) const {

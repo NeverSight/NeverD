@@ -1338,6 +1338,10 @@ and encoding index instead of process-specific diagnostic object bytes.
 
 `NeverDMachOPointerRelocationBoundaryTests` includes escaped-fragment refusals
 with original-image source mode both enabled and disabled.
+`MachOLLVMDataPointerBoundary.AnOversizedTextSegmentKeepsItsConstantsTogether`
+emits two loads of constants a byte apart in the `__const` section of a
+`__TEXT` segment past the single-global embed limit: the module holds one
+data global, that section's run, where it held a 4 KiB copy for each.
 
 `COFFExceptionIR.HighCSEHScopesSharingARangeNestInTableOrder` checks both
 orders of a finally and an except scope over one range: nested single-clause

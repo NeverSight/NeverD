@@ -924,6 +924,17 @@ private:
   std::pair<llvm::GlobalVariable *, uint64_t>
   embedExecSegmentRun(const Segment *Seg);
 
+  /// Embed the data an executable segment past the embed cap keeps beside
+  /// its code, the run of sections around \p Addr that hold no instructions
+  /// (dataSectionRunAt), as ONE read-only global: Mach-O's
+  /// __TEXT holds __const, __cstring and Go's __gopclntab after __text, and
+  /// every constant there would otherwise take its own copy of up to
+  /// kMaxEmbeddedDataLen bytes. Cached per run. Returns {global, run-start
+  /// VA}, or {nullptr, 0} where \p Addr lies in no such run, the run exceeds
+  /// the embed cap or its bytes, or it holds a relocated pointer.
+  std::pair<llvm::GlobalVariable *, uint64_t>
+  embedExecDataRun(const Segment *Seg, uint64_t Addr);
+
   /// Materialize one immutable-data run using its canonical representation.
   /// Executable containers use the bounded executable-byte mirror,
   /// non-executable segments with loader-proven pointer slots use
@@ -2761,6 +2772,9 @@ private:
   // its own [Addr, segment_end] copy (which duplicated the rodata O(N) times
   // and blew the recompiled .rodata up to tens of KB).
   std::map<uint64_t, llvm::GlobalVariable *> SegmentDataGlobals;
+  // One embedded global per data run of an executable segment past the embed
+  // cap (embedExecDataRun), keyed by the run's start VA.
+  std::map<uint64_t, llvm::GlobalVariable *> ExecDataRunGlobals;
   // The VA each rodata run's global starts at, when below the run's start.
   std::map<uint64_t, uint64_t> SegmentDataBases;
   // One mutable (non-const) embedded global per WRITABLE segment base VA (see
