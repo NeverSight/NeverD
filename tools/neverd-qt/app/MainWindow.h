@@ -454,6 +454,10 @@ private:
   QJsonObject pathfinderState_;
   ChooserView *functions_ = nullptr;
   QHash<QString, Dock *> docks_;
+  /// The ids in docks_ in the order the docks were made, which the Windows
+  /// menu lists them in: a QHash visits its entries in an order that changes
+  /// from one run to the next.
+  QStringList dockOrder_;
   /// Creation order keeps generated window names stable across focus changes.
   QVector<Dock *> codeDocks_;
   QHash<int, ChooserView *> choosers_;

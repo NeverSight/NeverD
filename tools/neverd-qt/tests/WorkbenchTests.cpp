@@ -754,6 +754,70 @@ private slots:
     QCOMPARE(view.model().total(), 0);
   }
 
+  void theWindowsMenuListsWindowsInTheOrderTheyWereMade() {
+    // A QHash visits its entries in an order that differs from one run to the
+    // next, which put this menu's windows, and the Alt+digit each is given by
+    // its place, in a new order at every launch. The windows the workbench
+    // makes first come first, and a window opened later joins at the end.
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("windows-menu.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    auto *menu =
+        bench.window->findChild<QMenu *>(QStringLiteral("menuWindows"));
+    QVERIFY(menu);
+    const auto openedWindows = [&] {
+      emit menu->aboutToShow();
+      QList<QAction *> windows;
+      for (auto *action : menu->actions())
+        if (action->property("window").toBool())
+          windows.append(action);
+      return windows;
+    };
+    const auto chooserTitle = [&](ChooserKind kind) {
+      for (auto *view : bench.window->findChildren<ChooserView *>())
+        if (view->model().kind() == kind)
+          return view->model().title();
+      return QString();
+    };
+    QStringList expected;
+    for (const char *name : {"disassembly-a", "functions", "hex-1", "output"}) {
+      expected.append(bench.dockTitle(QString::fromLatin1(name)));
+      QVERIFY2(!expected.last().isEmpty(), name);
+    }
+    for (const auto &[id, kind] :
+         {std::pair{ActionId::ViewStrings, ChooserKind::Strings},
+          std::pair{ActionId::ViewSegments, ChooserKind::Segments},
+          std::pair{ActionId::ViewNames, ChooserKind::Names}}) {
+      bench.action(id)->trigger();
+      QTRY_VERIFY(!chooserTitle(kind).isEmpty());
+      expected.append(chooserTitle(kind));
+    }
+    // Other windows, such as the default Imports and Exports, may stand
+    // between these; their order is not the point.
+    const auto known = [&] {
+      QStringList titles;
+      const auto windows = openedWindows();
+      for (auto *action : windows)
+        if (expected.contains(action->text()))
+          titles.append(action->text());
+      return titles;
+    };
+    QCOMPARE(known(), expected);
+    // Each window's digit follows its place in the menu, and the first nine
+    // have one.
+    const auto windows = openedWindows();
+    QVERIFY(windows.size() >= expected.size());
+    for (int place = 0; place < windows.size(); ++place)
+      QCOMPARE(windows.at(place)->shortcut().toString(),
+               place < 9 ? QStringLiteral("Alt+%1").arg(place + 1) : QString());
+    // The same menu comes out of every opening.
+    QCOMPARE(known(), expected);
+  }
+
   void floatingDocksReturnToWorkbench_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;

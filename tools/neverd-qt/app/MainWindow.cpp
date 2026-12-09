@@ -742,6 +742,7 @@ MainWindow::~MainWindow() {
   for (auto *dock : std::as_const(docks_))
     delete dock;
   docks_.clear();
+  dockOrder_.clear();
   statusTimer_.stop();
   if (instance_ == this)
     instance_ = nullptr;
@@ -861,8 +862,8 @@ void MainWindow::fillPlaceholder(QMenu *menu, const QString &name) {
         if (action->property("window").toBool())
           menu->removeAction(action), action->deleteLater();
       int index = 1;
-      for (auto it = docks_.cbegin(); it != docks_.cend(); ++it) {
-        auto *dock = it.value();
+      for (const auto &id : std::as_const(dockOrder_)) {
+        auto *dock = docks_.value(id);
         if (!dock->isOpen())
           continue;
         auto *action = menu->addAction(dock->icon(), dock->title());
@@ -894,6 +895,7 @@ MainWindow::Dock *MainWindow::makeDock(const QString &id, const char *title,
   dock->setWidget(content);
   actions_.attachWindowShortcuts(dock);
   docks_.insert(id, dock);
+  dockOrder_.append(id);
   return dock;
 }
 
