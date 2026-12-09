@@ -1642,6 +1642,88 @@ private slots:
     QTRY_VERIFY(drawnAlike());
   }
 
+  void aSortedHeadingKeepsItsTitleClearOfItsChevron_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<Qt::LayoutDirection>("direction");
+    for (const bool dark : {false, true})
+      for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft})
+        QTest::newRow(qPrintable(QStringLiteral("%1-%2")
+                                     .arg(dark ? "dark" : "light")
+                                     .arg(direction == Qt::LeftToRight
+                                              ? "left-to-right"
+                                              : "right-to-left")))
+            << dark << direction;
+  }
+
+  void aSortedHeadingKeepsItsTitleClearOfItsChevron() {
+    // The style sheet draws a heading's chevron in the end of its section and
+    // lays the title out over the whole padded section, so a title that ends
+    // there, as a column of numbers' does, ran into the chevron once its
+    // column was sorted.
+    QFETCH(bool, dark);
+    QFETCH(Qt::LayoutDirection, direction);
+    Theme::instance().setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    Theme::instance().apply();
+    // The interface's direction, as a language that reads from right to left
+    // sets it: a heading's title is laid out by the painter's direction.
+    QGuiApplication::setLayoutDirection(direction);
+    const auto restore = qScopeGuard(
+        [] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+    QStandardItemModel model(2, 2);
+    model.setHorizontalHeaderLabels(
+        {QStringLiteral("Name"), QStringLiteral("Length")});
+    model.setHeaderData(1, Qt::Horizontal,
+                        int(Qt::AlignRight | Qt::AlignVCenter),
+                        Qt::TextAlignmentRole);
+    QTreeView view;
+    view.setModel(&model);
+    QHeaderView *header = view.header();
+    header->setStretchLastSection(false);
+    header->resizeSection(0, 120);
+    header->resizeSection(1, 120);
+    header->setSortIndicatorShown(true);
+    header->setSortIndicator(1, Qt::AscendingOrder);
+    view.resize(400, 160);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const QImage image = header->grab().toImage();
+    const qreal scale = image.devicePixelRatio();
+    // The columns of the second section, inside its lines, that carry
+    // anything but its ground, scanned in from the end its chevron stands at.
+    const int start = header->sectionViewportPosition(1);
+    const QColor ground = image.pixelColor(qRound((start + 8) * scale), 1);
+    const int top = qRound(3 * scale);
+    const int bottom = image.height() - qRound(4 * scale);
+    const int first = qRound((start + 2) * scale);
+    const int last = qRound((start + header->sectionSize(1) - 3) * scale);
+    const auto inked = [&](int x) {
+      for (int y = top; y < bottom; ++y)
+        if (!withinTolerance(image.pixelColor(x, y), ground, 24))
+          return true;
+      return false;
+    };
+    const bool mirrored = direction == Qt::RightToLeft;
+    const int step = mirrored ? 1 : -1;
+    const auto inside = [&](int x) { return x >= first && x <= last; };
+    int x = mirrored ? first : last;
+    while (inside(x) && !inked(x))
+      x += step;
+    QVERIFY2(inside(x), "no chevron drawn");
+    // The chevron's own columns, and a title's that touches them.
+    while (inside(x) && inked(x))
+      x += step;
+    int clear = 0;
+    while (inside(x) && !inked(x)) {
+      x += step;
+      ++clear;
+    }
+    QVERIFY2(inside(x), "no title drawn beside the chevron");
+    QVERIFY2(clear >= qRound(3 * scale),
+             qPrintable(QStringLiteral("%1 clear columns between the chevron "
+                                       "and the title")
+                            .arg(clear)));
+  }
+
   void splitterHandlesKeepAHairlineInTheirRoom_data() {
     QTest::addColumn<int>("orientation");
     QTest::addColumn<int>("room");

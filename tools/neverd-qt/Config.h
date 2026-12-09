@@ -372,6 +372,13 @@ inline constexpr int kWorkbenchStyleTabButtonInset = 4;
 /// box and a spin box.  A spin box's text keeps it from the box's buttons
 /// too.
 inline constexpr int kWorkbenchStyleFieldTextInset = 5;
+/// A sorted heading's title keeps this much room more from the end of its
+/// section, for the chevron of the sort.  theme.qss draws the chevron ten
+/// pixels wide in the section's end and pads the title six pixels in from the
+/// line there, where Qt's common style takes the chevron's room off the title
+/// itself: the ten pixels, less the seven the title keeps already, and a gap
+/// of four.
+inline constexpr int kWorkbenchStyleHeaderChevronRoom = 7;
 /// A toolbar's separator stops this far short of the bar's edges.
 inline constexpr int kWorkbenchStyleToolBarSeparatorInset = 3;
 
