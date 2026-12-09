@@ -12,6 +12,7 @@
 
 #include "../CDisplayFieldPath.h"
 #include "../CDisplayFrameRecord.h"
+#include "../CExceptionSupport.h"
 #include "../CLogicalCondition.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
@@ -54,6 +55,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
+#include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64WritebackMemoryC.h"
 #include "neverd/backend/c/render/X86/X87GuardedValueRender.h"
 #include "neverd/debug/UserPrototype.h"
@@ -72,6 +74,7 @@
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -2269,11 +2272,163 @@ std::string HighCWriter::reconstructedStackMemoryStatement(const HighExpr &E) {
   return Text;
 }
 
+std::optional<unsigned>
+HighCWriter::aarch64ResultEntryRegister(const HighFunc &Func,
+                                        bool &Refused) const {
+  Refused = false;
+  // Executable C alone states the native entry; pseudocode keeps the
+  // function as its C takes the storage.
+  const TargetRegInfo &TRI = getTargetRegInfo(Opts.TheArch);
+  const uint64_t Storage = TRI.indirectResultReg();
+  if (Opts.TheArch != Arch::AArch64 || Opts.StructuredExceptionSyntax ||
+      !EmitFunctionWrapper || !Storage || Func.Params.empty() ||
+      Func.Params.back().RegOff != Storage || Func.AArch64SVEContextRestore)
+    return std::nullopt;
+  // Go's R8 is its ninth integer argument, no result storage.
+  if (Opts.Image && isGoCode(*Opts.Image, Func.Entry))
+    return std::nullopt;
+  const std::vector<size_t> Indices = emittedParamIndices(Func);
+  if (Indices.empty() || Indices.back() + 1 != Func.Params.size() ||
+      Func.IsVariadic || Func.UsesNativeVariadicStack) {
+    Refused = true;
+    return std::nullopt;
+  }
+  // The integer registers C passes the parameters before it in, as the
+  // definition declares them: a vector or floating parameter takes none, a
+  // scalar one each, a 16-byte integer an even pair (AAPCS64's NGRN rounded
+  // up). A record, which C may pass in a pair or in memory, leaves the
+  // register unknown.
+  unsigned Integers = 0;
+  for (size_t I = 0; I + 1 < Indices.size(); ++I) {
+    const TypeRef Type = emittedParamType(Func, Indices[I]);
+    if (Type && (Type->Kind == NdTypeKind::Float ||
+                 (Type->Kind == NdTypeKind::Vector && Type->Size <= 16)))
+      continue;
+    if (Type && Type->Kind == NdTypeKind::Int && Type->Size == 16) {
+      Integers = (Integers + 1) / 2 * 2 + 2;
+      continue;
+    }
+    if (Type &&
+        (Type->Size > 8 || Type->Kind == NdTypeKind::Struct ||
+         Type->Kind == NdTypeKind::Array || Type->Kind == NdTypeKind::Vector)) {
+      Refused = true;
+      return std::nullopt;
+    }
+    ++Integers;
+  }
+  if (Integers >= TRI.IntParamRegs.size()) {
+    Refused = true;
+    return std::nullopt;
+  }
+  return Integers;
+}
+
+bool HighCWriter::callsAArch64ResultBody(const HighExpr &E,
+                                         bool CalleeIsTarget) const {
+  if (E.IntrinsicId != Intrinsic::None || CalleeIsTarget)
+    return false;
+  const HighFunc *Defined = calledDefinition(E);
+  bool Refused = false;
+  return Defined && aarch64ResultEntryRegister(*Defined, Refused);
+}
+
+std::optional<std::string>
+HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
+  const auto Refuse = [](llvm::StringRef Why) {
+    throw std::invalid_argument(
+        ("AArch64 result storage in X8 has no C form: " + Why).str());
+  };
+  // The callee as the call prints it: a name, or the target it computes.
+  const std::string Name = callIdentifier(E);
+  const bool CalleeIsTarget =
+      E.IsIndirectCall && (Name.empty() || Name == "indirect" ||
+                           Name == "indirect_call" || E.IndirectParamIdx >= 0 ||
+                           (E.IndirectTarget && E.IndirectTarget->IntrinsicId ==
+                                                    Intrinsic::A64_AuthBranch));
+  // The body of a function of this unit takes the storage as its last
+  // parameter, as the call passes it.
+  if (callsAArch64ResultBody(E, CalleeIsTarget))
+    return std::nullopt;
+  // A record the callee's declaration returns, which C passes the storage
+  // for itself (libc::recordCallArguments).
+  if (!CalleeIsTarget)
+    if (const auto Callee = debugCallee(E);
+        Callee && sourceRecordCallee(Name, *Callee, calledDefinition(E)))
+      if (const auto Record = libc::recordCallArguments(
+              *Callee, Opts.TheArch, Opts.Format, Opts.libcVariant());
+          Record && Record->ResultPointer)
+        return std::nullopt;
+  if (E.Operands.empty() || !E.Operands.back())
+    Refuse("a call passes none");
+  std::string Callee = Name;
+  if (CalleeIsTarget) {
+    if (!E.IndirectTarget ||
+        E.IndirectTarget->IntrinsicId == Intrinsic::A64_AuthBranch)
+      Refuse("a call that passes it has no plain target");
+    const TypeRef ReturnType = callResultType(E);
+    Callee = aarch64PAuthRawCalleeC(
+        indirectCalleeStr(*E.IndirectTarget, ReturnType ? ReturnType : E.Type,
+                          indirectCallFunctionType(E)));
+  }
+  // The arguments beside the storage, each in its register's C type.
+  std::vector<std::string> Types, Arguments;
+  unsigned Integers = 0, Vectors = 0;
+  for (size_t I = 0; I + 1 < E.Operands.size(); ++I) {
+    if (!E.Operands[I])
+      Refuse("a call that passes it lost an argument");
+    const TypeRef &Type = E.Operands[I]->Type;
+    std::string C;
+    if (Type && Type->Kind == NdTypeKind::Float &&
+        (Type->Size == 4 || Type->Size == 8)) {
+      C = Type->Size == 4 ? "float" : "double";
+      ++Vectors;
+    } else if (Type && Type->Kind == NdTypeKind::Int && Type->Size == 16) {
+      // An even pair, which moving every argument two registers down keeps
+      // even.
+      C = typeToC(Type);
+      Integers = (Integers + 1) / 2 * 2 + 2;
+    } else if (!Type || (Type->Size <= 8 && Type->Kind != NdTypeKind::Float &&
+                         Type->Kind != NdTypeKind::Struct &&
+                         Type->Kind != NdTypeKind::Array &&
+                         Type->Kind != NdTypeKind::Vector)) {
+      C = "uint64_t";
+      ++Integers;
+    } else {
+      Refuse("a call that passes it passes a record, a vector or a wide "
+             "value beside it");
+    }
+    Types.push_back(C);
+    Arguments.push_back("(" + C + ")(" + exprStr(*E.Operands[I]) + ")");
+  }
+  if (Integers > kAArch64CallWithResultIntegerArguments ||
+      Vectors > getTargetRegInfo(Opts.TheArch).FPParamRegs.size())
+    Refuse("a call that passes it passes beside it more arguments than "
+           "registers hold");
+  // What the call yields, as the expression's type: never a record, which C
+  // would return in storage of its own.
+  if (E.Type && (E.Type->Kind == NdTypeKind::Struct ||
+                 E.Type->Kind == NdTypeKind::Array || E.Type->Size > 16))
+    Refuse("a call that passes it yields a record");
+  const std::string Return =
+      E.Type && E.Type->Kind != NdTypeKind::Void ? typeToC(E.Type) : "void";
+  noteAArch64ResultSupport(Opts);
+  return aarch64ResultCallC(Return, Callee,
+                            "(uintptr_t)(" + exprStr(*E.Operands.back()) + ")",
+                            Types, Arguments);
+}
+
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   // A call that may unwind into a landing pad prints only in its thunk.
   if (!ItaniumCallSites.empty() && !RenderingItaniumThunk && E.CallSiteAddr &&
       !ItaniumCallOutsideBridge && ItaniumCallSites.count(E.CallSiteAddr))
     ItaniumCallOutsideBridge = E.CallSiteAddr;
+  // A call that hands its callee result storage in X8 as native code does,
+  // unless the source states the call (renderSourceCallExpr).
+  if (E.IndirectResultArgument && E.IntrinsicId == Intrinsic::None &&
+      !E.SourceCallHint && Opts.TheArch == Arch::AArch64 &&
+      !Opts.StructuredExceptionSyntax && EmitFunctionWrapper)
+    if (std::optional<std::string> Text = renderAArch64ResultCall(E))
+      return *Text;
   if (!E.IsIndirectCall && E.CallTarget == "__builtin_alloca" &&
       E.Operands.size() == 1 && !StackAllocationSizeHelper.empty())
     return "__builtin_alloca(" + StackAllocationSizeHelper + "(" +
@@ -2843,10 +2998,12 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   const TypeRef IndirectPrototype = indirectCallFunctionType(E);
   // A call through a parameter is named after it, but the parameter is only
   // callable in C when it is typed as a function pointer.
+  bool CalleeIsTarget = false;
   if (E.IsIndirectCall && E.IndirectTarget &&
       (Name.empty() || Name == "indirect" || Name == "indirect_call" ||
        E.IndirectParamIdx >= 0 ||
        E.IndirectTarget->IntrinsicId == Intrinsic::A64_AuthBranch)) {
+    CalleeIsTarget = true;
     const TypeRef ReturnType = callResultType(E);
     Name = indirectCalleeStr(
         *E.IndirectTarget, ReturnType ? ReturnType : E.Type, IndirectPrototype);
@@ -2882,7 +3039,12 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           ? DefinedIndices.size()
       : Defined && !Defined->SourceTypeHint ? emittedParamCount(*Defined)
                                             : E.Operands.size();
-  std::string S = Name + "(";
+  // A function of this unit that takes AArch64 result storage in X8 is
+  // called at its body; its symbol names its native entry.
+  std::string S = (callsAArch64ResultBody(E, CalleeIsTarget)
+                       ? kAArch64IndirectResultBodyPrefix + Name
+                       : Name) +
+                  "(";
   const auto Callee = debugCallee(E);
   if (Callee && !Defined)
     if (const auto Signature = libc::floatingCallArguments(

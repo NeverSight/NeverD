@@ -361,9 +361,12 @@ void MedToHighConverter::lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
   Call->CallSiteAddr = CurOp.Addr;
   Call->IsTailCall = CurOp.IsTailCall;
   if (CurMed)
-    if (const auto *Info = CurMed->findCall(CurBlock.Id, CI))
+    if (const auto *Info = CurMed->findCall(CurBlock.Id, CI)) {
       Call->DenseIntegerStackArguments =
           hasDenseIntegerCallStack(*Info, Call->Operands.size());
+      Call->IndirectResultArgument = Info->IndirectResultArgument &&
+                                     Call->Operands.size() == Info->Args.size();
+    }
   Call->IsIndirectCall = Target.IsIndirect;
   Call->IndirectParamIdx = Target.IndirectParam;
   Call->DoesNotReturn = CurOp.DoesNotReturn;

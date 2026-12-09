@@ -961,6 +961,9 @@ public:
   std::optional<std::string> unknownBitwiseText(const llvm::BinaryOperator &Op);
   /// \p Call as C; as a \p Statement, whose value nothing reads.
   std::string callExpr(const llvm::CallBase &Call, bool Statement = false);
+  /// \p Call, which hands code of no body of this unit AArch64 result
+  /// storage in X8, through the support routine (AArch64ResultStorageC.h).
+  std::string aarch64ResultCallText(const llvm::CallBase &Call);
   /// The C function-pointer type of \p Call's callee, from the call's own
   /// type and convention.  \p Strict refuses what shown C may approximate.
   std::string indirectCalleeType(const llvm::CallBase &Call, bool Strict);

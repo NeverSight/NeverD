@@ -62,6 +62,9 @@ TEST(CSupport, EveryFileAUnitNamesIsTheOneItIsBuiltFrom) {
   // The Go routines, whatever the target.
   for (const std::string &Name : neverd::goExceptionSupportFiles())
     expectServed(Name);
+  // AArch64's result storage in X8.
+  for (const std::string &Name : neverd::aarch64ResultSupportFiles())
+    expectServed(Name);
 }
 
 TEST(CSupport, NoOtherNameHasAFile) {
@@ -79,11 +82,19 @@ TEST(CSupport, TheNoteReadsBackTheFilesItWasPrintedWith) {
   const std::set<std::string> Units[] = {
       {"neverd_go.c", "neverd_go.h"},
       {"neverd_eh.h", "neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"},
-      {"neverd_eh_msvc.c", "neverd_eh_msvc.h", "neverd_eh_msvc_x86_64.S"}};
+      {"neverd_eh_msvc.c", "neverd_eh_msvc.h", "neverd_eh_msvc_x86_64.S"},
+      {"neverd_abi.h", "neverd_abi_aarch64.S"},
+      {"neverd_abi.h", "neverd_abi_aarch64.S", "neverd_go.c", "neverd_go.h"}};
   for (const std::set<std::string> &Files : Units) {
-    const std::vector<std::string> Named = neverd::sdk::supportNoteFiles(
-        neverd::sdk::supportNote(Files) + "int f(void);\n");
+    const std::string Note = neverd::sdk::supportNote(Files);
+    const std::vector<std::string> Named =
+        neverd::sdk::supportNoteFiles(Note + "int f(void);\n");
     EXPECT_EQ(Named, std::vector<std::string>(Files.begin(), Files.end()));
+    // The AArch64 routine is assembled with the C, which calls it where it
+    // is built for AArch64.
+    EXPECT_EQ(Note.find("assemble neverd_abi_aarch64.S") != std::string::npos,
+              Files.count("neverd_abi_aarch64.S") != 0)
+        << Note;
   }
   EXPECT_TRUE(neverd::sdk::supportNoteFiles("int f(void);\n").empty());
   EXPECT_TRUE(

@@ -1089,6 +1089,18 @@ Open, in order:
   X19 as each invoke left it, but HighC takes the pad's value as unknown
   (`v139_known = 0` on the pad's path), where LLVM C joins it; and the macOS
   lane awaits CI.
+- **AArch64 result storage in X8 at the native boundary.** Fixed
+  (`AArch64ResultStorageC.h`, `stateAArch64IndirectResults`,
+  `neverd_aarch64_call_with_result`): the macOS arm64 Rust lane's panic
+  called `type_id` through its vtable with the result storage as an argument
+  where native code takes it in X8. Executable C built for AArch64 now gives
+  a function that takes the storage a native entry and calls code outside the
+  unit through the support routine; Go code, whose R8 is an argument, keeps
+  its own. Open: a function that takes the storage after eight integer
+  parameters or a record, a call that passes more than eight integer arguments
+  or a record beside it, and an arm64e authenticated call that passes it are
+  left out (an entry that copies the storage to the stack would serve the
+  first); the macOS and Linux arm64 lanes have run neither on CI yet.
 - **Code addresses in LLVM C's image storage.** LLVM C names the functions
   the code slots of the image objects its code takes the address of hold
   (`neverd.image-code`), for objects the debug information sizes; an object

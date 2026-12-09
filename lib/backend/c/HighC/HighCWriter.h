@@ -766,6 +766,20 @@ public:
   /// through the slot of a symbol the image defines itself, or null.
   const HighFunc *variadicOwnRoutineOfStub(const HighFunc &Func) const;
   std::string renderCallExpr(const HighExpr &E);
+  /// AArch64 result storage in X8 (LLVMIndirectResult.h on LLVM C's route).
+  /// The integer register \p Func's C takes the storage in, where its last
+  /// parameter is the storage, which its symbol's native entry moves X8 to;
+  /// none where it takes none. \p Refused says the function takes it where
+  /// no entry can move it, after eight integer parameters or a stack one.
+  std::optional<unsigned> aarch64ResultEntryRegister(const HighFunc &Func,
+                                                     bool &Refused) const;
+  /// Whether the call \p E, which names its callee unless \p CalleeIsTarget,
+  /// calls the body of a function of this unit that has such an entry.
+  bool callsAArch64ResultBody(const HighExpr &E, bool CalleeIsTarget) const;
+  /// The call \p E, which hands its callee the storage, through the support
+  /// routine neverd_aarch64_call_with_result; none where it calls the body
+  /// of a function of this unit that takes it (computeCallIdentifier).
+  std::optional<std::string> renderAArch64ResultCall(const HighExpr &E);
   std::string renderSourceCallExpr(const HighExpr &E);
   const HighFunc *sourceCallDefinition(const SourceCallTypeHint &Hint,
                                        llvm::StringRef Name) const;

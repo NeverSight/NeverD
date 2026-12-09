@@ -10,6 +10,7 @@
 #ifndef NEVERD_BACKEND_C_LLVMC_SOURCEFUNCTIONS_H
 #define NEVERD_BACKEND_C_LLVMC_SOURCEFUNCTIONS_H
 
+#include "neverd/backend/llvm/AArch64/LLVMIndirectResult.h"
 #include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
@@ -19,6 +20,7 @@
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Metadata.h"
+#include "llvm/IR/Module.h"
 
 namespace neverd::llvmc {
 
@@ -31,6 +33,15 @@ public:
     Selected.push_back(Only);
     Members.insert(Only);
     for (size_t I = 0; I != Selected.size(); ++I) {
+      // The body a native entry branches to is part of it
+      // (stateAArch64IndirectResults).
+      if (const llvm::Attribute Entry =
+              Selected[I]->getFnAttribute(kAArch64IndirectResultEntry);
+          Entry.isValid())
+        if (const llvm::Function *Body = Selected[I]->getParent()->getFunction(
+                Entry.getValueAsString().split(':').second);
+            Body && !Body->isDeclaration() && Members.insert(Body).second)
+          Selected.push_back(Body);
       // The funclets a function's Microsoft C++ tables name are parts of it
       // (emitSourceMsvcCxx).
       if (const llvm::MDNode *Funclets =

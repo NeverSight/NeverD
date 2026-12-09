@@ -46,6 +46,12 @@ constexpr unsigned char GoInterfaceData[] = {
 constexpr unsigned char GoRuntimeData[] = {
 #include "neverd_go.c.inc"
 };
+constexpr unsigned char AbiInterfaceData[] = {
+#include "neverd_abi.h.inc"
+};
+constexpr unsigned char AbiAArch64Data[] = {
+#include "neverd_abi_aarch64.S.inc"
+};
 
 template <size_t N> llvm::StringRef bytes(const unsigned char (&Data)[N]) {
   return llvm::StringRef(reinterpret_cast<const char *>(Data), N);
@@ -71,6 +77,8 @@ const char *neverd_c_support_file(const char *Name) {
       {"neverd_eh_msvc_x86_64.S", bytes(MsvcX86_64Data)},
       {"neverd_go.h", bytes(GoInterfaceData)},
       {"neverd_go.c", bytes(GoRuntimeData)},
+      {"neverd_abi.h", bytes(AbiInterfaceData)},
+      {"neverd_abi_aarch64.S", bytes(AbiAArch64Data)},
   };
   const auto *File = llvm::find_if(
       Files, [&](const SupportFile &F) { return F.Name == Name; });

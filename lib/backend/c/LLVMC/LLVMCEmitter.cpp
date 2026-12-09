@@ -74,6 +74,7 @@
 #include "neverd/backend/c/FloatingPointContract.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
+#include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ReturnProtectionC.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
@@ -83,6 +84,7 @@
 #include "neverd/backend/llvm/AArch64/AArch64SourceResultCall.h"
 #include "neverd/backend/llvm/AArch64/LLVMAArch64AuthenticatedCall.h"
 #include "neverd/backend/llvm/AArch64/LLVMAArch64ReturnProtection.h"
+#include "neverd/backend/llvm/AArch64/LLVMIndirectResult.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/backend/llvm/LLVMFloatingCall.h"
 #include "neverd/backend/llvm/LLVMName.h"
@@ -119,6 +121,7 @@
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/IntrinsicsAArch64.h"
 #include "llvm/IR/IntrinsicsX86.h"
@@ -969,6 +972,14 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     });
   };
   const auto NoteSupport = [&](const llvm::Function &Fn) {
+    // A call that passes AArch64 result storage in X8 through the support
+    // routine (AArch64ResultStorageC.h).
+    if (Opts.TheArch == Arch::AArch64 &&
+        llvm::any_of(llvm::instructions(Fn), [](const llvm::Instruction &I) {
+          const auto *Call = llvm::dyn_cast<llvm::CallBase>(&I);
+          return Call && callsThroughAArch64ResultRoutine(*Call);
+        }))
+      noteAArch64ResultSupport(Opts);
     for (const llvm::Function *Routine : GoSupportRoutines)
       if (Calls(*Routine, Fn)) {
         noteGoExceptionSupport(Opts);
@@ -1168,6 +1179,17 @@ llvm::IntegerType *LLVMCWriter::funnelShiftType(const llvm::CallBase &Call) {
 void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
   bool NeedsAArch64RawCall = false;
   bool NeedsAArch64ResultStorageCall = false;
+  // AArch64 result storage in X8 (AArch64ResultStorageC.h): a native entry
+  // or a call that hands it over.
+  bool NeedsAArch64ResultStorage = false;
+  if (Opts.TheArch == Arch::AArch64)
+    for (const llvm::Function &Fn : Mod)
+      NeedsAArch64ResultStorage |=
+          Fn.hasFnAttribute(kAArch64IndirectResultEntry) ||
+          llvm::any_of(llvm::instructions(Fn), [](const llvm::Instruction &I) {
+            const auto *Call = llvm::dyn_cast<llvm::CallBase>(&I);
+            return Call && callsThroughAArch64ResultRoutine(*Call);
+          });
   bool NeedsX86SystemRegisterDispatch = false;
   bool NeedsX86ScalarSystemDispatch = false;
   bool NeedsX86Flags16Dispatch = false;
@@ -1720,6 +1742,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
     OS << kAArch64PAuthCRawCallHeader;
   if (NeedsAArch64ResultStorageCall)
     OS << kResultCallCompilerContract;
+  if (NeedsAArch64ResultStorage)
+    OS << kAArch64ResultStorageCHeader;
   // The accesses' types or assumptions are written only when an access can
   // name a type; otherwise every access keeps its portable byte copy.
   UnalignedTypesWritten = Opts.UseUnalignedPointers && NeedsUnalignedTypes;

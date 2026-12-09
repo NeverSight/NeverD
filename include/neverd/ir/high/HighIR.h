@@ -129,6 +129,10 @@ struct HighExpr {
   /// another function, or to a part of this one another unwind record
   /// describes. No call-site table of this function covers what it runs.
   bool IsTailCall = false;
+  /// The last operand is the storage the call hands its callee for a result
+  /// returned in memory in the indirect result location register (AArch64
+  /// X8: MedCallInfo::IndirectResultArgument).
+  bool IndirectResultArgument = false;
   /// ATOMIC_ADD's source-only return-slot address, proved by MedIR. Preserve
   /// the transaction but address the compiled function's actual return slot.
   std::optional<uint16_t> SourceReturnSlotOffset;

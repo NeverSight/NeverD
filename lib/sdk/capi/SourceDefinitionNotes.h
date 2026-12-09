@@ -58,19 +58,32 @@ inline std::string supportNote(const std::set<std::string> &Files) {
   std::string Note(SupportNoteMarker);
   for (const std::string &File : Files)
     Note += " " + File;
+  Note += " (NeverD's C support library, resources/c-support: ";
+  // AArch64 result storage in X8 (neverd_abi.h) is passed by assembly that
+  // a build for another target leaves empty.
+  const std::string Machine =
+      Files.count("neverd_abi_aarch64.S")
+          ? "; assemble neverd_abi_aarch64.S with this C, which calls it "
+            "where the C is built for AArch64"
+          : "";
   if (Files.count("neverd_go.c") && !Files.count("neverd_eh_itanium.cpp") &&
       !Files.count("neverd_eh_msvc.c"))
-    return Note + " (NeverD's C support library, resources/c-support: build "
-                  "neverd_go.c and this C with C11, and with POSIX threads "
-                  "where the system has them) */\n";
+    return Note +
+           "build neverd_go.c and this C with C11, and with POSIX "
+           "threads where the system has them" +
+           Machine + ") */\n";
   if (Files.count("neverd_eh_msvc.c"))
-    return Note + " (NeverD's C support library, resources/c-support: build "
-                  "neverd_eh_msvc.c, neverd_eh_msvc_x86_64.S and this C with "
-                  "clang for x64 Windows, and link with the Microsoft C++ "
-                  "runtime) */\n";
-  return Note + " (NeverD's C support library, resources/c-support: build "
-                "neverd_eh_itanium.cpp against the program's C++ runtime, "
-                "and this C with unwind tables) */\n";
+    return Note +
+           "build neverd_eh_msvc.c, neverd_eh_msvc_x86_64.S and this C "
+           "with clang for x64 Windows, and link with the Microsoft "
+           "C++ runtime" +
+           Machine + ") */\n";
+  if (Files.count("neverd_eh_itanium.cpp") || Machine.empty())
+    return Note +
+           "build neverd_eh_itanium.cpp against the program's C++ "
+           "runtime, and this C with unwind tables" +
+           Machine + ") */\n";
+  return Note + Machine.substr(2) + ") */\n";
 }
 
 /// The note saying how the text's definitions are called where that is not

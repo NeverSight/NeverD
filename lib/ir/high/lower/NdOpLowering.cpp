@@ -208,6 +208,9 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
       CallExpr->SourceCalleeType = Info->SourceCalleeType;
       CallExpr->DenseIntegerStackArguments =
           hasDenseIntegerCallStack(*Info, CallExpr->Operands.size());
+      CallExpr->IndirectResultArgument =
+          Info->IndirectResultArgument &&
+          CallExpr->Operands.size() == Info->Args.size();
     }
   if (auto Signature = boundFloatingCallArguments(
           CurOp, TargetArch,

@@ -571,6 +571,11 @@ struct MedCallInfo {
   /// none of these.
   int ZeroFilledIntegerArg = -1;
   uint16_t StackArgumentSlotBytes = 0;
+  /// The last argument is the storage the call hands its callee for a result
+  /// returned in memory, in the indirect result location register (AArch64
+  /// X8), which a translated callee takes as its last parameter
+  /// (detectIndirectResultParam): a native callee takes it in that register.
+  bool IndirectResultArgument = false;
 };
 
 /// A same-frame Windows local unwind (`_local_unwind(EstablisherFrame, T)`)

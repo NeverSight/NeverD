@@ -1164,6 +1164,15 @@ register arguments across indexed stores and multiple predecessor blocks,
 immutable printf formats mixing integer and FP arguments, explicit X8 result
 buffers, and scalar FP call results through views and shared returns. Negative
 controls retain unsupported format/ABI combinations and genuine integer returns.
+`AAPCS64CallContract.AFunctionTakingResultStorageKeepsANativeEntry` and
+`AAPCS64CallContract.ACallToCodeOutsideTheUnitHandsItsStorageInX8` run LLVM C
+and plain HighC that take and pass result storage in X8 at the native boundary:
+a native caller hands the entry its storage in X8 as C does for a record wider
+than two registers, the unit's caller calls the body, and a call to a function
+of another unit passes the storage through `neverd_aarch64_call_with_result`
+to a callee that takes it in X8, and the routine hands a native callee eight
+words, the last two from the stack. Built for another host, the same C keeps
+the storage as the last argument and runs too.
 Its C++ cleanup fixtures execute both normal and throwing paths when the LSDA
 range includes frame restoration, including a saved register carrying a local
 address; arbitrary saved values remain unknown. `NeverDItaniumHandlerTests`
@@ -29568,7 +29577,7 @@ qualified where both views pass on that operating system's own runner.
 | Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
 | macOS arm64 Mach-O | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | qualified (CI) |
 | macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: awaits CI after the image storage name and relocation fixes |
-| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: awaits CI after the arm64 forwarded record proof |
+| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: awaits CI after the X8 result storage boundary, which the panic's `type_id` call through its vtable crosses |
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC `cl` /Od /O2; clang FH3 under Wine here | `NeverDMsvcSourceEHTests` | open: awaits a Windows CI run that reaches its tests |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc` | `NeverDMsvcSourceEHTests` | open: as above |
 | Windows x64 PE | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | passes here under Wine; open on a Windows runner |
@@ -29582,7 +29591,11 @@ Boundaries qualified with the lanes above: an original C++ helper's throw
 through translated cleanup frames into a translated catch, and an original
 caller's catch of a translated throw (`NativeAndTranslatedFramesShareTheUnwind`);
 a Rust panic into an `extern "C"` frame, which aborts as the original does;
-a translated Microsoft C++ throw that native catches take. A Go unit's
+a translated Microsoft C++ throw that native catches take; on AArch64, a
+native call of a translated function that returns its result in memory, and a
+translated call of a native one, each handing the storage over in X8
+(`AAPCS64CallContract.AFunctionTakingResultStorageKeepsANativeEntry`,
+`AAPCS64CallContract.ACallToCodeOutsideTheUnitHandsItsStorageInX8`). A Go unit's
 functions take the C calling convention, so a native Go caller needs a
 wrapper NeverD does not write (`neverd.callable`), and no such boundary is
 qualified. The Go lanes' records rest on Go 1.22's `_defer` layout, whose

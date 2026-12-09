@@ -27,6 +27,7 @@
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -36,6 +37,8 @@
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/FileUtilities.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/Regex.h"
 #include "llvm/Support/SourceMgr.h"
@@ -79,6 +82,44 @@ constexpr uint32_t SetFrame = 0x910003FDu;  // mov x29, sp
 constexpr uint32_t AddW0One = 0x11000400u;  // add w0, w0, #1
 constexpr uint32_t PopFrame = 0xA8C17BFDu;  // ldp x29, x30, [sp], #16
 constexpr uint32_t Ret = 0xD65F03C0u;
+/// The support routine that hands a callee result storage in X8, which
+/// assembles to nothing where the C is built for another target.
+constexpr const char *kResultStorageRoutine =
+    NEVERD_C_SUPPORT_DIR "/neverd_abi_aarch64.S";
+/// The driver of the routed call tests: take_pair, and on AArch64 the
+/// routine itself handing a native callee storage and eight words, the last
+/// two of which it reads from the stack.
+constexpr const char *kRoutineOfEightArguments = R"C(
+#if defined(__aarch64__)
+struct eight_sums { uint64_t low, high, unused; };
+static struct eight_sums sum_eight(uint64_t a, uint64_t b, uint64_t c,
+                                   uint64_t d, uint64_t e, uint64_t f,
+                                   uint64_t g, uint64_t h) {
+  struct eight_sums sums = {a + b + c + d, e + f + g + h, 0};
+  return sums;
+}
+#endif
+int main(void) {
+  if (take_pair() != 15)
+    return 1;
+#if defined(__aarch64__)
+  struct eight_sums sums = {0, 0, 0};
+  ((void (*)(void *, void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+             uint64_t, uint64_t, uint64_t))neverd_aarch64_call_with_result)(
+      (void *)sum_eight, &sums, 1, 2, 3, 4, 5, 6, 7, 8);
+  if (sums.low != 10 || sums.high != 26)
+    return 2;
+#endif
+  return 0;
+}
+)C";
+/// write_float_buffer as native code, which takes its buffer in X8.
+constexpr const char *kNativeFloatBufferWriter = R"C(
+__attribute__((naked)) uint64_t write_float_buffer(uint64_t value, float input,
+                                                   void *buffer) {
+  __asm__ volatile("str x0, [x8]\n\tfcvtzs w1, s0\n\tstr w1, [x8, #8]\n\tret");
+}
+)C";
 
 /// The canonical PLT entry at \p At for the import in \p Slot.
 std::vector<uint32_t> pltEntry(va_t At, va_t Slot) {
@@ -807,6 +848,11 @@ TEST(AAPCS64CallContract, IndirectResultsKeepFloatingInputsBeforeTheBuffer) {
         if (OmitCallee) {
           // An independently supplied implementation must agree with the
           // omitted callee's projected C signature, including its low FP lane.
+          // LLVM C built for AArch64 hands the buffer over in X8, as the
+          // native callee takes it (AArch64ResultStorageC.h).
+          if (LLVM)
+            Source += "\n#if defined(__aarch64__)\n" +
+                      std::string(kNativeFloatBufferWriter) + "#else";
           Source += LLVM ? "\nuint64_t write_float_buffer(uint64_t value, "
                          : "\nint64_t write_float_buffer(int64_t value, ";
           Source += R"C(float input, void *buffer) {
@@ -815,12 +861,144 @@ TEST(AAPCS64CallContract, IndirectResultsKeepFloatingInputsBeforeTheBuffer) {
   return value;
 }
 )C";
+          if (LLVM)
+            Source += "#endif\n";
         }
         Source += "\nint main(void) { return read_float_buffer() != 12; }\n";
         for (const char *Level : {"-O0", "-O2"})
-          source_call_execution_test::compileAndRun(Source, {Level});
+          source_call_execution_test::compileAndRun(
+              Source, {Level, kResultStorageRoutine});
       }
     }
+  }
+}
+
+/// The C of the functions at \p Entries of \p Img that runs: LLVM C, or
+/// HighC in its plain form, with the support files it calls in \p Support.
+std::string executableC(const BinaryImage &Img, std::set<va_t> Entries,
+                        bool LLVM, std::set<std::string> &Support) {
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.OnlyFunctionEntries = std::move(Entries);
+  Options.LiftMode = Options.SourceProjection = LLVM;
+  const auto Result = Pipeline().run(Img, Context, Options);
+  EXPECT_TRUE(Result.Success) << Result.Error;
+  if (!Result.Success)
+    return {};
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions COptions;
+  COptions.TheArch = Img.Arch;
+  COptions.Format = Img.Format;
+  COptions.Image = &Img;
+  COptions.StructuredExceptionSyntax = false;
+  COptions.SupportFiles = &Support;
+  EXPECT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Out, COptions,
+                                         nullptr, &Img)
+                   : HighCEmitter().emit(Result.HighFuncs, Out, COptions));
+  return Source;
+}
+
+/// take_pair hands fill_pair storage of its frame in X8, as AAPCS64 hands a
+/// callee storage for a result it returns in memory, and adds the two words
+/// fill_pair stores there: its argument and the next number.
+constexpr va_t PairFiller = Text + 0x80;
+BinaryImage pairStorageImage() {
+  const uint32_t Call = 0x94000000u | ((PairFiller - (Text + 16)) / 4);
+  return makeImage({{Text,
+                     {0xA9BD7BFDu, SetFrame, // 48-byte frame
+                      0xD28000E0u,           // mov x0, #7
+                      0x910043E8u,           // add x8, sp, #16
+                      Call, 0xA94107E0u,     // ldp x0, x1, [sp, #16]
+                      0x8B010000u, 0xA8C37BFDu, Ret}},
+                    {PairFiller,
+                     {0xF9000100u, // str x0, [x8]
+                      0x91000401u, // add x1, x0, #1
+                      0xF9000501u, // str x1, [x8, #8]
+                      Ret}}},
+                   {{Text, "take_pair"}, {PairFiller, "fill_pair"}}, {});
+}
+
+TEST(AAPCS64CallContract, AFunctionTakingResultStorageKeepsANativeEntry) {
+  const BinaryImage Image = pairStorageImage();
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::set<std::string> Support;
+    const std::string Source =
+        executableC(Image, {Text, PairFiller}, LLVM, Support);
+    // The symbol names an entry that takes the storage in X8 and hands it
+    // to the body in the register the body's C takes it in, X1; the caller
+    // calls the body, as C calls it.
+    EXPECT_NE(Source.find("#if __neverd_aarch64_x8"), std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("mov x1, x8\\n\\tb \" __neverd_x8_symbol("
+                          "neverd_x8_body_fill_pair)"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(body(Source, "take_pair").find("neverd_x8_body_fill_pair("),
+              std::string::npos)
+        << Source;
+    EXPECT_EQ(Source.find("__builtin_choose_expr"), std::string::npos)
+        << Source;
+    EXPECT_TRUE(Support.empty());
+    source_call_execution_test::compileAndRun(Source + R"C(
+struct pair_storage { uint64_t first, second, unused; };
+int main(void) {
+  if (take_pair() != 15)
+    return 1;
+#if defined(__aarch64__)
+  /* C hands a record this large storage in X8 too. */
+  struct pair_storage pair =
+      ((struct pair_storage (*)(uint64_t))(void *)fill_pair)(20);
+  if (pair.first != 20 || pair.second != 21)
+    return 2;
+#endif
+  return 0;
+}
+)C");
+  }
+}
+
+TEST(AAPCS64CallContract, ACallToCodeOutsideTheUnitHandsItsStorageInX8) {
+  const BinaryImage Image = pairStorageImage();
+  // fill_pair as native code: in another unit, which takes the storage in
+  // X8 where it is built for AArch64, as C's last parameter elsewhere.
+  llvm::SmallString<128> Filler;
+  ASSERT_FALSE(
+      llvm::sys::fs::createTemporaryFile("neverd-fill-pair", "c", Filler));
+  llvm::FileRemover RemoveFiller(Filler);
+  {
+    std::error_code EC;
+    llvm::raw_fd_ostream Out(Filler, EC);
+    ASSERT_FALSE(EC);
+    Out << R"C(#include <stdint.h>
+#if defined(__aarch64__)
+__attribute__((naked)) void fill_pair(void) {
+  __asm__ volatile("str x0, [x8]\n\tadd x1, x0, #1\n\tstr x1, [x8, #8]\n\tret");
+}
+#else
+uint64_t fill_pair(uint64_t value, void *storage) {
+  ((uint64_t *)storage)[0] = value;
+  ((uint64_t *)storage)[1] = value + 1;
+  return value;
+}
+#endif
+)C";
+  }
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::set<std::string> Support;
+    const std::string Source = executableC(Image, {Text}, LLVM, Support);
+    EXPECT_NE(Source.find("__builtin_choose_expr(__neverd_aarch64_x8, "),
+              std::string::npos)
+        << Source;
+    EXPECT_EQ(Support,
+              (std::set<std::string>{"neverd_abi.h", "neverd_abi_aarch64.S"}));
+    for (const char *Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + kRoutineOfEightArguments,
+          {Level, Filler.str(), kResultStorageRoutine});
   }
 }
 

@@ -21,6 +21,7 @@
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/AArch64/AArch64SourceResultCall.h"
 #include "neverd/backend/llvm/AArch64/LLVMEntryABI.h"
+#include "neverd/backend/llvm/AArch64/LLVMIndirectResult.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/backend/llvm/LLVMFloatingCall.h"
 #include "neverd/backend/llvm/LLVMName.h"
@@ -2213,6 +2214,10 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         CalleeTy, Callable, CoercedArgs, AuthenticationBundles,
         CalleeTy->getReturnType()->isVoidTy() ? "" : "call");
     Call->setCallingConv(Callee->getCallingConv());
+    // The call hands its callee result storage in X8, which a native callee
+    // takes in that register (stateAArch64IndirectResults).
+    if (CI && CI->IndirectResultArgument && TargetArch == Arch::AArch64)
+      Call->addFnAttr(llvm::Attribute::get(*Ctx, kAArch64IndirectResultCall));
     if (isMIPS(TargetArch) && Op.ScalarCallSignature) {
       const auto &Signature = *Op.ScalarCallSignature;
       if (CalleeTy != floatingCallType(*Ctx, Signature)) {
@@ -2395,6 +2400,9 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                            IRetTy->isVoidTy()    ? ""
                            : CoercedArgs.empty() ? "icall"
                                                  : "call");
+    if (CI && CI->IndirectResultArgument && TargetArch == Arch::AArch64)
+      if (auto *Made = llvm::dyn_cast<llvm::CallBase>(Result))
+        Made->addFnAttr(llvm::Attribute::get(*Ctx, kAArch64IndirectResultCall));
   }
 
   // Itanium call-site ranges are tight around individual calls rather than

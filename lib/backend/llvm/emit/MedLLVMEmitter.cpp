@@ -34,6 +34,7 @@
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/AArch64/LLVMEntryABI.h"
+#include "neverd/backend/llvm/AArch64/LLVMIndirectResult.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/LLVMSourceCallValue.h"
@@ -51,6 +52,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
@@ -823,6 +825,16 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
   auto *FuncTy = llvm::FunctionType::get(RetType, ParamTypes, Func.IsVariadic);
   auto *LLVMFunc = llvm::Function::Create(
       FuncTy, llvm::GlobalValue::ExternalLinkage, EmittedName, Mod);
+  // AArch64 hands result storage in X8, which the function takes as its last
+  // parameter (detectIndirectResultParam): source C gives it a native entry
+  // (stateAArch64IndirectResults).
+  if (const uint64_t IRR = TRI.indirectResultReg();
+      IRR && TargetArch == Arch::AArch64 && !Func.Params.empty() &&
+      Func.Params.back().RegOff == IRR &&
+      ParamTypes.size() == Func.Params.size() &&
+      !(Img && isGoCode(*Img, Func.Entry)))
+    LLVMFunc->addFnAttr(kAArch64IndirectResultParam,
+                        std::to_string(Func.Params.size() - 1));
   if (PreserveUnknownSourceValues && Func.SourceParametersBound &&
       Func.SourceTypeHint && Func.ReturnType &&
       Func.ReturnType->Kind == NdTypeKind::Int && Func.ReturnType->IsSigned &&
@@ -1956,6 +1968,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
         syncError() << llvm::toString(Entry.takeError()) << '\n';
         return nullptr;
       }
+      // The declared entry takes the storage as its signature does.
+      if (*Entry != Body)
+        Body->removeFnAttr(kAArch64IndirectResultParam);
       if (SourceMap)
         SourceMap->Functions[Function.Entry] = *Entry;
     }
@@ -1981,6 +1996,37 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
         }
       }
     return nullptr;
+  }
+
+  // AArch64 result storage in X8, as native code takes it, for source C: a
+  // native entry for each function that takes it, whose calls LLVM C prints
+  // through the support routine (AArch64ResultStorageC.h). A function whose
+  // storage no entry can move is refused, as one whose resolved call is: a
+  // unit that names what it leaves out emits again without it.
+  if (AnalysisRecoveryForSource && TheArch == Arch::AArch64) {
+    const auto Refusals = stateAArch64IndirectResults(*Mod_);
+    for (const AArch64IndirectResultRefusal &Refusal : Refusals)
+      for (size_t I = 0; I < Funcs.size(); ++I) {
+        const auto Emitted = EmittedFuncNames.find(Funcs[I].Entry);
+        const llvm::StringRef Name = Emitted == EmittedFuncNames.end()
+                                         ? llvm::StringRef(Funcs[I].Name)
+                                         : llvm::StringRef(Emitted->second);
+        if ((!BodyMask || (*BodyMask)[I]) && !Name.empty() &&
+            Refusal.Function == Name) {
+          RefusedBodies.push_back({I, Refusal.Reason});
+          break;
+        }
+      }
+    if (!Refusals.empty())
+      return nullptr;
+    if (SourceMap)
+      for (const MedFunc &Function : Funcs) {
+        const auto Name = EmittedFuncNames.find(Function.Entry);
+        auto *Entry = Mod_->getFunction(
+            Name == EmittedFuncNames.end() ? Function.Name : Name->second);
+        if (Entry && Entry->hasFnAttribute(kAArch64IndirectResultEntry))
+          SourceMap->Functions[Function.Entry] = Entry;
+      }
   }
 
   // Mark the producer schema independently of per-function attachments.  A

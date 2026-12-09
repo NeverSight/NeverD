@@ -43,11 +43,13 @@
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
+#include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64WritebackMemoryC.h"
 #include "neverd/backend/c/render/CRotateBuiltins.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
 #include "neverd/backend/llvm/AArch64/AArch64SourceResultCall.h"
 #include "neverd/ir/SourceCallABI.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/CxxObjectActions.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
@@ -1816,6 +1818,14 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
   bool NeedsAArch64RawCall = false;
   bool NeedsSMEHeader = false;
   bool NeedsAArch64ResultStorageCall = false;
+  // Executable C states AArch64 result storage in X8 as native code passes
+  // it (AArch64ResultStorageC.h): a call that hands it over, or a function
+  // that takes it as its last parameter.
+  const uint64_t ResultStorage =
+      Opts.TheArch == Arch::AArch64 && !Opts.StructuredExceptionSyntax
+          ? getTargetRegInfo(Opts.TheArch).indirectResultReg()
+          : 0;
+  bool NeedsAArch64ResultStorage = false;
   const auto CheckType = [&](const TypeRef &Type) {
     TypeRef Current = Type;
     while (Current && Current->Kind == NdTypeKind::Ptr)
@@ -1845,6 +1855,8 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
       PossibleRotateWidths |= 1u << Expr->Type->Size;
     if (Expr->Kind == ExprKind::Call) {
       NeedsSMEHeader |= Expr->IntrinsicId == Intrinsic::A64_SmeCntsb;
+      NeedsAArch64ResultStorage |=
+          ResultStorage && Expr->IndirectResultArgument;
       if (HasMicroModes && !Expr->IsIndirectCall && Expr->CallAddr) {
         const auto Mode = Opts.Image->instructionModeAt(Expr->CallAddr);
         NeedsMicroModeReference |= Mode == InstructionMode::MicroMIPS;
@@ -1885,6 +1897,13 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
     CheckType(Function.ReturnType);
     for (const auto &Parameter : Function.Params)
       CheckType(Parameter.Type);
+    // The function's native entry (aarch64ResultEntryRegister), which Go
+    // code, whose R8 is an argument, has none of.
+    if (ResultStorage) {
+      bool Refused = false;
+      NeedsAArch64ResultStorage |=
+          aarch64ResultEntryRegister(Function, Refused).has_value();
+    }
     if (Function.AArch64SVEContextRestore)
       continue;
     walkStmts(Function.Body, [&](const HighStmt &Statement) {
@@ -1929,6 +1948,8 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
     OS << kAArch64PAuthCRawCallHeader;
   if (NeedsAArch64ResultStorageCall)
     OS << kResultCallCompilerContract;
+  if (NeedsAArch64ResultStorage)
+    OS << kAArch64ResultStorageCHeader;
   if (!Opts.EmitIncludes) {
     WriteInt128Spelling();
     if (NeedsBlockObject)
@@ -2370,6 +2391,21 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         }
     return false;
   };
+  // The body of a function that takes AArch64 result storage in X8, which
+  // calls of this unit call (aarch64ResultEntryRegister), is declared with
+  // the function, whose symbol names its native entry.
+  const auto DeclareResultBody = [&](const HighFunc &Function,
+                                     const TypeRef &ReturnType,
+                                     const std::string &Declarator) {
+    bool Refused = false;
+    if (!aarch64ResultEntryRegister(Function, Refused))
+      return;
+    if (Function.DoesNotReturn)
+      OS << "_Noreturn ";
+    OS << declaredAs(ReturnType,
+                     kAArch64IndirectResultBodyPrefix + Declarator + ")")
+       << ";\n";
+  };
   // A source-bound native helper can appear after its caller in the emitted
   // module. Declare its actual recovered function signature before any body.
   std::set<const HighFunc *> Prototyped;
@@ -2412,6 +2448,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (ParamCount == 0)
       Declarator += "void";
     OS << declaredAs(ReturnType, Declarator + ")") << ";\n";
+    DeclareResultBody(Function, ReturnType, Declarator);
   }
   CurrentFunc = nullptr;
   Analysis = {};
@@ -2441,6 +2478,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (Function->SourceTypeHint)
       OS << sourceConventionAttribute(Function->SourceTypeHint->Convention);
     OS << declaredAs(ReturnType, Declarator + ")") << ";\n";
+    DeclareResultBody(*Function, ReturnType, Declarator);
   }
   CurrentFunc = nullptr;
   Analysis = {};
@@ -2480,6 +2518,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (ParamCount == 0)
       Declarator += "void";
     OS << declaredAs(ReturnType, Declarator + ")") << ";\n";
+    DeclareResultBody(*Function, ReturnType, Declarator);
   }
   CurrentFunc = nullptr;
   Analysis = {};

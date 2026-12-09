@@ -65,6 +65,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
+#include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/backend/c/render/NativeVectorCall.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
@@ -6998,6 +6999,104 @@ LLVMCWriter::preservedIndirectCalleeStr(const llvm::CallBase &Call) {
   return retainCallSiteCType(Call, Type, Callee);
 }
 
+std::string LLVMCWriter::aarch64ResultCallText(const llvm::CallBase &Call) {
+  const auto Refuse = [](llvm::StringRef Why) {
+    throw std::invalid_argument(
+        ("AArch64 result storage in X8 has no C form: " + Why).str());
+  };
+  const unsigned Count = Call.arg_size();
+  if (Call.getFunctionType()->isVarArg() || Call.hasOperandBundles())
+    Refuse("a call that passes it is variadic or authenticated");
+  if (Count == 0 ||
+      (!Call.getArgOperand(Count - 1)->getType()->isPointerTy() &&
+       !Call.getArgOperand(Count - 1)->getType()->isIntegerTy(64)))
+    Refuse("a call passes no pointer for it");
+  // The arguments beside it, each as its register carries it.
+  std::vector<std::string> Types, Arguments;
+  unsigned Integers = 0, Vectors = 0;
+  for (unsigned I = 0; I + 1 < Count; ++I) {
+    const llvm::Value *Argument = Call.getArgOperand(I);
+    llvm::Type *Type = Argument->getType();
+    // Each integer argument is a 64-bit word, as the routine reads the last
+    // two from the stack: one its callee takes extended does so here too.
+    std::string C = typeToCLLVM(Type), Value = valueStr(Argument);
+    if (Type->isPointerTy()) {
+      ++Integers;
+      C = "uint64_t";
+      Value = "(uintptr_t)(" + Value + ")";
+    } else if (Type->isIntegerTy() && Type->getIntegerBitWidth() <= 64) {
+      ++Integers;
+      if (Type->getIntegerBitWidth() < 64 &&
+          Call.paramHasAttr(I, llvm::Attribute::SExt))
+        Value = "(int64_t)(int" +
+                std::to_string(
+                    std::max(8u, std::bit_ceil(Type->getIntegerBitWidth()))) +
+                "_t)(" + Value + ")";
+      C = "uint64_t";
+    } else if (Type->isIntegerTy(128)) {
+      // An even pair, which moving every argument two registers down keeps
+      // even.
+      Integers = (Integers + 1) / 2 * 2 + 2;
+    } else if (Type->isFloatTy() || Type->isDoubleTy() ||
+               (Type->isVectorTy() &&
+                Type->getPrimitiveSizeInBits().getFixedValue() <= 128)) {
+      // A vector register the routine leaves where it is.
+      ++Vectors;
+    } else {
+      Refuse("a call that passes it passes a record or a wide value beside "
+             "it");
+    }
+    Types.push_back(C);
+    Arguments.push_back("(" + C + ")(" + Value + ")");
+  }
+  if (Integers > kAArch64CallWithResultIntegerArguments ||
+      Vectors > getTargetRegInfo(Opts.TheArch).FPParamRegs.size())
+    Refuse("a call that passes it passes beside it more arguments than "
+           "registers hold");
+  // What the call yields: a scalar or a vector, as the routine leaves the
+  // callee's result registers to its caller, or the registers a pair of words
+  // (X0 and X1) or of floating values of one type (V0 to V3) fill, which C
+  // returns a record of in the same registers.
+  const auto Yields = [&](llvm::Type *Type) {
+    if (Type->isVoidTy() || Type->isPointerTy() || Type->isFloatTy() ||
+        Type->isDoubleTy() ||
+        (Type->isIntegerTy() && Type->getIntegerBitWidth() <= 128) ||
+        (Type->isVectorTy() &&
+         Type->getPrimitiveSizeInBits().getFixedValue() <= 128))
+      return true;
+    const auto *Record = llvm::dyn_cast<llvm::StructType>(Type);
+    if (!Record || Record->getNumElements() == 0)
+      return false;
+    llvm::Type *First = Record->getElementType(0);
+    const bool Words = llvm::all_of(Record->elements(), [](llvm::Type *Field) {
+      return Field->isIntegerTy(64) || Field->isPointerTy();
+    });
+    const bool Floating =
+        (First->isFloatTy() || First->isDoubleTy()) &&
+        llvm::all_of(Record->elements(),
+                     [&](llvm::Type *Field) { return Field == First; });
+    return (Words && Record->getNumElements() <= 2) ||
+           (Floating && Record->getNumElements() <= 4);
+  };
+  if (!Yields(Call.getType()))
+    Refuse("a call that passes it yields a record");
+  // The callee as a call names it: a function, an import's slot, or the
+  // code a value holds.
+  std::string Callee;
+  if (const auto *Function = llvm::dyn_cast<llvm::Function>(
+          Call.getCalledOperand()->stripPointerCasts()))
+    Callee = functionIdentifier(*Function);
+  else if (std::string Import =
+               resolveImportCalleeName(Call.getCalledOperand());
+           !Import.empty())
+    Callee = std::move(Import);
+  else
+    Callee = aarch64PAuthRawCalleeC(valueStr(Call.getCalledOperand()));
+  return aarch64ResultCallC(typeToCLLVM(Call.getType()), Callee,
+                            valueStr(Call.getArgOperand(Count - 1)), Types,
+                            Arguments);
+}
+
 std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   llvm::SaveAndRestore<const llvm::Instruction *> Context(EmittingInstruction,
                                                           &Call);
@@ -7007,6 +7106,11 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   for (const llvm::CallBase *Pending : RenderingCalls)
     if (Pending == &Call)
       return getName(&Call);
+  // A call that hands code of no body of this unit AArch64 result storage in
+  // X8, as native code passes it where the C is built for AArch64
+  // (AArch64ResultStorageC.h).
+  if (Opts.TheArch == Arch::AArch64 && callsThroughAArch64ResultRoutine(Call))
+    return aarch64ResultCallText(Call);
   RenderingCalls.push_back(&Call);
 
   const bool Edited = Call.getMetadata("neverd.source.analyst-call") != nullptr;

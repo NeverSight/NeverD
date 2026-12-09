@@ -10250,6 +10250,50 @@ in function order, so inside them the block that prints next is the next of
 theirs; only after the last, where the braces close, is it the next in the
 function (`joinPrintsNext`, `BracedRegion`).
 
+AArch64 hands a callee the storage of a result it returns in memory in X8,
+the indirect result location register, which C passes only for a record wider
+than two registers; C++ and Rust also return smaller values of some types so.
+The C takes that storage as a function's last parameter
+(`detectIndirectResultParam`), where native code passes none. Executable C,
+LLVM C and HighC's plain form, states the native boundary where it is built
+for AArch64 (`__neverd_aarch64_x8`, `AArch64ResultStorageC.h`). A function
+that takes the storage keeps its symbol for a native entry, a naked function
+that moves X8 to the register its C takes the storage in and branches to its
+body, `neverd_x8_body_` and the function's name, which the unit's own direct
+calls call. A call that hands the storage to code that is no such body (an
+import, a function the unit leaves out, a call through a pointer) passes it in
+X8 through `neverd_aarch64_call_with_result` (`neverd_abi.h`,
+`neverd_abi_aarch64.S`), which moves the storage to X8 and the callee's
+integer arguments two registers down, loads the seventh and eighth from the
+stack, where each argument is a 64-bit word, and branches to the callee,
+leaving no frame of its own. So native code calls a translated function, and a
+translated function native code, as each calls the original. Built for
+another target, which runs no native AArch64 code, the entry calls its body
+and the call passes the storage as its last argument, so the text stays
+portable C. MedIR marks a call whose last argument is that storage
+(`MedCallInfo::IndirectResultArgument`); the LLVM route marks the call, by a
+call-site attribute, which optimization keeps where it merges calls, and the
+function that takes the storage, which gets its entry in the module
+(`stateAArch64IndirectResults`); LLVM C prints each marked call to code that
+is no body through the routine (`callsThroughAArch64ResultRoutine`), so the
+module never calls the routine by a type it does not have. HighC carries the
+mark on its
+call (`HighExpr::IndirectResultArgument`) and prints the same entries and calls
+(`aarch64ResultEntryRegister`, `renderAArch64ResultCall`). The pseudocode view
+keeps the C's own convention, and so does Go code, whose R8 is its ninth
+integer argument. A 16-byte integer before the storage takes an even register
+pair, as AAPCS64 places it, which moving the arguments two registers down
+keeps even. A function that takes the storage where no entry can move it,
+after eight integer parameters or a record, or with variadic parameters, and
+a call that passes it beside more than eight integer arguments or a record
+are left out with why. A call that yields a pair of words or up to four
+floating values of one type yields the record C returns in the same
+registers; a vector argument or result stays in the vector registers the
+routine leaves alone. A function a source signature gives a Darwin
+entry (`reconstructDarwinAArch64Entry`) takes the storage as that signature
+says, and a call whose callee's declaration returns the record keeps C's own
+return.
+
 DWARF subprogram extents are collected, sorted and swept once before publication
 instead of comparing every pair during ingestion. Duplicate entries, overlaps
 and malformed ranges remain untrusted. Large inputs with at least eight compile

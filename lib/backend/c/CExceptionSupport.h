@@ -70,6 +70,21 @@ inline void noteCExceptionSupport(const CEmitterOptions &Opts) {
       Opts.SupportFiles->insert(File);
 }
 
+/// The support library's files that C translated for AArch64 links with
+/// where a call hands its callee result storage in X8, or a function takes
+/// it there (neverd_aarch64_call_with_result, resources/c-support/
+/// neverd_abi.h).
+inline std::set<std::string> aarch64ResultSupportFiles() {
+  return {"neverd_abi.h", "neverd_abi_aarch64.S"};
+}
+
+/// Records in \p Opts that the unit calls neverd_aarch64_call_with_result.
+inline void noteAArch64ResultSupport(const CEmitterOptions &Opts) {
+  if (Opts.SupportFiles)
+    for (const std::string &File : aarch64ResultSupportFiles())
+      Opts.SupportFiles->insert(File);
+}
+
 } // namespace neverd
 
 #endif

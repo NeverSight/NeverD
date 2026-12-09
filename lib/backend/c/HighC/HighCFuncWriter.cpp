@@ -30,6 +30,7 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
+#include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ReturnProtectionC.h"
 #include "neverd/backend/c/render/AArch64/AArch64SVEVectorState.h"
 #include "neverd/ir/SourceABI.h"
@@ -6880,6 +6881,23 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       InferredVoid = true;
     }
   }
+  // A function that takes AArch64 result storage in X8 as its last parameter
+  // keeps its symbol for a native entry, which moves X8 to the register this
+  // C takes the storage in and branches to the body under a name of its own
+  // (stateAArch64IndirectResults on LLVM C's route).
+  bool ResultRefused = false;
+  const std::optional<unsigned> ResultRegister =
+      PrecallEntry || RecordEntry
+          ? std::nullopt
+          : aarch64ResultEntryRegister(Func, ResultRefused);
+  if (ResultRefused)
+    throw std::invalid_argument(
+        "AArch64 result storage in X8 has no C form: the function takes it "
+        "where no entry can move it");
+  const std::string ResultEntryName = FName;
+  std::string ResultEntry;
+  if (ResultRegister)
+    FName = kAArch64IndirectResultBodyPrefix + FName;
 
   writeItaniumSupport(Func);
   writeGoSupport(Func);
@@ -7011,11 +7029,14 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
                       Display->Kind == NdTypeKind::Float))
         DeclaredCTypes.emplace(Identifier, Display);
     };
+    // The parameters' identifiers, which a native entry passes on.
+    std::vector<std::string> DeclaredParameters;
     auto emitParam = [&](TypeRef Ty, std::string Name) {
       if (Emitted > 0)
         Declarator += ", ";
       const std::string Identifier =
           ParameterIdentifiers.allocate(Name, "nd_arg");
+      DeclaredParameters.push_back(Identifier);
       Declarator += declaredAs(Ty, Identifier);
       VaStartLastNamed = Identifier;
       RememberParameter(Ty, Identifier);
@@ -7042,6 +7063,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         Parameter.Type = Ty;
         const std::string Identifier =
             ParameterIdentifiers.allocate(Name, "nd_arg");
+        DeclaredParameters.push_back(Identifier);
         Declarator += sourceParameterType(Parameter, Identifier);
         RememberParameter(Ty, Identifier);
         ++Emitted;
@@ -7090,6 +7112,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // `core_ptr_drop_in_place`: a declaration before the definition names
     // the symbol. The image's own copy of a C library routine keeps out of
     // the routine's name, which it would otherwise take from the library.
+    // The native entry of a function that takes result storage in X8,
+    // printed after the body: the declarator's parameters, the entry's
+    // name, and the symbol below.
+    const std::string EntryDeclarator =
+        ResultRegister ? ResultEntryName + Declarator.substr(FName.size())
+                       : std::string();
+    llvm::raw_string_ostream EntryOS(ResultEntry);
     if (Opts.LinkDefinitionsByImageSymbol &&
         DefinedFunctionsByAddress.size() == 1 && Opts.Image && Func.Entry &&
         !PrecallEntry && !RecordEntry && !HeaderRoutineCopies.count(&Func))
@@ -7097,12 +7126,23 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
           !Symbol.empty() && !isSynthesizedFuncName(Symbol)) {
         const llvm::StringRef CName =
             cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
-        if (CName != FName) {
+        if (ResultRegister && CName != ResultEntryName) {
+          EntryOS << declaredAs(ReturnType, EntryDeclarator + ")")
+                  << " __asm__(\"";
+          EntryOS.write_escaped(
+              symbolOfCName(CName, Opts.Format, Opts.TheArch));
+          EntryOS << "\");\n";
+        } else if (!ResultRegister && CName != FName) {
           OS << declaredAs(ReturnType, Declarator + ")") << " __asm__(\"";
           OS.write_escaped(symbolOfCName(CName, Opts.Format, Opts.TheArch));
           OS << "\");\n";
         }
       }
+    if (ResultRegister)
+      EntryOS << aarch64ResultEntryC(
+          declaredAs(ReturnType, EntryDeclarator + ")"), ResultEntryName,
+          *ResultRegister, FName, DeclaredParameters,
+          ReturnType && ReturnType->Kind != NdTypeKind::Void);
     OS << declaredAs(ReturnType, Declarator + ")") << " {\n";
     if (Func.AArch64SVEContextRestore) {
       writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);
@@ -7712,6 +7752,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     OS << "}\n";
   if (RecordEntry)
     OS << RecordEntry->Definition;
+  OS << ResultEntry;
 }
 
 } // namespace neverd

@@ -1935,6 +1935,8 @@ add_neverd_unittest(NeverDAAPCS64CallContractTests
 )
 target_include_directories(NeverDAAPCS64CallContractTests PRIVATE
   ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS})
+target_compile_definitions(NeverDAAPCS64CallContractTests PRIVATE
+  NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support")
 
 add_neverd_unittest(NeverDSourceImageBytesTests
   core/SourceImageBytesTests.cpp

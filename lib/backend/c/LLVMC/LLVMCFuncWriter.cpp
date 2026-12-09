@@ -41,6 +41,7 @@
 #include "neverd/backend/ParameterSites.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/MsvcCallee.h"
+#include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ReturnProtectionC.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/llvm/AArch64/LLVMAArch64ReturnProtection.h"
@@ -11133,6 +11134,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     llvm::raw_string_ostream SignatureOS(Signature);
     if (Fn.hasFnAttribute(LLVMSourceBody))
       SignatureOS << "static ";
+    // Its native entry names it in assembly alone (AArch64ResultStorageC.h).
+    if (Fn.getName().starts_with(kAArch64IndirectResultBodyPrefix))
+      SignatureOS << "__attribute__((used)) ";
     // An inlined entry-SP read would see the caller's own argument area.
     if (Fn.hasFnAttribute(llvm::Attribute::NoInline) &&
         llvm::any_of(llvm::instructions(Fn), [](const auto &I) {
@@ -11223,6 +11227,32 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       writeAArch64SVEContextRestore(Stream, ContextRestore->getAsmString());
       Stream << "}\n";
     }
+    // The native entry of a function that takes result storage in X8, for
+    // the body that takes it in a register (AArch64ResultStorageC.h).
+    std::optional<std::string> ResultEntry;
+    if (const llvm::Attribute Entry =
+            Fn.getFnAttribute(kAArch64IndirectResultEntry);
+        Entry.isValid()) {
+      const auto [Register, BodyName] = Entry.getValueAsString().split(':');
+      const llvm::Function *Body = Fn.getParent()->getFunction(BodyName);
+      unsigned Number = 0;
+      if (Opts.TheArch != Arch::AArch64 || !Body || Body->isDeclaration() ||
+          Register.getAsInteger(10, Number))
+        throw std::runtime_error(
+            "The AArch64 result storage entry lost its body");
+      std::vector<std::string> Parameters;
+      for (llvm::Argument &Arg : Fn.args()) {
+        const auto Narrowed =
+            llvm::find_if(NarrowedArguments,
+                          [&](const auto &Each) { return Each.first == &Arg; });
+        Parameters.push_back(Narrowed == NarrowedArguments.end()
+                                 ? getName(&Arg)
+                                 : Narrowed->second);
+      }
+      ResultEntry = aarch64ResultEntryC(Signature, FName, Number,
+                                        functionIdentifier(*Body), Parameters,
+                                        ReturnPointer || RetStr != "void");
+    }
     // One function's C links back by the image's symbol for it when its
     // identifier is another, as Rust's drop glue `core_ptr_drop_in_place`:
     // a declaration before the definition names the symbol. The image's own
@@ -11244,6 +11274,14 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                << "\");\n";
         }
       }
+    }
+    if (ResultEntry) {
+      OS << *ResultEntry;
+      BufOS.flush();
+      Guard.Armed = false;
+      OS.retarget(Guard.Primary);
+      OS << Buffered;
+      return;
     }
     if (NativeBody)
       OS << "__attribute__((naked)) ";

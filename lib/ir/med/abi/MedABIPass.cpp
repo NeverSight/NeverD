@@ -4798,6 +4798,8 @@ void recoverCallAbi(
         CI.Args.push_back(ResultPointer.Size ? ResultPointer
                                              : MedVar::makeUnspecified(
                                                    TRI.PointerSize, TheArch));
+        // Go's R8 is its ninth integer argument, no result storage.
+        CI.IndirectResultArgument = !Img || !isGoCode(*Img, Func.Entry);
       }
 
       if (HeaderVariadic)
