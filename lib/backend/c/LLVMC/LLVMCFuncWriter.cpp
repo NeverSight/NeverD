@@ -234,20 +234,25 @@ bool isWindowsEHIntrinsic(llvm::StringRef Name) {
          Name == "llvm.localrecover";
 }
 
-bool metadataReferencesFunction(
-    const llvm::Metadata *MD, const llvm::Function &Fn,
-    llvm::SmallPtrSetImpl<const llvm::Metadata *> &Visited) {
+/// Adds the functions \p MD names, through any nodes below it, to
+/// \p Functions.
+void collectMetadataFunctions(
+    const llvm::Metadata *MD,
+    llvm::SmallPtrSetImpl<const llvm::Metadata *> &Visited,
+    llvm::SmallPtrSetImpl<const llvm::Function *> &Functions) {
   if (!MD || !Visited.insert(MD).second)
-    return false;
-  if (const auto *ValueMD = llvm::dyn_cast<llvm::ValueAsMetadata>(MD))
-    return ValueMD->getValue()->stripPointerCasts() == &Fn;
+    return;
+  if (const auto *ValueMD = llvm::dyn_cast<llvm::ValueAsMetadata>(MD)) {
+    if (const auto *Function = llvm::dyn_cast<llvm::Function>(
+            ValueMD->getValue()->stripPointerCasts()))
+      Functions.insert(Function);
+    return;
+  }
   const auto *Node = llvm::dyn_cast<llvm::MDNode>(MD);
   if (!Node)
-    return false;
+    return;
   for (const llvm::MDOperand &Operand : Node->operands())
-    if (metadataReferencesFunction(Operand.get(), Fn, Visited))
-      return true;
-  return false;
+    collectMetadataFunctions(Operand.get(), Visited, Functions);
 }
 
 } // anonymous namespace
@@ -273,11 +278,18 @@ bool LLVMCWriter::isAnalysisOnlyFunction(const llvm::Function &Fn) const {
   if (const llvm::Module *Module = Fn.getParent()) {
     if (const llvm::NamedMDNode *Table =
             Module->getNamedMetadata(windows_eh_md::FunctionTable)) {
-      for (const llvm::MDNode *Row : Table->operands()) {
-        llvm::SmallPtrSet<const llvm::Metadata *, 16> Visited;
-        if (metadataReferencesFunction(Row, Fn, Visited))
-          return true;
+      // Every function asks: walk the table's rows once, not once each.
+      if (WindowsEHTableIndexed != Table ||
+          WindowsEHTableRows != Table->getNumOperands()) {
+        WindowsEHTableIndexed = Table;
+        WindowsEHTableRows = Table->getNumOperands();
+        WindowsEHTableFunctions.clear();
+        llvm::SmallPtrSet<const llvm::Metadata *, 32> Visited;
+        for (const llvm::MDNode *Row : Table->operands())
+          collectMetadataFunctions(Row, Visited, WindowsEHTableFunctions);
       }
+      if (WindowsEHTableFunctions.contains(&Fn))
+        return true;
     }
   }
 

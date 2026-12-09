@@ -877,6 +877,11 @@ public:
   /// (isOriginalImageStorageBase), for the module they were read from.
   mutable const llvm::Module *StorageBasesModule = nullptr;
   mutable std::set<va_t> StorageBases;
+  /// The functions the rows of the module's Windows EH function table name,
+  /// indexed once per table for isAnalysisOnlyFunction.
+  mutable const llvm::NamedMDNode *WindowsEHTableIndexed = nullptr;
+  mutable unsigned WindowsEHTableRows = 0;
+  mutable llvm::SmallPtrSet<const llvm::Function *, 16> WindowsEHTableFunctions;
   std::string namedImageObject(va_t Addr) const;
   /// Recognized image text at a proved data address, shared by loads and
   /// pointer arguments even when the image declaration is folded away.
