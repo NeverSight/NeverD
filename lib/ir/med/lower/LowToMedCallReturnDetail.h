@@ -26,6 +26,15 @@ namespace neverd::lowtomed_detail {
 /// then `u = concat(t, v)`, and `R = u` within the next few operations.
 bool keepsUpperBytesOfWrite(const std::vector<MedOp> &Ops, size_t At);
 
+/// The block straight-line code goes on in after the call \p Block.Ops[\p At]
+/// when the call ends its block because it unwinds into a landing pad
+/// (CFGBuilder::unwindsIntoCurrentLandingPadBefore), as an LLVM invoke ends
+/// one: only operations of the call's own instruction follow it, and the one
+/// block it goes on to has no other way in. Null otherwise. The call's results
+/// are read there as they would be in the call's own block.
+MedBlock *straightLineContinuation(MedFunc &Func, const MedBlock &Block,
+                                   size_t At);
+
 } // namespace neverd::lowtomed_detail
 
 #endif // NEVERD_LIB_IR_MED_LOWER_LOWTOMEDCALLRETURNDETAIL_H

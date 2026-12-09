@@ -10069,7 +10069,22 @@ interprocedural register allocation reaches across that edge. Code reads one
 there only where the value does not matter, as clang passes a destructor that
 ignores `this` whatever RDI holds, so MedSSA defines each register the
 convention does not preserve as 0 at the pad's entry, where HighC printed a
-trap; no call takes that entry state as its setup. The personality widens the
+trap; no call takes that entry state as its setup. The preserved registers
+are those of the call that threw, and one call-site row commonly covers
+several calls into one pad with a preserved register changing between them,
+as clang -O2 keeps a count of finished steps in EBX across the calls of a
+`try`. So a call that unwinds into a landing pad ends its block, as an LLVM
+invoke does (`CFGBuilder::unwindsIntoCurrentLandingPadBefore`), where both C
+views gave the pad the value the block ended with, the last count. The passes
+that find a call's results from the reads after it, a register pair or a
+64-bit result on a 32-bit target, read on into the block such a call goes on
+in when only it enters that block (`straightLineContinuation`): an indirect
+call through a machine-outlined routine would otherwise lose the second word
+of the X0:X1 pair it returns. HighC copies
+the pad's joins before each call that can enter it (`insertItaniumPadCopies`),
+and its proof that a value is known enters the pad from each such call before
+the call writes its result, where a pad that joined a Rust drop flag printed a
+trap. The personality widens the
 selector, an int, with its sign (`_Unwind_SetGR` takes an `_Unwind_Word`), so
 MedSSA defines a view of its register wider than the int as the selector
 sign-extended (`INT_SEXT`): GCC 13.4 at -O2 spills all of RDX at a pad and

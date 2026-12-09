@@ -1115,12 +1115,18 @@ Open, in order:
 - **AArch64 pair results through a forwarder.** Fixed (forwardedRecordCallees,
   record callees in returnsStructFields, omitted callees proven through
   forwarders): the macOS arm64 Rust lane's `Trace/BPT trap` was a translated
-  catch's read of `catch_unwind::cleanup`'s X1. Open: the corpus probe's
-  HighC `main` keeps one placeholder at 0x93CC, a Rust drop flag in W19 that
-  a landing pad reached from several invokes joins: the unwinder restores
-  X19 as each invoke left it, but HighC takes the pad's value as unknown
-  (`v139_known = 0` on the pad's path), where LLVM C joins it; and the macOS
-  lane awaits CI.
+  catch's read of `catch_unwind::cleanup`'s X1. The corpus probe's HighC
+  `main` placeholder at 0x93CC (a Rust drop flag in W19 that a landing pad
+  reached from several invokes joins) is fixed: HighC copies a pad's joins
+  before each call that unwinds into it and enters the pad from there. Open:
+  the macOS lane awaits CI.
+- **Landing pads read the state of the call that threw.** Fixed
+  (`CFGBuilder::unwindsIntoCurrentLandingPadBefore`): one call-site row
+  covering several calls into one pad shared a block, so both C views gave
+  the pad the preserved registers the block ended with. A call that unwinds
+  into a landing pad now ends its block. Open: in either C view, only a call
+  enters a pad; an instruction that faults inside a call-site row, as code
+  built with `-fnon-call-exceptions` expects to throw, enters none.
 - **AArch64 result storage in X8 at the native boundary.** Fixed
   (`AArch64ResultStorageC.h`, `stateAArch64IndirectResults`,
   `neverd_aarch64_call_with_result`): the macOS arm64 Rust lane's panic

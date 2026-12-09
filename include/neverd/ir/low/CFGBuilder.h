@@ -1586,6 +1586,10 @@ private:
   bool isCurrentExceptionalEntry(va_t Address) const {
     return CurrentExceptionalEntries.count(Address) != 0;
   }
+  /// True when a call that returns to \p Next unwinds into one of the current
+  /// function's landing pads and its call-site range goes on past \p Next.
+  /// The unwinder finds the range from the return address less one.
+  bool unwindsIntoCurrentLandingPadBefore(va_t Next) const;
   bool isCurrentOwnedFragment(va_t Address) const;
   bool isCurrentOwnedCode(va_t Address) const;
   /// An instruction starting in sized ownership must fit wholly inside it.
@@ -3395,6 +3399,9 @@ private:
   /// MSVC often labels those thunks as functions; they still belong to this
   /// CFG, so KnownFuncEntries must not clip or refuse them.
   std::set<va_t> CurrentExceptionalEntries;
+  /// The current function's Itanium call-site ranges that enter one of its
+  /// landing pads, as disjoint [Begin, End) pairs sorted by Begin.
+  std::vector<std::pair<va_t, va_t>> CurrentLandingPadRanges;
   const libc::NoReturnTargetIndex *NoReturnTargets = nullptr;
   const NoReturnCalleeProver *NoReturnCallees = nullptr;
   unsigned NoReturnCalleeDepth = 0;

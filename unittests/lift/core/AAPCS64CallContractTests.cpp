@@ -45,6 +45,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
+#include <regex>
 #include <set>
 #include <string>
 #include <tuple>
@@ -1192,8 +1193,13 @@ TEST(AAPCS64CallContract, CleanupFrameAddressesAlsoSurviveInSavedRegisters) {
     ASSERT_NE(Source.find("catch (...)"), std::string::npos) << Source;
     if (!FrameAddress) {
       // An arbitrary saved pointer is not proved to be the frame, even if
-      // the very same register carried a frame address in the previous run.
-      EXPECT_NE(Source.find("incoming register has no definition"),
+      // the very same register carried a frame address in the previous run:
+      // the pad reads through what the register held at the call that threw,
+      // the third parameter, as the unwinder restores it.
+      const std::regex ThroughSaved(
+          R"re((\w+) = arg2;[\s\S]*putchar\(\*\(int64_t \*\)\1\))re");
+      EXPECT_TRUE(std::regex_search(Source, ThroughSaved)) << Source;
+      EXPECT_EQ(Source.find("incoming register has no definition"),
                 std::string::npos)
           << Source;
       EXPECT_EQ(Source.find("unknown register"), std::string::npos) << Source;

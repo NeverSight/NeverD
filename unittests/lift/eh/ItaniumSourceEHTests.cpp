@@ -1738,6 +1738,72 @@ TEST(ItaniumSourceEH, RecursionAndACallbackPassTheUnwindWithGCC) {
   expectTranslatedRunsAsOriginal(F);
 }
 
+/// A translated function whose one call-site range holds three calls that
+/// unwind into one landing pad, with a callee-saved register changing between
+/// them at -O2: the pad reads what the register held at the call that threw,
+/// not what it holds where the range ends.
+constexpr const char *ProgressFixture = R"cpp(
+#include <cstdio>
+
+extern "C" __attribute__((noinline)) void step(int at, int fail) {
+    if (at == fail)
+        throw at;
+}
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) int progress(int fail) {
+    int done = 0;
+    try {
+        step(1, fail);
+        done = 1;
+        step(2, fail);
+        done = 2;
+        step(3, fail);
+        done = 3;
+    } catch (int at) {
+        std::printf("failed at %d after %d\n", at, done);
+        return -done;
+    }
+    return done;
+}
+#else
+extern "C" int progress(int fail);
+#endif
+
+int main() {
+    for (int fail = 0; fail <= 3; ++fail)
+        std::printf("progress(%d) = %d\n", fail, progress(fail));
+}
+)cpp";
+
+constexpr const char *ProgressExpected = "progress(0) = 3\n"
+                                         "failed at 1 after 0\n"
+                                         "progress(1) = 0\n"
+                                         "failed at 2 after 1\n"
+                                         "progress(2) = -1\n"
+                                         "failed at 3 after 2\n"
+                                         "progress(3) = -2\n";
+
+TEST(ItaniumSourceEH, APadReadsTheRegistersOfTheCallThatThrew) {
+  CxxFixture F;
+  F.Source = ProgressFixture;
+  F.Functions = {"progress"};
+  F.Expected = ProgressExpected;
+  F.Compiler = CxxCompiler::Clang;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+TEST(ItaniumSourceEH, APadReadsTheRegistersOfTheCallThatThrewWithGCC) {
+  CxxFixture F;
+  F.Source = ProgressFixture;
+  F.Functions = {"progress"};
+  F.Expected = ProgressExpected;
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
 /// A noexcept function that calls a function that throws: the exception ends
 /// the program in its frame, through the terminate handler the program set,
 /// as the C++ runtime ends it there. Clang states that with a landing pad of

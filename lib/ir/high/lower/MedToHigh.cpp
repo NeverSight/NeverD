@@ -2025,6 +2025,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       CallClobberIndex.try_emplace({V.Kind, V.Id, V.SSAVer}, &Clobber);
   }
   ParamCopyIndexFunc = nullptr;
+  ItaniumPadRowsFor = nullptr;
   LoadedEntrySlotsFor = nullptr;
   LeftByCallsFor = nullptr;
   EntryOffsetDefsFor = nullptr;

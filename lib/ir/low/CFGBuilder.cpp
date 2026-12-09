@@ -76,6 +76,18 @@ bool CFGBuilder::isKnownFunctionEntry(va_t Addr) const {
   return CurrentImg && CurrentImg->hasKnownFunctionEntryAt(Addr);
 }
 
+bool CFGBuilder::unwindsIntoCurrentLandingPadBefore(va_t Next) const {
+  auto It = std::upper_bound(
+      CurrentLandingPadRanges.begin(), CurrentLandingPadRanges.end(), Next,
+      [](va_t Address, const std::pair<va_t, va_t> &Range) {
+        return Address <= Range.first;
+      });
+  if (It == CurrentLandingPadRanges.begin())
+    return false;
+  --It;
+  return It->first < Next && Next < It->second;
+}
+
 bool CFGBuilder::isCurrentOwnedFragment(va_t Addr) const {
   return CurrentImg &&
          isExplicitlyOwnedFunctionFragment(*CurrentImg, CurrentFuncEntry, Addr,
@@ -1413,6 +1425,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   OrdinaryCFGRoots.clear();
   DurableCFGRoots.clear();
   CurrentExceptionalEntries.clear();
+  CurrentLandingPadRanges.clear();
   RelocationCFGRootSources.clear();
   LocalAbsoluteRelocationRoots.reset();
   ActiveJumpTableProofRoots.reset();
@@ -1551,7 +1564,12 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
         AddBoundary(Site.GuardedRange.Begin);
         if (Site.GuardedRange.End != Exception->CodeRange.End)
           AddBoundary(Site.GuardedRange.End);
+        if (Site.LandingPadVA != 0 &&
+            Site.GuardedRange.Begin < Site.GuardedRange.End)
+          CurrentLandingPadRanges.emplace_back(Site.GuardedRange.Begin,
+                                               Site.GuardedRange.End);
       }
+    std::sort(CurrentLandingPadRanges.begin(), CurrentLandingPadRanges.end());
     if (Exception->Registration) {
       const RegistrationChainInfo &Chain = *Exception->Registration;
       const auto InstallSize = coff_loader::getX86RegistrationChainStoreSize(
@@ -2526,6 +2544,7 @@ bool CFGBuilder::prepareCandidateFiniteProofScratch(
       !Add(RelocatedInstructionScalarModelOccurrences.size(), 384) ||
       !Add(I386GetPcOccurrences.size(), 96) ||
       !Add(CurrentExceptionalEntries.size(), 24) ||
+      !Add(CurrentLandingPadRanges.size(), 16) ||
       !Add(ActiveJumpTableProofRoots ? ActiveJumpTableProofRoots->size() : 0,
            24) ||
       !Add(PhysicalTargets.size(), 32))
@@ -2606,6 +2625,7 @@ bool CFGBuilder::prepareCandidateFiniteProofScratch(
   Scratch.CurrentFuncIsFramelessLeaf = CurrentFuncIsFramelessLeaf;
   Scratch.KnownFuncEntries = KnownFuncEntries;
   Scratch.CurrentExceptionalEntries = CurrentExceptionalEntries;
+  Scratch.CurrentLandingPadRanges = CurrentLandingPadRanges;
   Scratch.NoReturnTargets = NoReturnTargets;
   Scratch.I386GOTModelEvidenceIncomplete = I386GOTModelEvidenceIncomplete;
   Scratch.I386GOTOFFProposalEvidenceBudgetForTesting =
@@ -3233,6 +3253,13 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
               getCheckedX86LocalUnwindContract(Img, Op.Inputs[0].Offset,
                                                Op.Opcode == NdOp::INDIR_CALL))
             BlockStarts.insert(Next);
+
+      // A call that unwinds into a landing pad ends its block, as an LLVM
+      // invoke does. The pad starts from the frame as it was at that call,
+      // which a later instruction of one shared block, or a later call, could
+      // already have changed by the block's end.
+      if (Saved.IsCall && unwindsIntoCurrentLandingPadBefore(Next))
+        BlockStarts.insert(Next);
 
       if (EndsReplacement) {
         BlockStarts.insert(Next);

@@ -617,6 +617,10 @@ private:
       std::map<std::pair<int, int>, std::vector<std::pair<MedVar, MedVar>>>;
   void insertPhiCopies(HighFunc &Func, const MedBlock &CurBlock, int BlkIdx,
                        size_t BlkBodyStart, const PhiCopyMap &PhiCopies);
+  /// The copies of the joins of the Itanium landing pad \p Call may unwind
+  /// into, over that exceptional edge, before the call.
+  void insertItaniumPadCopies(HighFunc &Func, const MedBlock &CurBlock,
+                              const MedOp &Call, const PhiCopyMap &PhiCopies);
   /// The PHI writes of the CFG edge From -> To, placed at address \p At.
   std::vector<HighStmt> phiCopiesForEdge(int From, int To, va_t At,
                                          const PhiCopyMap &PhiCopies);
@@ -675,6 +679,10 @@ private:
   /// anchor ahead of its first top-level statement, so its label stays.
   void anchorDispatcherEntries(HighFunc &Func) const;
   const MedFunc *CurMed = nullptr;
+  /// CurMed's Itanium call-site rows that name a landing pad, as (begin,
+  /// end, pad) sorted by begin (cached per function).
+  std::vector<std::tuple<va_t, va_t, va_t>> ItaniumPadRows;
+  const MedFunc *ItaniumPadRowsFor = nullptr;
   std::set<const MedOp *> ReturnProtectionOps;
   llvm::DenseMap<const MedOp *, const MedOp *> AArch64AuthenticatedCalls;
   llvm::SmallPtrSet<const MedOp *, 8> AArch64CallAuthentications;

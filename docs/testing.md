@@ -23517,6 +23517,14 @@ of a landing pad's wide read of the selector's register);
 its own exception during an unwind and two threads unwinding through the
 translated frame at once; `RecursionAndACallbackPassTheUnwind` recurses through
 translated frames into an original callback that throws;
+`APadReadsTheRegistersOfTheCallThatThrew` makes each of three calls in one
+call-site row throw in turn, with clang -O2 counting the finished calls in a
+preserved register: the catch prints the count of the call that threw, where
+both C views printed the count the row ends with (such a call now ends its
+block, and `LowToMedSSA.AnInvokesResultPairIsReadWhereItsCodeGoesOn` and
+`AnInvokesWideResultIsReadWhereItsCodeGoesOn` require an AArch64 indirect
+call's X0:X1 pair and an ARM call's 64-bit result read in the block after it
+to stay the call's results);
 `AHandlerRethrowsTheObjectItCaught` rethrows the object a translated handler
 caught, throws a new one of the same class or returns, and passes an int
 through a translated frame that only cleans up: the catch matches the

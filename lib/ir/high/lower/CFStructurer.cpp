@@ -113,6 +113,52 @@ MedToHighConverter::phiCopiesForEdge(int From, int To, va_t At,
   return Copies;
 }
 
+void MedToHighConverter::insertItaniumPadCopies(HighFunc &Func,
+                                                const MedBlock &CurBlock,
+                                                const MedOp &Call,
+                                                const PhiCopyMap &PhiCopies) {
+  // The unwinder enters the landing pad the call-site table gives this call
+  // with the callee-saved registers as the call left them, which they hold
+  // before it: the pad's joins over its exceptional edges take those values
+  // here, where HighC enters the pad from (writeItaniumInvoke). Registers
+  // the unwinder leaves unspecified join nothing (MedSSA).
+  if (!CurMed || CurBlock.ExceptionalSuccs.empty() ||
+      !CurMed->ExceptionMetadata || !CurMed->ExceptionMetadata->Itanium)
+    return;
+  if (ItaniumPadRowsFor != CurMed) {
+    ItaniumPadRowsFor = CurMed;
+    ItaniumPadRows.clear();
+    for (const ItaniumCallSite &Site :
+         CurMed->ExceptionMetadata->Itanium->CallSites)
+      if (Site.LandingPadVA &&
+          Site.GuardedRange.Begin < Site.GuardedRange.End)
+        ItaniumPadRows.emplace_back(Site.GuardedRange.Begin,
+                                    Site.GuardedRange.End, Site.LandingPadVA);
+    std::sort(ItaniumPadRows.begin(), ItaniumPadRows.end());
+  }
+  // The rows are disjoint: the one that holds the call is the last that
+  // begins at or before it.
+  auto Row = std::upper_bound(
+      ItaniumPadRows.begin(), ItaniumPadRows.end(), Call.Addr,
+      [](va_t Address, const std::tuple<va_t, va_t, va_t> &Candidate) {
+        return Address < std::get<0>(Candidate);
+      });
+  if (Row == ItaniumPadRows.begin() || Call.Addr >= std::get<1>(*--Row))
+    return;
+  const va_t Pad = std::get<2>(*Row);
+  for (const ExceptionalEdge &Edge : CurBlock.ExceptionalSuccs) {
+    if (Edge.TargetVA != Pad ||
+        (Edge.Kind != ExceptionalEdgeKind::ItaniumCleanupPad &&
+         Edge.Kind != ExceptionalEdgeKind::ItaniumCatchPad &&
+         Edge.Kind != ExceptionalEdgeKind::ItaniumSpecPad))
+      continue;
+    for (HighStmt &Copy :
+         phiCopiesForEdge(CurBlock.Id, Edge.BlockId, Call.Addr, PhiCopies))
+      Func.Body.push_back(std::move(Copy));
+    break;
+  }
+}
+
 void MedToHighConverter::insertPhiCopies(HighFunc &Func,
                                          const MedBlock &CurBlock, int BlkIdx,
                                          size_t BlkBodyStart,
@@ -707,12 +753,14 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
           lowerStore(Func, CurOp);
         break;
       case NdOp::CALL:
+        insertItaniumPadCopies(Func, CurBlock, CurOp, PhiCopies);
         lowerCall(Func, CurBlock, CurOp);
         break;
       case NdOp::INTRINSIC:
         lowerIntrinsic(Func, CurBlock, CurOp, OpIdx);
         break;
       case NdOp::INDIR_CALL:
+        insertItaniumPadCopies(Func, CurBlock, CurOp, PhiCopies);
         lowerCallInd(Func, CurBlock, CurOp);
         break;
       case NdOp::RETURN:

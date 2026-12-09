@@ -126,7 +126,35 @@ bool lowtomed_detail::keepsUpperBytesOfWrite(const std::vector<MedOp> &Ops,
 
 namespace {
 using lowtomed_detail::keepsUpperBytesOfWrite;
+using lowtomed_detail::straightLineContinuation;
 } // namespace
+
+MedBlock *lowtomed_detail::straightLineContinuation(MedFunc &Func,
+                                                    const MedBlock &Block,
+                                                    size_t At) {
+  if (At >= Block.Ops.size() || Block.ExceptionalSuccs.empty() ||
+      Block.Succs.size() != 1)
+    return nullptr;
+  const va_t Call = Block.Ops[At].Addr;
+  for (size_t I = At + 1; I < Block.Ops.size(); ++I)
+    if (Block.Ops[I].Addr != Call)
+      return nullptr;
+  const int Next = Block.Succs.front();
+  MedBlock *After = nullptr;
+  if (Next >= 0 && static_cast<size_t>(Next) < Func.Blocks.size() &&
+      Func.Blocks[static_cast<size_t>(Next)].Id == Next)
+    After = &Func.Blocks[static_cast<size_t>(Next)];
+  else
+    for (MedBlock &Candidate : Func.Blocks)
+      if (Candidate.Id == Next) {
+        After = &Candidate;
+        break;
+      }
+  if (!After || After->Preds.size() != 1 || After->Preds.front() != Block.Id ||
+      !After->Phis.empty() || !After->ExceptionalPreds.empty())
+    return nullptr;
+  return After;
+}
 
 void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
   const auto &TRI = getTargetRegInfo(TargetArch);
@@ -439,17 +467,24 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       // store at the stack pointer: gawk aligns `fprintf`'s stack arguments
       // with a `push rdx` past a call that leaves RDX as it computed it.
       // AArch64's check of lanes re-housed from an integer pair below reads
-      // this block only, so there the scan stays in it.
-      if (ScanReads(Blk.Ops, OI + 1, Redefined, /*PastBlock=*/false) &&
-          !TRI.ReturnAggregatesSingleClass) {
+      // the straight-line code only, so there the scan stays in it. A call
+      // that unwinds into a landing pad ends its block, and its straight-line
+      // code goes on in the block after it (straightLineContinuation).
+      MedBlock *const Continuation = straightLineContinuation(Func, Blk, OI);
+      bool Straight = ScanReads(Blk.Ops, OI + 1, Redefined, /*PastBlock=*/false);
+      if (Straight && Continuation)
+        Straight =
+            ScanReads(Continuation->Ops, 0, Redefined, /*PastBlock=*/false);
+      if (Straight && !TRI.ReturnAggregatesSingleClass) {
         struct Pending {
           int Id;
           std::set<uint64_t> Redefined;
         };
         std::vector<Pending> Work;
-        for (int Succ : Blk.Succs)
+        const MedBlock &Last = Continuation ? *Continuation : Blk;
+        for (int Succ : Last.Succs)
           Work.push_back({Succ, Redefined});
-        std::set<int> Seen{Blk.Id};
+        std::set<int> Seen{Blk.Id, Last.Id};
         for (unsigned Steps = 0;
              !Work.empty() &&
              Steps < ::neverd::limits::ir::kLowToMedCallReturnStructBlocks;
@@ -493,8 +528,14 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
         // lifter emits each value's definition before its uses.
         std::set<std::pair<int, int>> Tainted;
         std::set<uint64_t> Assembled; // FP regs written from a tainted value
-        for (size_t J = OI + 1; J < Blk.Ops.size(); ++J) {
-          auto &Nx = Blk.Ops[J];
+        std::vector<MedOp *> Region;
+        for (size_t J = OI + 1; J < Blk.Ops.size(); ++J)
+          Region.push_back(&Blk.Ops[J]);
+        if (Continuation)
+          for (MedOp &Nx : Continuation->Ops)
+            Region.push_back(&Nx);
+        for (MedOp *Next : Region) {
+          auto &Nx = *Next;
           if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL)
             break;
           bool InTaint = false;

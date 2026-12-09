@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -229,6 +230,9 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
     });
   };
   llvm::DenseMap<va_t, llvm::SmallVector<const HighStmt *, 2>> Labels;
+  // The nodes of each landing pad's label, which the calls that unwind into
+  // it enter (below).
+  std::map<va_t, std::vector<size_t>> PadNodes;
   std::function<void(const std::vector<HighStmt> &, va_t)> InspectList;
   InspectList = [&](const std::vector<HighStmt> &Body, va_t Parent) {
     va_t Previous = Parent;
@@ -446,8 +450,10 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
     const HighStmt &S = *Structured.Nodes[I].Statement;
     Node &N = Flow.Nodes[I];
     AvailabilityPoints[&S] = {I, 0};
-    if (LandingPadLabels.count(S.Addr) || CatchContinuationLabels.count(S.Addr))
+    if (CatchContinuationLabels.count(S.Addr))
       N.Entry = true;
+    if (LandingPadLabels.count(S.Addr))
+      PadNodes[S.Addr].push_back(I);
     // These structural statements are absent from C, rather than a test
     // whose taken body can publish a flag. Bypass them as the writer does.
     if ((S.Kind == StmtKind::If || S.Kind == StmtKind::IfElse) && !S.Cond)
@@ -545,6 +551,43 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
         E.Condition->Allowed ^= Any;
       Flow.Nodes[Structured.Nodes[I].Successors[K]].Predecessors.push_back(
           std::move(E));
+    }
+  }
+  // The unwinder enters a landing pad from each call HighC enters it from
+  // (writeItaniumInvoke), after the copies of the pad's joins (MedToHigh)
+  // and before the call writes its own result: the edge leaves a copy of the
+  // call's node without its assignments. A pad no such call reaches is
+  // entered as an unknown root.
+  std::map<size_t, size_t> BeforeCalls;
+  auto BeforeCall = [&](size_t Invoke) {
+    if (const auto It = BeforeCalls.find(Invoke); It != BeforeCalls.end())
+      return It->second;
+    Node Before;
+    Before.Predecessors = Flow.Nodes[Invoke].Predecessors;
+    Before.Entry = Flow.Nodes[Invoke].Entry;
+    Before.Barrier = Flow.Nodes[Invoke].Barrier;
+    const size_t Index = Flow.Nodes.size();
+    Flow.Nodes.push_back(std::move(Before));
+    BeforeCalls.emplace(Invoke, Index);
+    return Index;
+  };
+  for (const auto &[Address, Nodes] : PadNodes) {
+    std::vector<size_t> Invokes;
+    for (const auto &[Statement, Invoke] : ItaniumInvokes)
+      if (Invoke.Landing == Address)
+        if (const auto At = AvailabilityPoints.find(Statement);
+            At != AvailabilityPoints.end())
+          Invokes.push_back(At->second.Node);
+    for (const size_t Pad : Nodes) {
+      if (Invokes.empty()) {
+        Flow.Nodes[Pad].Entry = true;
+        continue;
+      }
+      for (const size_t Invoke : Invokes) {
+        Edge E;
+        E.Predecessor = BeforeCall(Invoke);
+        Flow.Nodes[Pad].Predecessors.push_back(std::move(E));
+      }
     }
   }
   // An unconnected statement can be an entry omitted by structural recovery.

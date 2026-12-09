@@ -24,6 +24,7 @@
 #include "neverd/ir/med/MedSwitchNorm.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/StackProbeIndex.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 
@@ -8393,6 +8394,158 @@ TEST(LowToMedSSA, ModelsItaniumLandingPadRegistersAsExceptionalLiveIns) {
   EXPECT_TRUE(SawFlowingFramePointer);
   EXPECT_FALSE(SawHandlerFrameLiveIn);
   EXPECT_TRUE(verifyMedFunc(Med, "test-itanium-landing-pad-live-ins"));
+}
+
+/// A function whose call at 0x1000 unwinds into the landing pad at 0x1100,
+/// and so ends its block, with \p After as the code of the block it goes on
+/// in at 0x1004 (CFGBuilder::unwindsIntoCurrentLandingPadBefore).
+LowFunc invokeThenBlock(Arch TheArch, LowOp Call, std::vector<LowOp> After) {
+  LowFunc Low;
+  Low.Entry = 0x1000;
+  Low.Name = "invoke_then_block";
+  Low.ExceptionMetadata.emplace();
+  Low.ExceptionMetadata->Itanium.emplace();
+  Low.ExceptionMetadata->Itanium->IsCallSiteAddressForm = true;
+  Low.Blocks.resize(3);
+  for (int I = 0; I < 3; ++I)
+    Low.Blocks[I].Id = I;
+  Low.Blocks[0].StartAddr = 0x1000;
+  Low.Blocks[0].EndAddr = 0x1004;
+  Call.Addr = 0x1000;
+  Low.Blocks[0].Ops.push_back(std::move(Call));
+  Low.Blocks[0].Succs = {1};
+  Low.Blocks[1].Preds = {0};
+  ExceptionalEdge ToPad;
+  ToPad.BlockId = 2;
+  ToPad.TargetVA = 0x1100;
+  ToPad.Kind = ExceptionalEdgeKind::ItaniumCleanupPad;
+  Low.Blocks[0].ExceptionalSuccs.push_back(ToPad);
+  ExceptionalEdge FromCall = ToPad;
+  FromCall.BlockId = 0;
+  Low.Blocks[2].ExceptionalPreds.push_back(FromCall);
+  Low.Blocks[1].StartAddr = 0x1004;
+  Low.Blocks[1].EndAddr = 0x1010;
+  Low.Blocks[1].Ops = std::move(After);
+  Low.Blocks[2].StartAddr = 0x1100;
+  Low.Blocks[2].EndAddr = 0x1104;
+  LowOp PadReturn;
+  PadReturn.Opcode = NdOp::RETURN;
+  PadReturn.Addr = 0x1100;
+  Low.Blocks[2].Ops.push_back(PadReturn);
+  (void)TheArch;
+  return Low;
+}
+
+/// A store at \p At of register \p RegOff to the stack pointer plus \p Offset.
+std::vector<LowOp> storeAt(const TargetRegInfo &TRI, va_t At, uint64_t RegOff,
+                           uint16_t Size, int64_t Offset, int TempId) {
+  LowOp Address;
+  Address.Opcode = NdOp::INT_ADD;
+  Address.Addr = At;
+  Address.Output = NdVar::tmp(TempId, TRI.PointerSize);
+  Address.addInput(NdVar::reg(TRI.StackPointer, TRI.PointerSize));
+  Address.addInput(NdVar::cst(Offset, TRI.PointerSize));
+  LowOp Store;
+  Store.Opcode = NdOp::STORE;
+  Store.Addr = At;
+  Store.addInput(NdVar::tmp(TempId, TRI.PointerSize));
+  Store.addInput(NdVar::reg(RegOff, Size));
+  return {Address, Store};
+}
+
+/// The operation of \p Block that stores register \p RegOff.
+const MedOp *storeOf(const MedBlock &Block, uint64_t RegOff) {
+  for (const MedOp &Op : Block.Ops)
+    if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+        Op.Inputs[1].Kind == MedVar::Reg && Op.Inputs[1].RegOff == RegOff)
+      return &Op;
+  return nullptr;
+}
+
+/// The extract of register \p RegOff from \p Result, the output of a call
+/// whose results were split into registers.
+const MedOp *extractOf(const MedFunc &Func, const MedVar &Result,
+                       uint64_t RegOff) {
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs >= 1 &&
+          Op.Inputs[0].Kind == Result.Kind && Op.Inputs[0].Id == Result.Id &&
+          Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == RegOff)
+        return &Op;
+  return nullptr;
+}
+
+TEST(LowToMedSSA, AnInvokesResultPairIsReadWhereItsCodeGoesOn) {
+  // An indirect call takes no pair from a callee body: only the reads of its
+  // straight-line code after it show the pair, here in the next block.
+  constexpr Arch TheArch = Arch::AArch64;
+  const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
+  ASSERT_EQ(TRI.IntReturnRegs.size(), 2u);
+  LowOp Call;
+  Call.Opcode = NdOp::INDIR_CALL;
+  Call.Output = NdVar::reg(TRI.IntReturnReg, 8);
+  Call.addInput(NdVar::reg(a64reg::X8, 8));
+  std::vector<LowOp> After = storeAt(TRI, 0x1004, TRI.IntReturnReg, 8, 0, 0x7000);
+  for (LowOp &Op : storeAt(TRI, 0x1004, TRI.IntReturnRegs[1], 8, 8, 0x7010))
+    After.push_back(std::move(Op));
+  LowOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = 0x1008;
+  After.push_back(Return);
+
+  MedFunc Med = LowToMedConverter().convert(
+      invokeThenBlock(TheArch, std::move(Call), std::move(After)), TheArch);
+  ASSERT_EQ(Med.Blocks.size(), 3u);
+  const MedOp *Invoke = nullptr;
+  for (const MedOp &Op : Med.Blocks[0].Ops)
+    if (Op.Opcode == NdOp::INDIR_CALL)
+      Invoke = &Op;
+  ASSERT_NE(Invoke, nullptr);
+  ASSERT_TRUE(Invoke->RegisterReturnFields);
+  ASSERT_EQ(Invoke->RegisterReturnFields->size(), 2u);
+  EXPECT_EQ((*Invoke->RegisterReturnFields)[1].RegOff, TRI.IntReturnRegs[1]);
+  const MedOp *Second = extractOf(Med, Invoke->Output, TRI.IntReturnRegs[1]);
+  const MedOp *Store = storeOf(Med.Blocks[1], TRI.IntReturnRegs[1]);
+  ASSERT_NE(Second, nullptr);
+  ASSERT_NE(Store, nullptr);
+  EXPECT_EQ(Store->Inputs[1].Id, Second->Output.Id);
+  EXPECT_EQ(Store->Inputs[1].SSAVer, Second->Output.SSAVer);
+  EXPECT_TRUE(verifyMedFunc(Med, "test-invoke-result-pair"));
+}
+
+TEST(LowToMedSSA, AnInvokesWideResultIsReadWhereItsCodeGoesOn) {
+  constexpr Arch TheArch = Arch::ARM;
+  const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
+  ASSERT_GE(TRI.IntReturnRegs.size(), 2u);
+  LowOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.Output = NdVar::reg(TRI.IntReturnReg, 4);
+  Call.addInput(NdVar::cst(0x2000, 4));
+  std::vector<LowOp> After = storeAt(TRI, 0x1004, TRI.IntReturnReg, 4, 0, 0x7000);
+  for (LowOp &Op : storeAt(TRI, 0x1008, TRI.IntReturnRegs[1], 4, 4, 0x7010))
+    After.push_back(std::move(Op));
+  LowOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = 0x100C;
+  After.push_back(Return);
+
+  MedFunc Med = LowToMedConverter().convert(
+      invokeThenBlock(TheArch, std::move(Call), std::move(After)), TheArch);
+  ASSERT_EQ(Med.Blocks.size(), 3u);
+  const MedOp *Invoke = nullptr;
+  for (const MedOp &Op : Med.Blocks[0].Ops)
+    if (Op.Opcode == NdOp::CALL)
+      Invoke = &Op;
+  ASSERT_NE(Invoke, nullptr);
+  EXPECT_EQ(Invoke->Output.Kind, MedVar::Temp);
+  EXPECT_EQ(Invoke->Output.Size, 8u);
+  const MedOp *High = extractOf(Med, Invoke->Output, TRI.IntReturnRegs[1]);
+  const MedOp *Store = storeOf(Med.Blocks[1], TRI.IntReturnRegs[1]);
+  ASSERT_NE(High, nullptr);
+  ASSERT_NE(Store, nullptr);
+  EXPECT_EQ(Store->Inputs[1].Id, High->Output.Id);
+  EXPECT_EQ(Store->Inputs[1].SSAVer, High->Output.SSAVer);
+  EXPECT_TRUE(verifyMedFunc(Med, "test-invoke-wide-result"));
 }
 
 TEST(MedVerifier, RejectsCallClobberExplicitDefinitionCollision) {

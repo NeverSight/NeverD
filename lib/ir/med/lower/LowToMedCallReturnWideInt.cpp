@@ -9,6 +9,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "LowToMedCallReturnDetail.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/support/GraphCycles.h"
@@ -273,10 +274,21 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       // register is merely unrelated loop-carried scratch (the low half is
       // consumed immediately while only the scratch high half reaches a loop
       // PHI).
+      // A call that unwinds into a landing pad ends its block, and its
+      // straight-line code goes on in the block after it.
+      MedBlock *const Continuation =
+          lowtomed_detail::straightLineContinuation(Func, Blk, OI);
+      std::vector<const MedOp *> Region;
+      for (size_t J = OI + 1; J < Blk.Ops.size(); ++J)
+        Region.push_back(&Blk.Ops[J]);
+      if (Continuation)
+        for (const MedOp &Nx : Continuation->Ops)
+          Region.push_back(&Nx);
       bool ReadLo = false, ReadHi = false, RedefLo = false, RedefHi = false;
-      for (size_t J = OI + 1; J < Blk.Ops.size() && !(RedefLo && RedefHi);
-           ++J) {
-        auto &Nx = Blk.Ops[J];
+      for (const MedOp *Next : Region) {
+        if (RedefLo && RedefHi)
+          break;
+        const auto &Nx = *Next;
         if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL)
           break;
         for (uint8_t I = 0; I < Nx.NumInputs; ++I) {
@@ -303,9 +315,10 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       // dead-PHI pair would be misread as a wide return and split a plain `int`
       // result into R0:R1, dropping it.  (-O0 genuine i64 spills both halves =>
       // ReadLo && ReadHi => StraightLine; -O2 carried i64 reads neither here.)
+      const int ExitId = Continuation ? Continuation->Id : Blk.Id;
       bool LoopCarried = !ReadLo && !ReadHi && !RedefLo && !RedefHi &&
-                         succHasRegPhi(Blk.Id, LoReg) &&
-                         succHasRegPhi(Blk.Id, HiReg);
+                         succHasRegPhi(ExitId, LoReg) &&
+                         succHasRegPhi(ExitId, HiReg);
       bool ForcedI64 = callForced(Op);
       if (!(StraightLine || LoopCarried || ForcedI64))
         continue;
@@ -467,6 +480,28 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       // call-clobber version unless the direct reads are rewired explicitly.
       // Walk only single-predecessor blocks, where the call result provably
       // dominates, and stop each register half at its first real definition.
+      // The joins on the edges out of \p From take the halves still live
+      // where it ends.
+      const auto UpdateEdgePhis = [&](const MedBlock &From, bool Lo, bool Hi) {
+        for (int Succ : From.Succs) {
+          const auto Blocks = BlocksById.find(Succ);
+          if (Blocks == BlocksById.end())
+            continue;
+          for (MedBlock *B : Blocks->second)
+            for (auto &Phi : B->Phis)
+              for (auto &A : Phi.Args) {
+                if (A.first != From.Id || A.second.Kind != MedVar::Reg)
+                  continue;
+                if (Lo && A.second.RegOff == LoReg &&
+                    A.second.Id == OrigLo.Id && A.second.SSAVer == LoOrigVer)
+                  A.second.SSAVer = LoVer;
+                else if (Hi && matchHiLive(A.second)) {
+                  A.second.Id = HiId;
+                  A.second.SSAVer = HiVer;
+                }
+              }
+        }
+      };
       struct SuccState {
         int BlockId;
         bool Lo;
@@ -525,29 +560,17 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
           if (!State.Lo && !State.Hi)
             break;
         }
+        // The block the call's straight-line code goes on in ends where the
+        // call's own block would have: its joins take the halves, as those
+        // of the call's block do below.
+        if (SB == Continuation)
+          UpdateEdgePhis(*SB, State.Lo, State.Hi);
         if (State.Lo || State.Hi)
           for (int Succ : SB->Succs)
             Work.push_back({Succ, State.Lo, State.Hi});
       }
 
-      for (int Succ : Blk.Succs) {
-        const auto Blocks = BlocksById.find(Succ);
-        if (Blocks == BlocksById.end())
-          continue;
-        for (MedBlock *B : Blocks->second)
-          for (auto &Phi : B->Phis)
-            for (auto &A : Phi.Args) {
-              if (A.first != Blk.Id || A.second.Kind != MedVar::Reg)
-                continue;
-              if (LoLive && A.second.RegOff == LoReg &&
-                  A.second.Id == OrigLo.Id && A.second.SSAVer == LoOrigVer)
-                A.second.SSAVer = LoVer;
-              else if (HiLive && matchHiLive(A.second)) {
-                A.second.Id = HiId;
-                A.second.SSAVer = HiVer;
-              }
-            }
-      }
+      UpdateEdgePhis(Blk, LoLive, HiLive);
       OI += 2;
     }
   }
