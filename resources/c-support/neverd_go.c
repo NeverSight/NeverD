@@ -28,9 +28,21 @@
 /* Translated C saves its activation's state with _setjmp, which keeps no
    signal mask: the jump back is _longjmp, which restores none. Darwin's
    longjmp would restore a mask _setjmp never saved. On Windows translated C
-   calls setjmp, which names the frame longjmp unwinds to. */
+   calls setjmp, which names the frame longjmp unwinds to, running each
+   discarded frame's handlers as an exception would. The activations a
+   recovery discards are translated Go, which hold no handler, and the frame
+   setjmp names (MinGW's is the entry stack pointer) need not be the one the
+   unwinder finds for a translated function, which Windows ends the process
+   for (0xC0000409) where Wine resumes: a jump buffer whose frame is zero
+   restores the registers alone. */
 #if defined(_WIN32)
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) ||             \
+    defined(__aarch64__)
+#define NEVERD_GO_LONGJMP(buffer, value)                                       \
+  (((_JUMP_BUFFER *)(void *)(buffer))->Frame = 0, longjmp((buffer), (value)))
+#else
 #define NEVERD_GO_LONGJMP longjmp
+#endif
 #else
 #define NEVERD_GO_LONGJMP _longjmp
 #endif

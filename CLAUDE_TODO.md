@@ -968,6 +968,16 @@ Open, in order:
 
 - **Qualify the other required C++ lanes.** macOS arm64 (libc++abi profile and
   `neverd_eh_aarch64.S` are written but have run nowhere yet) and Linux arm64.
+- **Windows CI lanes.** The first Windows run that reached the exception-flow
+  tests (48254568945) failed them for the lanes' own reasons, now fixed: CR
+  LF in captured output (Go tests), translated Go's longjmp unwinding to
+  MinGW's setjmp frame (0xC0000409 on Windows, fine under Wine; the support
+  library now clears the jump buffer's frame), cl's shared vc140.pdb (C1041),
+  /EHsc letting cl assume the fixtures' extern "C" throwers never throw, the
+  Microsoft runtime's uncaught count during a catch copy, and rustc taking
+  Git's link. HighC's destructor call without `this` is fixed too; a HighC
+  /Od FH4 class-catch program's access violation (no output) awaits the next
+  run to show whether it persists with /EHs.
 - **Microsoft C++ exceptions.** HighC lowers FH3/FH4 functions through
   `neverd_eh_msvc_invoke`; `NeverDMsvcSourceEHTests` runs clang-built FH3
   fixtures under Wine, so CI Linux skips it. Tables the C cannot state keep

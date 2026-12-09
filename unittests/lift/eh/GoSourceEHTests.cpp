@@ -104,8 +104,14 @@ int run(
   const int Status = llvm::sys::ExecuteAndWait(Program, Argv, Environment,
                                                Redirects, 600, 0, &Error);
   Output = Error;
+  // A Windows C program writes its stdout in text mode, its lines ending in
+  // CR LF, where Go's end in LF.
   if (auto Buffer = llvm::MemoryBuffer::getFile(Captured))
-    Output += (*Buffer)->getBuffer().str();
+    for (const char *At = (*Buffer)->getBufferStart(),
+                    *End = (*Buffer)->getBufferEnd();
+         At != End; ++At)
+      if (*At != '\r' || At + 1 == End || At[1] != '\n')
+        Output += *At;
   return Status;
 }
 

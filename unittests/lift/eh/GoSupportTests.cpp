@@ -71,8 +71,13 @@ int run(llvm::StringRef Program, const std::vector<std::string> &Args,
   const int Status = llvm::sys::ExecuteAndWait(Program, Argv, std::nullopt,
                                                Redirects, 120, 0, &Error);
   Output = Error;
+  // A Windows program writes its stdout in text mode: lines end in CR LF.
   if (auto Buffer = llvm::MemoryBuffer::getFile(Captured))
-    Output += (*Buffer)->getBuffer().str();
+    for (const char *At = (*Buffer)->getBufferStart(),
+                    *End = (*Buffer)->getBufferEnd();
+         At != End; ++At)
+      if (*At != '\r' || At + 1 == End || At[1] != '\n')
+        Output += *At;
   return Status;
 }
 

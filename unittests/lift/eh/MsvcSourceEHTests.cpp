@@ -212,6 +212,11 @@ struct MsvcFixture {
   std::vector<std::string> Functions;
   /// What the original prints, exiting 0.
   std::string Expected;
+  /// What it prints built by cl and run with the Microsoft runtime where
+  /// that differs, as the runtime counts an exception caught before it
+  /// copies a catch parameter, which the standard (and Wine's runtime)
+  /// counts uncaught until the copy is made.
+  std::string NativeExpected = {};
 };
 
 /// What a lane builds a translated program with: a C or assembly file to an
@@ -404,8 +409,16 @@ std::string withoutCarriageReturns(const std::string &Printed) {
   ASSERT_TRUE(writeFile(Source, F.Source));
   std::string Output;
   // The fixture's own entry stands for the runtime's under Wine: here the
-  // runtime starts the program.
-  const std::vector<std::string> Runtime{"/nologo", "/EHsc", "/MD", "/Zi",
+  // runtime starts the program. The fixtures throw from extern "C"
+  // functions, which /EHsc would let cl assume never throw, as clang does
+  // not: its tables would leave out the locals such a call unwinds, and a
+  // throw through it would end the program. Each test's compiles share one
+  // program database of their own, as tests run side by side.
+  const std::vector<std::string> Runtime{"/nologo",
+                                         "/EHs",
+                                         "/MD",
+                                         "/Zi",
+                                         "/Fd" + Dir.file("fixture.pdb"),
                                          "/DmainCRTStartup=neverd_wine_entry"};
   // printf of the legacy C library, and the C++ library's
   // std::uncaught_exceptions, which the fixtures declare themselves.
@@ -451,7 +464,7 @@ std::string withoutCarriageReturns(const std::string &Printed) {
       ASSERT_EQ(Steps.Link({Whole}, Original, Output), 0) << Output;
       std::string Want;
       ASSERT_EQ(Steps.Run(Original, Want), 0) << Want;
-      ASSERT_EQ(Want, F.Expected);
+      ASSERT_EQ(Want, F.NativeExpected.empty() ? F.Expected : F.NativeExpected);
       const std::string Rest = Dir.file("rest.obj");
       Args = Options;
       Args.insert(Args.end(),
@@ -743,6 +756,9 @@ TEST(MsvcSourceEH, ClassCatchesCopyAndDestroyAsTheOriginalDoes) {
        {"throw_derived", "catch_ref", "catch_val"},
        "ref 5 uncaught=0\n~Derived 5\n~Base 5\ncatch_ref = 5\n"
        "copy Base 6 uncaught=1\nval 6 uncaught=0\n~Base 6\n~Derived 6\n"
+       "~Base 6\ncatch_val = 7\n",
+       "ref 5 uncaught=0\n~Derived 5\n~Base 5\ncatch_ref = 5\n"
+       "copy Base 6 uncaught=0\nval 6 uncaught=0\n~Base 6\n~Derived 6\n"
        "~Base 6\ncatch_val = 7\n"});
 }
 
@@ -1152,6 +1168,16 @@ fn main() {
     Rustc = *Found;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang) || Rustc.empty())
     GTEST_SKIP() << "needs clang and rustc";
+  // rustc takes the first link.exe on PATH, which on a host with Git's tools
+  // can be its coreutils link: the one beside cl, which the MSVC developer
+  // environment gives, is MSVC's.
+  std::vector<std::string> Linker;
+  if (const auto CL = llvm::sys::findProgramByName("cl")) {
+    llvm::SmallString<256> Link(llvm::sys::path::parent_path(*CL));
+    llvm::sys::path::append(Link, "link.exe");
+    if (llvm::sys::fs::can_execute(Link))
+      Linker = {"-C", "linker=" + Link.str().str()};
+  }
   Scratch Dir;
   ASSERT_FALSE(Dir.Path.empty());
   const std::string Source = Dir.file("fixture.rs");
@@ -1174,6 +1200,7 @@ fn main() {
                    const std::string &Image, std::string &Printed) {
     std::vector<std::string> Args{"-C",   "opt-level=2", "--cfg", "translated",
                                   Source, "-o",          Image};
+    Args.insert(Args.end(), Linker.begin(), Linker.end());
     for (const std::string &Object : Objects)
       Args.insert(Args.end(), {"-C", "link-arg=" + Object});
     return run(Rustc, Args, Dir, Printed);
@@ -1184,10 +1211,10 @@ fn main() {
     return Status;
   };
   const std::string Original = Dir.file("original.exe");
-  ASSERT_EQ(run(Rustc, {"-C", "opt-level=2", "-g", Source, "-o", Original}, Dir,
-                Output),
-            0)
-      << Output;
+  std::vector<std::string> Build{"-C",   "opt-level=2", "-g",
+                                 Source, "-o",          Original};
+  Build.insert(Build.end(), Linker.begin(), Linker.end());
+  ASSERT_EQ(run(Rustc, Build, Dir, Output), 0) << Output;
   const std::string Expected =
       "drop 0\ndrop 1\ndrop 2\nnormal = 7\nhook\ndrop 1\ndrop 2\n"
       "panic = -3\nhook\ndrop 1\nmain caught 5\n";
