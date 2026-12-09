@@ -22857,6 +22857,11 @@ unknown value.
 `GoDefer.DeferReturnResumesOnTheFrame` lifts an arm64 `main.f` whose
 `deferreturn` block, which no edge reaches, reloads its result from its frame:
 `main.f` takes the one argument its record gives, not the caller's frame.
+`GoDefer.ARecoveryEntersAPathWhatJoinsThereLeavesUnread` gives an arm64
+function a registered deferred call and a deferreturn path that two ways
+reach with X2 apart, which the path never reads: both views state the
+function through the support library, since only a join the path reads keeps
+a recovery's entry from C.
 `GoFunctionTable.ABranchInsideARecordedFunctionStaysInIt` lifts a Go function
 that jumps to its own label, which another function calls: the jump is no
 call.

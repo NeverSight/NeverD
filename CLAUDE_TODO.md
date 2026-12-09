@@ -1034,9 +1034,11 @@ Open, in order:
   by 1.18.10 behind a go command that builds in the module's directory (the
   test's `go build -C` is Go 1.20's); its Windows builds, translated,
   built with clang's MinGW target and run under Wine, print the same in both
-  views, and its linux/arm64 builds translate and compile in both views. Open,
-  in order: the macOS and Windows CI lanes have not yet run the test (it now
-  runs there), and Linux arm64 has no runner; two-result Go functions return only their first
+  views, and its linux/arm64 builds translate and compile in both views. A
+  deferreturn path two ways reach with registers apart it never reads, as
+  go1.26.5's -N -l sync.(*Once).doSlow, states its recovery: only a join the
+  path reads keeps it out. Open, in order: the macOS and Windows CI lanes have
+  not yet run the test (it now runs there), and Linux arm64 has no runner; two-result Go functions return only their first
   result in C; goroutines the translated code starts (`go`, channels) are no
   support routine (the test's threads stand for them); the image storage's
   provider must relocate the image's addresses in it (the test's does from PE

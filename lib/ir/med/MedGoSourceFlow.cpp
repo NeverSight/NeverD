@@ -85,10 +85,10 @@ stackPointerSeeds(const MedFunc &Func, const MedBlock &Path, Arch A) {
     }
     return std::nullopt;
   };
+  // A join where the path begins is no read: one an operation reads has no
+  // offset below (readsJoinAt refuses it first).
   std::vector<std::pair<MedVar, int64_t>> Seeds;
   std::set<Key> Defined, Seeded;
-  if (!Path.Phis.empty())
-    return std::nullopt;
   for (const MedOp &Op : Path.Ops) {
     for (unsigned I = 0; I < Op.NumInputs; ++I) {
       const MedVar &Input = Op.Inputs[I];
@@ -157,6 +157,49 @@ bool recoverDataWordRead(const MedFunc &Func, const BinaryImage &Img) {
         if (Carries(Op.Inputs[I]))
           return true;
   return false;
+}
+
+/// Whether \p Func reads a value joined where \p Block begins: in an
+/// operation, a call's arguments or a returned record's fields, or through a
+/// join, or a register a call preserves, whose own value it reads. MedIR joins
+/// a register where paths meet whether anything reads it or not (arm64's
+/// every register), as the scratch registers two calls leave apart before a
+/// deferreturn path both reach.
+bool readsJoinAt(const MedFunc &Func, const MedBlock &Block) {
+  if (Block.Phis.empty())
+    return false;
+  using Key = std::tuple<int, int, int>;
+  const auto KeyOf = [](const MedVar &V) {
+    return Key{static_cast<int>(V.Kind), V.Id, V.SSAVer};
+  };
+  std::set<Key> Read;
+  const auto Note = [&](const MedVar &V) {
+    return !V.isConst() && Read.insert(KeyOf(V)).second;
+  };
+  for (const MedBlock &Each : Func.Blocks)
+    for (const MedOp &Op : Each.Ops)
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        Note(Op.Inputs[I]);
+  for (const MedCallInfo &Call : Func.CallInfos)
+    for (const MedVar &Argument : Call.Args)
+      Note(Argument);
+  for (const MedStructReturnCandidate &Candidate : Func.StructReturnCandidates)
+    for (const MedVar &Field : Candidate.Fields)
+      Note(Field);
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (const MedBlock &Each : Func.Blocks)
+      for (const PhiNode &Phi : Each.Phis)
+        if (Read.count(KeyOf(Phi.Output)))
+          for (const auto &Arg : Phi.Args)
+            Changed |= Note(Arg.second);
+    for (const MedCallClobber &Clobber : Func.CallClobbers)
+      if (Read.count(KeyOf(Clobber.Value)))
+        Changed |= Note(Clobber.PreservedInput);
+  }
+  return llvm::any_of(Block.Phis, [&](const PhiNode &Phi) {
+    return Read.count(KeyOf(Phi.Output)) != 0;
+  });
 }
 
 } // namespace
@@ -235,7 +278,9 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
           return E.Kind == ExceptionalEdgeKind::GoDeferReturn;
         }))
       Path = &Block;
-  if (!Path || Path == &Func.Blocks.front() || !Path->Phis.empty())
+  // A recovery enters it with no value for what joins there, which the path
+  // may therefore not read.
+  if (!Path || Path == &Func.Blocks.front() || readsJoinAt(Func, *Path))
     return Refuse("its deferreturn path at " + hex(Flow.DeferReturn) +
                   " begins no block without a join");
   Flow.DeferReturnBlock = Path->Id;

@@ -2383,6 +2383,67 @@ TEST(GoDefer, DeferReturnResumesOnTheFrame) {
   EXPECT_EQ(It->Params.size(), 1u);
 }
 
+TEST(GoDefer, ARecoveryEntersAPathWhatJoinsThereLeavesUnread) {
+  // Two ways reach a registered deferred call's deferreturn path, leaving
+  // X2 apart, which the path never reads; arm64's MedIR joins every
+  // register there. A recovery enters the path with no value for a join,
+  // so only a join the path reads keeps it from C (go1.26.5's
+  // sync.(*Once).doSlow, -N -l).
+  //   main.f: stp x29, x30, [sp, #-0x40]!; mov x29, sp; str x0, [sp, #0x38]
+  //           add x0, sp, #0x10; bl runtime.deferprocStack
+  //           ldr x3, [sp, #0x38]; cbz x3, two; mov x2, #1; b out
+  //     two:  mov x2, #2
+  //     out:  bl runtime.deferreturn; ldp x29, x30, [sp], #0x40; ret
+  // where runtime.deferprocStack reads its record and runtime.deferreturn
+  // writes X0, as the runtime's routines do, so that the path returns no
+  // value its body computed.
+  constexpr va_t F = kTextVA + 0x100;
+  constexpr va_t DeferProc = F + 0x40;
+  constexpr va_t DeferReturn = F + 0x48;
+  const auto Call = [&](va_t At, va_t To) {
+    return 0x94000000u | (((To - At) >> 2) & 0x3FFFFFFu);
+  };
+  GoTestImage T(Arch::AArch64);
+  T.writeText(F, words({0xA9BC7BFD, 0x910003FD, 0xF9001FE0, 0x910043E0,
+                        Call(F + 0x10, DeferProc), 0xF9401FE3, 0xB4000063,
+                        0xD2800022, 0x14000002, 0xD2800042,
+                        Call(F + 0x28, DeferReturn), 0xA8C47BFD, 0xD65F03C0}));
+  T.writeText(DeferProc, words({0xF9400001, 0xD65F03C0})); // ldr x1, [x0]
+  T.writeText(DeferReturn, words({0xAA1F03E0, 0xD65F03C0})); // mov x0, xzr
+  for (const auto &[Entry, Name] :
+       {std::pair{F, "main.f"}, std::pair{DeferProc, "runtime.deferprocStack"},
+        std::pair{DeferReturn, "runtime.deferreturn"}}) {
+    Symbol Function = Symbol::makeFunc(Entry);
+    Function.Name = Name;
+    T.Img.Symbols.push_back(std::move(Function));
+  }
+  GoModuleInfo Module;
+  Module.PclnTabMagic = 0xFFFFFFF1u;
+  Module.RegisterArguments = true;
+  Module.GoCode = {{kTextVA, kTextVA + 0x400}};
+  Module.FrameArguments = {{F, 8, 1}, {DeferProc, 8, 1}, {DeferReturn, 0, 0}};
+  T.Img.ExceptionMetadata.GoModule = std::move(Module);
+  ExceptionFunction EH;
+  EH.CodeRange = {F, F + 0x34};
+  EH.Kind = RuntimeFunctionKind::Primary;
+  EH.Encoding = ExceptionEncoding::GoFuncTable;
+  GoFunctionEH Go;
+  Go.EntryVA = F;
+  Go.DeferReturnOffset = 0x28;
+  Go.FrameSize = 0x40;
+  EH.Go = std::move(Go);
+  T.Img.ExceptionMetadata.Functions.push_back(std::move(EH));
+  T.Img.ExceptionMetadata.rebuildIndex();
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Source = sourceUnit(T.Img, LLVM);
+    EXPECT_EQ(Source.find("have no C form"), std::string::npos) << Source;
+    const std::string Body = definitionBody(Source, "main_f");
+    ASSERT_FALSE(Body.empty()) << Source;
+    EXPECT_NE(Body.find("neverd_go_deferreturn("), std::string::npos) << Body;
+  }
+}
+
 TEST(GoInternalABI, AClosureReadsTheContextItsCallerPasses) {
   // A call through a Go func value passes the value's address in RDX (arm64
   // R26), through which a closure reads what it captured.  No model defined
