@@ -41,6 +41,9 @@ public:
   static size_t checkedBodies(const MedLLVMEmitter &Emitter) {
     return Emitter.CheckedBodies;
   }
+  static void limitLiteralAudit(MedLLVMEmitter &Emitter, size_t Nodes) {
+    Emitter.LiteralAuditBudgetForTesting = Nodes;
+  }
 };
 } // namespace neverd
 
@@ -1115,6 +1118,156 @@ TEST(MedLLVMDirectData, ARuntimeOffsetMovesWithinTheObjectAnAddressNames) {
               EXPECT_TRUE(llvm::isa<llvm::GlobalVariable>(Object));
             }
         EXPECT_EQ(TableReads, 1u);
+      }
+}
+
+TEST(MedLLVMDirectData, AMergeWebOfRuntimeValuesNamesNoLiteralTable) {
+  // libzstd's match finders read through a cursor, loaded from the caller's
+  // record, that loop phis and selections merge many times over. Where only
+  // address-provenance occurrences name the image's objects, an address
+  // reaching no such constant names no literal table, so the read is the
+  // cursor's, however deep the merges; the audit that walks every path ran out
+  // of budget on them instead. A web that does reach an address keeps that
+  // audit.
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+      for (bool ReachesAnAddress : {false, true}) {
+        SCOPED_TRACE(static_cast<int>(A));
+        SCOPED_TRACE(static_cast<int>(Format));
+        SCOPED_TRACE(ReachesAnAddress ? "reaches an address" : "runtime only");
+        BinaryImage Image = image(A, Format);
+        Image.LoadsAtLinkAddress = false;
+        Segment Table;
+        Table.VA = 0x5000;
+        Table.Size = Table.FileSz = 0x40;
+        Table.Data.assign(Table.Size, 0x5a);
+        Table.Flags = SegmentFlags::Readable;
+        Image.Segments.push_back(Table);
+
+        MedFunc F = function(Image);
+        F.CC = A == Arch::AArch64 ? CallingConv::ARM_AAPCS
+                                  : CallingConv::SysV_AMD64;
+        F.ReturnType = NdType::makeInt(1, false);
+        F.Blocks.resize(3);
+        for (int Id = 0; Id < 3; ++Id) {
+          F.Blocks[Id].Id = Id;
+          F.Blocks[Id].StartAddr = CodeVA + Id * 0x40;
+          F.Blocks[Id].EndAddr = CodeVA + Id * 0x40 + 0x40;
+        }
+        F.FrameSize = 16;
+        F.Blocks[0].Succs = {1};
+        F.Blocks[1].Preds = {0, 1};
+        F.Blocks[1].Succs = {1, 2};
+        F.Blocks[2].Preds = {1};
+        int NextId = 0;
+        auto Value = [&](unsigned Size = 8) {
+          MedVar V;
+          V.Kind = MedVar::Temp;
+          V.TheArch = A;
+          V.Id = NextId++;
+          V.SSAVer = 1;
+          V.Size = Size;
+          return V;
+        };
+        auto Add = [&](int Block, NdOp Opcode, MedVar Output,
+                       std::initializer_list<MedVar> Inputs) {
+          MedOp Op;
+          Op.Opcode = Opcode;
+          Op.Output = Output;
+          Op.Addr = F.Blocks[Block].StartAddr + F.Blocks[Block].Ops.size();
+          for (const MedVar &Input : Inputs)
+            Op.addInput(Input);
+          F.Blocks[Block].Ops.push_back(Op);
+        };
+        const auto &Registers = getTargetRegInfo(A).integerParamRegs(Format);
+        MedVar Start = Value();
+        Start.Kind = MedVar::Param;
+        Start.RegOff = Registers[0];
+        MedVar Flag = Value();
+        Flag.Kind = MedVar::Param;
+        Flag.RegOff = Registers[1];
+        F.Params = {Start, Flag};
+
+        // The cursor starts at a pointer the caller's record holds, kept in a
+        // frame slot that a narrower store then writes in part, so no
+        // reaching store proves what the reload reads.
+        MedVar Loaded = Value();
+        Add(0, NdOp::LOAD, Loaded, {Start});
+        MedVar Initial = Loaded;
+        if (ReachesAnAddress) {
+          Initial = Value();
+          Add(0, NdOp::INT_ADD, Initial,
+              {Loaded, MedVar::makeConst(Table.VA, 8,
+                                         ConstantAddressProvenance::DataAddress,
+                                         Table.VA)});
+        }
+        MedVar StackPointer = Value();
+        StackPointer.Kind = MedVar::Reg;
+        StackPointer.RegOff = getTargetRegInfo(A).StackPointer;
+        StackPointer.SSAVer = 0;
+        MedVar Slot = Value();
+        Add(0, NdOp::INT_ADD, Slot,
+            {StackPointer,
+             MedVar::makeConst(uint64_t(-16), 8,
+                               ConstantAddressProvenance::Scalar)});
+        Add(0, NdOp::STORE, {}, {Slot, Initial});
+        Add(0, NdOp::STORE, {},
+            {Slot, MedVar::makeConst(0, 4, ConstantAddressProvenance::Scalar)});
+        MedVar Reloaded = Value();
+        Add(0, NdOp::LOAD, Reloaded, {Slot});
+        Add(0, NdOp::BRANCH, {}, {MedVar::makeConst(CodeVA + 0x40, 8)});
+        // The cursor steps through the loop; each level selects it or its
+        // neighbour, naming the level below twice.
+        MedVar Cursor = Value();
+        MedVar Next = Value();
+        F.Blocks[1].Phis.push_back({Cursor, {{0, Reloaded}, {1, Next}}});
+        MedVar Condition = Value(1);
+        Add(1, NdOp::INT_NOTEQUAL, Condition,
+            {Flag, MedVar::makeConst(0, 8, ConstantAddressProvenance::Scalar)});
+        MedVar Level = Cursor;
+        for (int Depth = 0; Depth < 14; ++Depth) {
+          MedVar Neighbour = Value();
+          Add(1, NdOp::INT_ADD, Neighbour,
+              {Level,
+               MedVar::makeConst(4, 8, ConstantAddressProvenance::Scalar)});
+          MedVar Selected = Value();
+          Add(1, NdOp::SELECT, Selected, {Condition, Level, Neighbour});
+          Level = Selected;
+        }
+        MedVar Byte = Value(1);
+        Add(1, NdOp::LOAD, Byte, {Level});
+        Add(1, NdOp::INT_ADD, Next,
+            {Cursor,
+             MedVar::makeConst(8, 8, ConstantAddressProvenance::Scalar)});
+        MedVar More = Value(1);
+        Add(1, NdOp::INT_NOTEQUAL, More,
+            {Byte, MedVar::makeConst(0, 1, ConstantAddressProvenance::Scalar)});
+        Add(1, NdOp::COND_BR, {}, {MedVar::makeConst(CodeVA + 0x40, 8), More});
+        MedVar Result = Value(1);
+        Result.Kind = MedVar::Reg;
+        Result.RegOff = getTargetRegInfo(A).IntReturnReg;
+        Add(2, NdOp::COPY, Result, {Byte});
+        Add(2, NdOp::RETURN, {}, {Result});
+
+        // A small audit budget stands for the web a real loop nest builds.
+        llvm::LLVMContext Context;
+        MedLLVMEmitter Emitter;
+        MedLLVMEmitterTestPeer::limitLiteralAudit(Emitter, 8);
+        testing::internal::CaptureStderr();
+        auto Module = Emitter.emit({F}, Context, "direct-data", Image.Arch, {},
+                                   &Image, Image.Format);
+        const std::string Diagnostic = testing::internal::GetCapturedStderr();
+        if (Module)
+          EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+        if (ReachesAnAddress) {
+          EXPECT_EQ(Module, nullptr);
+          EXPECT_NE(Diagnostic.find("ambiguous reachable read-only table-base"),
+                    std::string::npos)
+              << Diagnostic;
+          continue;
+        }
+        ASSERT_NE(Module, nullptr) << Diagnostic;
       }
 }
 

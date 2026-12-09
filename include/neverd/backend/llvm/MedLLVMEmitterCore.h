@@ -294,6 +294,7 @@ private:
   // Production always uses the central finite limit.
   std::optional<uint64_t> TerminalUseEvidenceBudgetForTesting;
   std::optional<size_t> FrameProofBudgetForTesting;
+  std::optional<size_t> LiteralAuditBudgetForTesting;
 
   /// Linkage for a synthesized data/table global: linkonce_odr in mergeable
   /// (sharded) mode so identical per-address globals from sibling shards merge;

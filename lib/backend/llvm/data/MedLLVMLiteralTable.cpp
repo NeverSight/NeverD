@@ -15,6 +15,7 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/Diagnostic.h"
 
@@ -451,6 +452,162 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
   if (isPureFrameAddress(AddrVar, 0, {}))
     return nullptr;
 
+  // Where only address-provenance occurrences name the image's objects
+  // (constantNamesNoImageObject), a literal table base starts at such a
+  // constant, or at a word a fixup fills that a load from a constant address
+  // reads. An address whose definitions reach neither names no literal
+  // table, through however many merges and runtime terms it passes: one
+  // visit per value shows that, where the audit below can spend its budget
+  // on a web of loop phis. Anything this walk does not know keeps the audit.
+  if (imageNamesObjectsOnlyByProvenance()) {
+    std::set<AddressProvenanceVarKey> Visited;
+    size_t Budget = static_cast<size_t>(limits::kMaxSSANodes);
+    std::function<bool(const MedVar &)> reachesNoBase;
+    // A frame slot holds only what the body stores there, so a reload whose
+    // stores are unproved still names no base when no store to the frame
+    // reaches one. While that is checked, a reload met again is assumed to
+    // name none; the check of every store then confirms it.
+    std::optional<bool> FrameHoldsNoBase;
+    bool CheckingFrame = false;
+    auto frameHoldsNoBase = [&]() {
+      if (FrameHoldsNoBase)
+        return *FrameHoldsNoBase;
+      if (CheckingFrame)
+        return true;
+      CheckingFrame = true;
+      bool Holds = true;
+      for (const MedBlock &Block : CurMedFunc->Blocks) {
+        for (const MedOp &Op : Block.Ops)
+          if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+              varIsFrameDerived(Op.Inputs[0]) && !reachesNoBase(Op.Inputs[1])) {
+            Holds = false;
+            break;
+          }
+        if (!Holds)
+          break;
+      }
+      CheckingFrame = false;
+      FrameHoldsNoBase = Holds;
+      return Holds;
+    };
+    reachesNoBase = [&](const MedVar &V) -> bool {
+      if (V.isConst())
+        return !isAddressProvenance(V.Provenance);
+      if (!Visited.insert(addressProvenanceVarKey(V)).second)
+        return true;
+      if (Budget-- == 0)
+        return false;
+      if (const PhiNode *Phi = lookupPhi(V))
+        return llvm::all_of(Phi->Args, [&](const auto &Arm) {
+          return reachesNoBase(Arm.second);
+        });
+      const MedOp *Def = lookupDef(V);
+      if (!Def)
+        return true;
+      switch (Def->Opcode) {
+      case NdOp::LOAD: {
+        if (Def->NumInputs < 1)
+          return false;
+        if (Def->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return true;
+        std::vector<MedVar> Sources;
+        if (collectFrameReloadSources(*Def, Sources))
+          return llvm::all_of(Sources, reachesNoBase);
+        if (varIsFrameDerived(Def->Inputs[0]))
+          return frameHoldsNoBase();
+        if (auto Slot = traceSSAConst(Def->Inputs[0])) {
+          const va_t First = *Slot >= 7 ? *Slot - 7 : 0;
+          return Def->Output.Size != 0 &&
+                 *Slot <= InvalidVA - Def->Output.Size &&
+                 !hasRelocationProvenanceIn(*Img, First,
+                                            *Slot + Def->Output.Size);
+        }
+        return true;
+      }
+      case NdOp::CALL:
+      case NdOp::INDIR_CALL:
+        return true;
+      // A test, a count, a quotient or a floating value holds no address,
+      // whatever its operands do.
+      case NdOp::INT_EQUAL:
+      case NdOp::INT_NOTEQUAL:
+      case NdOp::INT_LESS:
+      case NdOp::INT_SLESS:
+      case NdOp::INT_LESSEQUAL:
+      case NdOp::INT_SLESSEQUAL:
+      case NdOp::INT_CARRY:
+      case NdOp::INT_SOVF:
+      case NdOp::INT_SBOR:
+      case NdOp::BOOL_AND:
+      case NdOp::BOOL_OR:
+      case NdOp::BOOL_XOR:
+      case NdOp::BOOL_NOT:
+      case NdOp::POPCOUNT:
+      case NdOp::LZCOUNT:
+      case NdOp::INT_DIV:
+      case NdOp::INT_SDIV:
+      case NdOp::INT_REM:
+      case NdOp::INT_SREM:
+      case NdOp::FLOAT_ADD:
+      case NdOp::FLOAT_SUB:
+      case NdOp::FLOAT_MULT:
+      case NdOp::FLOAT_DIV:
+      case NdOp::FLOAT_NEG:
+      case NdOp::FLOAT_ABS:
+      case NdOp::FLOAT_SQRT:
+      case NdOp::FLOAT_EQUAL:
+      case NdOp::FLOAT_NOTEQUAL:
+      case NdOp::FLOAT_LESS:
+      case NdOp::FLOAT_LESSEQUAL:
+      case NdOp::FLOAT_ISNAN:
+      case NdOp::FLOAT_INT2FLOAT:
+      case NdOp::FLOAT_UINT2FLOAT:
+      case NdOp::FLOAT_FLOAT2INT:
+      case NdOp::FLOAT_FLOAT2UINT:
+      case NdOp::FLOAT_FLOAT2FLOAT:
+      case NdOp::FLOAT_TRUNC:
+      case NdOp::FLOAT_CEIL:
+      case NdOp::FLOAT_FLOOR:
+      case NdOp::FLOAT_ROUND:
+      case NdOp::FLOAT_ROUNDEVEN:
+      case NdOp::FLOAT_FMA:
+      case NdOp::FLOAT_MIN:
+      case NdOp::FLOAT_MAX:
+      case NdOp::FLOAT_MINNUM:
+      case NdOp::FLOAT_MAXNUM:
+        return true;
+      case NdOp::COPY:
+      case NdOp::CAST:
+      case NdOp::INSERT:
+      case NdOp::EXTRACT:
+      case NdOp::INT_ZEXT:
+      case NdOp::INT_SEXT:
+      case NdOp::SUBBYTES:
+      case NdOp::CONCAT:
+      case NdOp::SELECT:
+      case NdOp::INT_ADD:
+      case NdOp::INT_SUB:
+      case NdOp::INT_AND:
+      case NdOp::INT_OR:
+      case NdOp::INT_XOR:
+      case NdOp::INT_MULT:
+      case NdOp::INT_LEFT:
+      case NdOp::INT_RIGHT:
+      case NdOp::INT_ASHR:
+      case NdOp::INT_NEGATE:
+      case NdOp::INT_NOT:
+      case NdOp::INT_NEG2:
+        return llvm::all_of(
+            llvm::ArrayRef<MedVar>(Def->Inputs.data(), Def->NumInputs),
+            reachesNoBase);
+      default:
+        return false;
+      }
+    };
+    if (reachesNoBase(AddrVar))
+      return nullptr;
+  }
+
   // Analyze the complete address expression.  The outer ADD/SUB is part of the
   // proof: accepting one PHI side while silently treating another pointer PHI,
   // a relocatable constant, or a truncating arithmetic result as an index is
@@ -480,8 +637,8 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
   // Large flag-expanded scalar DAGs in real computed-goto loops use just under
   // 5K nodes. Keep the audit bounded while leaving headroom above that proven
   // valid shape; a partial walk still fails closed below.
-  size_t RemainingAuditNodes =
-      ::neverd::limits::backend::kMedLLVMLiteralTableRemainingAuditNodes;
+  size_t RemainingAuditNodes = LiteralAuditBudgetForTesting.value_or(
+      ::neverd::limits::backend::kMedLLVMLiteralTableRemainingAuditNodes);
   // A speculative integer call argument may merely resemble an address.
   // Its caller passes FailClosed=false so an ambiguous proof returns nullptr
   // and preserves the ordinary integer ABI path. Concrete memory accesses and
