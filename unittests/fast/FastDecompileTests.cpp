@@ -866,6 +866,115 @@ TEST(FastDecompile, ABlockPastAPadReadsTheRegistersTheUnwinderRestored) {
   EXPECT_EQ(F.find("h(rbx)"), std::string::npos) << Out;
 }
 
+// Every pad starts with one value of each register a call keeps: what the
+// unwinder put back for the exception that entered. A block two pads jump to
+// reads it by that name too, though the way from one of them changed the
+// exception object's register, and so does a block that reads a register a
+// pad copied it into, where another way changed the register itself, which
+// that block does not read.
+TEST(FastDecompile, ABlockTwoPadsLeadToReadsTheRegistersTheUnwinderRestored) {
+  std::vector<uint8_t> Code = {
+      0x53,                   // 0x401000 f: push rbx
+      0x48, 0x89, 0xfb,       //   mov rbx, rdi
+      0xe8, 0x37, 0,    0, 0, //   call g
+      0xe8, 0x32, 0,    0, 0, //   call g
+      0x5b,                   //   pop rbx
+      0xc3,                   //   ret
+      0xeb, 0x04,             // 0x401010 pad: jmp 0x401016
+      0x31, 0xc0,             // 0x401012 pad: xor eax, eax
+      0xeb, 0x00,             //   jmp 0x401016
+      0x48, 0x89, 0xdf,       // 0x401016: mov rdi, rbx
+      0xe8, 0x32, 0,    0, 0, //   call h
+      0x0f, 0x0b,             //   ud2
+  };
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3); // 0x401040 g: ret
+  Code.resize(0x50, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x89, 0xf8, 0xc3}) // 0x401050 h
+    Code.push_back(Byte);
+  Code.resize(0x60, 0xcc);
+  for (const uint8_t Byte : {
+           0x53,                         // 0x401060 f2: push rbx
+           0x41, 0x55,                   //   push r13
+           0x48, 0x89, 0xfb,             //   mov rbx, rdi
+           0xe8, 0xd5, 0xff, 0xff, 0xff, //   call g
+           0x41, 0x5d,                   //   pop r13
+           0x5b,                         //   pop rbx
+           0xc3,                         //   ret
+           0xcc,                         //
+           0x49, 0x89, 0xdd,             // 0x401070 pad: mov r13, rbx
+           0x48, 0x83, 0xfa, 0x01,       //   cmp rdx, 1
+           0x75, 0x08,                   //   jne 0x401081
+           0xe8, 0x12, 0,    0,    0,    //   call g2
+           0x48, 0x89, 0xc3,             //   mov rbx, rax
+           0x4c, 0x89, 0xef,             // 0x401081: mov rdi, r13
+           0xe8, 0xc7, 0xff, 0xff, 0xff, //   call h
+           0x0f, 0x0b,                   //   ud2
+       })
+    Code.push_back(Byte);
+  Code.resize(0x90, 0xcc);
+  for (const uint8_t Byte : {0xb8, 1, 0, 0, 0, 0xc3}) // 0x401090 g2
+    Code.push_back(Byte);
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401020, {{0x401004, 0x401009}}, 0x401010});
+  // The second call lands at the second pad.
+  ExceptionFunction &One = Image.ExceptionMetadata.Functions.back();
+  ItaniumCallSite Second;
+  Second.GuardedRange = {0x401009, 0x40100e};
+  Second.LandingPadVA = 0x401012;
+  One.Itanium->CallSites.push_back(Second);
+  landsAt(Image, {0x401060, 0x401090, {{0x401066, 0x40106b}}, 0x401070});
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "f"},
+                                                      {0x401040, "g"},
+                                                      {0x401050, "h"},
+                                                      {0x401060, "f2"},
+                                                      {0x401090, "g2"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("h(__restored_by_unwind(rbx))"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("h(rbx)"), std::string::npos) << Out;
+  const std::string F2 = fasttest::functionText(Out, "f2");
+  EXPECT_NE(F2.find("h(__restored_by_unwind(rbx))"), std::string::npos) << Out;
+  EXPECT_EQ(F2.find("r13"), std::string::npos) << Out;
+  EXPECT_EQ(F2.find("rbx ="), std::string::npos) << Out;
+}
+
+// A loop a pad leads to that writes a register and puts it back keeps what
+// the unwinder restored in it, though the loop changes another register the
+// pad started with: only the assumption about that one is given up.
+TEST(FastDecompile, ALoopPastAPadKeepsTheRegisterItPutsBack) {
+  std::vector<uint8_t> Code = {
+      0x53,                   // 0x401000 f: push rbx
+      0x41, 0x54,             //   push r12
+      0x48, 0x89, 0xfb,       //   mov rbx, rdi
+      0x49, 0x89, 0xf4,       //   mov r12, rsi
+      0xe8, 0x32, 0,    0, 0, //   call g
+      0x41, 0x5c,             //   pop r12
+      0x5b,                   //   pop rbx
+      0xc3,                   //   ret
+      0x31, 0xf6,             // 0x401012 pad: xor esi, esi
+      0x53,                   // 0x401014: push rbx
+      0x31, 0xdb,             //   xor ebx, ebx
+      0x5b,                   //   pop rbx
+      0x49, 0xff, 0xcc,       //   dec r12
+      0x75, 0xf7,             //   jnz 0x401014
+      0x48, 0x89, 0xdf,       //   mov rdi, rbx
+      0xe8, 0x2b, 0,    0, 0, //   call h
+      0x0f, 0x0b,             //   ud2
+  };
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3); // 0x401040 g: ret
+  Code.resize(0x50, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x89, 0xf8, 0xc3}) // 0x401050 h
+    Code.push_back(Byte);
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401009, 0x40100e}}, 0x401012});
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("h(__restored_by_unwind(rbx))"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("h(rbx)"), std::string::npos) << Out;
+}
+
 // The frame pointer the unwinder puts back in a pad keeps its name, as the
 // function's frame pointer, where the pad does not start knowing it.
 TEST(FastDecompile, ALandingPadReadsItsFrameThroughTheFramePointer) {

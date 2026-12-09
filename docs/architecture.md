@@ -16465,20 +16465,25 @@ another entry leading there, the block comes first
 (`FunctionGraph::EvaluationOrder`). The text keeps the graph's order. A
 block evaluated before one of its predecessors, as where an edge closes a
 loop or such a pad leads back, assumes that predecessor brings them
-unchanged and drops the assumption if it does not (`AssumedBy::Exception`). A register a pad copies one of them into holds it
+unchanged and drops the assumption for each register the predecessor
+changes (`AssumedBy::Exception`). A register a pad copies one of them into holds it
 as it would hold a constant, across the calls that leave the register
 alone, as a pad keeps the object for `_Unwind_Resume` while it runs
 destructors; and where the convention drops a store of an argument into a
 slot nothing reads (`PushesUnreadArguments`), it drops such a store of
 either value too. A register a call keeps holds what it held
 at the call that threw: where every call the pad covers held the same constant
-or frame address, the pad starts knowing it, and otherwise the register prints
-as `__restored_by_unwind(rbx)`, in the pad and in the blocks only that pad
-leads to while nothing writes the register. That holds only where calls are all that raise
-into the pad: under a personality of C, C++, Objective-C or Rust
+or frame address, the pad starts knowing it. That holds only where calls are
+all that raise into the pad: under a personality of C, C++, Objective-C or Rust
 (`ExploredFunction::LandingFromCallsOnly`), and where each range of the pad
 that holds code the walk reached holds a call. Ada's and D's personalities let
-a fault of any instruction raise, so their pads start knowing no register. The
+a fault of any instruction raise, so their pads start knowing no register. A
+register the pad does not start knowing prints as `__restored_by_unwind(rbx)`,
+one more value every pad starts with (`RegisterModel::sharedAtLandingPads`):
+what the unwinder put back for the exception that entered. The blocks only
+pads lead to read it by that name while nothing writes the register, a block
+two pads jump to among them, and a register a pad copies it into holds it as
+it holds the exception object. The
 stack pointer is where the throwing call returns to, less the arguments pushed
 for it, which `DW_CFA_GNU_args_size` in the function's frame description says
 the unwinder takes off; without that description it is known only for a record

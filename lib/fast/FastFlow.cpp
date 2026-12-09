@@ -1042,13 +1042,12 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     return llvm::is_contained(Registers.IntegerArguments, Cell) ||
            llvm::is_contained(Registers.FloatArguments, Cell);
   };
-  // The exception object or selector every landing pad starts with, which
+  // A value every landing pad starts with, as the exception object, which
   // each block only pads lead to has as it was entered, as an argument is.
   const auto PadValue = [&](const ValueNode &N) {
     return N.B < Graph.Blocks.size() && Graph.Blocks[N.B].LandingPad &&
            Graph.Blocks[N.B].PredCount == 0 &&
-           (N.A == Registers.ExceptionObject ||
-            N.A == Registers.ExceptionSelector);
+           Registers.sharedAtLandingPads(N.A);
   };
   // Where arguments are passed on the stack, the stores of the words a
   // transfer lists as well: the block's last store of each word before
@@ -1194,14 +1193,14 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     const ValueNode &N = Values.node(V);
     switch (N.Kind) {
     case ValueKind::Entry:
-      // The exception object or selector every landing pad starts with is
-      // no cell a block reads where it starts, but a value of its own, as a
-      // constant is: a block that names it, as one past a pad's test of the
-      // selector, reads no register for it, and no edge enters a pad.
+      // A value every landing pad starts with, as the exception object or
+      // what the unwinder put back in a register a call keeps, is no cell a
+      // block reads where it starts, but a value of its own, as a constant
+      // is: a block that names it, as one past a pad's test of the selector,
+      // reads no register for it, and no edge enters a pad.
       if (N.B < Graph.Blocks.size() && Graph.Blocks[N.B].LandingPad &&
           Graph.Blocks[N.B].PredCount == 0 &&
-          (N.A == Registers.ExceptionObject ||
-           N.A == Registers.ExceptionSelector))
+          Registers.sharedAtLandingPads(N.A))
         break;
       if (const unsigned Index = track(N.A); Index < 64)
         Leaves[V] = uint64_t(1) << Index;

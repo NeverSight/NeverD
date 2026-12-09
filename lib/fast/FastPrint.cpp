@@ -3647,9 +3647,10 @@ void FunctionPrinter::findSaves() {
       if (S.Kind == StatementKind::Store && S.Space == 0 &&
           Values.isStack(S.A)) {
         const ValueNode &Stored = Values.node(S.B);
-        // A landing pad's value of the register, which the blocks only it
-        // leads to carry, is what the unwinder put back, as the block's own
-        // incoming value is where a path from the pad reaches it.
+        // The value every landing pad starts with in the register, which
+        // the blocks only pads lead to carry, is what the unwinder put back,
+        // as the block's own incoming value is where a path from a pad
+        // reaches it.
         const bool FromPad = Stored.Kind == ValueKind::Entry &&
                              Stored.B != Id &&
                              Stored.B < Graph->Blocks.size() &&

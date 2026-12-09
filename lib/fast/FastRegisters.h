@@ -242,6 +242,16 @@ struct RegisterModel {
   /// object and its selector in (landingPadRegisters), or UINT32_MAX.
   uint32_t ExceptionObject = UINT32_MAX;
   uint32_t ExceptionSelector = UINT32_MAX;
+  /// Whether every landing pad of a function starts with one value of
+  /// \p Cell, the same in each: the exception object and its selector, and
+  /// a register a call keeps, as wide as an address, other than the stack
+  /// pointer, which holds what the unwinder put back for the exception
+  /// that entered.
+  bool sharedAtLandingPads(uint32_t Cell) const {
+    return Cell == ExceptionObject || Cell == ExceptionSelector ||
+           (Cell < CallPreserved.size() && CallPreserved[Cell] &&
+            Cell != StackPointer && cellBytes(Cell) == AddressBytes);
+  }
   /// Whether the machine keeps the low byte of a value first in memory.
   /// Where the convention returns a value of two registers, the integer
   /// result cell then holds its low half and IntegerResultHigh its high

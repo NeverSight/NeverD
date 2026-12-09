@@ -106,8 +106,7 @@ bool BlockEvaluator::padValue(Value V) const {
     return false;
   const ValueNode &N = Values.node(V);
   return N.Kind == ValueKind::Entry && N.B == FirstLandingPad &&
-         (N.A == Registers.ExceptionObject ||
-          N.A == Registers.ExceptionSelector);
+         Registers.sharedAtLandingPads(N.A);
 }
 
 Value BlockEvaluator::heldFact(uint32_t Cell) {
@@ -1834,13 +1833,11 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
             Values.isConstant(Fact.V) &&
             Values.node(Fact.V).Aux == ValueGraph::IsAddress;
         // What a pad not evaluated yet leads here with: the one exception
-        // object and selector every pad starts with.
+        // object and selector every pad starts with, and the one value of
+        // each register the unwinder puts back.
         const bool AssumeItsException =
-            AssumeException && FirstLandingPad != NoBlock &&
-            (Fact.Cell == Registers.ExceptionObject ||
-             Fact.Cell == Registers.ExceptionSelector) &&
-            Fact.V == Values.entry(Fact.Cell, FirstLandingPad,
-                                   Registers.cellBytes(Fact.Cell));
+            padValue(Fact.V) && Values.node(Fact.V).A == Fact.Cell &&
+            !llvm::is_contained(ExceptionGivenUp, Fact.Cell);
         AssumedBy Why;
         if (AssumeItsException) {
           Why = AssumedBy::Exception;
@@ -1869,23 +1866,18 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       SinglePred = Graph->Preds[B.FirstPred];
   }
   if (B.LandingPad && B.PredCount == 0) {
-    // Every pad starts with the one exception object and selector, as the
-    // function's first pad names them: a block only pads lead to, as a
-    // catch past a test of the selector, knows them as its edges agree.
-    for (const uint32_t Cell :
-         {Registers.ExceptionObject, Registers.ExceptionSelector})
-      if (Cell < Registers.CellCount)
+    // Where every call the pad covers kept one fact of a register, the pad
+    // starts knowing it. Otherwise every pad starts with one value of each
+    // register it is entered with, as the function's first pad names it:
+    // the exception object, its selector, and what the unwinder put back
+    // for the exception that entered. A block only pads lead to, as a catch
+    // past a test of the selector or one two pads jump to, knows them as
+    // its edges agree.
+    enterLandingPad(Function->Instructions[B.First].Address);
+    for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell)
+      if (Registers.sharedAtLandingPads(Cell) && !EntryFacts.find(Cell))
         EntryFacts[Cell] =
             Values.entry(Cell, FirstLandingPad, Registers.cellBytes(Cell));
-    enterLandingPad(Function->Instructions[B.First].Address);
-    // Each other register a call keeps holds what the unwinder put back,
-    // the pad's own value of it, which the blocks only this pad leads to
-    // read as the pad does while it is left alone.
-    for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell)
-      if (Registers.CallPreserved[Cell] && Cell != Registers.StackPointer &&
-          Registers.cellBytes(Cell) == Registers.AddressBytes &&
-          !EntryFacts.find(Cell))
-        EntryFacts[Cell] = Values.entry(Cell, Id, Registers.cellBytes(Cell));
   }
   if (B.ExceptionEntry && Registers.FrameAboveRegistration &&
       Registers.FramePointer != UINT32_MAX &&
@@ -2192,45 +2184,49 @@ bool BlockEvaluator::evaluateOnce() {
     }
   // The assumptions made about edges that close loops. One that does not
   // hold is given up, with every other of its kind or, where a computed
-  // jump asked for it, for its cell: each fails at most once.
+  // jump asked for it or a pad's value is assumed, for its cell: each fails
+  // at most once. The pads' values that do not hold are given up together.
+  bool GaveUpPadValues = false;
   for (uint32_t Id : G.Order) {
     const BlockBody &Head = B.Blocks[Id];
     for (uint32_t K = Head.FirstAssumed;
          K != Head.FirstAssumed + Head.AssumedCount; ++K) {
       const CellValue &Assumed = B.Assumed[K];
-      for (uint32_t Pred : G.preds(G.Blocks[Id])) {
-        const BlockBody &P = B.Blocks[Pred];
-        if (!P.Evaluated)
-          continue;
-        if (llvm::none_of(B.facts(P), [&](const CellValue &Known) {
-              return Known.Cell == Assumed.Cell &&
-                     (Known.V == Assumed.V ||
-                      (Assumed.Cell == Registers.StackPointer &&
-                       sameButForUnknowns(Assumed.V, Known.V)));
-            })) {
-          switch (AssumedWhy[K]) {
-          case AssumedBy::StackPointer:
-            AssumeStackPointer = false;
-            break;
-          case AssumedBy::FramePointer:
-            AssumeFramePointer = false;
-            break;
-          case AssumedBy::Module:
-            AssumeModule = false;
-            break;
-          case AssumedBy::Given:
-            dropGiven(K);
-            break;
-          case AssumedBy::Exception:
-            AssumeException = false;
-            break;
-          }
-          return false;
-        }
+      const bool Fails =
+          llvm::any_of(G.preds(G.Blocks[Id]), [&](uint32_t Pred) {
+            const BlockBody &P = B.Blocks[Pred];
+            return P.Evaluated &&
+                   llvm::none_of(B.facts(P), [&](const CellValue &Known) {
+                     return Known.Cell == Assumed.Cell &&
+                            (Known.V == Assumed.V ||
+                             (Assumed.Cell == Registers.StackPointer &&
+                              sameButForUnknowns(Assumed.V, Known.V)));
+                   });
+          });
+      if (!Fails)
+        continue;
+      switch (AssumedWhy[K]) {
+      case AssumedBy::StackPointer:
+        AssumeStackPointer = false;
+        return false;
+      case AssumedBy::FramePointer:
+        AssumeFramePointer = false;
+        return false;
+      case AssumedBy::Module:
+        AssumeModule = false;
+        return false;
+      case AssumedBy::Given:
+        dropGiven(K);
+        return false;
+      case AssumedBy::Exception:
+        if (!llvm::is_contained(ExceptionGivenUp, Assumed.Cell))
+          ExceptionGivenUp.push_back(Assumed.Cell);
+        GaveUpPadValues = true;
+        break;
       }
     }
   }
-  return true;
+  return !GaveUpPadValues;
 }
 
 bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
@@ -2242,7 +2238,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   Body = &B;
   Refusal.clear();
   AssumeStackPointer = AssumeFramePointer = AssumeModule = true;
-  AssumeException = true;
+  ExceptionGivenUp.clear();
   GivenCells = Given ? Given->Cells : 0;
   DroppedCells = 0;
   NothingLeft = false;

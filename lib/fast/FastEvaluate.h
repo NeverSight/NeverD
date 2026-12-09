@@ -499,8 +499,8 @@ private:
   /// The constant or address of the frame \p Cell holds where the block
   /// is, leaving its state as it was; NoValue where it holds another value.
   Value heldFact(uint32_t Cell);
-  /// Whether \p V is the exception object or selector every landing pad
-  /// of the function starts with.
+  /// Whether \p V is a value every landing pad of the function starts with
+  /// (RegisterModel::sharedAtLandingPads).
   bool padValue(Value V) const;
   /// Whether a landing pad of the function covers the call at \p At.
   bool coveredByLandingPad(va_t At) const;
@@ -780,10 +780,11 @@ private:
   /// Likewise for the module register and the slot it is kept in: that
   /// an edge closing a loop brings the function's module address back.
   bool AssumeModule = true;
-  /// Likewise for the exception object and selector every landing pad
-  /// starts with (FirstLandingPad): that a pad not evaluated yet brings them
-  /// to a block it leads to unchanged, as the others do.
-  bool AssumeException = true;
+  /// Likewise for the values every landing pad starts with
+  /// (FirstLandingPad): that a pad not evaluated yet brings them to a block
+  /// it leads to unchanged, as the others do. Given up register by register,
+  /// as the way from one pad may change a register the others leave.
+  llvm::SmallVector<uint32_t, 4> ExceptionGivenUp;
   /// The cells below 64 each block writes, as a mask; filled when a loop
   /// first asks.
   std::vector<uint64_t> BlockWrites;
