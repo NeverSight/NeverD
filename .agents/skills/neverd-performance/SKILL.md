@@ -83,7 +83,10 @@ executed on each path before updating assembly expectations.
    format). Before an expensive build or proof, rule out the functions it
    cannot change with a cheap precondition (`772f5b2283`, `71208d60e9`). For
    example, `buildHighSourceFlowGraph` builds a whole guarded graph each time a
-   pass calls it.
+   pass calls it. A predicate over an expression visits each node once:
+   composition and semantic rewriting share subexpressions, and a tree walk
+   repeats them (`condReadsMemory` walked tests with the assignments before
+   them composed in, 2.5% of a Rust image's CPU, 2026-12-09).
 2. **Skip unread work; reuse proven facts.** Defer reconstruction until a
    consumer asks (`41fe5c5f96`, `a23c299f2a`), stop a rewrite loop that makes no
    progress (`1d0ce93dc2`), and reuse validated results across selections

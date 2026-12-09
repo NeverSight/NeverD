@@ -1870,20 +1870,25 @@ static const HighExpr *stmtCallExpr(const HighStmt &S) {
 }
 
 /// Whether \p E reads memory: a load, a call, or a variable that holds a load.
+/// A test with the assignments before it composed in shares their nodes, so
+/// each node is visited once.
 static bool condReadsMemory(const HighExpr *E,
                             const FieldLoadDefs *FieldLoads) {
-  if (!E)
-    return false;
-  if (E->Kind == ExprKind::Load || E->Kind == ExprKind::Call)
-    return true;
-  if ((E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) && FieldLoads &&
-      FieldLoads->find(varKey(E->Var)) != FieldLoads->end())
-    return true;
-  bool Reads = false;
-  E->forEachChildExpr([&](const ExprPtr &Child) {
-    Reads |= condReadsMemory(Child.get(), FieldLoads);
-  });
-  return Reads;
+  llvm::SmallPtrSet<const HighExpr *, 32> Seen;
+  llvm::SmallVector<const HighExpr *, 32> Work{E};
+  while (!Work.empty()) {
+    const HighExpr *Node = Work.pop_back_val();
+    if (!Node || !Seen.insert(Node).second)
+      continue;
+    if (Node->Kind == ExprKind::Load || Node->Kind == ExprKind::Call)
+      return true;
+    if ((Node->Kind == ExprKind::Var || Node->Kind == ExprKind::Phi) &&
+        FieldLoads && FieldLoads->find(varKey(Node->Var)) != FieldLoads->end())
+      return true;
+    Node->forEachChildExpr(
+        [&](const ExprPtr &Child) { Work.push_back(Child.get()); });
+  }
+  return false;
 }
 
 /// Whether \p S itself may write memory.  Any call or store may, wherever it
