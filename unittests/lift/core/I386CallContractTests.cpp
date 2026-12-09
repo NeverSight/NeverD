@@ -70,6 +70,9 @@ BinaryImage makeImage(std::vector<uint8_t> Code,
   Img.Bits = Bitness::Bits32;
   Img.Format = BinaryFormat::COFF;
   Img.Base = 0x400000;
+  // With no base relocations the image runs at its preferred base, as the
+  // COFF loader decides.
+  Img.LoadsAtLinkAddress = true;
   Img.Entry = Text;
   Segment Seg;
   Seg.Name = ".text";

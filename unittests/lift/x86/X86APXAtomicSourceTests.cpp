@@ -468,6 +468,9 @@ TEST(X86APXAtomicSource, SelectedImageAddressesUseTheSharedMemoryOwner) {
         Image.Arch = Arch::X64;
         Image.Bits = Bitness::Bits64;
         Image.Format = Format;
+        // The plan's address constants carry no provenance: numbers name
+        // image objects only in an image that runs where it is linked.
+        Image.LoadsAtLinkAddress = true;
         Segment Data;
         Data.Name = Format == BinaryFormat::ELF    ? ".rodata"
                     : Format == BinaryFormat::COFF ? ".rdata"

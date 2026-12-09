@@ -1135,6 +1135,9 @@ makeImage(std::vector<uint8_t> Code,
   Img.Bits = Bitness::Bits64;
   Img.Format = BinaryFormat::COFF;
   Img.Base = 0x140000000;
+  // With no base relocations the image runs at its preferred base, as the
+  // COFF loader decides; a test that adds relocations says otherwise.
+  Img.LoadsAtLinkAddress = true;
   Img.Entry = Text;
   Segment Seg;
   Seg.Name = ".text";
@@ -1401,6 +1404,7 @@ TEST(Win64CallContract, ImmutableNoReturnSlotsEndBothSourcePaths) {
     }
     Image.CodePtrRelocSlots.insert(Iat);
     Image.BaseRelocations.push_back({Iat, 10}); // IMAGE_REL_BASED_DIR64
+    Image.LoadsAtLinkAddress = false;
     if (Mutation == 1) {
       Data.Flags = Data.Flags | SegmentFlags::Writable;
       Image.Sections.back().Flags = Data.Flags;
@@ -1523,6 +1527,7 @@ TEST(Win64CallContract, RelocatedCallbacksBindTheFinalExternalIdentifier) {
     Image.Symbols.push_back(SlotSymbol);
     Image.CodePtrRelocSlots.insert(Iat);
     Image.BaseRelocations.push_back({Iat, 10});
+    Image.LoadsAtLinkAddress = false;
     for (bool LLVM : {false, true}) {
       SCOPED_TRACE(LLVM);
       llvm::LLVMContext Context;
