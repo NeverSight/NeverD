@@ -952,7 +952,8 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     : QWidget(parent), session_(session),
       model_(new ChooserModel(session, space, kind, this)),
       table_(new QTreeView(this)), filterRow_(new QWidget(this)),
-      filter_(new QLineEdit(filterRow_)), status_(new QLabel(this)),
+      filter_(new QLineEdit(filterRow_)),
+      empty_(new QLabel(table_->viewport())), status_(new QLabel(this)),
       progress_(new ProgressStrip(this)),
       cancel_(new QPushButton(tr("Cancel"), this)) {
   auto *layout = new QVBoxLayout(this);
@@ -1046,6 +1047,14 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   table_->header()->setStretchLastSection(true);
   table_->header()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   table_->setIconSize(QSize(16, 16));
+  // What an empty list says, in the quieter color of the status lines, above
+  // the rows' area and out of the way of the pointer.
+  empty_->setObjectName(QStringLiteral("chooserEmpty"));
+  empty_->setProperty("emptyState", true);
+  empty_->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+  empty_->setWordWrap(true);
+  empty_->setAttribute(Qt::WA_TransparentForMouseEvents);
+  empty_->hide();
   table_->installEventFilter(this);
   table_->viewport()->installEventFilter(this);
   table_->verticalScrollBar()->installEventFilter(this);
@@ -1444,6 +1453,7 @@ void ChooserView::updateStatus() {
       table_->viewport()->update();
   }
   busy_ = busy;
+  updateEmptyState(busy);
   progress_->setVisible(busy);
   cancel_->setVisible(busy || model_->cancelled());
   cancel_->setText(model_->cancelled() ? tr("Retry") : tr("Cancel"));
@@ -1486,6 +1496,27 @@ void ChooserView::updateStatus() {
                                   : tr("%n items", "", total));
 }
 
+void ChooserView::updateEmptyState(bool busy) {
+  const bool settled = !busy && !model_->cancelled() && error_.isEmpty();
+  const bool empty = settled && model_->total() == 0;
+  if (empty) {
+    empty_->setText(model_->filter().isEmpty() ? tr("No items")
+                                               : tr("No results"));
+    placeEmptyState();
+  }
+  empty_->setVisible(empty);
+}
+
+void ChooserView::placeEmptyState() {
+  // A little above the middle of the rows' area, where the eye rests.
+  const QRect area = table_->viewport()->rect();
+  const int margin = ::neverd::limits::gui_config::kChooserViewEmptyMargin;
+  const int width = std::max(0, area.width() - 2 * margin);
+  const int height = empty_->heightForWidth(width);
+  empty_->setGeometry(margin, std::max(0, (area.height() - height) * 2 / 5),
+                      width, height);
+}
+
 void ChooserView::enableCommand(ChooserCommand command, bool enabled) {
   const unsigned bit = 1u << unsigned(command);
   commands_ = enabled ? commands_ | bit : commands_ & ~bit;
@@ -1510,8 +1541,11 @@ ChooserView::commandFor(const QKeySequence &key) const {
 }
 
 bool ChooserView::eventFilter(QObject *object, QEvent *event) {
-  if (object == table_->viewport() && event->type() == QEvent::Resize)
+  if (object == table_->viewport() && event->type() == QEvent::Resize) {
     fitColumns();
+    if (!empty_->isHidden())
+      placeEmptyState();
+  }
   // Resume before Qt computes a scroll destination. actionTriggered fires
   // before the new slider value is committed; resizing the progress strip
   // from that signal can overwrite the destination on native pixel scrolling.

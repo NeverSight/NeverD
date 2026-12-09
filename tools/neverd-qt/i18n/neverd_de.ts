@@ -2136,6 +2136,10 @@
         <translation>Wird geladen…</translation>
     </message>
     <message>
+        <source>No items</source>
+        <translation>Keine Einträge</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Keine Ergebnisse</translation>
     </message>

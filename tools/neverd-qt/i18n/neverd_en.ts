@@ -2136,6 +2136,10 @@
         <translation>Loading…</translation>
     </message>
     <message>
+        <source>No items</source>
+        <translation>No items</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>No results</translation>
     </message>

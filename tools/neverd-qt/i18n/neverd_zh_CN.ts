@@ -2135,6 +2135,10 @@
         <translation>正在加载…</translation>
     </message>
     <message>
+        <source>No items</source>
+        <translation>无项目</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>无结果</translation>
     </message>

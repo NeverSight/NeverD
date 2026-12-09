@@ -199,6 +199,10 @@ private:
   /// column the list is sorted by goes first of them, so that the order it
   /// shows is the one it keeps.
   void fitColumns();
+  /// Say that the list has nothing to show, where its rows would be, once it
+  /// has settled with none: it is not loading, cancelled or failed.
+  void updateEmptyState(bool busy);
+  void placeEmptyState();
   void advanceComputedStrings();
   void showComputedStringDetails();
   Session &session_;
@@ -218,6 +222,8 @@ private:
   /// Holds the filter with its margins, and hides with it.
   QWidget *filterRow_;
   QLineEdit *filter_;
+  /// Over the rows' area, shown while the list is empty.
+  QLabel *empty_;
   QLabel *status_;
   ProgressStrip *progress_;
   QPushButton *cancel_;

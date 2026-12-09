@@ -2135,6 +2135,10 @@
         <translation>불러오는 중…</translation>
     </message>
     <message>
+        <source>No items</source>
+        <translation>항목 없음</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>결과 없음</translation>
     </message>

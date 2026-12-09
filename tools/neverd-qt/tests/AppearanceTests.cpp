@@ -49,6 +49,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeySequence>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -2159,6 +2160,74 @@ private slots:
     QCOMPARE(tooltipOf(2), QStringLiteral("_Z3foov"));
     QCOMPARE(tooltipOf(3), QString());
     QToolTip::hideText();
+  }
+
+  void anEmptyListSaysSoWhereItsRowsWouldBe_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("light") << false;
+    QTest::newRow("dark") << true;
+  }
+
+  void anEmptyListSaysSoWhereItsRowsWouldBe() {
+    // A list with nothing to show left its rows' area blank, with only
+    // "0 items" in the status line far below. It now says so over the rows'
+    // area, once it has settled: not while it waits for its rows.
+    QFETCH(bool, dark);
+    Theme &theme = Theme::instance();
+    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    theme.apply();
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Bookmarks);
+    list.model().setLocalRows({});
+    list.resize(420, 260);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    auto *empty = list.findChild<QLabel *>(QStringLiteral("chooserEmpty"));
+    QVERIFY(empty);
+    QVERIFY(empty->isVisible());
+    QCOMPARE(empty->text(), ChooserView::tr("No items"));
+    // Centered in the rows' area, a little above its middle, and out of the
+    // pointer's way.
+    const QRect area = list.table()->viewport()->rect();
+    QVERIFY2(area.contains(empty->geometry()),
+             qPrintable(QStringLiteral("%1 outside %2")
+                            .arg(QDebug::toString(empty->geometry()))
+                            .arg(QDebug::toString(area))));
+    QVERIFY(qAbs(empty->geometry().center().x() - area.center().x()) <= 1);
+    QVERIFY(empty->geometry().center().y() < area.center().y());
+    QVERIFY(empty->testAttribute(Qt::WA_TransparentForMouseEvents));
+    // It is drawn, in a color that reads on the rows' ground.
+    const QImage image = list.table()->viewport()->grab().toImage();
+    const qreal scale = image.devicePixelRatio();
+    const QRect box(qRound(empty->x() * scale), qRound(empty->y() * scale),
+                    qRound(empty->width() * scale),
+                    qRound(empty->height() * scale));
+    const QColor ground =
+        image.pixelColor(box.left() + 1, box.top() + box.height() / 2);
+    qreal reading = 0;
+    for (int y = box.top(); y <= box.bottom(); ++y)
+      for (int x = box.left(); x <= box.right(); ++x)
+        reading = std::max(reading, contrast(image.pixelColor(x, y), ground));
+    QVERIFY2(
+        reading >= 3.0,
+        qPrintable(
+            QStringLiteral("the text reads at %1:1").arg(reading, 0, 'f', 2)));
+    QVERIFY2(contrast(theme.chrome(QLatin1String("SecondaryText")), ground) >=
+                 4.5,
+             "the color of the text is below 4.5:1 on the ground");
+    // Rows take it away, and their absence brings it back.
+    list.model().setLocalRows(
+        QJsonArray{QJsonObject{{"address", "0x1000"}, {"text", "mark"}}});
+    QVERIFY(!empty->isVisible());
+    list.model().setLocalRows({});
+    QVERIFY(empty->isVisible());
+    // A filter that matches nothing says so in its own words, and while the
+    // filter waits to search the list is not yet empty.
+    list.setFilterText(QStringLiteral("zzz"));
+    QVERIFY(!empty->isVisible());
+    QTRY_VERIFY(empty->isVisible());
+    QCOMPARE(empty->text(), ChooserView::tr("No results"));
   }
 
   void theComparisonSettingsToggleShowsItsDisclosure_data() {

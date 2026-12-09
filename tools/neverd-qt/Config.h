@@ -140,6 +140,9 @@ inline constexpr int kChooserViewStatusActionInset = 6;
 /// of its font, beside its icon, however narrow the list is: the other
 /// columns stand aside for it (ChooserView::fitColumns) rather than clip it.
 inline constexpr int kChooserViewFunctionNameDigits = 20;
+/// What an empty list says keeps this far from the edges of its rows' area on
+/// each side, so that a long sentence wraps before it touches them.
+inline constexpr int kChooserViewEmptyMargin = 24;
 
 // tools/neverd-qt/app/CodeView.cpp
 inline constexpr int kCodeViewMargin = 6;

@@ -2136,6 +2136,10 @@
         <translation>Chargement…</translation>
     </message>
     <message>
+        <source>No items</source>
+        <translation>Aucun élément</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Aucun résultat</translation>
     </message>
