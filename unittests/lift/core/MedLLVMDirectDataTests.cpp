@@ -1271,6 +1271,126 @@ TEST(MedLLVMDirectData, AMergeWebOfRuntimeValuesNamesNoLiteralTable) {
       }
 }
 
+TEST(MedLLVMDirectData, ASentinelWalkCallsOnlyTheRecordsBeforeTheSentinel) {
+  // gawk calls each record's hook in a do-while walk, `do (p->hook) ();
+  // while ((++p)->name);`, over records relocations fix. The walk reads the
+  // hooks of the records before the first unnamed one, all functions, and
+  // never the data pointer that follows that sentinel in the same section.
+  // Records the program may rewrite name no sentinel the image can show.
+  constexpr va_t TableVA = 0x6000, Target = 0x1888;
+  constexpr unsigned Record = 0x10, Named = 3;
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+      for (bool Mutable : {false, true}) {
+        SCOPED_TRACE(static_cast<int>(A));
+        SCOPED_TRACE(static_cast<int>(Format));
+        SCOPED_TRACE(Mutable ? "mutable records" : "fixed records");
+        BinaryImage Image = image(A, Format);
+        Image.LoadsAtLinkAddress = false;
+        Segment Table;
+        Table.VA = TableVA;
+        Table.Size = Table.FileSz = 0x80;
+        Table.Data.assign(Table.Size, 0);
+        Table.Flags = SegmentFlags::Readable;
+        if (Mutable)
+          Table.Flags = Table.Flags | SegmentFlags::Writable;
+        auto Word = [&](uint64_t Offset, uint64_t Value) {
+          for (unsigned I = 0; I != 8; ++I)
+            Table.Data[Offset + I] = static_cast<uint8_t>(Value >> (I * 8));
+        };
+        for (unsigned I = 0; I != Named; ++I) {
+          Word(I * Record, TableVA + 0x70);
+          Image.DataPtrRelocSlots.insert(TableVA + I * Record);
+          Word(I * Record + 8, Target);
+          Image.CodePtrRelocSlots.insert(TableVA + I * Record + 8);
+        }
+        // Past the sentinel, the hook column holds a data pointer.
+        Word((Named + 1) * Record + 8, TableVA + 0x70);
+        Image.DataPtrRelocSlots.insert(TableVA + (Named + 1) * Record + 8);
+        Image.Segments.push_back(Table);
+        Section Records;
+        Records.Name = ".records";
+        Records.VA = Table.VA;
+        Records.Size = Records.FileSz = Table.Size;
+        Records.Flags = Table.Flags;
+        Image.Sections.push_back(Records);
+
+        MedFunc F = function(Image);
+        F.CC = A == Arch::AArch64 ? CallingConv::ARM_AAPCS
+                                  : CallingConv::SysV_AMD64;
+        F.Blocks.resize(3);
+        for (int Id = 0; Id < 3; ++Id) {
+          F.Blocks[Id].Id = Id;
+          F.Blocks[Id].StartAddr = CodeVA + Id * 0x40;
+          F.Blocks[Id].EndAddr = CodeVA + Id * 0x40 + 0x40;
+        }
+        F.Blocks[0].Succs = {1};
+        F.Blocks[1].Preds = {0, 1};
+        F.Blocks[1].Succs = {1, 2};
+        F.Blocks[2].Preds = {1};
+        int NextId = 0;
+        auto Value = [&](unsigned Size = 8) {
+          MedVar V;
+          V.Kind = MedVar::Temp;
+          V.TheArch = A;
+          V.Id = NextId++;
+          V.SSAVer = 1;
+          V.Size = Size;
+          return V;
+        };
+        auto Add = [&](int Block, NdOp Opcode, MedVar Output,
+                       std::initializer_list<MedVar> Inputs) {
+          MedOp Op;
+          Op.Opcode = Opcode;
+          Op.Output = Output;
+          Op.Addr = F.Blocks[Block].StartAddr + F.Blocks[Block].Ops.size();
+          for (const MedVar &Input : Inputs)
+            Op.addInput(Input);
+          F.Blocks[Block].Ops.push_back(Op);
+        };
+        auto Number = [](uint64_t N, unsigned Size = 8) {
+          return MedVar::makeConst(N, Size, ConstantAddressProvenance::Scalar);
+        };
+        Add(0, NdOp::BRANCH, {}, {Number(F.Blocks[1].StartAddr)});
+        MedVar Cursor = Value();
+        MedVar Next = Value();
+        F.Blocks[1].Phis.push_back(
+            {Cursor,
+             {{0, MedVar::makeConst(TableVA, 8,
+                                    ConstantAddressProvenance::DataAddress,
+                                    TableVA)},
+              {1, Next}}});
+        MedVar HookSlot = Value();
+        Add(1, NdOp::INT_ADD, HookSlot, {Cursor, Number(8)});
+        MedVar Hook = Value();
+        Add(1, NdOp::LOAD, Hook, {HookSlot});
+        Add(1, NdOp::INDIR_CALL, {}, {Hook});
+        Add(1, NdOp::INT_ADD, Next, {Cursor, Number(Record)});
+        MedVar Name = Value();
+        Add(1, NdOp::LOAD, Name, {Next});
+        MedVar More = Value(1);
+        Add(1, NdOp::INT_NOTEQUAL, More, {Name, Number(0)});
+        Add(1, NdOp::COND_BR, {}, {Number(F.Blocks[1].StartAddr), More});
+        Add(2, NdOp::RETURN, {}, {});
+        MedFunc Hooked = function(Image, Target);
+        finish(Hooked, Image);
+
+        llvm::LLVMContext Context;
+        testing::internal::CaptureStderr();
+        auto Module = emit(Image, {F, Hooked}, Context);
+        const std::string Diagnostic = testing::internal::GetCapturedStderr();
+        if (Mutable) {
+          EXPECT_EQ(Module, nullptr);
+          EXPECT_NE(Diagnostic.find("has no complete code-slot role"),
+                    std::string::npos)
+              << Diagnostic;
+          continue;
+        }
+        ASSERT_NE(Module, nullptr) << Diagnostic;
+      }
+}
+
 TEST(MedLLVMDirectData, MutableMirrorPointerSurvivesRepeatedCalls) {
 #if !defined(__aarch64__) && !defined(__arm64__)
   GTEST_SKIP() << "The independent assembly oracle requires an AArch64 host";

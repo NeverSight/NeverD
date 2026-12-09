@@ -6157,10 +6157,239 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
     return Count;
   };
 
+  // A do-while walk that stops at a sentinel record, as `do f(p->call);
+  // while ((++p)->name);` compiles, runs once per record before the first
+  // whose tested field is null. Where relocations fix the records and
+  // nothing writes them after, the image's bytes name that record: a word
+  // a fixup starts at an image object is no null, and a word no fixup
+  // touches is what the program reads.
+  auto sentinelIterationCount =
+      [&](const MedVar &Address,
+          std::optional<int64_t> AddressStep) -> std::optional<size_t> {
+    if (!AddressStep || *AddressStep <= 0 || !Result.Load)
+      return std::nullopt;
+    MedVar Cursor = Address;
+    for (int Depth = 0; Depth < 8 && !lookupPhi(Cursor); ++Depth) {
+      const MedOp *Def = lookupDef(Cursor);
+      if (!Def)
+        return std::nullopt;
+      if (auto Forwarded = pointerPreservingInput(*Def)) {
+        Cursor = *Forwarded;
+        continue;
+      }
+      if (Def->Opcode != NdOp::INT_ADD || Def->NumInputs < 2 ||
+          !signedOffset(Def->Inputs[1], Def->Output.Size * 8))
+        return std::nullopt;
+      Cursor = Def->Inputs[0];
+    }
+    const PhiNode *CursorPhi = lookupPhi(Cursor);
+    if (!CursorPhi || CursorPhi->Args.size() < 2 ||
+        CursorPhi->Output.Size != PtrSize)
+      return std::nullopt;
+    std::optional<uint64_t> Begin;
+    int InitialPred = -1;
+    std::set<int> Latches;
+    for (const auto &[Pred, Arg] : CursorPhi->Args) {
+      if (classifyPhiIncomingEdge(*CursorPhi, Pred) !=
+          PhiEdgeFeasibility::ProvenFeasible)
+        return std::nullopt;
+      if (phiIncomingIsRecurrent(*CursorPhi, Pred, Arg)) {
+        const std::optional<int64_t> Delta =
+            recurrenceDelta(Arg, CursorPhi->Output, 0, {});
+        if (!Delta || *Delta != *AddressStep || !Latches.insert(Pred).second)
+          return std::nullopt;
+      } else {
+        if (InitialPred != -1)
+          return std::nullopt;
+        InitialPred = Pred;
+        Begin = exactAddress(Arg);
+      }
+    }
+    if (!Begin || Latches.empty() || Latches.count(InitialPred))
+      return std::nullopt;
+
+    std::map<int, const MedBlock *> Blocks;
+    const MedBlock *Header = nullptr;
+    const MedBlock *LoadBlock = nullptr;
+    for (const MedBlock &Block : CurMedFunc->Blocks) {
+      if (!Blocks.emplace(Block.Id, &Block).second)
+        return std::nullopt;
+      for (const PhiNode &Phi : Block.Phis)
+        if (&Phi == CursorPhi)
+          Header = &Block;
+      for (const MedOp &Op : Block.Ops)
+        if (&Op == Result.Load)
+          LoadBlock = &Block;
+    }
+    if (!Header || !LoadBlock)
+      return std::nullopt;
+    std::set<int> HeaderPreds = Latches;
+    HeaderPreds.insert(InitialPred);
+    if (std::set<int>(Header->Preds.begin(), Header->Preds.end()) !=
+        HeaderPreds)
+      return std::nullopt;
+    // Every predecessor the blocks record must be a structural edge too.
+    std::set<int> StructuralHeaderPreds;
+    for (const auto &[Id, Block] : Blocks) {
+      for (int Succ : Block->Succs)
+        if (Succ == Header->Id)
+          StructuralHeaderPreds.insert(Id);
+      for (const ExceptionalEdge &Edge : Block->ExceptionalSuccs)
+        if (Edge.BlockId == Header->Id)
+          return std::nullopt;
+    }
+    if (StructuralHeaderPreds != HeaderPreds)
+      return std::nullopt;
+    const va_t HeaderAddress = Header->StartAddr != 0 || Header->Ops.empty()
+                                   ? Header->StartAddr
+                                   : Header->Ops.front().Addr;
+
+    // Each way back goes on only while the next record's field is not null,
+    // the same field on every way.
+    std::optional<uint64_t> FieldOffset;
+    uint64_t Width = 0;
+    for (int Latch : Latches) {
+      const MedBlock &LatchBlock = *Blocks.at(Latch);
+      if (LatchBlock.Ops.empty() || LatchBlock.Succs.size() != 2 ||
+          !LatchBlock.ExceptionalSuccs.empty())
+        return std::nullopt;
+      const MedOp &Branch = LatchBlock.Ops.back();
+      if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs < 2 ||
+          !Branch.Inputs[0].isConst())
+        return std::nullopt;
+      const bool ContinueOnTrue = Branch.Inputs[0].ConstVal == HeaderAddress;
+      MedVar Condition = Branch.Inputs[1];
+      bool Negated = false;
+      const MedOp *Compare = nullptr;
+      for (int Depth = 0; Depth < 8 && !Condition.isConst(); ++Depth) {
+        const MedOp *Def = lookupDef(Condition);
+        if (!Def)
+          return std::nullopt;
+        if (Def->Opcode == NdOp::BOOL_NOT && Def->NumInputs >= 1) {
+          Negated = !Negated;
+          Condition = Def->Inputs[0];
+          continue;
+        }
+        if ((Def->Opcode == NdOp::INT_NOTEQUAL ||
+             Def->Opcode == NdOp::INT_EQUAL) &&
+            Def->NumInputs >= 2) {
+          Compare = Def;
+          break;
+        }
+        const std::optional<MedVar> Forwarded = pointerPreservingInput(*Def);
+        if (!Forwarded)
+          return std::nullopt;
+        Condition = *Forwarded;
+      }
+      if (!Compare || (Compare->Opcode == NdOp::INT_NOTEQUAL) !=
+                          (ContinueOnTrue != Negated))
+        return std::nullopt;
+      const MedVar *Tested = nullptr;
+      for (unsigned Side = 0; Side < 2; ++Side)
+        if (Compare->Inputs[Side ^ 1u].isConst() &&
+            Compare->Inputs[Side ^ 1u].ConstVal == 0 &&
+            !isAddressProvenance(Compare->Inputs[Side ^ 1u].Provenance))
+          Tested = &Compare->Inputs[Side];
+      const MedOp *FieldLoad = Tested ? lookupDef(*Tested) : nullptr;
+      if (!FieldLoad || FieldLoad->Opcode != NdOp::LOAD ||
+          FieldLoad->NumInputs < 1 ||
+          FieldLoad->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          FieldLoad->Output.Size == 0 || FieldLoad->Output.Size > 8 ||
+          FieldLoad->Output.Size != Tested->Size)
+        return std::nullopt;
+      const std::optional<int64_t> FieldDelta =
+          recurrenceDelta(FieldLoad->Inputs[0], CursorPhi->Output, 0, {});
+      if (!FieldDelta || *FieldDelta < *AddressStep ||
+          *FieldDelta - *AddressStep >= *AddressStep)
+        return std::nullopt;
+      const uint64_t Offset = static_cast<uint64_t>(*FieldDelta - *AddressStep);
+      if ((FieldOffset && *FieldOffset != Offset) ||
+          (Width && Width != FieldLoad->Output.Size))
+        return std::nullopt;
+      FieldOffset = Offset;
+      Width = FieldLoad->Output.Size;
+    }
+
+    // The load the role is asked for runs inside the loop.
+    auto canReachWithoutHeader = [&](int Start, int Goal) {
+      std::vector<int> Work{Start};
+      std::set<int> Seen;
+      while (!Work.empty()) {
+        const int Current = Work.back();
+        Work.pop_back();
+        if (Current == Goal)
+          return true;
+        if (!Seen.insert(Current).second)
+          continue;
+        auto It = Blocks.find(Current);
+        if (It == Blocks.end())
+          continue;
+        for (int Succ : It->second->Succs)
+          if (Succ == Goal || Succ != Header->Id)
+            Work.push_back(Succ);
+        for (const ExceptionalEdge &Edge : It->second->ExceptionalSuccs)
+          if (Edge.BlockId == Goal || Edge.BlockId != Header->Id)
+            Work.push_back(Edge.BlockId);
+      }
+      return false;
+    };
+    if (LoadBlock != Header &&
+        !canReachWithoutHeader(Header->Id, LoadBlock->Id))
+      return std::nullopt;
+    if (!std::any_of(Latches.begin(), Latches.end(), [&](int Latch) {
+          return LoadBlock->Id == Latch ||
+                 canReachWithoutHeader(LoadBlock->Id, Latch);
+        }))
+      return std::nullopt;
+
+    // Read the records' fields until the first null one.
+    const Section *Records = Img->getSectionFor(*Begin);
+    const Segment *RecordSegment = Img->getSegmentFor(*Begin);
+    if (!RecordSegment || RecordSegment->isExecutable())
+      return std::nullopt;
+    const uint64_t RecordsEnd = Records
+                                    ? Records->VA + Records->Size
+                                    : RecordSegment->VA + RecordSegment->Size;
+    const uint64_t Step = static_cast<uint64_t>(*AddressStep);
+    for (size_t Record = 1; Record <= static_cast<size_t>(limits::kMaxSSANodes);
+         ++Record) {
+      uint64_t Field = 0;
+      if (!offsetAddress(*Begin, static_cast<int64_t>(Record * Step), Field) ||
+          !offsetAddress(Field, static_cast<int64_t>(*FieldOffset), Field) ||
+          Field < *Begin || Field > RecordsEnd || Width > RecordsEnd - Field)
+        return std::nullopt;
+      const Segment *FieldSegment = Img->getSegmentFor(Field);
+      if (!FieldSegment || FieldSegment != RecordSegment ||
+          (FieldSegment->isWritable() &&
+           !Img->readOnlyAfterRelocations(Field, Width)))
+        return std::nullopt;
+      const uint64_t First = Field >= 7 ? Field - 7 : 0;
+      if (hasRelocationProvenanceIn(*Img, First, Field + Width)) {
+        // A fixup that starts the whole field at an image object leaves no
+        // null; any other may (a weak import binds to zero).
+        if (Width != PtrSize ||
+            !(Img->CodePtrRelocSlots.count(Field) ||
+              Img->DataPtrRelocSlots.count(Field)) ||
+            hasRelocationProvenanceIn(*Img, First, Field) ||
+            hasRelocationProvenanceIn(*Img, Field + 1, Field + Width))
+          return std::nullopt;
+        continue;
+      }
+      const uint8_t *Bytes = Img->readVA(Field, Width);
+      if (!Bytes)
+        return std::nullopt;
+      if (std::all_of(Bytes, Bytes + Width, [](uint8_t B) { return B == 0; }))
+        return Record;
+    }
+    return std::nullopt;
+  };
+
   AddressDomain Domain = analyzeAddress(LoadAddress, 0, {});
-  const std::optional<size_t> GuardedIterations =
+  std::optional<size_t> GuardedIterations =
       Domain.Complete ? guardedIterationCount(LoadAddress, Domain.Step)
                       : std::nullopt;
+  if (!GuardedIterations && Domain.Complete)
+    GuardedIterations = sentinelIterationCount(LoadAddress, Domain.Step);
   // A guarded walk of an empty table never runs the load: no slot of it is
   // ever a call target, whatever the table's neighbours hold.
   if (GuardedIterations && *GuardedIterations == 0) {
