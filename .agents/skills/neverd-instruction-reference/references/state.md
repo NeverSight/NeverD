@@ -361,6 +361,15 @@ instruction pages.
   grouped `bfcvt` from BFloat16 to FP8 assembled and took an undefined-
   instruction exception. The simulator's SME decode table lacks that
   encoding. The 512-bit case also raised SIGILL on the Apple M4 Max.
+- Arm's unmodified AEMvA FVP (Fast Models 11.32+19) subsequently executed
+  grouped `bfcvt` with SME2 and FEAT_FP8 enabled. All 15 streaming cases
+  matched the expected Z register bytes at 128, 256, 512, 1024 and 2048 bits.
+  The cases cover E4M3 with `NSCALE=-1`, E5M2 with `NSCALE=1`, and a
+  destination that aliases the second source. At the same five lengths
+  the non-streaming controls trapped on the `bfcvt` word with exception
+  class `0x1D` and SME trap code 2. The model configuration, fixtures and
+  raw results are in `build-gui-lowir-dev/isaaudit/grouped-bfcvt-fvp.lQJ3gs/`.
+  [Arm Architecture FVPs](https://developer.arm.com/Tools%20and%20Software/Fixed%20Virtual%20Platforms/Arm%20Architecture%20FVPs)
 - The 25 names outside the saved decoder sweep had 111 cases. Unmodified
   QEMU passed all 93 cases for 19 names. In the other 18 cases QEMU used
   `Zm` as the `Zk` control operand and scaled the indexed bit offset
@@ -368,7 +377,17 @@ instruction pages.
   selected the decoded `Zk` and used offsets of `index * SVL / 8` and
   `index * SVL / 4` bits, respectively, with SVL expressed in bits. All
   18 cases then matched the expected ZA tiles across all six `*tmopa` names.
-  Those six forms raised SIGILL on the M4.
+  Those six forms raised SIGILL on the M4. The unmodified Arm AEMvA
+  FVP subsequently matched all 18 ZA results at 128, 256 and 512 bits.
+- The same FVP replay covered all 590 saved cases. It passed 572 cases,
+  including every vector, zeroing and FP8 case. The remaining 18 cases
+  exercised `pmlal`, `aesemc` and `aesdimc`. The FVP package reported
+  `ID_AA64ZFR0_EL1.AES = 0` and lacked its separately distributed crypto
+  plug-in. The unmodified QEMU run executed the grouped opcodes in all
+  18 cases. Native M4 Advanced SIMD AES and polynomial multiplication
+  checks reproduced their output bytes.
+  Raw FVP states and the cross-check are in
+  `build-gui-lowir-dev/isaaudit/sve-sme-fvp-recheck.Mt9tZz/`.
 - Six streaming controls passed on the Apple M4 Max at 512 bits. The other
   14 hardware probes raised SIGILL, including the grouped FP8 `bfcvt` and
   the six `*tmopa` probes above.

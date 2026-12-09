@@ -341,9 +341,13 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
     They compared register, memory and tile results for gather/scatter, ZA
     slices, FP8 conversion and accumulation, and the newer `/Z` forms.
     The `/Z` forms of `fcvtnt`, `bfcvtnt` and `fcvtxnt` preserve every even
-    destination element and clear inactive odd elements. Grouped FP8
-    `bfcvt` trapped in QEMU and on the Apple M4 Max used for the hardware
-    checks, so its runtime result is still open.
+    destination element and clear inactive odd elements. Arm AEMvA Fast
+    Models verified grouped BFloat16-to-FP8 `bfcvt` in Streaming SVE mode at
+    128, 256, 512, 1024 and 2048 bits, including E4M3 and E5M2 with scaling.
+    The first source fills the lower half of the destination, and the second
+    source fills the upper half. The same encoding trapped in QEMU 11.2.0-rc3
+    and on the Apple M4 Max used for the hardware checks.
+    [Arm Architecture FVPs](https://developer.arm.com/Tools%20and%20Software/Fixed%20Virtual%20Platforms/Arm%20Architecture%20FVPs)
 
     Representatives of 25 additional Arm names were also executed. The six
     `*tmopa` names required local fixes to the emulator's control register
