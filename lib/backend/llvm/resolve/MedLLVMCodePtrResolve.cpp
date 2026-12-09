@@ -872,7 +872,18 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
       if (auto It = Img->DataPtrRelocTargetOwners.find(S);
           It != Img->DataPtrRelocTargetOwners.end())
         OwnerVA = It->second;
-      SlotsByVA.emplace(S, PtrSlot{S, PtrSlotKind::Data, {}, 0, OwnerVA});
+      // A slot the relocations make both a code and a data pointer has no
+      // one role for its word.
+      if (!SlotsByVA.emplace(S, PtrSlot{S, PtrSlotKind::Data, {}, 0, OwnerVA})
+               .second) {
+        if (!FatalCodePointerResolution && !FatalDataPointerResolution)
+          llvm::WithColor::error()
+              << "med_llvm_emitter: pointer storage at 0x" << llvm::utohexstr(S)
+              << " is both a code and a data relocation; refusing pointer "
+                 "mirror\n";
+        FatalCodePointerResolution = true;
+        return nullptr;
+      }
     }
   for (uint64_t S : ConflictingImportStorageSlots)
     if (slotInRun(S)) {

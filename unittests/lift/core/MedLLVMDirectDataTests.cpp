@@ -404,6 +404,33 @@ TEST(MedLLVMDirectData, TheEndOfCodeIsTheLinkersEndOfText) {
   }
 }
 
+TEST(MedLLVMDirectData, ASlotThatIsBothACodeAndADataPointerHasNoMirror) {
+  // A slot the relocations make both a code pointer and a data pointer has no
+  // one role for its word: the mirror that holds it refuses, as one whose
+  // import storage conflicts does, instead of taking the slot for code.
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(static_cast<int>(Format));
+      BinaryImage Image = image(A, Format);
+      Image.DataPtrRelocSlots.insert(DataVA + 8);
+      MedFunc F = function(Image);
+      load(F, Image, DataVA + 8, Image.getPointerSize());
+      finish(F, Image);
+      MedFunc Target = function(Image, 0x1888);
+      finish(Target, Image);
+      llvm::LLVMContext Context;
+      testing::internal::CaptureStderr();
+      auto Module = emit(Image, {F, Target}, Context);
+      const std::string Diagnostic = testing::internal::GetCapturedStderr();
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("is both a code and a data relocation"),
+                std::string::npos)
+          << Diagnostic;
+    }
+}
+
 TEST(MedLLVMDirectData, ARequiredPointerStillRejectsAnUnresolvedTarget) {
   for (auto [VA, Width] :
        {std::pair{DataVA + 8, 8u}, std::pair{DataVA + 9, 1u},
