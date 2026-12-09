@@ -290,7 +290,7 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
                                   "neverd_eh_msvc.h neverd_eh_msvc_x86_64.S "))
             << Translated;
       static const std::regex Storage(
-          R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
+          R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*(?:_Alignas\(\d+\)\s*)?extern uint8_t (\w+)\[(\d+)\])re");
       for (std::sregex_iterator
                It(Translated.begin(), Translated.end(), Storage),
            End;

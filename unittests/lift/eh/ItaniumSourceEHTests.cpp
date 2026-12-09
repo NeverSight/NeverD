@@ -925,7 +925,7 @@ private:
     }
     static const std::regex Label(R"re(__asm__\("([^"]+)"\))re");
     static const std::regex Storage(
-        R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*extern uint8_t (\w+)\[(\d+)\];)re");
+        R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*(?:_Alignas\(\d+\)\s*)?extern uint8_t (\w+)\[(\d+)\])re");
     std::vector<std::string> Locals;
     for (std::sregex_iterator It(Translated.begin(), Translated.end(), Label),
          End;
