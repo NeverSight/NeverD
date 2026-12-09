@@ -1699,6 +1699,10 @@ private:
   /// or the storage of an x86 jump table there. Data, though executable bytes
   /// hold it.
   bool isSlotTableInCode(uint64_t VA) const;
+  /// Whether the pointer-width cell at \p SlotVA is filled only by the
+  /// program: no relocation, import binding or loader contract names it, no
+  /// import table shares its section, and the image starts it empty.
+  bool isProgramFilledCallSlot(va_t SlotVA) const;
   /// The current function's tables isSlotTableInCode can name, found once
   /// per function: most functions keep none in their code.
   mutable const MedFunc *SlotTablesInCodeFunc = nullptr;

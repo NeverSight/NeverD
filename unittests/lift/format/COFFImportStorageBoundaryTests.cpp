@@ -315,6 +315,71 @@ TEST(COFFImportStorageBoundary,
       << "runtime-owned call used the slot address instead of its contents";
 }
 
+// A GetProcAddress result kept in .bss is called through `call [slot]`. Only
+// the program writes that cell, so the call loads it from the rebuilt
+// storage. The same call has no callable identity when the cell starts with
+// a word of the file, or when its section also holds the import table.
+TEST(COFFImportStorageBoundary, AProgramFilledSlotIsCalledThroughItsContents) {
+  constexpr va_t DataSegmentVA = ImageBase + 0x5000;
+  constexpr va_t PointerVA = DataSegmentVA + 0x20;
+  for (int Variant : {0, 1, 2}) {
+    SCOPED_TRACE(Variant);
+    BinaryImage Image = makeImage();
+    Segment Data;
+    Data.Name = ".data";
+    Data.VA = DataSegmentVA;
+    Data.Size = 0x40;
+    Data.FileSz = 0x30;
+    Data.Data.assign(0x30, 0);
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    // A relocated pointer to .rdata keeps the segment a pointer mirror.
+    for (unsigned I = 0; I != 8; ++I)
+      Data.Data[PointerVA - DataSegmentVA + I] =
+          static_cast<uint8_t>(DataVA >> (I * 8));
+    Image.DataPtrRelocSlots.insert(PointerVA);
+    // The program's cell lies past the file bytes, in the zero-filled tail;
+    // the second variant moves it onto a word the file starts it with.
+    va_t SlotVA = DataSegmentVA + 0x38;
+    if (Variant == 1) {
+      SlotVA = DataSegmentVA + 0x08;
+      Data.Data[0x08] = 0x41;
+    }
+    Image.Segments.push_back(std::move(Data));
+    if (Variant == 2) {
+      addImport(Image, DataSegmentVA + 0x10, "Sleep");
+      ASSERT_TRUE(Image.recordImportStorageSlot(
+          DataSegmentVA + 0x10, "Sleep", 0,
+          ImportStorageEvidence::ImportDirectory));
+    }
+
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module = MedLLVMEmitter().emit(
+        {makeMemoryIndirectCaller(SlotVA)}, Context, "coff-program-slot",
+        Arch::X64, importNames(Image), &Image, BinaryFormat::COFF);
+    const std::string Diagnostic = testing::internal::GetCapturedStderr();
+    if (Variant != 0) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("has no exact callable slot identity"),
+                std::string::npos)
+          << Diagnostic;
+      continue;
+    }
+    ASSERT_NE(Module, nullptr) << Diagnostic;
+    expectValidModule(*Module);
+    llvm::GlobalVariable *Mirror = Module->getNamedGlobal(
+        (kNdCodePtrPrefix + llvm::utohexstr(DataSegmentVA)).str());
+    ASSERT_NE(Mirror, nullptr);
+    llvm::Function *Caller = Module->getFunction("iat_memory_indirect_caller");
+    ASSERT_NE(Caller, nullptr);
+    llvm::CallInst *Call = onlyCall(*Caller);
+    ASSERT_NE(Call, nullptr);
+    std::set<const llvm::Value *> Seen;
+    EXPECT_TRUE(loadsFromGlobal(Call->getCalledOperand(), Mirror, Seen))
+        << "the call must run the cell's contents, not its address";
+  }
+}
+
 TEST(COFFImportStorageBoundary, NeighboringIATCannotNameAnUnregisteredSlot) {
   BinaryImage Image = makeImage();
   addImport(Image, IATVA + 8, "RaiseException");

@@ -3995,6 +3995,52 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
   return nullptr;
 }
 
+bool MedLLVMEmitter::isProgramFilledCallSlot(va_t SlotVA) const {
+  const uint16_t PointerSize = Img ? Img->getPointerSize() : 0;
+  if (!Img || PointerSize == 0 || SlotVA > InvalidVA - PointerSize)
+    return false;
+  // Any relocation, import binding or loader contract of the cell gives it
+  // content the program did not write.
+  for (va_t Byte = SlotVA; Byte != SlotVA + PointerSize; ++Byte)
+    if (Img->CodePtrRelocSlots.count(Byte) ||
+        Img->DataPtrRelocSlots.count(Byte) ||
+        EffectiveImportStorageSlots.count(Byte) ||
+        ConflictingImportStorageSlots.count(Byte) ||
+        ExternalFunctionPointerSlots.count(Byte) ||
+        Img->IndirectFunctionSlots.count(Byte) ||
+        Img->hasRuntimeCallablePointerSlotAt(Byte))
+      return false;
+  // An import table the loader fills may hold a cell no import names (a
+  // terminator, or one the directory left out): keep its whole section out.
+  const Section *Holder = Img->getSectionFor(SlotVA);
+  const Segment *Storage = Img->getSegmentFor(SlotVA);
+  if (!Storage)
+    return false;
+  const va_t Begin = Holder ? Holder->VA : Storage->VA;
+  const uint64_t Size = Holder ? Holder->Size : Storage->Size;
+  if (Size > InvalidVA - Begin)
+    return false;
+  const auto InHolder = [&](va_t Address) {
+    return Address >= Begin && Address - Begin < Size;
+  };
+  for (const auto &[Address, Binding] : EffectiveImportStorageSlots) {
+    (void)Binding;
+    if (InHolder(Address))
+      return false;
+  }
+  for (va_t Address : ConflictingImportStorageSlots)
+    if (InHolder(Address))
+      return false;
+  // The image starts the cell empty, in file bytes or past them.
+  const uint64_t Offset = SlotVA - Storage->VA;
+  if (Offset > Storage->Size || PointerSize > Storage->Size - Offset)
+    return false;
+  for (uint64_t I = 0; I != PointerSize; ++I)
+    if (Offset + I < Storage->Data.size() && Storage->Data[Offset + I] != 0)
+      return false;
+  return true;
+}
+
 llvm::Value *
 MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
                                              llvm::IRBuilder<> &Builder) {
@@ -4071,6 +4117,30 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
                                 "icall.import.target");
     }
     const Segment *Segment = Img->getSegmentFor(SlotVA);
+    // A cell the image starts empty, in writable storage holding no import
+    // table, that no relocation or loader contract names, is filled only by
+    // the program (a GetProcAddress result, a registered callback): the call
+    // runs what the cell holds then, read from the rebuilt storage.
+    const uint16_t PointerSize = Img->getPointerSize();
+    if (Segment && Segment->isWritable() && !Segment->isExecutable() &&
+        PointerSize != 0 && (V.Size == 0 || V.Size == PointerSize) &&
+        isProgramFilledCallSlot(SlotVA)) {
+      // The cell is data at its own address, rebuilt as every store to it is,
+      // including in a zero-filled tail.
+      const MedVar Cell = MedVar::makeConst(
+          SlotVA, PointerSize, ConstantAddressProvenance::DataAddress, SlotVA);
+      uint64_t Address = 0;
+      uint64_t Owner = InvalidVA;
+      if (resolveMaterializableDataAddress(Cell, Address, &Owner))
+        if (llvm::Value *CellAddress = materializeDataRelationConstant(
+                Address, PointerSize, Builder, Owner))
+          return Builder.CreateLoad(
+              sizeToType(PointerSize),
+              CellAddress->getType()->isPointerTy()
+                  ? CellAddress
+                  : Builder.CreateIntToPtr(CellAddress, Builder.getPtrTy()),
+              "icall.program.target");
+    }
     if (Segment && !Segment->isExecutable() && segHasPtrRelocSlots(Segment)) {
       if (!FatalCodePointerResolution && !FatalDataPointerResolution)
         syncError() << "med_llvm_emitter: memory-indirect call storage at 0x"
