@@ -103,6 +103,24 @@ public:
     return Emitter.AddressProvenanceWork.IndexConstraintNodes;
   }
 
+  /// Whether the indexed-table proof finds an ambiguous phi under \p Value.
+  static bool indexedBaseSeesAmbiguousPhi(MedLLVMEmitter &Emitter,
+                                          const MedFunc &Func,
+                                          const BinaryImage &Image,
+                                          const MedVar &Value) {
+    Emitter.CurMedFunc = &Func;
+    Emitter.TargetArch = Image.Arch;
+    Emitter.TargetFormat = Image.Format;
+    Emitter.Img = &Image;
+    uint64_t Base = 0;
+    bool HaveBase = false;
+    std::vector<MedVar> Terms;
+    bool Ambiguous = false;
+    Emitter.collectIndexedGlobalBase(Value, Base, HaveBase, Terms, 0,
+                                     /*FailClosed=*/false, &Ambiguous);
+    return Ambiguous;
+  }
+
   /// guardedScalarOffset as emitFunc asks it while it emits \p Func.
   static bool guardedScalarOffsetWhileEmitting(MedLLVMEmitter &Emitter,
                                                const MedFunc &Func,
@@ -16489,6 +16507,108 @@ TEST(LLVMCodePointerInvariantBoundary,
   std::set<const llvm::Value *> Seen;
   EXPECT_TRUE(valueReferencesSpecificGlobal(Calls.front()->getCalledOperand(),
                                             OriginalRun, Seen));
+}
+
+TEST(LLVMDataPointerBoundary, AListWalkFromAWritableObjectIsNoTablePhi) {
+  // Go finds a module by walking its list, `for (m = &firstmoduledata; m;
+  // m = m->next)`, and hands the hit, or null, to a function taking the
+  // module's pointer. The walk's phi merges the exact address of a writable
+  // object, which its copy rebuilds as that object's pointer whether the
+  // lifter knew it for data or not, with pointers loaded from memory, so no
+  // arm names a stale read-only table. A hit that may instead be a read-only
+  // table's address stays ambiguous.
+  constexpr va_t ObjectVA = 0x6000, TableVA = 0x7000;
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+      for (ConstantAddressProvenance Role :
+           {ConstantAddressProvenance::Address,
+            ConstantAddressProvenance::DataAddress})
+        for (bool MergesATable : {false, true}) {
+          SCOPED_TRACE(static_cast<int>(A));
+          SCOPED_TRACE(formatTraceName(Format));
+          SCOPED_TRACE(static_cast<int>(Role));
+          SCOPED_TRACE(MergesATable ? "merges a table" : "writable list");
+          const unsigned Width = getTargetRegInfo(A).PointerSize;
+          BinaryImage Image;
+          Image.Arch = A;
+          Image.Format = Format;
+          Image.Bits = Width == 8 ? Bitness::Bits64 : Bitness::Bits32;
+          auto addData = [&](va_t VA, SegmentFlags Flags, const char *Name) {
+            Segment Data;
+            Data.VA = VA;
+            Data.Name = Name;
+            Data.Size = Data.FileSz = 0x40;
+            Data.Data.assign(Data.Size, 0);
+            Data.Flags = Flags;
+            Image.Segments.push_back(Data);
+            Section Named;
+            Named.Name = Name;
+            Named.VA = VA;
+            Named.Size = Named.FileSz = Data.Size;
+            Named.Flags = Flags;
+            Image.Sections.push_back(Named);
+          };
+          addData(ObjectVA, SegmentFlags::Readable | SegmentFlags::Writable,
+                  ".modules");
+          addData(TableVA, SegmentFlags::Readable, ".table");
+
+          MedFunc F;
+          F.Name = "module_walk";
+          F.Entry = 0x1000;
+          F.Blocks.resize(4);
+          for (int Id = 0; Id < 4; ++Id) {
+            F.Blocks[Id].Id = Id;
+            F.Blocks[Id].StartAddr = 0x1000 + Id * 0x20;
+            F.Blocks[Id].EndAddr = 0x1020 + Id * 0x20;
+          }
+          F.Blocks[0].Succs = {1};
+          F.Blocks[1].Preds = {0, 2};
+          F.Blocks[1].Succs = {2, 3};
+          F.Blocks[2].Preds = {1};
+          F.Blocks[2].Succs = {1, 3};
+          F.Blocks[3].Preds = {1, 2};
+          auto v = [&](int Id) {
+            MedVar V;
+            V.Kind = MedVar::Temp;
+            V.TheArch = A;
+            V.Id = Id;
+            V.SSAVer = 1;
+            V.Size = Width;
+            return V;
+          };
+          auto address = [&](va_t VA) {
+            return MedVar::makeConst(VA, Width, Role, VA);
+          };
+          const MedVar Module = v(0), NextAddress = v(1), Next = v(2),
+                       Found = v(3);
+          F.Blocks[1].Phis.push_back(
+              {Module, {{0, address(ObjectVA)}, {2, Next}}});
+          MedOp Step;
+          Step.Opcode = NdOp::INT_ADD;
+          Step.Output = NextAddress;
+          Step.addInput(Module);
+          Step.addInput(MedVar::makeConst(0x30, Width,
+                                          ConstantAddressProvenance::Scalar));
+          F.Blocks[2].Ops.push_back(Step);
+          MedOp Load;
+          Load.Opcode = NdOp::LOAD;
+          Load.Output = Next;
+          Load.addInput(NextAddress);
+          F.Blocks[2].Ops.push_back(Load);
+          F.Blocks[3].Phis.push_back(
+              {Found,
+               {{1, Module},
+                {2, MergesATable
+                        ? address(TableVA)
+                        : MedVar::makeConst(
+                              0, Width, ConstantAddressProvenance::Scalar)}}});
+
+          MedLLVMEmitter Emitter;
+          EXPECT_EQ(MedLLVMProvenanceTestPeer::indexedBaseSeesAmbiguousPhi(
+                        Emitter, F, Image, Found),
+                    MergesATable);
+        }
 }
 
 TEST(LLVMCodePointerInvariantBoundary, RuntimeCallableDataOverlapFailsClosed) {

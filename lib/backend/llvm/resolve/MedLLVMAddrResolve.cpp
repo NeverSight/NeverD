@@ -7240,9 +7240,10 @@ bool MedLLVMEmitter::collectIndexedGlobalBaseUncached(
                                           AmbiguousPhi, Context);
   // A non-recursive control-flow PHI can transport one table base just like a
   // COPY, but only after proving every feasible incoming edge.  Direct PHI
-  // constants are emitted as raw original-image integers (the edge-copy path
-  // intentionally bypasses getVar), so allowing the induction fallback to
-  // guess from one rodata-looking arm leaves a stale Mach-O VA under ASLR.
+  // constants without exact address provenance are emitted as raw
+  // original-image integers (the edge-copy path bypasses getVar for them), so
+  // allowing the induction fallback to guess from one rodata-looking arm
+  // leaves a stale Mach-O VA under ASLR.
   if (const PhiNode *Phi = lookupPhi(V)) {
     if (!Img || phiIsSelfRecurrent(*Phi))
       return false;
@@ -7306,8 +7307,14 @@ bool MedLLVMEmitter::collectIndexedGlobalBaseUncached(
           !Img->hasExecutableCodeOwnerAt(Owner.value_or(*Candidate)) &&
           (Owner ? HasOwnedRange : hasObjectDataProvenance(*Candidate));
       if (!IsMappedReadOnlyData) {
-        auto Value = traceValueVA(Arg);
-        SawTableShapedInvalid |= Value && hasObjectDataProvenance(*Value);
+        // The copies into the phi rebuild an arm that getVar symbolizes, such
+        // as the exact address of a writable object, as a runtime pointer:
+        // it is no table, and it leaves no stale table address either.
+        if (!dataOccurrenceSymbolizes(
+                Arg, /*DirectPhiConstantBypassesGetVar=*/true)) {
+          auto Value = traceValueVA(Arg);
+          SawTableShapedInvalid |= Value && hasObjectDataProvenance(*Value);
+        }
         SawUnproved = true;
         continue;
       }
