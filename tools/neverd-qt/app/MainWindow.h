@@ -368,6 +368,10 @@ private:
   void copySelection();
   void showCommandPalette();
   void exportCurrent(bool pseudocode);
+  /// Writes beside \p path the files of NeverD's C support library that the
+  /// `neverd.support` note of the C \p text names, which a program built from
+  /// that C links, as the engine that wrote the C hands them out.
+  void exportSupportFiles(const QString &text, const QString &path);
   void exportData();
   void loadPdb();
   /// File, Load file, DWARF file: the DWARF of the open ELF or Mach-O image

@@ -576,6 +576,15 @@ or `no recovered machine state` checks where an observed value remains
 unavailable; successful export and source navigation alone do not prove
 whole-function equivalence.
 
+**File → Create C file** (Ctrl+F5) writes the function's pseudocode in its
+window's language. C that calls into NeverD's C support library, as C that
+states exception flow or Go's defer, panic and recover does, names the files
+it needs in a `neverd.support` note; the export writes those files beside the
+source as the engine that wrote the C hands them out, the files the CLI's
+`--support-dir` writes, so a program built from the C links them. With an
+engine that does not carry the library, the output window says the files
+were not written.
+
 **View → Open subviews → Computed strings** lists this evidence without
 generating C. **Scan all functions** advances one function at a time in an
 existing analysis replica, keeping the main navigation worker available.

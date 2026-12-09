@@ -103,6 +103,9 @@ public:
   static bool reportsInstructionHelp();
   /// Whether the engine carries the built-in LowIR and MedIR reference.
   static bool reportsIRHelp();
+  /// Whether the engine hands out the files of its C support library, which
+  /// C that calls into it names in its `neverd.support` note.
+  static bool reportsSupportFiles();
   static bool reportsInstructionIR();
   static bool reportsComputedStrings();
   /// Whether versioned machine-source recovery is available for source views.

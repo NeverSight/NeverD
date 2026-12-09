@@ -3293,6 +3293,10 @@ Charger quand même ses noms ? Des noms placés aux mauvaises adresses induisent
         <translation>Impossible d’exporter le code source : %1</translation>
     </message>
     <message>
+        <source>Could not write the C support files: %1</source>
+        <translation>Impossible d’écrire les fichiers de prise en charge C : %1</translation>
+    </message>
+    <message>
         <source>NeverD View-%1</source>
         <translation>Vue NeverD-%1</translation>
     </message>

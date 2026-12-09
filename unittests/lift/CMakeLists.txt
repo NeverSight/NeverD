@@ -153,7 +153,7 @@ if(TARGET neverd_shared AND TARGET neverd)
     LINK_LIBS neverd_shared)
   target_include_directories(NeverDCSupportTests PRIVATE
     ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/lib/backend/c
-    ${LLVM_INCLUDE_DIRS})
+    ${CMAKE_SOURCE_DIR}/lib/sdk/capi ${LLVM_INCLUDE_DIRS})
   target_compile_definitions(NeverDCSupportTests PRIVATE
     NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support")
   if(NOT APPLE)

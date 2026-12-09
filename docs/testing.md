@@ -23556,7 +23556,17 @@ the declaration that broke.
 `NeverDCSupportTests` (`sdk/CSupportTests.cpp`) requires
 `neverd_c_support_file` to return each file a unit can name, for x86-64 and
 AArch64 and for Go, byte for byte as `resources/c-support` holds it, and
-nothing for any other name.
+nothing for any other name; `TheNoteReadsBackTheFilesItWasPrintedWith`
+requires `supportNoteFiles` (`neverd/sdk/SupportNote.h`) to read back from
+the note the SDK prints the files it was printed with, which the CLI's
+`--support-dir` and the workbench's source export write.
+`NeverDWorkerSupportFiles` (`tools/neverd-worker/tests/support_files_test.py`)
+asks the fixture worker for the files by name with no binary open, and
+requires a refusal for a request that names none, too many, or a file the
+library lacks; the GUI controller case
+`sourceExportWritesTheSupportFilesItsNoteNames` exports C whose note names
+the Go files and requires them beside the source, as the engine hands them
+out.
 `NeverDGoSupportTests` (`eh/GoSupportTests.cpp`) builds C written as NeverD
 translates Go functions with `neverd_go.c`, at -O0 and -O2, and requires the
 deferred calls to run in Go's order and once each, open-coded and registered,

@@ -1045,11 +1045,16 @@ Open, in order:
   cleanup path takes it as an argument (x3, x4 of a `std::function` manager
   call): harmless at run time, noise in the C.
 - **Public entry points.** The SDK's units name the support files they call
-  into (`neverd.support` note); libneverd embeds them
-  (`neverd_c_support_file`) and `neverd decompile --support-dir` writes them.
-  Open: an export from the GUI that writes them beside the C. LLVM C keeps
-  the thunks of a definition it leaves out while writing it (unused static
-  functions) and the routine's declaration.
+  into (`neverd.support` note, `neverd/sdk/SupportNote.h`); libneverd embeds
+  them (`neverd_c_support_file`), `neverd decompile --support-dir` writes
+  them, and the workbench's Create C file writes them beside the C from the
+  worker's `support_files` (the engine's own files). Open: the callable
+  contract a unit states (issue #2995, design point 4): a Go function's C
+  takes the C calling convention under the Go symbol (`__asm__("main.f")`),
+  where Go code calls the original by Go's register ABI, and nothing in the
+  text says a native Go caller needs a wrapper; LLVM C keeps the thunks of a
+  definition it leaves out while writing it (unused static functions) and
+  the routine's declaration.
 
 ## 7. Performance: where a whole-image decompile spends its time
 

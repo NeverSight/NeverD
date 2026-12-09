@@ -3293,6 +3293,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>No se pudo exportar el código fuente: %1</translation>
     </message>
     <message>
+        <source>Could not write the C support files: %1</source>
+        <translation>No se pudieron escribir los archivos de soporte de C: %1</translation>
+    </message>
+    <message>
         <source>NeverD View-%1</source>
         <translation>Vista NeverD-%1</translation>
     </message>

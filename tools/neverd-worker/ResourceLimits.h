@@ -46,6 +46,9 @@ inline constexpr std::size_t kPatchMinEncodedRangeRows = 32;
 // tools/neverd-worker/Engine.cpp
 // The most source one declaration reads.
 inline constexpr std::size_t kEngineMaxDeclarationBytes = 4u << 20;
+// The most C support library files one support_files request names: a
+// source's `neverd.support` note names a few of the library's files.
+inline constexpr std::size_t kEngineMaxSupportFiles = 16;
 // The most other instructions one structure offset goes to, which with the
 // instruction's own row fill a history command.
 inline constexpr std::size_t kEngineMaxOperandFormatRows = 63;

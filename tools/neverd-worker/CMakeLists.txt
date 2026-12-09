@@ -121,6 +121,10 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/computed_strings_test.py"
               "$<TARGET_FILE:neverd-worker-test-server>")
     set_tests_properties(NeverDWorkerComputedStrings PROPERTIES TIMEOUT 60)
+    add_test(NAME NeverDWorkerSupportFiles
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/support_files_test.py"
+              "$<TARGET_FILE:neverd-worker-test-server>")
+    set_tests_properties(NeverDWorkerSupportFiles PROPERTIES TIMEOUT 60)
     add_test(NAME NeverDWorkerEmbeddedReferences
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/embedded_references_test.py"
               "$<TARGET_FILE:neverd-worker-test-server>")

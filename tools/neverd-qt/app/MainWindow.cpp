@@ -70,6 +70,7 @@
 #include "web/PackageReviewDialog.h"
 
 #include "neverd/sdk/Limits.h"
+#include "neverd/sdk/SupportNote.h"
 #include "neverd/support/NumericInput.h"
 
 #include <QAbstractTableModel>
@@ -5084,6 +5085,45 @@ void MainWindow::showCommandPalette() {
   filter->setFocus();
 }
 
+void MainWindow::exportSupportFiles(const QString &text, const QString &path) {
+  // As the CLI's --support-dir writes them: the engine's own copies, which
+  // match the C it wrote.
+  const auto files = neverd::sdk::supportNoteFiles(text.toStdString());
+  if (files.empty())
+    return;
+  QJsonArray names;
+  for (const auto &file : files)
+    names.append(QString::fromStdString(file));
+  const auto directory = QFileInfo(path).absoluteDir();
+  session_.read(
+      QStringLiteral("support_files"), {{"names", names}}, this,
+      [this, directory, names](const QJsonObject &payload) {
+        for (const auto &value : payload.value("files").toArray()) {
+          const auto file = value.toObject();
+          const auto name = file.value("name").toString();
+          // Only a file the note names, by its plain name, beside the C.
+          if (!names.contains(name) || QFileInfo(name).fileName() != name) {
+            output_->append(
+                tr("Could not write the C support files: %1").arg(name), 2);
+            return;
+          }
+          const auto target = directory.filePath(name);
+          QSaveFile out(target);
+          const auto bytes = file.value("text").toString().toUtf8();
+          if (!out.open(QIODevice::WriteOnly) ||
+              out.write(bytes) != bytes.size() || !out.commit()) {
+            output_->append(tr("Cannot write %1").arg(target), 2);
+            return;
+          }
+          output_->append(tr("Wrote %1").arg(target), 0);
+        }
+      },
+      [this](const QString &, const QString &message) {
+        output_->append(
+            tr("Could not write the C support files: %1").arg(message), 2);
+      });
+}
+
 void MainWindow::exportCurrent(bool pseudocode) {
   // The pseudocode keeps the language its window shows.
   auto *pseudocodeView = pseudocode ? focusedCodeView() : nullptr;
@@ -5142,8 +5182,10 @@ void MainWindow::exportCurrent(bool pseudocode) {
           if (!file.open(QIODevice::WriteOnly) ||
               file.write(contents) != contents.size() || !file.commit()) {
             output_->append(tr("Cannot write %1").arg(path), 2);
-          } else
+          } else {
             output_->append(tr("Wrote %1").arg(path), 0);
+            exportSupportFiles(document->allText(), path);
+          }
           retire();
         });
     const auto options = pseudocodeView->text()->function() == function

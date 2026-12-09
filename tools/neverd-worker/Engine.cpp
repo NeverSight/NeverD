@@ -19,6 +19,7 @@
 #include "UnwindQuery.h"
 
 #include "neverd/sdk/Limits.h"
+#include "neverd/sdk/NeverDCAPICSupport.h"
 #include "neverd/sdk/NeverDCAPIDisasm.h"
 #include "neverd/sdk/NeverDCAPIPersist.h"
 #include "neverd/sdk/NeverDCAPIQuery.h"
@@ -302,6 +303,11 @@ IRHelpFunction irHelpFunction() {
 using IRHelpListFunction = const char *(*)(neverd_session_t, const char *);
 IRHelpListFunction irHelpListFunction() {
   return engineSymbol<IRHelpListFunction>("neverd_ir_help_list_json");
+}
+// Additive C ABI capability: the files of the C support library.
+auto supportFileFunction() {
+  return engineSymbol<decltype(&neverd_c_support_file)>(
+      "neverd_c_support_file");
 }
 // Additive C ABI capabilities for strings in more than ASCII.
 /// The engine's string encodings, or an empty array from an older engine.
@@ -1020,6 +1026,7 @@ bool Engine::reportsInstructionHelp() {
 bool Engine::reportsIRHelp() {
   return irHelpFunction() != nullptr && irHelpListFunction() != nullptr;
 }
+bool Engine::reportsSupportFiles() { return supportFileFunction() != nullptr; }
 bool Engine::recoversInterpreterSource() {
   return interpreter_recovery::function() != nullptr;
 }
@@ -5114,6 +5121,7 @@ bool readsNoProjectFile(std::string_view operation) {
                                                     "rename",
                                                     "resolve",
                                                     "strings",
+                                                    "support_files",
                                                     "undo",
                                                     "xrefs"};
   return std::find(std::begin(Operations), std::end(Operations), operation) !=
@@ -5223,6 +5231,36 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         backendText(name.empty() ? listing(session_, code)
                                  : query(session_, name.c_str(), code),
                     true));
+  }
+  if (operation == "support_files") {
+    // The files of the C support library a source's `neverd.support` note
+    // names, from the engine whose C names them, which a program built from
+    // that C links. It needs no loaded binary.
+    if (!p.is_object() || p.size() != 1 || !p.contains("names") ||
+        !p.at("names").is_array() || p.at("names").empty())
+      throw Error("invalid_request", "support_files takes the names of files");
+    if (p.at("names").size() > ::neverd::limits::worker::kEngineMaxSupportFiles)
+      throw Error(
+          "invalid_request",
+          "support_files takes at most " +
+              std::to_string(::neverd::limits::worker::kEngineMaxSupportFiles) +
+              " names");
+    const auto query = supportFileFunction();
+    if (!query)
+      throw Error("unsupported",
+                  "This engine does not carry the C support library");
+    Json files = Json::array();
+    for (const auto &name : p.at("names")) {
+      if (!name.is_string())
+        throw Error("invalid_request", "support_files takes file names");
+      const auto file = name.get<std::string>();
+      const char *text = query(file.c_str());
+      if (!text)
+        throw Error("invalid_request",
+                    "The C support library has no file " + file);
+      files.push_back({{"name", file}, {"text", ownedString(text)}});
+    }
+    return {{"files", std::move(files)}};
   }
   if (operation.starts_with("comparison_")) {
     if (!comparison_)

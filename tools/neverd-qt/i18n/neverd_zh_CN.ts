@@ -3287,6 +3287,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>无法导出源代码：%1</translation>
     </message>
     <message>
+        <source>Could not write the C support files: %1</source>
+        <translation>无法写入 C 支持文件：%1</translation>
+    </message>
+    <message>
         <source>NeverD View-%1</source>
         <translation>NeverD 视图-%1</translation>
     </message>

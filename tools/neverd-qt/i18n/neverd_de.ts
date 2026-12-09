@@ -3293,6 +3293,10 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Quelltext konnte nicht exportiert werden: %1</translation>
     </message>
     <message>
+        <source>Could not write the C support files: %1</source>
+        <translation>C-Unterstützungsdateien konnten nicht geschrieben werden: %1</translation>
+    </message>
+    <message>
         <source>NeverD View-%1</source>
         <translation>NeverD-Ansicht-%1</translation>
     </message>

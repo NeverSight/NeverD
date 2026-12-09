@@ -4225,6 +4225,55 @@ private slots:
     }
   }
 
+  void sourceExportWritesTheSupportFilesItsNoteNames() {
+    // C that calls into NeverD's C support library names its files; the
+    // export writes them beside the source, as the engine hands them out.
+    QTemporaryDir directory;
+    const auto path =
+        writeFixture(directory, QStringLiteral("pseudocode-support.bin"));
+    const auto destination = directory.filePath(QStringLiteral("export.c"));
+    Workbench bench;
+    bench.window->openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(bench.window->disassembly()->currentFunction(),
+                              std::optional<Address>(Base), OpenTimeoutMs);
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    CodeView *code = nullptr;
+    QTRY_VERIFY((code = bench.codeView(QStringLiteral("source"))));
+    QTRY_VERIFY_WITH_TIMEOUT(code->text()->complete(), NativeOpenTimeoutMs);
+    QVERIFY(code->text()->allText().contains(QStringLiteral("neverd.support")));
+    const bool native =
+        QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([native] {
+      QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, native);
+    });
+    bool accepted = false;
+    QTimer files;
+    connect(&files, &QTimer::timeout, &files, [&] {
+      if (auto *dialog =
+              qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+        accepted = true;
+        dialog->selectFile(destination);
+        if (auto *name =
+                dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+          name->setText(destination);
+        static_cast<QDialog *>(dialog)->accept();
+      }
+    });
+    files.start(10);
+    bench.action(ActionId::FileExportPseudocode)->trigger();
+    files.stop();
+    QVERIFY(accepted);
+    QTRY_VERIFY_WITH_TIMEOUT(readAll(destination).contains("neverd_go_end"),
+                             NativeOpenTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        readAll(directory.filePath(QStringLiteral("neverd_go.c"))),
+        QByteArray("/* fixture neverd_go.c */\n"), NativeOpenTimeoutMs);
+    QCOMPARE(readAll(directory.filePath(QStringLiteral("neverd_go.h"))),
+             QByteArray("/* fixture neverd_go.h */\n"));
+  }
+
   void searchResultsClearOnFailureCloseAndProjectSwitch() {
     QTemporaryDir directory;
     Workbench bench;

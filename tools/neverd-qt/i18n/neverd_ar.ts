@@ -3317,6 +3317,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>تعذر تصدير الشيفرة المصدرية: %1</translation>
     </message>
     <message>
+        <source>Could not write the C support files: %1</source>
+        <translation>تعذرت كتابة ملفات دعم C: %1</translation>
+    </message>
+    <message>
         <source>NeverD View-%1</source>
         <translation>عرض NeverD-%1</translation>
     </message>

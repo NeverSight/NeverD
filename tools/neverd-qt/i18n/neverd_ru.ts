@@ -3299,6 +3299,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Не удалось экспортировать исходный код: %1</translation>
     </message>
     <message>
+        <source>Could not write the C support files: %1</source>
+        <translation>Не удалось записать файлы поддержки C: %1</translation>
+    </message>
+    <message>
         <source>NeverD View-%1</source>
         <translation>Представление NeverD-%1</translation>
     </message>

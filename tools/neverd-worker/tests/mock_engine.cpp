@@ -4,6 +4,7 @@
 #include "Protocol.h"
 
 #include "neverd/sdk/NeverDCAPIBytePatch.h"
+#include "neverd/sdk/NeverDCAPICSupport.h"
 #include "neverd/sdk/NeverDCAPIDevirtualize.h"
 #include "neverd/sdk/NeverDCAPIDisasm.h"
 #include "neverd/sdk/NeverDCAPILocalTypes.h"
@@ -2472,6 +2473,13 @@ const char *neverd_decompile(neverd_session_t s, neverd_va_t address) {
                 "int caller(void) {\n  return global_value;\n}\n");
   if (session(s)->path.ends_with("pseudocode-delayed.bin"))
     return copy("int caller(void) {\n  return delayed_function();\n}\n");
+  // C that calls into the support library names its files.
+  if (session(s)->path.ends_with("pseudocode-support.bin"))
+    return copy("/* neverd.support: neverd_go.c neverd_go.h (NeverD's C "
+                "support library, resources/c-support: build neverd_go.c and "
+                "this C with C11, and with POSIX threads where the system has "
+                "them) */\n"
+                "int caller(void) {\n  return neverd_go_end();\n}\n");
   if (session(s)->path.ends_with("pseudocode-delayed-error.bin"))
     return copy("int caller(void) {\n  return delayed_missing();\n}\n");
   if (session(s)->path.ends_with("pseudocode-navigation.bin"))
@@ -2502,6 +2510,16 @@ const char *neverd_decompile(neverd_session_t s, neverd_va_t address) {
 }
 const char *neverd_ir_low(neverd_session_t s, neverd_va_t a) {
   return neverd_decompile(s, a);
+}
+const char *neverd_c_support_file(const char *name) {
+  if (!name)
+    return nullptr;
+  const std::string file = name;
+  if (file == "neverd_go.h")
+    return copy("/* fixture neverd_go.h */\n");
+  if (file == "neverd_go.c")
+    return copy("/* fixture neverd_go.c */\n");
+  return nullptr;
 }
 const char *neverd_ir_med(neverd_session_t s, neverd_va_t a) {
   return neverd_decompile(s, a);

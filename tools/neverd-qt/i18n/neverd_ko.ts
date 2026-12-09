@@ -3287,6 +3287,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>소스를 내보낼 수 없습니다: %1</translation>
     </message>
     <message>
+        <source>Could not write the C support files: %1</source>
+        <translation>C 지원 파일을 쓸 수 없습니다: %1</translation>
+    </message>
+    <message>
         <source>NeverD View-%1</source>
         <translation>NeverD 보기-%1</translation>
     </message>

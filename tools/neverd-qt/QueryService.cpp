@@ -65,6 +65,7 @@ bool readable(const QString &operation) {
                                         "x87_capabilities",
                                         "instruction_help",
                                         "ir_help",
+                                        "support_files",
                                         "string_options",
                                         "identify",
                                         "pdb_inspect",

@@ -6,19 +6,24 @@
 /// \file
 /// Check the copy of NeverD's C support library that libneverd embeds, through
 /// the real C API: each file a unit's `neverd.support` note can name is there,
-/// byte for byte the file it is built from, and no other name has a file.
+/// byte for byte the file it is built from, and no other name has a file; and
+/// the note names, read back, the files it was printed with.
 //===----------------------------------------------------------------------===//
 
 #include "CExceptionSupport.h"
+#include "SourceDefinitionNotes.h"
 #include "gtest/gtest.h"
 
 #include "neverd/sdk/NeverDCAPICSupport.h"
+#include "neverd/sdk/SupportNote.h"
 
 #include "llvm/Support/MemoryBuffer.h"
 
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -66,6 +71,26 @@ TEST(CSupport, NoOtherNameHasAFile) {
     EXPECT_FALSE(take(neverd_c_support_file(Name)).has_value());
   }
   EXPECT_FALSE(take(neverd_c_support_file(nullptr)).has_value());
+}
+
+TEST(CSupport, TheNoteReadsBackTheFilesItWasPrintedWith) {
+  // The SDK prints the note at a unit's head; the CLI's --support-dir and the
+  // workbench's source export read it back to write the files beside the C.
+  const std::set<std::string> Units[] = {
+      {"neverd_go.c", "neverd_go.h"},
+      {"neverd_eh.h", "neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"},
+      {"neverd_eh_msvc.c", "neverd_eh_msvc.h", "neverd_eh_msvc_x86_64.S"}};
+  for (const std::set<std::string> &Files : Units) {
+    const std::vector<std::string> Named = neverd::sdk::supportNoteFiles(
+        neverd::sdk::supportNote(Files) + "int f(void);\n");
+    EXPECT_EQ(Named, std::vector<std::string>(Files.begin(), Files.end()));
+  }
+  EXPECT_TRUE(neverd::sdk::supportNoteFiles("int f(void);\n").empty());
+  EXPECT_TRUE(
+      neverd::sdk::supportNoteFiles(neverd::sdk::supportNote({})).empty());
+  // A note with no explanation ends at the comment's end.
+  EXPECT_EQ(neverd::sdk::supportNoteFiles("/* neverd.support: a.h b.c */\n"),
+            (std::vector<std::string>{"a.h", "b.c"}));
 }
 
 } // namespace

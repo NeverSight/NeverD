@@ -3293,6 +3293,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Could not export source: %1</translation>
     </message>
     <message>
+        <source>Could not write the C support files: %1</source>
+        <translation>Could not write the C support files: %1</translation>
+    </message>
+    <message>
         <source>NeverD View-%1</source>
         <translation>NeverD View-%1</translation>
     </message>

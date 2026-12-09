@@ -18,6 +18,7 @@
 #include "NeverDSanitizerPublicationCLI.h"
 
 #include "neverd/sdk/Limits.h"
+#include "neverd/sdk/SupportNote.h"
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
@@ -62,16 +63,9 @@ int PluginExecutableAnchor;
 /// --support-dir, from the copy libneverd embeds; without the option, a note
 /// on standard error names them. Nonzero when one cannot be written.
 int writeSupportFiles(StringRef Text) {
-  constexpr StringRef Marker = "/* neverd.support:";
-  const size_t At = Text.find(Marker);
-  if (At == StringRef::npos)
+  const std::vector<std::string> Files = sdk::supportNoteFiles(Text);
+  if (Files.empty())
     return 0;
-  // The file names, up to the note's explanation in parentheses.
-  const StringRef Names = Text.substr(At + Marker.size())
-                              .take_until([](char C) { return C == '('; })
-                              .trim();
-  SmallVector<StringRef, 4> Files;
-  Names.split(Files, ' ', -1, /*KeepEmpty=*/false);
   if (SupportDir.empty()) {
     errs() << "note: the C calls into NeverD's C support library ("
            << join(Files, ", ") << "); --support-dir writes them\n";
@@ -82,8 +76,8 @@ int writeSupportFiles(StringRef Text) {
                        << EC.message() << "\n";
     return 1;
   }
-  for (const StringRef File : Files) {
-    const char *Body = neverd_c_support_file(File.str().c_str());
+  for (const std::string &File : Files) {
+    const char *Body = neverd_c_support_file(File.c_str());
     if (!Body) {
       WithColor::error() << "no support file " << File << "\n";
       return 1;

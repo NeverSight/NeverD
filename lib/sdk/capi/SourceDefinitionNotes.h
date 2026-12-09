@@ -8,6 +8,7 @@
 #define NEVERD_SDK_CAPI_SOURCEDEFINITIONNOTES_H
 
 #include "neverd/backend/c/CEmitterOptions.h"
+#include "neverd/sdk/SupportNote.h"
 
 #include "llvm/ADT/StringExtras.h"
 
@@ -51,7 +52,7 @@ inline std::string refusedDefinitionNotes(
 inline std::string supportNote(const std::set<std::string> &Files) {
   if (Files.empty())
     return {};
-  std::string Note = "/* neverd.support:";
+  std::string Note(SupportNoteMarker);
   for (const std::string &File : Files)
     Note += " " + File;
   if (Files.count("neverd_go.c") && !Files.count("neverd_eh_itanium.cpp") &&

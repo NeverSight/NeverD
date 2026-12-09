@@ -3293,6 +3293,10 @@ Caricare comunque i suoi nomi? Nomi agli indirizzi sbagliati fuorviano l&apos;an
         <translation>Impossibile esportare il codice sorgente: %1</translation>
     </message>
     <message>
+        <source>Could not write the C support files: %1</source>
+        <translation>Impossibile scrivere i file di supporto C: %1</translation>
+    </message>
+    <message>
         <source>NeverD View-%1</source>
         <translation>Vista NeverD-%1</translation>
     </message>

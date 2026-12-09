@@ -10001,7 +10001,12 @@ thread into a set of its own that the unit takes in order, and LLVM C once the
 definition's text is written, so a definition either leaves out names none.
 libneverd embeds the library (`neverd_c_support_file`), and
 `neverd decompile --support-dir DIR` writes the files a unit's note names into
-`DIR`; without the option the CLI names them on standard error.
+`DIR`; without the option the CLI names them on standard error. How the note
+begins and how its names read back are `neverd/sdk/SupportNote.h`'s, which the
+SDK prints with and the CLI and the workbench read with. The worker hands out
+the engine's files (`support_files`, a capability of an engine that carries
+them), and the workbench's source export writes those its note names beside
+the source, so they are the files of the engine that wrote the C.
 The unwinder enters a landing pad with the frame's preserved registers and the
 exception pair, and leaves every other register as its own code did; no
 interprocedural register allocation reaches across that edge. Code reads one
