@@ -128,7 +128,8 @@ struct GoFixture {
 /// Recovers a panic in place, rewrites named results in deferred calls,
 /// registers deferred calls in a loop and past the open-coded limit,
 /// recovers two frames down, panics while a panic unwinds, recovers only in
-/// the deferred call itself, and through a compiler wrapper; ends a
+/// the deferred call itself, and through a compiler wrapper; takes the
+/// recovered value apart by its type; ends a
 /// goroutine with Goexit, whose deferred calls run and recover nothing;
 /// recovers in two goroutines at once, each its own panics; and, run with an
 /// argument, panics with nothing to recover it.
@@ -246,6 +247,25 @@ func viaWrapper(tag int) (result int) {
 	panic("wrapped")
 }
 
+type failure struct{ code int }
+
+//go:noinline
+func recoverValue(n int) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			if f, ok := r.(*failure); ok {
+				code = f.code
+			} else {
+				code = -1
+			}
+		}
+	}()
+	if n > 0 {
+		panic(&failure{n * 10})
+	}
+	return 0
+}
+
 //go:noinline
 func goexitWithDefer(p *int) {
 	defer func() {
@@ -285,6 +305,8 @@ func main() {
 	fmt.Println("panicDuringDefer() =", panicDuringDefer())
 	fmt.Println("indirectRecover() =", indirectRecover())
 	fmt.Println("viaWrapper(9) =", viaWrapper(9))
+	fmt.Println("recoverValue(4) =", recoverValue(4))
+	fmt.Println("recoverValue(0) =", recoverValue(0))
 	var g int
 	done := make(chan struct{})
 	go func() {
@@ -327,6 +349,7 @@ uint64_t main_catchDeep(uint32_t) GO("main.catchDeep");
 uint32_t main_panicDuringDefer(void) GO("main.panicDuringDefer");
 uint64_t main_indirectRecover(void) GO("main.indirectRecover");
 uint64_t main_viaWrapper(uint64_t) GO("main.viaWrapper");
+uint64_t main_recoverValue(uint64_t) GO("main.recoverValue");
 void main_goexitWithDefer(int64_t *) GO("main.goexitWithDefer");
 uint64_t main_catchLoop(uint64_t) GO("main.catchLoop");
 uint64_t main_crash(uint64_t) GO("main.crash");
@@ -379,6 +402,8 @@ int main(int argc, char **argv) {
   printf("panicDuringDefer() = %s\n", truth(main_panicDuringDefer()));
   printf("indirectRecover() = %lld\n", word(main_indirectRecover()));
   printf("viaWrapper(9) = %lld\n", word(main_viaWrapper(9)));
+  printf("recoverValue(4) = %lld\n", word(main_recoverValue(4)));
+  printf("recoverValue(0) = %lld\n", word(main_recoverValue(0)));
   thread goexit = start(goexit_entry, NULL);
   join(goexit);
   printf("goexitWithDefer = %lld\n", (long long)goexit_value);
@@ -667,7 +692,8 @@ TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
                      "main.heapDefersInLoop", "main.overThreshold",
                      "main.catchDeep", "main.panicDuringDefer",
                      "main.indirectRecover", "main.viaWrapper",
-                     "main.goexitWithDefer", "main.catchLoop", "main.crash"},
+                     "main.recoverValue", "main.goexitWithDefer",
+                     "main.catchLoop", "main.crash"},
                     DeferDriver};
   // Optimized, with open-coded deferred calls, and as `-N -l` builds it,
   // registering every deferred call and keeping every value in the frame.

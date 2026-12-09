@@ -996,10 +996,7 @@ Open, in order:
   built with clang's MinGW target and run under Wine, print the same in both
   views, and its linux/arm64 builds translate and compile in both views. Open,
   in order: the macOS and Windows CI lanes have not yet run the test (it now
-  runs there), and Linux arm64 has no runner; recover()'s data word read from
-  the second register after a call whose result holds only the first, as
-  optimized code reads it (refused; a call whose result keeps both, as
-  unoptimized code's does, gets both); two-result Go functions return only their first
+  runs there), and Linux arm64 has no runner; two-result Go functions return only their first
   result in C; goroutines the translated code starts (`go`, channels) are no
   support routine (the test's threads stand for them); the image storage's
   provider must relocate the image's addresses in it (the test's does from PE
@@ -1047,8 +1044,11 @@ Open, in order:
   record callees in returnsStructFields, omitted callees proven through
   forwarders): the macOS arm64 Rust lane's `Trace/BPT trap` was a translated
   catch's read of `catch_unwind::cleanup`'s X1. Open: the corpus probe's
-  HighC `main` keeps one placeholder at 0x93CC (a flag no path sets), and
-  the macOS lane awaits CI.
+  HighC `main` keeps one placeholder at 0x93CC, a Rust drop flag in W19 that
+  a landing pad reached from several invokes joins: the unwinder restores
+  X19 as each invoke left it, but HighC takes the pad's value as unknown
+  (`v139_known = 0` on the pad's path), where LLVM C joins it; and the macOS
+  lane awaits CI.
 - **Code addresses in LLVM C's image storage.** LLVM C names the functions
   the code slots of the image objects its code takes the address of hold
   (`neverd.image-code`), for objects the debug information sizes; an object

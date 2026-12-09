@@ -23621,7 +23621,9 @@ every value in the frame:
 panic in place, rewrites named results in deferred calls, registers deferred
 calls in a loop and past the open-coded limit, recovers two frames down,
 panics while a panic unwinds, recovers only in the deferred call itself, and
-through a compiler wrapper; ends a goroutine with Goexit, whose deferred calls
+through a compiler wrapper; takes a recovered value apart by its type (the
+data word recover() returns beside its type word); ends a goroutine with
+Goexit, whose deferred calls
 run and recover nothing (a thread of the C main stands for it); recovers in
 two goroutines at once, each its own panics; and, run with an argument,
 panics with nothing to recover it, which must end both processes with status
