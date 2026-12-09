@@ -754,6 +754,29 @@ private slots:
     QCOMPARE(view.model().total(), 0);
   }
 
+  void listingAddressesReadLeftToRightInARightToLeftInterface() {
+    // Code reads from left to right in every interface language. A
+    // right-to-left painter moved the leading dot of ".text:00401000" to its
+    // end, so the listing must paint the same in either direction.
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "listing-rtl.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *assembly = bench.window->disassembly();
+    assembly->navigate(Base + 0x140);
+    QTRY_COMPARE(assembly->currentFunction(),
+                 std::optional<Address>(Base + 0x140));
+    auto *listing = assembly->listing();
+    QTRY_VERIFY(ListingViewTestAccess::settled(*listing));
+    const QImage leftToRight = listing->viewport()->grab().toImage();
+    QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+    const auto restore = qScopeGuard(
+        [] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+    QTRY_VERIFY(ListingViewTestAccess::settled(*listing));
+    QCOMPARE(listing->viewport()->grab().toImage(), leftToRight);
+  }
+
   void theWindowsMenuListsWindowsInTheOrderTheyWereMade() {
     // A QHash visits its entries in an order that differs from one run to the
     // next, which put this menu's windows, and the Alt+digit each is given by
