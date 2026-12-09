@@ -19,6 +19,7 @@
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
 #include "HighlightLocks.h"
+#include "Icons.h"
 #include "Language.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
@@ -2228,6 +2229,65 @@ private slots:
     QVERIFY(!empty->isVisible());
     QTRY_VERIFY(empty->isVisible());
     QCOMPARE(empty->text(), ChooserView::tr("No results"));
+  }
+
+  void bundledIconsOutlineThemselvesOutOfADarkSurface() {
+    // Most bundled icons outline themselves in a dark slate, which the dark
+    // themes' windows swallow at 1.5:1: an icon drawn only in it, and the edge
+    // of any other, all but vanished. The dark themes draw that outline in a
+    // lighter slate, the icon following the theme it is painted in, and leave
+    // the icons a plugin brings as they are.
+    Theme &theme = Theme::instance();
+    const auto restore = qScopeGuard([&] { theme.setMode(Theme::Mode::Dark); });
+    const QColor slate(0x3B, 0x42, 0x50), lighter(0x6F, 0x78, 0x91);
+    // How many solid pixels of \p icon at 32 pixels are about \p color.
+    const auto pixelsOf = [](const QIcon &icon, const QColor &color) {
+      const QImage image = icon.pixmap(QSize(32, 32))
+                               .toImage()
+                               .convertToFormat(QImage::Format_ARGB32);
+      int count = 0;
+      for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x) {
+          const QColor pixel = image.pixelColor(x, y);
+          count += pixel.alpha() == 255 && withinTolerance(pixel, color, 6);
+        }
+      return count;
+    };
+    // One icon across every theme, as the workbench keeps its icons.
+    const QIcon bookmark = icon(QStringLiteral("bookmark"));
+    QTemporaryDir directory;
+    QFile plugin(directory.filePath(QStringLiteral("plugin.svg")));
+    QVERIFY(plugin.open(QIODevice::WriteOnly));
+    plugin.write("<svg xmlns='http://www.w3.org/2000/svg' width='16' "
+                 "height='16' viewBox='0 0 16 16'><rect width='16' height='16' "
+                 "fill='#3B4250'/></svg>");
+    plugin.close();
+    const QIcon fromPlugin = iconFromFile(plugin.fileName());
+    QVERIFY(!fromPlugin.isNull());
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark, Theme::Mode::Light}) {
+      theme.setMode(mode);
+      theme.apply();
+      const bool dark = theme.dark();
+      const QString where = QStringLiteral("theme %1: ").arg(int(mode));
+      QVERIFY2(pixelsOf(bookmark, dark ? lighter : slate) > 0,
+               qPrintable(where + QStringLiteral("no outline of its own")));
+      QVERIFY2(pixelsOf(bookmark, dark ? slate : lighter) == 0,
+               qPrintable(where + QStringLiteral("the other theme's outline")));
+      QVERIFY2(pixelsOf(fromPlugin, slate) > 0,
+               qPrintable(where + QStringLiteral("a plugin's icon recolored")));
+    }
+    // The lighter slate stands out of the surfaces the icons sit on.
+    theme.setMode(Theme::Mode::Dark);
+    theme.apply();
+    for (const char *surface :
+         {"Window", "Base", "Menu", "TabBar", "ToolBar", "DockTitle"})
+      QVERIFY2(contrast(lighter, theme.chrome(QLatin1String(surface))) >= 3.0,
+               surface);
+    theme.setMode(Theme::Mode::HighContrastDark);
+    theme.apply();
+    QVERIFY(contrast(lighter, theme.chrome(QLatin1String("Window"))) >= 4.5);
   }
 
   void theComparisonSettingsToggleShowsItsDisclosure_data() {
