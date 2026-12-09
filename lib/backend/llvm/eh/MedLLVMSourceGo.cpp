@@ -185,6 +185,7 @@ bool MedLLVMEmitter::emitSourceGo(
   bool Shared = false;
   std::vector<std::pair<llvm::AllocaInst *, int64_t>> RecoverySeeds;
   int64_t BitsAt = -1, SlotsAt = -1;
+  std::vector<uint64_t> SlotList;
   if (Defers) {
     const va_t Resume = Flow->DeferReturn;
     // A recovery enters the path by an exceptional edge from each block that
@@ -246,6 +247,18 @@ bool MedLLVMEmitter::emitSourceGo(
           static_cast<uint64_t>(SlotsAt) + 8 > FrameBytes)
         return Refuse("its open-coded deferred calls lie outside its frame");
     }
+    // Slots apart, each bit's own.
+    if (Flow->OpenBits && !Flow->OpenSlotList.empty()) {
+      BitsAt = static_cast<int64_t>(FrameEntrySPOffset) + *Flow->OpenBits;
+      if (BitsAt < 0 || static_cast<uint64_t>(BitsAt) >= FrameBytes)
+        return Refuse("its open-coded deferred calls lie outside its frame");
+      for (const int64_t Slot : Flow->OpenSlotList) {
+        const int64_t At = static_cast<int64_t>(FrameEntrySPOffset) + Slot;
+        if (At < 0 || static_cast<uint64_t>(At) + 8 > FrameBytes)
+          return Refuse("its open-coded deferred calls lie outside its frame");
+        SlotList.push_back(static_cast<uint64_t>(At));
+      }
+    }
   }
 
   auto *Ptr = llvm::PointerType::get(*Ctx, 0);
@@ -299,16 +312,29 @@ bool MedLLVMEmitter::emitSourceGo(
     llvm::IRBuilder<> B(Branch);
     llvm::Value *Bits = llvm::ConstantPointerNull::get(Ptr);
     llvm::Value *Slots = llvm::ConstantPointerNull::get(Ptr);
-    if (BitsAt >= 0) {
+    if (BitsAt >= 0)
       Bits = B.CreateConstInBoundsGEP1_64(B.getInt8Ty(), FrameAlloca,
                                           static_cast<uint64_t>(BitsAt),
                                           "go.defer.bits");
+    if (SlotsAt >= 0)
       Slots = B.CreateConstInBoundsGEP1_64(B.getInt8Ty(), FrameAlloca,
                                            static_cast<uint64_t>(SlotsAt),
                                            "go.defer.slots");
+    // Slots apart: an array of each bit's slot, which lives as long as the
+    // frame.
+    if (!SlotList.empty()) {
+      auto *Array = llvm::ArrayType::get(Ptr, SlotList.size());
+      llvm::AllocaInst *List =
+          EB.CreateAlloca(Array, nullptr, "go.defer.slot.list");
+      for (size_t K = 0; K < SlotList.size(); ++K)
+        B.CreateStore(B.CreateConstInBoundsGEP1_64(B.getInt8Ty(), FrameAlloca,
+                                                   SlotList[K]),
+                      B.CreateConstInBoundsGEP2_32(Array, List, 0, K));
+      Slots = List;
     }
     Frame = B.CreateCall(
-        routine(*Mod, "neverd_go_enter",
+        routine(*Mod,
+                SlotList.empty() ? "neverd_go_enter" : "neverd_go_enter_slots",
                 llvm::FunctionType::get(Ptr, {Ptr, Ptr, Ptr}, false)),
         {FrameAlloca, Bits, Slots}, "go.frame");
     llvm::Value *Buffer =

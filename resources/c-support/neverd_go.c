@@ -49,6 +49,8 @@ struct neverd_go_frame {
   void *locals;
   volatile uint8_t *open_bits;
   void *const volatile *open_slots;
+  /* Where the slots lie apart: bit k's at *open_slot_list[k]. */
+  void *const volatile *const *open_slot_list;
   /* Registered deferred calls, newest first. */
   neverd_go_defer *defers;
 };
@@ -127,8 +129,17 @@ neverd_go_frame *neverd_go_enter(void *locals, volatile uint8_t *open_bits,
   frame->locals = locals;
   frame->open_bits = open_bits;
   frame->open_slots = open_slots;
+  frame->open_slot_list = NULL;
   frame->defers = NULL;
   g.top = frame;
+  return frame;
+}
+
+neverd_go_frame *
+neverd_go_enter_slots(void *locals, volatile uint8_t *open_bits,
+                      void *const volatile *const *open_slots) {
+  neverd_go_frame *frame = neverd_go_enter(locals, open_bits, NULL);
+  frame->open_slot_list = open_slots;
   return frame;
 }
 
@@ -164,7 +175,8 @@ static void *next_deferred(neverd_go_frame *frame) {
     while (!(bits & (1u << k)))
       --k;
     *frame->open_bits = (uint8_t)(bits & ~(1u << k));
-    return frame->open_slots[k];
+    return frame->open_slot_list ? *frame->open_slot_list[k]
+                                 : frame->open_slots[k];
   }
   if (frame->defers) {
     neverd_go_defer *d = frame->defers;

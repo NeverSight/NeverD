@@ -66,6 +66,9 @@ inline const char *goSupportDeclaration(llvm::StringRef Name) {
       {"neverd_go_enter",
        "neverd_go_frame *neverd_go_enter(void *locals, volatile uint8_t "
        "*open_bits, void *const volatile *open_slots);"},
+      {"neverd_go_enter_slots",
+       "neverd_go_frame *neverd_go_enter_slots(void *locals, volatile "
+       "uint8_t *open_bits, void *const volatile *const *open_slots);"},
       {"neverd_go_resume",
        "jmp_buf *neverd_go_resume(neverd_go_frame *frame);"},
       {"neverd_go_leave", "void neverd_go_leave(neverd_go_frame *frame);"},
@@ -106,8 +109,8 @@ inline constexpr const char *GoSupportFrameTypedef =
 inline std::vector<llvm::StringRef> goSupportRoutineNames() {
   std::vector<llvm::StringRef> Names = {
       "neverd_go_get_context", "neverd_go_set_context", "neverd_go_enter",
-      "neverd_go_resume",      "neverd_go_leave",       "neverd_go_end",
-      "neverd_go_claim",       "neverd_go_wrap"};
+      "neverd_go_enter_slots", "neverd_go_resume",      "neverd_go_leave",
+      "neverd_go_end",         "neverd_go_claim",       "neverd_go_wrap"};
   for (const GoSupportCall Call :
        {GoSupportCall::Panic, GoSupportCall::Recover, GoSupportCall::DeferProc,
         GoSupportCall::DeferReturn, GoSupportCall::Goexit, GoSupportCall::Throw,

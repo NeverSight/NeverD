@@ -7013,8 +7013,13 @@ entry (`goStaticClosureFunction`; a position-independent image's word, as
 Windows and macOS builds have, is what the loader relocates it to), becomes a
 C word holding the translated function (`sourceGoFuncValue`,
 `collectGoStaticClosures`), as the support library calls a closure through
-its word. What the support library cannot state, as a layout of open-coded
-defers before Go 1.22's or a read of recover()'s data word (RBX, arm64's X1;
+its word. Go 1.22 and later keep a function's open-coded deferred closures
+in one run of slots, which the activation indexes by bit; Go 1.18 to 1.21
+place each slot apart and the function's record names each, the last
+deferred call's first, so the C hands the activation an array of each bit's
+slot (`GoSourceFlow::OpenSlotList`, `neverd_go_enter_slots`). What the
+support library cannot state, as open-coded deferred calls that take
+arguments (Go before 1.18) or a read of recover()'s data word (RBX, arm64's X1;
 a join of it nothing reads is no read, as arm64's MedIR joins every
 register), keeps the function's readable form: LLVM C marks it
 (`GoSourceRefusalAttribute`), and a unit that names what it leaves out leaves

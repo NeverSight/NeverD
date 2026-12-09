@@ -79,6 +79,7 @@ std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
 /// The names the lowering gives the activation and the claim.
 constexpr const char *Activation = "neverd_go_activation";
 constexpr const char *Eligible = "neverd_go_eligible";
+constexpr const char *OpenSlotList = "neverd_go_slots";
 
 /// The id of the variable a routine's value prints as (SubstitutedVarNames).
 constexpr int RoutineValueVarId = -2000;
@@ -402,17 +403,32 @@ void HighCWriter::writeGoEntry(const HighFunc &Func,
   std::string Locals = "0", Bits = "0", Slots = "0";
   if (Storage)
     Locals = "(void *)&" + kFrameStorageName.str();
-  if (Flow.OpenBits && Flow.OpenSlots) {
+  if (Flow.OpenBits && (Flow.OpenSlots || !Flow.OpenSlotList.empty())) {
     if (!Storage)
       refuse("its open-coded deferred calls lie in no frame");
     Bits = "(volatile uint8_t *)(" + At(*Flow.OpenBits) + ")";
+  }
+  if (Flow.OpenBits && Flow.OpenSlots)
     Slots = "(void *const volatile *)(" + At(*Flow.OpenSlots) + ")";
+  // Slots apart are each bit's own, in an array that lives as long as the
+  // frame.
+  if (Flow.OpenBits && !Flow.OpenSlotList.empty()) {
+    std::string List;
+    for (const int64_t Slot : Flow.OpenSlotList)
+      List += (List.empty() ? "" : ", ") +
+              std::string("(void *const volatile *)(") + At(Slot) + ")";
+    emitIndent(1);
+    OS << "void *const volatile *const " << OpenSlotList << "[] = {" << List
+       << "};\n";
+    Slots = OpenSlotList;
   }
   // The activation ends as the function returns, by whichever return.
   emitIndent(1);
   OS << "neverd_go_frame *" << Activation
-     << " __attribute__((cleanup(neverd_go_end))) = neverd_go_enter(" << Locals
-     << ", " << Bits << ", " << Slots << ");\n";
+     << " __attribute__((cleanup(neverd_go_end))) = "
+     << (Flow.OpenSlotList.empty() ? "neverd_go_enter("
+                                   : "neverd_go_enter_slots(")
+     << Locals << ", " << Bits << ", " << Slots << ");\n";
   // _setjmp keeps no signal mask, which the support library's _longjmp
   // restores none of; Windows's setjmp passes the frame its longjmp unwinds
   // to, as MinGW's two-argument _setjmp takes it.
@@ -591,7 +607,10 @@ void HighCWriter::writeGoSupport(const HighFunc &Func) {
     for (const auto &[Stmt, Call] : GoLowered->Calls)
       Routines.insert(goSupportRoutine(Call));
     if (Func.GoSource->Defers)
-      Routines.insert({"neverd_go_enter", "neverd_go_resume", "neverd_go_end"});
+      Routines.insert({Func.GoSource->OpenSlotList.empty()
+                           ? "neverd_go_enter"
+                           : "neverd_go_enter_slots",
+                       "neverd_go_resume", "neverd_go_end"});
     if (Func.GoSource->Recovers)
       Routines.insert("neverd_go_claim");
     if (!GoLowered->Wrapped.empty())

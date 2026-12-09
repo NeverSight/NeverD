@@ -1026,10 +1026,13 @@ Open, in order:
   does). `NeverDGoSourceEHTests` runs the fixture against the original on
   x86-64 Linux here, optimized and `-N -l`, built by Go 1.26.5, the Go EH
   corpus's release, which CI pins for it (`NEVERD_TEST_GO_EH`), by 1.27.2,
-  and by 1.22.12, whose recover() takes its caller's argument pointer and
+  by 1.22.12, whose recover() takes its caller's argument pointer and
   whose wrappers move a running panic's on entry (both stated through the
   support library's claims: `goSupportCallPasses`,
-  `elideGoWrapperPanicHandOff`); its Windows builds, translated,
+  `elideGoWrapperPanicHandOff`), and by 1.21.13, whose open-coded deferred
+  calls keep their closures in slots apart (`neverd_go_enter_slots`), and
+  by 1.18.10 behind a go command that builds in the module's directory (the
+  test's `go build -C` is Go 1.20's); its Windows builds, translated,
   built with clang's MinGW target and run under Wine, print the same in both
   views, and its linux/arm64 builds translate and compile in both views. Open,
   in order: the macOS and Windows CI lanes have not yet run the test (it now

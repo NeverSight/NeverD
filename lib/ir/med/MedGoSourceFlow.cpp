@@ -253,9 +253,9 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
   Flow.Seeds = std::move(*Seeds);
   if (Go->OpenCodedDeferInfo) {
     const GoOpenCodedDeferInfo &Info = *Go->OpenCodedDeferInfo;
-    if (Info.Layout != GoOpenCodedDeferLayout::Contiguous)
-      return Refuse("its open-coded deferred calls follow a layout before Go "
-                    "1.22's");
+    if (Info.Layout == GoOpenCodedDeferLayout::LegacyEnumerated)
+      return Refuse("its open-coded deferred calls take arguments, as before "
+                    "Go 1.18");
     // The record measures from varp, the word below the entry stack pointer:
     // on x86-64, below the return address it addresses, the saved frame
     // pointer, below which the frame's variables lie. Go's arm64 code keeps
@@ -263,7 +263,19 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
     // its layout mimics x86's (src/runtime/traceback.go).
     constexpr int64_t VarP = -8;
     Flow.OpenBits = VarP - static_cast<int64_t>(Info.DeferBitsOffset);
-    Flow.OpenSlots = VarP - static_cast<int64_t>(Info.SlotsOffset);
+    if (Info.Layout == GoOpenCodedDeferLayout::Contiguous) {
+      Flow.OpenSlots = VarP - static_cast<int64_t>(Info.SlotsOffset);
+    } else {
+      // Go 1.18 to 1.21 names each slot, the last deferred call's first
+      // (cmd/compile's emitOpenDeferInfo writes them in reverse, for
+      // runtime.runOpenDeferFrame to run them in that order).
+      const std::vector<GoOpenCodedDefer> &Slots = Go->OpenCodedDefers;
+      if (Slots.empty() || Slots.size() > GoOpenCodedDeferInfo::MaxSlots)
+        return Refuse("its open-coded deferred calls name " +
+                      std::to_string(Slots.size()) + " slots");
+      for (auto Slot = Slots.rbegin(); Slot != Slots.rend(); ++Slot)
+        Flow.OpenSlotList.push_back(VarP + Slot->ClosureOffset);
+    }
   }
   return Flow;
 }

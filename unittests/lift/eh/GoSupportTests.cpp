@@ -424,6 +424,60 @@ constexpr const char *ContractExpected = "recover_in_place(1) = -1\n"
                                          "panic_contained_in_defer() = 11\n"
                                          "recover with no panic = 0\n";
 
+/// A function whose open-coded deferred calls keep their closures in slots
+/// apart, as Go 1.18 to 1.21 places them: no slot follows another, and the
+/// frame lists each bit's (neverd_go_enter_slots).
+constexpr const char *SlotsApartProgram = R"c(
+static void recover_minus_one(void) {
+  closure *c = SELF;
+  const int eligible = neverd_go_claim((const void *)recover_minus_one);
+  if (neverd_go_recover(eligible, NULL))
+    *c->result = -1;
+}
+static void times_three(void) { *SELF->result *= 3; }
+static void plus_seven(void) { *SELF->result += 7; }
+
+typedef struct apart {
+  void *slot2;
+  int64_t result;
+  void *slot0;
+  uint8_t bits;
+  void *slot1;
+  closure closures[3];
+} apart;
+
+static int64_t slots_apart(int64_t seed, int fail) {
+  apart f = {0};
+  void *const volatile *const slots[] = {&f.slot0, &f.slot1, &f.slot2};
+  neverd_go_frame *activation = neverd_go_enter_slots(&f, &f.bits, slots);
+  if (_setjmp(*neverd_go_resume(activation)))
+    goto deferreturn;
+  f.closures[0] = (closure){times_three, &f.result, 0};
+  f.slot0 = &f.closures[0];
+  f.bits |= 1;
+  f.closures[1] = (closure){plus_seven, &f.result, 0};
+  f.slot1 = &f.closures[1];
+  f.bits |= 2;
+  f.result = seed;
+  if (fail) {
+    f.closures[2] = (closure){recover_minus_one, &f.result, 0};
+    f.slot2 = &f.closures[2];
+    f.bits |= 4;
+    neverd_go_panic(string_type, &boom);
+  }
+deferreturn:
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  return f.result;
+}
+
+int main(void) {
+  printf("slots_apart(5, 0) = %lld\n", (long long)slots_apart(5, 0));
+  printf("slots_apart(5, 1) = %lld\n", (long long)slots_apart(5, 1));
+  return 0;
+}
+)c";
+
 constexpr const char *FatalProgram = R"c(
 int main(void) {
   puts("before");
@@ -545,6 +599,22 @@ TEST(GoSupport, DeferredCallsRecoverAsTheRuntimeDoes) {
   }
 }
 
+TEST(GoSupport, OpenCodedSlotsApartRunAsTheirBitsSay) {
+  // The newest bit first, each once: recover() ends the panic in bit 2's
+  // call, and bits 1 and 0 add seven and treble, as without it.
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  for (const char *Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level);
+    std::string Output;
+    EXPECT_EQ(buildAndRun(Dir, SlotsApartProgram, Level, Output), 0) << Output;
+    EXPECT_EQ(Output, "slots_apart(5, 0) = 36\nslots_apart(5, 1) = 18\n");
+  }
+}
+
 TEST(GoSupport, APanicNothingRecoversEndsTheProcessWithStatusTwo) {
   std::string Why;
   if (!runsHere(Why))
@@ -570,6 +640,33 @@ TEST(GoSupport, APanicOfNilEndsTheProcessAsAFatalError) {
   EXPECT_EQ(Output,
             "before\nfatal error: neverd_go: panic(nil), a "
             "*runtime.PanicNilError since Go 1.21, has no value here\n");
+}
+
+/// The runtime entries translated C calls the routines for, as each release
+/// spells them: Go 1.21's buffered barriers and Go 1.17 to 1.20's x86-64
+/// register variants of the storing one are write barriers, which no C
+/// reaches, as code calls them only while the barrier is enabled.
+TEST(GoSupport, TheRuntimeEntriesAreNamedAsEachReleaseSpellsThem) {
+  using neverd::GoSupportCall;
+  using neverd::goSupportCallFor;
+  EXPECT_EQ(goSupportCallFor("runtime.gopanic"), GoSupportCall::Panic);
+  EXPECT_EQ(goSupportCallFor("runtime.gorecover"), GoSupportCall::Recover);
+  for (const char *Barrier :
+       {"runtime.gcWriteBarrier", "runtime.gcWriteBarrier2",
+        "runtime.gcWriteBarrierCX", "runtime.gcWriteBarrierDX",
+        "runtime.gcWriteBarrierBX", "runtime.gcWriteBarrierBP",
+        "runtime.gcWriteBarrierSI", "runtime.gcWriteBarrierR8",
+        "runtime.gcWriteBarrierR9"})
+    EXPECT_EQ(goSupportCallFor(Barrier), GoSupportCall::WriteBarrier)
+        << Barrier;
+  for (const char *Other :
+       {"runtime.gcWriteBarrierAX", "runtime.gcWriteBarrierX",
+        "runtime.gcWriteBarrierR10", "main.gopanic"})
+    EXPECT_EQ(goSupportCallFor(Other), std::nullopt) << Other;
+  // runtime.gorecover takes its caller's argument pointer before Go 1.26.
+  EXPECT_TRUE(neverd::goSupportCallPasses(GoSupportCall::Recover, 0));
+  EXPECT_TRUE(neverd::goSupportCallPasses(GoSupportCall::Recover, 1));
+  EXPECT_FALSE(neverd::goSupportCallPasses(GoSupportCall::Recover, 2));
 }
 
 /// Each routine's declaration both C views repeat before a function that

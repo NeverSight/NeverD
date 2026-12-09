@@ -7,9 +7,8 @@
  * What C that NeverD translates from Go functions calls in place of the Go
  * runtime's panic, defer and recover entries. The C stays C:
  *
- *     neverd_go_frame *frame = neverd_go_enter(&locals, &defer_bits, &slots[0]);
- *     if (_setjmp(*neverd_go_resume(frame)))
- *         goto deferreturn;
+ *     neverd_go_frame *frame = neverd_go_enter(&locals, &defer_bits,
+ * &slots[0]); if (_setjmp(*neverd_go_resume(frame))) goto deferreturn;
  *     ...
  *     neverd_go_panic(type, data);
  *     ...
@@ -20,7 +19,8 @@
  *
  * A function that defers keeps an activation from its entry until it
  * returns. Its deferred calls are open-coded, as a bit of the frame's defer
- * byte and a closure in the slot of that bit, slot k at slots[k], or
+ * byte and a closure in the slot of that bit, slot k at slots[k] (or, as Go
+ * before 1.22 placed the slots, at *slots[k]: neverd_go_enter_slots), or
  * registered, as runtime.deferproc and runtime.deferprocStack register them
  * (neverd_go_deferproc). The setjmp is the function's own, in its own body:
  * a recovery resumes there, past the frames it discards. It is _setjmp,
@@ -85,6 +85,14 @@ typedef struct neverd_go_frame neverd_go_frame;
    function's deferreturn path reads its results from there. */
 neverd_go_frame *neverd_go_enter(void *locals, volatile uint8_t *open_bits,
                                  void *const volatile *open_slots);
+
+/* neverd_go_enter for a function whose open-coded deferred calls keep their
+   closures in slots apart, as Go 1.18 to 1.21 places them: the closure of
+   bit k at *open_slots[k]. The activation keeps open_slots, which C keeps
+   for as long as the function's frame. */
+neverd_go_frame *neverd_go_enter_slots(void *locals,
+                                       volatile uint8_t *open_bits,
+                                       void *const volatile *const *open_slots);
 
 /* The buffer the function's own setjmp fills: a recovery returns there. */
 jmp_buf *neverd_go_resume(neverd_go_frame *frame);

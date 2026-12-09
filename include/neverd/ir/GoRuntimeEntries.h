@@ -51,7 +51,8 @@ enum class GoSupportCall : uint8_t {
   /// calls by size class with the same arguments:
   /// neverd_go_malloc(size, typ, needzero).
   Malloc,
-  /// runtime.gcWriteBarrier and gcWriteBarrier1 to 8, which code calls only
+  /// runtime.gcWriteBarrier, gcWriteBarrier1 to 8 and, Go 1.17 to 1.20's on
+  /// x86-64, gcWriteBarrierCX to gcWriteBarrierR9, which code calls only
   /// while runtime.writeBarrier is enabled: neverd_go_write_barrier().
   WriteBarrier,
 };
@@ -111,7 +112,21 @@ inline std::optional<GoSupportCall> goSupportCallFor(llvm::StringRef Name) {
   if (Name == "mallocgc" || SizeClass("mallocgcSmallScanNoHeaderSC") ||
       SizeClass("mallocgcSmallNoScanSC") || SizeClass("mallocgcTinySC"))
     return GoSupportCall::Malloc;
-  if (Name == "gcWriteBarrier" || SizeClass("gcWriteBarrier"))
+  // Go 1.17 to 1.20's x86-64 runtime enters its storing barrier through a
+  // wrapper for each register that may hold the value written, which swaps
+  // it into AX (src/runtime/asm_amd64.s: gcWriteBarrierCX).
+  const auto RegisterVariant = [&](llvm::StringRef Family) {
+    llvm::StringRef Rest = Name;
+    if (!Rest.consume_front(Family))
+      return false;
+    for (const llvm::StringRef Register :
+         {"CX", "DX", "BX", "BP", "SI", "R8", "R9"})
+      if (Rest == Register)
+        return true;
+    return false;
+  };
+  if (Name == "gcWriteBarrier" || SizeClass("gcWriteBarrier") ||
+      RegisterVariant("gcWriteBarrier"))
     return GoSupportCall::WriteBarrier;
   return std::nullopt;
 }

@@ -23598,7 +23598,8 @@ out.
 `NeverDGoSupportTests` (`eh/GoSupportTests.cpp`) builds C written as NeverD
 translates Go functions with `neverd_go.c`, at -O0 and -O2, and requires the
 deferred calls to run in Go's order and once each, open-coded and registered,
-a recovery two frames down to resume its function at the deferreturn path with
+open-coded slots apart as Go 1.18 to 1.21 place them, each bit's named by the
+frame (`GoSupport.OpenCodedSlotsApartRunAsTheirBitsSay`), a recovery two frames down to resume its function at the deferreturn path with
 the frame's older deferred calls still to run, a panic a deferred call raises
 to be the one an older call recovers, recover() through a helper or `defer
 recover()` to be nil while past a wrapper it recovers, and a deferred call that
@@ -23652,7 +23653,9 @@ or clang, and elsewhere. Here, Go 1.26.5 and 1.27.2 builds pass on x86-64
 Linux, and their Windows builds under Wine; linux/arm64 builds translate,
 compile and link in both views but have no runner. So do Go 1.22.12 builds,
 whose runtime.gorecover takes its caller's argument pointer and whose
-compiler wrappers move a running panic's on entry.
+compiler wrappers move a running panic's on entry, and Go 1.21.13 builds,
+whose open-coded deferred calls keep their closures in slots apart, as do Go
+1.18.10 builds, behind a go command that builds in the module's directory.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value
