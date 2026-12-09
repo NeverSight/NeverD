@@ -3237,8 +3237,14 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         Source < E.Operands.size() ? E.Operands[Source].get() : nullptr;
     if (!Op) {
       // Keep absent required operands on the same failure and type-conversion
-      // path as explicit unknowns, including pointer parameters.
-      Missing = HighExpr::makeUndef(8);
+      // path as explicit unknowns, including pointer parameters. A
+      // destructor's synthetic prototype declares a `this` a call passes no
+      // value for where its callee reads none, as one with nothing to
+      // destroy: the call's arguments are those its callee reads, and such a
+      // parameter takes zero.
+      Missing = !Defined && msvcCallee(Name, Opts.Format)
+                    ? HighExpr::makeConst(0, 8)
+                    : HighExpr::makeUndef(8);
       Op = Missing.get();
     }
     // A variadic callee saves an argument register the call never set, and
@@ -5433,15 +5439,27 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
           --Limit;
       }
       const size_t Clamped = Clamp(Limit);
+      // A destructor a signature without parameters names is declared by its
+      // synthetic prototype, whose `this` each call passes.
+      const size_t Declared = Msvc && Msvc->Kind == MsvcCalleeKind::Dtor &&
+                                      Callee->Params.empty() && !Indirect
+                                  ? msvcSyntheticFixedParameters(*Msvc)
+                                  : 0;
       if (Msvc && Msvc->ArityKind == MsvcArityKind::CtorDrop)
-        return msvcPrintedArgLimit(*Msvc, Clamped, UnknownAt, KeepExtra);
+        return std::max(
+            msvcPrintedArgLimit(*Msvc, Clamped, UnknownAt, KeepExtra),
+            Declared);
       if (Msvc && Msvc->ArityKind == MsvcArityKind::Fixed)
-        return std::min(Clamped, static_cast<size_t>(Msvc->MaxArgs));
-      return Clamped;
+        return std::max(std::min(Clamped, static_cast<size_t>(Msvc->MaxArgs)),
+                        Declared);
+      return std::max(Clamped, Declared);
     }
   }
   if (Msvc)
-    return msvcPrintedArgLimit(*Msvc, Have, UnknownAt, KeepExtra);
+    return std::max(msvcPrintedArgLimit(*Msvc, Have, UnknownAt, KeepExtra),
+                    Msvc->Kind == MsvcCalleeKind::Dtor
+                        ? msvcSyntheticFixedParameters(*Msvc)
+                        : size_t(0));
   // A routine with a C library prototype takes its parameters.
   if (const libc::LibCPrototype *Prototype = calleePrototype(E);
       Prototype && !Prototype->Variadic)

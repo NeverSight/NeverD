@@ -824,6 +824,18 @@ TEST(CSymbolNames, ASpecialMemberTheUnitDefinesTakesItsOwnParameters) {
       << Called;
 }
 
+TEST(CSymbolNames, ACallPassesASpecialMembersThisItsCalleeNeverReads) {
+  // MSVC's Cleanup::~Cleanup() of a class with nothing to destroy reads no
+  // `this`, so its call passes none; its synthetic prototype declares one,
+  // which C requires: the call passes zero for it (cl /Od, FH4 fixture).
+  const HighFunc Run =
+      function("run", 0x1000, {callStatement("Counter_dtor", 0x2000, {})});
+  const std::string Called = emitHighC({Run}, BinaryFormat::COFF, Arch::X64);
+  EXPECT_NE(Called.find("Counter_dtor(Counter* this)"), NotFound) << Called;
+  EXPECT_NE(Called.find("Counter_dtor(0);"), NotFound) << Called;
+  source_call_execution_test::checkSyntax(Called);
+}
+
 TEST(CSymbolNames, WindowsAPIRoutinesAreStdcallOn32BitX86) {
   const std::vector<HighFunc> Funcs{
       function("install", 0x1000,

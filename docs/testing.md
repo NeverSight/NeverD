@@ -3144,6 +3144,10 @@ a PE unit calling a `Counter_dtor` it defines with an integer parameter
 passes the integer, with no cast to the synthetic `Counter *this` and no
 local of that type, while a unit that only calls it declares the record and
 keeps the synthetic prototype.
+`CSymbolNames.ACallPassesASpecialMembersThisItsCalleeNeverReads` checks that
+a call of such a member that passes no `this`, as cl's call of a destructor
+with nothing to destroy does, passes zero for the parameter the synthetic
+prototype declares, so that the unit compiles.
 `SysVCallContract.AProgramsOwnErrReturnsToTheCodeAfterItsCall`,
 `FloatingCallLeftovers.AProgramsOwnErrCallStaysAReturningCall`,
 `MachineInstructionText.ACallToAProgramsOwnErrKeepsTheCodeAfterIt` and

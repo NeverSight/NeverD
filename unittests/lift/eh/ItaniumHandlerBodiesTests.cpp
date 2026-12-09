@@ -569,8 +569,8 @@ TEST(ItaniumHandlerBodies, ConditionalCleanupResumesTheSameException) {
       EXPECT_NE(Source.find("_Unwind_Resume"), std::string::npos) << Source;
     } else {
       EXPECT_NE(Source.find("} catch (...) {"), std::string::npos) << Source;
-      EXPECT_NE(Source.find("early_dtor()"), std::string::npos) << Source;
-      EXPECT_NE(Source.find("late_dtor()"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("early_dtor("), std::string::npos) << Source;
+      EXPECT_NE(Source.find("late_dtor("), std::string::npos) << Source;
       EXPECT_EQ(Source.find("_Unwind_Resume"), std::string::npos) << Source;
       EXPECT_EQ(Source.find("eh_exception"), std::string::npos) << Source;
       EXPECT_EQ(Source.find("L_401040"), std::string::npos) << Source;
@@ -606,7 +606,7 @@ TEST(ItaniumHandlerBodies, ConditionalCleanupSharesOnlyTheWholeContinuation) {
     EXPECT_EQ(Source.find("shared_dtor(", First + 1) != std::string::npos,
               DifferentArgument)
         << Source;
-    EXPECT_NE(Source.find("early_dtor()"), std::string::npos) << Source;
+    EXPECT_NE(Source.find("early_dtor("), std::string::npos) << Source;
     EXPECT_EQ(Source.find("_Unwind_Resume"), std::string::npos) << Source;
   }
 }

@@ -229,6 +229,18 @@ inline std::string msvcSyntheticRecord(llvm::StringRef Identifier,
   return This->Pointee->SourceName;
 }
 
+/// The parameters msvcSyntheticPrototype declares before any `...`, which
+/// each call passes.
+inline size_t msvcSyntheticFixedParameters(const MsvcCallee &Row) {
+  if (Row.Kind == MsvcCalleeKind::Format)
+    return 2;
+  if (Row.Kind == MsvcCalleeKind::Concatenate)
+    return 5;
+  if (Row.Kind == MsvcCalleeKind::Ctor)
+    return 1;
+  return msvcTypesCallArgAsPointer(Row, 1) ? 2 : 1;
+}
+
 inline std::string msvcSyntheticPrototype(llvm::StringRef Identifier,
                                           const MsvcCallee &Row,
                                           bool FastCall) {
