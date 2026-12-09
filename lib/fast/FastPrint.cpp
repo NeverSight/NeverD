@@ -3556,6 +3556,10 @@ void FunctionPrinter::findSaves() {
   struct SaveSlot {
     uint32_t Statement;
     unsigned Size;
+    /// The cell every store to the slot saves, and whether more than one
+    /// does, as a path that leaves early saves the register again.
+    uint32_t Cell = UINT32_MAX;
+    bool Several = false;
   };
   llvm::DenseMap<int64_t, SaveSlot> Slot;
   unsigned Widest = Registers.AddressBytes;
@@ -3659,11 +3663,19 @@ void FunctionPrinter::findSaves() {
           ModuleSlot.try_emplace(Values.stackOffset(S.A), true);
           continue;
         }
-        const auto [Known, New] =
-            Slot.try_emplace(Values.stackOffset(S.A),
-                             SaveSlot{Incoming ? I : NoStatement, S.Size});
-        if (!New)
-          Known->second.Statement = NoStatement;
+        const uint32_t Saved =
+            Incoming && Stored.Kind == ValueKind::Entry ? Stored.A : UINT32_MAX;
+        const auto [Known, New] = Slot.try_emplace(
+            Values.stackOffset(S.A),
+            SaveSlot{Incoming ? I : NoStatement, S.Size, Saved});
+        if (!New) {
+          SaveSlot &Save = Known->second;
+          if (Saved != UINT32_MAX && Save.Statement != NoStatement &&
+              Save.Cell == Saved && Save.Size == S.Size)
+            Save.Several = true;
+          else
+            Save.Statement = NoStatement;
+        }
         Widest = std::max<unsigned>(Widest, S.Size);
         // The address is read as a slot; the value, when it is no save.
         if (!Incoming)
@@ -3767,9 +3779,27 @@ void FunctionPrinter::findSaves() {
     for (const int64_t At : Escaping)
       if (At >= Offset && At < Offset + int64_t(Save.Size))
         Save.Statement = NoStatement;
+  bool SavedMoreThanOnce = false;
   for (const auto &[Offset, Save] : Slot)
-    if (Save.Statement != NoStatement)
+    if (Save.Statement != NoStatement) {
       Saves[Save.Statement] = 1;
+      SavedMoreThanOnce |= Save.Several;
+    }
+  // The other saves of a slot more than one store saves the register to.
+  if (SavedMoreThanOnce)
+    for (uint32_t I = 0; I < Body->Statements.size(); ++I) {
+      const Statement &S = Body->Statements[I];
+      if (S.Kind != StatementKind::Store || S.Space != 0 ||
+          !Values.isStack(S.A) || KeepsModule(S))
+        continue;
+      const auto Known = Slot.find(Values.stackOffset(S.A));
+      const ValueNode &Stored = Values.node(S.B);
+      if (Known != Slot.end() && Known->second.Several &&
+          Known->second.Statement != NoStatement &&
+          Known->second.Size == S.Size && Stored.Kind == ValueKind::Entry &&
+          Stored.A == Known->second.Cell)
+        Saves[I] = 1;
+    }
   if (!ModuleSlot.empty())
     for (uint32_t I = 0; I < Body->Statements.size(); ++I) {
       const Statement &S = Body->Statements[I];

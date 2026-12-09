@@ -711,6 +711,40 @@ TEST(FastDecompile, APltGotStubCallsTheNameOfItsSlot) {
   EXPECT_EQ(Out.find("sub_40"), std::string::npos) << Out;
 }
 
+// A register a function keeps for its caller is saved where a path first
+// needs it, and again on a path that leaves early, as GCC saves one on its
+// way to __stack_chk_fail: every store of it to the slot is a save, and
+// none of them is shown.
+TEST(FastDecompile, ARegisterSavedOnTwoPathsIsSavedNotStored) {
+  constexpr uint8_t Code[] = {
+      0x55,                            // 0x401000 f: push rbp
+      0x48, 0x89, 0xe5,                //   mov rbp, rsp
+      0x48, 0x83, 0xec, 0x10,          //   sub rsp, 16
+      0x48, 0x85, 0xff,                //   test rdi, rdi
+      0x74, 0x15,                      //   je 0x401022
+      0x48, 0x89, 0x5d, 0xf8,          //   mov [rbp-8], rbx
+      0x48, 0x89, 0xfb,                //   mov rbx, rdi
+      0xe8, 0x27, 0,    0,    0,       //   call g
+      0x48, 0x89, 0xd8,                //   mov rax, rbx
+      0x48, 0x8b, 0x5d, 0xf8,          //   mov rbx, [rbp-8]
+      0xc9,                            //   leave
+      0xc3,                            //   ret
+      0x48, 0x89, 0x5d, 0xf8,          // 0x401022: mov [rbp-8], rbx
+      0xff, 0x15, 0xd4, 0x1f, 0,    0, //   call [rip + 0x1fd4] (abort)
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    // to 0x401040
+      0xc3,                            // 0x401040 g: ret
+  };
+  const std::string Out = fasttest::decompile(
+      sysvCaller(Code, "abort"), {{0x401000, "f"}, {0x401040, "g"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("abort(); // does not return"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("= rbx;"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("local_"), std::string::npos) << Out;
+}
+
 // A function of the image names the words it reads above its home area,
 // each as wide as it reads it, and takes every register position before
 // them; its callers list them.

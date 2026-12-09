@@ -16576,7 +16576,10 @@ number read from memory the image never changes is written as the number,
 an infinity and C's NaN as `__builtin_inf` and `__builtin_nan`, and a whole
 number widened as the wider type's literal of it, as `1.0L`. A 32-bit
 function's save of a floating register of eight bytes is left out as any
-save is. A save stays where the slot's own address is a value, passed,
+save is, and so is each store of one slot where every store to it saves
+the incoming value of the same register at the same width, as GCC saves a
+register again on a path that leaves for `__stack_chk_fail`. A save stays
+where the slot's own address is a value, passed,
 returned, stored or the operand of an atomic operation, as the
 `lock add $0, (%rsp)` that orders memory reads and writes the word a push
 saved; a frame pointer and a variable index added to it point at no slot.
