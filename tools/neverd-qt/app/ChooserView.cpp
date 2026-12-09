@@ -4,6 +4,7 @@
 #include "../ResourceLimits.h"
 #include "AddressSpace.h"
 #include "AnalysisProgress.h"
+#include "BidiText.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -28,6 +29,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTextBrowser>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -63,6 +65,30 @@ bool codeFormat(ChooserModel::Format format) {
 bool numberFormat(ChooserModel::Format format) {
   return format == ChooserModel::Format::Hex ||
          format == ChooserModel::Format::Decimal;
+}
+
+/// Whether a column holds code's own text: names, addresses, numbers and the
+/// characters of strings. These read from left to right in every interface
+/// language, where the other columns hold words that follow the interface.
+bool leftToRightFormat(ChooserModel::Format format) {
+  switch (format) {
+  case ChooserModel::Format::Literal:
+  case ChooserModel::Format::Name:
+  case ChooserModel::Format::Address:
+  case ChooserModel::Format::SegmentAddress:
+  case ChooserModel::Format::SegmentOf:
+  case ChooserModel::Format::Hex:
+  case ChooserModel::Format::Decimal:
+    return true;
+  case ChooserModel::Format::Text:
+  case ChooserModel::Format::FlagRead:
+  case ChooserModel::Format::FlagWrite:
+  case ChooserModel::Format::FlagExecute:
+  case ChooserModel::Format::Direction:
+  case ChooserModel::Format::Letter:
+    return false;
+  }
+  return false;
 }
 
 QFont codeColumnFont() {
@@ -859,6 +885,30 @@ void ChooserModel::sort(int column, Qt::SortOrder order) {
   reload();
 }
 
+namespace {
+/// Paints the rows as every list of the workbench does, with the text of the
+/// code columns kept in its order in a right-to-left interface, where a name's
+/// leading dot would otherwise move to its end (".text" would read "text.").
+/// Only what is painted carries the mark for it: the model's text, which a
+/// copy and a filter read, stays as it is.
+class ChooserDelegate final : public QStyledItemDelegate {
+public:
+  ChooserDelegate(const ChooserModel &model, QObject *parent)
+      : QStyledItemDelegate(parent), model_(model) {}
+
+protected:
+  void initStyleOption(QStyleOptionViewItem *option,
+                       const QModelIndex &index) const override {
+    QStyledItemDelegate::initStyleOption(option, index);
+    if (leftToRightFormat(model_.column(index.column()).format))
+      option->text = leftToRight(option->text);
+  }
+
+private:
+  const ChooserModel &model_;
+};
+} // namespace
+
 //===----------------------------------------------------------------------===//
 // ChooserView
 //===----------------------------------------------------------------------===//
@@ -936,6 +986,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     });
   }
   table_->setModel(model_);
+  table_->setItemDelegate(new ChooserDelegate(*model_, table_));
   if (detailsButton_) {
     // Conditions… describes the chosen row: faint until one is chosen, and
     // again when new rows replace it (a reset chooses none and says nothing).

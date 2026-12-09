@@ -10,6 +10,8 @@
 
 #include "../Config.h"
 #include "ActionRegistry.h"
+#include "AddressSpace.h"
+#include "ChooserView.h"
 #include "DevicePixels.h"
 #include "DialogReturnKey.h"
 #include "Docking.h"
@@ -1722,6 +1724,87 @@ private slots:
              qPrintable(QStringLiteral("%1 clear columns between the chevron "
                                        "and the title")
                             .arg(clear)));
+  }
+
+  void namesInAListReadLeftToRightInARightToLeftInterface_data() {
+    QTest::addColumn<Qt::LayoutDirection>("direction");
+    QTest::newRow("left-to-right") << Qt::LeftToRight;
+    QTest::newRow("right-to-left") << Qt::RightToLeft;
+  }
+
+  void namesInAListReadLeftToRightInARightToLeftInterface() {
+    // Code reads from left to right in every interface language. A cell laid
+    // out from right to left moved the leading dot of a name to its end
+    // (".text" read "text."), so the names, which stand at the interface's
+    // start of their column as its words do, keep their order.
+    QFETCH(Qt::LayoutDirection, direction);
+    Theme::instance().setMode(Theme::Mode::Light);
+    Theme::instance().apply();
+    QGuiApplication::setLayoutDirection(direction);
+    const auto restore = qScopeGuard(
+        [] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    // The name of an import is its third column, which has no icon.
+    ChooserView list(session, space, ChooserKind::Imports);
+    constexpr int NameColumn = 2;
+    QCOMPARE(list.model().column(NameColumn).format,
+             ChooserModel::Format::Name);
+    // A short mark and then a tall stroke, so that the order shows in the
+    // first and last columns of ink whatever the font.
+    const QString name = QStringLiteral(".l");
+    list.model().setLocalRows({QJsonObject{{"name", name}}});
+    list.resize(560, 140);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    const QModelIndex cell = list.model().index(0, NameColumn);
+    const QRect rect = list.table()->visualRect(cell);
+    const QImage image = list.table()->viewport()->grab().toImage();
+    const qreal scale = image.devicePixelRatio();
+    const int left = qRound((rect.left() + 2) * scale);
+    const int right = qRound((rect.right() - 2) * scale);
+    const int top = qRound((rect.top() + 1) * scale);
+    const int bottom = qRound((rect.bottom() - 1) * scale);
+    const QColor ground = image.pixelColor(left, top);
+    // How many rows of a column carry anything but the cell's ground.
+    const auto extent = [&](int x) {
+      int first = -1, last = -1;
+      for (int y = top; y <= bottom; ++y)
+        if (!withinTolerance(image.pixelColor(x, y), ground, 24)) {
+          if (first < 0)
+            first = y;
+          last = y;
+        }
+      return first < 0 ? 0 : last - first + 1;
+    };
+    int first = -1, last = -1;
+    for (int x = left; x <= right; ++x)
+      if (extent(x) > 0) {
+        if (first < 0)
+          first = x;
+        last = x;
+      }
+    QVERIFY2(first >= 0, "no name drawn");
+    QVERIFY2(extent(first) * 2 < extent(last),
+             qPrintable(QStringLiteral("the name starts with a column %1 "
+                                       "rows high and ends with one %2")
+                            .arg(extent(first))
+                            .arg(extent(last))));
+    const bool mirrored = direction == Qt::RightToLeft;
+    const int before = first - left, after = right - last;
+    QVERIFY2(mirrored ? after < before : before < after,
+             qPrintable(QStringLiteral("%1 columns before the name, %2 after")
+                            .arg(before)
+                            .arg(after)));
+    // What the cell holds, and what a copy of its row says, are the name
+    // itself, with no mark for the direction in it.
+    QCOMPARE(cell.data().toString(), name);
+    list.table()->setCurrentIndex(cell);
+    list.table()->selectionModel()->select(
+        cell, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCOMPARE(
+        list.selectedText().section(QLatin1Char('\t'), NameColumn, NameColumn),
+        name);
   }
 
   void splitterHandlesKeepAHairlineInTheirRoom_data() {
