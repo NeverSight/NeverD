@@ -3546,7 +3546,7 @@ void FunctionPrinter::findProtector() {
           Omitted[Id] = 0;
 }
 
-void FunctionPrinter::findSaves() {
+void FunctionPrinter::findSaves(FunctionFlow &Fl) {
   const size_t Nodes = Values.size();
   Saves.assign(Body->Statements.size(), 0);
   // What something reads: a statement, a register a later block reads,
@@ -3564,6 +3564,18 @@ void FunctionPrinter::findSaves() {
     bool Several = false;
   };
   llvm::DenseMap<int64_t, SaveSlot> Slot;
+  // The stores of a register's value where a path from the start may have
+  // written the register, by statement, block, cell and slot: saves too
+  // where every such write puts back what a save kept, as code that
+  // restores registers before a join and saves them again on a way past it
+  // to a call that does not return.
+  struct Resave {
+    uint32_t Statement;
+    uint32_t Block;
+    uint32_t Cell;
+    int64_t Offset;
+  };
+  llvm::SmallVector<Resave, 8> Resaves;
   unsigned Widest = Registers.AddressBytes;
   // And the slots the module's address is stored in, as wide as the cell
   // the convention keeps it in: with a slot nothing reads, every such
@@ -3674,11 +3686,19 @@ void FunctionPrinter::findSaves() {
           ModuleSlot.try_emplace(Values.stackOffset(S.A), true);
           continue;
         }
+        const bool Again = Registers.KeepsPreservedRegisters && !Incoming &&
+                           Stored.Kind == ValueKind::Entry && Stored.B == Id &&
+                           S.Size == Registers.cellBytes(Stored.A) &&
+                           Stored.A != Registers.StackPointer &&
+                           Registers.CallPreserved[Stored.A];
+        if (Again)
+          Resaves.push_back({I, Id, Stored.A, Values.stackOffset(S.A)});
         const uint32_t Saved =
-            Incoming && Stored.Kind == ValueKind::Entry ? Stored.A : UINT32_MAX;
+            (Incoming || Again) && Stored.Kind == ValueKind::Entry ? Stored.A
+                                                                   : UINT32_MAX;
         const auto [Known, New] = Slot.try_emplace(
             Values.stackOffset(S.A),
-            SaveSlot{Incoming ? I : NoStatement, S.Size, Saved});
+            SaveSlot{Incoming || Again ? I : NoStatement, S.Size, Saved});
         if (!New) {
           SaveSlot &Save = Known->second;
           if (Saved != UINT32_MAX && Save.Statement != NoStatement &&
@@ -3689,7 +3709,7 @@ void FunctionPrinter::findSaves() {
         }
         Widest = std::max<unsigned>(Widest, S.Size);
         // The address is read as a slot; the value, when it is no save.
-        if (!Incoming)
+        if (!Incoming && !Again)
           Used[S.B] = 1;
         Follow(S.B);
         continue;
@@ -3704,49 +3724,249 @@ void FunctionPrinter::findSaves() {
         Follow(V);
       });
     }
-    for (const CellValue &Out : Body->outs(B))
-      if (Flow->liveOut(Id, Out.Cell))
-        Used[Out.V] |= 1;
   }
-  // A value is made after its operands: last made first, each one that is
-  // read passes that on to what it is computed from. A value nothing reads,
-  // such as the masked address a return goes to, reads nothing.
-  for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
-    if (!Used[V])
-      continue;
-    const ValueNode &N = Values.node(V);
-    switch (N.Kind) {
-    case ValueKind::Load:
-      Used[N.A] = 1;
-      break;
-    case ValueKind::Operation:
-      Used[N.A] = Used[N.B] = Used[N.C] = 1;
-      break;
-    case ValueKind::Piece:
-      Used[N.A] = Used[N.B] = 1;
-      break;
-    default:
-      break;
+  // What the statements read: each round below adds what the blocks leave
+  // live.
+  std::vector<uint8_t> ReadByStatements;
+  if (!Resaves.empty())
+    ReadByStatements = Used;
+  // A store in Resaves saves its register where every write of the
+  // register on a path from where the function starts to the store is a
+  // restore: a load of a slot that saves the register, or a write of what
+  // the block was given. By block and cell of Resaves, as a bit: written
+  // on some path by more than restores, where the block starts and ends.
+  llvm::SmallVector<uint32_t, 4> ResavedCells;
+  for (const Resave &R : Resaves)
+    if (!llvm::is_contained(ResavedCells, R.Cell) && ResavedCells.size() < 64)
+      ResavedCells.push_back(R.Cell);
+  std::vector<uint64_t> ChangedIn, ChangedOut;
+  const auto SavesCell = [&](int64_t Offset, uint32_t Cell) {
+    const auto Known = Slot.find(Offset);
+    return Known != Slot.end() && Known->second.Statement != NoStatement &&
+           Known->second.Cell == Cell &&
+           Known->second.Size == Registers.cellBytes(Cell);
+  };
+  llvm::SmallVector<uint32_t, 8> Accepted;
+  // The slots the accepted saves store to and the restores load: another
+  // round where one of them saves no register after all.
+  llvm::SmallVector<int64_t, 8> Relied;
+  // The slots that save a cell of Resaves, each a bit, and by block, those
+  // a store saves to and those every path to where it starts saved to: a
+  // load of a slot puts back what a save kept only where every path to it
+  // saved there first, as a slot of the caller's arguments holds what the
+  // caller put there.
+  llvm::SmallVector<int64_t, 8> SavedSlots;
+  std::vector<uint64_t> BlockSaves, SavedIn;
+  // And each store to one, by block, slot and memory order: a load of the
+  // slot under a later order of its block reads what the store put there.
+  struct SlotStore {
+    uint32_t Block;
+    uint32_t Slot;
+    uint32_t Order;
+  };
+  llvm::SmallVector<SlotStore, 16> SlotStores;
+  // Where calls are all that raise into a landing pad, the unwinder enters
+  // it with the frame of the call that threw: by pad, each call it covers,
+  // by block and memory order.
+  struct Thrower {
+    uint32_t Pad;
+    uint32_t Block;
+    uint32_t Order;
+  };
+  llvm::SmallVector<Thrower, 16> Throwers;
+  bool ThrowersKnown = false;
+  const auto KnowThrowers = [&] {
+    ThrowersKnown = true;
+    if (!Function->LandingFromCallsOnly || Function->LandingRanges.empty())
+      return;
+    struct Call {
+      va_t At;
+      uint32_t Block;
+      uint32_t Order;
+    };
+    llvm::SmallVector<Call, 32> Calls;
+    for (uint32_t Id : Graph->Order)
+      for (const Statement &S : Body->statements(Body->Blocks[Id]))
+        if (S.Kind == StatementKind::Call)
+          Calls.push_back({S.Address, Id, S.Order});
+    llvm::sort(Calls, [](const Call &L, const Call &R) { return L.At < R.At; });
+    for (uint32_t Id : Graph->Order) {
+      const Block &Pad = Graph->Blocks[Id];
+      if (!Pad.LandingPad || Pad.PredCount != 0)
+        continue;
+      const va_t At = Function->Instructions[Pad.First].Address;
+      for (const ExploredFunction::LandingRange &Range :
+           Function->LandingRanges)
+        if (Range.Pad == At)
+          for (auto It = llvm::lower_bound(
+                   Calls, Range.Begin,
+                   [](const Call &C, va_t A) { return C.At < A; });
+               It != Calls.end() && It->At < Range.End; ++It)
+            Throwers.push_back({Id, It->Block, It->Order});
     }
-  }
-  Used[NoValue] = 0;
+  };
+  const auto SaveSlots = [&] {
+    const size_t Blocks = Graph->Blocks.size();
+    SavedSlots.clear();
+    for (const auto &[Offset, Save] : Slot)
+      if (Save.Statement != NoStatement &&
+          llvm::is_contained(ResavedCells, Save.Cell))
+        SavedSlots.push_back(Offset);
+    llvm::sort(SavedSlots);
+    if (SavedSlots.size() > 64)
+      SavedSlots.resize(64);
+    BlockSaves.assign(Blocks, 0);
+    SlotStores.clear();
+    for (uint32_t Id : Graph->Order)
+      for (const Statement &S : Body->statements(Body->Blocks[Id]))
+        if (S.Kind == StatementKind::Store && S.Space == 0 &&
+            Values.isStack(S.A))
+          if (const auto At =
+                  llvm::lower_bound(SavedSlots, Values.stackOffset(S.A));
+              At != SavedSlots.end() && *At == Values.stackOffset(S.A)) {
+            const uint32_t K = static_cast<uint32_t>(At - SavedSlots.begin());
+            BlockSaves[Id] |= uint64_t(1) << K;
+            SlotStores.push_back({Id, K, S.Order});
+          }
+    if (!ThrowersKnown)
+      KnowThrowers();
+    // What a call saved to by the time it is made: what every path to its
+    // block saved to, and its block's stores before it.
+    const auto SavedAt = [&](const Thrower &Call) {
+      uint64_t Saved = SavedIn[Call.Block];
+      for (const SlotStore &Store : SlotStores)
+        if (Store.Block == Call.Block && Store.Order < Call.Order)
+          Saved |= uint64_t(1) << Store.Slot;
+      return Saved;
+    };
+    // On every path: from all saved but where the function starts, and
+    // where unwinding enters it what every call that raises into it saved
+    // to, if it is known which those are.
+    SavedIn.assign(Blocks, ~uint64_t(0));
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      for (uint32_t Id : Graph->Order) {
+        const llvm::ArrayRef<uint32_t> Preds = Graph->preds(Graph->Blocks[Id]);
+        uint64_t In = Id == Graph->Entry || Preds.empty() ? 0 : ~uint64_t(0);
+        for (uint32_t Pred : Preds)
+          In &= SavedIn[Pred] | BlockSaves[Pred];
+        if (Preds.empty() && Id != Graph->Entry &&
+            llvm::any_of(Throwers,
+                         [&](const Thrower &Call) { return Call.Pad == Id; })) {
+          In = ~uint64_t(0);
+          for (const Thrower &Call : Throwers)
+            if (Call.Pad == Id)
+              In &= SavedAt(Call);
+        }
+        if (In != SavedIn[Id]) {
+          SavedIn[Id] = In;
+          Changed = true;
+        }
+      }
+    }
+  };
+  const auto Restores = [&](uint32_t Id, const ValueNode &N, uint32_t Cell) {
+    if (N.Kind != ValueKind::Load || N.Aux != 0 || !Values.isStack(N.A) ||
+        !SavesCell(Values.stackOffset(N.A), Cell))
+      return false;
+    const auto At = llvm::lower_bound(SavedSlots, Values.stackOffset(N.A));
+    if (At == SavedSlots.end() || *At != Values.stackOffset(N.A))
+      return false;
+    const uint32_t K = static_cast<uint32_t>(At - SavedSlots.begin());
+    return ((SavedIn[Id] >> K) & 1) ||
+           llvm::any_of(SlotStores, [&](const SlotStore &Store) {
+             return Store.Block == Id && Store.Slot == K && Store.Order < N.B;
+           });
+  };
+  const auto AcceptResaves = [&] {
+    const size_t Blocks = Graph->Blocks.size();
+    // A cell no block puts back, by a load of a slot that saves it or with
+    // what the block was given, is written by more than restores wherever a
+    // path from the start writes it: none of its stores past a write saves
+    // it, and nothing need follow the paths to them.
+    uint64_t Restorable = 0;
+    for (uint32_t Id : Graph->Order)
+      for (const CellValue &Write : Body->outs(Body->Blocks[Id])) {
+        const auto Cell = llvm::find(ResavedCells, Write.Cell);
+        if (Cell == ResavedCells.end())
+          continue;
+        const ValueNode &N = Values.node(Write.V);
+        if ((N.Kind == ValueKind::Entry && N.A == Write.Cell && N.B == Id) ||
+            (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A) &&
+             SavesCell(Values.stackOffset(N.A), Write.Cell)))
+          Restorable |= uint64_t(1) << (Cell - ResavedCells.begin());
+      }
+    for (const Resave &R : Resaves) {
+      const auto Cell = llvm::find(ResavedCells, R.Cell);
+      if (Cell == ResavedCells.end() ||
+          !((Restorable >> (Cell - ResavedCells.begin())) & 1))
+        if (const auto Known = Slot.find(R.Offset); Known != Slot.end())
+          Known->second.Statement = NoStatement;
+    }
+    const bool Open = llvm::any_of(
+        Resaves, [&](const Resave &R) { return SavesCell(R.Offset, R.Cell); });
+    for (bool Rejected = Open; Rejected;) {
+      SaveSlots();
+      ChangedIn.assign(Blocks, 0);
+      ChangedOut.assign(Blocks, 0);
+      for (bool Changed = true; Changed;) {
+        Changed = false;
+        for (uint32_t Id : Graph->Order) {
+          uint64_t In = 0;
+          for (uint32_t Pred : Graph->preds(Graph->Blocks[Id]))
+            In |= ChangedOut[Pred];
+          uint64_t Out = In;
+          for (const CellValue &Write : Body->outs(Body->Blocks[Id])) {
+            const auto Cell = llvm::find(ResavedCells, Write.Cell);
+            if (Cell == ResavedCells.end())
+              continue;
+            const uint64_t Bit = uint64_t(1) << (Cell - ResavedCells.begin());
+            const ValueNode &N = Values.node(Write.V);
+            if (N.Kind == ValueKind::Entry && N.A == Write.Cell && N.B == Id)
+              continue;
+            if (Restores(Id, N, Write.Cell))
+              Out &= ~Bit;
+            else
+              Out |= Bit;
+          }
+          if (In != ChangedIn[Id] || Out != ChangedOut[Id]) {
+            ChangedIn[Id] = In;
+            ChangedOut[Id] = Out;
+            Changed = true;
+          }
+        }
+      }
+      Rejected = false;
+      for (const Resave &R : Resaves) {
+        if (!SavesCell(R.Offset, R.Cell))
+          continue;
+        const auto Cell = llvm::find(ResavedCells, R.Cell);
+        if (Cell == ResavedCells.end() ||
+            ((ChangedIn[R.Block] >> (Cell - ResavedCells.begin())) & 1)) {
+          Slot.find(R.Offset)->second.Statement = NoStatement;
+          Rejected = true;
+        }
+      }
+    }
+    Accepted.clear();
+    Relied.clear();
+    for (const Resave &R : Resaves)
+      if (SavesCell(R.Offset, R.Cell))
+        Accepted.push_back(R.Statement);
+      else
+        Used[Body->Statements[R.Statement].B] = 1;
+    for (const auto &[Offset, Save] : Slot)
+      if (Save.Statement != NoStatement &&
+          llvm::is_contained(ResavedCells, Save.Cell))
+        Relied.push_back(Offset);
+  };
   // An intrinsic that only gives a value says nothing where nothing reads
   // a result of it.
-  if (Registers.OnlyGivesValue) {
-    const auto GivesOnlyValue = [&](uint32_t I) {
-      const Statement &S = Body->Statements[I];
-      return S.Kind == StatementKind::Intrinsic &&
-             Registers.OnlyGivesValue(S.Target);
-    };
-    for (uint32_t I = 0; I < Body->Statements.size(); ++I)
-      if (GivesOnlyValue(I))
-        Saves[I] = 1;
-    for (Value V = 1; V < Nodes; ++V)
-      if (const ValueNode &N = Values.node(V);
-          Used[V] && N.Kind == ValueKind::Result &&
-          N.A < Body->Statements.size() && GivesOnlyValue(N.A))
-        Saves[N.A] = 0;
-  }
+  const auto GivesOnlyValue = [&](uint32_t I) {
+    const Statement &S = Body->Statements[I];
+    return S.Kind == StatementKind::Intrinsic &&
+           Registers.OnlyGivesValue(S.Target);
+  };
   // A slot that is read for anything, or overlaps another slot written or
   // read, holds more than a saved register. Exact names an access of the
   // slot's own bytes, all of them, that is no such use: the save itself, or
@@ -3769,27 +3989,80 @@ void FunctionPrinter::findSaves() {
       if (const auto Known = ModuleSlot.find(At); Known != ModuleSlot.end())
         Known->second = false;
   };
-  for (Value V = 1; V < Nodes; ++V) {
-    const ValueNode &N = Values.node(V);
-    if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A)) {
-      const int64_t Offset = Values.stackOffset(N.A);
-      Spoil(Offset, N.Size, !(Used[V] & 1));
-      if (!ModuleSlot.empty() && (Used[V] & 1))
-        Shows(Offset, N.Size);
+  bool Revised = false;
+  for (;;) {
+    if (!Resaves.empty()) {
+      Used = ReadByStatements;
+      AcceptResaves();
+      // A register a save reads is live only where something else reads it.
+      if (Revised || !Accepted.empty()) {
+        Fl.reviseLiveness(*Graph, *Body, Accepted);
+        Revised = !Accepted.empty();
+      }
     }
+    for (uint32_t Id : Graph->Order)
+      for (const CellValue &Out : Body->outs(Body->Blocks[Id]))
+        if (Flow->liveOut(Id, Out.Cell))
+          Used[Out.V] |= 1;
+    // A value is made after its operands: last made first, each one that is
+    // read passes that on to what it is computed from. A value nothing
+    // reads, such as the masked address a return goes to, reads nothing.
+    for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
+      if (!Used[V])
+        continue;
+      const ValueNode &N = Values.node(V);
+      switch (N.Kind) {
+      case ValueKind::Load:
+        Used[N.A] = 1;
+        break;
+      case ValueKind::Operation:
+        Used[N.A] = Used[N.B] = Used[N.C] = 1;
+        break;
+      case ValueKind::Piece:
+        Used[N.A] = Used[N.B] = 1;
+        break;
+      default:
+        break;
+      }
+    }
+    Used[NoValue] = 0;
+    if (Registers.OnlyGivesValue) {
+      for (uint32_t I = 0; I < Body->Statements.size(); ++I)
+        if (GivesOnlyValue(I))
+          Saves[I] = 1;
+      for (Value V = 1; V < Nodes; ++V)
+        if (const ValueNode &N = Values.node(V);
+            Used[V] && N.Kind == ValueKind::Result &&
+            N.A < Body->Statements.size() && GivesOnlyValue(N.A))
+          Saves[N.A] = 0;
+    }
+    for (Value V = 1; V < Nodes; ++V) {
+      const ValueNode &N = Values.node(V);
+      if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A)) {
+        const int64_t Offset = Values.stackOffset(N.A);
+        Spoil(Offset, N.Size, !(Used[V] & 1));
+        if (!ModuleSlot.empty() && (Used[V] & 1))
+          Shows(Offset, N.Size);
+      }
+    }
+    for (const Statement &S : Body->Statements)
+      if (S.Kind == StatementKind::Store && S.Space == 0 &&
+          Values.isStack(S.A)) {
+        const int64_t Offset = Values.stackOffset(S.A);
+        Spoil(Offset, S.Size, true);
+        if (!ModuleSlot.empty() && !KeepsModule(S))
+          Shows(Offset, S.Size);
+      }
+    // A slot whose own address is a value saves no register.
+    for (auto &[Offset, Save] : Slot)
+      for (const int64_t At : Escaping)
+        if (At >= Offset && At < Offset + int64_t(Save.Size))
+          Save.Statement = NoStatement;
+    if (Resaves.empty() || llvm::all_of(Relied, [&](int64_t Offset) {
+          return Slot.find(Offset)->second.Statement != NoStatement;
+        }))
+      break;
   }
-  for (const Statement &S : Body->Statements)
-    if (S.Kind == StatementKind::Store && S.Space == 0 && Values.isStack(S.A)) {
-      const int64_t Offset = Values.stackOffset(S.A);
-      Spoil(Offset, S.Size, true);
-      if (!ModuleSlot.empty() && !KeepsModule(S))
-        Shows(Offset, S.Size);
-    }
-  // A slot whose own address is a value saves no register.
-  for (auto &[Offset, Save] : Slot)
-    for (const int64_t At : Escaping)
-      if (At >= Offset && At < Offset + int64_t(Save.Size))
-        Save.Statement = NoStatement;
   bool SavedMoreThanOnce = false;
   for (const auto &[Offset, Save] : Slot)
     if (Save.Statement != NoStatement) {
@@ -3822,7 +4095,7 @@ void FunctionPrinter::findSaves() {
 }
 
 void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
-                            const FunctionBody &B, const FunctionFlow &Fl,
+                            const FunctionBody &B, FunctionFlow &Fl,
                             const FunctionStructure &St, llvm::StringRef Name,
                             std::string &Text) {
   Function = &F;
@@ -3922,7 +4195,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Close(Offsets.size());
   }
 
-  findSaves();
+  findSaves(Fl);
   findProtector();
   floatTypes();
   // The blocks that write nothing and go on to one block: no statement of

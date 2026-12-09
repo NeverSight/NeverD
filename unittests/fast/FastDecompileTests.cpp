@@ -1235,6 +1235,170 @@ TEST(FastDecompile, ARegisterSavedOnTwoPathsIsSavedNotStored) {
   EXPECT_EQ(F.find("local_"), std::string::npos) << Out;
 }
 
+// GCC restores a register before a join and saves it again on a way past
+// the join to a call that does not return. The register holds what the
+// function was passed wherever it is saved, so every store is a save and
+// the restore no assignment the text shows. Where the way to the join wrote
+// another value to the register, the store keeps that value and is shown.
+TEST(FastDecompile, ARegisterSavedAgainPastItsRestoreIsSavedNotStored) {
+  constexpr uint8_t Code[] = {
+      0x55,                            // 0x401000 f: push rbp
+      0x48, 0x89, 0xe5,                //   mov rbp, rsp
+      0x48, 0x83, 0xec, 0x10,          //   sub rsp, 16
+      0x48, 0x85, 0xff,                //   test rdi, rdi
+      0x74, 0x18,                      //   je 0x401025
+      0x48, 0x89, 0x5d, 0xf8,          //   mov [rbp-8], rbx
+      0x48, 0x89, 0xfb,                //   mov rbx, rdi
+      0xe8, 0x27, 0,    0,    0,       //   call g
+      0x48, 0x89, 0xdf,                //   mov rdi, rbx
+      0xe8, 0x1f, 0,    0,    0,       //   call g
+      0x48, 0x8b, 0x5d, 0xf8,          //   mov rbx, [rbp-8]
+      0x48, 0x85, 0xf6,                // 0x401025: test rsi, rsi
+      0x75, 0x02,                      //   jne 0x40102c
+      0xc9,                            //   leave
+      0xc3,                            //   ret
+      0x48, 0x89, 0x5d, 0xf8,          // 0x40102c: mov [rbp-8], rbx
+      0xff, 0x15, 0xca, 0x1f, 0,    0, //   call [rip + 0x1fca] (abort)
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    // to 0x401040
+      0xc3,                            // 0x401040 g: ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    // to 0x401050
+      0x55,                            // 0x401050 f2: push rbp
+      0x48, 0x89, 0xe5,                //   mov rbp, rsp
+      0x48, 0x83, 0xec, 0x10,          //   sub rsp, 16
+      0x48, 0x85, 0xff,                //   test rdi, rdi
+      0x74, 0x18,                      //   je 0x401075
+      0x48, 0x89, 0x5d, 0xf8,          //   mov [rbp-8], rbx
+      0x48, 0x89, 0xfb,                //   mov rbx, rdi
+      0xe8, 0xd7, 0xff, 0xff, 0xff,    //   call g
+      0x48, 0x89, 0xdf,                //   mov rdi, rbx
+      0xe8, 0xcf, 0xff, 0xff, 0xff,    //   call g
+      0x48, 0x89, 0xf3,                //   mov rbx, rsi
+      0x90,                            //   nop
+      0x48, 0x85, 0xf6,                // 0x401075: test rsi, rsi
+      0x75, 0x02,                      //   jne 0x40107c
+      0xc9,                            //   leave
+      0xc3,                            //   ret
+      0x48, 0x89, 0x5d, 0xf8,          // 0x40107c: mov [rbp-8], rbx
+      0xff, 0x15, 0x7a, 0x1f, 0,    0, //   call [rip + 0x1f7a] (abort)
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    // to 0x401090
+      0x48, 0x89, 0xf8,                // 0x401090 h: mov rax, rdi
+      0xc3,                            //   ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc,                      // to 0x4010a0
+      0x55,                            // 0x4010a0 f3: push rbp
+      0x48, 0x89, 0xe5,                //   mov rbp, rsp
+      0x48, 0x83, 0xec, 0x10,          //   sub rsp, 16
+      0x48, 0x85, 0xff,                //   test rdi, rdi
+      0x74, 0x18,                      //   je 0x4010c5
+      0x48, 0x89, 0x5d, 0xf8,          //   mov [rbp-8], rbx
+      0x48, 0x89, 0xfb,                //   mov rbx, rdi
+      0xe8, 0x87, 0xff, 0xff, 0xff,    //   call g
+      0x48, 0x8b, 0x5d, 0xf8,          //   mov rbx, [rbp-8]
+      0x48, 0x89, 0xdf,                //   mov rdi, rbx
+      0xe8, 0xcb, 0xff, 0xff, 0xff,    //   call h
+      0x48, 0x85, 0xf6,                // 0x4010c5: test rsi, rsi
+      0x75, 0x02,                      //   jne 0x4010cc
+      0xc9,                            //   leave
+      0xc3,                            //   ret
+      0x48, 0x89, 0x5d, 0xf8,          // 0x4010cc: mov [rbp-8], rbx
+      0xff, 0x15, 0x2a, 0x1f, 0,    0, //   call [rip + 0x1f2a] (abort)
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    // to 0x4010e0
+      0x48, 0x83, 0xec, 0x18,          // 0x4010e0 f4: sub rsp, 24
+      0x48, 0x85, 0xff,                //   test rdi, rdi
+      0x74, 0x02,                      //   je 0x4010eb
+      0x53,                            //   push rbx
+      0x5b,                            //   pop rbx
+      0x48, 0x85, 0xf6,                // 0x4010eb: test rsi, rsi
+      0x75, 0x05,                      //   jne 0x4010f5
+      0x48, 0x83, 0xc4, 0x18,          //   add rsp, 24
+      0xc3,                            //   ret
+      0x48, 0x89, 0x5c, 0x24, 0x08,    // 0x4010f5: mov [rsp+8], rbx
+      0xff, 0x15, 0x00, 0x1f, 0,    0, //   call [rip + 0x1f00] (abort)
+      0x53,                            // 0x401100 f5: push rbx
+      0x48, 0x8b, 0x5c, 0x24, 0x10,    //   mov rbx, [rsp+16]
+      0x48, 0x85, 0xff,                //   test rdi, rdi
+      0x74, 0x0b,                      //   je 0x401116
+      0x48, 0x89, 0x5c, 0x24, 0x10,    //   mov [rsp+16], rbx
+      0xff, 0x15, 0xea, 0x1e, 0,    0, //   call [rip + 0x1eea] (abort)
+      0x5b,                            // 0x401116: pop rbx
+      0xc3,                            //   ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc,    //
+      0xcc, 0xcc, 0xcc,                // to 0x401120
+      0x48, 0x83, 0xec, 0x18,          // 0x401120 f6: sub rsp, 24
+      0x48, 0x85, 0xff,                //   test rdi, rdi
+      0x74, 0x12,                      //   je 0x40113b
+      0x4c, 0x89, 0x6c, 0x24, 0x08,    //   mov [rsp+8], r13
+      0x49, 0x89, 0xfd,                //   mov r13, rdi
+      0xe8, 0x0a, 0xff, 0xff, 0xff,    //   call g
+      0x4c, 0x8b, 0x6c, 0x24, 0x08,    //   mov r13, [rsp+8]
+      0x48, 0x85, 0xf6,                // 0x40113b: test rsi, rsi
+      0x75, 0x05,                      //   jne 0x401145
+      0x48, 0x83, 0xc4, 0x18,          //   add rsp, 24
+      0xc3,                            //   ret
+      0x4c, 0x89, 0x6c, 0x24, 0x08,    // 0x401145: mov [rsp+8], r13
+      0xff, 0x15, 0xb0, 0x1e, 0,    0, //   call [rip + 0x1eb0] (abort)
+      0x4c, 0x8b, 0x6c, 0x24, 0x08,    // 0x401150 pad: mov r13, [rsp+8]
+      0xeb, 0xee,                      //   jmp 0x401145
+  };
+  BinaryImage Image = sysvCaller(Code, "abort");
+  landsAt(Image, {0x401120, 0x401157, {{0x401131, 0x401136}}, 0x401150});
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "f"},
+                                                      {0x401040, "g"},
+                                                      {0x401050, "f2"},
+                                                      {0x401090, "h"},
+                                                      {0x4010a0, "f3"},
+                                                      {0x4010e0, "f4"},
+                                                      {0x401100, "f5"},
+                                                      {0x401120, "f6"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("abort(); // does not return"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("rbx"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("local_"), std::string::npos) << Out;
+  const std::string F2 = fasttest::functionText(Out, "f2");
+  EXPECT_NE(F2.find("= rbx;"), std::string::npos) << Out;
+  // Where something the text shows reads what a restore loaded, the slot
+  // holds more than a saved register: its stores are shown, and so is the
+  // restore the store past the join reads.
+  const std::string F3 = fasttest::functionText(Out, "f3");
+  EXPECT_NE(F3.find("= rbx;"), std::string::npos) << Out;
+  EXPECT_NE(F3.find("rbx = "), std::string::npos) << Out;
+  // A block that puts back what it was given in the register, as a push
+  // and a pop of it, writes nothing a save past the join needs shown.
+  const std::string F4 = fasttest::functionText(Out, "f4");
+  EXPECT_NE(F4.find("abort(); // does not return"), std::string::npos) << Out;
+  EXPECT_EQ(F4.find("= rbx;"), std::string::npos) << Out;
+  // A load of a slot no path saved to first, as one of the caller's
+  // arguments, puts back no saved register: what is stored there again is
+  // the argument.
+  const std::string F5 = fasttest::functionText(Out, "f5");
+  EXPECT_NE(F5.find("= rbx;"), std::string::npos) << Out;
+  // The unwinder enters a landing pad with the frame of the call that threw:
+  // a slot saved to before every call the pad covers holds the register,
+  // and the pad's load of it puts it back.
+  const std::string F6 = fasttest::functionText(Out, "f6");
+  EXPECT_NE(F6.find("abort(); // does not return"), std::string::npos) << Out;
+  EXPECT_EQ(F6.find("r13"), std::string::npos) << Out;
+  // Go's code keeps no register across a call and passes arguments in RBX:
+  // what it loads back into one before storing it again is its own value.
+  BinaryImage Go = sysvCaller(Code, "abort");
+  Go.ExceptionMetadata.GoModule.emplace();
+  const std::string GoOut = fasttest::decompile(Go, {{0x401000, "f"},
+                                                     {0x401040, "g"},
+                                                     {0x401050, "f2"},
+                                                     {0x401090, "h"},
+                                                     {0x4010a0, "f3"},
+                                                     {0x4010e0, "f4"}});
+  EXPECT_NE(fasttest::functionText(GoOut, "f").find("= rbx;"),
+            std::string::npos)
+      << GoOut;
+}
+
 // A function of the image names the words it reads above its home area,
 // each as wide as it reads it, and takes every register position before
 // them; its callers list them.

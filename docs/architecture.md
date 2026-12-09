@@ -16634,7 +16634,21 @@ number widened as the wider type's literal of it, as `1.0L`. A 32-bit
 function's save of a floating register of eight bytes is left out as any
 save is, and so is each store of one slot where every store to it saves
 the incoming value of the same register at the same width, as GCC saves a
-register again on a path that leaves for `__stack_chk_fail`. A save stays
+register again on a path that leaves for `__stack_chk_fail`. A store of a
+register's value is such a save also where a path from the start wrote the
+register, as long as every such write puts back what a save of it kept, a
+load of a slot that saves it: GCC restores registers before the ways meet
+and saves them again on the way past to `__stack_chk_fail`. A load puts
+back what a save kept only where every path to it saved to the slot first,
+a landing pad counting what each call it covers had saved, as a slot of the
+caller's arguments holds what the caller put there. The liveness is then
+taken again as if those saves read nothing (`FunctionFlow::reviseLiveness`),
+so the restore before them is no assignment the text shows; where something
+the text shows reads what a restore loaded, the slot holds more than a
+saved register, and its stores and the restore are shown. Go's code keeps
+no register across a call and passes arguments in some of those the
+convention keeps, so none of its stores past a write is such a save
+(`RegisterModel::KeepsPreservedRegisters`). A save stays
 where the slot's own address is a value, passed,
 returned, stored or the operand of an atomic operation, as the
 `lock add $0, (%rsp)` that orders memory reads and writes the word a push

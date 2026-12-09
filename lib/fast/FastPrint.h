@@ -48,9 +48,11 @@ public:
   FunctionPrinter(const BinaryImage &Image, const RegisterModel &Registers,
                   const ValueGraph &Values, const ImageNames &Names);
 
-  /// Appends the text of the function to \p Out.
+  /// Appends the text of the function to \p Out. Where the function saves
+  /// a register again on a way a restore of it leads to, the liveness of
+  /// \p Flow is revised as the saves the text leaves out read nothing.
   void print(const ExploredFunction &Function, const FunctionGraph &Graph,
-             const FunctionBody &Body, const FunctionFlow &Flow,
+             const FunctionBody &Body, FunctionFlow &Flow,
              const FunctionStructure &Structure, llvm::StringRef Name,
              std::string &Out);
 
@@ -295,8 +297,10 @@ private:
   void copy(uint32_t Block);
   /// Finds the stores that only save a register the convention preserves:
   /// the incoming value of such a register put in a frame slot that nothing
-  /// else writes and that is read only to put the value back.
-  void findSaves();
+  /// else writes and that is read only to put the value back. Where a path
+  /// from a restore saves the register again, revises the liveness of \p Fl
+  /// so those saves read nothing.
+  void findSaves(FunctionFlow &Fl);
   /// A read or write of memory at \p Address, of \p Size bytes, as an
   /// integer, or as the floating format of \p Float bytes where that is
   /// not zero.

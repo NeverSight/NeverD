@@ -162,5 +162,6 @@ RegisterModel machineModel(const BinaryImage &Image) {
 RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
   RegisterModel Model = machineModel(Image);
   Model.LittleEndian = archLittleEndian(Image.Arch);
+  Model.KeepsPreservedRegisters = !goRuntimeImage(Image);
   return Model;
 }

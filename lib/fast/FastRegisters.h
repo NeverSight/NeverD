@@ -242,6 +242,12 @@ struct RegisterModel {
   /// object and its selector in (landingPadRegisters), or UINT32_MAX.
   uint32_t ExceptionObject = UINT32_MAX;
   uint32_t ExceptionSelector = UINT32_MAX;
+  /// Whether the code keeps the registers CallPreserved names as its
+  /// convention does, so that a store of one into a slot read only to put
+  /// it back saves it even past a restore of it: not Go's code, whose
+  /// convention passes arguments in some of them and keeps none across a
+  /// call.
+  bool KeepsPreservedRegisters = true;
   /// Whether every landing pad of a function starts with one value of
   /// \p Cell, the same in each: the exception object and its selector, and
   /// a register a call keeps, as wide as an address, other than the stack

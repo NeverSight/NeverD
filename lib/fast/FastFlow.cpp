@@ -1155,10 +1155,119 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
   UnreadStore.assign(Body.Statements.size(), 0);
   bool Changes = false;
   for (const Candidate &C : Candidates) {
-    UnreadStore[C.Statement] = 1;
+    UnreadStore[C.Statement] = StoreUnread;
     Changes |= C.Argument;
   }
   return Changes;
+}
+
+void FunctionFlow::blockReads(const FunctionBody &Body, uint32_t Id) {
+  const bool Later = Facts && Facts->Later;
+  uint64_t Mask = 0, Now = 0;
+  for (const Statement &S : Body.statements(Body.Blocks[Id])) {
+    // Everything but what a transfer to a later function passes in the
+    // registers it set, which only the liveness counts.
+    const bool Deferring = Later && later(S);
+    forEachUse(
+        Body, S,
+        [&](Value V) {
+          Mask |= Leaves[V];
+          Now |= Leaves[V];
+        },
+        /*Written=*/false, Deferring);
+    if (Deferring) {
+      const llvm::ArrayRef<Value> Operands = Body.operands(S);
+      for (uint16_t Set = passed(S); Set; Set &= Set - 1)
+        Mask |= Leaves[Operands[llvm::countr_zero(Set)]];
+    }
+  }
+  Reads[Id] = Mask;
+  if (Later)
+    ReadsNow[Id] = Now;
+}
+
+void FunctionFlow::computeLiveness(const FunctionGraph &Graph,
+                                   const FunctionBody &Body) {
+  const size_t Blocks = Graph.Blocks.size();
+  const bool Later = Facts && Facts->Later;
+  // What each block's statements read, whatever is live after it; and
+  // while the facts of later functions are to come, what they read but
+  // in what a transfer passes one of those.
+  Reads.assign(Blocks, 0);
+  ReadsNow.assign(Later ? Blocks : 0, 0);
+  for (uint32_t Id : Graph.Order)
+    blockReads(Body, Id);
+  solveLiveness(Graph, Body);
+}
+
+void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
+                                 const FunctionBody &Body) {
+  const size_t Blocks = Graph.Blocks.size();
+  LiveOut.assign(Blocks, 0);
+  LiveIn.assign(Blocks, 0);
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (uint32_t Id : llvm::reverse(Graph.Order)) {
+      const Block &G = Graph.Blocks[Id];
+      const BlockBody &B = Body.Blocks[Id];
+      uint64_t Out = 0;
+      Graph.forEachSuccessor(G, [&](uint32_t S) { Out |= LiveIn[S]; });
+      // A computed jump whose destinations are unknown may go to code
+      // that reads anything.
+      const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+      if (!Statements.empty() &&
+          Statements.back().Kind == StatementKind::ComputedJump &&
+          Statements.back().Jump == JumpKind::Unresolved)
+        Out = ~uint64_t(0);
+      uint64_t In = Reads[Id];
+      uint64_t Defined = Writes[Id];
+      for (const CellValue &Value : Body.outs(B))
+        if (const unsigned Index = CellIndex[Value.Cell];
+            Index < 64 && ((Out >> Index) & 1))
+          In |= Leaves[Value.V];
+      Defined |= CallWrites[Id];
+      In |= Out & ~Defined;
+      if (Out != LiveOut[Id] || In != LiveIn[Id]) {
+        LiveOut[Id] = Out;
+        LiveIn[Id] = In;
+        Changed = true;
+      }
+    }
+  }
+}
+
+void FunctionFlow::reviseLiveness(const FunctionGraph &Graph,
+                                  const FunctionBody &Body,
+                                  llvm::ArrayRef<uint32_t> Saves) {
+  // The statements whose marks change: the saves given before and now.
+  Remarked.clear();
+  if (Revised)
+    for (uint32_t I = 0; I < UnreadStore.size(); ++I)
+      if (UnreadStore[I] & StoreSave) {
+        UnreadStore[I] &= ~StoreSave;
+        Remarked.push_back(I);
+      }
+  Revised = !Saves.empty();
+  if (Revised) {
+    UnreadStore.resize(Body.Statements.size(), 0);
+    for (const uint32_t I : Saves) {
+      UnreadStore[I] |= StoreSave;
+      Remarked.push_back(I);
+    }
+  }
+  llvm::sort(Remarked);
+  // What the blocks of those statements read, again; the others read as
+  // they did.
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    const auto First = llvm::lower_bound(Remarked, B.FirstStatement);
+    if (First != Remarked.end() && *First < B.FirstStatement + B.StatementCount)
+      blockReads(Body, Id);
+  }
+  solveLiveness(Graph, Body);
+  Deferred = false;
+  if (Facts && Facts->Later)
+    deferLaterReads(Graph, Body);
 }
 
 void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
@@ -1373,6 +1482,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   }
 
   UnreadStore.clear();
+  Revised = false;
   Last.assign(Blocks, 0);
   for (uint32_t Id : Graph.Order) {
     bool Followed = false;
@@ -1389,66 +1499,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // more where that shows a store of an argument as the function was
   // passed it to be one nothing reads.
   for (bool Again = true; Again;) {
-    // What each block's statements read, whatever is live after it; and
-    // while the facts of later functions are to come, what they read but
-    // in what a transfer passes one of those.
-    Reads.assign(Blocks, 0);
-    ReadsNow.assign(Later ? Blocks : 0, 0);
-    for (uint32_t Id : Graph.Order) {
-      uint64_t Mask = 0, Now = 0;
-      for (const Statement &S : Body.statements(Body.Blocks[Id])) {
-        // Everything but what a transfer to a later function passes in
-        // the registers it set, which only the liveness counts.
-        const bool Deferring = Later && later(S);
-        forEachUse(
-            Body, S,
-            [&](Value V) {
-              Mask |= Leaves[V];
-              Now |= Leaves[V];
-            },
-            /*Written=*/false, Deferring);
-        if (Deferring) {
-          const llvm::ArrayRef<Value> Operands = Body.operands(S);
-          for (uint16_t Set = passed(S); Set; Set &= Set - 1)
-            Mask |= Leaves[Operands[llvm::countr_zero(Set)]];
-        }
-      }
-      Reads[Id] = Mask;
-      if (Later)
-        ReadsNow[Id] = Now;
-    }
-
-    LiveOut.assign(Blocks, 0);
-    LiveIn.assign(Blocks, 0);
-    for (bool Changed = true; Changed;) {
-      Changed = false;
-      for (uint32_t Id : llvm::reverse(Graph.Order)) {
-        const Block &G = Graph.Blocks[Id];
-        const BlockBody &B = Body.Blocks[Id];
-        uint64_t Out = 0;
-        Graph.forEachSuccessor(G, [&](uint32_t S) { Out |= LiveIn[S]; });
-        // A computed jump whose destinations are unknown may go to code
-        // that reads anything.
-        const llvm::ArrayRef<Statement> Statements = Body.statements(B);
-        if (!Statements.empty() &&
-            Statements.back().Kind == StatementKind::ComputedJump &&
-            Statements.back().Jump == JumpKind::Unresolved)
-          Out = ~uint64_t(0);
-        uint64_t In = Reads[Id];
-        uint64_t Defined = Writes[Id];
-        for (const CellValue &Value : Body.outs(B))
-          if (const unsigned Index = CellIndex[Value.Cell];
-              Index < 64 && ((Out >> Index) & 1))
-            In |= Leaves[Value.V];
-        Defined |= CallWrites[Id];
-        In |= Out & ~Defined;
-        if (Out != LiveOut[Id] || In != LiveIn[Id]) {
-          LiveOut[Id] = Out;
-          LiveIn[Id] = In;
-          Changed = true;
-        }
-      }
-    }
+    computeLiveness(Graph, Body);
     Again =
         (Registers.PushesUnreadArguments || Registers.ListsStackArguments) &&
         UnreadStore.empty() && findUnreadStores(Graph, Body);

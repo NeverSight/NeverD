@@ -132,8 +132,21 @@ public:
   /// called is known to take the word, and none at all where the call
   /// only shows it.
   bool storesUnread(size_t Index) const {
+    return Index < UnreadStore.size() && (UnreadStore[Index] & StoreUnread);
+  }
+  /// Whether nothing the text shows reads what statement \p Index stores:
+  /// a store storesUnread() answers for, or a save of a register
+  /// reviseLiveness() was given.
+  bool storesForNothing(size_t Index) const {
     return Index < UnreadStore.size() && UnreadStore[Index];
   }
+  /// The liveness again, as if the stores \p Saves names read nothing: the
+  /// saves of registers the text leaves out where a path from a restore of
+  /// the register reaches. A register is then live only where something
+  /// the text shows reads it. Each call starts again from what analyze()
+  /// found.
+  void reviseLiveness(const FunctionGraph &Graph, const FunctionBody &Body,
+                      llvm::ArrayRef<uint32_t> Saves);
 
   const CallFacts *facts() const { return Facts; }
   /// The arguments statement \p S passes. Where the convention pads before
@@ -192,7 +205,7 @@ public:
     switch (S.Kind) {
     case StatementKind::Store:
       Visit(S.A);
-      if (!storesUnread(static_cast<size_t>(&S - Body.Statements.data())))
+      if (!storesForNothing(static_cast<size_t>(&S - Body.Statements.data())))
         Visit(S.B);
       break;
     case StatementKind::Intrinsic:
@@ -287,8 +300,19 @@ public:
 private:
   static constexpr uint8_t Unread = 0xFF;
   static constexpr uint8_t Untracked = 0xFE;
+  /// What UnreadStore holds of a statement: a store findUnreadStores()
+  /// found nothing reads, and a save reviseLiveness() was given.
+  static constexpr uint8_t StoreUnread = 1;
+  static constexpr uint8_t StoreSave = 2;
 
   unsigned track(uint32_t Cell);
+  /// Reads, LiveIn and LiveOut, from what the statements read: what a store
+  /// UnreadStore names stores is read by nothing.
+  void computeLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Reads, and ReadsNow where it is kept, of block \p Id.
+  void blockReads(const FunctionBody &Body, uint32_t Id);
+  /// LiveIn and LiveOut from Reads.
+  void solveLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
   /// Finds the stores storesUnread() answers for, from the reads counted
   /// with every store taken to read what it stores. True where that
   /// changes what a block reads: where one stores an argument as the
@@ -364,9 +388,13 @@ private:
   std::vector<uint64_t> Reads;
   std::vector<uint64_t> Writes;
   std::vector<uint64_t> CallWrites;
-  /// By statement: what storesUnread() answers; and, by value, how
-  /// findUnreadStores() found it read.
+  /// By statement: what storesUnread() and storesForNothing() answer; and,
+  /// by value, how findUnreadStores() found it read.
   std::vector<uint8_t> UnreadStore;
+  /// Whether reviseLiveness() added saves to UnreadStore since analyze(),
+  /// and the statements whose marks it changes.
+  bool Revised = false;
+  std::vector<uint32_t> Remarked;
   std::vector<uint8_t> Used;
 };
 
