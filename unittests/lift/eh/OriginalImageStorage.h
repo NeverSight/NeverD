@@ -19,6 +19,7 @@
 #ifndef NEVERD_UNITTESTS_LIFT_EH_ORIGINALIMAGESTORAGE_H
 #define NEVERD_UNITTESTS_LIFT_EH_ORIGINALIMAGESTORAGE_H
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -28,6 +29,7 @@
 #include "llvm/Object/ObjectFile.h"
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -209,24 +211,61 @@ originalImagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
   return Pointers;
 }
 
+/// The functions a unit says the code slots of the image objects it hands
+/// out hold (`/* neverd.image-code: 0x<slot>=<symbol> ... */`), by slot
+/// address, added to \p Functions.
+inline void originalImageCodeSlots(const std::string &Unit,
+                                   std::map<uint64_t, std::string> &Functions) {
+  constexpr llvm::StringLiteral Marker = "/* neverd.image-code:";
+  for (size_t At = Unit.find(Marker.data()); At != std::string::npos;
+       At = Unit.find(Marker.data(), At + 1)) {
+    const size_t End = Unit.find("*/", At);
+    if (End == std::string::npos)
+      return;
+    llvm::SmallVector<llvm::StringRef, 8> Pairs;
+    llvm::StringRef(Unit)
+        .slice(At + Marker.size(), End)
+        .split(Pairs, ' ', -1, /*KeepEmpty=*/false);
+    for (const llvm::StringRef Pair : Pairs) {
+      auto [Slot, Symbol] = Pair.split('=');
+      uint64_t Address = 0;
+      if (!Symbol.empty() && Slot.consume_front("0x") &&
+          !Slot.getAsInteger(16, Address))
+        Functions[Address] = Symbol.str();
+    }
+  }
+}
+
 /// C that stores each of \p Pointers again into the storage \p Name as the
 /// program starts: the slot's offset holds the storage's address of the
-/// target's offset.
+/// target's offset, or, for a slot \p Functions names by its offset, the
+/// address of that function, which the program links by the image's symbol:
+/// the storage's copy of the code does not run.
 inline std::string originalImageRelocation(
     const std::string &Name,
-    const std::vector<std::pair<uint64_t, uint64_t>> &Pointers) {
-  std::string Table;
+    const std::vector<std::pair<uint64_t, uint64_t>> &Pointers,
+    const std::map<uint64_t, std::string> &Functions = {}) {
+  std::string Table, Externs, Stores;
   for (const auto &[Slot, Target] : Pointers)
-    Table += "    {" + std::to_string(Slot) + "u, " + std::to_string(Target) +
-             "u},\n";
+    if (!Functions.count(Slot))
+      Table += "    {" + std::to_string(Slot) + "u, " + std::to_string(Target) +
+               "u},\n";
+  unsigned Count = 0;
+  for (const auto &[Slot, Symbol] : Functions) {
+    const std::string Function = "neverd_function_" + std::to_string(Count++);
+    Externs += "extern char " + Function + "[] __asm__(\"" + Symbol + "\");\n";
+    Stores += "  *(uint64_t *)(" + Name + " + " + std::to_string(Slot) +
+              "u) = (uint64_t)(uintptr_t)" + Function + ";\n";
+  }
   return "#include <stddef.h>\n#include <stdint.h>\nextern uint8_t " + Name +
-         "[];\nstatic const uint64_t neverd_pointers[][2] = {\n" + Table +
+         "[];\n" + Externs +
+         "static const uint64_t neverd_pointers[][2] = {\n" + Table +
          "    {0u, 0u}};\n__attribute__((constructor)) static void "
          "neverd_relocate(void) {\n  for (size_t i = 0; i + 1 < "
          "sizeof neverd_pointers / sizeof neverd_pointers[0]; ++i)\n"
          "    *(uint64_t *)(" +
          Name + " + neverd_pointers[i][0]) = (uint64_t)(uintptr_t)(" + Name +
-         " + neverd_pointers[i][1]);\n}\n";
+         " + neverd_pointers[i][1]);\n" + Stores + "}\n";
 }
 
 } // namespace neverd::test

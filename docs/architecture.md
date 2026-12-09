@@ -828,11 +828,16 @@ in them to the array, or places the array at the image's address, as the
 translated-C tests' provider does (`OriginalImageStorage.h`: from ELF
 RELATIVE relocations, PE base relocations and Mach-O rebases and chained
 fixups, or by placing an ELF executable's storage at its address). A code
-address in the array relocated so addresses the array's copy of the code,
-which does not run: where translated code hands such data to the program, as
-a Rust payload's vtable a translated panic passes to the runtime, LLVM C
-does not run as the original (HighC defines the object with its slots naming
-the functions). The span
+address in the array relocated so would address the array's copy of the
+code, which does not run: LLVM C names, after the storage's declaration, the
+function each code slot of an image object its code takes the address of
+holds, for an object its debug information sizes
+(`/* neverd.image-code: 0x<slot>=<symbol> ... */`, `imageCodeSlotsNote`),
+and the provider stores that function there, as the tests' provider does,
+whose harness translates the local ones, so a Rust payload's vtable a
+translated panic hands the runtime calls the functions. Go code is left
+out: it calls through its own closure words. HighC defines such an object
+with its slots naming the functions. The span
 leaves out regions the program cannot touch, as Mach-O's `__PAGEZERO`. Code
 in it keeps the image's byte layout, but the address of an authenticated
 function entry names the function, whichever path resolves it

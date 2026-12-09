@@ -864,6 +864,15 @@ public:
   /// Whether \p Addr is the base of the original loaded image storage the
   /// module declares.
   bool isOriginalImageStorageBase(va_t Addr) const;
+  /// The note naming the functions the code slots of the image objects in
+  /// \p Storage (from \p Base) that the module's code takes the address of
+  /// hold: `/* neverd.image-code: 0x<slot>=<symbol> ... */`. Its provider
+  /// relocates the image's addresses in the storage, and a code address so
+  /// relocated addresses the storage's copy of the code, which does not run;
+  /// the note says which function the program runs for each, by the
+  /// image's symbol. Empty where none of them holds one, and for Go code.
+  std::string imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
+                                 va_t Base) const;
   /// The bases of the module's original loaded image storage
   /// (isOriginalImageStorageBase), for the module they were read from.
   mutable const llvm::Module *StorageBasesModule = nullptr;

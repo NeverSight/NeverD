@@ -23543,9 +23543,12 @@ the hook again and aborts, as the original does; that frame's alignment push
 saves the entry's RAX beside a local whose address the drop call passes on.
 `ARustPanicWithPanicAbortEndsAsTheOriginalDoes` builds a crate with
 `-C panic=abort`, whose functions keep no landing pad, and runs a panic from
-an original function the translated one calls, in both views, and one the
-translated function raises, in HighC, each in a process of its own: the hook
-runs and the program aborts with no drop, as the original does. The storage
+an original function the translated one calls and one the translated
+function raises, in both views, each in a process of its own: the hook runs
+and the program aborts with no drop, as the original does. LLVM C's raise
+hands the runtime the payload's vtable in the storage, whose code slots its
+unit names (`neverd.image-code`), and the harness stores those functions
+there and translates the local ones. The storage
 the harness provides (`OriginalImageStorage.h`, shared with the Go test) is
 relocated from the image's records: ELF RELATIVE relocations (RELA and RELR),
 PE base relocations, Mach-O rebases and chained fixups. Both harnesses require

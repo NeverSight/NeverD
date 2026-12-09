@@ -1043,16 +1043,11 @@ Open, in order:
   copy. Objects with external linkage could be declared by symbol too. The
   loader tells copy relocations on MIPS only (`NEVERD_ELF_COPY_OBJECT`): an
   x86-64 or AArch64 object a non-PIE executable copies is no linked object.
-- **Code addresses in LLVM C's image storage.** The storage's provider
-  relocates each of the image's addresses in it to the storage, a code
-  address too, which then addresses the storage's copy of the code, which
-  does not run. A translated Rust function that raises a panic hands the
-  runtime the payload's vtable in the storage, whose slots so address the
-  copy (`ARustPanicWithPanicAbortEndsAsTheOriginalDoes` runs that path in
-  HighC only, which defines the vtable with its slots naming the functions).
-  A provider that relocates a code address to the program's function at that
-  entry needs the functions linked (and a stripped image's named), or LLVM C
-  defines such objects as HighC does.
+- **Code addresses in LLVM C's image storage.** LLVM C names the functions
+  the code slots of the image objects its code takes the address of hold
+  (`neverd.image-code`), for objects the debug information sizes; an object
+  without such a size (a stripped image) keeps its code slots pointing at
+  the storage's copy of the code, which does not run.
 - **Landing-pad entry zeros as call setup.** MedSSA's 0 for a register the
   unwinder leaves unspecified counts as a call leftover (MedCallLeftovers),
   but where constant folding replaces it, an unknown callee on a GCC AArch64

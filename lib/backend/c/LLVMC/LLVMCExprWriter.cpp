@@ -32,6 +32,7 @@
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/support/IntegerLiterals.h"
 
@@ -44,6 +45,7 @@
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
+#include "llvm/IR/PatternMatch.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -697,6 +699,70 @@ bool LLVMCWriter::isOriginalImageStorageBase(va_t Addr) const {
           StorageBases.insert(*Base);
   }
   return StorageBases.count(Addr) != 0;
+}
+
+std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
+                                            va_t Base) const {
+  // Go code calls through its own closure words, never a slot of the image's
+  // data (sourceGoFuncValue).
+  if (!Img || !Dbg || !CurMod || Img->ExceptionMetadata.GoModule)
+    return {};
+  using namespace llvm::PatternMatch;
+  // The storage addresses the code takes: the storage plus a constant, as
+  // an address or as an integer.
+  std::set<va_t> Taken;
+  const llvm::DataLayout &Layout = CurMod->getDataLayout();
+  const auto Note = [&](const llvm::Value *V) {
+    uint64_t Offset = 0;
+    if (match(V,
+              m_Add(m_PtrToInt(m_Specific(&Storage)), m_ConstantInt(Offset))))
+      Taken.insert(Base + Offset);
+    else if (const auto *GEP = llvm::dyn_cast<llvm::GEPOperator>(V);
+             GEP && GEP->getPointerOperand() == &Storage) {
+      llvm::APInt Bytes(Layout.getIndexTypeSizeInBits(GEP->getType()), 0);
+      if (GEP->accumulateConstantOffset(Layout, Bytes))
+        Taken.insert(Base + Bytes.getZExtValue());
+    }
+  };
+  // A constant address is often an operand inside another constant, as
+  // `ptrtoint (getelementptr (@storage, offset))`.
+  std::set<const llvm::Constant *> Seen;
+  const std::function<void(const llvm::Value *)> Walk =
+      [&](const llvm::Value *V) {
+        Note(V);
+        if (const auto *C = llvm::dyn_cast<llvm::ConstantExpr>(V);
+            C && Seen.insert(C).second)
+          for (const llvm::Use &Operand : C->operands())
+            Walk(Operand.get());
+      };
+  for (const llvm::Function &Function : *CurMod)
+    for (const llvm::BasicBlock &Block : Function)
+      for (const llvm::Instruction &Instruction : Block) {
+        Note(&Instruction);
+        for (const llvm::Use &Operand : Instruction.operands())
+          Walk(Operand.get());
+      }
+  std::string Pairs;
+  const unsigned Word = Layout.getPointerSize();
+  for (const va_t Address : Taken) {
+    // An object the debug information sizes, starting there.
+    const auto Object = Dbg->resolveDataObject(Address);
+    if (!Object || Object->Addr != Address || !Object->Size)
+      continue;
+    for (auto Slot = Img->CodePtrRelocSlots.lower_bound(Address);
+         Slot != Img->CodePtrRelocSlots.end() &&
+         *Slot + Word <= Address + Object->Size;
+         ++Slot) {
+      const auto Target = normalizedRelocatedCodeTarget(*Img, *Slot);
+      const Symbol *Function = Target ? Img->findSymbolAt(*Target) : nullptr;
+      if (!Function || !Function->IsFunc || Function->Name.empty() ||
+          Function->Name.find_first_of(" */") != std::string::npos)
+        continue;
+      Pairs += " 0x" + llvm::utohexstr(*Slot) + "=" + Function->Name;
+    }
+  }
+  return Pairs.empty() ? std::string()
+                       : "/* neverd.image-code:" + Pairs + " */\n";
 }
 
 std::optional<uint64_t> LLVMCWriter::foldReadonlyScalar(va_t Addr,

@@ -859,9 +859,14 @@ public:
       // every address the storage holds.
       EXPECT_TRUE(Pointers.has_value()) << Name;
       if (Pointers) {
+        // The code slots the units name, by their offset in the storage.
+        std::map<uint64_t, std::string> Functions;
+        for (const auto &[Slot, Symbol] : CodeSlots)
+          if (Slot >= Extent.first && Slot - Extent.first < Extent.second)
+            Functions[Slot - Extent.first] = Symbol;
         const std::string Relocation = Dir.file(Name + "_relocate.c");
-        EXPECT_TRUE(
-            writeFile(Relocation, originalImageRelocation(Name, *Pointers)));
+        EXPECT_TRUE(writeFile(
+            Relocation, originalImageRelocation(Name, *Pointers, Functions)));
         const std::string RelocationObject = Dir.file(Name + "_relocate.o");
         EXPECT_EQ(
             run(Clang, {"-c", Relocation, "-o", RelocationObject}, Dir, Output),
@@ -931,6 +936,18 @@ private:
           Chosen.insert(Symbol).second)
         Locals.push_back(Symbol);
     }
+    // The functions the code slots of the objects it hands out hold, which
+    // the storage's provider stores there, the program's own copies: local
+    // ones are translated too.
+    std::map<uint64_t, std::string> Named;
+    originalImageCodeSlots(Translated, Named);
+    for (const auto &[Slot, Symbol] : Named) {
+      CodeSlots[Slot] = Symbol;
+      auto Found = Symbols.find(Symbol);
+      if (Found != Symbols.end() && Found->second.Local &&
+          Chosen.insert(Symbol).second)
+        Locals.push_back(Symbol);
+    }
     for (std::sregex_iterator It(Translated.begin(), Translated.end(), Storage),
          End;
          It != End; ++It) {
@@ -967,6 +984,8 @@ private:
   std::multimap<std::string, std::string> Spellings;
   std::set<std::string> Chosen;
   std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
+  /// The functions the units say code slots of the storage hold, by slot.
+  std::map<uint64_t, std::string> CodeSlots;
   std::vector<std::string> Objects;
   unsigned Count = 0;
 };
@@ -2338,18 +2357,13 @@ fn main() {
 
 TEST(ItaniumSourceEH, ARustPanicWithPanicAbortEndsAsTheOriginalDoes) {
   // Under panic=abort the translated functions keep no landing pad: a panic
-  // from the original they call runs the hook and aborts, with no drop, in a
-  // process of its own, in both views; so does one HighC's function raises.
-  // LLVM C's raises it with the payload's vtable in the original image
-  // storage, whose code slots its provider relocates to the storage's copy
-  // of the code, which does not run (CLAUDE_TODO.md).
+  // from the original they call, or one they raise, runs the hook and aborts,
+  // with no drop, each in a process of its own. LLVM C's raise hands the
+  // runtime the payload's vtable in the original image storage, whose code
+  // slots its unit names (`neverd.image-code`) for the provider to store.
   expectTranslatedRustRunsAsOriginal(
-      RustAbortFixture, {"guarded", "raise_here"}, {{}, {"callee"}},
+      RustAbortFixture, {"guarded", "raise_here"}, {{}, {"callee"}, {"here"}},
       "drop 1\nguarded = 7\ndrop 2\nraise_here = 1\ndone\n", {true, false},
-      {"-C", "panic=abort"});
-  expectTranslatedRustRunsAsOriginal(
-      RustAbortFixture, {"guarded", "raise_here"}, {{}, {"here"}},
-      "drop 1\nguarded = 7\ndrop 2\nraise_here = 1\ndone\n", {false},
       {"-C", "panic=abort"});
 }
 
