@@ -789,20 +789,40 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
-- **LLVM route: indirect calls through sentinel-walked records.** bash's
-  `o_options` walks (`for (i = 0; o_options[i].name; i++)`, then
-  `o_options[i].get_func ? (*get_func) (name) : *o_options[i].variable`)
-  and readline's variable tables leave out 11 functions of bash and 11 of
-  gawk with "pointer-table load used as an indirect-call target ... has no
-  complete code-slot role". In `minus_o_option_value` the index is
-  bounded only by the table's NULL-named sentinel and the column mixes
-  relocated function pointers with NULL (gawk's cases are not yet looked
-  at), so the nullable-domain rule in `MedLLVMCodePtrResolve.cpp`
-  (complete slot set plus a non-null guard on the same loaded value) does
-  not apply. In a relocated image every code pointer in data has a
-  relocation, so a word without one is never a callable address there;
-  whether that makes the mirror's loaded word a faithful call target needs
-  a decision on that role gate.
+- **LLVM route: table-base phis left after a symbolized arm counts as no
+  table.** A phi arm that getVar symbolizes is no table address since
+  8daff99610, which took the Go module-list walks (`runtime.schedinit`,
+  `rtype.textOff`, `(*Func).Entry`, `modulesinit`, `moduledataverify`)
+  and `strconv.genericFtoa` off the "ambiguous reachable read-only
+  table-base PHI" list: 153 refusals to 63. Left, by cause:
+  `runtime.gopanic` (13) reloads `e`'s type from the incoming argument
+  spill slot after `debug.panicnil`'s call, and that slot's address
+  escapes as the caller SP later handed to `p.start`, so the exact frame
+  proof gives up; only a flow-sensitive escape (nothing escapes before the
+  reload) would prove it. `strconv.fmtX` (12) reloads the hex digit string
+  after `dst` byte stores whose pointer may be the function's own stack
+  buffer (`SP+0x80`), so the reload needs a bound proof that those slice
+  writes stay inside the buffer. `errors.Is` (1-2) passes a phi of an
+  itab's raw coordinate and null to `runtime.panicdottypeI` on the path
+  where the phi was compared unequal to that itab, so only the null arm
+  reaches the call; the literal-table audit has no path exclusion of base
+  arms. The rest are single stripped functions not yet looked at.
+- **LLVM route: indirect calls through keyed record searches.** A do-while
+  walk with one cursor, `do (p->hook) (); while ((++p)->name);`, is bounded
+  by the image's sentinel record since 08d59eb194 (bash's set_shellopts and
+  list_minus_o_opts, four of gawk's hook walks). Left: 9 functions of bash
+  and 7 of gawk with "pointer-table load used as an indirect-call target
+  ... has no complete code-slot role" search with a pointer cursor and call
+  through a counter that steps beside it: `minus_o_option_value` scans
+  `o_options` names with `rbx` and then calls
+  `o_options[r12].get_func`, gawk's `sub_4A7E0` calls
+  `*(r13 + 40 * rdx + 0x18)`. The counter's value at the match exit lies
+  before the sentinel only if both cursors step on every way back and the
+  match exit follows the record's null test; the code-slot domain
+  (`classifyPointerTableLoadRoles`) has no such proof yet. A broad rule
+  that trusts any mirror word in a relocated image was measured: 25 more
+  functions, at the price of the fail-closed boundary tests, and not
+  taken.
 - **LLVM route: runtime offsets in images that run where they are linked.**
   The Go windows probes are RELOCS_STRIPPED, so
   `imageNamesObjectsOnlyByProvenance` is false and the indexed resolver
