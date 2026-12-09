@@ -271,7 +271,23 @@ void LowToMedConverter::analyzeStack(const LowFunc &Low) {
             continue;
 
           uint8_t Other = 1 - I;
-          if (Other >= Op.NumInputs || !Op.Inputs[Other].isConst())
+          if (Other >= Op.NumInputs)
+            continue;
+          // The displacement: a constant operand, or a constant the block
+          // computed into the other register from the stack pointer, which
+          // moves it as an immediate does. Go's arm64 code builds a frame
+          // size beyond an immediate's reach so (`mov x27, #0x10d0;
+          // sub x20, sp, x27; mov sp, x20`), and GCC's does too.
+          const NdVar &By = Op.Inputs[Other];
+          std::optional<uint64_t> Constant;
+          if (By.isConst()) {
+            Constant = By.Offset;
+          } else if (IsImplicitFrameBase(Op.Inputs[I])) {
+            size_t Budget = Blk.Ops.size();
+            Constant = ConstantBefore(
+                Blk, static_cast<size_t>(&Op - Blk.Ops.data()), By, Budget);
+          }
+          if (!Constant)
             continue;
 
           int64_t Base = 0;
@@ -280,8 +296,8 @@ void LowToMedConverter::analyzeStack(const LowFunc &Low) {
 
           // Address arithmetic wraps at the operation's result width. A
           // 32-bit SP plus 0xfffffff0 allocates sixteen bytes in its frame.
-          int64_t Disp =
-              AsWideAsItsOperand(Op.Inputs[Other].Offset, Op.Output.Size);
+          int64_t Disp = AsWideAsItsOperand(
+              *Constant, By.isConst() ? Op.Output.Size : By.Size);
           if (Op.Opcode == NdOp::INT_SUB && I == 0) {
             if (Disp == std::numeric_limits<int64_t>::min())
               continue;
@@ -348,19 +364,6 @@ void LowToMedConverter::analyzeStack(const LowFunc &Low) {
             int64_t Base = 0;
             if (!FrameOffset(Op.Inputs[I], Base))
               continue;
-            // A constant the block loaded into the other register moves
-            // the stack pointer as an immediate does.
-            if (IsImplicitFrameBase(Op.Inputs[I])) {
-              size_t Budget = Blk.Ops.size();
-              if (const std::optional<uint64_t> Moved = ConstantBefore(
-                      Blk, static_cast<size_t>(&Op - Blk.Ops.data()),
-                      Op.Inputs[Other], Budget)) {
-                const int64_t By =
-                    AsWideAsItsOperand(*Moved, Op.Inputs[Other].Size);
-                if (By > FrameBound || By < -FrameBound)
-                  RefuseFrameBeyondLimit(FrameBound);
-              }
-            }
             ClearOutput(Op);
             if (IsTrackableOutput(Op)) {
               AddrMap[VnKey(Op.Output)] = Base;

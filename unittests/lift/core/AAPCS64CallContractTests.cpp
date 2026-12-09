@@ -3763,6 +3763,74 @@ TEST(AAPCS64CallContract, AFrameSizeBuiltInARegisterBeyondTheLimitIsRefused) {
   }
 }
 
+TEST(AAPCS64CallContract, AFrameSizeBuiltInARegisterOpensTheFrameBelow) {
+  // big_frame(x) opens a frame beyond an immediate's reach through a
+  // register, as Go's arm64 code does for one of 4 KiB or more: mov x27,
+  // #0x1010; sub x20, sp, x27; stp x29, x30, [x20, #-8]; mov sp, x20. It
+  // keeps x in its frame's highest word, which only a register reaches (add
+  // x27, sp, #1, lsl #12), hands fixture_fill the address of its lowest,
+  // and returns the sum of the two words. fixture_fill writes both through
+  // that address, 4 KiB apart: the frame must be the 0x1010 bytes below the
+  // entry stack pointer for its writes to be what the function reads. C that
+  // took the moved stack pointer for the entry one read other words.
+  std::vector<uint32_t> Code{0xD282021Bu, // mov x27, #0x1010
+                             0xCB3B63F4u, // sub x20, sp, x27
+                             0xA93FFA9Du, // stp x29, x30, [x20, #-8]
+                             0x9100029Fu, // mov sp, x20
+                             0xD10023FDu, // sub x29, sp, #8
+                             0x914007FBu, // add x27, sp, #1, lsl #12
+                             0xF9000760u, // str x0, [x27, #8]
+                             0x910023E0u, // add x0, sp, #8
+                             0x94000000u, // bl fixture_fill
+                             0xF94007E1u, // ldr x1, [sp, #8]
+                             0x914007FBu, // add x27, sp, #1, lsl #12
+                             0xF9400762u, // ldr x2, [x27, #8]
+                             0x8B020020u, // add x0, x1, x2
+                             0xA97FFBFDu, // ldp x29, x30, [sp, #-8]
+                             0xD282021Bu, // mov x27, #0x1010
+                             0x8B3B63FFu, // add sp, sp, x27
+                             Ret};
+  Code[8] |= static_cast<uint32_t>((Plt - (Text + 8 * 4)) / 4);
+  const BinaryImage Image = makeImage({{Text, Code}, {Plt, pltEntry(Plt, Got)}},
+                                      {{Text, "big_frame"}}, {"fixture_fill"});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    auto Result = run(Image, Context, {Text}, LLVM);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    std::string Source;
+    llvm::raw_string_ostream Output(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Output, Options,
+                                           nullptr, &Image)
+                     : HighCEmitter().emit(Result.HighFuncs, Output, Options));
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    // The import is undescribed: HighC declares it without a prototype,
+    // LLVM C as variadic.
+    const std::string Fill =
+        std::string(LLVM ? "uint64_t fixture_fill(uint64_t address, ...)"
+                         : "int64_t fixture_fill(uintptr_t address)") +
+        R"C( {
+  uint64_t *words = (uint64_t *)address;
+  words[0] = 22;
+  words[512] += 1;
+  return 0;
+}
+)C";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + Fill + R"C(
+int main(void) {
+  return big_frame(20) != 43 || big_frame(UINT64_C(0xFFFFFFFFFFFFFFF0)) != 7;
+}
+)C",
+          {Level, "-fsanitize=address,undefined", "-fno-sanitize-recover=all"});
+  }
+}
+
 TEST(AAPCS64CallContract, TheFramePointerAFunctionOnlyStoresIsItsCallersFrame) {
   // keep_frame(buf) stores the x29 it was entered with, as Go's mcall and
   // morestack keep it in the goroutine's gobuf.  The register is no
