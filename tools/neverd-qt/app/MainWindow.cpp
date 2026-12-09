@@ -6412,14 +6412,6 @@ void MainWindow::toggleFocusMode() {
     functions->revealAddress(*function);
   focusSidebar_ =
       new FocusSidebar(*floating, *area, *functions, tr("Functions"));
-  auto *header = functions->table()->header();
-  connect(focusSidebar_, &FocusSidebar::widthChanged, functions,
-          [header, width = focusSidebar_->width()](int newWidth) mutable {
-            const int difference = newWidth - std::exchange(width, newWidth);
-            header->resizeSection(
-                0, std::max(header->minimumSectionSize(),
-                            header->sectionSize(0) + difference));
-          });
   // Plugin views, such as the Agent's Ask Agent button and conversation,
   // stay with the person in the workspace that covers the workbench.
   pluginUi_->lendViews(*floating, [this,

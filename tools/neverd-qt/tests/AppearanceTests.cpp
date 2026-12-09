@@ -46,6 +46,7 @@
 #include <QImage>
 #include <QInputDialog>
 #include <QItemSelectionModel>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QLineEdit>
@@ -58,6 +59,7 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
@@ -74,6 +76,7 @@
 #include <QTextLayout>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeView>
 #include <QWheelEvent>
 #include <QWindow>
@@ -142,6 +145,18 @@ qreal colorDistance(const QColor &a, const QColor &b) {
   const auto p = lab(a), q = lab(b);
   return std::sqrt(std::pow(p[0] - q[0], 2) + std::pow(p[1] - q[1], 2) +
                    std::pow(p[2] - q[2], 2));
+}
+
+/// \p count rows of a list of functions.
+QJsonArray functionRows(int count) {
+  QJsonArray rows;
+  for (int i = 0; i < count; ++i)
+    rows.append(QJsonObject{
+        {"display_name", QStringLiteral("function_%1").arg(i)},
+        {"address",
+         QStringLiteral("0x%1").arg(0x1000 + i * 16, 16, 16, QLatin1Char('0'))},
+        {"size", 64}});
+  return rows;
 }
 
 /// Whether \p a and \p b differ by at most \p tolerance in every channel.
@@ -1932,6 +1947,218 @@ private slots:
     QCOMPARE(
         list.selectedText().section(QLatin1Char('\t'), NameColumn, NameColumn),
         name);
+  }
+
+  void aListOfFunctionsFitsItsColumnsToItsWidth() {
+    // A narrow list of functions, as the dock beside the listing is, clipped
+    // its name's column at the edge and kept the other columns behind a
+    // scroll bar. The name now takes the room the columns after it leave, and
+    // those columns stand aside for it, the start last of all.
+    Theme::instance().setMode(Theme::Mode::Light);
+    Theme::instance().apply();
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    constexpr int Segment = 1, Start = 2, Length = 3;
+    QCOMPARE(list.model().column(Segment).format,
+             ChooserModel::Format::SegmentOf);
+    QCOMPARE(list.model().column(Start).format, ChooserModel::Format::Address);
+    QCOMPARE(list.model().column(Length).format, ChooserModel::Format::Hex);
+    list.model().setLocalRows(functionRows(60));
+    // Wide enough for every column, which gives each its starting width.
+    list.resize(1200, 400);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    QHeaderView *header = list.table()->header();
+    QVector<int> wanted(header->count());
+    for (int column = 0; column < header->count(); ++column) {
+      QVERIFY(!header->isSectionHidden(column));
+      wanted[column] = header->sectionSize(column);
+    }
+    QCOMPARE(header->length(), list.table()->viewport()->width());
+    const int digit = list.table()->fontMetrics().horizontalAdvance('0');
+    // The name's least width is twenty digits and the room of its icon, which
+    // no more than this much is.
+    const int most = std::max(header->sectionSizeHint(0), 20 * digit + 40);
+    int widest = 0;
+    int shownBefore = 0;
+    for (const int width : {200, 240, 280, 302, 330, 360, 400, 440, 460, 500,
+                            520, 560, 600, 700, 900, 1200}) {
+      list.resize(width, 400);
+      QCoreApplication::processEvents();
+      const QString where = QStringLiteral("at %1 pixels: ").arg(width);
+      QVERIFY2(
+          list.table()->horizontalScrollBar()->maximum() == 0,
+          qPrintable(where +
+                     QStringLiteral("a scroll bar of %1")
+                         .arg(list.table()->horizontalScrollBar()->maximum())));
+      QCOMPARE(header->length(), list.table()->viewport()->width());
+      const int name = header->sectionSize(0);
+      QVERIFY2(name >= 20 * digit,
+               qPrintable(where + QStringLiteral("a name of %1").arg(name)));
+      // The columns stay in the order start, length, segment: a column stays
+      // only if those that rank before it do.
+      const std::array<int, 3> ranking{Start, Length, Segment};
+      int shown = 0;
+      for (const int column : ranking)
+        shown += !header->isSectionHidden(column);
+      for (int rank = 0; rank < shown; ++rank)
+        QVERIFY2(
+            !header->isSectionHidden(ranking[rank]),
+            qPrintable(where + QStringLiteral("column %1 is hidden "
+                                              "while one after it is shown")
+                                   .arg(ranking[rank])));
+      // A shown column has its starting width, and a hidden one that would
+      // have left the name its least is no hidden one.
+      for (int rank = 0; rank < shown; ++rank)
+        QCOMPARE(header->sectionSize(ranking[rank]), wanted[ranking[rank]]);
+      if (shown < 3)
+        QVERIFY2(name - wanted[ranking[shown]] < most,
+                 qPrintable(where +
+                            QStringLiteral("column %1 is hidden with %2 pixels "
+                                           "to spare")
+                                .arg(ranking[shown])
+                                .arg(name - wanted[ranking[shown]] - most)));
+      // A list shows more columns as it grows, and grows its name once it
+      // shows no more.
+      QVERIFY2(shown >= shownBefore,
+               qPrintable(where + QStringLiteral("fewer columns")));
+      if (shown == shownBefore)
+        QVERIFY2(name >= widest,
+                 qPrintable(where + QStringLiteral("a narrower name")));
+      shownBefore = shown;
+      widest = name;
+    }
+    QCOMPARE(shownBefore, 3);
+    // The default dock, 302 pixels with its scroll bar, shows the name and as
+    // much else as there is room for, never less than the name.
+    list.resize(240, 400);
+    QCoreApplication::processEvents();
+    QVERIFY(header->isSectionHidden(Start));
+    QVERIFY(header->isSectionHidden(Length));
+    QVERIFY(header->isSectionHidden(Segment));
+    QCOMPARE(header->sectionSize(0), list.table()->viewport()->width());
+    // The other lists keep their columns at any width.
+    ChooserView names(session, space, ChooserKind::Names);
+    names.resize(240, 400);
+    names.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&names));
+    for (int column = 0; column < names.model().columnCount(); ++column)
+      QVERIFY(!names.table()->header()->isSectionHidden(column));
+  }
+
+  void aListOfFunctionsKeepsTheColumnItIsSortedBy() {
+    // A list in an order it does not show reads as no order at all, so the
+    // column it is sorted by is the first to stay, ahead of the start.
+    Theme::instance().setMode(Theme::Mode::Light);
+    Theme::instance().apply();
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    constexpr int Start = 2, Length = 3;
+    list.model().setLocalRows(functionRows(60));
+    list.resize(1200, 400);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    QHeaderView *header = list.table()->header();
+    const int startWidth = header->sectionSize(Start);
+    const int lengthWidth = header->sectionSize(Length);
+    QVERIFY2(lengthWidth <= startWidth, "the length is the wider column");
+    // The narrowest list that shows the start shows nothing after it.
+    int width = 200;
+    for (; width < 1200; width += 2) {
+      list.resize(width, 400);
+      QCoreApplication::processEvents();
+      if (!header->isSectionHidden(Start))
+        break;
+    }
+    QVERIFY(!header->isSectionHidden(Start));
+    QVERIFY(header->isSectionHidden(Length));
+    // Sorted by its length, the same list shows that column instead.
+    header->setSortIndicator(Length, Qt::AscendingOrder);
+    QVERIFY(!header->isSectionHidden(Length));
+    QVERIFY(header->isSectionHidden(Start));
+    QCOMPARE(list.table()->horizontalScrollBar()->maximum(), 0);
+    // And it goes back to the start once the length is no longer the order.
+    header->setSortIndicator(Start, Qt::AscendingOrder);
+    QVERIFY(!header->isSectionHidden(Start));
+    QVERIFY(header->isSectionHidden(Length));
+  }
+
+  void copyingFromANarrowListOfFunctionsTakesEveryColumn() {
+    // What a copy holds does not depend on how wide the list is: the columns
+    // that a narrow list has no room for are copied with the others.
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    list.model().setLocalRows(functionRows(3));
+    list.resize(1200, 300);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    const auto copied = [&](int width) {
+      list.resize(width, 300);
+      QCoreApplication::processEvents();
+      const QModelIndex first = list.model().index(1, 0);
+      list.table()->setCurrentIndex(first);
+      list.table()->selectionModel()->select(
+          first,
+          QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+      return list.selectedText();
+    };
+    const QString wide = copied(1200);
+    const QString narrow = copied(240);
+    QVERIFY(list.table()->header()->isSectionHidden(2));
+    QCOMPARE(narrow, wide);
+    const QStringList fields = narrow.split(QLatin1Char('\t'));
+    QCOMPARE(fields.size(), 4);
+    QCOMPARE(fields.at(0), QStringLiteral("function_1"));
+    QVERIFY(!fields.at(2).isEmpty());
+    QVERIFY(!fields.at(3).isEmpty());
+  }
+
+  void aCellThatCutsItsTextShortTellsItAll() {
+    // A narrow list cuts a long name short with an ellipsis, so that what the
+    // name says is in a tooltip: the whole name, and the linkage name after
+    // it if the row has one. A cell that shows all of its text has no
+    // tooltip of its own.
+    Theme::instance().setMode(Theme::Mode::Light);
+    Theme::instance().apply();
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    const QString longName = QStringLiteral(
+        "std::__cxx11::basic_string<char, std::char_traits<char>, "
+        "std::allocator<char>>::_M_construct");
+    list.model().setLocalRows(QJsonArray{
+        QJsonObject{{"display_name", longName}, {"address", "0x1000"}},
+        QJsonObject{{"display_name", longName},
+                    {"linkage_name", "_ZNSt7__cxx1112basic_string"},
+                    {"address", "0x2000"}},
+        QJsonObject{{"display_name", "foo"},
+                    {"linkage_name", "_Z3foov"},
+                    {"address", "0x3000"}},
+        QJsonObject{{"display_name", "bar"}, {"address", "0x4000"}}});
+    list.resize(302, 300);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    QCoreApplication::processEvents();
+    const auto tooltipOf = [&](int row) {
+      // A tooltip that is hidden stays for a moment, with its text.
+      QToolTip::hideText();
+      QTest::qWaitFor([] { return !QToolTip::isVisible(); }, 2000);
+      const QRect cell = list.table()->visualRect(list.model().index(row, 0));
+      const QPoint at = cell.center();
+      QHelpEvent event(QEvent::ToolTip, at,
+                       list.table()->viewport()->mapToGlobal(at));
+      QCoreApplication::sendEvent(list.table()->viewport(), &event);
+      return QToolTip::isVisible() ? QToolTip::text() : QString();
+    };
+    QCOMPARE(tooltipOf(0), longName);
+    QCOMPARE(tooltipOf(1), longName + QLatin1Char('\n') +
+                               QStringLiteral("_ZNSt7__cxx1112basic_string"));
+    QCOMPARE(tooltipOf(2), QStringLiteral("_Z3foov"));
+    QCOMPARE(tooltipOf(3), QString());
+    QToolTip::hideText();
   }
 
   void theComparisonSettingsToggleShowsItsDisclosure_data() {

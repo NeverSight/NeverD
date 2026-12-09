@@ -136,6 +136,10 @@ inline constexpr int kChooserViewCommandGroupSpacing = 12;
 /// from the line's end, on the right or, right to left, on the left; the
 /// status text keeps its own margins.
 inline constexpr int kChooserViewStatusActionInset = 6;
+/// A list of functions never gives its name less than this many digit widths
+/// of its font, beside its icon, however narrow the list is: the other
+/// columns stand aside for it (ChooserView::fitColumns) rather than clip it.
+inline constexpr int kChooserViewFunctionNameDigits = 20;
 
 // tools/neverd-qt/app/CodeView.cpp
 inline constexpr int kCodeViewMargin = 6;

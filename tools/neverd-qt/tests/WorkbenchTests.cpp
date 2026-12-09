@@ -1851,7 +1851,18 @@ private slots:
     QVERIFY(handle && handle->isVisible());
     QCOMPARE(handle->cursor().shape(), Qt::SplitHCursor);
     const int initialWidth = sidebar->width();
-    const int nameWidth = functions->table()->header()->sectionSize(0);
+    // The list follows the sidebar's width, and its columns fill it without a
+    // scroll bar, as many of them as there is room for.
+    const auto room = [functions] {
+      return functions->table()->viewport()->width();
+    };
+    const auto filled = [functions] {
+      const auto *table = functions->table();
+      return table->header()->length() == table->viewport()->width() &&
+             table->horizontalScrollBar()->maximum() == 0;
+    };
+    QTRY_VERIFY(filled());
+    const int initialRoom = room();
     const int keyboardStep =
         ::neverd::limits::gui_config::kFocusSidebarKeyboardResizeStep;
     // Keep the initial growth within the disassembly pane on small CI screens,
@@ -1872,8 +1883,8 @@ private slots:
     };
     resizeBy(grownWidth - initialWidth);
     QTRY_COMPARE(sidebar->width(), grownWidth);
-    QTRY_COMPARE(functions->table()->header()->sectionSize(0),
-                 nameWidth + grownWidth - initialWidth);
+    QTRY_COMPARE(room(), initialRoom + grownWidth - initialWidth);
+    QTRY_VERIFY(filled());
     resizeBy(-80);
     QTRY_COMPARE(sidebar->width(), grownWidth - 80);
     resizeBy(-workspace->width());
