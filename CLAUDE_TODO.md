@@ -789,6 +789,19 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
+- **LLVM route: Rust x86_64-apple-darwin functions left after in-code
+  switch tables.** Since 092fb45c2b the probes keep four refusals each
+  (eight images). `OnceCell::try_init` still
+  decodes one table as a root: its base sits in `%r15` from a `lea`
+  hoisted far ahead of the dispatch, past the straight-line walk of
+  `codeRefOnlyBasesOwnTables` (fallthrough only, 32 instructions); a walk
+  over every path to the jump, or the block-entry constants
+  `recoverOwnLabelTableBranches` already computes, would prove it.
+  gimli's `FileEntry::clone` refuses "relocatable code-address value R11"
+  for the base register of its second table. `rust_eh_personality` fails
+  in LowIR to MedIR with "computed code branch has an escaping or unproved
+  numeric selector". `std::alloc::rust_oom`'s closure value has no unique
+  lifted function entry.
 - **LLVM route: table-base phis left after a symbolized arm counts as no
   table.** A phi arm that getVar symbolizes is no table address since
   8daff99610, which took the Go module-list walks (`runtime.schedinit`,
