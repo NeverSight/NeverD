@@ -41,6 +41,29 @@ TEST(CProjectionIdentifiers, CanonicalizationSharesTheCollisionDomain) {
   EXPECT_EQ(Names.allocate("", "alpha_beta"), "alpha_beta_5");
 }
 
+TEST(CProjectionIdentifiers, AnObjectLocalToAFunctionKeepsItsOwnName) {
+  // The function and the static object inside it take different names; the
+  // object once took the function's. Below its first scope a name drops the
+  // anonymous namespace, as a class member's does.
+  EXPECT_EQ(canonicalizeCProjectionIdentifier(
+                "_ZN12_GLOBAL__N_113anchor_probesEv"),
+            "anonymous_namespace_anchor_probes");
+  EXPECT_EQ(canonicalizeCProjectionIdentifier(
+                "_ZZN12_GLOBAL__N_113anchor_probesEvE7anchors"),
+            "anchor_probes_anchors");
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZNK3Foo3getEvE5cache"),
+            "Foo_get_cache");
+  // Two objects of one name in one function: the second has discriminator 0.
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x"), "main_x");
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x_0"), "main_x_0");
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x__12_"),
+            "main_x_12");
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZGVZ4mainE1x_0"),
+            "main_x_0_guard");
+  // An object's own name may end like a discriminator.
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE3x_0"), "main_x_0");
+}
+
 TEST(CProjectionIdentifiers, CopiesMovesAndResetKeepIndependentReservations) {
   CProjectionIdentifierAllocator Names;
   EXPECT_EQ(Names.allocateVerbatim("value"), "value");

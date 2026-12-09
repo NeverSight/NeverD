@@ -672,7 +672,11 @@ definition, after an `extern` declaration and on the `neverd.image` line of a
 global. A C++ function reads by its scopes joined with underscores:
 `QDomNode_nodeType`, constructors and destructors as `QDomNode_ctor` and
 `QDomNode_dtor`, operators by name (`QString_assign`), and the objects the C++
-ABI emits by what they are (`QDomNode_vtable`). Rust and D paths read the same
+ABI emits by what they are (`QDomNode_vtable`). An object or a lambda local to
+a function reads by that function's scopes and then its own name
+(`Foo::get() const::cache` is `Foo_get_cache`, a lambda's call operator
+`..._lambda_operator`), and a second local of the same name in that function
+by the number the symbol gives it (`main_x_0`). Rust and D paths read the same
 way (`core_fmt_write`; a trait's method keeps the trait,
 `String_Write_write_fmt`), Swift by its declaration path
 (`Demo_Box_count_getter`) and an Objective-C method as the GNU runtime names it

@@ -376,21 +376,69 @@ inline std::string itaniumStem(llvm::StringRef Raw) {
   return cxxQualifiedStem(Context + "::" + Name);
 }
 
-/// \p Name up to the parameter list a demangled function name ends in:
-/// `Foo::f() const` is `Foo::f`.  A scope such as `(anonymous namespace)` is
-/// not a parameter list.
-inline llvm::StringRef cxxNameWithoutParameters(llvm::StringRef Name) {
+/// \p Name without the parameter lists in it: a demangled function name ends
+/// at its own (`Foo::f() const` is `Foo::f`), and an entity local to a
+/// function keeps that function's scope and its own name (`f(int)::x` and
+/// `f() const::x` are `f::x`).  A scope such as `(anonymous namespace)` is not
+/// a parameter list.
+inline std::string cxxNameWithoutParameters(llvm::StringRef Name) {
+  std::string Result;
   unsigned Angles = 0;
-  for (size_t I = 0; I < Name.size(); ++I) {
-    if (Name[I] == '<')
+  for (size_t I = 0; I < Name.size();) {
+    const char Ch = Name[I];
+    if (Ch == '(' && !Angles &&
+        !Name.substr(I).starts_with("(anonymous namespace)")) {
+      unsigned Depth = 0;
+      size_t End = I;
+      for (; End < Name.size(); ++End)
+        if (Name[End] == '(')
+          ++Depth;
+        else if (Name[End] == ')' && --Depth == 0)
+          break;
+      // Qualifiers follow the list; a scope after them opens a local entity.
+      const size_t Scope = Name.find("::", End);
+      if (Scope == llvm::StringRef::npos)
+        return Result;
+      I = Scope;
+      continue;
+    }
+    if (Ch == '<')
       ++Angles;
-    else if (Name[I] == '>' && Angles)
+    else if (Ch == '>' && Angles)
       --Angles;
-    else if (Name[I] == '(' && !Angles &&
-             !Name.substr(I).starts_with("(anonymous namespace)"))
-      return Name.take_front(I);
+    Result.push_back(Ch);
+    ++I;
   }
-  return Name;
+  return Result;
+}
+
+/// The discriminator Itanium symbol \p Raw gives, after its name, an entity
+/// local to a function that holds another of that name (`_ZZ4mainE1x_0` is the
+/// second `main()::x`, `__12_` the fourteenth): readable names leave it out.
+inline std::optional<uint64_t> itaniumLocalDiscriminator(llvm::StringRef Raw) {
+  // A local name is `Z <function> E <entity>`, inside the symbol's own `_Z`.
+  if (!Raw.starts_with("_Z") || !Raw.drop_front(2).contains('Z'))
+    return std::nullopt;
+  // The entity's <source-name> follows the E that closes the function: a
+  // length and that many bytes, then the discriminator to the end.
+  for (size_t At = Raw.rfind('E'); At != llvm::StringRef::npos && At != 0;
+       At = Raw.rfind('E', At - 1)) {
+    llvm::StringRef Rest = Raw.drop_front(At + 1);
+    uint64_t Length = 0;
+    if (Rest.empty() || !llvm::isDigit(Rest.front()) ||
+        Rest.consumeInteger(10, Length) || Length == 0 || Length > Rest.size())
+      continue;
+    Rest = Rest.drop_front(Length);
+    uint64_t Number = 0;
+    if (Rest.size() == 2 && Rest[0] == '_' && llvm::isDigit(Rest[1]))
+      return static_cast<uint64_t>(Rest[1] - '0');
+    if (Rest.size() > 3 && Rest.consume_front("__") && Rest.consume_back("_") &&
+        !Rest.consumeInteger(10, Number) && Rest.empty())
+      return Number;
+    if (Rest.empty())
+      return std::nullopt;
+  }
+  return std::nullopt;
 }
 
 /// The C identifier stem of Itanium C++ symbol \p Raw when it names no
@@ -409,12 +457,15 @@ inline std::string itaniumObjectStem(llvm::StringRef Raw) {
   if (Suffix.empty() && Rest.consume_front(Prefix))                            \
     Suffix = Stem;
 #include "neverd/backend/c/CxxSpecialNames.def"
-  Rest = cxxNameWithoutParameters(Rest);
+  const std::string Unparameterized = cxxNameWithoutParameters(Rest);
+  Rest = Unparameterized;
   if (Rest.empty())
     return {};
   std::string Stem = cxxQualifiedStem(Rest);
   if (Stem.empty())
     Stem = cxxDropAngleArgs(Rest);
+  if (const auto Discriminator = itaniumLocalDiscriminator(Raw))
+    Stem += "_" + std::to_string(*Discriminator);
   if (!Suffix.empty())
     Stem += ("_" + Suffix).str();
   return Stem;
