@@ -265,6 +265,13 @@ public:
   /// explorer. A jump to one leaves the function, whether or not the stub
   /// is among the entries.
   void setImportStubs(llvm::ArrayRef<va_t> Stubs) { ImportStubs = Stubs; }
+  /// The slots the stubs of ImageNames::StubSlots go through, and those of
+  /// them that never return by their slot's name.
+  void setStubSlots(const llvm::DenseMap<va_t, va_t> *Slots,
+                    const llvm::DenseSet<va_t> *NeverReturning) {
+    StubSlots = Slots;
+    NeverReturningStubs = NeverReturning;
+  }
 
   /// Functions of the image, by entry, that never return, beyond those the
   /// image's names say. The set outlives the explorer and does not change
@@ -320,6 +327,8 @@ private:
   const BinaryImage &Image;
   llvm::ArrayRef<va_t> Entries;
   llvm::ArrayRef<va_t> ImportStubs;
+  const llvm::DenseMap<va_t, va_t> *StubSlots = nullptr;
+  const llvm::DenseSet<va_t> *NeverReturningStubs = nullptr;
   std::vector<va_t> EndingCalls;
   const ExecutableCodeOwnerIndex &Owners;
   const libc::NoReturnTargetIndex &NoReturn;

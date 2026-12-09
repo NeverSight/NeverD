@@ -623,6 +623,94 @@ TEST(FastDecompile, ALandingPadStartsWithThePushedArgumentsTakenOff) {
   }
 }
 
+// A stub of .plt.got jumps through a slot only a GLOB_DAT relocation may
+// bind, which no stub list of the loader's names: a call of the stub calls
+// the slot's name, and one of a routine that does not return goes nowhere
+// past it. A slot bound to a routine the image defines may hold another
+// module's routine of the name, so its name decides: every std::terminate
+// does not return, whatever the image's own body does.
+TEST(FastDecompile, APltGotStubCallsTheNameOfItsSlot) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x08,       // 0x401000 f: sub rsp, 8
+      0xe8, 0x07, 0x10, 0,    0,    //   call 0x402010
+      0xb8, 1,    0,    0,    0,    //   mov eax, 1
+      0x48, 0x83, 0xc4, 0x08,       //   add rsp, 8
+      0xc3,                         //   ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc,             // to 0x401020
+      0xe9, 0xdb, 0x0f, 0,    0,    // 0x401020 g: jmp 0x402000
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc,                         // to 0x401030
+      0xc3,                         // 0x401030 _ZSt9terminatev: ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401040
+      0x48, 0x83, 0xec, 0x08,       // 0x401040 h: sub rsp, 8
+      0xe8, 0xd7, 0x0f, 0,    0,    //   call 0x402020
+      0xb8, 2,    0,    0,    0,    //   mov eax, 2
+      0x48, 0x83, 0xc4, 0x08,       //   add rsp, 8
+      0xc3,                         //   ret
+  };
+  constexpr uint8_t Stubs[] = {
+      0xf3, 0x0f, 0x1e, 0xfa,       // 0x402000: endbr64
+      0xff, 0x25, 0xf6, 0x0f, 0, 0, //   jmp [rip + 0xff6] (0x403000)
+      0x66, 0x0f, 0x1f, 0x44, 0, 0, //   nop
+      0xf3, 0x0f, 0x1e, 0xfa,       // 0x402010: endbr64
+      0xff, 0x25, 0xee, 0x0f, 0, 0, //   jmp [rip + 0xfee] (0x403008)
+      0x66, 0x0f, 0x1f, 0x44, 0, 0, //   nop
+      0xf3, 0x0f, 0x1e, 0xfa,       // 0x402020: endbr64
+      0xff, 0x25, 0xe6, 0x0f, 0, 0, //   jmp [rip + 0xfe6] (0x403010)
+      0x66, 0x0f, 0x1f, 0x44, 0, 0, //   nop
+  };
+  constexpr uint8_t Slots[24] = {};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".plt.got", 0x402000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Stubs), std::end(Stubs));
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "free", 0x403000);
+  fasttest::bindImport(Image, "abort", 0x403008);
+  ELFRelocationSymbol Terminate;
+  Terminate.SectionIndex = 1;
+  Terminate.Binding = llvm::ELF::STB_GLOBAL;
+  Terminate.Type = llvm::ELF::STT_FUNC;
+  Terminate.Value = 0x401030;
+  Terminate.Name = "_ZSt9terminatev";
+  RelocationEntry Binding;
+  Binding.Address = 0x403010;
+  Binding.Type = llvm::ELF::R_X86_64_GLOB_DAT;
+  Binding.HasExplicitAddend = true;
+  Binding.SymbolName = "_ZSt9terminatev";
+  Binding.ELF = ELFRelocationProvenance{};
+  Binding.ELF->Symbol = Terminate;
+  Image.Relocations.push_back(Binding);
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "f"}, {0x401020, "g"}, {0x401040, "h"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("abort(); // does not return"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("return 1"), std::string::npos) << Out;
+  EXPECT_NE(fasttest::functionText(Out, "g").find("free(rdi)"),
+            std::string::npos)
+      << Out;
+  const std::string H = fasttest::functionText(Out, "h");
+  EXPECT_NE(H.find("_ZSt9terminatev(); // does not return"), std::string::npos)
+      << Out;
+  EXPECT_EQ(H.find("return 2"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("sub_40"), std::string::npos) << Out;
+}
+
 // A function of the image names the words it reads above its home area,
 // each as wide as it reads it, and takes every register position before
 // them; its callers list them.

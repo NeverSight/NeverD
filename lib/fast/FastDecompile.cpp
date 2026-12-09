@@ -39,8 +39,10 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
+#include "neverd/loader/LinkerThunk.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
+#include "neverd/object/SectionNames.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseSet.h"
@@ -248,6 +250,7 @@ public:
     Explorer.setAlsoNeverReturn(&NeverReturns);
     Explorer.setReadBudget(InstructionBudget, Names.ImportReads);
     Explorer.setImportStubs(Names.ImportStubs);
+    Explorer.setStubSlots(&Names.StubSlots, &Names.NeverReturningStubs);
     Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
                      Registers.InstructionFollowers, Registers.GuardFlags,
                      Registers.GuardFlagsEnd, Registers.IllegalInstruction);
@@ -2330,6 +2333,37 @@ llvm::Error run(const BinaryImage &Image,
           (!R.HasExplicitAddend || R.Addend == 0) &&
           elf_loader::isELFSlotBinding(Image.Arch, R.Type))
         Names.Imports.try_emplace(R.Address, R.SymbolName);
+  // An x86 PLT stub that jumps through one of those slots no import of the
+  // loader's owns, as the stubs of .plt.got jump through a slot that only a
+  // GLOB_DAT relocation binds: a call of the stub calls the slot's name.
+  if (Image.Format == BinaryFormat::ELF &&
+      (Image.Arch == Arch::X64 || Image.Arch == Arch::X86))
+    for (const Section &Sec : Image.Sections) {
+      const llvm::StringRef SectionName = Sec.Name;
+      if (SectionName != section_names::elf::Plt &&
+          SectionName != section_names::elf::Iplt &&
+          !SectionName.starts_with(section_names::elf::PltPrefix))
+        continue;
+      if (Sec.Size == 0 || Sec.Size > std::numeric_limits<size_t>::max())
+        continue;
+      const size_t Size = !Sec.Data.empty()
+                              ? std::min<size_t>(Sec.Data.size(), Sec.Size)
+                              : static_cast<size_t>(Sec.Size);
+      const uint8_t *Bytes =
+          !Sec.Data.empty() ? Sec.Data.data() : Image.readVA(Sec.VA, Size);
+      forEachX86ImportThunk(Image, Bytes, Size, Sec.VA,
+                            [&](uint64_t Thunk, size_t, uint64_t Slot) {
+                              const auto Named = Names.Imports.find(Slot);
+                              if (Named == Names.Imports.end() ||
+                                  Names.Imports.count(Thunk))
+                                return;
+                              std::string Name = Named->second;
+                              if (libc::isNoReturnWhereverDefined(Name))
+                                Names.NeverReturningStubs.insert(Thunk);
+                              Names.Imports.try_emplace(Thunk, std::move(Name));
+                              Names.StubSlots.try_emplace(Thunk, Slot);
+                            });
+    }
   // ELFv1 binds a TOC-relative veneer to this name only for the expected
   // r2. The evaluator checks the live register before using the import slot.
   if (isPowerPC64ELFv1(Image.Arch))

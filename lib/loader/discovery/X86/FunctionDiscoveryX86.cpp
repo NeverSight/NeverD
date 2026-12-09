@@ -19,6 +19,7 @@
 #include "../FunctionDiscoveryDetail.h"
 
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/LinkerThunk.h"
 #include "neverd/support/ISAEncoding.h"
 
 #include <capstone/capstone.h>
@@ -29,15 +30,12 @@
 
 namespace neverd {
 
-size_t scanImportThunksX86(BinaryImage &Img, const Segment &Seg,
-                           const std::map<va_t, size_t> &Targets,
-                           std::set<va_t> &Existing,
-                           const ImportThunkCandidates &Candidates) {
-  const uint8_t *D = Seg.Data.data();
-  size_t N = Seg.Data.size();
-  if (N < x86::kJmpIndirectLen)
-    return 0;
-
+void forEachX86ImportThunk(
+    const BinaryImage &Img, const uint8_t *D, size_t N, uint64_t VA,
+    llvm::function_ref<void(uint64_t Thunk, size_t ThunkSize, uint64_t Slot)>
+        Found) {
+  if (!D || N < x86::kJmpIndirectLen)
+    return;
   const bool Is64 = Img.Arch == Arch::X64;
   // An i386 PIC PLT entry jumps through its GOT entry by the base the
   // dynamic section names, DT_PLTGOT, which its caller holds in EBX.
@@ -47,7 +45,6 @@ size_t scanImportThunksX86(BinaryImage &Img, const Segment &Seg,
   const size_t SearchOffset = PltGot ? 0 : 1;
   const uint8_t SearchByte =
       PltGot ? x86::kJmpIndirectOp : x86::kJmpIndirectModRM;
-  size_t Added = 0;
   for (size_t I = 0; I + x86::kJmpIndirectLen <= N; ++I) {
     // Keep the final complete instruction and overlapping candidates.
     const auto *Match = static_cast<const uint8_t *>(std::memchr(
@@ -60,7 +57,7 @@ size_t scanImportThunksX86(BinaryImage &Img, const Segment &Seg,
     const bool ThroughGOT = PltGot && D[I + 1] == x86::kJmpIndirectGOTModRM;
     if (!ThroughGOT && D[I + 1] != x86::kJmpIndirectModRM)
       continue;
-    va_t InsnVA = Seg.VA + I;
+    va_t InsnVA = VA + I;
     va_t Target;
     if (ThroughGOT) {
       int32_t Disp;
@@ -76,9 +73,6 @@ size_t scanImportThunksX86(BinaryImage &Img, const Segment &Seg,
                   sizeof(AbsAddr));
       Target = AbsAddr;
     }
-    auto TargetIt = Targets.find(Target);
-    if (TargetIt == Targets.end())
-      continue;
     // An endbr marker right before the jump starts the thunk, and a bnd
     // prefix between them belongs to the jump.  A lone F2 byte may end the
     // previous instruction, so it only counts after an endbr.
@@ -95,17 +89,30 @@ size_t scanImportThunksX86(BinaryImage &Img, const Segment &Seg,
     else if (Start > 0 && D[Start - 1] == x86::kBndPrefix &&
              EndbrBefore(Start - 1))
       Start -= 1 + x86::kEndbrLen;
-    const va_t ThunkVA = Seg.VA + Start;
-    const size_t ThunkLen = I + x86::kJmpIndirectLen - Start;
-    if (!Img.isCodeRange(ThunkVA, ThunkLen) ||
-        !Candidates.allows(ThunkVA, ThunkLen))
-      continue;
-    Img.recordImportStub(ThunkVA, TargetIt->second);
-    if (!Existing.insert(ThunkVA).second)
-      continue;
-    Img.Symbols.push_back(Symbol::makeFunc(ThunkVA, ThunkLen));
-    ++Added;
+    Found(VA + Start, I + x86::kJmpIndirectLen - Start, Target);
   }
+}
+
+size_t scanImportThunksX86(BinaryImage &Img, const Segment &Seg,
+                           const std::map<va_t, size_t> &Targets,
+                           std::set<va_t> &Existing,
+                           const ImportThunkCandidates &Candidates) {
+  size_t Added = 0;
+  forEachX86ImportThunk(Img, Seg.Data.data(), Seg.Data.size(), Seg.VA,
+                        [&](uint64_t ThunkVA, size_t ThunkLen, uint64_t Slot) {
+                          auto TargetIt = Targets.find(Slot);
+                          if (TargetIt == Targets.end())
+                            return;
+                          if (!Img.isCodeRange(ThunkVA, ThunkLen) ||
+                              !Candidates.allows(ThunkVA, ThunkLen))
+                            return;
+                          Img.recordImportStub(ThunkVA, TargetIt->second);
+                          if (!Existing.insert(ThunkVA).second)
+                            return;
+                          Img.Symbols.push_back(
+                              Symbol::makeFunc(ThunkVA, ThunkLen));
+                          ++Added;
+                        });
   return Added;
 }
 

@@ -56,6 +56,14 @@ struct ImageNames {
   /// The stubs of imports, ascending: a jump to one leaves the function
   /// whether or not the stub is one of the functions written.
   std::vector<va_t> ImportStubs;
+  /// The slot each stub the route paired with one by its jump goes through,
+  /// where no import of the loader's owns the slot: a call of the stub calls
+  /// what the slot holds.
+  llvm::DenseMap<va_t, va_t> StubSlots;
+  /// Those of them whose slot's name never returns wherever it is defined
+  /// (libc::isNoReturnWhereverDefined): a call of one does not return,
+  /// whichever module's routine of the name the slot holds.
+  llvm::DenseSet<va_t> NeverReturningStubs;
   /// Whether the route reads a jump table's entries itself, because the
   /// loader's reads of immutable memory do not take the image's machine;
   /// and every address the loader writes at when it relocates the image,

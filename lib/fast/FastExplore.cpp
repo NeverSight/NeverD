@@ -272,9 +272,17 @@ bool FunctionExplorer::neverReturnsFrom(va_t Target, bool BoundModuleImport) {
   if (NoReturnReads)
     NoReturnReads->insert(Target);
   const auto [Answer, New] = NoReturnTargets.try_emplace(Target, false);
-  if (New)
-    Answer->second = NoReturn.contains(Image, Target) ||
-                     (AlsoNeverReturn && AlsoNeverReturn->count(Target));
+  if (New) {
+    bool Never = NoReturn.contains(Image, Target) ||
+                 (AlsoNeverReturn && AlsoNeverReturn->count(Target));
+    // A stub paired with its slot by its jump calls what the slot holds:
+    // the routine the slot's name binds it to, whichever module defines it.
+    if (!Never && StubSlots)
+      if (const auto Slot = StubSlots->find(Target); Slot != StubSlots->end())
+        Never = (NeverReturningStubs && NeverReturningStubs->count(Target)) ||
+                neverReturnsThrough(Slot->second);
+    Answer->second = Never;
+  }
   return Answer->second;
 }
 

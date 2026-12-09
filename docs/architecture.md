@@ -16890,7 +16890,14 @@ text needs it, `&__imp_name`. A slot the dynamic linker binds by name to a
 function the image defines, as a stub in `.plt.got` jumps through, is read
 the same way: a module loaded before may define the name too, so a jump
 through the slot calls the name, and a read of it is `&name`, not for
-certain the image's own function.
+certain the image's own function. On x86 the stubs that jump through such a
+slot, or through a slot only a `GLOB_DAT` relocation binds to an import,
+are in no stub list of the loader's: the route finds each stub of a PLT
+section by the jump the loader's import-thunk scan reads
+(`forEachX86ImportThunk`) and calls it by the slot's name. A call of one
+does not return where the slot's name never returns wherever it is defined
+(`libc::isNoReturnWhereverDefined`), as `std::terminate`, or where a call
+through the slot does not.
 
 Call arguments come from facts, in this order: the callee's own parameters,
 the C library catalog for an import, and for a stub of an import that the
