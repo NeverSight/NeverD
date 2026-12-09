@@ -16967,6 +16967,20 @@ read the result of anything it calls. Each return of a function that returns
 nothing is written `return;`, and a jump from it to another function is
 written as a call of that function followed by `return;`.
 
+x86's `setcc` writes a register's low byte and keeps the others, which the
+lifter gives as the whole register read, masked and merged
+(`rax & 0xffffffffffffff00 | c`), as a narrower move is a piece of the
+register. A block's assignment of a register's low bytes over what it held
+where the block started is written as a write of those bytes,
+`*(uint8_t *)&rax = c;`, as a narrow store to a frame slot is, so the text
+does not read the bytes the register keeps (`FunctionPrinter::lowBytesWritten`).
+A function every return of which leaves the integer result register's other
+bytes as its caller handed them returns only the bytes it wrote, as the main
+pipeline types such a result: `return *(uint64_t *)rdi != 0;`, not the
+caller's bytes merged with it (`FunctionPrinter::narrowResult`). Where one
+way returns the whole register, or a jump hands back what another function
+returns, the whole register is the result.
+
 What the loader puts in the slot of an import is the import's address, so a
 read of the whole slot is written `&name`, and the slot itself, where the
 text needs it, `&__imp_name`. A slot the dynamic linker binds by name to a

@@ -301,6 +301,21 @@ private:
   /// from a restore saves the register again, revises the liveness of \p Fl
   /// so those saves read nothing.
   void findSaves(FunctionFlow &Fl);
+  /// The bytes of the integer result register the function returns where
+  /// every way it returns one leaves the register's other bytes as its
+  /// caller handed them, as a setcc of its low byte does: the caller's own
+  /// bytes are no result of the function, and the main pipeline types such
+  /// a result as narrow. Zero where the function returns the whole
+  /// register, or nothing.
+  unsigned narrowResult();
+  /// Whether \p V is \p Old with its low bytes replaced by \p New: a piece
+  /// of it, or the read-modify-write x86's setcc lifts to,
+  /// `old & ~mask | zext(new)`, whose mask clears exactly those bytes.
+  bool lowBytesWritten(Value V, Value &Old, Value &New) const;
+  /// Writes \p Returned, what the function returns in the integer result
+  /// register from \p Block: only the bytes narrowResult() found, of a
+  /// narrow result.
+  void returnedInteger(Value Returned, uint32_t Block);
   /// A read or write of memory at \p Address, of \p Size bytes, as an
   /// integer, or as the floating format of \p Float bytes where that is
   /// not zero.
@@ -371,6 +386,10 @@ private:
   /// saves a register or an intrinsic that only gives a value nothing
   /// reads.
   std::vector<uint8_t> Saves;
+  /// What narrowResult() found, and by block, whether a path from the start
+  /// to where it ends wrote more of the result register than its low bytes.
+  unsigned ResultBytes = 0;
+  std::vector<uint8_t> ResultChanged;
   std::vector<uint8_t> Used;
   std::string CastText;
   llvm::DenseMap<uint64_t, std::string> Quoted;

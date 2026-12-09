@@ -1399,6 +1399,73 @@ TEST(FastDecompile, ARegisterSavedAgainPastItsRestoreIsSavedNotStored) {
       << GoOut;
 }
 
+// x86's setcc writes the low byte of a register and keeps the others. A
+// function that returns so returns that byte, as the main pipeline types
+// it: its caller's own bytes are none of its result. A register a block
+// writes the low byte of is written so, without reading what the others
+// held. Where one way returns the whole register, all of it is the result.
+TEST(FastDecompile, ASetccResultIsTheByteItSets) {
+  constexpr uint8_t First[] = {
+      0x48, 0x83, 0x3f, 0x00, // 0x401000 f: cmp qword [rdi], 0
+      0x0f, 0x95, 0xc0,       //   setne al
+      0xc3,                   //   ret
+  };
+  constexpr uint8_t Second[] = {
+      0x48, 0x39, 0xf7,       // 0x401010 f2: cmp rdi, rsi
+      0x0f, 0x95, 0xc1,       //   setne cl
+      0x48, 0x85, 0xd2,       //   test rdx, rdx
+      0x74, 0x05,             //   je 0x401020
+      0xe8, 0x30, 0,    0, 0, //   call g
+      0x0f, 0xb6, 0xc1,       // 0x401020: movzx eax, cl
+      0xc3,                   //   ret
+  };
+  constexpr uint8_t Third[] = {
+      0x48, 0x85, 0xff,       // 0x401030 f3: test rdi, rdi
+      0x74, 0x04,             //   je 0x401039
+      0x48, 0x89, 0xf0,       //   mov rax, rsi
+      0xc3,                   //   ret
+      0x48, 0x83, 0xfe, 0x05, // 0x401039: cmp rsi, 5
+      0x0f, 0x9c, 0xc0,       //   setl al
+      0xc3,                   //   ret
+  };
+  // And one where the ways meet at the return.
+  constexpr uint8_t Fourth[] = {
+      0x48, 0x85, 0xff,       // 0x401060 f4: test rdi, rdi
+      0x74, 0x05,             //   je 0x40106a
+      0x48, 0x89, 0xf0,       //   mov rax, rsi
+      0xeb, 0x07,             //   jmp 0x401071
+      0x48, 0x83, 0xfe, 0x05, // 0x40106a: cmp rsi, 5
+      0x0f, 0x9c, 0xc0,       //   setl al
+      0xc3,                   // 0x401071: ret
+  };
+  std::vector<uint8_t> Code(std::begin(First), std::end(First));
+  Code.resize(0x10, 0xcc);
+  Code.insert(Code.end(), std::begin(Second), std::end(Second));
+  Code.resize(0x30, 0xcc);
+  Code.insert(Code.end(), std::begin(Third), std::end(Third));
+  Code.resize(0x50, 0xcc);
+  Code.push_back(0xc3); // 0x401050 g: ret
+  Code.resize(0x60, 0xcc);
+  Code.insert(Code.end(), std::begin(Fourth), std::end(Fourth));
+  const std::string Out =
+      fasttest::decompile(sysvCaller(Code, "puts"), {{0x401000, "f"},
+                                                     {0x401010, "f2"},
+                                                     {0x401030, "f3"},
+                                                     {0x401050, "g"},
+                                                     {0x401060, "f4"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("return *(uint64_t *)rdi != 0;"), std::string::npos) << Out;
+  const std::string F2 = fasttest::functionText(Out, "f2");
+  EXPECT_NE(F2.find("*(uint8_t *)&rcx = rdi != rsi;"), std::string::npos)
+      << Out;
+  EXPECT_EQ(F2.find("0xffffffffffffff00"), std::string::npos) << Out;
+  const std::string F3 = fasttest::functionText(Out, "f3");
+  EXPECT_NE(F3.find("0xffffffffffffff00"), std::string::npos) << Out;
+  const std::string F4 = fasttest::functionText(Out, "f4");
+  EXPECT_NE(F4.find("0xffffffffffffff00"), std::string::npos) << Out;
+  EXPECT_EQ(F4.find("(uint8_t)"), std::string::npos) << Out;
+}
+
 // A function of the image names the words it reads above its home area,
 // each as wide as it reads it, and takes every register position before
 // them; its callers list them.
