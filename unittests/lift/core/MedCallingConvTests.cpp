@@ -27,10 +27,12 @@
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
 #include <algorithm>
 #include <memory>
@@ -8625,6 +8627,116 @@ TEST(MedLLVMReturn, UsesWidestAuthoritativeIntegerReturnPhi) {
   ASSERT_NE(ReturnInst->getReturnValue(), nullptr);
   EXPECT_FALSE(llvm::isa<llvm::ZExtInst>(ReturnInst->getReturnValue()))
       << "a preceding EAX phi must not hide the loop-carried RAX value";
+}
+
+TEST(MedLLVMReturn, UsesWidestIntegerReturnPhiOfAnEpiloguePredecessor) {
+  // A libzstd routine returns -1 after `mov rax, -1` on one path, a
+  // callee's error on another and 0 after `xor eax, eax` on a third, through
+  // a stack-check block to a shared epilogue. The return block has no phi,
+  // so the walk reads its predecessor's: there the EAX phi, which keeps
+  // EAX's older value on the RAX paths, comes before the RAX phi.
+  constexpr Arch TheArch = Arch::X64;
+  constexpr va_t EntryAddress = 0x5180;
+  constexpr va_t LeftAddress = EntryAddress + 0x10;
+  constexpr va_t RightAddress = EntryAddress + 0x20;
+  constexpr va_t JoinAddress = EntryAddress + 0x30;
+  constexpr va_t ReturnAddress = EntryAddress + 0x40;
+  const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
+
+  MedFunc Func;
+  Func.Entry = EntryAddress;
+  Func.Name = "widest_return_phi_before_epilogue";
+  Func.ReturnType = NdType::makeInt(8, false);
+  MedVar Condition = reg(1, 0, 8, x86reg::RDI, TheArch);
+  Func.Params.push_back(Condition);
+
+  MedBlock Entry;
+  Entry.Id = 0;
+  Entry.StartAddr = EntryAddress;
+  Entry.EndAddr = EntryAddress + 1;
+  Entry.Succs = {1, 2};
+  MedOp Split;
+  Split.Opcode = NdOp::COND_BR;
+  Split.addInput(MedVar::makeConst(LeftAddress, 8));
+  Split.addInput(Condition);
+  Entry.Ops.push_back(std::move(Split));
+
+  auto makePredecessor = [&](int Id, va_t Address) {
+    MedBlock Block;
+    Block.Id = Id;
+    Block.StartAddr = Address;
+    Block.EndAddr = Address + 1;
+    Block.Preds = {0};
+    Block.Succs = {3};
+    MedOp Branch;
+    Branch.Opcode = NdOp::BRANCH;
+    Branch.addInput(MedVar::makeConst(JoinAddress, 8));
+    Block.Ops.push_back(std::move(Branch));
+    return Block;
+  };
+
+  MedBlock Join;
+  Join.Id = 3;
+  Join.StartAddr = JoinAddress;
+  Join.EndAddr = JoinAddress + 1;
+  Join.Preds = {1, 2};
+  Join.Succs = {4};
+  PhiNode Narrow;
+  Narrow.Output = reg(2, 1, 4, TRI.IntReturnReg, TheArch);
+  Narrow.Args = {{1, MedVar::makeConst(2, 4)}, {2, MedVar::makeConst(0, 4)}};
+  Join.Phis.push_back(std::move(Narrow));
+  PhiNode Wide;
+  Wide.Output = reg(3, 1, 8, TRI.IntReturnReg, TheArch);
+  Wide.Args = {{1, MedVar::makeConst(UINT64_C(0xFFFFFFFFFFFFFFFF), 8)},
+               {2, MedVar::makeConst(0, 8)}};
+  Join.Phis.push_back(std::move(Wide));
+  MedOp ToEpilogue;
+  ToEpilogue.Opcode = NdOp::BRANCH;
+  ToEpilogue.addInput(MedVar::makeConst(ReturnAddress, 8));
+  Join.Ops.push_back(std::move(ToEpilogue));
+
+  MedBlock Epilogue;
+  Epilogue.Id = 4;
+  Epilogue.StartAddr = ReturnAddress;
+  Epilogue.EndAddr = ReturnAddress + 1;
+  Epilogue.Preds = {3};
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = ReturnAddress;
+  Return.addInput(reg(3, 1, 8, TRI.IntReturnReg, TheArch));
+  Epilogue.Ops.push_back(Return);
+
+  Func.Blocks = {std::move(Entry), makePredecessor(1, LeftAddress),
+                 makePredecessor(2, RightAddress), std::move(Join),
+                 std::move(Epilogue)};
+
+  llvm::LLVMContext Context;
+  auto Module = MedLLVMEmitter().emit({Func}, Context, Func.Name, TheArch);
+  ASSERT_NE(Module, nullptr);
+  llvm::Function *Function = verifiedFunction(*Module, Func.Name);
+  ASSERT_NE(Function, nullptr);
+  llvm::DominatorTree Dominators(*Function);
+  std::vector<llvm::AllocaInst *> Slots;
+  for (llvm::Instruction &Instruction : Function->getEntryBlock())
+    if (auto *Slot = llvm::dyn_cast<llvm::AllocaInst>(&Instruction);
+        Slot && llvm::isAllocaPromotable(Slot))
+      Slots.push_back(Slot);
+  llvm::PromoteMemToReg(Slots, Dominators);
+
+  const llvm::ReturnInst *ReturnInst = nullptr;
+  for (const llvm::BasicBlock &BB : *Function)
+    for (const llvm::Instruction &Instruction : BB)
+      if (auto *Candidate = llvm::dyn_cast<llvm::ReturnInst>(&Instruction))
+        ReturnInst = Candidate;
+  ASSERT_NE(ReturnInst, nullptr);
+  const auto *Merged =
+      llvm::dyn_cast_or_null<llvm::PHINode>(ReturnInst->getReturnValue());
+  ASSERT_NE(Merged, nullptr) << "the return reads a merge of both paths";
+  bool SawError = false;
+  for (const llvm::Value *Incoming : Merged->incoming_values())
+    if (const auto *Constant = llvm::dyn_cast<llvm::ConstantInt>(Incoming))
+      SawError |= Constant->getZExtValue() == UINT64_C(0xFFFFFFFFFFFFFFFF);
+  EXPECT_TRUE(SawError) << "the RAX path returns the whole 64-bit -1";
 }
 
 TEST(MedLLVMReturn, UsesLatestFloatDefinitionBeforeWidthPreference) {

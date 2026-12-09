@@ -632,14 +632,25 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           RetVal = ReturnRegisterValue(*RetVar);
           break;
         }
+        // As in the return block, the widest phi of the integer return
+        // register carries its whole value: a narrower view's phi can keep
+        // what the view held before a wider write on another path.
+        const MedVar *RetPhi = nullptr;
         for (auto &Phi : Blk.Phis) {
           if (Phi.Output.Kind == MedVar::Reg && Phi.Output.Size > 0 &&
               (WantX87 ? TRI.isX87StackReg(Phi.Output.RegOff)
                        : Phi.Output.RegOff == RetRegOff)) {
-            rejectEscapingAddressFragment(Phi.Output, "a return value");
-            RetVal = GetReturnValue(Phi.Output);
-            break;
+            if (WantFloat) {
+              RetPhi = &Phi.Output;
+              break;
+            }
+            if (!RetPhi || Phi.Output.Size > RetPhi->Size)
+              RetPhi = &Phi.Output;
           }
+        }
+        if (RetPhi) {
+          rejectEscapingAddressFragment(*RetPhi, "a return value");
+          RetVal = GetReturnValue(*RetPhi);
         }
         if (!RetVal) {
           for (int P : Blk.Preds)
