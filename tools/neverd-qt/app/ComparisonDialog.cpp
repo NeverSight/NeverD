@@ -321,6 +321,20 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   SettingsButton->setObjectName("comparisonSettings");
   SettingsButton->setText(tr("Settings"));
   SettingsButton->setCheckable(true);
+  // The disclosure of the panel below, which the bare word did not look like
+  // among the buttons of the row: its chevron points to the end of the line
+  // while the panel is closed and down while it is open, as the Pathfinder's
+  // panels' do.
+  SettingsButton->setProperty("glyphToggle", true);
+  SettingsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  const auto Disclose = [SettingsButton](bool Open) {
+    SettingsButton->setArrowType(Open ? Qt::DownArrow
+                                 : SettingsButton->isRightToLeft()
+                                     ? Qt::LeftArrow
+                                     : Qt::RightArrow);
+  };
+  Disclose(false);
+  connect(SettingsButton, &QToolButton::toggled, SettingsButton, Disclose);
   // Until a comparison exists, Compare is the dialog's default action: it
   // takes the accent, and Return starts it (update).  Afterwards it gives up
   // the key and keeps the accent, as the window's main action: no window is

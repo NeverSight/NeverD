@@ -12,6 +12,7 @@
 #include "ActionRegistry.h"
 #include "AddressSpace.h"
 #include "ChooserView.h"
+#include "ComparisonDialog.h"
 #include "DevicePixels.h"
 #include "DialogReturnKey.h"
 #include "Docking.h"
@@ -1805,6 +1806,59 @@ private slots:
     QCOMPARE(
         list.selectedText().section(QLatin1Char('\t'), NameColumn, NameColumn),
         name);
+  }
+
+  void theComparisonSettingsToggleShowsItsDisclosure_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<Qt::LayoutDirection>("direction");
+    for (const bool dark : {false, true})
+      for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft})
+        QTest::newRow(qPrintable(QStringLiteral("%1-%2")
+                                     .arg(dark ? "dark" : "light")
+                                     .arg(direction == Qt::LeftToRight
+                                              ? "left-to-right"
+                                              : "right-to-left")))
+            << dark << direction;
+  }
+
+  void theComparisonSettingsToggleShowsItsDisclosure() {
+    // Among the row's buttons the bare word "Settings" did not look like
+    // something to press. It opens the panel below the row, which its
+    // chevron says as a disclosure's does: it points to the end of the line
+    // while the panel is closed and down while it is open.
+    QFETCH(bool, dark);
+    QFETCH(Qt::LayoutDirection, direction);
+    Theme::instance().setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    Theme::instance().apply();
+    QGuiApplication::setLayoutDirection(direction);
+    const auto restore = qScopeGuard(
+        [] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+    ComparisonDialog dialog(QStringLiteral("unused-worker"), QString(),
+                            nullptr);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *toggle = dialog.findChild<QToolButton *>("comparisonSettings");
+    auto *panel = dialog.findChild<QCheckBox *>("comparisonAnalyzeRegions");
+    QVERIFY(toggle && panel);
+    const Qt::ArrowType closed =
+        direction == Qt::RightToLeft ? Qt::LeftArrow : Qt::RightArrow;
+    QVERIFY(!panel->isVisible());
+    QCOMPARE(toggle->arrowType(), closed);
+    // The chevron has room beside the word, and what is drawn changes when
+    // the panel opens.
+    const int word = toggle->fontMetrics().horizontalAdvance(toggle->text());
+    QVERIFY2(toggle->width() >= word + 12,
+             qPrintable(QStringLiteral("%1 wide for a word %2 wide")
+                            .arg(toggle->width())
+                            .arg(word)));
+    const QImage shut = toggle->grab().toImage();
+    toggle->click();
+    QVERIFY(panel->isVisible());
+    QCOMPARE(toggle->arrowType(), Qt::DownArrow);
+    QVERIFY(toggle->grab().toImage() != shut);
+    toggle->click();
+    QVERIFY(!panel->isVisible());
+    QCOMPARE(toggle->arrowType(), closed);
   }
 
   void splitterHandlesKeepAHairlineInTheirRoom_data() {
