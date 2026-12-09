@@ -58,6 +58,13 @@ bool codeFormat(ChooserModel::Format format) {
          format == ChooserModel::Format::SegmentAddress;
 }
 
+/// Whether a column holds numbers, which stand against the right edge of
+/// their column and under a title that stands there too.
+bool numberFormat(ChooserModel::Format format) {
+  return format == ChooserModel::Format::Hex ||
+         format == ChooserModel::Format::Decimal;
+}
+
 QFont codeColumnFont() {
   QFont font = Theme::instance().codeFont();
   font.setPointSizeF(QFontInfo(QApplication::font()).pointSizeF());
@@ -824,7 +831,7 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
       return codeColumnFont();
     return {};
   case Qt::TextAlignmentRole:
-    if (column.format == Format::Hex || column.format == Format::Decimal)
+    if (numberFormat(column.format))
       return int(Qt::AlignRight | Qt::AlignVCenter);
     return {};
   default:
@@ -834,8 +841,11 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
 
 QVariant ChooserModel::headerData(int section, Qt::Orientation orientation,
                                   int role) const {
-  if (orientation != Qt::Horizontal || role != Qt::DisplayRole ||
-      section >= columns_.size())
+  if (orientation != Qt::Horizontal || section >= columns_.size())
+    return {};
+  if (role == Qt::TextAlignmentRole && numberFormat(columns_[section].format))
+    return int(Qt::AlignRight | Qt::AlignVCenter);
+  if (role != Qt::DisplayRole)
     return {};
   return QCoreApplication::translate("Choosers", columns_[section].title);
 }

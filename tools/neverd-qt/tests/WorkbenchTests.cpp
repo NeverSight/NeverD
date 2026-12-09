@@ -19309,6 +19309,51 @@ private slots:
     QVERIFY(list->model().filter().isEmpty());
   }
 
+  void aColumnOfNumbersHasItsTitleOverThem() {
+    // Numbers keep to the right edge of their column, so the title of a
+    // column of them stands there too, not a long way left of its numbers.
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    const QVariant right = int(Qt::AlignRight | Qt::AlignVCenter);
+    int numbers = 0;
+    for (const auto kind :
+         {ChooserKind::Functions, ChooserKind::Strings, ChooserKind::Segments,
+          ChooserKind::Imports, ChooserKind::Exports}) {
+      ChooserModel model(bench.session, bench.window->addressSpace(), kind);
+      model.setLocalRows({QJsonObject{{"name", "x"}}});
+      for (int column = 0; column < model.columnCount(); ++column) {
+        const QVariant cells =
+            model.index(0, column).data(Qt::TextAlignmentRole);
+        QCOMPARE(
+            model.headerData(column, Qt::Horizontal, Qt::TextAlignmentRole),
+            cells);
+        numbers += cells == right;
+      }
+    }
+    QVERIFY(numbers >= 5);
+    // The functions' length is a number; their name and start are not.
+    ChooserModel functions(bench.session, bench.window->addressSpace(),
+                           ChooserKind::Functions);
+    QCOMPARE(functions.headerData(3, Qt::Horizontal, Qt::TextAlignmentRole),
+             right);
+    QVERIFY(functions.headerData(0, Qt::Horizontal, Qt::TextAlignmentRole)
+                .isNull());
+    QVERIFY(functions.headerData(2, Qt::Horizontal, Qt::TextAlignmentRole)
+                .isNull());
+    // The type libraries' counts are numbers too.
+    TypeLibrariesView libraries(bench.session);
+    auto *list =
+        libraries.findChild<QTreeWidget *>(QStringLiteral("typeLibrariesList"));
+    QVERIFY(list);
+    int counts = 0;
+    for (int column = 0; column < list->columnCount(); ++column) {
+      const int alignment = list->headerItem()->textAlignment(column);
+      if (alignment & Qt::AlignRight)
+        ++counts;
+    }
+    QCOMPARE(counts, 3);
+    QVERIFY(!(list->headerItem()->textAlignment(0) & Qt::AlignRight));
+  }
+
   void aListRowShowsTheIconOfWhatItIs() {
     // Each row of every list shows, in its first column, the icon of what
     // the row says it is, or its list's where it has none of its own.
