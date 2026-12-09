@@ -725,10 +725,10 @@ typed call argument printed.
   IR reaches neither.
 - LLVM C whole-image units of the Linux Rust x86-64 probes print again
   (`14a742416c`: the cause was a PHI the integer-slice pass broke, not the
-  stale-address refusals). Each still leaves out about 30 functions the
-  LLVM emitter refuses: "ambiguous reachable read-only table-base
-  address", "read-only table address ... has an unproved runtime offset",
-  "relocatable code-address value ...".
+  stale-address refusals). Each leaves out 3 functions the LLVM emitter
+  refuses (29 before 4d0435cae5 and 633cce98bf): two "ambiguous reachable
+  read-only table-base address" and one "relocatable code-address value
+  ... has no unique lifted function entry".
 - 15 functions of the 608 corpus, census and coverage images still read a
   temporary that nothing assigns (144 before the printer fix, 31 before
   `09a7a9f265`): gawk (8), `xcpt4` on ARM32 (4: call arguments `t12_3` and
@@ -789,6 +789,40 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
+- **LLVM route: indirect calls through sentinel-walked records.** bash's
+  `o_options` walks (`for (i = 0; o_options[i].name; i++)`, then
+  `o_options[i].get_func ? (*get_func) (name) : *o_options[i].variable`)
+  and readline's variable tables leave out 11 functions of bash and 11 of
+  gawk with "pointer-table load used as an indirect-call target ... has no
+  complete code-slot role". In `minus_o_option_value` the index is
+  bounded only by the table's NULL-named sentinel and the column mixes
+  relocated function pointers with NULL (gawk's cases are not yet looked
+  at), so the nullable-domain rule in `MedLLVMCodePtrResolve.cpp`
+  (complete slot set plus a non-null guard on the same loaded value) does
+  not apply. In a relocated image every code pointer in data has a
+  relocation, so a word without one is never a callable address there;
+  whether that makes the mirror's loaded word a faithful call target needs
+  a decision on that role gate.
+- **LLVM route: runtime offsets in images that run where they are linked.**
+  The Go windows probes are RELOCS_STRIPPED, so
+  `imageNamesObjectsOnlyByProvenance` is false and the indexed resolver
+  still asks each runtime term for a stable-offset proof: 20 functions per
+  probe ("read-only table address ... has an unproved runtime offset").
+  There `base + term` and `term + offset` give the same number, so the
+  role is ambiguous for real; a bound on the term or an extent for the
+  base's object would decide it.
+- **MIPS PIC jump tables.** A switch in a clang -O2 -fPIC mips or mipsel
+  shared object loads its table's page from the GOT, adds the index times
+  four and the table's offset, loads a `.gpword` entry and jumps to `$gp`
+  plus that entry. The jump-table resolver knows no gp-relative entries,
+  so the CFG builder reads the `jr` as an indirect tail call (`INDIR_CALL`
+  then `RETURN`) and the LLVM route refuses the function.
+- **Narrow view phis keep older values.** At a join MedIR keeps a phi for
+  each register view, and `fixupSubRegisters` projects a block's last
+  wide write only onto the views other blocks read, so a dead view's phi
+  can keep the view's older value on paths that wrote the whole register
+  (EAX's phi after `mov rax, -1`). Nothing may read such a phi as the
+  register; the LLVM route's return walk did until dd945b4f76.
 - **LLVM route: a returned value that merges a function address with other
   values is refused.** "relocatable code-address value ... has no unique
   lifted code identity": 9 of bash's 46 refused functions. In
