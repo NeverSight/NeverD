@@ -11,6 +11,15 @@
 /// Contrast color themes (token colors and editor surfaces); widget chrome is
 /// in ChromeColors.def.
 ///
+/// A few values of the Light and Dark themes differ from theirs, where theirs
+/// leave something hard to see; lightAndDarkThemesKeepWhatMattersReadable
+/// holds them to what a reader needs.  The Dark selection (ListingSelection
+/// and HexCurrent) is the deep blue that the Dark chrome's lists
+/// (ListSelection) and GraphNodeTitleCurrent already use, so that the blue
+/// and green text keeps 3:1 on it; a graph's node borders (GraphNodeBorder)
+/// stand out of its canvas at 3:1; and the edge it highlights
+/// (GraphEdgeHighlight) has the color of DiffChanged.
+///
 //===----------------------------------------------------------------------===//
 
 // NEVERD_THEME_COLOR(Role, Light, Dark, LightHighContrast, DarkHighContrast)
@@ -72,7 +81,7 @@ NEVERD_THEME_COLOR(ListingCurrentLine, "#F0F0F0", "#2A2D2E", "#00000000",
                    "#00000000")
 NEVERD_THEME_COLOR(ListingCurrentLineBorder, "#00000000", "#00000000",
                    "#0F4A85", "#F38518")
-NEVERD_THEME_COLOR(ListingSelection, "#ADD6FF", "#264F78", "#0F4A85", "#FFFFFF")
+NEVERD_THEME_COLOR(ListingSelection, "#ADD6FF", "#04395E", "#0F4A85", "#FFFFFF")
 NEVERD_THEME_COLOR(ListingSelectionText, "#00000000", "#00000000", "#FFFFFF",
                    "#000000")
 // The cursor's highlight and search matches: a fill, or in a high contrast
@@ -136,7 +145,7 @@ NEVERD_THEME_COLOR(GraphNodeBody, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
 NEVERD_THEME_COLOR(GraphNodeTitle, "#E8E8E8", "#2D2D2D", "#FFFFFF", "#000000")
 NEVERD_THEME_COLOR(GraphNodeTitleCurrent, "#CCE4F7", "#04395E", "#1A0F4A85",
                    "#1AFFFFFF")
-NEVERD_THEME_COLOR(GraphNodeBorder, "#C8C8C8", "#454545", "#0F4A85", "#6FC3DF")
+NEVERD_THEME_COLOR(GraphNodeBorder, "#898989", "#686868", "#0F4A85", "#6FC3DF")
 NEVERD_THEME_COLOR(GraphNodeBorderSelected, "#0090F1", "#007FD4", "#006BBD",
                    "#F38518")
 NEVERD_THEME_COLOR(GraphNodeShadow, "#D6D6D6", "#0A0A0A", "#00000000",
@@ -144,7 +153,7 @@ NEVERD_THEME_COLOR(GraphNodeShadow, "#D6D6D6", "#0A0A0A", "#00000000",
 NEVERD_THEME_COLOR(GraphEdgeNormal, "#0070C1", "#569CD6", "#0F4A85", "#569CD6")
 NEVERD_THEME_COLOR(GraphEdgeTrue, "#388A34", "#89D185", "#007100", "#73C991")
 NEVERD_THEME_COLOR(GraphEdgeFalse, "#CD3131", "#F48771", "#B5200D", "#F48771")
-NEVERD_THEME_COLOR(GraphEdgeHighlight, "#E2A700", "#FFD700", "#895503",
+NEVERD_THEME_COLOR(GraphEdgeHighlight, "#875C00", "#E2C08D", "#895503",
                    "#FFD370")
 // The edge a click selected, apart from the current block's edges.
 NEVERD_THEME_COLOR(GraphEdgeSelected, "#E8590C", "#FF922B", "#006BBD",
@@ -161,7 +170,7 @@ NEVERD_THEME_COLOR(HexByte, "#3B3B3B", "#D4D4D4", "#292929", "#FFFFFF")
 NEVERD_THEME_COLOR(HexZero, "#A0A0A0", "#6E6E6E", "#7F7F7F", "#A5A5A5")
 NEVERD_THEME_COLOR(HexAscii, "#A31515", "#CE9178", "#0F4A85", "#CE9178")
 NEVERD_THEME_COLOR(HexUnmapped, "#C8C8C8", "#4A4A4A", "#7F7F7F", "#A5A5A5")
-NEVERD_THEME_COLOR(HexCurrent, "#ADD6FF", "#264F78", "#0F4A85", "#FFFFFF")
+NEVERD_THEME_COLOR(HexCurrent, "#ADD6FF", "#04395E", "#0F4A85", "#FFFFFF")
 NEVERD_THEME_COLOR(HexCurrentText, "#000000", "#FFFFFF", "#FFFFFF", "#000000")
 
 // Pseudocode and IR text.

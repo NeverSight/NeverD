@@ -118,7 +118,9 @@ NEVERD_CHROME_COLOR(TabBar, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabActive, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabInactive, "#ECECEC", "#2D2D2D", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabActiveText, "#333333", "#FFFFFF", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(TabInactiveText, "#7A7A7A", "#969696", "#292929", "#FFFFFF")
+// The Light theme's inactive tab text is dark enough for 4.5:1 on the tab and
+// on the bar behind it (lightAndDarkThemesKeepWhatMattersReadable).
+NEVERD_CHROME_COLOR(TabInactiveText, "#686868", "#969696", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabActiveBorder, "#007ACC", "#007ACC", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(TabSeparator, "#F3F3F3", "#252526", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(DockTitle, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
