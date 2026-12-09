@@ -25,6 +25,7 @@
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ModelessDialog.h"
+#include "ScreenRoom.h"
 #include "Theme.h"
 
 #include <QCheckBox>
@@ -212,10 +213,14 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   setMinimumSize(limits::kComparisonMinimumWidth,
                  limits::kComparisonMinimumHeight);
   const auto Geometry = QSettings().value("comparison/geometry").toByteArray();
-  if (!Geometry.isEmpty())
-    restoreGeometry(Geometry);
-  if (screen())
-    resize(size().boundedTo(screen()->availableGeometry().size()));
+  const bool Restored = !Geometry.isEmpty() && restoreGeometry(Geometry);
+  if (screen()) {
+    // The size it starts at leaves room around the window on a small screen;
+    // a size the user chose keeps to the screen and no more.
+    const QSize Available = screen()->availableGeometry().size();
+    resize(Restored ? size().boundedTo(Available)
+                    : fitToScreen(size(), Available));
+  }
   auto *Root = new QVBoxLayout(this);
   auto *Inputs = new QGridLayout;
   for (int I = 0; I < 2; ++I) {

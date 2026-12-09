@@ -36,6 +36,7 @@
 #include "PatchMenu.h"
 #include "ProjectDatabase.h"
 #include "RenamedPages.h"
+#include "ScreenRoom.h"
 #include "Session.h"
 #include "StyledText.h"
 #include "SymbolTablePromptDialog.h"
@@ -428,10 +429,11 @@ private slots:
   void theDependencyEvidenceWindowKeepsToASmallScreen() {
     // A window larger than its screen puts its title bar or its buttons out
     // of reach, which the comparison window already avoids. Only the window's
-    // own least size may exceed the room.
+    // own least size may exceed the room, which leaves a margin.
     ComparisonSession session(QString{});
     ComparisonFlowDialog dialog(session, nullptr);
-    const QSize room = dialog.screen()->availableGeometry().size();
+    const QSize room = dialog.screen()->availableGeometry().size() -
+                       ::neverd::limits::gui_config::kScreenRoomMargin;
     QVERIFY2(dialog.width() <= std::max(room.width(), dialog.minimumWidth()),
              qPrintable(QStringLiteral("%1 wide on %2")
                             .arg(dialog.width())
@@ -440,6 +442,20 @@ private slots:
              qPrintable(QStringLiteral("%1 high on %2")
                             .arg(dialog.height())
                             .arg(room.height())));
+  }
+
+  void aLargeWindowLeavesRoomAroundItOnASmallScreen() {
+    // A window as large as a 1366x768 display put its title bar and its
+    // buttons against the top and the bottom of the screen.
+    const QSize margin = ::neverd::limits::gui_config::kScreenRoomMargin;
+    QVERIFY(margin.width() > 0 && margin.height() > 0);
+    QCOMPARE(fitToScreen(QSize(1280, 800), QSize(1366, 768)),
+             QSize(1280, 768 - margin.height()));
+    QCOMPARE(fitToScreen(QSize(1280, 800), QSize(1000, 700)),
+             QSize(1000 - margin.width(), 700 - margin.height()));
+    // A screen with room to spare changes nothing.
+    QCOMPARE(fitToScreen(QSize(1280, 800), QSize(2560, 1440)),
+             QSize(1280, 800));
   }
 
   void comparisonPanesOfControlsStandAGutterApart() {

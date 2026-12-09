@@ -382,6 +382,12 @@ inline constexpr int kWorkbenchStyleHeaderChevronRoom = 7;
 /// A toolbar's separator stops this far short of the bar's edges.
 inline constexpr int kWorkbenchStyleToolBarSeparatorInset = 3;
 
+// tools/neverd-qt/app/ScreenRoom.h
+/// What a large window leaves of a screen too small for its size, in width and
+/// height: its title bar and buttons stay clear of the screen's edges and of
+/// a taskbar's.
+inline constexpr QSize kScreenRoomMargin{48, 80};
+
 inline constexpr QSize kQuickStartDialogSize{900, 560};
 inline constexpr QSize kQuickStartMinimumDialogSize{720, 460};
 inline constexpr int kDefaultArrayElementBytes = 1;

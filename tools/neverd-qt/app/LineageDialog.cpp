@@ -19,6 +19,7 @@
 #include "LineagePageView.h"
 #include "LineageReleaseView.h"
 #include "ModelessDialog.h"
+#include "ScreenRoom.h"
 #include "ShrinkableRow.h"
 
 #include <QCloseEvent>
@@ -88,10 +89,13 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   resize(limits::kLineageInitialWidth, limits::kLineageInitialHeight);
   setMinimumSize(limits::kLineageMinimumWidth, limits::kLineageMinimumHeight);
   const auto Geometry = QSettings().value("lineage/geometry").toByteArray();
-  if (!Geometry.isEmpty())
-    restoreGeometry(Geometry);
-  if (screen())
-    resize(size().boundedTo(screen()->availableGeometry().size()));
+  const bool Restored = !Geometry.isEmpty() && restoreGeometry(Geometry);
+  if (screen()) {
+    // As the comparison window does.
+    const QSize Available = screen()->availableGeometry().size();
+    resize(Restored ? size().boundedTo(Available)
+                    : fitToScreen(size(), Available));
+  }
   auto *Root = new QVBoxLayout(this);
   auto *Actions = new FlowLayout;
   Add = button(tr("&Add comparisons…"), "lineageAdd", this);
