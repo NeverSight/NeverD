@@ -44,7 +44,8 @@ namespace neverd {
 // through: an untouched register is then what the caller itself left.
 bool returnsStructFields(const MedFunc &Function,
                          llvm::ArrayRef<MedReturnReg> Shape, Arch Architecture,
-                         BinaryFormat Format, bool PreservedArguments) {
+                         BinaryFormat Format, bool PreservedArguments,
+                         const std::set<va_t> *RecordCallees) {
   if (Function.SkippedSSA || Function.Blocks.empty())
     return false;
   const auto &TRI = getTargetRegInfo(Architecture);
@@ -103,8 +104,28 @@ bool returnsStructFields(const MedFunc &Function,
         LastRegisterWrites[Out.RegOff] = &Op;
     }
   }
+  // A direct call of a routine that returns the record writes the field
+  // registers it leaves, as its remodeled call would.
+  std::set<uint32_t> RecordCalls;
+  if (RecordCallees)
+    for (const MedBlock &Block : Function.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
+            Op.Inputs[0].isConst() &&
+            RecordCallees->count(Op.Inputs[0].ConstVal))
+          RecordCalls.insert(Op.CallSiteId);
+  const auto FieldRegister = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg &&
+           llvm::any_of(Shape, [&](const MedReturnReg &Field) {
+             return V.RegOff == Field.RegOff &&
+                    V.Size >= (Field.Size ? Field.Size : 8);
+           });
+  };
   for (const auto &Clobber : Function.CallClobbers)
-    Unknown.insert(Identity(Clobber.Value));
+    if (RecordCalls.count(Clobber.CallSiteId) && FieldRegister(Clobber.Value))
+      Definitions.insert(Identity(Clobber.Value));
+    else
+      Unknown.insert(Identity(Clobber.Value));
   const auto Depend = [&](const MedVar &Output, const MedVar &Input) {
     if (!Output.Size || Input.isConst() || Input.Kind == MedVar::Param)
       return;
@@ -195,9 +216,15 @@ bool returnsStructFields(const MedFunc &Function,
             Field.RegOff >= Out.RegOff + Out.Size) {
           // A call cuts off older register writes, but its explicit result
           // is a new definition. Check that output with the same definedness
-          // rule as a copy of it; do not confuse it with a call clobber.
-          if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+          // rule as a copy of it; do not confuse it with a call clobber. A
+          // call that returns the record writes the field itself.
+          if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+            if (RecordCalls.count(Op.CallSiteId)) {
+              Written = true;
+              break;
+            }
             return false;
+          }
           continue;
         }
         // A synthetic low-byte view doesn't overwrite the full register.
@@ -1025,6 +1052,90 @@ void recoverPackedScalarReturnFromCallers(const BinaryImage &Img,
 // byproducts is handled on the direct-call path's redefine tracking) and to
 // functions WITHOUT an already recovered MultiReturn (a directly-called
 // struct returner keeps the proven Pipeline- propagated shape).
+std::set<va_t> forwardedRecordCallees(const MedFunc &Function,
+                                      llvm::ArrayRef<MedReturnReg> Shape,
+                                      unsigned ScanOps) {
+  using Key = std::tuple<MedVar::VarKind, int, int>;
+  const auto Identity = [](const MedVar &V) -> Key {
+    return {V.Kind, V.Id, V.SSAVer};
+  };
+  std::map<Key, const MedOp *> Definitions;
+  std::map<uint32_t, const MedOp *> Calls;
+  for (const MedBlock &Block : Function.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      if (Op.Output.Size && Op.Output.Kind != MedVar::Const)
+        Definitions.emplace(Identity(Op.Output), &Op);
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        Calls.emplace(Op.CallSiteId, &Op);
+    }
+  std::map<Key, uint32_t> Clobbers;
+  for (const MedCallClobber &Clobber : Function.CallClobbers)
+    Clobbers.emplace(Identity(Clobber.Value), Clobber.CallSiteId);
+  std::set<va_t> Callees;
+  // The routine a direct call at \p Site reaches.
+  const auto Note = [&](const MedOp &Call) {
+    if (Call.Opcode == NdOp::CALL && Call.NumInputs >= 1 &&
+        Call.Inputs[0].isConst())
+      Callees.insert(Call.Inputs[0].ConstVal);
+  };
+  // Where \p Value comes from, through copies: a call's clobber names it.
+  const auto Trace = [&](MedVar Value) {
+    for (unsigned Steps = 0; Steps < ScanOps; ++Steps) {
+      if (const auto Clobber = Clobbers.find(Identity(Value));
+          Clobber != Clobbers.end()) {
+        if (const auto Call = Calls.find(Clobber->second); Call != Calls.end())
+          Note(*Call->second);
+        return;
+      }
+      const auto Definition = Definitions.find(Identity(Value));
+      if (Definition == Definitions.end() ||
+          Definition->second->Opcode != NdOp::COPY ||
+          Definition->second->NumInputs != 1)
+        return;
+      Value = Definition->second->Inputs[0];
+    }
+  };
+  std::map<int, const MedBlock *> ById;
+  for (const MedBlock &Block : Function.Blocks)
+    ById.emplace(Block.Id, &Block);
+  for (const MedBlock &Return : Function.Blocks)
+    for (size_t At = 0; At < Return.Ops.size(); ++At) {
+      if (Return.Ops[At].Opcode != NdOp::RETURN)
+        continue;
+      for (const MedReturnReg &Field : Shape) {
+        const uint64_t Bytes = Field.Size ? Field.Size : 8;
+        // The field's last write before the return, back through the blocks
+        // only one predecessor enters.
+        const MedBlock *Block = &Return;
+        size_t Op = At;
+        for (unsigned Steps = 0; Block && Steps < ScanOps;) {
+          bool Done = false;
+          while (Op > 0 && !Done && Steps++ < ScanOps) {
+            const MedOp &Prior = Block->Ops[--Op];
+            if (Prior.Opcode == NdOp::CALL ||
+                Prior.Opcode == NdOp::INDIR_CALL) {
+              Note(Prior);
+              Done = true;
+            } else if (Prior.Output.Kind == MedVar::Reg && Prior.Output.Size &&
+                       Prior.Output.RegOff < Field.RegOff + Bytes &&
+                       Field.RegOff < Prior.Output.RegOff + Prior.Output.Size) {
+              Trace(Prior.Output);
+              Done = true;
+            }
+          }
+          if (Done || Block->Preds.size() != 1 ||
+              !Block->ExceptionalPreds.empty())
+            break;
+          const auto Pred = ById.find(Block->Preds.front());
+          Block = Pred == ById.end() ? nullptr : Pred->second;
+          Op = Block ? Block->Ops.size() : 0;
+        }
+      }
+    }
+  Callees.erase(Function.Entry);
+  return Callees;
+}
+
 void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
                                  StructReturnEvidence Evidence) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
@@ -1269,15 +1380,15 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
     // calls of the routines proven so far
     // (materializeKnownStructReturnCallSites) and tries again the shapes
     // their callers read that no proof took yet.
-    for (int Round = 0;
-         Proved && Round < limits::pipeline::kStructReturnFromBodyRoundLimit;
-         ++Round) {
-      Proved = false;
-      if (llvm::none_of(Result.MedFuncs, [&](const MedFunc &MF) {
-            return MF.MultiReturn.empty() && CallerHFAShapes.count(MF.Entry);
-          }))
-        break;
-      materializeKnownStructReturnCallSites(Img, Result);
+    //
+    // Nothing need read the forwarded routine's record after its call
+    // there, as `bl make; ldp x29, x30, [sp], #16; ret` does not, and
+    // Rust's catch_unwind::cleanup keeps __rust_panic_cleanup's X1 in X20
+    // across another call: the routine whose call clobber a field's value at
+    // a return comes from, through copies, takes the forwarder's shape as a
+    // candidate of its own, proven and remodeled before the forwarder is.
+    const auto ProveCandidates = [&] {
+      bool Any = false;
       for (auto &MF : Result.MedFuncs)
         if (MF.MultiReturn.empty())
           if (const auto Shape = CallerHFAShapes.find(MF.Entry);
@@ -1285,8 +1396,50 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
               returnsStructFields(MF, Shape->second, Img.Arch, Img.abiFormat(),
                                   FirstWordObserved.count(MF.Entry) != 0)) {
             MF.MultiReturn = Shape->second;
-            Proved = true;
+            Any = true;
           }
+      return Any;
+    };
+    const auto ForwardCandidates = [&] {
+      std::set<va_t> Entries;
+      for (const auto &MF : Result.MedFuncs)
+        Entries.insert(MF.Entry);
+      bool Added = false;
+      for (const auto &MF : Result.MedFuncs) {
+        if (!MF.MultiReturn.empty())
+          continue;
+        const auto Shape = CallerHFAShapes.find(MF.Entry);
+        if (Shape == CallerHFAShapes.end())
+          continue;
+        for (const va_t Callee : forwardedRecordCallees(
+                 MF, Shape->second,
+                 limits::pipeline::kStructReturnForwarderScanOps)) {
+          if (!Entries.count(Callee) || ConflictingCallerShapes.count(Callee))
+            continue;
+          const auto [It, Inserted] =
+              CallerHFAShapes.emplace(Callee, Shape->second);
+          if (!Inserted)
+            continue;
+          if (FirstWordObserved.count(MF.Entry))
+            FirstWordObserved.insert(Callee);
+          Added = true;
+        }
+      }
+      return Added;
+    };
+    for (int Round = 0;
+         Round < limits::pipeline::kStructReturnFromBodyRoundLimit; ++Round) {
+      if (ForwardCandidates() && ProveCandidates())
+        Proved = true;
+      if (!Proved)
+        break;
+      Proved = false;
+      if (llvm::none_of(Result.MedFuncs, [&](const MedFunc &MF) {
+            return MF.MultiReturn.empty() && CallerHFAShapes.count(MF.Entry);
+          }))
+        break;
+      materializeKnownStructReturnCallSites(Img, Result);
+      Proved = ProveCandidates();
     }
   }
 }

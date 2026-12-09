@@ -11,6 +11,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/pipeline/Limits.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
@@ -2353,6 +2354,75 @@ TEST(SourceABI, StructReturnFieldsNeedTheirLastRealWritesOnEveryReturn) {
     EXPECT_EQ(
         returnsStructFields(Function, Fields, Arch::AArch64, BinaryFormat::ELF),
         Mode == 0 || Mode == 3 || Mode == 4 || Mode == 6);
+  }
+}
+
+TEST(SourceABI, StructReturnFieldsPassOnARecordACallReturned) {
+  // `bl make; ldp x29, x30, [sp], #16; ret` returns what make returned, and
+  // Rust's catch_unwind::cleanup keeps __rust_panic_cleanup's X1 in X20
+  // across another call: each proves its record once its callee does.
+  const auto &TRI = getTargetRegInfo(Arch::AArch64);
+  auto Reg = [&](uint64_t Offset, int Id, int Version) {
+    MedVar Value;
+    Value.Kind = MedVar::Reg;
+    Value.TheArch = Arch::AArch64;
+    Value.RegOff = Offset;
+    Value.Id = Id;
+    Value.SSAVer = Version;
+    Value.Size = 8;
+    return Value;
+  };
+  const uint64_t X0 = TRI.IntReturnRegs[0], X1 = TRI.IntReturnRegs[1];
+  const uint64_t X20 = X1 + 19 * (X1 - X0);
+  const std::vector<MedReturnReg> Fields = {{X0, 8, false}, {X1, 8, false}};
+  const auto Call = [&](va_t Target, uint32_t Site, MedVar Result) {
+    MedOp Op;
+    Op.Opcode = NdOp::CALL;
+    Op.CallSiteId = Site;
+    Op.Output = Result;
+    Op.addInput(MedVar::makeConst(Target, 8));
+    return Op;
+  };
+  const auto Copy = [](MedVar To, MedVar From) {
+    MedOp Op;
+    Op.Opcode = NdOp::COPY;
+    Op.Output = To;
+    Op.addInput(From);
+    return Op;
+  };
+  for (const bool Held : {false, true}) {
+    SCOPED_TRACE(Held);
+    MedFunc Function;
+    Function.Entry = 0x1000;
+    Function.Blocks.resize(1);
+    auto &Block = Function.Blocks.front();
+    Block.Id = 0;
+    Block.StartAddr = Function.Entry;
+    Block.Ops.push_back(Call(0x2000, 1, Reg(X0, 0, 1)));
+    Function.CallClobbers.push_back({Reg(X1, 1, 1), 1});
+    if (Held) {
+      Block.Ops.push_back(Copy(Reg(X20, 20, 1), Reg(X1, 1, 1)));
+      Block.Ops.push_back(Copy(Reg(X20 + 8, 19, 1), Reg(X0, 0, 1)));
+      Block.Ops.push_back(Call(0x3000, 2, Reg(X0, 0, 2)));
+      Function.CallClobbers.push_back({Reg(X1, 1, 2), 2});
+      Block.Ops.push_back(Copy(Reg(X1, 1, 3), Reg(X20, 20, 1)));
+      Block.Ops.push_back(Copy(Reg(X0, 0, 3), Reg(X20 + 8, 19, 1)));
+    }
+    MedOp Return;
+    Return.Opcode = NdOp::RETURN;
+    Block.Ops.push_back(Return);
+    // A call's clobber is no field of its own.
+    EXPECT_FALSE(returnsStructFields(Function, Fields, Arch::AArch64,
+                                     BinaryFormat::ELF));
+    // The routine the record comes from, and no other call.
+    const std::set<va_t> Forwarded = forwardedRecordCallees(
+        Function, Fields, limits::pipeline::kStructReturnForwarderScanOps);
+    EXPECT_EQ(Forwarded, (std::set<va_t>{0x2000}));
+    EXPECT_TRUE(returnsStructFields(Function, Fields, Arch::AArch64,
+                                    BinaryFormat::ELF, true, &Forwarded));
+    const std::set<va_t> Other = {0x3000};
+    EXPECT_FALSE(returnsStructFields(Function, Fields, Arch::AArch64,
+                                     BinaryFormat::ELF, true, &Other));
   }
 }
 

@@ -53,6 +53,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -2132,34 +2133,72 @@ void confirmOmittedStructReturns(
     return;
   }
   size_t Inspected = 0, Operations = 0;
-  for (auto It = Candidates.begin(); It != Candidates.end();) {
+  // Whether the routine at \p Entry returns \p Shape: from its own body, or,
+  // up to \p Depth forwarders deep, as a routine that passes on what calls
+  // of routines returning it gave (forwardedRecordCallees).
+  // Settled proofs, by routine and the registers of the shape asked.
+  using ProofKey = std::pair<va_t, std::vector<uint64_t>>;
+  const auto KeyOf = [](va_t Entry, const std::vector<MedReturnReg> &Shape) {
+    ProofKey Key{Entry, {}};
+    for (const MedReturnReg &Field : Shape)
+      Key.second.push_back(Field.RegOff << 8 | Field.Size);
+    return Key;
+  };
+  std::map<ProofKey, bool> Settled;
+  std::set<va_t> Proving;
+  const std::function<bool(va_t, const std::vector<MedReturnReg> &, bool, int)>
+      Prove = [&](va_t Entry, const std::vector<MedReturnReg> &Shape,
+                  bool PreservedArguments, int Depth) -> bool {
+    const ProofKey Key = KeyOf(Entry, Shape);
+    if (const auto Known = Settled.find(Key); Known != Settled.end())
+      return Known->second;
+    if (Inspected >= limits::kMaxStructReturnCalleeLifts ||
+        !Reader.reads(Entry) || !Proving.insert(Entry).second)
+      return false;
+    ++Inspected;
     bool Proven = false;
-    if (Inspected < limits::kMaxStructReturnCalleeLifts &&
-        Reader.reads(It->first)) {
-      ++Inspected;
-      OmittedCalleeMemo::Callee Local;
-      auto &Read = Reader.callee(It->first, Local);
-      std::optional<LowFunc> Low;
-      Reader.readLift(It->first, Read, Low);
-      bool Fits = Read.BlockOps.has_value();
-      if (Fits)
-        for (size_t Count : *Read.BlockOps) {
-          if (Count > limits::kMaxSSAFunctionOps - Operations) {
-            Fits = false;
-            break;
-          }
-          Operations += Count;
+    OmittedCalleeMemo::Callee Local;
+    auto &Read = Reader.callee(Entry, Local);
+    std::optional<LowFunc> Low;
+    Reader.readLift(Entry, Read, Low);
+    bool Fits = Read.BlockOps.has_value();
+    if (Fits)
+      for (size_t Count : *Read.BlockOps) {
+        if (Count > limits::kMaxSSAFunctionOps - Operations) {
+          Fits = false;
+          break;
         }
-      if (Fits) {
-        const auto &Conversion =
-            Reader.conversion(It->first, Read, &Read != &Local, Low);
-        Proven = Conversion.Body && !Conversion.Body->SourceParametersBound &&
-                 returnsStructFields(*Conversion.Body, It->second, Image.Arch,
-                                     Image.abiFormat(),
-                                     FirstWordObserved.count(It->first) != 0);
+        Operations += Count;
+      }
+    if (Fits) {
+      const auto &Conversion =
+          Reader.conversion(Entry, Read, &Read != &Local, Low);
+      const MedFunc *Body = Conversion.Body.get();
+      if (Body && !Body->SourceParametersBound) {
+        Proven = returnsStructFields(*Body, Shape, Image.Arch,
+                                     Image.abiFormat(), PreservedArguments);
+        if (!Proven && Depth > 0) {
+          const std::set<va_t> Forwarded = forwardedRecordCallees(
+              *Body, Shape, limits::pipeline::kStructReturnForwarderScanOps);
+          Proven =
+              !Forwarded.empty() &&
+              llvm::all_of(Forwarded,
+                           [&](va_t Callee) {
+                             return Prove(Callee, Shape, PreservedArguments,
+                                          Depth - 1);
+                           }) &&
+              returnsStructFields(*Body, Shape, Image.Arch, Image.abiFormat(),
+                                  PreservedArguments, &Forwarded);
+        }
       }
     }
-    if (Proven)
+    Proving.erase(Entry);
+    Settled[Key] = Proven;
+    return Proven;
+  };
+  for (auto It = Candidates.begin(); It != Candidates.end();) {
+    if (Prove(It->first, It->second, FirstWordObserved.count(It->first) != 0,
+              limits::pipeline::kStructReturnForwarderDepth))
       ++It;
     else
       It = Candidates.erase(It);

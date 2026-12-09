@@ -1034,7 +1034,11 @@ incoming stack binding regressions without the full mobile fixture inventory.
 It also includes `SourceParameterPlacementTests`: AAPCS64 indirect objects use
 X8 without shifting ordinary parameters, while small HFAs and unknown record
 layouts keep their own rules. Return-field fixtures cover shared epilogues,
-loops, call clobbers, partial writes and transitively unspecified inputs.
+loops, call clobbers, partial writes and transitively unspecified inputs;
+`SourceABI.StructReturnFieldsPassOnARecordACallReturned` requires a routine
+that returns its call's X0:X1, directly or with X1 kept in X20 across
+another call, to name that call's routine (`forwardedRecordCallees`) and to
+return the record once that routine is proven to, and not for another.
 
 The `SourceABI.BitCast*` cases distinguish machine scalar representation from
 source-call type admission. Binary16/binary80 inverse bit views cancel, while
@@ -29516,3 +29520,43 @@ and type evidence; they do not establish general record source reconstruction.
 an unbound v0/v1 result in its recovered representation when debug information
 describes an equally sized f0/f2 record. Run it for n32/n64 in both byte orders;
 complete field metadata alone cannot replace a source entry ABI contract.
+
+## Exception flow as C: execution qualification
+
+The C views' exception flow (issue #2995) is qualified by building each
+fixture as the original program, translating its functions to HighC and to
+LLVM C with the CLI, compiling that C with its comments removed (C11 for the
+Go and scalar fixtures), linking it with the rest of the fixture and the
+support files its `neverd.support` note names, and requiring the program to
+print what the original prints and end as it ends, at -O0 and -O2. A lane is
+qualified where both views pass on that operating system's own runner.
+
+| Lane | Language and runtime | Toolchain | Suite | Status |
+| --- | --- | --- | --- | --- |
+| Linux x86-64 ELF | C++, Itanium, libstdc++ | Clang 18, GCC 13 | `NeverDItaniumSourceEHTests` | qualified (CI) |
+| Linux x86-64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | qualified (CI) |
+| Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
+| macOS arm64 Mach-O | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | qualified (CI) |
+| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: awaits CI after the image storage name and relocation fixes |
+| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: awaits CI after the arm64 forwarded record proof |
+| Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC `cl` /Od /O2; clang FH3 under Wine here | `NeverDMsvcSourceEHTests` | open: awaits a Windows CI run that reaches its tests |
+| Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc` | `NeverDMsvcSourceEHTests` | open: as above |
+| Windows x64 PE | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | passes here under Wine; open on a Windows runner |
+| Linux arm64 ELF | C++, Rust, Go | | | open: no runner; Go translates, compiles and links here |
+| macOS x86-64 Mach-O | C++, Rust, Go | | | open: no runner |
+| Windows arm64 PE | Rust, Go | | | open: no fixture or runner |
+| Android ELF (arm64, x86-64) | Rust, Go | | | open: no fixture or runner |
+| iOS Mach-O, device and simulator | Rust, Go | | | open: no fixture or runner |
+
+Boundaries qualified with the lanes above: an original C++ helper's throw
+through translated cleanup frames into a translated catch, and an original
+caller's catch of a translated throw (`NativeAndTranslatedFramesShareTheUnwind`);
+a Rust panic into an `extern "C"` frame, which aborts as the original does;
+a translated Microsoft C++ throw that native catches take. A Go unit's
+functions take the C calling convention, so a native Go caller needs a
+wrapper NeverD does not write (`neverd.callable`), and no such boundary is
+qualified. The Go lanes' records rest on Go 1.22's `_defer` layout, whose
+function value is at byte 24 on both architectures (`GoDeferFunctionOffset`),
+and on recover()'s interface value in RAX:RBX or X0:X1, of which the C
+carries the type word and, where the call's result keeps both, the data word.
+`panic(nil)` ends the program as a fatal error does.

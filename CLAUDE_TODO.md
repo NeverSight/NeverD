@@ -1043,6 +1043,12 @@ Open, in order:
   copy. Objects with external linkage could be declared by symbol too. The
   loader tells copy relocations on MIPS only (`NEVERD_ELF_COPY_OBJECT`): an
   x86-64 or AArch64 object a non-PIE executable copies is no linked object.
+- **AArch64 pair results through a forwarder.** Fixed (forwardedRecordCallees,
+  record callees in returnsStructFields, omitted callees proven through
+  forwarders): the macOS arm64 Rust lane's `Trace/BPT trap` was a translated
+  catch's read of `catch_unwind::cleanup`'s X1. Open: the corpus probe's
+  HighC `main` keeps one placeholder at 0x93CC (a flag no path sets), and
+  the macOS lane awaits CI.
 - **Code addresses in LLVM C's image storage.** LLVM C names the functions
   the code slots of the image objects its code takes the address of hold
   (`neverd.image-code`), for objects the debug information sizes; an object

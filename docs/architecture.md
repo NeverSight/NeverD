@@ -6425,6 +6425,21 @@ copy of its value on entry passes an argument back (`returnsStructFields`).
 `section` took its record from the outlined routines that tail-called it
 until those ran in their callers' place; without the rounds, its callers'
 reads of X1 were 58 placeholders in each Linux arm64 Rust image.
+The rounds start only from a proof, and the routine a forwarder returns the
+record of need have no caller that reads its X1 there: `bl make; ldp x29,
+x30, [sp], #16; ret` passes make's record on, and Rust's
+`catch_unwind::cleanup` keeps `__rust_panic_cleanup`'s X1 in X20 across
+another call. The routine whose call clobber a field's value at a return
+comes from, through copies, takes the forwarder's caller shape as a
+candidate of its own (`forwardedRecordCallees`), proven and remodeled before
+the forwarder. A routine no unit holds is proven so too: a callee whose
+record a function's caller reads proves it through up to
+`kStructReturnForwarderDepth` forwarders (`confirmOmittedStructReturns`), each
+direct call of a routine proven to return the record writing the fields it
+leaves (`returnsStructFields`'s record callees). A translated Rust catch on
+arm64 read `catch_unwind::cleanup`'s vtable word as a placeholder, which
+trapped; the corpus's Linux arm64 Rust probe's `main` loses 19 of them in
+LLVM C and 23 of 24 in HighC.
 A function that returns a float holds one at every return. Where some path
 to a return leaves in the vector return register what a call to a function
 of this image that returns no float left there, the function returns none

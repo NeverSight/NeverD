@@ -339,6 +339,9 @@ inline constexpr int kPipelineStructReturnsWholeVectorIsWideVecDepthLimit = 8;
 /// Operations a search from a forwarder's RETURN back to the call it forwards
 /// may pass, its only-predecessor blocks included.
 inline constexpr int kStructReturnForwarderScanOps = 64;
+/// Forwarders a record return of a routine no unit holds is proven through:
+/// a routine returning what a call returned, whose callee may do so too.
+inline constexpr int kStructReturnForwarderDepth = 4;
 
 // lib/pipeline/PipelineWideIntReturn.cpp
 inline constexpr int kPipelineWideIntReturnResolveCallTargetVADepthLimit = 8;

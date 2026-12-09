@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -120,9 +121,22 @@ enum class StructReturnEvidence : uint8_t {
 /// selected definitions and bounded omitted-callee bodies alike. Without
 /// \p PreservedArguments (no caller observed the first word), an argument
 /// register the callee never writes supplies no field.
+/// The routines whose direct calls the fields of \p Shape at \p Function's
+/// returns come from, through copies: the record a call returned, which the
+/// function passes on, and which that routine's proof must give first.
+/// \p ScanOps bounds each walk.
+std::set<va_t> forwardedRecordCallees(const MedFunc &Function,
+                                      llvm::ArrayRef<MedReturnReg> Shape,
+                                      unsigned ScanOps);
+
+/// \p RecordCallees, when given, names routines proven to return \p Shape:
+/// a direct call of one writes each field register it leaves, as a call
+/// remodeled to return the record does (materializeKnownStructReturnCallSites),
+/// where the call's clobber is otherwise no field.
 bool returnsStructFields(const MedFunc &Function,
                          llvm::ArrayRef<MedReturnReg> Shape, Arch Architecture,
-                         BinaryFormat Format, bool PreservedArguments = true);
+                         BinaryFormat Format, bool PreservedArguments = true,
+                         const std::set<va_t> *RecordCallees = nullptr);
 
 /// Recover a multi-register (or single wide-vector) return shape from a
 /// callee's own body when no direct caller reveals it.  AArch64 only.
