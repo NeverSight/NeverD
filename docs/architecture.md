@@ -16445,7 +16445,8 @@ slot nothing reads (`PushesUnreadArguments`), it drops such a store of
 either value too. A register a call keeps holds what it held
 at the call that threw: where every call the pad covers held the same constant
 or frame address, the pad starts knowing it, and otherwise the register prints
-as `__restored_by_unwind(rbx)`. That holds only where calls are all that raise
+as `__restored_by_unwind(rbx)`, in the pad and in the blocks only that pad
+leads to while nothing writes the register. That holds only where calls are all that raise
 into the pad: under a personality of C, C++, Objective-C or Rust
 (`ExploredFunction::LandingFromCallsOnly`), and where each range of the pad
 that holds code the walk reached holds a call. Ada's and D's personalities let

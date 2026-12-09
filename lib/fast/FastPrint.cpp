@@ -244,8 +244,10 @@ void FunctionPrinter::entryName(const ValueNode &N) {
         Out->append("eh_selector");
         return;
       }
+      // The frame pointer the unwinder puts back is the function's frame
+      // pointer, as it is everywhere else in it, and keeps its name.
       if (N.A < Registers.CallPreserved.size() &&
-          Registers.CallPreserved[N.A]) {
+          Registers.CallPreserved[N.A] && N.A != Registers.FramePointer) {
         Out->append("__restored_by_unwind(");
         cellName(N.A);
         Out->push_back(')');
@@ -3645,16 +3647,24 @@ void FunctionPrinter::findSaves() {
       if (S.Kind == StatementKind::Store && S.Space == 0 &&
           Values.isStack(S.A)) {
         const ValueNode &Stored = Values.node(S.B);
+        // A landing pad's value of the register, which the blocks only it
+        // leads to carry, is what the unwinder put back, as the block's own
+        // incoming value is where a path from the pad reaches it.
+        const bool FromPad = Stored.Kind == ValueKind::Entry &&
+                             Stored.B != Id &&
+                             Stored.B < Graph->Blocks.size() &&
+                             Graph->Blocks[Stored.B].LandingPad &&
+                             Graph->Blocks[Stored.B].PredCount == 0;
         // What a call must give back as it found it, and where a call
         // left the address it returns to; and, where frames are linked,
         // the stack pointer the function started with.
         const bool Incoming =
-            (Stored.Kind == ValueKind::Entry && Stored.B == Id &&
+            (Stored.Kind == ValueKind::Entry && (Stored.B == Id || FromPad) &&
              S.Size == Registers.cellBytes(Stored.A) &&
              Stored.A != Registers.StackPointer &&
              (Registers.CallPreserved[Stored.A] ||
               Stored.A == Registers.LinkRegister) &&
-             !Flow->writtenOnEntry(Id, Stored.A)) ||
+             !Flow->writtenOnEntry(Stored.B, Stored.A)) ||
             (Registers.LinksFrames && Stored.Kind == ValueKind::Stack &&
              Values.stackOffset(S.B) == 0 &&
              S.Size == Registers.AddressBytes) ||

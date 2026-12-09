@@ -1878,6 +1878,14 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
         EntryFacts[Cell] =
             Values.entry(Cell, FirstLandingPad, Registers.cellBytes(Cell));
     enterLandingPad(Function->Instructions[B.First].Address);
+    // Each other register a call keeps holds what the unwinder put back,
+    // the pad's own value of it, which the blocks only this pad leads to
+    // read as the pad does while it is left alone.
+    for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell)
+      if (Registers.CallPreserved[Cell] && Cell != Registers.StackPointer &&
+          Registers.cellBytes(Cell) == Registers.AddressBytes &&
+          !EntryFacts.find(Cell))
+        EntryFacts[Cell] = Values.entry(Cell, Id, Registers.cellBytes(Cell));
   }
   if (B.ExceptionEntry && Registers.FrameAboveRegistration &&
       Registers.FramePointer != UINT32_MAX &&
