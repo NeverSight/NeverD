@@ -101,6 +101,15 @@ bool BlockEvaluator::fail(std::string Reason) {
   return false;
 }
 
+bool BlockEvaluator::padValue(Value V) const {
+  if (V == NoValue || FirstLandingPad == NoBlock)
+    return false;
+  const ValueNode &N = Values.node(V);
+  return N.Kind == ValueKind::Entry && N.B == FirstLandingPad &&
+         (N.A == Registers.ExceptionObject ||
+          N.A == Registers.ExceptionSelector);
+}
+
 Value BlockEvaluator::heldFact(uint32_t Cell) {
   const CellState &S = Cells[Cell];
   // A call wrote it since: what that call left, which no edge carries.
@@ -1824,8 +1833,18 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
             Fact.Cell < 64 && ((GivenCells >> Fact.Cell) & 1) &&
             Values.isConstant(Fact.V) &&
             Values.node(Fact.V).Aux == ValueGraph::IsAddress;
+        // What a pad not evaluated yet leads here with: the one exception
+        // object and selector every pad starts with.
+        const bool AssumeItsException =
+            AssumeException && FirstLandingPad != NoBlock &&
+            (Fact.Cell == Registers.ExceptionObject ||
+             Fact.Cell == Registers.ExceptionSelector) &&
+            Fact.V == Values.entry(Fact.Cell, FirstLandingPad,
+                                   Registers.cellBytes(Fact.Cell));
         AssumedBy Why;
-        if (AssumeItsModule) {
+        if (AssumeItsException) {
+          Why = AssumedBy::Exception;
+        } else if (AssumeItsModule) {
           Why = AssumedBy::Module;
         } else if (Assume && Values.isStack(Fact.V)) {
           Why = Fact.Cell == Registers.StackPointer ? AssumedBy::StackPointer
@@ -1849,8 +1868,17 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     if (B.PredCount == 1 && Body->Blocks[Graph->Preds[B.FirstPred]].Evaluated)
       SinglePred = Graph->Preds[B.FirstPred];
   }
-  if (B.LandingPad && B.PredCount == 0)
+  if (B.LandingPad && B.PredCount == 0) {
+    // Every pad starts with the one exception object and selector, as the
+    // function's first pad names them: a block only pads lead to, as a
+    // catch past a test of the selector, knows them as its edges agree.
+    for (const uint32_t Cell :
+         {Registers.ExceptionObject, Registers.ExceptionSelector})
+      if (Cell < Registers.CellCount)
+        EntryFacts[Cell] =
+            Values.entry(Cell, FirstLandingPad, Registers.cellBytes(Cell));
     enterLandingPad(Function->Instructions[B.First].Address);
+  }
   if (B.ExceptionEntry && Registers.FrameAboveRegistration &&
       Registers.FramePointer != UINT32_MAX &&
       std::binary_search(Function->FrameEntries.begin(),
@@ -1952,8 +1980,11 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     if (S.Stamp != 0 && S.Stamp > lostTick(Cell)) {
       const Value V = cell(Cell);
       Body->Outs.push_back({Cell, V});
+      // So is the exception object or selector every landing pad starts
+      // with, which any block may name, as a pad keeps one in a register a
+      // call leaves alone across the destructors it runs.
       if (Registers.cellBytes(Cell) == Registers.AddressBytes &&
-          (Values.isStack(V) || Values.isConstant(V)))
+          (Values.isStack(V) || Values.isConstant(V) || padValue(V)))
         Body->Facts.push_back({Cell, V});
     }
   }
@@ -2097,6 +2128,12 @@ bool BlockEvaluator::evaluateOnce() {
   ThrowingCalls.clear();
   ThrowingCallsSorted = true;
   KeptValues.clear();
+  FirstLandingPad = NoBlock;
+  for (uint32_t P = 0; P < G.Blocks.size(); ++P)
+    if (G.Blocks[P].LandingPad && G.Blocks[P].PredCount == 0) {
+      FirstLandingPad = P;
+      break;
+    }
   LostAddresses = 0;
   // Where each slot that is taken to hold a constant holds it: in the
   // blocks no path reaches from where paths start without passing a block
@@ -2175,6 +2212,9 @@ bool BlockEvaluator::evaluateOnce() {
           case AssumedBy::Given:
             dropGiven(K);
             break;
+          case AssumedBy::Exception:
+            AssumeException = false;
+            break;
           }
           return false;
         }
@@ -2193,6 +2233,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   Body = &B;
   Refusal.clear();
   AssumeStackPointer = AssumeFramePointer = AssumeModule = true;
+  AssumeException = true;
   GivenCells = Given ? Given->Cells : 0;
   DroppedCells = 0;
   NothingLeft = false;

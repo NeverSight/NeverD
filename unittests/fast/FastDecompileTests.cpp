@@ -549,6 +549,156 @@ TEST(FastDecompile, ALandingPadNamesTheExceptionAndTheRegistersKept) {
   }
 }
 
+// The exception object and selector a pad starts with are the blocks' that
+// only pads lead to: the catch and the cleanup past a test of the selector,
+// and a block two pads of one function both jump to.
+TEST(FastDecompile, ABlockOnlyPadsLeadToKeepsTheException) {
+  constexpr uint8_t Code[] = {
+      0x53,                         // 0x401000 f: push rbx
+      0xe8, 0x3a, 0,    0,    0,    //   call g
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0x48, 0x83, 0xfa, 0x01,       // 0x401008 pad: cmp rdx, 1
+      0x75, 0x0c,                   //   jne 0x40101a
+      0x48, 0x89, 0xc7,             //   mov rdi, rax
+      0xe8, 0x3a, 0,    0,    0,    //   call h
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc,                   //
+      0x48, 0x89, 0xc7,             // 0x40101a: mov rdi, rax
+      0xe8, 0x3e, 0,    0,    0,    //   call h2
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc,             // to 0x401040
+      0xc3,                         // 0x401040 g: ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401050
+      0x48, 0x89, 0xf8,             // 0x401050 h: mov rax, rdi
+      0xc3,                         //   ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc,                   // to 0x401060
+      0x48, 0x89, 0xf8,             // 0x401060 h2: mov rax, rdi
+      0xc3,                         //   ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc,                   // to 0x401070
+      0x53,                         // 0x401070 f2: push rbx
+      0xe8, 0xca, 0xff, 0xff, 0xff, //   call g
+      0xe8, 0xc5, 0xff, 0xff, 0xff, //   call g
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0xeb, 0x02,                   // 0x40107d pad: jmp 0x401081
+      0xeb, 0x00,                   // 0x40107f pad: jmp 0x401081
+      0x48, 0x89, 0xc7,             // 0x401081: mov rdi, rax
+      0xe8, 0xc7, 0xff, 0xff, 0xff, //   call h
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401090
+      0x53,                         // 0x401090 f3: push rbx
+      0xe8, 0xaa, 0xff, 0xff, 0xff, //   call g
+      0xe8, 0xa5, 0xff, 0xff, 0xff, //   call g
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0xeb, 0x07,                   // 0x40109d pad: jmp 0x4010a6
+      0xb8, 0x05, 0,    0,    0,    // 0x40109f pad: mov eax, 5
+      0xeb, 0x00,                   //   jmp 0x4010a6
+      0x48, 0x89, 0xc7,             // 0x4010a6: mov rdi, rax
+      0xe8, 0xa2, 0xff, 0xff, 0xff, //   call h
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc,                         // to 0x4010c0
+      0x53,                         // 0x4010c0 f4: push rbx
+      0xe8, 0x7a, 0xff, 0xff, 0xff, //   call g
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0x48, 0x89, 0xc3,             // 0x4010c8 pad: mov rbx, rax
+      0xe8, 0x70, 0xff, 0xff, 0xff, //   call g
+      0x48, 0x83, 0xfa, 0x01,       //   cmp rdx, 1
+      0x74, 0x0a,                   //   je 0x4010e0
+      0x48, 0x89, 0xdf,             //   mov rdi, rbx
+      0xe8, 0x82, 0xff, 0xff, 0xff, //   call h2
+      0x0f, 0x0b,                   //   ud2
+      0x48, 0x89, 0xdf,             // 0x4010e0: mov rdi, rbx
+      0xe8, 0x68, 0xff, 0xff, 0xff, //   call h
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc,                   // to 0x401100
+      0x53,                         // 0x401100 f5: push rbx
+      0xe8, 0x3a, 0xff, 0xff, 0xff, //   call g
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0x48, 0x89, 0xc3,             // 0x401108 pad: mov rbx, rax
+      0x48, 0x83, 0xfa, 0x01,       //   cmp rdx, 1
+      0x75, 0x05,                   //   jne 0x401116
+      0xe8, 0x0a, 0,    0,    0,    //   call g2
+      0x48, 0x89, 0xdf,             // 0x401116: mov rdi, rbx
+      0xe8, 0x32, 0xff, 0xff, 0xff, //   call h
+      0x0f, 0x0b,                   //   ud2
+      0xb8, 1,    0,    0,    0,    // 0x401120 g2: mov eax, 1
+      0xc3,                         //   ret
+  };
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401001, 0x401006}}, 0x401008});
+  landsAt(Image, {0x401070, 0x40108b, {{0x401071, 0x401076}}, 0x40107d});
+  // The second call lands at the second pad.
+  ExceptionFunction &Two = Image.ExceptionMetadata.Functions.back();
+  ItaniumCallSite Second;
+  Second.GuardedRange = {0x401076, 0x40107b};
+  Second.LandingPadVA = 0x40107f;
+  Two.Itanium->CallSites.push_back(Second);
+  // So does f3's, where that pad sets the register the other leaves.
+  landsAt(Image, {0x401090, 0x4010b0, {{0x401091, 0x401096}}, 0x40109d});
+  ExceptionFunction &Three = Image.ExceptionMetadata.Functions.back();
+  ItaniumCallSite Third;
+  Third.GuardedRange = {0x401096, 0x40109b};
+  Third.LandingPadVA = 0x40109f;
+  Three.Itanium->CallSites.push_back(Third);
+  // And f4's pad keeps the object in rbx across a call before it tests the
+  // selector, which g leaves alone.
+  landsAt(Image, {0x4010c0, 0x4010ea, {{0x4010c1, 0x4010c6}}, 0x4010c8});
+  // And f5's calls g2, which returns a value, on one way only before the
+  // ways meet.
+  landsAt(Image, {0x401100, 0x401120, {{0x401101, 0x401106}}, 0x401108});
+  Image.ExceptionMetadata.rebuildIndex();
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "f"},
+                                                      {0x401040, "g"},
+                                                      {0x401050, "h"},
+                                                      {0x401060, "h2"},
+                                                      {0x401070, "f2"},
+                                                      {0x401090, "f3"},
+                                                      {0x4010c0, "f4"},
+                                                      {0x401100, "f5"},
+                                                      {0x401120, "g2"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("eh_selector != 1"), std::string::npos) << Out;
+  EXPECT_NE(F.find("h(eh_exception)"), std::string::npos) << Out;
+  EXPECT_NE(F.find("h2(eh_exception)"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("rax"), std::string::npos) << Out;
+  const std::string F2 = fasttest::functionText(Out, "f2");
+  EXPECT_NE(F2.find("h(eh_exception)"), std::string::npos) << Out;
+  const std::string F3 = fasttest::functionText(Out, "f3");
+  EXPECT_NE(F3.find("h(rax)"), std::string::npos) << Out;
+  EXPECT_EQ(F3.find("h(eh_exception)"), std::string::npos) << Out;
+  const std::string F4 = fasttest::functionText(Out, "f4");
+  EXPECT_NE(F4.find("h(eh_exception)"), std::string::npos) << Out;
+  EXPECT_NE(F4.find("h2(eh_exception)"), std::string::npos) << Out;
+  EXPECT_EQ(F4.find("rbx"), std::string::npos) << Out;
+  // Where the ways meet, what g2 returned on one of them is read by
+  // nothing: naming the object reads no register.
+  const std::string F5 = fasttest::functionText(Out, "f5");
+  EXPECT_NE(F5.find("h(eh_exception)"), std::string::npos) << Out;
+  EXPECT_EQ(F5.find("rax"), std::string::npos) << Out;
+}
+
 // What the calls a pad covers held is what it starts with only where the
 // calls are all that raise into it: not under a personality that lets a
 // fault of any instruction raise, as Ada's does, and not where a range of

@@ -142,6 +142,46 @@ BinaryImage armWordsImage(llvm::ArrayRef<uint32_t> Words,
   return Image;
 }
 
+// A landing pad that stores the exception object it starts with into a
+// slot nothing reads stores no value of the program's, as a store of an
+// argument as it was passed is not: in every pad, though each starts with
+// the exception object the first pad names.
+TEST(FastARM, ALandingPadStoringTheExceptionUnreadStoresNothing) {
+  BinaryImage Image = armWordsImage({
+      0xe92d4010, // 0x401000 f: push {r4, lr}
+      0xe24dd008, //   sub sp, sp, #8
+      0xeb000006, //   bl g
+      0xeb000005, //   bl g
+      0xe28dd008, //   add sp, sp, #8
+      0xe8bd8010, //   pop {r4, pc}
+      0xe58d0000, // 0x401018 pad: str r0, [sp]
+      0xe7f000f0, //   udf #0
+      0xe58d0000, // 0x401020 pad: str r0, [sp]
+      0xe7f000f0, //   udf #0
+      0xe12fff1e, // 0x401028 g: bx lr
+  });
+  ExceptionFunction Unwind;
+  Unwind.CodeRange = {0x401000, 0x401028};
+  Unwind.Personality = ExceptionPersonality::GxxPersonalityV0;
+  ItaniumEHInfo Table;
+  Table.IsCallSiteAddressForm = true;
+  for (const auto &[Call, Pad] :
+       {std::pair<va_t, va_t>{0x401008, 0x401018}, {0x40100c, 0x401020}}) {
+    ItaniumCallSite Site;
+    Site.GuardedRange = {Call, Call + 4};
+    Site.LandingPadVA = Pad;
+    Table.CallSites.push_back(Site);
+  }
+  Unwind.Itanium = Table;
+  Image.ExceptionMetadata.Functions.push_back(Unwind);
+  Image.ExceptionMetadata.rebuildIndex();
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "f"}, {0x401028, "g"}});
+  const std::string F = functionText(Out, "f");
+  EXPECT_NE(F.find("unwinding enters here"), std::string::npos) << Out;
+  EXPECT_EQ(F.find("local_"), std::string::npos) << Out;
+}
+
 // AAPCS, and Windows on ARM, pass the arguments past r3 in words from the
 // stack pointer, an argument of two words from an even one: a word a
 // function does not read below its last is no argument, which its heading

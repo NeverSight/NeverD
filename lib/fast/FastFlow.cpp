@@ -1042,6 +1042,14 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     return llvm::is_contained(Registers.IntegerArguments, Cell) ||
            llvm::is_contained(Registers.FloatArguments, Cell);
   };
+  // The exception object or selector every landing pad starts with, which
+  // each block only pads lead to has as it was entered, as an argument is.
+  const auto PadValue = [&](const ValueNode &N) {
+    return N.B < Graph.Blocks.size() && Graph.Blocks[N.B].LandingPad &&
+           Graph.Blocks[N.B].PredCount == 0 &&
+           (N.A == Registers.ExceptionObject ||
+            N.A == Registers.ExceptionSelector);
+  };
   // Where arguments are passed on the stack, the stores of the words a
   // transfer lists as well: the block's last store of each word before
   // the transfer, of the value listed. The text passes the value there.
@@ -1104,7 +1112,8 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       if (!Registers.PushesUnreadArguments)
         continue;
       const ValueNode &Stored = Values.node(S.B);
-      if (Stored.Kind == ValueKind::Entry && Stored.B == Id &&
+      if (Stored.Kind == ValueKind::Entry &&
+          (Stored.B == Id || PadValue(Stored)) &&
           S.Size == Registers.cellBytes(Stored.A) && IsArgument(Stored.A) &&
           !writtenOnEntry(Id, Stored.A))
         Candidates.push_back({At, S.Size, I, Holds::Nothing, true});
@@ -1185,6 +1194,15 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     const ValueNode &N = Values.node(V);
     switch (N.Kind) {
     case ValueKind::Entry:
+      // The exception object or selector every landing pad starts with is
+      // no cell a block reads where it starts, but a value of its own, as a
+      // constant is: a block that names it, as one past a pad's test of the
+      // selector, reads no register for it, and no edge enters a pad.
+      if (N.B < Graph.Blocks.size() && Graph.Blocks[N.B].LandingPad &&
+          Graph.Blocks[N.B].PredCount == 0 &&
+          (N.A == Registers.ExceptionObject ||
+           N.A == Registers.ExceptionSelector))
+        break;
       if (const unsigned Index = track(N.A); Index < 64)
         Leaves[V] = uint64_t(1) << Index;
       break;

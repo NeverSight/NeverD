@@ -499,6 +499,9 @@ private:
   /// The constant or address of the frame \p Cell holds where the block
   /// is, leaving its state as it was; NoValue where it holds another value.
   Value heldFact(uint32_t Cell);
+  /// Whether \p V is the exception object or selector every landing pad
+  /// of the function starts with.
+  bool padValue(Value V) const;
   /// Whether a landing pad of the function covers the call at \p At.
   bool coveredByLandingPad(va_t At) const;
   /// Keeps, at the call at \p At, which a landing pad covers, the facts
@@ -581,6 +584,9 @@ private:
   /// up in it.
   bool ThrowingCallsSorted = true;
   std::vector<Value> KeptValues;
+  /// The function's first landing pad no path reaches, whose entry values
+  /// of the exception object and selector every such pad starts with.
+  uint32_t FirstLandingPad = NoBlock;
   std::vector<uint32_t> Touched;
   /// The cells of Touched, a bit each: the block's end reads them in order
   /// from these rather than sorting the list.
@@ -762,12 +768,22 @@ private:
   StackResidue Residue;
   std::vector<StackResidue> ResidueOut;
   /// What assumed each entry of FunctionBody::Assumed.
-  enum class AssumedBy : uint8_t { StackPointer, FramePointer, Module, Given };
+  enum class AssumedBy : uint8_t {
+    StackPointer,
+    FramePointer,
+    Module,
+    Given,
+    Exception
+  };
   std::vector<AssumedBy> AssumedWhy;
   llvm::SmallVector<uint64_t, 2> GivenConstants;
   /// Likewise for the module register and the slot it is kept in: that
   /// an edge closing a loop brings the function's module address back.
   bool AssumeModule = true;
+  /// Likewise for the exception object and selector every landing pad
+  /// starts with (FirstLandingPad): that a pad not evaluated yet brings them
+  /// to a block it leads to unchanged, as the others do.
+  bool AssumeException = true;
   /// The cells below 64 each block writes, as a mask; filled when a loop
   /// first asks.
   std::vector<uint64_t> BlockWrites;

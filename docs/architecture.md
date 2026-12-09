@@ -16420,7 +16420,17 @@ list none.
 An Itanium landing pad that no path of its function reaches starts as the
 unwinder enters it (`BlockEvaluator::enterLandingPad`). The registers
 `landingPadRegisters` names print as `eh_exception` and `eh_selector`, the
-names the main pipeline gives them. A register a call keeps holds what it held
+names the main pipeline gives them. Every pad of a function starts with the
+same two values, so a block only pads lead to, as the catch past a test of
+the selector or a block two pads jump to, reads them by those names too; a
+block evaluated before one of the pads it is reached from assumes that pad
+brings them unchanged and drops the assumption if it does not
+(`AssumedBy::Exception`). A register a pad copies one of them into holds it
+as it would hold a constant, across the calls that leave the register
+alone, as a pad keeps the object for `_Unwind_Resume` while it runs
+destructors; and where the convention drops a store of an argument into a
+slot nothing reads (`PushesUnreadArguments`), it drops such a store of
+either value too. A register a call keeps holds what it held
 at the call that threw: where every call the pad covers held the same constant
 or frame address, the pad starts knowing it, and otherwise the register prints
 as `__restored_by_unwind(rbx)`. That holds only where calls are all that raise
