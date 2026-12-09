@@ -858,6 +858,16 @@ public:
   std::optional<va_t> codeSectionAddress(const llvm::ConstantInt &CI) const;
   std::optional<va_t>
   uniqueAllocaImageImmediate(const llvm::AllocaInst *Slot) const;
+  /// The symbol of the original loaded image storage from \p Base, which
+  /// its provider defines: `unk_<base>`, as HighC names it too.
+  static std::string originalImageStorageSymbol(va_t Base);
+  /// Whether \p Addr is the base of the original loaded image storage the
+  /// module declares.
+  bool isOriginalImageStorageBase(va_t Addr) const;
+  /// The bases of the module's original loaded image storage
+  /// (isOriginalImageStorageBase), for the module they were read from.
+  mutable const llvm::Module *StorageBasesModule = nullptr;
+  mutable std::set<va_t> StorageBases;
   std::string namedImageObject(va_t Addr) const;
   /// Recognized image text at a proved data address, shared by loads and
   /// pointer arguments even when the image declaration is folded away.

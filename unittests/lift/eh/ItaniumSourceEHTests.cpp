@@ -933,9 +933,13 @@ private:
     }
     for (std::sregex_iterator It(Translated.begin(), Translated.end(), Storage),
          End;
-         It != End; ++It)
-      Images[(*It)[2]] = {std::stoull((*It)[1].str(), nullptr, 16),
-                          std::stoull((*It)[3].str())};
+         It != End; ++It) {
+      const uint64_t Base = std::stoull((*It)[1].str(), nullptr, 16);
+      // Both views name it as its provider defines it, whatever object
+      // starts at its base (a position-independent image's header at 0).
+      EXPECT_EQ((*It)[2].str(), "unk_" + llvm::utohexstr(Base)) << Translated;
+      Images[(*It)[2]] = {Base, std::stoull((*It)[3].str())};
+    }
     const std::string Stripped = Dir.file(Stem + "_code.c");
     ASSERT_TRUE(writeFile(Stripped, withoutComments(Translated)));
     const std::string Object = Dir.file(Stem + ".o");

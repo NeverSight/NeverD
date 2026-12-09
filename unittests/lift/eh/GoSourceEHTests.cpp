@@ -508,6 +508,8 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
       auto &[Base, Size] = Images[(*It)[2]];
       Base = std::stoull((*It)[1].str(), nullptr, 16);
       Size = std::max<uint64_t>(Size, std::stoull((*It)[3].str()));
+      // Both views name it as its provider defines it.
+      EXPECT_EQ((*It)[2].str(), "unk_" + llvm::utohexstr(Base)) << Source;
     }
     // Compiled without its comments, as C11.
     const std::string Stripped = Dir.file(Stem + "_code.c");

@@ -431,6 +431,14 @@ std::string LLVMCWriter::namedImageObject(va_t Addr) const {
   // The name the identifier is spelled from, which a comment beside its
   // declaration names where the identifier is not that name.
   std::string Spelling;
+  // The original loaded image storage is the symbol its provider defines,
+  // `unk_<base>` in both views, whatever object starts at its base.
+  if (isOriginalImageStorageBase(Addr)) {
+    std::string Name = ImageIdentifierAllocator.allocate(
+        originalImageStorageSymbol(Addr), "g");
+    ImageObjectNames[Addr] = Name;
+    return Name;
+  }
   if (const std::string *User = Opts.userName(Addr))
     Raw = *User;
   if (Raw.empty() && Dbg) {
@@ -670,6 +678,25 @@ LLVMCWriter::imageByteArrayPointer(const llvm::Value *V,
   const auto Base = parseNdDataSymbol(Backing->first->getName());
   return "(" + namedImageObject(*Base) + " + " +
          std::to_string(Backing->second) + ")";
+}
+
+std::string LLVMCWriter::originalImageStorageSymbol(va_t Base) {
+  return "unk_" + llvm::utohexstr(Base);
+}
+
+bool LLVMCWriter::isOriginalImageStorageBase(va_t Addr) const {
+  if (!CurMod)
+    return false;
+  // The module's storage, found once: a unit names many objects.
+  if (StorageBasesModule != CurMod) {
+    StorageBasesModule = CurMod;
+    StorageBases.clear();
+    for (const auto &Global : CurMod->globals())
+      if (llvm_original_image::isMarked(Global))
+        if (const auto Base = parseNdDataSymbol(Global.getName()))
+          StorageBases.insert(*Base);
+  }
+  return StorageBases.count(Addr) != 0;
 }
 
 std::optional<uint64_t> LLVMCWriter::foldReadonlyScalar(va_t Addr,

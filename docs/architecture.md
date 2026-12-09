@@ -6999,7 +6999,10 @@ and is the Go lowering's: it makes no Windows dispatch.
 A HighC unit of one function of such an image reads the image's data from the
 original loaded image storage, the one external byte array spanning the
 image's segments that LLVM C's units of one function read, named as LLVM C
-names it (`unk_<base>`, `readsOriginalImageStorage`), and leaving out a region
+names it (`unk_<base>`, `readsOriginalImageStorage`; LLVM C names it so
+whatever object starts at its base, as a position-independent ELF image's
+header at 0 or Mach-O's `__mh_execute_header`, whose names it took before,
+so units of the two views link to one array), and leaving out a region
 the program cannot touch, as Mach-O's `__PAGEZERO`, which would start it at 0: Go's runtime compares
 type descriptors, interface tables and closures by address, and the image's
 data holds absolute addresses into itself, so a copy a unit of one function

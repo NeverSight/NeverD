@@ -2121,9 +2121,16 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
         Global.hasInitializer())
       throw std::invalid_argument("invalid original image storage");
     const std::string Name = namedImageObject(*Base);
+    const std::string Symbol = originalImageStorageSymbol(*Base);
     OS << "/* neverd.image: 0x" << llvm::utohexstr(*Base)
        << " (original loaded image storage) */\n";
-    writeImageByteArray(Global, Name);
+    OS << llvmc::storageAlignment(Global.getValueType(),
+                                  Global.getParent()->getDataLayout(),
+                                  Global.getAlign().valueOrOne());
+    OS << "extern uint8_t " << Name << "[" << Array->getNumElements() << "]";
+    if (Name != Symbol)
+      OS << " __asm__(\"" << Symbol << "\")";
+    OS << ";\n";
     EmittedGlobalNames.insert(Name);
   };
   // Initializers can refer forward or form cycles. The declarations use the

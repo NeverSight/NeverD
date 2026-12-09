@@ -23548,7 +23548,8 @@ translated function raises, in HighC, each in a process of its own: the hook
 runs and the program aborts with no drop, as the original does. The storage
 the harness provides (`OriginalImageStorage.h`, shared with the Go test) is
 relocated from the image's records: ELF RELATIVE relocations (RELA and RELR),
-PE base relocations, Mach-O rebases and chained fixups.
+PE base relocations, Mach-O rebases and chained fixups. Both harnesses require
+each unit to name the storage `unk_<base>`, the symbol its provider defines.
 `MedLLVMEntryParameters.ARegisterTheConventionLeavesUnspecifiedIsAnyValue`
 requires an x86-64 read of RAX or R11, and of R10 on Windows, at the entry of a
 function with a fixed, typed platform signature to be any value, and a
