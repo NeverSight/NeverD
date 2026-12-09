@@ -240,7 +240,8 @@ The workbench opens with the default desktop:
   The column the list is sorted by stays, and copying a row takes all of its
   columns. A name that does not fit ends in an ellipsis and shows whole, with
   its linkage name, in a tooltip; a cell too long for its column does the same
-  in the other list windows.
+  in the other list windows. A list with nothing to show says so over its
+  rows, "No results" when its filter matches nothing and "No items" otherwise.
   Each row shows the icon of what it is in the first column, as the
   rows of every list do: Names by kind (a function, a library function, an
   import or thunk, data or a string), Strings and Computed strings the string
@@ -1917,6 +1918,15 @@ same brightness while Windows runs a High Contrast theme or macOS has Increase
 Contrast on, as Visual Studio Code's `window.autoDetectColorScheme` and
 `window.autoDetectHighContrast` do. The high contrast themes outline the
 selected or hovered item where the others fill it.
+
+Where Visual Studio Code's colors leave something hard to see, the Light and
+Dark themes differ from them. The Dark selection is the deep blue its lists
+already use, so that the listing's and the code's text colors, but those that
+are faint by design, keep 3:1 on it; the borders of a graph's nodes, the edge
+it highlights and the Light theme's inactive tab text stand out of what they
+are on, at 3:1 and, for the text, 4.5:1; and the dark themes draw the dark
+outline of the bundled icons in a lighter slate that the dark surfaces do not
+swallow. `ThemeColors.def` and `ChromeColors.def` name the values.
 
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
 functions and strings queries. **Import queries…** adds query definitions from
