@@ -569,9 +569,13 @@ bool MedLLVMEmitter::hasObjectDataProvenance(uint64_t VA) const {
   return Img && Img->hasObjectDataProvenance(VA);
 }
 
+bool MedLLVMEmitter::imageNamesObjectsOnlyByProvenance() const {
+  return Img && !Img->LoadsAtLinkAddress &&
+         (Img->isELF() || Img->isCOFF() || Img->isMachO());
+}
+
 bool MedLLVMEmitter::constantNamesNoImageObject(const MedVar &Value) const {
-  if (!Img || Img->LoadsAtLinkAddress ||
-      !(Img->isELF() || Img->isCOFF() || Img->isMachO()))
+  if (!imageNamesObjectsOnlyByProvenance())
     return false;
   // A copy names what it copies; anything else, as a load, is not decided.
   MedVar Current = Value;

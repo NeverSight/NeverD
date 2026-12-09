@@ -1016,6 +1016,108 @@ TEST(MedLLVMDirectData, AWalkFromANumberIsNoWalkOverTheHeaders) {
     }
 }
 
+TEST(MedLLVMDirectData, ARuntimeOffsetMovesWithinTheObjectAnAddressNames) {
+  // bash's zreadc reads `lbuf[lind]`: a PC-relative form gives the buffer's
+  // address and a variable the program writes gives the index. Where only
+  // such address forms name the image's objects, the index moves within the
+  // object the address names, whatever it holds at run time, so the read
+  // goes to that object's storage. An index that adds another address keeps
+  // the sum ambiguous.
+  constexpr va_t TableVA = 0x5000, OtherVA = 0x6000;
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+      for (bool AddsAnotherAddress : {false, true}) {
+        SCOPED_TRACE(static_cast<int>(A));
+        SCOPED_TRACE(static_cast<int>(Format));
+        SCOPED_TRACE(AddsAnotherAddress ? "two addresses" : "one address");
+        BinaryImage Image = image(A, Format);
+        Image.LoadsAtLinkAddress = false;
+        Segment Table;
+        Table.VA = TableVA;
+        Table.Size = Table.FileSz = 0x40;
+        Table.Data.assign(Table.Size, 0x5a);
+        Table.Flags = SegmentFlags::Readable;
+        Image.Segments.push_back(Table);
+        Table.VA = OtherVA;
+        Image.Segments.push_back(Table);
+
+        MedFunc F = function(Image);
+        F.CC = A == Arch::AArch64 ? CallingConv::ARM_AAPCS
+                                  : CallingConv::SysV_AMD64;
+        F.ReturnType = NdType::makeInt(8, false);
+        auto Value = [&](int Id, unsigned Size = 8) {
+          MedVar V;
+          V.Kind = MedVar::Temp;
+          V.TheArch = A;
+          V.Id = Id;
+          V.SSAVer = 1;
+          V.Size = Size;
+          return V;
+        };
+        auto Add = [&](NdOp Opcode, MedVar Output,
+                       std::initializer_list<MedVar> Inputs) {
+          MedOp Op;
+          Op.Opcode = Opcode;
+          Op.Output = Output;
+          Op.Addr = CodeVA + F.Blocks.front().Ops.size();
+          for (const MedVar &Input : Inputs)
+            Op.addInput(Input);
+          F.Blocks.front().Ops.push_back(Op);
+        };
+        MedVar Cursor = Value(0);
+        Cursor.Kind = MedVar::Param;
+        Cursor.RegOff = getTargetRegInfo(A).integerParamRegs(Format)[0];
+        F.Params.push_back(Cursor);
+        Add(NdOp::LOAD, Value(1), {Cursor});
+        MedVar Index = Value(1);
+        if (AddsAnotherAddress) {
+          Add(NdOp::INT_ADD, Value(6),
+              {Value(1), MedVar::makeConst(
+                             OtherVA, 8, ConstantAddressProvenance::DataAddress,
+                             OtherVA)});
+          Index = Value(6);
+        }
+        Add(NdOp::INT_ADD, Value(2),
+            {MedVar::makeConst(TableVA, 8,
+                               ConstantAddressProvenance::DataAddress, TableVA),
+             Index});
+        Add(NdOp::LOAD, Value(3, 1), {Value(2)});
+        Add(NdOp::INT_ZEXT, Value(4), {Value(3, 1)});
+        MedVar Result = Value(5);
+        Result.Kind = MedVar::Reg;
+        Result.RegOff = getTargetRegInfo(A).IntReturnReg;
+        Add(NdOp::COPY, Result, {Value(4)});
+        Add(NdOp::RETURN, {}, {Result});
+
+        llvm::LLVMContext Context;
+        testing::internal::CaptureStderr();
+        auto Module = emit(Image, {F}, Context);
+        const std::string Diagnostic = testing::internal::GetCapturedStderr();
+        if (AddsAnotherAddress) {
+          EXPECT_EQ(Module, nullptr);
+          EXPECT_NE(Diagnostic.find("unproved runtime offset"),
+                    std::string::npos)
+              << Diagnostic;
+          continue;
+        }
+        ASSERT_NE(Module, nullptr) << Diagnostic;
+        unsigned TableReads = 0;
+        for (auto &BB : *Module->getFunction("probe"))
+          for (auto &I : BB)
+            if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(&I);
+                Load && Load->getType()->isIntegerTy(8)) {
+              const llvm::Value *Object =
+                  llvm::getUnderlyingObject(Load->getPointerOperand());
+              if (llvm::isa<llvm::AllocaInst>(Object))
+                continue;
+              ++TableReads;
+              EXPECT_TRUE(llvm::isa<llvm::GlobalVariable>(Object));
+            }
+        EXPECT_EQ(TableReads, 1u);
+      }
+}
+
 TEST(MedLLVMDirectData, MutableMirrorPointerSurvivesRepeatedCalls) {
 #if !defined(__aarch64__) && !defined(__arm64__)
   GTEST_SKIP() << "The independent assembly oracle requires an AArch64 host";

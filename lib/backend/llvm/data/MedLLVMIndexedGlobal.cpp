@@ -1335,10 +1335,22 @@ MedLLVMEmitter::tryResolveIndexedGlobalPtr(const MedVar &AddrVar,
   // looks like the index.  A real table index is a data value, never a stack
   // pointer, so reject when any runtime addend is frame-derived (it stays a
   // stack load).
+  // Where only address-provenance occurrences name the image's objects, the
+  // base above is such an occurrence, so a runtime term only moves within
+  // that object, whatever value it holds at run time; only a term that
+  // carries an address itself would make the sum ambiguous.
+  const bool ProvenanceBase = imageNamesObjectsOnlyByProvenance();
+  auto carriesNoAddress = [&](const MedVar &Term) {
+    const ConstantProvenanceSummary Summary = summarizeConstantProvenance(Term);
+    return !Summary.SawAddressFragment &&
+           (Summary.Model == ConstantProvenanceSummary::ValueModel::Scalar ||
+            Summary.Model == ConstantProvenanceSummary::ValueModel::Unknown);
+  };
   for (const auto &T : IdxTerms) {
     if (varIsFrameDerived(T))
       return nullptr;
-    if (!valueIsStableAddressOffset(T) && !isBoundedScalarLookup(T, 0)) {
+    if (!valueIsStableAddressOffset(T) && !isBoundedScalarLookup(T, 0) &&
+        !(ProvenanceBase && carriesNoAddress(T))) {
       if (FailClosed) {
         if (!FatalDataPointerResolution) {
           syncError() << "med_llvm_emitter: read-only table address "

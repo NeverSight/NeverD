@@ -997,6 +997,10 @@ private:
   /// headers' read-only segment over small ones such as a field's offset or
   /// an allocation's size.
   bool constantNamesNoImageObject(const MedVar &Value) const;
+  /// Whether constantNamesNoImageObject decides for this image: its loader
+  /// relocates it, so only an occurrence with address provenance names one
+  /// of its objects.
+  bool imageNamesObjectsOnlyByProvenance() const;
 
   /// True when \p VA names a file-backed data byte with immutable runtime
   /// semantics and a concrete global-data materialization route.  This unifies

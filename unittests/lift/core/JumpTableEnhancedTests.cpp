@@ -139,6 +139,15 @@ runPipelineWithEvidenceBudget(const neverd::BinaryImage &Image, size_t Budget) {
   return Run;
 }
 
+// The pointer fields a module's initializers hold.
+static size_t pointerFields(const std::string &IR) {
+  size_t Count = 0;
+  for (size_t At = IR.find("ptrtoint (ptr"); At != std::string::npos;
+       At = IR.find("ptrtoint (ptr", At + 1))
+    ++Count;
+  return Count;
+}
+
 static const neverd::LowFunc *
 findLowFunction(const neverd::PipelineResult &Result, const std::string &Name) {
   auto It = std::find_if(
@@ -524,18 +533,11 @@ int pointer_table_lane(int input) {
   // Without its relocation a slot holds only the word the file stores, as
   // any unrelocated data word does. The lift keeps that word, and only the
   // two relocated slots still name their arrays.
-  auto PointerFields = [](const std::string &IR) {
-    size_t Count = 0;
-    for (size_t At = IR.find("ptrtoint (ptr"); At != std::string::npos;
-         At = IR.find("ptrtoint (ptr", At + 1))
-      ++Count;
-    return Count;
-  };
   const uint64_t MissingSlot = *Image.DataPtrRelocSlots.begin();
   Image.DataPtrRelocSlots.erase(MissingSlot);
   auto Incomplete = runPipelineWithEvidenceBudget(Image, 256);
   ASSERT_TRUE(Incomplete.Result.Success) << Incomplete.Result.Error;
-  EXPECT_EQ(PointerFields(Incomplete.LLVMIR) + 1, PointerFields(Valid.LLVMIR))
+  EXPECT_EQ(pointerFields(Incomplete.LLVMIR) + 1, pointerFields(Valid.LLVMIR))
       << Incomplete.LLVMIR;
   Image.DataPtrRelocSlots.insert(MissingSlot);
 
@@ -15024,11 +15026,15 @@ int scalar_record(int input) {
   auto Valid = runPipelineWithEvidenceBudget(Image, 256);
   ASSERT_TRUE(Valid.Result.Success) << Valid.Result.Error;
 
+  // Without its relocation the record's pointer is the word the file stores,
+  // as any unrelocated data word is. The lift keeps that word, and the other
+  // record still points to its array.
   const uint64_t MissingSlot = *Image.DataPtrRelocSlots.begin();
   Image.DataPtrRelocSlots.erase(MissingSlot);
   auto Incomplete = runPipelineWithEvidenceBudget(Image, 256);
-  EXPECT_FALSE(Incomplete.Result.Success)
-      << "a reachable record without a data-pointer relocation is unproved";
+  ASSERT_TRUE(Incomplete.Result.Success) << Incomplete.Result.Error;
+  EXPECT_EQ(pointerFields(Incomplete.LLVMIR) + 1, pointerFields(Valid.LLVMIR))
+      << Incomplete.LLVMIR;
   Image.DataPtrRelocSlots.insert(MissingSlot);
 
   Image.CodePtrRelocSlots.insert(MissingSlot);
