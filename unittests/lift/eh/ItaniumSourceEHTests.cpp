@@ -933,6 +933,10 @@ private:
     auto Text = llvm::MemoryBuffer::getFile(C);
     ASSERT_TRUE(static_cast<bool>(Text));
     const std::string Translated = (*Text)->getBuffer().str();
+    // C++ and Rust functions take the C calling convention their callers
+    // use: no wrapper is needed, and the unit says none.
+    EXPECT_EQ(Translated.find("neverd.callable"), std::string::npos)
+        << Translated;
     if (Asked && Bridged) {
       EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
           << Translated;

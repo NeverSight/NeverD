@@ -624,6 +624,10 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
     ASSERT_TRUE(static_cast<bool>(Text));
     const std::string Source = (*Text)->getBuffer().str();
     EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
+    // The C takes the C calling convention, where Go code calls the original
+    // by Go's: the unit says a native Go caller needs a wrapper.
+    EXPECT_NE(Source.find("/* neverd.callable: c ("), std::string::npos)
+        << Source;
     static const std::regex Storage(
         R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*(?:_Alignas\(\d+\)\s*)?extern uint8_t (\w+)\[(\d+)\])re");
     for (std::sregex_iterator It(Source.begin(), Source.end(), Storage), End;

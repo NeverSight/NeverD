@@ -1262,7 +1262,7 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
   Opts.SupportFiles = &SupportFiles;
   try {
     S->cEmitter().emit(Single, OS, Opts, Debug);
-    OS << supportNote(SupportFiles);
+    OS << supportNote(SupportFiles) << callableNote(S->Img, {FuncEntry});
     if (SourceMap)
       validateSourceStackBindings(S->SourceOptions.StackFrame, *SourceMap,
                                   FuncEntry, "HighC");
@@ -1471,7 +1471,7 @@ static const char *decompileLlvmC(neverd_session_t Sess, neverd_va_t FuncEntry,
     // IR the verifier rejects has no C; the function's source is not empty.
     if (!Emitter.emit(*Native->Module, OS, Opts, Debug, &S->Img, LF))
       throw std::runtime_error("LLVM IR failed verification");
-    OS << supportNote(SupportFiles);
+    OS << supportNote(SupportFiles) << callableNote(S->Img, {FuncEntry});
     if (SourceMap)
       validateSourceStackBindings(S->SourceOptions.StackFrame, *SourceMap,
                                   FuncEntry, "LLVM C");
@@ -3183,6 +3183,11 @@ static const char *decompileAllImpl(neverd_session_t Sess,
   // Data takes the names a session's listing of the image gives it.
   const std::optional<DataAccessWidths> AccessWidths =
       collectDataAccessWidths(R.Img, runFunctions(R));
+  // The functions the run translated, whose calling convention the unit
+  // states where the original's callers use another.
+  std::vector<va_t> Entries;
+  for (const LowFunc &Function : R.Result.LowFuncs)
+    Entries.push_back(Function.Entry);
   if (UseLlvmRoute) {
     if (!R.Result.LlvmModule)
       return nullptr;
@@ -3213,7 +3218,7 @@ static const char *decompileAllImpl(neverd_session_t Sess,
     }
     OS << leftOutDefinitionNotes(R.Result)
        << refusedDefinitionNotes(RefusedDefinitions)
-       << supportNote(SupportFiles) << Unit;
+       << supportNote(SupportFiles) << callableNote(R.Img, Entries) << Unit;
   } else {
     CEmitterOptions COpts;
     COpts.TheArch = R.Img.Arch;
@@ -3244,7 +3249,7 @@ static const char *decompileAllImpl(neverd_session_t Sess,
       return nullptr;
     }
     OS << refusedDefinitionNotes(RefusedDefinitions)
-       << supportNote(SupportFiles) << Unit;
+       << supportNote(SupportFiles) << callableNote(R.Img, Entries) << Unit;
     if (Dialect) {
       SourceDialectOptions Options;
       Options.Dialect = *Dialect;

@@ -8,8 +8,11 @@
 #define NEVERD_SDK_CAPI_SOURCEDEFINITIONNOTES_H
 
 #include "neverd/backend/c/CEmitterOptions.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/sdk/SupportNote.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <set>
@@ -68,6 +71,21 @@ inline std::string supportNote(const std::set<std::string> &Files) {
   return Note + " (NeverD's C support library, resources/c-support: build "
                 "neverd_eh_itanium.cpp against the program's C++ runtime, "
                 "and this C with unwind tables) */\n";
+}
+
+/// The note saying how the text's definitions are called where that is not
+/// how the original's own callers call them: a Go function's C takes the
+/// platform's C calling convention, where Go code calls the original by Go's
+/// register ABI (or ABI0 for assembly), so a native Go caller needs a wrapper.
+/// Empty when none of \p Entries is Go code.
+inline std::string callableNote(const BinaryImage &Img,
+                                llvm::ArrayRef<va_t> Entries) {
+  if (llvm::none_of(Entries, [&](va_t Entry) { return isGoCode(Img, Entry); }))
+    return {};
+  return "/* neverd.callable: c (the Go functions here take the platform's C "
+         "calling convention, where Go code calls the originals by Go's own "
+         "ABI: a native Go caller needs a wrapper, which this text does not "
+         "hold) */\n";
 }
 
 } // namespace neverd::sdk

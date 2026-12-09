@@ -10007,6 +10007,13 @@ SDK prints with and the CLI and the workbench read with. The worker hands out
 the engine's files (`support_files`, a capability of an engine that carries
 them), and the workbench's source export writes those its note names beside
 the source, so they are the files of the engine that wrote the C.
+A unit also says how its definitions are called where the original's own
+callers call them otherwise (`callableNote`, beside the support note): a Go
+function's C takes the platform's C calling convention, with the parameters
+Go's register ABI passed in order, where Go code calls the original by Go's
+ABI, so a native Go caller needs a wrapper the text does not hold, and the
+unit says `/* neverd.callable: c (...) */`. C++ and Rust functions take the
+convention their callers use, and their units say nothing.
 The unwinder enters a landing pad with the frame's preserved registers and the
 exception pair, and leaves every other register as its own code did; no
 interprocedural register allocation reaches across that edge. Code reads one

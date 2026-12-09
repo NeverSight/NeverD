@@ -1048,13 +1048,12 @@ Open, in order:
   into (`neverd.support` note, `neverd/sdk/SupportNote.h`); libneverd embeds
   them (`neverd_c_support_file`), `neverd decompile --support-dir` writes
   them, and the workbench's Create C file writes them beside the C from the
-  worker's `support_files` (the engine's own files). Open: the callable
-  contract a unit states (issue #2995, design point 4): a Go function's C
-  takes the C calling convention under the Go symbol (`__asm__("main.f")`),
-  where Go code calls the original by Go's register ABI, and nothing in the
-  text says a native Go caller needs a wrapper; LLVM C keeps the thunks of a
-  definition it leaves out while writing it (unused static functions) and
-  the routine's declaration.
+  worker's `support_files` (the engine's own files). A Go unit says its C
+  takes the C calling convention where Go code calls the original by Go's
+  ABI, so a native Go caller needs a wrapper (`neverd.callable`); no such
+  wrapper is written (a Go caller of translated C is no qualified boundary).
+  Open: LLVM C keeps the thunks of a definition it leaves out while writing
+  it (unused static functions) and the routine's declaration.
 
 ## 7. Performance: where a whole-image decompile spends its time
 
