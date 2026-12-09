@@ -824,9 +824,15 @@ overlapping scalar fields, pointer cells and original address differences.
 `LLVMOriginalImageStorage.h` owns the marker and its admission checks. This is
 an original-image source view, not a relocated reconstruction: the array's
 provider supplies the image's bytes and relocates the image's own addresses
-in them to the array, or places the array at the image's address, as
-`NeverDGoSourceEHTests`' provider does (from PE base relocations and Mach-O
-rebases, or by placing an ELF executable's storage at its address). The span
+in them to the array, or places the array at the image's address, as the
+translated-C tests' provider does (`OriginalImageStorage.h`: from ELF
+RELATIVE relocations, PE base relocations and Mach-O rebases and chained
+fixups, or by placing an ELF executable's storage at its address). A code
+address in the array relocated so addresses the array's copy of the code,
+which does not run: where translated code hands such data to the program, as
+a Rust payload's vtable a translated panic passes to the runtime, LLVM C
+does not run as the original (HighC defines the object with its slots naming
+the functions). The span
 leaves out regions the program cannot touch, as Mach-O's `__PAGEZERO`. Code
 in it keeps the image's byte layout, but the address of an authenticated
 function entry names the function, whichever path resolves it
@@ -8309,6 +8315,12 @@ once, including an unavailable result. HighC and LLVMC use that same provider;
 an explicitly supplied inventory keeps precedence. Views without such consumers
 avoid the native scan, while explicit warmup still prepares it. The session
 continues to own the scan and its invalidation.
+
+A HighC data object its debug information names takes an identifier spelled
+from that name. A name C cannot spell, as Rust's `<T as Trait>::{vtable}`,
+takes the object's address (`g_<address>`): a constant fallback named
+different objects alike, which units of different functions linked into one
+program both defined.
 
 Prepared HighC emitters also retain a `RelocationProvenanceIndex` of the image's
 vector-backed relocation slots. String-storage proofs use the same range query

@@ -15,6 +15,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "OriginalImageStorage.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Common.h"
@@ -59,6 +60,7 @@
 namespace {
 
 using namespace neverd;
+using namespace neverd::test;
 
 // --- The values a landing pad reads ---------------------------------------
 
@@ -773,52 +775,6 @@ std::map<std::string, ImageFunction> imageFunctions(const std::string &Image) {
 #endif
 }
 
-/// The bytes of \p Image as its loadable segments lay them out from \p Base,
-/// \p Size of them: what LLVM C reads as the original loaded image storage.
-std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
-                                        uint64_t Size) {
-  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
-  if (!Binary) {
-    llvm::consumeError(Binary.takeError());
-    return std::nullopt;
-  }
-  if (const auto *MachO =
-          llvm::dyn_cast<llvm::object::MachOObjectFile>(Binary->getBinary())) {
-    std::string Bytes(Size, '\0');
-    const llvm::StringRef File = MachO->getData();
-    for (const auto &Command : MachO->load_commands()) {
-      if (Command.C.cmd != llvm::MachO::LC_SEGMENT_64)
-        continue;
-      const llvm::MachO::segment_command_64 Segment =
-          MachO->getSegment64LoadCommand(Command);
-      for (uint64_t I = 0; I < Segment.filesize; ++I)
-        if (Segment.vmaddr + I >= Base && Segment.vmaddr + I - Base < Size &&
-            Segment.fileoff + I < File.size())
-          Bytes[Segment.vmaddr + I - Base] = File[Segment.fileoff + I];
-    }
-    return Bytes;
-  }
-  const auto *ELF =
-      llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary());
-  if (!ELF)
-    return std::nullopt;
-  auto Headers = ELF->getELFFile().program_headers();
-  if (!Headers) {
-    llvm::consumeError(Headers.takeError());
-    return std::nullopt;
-  }
-  std::string Bytes(Size, '\0');
-  const llvm::StringRef File = ELF->getData();
-  for (const auto &Header : *Headers) {
-    if (Header.p_type != llvm::ELF::PT_LOAD || Header.p_vaddr < Base)
-      continue;
-    for (uint64_t I = 0; I < Header.p_filesz; ++I)
-      if (Header.p_vaddr - Base + I < Size && Header.p_offset + I < File.size())
-        Bytes[Header.p_vaddr - Base + I] = File[Header.p_offset + I];
-  }
-  return Bytes;
-}
-
 /// The translated part of a program: the C of some of an image's functions,
 /// each compiled with its comments left out as C11, with the local functions
 /// their C calls, which no other object can name (`__clang_call_terminate`, a
@@ -886,22 +842,41 @@ public:
   }
 
   /// The objects the link needs: those of the C, and those of the image
-  /// storage it reads, from the original's segments.
+  /// storage it reads, from the original's segments, with the image's own
+  /// addresses in it relocated to it by a constructor, as its provider owes
+  /// (OriginalImageStorage.h).
   std::vector<std::string> objects() {
     std::vector<std::string> Result = Objects;
     std::string Output;
     for (const auto &[Name, Extent] : Images) {
-      auto Bytes = imageStorage(Original, Extent.first, Extent.second);
+      auto Bytes = originalImageBytes(Original, Extent.first, Extent.second);
       EXPECT_TRUE(Bytes.has_value()) << Name;
       if (!Bytes)
         continue;
+      const auto Pointers =
+          originalImagePointers(Original, Extent.first, Extent.second, *Bytes);
+      // The fixtures are position independent: their loader's records name
+      // every address the storage holds.
+      EXPECT_TRUE(Pointers.has_value()) << Name;
+      if (Pointers) {
+        const std::string Relocation = Dir.file(Name + "_relocate.c");
+        EXPECT_TRUE(
+            writeFile(Relocation, originalImageRelocation(Name, *Pointers)));
+        const std::string RelocationObject = Dir.file(Name + "_relocate.o");
+        EXPECT_EQ(
+            run(Clang, {"-c", Relocation, "-o", RelocationObject}, Dir, Output),
+            0)
+            << Output;
+        Result.push_back(RelocationObject);
+      }
       const std::string Raw = Dir.file(Name + ".bin");
       EXPECT_TRUE(writeFile(Raw, *Bytes));
       const std::string Assembly = Dir.file(Name + "_image.S");
+      // Writable, as the constructor stores into it.
 #if defined(__APPLE__)
-      const std::string Section = "__TEXT,__const", Label = "_" + Name;
+      const std::string Section = "__DATA,__data", Label = "_" + Name;
 #else
-      const std::string Section = ".rodata", Label = Name;
+      const std::string Section = ".data", Label = Name;
 #endif
       EXPECT_TRUE(writeFile(Assembly, ".section " + Section + "\n.globl " +
                                           Label + "\n.p2align 4\n" + Label +
@@ -2077,11 +2052,16 @@ fn main() {
 /// of \p Runs the program must print what the original prints and end as it
 /// ends; the original must print \p Expected in the first run. \p Routes
 /// lists the views to translate to: LLVM C (true) and HighC (false).
+/// \p Strategy adds rustc options to both builds, as `-C panic=abort`, whose
+/// functions have no landing pad, call through no support routine and link
+/// no support library.
 void expectTranslatedRustRunsAsOriginal(
     const char *Fixture, const std::vector<std::string> &Functions,
     const std::vector<std::vector<std::string>> &Runs,
     const std::string &Expected,
-    const std::vector<bool> &Routes = {true, false}) {
+    const std::vector<bool> &Routes = {true, false},
+    const std::vector<std::string> &Strategy = {}) {
+  const bool Unwinds = !llvm::is_contained(Strategy, "panic=abort");
 #ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
   GTEST_SKIP() << "runs the translated C on x86-64 Linux or on arm64 "
                   "macOS";
@@ -2105,10 +2085,10 @@ void expectTranslatedRustRunsAsOriginal(
   ASSERT_TRUE(writeFile(Source, Fixture));
   std::string Output;
   const std::string Original = Dir.file("original");
-  ASSERT_EQ(run(Rustc, {"-C", "opt-level=2", "-g", Source, "-o", Original}, Dir,
-                Output),
-            0)
-      << Output;
+  std::vector<std::string> Build{"-C", "opt-level=2", "-g"};
+  Build.insert(Build.end(), Strategy.begin(), Strategy.end());
+  Build.insert(Build.end(), {Source, "-o", Original});
+  ASSERT_EQ(run(Rustc, Build, Dir, Output), 0) << Output;
   // What the original prints and how it ends, run by run.
   std::vector<std::pair<int, std::string>> Want;
   for (const auto &Args : Runs) {
@@ -2121,17 +2101,20 @@ void expectTranslatedRustRunsAsOriginal(
   for (const bool LLVMC : Routes) {
     SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
     Translation Translated(Clang, Original, LLVMC, "-O2", Dir, Support);
-    Translated.add(Functions, true);
+    Translated.add(Functions, Unwinds);
     if (testing::Test::HasFatalFailure())
       return;
-    std::vector<std::string> Link{
-        "-C", "opt-level=2",         "--cfg", "translated", Source,
-        "-o", Dir.file("translated")};
+    std::vector<std::string> Link{"-C", "opt-level=2"};
+    Link.insert(Link.end(), Strategy.begin(), Strategy.end());
+    Link.insert(Link.end(),
+                {"--cfg", "translated", Source, "-o", Dir.file("translated")});
     for (const std::string &Object : Translated.objects())
       Link.insert(Link.end(), {"-C", "link-arg=" + Object});
     // The support library the CLI wrote, built as Rust links it: by the C++
     // driver.
     for (const char *File : {"neverd_eh_itanium.cpp", HostTrampoline}) {
+      if (!Unwinds)
+        break;
       const std::string Object = Dir.file(std::string(File) + ".o");
       ASSERT_EQ(run(Clang,
                     {"--driver-mode=g++", "-O2", "-c", Support + "/" + File,
@@ -2141,7 +2124,9 @@ void expectTranslatedRustRunsAsOriginal(
           << Output;
       Link.insert(Link.end(), {"-C", "link-arg=" + Object});
     }
-    Link.insert(Link.end(), {"-C", std::string("link-arg=") + HostCxxLibrary});
+    if (Unwinds)
+      Link.insert(Link.end(),
+                  {"-C", std::string("link-arg=") + HostCxxLibrary});
     ASSERT_EQ(run(Rustc, Link, Dir, Output), 0) << Output;
     for (size_t I = 0; I < Runs.size(); ++I) {
       SCOPED_TRACE("run " + std::to_string(I));
@@ -2277,6 +2262,91 @@ TEST(ItaniumSourceEH, ARustPanicIntoAnExternCFrameAborts) {
       RustPayloadFixture, {"relay", "boundary"}, {{}, {"abort"}},
       "drop 1\nnormal = 1\nhook\ndrop 1\nmain caught 5\npayload 5 dropped\n"
       "done\n");
+}
+
+/// A crate built with `-C panic=abort`: a panic runs the hook and aborts,
+/// running no drop, whether the translated function raises it or an original
+/// one it calls does.
+constexpr const char *RustAbortFixture = R"rust(
+use std::panic;
+
+#[no_mangle]
+#[inline(never)]
+pub extern "C" fn noisy_dropped(id: i32) {
+    println!("drop {}", id);
+}
+
+pub struct Noisy(pub i32);
+impl Drop for Noisy {
+    #[inline(always)]
+    fn drop(&mut self) {
+        noisy_dropped(self.0);
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+pub extern "C" fn rust_raise(value: i32) -> i32 {
+    if value != 0 {
+        panic::panic_any(value);
+    }
+    value
+}
+
+#[cfg(not(translated))]
+#[no_mangle]
+#[inline(never)]
+pub extern "C" fn guarded(fail: i32) -> i32 {
+    let _a = Noisy(1);
+    rust_raise(fail) + 7
+}
+
+#[cfg(not(translated))]
+#[no_mangle]
+#[inline(never)]
+pub extern "C" fn raise_here(fail: i32) -> i32 {
+    let _b = Noisy(2);
+    if fail != 0 {
+        panic::panic_any(fail * 10);
+    }
+    fail + 1
+}
+
+#[cfg(translated)]
+extern "C" {
+    fn guarded(fail: i32) -> i32;
+    fn raise_here(fail: i32) -> i32;
+}
+
+fn main() {
+    std::hint::black_box(std::ptr::drop_in_place::<Noisy> as unsafe fn(*mut Noisy));
+    panic::set_hook(Box::new(|_| println!("hook")));
+    println!("guarded = {}", unsafe { guarded(0) });
+    println!("raise_here = {}", unsafe { raise_here(0) });
+    match std::env::args().nth(1).as_deref() {
+        Some("callee") => println!("guarded = {}", unsafe { guarded(3) }),
+        Some("here") => println!("raise_here = {}", unsafe { raise_here(3) }),
+        _ => {}
+    }
+    println!("done");
+}
+)rust";
+
+TEST(ItaniumSourceEH, ARustPanicWithPanicAbortEndsAsTheOriginalDoes) {
+  // Under panic=abort the translated functions keep no landing pad: a panic
+  // from the original they call runs the hook and aborts, with no drop, in a
+  // process of its own, in both views; so does one HighC's function raises.
+  // LLVM C's raises it with the payload's vtable in the original image
+  // storage, whose code slots its provider relocates to the storage's copy
+  // of the code, which does not run (CLAUDE_TODO.md).
+  expectTranslatedRustRunsAsOriginal(
+      RustAbortFixture, {"guarded", "raise_here"}, {{}, {"callee"}},
+      "drop 1\nguarded = 7\ndrop 2\nraise_here = 1\ndone\n", {true, false},
+      {"-C", "panic=abort"});
+  expectTranslatedRustRunsAsOriginal(
+      RustAbortFixture, {"guarded", "raise_here"}, {{}, {"here"}},
+      "drop 1\nguarded = 7\ndrop 2\nraise_here = 1\ndone\n", {false},
+      {"-C", "panic=abort"});
 }
 
 } // namespace

@@ -23541,6 +23541,14 @@ once, after main takes it. `ARustPanicIntoAnExternCFrameAborts` runs the
 program again with a panic into an `extern "C"` frame, which runs its drop,
 the hook again and aborts, as the original does; that frame's alignment push
 saves the entry's RAX beside a local whose address the drop call passes on.
+`ARustPanicWithPanicAbortEndsAsTheOriginalDoes` builds a crate with
+`-C panic=abort`, whose functions keep no landing pad, and runs a panic from
+an original function the translated one calls, in both views, and one the
+translated function raises, in HighC, each in a process of its own: the hook
+runs and the program aborts with no drop, as the original does. The storage
+the harness provides (`OriginalImageStorage.h`, shared with the Go test) is
+relocated from the image's records: ELF RELATIVE relocations (RELA and RELR),
+PE base relocations, Mach-O rebases and chained fixups.
 `MedLLVMEntryParameters.ARegisterTheConventionLeavesUnspecifiedIsAnyValue`
 requires an x86-64 read of RAX or R11, and of R10 on Windows, at the entry of a
 function with a fixed, typed platform signature to be any value, and a
@@ -23610,7 +23618,8 @@ run and recover nothing (a thread of the C main stands for it); recovers in
 two goroutines at once, each its own panics; and, run with an argument,
 panics with nothing to recover it, which must end both processes with status
 2 after the same first line. The image storage it provides is relocated from
-the image's own records (PE base relocations, Mach-O rebases) by a
+the image's own records (`OriginalImageStorage.h`: PE base relocations,
+Mach-O rebases and chained fixups, ELF RELATIVE relocations) by a
 constructor, or placed at the image's address for an ELF executable, so the
 image's addresses in it, as a panic's string, address it. It runs on x86-64 and arm64 Linux and macOS and
 on x86-64 Windows, reading the storage from each format's segments or

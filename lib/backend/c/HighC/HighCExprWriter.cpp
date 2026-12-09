@@ -10346,7 +10346,11 @@ void HighCWriter::noteImageObject(va_t Addr, const TypeRef &Ty, bool Written,
       if (imageFunctionOwnsLinkIdentifier(Named.Raw) &&
           !GlobalIdentifierAllocator.holds(Named.Raw))
         GlobalIdentifierAllocator.allocateVerbatim(Named.Raw);
-      Obj.Name = GlobalIdentifierAllocator.allocate(Named.Raw, "g");
+      // A name C cannot spell, as Rust's `<T as Trait>::{vtable}`, takes the
+      // object's address: a constant fallback named different objects alike,
+      // which units of different functions then both defined.
+      Obj.Name = GlobalIdentifierAllocator.allocate(
+          Named.Raw, makeSyntheticGlobalName(Addr));
     }
     // The image's copy of an object a C library header declares is the
     // header's, by its name: the copy relocation gives the program one.

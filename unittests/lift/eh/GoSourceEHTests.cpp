@@ -15,6 +15,7 @@
 /// format; skips without go or clang, and elsewhere.
 //===----------------------------------------------------------------------===//
 
+#include "OriginalImageStorage.h"
 #include "gtest/gtest.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -40,6 +41,8 @@
 #include <set>
 #include <string>
 #include <vector>
+
+using namespace neverd::test;
 
 namespace {
 
@@ -104,136 +107,6 @@ int run(
   if (auto Buffer = llvm::MemoryBuffer::getFile(Captured))
     Output += (*Buffer)->getBuffer().str();
   return Status;
-}
-
-/// The bytes of \p Image as its loadable segments lay them out from \p Base,
-/// \p Size of them: what LLVM C reads as the original loaded image storage.
-std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
-                                        uint64_t Size) {
-  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
-  if (!Binary) {
-    llvm::consumeError(Binary.takeError());
-    return std::nullopt;
-  }
-  const auto Place = [&](std::string &Bytes, uint64_t Address,
-                         llvm::StringRef Data) {
-    for (uint64_t I = 0; I < Data.size(); ++I)
-      if (Address + I >= Base && Address + I - Base < Size)
-        Bytes[Address + I - Base] = Data[I];
-  };
-  if (const auto *MachO =
-          llvm::dyn_cast<llvm::object::MachOObjectFile>(Binary->getBinary())) {
-    std::string Bytes(Size, '\0');
-    const llvm::StringRef File = MachO->getData();
-    for (const auto &Command : MachO->load_commands()) {
-      if (Command.C.cmd != llvm::MachO::LC_SEGMENT_64)
-        continue;
-      const llvm::MachO::segment_command_64 Segment =
-          MachO->getSegment64LoadCommand(Command);
-      if (Segment.fileoff < File.size())
-        Place(Bytes, Segment.vmaddr,
-              File.substr(Segment.fileoff, Segment.filesize));
-    }
-    return Bytes;
-  }
-  // A PE image's sections lie at their addresses from the image base, each
-  // as long as its virtual size where the file holds more.
-  if (const auto *COFF =
-          llvm::dyn_cast<llvm::object::COFFObjectFile>(Binary->getBinary())) {
-    std::string Bytes(Size, '\0');
-    for (const llvm::object::SectionRef &Section : COFF->sections()) {
-      const llvm::object::coff_section *Header = COFF->getCOFFSection(Section);
-      llvm::ArrayRef<uint8_t> Contents;
-      if (llvm::Error Error = COFF->getSectionContents(Header, Contents)) {
-        llvm::consumeError(std::move(Error));
-        continue;
-      }
-      uint64_t Length = Contents.size();
-      if (Header->VirtualSize && Header->VirtualSize < Length)
-        Length = Header->VirtualSize;
-      Place(Bytes, COFF->getImageBase() + Header->VirtualAddress,
-            llvm::StringRef(reinterpret_cast<const char *>(Contents.data()),
-                            Length));
-    }
-    return Bytes;
-  }
-  const auto *ELF =
-      llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary());
-  if (!ELF)
-    return std::nullopt;
-  auto Headers = ELF->getELFFile().program_headers();
-  if (!Headers) {
-    llvm::consumeError(Headers.takeError());
-    return std::nullopt;
-  }
-  std::string Bytes(Size, '\0');
-  const llvm::StringRef File = ELF->getData();
-  for (const auto &Header : *Headers) {
-    if (Header.p_type != llvm::ELF::PT_LOAD || Header.p_vaddr < Base)
-      continue;
-    for (uint64_t I = 0; I < Header.p_filesz; ++I)
-      if (Header.p_vaddr - Base + I < Size && Header.p_offset + I < File.size())
-        Bytes[Header.p_vaddr - Base + I] = File[Header.p_offset + I];
-  }
-  return Bytes;
-}
-
-/// The absolute addresses \p Image keeps in its storage from \p Base,
-/// \p Size bytes (\p Bytes): each slot's offset there and the offset of the
-/// address it holds, as the loader's records of a position-independent image
-/// name them, PE base relocations and Mach-O rebases. None for an image that
-/// keeps no such record, as an ELF executable linked at its address, which
-/// its storage takes instead.
-std::optional<std::vector<std::pair<uint64_t, uint64_t>>>
-imagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
-              const std::string &Bytes) {
-  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
-  if (!Binary) {
-    llvm::consumeError(Binary.takeError());
-    return std::nullopt;
-  }
-  std::vector<std::pair<uint64_t, uint64_t>> Pointers;
-  // The address a slot of the storage holds, where it holds one of the image.
-  const auto Note = [&](uint64_t Slot) {
-    if (Slot < Base || Slot - Base + 8 > Size)
-      return;
-    uint64_t Value = 0;
-    for (unsigned I = 0; I < 8; ++I)
-      Value |= uint64_t(uint8_t(Bytes[Slot - Base + I])) << (8 * I);
-    if (Value >= Base && Value - Base <= Size)
-      Pointers.emplace_back(Slot - Base, Value - Base);
-  };
-  if (auto *MachO =
-          llvm::dyn_cast<llvm::object::MachOObjectFile>(Binary->getBinary())) {
-    llvm::Error Error = llvm::Error::success();
-    for (const llvm::object::MachORebaseEntry &Entry :
-         MachO->rebaseTable(Error))
-      Note(Entry.address());
-    if (Error) {
-      llvm::consumeError(std::move(Error));
-      return std::nullopt;
-    }
-    return Pointers;
-  }
-  if (const auto *COFF =
-          llvm::dyn_cast<llvm::object::COFFObjectFile>(Binary->getBinary())) {
-    for (const llvm::object::BaseRelocRef &Reloc : COFF->base_relocs()) {
-      uint8_t Type = 0;
-      uint32_t RVA = 0;
-      if (llvm::Error Error = Reloc.getType(Type)) {
-        llvm::consumeError(std::move(Error));
-        return std::nullopt;
-      }
-      if (llvm::Error Error = Reloc.getRVA(RVA)) {
-        llvm::consumeError(std::move(Error));
-        return std::nullopt;
-      }
-      if (Type == llvm::COFF::IMAGE_REL_BASED_DIR64)
-        Note(COFF->getImageBase() + RVA);
-    }
-    return Pointers;
-  }
-  return std::nullopt;
 }
 
 /// \p Source without its comments: the defer, panic and recover flow must
@@ -671,7 +544,8 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
     // which the program's own code goes instead.
     std::vector<std::pair<uint64_t, uint64_t>> Placed;
     for (const auto &[Name, Extent] : Images) {
-      const auto Bytes = imageStorage(Original, Extent.first, Extent.second);
+      const auto Bytes =
+          originalImageBytes(Original, Extent.first, Extent.second);
       ASSERT_TRUE(Bytes.has_value()) << Name;
       const std::string Raw = Dir.file(Name + ".bin");
       ASSERT_TRUE(writeFile(Raw, *Bytes));
@@ -684,7 +558,7 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
       // Writable bytes, as aligned as a page, which the declaration may ask
       // of the image's base.
       const auto Pointers =
-          imagePointers(Original, Extent.first, Extent.second, *Bytes);
+          originalImagePointers(Original, Extent.first, Extent.second, *Bytes);
 #if defined(__APPLE__)
       const std::string Section = "__DATA,__data";
 #elif defined(_WIN32)
@@ -696,22 +570,9 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
         Placed.emplace_back(Extent.first, Extent.first + Extent.second);
 #endif
       if (Pointers) {
-        std::string Table;
-        for (const auto &[Slot, Target] : *Pointers)
-          Table += "    {" + std::to_string(Slot) + "u, " +
-                   std::to_string(Target) + "u},\n";
         const std::string Relocation = Dir.file(Name + "_relocate.c");
-        ASSERT_TRUE(writeFile(
-            Relocation,
-            "#include <stddef.h>\n#include <stdint.h>\nextern uint8_t " + Name +
-                "[];\nstatic const uint64_t neverd_pointers[][2] = {\n" +
-                Table +
-                "    {0u, 0u}};\n__attribute__((constructor)) static void "
-                "neverd_relocate(void) {\n  for (size_t i = 0; i + 1 < "
-                "sizeof neverd_pointers / sizeof neverd_pointers[0]; ++i)\n"
-                "    *(uint64_t *)(" +
-                Name + " + neverd_pointers[i][0]) = (uint64_t)(uintptr_t)(" +
-                Name + " + neverd_pointers[i][1]);\n}\n"));
+        ASSERT_TRUE(
+            writeFile(Relocation, originalImageRelocation(Name, *Pointers)));
         const std::string RelocationObject = Dir.file(Name + "_relocate.o");
         ASSERT_EQ(
             run(Clang, {"-c", Relocation, "-o", RelocationObject}, Dir, Output),
