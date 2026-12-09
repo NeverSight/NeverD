@@ -1437,6 +1437,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   EverPublishedJumpTableBranches.clear();
   LostValidatedJumpTableBranches.clear();
   OwnLabelTableReads.clear();
+  OwnTableBaseCodeRefs.clear();
   StackTableEvidenceIncompleteBranches.clear();
   FrameLabelTableSources.clear();
   IndexDomainEvidenceIncompleteBranches.clear();
@@ -2259,8 +2260,14 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // numerically equal occurrence look like a function/label identity.
   // Apply the same arbitration to exact code-address relocation occurrences
   // before publishing the function-local inventory.
+  std::set<va_t> SlotTablesInCode;
+  for (const JumpTable &Dispatch : Func.ValueDispatches)
+    if (Dispatch.SlotTableInCode != InvalidVA)
+      SlotTablesInCode.insert(Dispatch.SlotTableInCode);
   for (auto It = DiscoveredCodeRefs.begin(); It != DiscoveredCodeRefs.end();) {
-    bool IsJumpTableStorage = false;
+    // A table of the function's own code that a value dispatch reads in its
+    // bytes is data as well: JumpTable::SlotTableInCode carries its role.
+    bool IsJumpTableStorage = SlotTablesInCode.count(*It) != 0;
     for (const JumpTable &JT : Func.JumpTables)
       if (JT.ownsStorageAddress(*It)) {
         IsJumpTableStorage = true;

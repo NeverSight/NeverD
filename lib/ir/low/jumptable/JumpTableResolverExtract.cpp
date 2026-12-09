@@ -771,6 +771,8 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
       if (const auto Read = OwnLabelTableReads.find(Addr);
           Rec.ValueDispatch && Read != OwnLabelTableReads.end()) {
         JT.SelectorUseRefs.push_back(Read->second.Slot);
+        if (OwnTableBaseCodeRefs.count(Read->second.Base))
+          JT.SlotTableInCode = Read->second.Base;
         for (va_t Target : JT.Targets)
           JT.CaseLabels.push_back(static_cast<int32_t>(
               static_cast<uint32_t>(Target - Read->second.Base)));

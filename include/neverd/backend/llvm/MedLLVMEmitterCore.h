@@ -1694,6 +1694,17 @@ private:
   /// leaf must carry architectural address origin or exact loader provenance.
   bool resolveMaterializableDataAddress(const MedVar &V, uint64_t &Value,
                                         uint64_t *OwnerVA = nullptr) const;
+  /// Whether \p VA is a table the current function reads inside its own
+  /// bytes: the slot table of a value dispatch (JumpTable::SlotTableInCode)
+  /// or the storage of an x86 jump table there. Data, though executable bytes
+  /// hold it.
+  bool isSlotTableInCode(uint64_t VA) const;
+  /// The current function's tables isSlotTableInCode can name, found once
+  /// per function: most functions keep none in their code.
+  mutable const MedFunc *SlotTablesInCodeFunc = nullptr;
+  mutable const JumpTable *SlotTablesInCodeData = nullptr;
+  mutable size_t SlotTablesInCodeSize = 0;
+  mutable std::vector<const JumpTable *> SlotTablesInCode;
   void buildConstUsedAsPointerIndex() const;
   bool constValueUsedAsIntegerImpl(uint64_t Val) const;
 

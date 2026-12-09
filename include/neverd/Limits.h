@@ -317,6 +317,12 @@ constexpr uint32_t kMaxOwnLabelTableRounds = 256;
 /// the labels a table of its own code names start instructions.
 constexpr uint32_t kMaxOwnLabelTableSweepInstructions = 1u << 16;
 
+/// Instructions the walk forward from a relocation-free `lea` of an address
+/// in its function's code may take to reach the jump that reads a table of
+/// that function's own code there (Mach-O keeps such tables in __text). An
+/// address the walk proves is such a table is data, never a CFG root.
+constexpr uint32_t kMaxOwnLabelTableBaseWalkInstructions = 32;
+
 /// CFG value reconstruction for target/address roles, masks and exact guard
 /// occurrences can cross many predecessors in an expanded dispatch graph.
 /// A 3-machine x64 selector reaches 65 distinct exact states before closing its

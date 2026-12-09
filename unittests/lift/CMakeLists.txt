@@ -3935,6 +3935,19 @@ foreach(macho_target "x86_64-apple-macos11" "arm64-apple-macos11")
   list(APPEND TEST_OBJECTS ${macho_externs_obj})
 endforeach()
 
+# Switch tables Mach-O keeps in __text, right after their function's code.
+set(own_label_macho_src
+    "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/test_jumptable_own_label_macho.s")
+set(own_label_macho_obj
+    "${CMAKE_CURRENT_BINARY_DIR}/test_jumptable_own_label_macho.o")
+add_custom_command(
+  OUTPUT ${own_label_macho_obj}
+  COMMAND ${CLANG_EXEC} -target x86_64-apple-macos11 -c
+          ${own_label_macho_src} -o ${own_label_macho_obj}
+  DEPENDS ${own_label_macho_src}
+  COMMENT "Compiling Mach-O own-label table dispatch fixture")
+list(APPEND TEST_OBJECTS ${own_label_macho_obj})
+
 set(macho_i386_src
     "${CMAKE_CURRENT_SOURCE_DIR}/format/test_macho_i386.c")
 set(macho_i386_obj

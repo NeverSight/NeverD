@@ -317,8 +317,23 @@ void CFGBuilder::exploreAddressTakenRoots(const BinaryImage &Img,
     // function and therefore may identify an owned local label directly.  Do
     // not substitute Img.CodeRefTargets: that image-global union carries no
     // current-function ownership or EH provenance.
-    for (va_t Target : DiscoveredCodeRefs)
+    for (va_t Target : DiscoveredCodeRefs) {
+      // A table of this function's own code kept in its bytes, as Mach-O
+      // keeps switch tables in __text, is data its jump reads. Decoding it
+      // would read the table as instructions. Ask again each round: a `lea`
+      // decoded later can still take the address for code.
+      // Only an address inside the function can be its own table; the rest
+      // are never roots of it either.
+      if (!RelocationCandidates.count(Target) &&
+          Target > CurrentFuncRange->first &&
+          Target < CurrentFuncRange->second &&
+          codeRefOnlyBasesOwnTables(Img, Target)) {
+        OwnTableBaseCodeRefs.insert(Target);
+        continue;
+      }
+      OwnTableBaseCodeRefs.erase(Target);
       Candidates.insert(normalizeCodeAddress(Target, Img.Arch, Img.Mode));
+    }
 
     // A separately emitted funclet can identify an otherwise unreachable
     // continuation in its parent.  The module EH closure supplies only roots
@@ -632,6 +647,70 @@ blockEntryConstants(const LowFunc &Func,
 
 } // namespace
 
+bool CFGBuilder::codeRefOnlyBasesOwnTables(const BinaryImage &Img,
+                                           va_t Target) const {
+  if (Img.Arch != Arch::X64)
+    return false;
+  const auto Sources = DiscoveredCodeRefSources.find(Target);
+  if (Sources == DiscoveredCodeRefSources.end() || Sources->second.empty())
+    return false;
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  const BinaryFormat Format = Img.abiFormat();
+  auto IsPreserved = [&](uint64_t Register) {
+    return TRI.isCallPreserved(Register, sizeof(uint64_t), Format);
+  };
+  // Follow each `lea` straight on, taking the fallthrough past a conditional
+  // branch, until the jump it feeds. The address may reach that jump only as
+  // the base of its table read; a call, a store or another jump given the
+  // address itself could take it for code, and keeps it a root.
+  for (va_t Source : Sources->second) {
+    TableReadState State(IsPreserved);
+    va_t Cur = Source;
+    bool Bases = false;
+    for (uint32_t Step = 0;
+         !Bases && Step < limits::kMaxOwnLabelTableBaseWalkInstructions;
+         ++Step) {
+      const auto It = Insns.find(Cur);
+      if (It == Insns.end())
+        return false;
+      const InsnRecord &Rec = It->second;
+      for (const LowOp &Op : Rec.Ops) {
+        const bool Transfers =
+            Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::CALL ||
+            Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::STORE;
+        if (Transfers)
+          for (uint8_t I = 0; I < Op.NumInputs; ++I)
+            if (const auto Value = State.valueOf(Op.Inputs[I]);
+                Value && Value->K == TableReadValue::Constant &&
+                Value->Value == Target)
+              return false;
+        if (Op.Opcode == NdOp::INDIR_BR) {
+          const auto Value = Op.NumInputs == 1
+                                 ? State.valueOf(Op.Inputs[0])
+                                 : std::optional<TableReadValue>();
+          if (!Value || Value->K != TableReadValue::RelativeTarget ||
+              Value->Value != Target)
+            return false;
+          Bases = true;
+          break;
+        }
+        State.step(Op);
+      }
+      if (Bases)
+        break;
+      if (Rec.IsRet || Rec.IsIndirect || Rec.Size == 0)
+        return false;
+      Cur = Rec.IsBranch && !Rec.IsCall && !Rec.IsCond &&
+                    Rec.BranchTarget != InvalidVA
+                ? Rec.BranchTarget
+                : Rec.Addr + Rec.Size;
+    }
+    if (!Bases)
+      return false;
+  }
+  return true;
+}
+
 bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
                                               Decoder &Dec, LowFunc &Func) {
   if (Img.Arch != Arch::X64 || !CurrentFuncRange)
@@ -642,18 +721,21 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
   // again.  A label must be one: a slot past the table's end that happens to
   // point into the function must not start a second decode stream inside an
   // instruction.
-  std::optional<std::set<va_t>> Starts;
-  bool Swept = false;
-  auto LinearStarts = [&]() -> const std::set<va_t> * {
-    if (!Swept) {
-      Swept = true;
+  // A table kept in the function's own bytes ends the decode at its address:
+  // its labels are instructions before it, and the last of them must end
+  // exactly where it starts.
+  std::map<va_t, std::optional<std::set<va_t>>> Sweeps;
+  auto LinearStarts = [&](va_t End, bool ExactEnd) -> const std::set<va_t> * {
+    auto [Sweep, Fresh] = Sweeps.try_emplace(End);
+    std::optional<std::set<va_t>> &Starts = Sweep->second;
+    if (Fresh) {
       Decoder Scan;
       if (!Scan.init(Img))
         return nullptr;
       Scan.setDetail(false);
       std::set<va_t> Found;
-      for (va_t Cur = CurrentFuncRange->first;
-           Cur < CurrentFuncRange->second;) {
+      va_t Cur = CurrentFuncRange->first;
+      while (Cur < End) {
         if (Found.size() >= limits::kMaxOwnLabelTableSweepInstructions)
           return nullptr;
         const auto *Seg = Img.getSegmentFor(Cur);
@@ -668,17 +750,30 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
         Found.insert(Cur);
         Cur += static_cast<va_t>(Size);
       }
+      if (ExactEnd && Cur != End)
+        return nullptr;
       Starts = std::move(Found);
     }
     if (!Starts)
       return nullptr;
     for (auto It = Insns.lower_bound(CurrentFuncRange->first);
-         It != Insns.end() && It->first < CurrentFuncRange->second; ++It)
+         It != Insns.end() && It->first < End; ++It)
       if (!Starts->count(It->first)) {
         Starts.reset();
         return nullptr;
       }
     return &*Starts;
+  };
+  // Whether an instruction recursive descent decoded covers a byte of
+  // [At, At + Bytes).
+  auto OverlapsInstruction = [&](va_t At, uint64_t Bytes) {
+    constexpr va_t LongestX64Instruction = 15;
+    for (auto It = Insns.lower_bound(
+             At > LongestX64Instruction ? At - LongestX64Instruction : 0);
+         It != Insns.end() && It->first < At + Bytes; ++It)
+      if (It->first + It->second.Size > At)
+        return true;
+    return false;
   };
 
   // The registers a call leaves as they were, under the calling convention
@@ -760,7 +855,7 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
   // their labels reach can hold another (a `match` after a `match`).
   bool Recovered = false;
   for (uint32_t Round = 0; Round < limits::kMaxOwnLabelTableRounds; ++Round) {
-    const std::set<va_t> *Lines = nullptr;
+    const std::set<va_t> *WholeLines = nullptr;
     bool Checked = false;
     std::optional<EntryState> EntryConstants;
     std::vector<va_t> Explore;
@@ -790,14 +885,42 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
         continue;
       const va_t Base = Target->Value;
       const Section *Holder = Img.getSectionFor(Base);
-      if (!Holder || Holder->isWritable() || Holder->isExecutable())
+      // A table in the function's own bytes counts only where the walk from
+      // its `lea` proved it one (so it was never decoded as a root), and
+      // only inside this function.
+      const bool InCode = Holder && Holder->isExecutable();
+      if (!Holder || Holder->isWritable())
         continue;
-      if (!Checked) {
-        Checked = true;
-        Lines = LinearStarts();
+      if (InCode) {
+        if (Base <= CurrentFuncRange->first || Base >= CurrentFuncRange->second)
+          continue;
+        // A `lea` first decoded by an earlier round was never offered as a
+        // root, so the walk from it may still prove its table here.
+        if (!OwnTableBaseCodeRefs.count(Base) &&
+            (!DiscoveredCodeRefs.count(Base) ||
+             !codeRefOnlyBasesOwnTables(Img, Base)))
+          continue;
+        OwnTableBaseCodeRefs.insert(Base);
       }
-      if (!Lines)
-        return Recovered;
+      const std::set<va_t> *Lines = nullptr;
+      if (InCode) {
+        // The code ends where the function's first such table starts: its
+        // tables follow its last instruction, one after another.
+        const va_t CodeEnd =
+            *OwnTableBaseCodeRefs.upper_bound(CurrentFuncRange->first);
+        Lines = LinearStarts(CodeEnd, /*ExactEnd=*/true);
+        if (!Lines)
+          continue;
+      } else {
+        if (!Checked) {
+          Checked = true;
+          WholeLines = LinearStarts(CurrentFuncRange->second,
+                                    /*ExactEnd=*/false);
+        }
+        if (!WholeLines)
+          return Recovered;
+        Lines = WholeLines;
+      }
       // The leading slots that name code of this function.  Nothing proves
       // how many slots the table has, so the first slot that names anything
       // else ends it.
@@ -809,6 +932,11 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
         const va_t At = Base + Slot * sizeof(int32_t);
         if (Img.getSectionFor(At) != Holder ||
             Img.hasRuntimeCallablePointerSlotAt(At))
+          break;
+        // In the code a slot stays inside this function, past every
+        // instruction recursive descent decoded.
+        if (InCode && (At + sizeof(int32_t) > CurrentFuncRange->second ||
+                       OverlapsInstruction(At, sizeof(int32_t))))
           break;
         const uint8_t *Bytes = Img.readVA(At, sizeof(int32_t));
         if (!Bytes)

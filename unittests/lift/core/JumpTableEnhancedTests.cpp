@@ -5470,6 +5470,140 @@ TEST_F(JTE_X86_64, AWin64OwnLabelDispatchKeepsRsiAndRdi) {
             (std::vector<neverd::va_t>{Label(Called, 0), Label(Called, 1)}));
 }
 
+static fs::path ownLabelMachOObj() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_own_label_macho.o";
+}
+
+// Mach-O keeps a switch table in __text, right after its function's code, so
+// the table's `lea` is a relocation-free reference into the function's own
+// code. The table is data the jump reads, not a root: decoding mo_enum's
+// table as code fails at its first slot. Its jump dispatches by value on the
+// five labels, reading the slot through the rebuilt table, never through
+// the table's stale address. A guarded table decodes no table bytes either,
+// an ordinary table's read that stays in the output reads the rebuilt table
+// as well, and an address in the code handed to a callee stays a root.
+TEST_F(JTE_X86_64, AnOwnLabelTableInTheCodeIsReadNotDecoded) {
+  auto ImageOrErr = neverd::loadBinary(ownLabelMachOObj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  neverd::BinaryImage &Image = *ImageOrErr;
+  ASSERT_EQ(Image.Format, neverd::BinaryFormat::MachO);
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
+  std::set<neverd::va_t> Entries;
+  for (const char *Name : {"_mo_enum", "_mo_guarded", "_mo_kept",
+                           "_mo_callback", "_mo_register"}) {
+    const neverd::Symbol *Function = Image.findSymbol(Name);
+    ASSERT_NE(Function, nullptr) << Name;
+    Entries.insert(Function->Addr);
+  }
+  const auto Build = [&](const char *Name) {
+    const neverd::Symbol *Function = Image.findSymbol(Name);
+    neverd::CFGBuilder Builder;
+    Builder.setKnownFuncEntries(&Entries);
+    return Builder.build(Image, Decoder, Function->Addr, Function->Name);
+  };
+  // The address a seven-byte RIP-relative `lea` at \p Lea names.
+  const auto LeaTarget = [&](neverd::va_t Lea) -> neverd::va_t {
+    const uint8_t *Bytes = Image.readVA(Lea, 7);
+    if (!Bytes || Bytes[0] != 0x48 || Bytes[1] != 0x8d)
+      return neverd::InvalidVA;
+    int32_t Displacement = 0;
+    std::memcpy(&Displacement, Bytes + 3, sizeof(Displacement));
+    return Lea + 7 + static_cast<int64_t>(Displacement);
+  };
+  const auto Label = [&](neverd::va_t Table, size_t Slot) {
+    const uint8_t *Bytes = Image.readVA(Table + Slot * 4, 4);
+    int32_t Entry = 0;
+    if (Bytes)
+      std::memcpy(&Entry, Bytes, sizeof(Entry));
+    return Table + static_cast<int64_t>(Entry);
+  };
+  const auto Refers = [](const neverd::LowFunc &Func, neverd::va_t Target) {
+    return std::count(Func.CodeRefTargets.begin(), Func.CodeRefTargets.end(),
+                      Target) != 0;
+  };
+
+  const neverd::va_t Enum = Image.findSymbol("_mo_enum")->Addr;
+  const neverd::va_t Table = LeaTarget(Enum + 4);
+  ASSERT_NE(Table, neverd::InvalidVA);
+  const neverd::LowFunc Func = Build("_mo_enum");
+  EXPECT_TRUE(Func.DecodeFailureAddresses.empty());
+  EXPECT_TRUE(Func.JumpTables.empty());
+  ASSERT_EQ(Func.ValueDispatches.size(), 1u);
+  std::vector<neverd::va_t> Labels;
+  for (size_t Slot = 0; Slot != 5; ++Slot)
+    Labels.push_back(Label(Table, Slot));
+  EXPECT_EQ(Func.ValueDispatches.front().Targets, Labels);
+  // The dispatch reads its slot in the code at run time: the table is data
+  // there, which the dispatch records, and no code reference.
+  EXPECT_EQ(Func.ValueDispatches.front().SlotTableInCode, Table);
+  EXPECT_FALSE(Refers(Func, Table));
+
+  // The emitted slot read adds the index to the rebuilt table, never to its
+  // number: `(... << 2)) + 0x34)` would read the stale address.
+  const auto C = decompileToC(ownLabelMachOObj());
+  ASSERT_EQ(C.exitCode, 0) << C.err;
+  std::ifstream Out(tmpFile("decompiled.c"));
+  const std::string Text((std::istreambuf_iterator<char>(Out)),
+                         std::istreambuf_iterator<char>());
+  // The body of the function \p Name defines: the line naming it that opens
+  // a block, not its prototype.
+  const auto FunctionBody = [&](const std::string &Name) -> std::string {
+    for (size_t At = Text.find(Name + "("); At != std::string::npos;
+         At = Text.find(Name + "(", At + 1)) {
+      const size_t LineEnd = Text.find('\n', At);
+      if (LineEnd == std::string::npos || LineEnd == 0 ||
+          Text[LineEnd - 1] != '{')
+        continue;
+      return Text.substr(LineEnd, Text.find("\n}", LineEnd) - LineEnd);
+    }
+    return std::string();
+  };
+  const std::string EnumBody = FunctionBody("mo_enum");
+  ASSERT_FALSE(EnumBody.empty()) << Text;
+  EXPECT_EQ(EnumBody.find("not-decompiled"), std::string::npos) << EnumBody;
+  EXPECT_NE(EnumBody.find("switch"), std::string::npos) << EnumBody;
+  // A read of the stale number adds it to the index, `(...) + 0x34)`; a
+  // read of the rebuilt table adds its offset to a global, `+ 0x34ULL)`.
+  const auto Read = [](neverd::va_t Address, const char *Suffix) {
+    char Buffer[32];
+    std::snprintf(Buffer, sizeof(Buffer), " + 0x%llX%s)",
+                  static_cast<unsigned long long>(Address), Suffix);
+    return std::string(Buffer);
+  };
+  const auto StaleRead = [&](neverd::va_t Address) {
+    return ")" + Read(Address, "");
+  };
+  EXPECT_EQ(EnumBody.find(StaleRead(Table)), std::string::npos) << EnumBody;
+  EXPECT_NE(EnumBody.find(Read(Table, "ULL")), std::string::npos) << EnumBody;
+  // mo_kept's ordinary table read stays in the output, as it stores the
+  // slot: it reads the rebuilt table too.
+  const neverd::va_t KeptTable =
+      LeaTarget(Image.findSymbol("_mo_kept")->Addr + 7);
+  ASSERT_NE(KeptTable, neverd::InvalidVA);
+  const std::string KeptText = FunctionBody("mo_kept");
+  ASSERT_FALSE(KeptText.empty()) << Text;
+  EXPECT_NE(KeptText.find(Read(KeptTable, "ULL")), std::string::npos)
+      << KeptText;
+  EXPECT_EQ(KeptText.find(StaleRead(KeptTable)), std::string::npos) << KeptText;
+
+  const neverd::LowFunc Guarded = Build("_mo_guarded");
+  EXPECT_TRUE(Guarded.DecodeFailureAddresses.empty());
+  EXPECT_EQ(Guarded.JumpTables.size() + Guarded.ValueDispatches.size(), 1u);
+
+  const neverd::va_t Callback = Image.findSymbol("_mo_callback")->Addr;
+  const neverd::va_t Handler = LeaTarget(Callback + 1);
+  ASSERT_NE(Handler, neverd::InvalidVA);
+  const neverd::LowFunc CallbackFunc = Build("_mo_callback");
+  EXPECT_TRUE(std::any_of(CallbackFunc.Blocks.begin(),
+                          CallbackFunc.Blocks.end(),
+                          [&](const neverd::LowBlock &Block) {
+                            return Block.StartAddr == Handler;
+                          }));
+  EXPECT_TRUE(Refers(CallbackFunc, Handler));
+}
+
 static fs::path scalarRetractedX64So() {
   return fs::path(TEST_OBJ_DIR) / "test_jumptable_scalar_retracted.so";
 }

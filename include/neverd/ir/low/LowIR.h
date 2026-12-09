@@ -1389,6 +1389,13 @@ struct JumpTable {
   /// original addresses as plain numbers, which the comparison reads.
   bool ValueDispatch = false;
 
+  /// For a value dispatch on the slot of a relative table of its function's
+  /// own code (CFGBuilder::recoverOwnLabelTableBranches), the table's address
+  /// when the table lies in the function's own bytes, as Mach-O keeps switch
+  /// tables in __text. The dispatch reads that slot at run time, so the
+  /// emitter rebuilds this one address as data. InvalidVA otherwise.
+  va_t SlotTableInCode = InvalidVA;
+
   std::vector<va_t> Targets;
 
   /// Physical table slot corresponding to each Targets element.  Keeping this

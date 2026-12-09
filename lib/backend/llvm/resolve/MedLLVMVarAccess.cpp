@@ -1272,13 +1272,15 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
                                         "codeptr.entry");
 
       if (V.Provenance == ConstantAddressProvenance::Address && Img &&
-          !usesOriginalImageStorage() && Img->isCodeAddress(V.ConstVal)) {
+          !usesOriginalImageStorage() && Img->isCodeAddress(V.ConstVal) &&
+          !isSlotTableInCode(V.ConstVal)) {
         // A role-neutral architectural PC is also used as the numeric base of
         // ARM switch/literal expressions.  Eagerly turning every such COPY
         // into blockaddress changes arithmetic semantics and can leave an
         // in-memory BlockAddress owned by a different cloning context.  Code
         // and data use sites own that decision; only an explicit CodeAddress
-        // is materialized above.
+        // is materialized above, and the table a value dispatch reads in its
+        // code is data below.
         return rawConstant();
       }
 

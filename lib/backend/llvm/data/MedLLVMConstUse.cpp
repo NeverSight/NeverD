@@ -94,11 +94,13 @@ bool MedLLVMEmitter::resolveMaterializableDataAddress(const MedVar &V,
     return false;
   // A role-neutral address inside executable bytes is not enough to choose a
   // data representation. Embedded Linux data bounds supply that role for
-  // the original-image projection, even in an executable EFI/flat mapping.
+  // the original-image projection, even in an executable EFI/flat mapping,
+  // and a value dispatch supplies it for the table it reads in its code.
   if (Cur.Provenance == ConstantAddressProvenance::Address &&
       Img->isCodeAddress(Cur.ConstVal) &&
       !(usesOriginalImageStorage() && Img->AArch64LinuxKernel &&
-        Img->AArch64LinuxKernel->embeddedDataAt(Cur.ConstVal)))
+        Img->AArch64LinuxKernel->embeddedDataAt(Cur.ConstVal)) &&
+      !isSlotTableInCode(Cur.ConstVal))
     return false;
   bool HasOwnedRoute = false;
   if (Cur.AddressOwnerVA != InvalidVA) {
@@ -136,6 +138,37 @@ bool MedLLVMEmitter::resolveMaterializableDataAddress(const MedVar &V,
   if (OwnerVA)
     *OwnerVA = Cur.AddressOwnerVA;
   return true;
+}
+
+bool MedLLVMEmitter::isSlotTableInCode(uint64_t VA) const {
+  if (!CurMedFunc || !Img || VA == InvalidVA)
+    return false;
+  const std::vector<JumpTable> &Tables = CurMedFunc->JumpTables;
+  if (SlotTablesInCodeFunc != CurMedFunc ||
+      SlotTablesInCodeData != Tables.data() ||
+      SlotTablesInCodeSize != Tables.size()) {
+    SlotTablesInCodeFunc = CurMedFunc;
+    SlotTablesInCodeData = Tables.data();
+    SlotTablesInCodeSize = Tables.size();
+    SlotTablesInCode.clear();
+    // x86 code holds no PC-relative table base that is also an instruction
+    // address of the same dispatch, so a resolved table's own storage there
+    // is only ever read as data.
+    const bool X86 = TargetArch == Arch::X86 || TargetArch == Arch::X64;
+    for (const JumpTable &Table : Tables)
+      if (Table.ValueDispatch
+              ? Table.SlotTableInCode != InvalidVA
+              : X86 && !Table.AnalysisOnly &&
+                    llvm::any_of(Table.StorageRanges,
+                                 [&](const JumpTableStorageRange &Range) {
+                                   return Img->isCodeAddress(Range.BaseAddr);
+                                 }))
+        SlotTablesInCode.push_back(&Table);
+  }
+  return llvm::any_of(SlotTablesInCode, [&](const JumpTable *Table) {
+    return Table->ValueDispatch ? Table->SlotTableInCode == VA
+                                : Table->ownsStorageAddress(VA);
+  });
 }
 
 std::optional<uint64_t>

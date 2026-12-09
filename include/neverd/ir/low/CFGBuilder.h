@@ -1552,6 +1552,12 @@ private:
   /// Returns whether a jump gained successors.
   bool recoverOwnLabelTableBranches(const BinaryImage &Img, Decoder &Dec,
                                     LowFunc &Func);
+  /// Whether every relocation-free `lea` of \p Target this function decoded
+  /// hands it, straight on, to a jump through a table of offsets from
+  /// \p Target to code (`movslq (%rcx,%rax,4), %rdx; add %rcx, %rdx; jmp
+  /// *%rdx`), and to nothing that could take it for code. Such a table in
+  /// the code itself is data: decoding it as a root is wrong.
+  bool codeRefOnlyBasesOwnTables(const BinaryImage &Img, va_t Target) const;
 
   /// Make the block beginning at Func.Entry block 0 and remap every CFG edge
   /// through the same stable permutation.  Block byte ranges are still built
@@ -3447,6 +3453,9 @@ private:
     JumpTableSelectorUseRef Slot;
   };
   std::map<va_t, OwnLabelTableRead> OwnLabelTableReads;
+  /// Code references codeRefOnlyBasesOwnTables proved to be tables of this
+  /// function's own code: never roots.
+  std::set<va_t> OwnTableBaseCodeRefs;
   bool PreservePotentialJumpTableBranches = false;
 };
 
