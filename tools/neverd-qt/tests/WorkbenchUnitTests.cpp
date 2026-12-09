@@ -15,6 +15,7 @@
 #include "AnalysisProgress.h"
 #include "AnalysisService.h"
 #include "ChooserView.h"
+#include "ComparisonFlowDialog.h"
 #include "ComparisonImpactDialog.h"
 #include "ComparisonRegionsDialog.h"
 #include "ComparisonSession.h"
@@ -422,6 +423,23 @@ private slots:
     QCOMPARE(rightToLeft ? at.left() : view.width() - at.right() - 1,
              ::neverd::limits::gui_config::kChooserViewStatusActionInset);
     QCOMPARE(cancel->text(), QStringLiteral("Cancel"));
+  }
+
+  void theDependencyEvidenceWindowKeepsToASmallScreen() {
+    // A window larger than its screen puts its title bar or its buttons out
+    // of reach, which the comparison window already avoids. Only the window's
+    // own least size may exceed the room.
+    ComparisonSession session(QString{});
+    ComparisonFlowDialog dialog(session, nullptr);
+    const QSize room = dialog.screen()->availableGeometry().size();
+    QVERIFY2(dialog.width() <= std::max(room.width(), dialog.minimumWidth()),
+             qPrintable(QStringLiteral("%1 wide on %2")
+                            .arg(dialog.width())
+                            .arg(room.width())));
+    QVERIFY2(dialog.height() <= std::max(room.height(), dialog.minimumHeight()),
+             qPrintable(QStringLiteral("%1 high on %2")
+                            .arg(dialog.height())
+                            .arg(room.height())));
   }
 
   void comparisonPanesOfControlsStandAGutterApart() {

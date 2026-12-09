@@ -24,6 +24,7 @@
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QPushButton>
+#include <QScreen>
 #include <QSplitter>
 #include <QTableView>
 #include <QVBoxLayout>
@@ -66,6 +67,9 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
   setWindowIcon(icon("compare"));
   resize(1280, 800);
   setMinimumSize(920, 580);
+  // As the comparison window does, keep to a screen too small for that.
+  if (screen())
+    resize(size().boundedTo(screen()->availableGeometry().size()));
   auto *Root = new QVBoxLayout(this);
   Summary =
       label(this, tr("Enable dependency evidence in comparison settings."));
