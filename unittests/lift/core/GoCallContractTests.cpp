@@ -1907,6 +1907,195 @@ TEST(GoInternalABI, AnARM64GoroutineRegisterHoldsTheCurrentGoroutine) {
   EXPECT_EQ(Lifted.find("__asm {"), std::string::npos) << Lifted;
 }
 
+/// The whole C unit of \p Img, the plain C view: HighC, or with \p LLVM,
+/// LLVM C lifted for source.
+std::string sourceUnit(const BinaryImage &Img, bool LLVM) {
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.LiftMode = LLVM;
+  Options.SourceProjection = LLVM;
+  llvm::LLVMContext Context;
+  const PipelineResult R = Pipeline().run(Img, Context, Options);
+  if (!R.Success || (LLVM && !R.LlvmModule))
+    return {};
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions C;
+  C.TheArch = Img.Arch;
+  C.Format = Img.Format;
+  C.Image = &Img;
+  C.StructuredExceptionSyntax = false;
+  if (!(LLVM ? LLVMCEmitter().emit(*R.LlvmModule, OS, C, nullptr, &Img)
+             : HighCEmitter().emit(R.HighFuncs, OS, C)))
+    return {};
+  OS.flush();
+  return Source;
+}
+
+/// Builds and runs \p Source, C translated from Go code of \p A, with the
+/// support library's Go routines, on a host of that architecture: each
+/// includes its target's intrinsics headers, which no other host's compiler
+/// takes.
+void runTranslatedGo(Arch A, const std::string &Source) {
+#if defined(__x86_64__) || defined(_M_X64)
+  if (A != Arch::X64)
+    return;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+  if (A != Arch::AArch64)
+    return;
+#else
+  (void)A;
+  return;
+#endif
+  source_call_execution_test::compileAndRunGo(Source, NEVERD_C_SUPPORT_DIR);
+}
+
+TEST(GoInternalABI, AWrapperHandsRecoverOnThroughTheSupportLibrary) {
+  // A compiler wrapper of Go 1.25 and earlier moves a running panic's
+  // argument pointer to its own frame on entry (cmd/internal/obj, WRAPPER),
+  // so that recover() works in the function it calls:
+  //   main.f.deferwrap1: push rbp; mov rbp, rsp; sub rsp, 0x10
+  //       mov r12, [r14+0x20]; test r12, r12; jne adjust
+  //     body: mov rbx, [rdx+0x10]; mov rax, [rdx+8]; call main.store
+  //       add rsp, 0x10; pop rbp; ret
+  //     adjust: lea r13, [rsp+0x20]; cmp [r12], r13; jne body
+  //       mov [r12], rsp; jmp body
+  //   main.store: mov [rax], rbx; ret
+  // and so on arm64, through R28 and R16. Source C hands the call's claim on
+  // through the support library (neverd_go_wrap) and reads no goroutine,
+  // which the register holds none of in C: it read the register, and the
+  // runtime's panic through it. A lift for the machine keeps the prologue.
+  struct Case {
+    Arch A;
+    std::vector<uint8_t> Code;
+    uint64_t Store;
+    uint64_t Goroutine;
+  };
+  const Case Cases[] = {
+      {Arch::X64,
+       {0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x10, 0x4D, 0x8B, 0x66, 0x20,
+        0x4D, 0x85, 0xE4, 0x75, 0x13, 0x48, 0x8B, 0x5A, 0x10, 0x48, 0x8B, 0x42,
+        0x08, 0xE8, 0x22, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x10, 0x5D, 0xC3,
+        0x4C, 0x8D, 0x6C, 0x24, 0x20, 0x4D, 0x39, 0x2C, 0x24, 0x75, 0xE2, 0x49,
+        0x89, 0x24, 0x24, 0xEB, 0xDC, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+        0x90, 0x90, 0x90, 0x90, 0x48, 0x89, 0x18, 0xC3},
+       0x40,
+       x86reg::R14},
+      {Arch::AArch64,
+       words({0xF81E0FFE,   // str x30, [sp, #-32]!
+              0xF81F83FD,   // stur x29, [sp, #-8]
+              0xD10023FD,   // sub x29, sp, #8
+              0xF9401390,   // ldr x16, [x28, #32]
+              0xB50000F0,   // cbnz x16, adjust
+              0xF9400B41,   // body: ldr x1, [x26, #16]
+              0xF9400740,   // ldr x0, [x26, #8]
+              0x9400000B,   // bl main.store
+              0xF85F83FD,   // ldur x29, [sp, #-8]
+              0xF84207FE,   // ldr x30, [sp], #32
+              0xD65F03C0,   // ret
+              0xF9400211,   // adjust: ldr x17, [x16]
+              0x9100A3F4,   // add x20, sp, #40
+              0xEB14023F,   // cmp x17, x20
+              0x54FFFEE1,   // b.ne body
+              0x910023F4,   // add x20, sp, #8
+              0xF9000214,   // str x20, [x16]
+              0x17FFFFF4,   // b body
+              0xF9000001,   // main.store: str x1, [x0]
+              0xD65F03C0}), // ret
+       0x48, a64reg::X28},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(static_cast<int>(C.A));
+    constexpr va_t F = kTextVA + 0x100;
+    const va_t Store = F + C.Store;
+    GoTestImage T(C.A);
+    T.writeText(F, C.Code);
+    for (const auto &[Entry, Name] :
+         {std::pair{F, "main.f.deferwrap1"}, std::pair{Store, "main.store"}}) {
+      Symbol Function = Symbol::makeFunc(Entry);
+      Function.Name = Name;
+      T.Img.Symbols.push_back(std::move(Function));
+    }
+    GoModuleInfo Module;
+    Module.PclnTabMagic = 0xFFFFFFF1u;
+    Module.RegisterArguments = true;
+    Module.GoCode = {{kTextVA, kTextVA + 0x400}};
+    Module.FrameArguments = {{F, 0, 0}, {Store, 16, 2}};
+    Module.WrapperEntries = {F};
+    T.Img.ExceptionMetadata.GoModule = std::move(Module);
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const std::string Source = sourceUnit(T.Img, LLVM);
+      const std::string Body = definitionBody(Source, "main_f_deferwrap1");
+      ASSERT_FALSE(Body.empty()) << Source;
+      EXPECT_NE(Body.find("neverd_go_wrap("), std::string::npos) << Body;
+      EXPECT_EQ(Body.find("__asm__"), std::string::npos) << Body;
+      EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+      runTranslatedGo(C.A, Source + R"C(
+void neverd_go_set_context(void *context);
+int main(void) {
+  int64_t cell = 0;
+  struct { void *code; int64_t *p; int64_t v; } closure = {0, &cell, 42};
+  neverd_go_set_context(&closure);
+  main_f_deferwrap1();
+  return cell != 42;
+}
+)C");
+    }
+    PipelineOptions Machine;
+    Machine.EmitDumpOutput = false;
+    Machine.LiftMode = true;
+    llvm::LLVMContext Context;
+    const PipelineResult R = Pipeline().run(T.Img, Context, Machine);
+    ASSERT_TRUE(R.Success) << R.Error;
+    EXPECT_EQ(goroutineReads(R, F, C.Goroutine).first, 1u);
+  }
+}
+
+TEST(GoInternalABI, RecoverOfGo125TakesItsCallersArgumentPointer) {
+  // runtime.gorecover of Go 1.25 and earlier takes the argument pointer of
+  // the function that calls it, which the runtime compares with the
+  // deferred call's to decide whether its caller may recover:
+  //   main.r: push rbp; mov rbp, rsp; lea rax, [rbp+0x10]
+  //     call runtime.gorecover; pop rbp; ret
+  //   runtime.gorecover: mov rax, [rax]; ret
+  // The support library decides that by the claim main.r makes on its entry,
+  // so C passes no argument. It refused the call that passed one. Called
+  // outside a deferred call, main.r recovers nothing.
+  constexpr va_t F = kTextVA + 0x100;
+  constexpr va_t Recover = kTextVA + 0x200;
+  GoTestImage T;
+  std::vector<uint8_t> Body = {0x55, 0x48, 0x89, 0xE5, 0x48, 0x8D, 0x45, 0x10};
+  const std::vector<uint8_t> Call = makeCall(F + Body.size(), Recover);
+  Body.insert(Body.end(), Call.begin(), Call.end());
+  Body.insert(Body.end(), {0x5D, 0xC3});
+  T.writeText(F, Body);
+  T.writeText(Recover, {0x48, 0x8B, 0x00, 0xC3});
+  for (const auto &[Entry, Name] :
+       {std::pair{F, "main.r"}, std::pair{Recover, "runtime.gorecover"}}) {
+    Symbol Function = Symbol::makeFunc(Entry);
+    Function.Name = Name;
+    T.Img.Symbols.push_back(std::move(Function));
+  }
+  GoModuleInfo Module;
+  Module.PclnTabMagic = 0xFFFFFFF1u;
+  Module.RegisterArguments = true;
+  Module.GoCode = {{kTextVA, kTextVA + 0x300}};
+  Module.FrameArguments = {{F, 0, 0}, {Recover, 8, 1}};
+  T.Img.ExceptionMetadata.GoModule = std::move(Module);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Source = sourceUnit(T.Img, LLVM);
+    const std::string Text = definitionBody(Source, "main_r");
+    ASSERT_FALSE(Text.empty()) << Source;
+    EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
+    EXPECT_NE(Text.find("neverd_go_recover("), std::string::npos) << Text;
+    runTranslatedGo(Arch::X64, Source + R"C(
+int main(void) { return main_r() != 0; }
+)C");
+  }
+}
+
 TEST(GoFunctionTable, CodeInsideARecordedFunctionBeginsNone) {
   // A Go image's pclntab records every function of its Go code, so code
   // inside one begins none.  `runtime.suspendG`'s jump table holds case

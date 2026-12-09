@@ -470,7 +470,6 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
   Scratch Dir;
   ASSERT_FALSE(Dir.Path.empty());
   ASSERT_TRUE(writeFile(Dir.file("main.go"), F.Source));
-  ASSERT_TRUE(writeFile(Dir.file("go.mod"), "module fixture\n\ngo 1.22\n"));
   const std::string Original =
       Dir.file(std::string("original") + ExecutableSuffix);
   std::string Output;
@@ -500,6 +499,17 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
   Release = llvm::StringRef(Release).trim().str();
   SCOPED_TRACE(Release);
   testing::Test::RecordProperty("GoToolchain", Release);
+  // The module states the language the release builds, Go 1.22's at most:
+  // a release builds no module of a later one. `go build -C` is Go 1.20's.
+  std::smatch Version;
+  ASSERT_TRUE(std::regex_search(Release, Version, std::regex(R"(go1\.(\d+))")))
+      << Release;
+  const int Minor = std::stoi(Version[1].str());
+  if (Minor < 20)
+    GTEST_SKIP() << Release << " has no go build -C";
+  ASSERT_TRUE(writeFile(Dir.file("go.mod"),
+                        "module fixture\n\ngo 1." +
+                            std::to_string(std::min(Minor, 22)) + "\n"));
   ASSERT_EQ(run(Go, Build, Dir, Output, Environment), 0) << Output;
   ASSERT_EQ(run(Original, {}, Dir, Want), 0) << Want;
 

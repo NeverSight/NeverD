@@ -262,8 +262,8 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
         Plan.Wrapped.insert(&S);
       return;
     }
-    if (const auto Arity = goSupportCallArity(Listed->second);
-        Arity && Call->Operands.size() != *Arity)
+    if (!goSupportCallPasses(Listed->second,
+                             static_cast<unsigned>(Call->Operands.size())))
       refuse("the call at " + hex(Call->CallSiteAddr) + " passes " +
              std::to_string(Call->Operands.size()) + " arguments");
     if (!routineReturnsValue(Listed->second) && S.Kind == StmtKind::Return &&

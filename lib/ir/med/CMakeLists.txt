@@ -97,6 +97,7 @@ add_neverd_component_library(NeverDIRMed
   lower/LowToMedCallReturnFP.cpp
   lower/GoCurrentGoroutine.cpp
   lower/GoStackGrowth.cpp
+  lower/GoWrapperHandOff.cpp
   lower/LowToMedCallReturnStruct.cpp
   lower/LowToMedGoResults.cpp
   lower/LowToMedCallReturnWideInt.cpp

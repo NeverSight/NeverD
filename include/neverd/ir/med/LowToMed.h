@@ -128,6 +128,13 @@ public:
   void setSourceReturnProjectionEnabled(bool Enabled) {
     SourceReturnProjectionEnabled = Enabled;
   }
+  /// The C this conversion feeds states Go's defer, panic and recover
+  /// through the support library's routines (neverd_go.h), as source C
+  /// does: a compiler wrapper's hand-off of a panic's recover() to the
+  /// function it calls is then the library's (neverd_go_wrap), and the
+  /// wrapper's prologue, which moves the runtime's own record, is none of
+  /// the C (elideGoWrapperPanicHandOff). Patching and lifting keep it.
+  void setGoSupportLowering(bool Enabled) { GoSupportLowering = Enabled; }
   void setObjCBlockCaptureCallFields(
       const std::map<va_t, ObjCBlockCaptureCallFields> *Fields) {
     ObjCBlockCaptureFields = Fields;
@@ -523,6 +530,7 @@ private:
       *SourceCallSiteHints = nullptr;
   LowSEHFrameUse SEHFrameUse = LowSEHFrameUse::InvocationIdentity;
   bool SourceReturnProjectionEnabled = false;
+  bool GoSupportLowering = false;
   llvm::ArrayRef<MedReturnReg> MIPSRecordResult;
   const std::map<va_t, SourceFunctionTypeHint> *SourceEntryTypeHints = nullptr;
   const std::map<va_t, SourceFunctionTypeHint> *SourceCalleeTypeHints = nullptr;

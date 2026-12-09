@@ -7001,7 +7001,13 @@ LLVM C ends the activation before each return (`neverd_go_leave`), HighC as
 the function returns by any return, by the cleanup of the variable that holds
 it (`__attribute__((cleanup(neverd_go_end)))`). A function that calls
 recover() claims the deferred call it is on entry (`neverd_go_claim`), and a
-wrapper hands its claim to the function it calls (`neverd_go_wrap`). A static
+wrapper hands its claim to the function it calls (`neverd_go_wrap`). Go 1.25
+and earlier decide the same through a running panic's argument pointer:
+runtime.gorecover takes its caller's, which C passes no more
+(`goSupportCallPasses`), and a compiler wrapper's prologue moves the pointer
+to its own frame, which a conversion for source C removes, reading no
+goroutine (`elideGoWrapperPanicHandOff`, set by
+`LowToMedConverter::setGoSupportLowering`). A static
 closure, a word that keeps what loading left in it holding its function's
 entry (`goStaticClosureFunction`; a position-independent image's word, as
 Windows and macOS builds have, is what the loader relocates it to), becomes a

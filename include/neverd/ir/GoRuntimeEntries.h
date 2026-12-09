@@ -28,9 +28,10 @@ namespace neverd {
 enum class GoSupportCall : uint8_t {
   /// runtime.gopanic(e any): neverd_go_panic(type, data).
   Panic,
-  /// runtime.gorecover() any: neverd_go_recover(eligible, data), with the
-  /// claim the calling function made on its entry; it returns the value's
-  /// type word, the one register a call's result holds here.
+  /// runtime.gorecover() any, and gorecover(argp uintptr) any before Go
+  /// 1.26: neverd_go_recover(eligible, data), with the claim the calling
+  /// function made on its entry; it returns the value's type word, the one
+  /// register a call's result holds here.
   Recover,
   /// runtime.deferproc(fn func()): neverd_go_deferproc(frame, fn).
   DeferProc,
@@ -59,6 +60,12 @@ enum class GoSupportCall : uint8_t {
 /// target, Go 1.14 and later (src/runtime/runtime2.go: heap and rangefunc,
 /// then sp, pc and fn), which runtime.deferprocStack's record carries.
 inline constexpr uint64_t GoDeferFunctionOffset = 24;
+
+/// Where a goroutine (`runtime.g`) holds its innermost panic, `_panic`, on a
+/// 64-bit target: past its stack's bounds and its two stack guards
+/// (src/runtime/runtime2.go). A compiler wrapper of Go 1.25 and earlier
+/// reads it on entry (elideGoWrapperPanicHandOff).
+inline constexpr uint64_t GoGoroutinePanicOffset = 32;
 
 /// Whether \p Call ends its caller's path: the routine never returns.
 inline bool goSupportCallEnds(GoSupportCall Call) {
@@ -109,30 +116,36 @@ inline std::optional<GoSupportCall> goSupportCallFor(llvm::StringRef Name) {
   return std::nullopt;
 }
 
-/// How many arguments a call of the entry \p Call passes under Go's
-/// internal ABI: an interface value, a string and an allocation's size, type
-/// and zeroing are two, two and three registers. None for a write barrier: a
-/// buffer barrier passes the bytes it wants in the register it returns them
-/// in, which a call may or may not list.
-inline std::optional<unsigned> goSupportCallArity(GoSupportCall Call) {
+/// Whether a call of the entry \p Call that passes \p Count arguments under
+/// Go's internal ABI is one translated C states: an interface value, a
+/// string and an allocation's size, type and zeroing are two, two and three
+/// registers. runtime.gorecover takes none from Go 1.26 on; before, it takes
+/// the argument pointer of its caller (`gorecover(argp uintptr)`), which the
+/// runtime compares with the deferred call's to decide whether the caller
+/// may recover. The support library decides that by the caller's claim
+/// (neverd_go_claim) instead, so C passes neither. A write barrier passes
+/// any: a buffer barrier passes the bytes it wants in the register it
+/// returns them in, which a call may or may not list.
+inline bool goSupportCallPasses(GoSupportCall Call, unsigned Count) {
   switch (Call) {
   case GoSupportCall::Panic:
   case GoSupportCall::Throw:
-    return 2;
+    return Count == 2;
   case GoSupportCall::DeferProc:
   case GoSupportCall::DeferProcStack:
   case GoSupportCall::NewObject:
-    return 1;
+    return Count == 1;
   case GoSupportCall::Recover:
+    return Count <= 1;
   case GoSupportCall::DeferReturn:
   case GoSupportCall::Goexit:
-    return 0;
+    return Count == 0;
   case GoSupportCall::Malloc:
-    return 3;
+    return Count == 3;
   case GoSupportCall::WriteBarrier:
-    return std::nullopt;
+    return true;
   }
-  return std::nullopt;
+  return false;
 }
 
 } // namespace neverd

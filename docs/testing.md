@@ -22854,6 +22854,18 @@ reads no undefined R14 and takes no parameter, and its C reads R14 and traps
 nowhere. `GoInternalABI.AnARM64GoroutineRegisterHoldsTheCurrentGoroutine` does
 the same with arm64's `[x28, #48]`, where the call may change R28: it reads
 the goroutine at its entry and again after the call.
+`GoInternalABI.AWrapperHandsRecoverOnThroughTheSupportLibrary` lifts a compiler
+wrapper as Go 1.25 and earlier assemble it, x86-64 and arm64: on entry it reads
+the goroutine's panic (`[r14+0x20]`, `[x28, #32]`) and, where one is running,
+moves its argument pointer to the wrapper's frame, then calls a function with
+two words of its context. Both source views hand the call's claim on with
+`neverd_go_wrap`, read no register for the goroutine and trap nowhere, and run
+the wrapper with the support library, the call storing its second word through
+its first; a lift for the machine keeps the goroutine's read.
+`GoInternalABI.RecoverOfGo125TakesItsCallersArgumentPointer` lifts a function
+that calls `runtime.gorecover` with its argument pointer in RAX, as Go 1.25 and
+earlier do: both views call `neverd_go_recover`, mark nothing analysis-only,
+and run it outside a deferred call, where it recovers nothing.
 `GoInternalABI.AClosureReadsTheContextItsCallerPasses` lifts a closure that adds
 two words it loads through RDX, and its arm64 twin through R26: its C reads
 the context at the entry from the support library's goroutine state
@@ -23604,7 +23616,9 @@ the go command `NEVERD_TEST_GO_EH` names, else `NEVERD_TEST_GO`, else one on
 `PATH`, and records its release as the test's `GoToolchain` property; CI
 pins the Go EH corpus's release, Go 1.26.5, whose defer layouts and recover
 ABI each lane qualifies, apart from the release the source differential
-tests use. It translates the functions of it that defer, panic
+tests use. The module states the language its release builds, Go 1.22's at
+most, so the go command may be any release from Go 1.20, whose `go build -C`
+the test runs; it skips an earlier one. It translates the functions of it that defer, panic
 and recover to HighC and to LLVM C with the CLI, one function a unit, then
 each function the link names undefined, and fails where that is a function of
 the Go runtime the support library does not stand for, or where a unit marks
@@ -23636,7 +23650,9 @@ on x86-64 Windows, reading the storage from each format's segments or
 sections and naming symbols as each format spells them, and skips without go
 or clang, and elsewhere. Here, Go 1.26.5 and 1.27.2 builds pass on x86-64
 Linux, and their Windows builds under Wine; linux/arm64 builds translate,
-compile and link in both views but have no runner.
+compile and link in both views but have no runner. So do Go 1.22.12 builds,
+whose runtime.gorecover takes its caller's argument pointer and whose
+compiler wrappers move a running panic's on entry.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value

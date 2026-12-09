@@ -22,6 +22,7 @@
 #include "ComputedBranchScalars.h"
 #include "GoCurrentGoroutine.h"
 #include "GoStackGrowth.h"
+#include "GoWrapperHandOff.h"
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
 
@@ -2545,6 +2546,17 @@ MedFunc LowToMedConverter::convertFunction(
     Func.ChecksGoStack = GoGrowth.has_value();
     if (GoGrowth && GoGrowth->Restarts)
       elideGoStackGrowth(Func, GoGrowth->GrowthStart, GoGrowth->SecondCheck);
+    // A compiler wrapper of Go 1.25 and earlier hands a running panic's
+    // recover() to the function it calls through the runtime's record, which
+    // source C states through the support library instead.
+    if (GoSupportLowering && Image && Image->ExceptionMetadata.GoModule &&
+        std::binary_search(
+            Image->ExceptionMetadata.GoModule->WrapperEntries.begin(),
+            Image->ExceptionMetadata.GoModule->WrapperEntries.end(),
+            Low.Entry) &&
+        usesGoRegisterArguments(*Image, Low.Entry))
+      if (const std::optional<uint64_t> Goroutine = goRoutineRegister(TheArch))
+        elideGoWrapperPanicHandOff(Func, *Goroutine, GoGoroutinePanicOffset);
     // Go's internal ABI enters a function with X15 zero, and its calls keep
     // it so (CallRegisterContract::GoInternal).  Assembly that takes Go's
     // argument registers follows that ABI (goAssemblyTakesRegisterArguments):
