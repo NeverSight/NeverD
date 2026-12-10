@@ -1,7 +1,6 @@
 #include "Icons.h"
 
 #include "../ResourceLimits.h"
-#include "Theme.h"
 
 #include <QCryptographicHash>
 #include <QFile>
@@ -19,25 +18,6 @@ namespace neverd::gui {
 namespace {
 constexpr char IconPrefix[] = ":/neverd/icons/";
 constexpr qreal DisabledOpacity = 0.35;
-/// The dark slate that most bundled icons outline themselves in: 1.5:1 on the
-/// Dark theme's windows and 2:1 on the high contrast one's black, which
-/// swallow it, so that an icon drawn only in it, and the edge of any other,
-/// all but vanished.
-constexpr char IconOutline[] = "#3B4250";
-/// What the dark themes draw that outline in: 3:1 or more on their windows,
-/// menus, tabs and bars, and still dark enough to outline the light tints the
-/// icons are filled with. A plugin's own icons keep the colors they have.
-constexpr char IconOutlineOnDark[] = "#6F7891";
-
-/// A bundled icon's source with its outline as the dark themes draw it.
-QByteArray outlinedForDark(const QString &path) {
-  QFile file(path);
-  file.open(QIODevice::ReadOnly);
-  QString svg = QString::fromUtf8(file.readAll());
-  svg.replace(QLatin1String(IconOutline), QLatin1String(IconOutlineOnDark),
-              Qt::CaseInsensitive);
-  return svg.toUtf8();
-}
 
 class SvgIconEngine final : public QIconEngine {
 public:
@@ -48,19 +28,12 @@ public:
 
   void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode,
              QIcon::State) override {
-    // The theme is read at every paint, so an icon kept across a change of
-    // theme follows it.
-    std::shared_ptr<QSvgRenderer> &renderer =
-        onDark() ? darkRenderer_ : renderer_;
-    if (!renderer)
-      renderer =
-          onDark()
-              ? std::make_shared<QSvgRenderer>(outlinedForDark(resourcePath_))
-              : std::make_shared<QSvgRenderer>(resourcePath_);
+    if (!renderer_)
+      renderer_ = std::make_shared<QSvgRenderer>(resourcePath_);
     painter->save();
     if (mode == QIcon::Disabled)
       painter->setOpacity(painter->opacity() * DisabledOpacity);
-    renderer->render(painter, QRectF(rect));
+    renderer_->render(painter, QRectF(rect));
     painter->restore();
   }
 
@@ -72,12 +45,11 @@ public:
   QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state,
                        qreal scale) override {
     const QSize device = size * scale;
-    const QString key = QStringLiteral("neverd-icon:%1:%2x%3:%4:%5")
+    const QString key = QStringLiteral("neverd-icon:%1:%2x%3:%4")
                             .arg(name_)
                             .arg(device.width())
                             .arg(device.height())
-                            .arg(int(mode))
-                            .arg(onDark() ? 'd' : 'l');
+                            .arg(int(mode));
     QPixmap result;
     if (!QPixmapCache::find(key, &result)) {
       result = QPixmap(device);
@@ -94,19 +66,16 @@ public:
   QSize actualSize(const QSize &size, QIcon::Mode, QIcon::State) override {
     return size;
   }
-  QIconEngine *clone() const override { return new SvgIconEngine(*this); }
+  QIconEngine *clone() const override {
+    return renderer_ ? new SvgIconEngine(name_, renderer_)
+                     : new SvgIconEngine(name_, resourcePath_);
+  }
   QString key() const override { return QStringLiteral("neverd-svg"); }
 
 private:
-  /// Whether this bundled icon is drawn for a dark theme: the icons that come
-  /// from a plugin's file are not recolored.
-  bool onDark() const {
-    return !resourcePath_.isEmpty() && Theme::instance().dark();
-  }
   QString name_;
   QString resourcePath_;
   std::shared_ptr<QSvgRenderer> renderer_;
-  std::shared_ptr<QSvgRenderer> darkRenderer_;
 };
 } // namespace
 

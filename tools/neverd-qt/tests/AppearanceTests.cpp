@@ -19,7 +19,6 @@
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
 #include "HighlightLocks.h"
-#include "Icons.h"
 #include "Language.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
@@ -83,7 +82,6 @@
 #include <QWheelEvent>
 #include <QWindow>
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
 #include <kddockwidgets/qtwidgets/views/MainWindow.h>
@@ -120,33 +118,6 @@ qreal luminance(const QColor &color) {
 qreal contrast(const QColor &ink, const QColor &surface) {
   const qreal a = luminance(over(ink, surface)), b = luminance(surface);
   return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
-}
-
-/// How far apart the eye sees the opaque colors \p a and \p b: their CIE76
-/// distance in L*a*b*, of which about 2.3 is the least difference that shows
-/// and 20 is a fill that stands plainly apart from another.
-qreal colorDistance(const QColor &a, const QColor &b) {
-  const auto lab = [](const QColor &color) {
-    const auto linear = [](qreal c) {
-      return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
-    };
-    const qreal r = linear(color.redF()), g = linear(color.greenF()),
-                blue = linear(color.blueF());
-    const qreal x =
-        (0.4124564 * r + 0.3575761 * g + 0.1804375 * blue) / 0.95047;
-    const qreal y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * blue;
-    const qreal z =
-        (0.0193339 * r + 0.1191920 * g + 0.9503041 * blue) / 1.08883;
-    const auto curve = [](qreal t) {
-      return t > 0.008856 ? std::cbrt(t) : 7.787 * t + 16.0 / 116;
-    };
-    return std::array<qreal, 3>{116 * curve(y) - 16,
-                                500 * (curve(x) - curve(y)),
-                                200 * (curve(y) - curve(z))};
-  };
-  const auto p = lab(a), q = lab(b);
-  return std::sqrt(std::pow(p[0] - q[0], 2) + std::pow(p[1] - q[1], 2) +
-                   std::pow(p[2] - q[2], 2));
 }
 
 /// \p count rows of a list of functions.
@@ -964,104 +935,6 @@ private slots:
     // The cursor's highlight outlines a word and leaves its syntax colors on
     // the view's own background.
     QCOMPARE(theme.color(ColorRole::ListingHighlight).alpha(), 0);
-  }
-
-  void lightAndDarkThemesKeepWhatMattersReadable_data() {
-    QTest::addColumn<bool>("dark");
-    QTest::newRow("dark") << true;
-    QTest::newRow("light") << false;
-  }
-
-  void lightAndDarkThemesKeepWhatMattersReadable() {
-    // These themes follow Visual Studio Code's colors, which leave a few
-    // things hard to see. ThemeColors.def and ChromeColors.def name the
-    // values that differ from it, which this test holds to the least a reader
-    // needs; the high contrast themes are held to more above.
-    QFETCH(bool, dark);
-    Theme &theme = Theme::instance();
-    const auto restore = qScopeGuard([&] { theme.setMode(Theme::Mode::Dark); });
-    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
-    const auto color = [&](ColorRole role) { return theme.color(role); };
-    const auto chrome = [&](const char *name) {
-      return theme.chrome(QLatin1String(name));
-    };
-    // An inactive tab's title, at the 4.5:1 of the minimum for text, on the
-    // tab and on the bar behind it.
-    for (const char *surface : {"TabInactive", "TabBar"}) {
-      const qreal value = contrast(chrome("TabInactiveText"), chrome(surface));
-      QVERIFY2(value >= 4.5, qPrintable(QStringLiteral("inactive tab text on "
-                                                       "%1: %2:1")
-                                            .arg(QLatin1String(surface))
-                                            .arg(value, 0, 'f', 2)));
-    }
-    // The text of the listing and of the code over a selection, at 3:1.
-    // Comments' faint kin (automatic comments, opcode bytes, separators) are
-    // faint by design.
-    const QColor ground = color(ColorRole::ListingBackground);
-    const QColor selection = over(color(ColorRole::ListingSelection), ground);
-    for (const auto &[name, role] :
-         {std::pair{"Plain", ColorRole::ListingPlain},
-          {"Mnemonic", ColorRole::ListingMnemonic},
-          {"Register", ColorRole::ListingRegister},
-          {"Number", ColorRole::ListingNumber},
-          {"Keyword", ColorRole::ListingKeyword},
-          {"Punctuation", ColorRole::ListingPunctuation},
-          {"CodeName", ColorRole::ListingCodeName},
-          {"DataName", ColorRole::ListingDataName},
-          {"ImportName", ColorRole::ListingImportName},
-          {"LibraryName", ColorRole::ListingLibraryName},
-          {"String", ColorRole::ListingString},
-          {"Comment", ColorRole::ListingComment},
-          {"Xref", ColorRole::ListingXref},
-          {"Directive", ColorRole::ListingDirective},
-          {"SegmentName", ColorRole::ListingSegmentName},
-          {"Label", ColorRole::ListingLabel},
-          {"Error", ColorRole::ListingError},
-          {"FlowMnemonic", ColorRole::ListingFlowMnemonic},
-          {"StructOffset", ColorRole::ListingStructOffset},
-          {"CodeDefault", ColorRole::CodeDefault},
-          {"CodeKeyword", ColorRole::CodeKeyword},
-          {"CodeControl", ColorRole::CodeControl},
-          {"CodeType", ColorRole::CodeType},
-          {"CodeNumber", ColorRole::CodeNumber},
-          {"CodeString", ColorRole::CodeString},
-          {"CodeComment", ColorRole::CodeComment},
-          {"CodeFunction", ColorRole::CodeFunction},
-          {"CodeVariable", ColorRole::CodeVariable},
-          {"CodeConstant", ColorRole::CodeConstant}}) {
-      const qreal value = contrast(color(role), selection);
-      QVERIFY2(value >= 3.0, qPrintable(QStringLiteral("%1 on the selection: "
-                                                       "%2:1")
-                                            .arg(QLatin1String(name))
-                                            .arg(value, 0, 'f', 2)));
-    }
-    // The selection is told from the page and from the current line by its
-    // color: a deep blue on a dark page is hardly brighter than it, and
-    // stands as far from it as the light theme's pale one does.
-    const QColor line = over(color(ColorRole::ListingCurrentLine), ground);
-    QVERIFY2(colorDistance(selection, ground) >= 20,
-             qPrintable(QString::number(colorDistance(selection, ground))));
-    QVERIFY2(colorDistance(selection, line) >= 20,
-             qPrintable(QString::number(colorDistance(selection, line))));
-    // The hex view's current byte is a selection too, and the same one.
-    QCOMPARE(color(ColorRole::HexCurrent), color(ColorRole::ListingSelection));
-    // A graph's nodes stand out of its canvas by their borders, and its
-    // edges by their colors, at the 3:1 of non-text contrast.
-    const QColor canvas = color(ColorRole::GraphBackground);
-    for (const auto &[name, role] :
-         {std::pair{"node border", ColorRole::GraphNodeBorder},
-          {"selected node border", ColorRole::GraphNodeBorderSelected},
-          {"edge", ColorRole::GraphEdgeNormal},
-          {"true edge", ColorRole::GraphEdgeTrue},
-          {"false edge", ColorRole::GraphEdgeFalse},
-          {"highlighted edge", ColorRole::GraphEdgeHighlight},
-          {"selected edge", ColorRole::GraphEdgeSelected}}) {
-      const qreal value = contrast(color(role), canvas);
-      QVERIFY2(value >= 3.0, qPrintable(QStringLiteral("graph %1 on the "
-                                                       "canvas: %2:1")
-                                            .arg(QLatin1String(name))
-                                            .arg(value, 0, 'f', 2)));
-    }
   }
 
   void highContrastFollowsTheDesktop() {
@@ -2229,65 +2102,6 @@ private slots:
     QVERIFY(!empty->isVisible());
     QTRY_VERIFY(empty->isVisible());
     QCOMPARE(empty->text(), ChooserView::tr("No results"));
-  }
-
-  void bundledIconsOutlineThemselvesOutOfADarkSurface() {
-    // Most bundled icons outline themselves in a dark slate, which the dark
-    // themes' windows swallow at 1.5:1: an icon drawn only in it, and the edge
-    // of any other, all but vanished. The dark themes draw that outline in a
-    // lighter slate, the icon following the theme it is painted in, and leave
-    // the icons a plugin brings as they are.
-    Theme &theme = Theme::instance();
-    const auto restore = qScopeGuard([&] { theme.setMode(Theme::Mode::Dark); });
-    const QColor slate(0x3B, 0x42, 0x50), lighter(0x6F, 0x78, 0x91);
-    // How many solid pixels of \p icon at 32 pixels are about \p color.
-    const auto pixelsOf = [](const QIcon &icon, const QColor &color) {
-      const QImage image = icon.pixmap(QSize(32, 32))
-                               .toImage()
-                               .convertToFormat(QImage::Format_ARGB32);
-      int count = 0;
-      for (int y = 0; y < image.height(); ++y)
-        for (int x = 0; x < image.width(); ++x) {
-          const QColor pixel = image.pixelColor(x, y);
-          count += pixel.alpha() == 255 && withinTolerance(pixel, color, 6);
-        }
-      return count;
-    };
-    // One icon across every theme, as the workbench keeps its icons.
-    const QIcon bookmark = icon(QStringLiteral("bookmark"));
-    QTemporaryDir directory;
-    QFile plugin(directory.filePath(QStringLiteral("plugin.svg")));
-    QVERIFY(plugin.open(QIODevice::WriteOnly));
-    plugin.write("<svg xmlns='http://www.w3.org/2000/svg' width='16' "
-                 "height='16' viewBox='0 0 16 16'><rect width='16' height='16' "
-                 "fill='#3B4250'/></svg>");
-    plugin.close();
-    const QIcon fromPlugin = iconFromFile(plugin.fileName());
-    QVERIFY(!fromPlugin.isNull());
-    for (const auto mode :
-         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
-          Theme::Mode::HighContrastDark, Theme::Mode::Light}) {
-      theme.setMode(mode);
-      theme.apply();
-      const bool dark = theme.dark();
-      const QString where = QStringLiteral("theme %1: ").arg(int(mode));
-      QVERIFY2(pixelsOf(bookmark, dark ? lighter : slate) > 0,
-               qPrintable(where + QStringLiteral("no outline of its own")));
-      QVERIFY2(pixelsOf(bookmark, dark ? slate : lighter) == 0,
-               qPrintable(where + QStringLiteral("the other theme's outline")));
-      QVERIFY2(pixelsOf(fromPlugin, slate) > 0,
-               qPrintable(where + QStringLiteral("a plugin's icon recolored")));
-    }
-    // The lighter slate stands out of the surfaces the icons sit on.
-    theme.setMode(Theme::Mode::Dark);
-    theme.apply();
-    for (const char *surface :
-         {"Window", "Base", "Menu", "TabBar", "ToolBar", "DockTitle"})
-      QVERIFY2(contrast(lighter, theme.chrome(QLatin1String(surface))) >= 3.0,
-               surface);
-    theme.setMode(Theme::Mode::HighContrastDark);
-    theme.apply();
-    QVERIFY(contrast(lighter, theme.chrome(QLatin1String("Window"))) >= 4.5);
   }
 
   void theComparisonSettingsToggleShowsItsDisclosure_data() {

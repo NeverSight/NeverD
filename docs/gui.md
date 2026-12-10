@@ -1919,15 +1919,6 @@ Contrast on, as Visual Studio Code's `window.autoDetectColorScheme` and
 `window.autoDetectHighContrast` do. The high contrast themes outline the
 selected or hovered item where the others fill it.
 
-Where Visual Studio Code's colors leave something hard to see, the Light and
-Dark themes differ from them. The Dark selection is the deep blue its lists
-already use, so that the listing's and the code's text colors, but those that
-are faint by design, keep 3:1 on it; the borders of a graph's nodes, the edge
-it highlights and the Light theme's inactive tab text stand out of what they
-are on, at 3:1 and, for the text, 4.5:1; and the dark themes draw the dark
-outline of the bundled icons in a lighter slate that the dark surfaces do not
-swallow. `ThemeColors.def` and `ChromeColors.def` name the values.
-
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
 functions and strings queries. **Import queries…** adds query definitions from
 a versioned JSON file, and **Remove group** removes all queries belonging to
