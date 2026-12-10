@@ -1193,15 +1193,23 @@ Open, in order:
   library cannot name, ends the program as a fatal error does (the image's
   `type:*runtime.PanicNilError`, which `runtime.gopanic` loads, would give
   recover() its value).
-- **Whole-image LLVM C traps in small Go returns.** Decompiling a whole Go
-  image to LLVM C (`neverd_decompile_all`), a function that sets only a
-  byte of its result register, as `runtime.f64equal` and `memeqbody` do with
-  SETcc, can return `(x_known ? x : __builtin_trap()) | flag` with the flag
-  set to 0 just before: the upper bits it masks away are a value no path
-  defined, and the C traps on every call. The same function's C from
-  `--func` has none, and which functions trap moves with the unit
-  (`f64equal`, `c64equal`, `c128equal`, `f32equal`, `aeshashbody` across the
-  six Go A/B images), so some whole-image fact differs by shard or order.
+- **Whole-image LLVM C traps in small Go returns.** Fixed (keepBlockedBodies):
+  a function that sets only a byte of its result register, as
+  `runtime.f64equal` does with SETNP into CL, returned `(x_known ? x :
+  __builtin_trap()) | flag` because its shard ran no optimization: any Go
+  function's table (Missing lowering, which no emitter completes) made the
+  whole shard's input contract invalid, so InstCombine never dropped the
+  masked unknown bits (204 of 249 shards of the Go 1.26.5 image). Only the
+  blocked functions now keep their bodies; the shard's others get the
+  function-level passes. LLVM C also prints missing state none of whose
+  observed bits it decides as the constant those bits hold
+  (collectObservedKnownBits), optimized or not. Open: those functions still
+  miss the call-graph passes (GVN and the rest of the function
+  simplification pipeline), which registerOptNoneInterproceduralGuard turns
+  off for a module holding an optnone body, so a function's optimization
+  still depends on its shard. The bundled LLVM's DemandedBits crashes on a
+  loop's swapped joins (`getDemandedBits(Use *)`), which the observed-bits
+  walk avoids.
 - **MinGW's SEH-based C++** (`__gxx_personality_seh0`, 15 pads in the GCC
   mingw32 `-O0` probe) keeps its comment form. The whole-image C of all four
   corpus probes compiles for its own target in both views (`clang

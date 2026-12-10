@@ -13954,6 +13954,32 @@ optimization. The SDK rebuilds a cached native LLVM module when this policy
 changes and publishes the replacement only after verification succeeds.
 Both LLVM C routes retain verified output with only temporary-alloca
 promotion when an incomplete native exception contract excludes optimization.
+Such a contract excludes its own function alone
+(`exception_rewrite::functionsBlockingRewrite`): a source view promotes that
+function's scaffolding and keeps its body out of every value-changing pass
+(`optnone`, `noinline`), validates the contracts of the rest
+(`OptimizationOptions::KeptBody`), and optimizes the module's other functions
+(`keepBlockedBodies`). The optnone body also keeps the module's optional
+interprocedural passes off (`registerOptNoneInterproceduralGuard`), so those
+functions get the function-level passes. A Go function's table, which no native
+lowering completes, used to cost its whole shard every pass: 204 of 249 shard
+optimizations of a Go 1.26.5 image ran none, and `runtime.f64equal`, whose
+`SETNP CL` leaves RCX's upper bits undefined before a mask discards them,
+trapped on every call. A module whose every definition blocks keeps the
+promotion alone. Optimization now folds operands of those shards to
+constants, so LLVM C spells a constant `__builtin_bit_cast` source with its
+own type (`bitCastSourceStr`): a literal `0` is an int, whose size Clang
+compares with the destination's. Missing machine state none of whose
+observed bits it decides is not read: where every bit its readers observe,
+followed through truncations, masks, constant shifts, carries and joins
+(`observedBitsOf`), is known whatever the state held (`computeKnownBits`),
+LLVM C prints those bits as a constant rather than an availability guard
+that traps (`LLVMCWriter::collectObservedKnownBits`). The analysis runs once
+the deferred values are known, before any statement is written; LLVM's
+DemandedBits crashed on a loop's swapped joins in the bundled LLVM. Examples
+are a mask that keeps CL's SETNP byte of an unset RCX, and a join whose low
+byte alone an MSVC CRT routine returns after `mov al, 1`. A reader of the
+unknown bits still finds the trap.
 The C emitter clones verified LLVM IR and removes dead computations before
 rendering, including in `--no-opt` mode. This source normalization preserves
 observable calls and ordered memory accesses without modifying the cached IR.

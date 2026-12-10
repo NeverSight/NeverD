@@ -69,11 +69,13 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Demangle/MicrosoftDemangle.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
@@ -87,6 +89,7 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/KnownBits.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
@@ -3030,8 +3033,102 @@ void LLVMCWriter::collectDeferredUnknowns(llvm::Function &Fn) {
     InlineCache.clear();
 }
 
+/// The bits of \p V its readers in \p Fn observe, by what each keeps of
+/// it: a truncation the low ones, a mask the ones it keeps, a constant shift
+/// the ones it moves into what its own readers observe, a carry those up to
+/// its readers' highest. Every bit where a reader is one this does not
+/// follow (a call, a store, a compare), where a join is reached again, or
+/// past \p Depth readers.
+static llvm::APInt
+observedBitsOf(const llvm::Value &V, const llvm::Function &Fn,
+               llvm::SmallPtrSetImpl<const llvm::Value *> &Walk,
+               unsigned Depth) {
+  const unsigned Width = V.getType()->getIntegerBitWidth();
+  const llvm::APInt Every = llvm::APInt::getAllOnes(Width);
+  if (Depth == 0 || !Walk.insert(&V).second)
+    return Every;
+  const auto Done = llvm::make_scope_exit([&] { Walk.erase(&V); });
+  llvm::APInt Observed(Width, 0);
+  for (const llvm::Use &Use : V.uses()) {
+    const auto *User = llvm::dyn_cast<llvm::Instruction>(Use.getUser());
+    if (!User || User->getFunction() != &Fn || !User->getType()->isIntegerTy())
+      return Every;
+    const auto Kept = [&] {
+      return observedBitsOf(*User, Fn, Walk, Depth - 1);
+    };
+    const unsigned Operand = Use.getOperandNo();
+    const auto *Other =
+        User->getNumOperands() == 2
+            ? llvm::dyn_cast<llvm::ConstantInt>(User->getOperand(1 - Operand))
+            : nullptr;
+    switch (User->getOpcode()) {
+    case llvm::Instruction::Trunc:
+      Observed |= Kept().zext(Width);
+      break;
+    case llvm::Instruction::ZExt:
+      Observed |= Kept().trunc(Width);
+      break;
+    case llvm::Instruction::And:
+      Observed |= Other ? Kept() & Other->getValue() : Kept();
+      break;
+    case llvm::Instruction::Or:
+    case llvm::Instruction::Xor:
+    case llvm::Instruction::PHI:
+      Observed |= Kept();
+      break;
+    case llvm::Instruction::Select:
+      if (Operand == 0)
+        return Every;
+      Observed |= Kept();
+      break;
+    case llvm::Instruction::Shl:
+    case llvm::Instruction::LShr: {
+      if (Operand != 0 || !Other || Other->getValue().uge(Width))
+        return Every;
+      const unsigned Shift = Other->getZExtValue();
+      Observed |= User->getOpcode() == llvm::Instruction::Shl
+                      ? Kept().lshr(Shift)
+                      : Kept().shl(Shift);
+      break;
+    }
+    case llvm::Instruction::Add:
+    case llvm::Instruction::Sub:
+    case llvm::Instruction::Mul:
+      Observed |= llvm::APInt::getLowBitsSet(Width, Kept().getActiveBits());
+      break;
+    default:
+      return Every;
+    }
+  }
+  return Observed;
+}
+
+void LLVMCWriter::collectObservedKnownBits(llvm::Function &Fn) {
+  ObservedKnownBits.clear();
+  const llvm::DataLayout &Layout = Fn.getParent()->getDataLayout();
+  for (const llvm::BasicBlock &Block : Fn)
+    for (const llvm::Instruction &Inst : Block) {
+      if (!Inst.getType()->isIntegerTy() || Inst.use_empty() ||
+          (!DeferredUnknownFlags.count(&Inst) &&
+           !(llvm_source_unknown::isValue(&Inst) &&
+             llvm::cast<llvm::CallInst>(Inst).arg_empty())))
+        continue;
+      llvm::SmallPtrSet<const llvm::Value *, 16> Walk;
+      const llvm::APInt Observed = observedBitsOf(
+          Inst, Fn, Walk,
+          limits::backend::kLLVMCObservedMissingStateReaderDepth);
+      const llvm::KnownBits Known = llvm::computeKnownBits(&Inst, Layout);
+      if ((Observed & ~(Known.Zero | Known.One)).isZero())
+        ObservedKnownBits.emplace(&Inst, Known.One & Observed);
+    }
+  // Expressions cached before this was known spelled the guard.
+  if (!ObservedKnownBits.empty())
+    InlineCache.clear();
+}
+
 void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   DeferredUnknownFlags.clear();
+  ObservedKnownBits.clear();
   ReadingDeferredPayload = false;
   AvailabilityFlow.reset();
   AvailabilityPoints.clear();
@@ -11361,6 +11458,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   DuplicatedAssignBlocks.clear();
   ConditionChainBodies.clear();
   collectDeferredUnknowns(Fn);
+  collectObservedKnownBits(Fn);
 
   if (Opts.EmitComments) {
     writeSourceImageStringComments(OS.stream(), readSourceImageBytes(Fn));

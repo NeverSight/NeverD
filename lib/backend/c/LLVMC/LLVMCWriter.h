@@ -979,6 +979,15 @@ public:
   std::string unsignedCompareOperand(const llvm::Value *V, std::string Text);
   std::string renderInline(const llvm::Instruction &Inst);
   std::string unknownValueText(llvm::StringRef Reason) const;
+  /// Notes, for each missing machine value of \p Fn and each value read from
+  /// one (DeferredUnknownFlags), the constant it holds in every bit its
+  /// readers observe, where those bits are known whatever the missing state
+  /// held: a mask discards them, as Go's runtime.f64equal keeps CL's SETNP
+  /// byte alone, or no reader observes a bit of it (observedBitsOf).
+  /// valueStr prints that constant rather than an availability guard that
+  /// traps on every call. Run once the deferred values are known, before
+  /// any statement is written.
+  void collectObservedKnownBits(llvm::Function &Fn);
   std::string renderInlineImpl(const llvm::Instruction &Inst);
   std::optional<std::string> unknownBitwiseText(const llvm::BinaryOperator &Op);
   /// \p Call as C; as a \p Statement, whose value nothing reads.
@@ -1454,6 +1463,9 @@ public:
   std::set<const llvm::Value *> OmittedUnknowns;
   /// Availability of mixed known/unknown integer PHIs and their copies.
   std::map<const llvm::Value *, std::string> DeferredUnknownFlags;
+  /// The constant bits missing state holds where its readers observe it
+  /// (collectObservedKnownBits).
+  std::map<const llvm::Value *, llvm::APInt> ObservedKnownBits;
   /// Complete lane assemblies are pure transports. Spell their scalar
   /// elements at each consumer, preserving any deferred availability guards.
   llvm::DenseMap<const llvm::InsertElementInst *,

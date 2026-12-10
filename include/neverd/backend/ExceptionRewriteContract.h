@@ -14,6 +14,7 @@
 #define NEVERD_BACKEND_EXCEPTIONREWRITECONTRACT_H
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
@@ -362,6 +363,22 @@ struct Requirements {
 /// unwind records must be registered by the target-format installer.
 llvm::Expected<Requirements>
 validateExceptionRewriteContracts(const llvm::Module &Module);
+
+/// The same, leaving out the definitions \p KeptBody names: a source view
+/// keeps such a function's verified body out of every value-changing pass,
+/// so its contract stands as the emitter wrote it while the module's other
+/// functions are optimized (functionsBlockingRewrite).
+llvm::Expected<Requirements> validateExceptionRewriteContracts(
+    const llvm::Module &Module,
+    llvm::function_ref<bool(const llvm::Function &)> KeptBody);
+
+/// The definitions of \p Module whose own contract fails: a language table no
+/// native lowering completed (a Go function's, an Itanium function whose pads
+/// did not lower), a partial or malformed source, counters that disagree.
+/// Empty where the module's schema marker itself is invalid, which no
+/// function can be left out of.
+std::vector<const llvm::Function *>
+functionsBlockingRewrite(const llvm::Module &Module);
 
 struct ResolvedFunctionOwner {
   std::string SourceFunction;

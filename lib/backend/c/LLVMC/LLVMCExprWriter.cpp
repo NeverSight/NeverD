@@ -3783,9 +3783,14 @@ std::string LLVMCWriter::memberAsAccessed(const llvm::LoadInst &Load,
 std::string LLVMCWriter::bitCastSourceStr(const llvm::Value *V) {
   std::string Text = valueStr(V);
   // A scalar spelled as a subscript may be a vector element: its own type's
-  // cast makes it the value rather than the lvalue Clang misreads.
-  if (!Text.empty() && Text.back() == ']' && !V->getType()->isVectorTy() &&
-      !V->getType()->isAggregateType())
+  // cast makes it the value rather than the lvalue Clang misreads.  A
+  // constant spelled as a literal has the literal's C type, an int for 0,
+  // whose size __builtin_bit_cast compares with its destination's: an
+  // operand optimization folds to a constant (Go's `cvtsi2sd` of a zeroed
+  // register) takes its own type the same way.
+  const bool Subscript = !Text.empty() && Text.back() == ']';
+  if ((Subscript || llvm::isa<llvm::ConstantInt, llvm::ConstantFP>(V)) &&
+      !V->getType()->isVectorTy() && !V->getType()->isAggregateType())
     Text = "(" + typeToCLLVM(V->getType()) + ")(" + Text + ")";
   return Text;
 }
@@ -3805,17 +3810,30 @@ std::string LLVMCWriter::unknownValueText(llvm::StringRef Reason) const {
 std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
   if (PointerSpelling)
     *PointerSpelling = false;
+  // Missing state none of whose observed bits it decides is not read
+  // (collectObservedKnownBits).
+  const auto Observed = ObservedKnownBits.find(V);
+  const auto KnownValue = [&] {
+    return "((" + typeToCLLVM(V->getType()) + ")" +
+           valueStr(llvm::ConstantInt::get(V->getType(), Observed->second)) +
+           ")";
+  };
   if (auto Flag = DeferredUnknownFlags.find(V);
       Flag != DeferredUnknownFlags.end()) {
     if (ReadingDeferredPayload || deferredValueAvailable(V))
       return getName(V);
+    if (Observed != ObservedKnownBits.end())
+      return KnownValue();
     return "(" + Flag->second + " ? " + getName(V) + " : " +
            unknownValueText("no recovered machine state") + ")";
   }
   if (llvm_source_unknown::isValue(V)) {
     const auto *Call = llvm::cast<llvm::CallInst>(V);
-    if (Call->arg_empty())
+    if (Call->arg_empty()) {
+      if (Observed != ObservedKnownBits.end())
+        return KnownValue();
       return unknownValueText("no recovered machine state");
+    }
     if (Opts.PrecallMemory != Win64PrecallMemory::None &&
         Call->getFunction() != OnlyFunction)
       throw std::invalid_argument(

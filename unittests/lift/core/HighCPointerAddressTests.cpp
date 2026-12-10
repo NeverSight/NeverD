@@ -48232,6 +48232,24 @@ TEST(HighCPointerAddresses, MergedXmm0ResultIsTheDoubleReturnValue) {
   expectCompilesForMsvc(HighC);
 }
 
+TEST(HighCPointerAddresses, AConstantConvertedToADoubleKeepsItsWidth) {
+  // Go's runtime.timeHistogramMetricsBuckets converts a register it zeroed
+  // (`xor eax, eax; cvtsi2sd xmm0, rax`). Optimized, the conversion's operand
+  // is the constant 0, which LLVM C spelled `__builtin_bit_cast(uint64_t,
+  // 0)`: an int literal, whose size Clang rejects against the destination's.
+  constexpr va_t Entry = 0x140001000;
+  const std::vector<uint8_t> Code = {0x31, 0xc0, // xor eax, eax
+                                     0xf2, 0x48, 0x0f,
+                                     0x2a, 0xc0, // cvtsi2sd xmm0, rax
+                                     0xc3};
+  const std::string LLVMC =
+      llvmcOnlyFunction(makeCodeFixture(Entry, Code), Entry);
+  EXPECT_NE(LLVMC.find("cvtsi2sd"), std::string::npos) << LLVMC;
+  EXPECT_EQ(LLVMC.find("__builtin_bit_cast(uint64_t, 0)"), std::string::npos)
+      << LLVMC;
+  expectCompilesForMsvc(LLVMC);
+}
+
 TEST(HighCPointerAddresses, AVectorRegisterParameterIsAFloat) {
   // The double above, its sign flipped at the shared `ret` (`xorpd`): the
   // code uses XMM0's bits as an integer too.  HighC declared the parameter

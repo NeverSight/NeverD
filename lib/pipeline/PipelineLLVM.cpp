@@ -297,9 +297,12 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
           OptimizationResult Optimization =
               optimizeOrPromoteModule(*M, Emission.Sources.get(), View);
           if (Optimization.Stop == OptimizationStopReason::InputInvalid) {
-            // The shard was verified above. A blocking native EH contract
-            // keeps value-changing passes off this module; the shared helper
-            // already promoted its temporary allocas.
+            // The shard was verified above. A function whose native EH
+            // contract blocks the rewrite keeps its body out of
+            // value-changing passes, the shard's others optimized
+            // (keepBlockedBodies); where every function blocks, or the
+            // schema marker is invalid, the shared helper promoted the
+            // temporary allocas alone.
           } else if (isFatalOptimizationStop(Optimization.Stop)) {
             Shard.LLVMVerifierFailed = true;
             fail(optimizationStopMessage(Optimization));

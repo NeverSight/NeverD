@@ -457,16 +457,16 @@ TEST(LLVMCValues, AMinGWConstructorKeepsItsArgument) {
       "_ZN12_GLOBAL__N_114CleanupCounterC2El", Module);
   rewrite_source::setOriginalVA(*Ctor, CtorAddress);
   B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Ctor));
-  B.CreateStore(Ctor->getArg(1), B.CreateIntToPtr(Ctor->getArg(0),
-                                                  B.getPtrTy()));
+  B.CreateStore(Ctor->getArg(1),
+                B.CreateIntToPtr(Ctor->getArg(0), B.getPtrTy()));
   B.CreateRetVoid();
   auto *Use = llvm::Function::Create(
       llvm::FunctionType::get(B.getInt32Ty(), {B.getInt32Ty()}, false),
       llvm::GlobalValue::ExternalLinkage, "count_scope", Module);
   B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Use));
   auto *Counter = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 4));
-  B.CreateCall(Ctor, {B.CreatePtrToInt(Counter, B.getInt64Ty()),
-                      Use->getArg(0)});
+  B.CreateCall(Ctor,
+               {B.CreatePtrToInt(Counter, B.getInt64Ty()), Use->getArg(0)});
   B.CreateRet(B.CreateLoad(B.getInt32Ty(), Counter));
   ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
   BinaryImage Image;
@@ -8879,6 +8879,98 @@ int main(void) {
 #endif
   (void)observed(3, 1, 1);
   return 4;
+}
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
+// Missing state none of whose observed bits it decides is not read. An MSVC
+// CRT routine joins RAX unset on one path with a call's result and returns
+// AL after `mov al, 1`; Go's runtime.f64equal keeps CL's SETNP byte of an
+// unset RCX. Each printed `(known ? value : __builtin_trap())` around bits a
+// mask then discarded, and trapped on every call. A reader of the unknown
+// bits still finds the trap.
+TEST(LLVMCValues, MissingStateWhoseBitsNoReaderObservesIsNotRead) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+declare i64 @missing() "neverd.source.unknown-value"
+define i8 @low_byte(i1 %path, i64 %value) {
+entry:
+  br i1 %path, label %set, label %unset
+set:
+  br label %join
+unset:
+  %absent = call i64 @missing()
+  br label %join
+join:
+  %rax = phi i64 [%value, %set], [%absent, %unset]
+  %high = and i64 %rax, -256
+  %piece = or disjoint i64 %high, 1
+  %al = trunc i64 %piece to i8
+  ret i8 %al
+}
+define i8 @masked(i64 %flag) {
+entry:
+  %absent = call i64 @missing()
+  %high = and i64 %absent, -256
+  %low = and i64 %flag, 1
+  %rcx = or i64 %high, %low
+  %ecx = trunc i64 %rcx to i32
+  %bit = and i32 %ecx, 1
+  %byte = trunc i32 %bit to i8
+  ret i8 %byte
+}
+define i64 @observed(i1 %path, i64 %value) {
+entry:
+  br i1 %path, label %set, label %unset
+set:
+  br label %join
+unset:
+  %absent = call i64 @missing()
+  br label %join
+join:
+  %rax = phi i64 [%value, %set], [%absent, %unset]
+  %high = and i64 %rax, -256
+  %piece = or disjoint i64 %high, 1
+  ret i64 %piece
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  // A definition's body, not the declaration printed first.
+  const auto Body = [&](StringRef Name) {
+    const std::string Head = (" " + Name + "(").str();
+    for (size_t At = Source.find(Head); At != std::string::npos;
+         At = Source.find(Head, At + 1)) {
+      const size_t End = Source.find('\n', At);
+      if (End != std::string::npos && Source[End - 1] == '{')
+        return Source.substr(End, Source.find("\n}", End) - End);
+    }
+    return std::string();
+  };
+  ASSERT_FALSE(Body("low_byte").empty()) << Source;
+  ASSERT_FALSE(Body("masked").empty()) << Source;
+  EXPECT_EQ(Body("low_byte").find("__builtin_trap"), std::string::npos)
+      << Source;
+  EXPECT_EQ(Body("masked").find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_NE(Body("observed").find("no recovered machine state"),
+            std::string::npos)
+      << Source;
+  Source += R"c(
+int main(void) {
+  if (low_byte(0, 0) != 1 || low_byte(1, 0x1234) != 1) return 1;
+  if (masked(1) != 1 || masked(0) != 0 || masked(3) != 1) return 2;
+  if (observed(1, 0x1234) != 0x1201) return 3;
+  return 0;
 }
 )c";
   for (StringRef Level : {"-O0", "-O2"})

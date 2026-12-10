@@ -342,6 +342,11 @@ inline constexpr int
 inline constexpr int
     kLLVMCFuncWriterLLVMCWriterRegionBeforeSkipTargetInSizeLimit = 48;
 
+/// The readers, one through another, LLVM C follows from missing machine
+/// state to the bits they observe of it (collectObservedKnownBits). Past
+/// them every bit counts as observed.
+inline constexpr unsigned kLLVMCObservedMissingStateReaderDepth = 8;
+
 // lib/backend/c/LLVMC/LLVMCScalarExpressions.cpp
 inline constexpr int
     kLLVMCScalarExpressionsLLVMCWriterScalarExpressionTextRenderDepthLimit = 32;

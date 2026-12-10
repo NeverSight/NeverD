@@ -3244,6 +3244,74 @@ TEST(SymSimplifyGuard,
   EXPECT_EQ(F->getEntryBlock().getTerminator(), Return);
 }
 
+TEST(SymSimplifyGuard, ASourceViewKeepsABlockedBodyAndOptimizesTheRest) {
+  // A Go function's table, which no native lowering completes, blocks the
+  // rewrite of that function alone: its body stays as it was verified, and
+  // the module's other functions are still optimized. A whole shard of a
+  // Go image used to go unoptimized, and runtime.f64equal's result, whose
+  // unknown upper bits a mask discards, trapped on every call.
+  using exception_rewrite::LoweringState;
+  using exception_rewrite::SourceState;
+  using Level = SourceViewOptions::LLVMOptimization;
+  for (const Level Profile : {Level::O2, Level::Basic}) {
+    SCOPED_TRACE(static_cast<unsigned>(Profile));
+    llvm::LLVMContext C;
+    llvm::Module M("kept", C);
+    exception_rewrite::markModule(M);
+    auto *I8 = llvm::Type::getInt8Ty(C);
+    auto *I32 = llvm::Type::getInt32Ty(C);
+    auto *I64 = llvm::Type::getInt64Ty(C);
+    auto *Unknown = llvm::Function::Create(llvm::FunctionType::get(I64, false),
+                                           llvm::Function::ExternalLinkage,
+                                           "unknown_entry_state", &M);
+    auto *Blocked =
+        llvm::Function::Create(llvm::FunctionType::get(I32, {I32}, false),
+                               llvm::Function::ExternalLinkage, "blocked", &M);
+    {
+      llvm::IRBuilder<> B(llvm::BasicBlock::Create(C, "entry", Blocked));
+      B.CreateRet(B.CreateAdd(Blocked->getArg(0), B.getInt32(0), "kept"));
+    }
+    exception_rewrite::setContract(*Blocked, SourceState::Complete,
+                                   LoweringState::Missing);
+    auto *Equal =
+        llvm::Function::Create(llvm::FunctionType::get(I8, {I8}, false),
+                               llvm::Function::ExternalLinkage, "f64equal", &M);
+    {
+      // (unknown & -256 | flag) & 1: the unknown bits never reach the result.
+      llvm::IRBuilder<> B(llvm::BasicBlock::Create(C, "entry", Equal));
+      llvm::Value *High = B.CreateAnd(B.CreateCall(Unknown), B.getInt64(-256));
+      llvm::Value *Low = B.CreateZExt(Equal->getArg(0), I64);
+      llvm::Value *Byte = B.CreateTrunc(B.CreateOr(High, Low), I8);
+      B.CreateRet(B.CreateAnd(Byte, B.getInt8(1)));
+    }
+    exception_rewrite::setContract(*Equal, SourceState::Absent,
+                                   LoweringState::NotRequired);
+    SourceViewOptions View;
+    View.LLVM = Profile;
+    const OptimizationResult Result =
+        Pipeline::optimizeOrPromoteModule(M, nullptr, View);
+    ASSERT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+    EXPECT_NE(Result.Stop, OptimizationStopReason::InputInvalid)
+        << Result.Diagnostic;
+    EXPECT_NE(Result.Stop, OptimizationStopReason::VerificationFailed)
+        << Result.Diagnostic;
+    llvm::Function *Kept = M.getFunction("blocked");
+    ASSERT_NE(Kept, nullptr);
+    EXPECT_NE(printModule(M).find("%kept = add i32"), std::string::npos)
+        << printModule(M);
+    EXPECT_FALSE(Kept->hasOptNone());
+    EXPECT_FALSE(Kept->hasFnAttribute(llvm::Attribute::NoInline));
+    llvm::Function *Optimized = M.getFunction("f64equal");
+    ASSERT_NE(Optimized, nullptr);
+    bool ReadsUnknown = false;
+    for (const llvm::Instruction &I : llvm::instructions(*Optimized))
+      for (const llvm::Value *Operand : I.operands())
+        if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(Operand))
+          ReadsUnknown |= Call->getCalledFunction() == Unknown;
+    EXPECT_FALSE(ReadsUnknown) << printModule(M);
+  }
+}
+
 TEST(SymSimplifyGuard, InvalidExceptionRewriteContractIsTransactional) {
   using exception_rewrite::LoweringState;
   using exception_rewrite::SourceState;

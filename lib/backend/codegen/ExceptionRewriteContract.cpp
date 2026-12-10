@@ -674,12 +674,13 @@ validateAndResolveCxxGroupRewriteContracts(
   return resolveCxxGroupRewriteOwners(Module, *Contracts, Compiled);
 }
 
-llvm::Expected<Requirements>
-validateExceptionRewriteContracts(const llvm::Module &Module) {
-  Requirements Result;
+namespace {
+
+/// Whether \p Module carries the contract schema marker, or the error of a
+/// marker that is invalid.
+llvm::Expected<bool> moduleSchemaMarked(const llvm::Module &Module) {
   const llvm::NamedMDNode *Schema =
       Module.getNamedMetadata(ModuleSchemaMetadata);
-  const bool IsMarkedModule = Schema != nullptr;
   if (Schema) {
     if (Schema->getNumOperands() != 1 ||
         Schema->getOperand(0)->getNumOperands() != 1)
@@ -697,95 +698,141 @@ validateExceptionRewriteContracts(const llvm::Module &Module) {
           ContractErrorReason::UnsupportedSchema, std::string{},
           "module schema marker");
   }
+  return Schema != nullptr;
+}
 
-  for (const llvm::Function &Function : Module) {
-    if (Function.isDeclaration())
-      continue;
-
-    const llvm::MDNode *Contract = Function.getMetadata(FunctionAttachment);
-    if (!IsMarkedModule) {
-      if (Contract)
-        return contractError(Function, ContractErrorReason::InvalidMetadata,
-                             "contract has no module schema marker");
-      if (hasNativeIRExceptionContract(Function))
-        Result.Functions.push_back({Function.getName().str(), false});
-      continue;
-    }
-    if (!Contract)
+/// Validate \p Function's own contract in a module \p IsMarkedModule says
+/// is marked, adding what it requires to \p Result.
+llvm::Error validateFunctionContract(const llvm::Function &Function,
+                                     bool IsMarkedModule,
+                                     Requirements &Result) {
+  const llvm::MDNode *Contract = Function.getMetadata(FunctionAttachment);
+  if (!IsMarkedModule) {
+    if (Contract)
       return contractError(Function, ContractErrorReason::InvalidMetadata,
-                           "missing per-function contract");
-    if (Contract->getNumOperands() != OperandCount)
-      return contractError(Function, ContractErrorReason::InvalidMetadata,
-                           "wrong operand count");
+                           "contract has no module schema marker");
+    if (hasNativeIRExceptionContract(Function))
+      Result.Functions.push_back({Function.getName().str(), false});
+    return llvm::Error::success();
+  }
+  if (!Contract)
+    return contractError(Function, ContractErrorReason::InvalidMetadata,
+                         "missing per-function contract");
+  if (Contract->getNumOperands() != OperandCount)
+    return contractError(Function, ContractErrorReason::InvalidMetadata,
+                         "wrong operand count");
 
-    const std::optional<uint64_t> VersionValue =
-        uintOperand(*Contract, Version, 32);
-    const std::optional<uint64_t> SourceValue =
-        uintOperand(*Contract, Source, 8);
-    const std::optional<uint64_t> LoweringValue =
-        uintOperand(*Contract, Lowering, 8);
-    const std::optional<uint64_t> Required =
-        uintOperand(*Contract, RequiredProtectedCalls, 64);
-    const std::optional<uint64_t> Lowered =
-        uintOperand(*Contract, LoweredProtectedCalls, 64);
-    const std::optional<uint64_t> Skipped =
-        uintOperand(*Contract, SkippedLandingPads, 64);
-    if (!VersionValue || !SourceValue || !LoweringValue || !Required ||
-        !Lowered || !Skipped)
-      return contractError(Function, ContractErrorReason::InvalidMetadata,
-                           "non-integer operand");
-    if (*VersionValue != SchemaVersion)
-      return contractError(Function, ContractErrorReason::UnsupportedSchema);
-    if (*SourceValue > static_cast<uint8_t>(SourceState::Malformed) ||
-        *LoweringValue > static_cast<uint8_t>(LoweringState::Missing))
-      return contractError(Function, ContractErrorReason::InvalidMetadata,
-                           "state is out of range");
+  const std::optional<uint64_t> VersionValue =
+      uintOperand(*Contract, Version, 32);
+  const std::optional<uint64_t> SourceValue = uintOperand(*Contract, Source, 8);
+  const std::optional<uint64_t> LoweringValue =
+      uintOperand(*Contract, Lowering, 8);
+  const std::optional<uint64_t> Required =
+      uintOperand(*Contract, RequiredProtectedCalls, 64);
+  const std::optional<uint64_t> Lowered =
+      uintOperand(*Contract, LoweredProtectedCalls, 64);
+  const std::optional<uint64_t> Skipped =
+      uintOperand(*Contract, SkippedLandingPads, 64);
+  if (!VersionValue || !SourceValue || !LoweringValue || !Required ||
+      !Lowered || !Skipped)
+    return contractError(Function, ContractErrorReason::InvalidMetadata,
+                         "non-integer operand");
+  if (*VersionValue != SchemaVersion)
+    return contractError(Function, ContractErrorReason::UnsupportedSchema);
+  if (*SourceValue > static_cast<uint8_t>(SourceState::Malformed) ||
+      *LoweringValue > static_cast<uint8_t>(LoweringState::Missing))
+    return contractError(Function, ContractErrorReason::InvalidMetadata,
+                         "state is out of range");
 
-    const auto Source = static_cast<SourceState>(*SourceValue);
-    const auto Lowering = static_cast<LoweringState>(*LoweringValue);
-    if (Source == SourceState::Partial)
-      return contractError(Function, ContractErrorReason::PartialSource);
-    if (Source == SourceState::Malformed)
-      return contractError(Function, ContractErrorReason::MalformedSource);
+  const auto Source = static_cast<SourceState>(*SourceValue);
+  const auto Lowering = static_cast<LoweringState>(*LoweringValue);
+  if (Source == SourceState::Partial)
+    return contractError(Function, ContractErrorReason::PartialSource);
+  if (Source == SourceState::Malformed)
+    return contractError(Function, ContractErrorReason::MalformedSource);
 
-    if (Source == SourceState::Absent) {
-      if (Lowering != LoweringState::NotRequired || *Required != 0 ||
-          *Lowered != 0 || *Skipped != 0)
-        return contractError(Function, ContractErrorReason::InvalidMetadata,
-                             "absent source has a lowering result");
-      if (hasNativeIRExceptionContract(Function))
-        Result.Functions.push_back({Function.getName().str(), false});
-      continue;
-    }
-
-    if (Lowering == LoweringState::Missing ||
-        Lowering == LoweringState::Incomplete)
-      return contractError(Function, ContractErrorReason::IncompleteLowering);
-    if (Lowering == LoweringState::NotRequired) {
-      if (*Required != 0 || *Lowered != 0 || *Skipped != 0)
-        return contractError(Function, ContractErrorReason::CounterMismatch,
-                             "unneeded lowering has nonzero counters");
-      Result.Functions.push_back({Function.getName().str(), true});
-      continue;
-    }
-    if (*Required != *Lowered || *Skipped != 0)
-      return contractError(Function, ContractErrorReason::CounterMismatch);
-    const std::optional<uint64_t> ActualProtectedCalls =
-        countNativeProtectedCalls(Function);
-    if (!ActualProtectedCalls)
+  if (Source == SourceState::Absent) {
+    if (Lowering != LoweringState::NotRequired || *Required != 0 ||
+        *Lowered != 0 || *Skipped != 0)
       return contractError(Function, ContractErrorReason::InvalidMetadata,
-                           "malformed protected-invoke provenance");
-    if (*ActualProtectedCalls != *Lowered)
-      return contractError(
-          Function, ContractErrorReason::CounterMismatch,
-          (llvm::Twine("metadata records ") + llvm::Twine(*Lowered) +
-           " lowered protected calls but IR authenticates " +
-           llvm::Twine(*ActualProtectedCalls) + " protected calls")
-              .str());
+                           "absent source has a lowering result");
+    if (hasNativeIRExceptionContract(Function))
+      Result.Functions.push_back({Function.getName().str(), false});
+    return llvm::Error::success();
+  }
+
+  if (Lowering == LoweringState::Missing ||
+      Lowering == LoweringState::Incomplete)
+    return contractError(Function, ContractErrorReason::IncompleteLowering);
+  if (Lowering == LoweringState::NotRequired) {
+    if (*Required != 0 || *Lowered != 0 || *Skipped != 0)
+      return contractError(Function, ContractErrorReason::CounterMismatch,
+                           "unneeded lowering has nonzero counters");
     Result.Functions.push_back({Function.getName().str(), true});
+    return llvm::Error::success();
+  }
+  if (*Required != *Lowered || *Skipped != 0)
+    return contractError(Function, ContractErrorReason::CounterMismatch);
+  const std::optional<uint64_t> ActualProtectedCalls =
+      countNativeProtectedCalls(Function);
+  if (!ActualProtectedCalls)
+    return contractError(Function, ContractErrorReason::InvalidMetadata,
+                         "malformed protected-invoke provenance");
+  if (*ActualProtectedCalls != *Lowered)
+    return contractError(
+        Function, ContractErrorReason::CounterMismatch,
+        (llvm::Twine("metadata records ") + llvm::Twine(*Lowered) +
+         " lowered protected calls but IR authenticates " +
+         llvm::Twine(*ActualProtectedCalls) + " protected calls")
+            .str());
+  Result.Functions.push_back({Function.getName().str(), true});
+  return llvm::Error::success();
+}
+
+} // namespace
+
+llvm::Expected<Requirements> validateExceptionRewriteContracts(
+    const llvm::Module &Module,
+    llvm::function_ref<bool(const llvm::Function &)> KeptBody) {
+  llvm::Expected<bool> IsMarkedModule = moduleSchemaMarked(Module);
+  if (!IsMarkedModule)
+    return IsMarkedModule.takeError();
+  Requirements Result;
+  for (const llvm::Function &Function : Module) {
+    if (Function.isDeclaration() || (KeptBody && KeptBody(Function)))
+      continue;
+    if (llvm::Error Error =
+            validateFunctionContract(Function, *IsMarkedModule, Result))
+      return std::move(Error);
   }
   Result.RequiresRegisteredUnwind = !Result.Functions.empty();
   return Result;
+}
+
+llvm::Expected<Requirements>
+validateExceptionRewriteContracts(const llvm::Module &Module) {
+  return validateExceptionRewriteContracts(Module, nullptr);
+}
+
+std::vector<const llvm::Function *>
+functionsBlockingRewrite(const llvm::Module &Module) {
+  std::vector<const llvm::Function *> Blocking;
+  llvm::Expected<bool> IsMarkedModule = moduleSchemaMarked(Module);
+  if (!IsMarkedModule) {
+    llvm::consumeError(IsMarkedModule.takeError());
+    return Blocking;
+  }
+  for (const llvm::Function &Function : Module) {
+    if (Function.isDeclaration())
+      continue;
+    Requirements Ignored;
+    if (llvm::Error Error =
+            validateFunctionContract(Function, *IsMarkedModule, Ignored)) {
+      llvm::consumeError(std::move(Error));
+      Blocking.push_back(&Function);
+    }
+  }
+  return Blocking;
 }
 
 llvm::Expected<std::vector<uint64_t>>

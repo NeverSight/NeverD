@@ -862,6 +862,10 @@ public:
     /// Optional synchronous policy check after LLVM and exception-contract
     /// verification.  The callable is not owned and must outlive this request.
     llvm::function_ref<bool(const llvm::Module &)> PostTransformVerifier;
+    /// The definitions whose verified bodies stay out of every
+    /// value-changing pass (optnone), so their exception contracts are not
+    /// validated again (optimizeOrPromoteModule). Not owned.
+    llvm::function_ref<bool(const llvm::Function &)> KeptBody;
   };
 
   /// Apply the optimization pass order lift uses on every emitted module.  This

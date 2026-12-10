@@ -37,6 +37,7 @@
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Analysis/CGSCCPassManager.h"
 #include "llvm/Analysis/LoopAnalysisManager.h"
 #include "llvm/IR/Constants.h"
@@ -63,8 +64,10 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #define DEBUG_TYPE "neverd-pipeline"
 
@@ -380,7 +383,8 @@ runCheckedOptimization(llvm::Module &Mod,
   }
 
   auto CandidateContracts =
-      exception_rewrite::validateExceptionRewriteContracts(Mod);
+      exception_rewrite::validateExceptionRewriteContracts(Mod,
+                                                           Options.KeptBody);
   if (!CandidateContracts) {
     Result.Diagnostic = llvm::toString(CandidateContracts.takeError());
     Result.Changed = false;
@@ -418,7 +422,8 @@ Pipeline::optimizeModule(llvm::Module &Mod,
     }
   }
 
-  auto Contracts = exception_rewrite::validateExceptionRewriteContracts(Mod);
+  auto Contracts = exception_rewrite::validateExceptionRewriteContracts(
+      Mod, Options.KeptBody);
   if (!Contracts) {
     Result.Diagnostic = llvm::toString(Contracts.takeError());
     Result.Stop = OptimizationStopReason::InputInvalid;
@@ -508,10 +513,81 @@ bool tryOptimizeOwnedSourceModule(llvm::Module &Mod, LLVMSourceMap *Sources,
   return Result.Stop != OptimizationStopReason::VerificationFailed;
 }
 
+/// Promotes the scaffolding allocas of \p Function alone, as
+/// promoteScaffoldingAllocas does a module's.
+static void promoteScaffoldingAllocasOf(llvm::Function &Function) {
+  llvm::FunctionAnalysisManager FAM;
+  llvm::PassBuilder PB;
+  PB.registerFunctionAnalyses(FAM);
+  llvm::PromotePass().run(Function, FAM);
+}
+
+/// The functions of \p Mod a source view keeps out of every value-changing
+/// pass, their scaffolding promoted, so that the module's other functions are
+/// still optimized: those whose exception contract blocks the rewrite (a Go
+/// function's table, which no native lowering completes; Itanium pads that
+/// did not lower). One such function used to cost every function of its
+/// module, a whole shard, its optimization, and a value whose unknown bits a
+/// mask discards trapped (runtime.f64equal's SETNP into CL). Each is marked
+/// optnone, which also keeps the module's interprocedural passes off
+/// (registerOptNoneInterproceduralGuard), and noinline; \p Marked takes the
+/// functions whose attributes this added. Empty where every definition is
+/// such a function, which the caller promotes as a whole.
+static std::set<std::string>
+keepBlockedBodies(llvm::Module &Mod,
+                  std::vector<std::pair<std::string, bool>> &Marked) {
+  std::set<std::string> Kept;
+  size_t Definitions = 0;
+  for (const llvm::Function &F : Mod)
+    Definitions += !F.isDeclaration();
+  for (const llvm::Function *F :
+       exception_rewrite::functionsBlockingRewrite(Mod))
+    Kept.insert(F->getName().str());
+  if (Kept.empty() || Kept.size() == Definitions)
+    return {};
+  for (llvm::Function &F : Mod) {
+    if (F.isDeclaration() || !Kept.count(F.getName().str()) || F.hasOptNone())
+      continue;
+    promoteScaffoldingAllocasOf(F);
+    const bool AddsNoInline = !F.hasFnAttribute(llvm::Attribute::NoInline);
+    F.addFnAttr(llvm::Attribute::OptimizeNone);
+    if (AddsNoInline)
+      F.addFnAttr(llvm::Attribute::NoInline);
+    Marked.emplace_back(F.getName().str(), AddsNoInline);
+  }
+  return Kept;
+}
+
+/// Takes back the attributes keepBlockedBodies added to \p Marked.
+static void
+releaseBlockedBodies(llvm::Module &Mod,
+                     llvm::ArrayRef<std::pair<std::string, bool>> Marked) {
+  for (const auto &[Name, AddedNoInline] : Marked)
+    if (llvm::Function *F = Mod.getFunction(Name)) {
+      F->removeFnAttr(llvm::Attribute::OptimizeNone);
+      if (AddedNoInline)
+        F->removeFnAttr(llvm::Attribute::NoInline);
+    }
+}
+
 OptimizationResult
 Pipeline::optimizeOrPromoteModule(llvm::Module &Mod, LLVMSourceMap *Sources,
                                   const SourceViewOptions &View) {
   auto Options = sourceOptimizationOptions(Sources, View);
+  std::vector<std::pair<std::string, bool>> Marked;
+  const std::set<std::string> Kept = keepBlockedBodies(Mod, Marked);
+  const auto KeptBody = [&](const llvm::Function &F) {
+    return Kept.count(F.getName().str()) != 0;
+  };
+  if (!Kept.empty()) {
+    Options.KeptBody = KeptBody;
+    if (Sources)
+      Sources->refreshExpressionOrigins();
+  }
+  // Whichever module the request settles on, the attributes the kept bodies
+  // took for it go with it.
+  const auto Release =
+      llvm::make_scope_exit([&] { releaseBlockedBodies(Mod, Marked); });
   OptimizationResult Result = optimizeModule(Mod, Options);
   if (Result.Stop == OptimizationStopReason::VerificationFailed) {
     // A source view can still print the verified input of a rejected
