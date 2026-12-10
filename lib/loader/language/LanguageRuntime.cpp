@@ -373,6 +373,28 @@ const char *getSourceLanguageRuntimeName(SourceLanguageRuntime Runtime) {
   return getSourceLanguageRuntimeName(SourceLanguageRuntime::Unknown);
 }
 
+bool itaniumCxxOnCOFF(const BinaryImage &Img) {
+  if (Img.Format != BinaryFormat::COFF)
+    return false;
+  bool Itanium = false;
+  // Whether \p Name is a Microsoft name, which ends the walk.
+  const auto Microsoft = [&](llvm::StringRef Name) {
+    Name.consume_front("__imp_");
+    if (Name.starts_with("?"))
+      return true;
+    // An i386 symbol carries one more underscore than its C++ name.
+    Itanium |= Name.starts_with("_Z") || Name.starts_with("__Z");
+    return false;
+  };
+  for (const Import &Imp : Img.Imports)
+    if (Microsoft(Imp.Name))
+      return false;
+  for (const Symbol &Sym : Img.Symbols)
+    if (Microsoft(Sym.Name))
+      return false;
+  return Itanium;
+}
+
 LanguageRuntimeInfo detectLanguageRuntime(const BinaryImage &Img) {
   ExactSymbolSearch ExactSymbols(Img);
   PrefixSymbolSearch PrefixSymbols(Img);

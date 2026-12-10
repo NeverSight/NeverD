@@ -59,6 +59,12 @@ bool sameRoutineProvider(const BinaryImage &Img, va_t AddressA, va_t SlotA,
 /// Determine which runtime produced \p Img.
 LanguageRuntimeInfo detectLanguageRuntime(const BinaryImage &Img);
 
+/// Whether the C++ of COFF image \p Img follows the Itanium ABI, as
+/// mingw-w64's libstdc++ and libc++ do, rather than Microsoft's: a symbol or
+/// import spells an Itanium name and none a Microsoft one. False for any
+/// other format, whose C++ ABI its format decides.
+bool itaniumCxxOnCOFF(const BinaryImage &Img);
+
 /// The addresses \p Img installs as personality routines and cannot name.
 ///
 /// Every path into \ref classifyPersonalityName starts from a name the image

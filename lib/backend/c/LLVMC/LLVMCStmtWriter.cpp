@@ -2662,7 +2662,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               ReturnType = FS->ReturnType;
             if (!ReturnType)
               if (const MsvcCallee *Msvc =
-                      msvcCallee(printedCalleeName(*Call), Opts.Format)) {
+                      msvcCallee(printedCalleeName(*Call), Opts.Format,
+                                 Opts.ItaniumCxxABI)) {
                 if (Msvc->ReturnKind == MsvcReturnKind::WCharPtr)
                   ReturnType = NdType::makePtr(NdType::makeInt(2, false));
                 else if (Msvc->ReturnKind == MsvcReturnKind::VoidPtr)
@@ -7418,7 +7419,8 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   if (!Opts.PreserveLLVMFunctionTypes && DirectCallee &&
       !needsCallSiteCType(Call) &&
       (!DirectCallee->isDeclaration() ||
-       (!Library && !SourceImport && !msvcCallee(CalleeName, Opts.Format))))
+       (!Library && !SourceImport &&
+        !msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI))))
     SourceParameters = definitionSourceTypes(*DirectCallee).Parameters;
   const auto DebugFunction = SourceImport ? std::nullopt : debugCallee(Call);
   const auto *Function = SourceImport    ? SourceImport
@@ -8140,8 +8142,8 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
     if (Slot != PhiTailSlot)
       return getName(Slot);
   }
-  if (const MsvcCallee *Msvc =
-          msvcCallee(printedCalleeName(Call), Opts.Format)) {
+  if (const MsvcCallee *Msvc = msvcCallee(printedCalleeName(Call), Opts.Format,
+                                          Opts.ItaniumCxxABI)) {
     const TypeRef Expected = msvcExpectedCallArgType(*Msvc, ArgIdx);
     if (Expected && Expected->Kind == NdTypeKind::Int) {
       const llvm::Value *Inner = peelIntegerView(Arg);
@@ -8204,7 +8206,7 @@ bool LLVMCWriter::declaredParameterIsInteger(const llvm::CallBase &Call,
         !resolveImportCalleeName(Call.getCalledOperand()).empty())
       return false;
   } else if (Callee->isIntrinsic() || libc::isKnownFunction(CalleeName) ||
-             msvcCallee(CalleeName, Opts.Format)) {
+             msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI)) {
     return false;
   } else if (!Callee->isDeclaration() && !OnlyFunction) {
     const auto &Source = definitionSourceTypes(*Callee).Parameters;

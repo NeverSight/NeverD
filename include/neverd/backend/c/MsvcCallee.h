@@ -107,10 +107,14 @@ inline const MsvcCallee *msvcCallee(llvm::StringRef Identifier) {
 
 /// The MSVC member rules describe the MSVC C++ ABI.  ELF and Mach-O images
 /// use Itanium's, whose constructors and operators take other operands, so
-/// their stems (`QDomNode_ctor`) match no rule.
+/// their stems (`QDomNode_ctor`) match no rule; so does a COFF image whose
+/// C++ is Itanium's (\p ItaniumCxxABI: mingw-w64's), whose constructor
+/// `CleanupCounter_ctor(this, n)` an MSVC rule would call with `this` alone.
 inline const MsvcCallee *msvcCallee(llvm::StringRef Identifier,
-                                    BinaryFormat Format) {
-  if (Format == BinaryFormat::ELF || Format == BinaryFormat::MachO)
+                                    BinaryFormat Format,
+                                    bool ItaniumCxxABI = false) {
+  if (Format == BinaryFormat::ELF || Format == BinaryFormat::MachO ||
+      ItaniumCxxABI)
     return nullptr;
   return msvcCallee(Identifier);
 }

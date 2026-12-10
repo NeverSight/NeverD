@@ -4997,7 +4997,8 @@ void HighCWriter::aliasCtorReturnThis(const HighFunc &Func) {
     if (S.Val->Kind != ExprKind::Call || S.Val->IntrinsicId != Intrinsic::None)
       return;
     const std::string Callee = callIdentifier(*S.Val);
-    const MsvcCallee *Msvc = msvcCallee(Callee, Opts.Format);
+    const MsvcCallee *Msvc =
+        msvcCallee(Callee, Opts.Format, Opts.ItaniumCxxABI);
     if (!Msvc || Msvc->Kind != MsvcCalleeKind::Ctor)
       return;
     if (S.Val->Operands.empty() || !S.Val->Operands[0])
@@ -5354,8 +5355,8 @@ TypeRef HighCWriter::callResultType(const HighExpr &Call) const {
                                       Record->Size ? Record->Size : 8));
       }
     }
-  } else if (const MsvcCallee *Msvc =
-                 msvcCallee(callIdentifier(Call), Opts.Format)) {
+  } else if (const MsvcCallee *Msvc = msvcCallee(
+                 callIdentifier(Call), Opts.Format, Opts.ItaniumCxxABI)) {
     ReturnType = msvcSyntheticReturn(Msvc->ReturnKind);
   } else if (const llvm::StringRef Symbol = headerDeclaredCallee(Call);
              !Symbol.empty() && callIdentifier(Call) == Symbol &&

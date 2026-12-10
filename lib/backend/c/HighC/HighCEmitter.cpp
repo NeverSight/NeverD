@@ -2306,7 +2306,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (!CallTargets.count(Identifier) &&
         !SourceNativeSignatures.count(Identifier) &&
         !DebugExternSigs.count(Identifier) && !prototypeForSymbol(Symbol) &&
-        !msvcCallee(Identifier, Opts.Format)) {
+        !msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI)) {
       const std::string Alias = GlobalIdentifierAllocator.allocate(
           "neverd_code_" + Identifier, "neverd_code");
       FunctionAddressAliases.emplace(Symbol, Alias);
@@ -2576,7 +2576,8 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   // valid C, unless the name is already an ordinary identifier.
   std::set<std::string> DeclaredSyntheticRecords;
   auto DeclareSyntheticThis = [&](llvm::StringRef Identifier) {
-    const MsvcCallee *Msvc = msvcCallee(Identifier, Opts.Format);
+    const MsvcCallee *Msvc =
+        msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI);
     if (!Msvc)
       return;
     const std::string Record =
@@ -2799,7 +2800,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       // lose `const`, and conflict with the header a unit includes too.
       const FunctionSym &Library = DebugExternSigs[Name];
       if (Win64 && !ImportSlot && c_detail::hasOnlyWin64SymbolName(Library) &&
-          !msvcCallee(Identifier, Opts.Format)) {
+          !msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI)) {
         const auto Use = CallUses.find(Name);
         if (Use != CallUses.end() && Use->second.IntegerCallsOnly) {
           OpenCalls.write(OS, "uint64_t", Identifier, LinkLabel, NoReturn,
@@ -2827,7 +2828,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         OS << " __attribute__((noreturn))";
       OS << ";" << LinkComment << "\n";
     } else if (!ConflictingSourceNativeSignatures.count(Name) &&
-               msvcCallee(Identifier, Opts.Format)) {
+               msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI)) {
       DeclareSyntheticThis(Identifier);
       OS << debugExternPrototype(FunctionSym{}, Identifier) << ";\n";
     } else if (!ConflictingSourceNativeSignatures.count(Name)) {

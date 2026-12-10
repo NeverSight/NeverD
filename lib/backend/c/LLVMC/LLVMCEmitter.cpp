@@ -510,7 +510,15 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       // listing does (`_Unwind_Resume`).  So does a whole module's `main`,
       // which C holds to the parameters and result it gives main, not those
       // the code has.
+      // So does a C++ routine whose name reads as a C library routine's,
+      // as mingw-w64's inline `fprintf(FILE *, const char *, ...)`, whose
+      // symbol `_Z7fprintfP6_iobufPKcz` spells the identifier `fprintf`.
+      const std::string Spelled =
+          canonicalizeCProjectionIdentifier(CName, "nd_function");
+      const bool SpelledCopy =
+          Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format);
       const bool Copy = copiesHeaderRoutine(CName, Opts.Format) ||
+                        SpelledCopy ||
                         (libc::libcPrototype(CName, Opts.Format) &&
                          ImportCNames.count(CName.str()));
       if (Copy || (!OnlyFunction && CName == "main")) {
@@ -518,7 +526,9 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
         if (!VA)
           llvm::consumeError(VA.takeError());
         else if (*VA)
-          Stem = (CName + "_" + llvm::utohexstr(**VA)).str();
+          Stem = ((SpelledCopy ? llvm::StringRef(Spelled) : CName) + "_" +
+                  llvm::utohexstr(**VA))
+                     .str();
       }
       if (Copy)
         HeaderRoutineCopies.insert(&Fn);
@@ -3488,7 +3498,8 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
            << ";\n";
         continue;
       }
-    if (const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format)) {
+    if (const MsvcCallee *Msvc =
+            msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI)) {
       // Its `this` names its class record, which the unit declares
       // incomplete first, as HighC does.  A name the unit gives a function
       // or an object of its own is that, not a type.

@@ -35,6 +35,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/DataSymbolBinding.h"
+#include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -178,7 +179,10 @@ public:
         SharedFunctionLinkNames(SharedFunctionLinkNames),
         SharedDataSymbolBindings(SharedDataSymbolBindings),
         PortableInterface(PortableInterface), SharedNameIndex(SharedNameIndex),
-        SharedRelocations(SharedRelocations) {}
+        SharedRelocations(SharedRelocations) {
+    if (Opts.Image && itaniumCxxOnCOFF(*Opts.Image))
+      this->Opts.ItaniumCxxABI = true;
+  }
 
   //--- Module-level (HighCEmitter.cpp) ---
   void writeAll(const std::vector<HighFunc> &Funcs);

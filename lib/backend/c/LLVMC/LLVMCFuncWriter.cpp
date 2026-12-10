@@ -824,7 +824,8 @@ bool LLVMCWriter::sameSlotDestructorBetween(
     const auto *Other = llvm::dyn_cast<llvm::CallBase>(&I);
     if (!Other || Other == &Call)
       return false;
-    const MsvcCallee *Msvc = msvcCallee(printedCalleeName(*Other), Opts.Format);
+    const MsvcCallee *Msvc =
+        msvcCallee(printedCalleeName(*Other), Opts.Format, Opts.ItaniumCxxABI);
     if (!Msvc || Msvc->Kind != MsvcCalleeKind::Dtor)
       return false;
     llvm::SmallVector<SlotMention, 2> DtorSlots;
@@ -915,7 +916,8 @@ void LLVMCWriter::markSinglePrintedUseCalls(llvm::Function &Fn) {
       const std::string Name = printedCalleeName(*Call);
       if (isMsvcCxxThrowCallName(Name))
         continue;
-      if (const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format))
+      if (const MsvcCallee *Msvc =
+              msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI))
         if (Msvc->Kind == MsvcCalleeKind::Ctor)
           continue;
 
@@ -3952,7 +3954,8 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
   if (Call.isInlineAsm() || Call.hasFnAttr(LLVMMIPSRecordCall) ||
       Call.getMetadata("neverd.source.analyst-call"))
     return Have;
-  const MsvcCallee *Msvc = msvcCallee(CalleeName, Opts.Format);
+  const MsvcCallee *Msvc =
+      msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI);
   auto Clamp = [&](size_t Limit) {
     return static_cast<unsigned>(std::min(Limit, static_cast<size_t>(Have)));
   };
@@ -4234,7 +4237,8 @@ TypeRef LLVMCWriter::expectedCallArgType(const llvm::CallBase &Call,
   }
   if (Name.empty())
     return {};
-  if (const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format)) {
+  if (const MsvcCallee *Msvc =
+          msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI)) {
     if (Index == 0 || msvcTypesCallArgAsPointer(*Msvc, Index) ||
         (Msvc->Kind == MsvcCalleeKind::Ctor && Index == 1)) {
       TypeRef Ty = (msvcSyntheticThis(Name, *Msvc));
@@ -9330,7 +9334,7 @@ LLVMCWriter::sharedReturnEpilogue(const llvm::BasicBlock *Tail) {
   if (Calls != 1 || !Call)
     return nullptr;
   const std::string Name = printedCalleeName(*Call);
-  const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format);
+  const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI);
   if (!Msvc || Msvc->Kind != MsvcCalleeKind::Dtor)
     return nullptr;
   unsigned Preds = 0;

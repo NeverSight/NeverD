@@ -30,6 +30,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -103,6 +104,8 @@ public:
         SourceRecorder(Recorder), SourceAddresses(SourceAddresses) {
     if (Img)
       this->Opts.Image = Img;
+    if (Img && itaniumCxxOnCOFF(*Img))
+      this->Opts.ItaniumCxxABI = true;
     if (Img && importNamesAreCNames(Opts.Format))
       for (const Import &Imp : Img->Imports)
         if (!Imp.Name.empty())

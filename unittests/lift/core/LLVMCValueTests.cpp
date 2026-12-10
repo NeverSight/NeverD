@@ -439,6 +439,105 @@ int main(void) {
   compileAndRun(Source, "-O0", {}, true);
 }
 
+TEST(LLVMCValues, AMinGWConstructorKeepsItsArgument) {
+  // mingw-w64's GCC C++ follows the Itanium ABI on COFF. Its constructor
+  // `CleanupCounter(long)` reads as `CleanupCounter_ctor`, which no
+  // Microsoft member rule describes: the call passes `this` and the count,
+  // where the MSVC constructor rule kept `this` alone.
+  using namespace neverd;
+  constexpr va_t CtorAddress = 0x140001000;
+  llvm::LLVMContext Context;
+  llvm::Module Module("mingw_ctor", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *Ctor = llvm::Function::Create(
+      llvm::FunctionType::get(B.getVoidTy(), {B.getInt64Ty(), B.getInt32Ty()},
+                              false),
+      llvm::GlobalValue::ExternalLinkage,
+      "_ZN12_GLOBAL__N_114CleanupCounterC2El", Module);
+  rewrite_source::setOriginalVA(*Ctor, CtorAddress);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Ctor));
+  B.CreateStore(Ctor->getArg(1), B.CreateIntToPtr(Ctor->getArg(0),
+                                                  B.getPtrTy()));
+  B.CreateRetVoid();
+  auto *Use = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt32Ty(), {B.getInt32Ty()}, false),
+      llvm::GlobalValue::ExternalLinkage, "count_scope", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Use));
+  auto *Counter = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 4));
+  B.CreateCall(Ctor, {B.CreatePtrToInt(Counter, B.getInt64Ty()),
+                      Use->getArg(0)});
+  B.CreateRet(B.CreateLoad(B.getInt32Ty(), Counter));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Symbol Name;
+  Name.Name = "_ZN12_GLOBAL__N_114CleanupCounterC2El";
+  Name.Addr = CtorAddress;
+  Name.IsFunc = true;
+  Image.Symbols.push_back(Name);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options, nullptr, &Image));
+  const size_t Call = Source.find("CleanupCounter_ctor((uint64_t)");
+  ASSERT_NE(Call, std::string::npos) << Source;
+  EXPECT_NE(Source.substr(Call, Source.find(';', Call) - Call).find(", "),
+            std::string::npos)
+      << Source;
+  Source += R"(
+int main(void) { return count_scope(5) != 5; }
+)";
+  compileAndRun(Source, "-O0", {}, true);
+}
+
+TEST(LLVMCValues, ACxxRoutineSpelledAsALibraryRoutineTakesItsAddress) {
+  // mingw-w64 defines an inline C++ `fprintf(FILE *, const char *, ...)`,
+  // symbol `_Z7fprintfP6_iobufPKcz`, whose name reads as stdio.h's routine.
+  // The unit, which includes stdio.h for puts, defines it under its address,
+  // as the image's own copy of a C library routine: one `fprintf` is the
+  // header's.
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::Module Module("cxx_fprintf", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *Wrapper = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt32Ty(), {B.getInt64Ty(), B.getInt64Ty()},
+                              false),
+      llvm::GlobalValue::ExternalLinkage, "_Z7fprintfP6_iobufPKcz", Module);
+  rewrite_source::setOriginalVA(*Wrapper, 0x1400140C0);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Wrapper));
+  B.CreateRet(B.getInt32(7));
+  auto *Puts = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt32Ty(), {B.getPtrTy()}, false),
+      llvm::GlobalValue::ExternalLinkage, "puts", Module);
+  auto *Text = B.CreateGlobalString("wrapped", "text", 0, &Module);
+  auto *Use = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt32Ty(), {}, false),
+      llvm::GlobalValue::ExternalLinkage, "print_wrapped", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Use));
+  B.CreateCall(Puts, {Text});
+  B.CreateRet(B.CreateCall(Wrapper, {B.getInt64(0), B.getInt64(0)}));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options));
+  EXPECT_NE(Source.find("fprintf_1400140C0("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("uint32_t fprintf("), std::string::npos) << Source;
+  Source += R"(
+int main(void) { return print_wrapped() != 7; }
+)";
+  compileAndRun(Source, "-O0", {}, true);
+}
+
 TEST(LLVMCValues, PrefetchKeepsComputedAndSegmentedMemoryOperands) {
   if (!neverd::test::hostRunsX86())
     GTEST_SKIP() << "the prefetch instructions need an x86 host";

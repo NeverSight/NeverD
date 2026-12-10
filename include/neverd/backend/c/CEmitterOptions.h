@@ -173,6 +173,11 @@ struct CEmitterOptions {
   /// rdata C/wchar literals, and name image-backed data objects
   /// instead of emitting raw virtual addresses.
   const BinaryImage *Image = nullptr;
+  /// The image's C++ follows the Itanium ABI although its format is COFF
+  /// (itaniumCxxOnCOFF: mingw-w64's libstdc++ or libc++), so the Microsoft
+  /// member rules (MsvcCallee) describe none of its routines. The writers set
+  /// it from the image.
+  bool ItaniumCxxABI = false;
   /// The C library whose declarations the program's calls follow: the
   /// image's (libc::libcVariantOf), else its format's.
   libc::LibCVariant libcVariant() const {
