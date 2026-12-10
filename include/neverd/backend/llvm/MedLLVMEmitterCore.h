@@ -1963,11 +1963,19 @@ private:
   /// so the offset proof fails even though the base is sound.  Redirect the
   /// whole access through the region's run mirror at the table's own offset
   /// plus the runtime index, as the pointer-table resolver does for a pointer
-  /// table.  Returns null (never fatal) for any other shape, so a true
-  /// ambiguity still fails closed in the caller.
+  /// table.  \p AuditedBase is the one base the caller's audit reached.
+  /// Returns null (never fatal) for any other shape, so a true ambiguity
+  /// still fails closed in the caller.
   llvm::Value *tryResolveRuntimeIndexedReadOnlyTable(
       const MedVar &AddrVar, uint16_t SizeHint, size_t AuditedBaseCount,
-      llvm::IRBuilder<> &Builder);
+      uint64_t AuditedBase, llvm::IRBuilder<> &Builder);
+
+  /// Split \p Sum, an additive table address position-independent code forms,
+  /// into the table's base and its index terms: exactly one term loads the
+  /// table's address from a cell the image never changes after relocation
+  /// (a GOT entry), and every other term indexes the table.
+  bool collectPointerCellIndexedBase(const MedOp &Sum, uint64_t &Base,
+                                     std::vector<MedVar> &IdxTerms) const;
 
   /// Speculatively symbolize an integer call argument that may be a pointer,
   /// mirroring the LOAD/STORE address resolvers.

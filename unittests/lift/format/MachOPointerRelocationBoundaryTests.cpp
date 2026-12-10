@@ -29,6 +29,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Operator.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/raw_ostream.h"
@@ -16507,6 +16508,177 @@ TEST(LLVMCodePointerInvariantBoundary,
   std::set<const llvm::Value *> Seen;
   EXPECT_TRUE(valueReferencesSpecificGlobal(Calls.front()->getCalledOperand(),
                                             OriginalRun, Seen));
+}
+
+// Position-independent code reads a read-only table of shorts through a
+// GOT entry, `table[row][(p - pool->base) >> 3 & 0x1fe]`, as D's garbage
+// collector reads its bin offsets: the entry holds the table's address,
+// and the column comes from a pointer a call returned, which no offset
+// proof bounds. A cell the image never changes after relocation stands for
+// that address, so the read goes through the table's read-only mirror; a
+// cell the program may rewrite names no table.
+TEST(LLVMDataPointerBoundary, ATableAGOTEntryNamesIsReadThroughItsMirror) {
+  constexpr va_t CodeVA = 0x10000, FindPoolVA = CodeVA + 0x80,
+                 TableVA = 0x20000, CellVA = 0x30000;
+  constexpr uint16_t PointerSize = 8;
+  for (bool ImmutableCell : {true, false}) {
+    SCOPED_TRACE(ImmutableCell ? "immutable cell" : "writable cell");
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = CodeVA;
+    auto addRegion = [&](const char *Name, va_t VA, uint64_t Size,
+                         SegmentFlags Flags, bool ReadOnlyAfterRelocations) {
+      Segment Seg;
+      Seg.Name = Name;
+      Seg.VA = VA;
+      Seg.Size = Size;
+      Seg.FileSz = Size;
+      Seg.Flags = Flags;
+      Seg.ReadOnlyAfterRelocations = ReadOnlyAfterRelocations;
+      Seg.Data.assign(Size, 0);
+      Image.Segments.push_back(std::move(Seg));
+      Section Sec;
+      Sec.Name = Name;
+      Sec.SegmentName = Name;
+      Sec.VA = VA;
+      Sec.Size = Size;
+      Sec.FileSz = Size;
+      Sec.Flags = Flags;
+      Image.Sections.push_back(std::move(Sec));
+    };
+    addRegion(".text", CodeVA, 0x100,
+              SegmentFlags::Readable | SegmentFlags::Executable, false);
+    addRegion(".rodata", TableVA, 0x400, SegmentFlags::Readable, false);
+    addRegion(".got", CellVA, PointerSize,
+              SegmentFlags::Readable | SegmentFlags::Writable, ImmutableCell);
+    for (uint16_t I = 0; I < 0x200; ++I)
+      writeObject(Image.Segments[1].Data, I * 2u, uint16_t(I * 3 + 1));
+    writeObject(Image.Segments[2].Data, 0, uint64_t(TableVA));
+    Image.DataPtrRelocSlots.insert(CellVA);
+    Image.DataPtrRelocTargetOwners[CellVA] = TableVA;
+    Symbol Table;
+    Table.Name = "table";
+    Table.Addr = TableVA;
+    Table.Size = 0x400;
+    Image.Symbols.push_back(std::move(Table));
+
+    auto makeVar = [](MedVar::VarKind Kind, int Id, uint16_t Size) {
+      MedVar V;
+      V.Kind = Kind;
+      V.TheArch = Arch::X64;
+      V.Id = Id;
+      V.SSAVer = Kind == MedVar::Param ? 0 : 1;
+      V.Size = Size;
+      return V;
+    };
+    const TargetRegInfo &TRI = getTargetRegInfo(Arch::X64);
+    MedFunc Func;
+    Func.Entry = CodeVA;
+    Func.Name = "got_table_read";
+    Func.ReturnType = NdType::makeInt(2);
+    MedVar Row = makeVar(MedVar::Param, 0, PointerSize);
+    Row.RegOff = TRI.IntParamRegs[0];
+    MedVar Object = makeVar(MedVar::Param, 1, PointerSize);
+    Object.RegOff = TRI.IntParamRegs[1];
+    Func.Params = {Row, Object};
+    MedVar Pool = makeVar(MedVar::Temp, 1, PointerSize);
+    MedVar PoolBase = makeVar(MedVar::Temp, 2, PointerSize);
+    MedVar Delta = makeVar(MedVar::Temp, 3, PointerSize);
+    MedVar Shifted = makeVar(MedVar::Temp, 4, PointerSize);
+    MedVar Column = makeVar(MedVar::Temp, 5, PointerSize);
+    MedVar Base = makeVar(MedVar::Temp, 6, PointerSize);
+    MedVar RowBytes = makeVar(MedVar::Temp, 7, PointerSize);
+    MedVar RowAddress = makeVar(MedVar::Temp, 8, PointerSize);
+    MedVar Address = makeVar(MedVar::Temp, 9, PointerSize);
+    MedVar Element = makeVar(MedVar::Temp, 10, 2);
+    MedBlock Block;
+    Block.Id = 0;
+    Block.StartAddr = CodeVA;
+    Block.EndAddr = CodeVA + 0x20;
+    va_t At = CodeVA;
+    auto append = [&](NdOp Opcode, std::optional<MedVar> Out,
+                      std::initializer_list<MedVar> Inputs) {
+      MedOp Op;
+      Op.Opcode = Opcode;
+      Op.Addr = At++;
+      if (Out)
+        Op.Output = *Out;
+      for (const MedVar &Input : Inputs)
+        Op.addInput(Input);
+      Block.Ops.push_back(std::move(Op));
+    };
+    append(NdOp::CALL, Pool, {MedVar::makeConst(FindPoolVA, PointerSize)});
+    append(NdOp::LOAD, PoolBase, {Pool});
+    append(NdOp::INT_SUB, Delta, {Object, PoolBase});
+    append(NdOp::INT_RIGHT, Shifted, {Delta, MedVar::makeConst(3, 1)});
+    append(NdOp::INT_AND, Column,
+           {Shifted, MedVar::makeConst(0x1fe, PointerSize)});
+    // A RIP-relative operand names the cell, as the lifter tags it.
+    append(NdOp::LOAD, Base,
+           {MedVar::makeConst(CellVA, PointerSize,
+                              ConstantAddressProvenance::Address)});
+    append(NdOp::INT_LEFT, RowBytes, {Row, MedVar::makeConst(9, 1)});
+    append(NdOp::INT_ADD, RowAddress, {RowBytes, Base});
+    append(NdOp::INT_ADD, Address, {Column, RowAddress});
+    append(NdOp::LOAD, Element, {Address});
+    append(NdOp::RETURN, std::nullopt, {Element});
+    Func.Blocks.push_back(std::move(Block));
+    MedCallInfo Info;
+    Info.BlockId = 0;
+    Info.OpIdx = 0;
+    Info.TargetAddr = FindPoolVA;
+    Info.TargetName = "find_pool";
+    Info.Args = {Object};
+    Func.CallInfos.push_back(std::move(Info));
+
+    llvm::LLVMContext Context;
+    MedLLVMEmitter Emitter;
+    testing::internal::CaptureStderr();
+    auto Module =
+        Emitter.emit({Func}, Context, "got-table", Arch::X64,
+                     {{FindPoolVA, "find_pool"}}, &Image, BinaryFormat::ELF);
+    (void)testing::internal::GetCapturedStderr();
+    if (!ImmutableCell) {
+      EXPECT_EQ(Module.get(), nullptr);
+      ASSERT_EQ(Emitter.refusedBodies().size(), 1u);
+      EXPECT_NE(Emitter.refusedBodies()[0].Reason.find(
+                    "ambiguous reachable read-only table-base address"),
+                std::string::npos)
+          << Emitter.refusedBodies()[0].Reason;
+      continue;
+    }
+    ASSERT_NE(Module, nullptr) << (Emitter.refusedBodies().empty()
+                                       ? std::string()
+                                       : Emitter.refusedBodies()[0].Reason);
+    expectValidModule(*Module);
+    llvm::Function *F = Module->getFunction(Func.Name);
+    ASSERT_TRUE(F && !F->isDeclaration());
+    std::string IR;
+    llvm::raw_string_ostream IRStream(IR);
+    F->print(IRStream);
+    IRStream.flush();
+    unsigned TableReads = 0;
+    for (llvm::BasicBlock &BB : *F)
+      for (llvm::Instruction &I : BB) {
+        auto *Read = llvm::dyn_cast<llvm::LoadInst>(&I);
+        // Locals live in allocas; only the table read reaches memory.
+        if (!Read || !Read->getType()->isIntegerTy(16) ||
+            llvm::isa<llvm::AllocaInst>(
+                Read->getPointerOperand()->stripPointerCasts()))
+          continue;
+        ++TableReads;
+        const auto *Element = llvm::dyn_cast<llvm::GEPOperator>(
+            Read->getPointerOperand()->stripPointerCasts());
+        ASSERT_NE(Element, nullptr) << IR;
+        const auto *Mirror = llvm::dyn_cast<llvm::GlobalVariable>(
+            Element->getPointerOperand()->stripPointerCasts());
+        ASSERT_NE(Mirror, nullptr) << IR;
+        EXPECT_TRUE(Mirror->isConstant() && Mirror->hasInitializer()) << IR;
+      }
+    EXPECT_EQ(TableReads, 1u) << IR;
+  }
 }
 
 TEST(LLVMDataPointerBoundary, AListWalkFromAWritableObjectIsNoTablePhi) {

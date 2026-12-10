@@ -1963,7 +1963,8 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
     // through.
     if (!SawPhi && !SawPointerValueMerge)
       if (llvm::Value *Table = tryResolveRuntimeIndexedReadOnlyTable(
-              AddrVar, SizeHint, Bases.size(), Builder))
+              AddrVar, SizeHint, Bases.size(),
+              Bases.size() == 1 ? Bases.begin()->VA : 0, Builder))
         return Table;
     failAmbiguousAddress("literal-ambiguity-L1603");
     return nullptr;
@@ -2015,7 +2016,8 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
   if (!SawPointerValueMerge && !SawPhi && !NeedsOriginalStorage) {
     if (SawOpaqueRuntimeOffset) {
       if (llvm::Value *Indexed = tryResolveRuntimeIndexedReadOnlyTable(
-              AddrVar, SizeHint, Bases.size(), Builder))
+              AddrVar, SizeHint, Bases.size(),
+              Bases.size() == 1 ? Bases.begin()->VA : 0, Builder))
         return Indexed;
       failAmbiguousAddress("literal-runtime-index");
       return nullptr;

@@ -771,6 +771,8 @@ inline constexpr int kMedLLVMIndexedGlobalLoadsFromDataPtrTableDLimit = 8;
 inline constexpr int
     kMedLLVMIndexedGlobalMedLLVMEmitterTryResolveRuntimeIndexedReadOnlyTablePeelLimit =
         8;
+// The additive terms one position-independent table address splits into.
+inline constexpr unsigned kMedLLVMIndexedGlobalPointerCellIndexTermLimit = 16;
 
 // lib/backend/llvm/data/MedLLVMSpillPredicate.cpp
 inline constexpr int kMedLLVMSpillPredicateRecurrenceEdgeExcludesGuardLimit = 8;

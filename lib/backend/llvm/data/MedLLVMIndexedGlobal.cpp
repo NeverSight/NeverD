@@ -1441,9 +1441,57 @@ MedLLVMEmitter::tryResolveIndexedGlobalPtr(const MedVar &AddrVar,
   return Builder.CreateGEP(llvm::Type::getInt8Ty(*Ctx), G, IdxVal, "tblptr");
 }
 
+bool MedLLVMEmitter::collectPointerCellIndexedBase(
+    const MedOp &Sum, uint64_t &Base, std::vector<MedVar> &IdxTerms) const {
+  const unsigned PtrSize = getTargetRegInfo(TargetArch).PointerSize;
+  if (!Img || PtrSize == 0 || PtrSize > 8 || Sum.Opcode != NdOp::INT_ADD ||
+      Sum.NumInputs < 2 || Sum.Output.Size == 0)
+    return false;
+  std::vector<MedVar> Pending{Sum.Inputs[0], Sum.Inputs[1]};
+  std::optional<uint64_t> Found;
+  for (unsigned Budget = ::neverd::limits::backend::
+           kMedLLVMIndexedGlobalPointerCellIndexTermLimit;
+       !Pending.empty(); --Budget) {
+    if (Budget == 0)
+      return false;
+    const MedVar Term = Pending.back();
+    Pending.pop_back();
+    const MedOp *Def = Term.isConst() ? nullptr : lookupDef(Term);
+    // A nested sum of the same width only regroups the terms.
+    if (Def && Def->Opcode == NdOp::INT_ADD && Def->NumInputs >= 2 &&
+        Def->Output.Size == Sum.Output.Size &&
+        Def->Inputs[0].Size == Sum.Output.Size &&
+        Def->Inputs[1].Size == Sum.Output.Size) {
+      Pending.push_back(Def->Inputs[0]);
+      Pending.push_back(Def->Inputs[1]);
+      continue;
+    }
+    // The cell holds one relocated address, which nothing changes once the
+    // image is loaded: what the code loads from it is that address.
+    if (Def && Def->Opcode == NdOp::LOAD && Def->NumInputs >= 1 &&
+        Def->Output.Size == PtrSize && Term.Size == Sum.Output.Size) {
+      std::set<DataAddressIdentity> Targets;
+      const std::optional<uint64_t> Cell = traceTableBaseConst(Def->Inputs[0]);
+      if (Cell && Img->readOnlyAfterRelocations(*Cell, PtrSize) &&
+          recoverAbsoluteDataPointerLoadIdentities(Term, Targets) &&
+          Targets.size() == 1) {
+        if (Found)
+          return false;
+        Found = Targets.begin()->VA;
+        continue;
+      }
+    }
+    IdxTerms.push_back(Term);
+  }
+  if (!Found || *Found == 0 || IdxTerms.empty())
+    return false;
+  Base = *Found;
+  return true;
+}
+
 llvm::Value *MedLLVMEmitter::tryResolveRuntimeIndexedReadOnlyTable(
     const MedVar &AddrVar, uint16_t SizeHint, size_t AuditedBaseCount,
-    llvm::IRBuilder<> &Builder) {
+    uint64_t AuditedBase, llvm::IRBuilder<> &Builder) {
   (void)SizeHint;
   // The caller's audit must have reached exactly one read-only base; a second
   // mapped base (a double anchor or a base merge) is a genuine ambiguity.
@@ -1478,8 +1526,15 @@ llvm::Value *MedLLVMEmitter::tryResolveRuntimeIndexedReadOnlyTable(
   std::vector<MedVar> IdxTerms;
   if (!collectIndexedGlobalBase(AddrVar, Base, HaveBase, IdxTerms, /*Depth=*/0,
                                 /*FailClosed=*/false) ||
-      !HaveBase || Base == 0 || IdxTerms.empty())
-    return nullptr;
+      !HaveBase || Base == 0 || IdxTerms.empty()) {
+    // Position-independent code loads the table's address from a GOT entry;
+    // the audit's one base is what that entry holds.
+    Base = 0;
+    IdxTerms.clear();
+    if (!collectPointerCellIndexedBase(*Def, Base, IdxTerms) ||
+        Base != AuditedBase)
+      return nullptr;
+  }
 
   // The base must be a genuine read-only table -- a non-writable segment, or
   // one immutable after relocation -- so it cannot be a mutable array a store
