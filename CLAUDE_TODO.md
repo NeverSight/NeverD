@@ -165,7 +165,12 @@ pcre2.
   `__builtin_add_overflow` is correct; reading `ReadRange` and the load's
   `HandedBack` test did not show why. Needs a Windows run that prints the
   load's address range. Linux CI also fails two
-  `PagingModes/X86PagingNativeTest` cases on the runner's paging setup.
+  `PagingModes/X86PagingNativeTest` cases on the runner's paging setup
+  (`OriginalInstructionsMatchPagingFaultsAndCommit` /1 to /4, varying by
+  run): the reserved-bit guest stays at rip=0x1000 until the 20 s bound
+  (errno=4): the runners report MAXPHYADDR 48 but their processors do
+  not enforce bit 48, so no #PF arrives. Since 513805b102 the test skips
+  the rows that set that bit and names it; confirm on the next CI run.
 - Known failures kept as decided earlier: `XCPT4` x3 (documented
   import-binding rule). The `a64cgo0` round trips pass since #2705.
 
@@ -820,6 +825,41 @@ typed call argument printed.
   where the phi was compared unequal to that itab, so only the null arm
   reaches the call; the literal-table audit has no path exclusion of base
   arms. The rest are single stripped functions not yet looked at.
+- **LLVM route: a strided walk's bound past the table's end.** sqlite
+  os_unix.o `unixSetSystemCall` resets each `aSyscall[i].pCurrent`
+  through a pointer that starts 8 bytes into each 24-byte entry, so its
+  loop bound is `&aSyscall[29].pCurrent`, 8 bytes past the table's
+  one-past-the-end. tryResolveOwnedGlobalData admits an owned address only
+  through one past its owner, so the relation constant refuses ("has no
+  global-data materialization route"). A bound the code only compares
+  could be materialized past the run once a use audit shows that no load
+  or store reaches it.
+- **Object externs in Mach-O and COFF objects.** An ELF object's
+  undefined symbol named as a C library routine is a called extern, and a
+  word a relocation starts at one is callable storage
+  (ObjectExternFunctionPointers). Mach-O objects (`_close`) and COFF
+  objects keep the data-extern model, so a call through such a table
+  there still refuses; the rule needs each format's symbol spelling and
+  relocation writers.
+- **Decompiled C that does not compile.** `clang -fsyntax-only` on the
+  LLVM-route C of the LDC probes reports typedefs that clash with the
+  system headers (`__sigset_t`, `pthread_mutex_t`), conflicting
+  `sigsuspend` types, an incompatible function-pointer argument and a
+  call to the undeclared, refused `getcacheinfoCPUID4`; os_unix.o assigns
+  a `__uint128_t` to a `struct timespec` local. A corpus-wide pass of the
+  oracle would rank these.
+- **Go arm64 `runtime.callN` with frames of 32 MiB and more** (42
+  functions over six arm64 probes) refuse as "SP-origin memory projection
+  requires an explicit raw-SP parameter"; bd157dba7f bounded the smaller
+  trampolines.
+- **Go code-address values in fixed images** ("relocatable code-address
+  value ... has no unique lifted code identity", about 70 functions such as
+  `runtime.gostartcallfn`, `setsig`, `clone`, `time.now`): a phi of a
+  loaded `fv.fn` and a lifted function's address. A pointer-width load
+  from non-frame memory stays unresolved by design, since an exe that runs
+  where it is linked keeps static funcvals unrelocated and a loaded code
+  pointer may be an original address. Go's symbol table (funcval and
+  `go:func.*` objects) could tell those words apart in the mirror.
 - **LLVM route: indirect calls through keyed record searches.** A do-while
   walk with one cursor, `do (p->hook) (); while ((++p)->name);`, is bounded
   by the image's sentinel record since 08d59eb194 (bash's set_shellopts and
