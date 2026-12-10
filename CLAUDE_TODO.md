@@ -106,6 +106,24 @@ pcre2.
 
 ## 3. Decisions waiting on the maintainer
 
+- LLVM route, indirect-call targets that merge a function entry or null
+  with a word loaded at run time (12-10): zlib `inflateInit2_` /
+  `deflateInit2_` call `strm->zalloc` or `zcalloc` (`ZALLOC` after
+  `if (!strm->zalloc) strm->zalloc = zcalloc`); DMD `runModuleFuncs`
+  lambdas call `getfp(m)` only when it is not null (the guard reaches the
+  call through a flag PHI that `valueHasNonNullIndirectCallGuards` does not
+  read); Rust Windows lazy function-pointer slots call `slot ? slot :
+  fallback`, where the slot holds a relocated code address. Each arm is
+  built on its own edge, as at ordinary value sinks since `31563ab0ae`,
+  but call targets still require every arm callable. Relaxing the zlib
+  shape alone emits 3 more functions.
+- Guarded calls through a read-only, unrelocated null slot (12-10): MSVC
+  ARM `dllmain_dispatch` tests `_pRawDllMain` (a const null in `.rdata`)
+  before calling it; accepting such slots in the guarded nullable rule
+  emits 8 more functions in six ARM DLLs, but
+  `ACallThroughAHookNeedsNoGuard` and
+  `NullableRecordCallsAuditEverySelectedSlotAndEveryCallGuard` require
+  read-only null slots to refuse.
 - AArch64 compact tables: guarded-only, or also unguarded ones with dead edges
   (2.1).
 - Lost-validated tables: keep opaque, or dispatch by value (2.2).
@@ -116,6 +134,13 @@ pcre2.
   (`v_known ? v : trap`); sqlite `parse.o` gained 371 such markers when its
   parser was decoded. gimli `FileEntry::clone` now shows the same guard where
   it stores an unused payload from `%r15` and `%r11`.
+  The fixed-arity some-way rule (a call that loads no vector count stops at
+  the first register some way leaves holding a call's leftover) covers
+  integer registers only. The same rule for vector registers is unsafe as
+  it stands: XMM0 is also the floating return register, and an undescribed
+  callee's float result need not be modeled as the call's output, so
+  `f(c ? g() : 1.0)` would lose its argument (liblzma
+  `lzma_index_iter_init` gets XMM0/XMM1 trap arguments on the LLVM route).
 - Decided (12-04): unknown values that only fill bytes no one reads take an
   arbitrary instance (0) on the ways that leave them unset, and only where
   that is proven; every other partially set value keeps its trap. Plan:
@@ -1271,6 +1296,19 @@ Open, in order:
 
 ## 7. Performance: where a whole-image decompile spends its time
 
+- LLVM route after `223fdd0ff1`..`756dff611a` (12-10): liblua 323 s -> 34 s,
+  libpcre2 -37%, libzstd -25%, bash -15%. What remains in liblua, libzstd
+  and bash is PHI incoming recurrence proofs that run to their 65536-unit
+  budget: exact speedups are constant factors only (any memo across queries
+  changes where a proof exhausts). Go c-shared and PIE probes (105-116 s)
+  spend about half their time in the LLVM C writer's `ScalarizerPass`,
+  which runs twice over every function of a module with vectors; most of
+  it is insertelement chains, `Value::setName` and dead-instruction
+  deletion, and value names cannot simply be dropped (the writer reads
+  `isCallClobberName(Inst.getName())`).
+- `reduceLateGotos` DCE reruns on bash (12-10, one thread): 3,665 runs,
+  5.9 s. The phase-4 runs change nothing 98% of the time (1.0 s) and the
+  closing run 84% (0.7 s); no exact test predicts the no-op runs yet.
 - `neverd decompile bash` on one thread, CPU-time sampler (2026-12-06):
   43.6 s. MedToHigh conversion 42.6%, C emission 21%, source MedIR
   preparation 13.5%, MedIR 12.8%, LowIR 4.9%, `tableValuesMatchAtUses`
