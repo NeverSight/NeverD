@@ -51,10 +51,14 @@ protected:
   static bool hasCrossTargetClang() { return NEVERD_TEST_CLANG[0] != '\0'; }
 
   void SetUp() override {
-    TmpDir =
-        fs::temp_directory_path() /
-        ("nd_test_" + std::to_string(neverd::test::currentProcessId()) + "_" +
-         ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    // A parameterized test's name holds a '/'. As a path it nests the
+    // directory, and TearDown's removal left the empty parent behind.
+    std::string Name =
+        ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    std::replace(Name.begin(), Name.end(), '/', '_');
+    TmpDir = fs::temp_directory_path() /
+             ("nd_test_" + std::to_string(neverd::test::currentProcessId()) +
+              "_" + Name);
     fs::create_directories(TmpDir);
   }
 

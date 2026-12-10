@@ -190,6 +190,11 @@ void SemanticRoundTripFixture::TearDownTestSuite() {
     neverd_session_destroy(Sess);
     Sess = nullptr;
   }
+  // Each test's guard removes its own directory, so the root is empty here
+  // unless something outlived its test. Removing only an empty directory
+  // leaves that evidence in place; the next suite's setup recreates the root.
+  std::error_code EC;
+  fs::remove(TmpDir, EC);
 }
 
 int SemanticRoundTripFixture::liftToObject(neverd_session_t Session,

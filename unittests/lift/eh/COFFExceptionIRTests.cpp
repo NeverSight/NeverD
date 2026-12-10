@@ -32,6 +32,7 @@
 #include "neverd/loader/ExceptionInfo.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -130,6 +131,20 @@ CompilerResult runCCompiler(llvm::StringRef Source,
     return Result;
   }
   llvm::FileRemover RemoveError(ErrorPath);
+  // Without -o, an object compile writes <input>.o into the current
+  // directory, which is often a source checkout. Give it a temporary output.
+  llvm::SmallString<128> ObjectPath;
+  llvm::FileRemover RemoveObject;
+  if (llvm::is_contained(Options, llvm::StringRef("-c")) &&
+      !llvm::is_contained(Options, llvm::StringRef("-o"))) {
+    EC = llvm::sys::fs::createTemporaryFile("neverd-windows-eh-c", "o",
+                                            ObjectPath);
+    if (EC) {
+      Result.Error = EC.message();
+      return Result;
+    }
+    RemoveObject.setFile(ObjectPath);
+  }
 
   {
     llvm::raw_fd_ostream Input(InputPath, EC);
@@ -143,6 +158,8 @@ CompilerResult runCCompiler(llvm::StringRef Source,
   llvm::SmallVector<llvm::StringRef, 12> Arguments;
   Arguments.push_back(NEVERD_RUNTIME_FIXTURE_COMPILER);
   Arguments.append(Options.begin(), Options.end());
+  if (!ObjectPath.empty())
+    Arguments.append({"-o", ObjectPath});
   Arguments.push_back(InputPath);
   std::optional<llvm::StringRef> Redirects[] = {std::nullopt, OutputPath.str(),
                                                 ErrorPath.str()};
