@@ -25912,7 +25912,7 @@ TEST(LLVMCodePointerInvariantBoundary, ACallThroughAHookNeedsNoGuard) {
 }
 
 TEST(LLVMCodePointerInvariantBoundary,
-     RejectsMixedExactCodeAddressAtObservableValueSinkAcrossFormats) {
+     MaterializesMixedExactCodeAddressAtObservableValueSinkAcrossFormats) {
   for (BinaryFormat Format :
        {BinaryFormat::MachO, BinaryFormat::ELF, BinaryFormat::COFF}) {
     SCOPED_TRACE(formatTraceName(Format));
@@ -25953,11 +25953,119 @@ TEST(LLVMCodePointerInvariantBoundary,
                                         "mixed-exact-code-address-value",
                                         TargetArch, {}, &Image, Format);
     std::string Diagnostic = testing::internal::GetCapturedStderr();
-    EXPECT_EQ(Module, nullptr);
-    EXPECT_NE(Diagnostic.find("no unique lifted code identity"),
-              std::string::npos)
-        << Diagnostic;
+    // Each selected value is built on its own: the function's address
+    // rebuilt, the number as it is.
+    ASSERT_NE(Module, nullptr) << Diagnostic;
+    expectValidModule(*Module);
+    llvm::Function *Emitted = Module->getFunction(Func.Name);
+    llvm::Function *EmittedCallee = Module->getFunction(Callee.Name);
+    ASSERT_NE(Emitted, nullptr);
+    ASSERT_NE(EmittedCallee, nullptr);
+    const llvm::SelectInst *Selection = nullptr;
+    for (const llvm::BasicBlock &Block : *Emitted)
+      for (const llvm::Instruction &Instruction : Block) {
+        if (const auto *Select = llvm::dyn_cast<llvm::SelectInst>(&Instruction))
+          Selection = Select;
+        std::set<const llvm::Value *> SeenIntegers;
+        EXPECT_FALSE(
+            valueReferencesInteger(&Instruction, CodeVA, SeenIntegers));
+      }
+    ASSERT_NE(Selection, nullptr);
+    std::set<const llvm::Value *> SeenTargets;
+    EXPECT_TRUE(valueReferencesTarget(Selection, EmittedCallee, SeenTargets));
   }
+}
+
+TEST(LLVMCodePointerInvariantBoundary,
+     MaterializesAFunctionEntryOrANumberReturnedAcrossMerges) {
+  // get_original_signal returns `&initialize_traps` on one way and
+  // `sig - 1` on the other: a PHI or a SELECT of one function entry and a
+  // number. A data address in the number's place could go out as its stale
+  // image value, and so could a word loaded from memory, so those merges
+  // still refuse.
+  for (BinaryFormat Format :
+       {BinaryFormat::MachO, BinaryFormat::ELF, BinaryFormat::COFF})
+    for (Arch TargetArch : {Arch::X64, Arch::AArch64})
+      for (ExactAddressMergeKind Kind :
+           {ExactAddressMergeKind::Phi, ExactAddressMergeKind::Select})
+        for (int Other : {0, 1, 2}) {
+          // The other arm: a number, a data address, or a word loaded from
+          // memory.
+          const bool Refused = Other != 0;
+          SCOPED_TRACE(formatTraceName(Format));
+          SCOPED_TRACE(static_cast<int>(TargetArch));
+          SCOPED_TRACE(Kind == ExactAddressMergeKind::Phi ? "phi" : "select");
+          SCOPED_TRACE(Other);
+          const uint16_t PointerSize =
+              static_cast<uint16_t>(getTargetRegInfo(TargetArch).PointerSize);
+          BinaryImage Image = makeSpilledConstTableImage(TargetArch, Format);
+          MedFunc Caller =
+              makeMergedExactAddressReturn(Kind, TargetArch, CodeVA, CodeVA);
+          const MedVar DataAddress =
+              MedVar::makeConst(SpilledConstTableVA, PointerSize,
+                                ConstantAddressProvenance::DataAddress);
+          MedVar Loaded;
+          Loaded.Kind = MedVar::Temp;
+          Loaded.TheArch = TargetArch;
+          Loaded.Id = 40;
+          Loaded.SSAVer = 1;
+          Loaded.Size = PointerSize;
+          replaceSecondMergedAddressArm(
+              Caller, Kind,
+              Other == 1 ? DataAddress
+              : Other == 2
+                  ? Loaded
+                  : MedVar::makeConst(1, PointerSize,
+                                      ConstantAddressProvenance::Scalar));
+          // The word comes through a pointer the caller passes, and the load
+          // goes before the copy or selection reading it.
+          if (Other == 2) {
+            MedVar Pointer;
+            Pointer.Kind = MedVar::Param;
+            Pointer.TheArch = TargetArch;
+            Pointer.Id = 1;
+            Pointer.Size = PointerSize;
+            Pointer.RegOff = getTargetRegInfo(TargetArch).IntParamRegs[1];
+            Caller.Params.push_back(Pointer);
+            MedOp Load;
+            Load.Opcode = NdOp::LOAD;
+            Load.Output = Loaded;
+            Load.addInput(Pointer);
+            auto &Ops =
+                Caller.Blocks[Kind == ExactAddressMergeKind::Phi ? 2 : 0].Ops;
+            Ops.insert(Ops.begin(), Load);
+          }
+          MedFunc Callee = makeReturnFunction("merged_entry_or_number", CodeVA);
+          llvm::LLVMContext Context;
+          testing::internal::CaptureStderr();
+          auto Module = MedLLVMEmitter().emit({Caller, Callee}, Context,
+                                              "entry-or-number-merge",
+                                              TargetArch, {}, &Image, Format);
+          const std::string Diagnostic = testing::internal::GetCapturedStderr();
+          if (Refused) {
+            EXPECT_EQ(Module, nullptr);
+            EXPECT_NE(Diagnostic.find("no unique lifted code identity"),
+                      std::string::npos)
+                << Diagnostic;
+            continue;
+          }
+          ASSERT_NE(Module, nullptr) << Diagnostic;
+          expectValidModule(*Module);
+          llvm::Function *Emitted = Module->getFunction(Caller.Name);
+          llvm::Function *EmittedCallee = Module->getFunction(Callee.Name);
+          ASSERT_NE(Emitted, nullptr);
+          ASSERT_NE(EmittedCallee, nullptr);
+          bool SawEntry = false;
+          for (const llvm::BasicBlock &Block : *Emitted)
+            for (const llvm::Instruction &Instruction : Block) {
+              std::set<const llvm::Value *> SeenIntegers, SeenTargets;
+              EXPECT_FALSE(
+                  valueReferencesInteger(&Instruction, CodeVA, SeenIntegers));
+              SawEntry |= valueReferencesTarget(&Instruction, EmittedCallee,
+                                                SeenTargets);
+            }
+          EXPECT_TRUE(SawEntry);
+        }
 }
 
 TEST(LLVMCodePointerInvariantBoundary,

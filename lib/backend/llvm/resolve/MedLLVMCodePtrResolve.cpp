@@ -3957,6 +3957,124 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
             "code.table.value");
   }
 
+  // A merge at an ordinary observable sink is built arm by arm: each PHI
+  // arm by getPhiIncomingValue on its own edge and each selected value by
+  // tryResolveCodeIdentityOperand, both running this proof for that arm
+  // alone. Where every arm is free of code or names one emitted function
+  // entry, the merge reaches the sink as native code computes it: the entry
+  // rebuilt, a number as it is. A call target still needs every arm
+  // callable, and an interior label or an arm this proof cannot settle keeps
+  // the refusal below.
+  if (!RequireCodeRole && !V.isConst()) {
+    // The merge may reach the sink through copies that keep the whole
+    // value, as the proof above follows them.
+    MedVar Merged = V;
+    std::set<AddressProvenanceVarKey> Forwarded;
+    while (!Merged.isConst() && !lookupPhi(Merged) &&
+           Forwarded.insert(addressProvenanceVarKey(Merged)).second) {
+      const MedOp *Def = lookupDef(Merged);
+      const std::optional<MedVar> Input =
+          Def ? pointerPreservingInput(*Def) : std::nullopt;
+      if (!Input)
+        break;
+      Merged = *Input;
+    }
+    std::vector<MedVar> Arms;
+    bool Merge = false;
+    bool Recurrent = false;
+    if (Merged.isConst()) {
+      // No merge: the refusal below stands.
+    } else if (const PhiNode *Phi = lookupPhi(Merged)) {
+      Merge = true;
+      for (const auto &[Pred, Arg] : Phi->Args) {
+        if (classifyPhiIncomingEdge(*Phi, Pred) ==
+            PhiEdgeFeasibility::Infeasible)
+          continue;
+        if (phiIncomingIsRecurrent(*Phi, Pred, Arg)) {
+          Recurrent = true;
+          break;
+        }
+        Arms.push_back(Arg);
+      }
+    } else if (const MedOp *Def = lookupDef(Merged)) {
+      MedVar Condition, TrueValue, FalseValue;
+      if (isMaskedSelectOr(*Def, Condition, TrueValue, FalseValue)) {
+        Merge = true;
+        Arms = {TrueValue, FalseValue};
+      } else if (selectPreservesPointerValues(*Def)) {
+        Merge = true;
+        Arms = {Def->Inputs[1], Def->Inputs[2]};
+      }
+    }
+    // A plain number: computed from numeric constants, the values the
+    // function was entered with, what calls return and what complete call
+    // clobbers leave. Memory could hold an image address, and a register
+    // value of uncertain origin part of one, so neither is a number here.
+    const auto IsPlainNumber = [&](const MedVar &Arm) {
+      std::vector<MedVar> Work{Arm};
+      std::set<AddressProvenanceVarKey> Seen;
+      while (!Work.empty()) {
+        const MedVar Current = Work.back();
+        Work.pop_back();
+        if (Current.isConst()) {
+          if (Current.Provenance == ConstantAddressProvenance::Scalar ||
+              (Current.Provenance == ConstantAddressProvenance::Unknown &&
+               constantNamesNoImageObject(Current)))
+            continue;
+          return false;
+        }
+        if (!Seen.insert(addressProvenanceVarKey(Current)).second)
+          continue;
+        if (const PhiNode *Phi = lookupPhi(Current)) {
+          for (const auto &[Pred, Incoming] : Phi->Args)
+            if (classifyPhiIncomingEdge(*Phi, Pred) !=
+                PhiEdgeFeasibility::Infeasible)
+              Work.push_back(Incoming);
+          continue;
+        }
+        const MedOp *Def = lookupDef(Current);
+        if (!Def) {
+          if (Current.Kind == MedVar::Param ||
+              (Current.Kind == MedVar::Reg && Current.SSAVer == 0) ||
+              isRuntimeCallClobber(Current))
+            continue;
+          return false;
+        }
+        switch (Def->Opcode) {
+        case NdOp::CALL:
+        case NdOp::INDIR_CALL:
+          continue;
+        case NdOp::LOAD:
+        case NdOp::INTRINSIC:
+          return false;
+        default:
+          break;
+        }
+        for (uint8_t I = 0; I != Def->NumInputs; ++I)
+          Work.push_back(Def->Inputs[I]);
+      }
+      return true;
+    };
+    const auto BuiltOnItsOwn = [&](const MedVar &Arm) {
+      const CodeProofResult Result =
+          proveCodeValue(Arm, /*IncludeLayoutCodeOwners=*/true);
+      const CodeProof &ArmProof = Result.Proof;
+      if (!Result.Complete || ArmProof.SawOwnerConflict ||
+          ArmProof.SawUnmaterializableCodeIdentity ||
+          ArmProof.SawUnsafeCodeDependency)
+        return false;
+      if (!ArmProof.SawCode)
+        return !ArmProof.SawCodeDependency && IsPlainNumber(Arm);
+      return ArmProof.CommonTarget && ArmProof.SawFunctionIdentity &&
+             ArmProof.AllFunctionEntries && !ArmProof.SawInteriorIdentity &&
+             !ArmProof.SawNonCode && !ArmProof.SawUnresolved &&
+             !ArmProof.SawConflict && !ArmProof.SawNull;
+    };
+    if (Merge && !Recurrent && !Arms.empty() &&
+        llvm::all_of(Arms, BuiltOnItsOwn))
+      return getVar(V, Builder);
+  }
+
   // An explicit code-address origin exists, but its value graph cannot be
   // emitted as one function identity.  The raw original VA is never a sound
   // fallback, even when the final ABI type is an integer.
