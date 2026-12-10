@@ -837,7 +837,15 @@ and the provider stores that function there, as the tests' provider does,
 whose harness translates the local ones, so a Rust payload's vtable a
 translated panic hands the runtime calls the functions. Go code is left
 out: it calls through its own closure words. HighC defines such an object
-with its slots naming the functions. The span
+with its slots naming the functions. A slot the loader binds to a symbol,
+which the program can change after it did and so reads from the storage,
+LLVM C names likewise, for each such slot its code reads
+(`/* neverd.image-data: 0x<slot>=<symbol> ... */`, `imageDataSlotsNote`; a
+weak symbol `weak:<symbol>`, an addend `+0x<n>`), and the provider stores the
+symbol's address there, as the loader does: an AArch64 image whose RELRO ends
+short of a 64 KiB page, as lld lays it out, keeps the GOT slot a throw loads
+`_ZTIi` from writable. HighC defines such a slot with the symbol's address
+as its initializer. The span
 leaves out regions the program cannot touch, as Mach-O's `__PAGEZERO`. Code
 in it keeps the image's byte layout, but the address of an authenticated
 function entry names the function, whichever path resolves it
@@ -10119,7 +10127,11 @@ program links by its symbol by that symbol, never by a copy of its bytes or an
 offset into the image's storage: the type_info, its name, the virtual table
 and the VTT of a type with external linkage, and an object the dynamic loader
 copied (`collectLinkedDataObjects`); one a C library header declares, as
-`stdout`, stays the header's. A catch compares type_info objects, and a
+`stdout`, stays the header's. Where symbols state no extent (Mach-O, COFF), a
+type_info has the two words the Itanium C++ ABI gives each, its virtual
+table pointer and its name, and a type's name its bytes to the NUL: Mach-O's
+linker makes a weak private external `__ZTI1E` local, and a throw named its
+storage copy, which a catch of the program's own type_info never matched. A catch compares type_info objects, and a
 copy of one has none of the vtable pointers the loader relocates; the
 program's own object is the same in the image's process and in a program built
 again from the C. HighC declares each such object it reaches as bytes bound to
@@ -15575,9 +15587,17 @@ Constant printf formats may reach a shared call from several blocks. A bounded
 fixed point retains at most four constants per register and publishes only
 after convergence. Every possible format must assign the same argument
 registers, widths and classes; an argument is a pointer only if every format
-says so. Missing predecessors, partial writes, clobbering calls and exceptional
-entries discard incoming facts. Bodies with additional independent roots keep
-block-local format analysis, including when read from the callee cache.
+says so. Missing predecessors and partial writes discard incoming facts, and
+a call those of the registers the convention does not preserve: a loop keeps
+its format in AArch64's X22 across its calls. An Itanium landing pad begins
+with what the calls that unwind into it leave in the preserved registers,
+which the unwinder restores, as each such call ends its block; another
+exceptional entry, the function's entry and each other root begin with
+nothing known, and a block waits until one of its predecessors is scanned.
+Bodies whose block view keeps only the presence of other roots, not where
+they begin, keep block-local format analysis, including when read from the
+callee cache. Without a format, an AArch64 call took a register only some
+way set as a variadic argument, whose unset way traps.
 On AArch64 ELF, the same format contract places promoted scalar arguments in
 the independent integer and floating banks through `placeSourceParameters`.
 Writable or unsupported formats supply no contract. Darwin and Windows retain

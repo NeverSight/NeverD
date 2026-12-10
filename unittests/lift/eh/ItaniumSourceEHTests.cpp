@@ -614,18 +614,43 @@ TEST(ItaniumSourceEH, ACatchOfATypeTheTableLacksLeavesTheFunctionOut) {
 #define NEVERD_ITANIUM_SOURCE_EH_RUNS 1
 #endif
 
+/// The target the fixtures are built for in place of the host's, from the
+/// environment: the Clang target triple NEVERD_TEST_EH_TARGET names, whose
+/// programs lld links and the command NEVERD_TEST_EH_RUNNER names runs, as a
+/// user-mode emulator (`qemu-aarch64 -L /usr/aarch64-linux-gnu` for
+/// aarch64-linux-gnu on an x86-64 Linux host). Empty for the host's own.
+std::string crossTarget() {
+  const char *Target = std::getenv("NEVERD_TEST_EH_TARGET");
+  return Target ? Target : "";
+}
+
+/// Whether the fixtures are built for AArch64: the host, or the target
+/// crossTarget names.
+bool aarch64Target() {
+  const std::string Target = crossTarget();
+  if (!Target.empty())
+    return llvm::StringRef(Target).starts_with("aarch64") ||
+           llvm::StringRef(Target).starts_with("arm64");
+#if defined(__aarch64__)
+  return true;
+#else
+  return false;
+#endif
+}
+
 /// The support files C that calls into the support library names for a
 /// fixture built for this host's architecture. Translation checks its note
 /// names them, among others such as the AArch64 result storage routine's, in
 /// name order; Translation compiles on every host, as the fixtures it serves
 /// run only where NEVERD_ITANIUM_SOURCE_EH_RUNS says.
-#if defined(__aarch64__)
-constexpr const char *HostSupportFiles[] = {
-    "neverd_eh.h", "neverd_eh_aarch64.S", "neverd_eh_itanium.cpp"};
-#else
-constexpr const char *HostSupportFiles[] = {
-    "neverd_eh.h", "neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"};
-#endif
+llvm::ArrayRef<const char *> hostSupportFiles() {
+  static constexpr const char *AArch64[] = {
+      "neverd_eh.h", "neverd_eh_aarch64.S", "neverd_eh_itanium.cpp"};
+  static constexpr const char *X86_64[] = {
+      "neverd_eh.h", "neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"};
+  return aarch64Target() ? llvm::ArrayRef<const char *>(AArch64)
+                         : llvm::ArrayRef<const char *>(X86_64);
+}
 
 /// Whether \p Translated has a support note that names the files in name
 /// order, the host's exception support files among them.
@@ -640,7 +665,7 @@ testing::AssertionResult namesHostSupport(llvm::StringRef Translated) {
   Files.split(Names, ' ', -1, /*KeepEmpty=*/false);
   if (!std::is_sorted(Names.begin(), Names.end()))
     return testing::AssertionFailure() << "files out of order: " << Files.str();
-  for (const char *Needed : HostSupportFiles)
+  for (const char *Needed : hostSupportFiles())
     if (llvm::find(Names, llvm::StringRef(Needed)) == Names.end())
       return testing::AssertionFailure()
              << "no " << Needed << " in: " << Files.str();
@@ -648,24 +673,18 @@ testing::AssertionResult namesHostSupport(llvm::StringRef Translated) {
 }
 
 #ifdef NEVERD_ITANIUM_SOURCE_EH_RUNS
-/// The support library's trampoline for this host, and the C++ library its
-/// programs link.
-#if defined(__aarch64__)
-constexpr const char *HostTrampoline = "neverd_eh_aarch64.S";
-#else
-constexpr const char *HostTrampoline = "neverd_eh_x86_64.S";
-#endif
 
 /// The support library's sources a translated program links on this host:
 /// the exception bridge, the trampoline, and the routine that hands AArch64
 /// result storage over in X8 where the CLI wrote it (neverd_abi_aarch64.S).
 std::vector<std::string> hostSupportSources(const std::string &Support) {
   std::vector<std::string> Sources{Support + "/neverd_eh_itanium.cpp",
-                                   Support + "/" + HostTrampoline};
-#if defined(__aarch64__)
-  if (llvm::sys::fs::exists(Support + "/neverd_abi_aarch64.S"))
+                                   Support + (aarch64Target()
+                                                  ? "/neverd_eh_aarch64.S"
+                                                  : "/neverd_eh_x86_64.S")};
+  if (aarch64Target() &&
+      llvm::sys::fs::exists(Support + "/neverd_abi_aarch64.S"))
     Sources.push_back(Support + "/neverd_abi_aarch64.S");
-#endif
   return Sources;
 }
 #if defined(__APPLE__)
@@ -720,7 +739,10 @@ struct Scratch {
       Path.clear();
   }
   ~Scratch() {
-    if (!Path.empty())
+    // NEVERD_TEST_EH_KEEP keeps the files for a reader of a failure.
+    if (std::getenv("NEVERD_TEST_EH_KEEP"))
+      llvm::errs() << "kept " << Path << "\n";
+    else if (!Path.empty())
       (void)llvm::sys::fs::remove_directories(Path);
   }
   std::string file(llvm::StringRef Name) const {
@@ -740,19 +762,37 @@ bool writeFile(const std::string &Path, llvm::StringRef Text) {
 }
 
 /// Runs \p Program with \p Args; its exit status, with what it printed in
-/// \p Output.
+/// \p Output. For a crossTarget, the test's Clang builds for it, and a
+/// program of the scratch directory runs under its runner.
 int run(llvm::StringRef Program, std::vector<std::string> Args,
         const Scratch &Dir, std::string &Output) {
   const std::string Captured = Dir.file("output.txt");
   (void)llvm::sys::fs::remove(Captured);
-  std::vector<llvm::StringRef> Argv{Program};
+  std::vector<std::string> Runner;
+  if (const std::string Target = crossTarget(); !Target.empty()) {
+    if (Program == llvm::StringRef(NEVERD_TEST_CLANG))
+      Args.insert(Args.begin(), {"--target=" + Target, "-fuse-ld=lld",
+                                 "-Wno-unused-command-line-argument"});
+    else if (const char *Command = std::getenv("NEVERD_TEST_EH_RUNNER");
+             Command && Program.starts_with(Dir.Path.str())) {
+      llvm::SmallVector<llvm::StringRef, 4> Words;
+      llvm::StringRef(Command).split(Words, ' ', -1, /*KeepEmpty=*/false);
+      for (llvm::StringRef Word : Words)
+        Runner.push_back(Word.str());
+    }
+  }
+  std::vector<llvm::StringRef> Argv;
+  for (const std::string &Word : Runner)
+    Argv.push_back(Word);
+  Argv.push_back(Program);
   for (const std::string &Arg : Args)
     Argv.push_back(Arg);
   std::optional<llvm::StringRef> Redirects[] = {
       std::nullopt, llvm::StringRef(Captured), llvm::StringRef(Captured)};
   std::string Error;
-  const int Status = llvm::sys::ExecuteAndWait(Program, Argv, std::nullopt,
-                                               Redirects, 240, 0, &Error);
+  const int Status = llvm::sys::ExecuteAndWait(
+      Runner.empty() ? Program : llvm::StringRef(Runner.front()), Argv,
+      std::nullopt, Redirects, 240, 0, &Error);
   Output = Error;
   if (auto Buffer = llvm::MemoryBuffer::getFile(Captured))
     Output += (*Buffer)->getBuffer().str();
@@ -843,12 +883,13 @@ public:
   /// code called, which the rest of the program no longer emits. Whether it
   /// found one.
   bool addUndefined(const std::string &LinkOutput) {
-    // GNU ld's `undefined reference to `sym'`, the symbols left mangled, and
-    // ld64's `"sym", referenced from:`, which spells a C++ symbol as
-    // __cxa_demangle does without its Mach-O underscore: the Clang driver
-    // asks it to, with no option to stop it.
+    // GNU ld's `undefined reference to `sym'` and lld's `undefined symbol:
+    // sym`, the symbols left mangled, and ld64's `"sym", referenced from:`,
+    // which spells a C++ symbol as __cxa_demangle does without its Mach-O
+    // underscore: the Clang driver asks it to, with no option to stop it.
     static const std::regex Undefined(
-        "undefined reference to `([^']+)'|\"([^\"]+)\", referenced from:");
+        "undefined reference to `([^']+)'|\"([^\"]+)\", referenced from:|"
+        "undefined symbol: ([^\\s]+)");
     if (Spellings.empty())
       for (const auto &[Symbol, Function] : Symbols)
         if (llvm::StringRef(Symbol).starts_with("__Z"))
@@ -858,7 +899,9 @@ public:
              It(LinkOutput.begin(), LinkOutput.end(), Undefined),
          End;
          It != End; ++It) {
-      const std::string Reported = (*It)[1].matched ? (*It)[1] : (*It)[2];
+      const std::string Reported = (*It)[1].matched   ? (*It)[1]
+                                   : (*It)[2].matched ? (*It)[2]
+                                                      : (*It)[3];
       // The variants of a constructor or destructor share one spelling.
       std::vector<std::string> Named;
       if (Symbols.count(Reported))
@@ -877,6 +920,9 @@ public:
     }
     return Found;
   }
+
+  /// The C units the CLI wrote, in the order it wrote them.
+  const std::vector<std::string> &units() const { return Units; }
 
   /// The objects the link needs: those of the C, and those of the image
   /// storage it reads, from the original's segments, with the image's own
@@ -936,6 +982,7 @@ private:
     SCOPED_TRACE(Function);
     const std::string Stem = "f" + std::to_string(Count++);
     const std::string C = Dir.file(Stem + ".c");
+    Units.push_back(C);
     // A function of the image's own is named by its address: two of them
     // can have one name.
     std::vector<std::string> Decompile{
@@ -1023,8 +1070,38 @@ private:
   /// The functions the units say code slots of the storage hold, by slot.
   std::map<uint64_t, std::string> CodeSlots;
   std::vector<std::string> Objects;
+  std::vector<std::string> Units;
   unsigned Count = 0;
 };
+
+/// What a translated program that ran otherwise than the original leaves in
+/// the log of a host the test cannot be rerun on: the command that linked
+/// it, the C of each unit as the CLI wrote it, and, where the host has
+/// lldb, the backtrace of a run of it with \p Args that faults.
+std::string
+mismatchReport(const Translation &Translated, llvm::StringRef Linker,
+               const std::vector<std::string> &Link, const std::string &Program,
+               const std::vector<std::string> &Args, const Scratch &Dir) {
+  std::string Report = "linked by: " + Linker.str();
+  for (const std::string &Arg : Link)
+    Report += " " + Arg;
+  Report += "\n";
+  for (const std::string &Unit : Translated.units())
+    if (auto Text = llvm::MemoryBuffer::getFile(Unit))
+      Report += "=== " + Unit + "\n" + (*Text)->getBuffer().str() + "\n";
+  // A cross target's program runs under its runner, not the host's lldb.
+  if (auto Debugger = llvm::sys::findProgramByName("lldb");
+      Debugger && crossTarget().empty()) {
+    std::vector<std::string> Debug{
+        "--batch", "-o",   "run", "-k",   "thread backtrace all",
+        "-k",      "quit", "--",  Program};
+    Debug.insert(Debug.end(), Args.begin(), Args.end());
+    std::string Trace;
+    (void)run(*Debugger, Debug, Dir, Trace);
+    Report += "=== lldb\n" + Trace;
+  }
+  return Report;
+}
 
 /// The C++ compiler a fixture is built with: the host Clang, or the host's
 /// GNU C++ compiler, whose tables and code are not Clang's (a noexcept
@@ -1066,6 +1143,8 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
 #if defined(__APPLE__)
     GTEST_SKIP() << "g++ is Apple's clang on macOS";
 #endif
+    if (!crossTarget().empty())
+      GTEST_SKIP() << "g++ builds for the host";
     auto Gxx = llvm::sys::findProgramByName("g++");
     if (!Gxx)
       GTEST_SKIP() << "no host g++";
@@ -1107,9 +1186,10 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
       // rest of the fixture no longer emits: it is translated too.
       const std::string Program = Dir.file("translated");
       int Linked = -1;
+      std::vector<std::string> Link;
       for (unsigned Round = 0; Round < kMaxTranslatedLinkRounds && Linked != 0;
            ++Round) {
-        std::vector<std::string> Link = Driver;
+        Link = Driver;
         Link.insert(Link.end(), {"-std=c++17", Level, "-DNEVERD_TRANSLATED"});
 #if !defined(__APPLE__)
         Link.push_back("-Wl,--no-demangle");
@@ -1128,12 +1208,19 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
           return;
       }
       ASSERT_EQ(Linked, 0) << Output;
+      bool Reported = false;
       for (size_t I = 0; I < F.Runs.size(); ++I) {
         SCOPED_TRACE("run " + std::to_string(I));
         std::string Actual;
-        EXPECT_EQ(run(Program, F.Runs[I], Dir, Actual), Want[I].first)
-            << Actual;
+        const int Status = run(Program, F.Runs[I], Dir, Actual);
+        EXPECT_EQ(Status, Want[I].first) << Actual;
         EXPECT_EQ(Actual, Want[I].second);
+        if ((Status != Want[I].first || Actual != Want[I].second) &&
+            !Reported) {
+          Reported = true;
+          ADD_FAILURE() << mismatchReport(Translated, Compiler, Link, Program,
+                                          F.Runs[I], Dir);
+        }
       }
     }
 #endif
@@ -1844,11 +1931,13 @@ TEST(ItaniumSourceEH, TheGraphDrawsTheCallsOfOneRowAsOneBlock) {
   // The CFG ends a block at each call that unwinds into a landing pad, so the
   // pad reads the state at that call; the graph, as IDA's, draws the three
   // calls of clang's one row as one block, as it did before that split.
-#if !defined(NEVERD_ITANIUM_SOURCE_EH_RUNS) || !defined(__x86_64__) ||        \
+#if !defined(NEVERD_ITANIUM_SOURCE_EH_RUNS) || !defined(__x86_64__) ||         \
     !defined(__linux__)
   GTEST_SKIP() << "builds the fixture with x86-64 Linux clang, which keeps "
                   "the three calls in one call-site row";
 #else
+  if (!crossTarget().empty())
+    GTEST_SKIP() << "reads the host's x86-64 calls";
   const std::string Clang = NEVERD_TEST_CLANG;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
     GTEST_SKIP() << "no host clang";
@@ -1858,15 +1947,14 @@ TEST(ItaniumSourceEH, TheGraphDrawsTheCallsOfOneRowAsOneBlock) {
   ASSERT_TRUE(writeFile(Source, ProgressFixture));
   const std::string Original = Dir.file("original");
   std::string Output;
-  ASSERT_EQ(run(Clang,
-                {"--driver-mode=g++", "-std=c++17", "-O2", Source, "-o",
-                 Original},
-                Dir, Output),
-            0)
+  ASSERT_EQ(
+      run(Clang,
+          {"--driver-mode=g++", "-std=c++17", "-O2", Source, "-o", Original},
+          Dir, Output),
+      0)
       << Output;
   ASSERT_EQ(run(NEVERD_BINARY,
-                {"cfg", "--func", "progress", "--json", Original}, Dir,
-                Output),
+                {"cfg", "--func", "progress", "--json", Original}, Dir, Output),
             0)
       << Output;
   const size_t Brace = Output.find('{');
@@ -2121,9 +2209,14 @@ TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
                 0)
           << Output;
       const std::string Program = Dir.file("translated");
-      std::vector<std::string> Link{"--driver-mode=g++", "-std=c++17", Level,
-                                    "-I",  Support,      CxxSource,
-                                    Dir.file("rest.o"),  Dir.file("c_frame.o")};
+      std::vector<std::string> Link{"--driver-mode=g++",
+                                    "-std=c++17",
+                                    Level,
+                                    "-I",
+                                    Support,
+                                    CxxSource,
+                                    Dir.file("rest.o"),
+                                    Dir.file("c_frame.o")};
       for (const std::string &File : hostSupportSources(Support))
         Link.push_back(File);
       Link.insert(Link.end(), {"-o", Program});
@@ -2253,6 +2346,12 @@ void expectTranslatedRustRunsAsOriginal(
   GTEST_SKIP() << "runs the translated C on x86-64 Linux or on arm64 "
                   "macOS";
 #else
+  // A crossTarget builds the crate for the Rust target
+  // NEVERD_TEST_EH_RUST_TARGET names (aarch64-unknown-linux-gnu, with a
+  // rustc whose sysroot has its std), which the test's Clang links.
+  const char *RustTarget = std::getenv("NEVERD_TEST_EH_RUST_TARGET");
+  if (!crossTarget().empty() && !RustTarget)
+    GTEST_SKIP() << "rustc builds for the host";
   const std::string Clang = NEVERD_TEST_CLANG;
   // The rustc the environment names, as the source dialect tests take it,
   // else one on PATH.
@@ -2272,7 +2371,14 @@ void expectTranslatedRustRunsAsOriginal(
   ASSERT_TRUE(writeFile(Source, Fixture));
   std::string Output;
   const std::string Original = Dir.file("original");
+  std::vector<std::string> Cross;
+  if (!crossTarget().empty())
+    Cross = {"--target", RustTarget,
+             "-C",       "linker=" + Clang,
+             "-C",       "link-arg=--target=" + crossTarget(),
+             "-C",       "link-arg=-fuse-ld=lld"};
   std::vector<std::string> Build{"-C", "opt-level=2", "-g"};
+  Build.insert(Build.end(), Cross.begin(), Cross.end());
   Build.insert(Build.end(), Strategy.begin(), Strategy.end());
   Build.insert(Build.end(), {Source, "-o", Original});
   ASSERT_EQ(run(Rustc, Build, Dir, Output), 0) << Output;
@@ -2292,6 +2398,7 @@ void expectTranslatedRustRunsAsOriginal(
     if (testing::Test::HasFatalFailure())
       return;
     std::vector<std::string> Link{"-C", "opt-level=2"};
+    Link.insert(Link.end(), Cross.begin(), Cross.end());
     Link.insert(Link.end(), Strategy.begin(), Strategy.end());
     Link.insert(Link.end(),
                 {"--cfg", "translated", Source, "-o", Dir.file("translated")});
@@ -2316,13 +2423,18 @@ void expectTranslatedRustRunsAsOriginal(
       Link.insert(Link.end(),
                   {"-C", std::string("link-arg=") + HostCxxLibrary});
     ASSERT_EQ(run(Rustc, Link, Dir, Output), 0) << Output;
+    bool Reported = false;
     for (size_t I = 0; I < Runs.size(); ++I) {
       SCOPED_TRACE("run " + std::to_string(I));
       std::string Actual;
-      EXPECT_EQ(run(Dir.file("translated"), Runs[I], Dir, Actual),
-                Want[I].first)
-          << Actual;
+      const int Status = run(Dir.file("translated"), Runs[I], Dir, Actual);
+      EXPECT_EQ(Status, Want[I].first) << Actual;
       EXPECT_EQ(Actual, Want[I].second);
+      if ((Status != Want[I].first || Actual != Want[I].second) && !Reported) {
+        Reported = true;
+        ADD_FAILURE() << mismatchReport(Translated, Rustc, Link,
+                                        Dir.file("translated"), Runs[I], Dir);
+      }
     }
   }
 #endif

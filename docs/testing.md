@@ -1134,6 +1134,14 @@ receipt separately from earlier caller qualifications. These comparisons
 exercise user-process ABI models; they do not load a kernel driver or execute
 the Windows RDBSS implementation.
 
+`AAPCS64CallContract.AFormatInASavedRegisterBindsEachCallOfItsLoop` requires
+the printf of a loop whose format clang keeps in X22 across the loop's calls
+to bind that format's arguments, and
+`AAPCS64CallContract.ALandingPadKeepsTheSavedRegistersOfTheCallThatThrew` the
+same through an Itanium landing pad the format reaches from the call that
+unwinds into it, in either block order, and no binding where the pad's edge
+names no call, the block does not end at its call or the format is in a
+register calls clobber.
 `AAPCS64CallContract.AVectorStackCopyForwardsBothScalarArguments` executes
 both C routes from a compiler-style fourteen-argument forwarder whose Q0 load
 copies two scalar stack slots. COFF and ELF, source optimization on/off and
@@ -23581,6 +23589,11 @@ object with no stated extent or a relocatable object;
 Mach-O `__ZTIi` imported in a non-lazy pointer slot to bind there, and no
 binding for a called import's slot, a slot the pointer table names another
 symbol for, or the personality routine.
+`DataSymbolBindings.MachOAndCOFFIdentitiesTakeTheirABIExtents` requires a
+Mach-O and a COFF type_info, whose symbols state no extent, to be linked with
+the two words the ABI gives each and a type's name with its bytes to the NUL,
+and no vtable or anonymous namespace's type_info, nor an ELF one with no
+stated extent.
 `AC_FrameCleansUpAsTheOriginalDoes` does the same for a C
 function built with `-fexceptions`, whose `__attribute__((cleanup))` runs while
 a C++ exception passes it on to an original catch.
@@ -23604,7 +23617,12 @@ function raises, in both views, each in a process of its own: the hook runs
 and the program aborts with no drop, as the original does. LLVM C's raise
 hands the runtime the payload's vtable in the storage, whose code slots its
 unit names (`neverd.image-code`), and the harness stores those functions
-there and translates the local ones. The storage
+there and translates the local ones; it stores the symbol the loader binds
+each slot a unit names in `neverd.image-data` to, as an lld-linked AArch64
+image's GOT slot of `_ZTIi`. A run that differs from the original's adds each
+unit's C, the command that linked the program and, on a host with lldb, a
+backtrace of the run to the failure, for a runner the test cannot be rerun
+on; `NEVERD_TEST_EH_KEEP` keeps the scratch directory. The storage
 the harness provides (`OriginalImageStorage.h`, shared with the Go test) is
 relocated from the image's records: ELF RELATIVE relocations (RELA and RELR),
 PE base relocations, Mach-O rebases and chained fixups. Both harnesses require
@@ -23616,6 +23634,15 @@ variadic, untyped or System V R10 read, or one of an unbound argument
 register, to stay unrecovered. They run on
 x86-64 Linux with libstdc++ and on arm64 macOS, the Rust tests only with a
 rustc (`NEVERD_TEST_RUSTC`, else one on `PATH`), and are skipped elsewhere.
+`NEVERD_TEST_EH_TARGET` builds the C++ fixtures for another Clang target,
+linked by lld, whose programs the command `NEVERD_TEST_EH_RUNNER` names runs:
+on x86-64 Linux, `NEVERD_TEST_EH_TARGET=aarch64-linux-gnu` with
+`NEVERD_TEST_EH_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu"` and the
+cross toolchain's libraries qualifies Linux arm64 under user-mode emulation.
+The Rust tests build the crate for the Rust target
+`NEVERD_TEST_EH_RUST_TARGET` names (`aarch64-unknown-linux-gnu`, with a rustc
+whose sysroot holds its std) and skip without it; the GCC and x86-64 graph
+tests skip there.
 CI runs them with the pinned official toolchain, whose std carries line-table
 debug information only, where the distribution's rustc inlined what the
 official one calls; the test
@@ -24214,6 +24241,10 @@ mingw-w64 headers declare, its own, the runtime's and the C library's.
 at O0/O2 with real throws: a catch returns an incoming parameter or a value
 computed before the try, or loads through the function's second parameter.
 The latter must not become an uninitialized MSVC funclet-frame slot.
+`ItaniumHandlerBodies.APadPassingItsExceptionToARecordKeepsThePointer`
+requires a pad's exception that the pad passes as a record's `this`, and so
+is declared that record's pointer, to take the support routine's void
+pointer as it is, never through `(intptr_t)`.
 `ItaniumHandlerBodies.ACleanupOnlyPadBecomesACatchAllThatRethrows` prints a
 pad that only cleans up as `try { … } catch (...) { cleanup; throw; }` and
 keeps it labelled in C, where the call that may unwind into it jumps there
@@ -29598,12 +29629,14 @@ qualified where both views pass on that operating system's own runner.
 | Linux x86-64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
 | macOS arm64 Mach-O | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | qualified (CI) |
-| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: run 48466840086 passes all but two fixtures: HighC declared an AArch64 frame's catch parameter `Base* b` without its record (fixed since), and the LLVM C of the rethrow fixture faults at -O0 |
-| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: run 48466840086 links and runs each fixture, but three end early in LLVM C: two trap after the panic hook, the `panic=abort` one takes a bus error before it |
+| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: run 48466840086 fails two fixtures: the rethrow fixture in both views at -O0 and -O2 (its throw named the storage's copy of the type_info Mach-O's linker made local, which no catch matched) and HighC's -O0 `classify` (`Base* b` without its record); both fixed since |
+| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: run 48466840086 links and runs each fixture, but the payload and `extern "C"` fixtures trap after the panic hook in LLVM C and fault after the second drop in HighC, and LLVM C's `panic=abort` run takes a bus error before the hook; a run that differs now prints its units and a backtrace |
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC `cl` /Od /O2; clang FH3 under Wine here | `NeverDMsvcSourceEHTests` | open: run 48408064619 fails every fixture (HighC /Od FH4 fast-fails, LLVM C leaves the /Od FH4 flow unlowered, a /O2 FH3 member call lacks `this`) |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc` | `NeverDMsvcSourceEHTests` | open: as above |
 | Windows x64 PE | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | passes here under Wine; open on a Windows runner, where translated Go fast-fails (0xC0000409) |
-| Linux arm64 ELF | C++, Rust, Go | | | open: no runner; Go translates, compiles and links here, and the corpus probes' whole-image C compiles for aarch64 in both views (`-fsyntax-only` with the target's sysroot) |
+| Linux arm64 ELF | C++, Itanium, libstdc++ | Clang 23, lld | `NeverDItaniumSourceEHTests` | passes here under qemu-user (`NEVERD_TEST_EH_TARGET=aarch64-linux-gnu`), both views at -O0 and -O2; no runner |
+| Linux arm64 ELF | Rust | rustc 1.93.1, lld | `NeverDItaniumSourceEHTests` | open: under qemu-user (`NEVERD_TEST_EH_RUST_TARGET=aarch64-unknown-linux-gnu`) the payload and `extern "C"` fixtures fail as on macOS arm64: `catch_unwind::cleanup` returns the payload in X0:X1, which the next call takes where it lies, so nothing reads X1 and its second word is lost; HighC of the `panic=abort` crate returns a payload field's address from a function it declares to return an integer |
+| Linux arm64 ELF | Go | | | open: no runner; Go translates, compiles and links here, and the corpus probes' whole-image C compiles for aarch64 in both views (`-fsyntax-only` with the target's sysroot) |
 | macOS x86-64 Mach-O | C++, Rust, Go | | | open: no runner; the C++ probes' whole-image C compiles against x86-64 headers (no Apple SDK here) |
 | Windows arm64 PE | Rust, Go | | | open: no fixture or runner |
 | Android ELF (arm64, x86-64) | Rust, Go | | | open: no fixture or runner |

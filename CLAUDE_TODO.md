@@ -1042,22 +1042,38 @@ Open, in order:
 - **Qualify the other required C++ lanes.** macOS arm64 and Linux arm64. Run
   48466840086 took the macOS arm64 runner's ItaniumSourceEH failures from 11
   to 5 (Mach-O data import bindings and `neverd_abi_aarch64.S` in the Rust
-  links). One was HighC's `Base* b` for an AArch64 frame's catch parameter
-  without its record, which x86-64 never names (fixed since: the record
-  declarations visit the locals' debug types). Four fault at run time, which
-  needs arm64 execution to study: AHandlerRethrowsTheObjectItCaught (LLVM C
-  -O0, a segmentation fault), ARustPayloadIsResumedAndDroppedOnce and
-  ARustPanicIntoAnExternCFrameAborts (LLVM C, a trap after the panic hook),
-  ARustPanicWithPanicAbortEndsAsTheOriginalDoes (a bus error before the
-  hook). Linux arm64 has no runner; statically, the
-  whole-image C of the corpus's AArch64 Linux probes (16 C++, 8 Rust, 3 Go)
-  compiles for aarch64 in both views (`clang --target=aarch64-linux-gnu
-  --sysroot=<sysroot> -fsyntax-only`), and the macOS arm64 C++ probes'
-  against AArch64 Linux headers, as no Apple SDK is here. Without a sysroot
-  the host's headers fail to parse for another target, and every later
-  error is noise. Compare such outputs with temporaries' numbers normalized:
-  one early change renumbers a whole unit. The armv7 Linux C++ probes'
-  output is unchecked: no arm-linux-gnueabihf sysroot is here.
+  links). Two are fixed since: HighC's `Base* b` for an AArch64 frame's catch
+  parameter without its record (x86-64 never names that local), and the
+  rethrow fixture, which failed in both views at -O0 and -O2 because its
+  throw named the storage's copy of a type_info Mach-O's linker made local
+  (Mach-O and COFF type_info now take their ABI extent). Three Rust fixtures
+  remain: the payload and `extern "C"` ones trap after the panic hook in
+  LLVM C and fault after the second drop in HighC, and LLVM C's `panic=abort`
+  run takes a bus error before the hook. The harness now prints each unit, the
+  link and an lldb backtrace of a run that differs; read them from the next
+  macOS run. Linux arm64 C++ passes here under qemu-user
+  (`NEVERD_TEST_EH_TARGET=aarch64-linux-gnu`, lld's default layout), which
+  found three bugs no runner saw: format arguments lost across calls and
+  landing pads (a trap for an X2 only some way set), a pad's exception
+  declared a record pointer assigned through `intptr_t`, and the GOT slot of
+  `_ZTIi` in RELRO short of a 64 KiB page, which LLVM C read from file bytes
+  (now `neverd.image-data`). The payload and `extern "C"` Rust fixtures fail
+  there as on macOS (`NEVERD_TEST_EH_RUST_TARGET=aarch64-unknown-linux-gnu`
+  with the official 1.93.1 toolchain); the `panic=abort` one fails otherwise
+  (HighC returns `&self->inner.__variants[4]` from a function it declares to
+  return an integer, likely `PanicPayload::get`'s fat pointer, so its second
+  word is lost too). `catch_unwind::cleanup` returns the payload in X0:X1 and
+  `resume_unwind` takes it where it lies, so no explicit read of X1 makes the
+  caller-side record evidence; `resume_unwind`'s entry reads are unknown
+  where a call into a routine the name list says never returns marks the
+  body unknown, and AAPCS64 binds arguments only in MedABIPass, after the
+  record proofs. GCC fixtures need an aarch64 g++. Statically, the whole-image C of the corpus's AArch64 Linux probes
+  (16 C++, 8 Rust, 3 Go) compiles for aarch64 in both views (`clang
+  --target=aarch64-linux-gnu --sysroot=<sysroot> -fsyntax-only`), and the
+  macOS arm64 C++ probes' against AArch64 Linux headers, as no Apple SDK is
+  here. Compare such outputs with temporaries' numbers normalized: one early
+  change renumbers a whole unit. The armv7 Linux C++ probes' output is
+  unchecked: no arm-linux-gnueabihf sysroot is here.
 - **Windows CI lanes.** The first Windows run that reached the exception-flow
   tests (48254568945) failed them for the lanes' own reasons, then fixed: CR
   LF in captured output (Go tests), cl's shared vc140.pdb (C1041), /EHsc
