@@ -827,6 +827,32 @@ void WorkbenchStyle::drawControl(ControlElement element,
                              Qt::RightEdge | Qt::BottomEdge});
     return;
   }
+  // A sorted heading's title shares its section with the chevron of the sort.
+  // The style sheet draws the chevron in the section's end and lays the title
+  // out over the whole padded section, so a title that ended there ran into
+  // the chevron.  The title leaves its room, as Qt's common style leaves it,
+  // at the end the chevron stands at in either direction.
+  if (element == CE_HeaderLabel && qobject_cast<const QHeaderView *>(widget)) {
+    const auto *heading = qstyleoption_cast<const QStyleOptionHeader *>(option);
+    if (heading && heading->orientation == Qt::Horizontal &&
+        heading->sortIndicator != QStyleOptionHeader::None) {
+      const auto drawBesideChevron = [&](auto title) {
+        const int room = config::kWorkbenchStyleHeaderChevronRoom;
+        if (title.direction == Qt::RightToLeft)
+          title.rect.adjust(room, 0, 0, 0);
+        else
+          title.rect.adjust(0, 0, -room, 0);
+        QProxyStyle::drawControl(element, &title, painter, widget);
+      };
+      // The second version of the option carries how the title elides.
+      if (const auto *v2 =
+              qstyleoption_cast<const QStyleOptionHeaderV2 *>(heading))
+        drawBesideChevron(*v2);
+      else
+        drawBesideChevron(*heading);
+      return;
+    }
+  }
   // A splitter's handle is a hairline along the middle of its room, under
   // the bar a dock's separator shows while the pointer is over it or drags
   // it.  A handle wider than the hairline is a gutter between two panes whose

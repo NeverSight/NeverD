@@ -2140,6 +2140,10 @@
         <translation>جارٍ التحميل…</translation>
     </message>
     <message>
+        <source>No items</source>
+        <translation>لا توجد عناصر</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>لا توجد نتائج</translation>
     </message>

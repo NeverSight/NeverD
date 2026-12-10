@@ -6,6 +6,7 @@
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "ProjectDatabase.h"
+#include "ScreenRoom.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
 
@@ -786,8 +787,7 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   if (!preferred.isValid())
     preferred = ::neverd::limits::gui_config::kQuickStartDialogSize;
   if (const QScreen *display = screen())
-    preferred = preferred.boundedTo(display->availableGeometry().size() -
-                                    QSize(48, 80));
+    preferred = fitToScreen(preferred, display->availableGeometry().size());
   resize(preferred.expandedTo(minimumSize()));
   connect(this, &QDialog::finished, this, [this] {
     QSettings().setValue(settings::QuickStartSize,

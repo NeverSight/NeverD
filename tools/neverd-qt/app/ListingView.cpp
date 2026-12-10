@@ -1440,6 +1440,10 @@ void ListingView::paintRows(QPainter &painter, const QRegion &region, bool told,
   const RowFrame frame = rowFrame();
   const QFont font = theme.codeFont();
   painter.setFont(font);
+  // The address that heads a line reads from left to right in every interface
+  // language: a right-to-left painter would move the leading dot of
+  // ".text:00401000" to its end.
+  painter.setLayoutDirection(Qt::LeftToRight);
   const auto colorOf = [&theme](int role) { return theme.listingRole(role); };
   const RowsContext context = told ? RowsContext() : rowsContext();
   const int rows =

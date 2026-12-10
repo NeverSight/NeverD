@@ -99,7 +99,6 @@ void FocusSidebar::place() {
   const int maximumWidth = std::max(0, right - left);
   const int minimumWidth =
       std::min(config::kFocusSidebarMinimumWidth, maximumWidth);
-  const int previousWidth = width();
   setGeometry(left, available.top(),
               std::clamp(preferredWidth_, minimumWidth, maximumWidth),
               available.height());
@@ -112,8 +111,6 @@ void FocusSidebar::place() {
                                  config::kDockingSeparatorLineWidth - inset,
                              y(), config::kDockingSeparatorGrabWidth, height());
   resizeHandle_->raise();
-  if (width() != previousWidth)
-    emit widthChanged(width());
   toggle_->setGeometry(
       left, available.center().y() - config::kFocusSidebarToggleHeight / 2,
       config::kFocusSidebarToggleWidth, config::kFocusSidebarToggleHeight);

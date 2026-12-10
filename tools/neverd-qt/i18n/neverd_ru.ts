@@ -2137,6 +2137,10 @@
         <translation>Загрузка…</translation>
     </message>
     <message>
+        <source>No items</source>
+        <translation>Нет элементов</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Нет результатов</translation>
     </message>

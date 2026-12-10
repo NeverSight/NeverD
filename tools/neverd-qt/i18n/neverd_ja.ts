@@ -2135,6 +2135,10 @@
         <translation>読み込み中…</translation>
     </message>
     <message>
+        <source>No items</source>
+        <translation>項目なし</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>結果なし</translation>
     </message>

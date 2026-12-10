@@ -754,6 +754,93 @@ private slots:
     QCOMPARE(view.model().total(), 0);
   }
 
+  void listingAddressesReadLeftToRightInARightToLeftInterface() {
+    // Code reads from left to right in every interface language. A
+    // right-to-left painter moved the leading dot of ".text:00401000" to its
+    // end, so the listing must paint the same in either direction.
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "listing-rtl.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *assembly = bench.window->disassembly();
+    assembly->navigate(Base + 0x140);
+    QTRY_COMPARE(assembly->currentFunction(),
+                 std::optional<Address>(Base + 0x140));
+    auto *listing = assembly->listing();
+    QTRY_VERIFY(ListingViewTestAccess::settled(*listing));
+    const QImage leftToRight = listing->viewport()->grab().toImage();
+    QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+    const auto restore = qScopeGuard(
+        [] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+    QTRY_VERIFY(ListingViewTestAccess::settled(*listing));
+    QCOMPARE(listing->viewport()->grab().toImage(), leftToRight);
+  }
+
+  void theWindowsMenuListsWindowsInTheOrderTheyWereMade() {
+    // A QHash visits its entries in an order that differs from one run to the
+    // next, which put this menu's windows, and the Alt+digit each is given by
+    // its place, in a new order at every launch. The windows the workbench
+    // makes first come first, and a window opened later joins at the end.
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("windows-menu.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    auto *menu =
+        bench.window->findChild<QMenu *>(QStringLiteral("menuWindows"));
+    QVERIFY(menu);
+    const auto openedWindows = [&] {
+      emit menu->aboutToShow();
+      QList<QAction *> windows;
+      for (auto *action : menu->actions())
+        if (action->property("window").toBool())
+          windows.append(action);
+      return windows;
+    };
+    const auto chooserTitle = [&](ChooserKind kind) {
+      for (auto *view : bench.window->findChildren<ChooserView *>())
+        if (view->model().kind() == kind)
+          return view->model().title();
+      return QString();
+    };
+    QStringList expected;
+    for (const char *name : {"disassembly-a", "functions", "hex-1", "output"}) {
+      expected.append(bench.dockTitle(QString::fromLatin1(name)));
+      QVERIFY2(!expected.last().isEmpty(), name);
+    }
+    for (const auto &[id, kind] :
+         {std::pair{ActionId::ViewStrings, ChooserKind::Strings},
+          std::pair{ActionId::ViewSegments, ChooserKind::Segments},
+          std::pair{ActionId::ViewNames, ChooserKind::Names}}) {
+      bench.action(id)->trigger();
+      QTRY_VERIFY(!chooserTitle(kind).isEmpty());
+      expected.append(chooserTitle(kind));
+    }
+    // Other windows, such as the default Imports and Exports, may stand
+    // between these; their order is not the point.
+    const auto known = [&] {
+      QStringList titles;
+      const auto windows = openedWindows();
+      for (auto *action : windows)
+        if (expected.contains(action->text()))
+          titles.append(action->text());
+      return titles;
+    };
+    QCOMPARE(known(), expected);
+    // Each window's digit follows its place in the menu, and the first nine
+    // have one.
+    const auto windows = openedWindows();
+    QVERIFY(windows.size() >= expected.size());
+    for (int place = 0; place < windows.size(); ++place)
+      QCOMPARE(windows.at(place)->shortcut().toString(),
+               place < 9 ? QStringLiteral("Alt+%1").arg(place + 1) : QString());
+    // The same menu comes out of every opening.
+    QCOMPARE(known(), expected);
+  }
+
   void floatingDocksReturnToWorkbench_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;
@@ -1764,7 +1851,18 @@ private slots:
     QVERIFY(handle && handle->isVisible());
     QCOMPARE(handle->cursor().shape(), Qt::SplitHCursor);
     const int initialWidth = sidebar->width();
-    const int nameWidth = functions->table()->header()->sectionSize(0);
+    // The list follows the sidebar's width, and its columns fill it without a
+    // scroll bar, as many of them as there is room for.
+    const auto room = [functions] {
+      return functions->table()->viewport()->width();
+    };
+    const auto filled = [functions] {
+      const auto *table = functions->table();
+      return table->header()->length() == table->viewport()->width() &&
+             table->horizontalScrollBar()->maximum() == 0;
+    };
+    QTRY_VERIFY(filled());
+    const int initialRoom = room();
     const int keyboardStep =
         ::neverd::limits::gui_config::kFocusSidebarKeyboardResizeStep;
     // Keep the initial growth within the disassembly pane on small CI screens,
@@ -1785,8 +1883,8 @@ private slots:
     };
     resizeBy(grownWidth - initialWidth);
     QTRY_COMPARE(sidebar->width(), grownWidth);
-    QTRY_COMPARE(functions->table()->header()->sectionSize(0),
-                 nameWidth + grownWidth - initialWidth);
+    QTRY_COMPARE(room(), initialRoom + grownWidth - initialWidth);
+    QTRY_VERIFY(filled());
     resizeBy(-80);
     QTRY_COMPARE(sidebar->width(), grownWidth - 80);
     resizeBy(-workspace->width());
@@ -19243,6 +19341,51 @@ private slots:
                                  list->model().addressAt(0).has_value(),
                              OpenTimeoutMs);
     QVERIFY(list->model().filter().isEmpty());
+  }
+
+  void aColumnOfNumbersHasItsTitleOverThem() {
+    // Numbers keep to the right edge of their column, so the title of a
+    // column of them stands there too, not a long way left of its numbers.
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    const QVariant right = int(Qt::AlignRight | Qt::AlignVCenter);
+    int numbers = 0;
+    for (const auto kind :
+         {ChooserKind::Functions, ChooserKind::Strings, ChooserKind::Segments,
+          ChooserKind::Imports, ChooserKind::Exports}) {
+      ChooserModel model(bench.session, bench.window->addressSpace(), kind);
+      model.setLocalRows({QJsonObject{{"name", "x"}}});
+      for (int column = 0; column < model.columnCount(); ++column) {
+        const QVariant cells =
+            model.index(0, column).data(Qt::TextAlignmentRole);
+        QCOMPARE(
+            model.headerData(column, Qt::Horizontal, Qt::TextAlignmentRole),
+            cells);
+        numbers += cells == right;
+      }
+    }
+    QVERIFY(numbers >= 5);
+    // The functions' length is a number; their name and start are not.
+    ChooserModel functions(bench.session, bench.window->addressSpace(),
+                           ChooserKind::Functions);
+    QCOMPARE(functions.headerData(3, Qt::Horizontal, Qt::TextAlignmentRole),
+             right);
+    QVERIFY(functions.headerData(0, Qt::Horizontal, Qt::TextAlignmentRole)
+                .isNull());
+    QVERIFY(functions.headerData(2, Qt::Horizontal, Qt::TextAlignmentRole)
+                .isNull());
+    // The type libraries' counts are numbers too.
+    TypeLibrariesView libraries(bench.session);
+    auto *list =
+        libraries.findChild<QTreeWidget *>(QStringLiteral("typeLibrariesList"));
+    QVERIFY(list);
+    int counts = 0;
+    for (int column = 0; column < list->columnCount(); ++column) {
+      const int alignment = list->headerItem()->textAlignment(column);
+      if (alignment & Qt::AlignRight)
+        ++counts;
+    }
+    QCOMPARE(counts, 3);
+    QVERIFY(!(list->headerItem()->textAlignment(0) & Qt::AlignRight));
   }
 
   void aListRowShowsTheIconOfWhatItIs() {

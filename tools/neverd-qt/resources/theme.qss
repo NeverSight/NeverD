@@ -139,6 +139,8 @@ QDialogButtonBox QPushButton { min-width: 45px; }
 QCheckBox, QRadioButton, QLabel, QGroupBox { color: ${WindowText}; }
 QLabel[placeholder="true"] { color: ${PlaceholderText}; background: ${Base}; }
 QLabel[statusLine="true"] { color: ${SecondaryText}; }
+/* What a list with nothing to show says over its empty rows. */
+QLabel[emptyState="true"] { color: ${SecondaryText}; }
 QCheckBox, QRadioButton { spacing: 6px; }
 QCheckBox:disabled, QRadioButton:disabled, QLabel:disabled, QGroupBox:disabled { color: ${DisabledText}; }
 /* The style paints a check box's or radio button's box and its mark: the

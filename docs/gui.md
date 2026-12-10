@@ -234,7 +234,15 @@ The workbench opens with the default desktop:
   and external symbols, with the current position; click or drag to navigate;
 - **Functions** on the left, paged from the worker so a million functions cost
   only their visible rows; import thunks and recognized library functions are
-  tinted. Each row shows the icon of what it is in the first column, as the
+  tinted. The name takes the room the other columns leave, and the list shows
+  as many of them as fit without a scroll bar: the start beside the name in
+  the dock at its default width, then the length and the segment as it grows.
+  The column the list is sorted by stays, and copying a row takes all of its
+  columns. A name that does not fit ends in an ellipsis and shows whole, with
+  its linkage name, in a tooltip; a cell too long for its column does the same
+  in the other list windows. A list with nothing to show says so over its
+  rows, "No results" when its filter matches nothing and "No items" otherwise.
+  Each row shows the icon of what it is in the first column, as the
   rows of every list do: Names by kind (a function, a library function, an
   import or thunk, data or a string), Strings and Computed strings the string
   icon, Segments, Imports, Exports (an export, or an entry point the loader

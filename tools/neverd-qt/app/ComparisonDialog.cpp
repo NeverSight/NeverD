@@ -25,6 +25,7 @@
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ModelessDialog.h"
+#include "ScreenRoom.h"
 #include "Theme.h"
 
 #include <QCheckBox>
@@ -212,10 +213,14 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   setMinimumSize(limits::kComparisonMinimumWidth,
                  limits::kComparisonMinimumHeight);
   const auto Geometry = QSettings().value("comparison/geometry").toByteArray();
-  if (!Geometry.isEmpty())
-    restoreGeometry(Geometry);
-  if (screen())
-    resize(size().boundedTo(screen()->availableGeometry().size()));
+  const bool Restored = !Geometry.isEmpty() && restoreGeometry(Geometry);
+  if (screen()) {
+    // The size it starts at leaves room around the window on a small screen;
+    // a size the user chose keeps to the screen and no more.
+    const QSize Available = screen()->availableGeometry().size();
+    resize(Restored ? size().boundedTo(Available)
+                    : fitToScreen(size(), Available));
+  }
   auto *Root = new QVBoxLayout(this);
   auto *Inputs = new QGridLayout;
   for (int I = 0; I < 2; ++I) {
@@ -321,6 +326,20 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   SettingsButton->setObjectName("comparisonSettings");
   SettingsButton->setText(tr("Settings"));
   SettingsButton->setCheckable(true);
+  // The disclosure of the panel below, which the bare word did not look like
+  // among the buttons of the row: its chevron points to the end of the line
+  // while the panel is closed and down while it is open, as the Pathfinder's
+  // panels' do.
+  SettingsButton->setProperty("glyphToggle", true);
+  SettingsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  const auto Disclose = [SettingsButton](bool Open) {
+    SettingsButton->setArrowType(Open ? Qt::DownArrow
+                                 : SettingsButton->isRightToLeft()
+                                     ? Qt::LeftArrow
+                                     : Qt::RightArrow);
+  };
+  Disclose(false);
+  connect(SettingsButton, &QToolButton::toggled, SettingsButton, Disclose);
   // Until a comparison exists, Compare is the dialog's default action: it
   // takes the accent, and Return starts it (update).  Afterwards it gives up
   // the key and keeps the accent, as the window's main action: no window is

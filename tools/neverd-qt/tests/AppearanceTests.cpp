@@ -10,6 +10,9 @@
 
 #include "../Config.h"
 #include "ActionRegistry.h"
+#include "AddressSpace.h"
+#include "ChooserView.h"
+#include "ComparisonDialog.h"
 #include "DevicePixels.h"
 #include "DialogReturnKey.h"
 #include "Docking.h"
@@ -43,8 +46,10 @@
 #include <QImage>
 #include <QInputDialog>
 #include <QItemSelectionModel>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QKeySequence>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -55,6 +60,7 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
@@ -71,6 +77,7 @@
 #include <QTextLayout>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeView>
 #include <QWheelEvent>
 #include <QWindow>
@@ -111,6 +118,18 @@ qreal luminance(const QColor &color) {
 qreal contrast(const QColor &ink, const QColor &surface) {
   const qreal a = luminance(over(ink, surface)), b = luminance(surface);
   return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+}
+
+/// \p count rows of a list of functions.
+QJsonArray functionRows(int count) {
+  QJsonArray rows;
+  for (int i = 0; i < count; ++i)
+    rows.append(QJsonObject{
+        {"display_name", QStringLiteral("function_%1").arg(i)},
+        {"address",
+         QStringLiteral("0x%1").arg(0x1000 + i * 16, 16, 16, QLatin1Char('0'))},
+        {"size", 64}});
+  return rows;
 }
 
 /// Whether \p a and \p b differ by at most \p tolerance in every channel.
@@ -1640,6 +1659,502 @@ private slots:
       return table.horizontalHeader()->grab().toImage() == selected;
     };
     QTRY_VERIFY(drawnAlike());
+  }
+
+  void aSortedHeadingKeepsItsTitleClearOfItsChevron_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<Qt::LayoutDirection>("direction");
+    for (const bool dark : {false, true})
+      for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft})
+        QTest::newRow(qPrintable(QStringLiteral("%1-%2")
+                                     .arg(dark ? "dark" : "light")
+                                     .arg(direction == Qt::LeftToRight
+                                              ? "left-to-right"
+                                              : "right-to-left")))
+            << dark << direction;
+  }
+
+  void aSortedHeadingKeepsItsTitleClearOfItsChevron() {
+    // The style sheet draws a heading's chevron in the end of its section and
+    // lays the title out over the whole padded section, so a title that ends
+    // there, as a column of numbers' does, ran into the chevron once its
+    // column was sorted.
+    QFETCH(bool, dark);
+    QFETCH(Qt::LayoutDirection, direction);
+    Theme::instance().setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    Theme::instance().apply();
+    // The interface's direction, as a language that reads from right to left
+    // sets it: a heading's title is laid out by the painter's direction.
+    QGuiApplication::setLayoutDirection(direction);
+    const auto restore = qScopeGuard(
+        [] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+    QStandardItemModel model(2, 2);
+    model.setHorizontalHeaderLabels(
+        {QStringLiteral("Name"), QStringLiteral("Length")});
+    model.setHeaderData(1, Qt::Horizontal,
+                        int(Qt::AlignRight | Qt::AlignVCenter),
+                        Qt::TextAlignmentRole);
+    QTreeView view;
+    view.setModel(&model);
+    QHeaderView *header = view.header();
+    header->setStretchLastSection(false);
+    header->resizeSection(0, 120);
+    header->resizeSection(1, 120);
+    header->setSortIndicatorShown(true);
+    header->setSortIndicator(1, Qt::AscendingOrder);
+    view.resize(400, 160);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const QImage image = header->grab().toImage();
+    const qreal scale = image.devicePixelRatio();
+    // The columns of the second section, inside its lines, that carry
+    // anything but its ground, scanned in from the end its chevron stands at.
+    const int start = header->sectionViewportPosition(1);
+    const QColor ground = image.pixelColor(qRound((start + 8) * scale), 1);
+    const int top = qRound(3 * scale);
+    const int bottom = image.height() - qRound(4 * scale);
+    const int first = qRound((start + 2) * scale);
+    const int last = qRound((start + header->sectionSize(1) - 3) * scale);
+    const auto inked = [&](int x) {
+      for (int y = top; y < bottom; ++y)
+        if (!withinTolerance(image.pixelColor(x, y), ground, 24))
+          return true;
+      return false;
+    };
+    const bool mirrored = direction == Qt::RightToLeft;
+    const int step = mirrored ? 1 : -1;
+    const auto inside = [&](int x) { return x >= first && x <= last; };
+    int x = mirrored ? first : last;
+    while (inside(x) && !inked(x))
+      x += step;
+    QVERIFY2(inside(x), "no chevron drawn");
+    // The chevron's own columns, and a title's that touches them.
+    while (inside(x) && inked(x))
+      x += step;
+    int clear = 0;
+    while (inside(x) && !inked(x)) {
+      x += step;
+      ++clear;
+    }
+    QVERIFY2(inside(x), "no title drawn beside the chevron");
+    QVERIFY2(clear >= qRound(3 * scale),
+             qPrintable(QStringLiteral("%1 clear columns between the chevron "
+                                       "and the title")
+                            .arg(clear)));
+  }
+
+  void namesInAListReadLeftToRightInARightToLeftInterface_data() {
+    QTest::addColumn<Qt::LayoutDirection>("direction");
+    QTest::newRow("left-to-right") << Qt::LeftToRight;
+    QTest::newRow("right-to-left") << Qt::RightToLeft;
+  }
+
+  void namesInAListReadLeftToRightInARightToLeftInterface() {
+    // Code reads from left to right in every interface language. A cell laid
+    // out from right to left moved the leading dot of a name to its end
+    // (".text" read "text."), so the names, which stand at the interface's
+    // start of their column as its words do, keep their order.
+    QFETCH(Qt::LayoutDirection, direction);
+    Theme::instance().setMode(Theme::Mode::Light);
+    Theme::instance().apply();
+    QGuiApplication::setLayoutDirection(direction);
+    const auto restore = qScopeGuard(
+        [] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    // The name of an import is its third column, which has no icon.
+    ChooserView list(session, space, ChooserKind::Imports);
+    constexpr int NameColumn = 2;
+    QCOMPARE(list.model().column(NameColumn).format,
+             ChooserModel::Format::Name);
+    // A short mark and then a tall stroke, so that the order shows in the
+    // first and last columns of ink whatever the font.
+    const QString name = QStringLiteral(".l");
+    list.model().setLocalRows({QJsonObject{{"name", name}}});
+    list.resize(560, 140);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    const QModelIndex cell = list.model().index(0, NameColumn);
+    const QRect rect = list.table()->visualRect(cell);
+    const QImage image = list.table()->viewport()->grab().toImage();
+    const qreal scale = image.devicePixelRatio();
+    const int left = qRound((rect.left() + 2) * scale);
+    const int right = qRound((rect.right() - 2) * scale);
+    const int top = qRound((rect.top() + 1) * scale);
+    const int bottom = qRound((rect.bottom() - 1) * scale);
+    const QColor ground = image.pixelColor(left, top);
+    // How many rows of a column carry anything but the cell's ground.
+    const auto extent = [&](int x) {
+      int first = -1, last = -1;
+      for (int y = top; y <= bottom; ++y)
+        if (!withinTolerance(image.pixelColor(x, y), ground, 24)) {
+          if (first < 0)
+            first = y;
+          last = y;
+        }
+      return first < 0 ? 0 : last - first + 1;
+    };
+    int first = -1, last = -1;
+    for (int x = left; x <= right; ++x)
+      if (extent(x) > 0) {
+        if (first < 0)
+          first = x;
+        last = x;
+      }
+    QVERIFY2(first >= 0, "no name drawn");
+    QVERIFY2(extent(first) * 2 < extent(last),
+             qPrintable(QStringLiteral("the name starts with a column %1 "
+                                       "rows high and ends with one %2")
+                            .arg(extent(first))
+                            .arg(extent(last))));
+    const bool mirrored = direction == Qt::RightToLeft;
+    const int before = first - left, after = right - last;
+    QVERIFY2(mirrored ? after < before : before < after,
+             qPrintable(QStringLiteral("%1 columns before the name, %2 after")
+                            .arg(before)
+                            .arg(after)));
+    // What the cell holds, and what a copy of its row says, are the name
+    // itself, with no mark for the direction in it.
+    QCOMPARE(cell.data().toString(), name);
+    list.table()->setCurrentIndex(cell);
+    list.table()->selectionModel()->select(
+        cell, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCOMPARE(
+        list.selectedText().section(QLatin1Char('\t'), NameColumn, NameColumn),
+        name);
+  }
+
+  void aListOfFunctionsFitsItsColumnsToItsWidth() {
+    // A narrow list of functions, as the dock beside the listing is, clipped
+    // its name's column at the edge and kept the other columns behind a
+    // scroll bar. The name now takes the room the columns after it leave, and
+    // those columns stand aside for it, the start last of all.
+    Theme::instance().setMode(Theme::Mode::Light);
+    Theme::instance().apply();
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    constexpr int Segment = 1, Start = 2, Length = 3;
+    QCOMPARE(list.model().column(Segment).format,
+             ChooserModel::Format::SegmentOf);
+    QCOMPARE(list.model().column(Start).format, ChooserModel::Format::Address);
+    QCOMPARE(list.model().column(Length).format, ChooserModel::Format::Hex);
+    list.model().setLocalRows(functionRows(60));
+    // Wide enough for every column, which gives each its starting width.
+    list.resize(1200, 400);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    QHeaderView *header = list.table()->header();
+    QVector<int> wanted(header->count());
+    for (int column = 0; column < header->count(); ++column) {
+      QVERIFY(!header->isSectionHidden(column));
+      wanted[column] = header->sectionSize(column);
+    }
+    QCOMPARE(header->length(), list.table()->viewport()->width());
+    const int digit = list.table()->fontMetrics().horizontalAdvance('0');
+    // The name's least width is twenty digits and the room of its icon, which
+    // no more than this much is.
+    const int most = std::max(header->sectionSizeHint(0), 20 * digit + 40);
+    int widest = 0;
+    int shownBefore = 0;
+    for (const int width : {200, 240, 280, 302, 330, 360, 400, 440, 460, 500,
+                            520, 560, 600, 700, 900, 1200}) {
+      list.resize(width, 400);
+      QCoreApplication::processEvents();
+      const QString where = QStringLiteral("at %1 pixels: ").arg(width);
+      QVERIFY2(
+          list.table()->horizontalScrollBar()->maximum() == 0,
+          qPrintable(where +
+                     QStringLiteral("a scroll bar of %1")
+                         .arg(list.table()->horizontalScrollBar()->maximum())));
+      QCOMPARE(header->length(), list.table()->viewport()->width());
+      const int name = header->sectionSize(0);
+      QVERIFY2(name >= 20 * digit,
+               qPrintable(where + QStringLiteral("a name of %1").arg(name)));
+      // The columns stay in the order start, length, segment: a column stays
+      // only if those that rank before it do.
+      const std::array<int, 3> ranking{Start, Length, Segment};
+      int shown = 0;
+      for (const int column : ranking)
+        shown += !header->isSectionHidden(column);
+      for (int rank = 0; rank < shown; ++rank)
+        QVERIFY2(
+            !header->isSectionHidden(ranking[rank]),
+            qPrintable(where + QStringLiteral("column %1 is hidden "
+                                              "while one after it is shown")
+                                   .arg(ranking[rank])));
+      // A shown column has its starting width, and a hidden one that would
+      // have left the name its least is no hidden one.
+      for (int rank = 0; rank < shown; ++rank)
+        QCOMPARE(header->sectionSize(ranking[rank]), wanted[ranking[rank]]);
+      if (shown < 3)
+        QVERIFY2(name - wanted[ranking[shown]] < most,
+                 qPrintable(where +
+                            QStringLiteral("column %1 is hidden with %2 pixels "
+                                           "to spare")
+                                .arg(ranking[shown])
+                                .arg(name - wanted[ranking[shown]] - most)));
+      // A list shows more columns as it grows, and grows its name once it
+      // shows no more.
+      QVERIFY2(shown >= shownBefore,
+               qPrintable(where + QStringLiteral("fewer columns")));
+      if (shown == shownBefore)
+        QVERIFY2(name >= widest,
+                 qPrintable(where + QStringLiteral("a narrower name")));
+      shownBefore = shown;
+      widest = name;
+    }
+    QCOMPARE(shownBefore, 3);
+    // The default dock, 302 pixels with its scroll bar, shows the name and as
+    // much else as there is room for, never less than the name.
+    list.resize(240, 400);
+    QCoreApplication::processEvents();
+    QVERIFY(header->isSectionHidden(Start));
+    QVERIFY(header->isSectionHidden(Length));
+    QVERIFY(header->isSectionHidden(Segment));
+    QCOMPARE(header->sectionSize(0), list.table()->viewport()->width());
+    // The other lists keep their columns at any width.
+    ChooserView names(session, space, ChooserKind::Names);
+    names.resize(240, 400);
+    names.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&names));
+    for (int column = 0; column < names.model().columnCount(); ++column)
+      QVERIFY(!names.table()->header()->isSectionHidden(column));
+  }
+
+  void aListOfFunctionsKeepsTheColumnItIsSortedBy() {
+    // A list in an order it does not show reads as no order at all, so the
+    // column it is sorted by is the first to stay, ahead of the start.
+    Theme::instance().setMode(Theme::Mode::Light);
+    Theme::instance().apply();
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    constexpr int Start = 2, Length = 3;
+    list.model().setLocalRows(functionRows(60));
+    list.resize(1200, 400);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    QHeaderView *header = list.table()->header();
+    const int startWidth = header->sectionSize(Start);
+    const int lengthWidth = header->sectionSize(Length);
+    QVERIFY2(lengthWidth <= startWidth, "the length is the wider column");
+    // The narrowest list that shows the start shows nothing after it.
+    int width = 200;
+    for (; width < 1200; width += 2) {
+      list.resize(width, 400);
+      QCoreApplication::processEvents();
+      if (!header->isSectionHidden(Start))
+        break;
+    }
+    QVERIFY(!header->isSectionHidden(Start));
+    QVERIFY(header->isSectionHidden(Length));
+    // Sorted by its length, the same list shows that column instead.
+    header->setSortIndicator(Length, Qt::AscendingOrder);
+    QVERIFY(!header->isSectionHidden(Length));
+    QVERIFY(header->isSectionHidden(Start));
+    QCOMPARE(list.table()->horizontalScrollBar()->maximum(), 0);
+    // And it goes back to the start once the length is no longer the order.
+    header->setSortIndicator(Start, Qt::AscendingOrder);
+    QVERIFY(!header->isSectionHidden(Start));
+    QVERIFY(header->isSectionHidden(Length));
+  }
+
+  void copyingFromANarrowListOfFunctionsTakesEveryColumn() {
+    // What a copy holds does not depend on how wide the list is: the columns
+    // that a narrow list has no room for are copied with the others.
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    list.model().setLocalRows(functionRows(3));
+    list.resize(1200, 300);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    const auto copied = [&](int width) {
+      list.resize(width, 300);
+      QCoreApplication::processEvents();
+      const QModelIndex first = list.model().index(1, 0);
+      list.table()->setCurrentIndex(first);
+      list.table()->selectionModel()->select(
+          first,
+          QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+      return list.selectedText();
+    };
+    const QString wide = copied(1200);
+    const QString narrow = copied(240);
+    QVERIFY(list.table()->header()->isSectionHidden(2));
+    QCOMPARE(narrow, wide);
+    const QStringList fields = narrow.split(QLatin1Char('\t'));
+    QCOMPARE(fields.size(), 4);
+    QCOMPARE(fields.at(0), QStringLiteral("function_1"));
+    QVERIFY(!fields.at(2).isEmpty());
+    QVERIFY(!fields.at(3).isEmpty());
+  }
+
+  void aCellThatCutsItsTextShortTellsItAll() {
+    // A narrow list cuts a long name short with an ellipsis, so that what the
+    // name says is in a tooltip: the whole name, and the linkage name after
+    // it if the row has one. A cell that shows all of its text has no
+    // tooltip of its own.
+    Theme::instance().setMode(Theme::Mode::Light);
+    Theme::instance().apply();
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    const QString longName = QStringLiteral(
+        "std::__cxx11::basic_string<char, std::char_traits<char>, "
+        "std::allocator<char>>::_M_construct");
+    list.model().setLocalRows(QJsonArray{
+        QJsonObject{{"display_name", longName}, {"address", "0x1000"}},
+        QJsonObject{{"display_name", longName},
+                    {"linkage_name", "_ZNSt7__cxx1112basic_string"},
+                    {"address", "0x2000"}},
+        QJsonObject{{"display_name", "foo"},
+                    {"linkage_name", "_Z3foov"},
+                    {"address", "0x3000"}},
+        QJsonObject{{"display_name", "bar"}, {"address", "0x4000"}}});
+    list.resize(302, 300);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    QCoreApplication::processEvents();
+    const auto tooltipOf = [&](int row) {
+      // A tooltip that is hidden stays for a moment, with its text.
+      QToolTip::hideText();
+      QTest::qWaitFor([] { return !QToolTip::isVisible(); }, 2000);
+      const QRect cell = list.table()->visualRect(list.model().index(row, 0));
+      const QPoint at = cell.center();
+      QHelpEvent event(QEvent::ToolTip, at,
+                       list.table()->viewport()->mapToGlobal(at));
+      QCoreApplication::sendEvent(list.table()->viewport(), &event);
+      return QToolTip::isVisible() ? QToolTip::text() : QString();
+    };
+    QCOMPARE(tooltipOf(0), longName);
+    QCOMPARE(tooltipOf(1), longName + QLatin1Char('\n') +
+                               QStringLiteral("_ZNSt7__cxx1112basic_string"));
+    QCOMPARE(tooltipOf(2), QStringLiteral("_Z3foov"));
+    QCOMPARE(tooltipOf(3), QString());
+    QToolTip::hideText();
+  }
+
+  void anEmptyListSaysSoWhereItsRowsWouldBe_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("light") << false;
+    QTest::newRow("dark") << true;
+  }
+
+  void anEmptyListSaysSoWhereItsRowsWouldBe() {
+    // A list with nothing to show left its rows' area blank, with only
+    // "0 items" in the status line far below. It now says so over the rows'
+    // area, once it has settled: not while it waits for its rows.
+    QFETCH(bool, dark);
+    Theme &theme = Theme::instance();
+    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    theme.apply();
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Bookmarks);
+    list.model().setLocalRows({});
+    list.resize(420, 260);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    auto *empty = list.findChild<QLabel *>(QStringLiteral("chooserEmpty"));
+    QVERIFY(empty);
+    QVERIFY(empty->isVisible());
+    QCOMPARE(empty->text(), ChooserView::tr("No items"));
+    // Centered in the rows' area, a little above its middle, and out of the
+    // pointer's way.
+    const QRect area = list.table()->viewport()->rect();
+    QVERIFY2(area.contains(empty->geometry()),
+             qPrintable(QStringLiteral("%1 outside %2")
+                            .arg(QDebug::toString(empty->geometry()))
+                            .arg(QDebug::toString(area))));
+    QVERIFY(qAbs(empty->geometry().center().x() - area.center().x()) <= 1);
+    QVERIFY(empty->geometry().center().y() < area.center().y());
+    QVERIFY(empty->testAttribute(Qt::WA_TransparentForMouseEvents));
+    // It is drawn, in a color that reads on the rows' ground.
+    const QImage image = list.table()->viewport()->grab().toImage();
+    const qreal scale = image.devicePixelRatio();
+    const QRect box(qRound(empty->x() * scale), qRound(empty->y() * scale),
+                    qRound(empty->width() * scale),
+                    qRound(empty->height() * scale));
+    const QColor ground =
+        image.pixelColor(box.left() + 1, box.top() + box.height() / 2);
+    qreal reading = 0;
+    for (int y = box.top(); y <= box.bottom(); ++y)
+      for (int x = box.left(); x <= box.right(); ++x)
+        reading = std::max(reading, contrast(image.pixelColor(x, y), ground));
+    QVERIFY2(
+        reading >= 3.0,
+        qPrintable(
+            QStringLiteral("the text reads at %1:1").arg(reading, 0, 'f', 2)));
+    QVERIFY2(contrast(theme.chrome(QLatin1String("SecondaryText")), ground) >=
+                 4.5,
+             "the color of the text is below 4.5:1 on the ground");
+    // Rows take it away, and their absence brings it back.
+    list.model().setLocalRows(
+        QJsonArray{QJsonObject{{"address", "0x1000"}, {"text", "mark"}}});
+    QVERIFY(!empty->isVisible());
+    list.model().setLocalRows({});
+    QVERIFY(empty->isVisible());
+    // A filter that matches nothing says so in its own words, and while the
+    // filter waits to search the list is not yet empty.
+    list.setFilterText(QStringLiteral("zzz"));
+    QVERIFY(!empty->isVisible());
+    QTRY_VERIFY(empty->isVisible());
+    QCOMPARE(empty->text(), ChooserView::tr("No results"));
+  }
+
+  void theComparisonSettingsToggleShowsItsDisclosure_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<Qt::LayoutDirection>("direction");
+    for (const bool dark : {false, true})
+      for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft})
+        QTest::newRow(qPrintable(QStringLiteral("%1-%2")
+                                     .arg(dark ? "dark" : "light")
+                                     .arg(direction == Qt::LeftToRight
+                                              ? "left-to-right"
+                                              : "right-to-left")))
+            << dark << direction;
+  }
+
+  void theComparisonSettingsToggleShowsItsDisclosure() {
+    // Among the row's buttons the bare word "Settings" did not look like
+    // something to press. It opens the panel below the row, which its
+    // chevron says as a disclosure's does: it points to the end of the line
+    // while the panel is closed and down while it is open.
+    QFETCH(bool, dark);
+    QFETCH(Qt::LayoutDirection, direction);
+    Theme::instance().setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    Theme::instance().apply();
+    QGuiApplication::setLayoutDirection(direction);
+    const auto restore = qScopeGuard(
+        [] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+    ComparisonDialog dialog(QStringLiteral("unused-worker"), QString(),
+                            nullptr);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *toggle = dialog.findChild<QToolButton *>("comparisonSettings");
+    auto *panel = dialog.findChild<QCheckBox *>("comparisonAnalyzeRegions");
+    QVERIFY(toggle && panel);
+    const Qt::ArrowType closed =
+        direction == Qt::RightToLeft ? Qt::LeftArrow : Qt::RightArrow;
+    QVERIFY(!panel->isVisible());
+    QCOMPARE(toggle->arrowType(), closed);
+    // The chevron has room beside the word, and what is drawn changes when
+    // the panel opens.
+    const int word = toggle->fontMetrics().horizontalAdvance(toggle->text());
+    QVERIFY2(toggle->width() >= word + 12,
+             qPrintable(QStringLiteral("%1 wide for a word %2 wide")
+                            .arg(toggle->width())
+                            .arg(word)));
+    const QImage shut = toggle->grab().toImage();
+    toggle->click();
+    QVERIFY(panel->isVisible());
+    QCOMPARE(toggle->arrowType(), Qt::DownArrow);
+    QVERIFY(toggle->grab().toImage() != shut);
+    toggle->click();
+    QVERIFY(!panel->isVisible());
+    QCOMPARE(toggle->arrowType(), closed);
   }
 
   void splitterHandlesKeepAHairlineInTheirRoom_data() {

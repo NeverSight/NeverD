@@ -40,6 +40,11 @@ enum Column {
   Columns
 };
 
+/// The columns of counts, whose numbers and titles stand against their right
+/// edge.
+constexpr Column CountColumns[] = {TypesColumn, PrototypesColumn,
+                                   ConflictsColumn};
+
 } // namespace
 
 TypeLibrariesView::TypeLibrariesView(Session &session, QWidget *parent)
@@ -69,6 +74,9 @@ TypeLibrariesView::TypeLibrariesView(Session &session, QWidget *parent)
   table_ = new QTreeWidget(this);
   table_->setObjectName(QStringLiteral("typeLibrariesList"));
   table_->setColumnCount(Columns);
+  for (const Column column : CountColumns)
+    table_->headerItem()->setTextAlignment(column,
+                                           Qt::AlignRight | Qt::AlignVCenter);
   table_->setRootIsDecorated(false);
   table_->setUniformRowHeights(true);
   table_->setAllColumnsShowFocus(true);
@@ -219,7 +227,7 @@ void TypeLibrariesView::listed(const QJsonObject &payload) {
                                .arg(names.join(QStringLiteral(", "))));
         }
       }
-      for (int column : {TypesColumn, PrototypesColumn, ConflictsColumn})
+      for (const Column column : CountColumns)
         item->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
       if (name == current)
         table_->setCurrentItem(item);

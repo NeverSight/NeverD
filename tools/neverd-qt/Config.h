@@ -136,6 +136,13 @@ inline constexpr int kChooserViewCommandGroupSpacing = 12;
 /// from the line's end, on the right or, right to left, on the left; the
 /// status text keeps its own margins.
 inline constexpr int kChooserViewStatusActionInset = 6;
+/// A list of functions never gives its name less than this many digit widths
+/// of its font, beside its icon, however narrow the list is: the other
+/// columns stand aside for it (ChooserView::fitColumns) rather than clip it.
+inline constexpr int kChooserViewFunctionNameDigits = 20;
+/// What an empty list says keeps this far from the edges of its rows' area on
+/// each side, so that a long sentence wraps before it touches them.
+inline constexpr int kChooserViewEmptyMargin = 24;
 
 // tools/neverd-qt/app/CodeView.cpp
 inline constexpr int kCodeViewMargin = 6;
@@ -372,8 +379,21 @@ inline constexpr int kWorkbenchStyleTabButtonInset = 4;
 /// box and a spin box.  A spin box's text keeps it from the box's buttons
 /// too.
 inline constexpr int kWorkbenchStyleFieldTextInset = 5;
+/// A sorted heading's title keeps this much room more from the end of its
+/// section, for the chevron of the sort.  theme.qss draws the chevron ten
+/// pixels wide in the section's end and pads the title six pixels in from the
+/// line there, where Qt's common style takes the chevron's room off the title
+/// itself: the ten pixels, less the seven the title keeps already, and a gap
+/// of four.
+inline constexpr int kWorkbenchStyleHeaderChevronRoom = 7;
 /// A toolbar's separator stops this far short of the bar's edges.
 inline constexpr int kWorkbenchStyleToolBarSeparatorInset = 3;
+
+// tools/neverd-qt/app/ScreenRoom.h
+/// What a large window leaves of a screen too small for its size, in width and
+/// height: its title bar and buttons stay clear of the screen's edges and of
+/// a taskbar's.
+inline constexpr QSize kScreenRoomMargin{48, 80};
 
 inline constexpr QSize kQuickStartDialogSize{900, 560};
 inline constexpr QSize kQuickStartMinimumDialogSize{720, 460};

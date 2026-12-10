@@ -29,9 +29,6 @@ public:
   void reveal();
   void dismiss();
 
-signals:
-  void widthChanged(int width);
-
 protected:
   bool eventFilter(QObject *object, QEvent *event) override;
   void paintEvent(QPaintEvent *event) override;

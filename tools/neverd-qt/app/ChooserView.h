@@ -172,7 +172,8 @@ public:
   /// Locate a link target, clearing a filter that could hide it.
   void locateAddress(Address address, ChooserModel::Located done);
   /// The selected rows, or else the current one, as text: a line a row in
-  /// table order, its shown columns in header order separated by tabs.
+  /// table order, its columns in header order separated by tabs, those that
+  /// a narrow list has no room to show too.
   QString selectedText() const;
   /// Let the user run \p command on the current row by its key, which then
   /// wins over a window-wide command with the same key.
@@ -192,6 +193,16 @@ protected:
 
 private:
   void resumeLoading();
+  /// Show the columns of a list of functions that its width leaves room for,
+  /// as many as keep its name at least its least width, and give the name the
+  /// rest. The start stays longest, then the length, then the segment; the
+  /// column the list is sorted by goes first of them, so that the order it
+  /// shows is the one it keeps.
+  void fitColumns();
+  /// Say that the list has nothing to show, where its rows would be, once it
+  /// has settled with none: it is not loading, cancelled or failed.
+  void updateEmptyState(bool busy);
+  void placeEmptyState();
   void advanceComputedStrings();
   void showComputedStringDetails();
   Session &session_;
@@ -211,6 +222,8 @@ private:
   /// Holds the filter with its margins, and hides with it.
   QWidget *filterRow_;
   QLineEdit *filter_;
+  /// Over the rows' area, shown while the list is empty.
+  QLabel *empty_;
   QLabel *status_;
   ProgressStrip *progress_;
   QPushButton *cancel_;
@@ -220,6 +233,12 @@ private:
   QString error_;
   bool busy_ = false;
   QTimer filterTimer_;
+  /// The columns after the name that fitColumns shows, longest kept first;
+  /// empty for a list that shows all of its columns at their widths.
+  QVector<int> keptColumns_;
+  /// The width each column starts at, and the least of the name's.
+  QVector<int> columnWidths_;
+  int nameLeast_ = 0;
 };
 
 } // namespace neverd::gui
