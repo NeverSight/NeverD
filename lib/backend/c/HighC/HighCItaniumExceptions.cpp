@@ -483,8 +483,11 @@ void HighCWriter::writeBridgeThunks(const HighFunc &Func) {
     OS << "    struct " << Invoke.Thunk << " *call = context;\n";
     OS << "    (void)call;\n";
     OS << "    ";
+    // The result converts to its field's type as an assignment's value
+    // converts to its variable's (mmap's pointer to the integer it is).
     if (Assigns)
-      OS << "call->result = " << exprStr(*replacing(Value, &Made, Call))
+      OS << "call->result = "
+         << assignedText(Result, Value, exprStr(*replacing(Value, &Made, Call)))
          << ";\n";
     else
       OS << callStatementText(*Call) << "\n";

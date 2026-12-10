@@ -13,6 +13,7 @@
 
 #include "HighCWriter.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
@@ -594,8 +595,13 @@ void HighCWriter::writeVoidCallDestination(const HighStmt &Stmt, int Indent) {
       !Analysis.OmittedCallResults.count(&Stmt) &&
       (isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
        DeclaredCNames.count(Printed))) {
+    // The missing value converts to the variable's declared type, as an
+    // assigned value does (a pointer `cwd` holds getcwd's result elsewhere).
+    std::string Unknown = unknownValueText(*Stmt.Dst, "value");
+    if (const TypeRef Declared = declaredTypeOf(*Stmt.Dst, Printed))
+      Unknown = assignedText(Declared, *Stmt.Dst, std::move(Unknown));
     emitIndent(Indent);
-    OS << Printed << " = " << unknownValueText(*Stmt.Dst, "value") << ";\n";
+    OS << Printed << " = " << Unknown << ";\n";
   }
 }
 
@@ -1252,6 +1258,25 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                                            Stmt.Val->Type, ValueText)
                        : std::nullopt)
         OS << *Bits;
+      // A function the unit defines returns the integer its definition prints
+      // (Rust's Option<u64> in RAX:RDX, an __int128): the record its caller
+      // models of that width is those bytes, low register first on a
+      // little-endian target.
+      else if (const TypeRef Returned =
+                   Stmt.Val->Kind == ExprKind::Call &&
+                           archLittleEndian(Opts.TheArch) &&
+                           DestinationType != DeclaredCTypes.end() &&
+                           DestinationType->second &&
+                           DestinationType->second->Kind ==
+                               NdTypeKind::Struct &&
+                           !DestinationType->second->IsEnum
+                       ? knownCallReturnType(*Stmt.Val)
+                       : nullptr;
+               Returned && Returned->Kind == NdTypeKind::Int &&
+               !Returned->IsEnum &&
+               Returned->Size == DestinationType->second->Size)
+        OS << "__builtin_bit_cast(" << typeToC(DestinationType->second) << ", "
+           << ValueText << ")";
       else
         OS << ValueText;
     } else {
