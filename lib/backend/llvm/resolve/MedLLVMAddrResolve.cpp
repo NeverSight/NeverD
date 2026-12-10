@@ -30,6 +30,8 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Diagnostic.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/ScopeExit.h"
 
 #include <algorithm>
@@ -87,6 +89,23 @@ struct ProofKeyHash {
   size_t operator()(const std::pair<A, B> &Key) const {
     return finish(mix(mix(0, bits(Key.first)), bits(Key.second)));
   }
+};
+
+/// An open-addressing table's view of a proof key: ProofKeyHash's hash, and
+/// two sentinels a proof never puts in element Slot, a depth or a variable
+/// kind (-1 and -2).
+template <typename KeyT, size_t Slot> struct NegativeSlotKeyInfo {
+  static KeyT sentinel(int Value) {
+    KeyT Key{};
+    std::get<Slot>(Key) = Value;
+    return Key;
+  }
+  static KeyT getEmptyKey() { return sentinel(-1); }
+  static KeyT getTombstoneKey() { return sentinel(-2); }
+  static unsigned getHashValue(const KeyT &Key) {
+    return static_cast<unsigned>(ProofKeyHash()(Key));
+  }
+  static bool isEqual(const KeyT &A, const KeyT &B) { return A == B; }
 };
 
 struct IndexedPointerLaneSummary {
@@ -4634,18 +4653,6 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
       PhiEdgeFeasibility::ProvenFeasible)
     return false;
 
-  uint32_t WorkLeft = limits::kMaxPointerRecurrenceEvidenceWork;
-  bool Exhausted = false;
-  auto consume = [&]() {
-    if (!WorkLeft) {
-      Exhausted = true;
-      return false;
-    }
-    --WorkLeft;
-    ++AddressProvenanceWork.RecurrenceNodes;
-    return true;
-  };
-
   auto sameVar = [](const MedVar &A, const MedVar &B) {
     return !A.isConst() && !B.isConst() && A.Kind == B.Kind && A.Id == B.Id &&
            A.SSAVer == B.SSAVer;
@@ -4662,6 +4669,101 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
     const TargetRegInfo &TRI = getTargetRegInfo(A.TheArch);
     return TRI.isSubRegOf(A.RegOff, A.Size, B.RegOff, B.Size) ||
            TRI.isSubRegOf(B.RegOff, B.Size, A.RegOff, A.Size);
+  };
+
+  // Every proof below that can accept this arm reaches the PHI, or a
+  // register-view alias of it, from Arg along the edges walked here: PHI
+  // arguments, pointer-preserving inputs, frame reloads' stores, both
+  // operands of ADD and SUB, and the value arms of SELECT and OR. An arm
+  // that reaches neither is never recurrent, however much work its proof
+  // is given.
+  auto mayReachPhi = [&]() {
+    // The values a proof accepts on reaching, matched as sameVar does.
+    std::unordered_set<Key, ProofKeyHash> Targets{keyOf(Phi.Output)};
+    if (CurMedFunc)
+      for (const MedBlock &Block : CurMedFunc->Blocks)
+        for (const PhiNode &Other : Block.Phis)
+          if (isSubregisterAlias(Other.Output, Phi.Output))
+            Targets.insert(keyOf(Other.Output));
+    std::vector<MedVar> Work{Arg};
+    std::unordered_set<Key, ProofKeyHash> Seen;
+    while (!Work.empty()) {
+      if (Seen.size() >=
+          ::neverd::limits::backend::kMaxPointerRecurrenceReachNodes)
+        return true;
+      const MedVar Current = Work.back();
+      Work.pop_back();
+      if (Current.isConst())
+        continue;
+      if (Targets.count(keyOf(Current)))
+        return true;
+      if (!Seen.insert(keyOf(Current)).second)
+        continue;
+      if (const PhiNode *Nested = lookupPhi(Current)) {
+        if (Nested == &Phi || isSubregisterAlias(Nested->Output, Phi.Output))
+          return true;
+        for (const auto &[NestedPred, NestedArg] : Nested->Args)
+          Work.push_back(NestedArg);
+        continue;
+      }
+      const MedOp *Def = lookupDef(Current);
+      if (!Def)
+        continue;
+      if (auto Forwarded = pointerPreservingInput(*Def)) {
+        Work.push_back(*Forwarded);
+      } else if (Def->Opcode == NdOp::LOAD) {
+        std::vector<MedVar> Sources;
+        if (collectFrameReloadSources(*Def, Sources))
+          Work.insert(Work.end(), Sources.begin(), Sources.end());
+      } else if ((Def->Opcode == NdOp::INT_ADD ||
+                  Def->Opcode == NdOp::INT_SUB) &&
+                 Def->NumInputs >= 2) {
+        Work.push_back(Def->Inputs[0]);
+        Work.push_back(Def->Inputs[1]);
+      } else if (Def->Opcode == NdOp::SELECT && Def->NumInputs >= 3) {
+        Work.push_back(Def->Inputs[1]);
+        Work.push_back(Def->Inputs[2]);
+      } else if (Def->Opcode == NdOp::INT_OR) {
+        MedVar Cond, ArmT, ArmF;
+        if (isMaskedSelectOr(*Def, Cond, ArmT, ArmF)) {
+          Work.push_back(ArmT);
+          Work.push_back(ArmF);
+        }
+      }
+    }
+    return false;
+  };
+
+  static_assert(::neverd::limits::backend::kPointerRecurrenceReachCheckWork <
+                limits::kMaxPointerRecurrenceEvidenceWork);
+  uint32_t WorkLeft = limits::kMaxPointerRecurrenceEvidenceWork;
+  bool Exhausted = false;
+  bool ReachChecked = false;
+  auto consume = [&]() {
+    if (!WorkLeft) {
+      Exhausted = true;
+      return false;
+    }
+    // A long proof first asks, once, whether it can succeed at all. One that
+    // cannot ends here as an exhausted one would: every acceptance below
+    // requires the budget unexhausted. Inside an unpublished frame-reload
+    // transaction the walk's own reload queries would mark that transaction
+    // re-entered, so the proof runs as it always has.
+    if (!ReachChecked &&
+        WorkLeft ==
+            limits::kMaxPointerRecurrenceEvidenceWork -
+                ::neverd::limits::backend::kPointerRecurrenceReachCheckWork) {
+      ReachChecked = true;
+      if (FrameReloadSourceState != FrameReloadCacheState::Building &&
+          !mayReachPhi()) {
+        WorkLeft = 0;
+        Exhausted = true;
+        return false;
+      }
+    }
+    --WorkLeft;
+    ++AddressProvenanceWork.RecurrenceNodes;
+    return true;
   };
 
   // Pure COPY-like recurrences do not need the bounded general recurrence
@@ -4710,23 +4812,28 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
   // Memoize only complete acyclic slices. A result that used an active-path
   // cycle assumption is context-dependent and must never escape that path.
   // Each outer query has one fixed target/base; reset the memo at depth zero.
+  // A proof visits each node a few times and keeps no per-node allocation:
+  // the memo and the active path are open-addressing tables, and the pointer
+  // inputs are one edge list, which only the rare component check below
+  // turns into adjacency.
   using RecurrenceKey = std::tuple<AddressProvenanceVarKey, int, bool>;
-  std::unordered_map<RecurrenceKey, RecurrencePathProof, ProofKeyHash>
+  llvm::DenseMap<RecurrenceKey, RecurrencePathProof,
+                 NegativeSlotKeyInfo<RecurrenceKey, 1>>
       RecurrenceMemo;
   using PointerNode = std::pair<AddressProvenanceVarKey, bool>;
   auto pointerNode = [](const MedVar &V, bool Direct) {
     return PointerNode{addressProvenanceVarKey(V), Direct && V.isConst()};
   };
-  std::unordered_map<PointerNode, std::vector<PointerNode>, ProofKeyHash>
-      PointerInputs;
+  std::vector<std::pair<PointerNode, PointerNode>> PointerEdges;
   std::unordered_set<PointerNode, ProofKeyHash> PointerAnchors;
   uint64_t CycleVisits = 0;
   // Backtrack one active path. Copying a tree of all ancestors for every
   // recursive edge makes a bounded proof spend most of its time allocating
   // and freeing path nodes on large, reconvergent SSA graphs.
-  std::unordered_set<Key, ProofKeyHash> Active;
+  using ActiveSet = llvm::DenseSet<Key, NegativeSlotKeyInfo<Key, 0>>;
+  ActiveSet Active;
   struct LeavePath {
-    std::unordered_set<Key, ProofKeyHash> &Active;
+    ActiveSet &Active;
     Key Node;
     ~LeavePath() { Active.erase(Node); }
   };
@@ -4739,7 +4846,7 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
                             bool DirectPhiConstant) -> RecurrencePathProof {
     if (Depth == 0) {
       RecurrenceMemo.clear();
-      PointerInputs.clear();
+      PointerEdges.clear();
       PointerAnchors.clear();
     }
     if (!consume() ||
@@ -4754,7 +4861,7 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
     const uint64_t CyclesBefore = CycleVisits;
     const PointerNode Node = pointerNode(Start, DirectPhiConstant);
     auto linkInput = [&](const MedVar &Input, bool Direct = false) {
-      PointerInputs[Node].push_back(pointerNode(Input, Direct));
+      PointerEdges.emplace_back(Node, pointerNode(Input, Direct));
     };
     auto evaluate = [&]() -> RecurrencePathProof {
       if (!Start.isConst() && sameVar(Start, Target)) {
@@ -4917,7 +5024,9 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
       // proof. Only pointer-carrying inputs are linked: a scalar offset or a
       // SELECT predicate cannot anchor an otherwise uninitialized pointer.
       std::unordered_map<PointerNode, std::vector<PointerNode>, ProofKeyHash>
-          Users;
+          PointerInputs, Users;
+      for (const auto &[From, To] : PointerEdges)
+        PointerInputs[From].push_back(To);
       std::unordered_set<PointerNode, ProofKeyHash> Visited, Anchored;
       std::vector<PointerNode> Work{Node}, Anchors;
       while (!Work.empty()) {
@@ -4948,7 +5057,7 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
         Result = {};
     }
     if (CyclesBefore == CycleVisits && !Exhausted)
-      RecurrenceMemo.emplace(MemoKey, Result);
+      RecurrenceMemo.try_emplace(MemoKey, Result);
     return Result;
   };
 

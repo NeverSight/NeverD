@@ -212,6 +212,12 @@ inline constexpr int kMedLLVMWritableDataI386WritableBlendAddrBudget = 64;
 /// Producer-DAG work for a runtime displacement; exhaustion is unproved.
 inline constexpr unsigned kMaxRuntimeOffsetSourceNodes = 256;
 inline constexpr unsigned kMaxRuntimeOffsetSourceDepth = 32;
+/// The work a PHI incoming recurrence proof spends before it asks, once,
+/// whether the incoming value reaches the PHI at all.
+inline constexpr uint32_t kPointerRecurrenceReachCheckWork = 4096;
+/// The values that walk may visit. Past them the incoming value counts as
+/// reaching the PHI, and the proof goes on.
+inline constexpr size_t kMaxPointerRecurrenceReachNodes = 65536;
 /// Write and edge transfers in an escaped-frame runtime-source query.
 inline constexpr size_t kMaxFrameRuntimeSourceWork = 1048576;
 inline constexpr unsigned

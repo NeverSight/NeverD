@@ -7,6 +7,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/Limits.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
@@ -14457,6 +14458,110 @@ TEST(MachOLLVMDataPointerBoundary, RecurrenceQueriesVisitSharedDagsOnce) {
         EXPECT_LE(Aliases, Levels + 8);
       }
     }
+  }
+}
+
+// Prepends to Ops a complete binary tree of SELECTs on Condition, Depth
+// levels deep, whose leaves are all Leaf, and returns its root. No two
+// selections share a node, so a recurrence proof visits every one.
+static MedVar prependSelectTree(std::vector<MedOp> &Ops,
+                                const MedVar &Condition, const MedVar &Leaf,
+                                unsigned Depth, int &NextId) {
+  if (Depth == 0)
+    return Leaf;
+  const MedVar TrueArm =
+      prependSelectTree(Ops, Condition, Leaf, Depth - 1, NextId);
+  const MedVar FalseArm =
+      prependSelectTree(Ops, Condition, Leaf, Depth - 1, NextId);
+  MedOp Choice;
+  Choice.Opcode = NdOp::SELECT;
+  Choice.Output = Leaf;
+  Choice.Output.Kind = MedVar::Temp;
+  Choice.Output.Id = NextId++;
+  Choice.Output.SSAVer = 1;
+  Choice.addInput(Condition);
+  Choice.addInput(TrueArm);
+  Choice.addInput(FalseArm);
+  Ops.push_back(Choice);
+  return Choice.Output;
+}
+
+TEST(MachOLLVMDataPointerBoundary,
+     RecurrenceProofOfAnArmThatCannotReachThePhiStopsEarly) {
+  constexpr unsigned Depth = 12;
+  for (Arch Target : {Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<unsigned>(Target));
+    BinaryImage Image = makeSpilledConstTableImage(Target);
+    MedFunc Func = makeRecurrentConstTableLookup(Target);
+    auto &Latch = Func.Blocks[2];
+    const PhiNode &Phi = Func.Blocks[1].Phis.front();
+    // The backedge advances a value computed from the index alone.
+    std::vector<MedOp> Tree;
+    int NextId = 1000;
+    const MedVar Root = prependSelectTree(Tree, Func.Params.front(),
+                                          Func.Params.front(), Depth, NextId);
+    Latch.Ops.front().Inputs[0] = Root;
+    Latch.Ops.insert(Latch.Ops.begin(), Tree.begin(), Tree.end());
+    MedLLVMEmitter Emitter;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+        Emitter, Func, Image, Target, BinaryFormat::MachO);
+    EXPECT_FALSE(MedLLVMProvenanceTestPeer::incomingIsRecurrent(
+        Emitter, Phi, 2, Phi.Args[1].second));
+    // The tree alone takes twice the work at which the proof first asks
+    // whether the arm reaches the PHI at all.
+    EXPECT_LE(MedLLVMProvenanceTestPeer::recurrenceNodeWork(Emitter).first,
+              ::neverd::limits::backend::kPointerRecurrenceReachCheckWork);
+  }
+}
+
+TEST(MachOLLVMDataPointerBoundary,
+     RecurrenceProofOutlivesItsReachCheckThroughAMaskedSelection) {
+  constexpr unsigned Depth = 12;
+  for (Arch Target : {Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<unsigned>(Target));
+    const unsigned PointerSize = getTargetRegInfo(Target).PointerSize;
+    BinaryImage Image = makeSpilledConstTableImage(Target);
+    MedFunc Func = makeRecurrentConstTableLookup(Target);
+    auto &Latch = Func.Blocks[2];
+    const PhiNode &Phi = Func.Blocks[1].Phis.front();
+    const MedVar Index = Func.Params.front();
+    // (Tree & -zext(Index == 0)) | (Phi & ~-zext(Index == 0)), where every
+    // leaf of the tree is the PHI too: only the selection's value arms lead
+    // back to it.
+    std::vector<MedOp> Ops;
+    int NextId = 1000;
+    const MedVar Tree =
+        prependSelectTree(Ops, Index, Phi.Output, Depth, NextId);
+    auto append = [&](NdOp Opcode, uint16_t Size,
+                      std::initializer_list<MedVar> Inputs) {
+      MedOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Phi.Output;
+      Op.Output.Id = NextId++;
+      Op.Output.Size = Size;
+      for (const MedVar &Input : Inputs)
+        Op.addInput(Input);
+      Ops.push_back(Op);
+      return Op.Output;
+    };
+    const MedVar IsZero =
+        append(NdOp::INT_EQUAL, 1, {Index, MedVar::makeConst(0, PointerSize)});
+    const MedVar Wide = append(NdOp::INT_ZEXT, PointerSize, {IsZero});
+    const MedVar Mask = append(NdOp::INT_NEG2, PointerSize, {Wide});
+    const MedVar Inverse = append(NdOp::INT_NOT, PointerSize, {Mask});
+    const MedVar Chosen = append(NdOp::INT_AND, PointerSize, {Mask, Tree});
+    const MedVar Kept =
+        append(NdOp::INT_AND, PointerSize, {Inverse, Phi.Output});
+    const MedVar Selected = append(NdOp::INT_OR, PointerSize, {Chosen, Kept});
+    Latch.Ops.front().Inputs[0] = Selected;
+    Latch.Ops.insert(Latch.Ops.begin(), Ops.begin(), Ops.end());
+    MedLLVMEmitter Emitter;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+        Emitter, Func, Image, Target, BinaryFormat::MachO);
+    EXPECT_TRUE(MedLLVMProvenanceTestPeer::incomingIsRecurrent(
+        Emitter, Phi, 2, Phi.Args[1].second));
+    EXPECT_GT(MedLLVMProvenanceTestPeer::recurrenceNodeWork(Emitter).first,
+              ::neverd::limits::backend::kPointerRecurrenceReachCheckWork);
   }
 }
 

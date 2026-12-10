@@ -1199,9 +1199,9 @@ bool MedLLVMEmitter::collectFrameReloadSources(
   if (Locator->second.OpIndex >= Block.Ops.size())
     return false;
   const MedOp &IndexedLoad = Block.Ops[Locator->second.OpIndex];
-  // A copied lookalike is not an occurrence in this function. Revalidate both
-  // membership and the complete stable key before consulting the proof cache.
-  if (&IndexedLoad != &Load || frameReloadOccurrenceKey(IndexedLoad) != Key)
+  // A copied lookalike is not an occurrence in this function. The indexed
+  // operation itself is: its stable key is Key, computed from it above.
+  if (&IndexedLoad != &Load)
     return false;
 
   if (FrameReloadSourceState == FrameReloadCacheState::Building) {
