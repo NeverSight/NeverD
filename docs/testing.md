@@ -23524,7 +23524,8 @@ both C views printed the count the row ends with (such a call now ends its
 block, and `LowToMedSSA.AnInvokesResultPairIsReadWhereItsCodeGoesOn` and
 `AnInvokesWideResultIsReadWhereItsCodeGoesOn` require an AArch64 indirect
 call's X0:X1 pair and an ARM call's 64-bit result read in the block after it
-to stay the call's results);
+to stay the call's results, and `TheGraphDrawsTheCallsOfOneRowAsOneBlock`
+requires the graph view to draw the three calls as one block, as IDA does);
 `AHandlerRethrowsTheObjectItCaught` rethrows the object a translated handler
 caught, throws a new one of the same class or returns, and passes an int
 through a translated frame that only cleans up: the catch matches the

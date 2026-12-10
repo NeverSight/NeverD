@@ -136,6 +136,63 @@ std::optional<va_t> guardedCTRSkip(const LowBlock &Block) {
   return Guard->Inputs[0].Offset;
 }
 
+/// How the graph draws \p F's blocks: as IDA's does, breaking a block only
+/// where control does. The CFG also ends a block at each call that unwinds
+/// into a landing pad (CFGBuilder::unwindsIntoCurrentLandingPadBefore), so the
+/// pad starts from the state at that call; the graph draws such a block with
+/// the one block it falls into, which only it enters, unless a call-site row
+/// begins or ends there, which breaks the block in the CFG anyway.
+struct DrawnBlocks {
+  /// The first block of the drawing each block is in.
+  std::vector<int> First;
+  /// The block drawn after each block in its drawing, or -1.
+  std::vector<int> Next;
+
+  explicit DrawnBlocks(const LowFunc &F)
+      : First(F.Blocks.size()), Next(F.Blocks.size(), -1) {
+    std::vector<int> Previous(F.Blocks.size(), -1);
+    std::set<va_t> RowBounds;
+    if (F.ExceptionMetadata && F.ExceptionMetadata->Itanium &&
+        F.ExceptionMetadata->Itanium->IsCallSiteAddressForm)
+      for (const ItaniumCallSite &Site :
+           F.ExceptionMetadata->Itanium->CallSites) {
+        RowBounds.insert(Site.GuardedRange.Begin);
+        RowBounds.insert(Site.GuardedRange.End);
+      }
+    for (const LowBlock &Block : F.Blocks) {
+      if (Block.Id < 0 || static_cast<size_t>(Block.Id) >= F.Blocks.size() ||
+          Block.Succs.size() != 1 || Block.ExceptionalSuccs.empty() ||
+          Block.InstructionBoundaries.empty() ||
+          (Block.InstructionBoundaries.back().Control !=
+               LowInstructionControl::Call &&
+           Block.InstructionBoundaries.back().Control !=
+               LowInstructionControl::ConditionalCall))
+        continue;
+      const int Successor = Block.Succs.front();
+      if (Successor < 0 || static_cast<size_t>(Successor) >= F.Blocks.size())
+        continue;
+      const LowBlock &After = F.Blocks[Successor];
+      if (After.Preds.size() != 1 || After.StartAddr != Block.EndAddr ||
+          RowBounds.count(After.StartAddr) || Successor == Block.Id)
+        continue;
+      Next[Block.Id] = Successor;
+      Previous[Successor] = Block.Id;
+    }
+    for (size_t I = 0; I < F.Blocks.size(); ++I) {
+      int Head = static_cast<int>(I);
+      for (size_t Steps = 0; Previous[Head] >= 0 && Steps < F.Blocks.size();
+           ++Steps)
+        Head = Previous[Head];
+      First[I] = Head;
+    }
+  }
+
+  bool drawsInside(int From, int To) const {
+    return From >= 0 && static_cast<size_t>(From) < Next.size() &&
+           Next[From] == To;
+  }
+};
+
 void forEachNativeCFGEdge(
     const LowFunc &F, Arch A,
     llvm::function_ref<void(int, int, std::optional<bool>)> Emit) {
@@ -398,15 +455,18 @@ const char *neverd_cfg_json(neverd_session_t Sess, neverd_va_t FuncEntry) {
   std::string Buf;
   llvm::raw_string_ostream OS(Buf);
   llvm::json::OStream J(OS);
+  const DrawnBlocks Drawn(*F);
   J.object([&] {
     if (F->AnalysisOnly)
       J.attribute("analysis_only", true);
     J.attributeArray("edges", [&] {
       forEachNativeCFGEdge(
           *F, S->Img.Arch, [&](int From, int To, std::optional<bool> Taken) {
+            if (Drawn.drawsInside(From, To))
+              return;
             J.object([&] {
-              J.attribute("from", From);
-              J.attribute("to", To);
+              J.attribute("from", Drawn.First[From]);
+              J.attribute("to", Drawn.First[To]);
               J.attribute("type", Taken ? (*Taken ? "true" : "false")
                                         : "unconditional");
             });
@@ -415,15 +475,26 @@ const char *neverd_cfg_json(neverd_session_t Sess, neverd_va_t FuncEntry) {
     J.attribute("entry", vaHex(F->Entry));
     J.attribute("name", jsonSafeText(F->Name));
     J.attributeArray("nodes", [&] {
-      for (const LowBlock &B : F->Blocks)
+      for (const LowBlock &B : F->Blocks) {
+        if (Drawn.First[B.Id] != B.Id)
+          continue;
+        va_t End = B.EndAddr;
+        int64_t Count = 0;
+        for (int Id = B.Id; Id >= 0; Id = Drawn.Next[Id]) {
+          End = F->Blocks[Id].EndAddr;
+          Count += static_cast<int64_t>(F->Blocks[Id].Ops.size());
+        }
         J.object([&] {
-          J.attributeArray("disasm",
-                           [&] { emitNativeBlockDisassembly(J, *S, B); });
-          J.attribute("end", vaHex(B.EndAddr));
+          J.attributeArray("disasm", [&] {
+            for (int Id = B.Id; Id >= 0; Id = Drawn.Next[Id])
+              emitNativeBlockDisassembly(J, *S, F->Blocks[Id]);
+          });
+          J.attribute("end", vaHex(End));
           J.attribute("id", B.Id);
-          J.attribute("insn_count", static_cast<int64_t>(B.Ops.size()));
+          J.attribute("insn_count", Count);
           J.attribute("start", vaHex(B.StartAddr));
         });
+      }
     });
   });
   OS.flush();
@@ -542,11 +613,17 @@ const char *neverd_cfg_dot(neverd_session_t Sess, const char *InputPath,
   } else {
     OS << "  node [shape=box, fontname=\"Courier\", fontsize=10];\n";
   }
+  const DrawnBlocks Drawn(*Target);
   for (const auto &B : Target->Blocks)
-    OS << "  bb" << B.Id << " [label=\"BB" << B.Id << " (0x"
-       << llvm::utohexstr(B.StartAddr) << ")\"];\n";
+    if (Drawn.First[B.Id] == B.Id)
+      OS << "  bb" << B.Id << " [label=\"BB" << B.Id << " (0x"
+         << llvm::utohexstr(B.StartAddr) << ")\"];\n";
   forEachNativeCFGEdge(
       *Target, R.Img.Arch, [&](int From, int To, std::optional<bool> Taken) {
+        if (Drawn.drawsInside(From, To))
+          return;
+        From = Drawn.First[From];
+        To = Drawn.First[To];
         const char *Color = Styled ? "\"#569cd6\"" : "blue";
         if (Taken)
           Color = *Taken ? (Styled ? "\"#4ec9b0\"" : "green")

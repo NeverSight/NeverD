@@ -43,6 +43,7 @@
 #include "llvm/Object/MachO.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
@@ -1837,6 +1838,69 @@ TEST(ItaniumSourceEH, APadReadsTheRegistersOfTheCallThatThrewWithGCC) {
   F.Compiler = CxxCompiler::Gnu;
   F.Flags = {};
   expectTranslatedRunsAsOriginal(F);
+}
+
+TEST(ItaniumSourceEH, TheGraphDrawsTheCallsOfOneRowAsOneBlock) {
+  // The CFG ends a block at each call that unwinds into a landing pad, so the
+  // pad reads the state at that call; the graph, as IDA's, draws the three
+  // calls of clang's one row as one block, as it did before that split.
+#if !defined(NEVERD_ITANIUM_SOURCE_EH_RUNS) || !defined(__x86_64__) ||        \
+    !defined(__linux__)
+  GTEST_SKIP() << "builds the fixture with x86-64 Linux clang, which keeps "
+                  "the three calls in one call-site row";
+#else
+  const std::string Clang = NEVERD_TEST_CLANG;
+  if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
+    GTEST_SKIP() << "no host clang";
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  const std::string Source = Dir.file("fixture.cpp");
+  ASSERT_TRUE(writeFile(Source, ProgressFixture));
+  const std::string Original = Dir.file("original");
+  std::string Output;
+  ASSERT_EQ(run(Clang,
+                {"--driver-mode=g++", "-std=c++17", "-O2", Source, "-o",
+                 Original},
+                Dir, Output),
+            0)
+      << Output;
+  ASSERT_EQ(run(NEVERD_BINARY,
+                {"cfg", "--func", "progress", "--json", Original}, Dir,
+                Output),
+            0)
+      << Output;
+  const size_t Brace = Output.find('{');
+  ASSERT_NE(Brace, std::string::npos) << Output;
+  auto Graph = llvm::json::parse(llvm::StringRef(Output).substr(Brace));
+  ASSERT_TRUE(static_cast<bool>(Graph))
+      << llvm::toString(Graph.takeError()) << Output;
+  const llvm::json::Array *Nodes = Graph->getAsObject()->getArray("nodes");
+  ASSERT_NE(Nodes, nullptr) << Output;
+  // The block the first call is drawn in, the row's, holds all three; the
+  // landing pad's own calls come later.
+  uint64_t FirstCall = UINT64_MAX;
+  size_t CallsWithFirst = 0;
+  for (const llvm::json::Value &Node : *Nodes) {
+    uint64_t First = UINT64_MAX;
+    size_t Calls = 0;
+    if (const auto *Lines = Node.getAsObject()->getArray("disasm"))
+      for (const llvm::json::Value &Line : *Lines)
+        if (const auto Text = Line.getAsString()) {
+          const auto [Address, Instruction] = Text->split(": ");
+          uint64_t At = 0;
+          if (!Instruction.starts_with("call") ||
+              Address.drop_front(2).getAsInteger(16, At))
+            continue;
+          First = std::min(First, At);
+          ++Calls;
+        }
+    if (First < FirstCall) {
+      FirstCall = First;
+      CallsWithFirst = Calls;
+    }
+  }
+  EXPECT_EQ(CallsWithFirst, 3u) << Output;
+#endif
 }
 
 /// A noexcept function that calls a function that throws: the exception ends

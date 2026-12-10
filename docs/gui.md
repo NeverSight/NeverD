@@ -375,7 +375,9 @@ shows the whole function and the visible area. As in IDA, a click on an edge
 selects it and draws it over the others until the next click, and resting the
 pointer on an edge shows the block at its far end: beside its arrow the block
 it comes from, named by its branching instruction, and elsewhere the block it
-goes to, a long block by its first and last rows.
+goes to, a long block by its first and last rows. As in IDA, a block breaks
+only where control does: the calls of a `try` the analysis splits apart, so
+that each landing pad starts from the state at its own call, stay one block.
 
 Opening a file or database starts with disassembly and keeps pseudocode and
 IR windows closed, including when a saved desktop had them open. Generate the

@@ -1156,10 +1156,8 @@ Open, in order:
   into a landing pad now ends its block. Open: in either C view, only a call
   enters a pad; an instruction that faults inside a call-site row, as code
   built with `-fnon-call-exceptions` expects to throw, enters none. The GUI's
-  graph view draws the CFG's blocks (`neverd_cfg_json`), so a try region now
-  shows a block break after each such call, where IDA breaks a block only at
-  a branch; joining a block that ends at such a call with the one block it
-  falls into, which only it enters, would draw the code as before.
+  graph view (`neverd_cfg_json`, `DrawnBlocks`) draws a block that ends at
+  such a call with the one block it falls into, as before the split.
 - **AArch64 result storage in X8 at the native boundary.** Fixed
   (`AArch64ResultStorageC.h`, `stateAArch64IndirectResults`,
   `neverd_aarch64_call_with_result`): the macOS arm64 Rust lane's panic
