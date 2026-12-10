@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 #include "neverd/loader/DataSymbolBinding.h"
 
+#include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 
 namespace neverd {
 namespace {
@@ -46,6 +48,36 @@ collectDataSymbolBindings(const BinaryImage &Image) {
       Binding.Name = Name;
       Binding.Immutable = immutableSlot(Image, Cell);
       Bindings.emplace(Cell, std::move(Binding));
+    }
+    return Bindings;
+  }
+  // A Mach-O image's non-lazy pointer slot binds the symbol it imports, and
+  // the loader records an import no stub calls by that slot: a called import's
+  // address is its stub. The code loads the slot for the symbol's address
+  // (`__ZTIi` for `throw 42`), never its file bytes. Such a slot also holds a
+  // function the code or the unwind information takes the address of, as the
+  // personality routine, and an imported symbol carries no type: only objects
+  // known as data bind, the C++ ABI's type_info, its name, vtables and VTTs,
+  // and the objects a C library header declares.
+  if (Image.isMachO()) {
+    const auto KnownData = [](llvm::StringRef Symbol) {
+      llvm::StringRef Name = Symbol;
+      Name.consume_front("_");
+      return Name.starts_with("_ZTI") || Name.starts_with("_ZTS") ||
+             Name.starts_with("_ZTV") || Name.starts_with("_ZTT") ||
+             libc::headerOfDataObject(std::string_view(Name)) != nullptr;
+    };
+    for (const Import &Imp : Image.Imports) {
+      const auto Slot = Image.ImportPtrSlots.find(Imp.IATAddr);
+      if (Imp.IATAddr == 0 || Imp.Name.empty() || !KnownData(Imp.Name) ||
+          Slot == Image.ImportPtrSlots.end() || Slot->second != Imp.Name ||
+          Image.isCodeAddress(Imp.IATAddr) ||
+          !Image.readVA(Imp.IATAddr, Image.getPointerSize()))
+        continue;
+      DataSymbolBinding Binding;
+      Binding.Name = Imp.Name;
+      Binding.Immutable = immutableSlot(Image, Imp.IATAddr);
+      Bindings.emplace(Imp.IATAddr, std::move(Binding));
     }
     return Bindings;
   }

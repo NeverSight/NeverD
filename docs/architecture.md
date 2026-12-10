@@ -13986,7 +13986,16 @@ entry decides among them, and every function symbol bounds a function's
 extent.
 
 ELF GOT data identities come from the exact relocation symbol snapshot through
-`collectDataSymbolBindings`, shared by HighC and LLVM emission. The loader's
+`collectDataSymbolBindings`, shared by HighC and LLVM emission. A Mach-O
+image's non-lazy pointer slot binds the symbol it imports where the loader
+records the import by that slot, as it does an import no stub calls, and the
+symbol is known to be data: the C++ ABI's type_info, its name, vtables and
+VTTs, and the objects a C library header declares. Such a slot also holds a
+function whose address the code or the unwind information takes, as the
+personality routine, and an imported Mach-O symbol carries no type, so no
+other symbol binds as data. Before, a translated `throw 42` on macOS read
+`__ZTIi` from the slot's file bytes, dyld's bind data, and crashed in both
+views. The loader's
 relocation inventory owns addend rules; whether the slot is read-only once
 relocated owns whether a slot load can become a symbolic address, as
 `BinaryImage::readOnlyAfterRelocations` decides by the address: a read-only

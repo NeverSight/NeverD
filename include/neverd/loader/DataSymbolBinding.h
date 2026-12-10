@@ -31,8 +31,9 @@ struct DataSymbolBinding {
 };
 
 /// Builds a snapshot from linked ELF data relocations, implicit MIPS GOT
-/// bindings, or the GOT cells ObjectExterns gives a relocatable object's
-/// undefined data symbols. Conflicting bindings fail clearly.
+/// bindings, the non-lazy pointer slots a Mach-O image imports data symbols
+/// in, or the GOT cells ObjectExterns gives a relocatable object's undefined
+/// data symbols. Conflicting bindings fail clearly.
 std::map<va_t, DataSymbolBinding>
 collectDataSymbolBindings(const BinaryImage &Image);
 

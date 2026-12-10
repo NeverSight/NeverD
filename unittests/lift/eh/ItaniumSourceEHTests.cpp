@@ -28,6 +28,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/ExceptionInfo.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
@@ -48,6 +49,7 @@
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <functional>
 #include <map>
@@ -611,17 +613,38 @@ TEST(ItaniumSourceEH, ACatchOfATypeTheTableLacksLeavesTheFunctionOut) {
 #define NEVERD_ITANIUM_SOURCE_EH_RUNS 1
 #endif
 
-/// How C that calls into the support library begins its note for a fixture
-/// built for this host's architecture: the files in name order. Translation
-/// checks it, and Translation compiles on every host, as the fixtures it
-/// serves run only where NEVERD_ITANIUM_SOURCE_EH_RUNS says.
+/// The support files C that calls into the support library names for a
+/// fixture built for this host's architecture. Translation checks its note
+/// names them, among others such as the AArch64 result storage routine's, in
+/// name order; Translation compiles on every host, as the fixtures it serves
+/// run only where NEVERD_ITANIUM_SOURCE_EH_RUNS says.
 #if defined(__aarch64__)
-constexpr const char *HostSupportNote =
-    "/* neverd.support: neverd_eh.h neverd_eh_aarch64.S neverd_eh_itanium.cpp ";
+constexpr const char *HostSupportFiles[] = {
+    "neverd_eh.h", "neverd_eh_aarch64.S", "neverd_eh_itanium.cpp"};
 #else
-constexpr const char *HostSupportNote =
-    "/* neverd.support: neverd_eh.h neverd_eh_itanium.cpp neverd_eh_x86_64.S ";
+constexpr const char *HostSupportFiles[] = {
+    "neverd_eh.h", "neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"};
 #endif
+
+/// Whether \p Translated has a support note that names the files in name
+/// order, the host's exception support files among them.
+testing::AssertionResult namesHostSupport(llvm::StringRef Translated) {
+  constexpr llvm::StringLiteral Note("/* neverd.support: ");
+  const size_t At = Translated.find(Note);
+  if (At == llvm::StringRef::npos)
+    return testing::AssertionFailure() << "no support note";
+  llvm::StringRef Files = Translated.substr(At + Note.size());
+  Files = Files.take_until([](char Ch) { return Ch == '('; }).trim();
+  llvm::SmallVector<llvm::StringRef, 8> Names;
+  Files.split(Names, ' ', -1, /*KeepEmpty=*/false);
+  if (!std::is_sorted(Names.begin(), Names.end()))
+    return testing::AssertionFailure() << "files out of order: " << Files.str();
+  for (const char *Needed : HostSupportFiles)
+    if (llvm::find(Names, llvm::StringRef(Needed)) == Names.end())
+      return testing::AssertionFailure()
+             << "no " << Needed << " in: " << Files.str();
+  return testing::AssertionSuccess();
+}
 
 #ifdef NEVERD_ITANIUM_SOURCE_EH_RUNS
 /// The support library's trampoline for this host, and the C++ library its
@@ -631,6 +654,19 @@ constexpr const char *HostTrampoline = "neverd_eh_aarch64.S";
 #else
 constexpr const char *HostTrampoline = "neverd_eh_x86_64.S";
 #endif
+
+/// The support library's sources a translated program links on this host:
+/// the exception bridge, the trampoline, and the routine that hands AArch64
+/// result storage over in X8 where the CLI wrote it (neverd_abi_aarch64.S).
+std::vector<std::string> hostSupportSources(const std::string &Support) {
+  std::vector<std::string> Sources{Support + "/neverd_eh_itanium.cpp",
+                                   Support + "/" + HostTrampoline};
+#if defined(__aarch64__)
+  if (llvm::sys::fs::exists(Support + "/neverd_abi_aarch64.S"))
+    Sources.push_back(Support + "/neverd_abi_aarch64.S");
+#endif
+  return Sources;
+}
 #if defined(__APPLE__)
 constexpr const char *HostCxxLibrary = "-lc++";
 #else
@@ -920,8 +956,7 @@ private:
     if (Asked && Bridged) {
       EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
           << Translated;
-      EXPECT_TRUE(llvm::StringRef(Translated).contains(HostSupportNote))
-          << Translated;
+      EXPECT_TRUE(namesHostSupport(Translated)) << Translated;
     }
     static const std::regex Label(R"re(__asm__\("([^"]+)"\))re");
     static const std::regex Storage(
@@ -1082,8 +1117,8 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
         Link.insert(Link.end(), {"-I", Support, Source});
         for (const std::string &Object : Translated.objects())
           Link.push_back(Object);
-        for (const char *File : {"neverd_eh_itanium.cpp", HostTrampoline})
-          Link.push_back(Support + "/" + File);
+        for (const std::string &File : hostSupportSources(Support))
+          Link.push_back(File);
         Link.insert(Link.end(), {"-o", Program});
         Linked = run(Compiler, Link, Dir, Output);
         if (Linked != 0 && !Translated.addUndefined(Output))
@@ -2022,14 +2057,13 @@ TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
                 0)
           << Output;
       const std::string Program = Dir.file("translated");
-      ASSERT_EQ(run(Clang,
-                    {"--driver-mode=g++", "-std=c++17", Level, "-I", Support,
-                     CxxSource, Dir.file("rest.o"), Dir.file("c_frame.o"),
-                     Support + "/neverd_eh_itanium.cpp",
-                     Support + "/" + HostTrampoline, "-o", Program},
-                    Dir, Output),
-                0)
-          << Output;
+      std::vector<std::string> Link{"--driver-mode=g++", "-std=c++17", Level,
+                                    "-I",  Support,      CxxSource,
+                                    Dir.file("rest.o"),  Dir.file("c_frame.o")};
+      for (const std::string &File : hostSupportSources(Support))
+        Link.push_back(File);
+      Link.insert(Link.end(), {"-o", Program});
+      ASSERT_EQ(run(Clang, Link, Dir, Output), 0) << Output;
       std::string Actual;
       EXPECT_EQ(run(Program, {}, Dir, Actual), 0) << Actual;
       EXPECT_EQ(Actual, Expected) << Translated;
@@ -2201,13 +2235,14 @@ void expectTranslatedRustRunsAsOriginal(
       Link.insert(Link.end(), {"-C", "link-arg=" + Object});
     // The support library the CLI wrote, built as Rust links it: by the C++
     // driver.
-    for (const char *File : {"neverd_eh_itanium.cpp", HostTrampoline}) {
+    for (const std::string &File : hostSupportSources(Support)) {
       if (!Unwinds)
         break;
-      const std::string Object = Dir.file(std::string(File) + ".o");
+      const std::string Object =
+          Dir.file(llvm::sys::path::filename(File).str() + ".o");
       ASSERT_EQ(run(Clang,
-                    {"--driver-mode=g++", "-O2", "-c", Support + "/" + File,
-                     "-I", Support, "-o", Object},
+                    {"--driver-mode=g++", "-O2", "-c", File, "-I", Support,
+                     "-o", Object},
                     Dir, Output),
                 0)
           << Output;

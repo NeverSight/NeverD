@@ -12,6 +12,7 @@
 #include "MedLLVMEHHelpers.h"
 
 #include "neverd/Common.h"
+#include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/ExceptionRewriteContract.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/LLVMName.h"
@@ -574,7 +575,11 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
       return false;
     if (llvm::GlobalValue *Existing = Mod->getNamedValue(Name)) {
       const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(Existing);
-      if (!Global || Global->getValueType() != I8Ty)
+      // The declaration a data symbol binding made for the same symbol, as for
+      // the imported type_info a throw loads from its slot, names it too.
+      if (!Global ||
+          (Global->getValueType() != I8Ty &&
+           !(Global->isDeclaration() && data_symbol::isMarked(*Global))))
         return false;
     }
   }

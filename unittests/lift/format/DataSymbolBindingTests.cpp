@@ -1213,6 +1213,49 @@ TEST(DataSymbolBindings, ExactSymbolKindAddendAndPermissionsOwnTheBinding) {
   EXPECT_THROW(collectDataSymbolBindings(Image), std::invalid_argument);
 }
 
+TEST(DataSymbolBindings, AMachODataImportBindsItsNonLazyPointerSlot) {
+  // `throw 42` loads `__ZTIi` from its __got slot. The loader records a data
+  // import, which no stub calls, by that slot; a function import's address is
+  // its stub, so the slot it shares is no data binding.
+  BinaryImage Image;
+  Image.Format = BinaryFormat::MachO;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Segment Text;
+  Text.VA = 0x100000000;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0);
+  Image.Segments.push_back(Text);
+  Segment Got;
+  Got.VA = 0x10000C000;
+  Got.Size = 16;
+  Got.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Got.Data.assign(Got.Size, 0x5a); // dyld's bind data, not an address.
+  Image.Segments.push_back(Got);
+  Image.ImportPtrSlots[Got.VA] = "__ZTIi";
+  Image.ImportPtrSlots[Got.VA + 8] = "___cxa_throw";
+  Image.Imports.push_back({"/usr/lib/libc++.1.dylib", "__ZTIi", 0, Got.VA});
+  Image.Imports.push_back(
+      {"/usr/lib/libc++.1.dylib", "___cxa_throw", 0, Text.VA + 0x80});
+  const auto Bindings = collectDataSymbolBindings(Image);
+  ASSERT_EQ(Bindings.size(), 1u);
+  EXPECT_EQ(Bindings.at(Got.VA).Name, "__ZTIi");
+  EXPECT_FALSE(Bindings.at(Got.VA).Definition);
+  // A slot the pointer table names another symbol for binds nothing.
+  Image.ImportPtrSlots[Got.VA] = "__ZTIl";
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
+  // A function the unwind information takes the address of, as the
+  // personality routine, has no type to bind it as data by.
+  Image.ImportPtrSlots[Got.VA] = "___gxx_personality_v0";
+  Image.Imports[0].Name = "___gxx_personality_v0";
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
+  // An object a C library header declares does.
+  Image.ImportPtrSlots[Got.VA] = "_stderr";
+  Image.Imports[0].Name = "_stderr";
+  EXPECT_EQ(collectDataSymbolBindings(Image).at(Got.VA).Name, "_stderr");
+}
+
 TEST(DataSymbolBindings, ExternalFunctionPointersNeedAnExactAbsoluteSymbol) {
   struct Target {
     Arch TheArch;

@@ -999,18 +999,26 @@ the objects the program links by symbol (type_info, its name, vtables, VTTs,
 copied objects; `collectLinkedDataObjects`) by that symbol in both views.
 Open, in order:
 
-- **Qualify the other required C++ lanes.** macOS arm64 (libc++abi profile and
-  `neverd_eh_aarch64.S` are written but have run nowhere yet) and Linux arm64.
+- **Qualify the other required C++ lanes.** macOS arm64 and Linux arm64. The
+  macOS arm64 runner's 11 ItaniumSourceEH failures had two causes, both fixed
+  and awaiting the next run there: a translated throw read `__ZTIi` from its
+  non-lazy pointer slot's file bytes (Mach-O data imports had no data symbol
+  binding), and the Rust fixtures' links lacked `neverd_abi_aarch64.S`, the
+  X8 result storage routine. Linux arm64 has no runner.
 - **Windows CI lanes.** The first Windows run that reached the exception-flow
-  tests (48254568945) failed them for the lanes' own reasons, now fixed: CR
-  LF in captured output (Go tests), translated Go's longjmp unwinding to
-  MinGW's setjmp frame (0xC0000409 on Windows, fine under Wine; the support
-  library now clears the jump buffer's frame), cl's shared vc140.pdb (C1041),
-  /EHsc letting cl assume the fixtures' extern "C" throwers never throw, the
+  tests (48254568945) failed them for the lanes' own reasons, then fixed: CR
+  LF in captured output (Go tests), cl's shared vc140.pdb (C1041), /EHsc
+  letting cl assume the fixtures' extern "C" throwers never throw, the
   Microsoft runtime's uncaught count during a catch copy, and rustc taking
-  Git's link. HighC's destructor call without `this` is fixed too; a HighC
-  /Od FH4 class-catch program's access violation (no output) awaits the next
-  run to show whether it persists with /EHs.
+  Git's link. Run 48408064619 (7725c77555) reached them again; open:
+  translated Go still ends in 0xC0000409 (STATUS_STACK_BUFFER_OVERRUN, a fast
+  fail) on every run of `DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes`
+  even with the jump buffer's frame cleared, where Wine runs it, so a native
+  check of the longjmp target or a shadow stack is the next suspect; HighC's
+  /Od FH4 programs end the same way with no output; LLVM C leaves the /Od FH4
+  scalar fixture's MSVC flow unlowered (its readable form keeps `try`, which
+  C rejects); and HighC's /O2 FH3 class fixture calls a member without its
+  `this`. Every MsvcSourceEH test and the Go test fail there.
 - **Microsoft C++ exceptions.** HighC lowers FH3/FH4 functions through
   `neverd_eh_msvc_invoke`; `NeverDMsvcSourceEHTests` runs clang-built FH3
   fixtures under Wine, so CI Linux skips it. Tables the C cannot state keep
@@ -1104,7 +1112,15 @@ Open, in order:
   (`f64equal`, `c64equal`, `c128equal`, `f32equal`, `aeshashbody` across the
   six Go A/B images), so some whole-image fact differs by shard or order.
 - **MinGW's SEH-based C++** (`__gxx_personality_seh0`, 15 pads in the GCC
-  mingw32 `-O0` probe) keeps its comment form.
+  mingw32 `-O0` probe) keeps its comment form. Its whole-image C does not
+  compile for its own target (`clang --target=x86_64-w64-mingw32
+  -fsyntax-only`; a host target stops at the first missing Windows header and
+  hides this): in the corpus `-O0` symtab probe HighC has 96 errors, mostly a
+  pointer passed where an integer parameter is declared and calls to
+  undeclared functions, and LLVM C 109, mostly locals typed by a debug record
+  the unit never defines (`CleanupCounter`) and calls with too few
+  arguments; the `-O2` symtab probe's LLVM C has 14, the stripped `-O2` one
+  none.
 - **Rust beyond x86-64 Linux.** The Darwin and AArch64 Linux Rust probes lower
   in both views, but none has run translated; Windows MSVC Rust uses the MSVC
   tables (see the MSVC bridge above).
