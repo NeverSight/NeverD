@@ -69,6 +69,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -87,6 +88,50 @@ class RelocatedFunctionEntryVerifier;
 class MedLLVMProvenanceTestPeer;
 class LLVMSourceMap;
 class PreparedPortableX87Function;
+
+namespace detail {
+/// Hash of the emitter's composite cache keys: integers, enumerations,
+/// pointers, and the tuples, pairs and arrays of them those keys are built
+/// from. The caches are only ever looked up by key, so a hashed table keeps
+/// what an ordered one would, without comparing whole keys on every probe.
+struct ProvenanceKeyHash {
+  static uint64_t mix(uint64_t Hash, uint64_t Value) {
+    return Hash ^ (Value + 0x9e3779b97f4a7c15ULL + (Hash << 6) + (Hash >> 2));
+  }
+  static uint64_t finish(uint64_t Hash) {
+    Hash ^= Hash >> 33;
+    Hash *= 0xff51afd7ed558ccdULL;
+    return Hash ^ (Hash >> 33);
+  }
+  template <typename T> uint64_t bits(const T &Value) const {
+    if constexpr (std::is_enum_v<T> || std::is_integral_v<T>)
+      return static_cast<uint64_t>(Value);
+    else if constexpr (std::is_pointer_v<T>)
+      return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Value));
+    else
+      return (*this)(Value);
+  }
+  template <typename... Ts>
+  size_t operator()(const std::tuple<Ts...> &Key) const {
+    uint64_t Hash = 0;
+    std::apply(
+        [&](const auto &...Fields) { ((Hash = mix(Hash, bits(Fields))), ...); },
+        Key);
+    return finish(Hash);
+  }
+  template <typename A, typename B>
+  size_t operator()(const std::pair<A, B> &Key) const {
+    return finish(mix(mix(0, bits(Key.first)), bits(Key.second)));
+  }
+  template <typename T, size_t N>
+  size_t operator()(const std::array<T, N> &Key) const {
+    uint64_t Hash = 0;
+    for (const T &Element : Key)
+      Hash = mix(Hash, bits(Element));
+    return finish(Hash);
+  }
+};
+} // namespace detail
 
 class MedLLVMEmitter {
 public:
@@ -2291,14 +2336,19 @@ private:
   mutable const MedFunc *FrameReloadSourceCacheFor = nullptr;
   mutable FrameReloadCacheState FrameReloadOccurrenceIndexState =
       FrameReloadCacheState::Empty;
-  mutable std::map<FrameReloadOccurrenceKey, FrameReloadOccurrenceLocator>
+  mutable std::unordered_map<FrameReloadOccurrenceKey,
+                             FrameReloadOccurrenceLocator,
+                             detail::ProvenanceKeyHash>
       FrameReloadOccurrenceIndex;
-  mutable std::set<FrameReloadOccurrenceKey> AmbiguousFrameReloadOccurrences;
+  mutable std::unordered_set<FrameReloadOccurrenceKey,
+                             detail::ProvenanceKeyHash>
+      AmbiguousFrameReloadOccurrences;
   mutable FrameReloadCacheState FrameReloadSourceState =
       FrameReloadCacheState::Empty;
   mutable bool FrameReloadBuildSawReentrantQuery = false;
-  mutable std::map<std::pair<FrameReloadOccurrenceKey, FrameReloadSourceMode>,
-                   FrameReloadSourceResult>
+  mutable std::unordered_map<
+      std::pair<FrameReloadOccurrenceKey, FrameReloadSourceMode>,
+      FrameReloadSourceResult, detail::ProvenanceKeyHash>
       FrameReloadSourceCache;
   // Immutable per-function write/CFG facts reused by every occurrence proof.
   // Result cache identity remains the upstream stable occurrence key.
@@ -2312,7 +2362,8 @@ private:
   // of either starts this cache afresh.
   mutable const MedFunc *ConstantProvenanceSummariesFor = nullptr;
   mutable uint64_t ConstantProvenanceSummariesGeneration = 0;
-  mutable std::map<AddressProvenanceVarKey, ConstantProvenanceSummary>
+  mutable std::unordered_map<AddressProvenanceVarKey, ConstantProvenanceSummary,
+                             detail::ProvenanceKeyHash>
       ConstantProvenanceSummaries;
 
   // Exact, cycle-safe propagation of incomplete architectural address
@@ -2328,19 +2379,22 @@ private:
   // Completed clean top-level indexed-base proofs for the current function.
   // The cached record contains only MedIR facts, never llvm::Value objects.
   mutable const MedFunc *IndexedGlobalBaseCacheFor = nullptr;
-  mutable std::map<AddressProvenanceVarKey, IndexedGlobalBaseProof>
+  mutable std::unordered_map<AddressProvenanceVarKey, IndexedGlobalBaseProof,
+                             detail::ProvenanceKeyHash>
       IndexedGlobalBaseCache;
 
   mutable const MedFunc *PhiRecurrenceCacheFor = nullptr;
-  mutable std::map<std::tuple<const PhiNode *, int, AddressProvenanceVarKey>,
-                   bool>
+  mutable std::unordered_map<
+      std::tuple<const PhiNode *, int, AddressProvenanceVarKey>, bool,
+      detail::ProvenanceKeyHash>
       PhiRecurrenceCache;
   mutable const MedFunc *SelfRecurrenceCacheFor = nullptr;
-  mutable std::map<const PhiNode *, bool> SelfRecurrenceCache;
+  mutable llvm::DenseMap<const PhiNode *, bool> SelfRecurrenceCache;
 
   mutable const MedFunc *StableOffsetCacheFor = nullptr;
-  mutable std::map<
-      std::tuple<AddressProvenanceVarKey, bool, AddressProvenanceVarKey>, bool>
+  mutable std::unordered_map<
+      std::tuple<AddressProvenanceVarKey, bool, AddressProvenanceVarKey>, bool,
+      detail::ProvenanceKeyHash>
       StableOffsetCache;
   // Bound default-budget queries, keyed by their bindings in order.
   using BoundFrameSlotQuery =

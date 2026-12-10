@@ -1027,8 +1027,8 @@ bool MedLLVMEmitter::ensureFrameReloadOccurrenceIndex() const {
 
   FrameReloadOccurrenceIndexState = FrameReloadCacheState::Building;
   ++FrameReloadSourceWork.IndexBuilds;
-  std::map<FrameReloadOccurrenceKey, FrameReloadOccurrenceLocator> NextIndex;
-  std::set<FrameReloadOccurrenceKey> NextAmbiguous;
+  decltype(FrameReloadOccurrenceIndex) NextIndex;
+  decltype(AmbiguousFrameReloadOccurrences) NextAmbiguous;
   for (size_t BlockIndex = 0; BlockIndex < CurMedFunc->Blocks.size();
        ++BlockIndex) {
     const MedBlock &Block = CurMedFunc->Blocks[BlockIndex];

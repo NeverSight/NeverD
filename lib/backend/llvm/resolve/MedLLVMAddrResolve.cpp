@@ -5277,11 +5277,11 @@ bool MedLLVMEmitter::phiIsSelfRecurrent(const PhiNode &Phi) const {
   for (const auto &[PredId, Arg] : Phi.Args)
     if (phiIncomingIsRecurrent(Phi, PredId, Arg)) {
       if (CurMedFunc)
-        SelfRecurrenceCache.emplace(&Phi, true);
+        SelfRecurrenceCache.try_emplace(&Phi, true);
       return true;
     }
   if (CurMedFunc)
-    SelfRecurrenceCache.emplace(&Phi, false);
+    SelfRecurrenceCache.try_emplace(&Phi, false);
   return false;
 }
 
