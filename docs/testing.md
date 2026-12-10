@@ -1144,8 +1144,10 @@ names no call, the block does not end at its call or the format is in a
 register calls clobber.
 `AAPCS64CallContract.AWordTakenInPlaceKeepsBothProvenReturnWords` requires
 a selection's call whose X0:X1 the next call takes where they lie, with no
-instruction reading X1, to keep both words the omitted callee proves, for a
-taker of its own and for one the name list says never returns.
+instruction reading X1, to keep both words its callee proves, where the
+selection leaves the callee out and where it holds it (whose definition then
+returns both), for a taker of its own and for one the name list says never
+returns.
 `AAPCS64CallContract.AVectorStackCopyForwardsBothScalarArguments` executes
 both C routes from a compiler-style fourteen-argument forwarder whose Q0 load
 copies two scalar stack slots. COFF and ELF, source optimization on/off and

@@ -1214,6 +1214,33 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
                         }))
           ConflictingCallerShapes.insert(Target);
       }
+    // So does a call whose X0:X1 a later call takes where they lie: the
+    // routine it calls takes that shape, which its body or a forwarded
+    // record still proves (inPlaceRecordCalls).
+    std::set<va_t> Routines;
+    for (const auto &MF : Result.MedFuncs)
+      Routines.insert(MF.Entry);
+    for (const auto &Caller : Result.MedFuncs)
+      for (const InPlaceRecordCall &Taken : inPlaceRecordCalls(
+               Caller, Result.CallEntryReadGPRs.get(), TRI, Img.abiFormat())) {
+        const va_t Target = Taken.Call->Inputs[0].ConstVal;
+        if (Taken.Call->SourceCallHint || !Routines.count(Target))
+          continue;
+        const std::vector<MedReturnReg> Shape{
+            {TRI.IntReturnRegs[0], TRI.PointerSize, false},
+            {TRI.IntReturnRegs[1], TRI.PointerSize, false}};
+        auto [It, Inserted] = CallerHFAShapes.emplace(Target, Shape);
+        if (!Inserted &&
+            !std::equal(It->second.begin(), It->second.end(), Shape.begin(),
+                        Shape.end(),
+                        [](const MedReturnReg &A, const MedReturnReg &B) {
+                          return A.RegOff == B.RegOff && A.Size == B.Size &&
+                                 A.IsFP == B.IsFP;
+                        }))
+          ConflictingCallerShapes.insert(Target);
+        if (Taken.FirstWordRead)
+          FirstWordObserved.insert(Target);
+      }
     for (va_t Target : ConflictingCallerShapes)
       CallerHFAShapes.erase(Target);
 

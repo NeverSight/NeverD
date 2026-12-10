@@ -6456,8 +6456,10 @@ reads too (`PipelineResult::CallEntryReadGPRs`, with X0-X7 for argument
 families), which no convention there binds arguments from. A direct call whose
 callee reads X1 but not X7, which a variadic register area's save reads, takes
 the X1 the last call before it left, back through blocks one predecessor
-enters: that call's callee is proposed the record
-(`materializeKnownStructReturnCallSites`), which its body still proves. The
+enters (`inPlaceRecordCalls`): that call's callee is proposed the record,
+which its body or a record it forwards still proves, a callee the selection
+leaves out in `materializeKnownStructReturnCallSites`, a routine it holds in
+`recoverStructReturnFromBody`. The
 translated Rust payload and `extern "C"` fixtures trapped after the panic hook
 in LLVM C and faulted in HighC on macOS arm64 and Linux arm64.
 A function that returns a float holds one at every return. Where some path

@@ -442,10 +442,11 @@ int main(void) {
 TEST(AAPCS64CallContract, AWordTakenInPlaceKeepsBothProvenReturnWords) {
   // pair_caller passes what omitted_pair returns straight on to the next
   // call, as `resume_unwind(catch_unwind::cleanup(p))` does: no instruction
-  // reads X1, but the next callee takes it, so the selection's call keeps
-  // both proven words. The taker is an ordinary routine, or one the name
-  // list says never returns (rust_panic), whose summary still gives the
-  // words its own callee reads.
+  // reads X1, but the next callee takes it, so the call keeps both proven
+  // words, where the selection leaves the callee out and where it holds it.
+  // The taker is an ordinary routine, or one the name list says never
+  // returns (rust_panic), whose summary still gives the words its own
+  // callee reads.
   constexpr va_t Callee = Text + 0x40, Taker = Text + 0x60, Sink = Text + 0x80;
   const auto bl = [](va_t At, va_t Target) {
     return 0x94000000u | (((Target - At) / 4) & 0x03FFFFFFu);
@@ -469,27 +470,35 @@ TEST(AAPCS64CallContract, AWordTakenInPlaceKeepsBothProvenReturnWords) {
          {Sink, "sink"}},
         {});
     for (BinaryFormat Format :
-         {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {
-      SCOPED_TRACE(static_cast<int>(Format));
-      Image.Format = Format;
-      llvm::LLVMContext Context;
-      PipelineOptions Options;
-      Options.EmitDumpOutput = false;
-      Options.OnlyFunctionEntries = {Text};
-      const auto Result = Pipeline().run(Image, Context, Options);
-      ASSERT_TRUE(Result.Success) << Result.Error;
-      const auto Caller =
-          std::find_if(Result.MedFuncs.begin(), Result.MedFuncs.end(),
-                       [](const MedFunc &F) { return F.Entry == Text; });
-      ASSERT_NE(Caller, Result.MedFuncs.end());
-      bool Pair = false;
-      for (const auto &Block : Caller->Blocks)
-        for (const auto &Op : Block.Ops)
-          if (Op.Opcode == NdOp::CALL && Op.NumInputs &&
-              Op.Inputs[0].isConst() && Op.Inputs[0].ConstVal == Callee)
-            Pair = Op.Output.Kind == MedVar::Temp && Op.Output.Size == 16;
-      EXPECT_TRUE(Pair);
-    }
+         {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF})
+      for (const std::set<va_t> &Selection :
+           {std::set<va_t>{Text}, std::set<va_t>{Text, Callee, Taker, Sink}}) {
+        SCOPED_TRACE(static_cast<int>(Format));
+        SCOPED_TRACE(Selection.size());
+        Image.Format = Format;
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.EmitDumpOutput = false;
+        Options.OnlyFunctionEntries = Selection;
+        const auto Result = Pipeline().run(Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        const auto Caller =
+            std::find_if(Result.MedFuncs.begin(), Result.MedFuncs.end(),
+                         [](const MedFunc &F) { return F.Entry == Text; });
+        ASSERT_NE(Caller, Result.MedFuncs.end());
+        bool Pair = false;
+        for (const auto &Block : Caller->Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL && Op.NumInputs &&
+                Op.Inputs[0].isConst() && Op.Inputs[0].ConstVal == Callee)
+              Pair = Op.Output.Kind == MedVar::Temp && Op.Output.Size == 16;
+        EXPECT_TRUE(Pair);
+        const auto Definition =
+            std::find_if(Result.MedFuncs.begin(), Result.MedFuncs.end(),
+                         [&](const MedFunc &F) { return F.Entry == Callee; });
+        if (Definition != Result.MedFuncs.end())
+          EXPECT_EQ(Definition->MultiReturn.size(), 2u);
+      }
   }
 }
 

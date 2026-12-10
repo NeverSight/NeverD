@@ -190,6 +190,68 @@ void materializeRecordCallSites(PipelineResult &Result,
 
 } // namespace
 
+std::vector<InPlaceRecordCall>
+inPlaceRecordCalls(const MedFunc &Caller,
+                   const std::map<va_t, GPRReadWidths> &EntryReads,
+                   const TargetRegInfo &TRI, BinaryFormat Format) {
+  std::vector<InPlaceRecordCall> Calls;
+  const llvm::ArrayRef<uint64_t> Arguments = TRI.integerParamRegs(Format);
+  if (EntryReads.empty() || TRI.IntReturnRegs.size() != 2 || Arguments.empty())
+    return Calls;
+  const uint64_t First = TRI.IntReturnRegs[0];
+  const uint64_t Second = TRI.IntReturnRegs[1];
+  const auto Writes = [&](const MedOp &Op, uint64_t Register) {
+    return Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
+           Op.Output.RegOff < Register + TRI.PointerSize &&
+           Register < Op.Output.RegOff + Op.Output.Size;
+  };
+  std::map<int, const MedBlock *> BlocksById;
+  for (const MedBlock &Block : Caller.Blocks)
+    BlocksById.emplace(Block.Id, &Block);
+  for (const MedBlock &Block : Caller.Blocks)
+    for (size_t At = 0; At < Block.Ops.size(); ++At) {
+      const MedOp &Taker = Block.Ops[At];
+      if (Taker.Opcode != NdOp::CALL || !Taker.NumInputs ||
+          !Taker.Inputs[0].isConst())
+        continue;
+      const auto Reads = EntryReads.find(Taker.Inputs[0].ConstVal);
+      if (Reads == EntryReads.end() || !Reads->second[Second / 8] ||
+          Reads->second[Arguments.back() / 8])
+        continue;
+      // The call whose result X1 still holds there, and whether X0 does.
+      const MedOp *Giver = nullptr;
+      bool FirstKept = true;
+      const MedBlock *Scan = &Block;
+      size_t Op = At;
+      for (unsigned Steps = 0;
+           Scan && !Giver &&
+           Steps < limits::ir::kLowToMedCallReturnStructBlocks;
+           ++Steps) {
+        bool Stop = false;
+        while (Op > 0 && !Giver && !Stop) {
+          const MedOp &Prior = Scan->Ops[--Op];
+          if (Prior.Opcode == NdOp::CALL || Prior.Opcode == NdOp::INDIR_CALL)
+            Giver = &Prior;
+          else if (Writes(Prior, Second))
+            Stop = true;
+          else if (Writes(Prior, First))
+            FirstKept = false;
+        }
+        if (Giver || Stop || Scan->Preds.size() != 1 ||
+            !Scan->ExceptionalPreds.empty() || !Scan->Phis.empty())
+          break;
+        const auto Pred = BlocksById.find(Scan->Preds.front());
+        Scan = Pred == BlocksById.end() ? nullptr : Pred->second;
+        Op = Scan ? Scan->Ops.size() : 0;
+      }
+      if (Giver && Giver->Opcode == NdOp::CALL && Giver->NumInputs &&
+          Giver->Inputs[0].isConst() && Giver->Output.Kind == MedVar::Reg &&
+          Giver->Output.RegOff == First)
+        Calls.push_back({Giver, FirstKept && Reads->second[First / 8] != 0});
+    }
+  return Calls;
+}
+
 // Materialize the multi-register return at EVERY call site to a known
 // multi-register-return callee -- not only the sites whose result the caller
 // reads directly (modelCallStructReturn / the StructRetCallees + body passes
@@ -338,94 +400,32 @@ void materializeKnownStructReturnCallSites(const BinaryImage &Img,
                         }))
           ConflictingShapes.insert(Target);
       }
-    // A call that takes a word where an earlier call left its result reads
-    // that call's record: AArch64 passes a record in the registers it
-    // returns one in, so `resume_unwind(catch_unwind::cleanup(p))` takes the
-    // payload's two words with no instruction naming X1. The taker's entry
-    // reads (CallEntryReadGPRs) say which words it takes; one that reads X7
-    // too may only save its variadic register area, and shows nothing. The
-    // earlier callee, which the selection leaves out, still proves the
-    // record from its body (confirmOmittedStructReturns).
-    const auto &EntryReads = Result.CallEntryReadGPRs.get();
-    const llvm::ArrayRef<uint64_t> Arguments =
-        TRI.integerParamRegs(Img.abiFormat());
-    if (!EntryReads.empty() && TRI.IntReturnRegs.size() == 2 &&
-        !Arguments.empty()) {
-      const uint64_t First = TRI.IntReturnRegs[0];
-      const uint64_t Second = TRI.IntReturnRegs[1];
-      const auto Writes = [&](const MedOp &Op, uint64_t Register) {
-        return Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
-               Op.Output.RegOff < Register + TRI.PointerSize &&
-               Register < Op.Output.RegOff + Op.Output.Size;
-      };
-      for (const MedFunc &Caller : Result.MedFuncs) {
-        std::map<int, const MedBlock *> BlocksById;
-        for (const MedBlock &Block : Caller.Blocks)
-          BlocksById.emplace(Block.Id, &Block);
-        for (const MedBlock &Block : Caller.Blocks)
-          for (size_t At = 0; At < Block.Ops.size(); ++At) {
-            const MedOp &Taker = Block.Ops[At];
-            if (Taker.Opcode != NdOp::CALL || !Taker.NumInputs ||
-                !Taker.Inputs[0].isConst())
-              continue;
-            const auto Reads = EntryReads.find(Taker.Inputs[0].ConstVal);
-            if (Reads == EntryReads.end() || !Reads->second[Second / 8] ||
-                Reads->second[Arguments.back() / 8])
-              continue;
-            // The call whose result X1 still holds there, back through the
-            // blocks one predecessor enters, and whether X0 holds it too.
-            const MedOp *Giver = nullptr;
-            bool FirstKept = true;
-            const MedBlock *Scan = &Block;
-            size_t Op = At;
-            for (unsigned Steps = 0;
-                 Scan && !Giver &&
-                 Steps < limits::ir::kLowToMedCallReturnStructBlocks;
-                 ++Steps) {
-              bool Stop = false;
-              while (Op > 0 && !Giver && !Stop) {
-                const MedOp &Prior = Scan->Ops[--Op];
-                if (Prior.Opcode == NdOp::CALL ||
-                    Prior.Opcode == NdOp::INDIR_CALL)
-                  Giver = &Prior;
-                else if (Writes(Prior, Second))
-                  Stop = true;
-                else if (Writes(Prior, First))
-                  FirstKept = false;
-              }
-              if (Giver || Stop || Scan->Preds.size() != 1 ||
-                  !Scan->ExceptionalPreds.empty() || !Scan->Phis.empty())
-                break;
-              const auto Pred = BlocksById.find(Scan->Preds.front());
-              Scan = Pred == BlocksById.end() ? nullptr : Pred->second;
-              Op = Scan ? Scan->Ops.size() : 0;
-            }
-            if (!Giver || Giver->Opcode != NdOp::CALL || !Giver->NumInputs ||
-                !Giver->Inputs[0].isConst() || Giver->SourceCallHint ||
-                Giver->Output.Kind != MedVar::Reg ||
-                Giver->Output.RegOff != First)
-              continue;
-            const va_t Target = Giver->Inputs[0].ConstVal;
-            if (ByEntry.count(Target) || Img.findImportAt(Target) ||
-                Result.CallPrototypeArguments.count(Target) ||
-                Result.CallUserPrototypes.count(Target))
-              continue;
-            const std::vector<MedReturnReg> Shape{
-                {First, TRI.PointerSize, false},
-                {Second, TRI.PointerSize, false}};
-            auto [It, Inserted] = OmittedShapes.emplace(Target, Shape);
-            if (!Inserted &&
-                !std::equal(It->second.begin(), It->second.end(), Shape.begin(),
-                            Shape.end(), [](const auto &A, const auto &B) {
-                              return A.RegOff == B.RegOff && A.Size == B.Size &&
-                                     A.IsFP == B.IsFP;
-                            }))
-              ConflictingShapes.insert(Target);
-            if (FirstKept && Reads->second[First / 8])
-              OmittedFirstWordObserved.insert(Target);
-          }
+    // A call whose X0:X1 a later call takes where they lie gives an omitted
+    // callee a record its body still proves (inPlaceRecordCalls).
+    for (const MedFunc &Caller : Result.MedFuncs)
+      for (const InPlaceRecordCall &Taken : inPlaceRecordCalls(
+               Caller, Result.CallEntryReadGPRs.get(), TRI, Img.abiFormat())) {
+        const MedOp &Giver = *Taken.Call;
+        const va_t Target = Giver.Inputs[0].ConstVal;
+        if (Giver.SourceCallHint || ByEntry.count(Target) ||
+            Img.findImportAt(Target) ||
+            Result.CallPrototypeArguments.count(Target) ||
+            Result.CallUserPrototypes.count(Target))
+          continue;
+        const std::vector<MedReturnReg> Shape{
+            {TRI.IntReturnRegs[0], TRI.PointerSize, false},
+            {TRI.IntReturnRegs[1], TRI.PointerSize, false}};
+        auto [It, Inserted] = OmittedShapes.emplace(Target, Shape);
+        if (!Inserted &&
+            !std::equal(It->second.begin(), It->second.end(), Shape.begin(),
+                        Shape.end(), [](const auto &A, const auto &B) {
+                          return A.RegOff == B.RegOff && A.Size == B.Size &&
+                                 A.IsFP == B.IsFP;
+                        }))
+          ConflictingShapes.insert(Target);
+        if (Taken.FirstWordRead)
+          OmittedFirstWordObserved.insert(Target);
       }
-    }
     for (va_t Target : ConflictingShapes)
       OmittedShapes.erase(Target);
     confirmOmittedStructReturns(Img, Result, OmittedShapes,

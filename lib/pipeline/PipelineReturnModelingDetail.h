@@ -16,6 +16,8 @@
 #include "PipelineSourceStackAccesses.h"
 
 #include "neverd/Common.h"
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 
 #include "llvm/ADT/ArrayRef.h"
 
@@ -142,6 +144,26 @@ bool returnsStructFields(const MedFunc &Function,
 /// callee's own body when no direct caller reveals it.  AArch64 only.
 void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
                                  StructReturnEvidence Evidence);
+
+/// A direct call that leaves its result where a later call takes it
+/// (inPlaceRecordCalls), and whether that later callee reads the first word
+/// too.
+struct InPlaceRecordCall {
+  const MedOp *Call = nullptr;
+  bool FirstWordRead = false;
+};
+
+/// The direct calls of \p Caller whose X0:X1 a later direct call takes where
+/// they lie, as AArch64 passes a record in the registers it returns one in
+/// (`resume_unwind(catch_unwind::cleanup(p))`): a callee that reads X1, but
+/// not X7, which a variadic register area's save reads, by \p EntryReads,
+/// with no write of X1 between, back through blocks one predecessor enters.
+/// A caller of such a callee reads its record, which the callee still
+/// proves. AArch64 only.
+std::vector<InPlaceRecordCall>
+inPlaceRecordCalls(const MedFunc &Caller,
+                   const std::map<va_t, GPRReadWidths> &EntryReads,
+                   const TargetRegInfo &TRI, BinaryFormat Format);
 
 /// Materialize the multi-register return at every direct call site to a known
 /// register-returning callee, including chained sites whose result no explicit
