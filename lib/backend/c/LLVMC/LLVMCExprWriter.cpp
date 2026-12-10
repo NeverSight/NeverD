@@ -33,6 +33,7 @@
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/CodePointerSources.h"
+#include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/support/IntegerLiterals.h"
 
@@ -701,15 +702,11 @@ bool LLVMCWriter::isOriginalImageStorageBase(va_t Addr) const {
   return StorageBases.count(Addr) != 0;
 }
 
-std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
-                                            va_t Base) const {
-  // Go code calls through its own closure words, never a slot of the image's
-  // data (sourceGoFuncValue).
-  if (!Img || !Dbg || !CurMod || Img->ExceptionMetadata.GoModule)
-    return {};
+std::set<va_t>
+LLVMCWriter::storageAddressesTaken(const llvm::GlobalVariable &Storage,
+                                   va_t Base) const {
   using namespace llvm::PatternMatch;
-  // The storage addresses the code takes: the storage plus a constant, as
-  // an address or as an integer.
+  // The storage plus a constant, as an address or as an integer.
   std::set<va_t> Taken;
   const llvm::DataLayout &Layout = CurMod->getDataLayout();
   const auto Note = [&](const llvm::Value *V) {
@@ -742,9 +739,18 @@ std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
         for (const llvm::Use &Operand : Instruction.operands())
           Walk(Operand.get());
       }
+  return Taken;
+}
+
+std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
+                                            va_t Base) const {
+  // Go code calls through its own closure words, never a slot of the image's
+  // data (sourceGoFuncValue).
+  if (!Img || !Dbg || !CurMod || Img->ExceptionMetadata.GoModule)
+    return {};
   std::string Pairs;
-  const unsigned Word = Layout.getPointerSize();
-  for (const va_t Address : Taken) {
+  const unsigned Word = CurMod->getDataLayout().getPointerSize();
+  for (const va_t Address : storageAddressesTaken(Storage, Base)) {
     // An object the debug information sizes, starting there.
     const auto Object = Dbg->resolveDataObject(Address);
     if (!Object || Object->Addr != Address || !Object->Size)
@@ -763,6 +769,30 @@ std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
   }
   return Pairs.empty() ? std::string()
                        : "/* neverd.image-code:" + Pairs + " */\n";
+}
+
+std::string LLVMCWriter::imageDataSlotsNote(const llvm::GlobalVariable &Storage,
+                                            va_t Base) const {
+  if (!Img || !CurMod)
+    return {};
+  const std::set<va_t> Taken = storageAddressesTaken(Storage, Base);
+  if (Taken.empty())
+    return {};
+  std::string Pairs;
+  for (const auto &[Slot, Binding] : collectDataSymbolBindings(*Img)) {
+    if (!Taken.count(Slot) || Binding.Name.empty() ||
+        Binding.Name.find_first_of(" */=+-:") != std::string::npos)
+      continue;
+    Pairs += " 0x" + llvm::utohexstr(Slot) + "=" +
+             (Binding.Weak ? "weak:" : "") + Binding.Name;
+    if (Binding.Addend)
+      Pairs += (Binding.Addend < 0 ? "-0x" : "+0x") +
+               llvm::utohexstr(Binding.Addend < 0
+                                   ? uint64_t{0} - uint64_t(Binding.Addend)
+                                   : uint64_t(Binding.Addend));
+  }
+  return Pairs.empty() ? std::string()
+                       : "/* neverd.image-data:" + Pairs + " */\n";
 }
 
 std::optional<uint64_t> LLVMCWriter::foldReadonlyScalar(va_t Addr,

@@ -211,36 +211,42 @@ originalImagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
   return Pointers;
 }
 
-/// The functions a unit says the code slots of the image objects it hands
-/// out hold (`/* neverd.image-code: 0x<slot>=<symbol> ... */`), by slot
-/// address, added to \p Functions.
+/// The symbols a unit says slots of the storage hold, by slot address,
+/// added to \p Functions: the functions the code slots of the image objects
+/// it hands out hold (`/* neverd.image-code: 0x<slot>=<symbol> ... */`), and
+/// the symbols the loader binds the slots it reads to (`/*
+/// neverd.image-data: ... */`, as `weak:<symbol>` and `<symbol>+0x<n>`).
 inline void originalImageCodeSlots(const std::string &Unit,
                                    std::map<uint64_t, std::string> &Functions) {
-  constexpr llvm::StringLiteral Marker = "/* neverd.image-code:";
-  for (size_t At = Unit.find(Marker.data()); At != std::string::npos;
-       At = Unit.find(Marker.data(), At + 1)) {
-    const size_t End = Unit.find("*/", At);
-    if (End == std::string::npos)
-      return;
-    llvm::SmallVector<llvm::StringRef, 8> Pairs;
-    llvm::StringRef(Unit)
-        .slice(At + Marker.size(), End)
-        .split(Pairs, ' ', -1, /*KeepEmpty=*/false);
-    for (const llvm::StringRef Pair : Pairs) {
-      auto [Slot, Symbol] = Pair.split('=');
-      uint64_t Address = 0;
-      if (!Symbol.empty() && Slot.consume_front("0x") &&
-          !Slot.getAsInteger(16, Address))
-        Functions[Address] = Symbol.str();
+  for (const llvm::StringLiteral Marker :
+       {llvm::StringLiteral("/* neverd.image-code:"),
+        llvm::StringLiteral("/* neverd.image-data:")})
+    for (size_t At = Unit.find(Marker.data()); At != std::string::npos;
+         At = Unit.find(Marker.data(), At + 1)) {
+      const size_t End = Unit.find("*/", At);
+      if (End == std::string::npos)
+        break;
+      llvm::SmallVector<llvm::StringRef, 8> Pairs;
+      llvm::StringRef(Unit)
+          .slice(At + Marker.size(), End)
+          .split(Pairs, ' ', -1, /*KeepEmpty=*/false);
+      for (const llvm::StringRef Pair : Pairs) {
+        auto [Slot, Symbol] = Pair.split('=');
+        uint64_t Address = 0;
+        if (!Symbol.empty() && Slot.consume_front("0x") &&
+            !Slot.getAsInteger(16, Address))
+          Functions[Address] = Symbol.str();
+      }
     }
-  }
 }
 
 /// C that stores each of \p Pointers again into the storage \p Name as the
 /// program starts: the slot's offset holds the storage's address of the
 /// target's offset, or, for a slot \p Functions names by its offset, the
-/// address of that function, which the program links by the image's symbol:
-/// the storage's copy of the code does not run.
+/// address of that symbol (originalImageCodeSlots' spelling), which the
+/// program links by the image's symbol: the storage's copy of the code does
+/// not run, and a symbol another module defines is where the loader binds
+/// the slot.
 inline std::string originalImageRelocation(
     const std::string &Name,
     const std::vector<std::pair<uint64_t, uint64_t>> &Pointers,
@@ -251,11 +257,22 @@ inline std::string originalImageRelocation(
       Table += "    {" + std::to_string(Slot) + "u, " + std::to_string(Target) +
                "u},\n";
   unsigned Count = 0;
-  for (const auto &[Slot, Symbol] : Functions) {
+  for (const auto &[Slot, Spelled] : Functions) {
+    llvm::StringRef Symbol = Spelled;
+    const bool Weak = Symbol.consume_front("weak:");
+    std::string Addend;
+    if (const size_t Sign = Symbol.find_last_of("+-");
+        Sign != llvm::StringRef::npos &&
+        Symbol.substr(Sign + 1).starts_with("0x")) {
+      Addend = std::string(" ") + Symbol[Sign] + " (uint64_t)" +
+               Symbol.substr(Sign + 1).str() + "u";
+      Symbol = Symbol.take_front(Sign);
+    }
     const std::string Function = "neverd_function_" + std::to_string(Count++);
-    Externs += "extern char " + Function + "[] __asm__(\"" + Symbol + "\");\n";
+    Externs += "extern char " + Function + "[] __asm__(\"" + Symbol.str() +
+               "\")" + (Weak ? " __attribute__((weak))" : "") + ";\n";
     Stores += "  *(uint64_t *)(" + Name + " + " + std::to_string(Slot) +
-              "u) = (uint64_t)(uintptr_t)" + Function + ";\n";
+              "u) = (uint64_t)(uintptr_t)" + Function + Addend + ";\n";
   }
   return "#include <stddef.h>\n#include <stdint.h>\nextern uint8_t " + Name +
          "[];\n" + Externs +

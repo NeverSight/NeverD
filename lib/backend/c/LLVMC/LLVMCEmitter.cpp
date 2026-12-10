@@ -2175,6 +2175,7 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
       OS << " __asm__(\"" << Symbol << "\")";
     OS << ";\n";
     OS << imageCodeSlotsNote(Global, *Base);
+    OS << imageDataSlotsNote(Global, *Base);
     EmittedGlobalNames.insert(Name);
   };
   // Initializers can refer forward or form cycles. The declarations use the

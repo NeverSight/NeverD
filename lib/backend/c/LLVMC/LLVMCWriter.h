@@ -876,6 +876,20 @@ public:
   /// image's symbol. Empty where none of them holds one, and for Go code.
   std::string imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
                                  va_t Base) const;
+  /// The note naming the symbols the loader binds the slots of \p Storage
+  /// (from \p Base) that the module's code reads to, which the program can
+  /// change after the loader did (collectDataSymbolBindings): `/*
+  /// neverd.image-data: 0x<slot>=<symbol> ... */`, a weak symbol's spelled
+  /// `weak:<symbol>`, an addend following as `+0x<n>`. Its provider stores
+  /// each symbol's address there as the loader does: a GOT slot of an
+  /// AArch64 image whose RELRO ends short of a 64 KiB page (lld's layout)
+  /// holds `_ZTIi` for a throw. Empty where the code reads none.
+  std::string imageDataSlotsNote(const llvm::GlobalVariable &Storage,
+                                 va_t Base) const;
+  /// The addresses of \p Storage (from \p Base) the module's code takes:
+  /// the storage plus a constant, as an address or as an integer.
+  std::set<va_t> storageAddressesTaken(const llvm::GlobalVariable &Storage,
+                                       va_t Base) const;
   /// The bases of the module's original loaded image storage
   /// (isOriginalImageStorageBase), for the module they were read from.
   mutable const llvm::Module *StorageBasesModule = nullptr;
