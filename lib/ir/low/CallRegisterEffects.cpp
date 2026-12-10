@@ -2118,13 +2118,20 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
 } // namespace
 
 namespace {
-/// Whether \p Entry is Go code of an image with Go's register ABI.  A routine
-/// the loader lists as never returning has no prototype there: only its
-/// summary gives its calls their parameters, so a call into it names it to
-/// summarize (LocalRegisterEffect::NoReturnCallees).
-bool goRegisterABIRoutine(const BinaryImage &Img, va_t Entry) {
-  const auto &Module = Img.ExceptionMetadata.GoModule;
-  return Module && Module->RegisterArguments && isGoCode(Img, Entry);
+/// Whether a call into \p Entry, which the name list says never returns,
+/// names it to summarize (LocalRegisterEffect::NoReturnCallees), as a routine
+/// with no prototype, whose summary alone gives its calls their parameters:
+/// one of an image with no Go in it that no C library declares, whose body
+/// stands as it is (Rust's std::panic::resume_unwind passes both words of its
+/// payload on to std::panicking::resume_unwind), or Go code of an image with
+/// Go's register ABI. A C library routine keeps its prototype.
+bool summarizesListedNoReturn(const BinaryImage &Img, va_t Entry) {
+  if (const auto &Module = Img.ExceptionMetadata.GoModule)
+    return Module->RegisterArguments && isGoCode(Img, Entry);
+  const Symbol *Routine = Img.findSymbolAt(Entry);
+  return Routine &&
+         !libc::libcArityForSymbol(Routine->Name, libc::libcVariantOf(Img),
+                                   Img.getPointerSize());
 }
 } // namespace
 
@@ -2580,7 +2587,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
           if (!EntersNoReturnFunction)
             Effect.Callees.insert(Op.Inputs[0].Offset);
           else if (Img.userNoReturnAt(Op.Inputs[0].Offset) ||
-                   goRegisterABIRoutine(Img, Op.Inputs[0].Offset))
+                   summarizesListedNoReturn(Img, Op.Inputs[0].Offset))
             Effect.NoReturnCallees.insert(Op.Inputs[0].Offset);
           Step.Callee = Op.Inputs[0].Offset;
           Step.TailCallee = true;
@@ -2617,7 +2624,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
           if (!NoReturnCall)
             Effect.Callees.insert(Callee);
           else if (!EntersNoReturnFunction || Img.userNoReturnAt(Callee) ||
-                   goRegisterABIRoutine(Img, Callee))
+                   summarizesListedNoReturn(Img, Callee))
             Effect.NoReturnCallees.insert(Callee);
         }
         break;

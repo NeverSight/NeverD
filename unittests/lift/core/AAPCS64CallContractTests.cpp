@@ -439,6 +439,60 @@ int main(void) {
   }
 }
 
+TEST(AAPCS64CallContract, AWordTakenInPlaceKeepsBothProvenReturnWords) {
+  // pair_caller passes what omitted_pair returns straight on to the next
+  // call, as `resume_unwind(catch_unwind::cleanup(p))` does: no instruction
+  // reads X1, but the next callee takes it, so the selection's call keeps
+  // both proven words. The taker is an ordinary routine, or one the name
+  // list says never returns (rust_panic), whose summary still gives the
+  // words its own callee reads.
+  constexpr va_t Callee = Text + 0x40, Taker = Text + 0x60, Sink = Text + 0x80;
+  const auto bl = [](va_t At, va_t Target) {
+    return 0x94000000u | (((Target - At) / 4) & 0x03FFFFFFu);
+  };
+  for (const bool NoReturn : {false, true}) {
+    SCOPED_TRACE(NoReturn);
+    BinaryImage Image = makeImage(
+        {{Text,
+          {PushFrame, SetFrame, bl(Text + 8, Callee), bl(Text + 12, Taker),
+           PopFrame, Ret}},
+         // {x + 7, x << 3}
+         {Callee, {0xD37DF001u, 0x91001C00u, Ret}},
+         {Taker, NoReturn ? std::vector<uint32_t>{PushFrame, SetFrame,
+                                                  bl(Taker + 8, Sink),
+                                                  0xD4200020u} // brk #1
+                          : std::vector<uint32_t>{0xCA010000u, Ret}},
+         {Sink, {0xCA010000u, Ret}}}, // eor x0, x0, x1
+        {{Text, "pair_caller"},
+         {Callee, "omitted_pair"},
+         {Taker, NoReturn ? "rust_panic" : "combine"},
+         {Sink, "sink"}},
+        {});
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {
+      SCOPED_TRACE(static_cast<int>(Format));
+      Image.Format = Format;
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.OnlyFunctionEntries = {Text};
+      const auto Result = Pipeline().run(Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      const auto Caller =
+          std::find_if(Result.MedFuncs.begin(), Result.MedFuncs.end(),
+                       [](const MedFunc &F) { return F.Entry == Text; });
+      ASSERT_NE(Caller, Result.MedFuncs.end());
+      bool Pair = false;
+      for (const auto &Block : Caller->Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL && Op.NumInputs &&
+              Op.Inputs[0].isConst() && Op.Inputs[0].ConstVal == Callee)
+            Pair = Op.Output.Kind == MedVar::Temp && Op.Output.Size == 16;
+      EXPECT_TRUE(Pair);
+    }
+  }
+}
+
 TEST(AAPCS64CallContract, WindowsBoundSourceDefinitionsKeepDeclaredRegisters) {
   class Bound final : public NullDebugContext {
   public:

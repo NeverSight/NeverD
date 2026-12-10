@@ -211,10 +211,12 @@ struct LocalRegisterEffect {
   /// return-slot observations. This is not a general cached body for lifting.
   std::shared_ptr<const std::vector<LowOp>> RegisterLeaf;
   std::set<va_t> Callees;
-  /// Direct targets of calls that never return, but for those the name list
-  /// knows: proved ones, and the code the user states never returns.  Their
-  /// writes reach no caller, so they stay out of Callees, but their summaries
-  /// still give those calls their parameters.
+  /// Direct targets of calls that never return, routines of the image: proved
+  /// ones, the code the user states never returns, and those the name list
+  /// knows with no C library prototype in an image without Go (Rust's
+  /// std::panicking::resume_unwind) or in Go's register ABI.  Their writes
+  /// reach no caller, so they stay out of Callees, but their summaries still
+  /// give those calls their parameters.
   std::set<va_t> NoReturnCallees;
   /// Some effect escapes the may-write summary (an unknown call, an
   /// incomplete lift).

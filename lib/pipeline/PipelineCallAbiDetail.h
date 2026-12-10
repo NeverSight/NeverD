@@ -98,7 +98,10 @@ struct OmittedCalleeMemo {
     std::optional<int> VariadicFrom;
     bool operator==(const SummaryRead &) const = default;
   };
-  static SummaryRead readAt(const PipelineResult &Result, va_t Key);
+  /// What \p Result holds under \p Key, its entry reads only where
+  /// \p EntryReads.
+  static SummaryRead readAt(const PipelineResult &Result, va_t Key,
+                            bool EntryReads = true);
   /// Every callee summary, user prototype and name a run of the module
   /// recovery holds under one key, as a forwarder probe reads them
   /// (propagateForwardedCallArities).
@@ -240,6 +243,10 @@ struct OmittedCalleeMemo {
     /// The call summaries the conversion read, under each key it read them
     /// under and the callee's own entry.
     std::vector<SummaryRead> Reads;
+    /// Whether the entry-read summaries shape it: where a convention binds
+    /// arguments or parameters from them, or Go's register ABI reads them.
+    /// AArch64's publishes them for record proofs alone.
+    bool EntryReads = true;
     /// What Body, Probes and Recoveries count against the memo's bound.
     size_t Bytes = 0;
     /// The forwarder probes of Body under different summaries, the one used

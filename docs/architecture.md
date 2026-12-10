@@ -6448,6 +6448,18 @@ leaves (`returnsStructFields`'s record callees). A translated Rust catch on
 arm64 read `catch_unwind::cleanup`'s vtable word as a placeholder, which
 trapped; the corpus's Linux arm64 Rust probe's `main` loses 19 of them in
 LLVM C and 23 of 24 in HighC.
+AArch64 passes a record in the registers it returns one in, so a caller may
+read the second word with no instruction naming it:
+`resume_unwind(catch_unwind::cleanup(p))` hands the payload's two words on
+where they lie. AArch64 code that is not Go's publishes its routines' entry
+reads too (`PipelineResult::CallEntryReadGPRs`, with X0-X7 for argument
+families), which no convention there binds arguments from. A direct call whose
+callee reads X1 but not X7, which a variadic register area's save reads, takes
+the X1 the last call before it left, back through blocks one predecessor
+enters: that call's callee is proposed the record
+(`materializeKnownStructReturnCallSites`), which its body still proves. The
+translated Rust payload and `extern "C"` fixtures trapped after the panic hook
+in LLVM C and faulted in HighC on macOS arm64 and Linux arm64.
 A function that returns a float holds one at every return. Where some path
 to a return leaves in the vector return register what a call to a function
 of this image that returns no float left there, the function returns none
@@ -7869,8 +7881,9 @@ call passed `(0, 0, 0, y)` and a Win64 call passed only `y`. An arm64 stub
 takes R0-R3, which are AAPCS64 positions, and its calls find them in the
 stub's order. Go assembly with a register contract of its own (`memeqbody`,
 `aeshashbody`, `indexbytebody`) is no stub, and its calls keep the platform's
-reading. The stubs are on the no-return list, and a call into a listed routine
-adds no callee to the summaries (`LocalRegisterEffect::NoReturnCallees`). A
+reading. The stubs are on the no-return list, and in an image of Go's stack
+ABI a call into a listed routine adds no callee to the summaries
+(`LocalRegisterEffect::NoReturnCallees`). A
 run of some functions alone, as `--func` and the GUI make, still lifts each
 listed stack-ABI routine its functions call. Where the body is a stub, its
 registers are published as its complete operands, and nothing else of the body
@@ -7878,7 +7891,14 @@ enters the solve. Without that, a call to a stub that run summarized nowhere
 passed no argument, or the wrong register. In an image with the register ABI,
 a call into a listed routine names it to summarize all the same: a listed
 routine has no prototype there, and its summary alone gives its calls their
-parameters. A run of `mapassign_faststr` alone passed `runtime_throw` every
+parameters. So does a call into a listed routine of an image without Go that
+no C library declares, whose body stands as it is (`summarizesListedNoReturn`;
+a C library routine keeps its prototype): Rust's `std::panic::resume_unwind`
+passes both words of its payload on to `std::panicking::resume_unwind`, which
+reads them. Omitted callees' conversions read those entry reads only where a
+convention binds from them or Go's register ABI does
+(`OmittedCalleeMemo::Conversion::EntryReads`), so AArch64's, published for
+record proofs, convert no callee twice. A run of `mapassign_faststr` alone passed `runtime_throw` every
 register the caller had set, in Go's order: seven arguments beside the
 image's two.
 

@@ -158,7 +158,8 @@ const std::set<va_t> &omittedCalleeStackSlots(const PipelineResult &Result) {
 } // namespace
 
 OmittedCalleeMemo::SummaryRead
-OmittedCalleeMemo::readAt(const PipelineResult &Result, va_t Key) {
+OmittedCalleeMemo::readAt(const PipelineResult &Result, va_t Key,
+                          bool EntryReads) {
   SummaryRead Read;
   Read.Key = Key;
   if (const auto It = Result.CallMayWriteGPRs.find(Key);
@@ -168,7 +169,7 @@ OmittedCalleeMemo::readAt(const PipelineResult &Result, va_t Key) {
       It != Result.CallExitConstants.end())
     Read.ExitConstants = It->second;
   if (const auto It = Result.CallEntryReadGPRs.find(Key);
-      It != Result.CallEntryReadGPRs.end())
+      EntryReads && It != Result.CallEntryReadGPRs.end())
     Read.EntryReads = It->second;
   if (const auto It = Result.CallUnreadGPRs.find(Key);
       It != Result.CallUnreadGPRs.end())
@@ -213,7 +214,7 @@ bool OmittedCalleeMemo::Conversion::readsHold(
     };
     return Same(Result.CallMayWriteGPRs, Read.MayWrite) &&
            Same(Result.CallExitConstants, Read.ExitConstants) &&
-           Same(Result.CallEntryReadGPRs, Read.EntryReads) &&
+           (!EntryReads || Same(Result.CallEntryReadGPRs, Read.EntryReads)) &&
            Same(Result.CallUnreadGPRs, Read.Unread) &&
            Same(StackArgs, Read.StackArgs) &&
            (StackSlots.count(Key) != 0) == Read.StackSlot &&
@@ -1080,8 +1081,17 @@ private:
                 Parameter.Location.ValueBytes);
       }
     }
+    // AArch64's entry reads, published for record proofs, shape no
+    // conversion: no convention there binds from them.
+    const CallArgumentConvention *Convention =
+        callArgumentConvention(Img.Arch, Img.abiFormat());
+    Converted.EntryReads =
+        Img.ExceptionMetadata.GoModule ||
+        (Convention && (Convention->RegisterArgumentsFromCalleeSummary ||
+                        Convention->ParametersFromIncomingReads));
     for (const va_t Key : Keys)
-      Converted.Reads.push_back(OmittedCalleeMemo::readAt(Result, Key));
+      Converted.Reads.push_back(
+          OmittedCalleeMemo::readAt(Result, Key, Converted.EntryReads));
     // Every run that reads a kept body reads these of it.
     if (Memo && Kept && Converted.Body) {
       Converted.Summary = summarizeCallee(*Converted.Body, Img);

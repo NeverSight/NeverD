@@ -1142,6 +1142,10 @@ same through an Itanium landing pad the format reaches from the call that
 unwinds into it, in either block order, and no binding where the pad's edge
 names no call, the block does not end at its call or the format is in a
 register calls clobber.
+`AAPCS64CallContract.AWordTakenInPlaceKeepsBothProvenReturnWords` requires
+a selection's call whose X0:X1 the next call takes where they lie, with no
+instruction reading X1, to keep both words the omitted callee proves, for a
+taker of its own and for one the name list says never returns.
 `AAPCS64CallContract.AVectorStackCopyForwardsBothScalarArguments` executes
 both C routes from a compiler-style fourteen-argument forwarder whose Q0 load
 copies two scalar stack slots. COFF and ELF, source optimization on/off and
@@ -29630,12 +29634,12 @@ qualified where both views pass on that operating system's own runner.
 | Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
 | macOS arm64 Mach-O | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | qualified (CI) |
 | macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: run 48466840086 fails two fixtures: the rethrow fixture in both views at -O0 and -O2 (its throw named the storage's copy of the type_info Mach-O's linker made local, which no catch matched) and HighC's -O0 `classify` (`Base* b` without its record); both fixed since |
-| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: run 48466840086 links and runs each fixture, but the payload and `extern "C"` fixtures trap after the panic hook in LLVM C and fault after the second drop in HighC, and LLVM C's `panic=abort` run takes a bus error before the hook; a run that differs now prints its units and a backtrace |
+| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: run 48466840086 failed the payload and `extern "C"` fixtures in both views and LLVM C's `panic=abort` run; the causes reproduced on Linux arm64 and are fixed since (`catch_unwind::cleanup`'s X1 taken in place, `PanicPayload::get`'s returned address); awaits the next run |
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC `cl` /Od /O2; clang FH3 under Wine here | `NeverDMsvcSourceEHTests` | open: run 48408064619 fails every fixture (HighC /Od FH4 fast-fails, LLVM C leaves the /Od FH4 flow unlowered, a /O2 FH3 member call lacks `this`) |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc` | `NeverDMsvcSourceEHTests` | open: as above |
 | Windows x64 PE | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | passes here under Wine; open on a Windows runner, where translated Go fast-fails (0xC0000409) |
 | Linux arm64 ELF | C++, Itanium, libstdc++ | Clang 23, lld | `NeverDItaniumSourceEHTests` | passes here under qemu-user (`NEVERD_TEST_EH_TARGET=aarch64-linux-gnu`), both views at -O0 and -O2; no runner |
-| Linux arm64 ELF | Rust | rustc 1.93.1, lld | `NeverDItaniumSourceEHTests` | open: under qemu-user (`NEVERD_TEST_EH_RUST_TARGET=aarch64-unknown-linux-gnu`) the payload and `extern "C"` fixtures fail as on macOS arm64: `catch_unwind::cleanup` returns the payload in X0:X1, which the next call takes where it lies, so nothing reads X1 and its second word is lost; HighC of the `panic=abort` crate returns a payload field's address from a function it declares to return an integer |
+| Linux arm64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1, lld | `NeverDItaniumSourceEHTests` | passes here under qemu-user (`NEVERD_TEST_EH_RUST_TARGET=aarch64-unknown-linux-gnu`), both views; no runner |
 | Linux arm64 ELF | Go | | | open: no runner; Go translates, compiles and links here, and the corpus probes' whole-image C compiles for aarch64 in both views (`-fsyntax-only` with the target's sysroot) |
 | macOS x86-64 Mach-O | C++, Rust, Go | | | open: no runner; the C++ probes' whole-image C compiles against x86-64 headers (no Apple SDK here) |
 | Windows arm64 PE | Rust, Go | | | open: no fixture or runner |

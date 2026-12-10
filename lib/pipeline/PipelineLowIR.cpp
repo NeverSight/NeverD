@@ -5260,10 +5260,28 @@ bool computeCallRegisterEffects(
       Volatile = (GPRFamilyMask(1) << (x86reg::RAX / 8)) |
                  (GPRFamilyMask(1) << (x86reg::RCX / 8)) |
                  (GPRFamilyMask(1) << (x86reg::RDX / 8));
+    // AArch64 code that is not Go's publishes its routines' entry reads too,
+    // with X0-X7 for argument families. No convention there binds a call's
+    // arguments from them (RegisterArgumentsFromCalleeSummary), but a call
+    // that takes a word where an earlier call left its result reads that
+    // call's record (LowToMedConverter::modelCallStructReturn). Go's
+    // routines keep their own register orders.
+    const bool PublishEntryReads =
+        Img.Arch == Arch::AArch64 && !Img.ExceptionMetadata.GoModule;
+    GPRFamilyMask ArgumentFamilies = 0;
+    if (PublishEntryReads)
+      for (const uint64_t Register : getTargetRegInfo(Img.Arch)
+                                         .integerArgumentLayout(Img.abiFormat())
+                                         .Registers)
+        if (const std::optional<unsigned> Family =
+                gprFamilyOf(Img.Arch, Register))
+          ArgumentFamilies |= GPRFamilyMask(1) << *Family;
     CallRegisterSummaries Summaries = solveCallRegisterEffects(
-        Effects, Volatile, /*ArgumentFamilies=*/0, {}, {}, {});
+        Effects, Volatile, ArgumentFamilies, {}, {}, {});
     Result.CallMayWriteGPRs = std::move(Summaries.MayWrite);
     Result.CallBodyMayWriteGPRs = std::move(Summaries.BodyMayWrite);
+    if (PublishEntryReads)
+      Result.CallEntryReadGPRs = std::move(Summaries.EntryReads);
     // The setup of a call gives it its arguments by position, which a
     // storing write barrier's X2 and X3 are not: its callers bind them, in
     // its order (LocalRegisterEffect::GoFixedArguments).

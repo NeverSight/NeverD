@@ -1046,28 +1046,25 @@ Open, in order:
   parameter without its record (x86-64 never names that local), and the
   rethrow fixture, which failed in both views at -O0 and -O2 because its
   throw named the storage's copy of a type_info Mach-O's linker made local
-  (Mach-O and COFF type_info now take their ABI extent). Three Rust fixtures
-  remain: the payload and `extern "C"` ones trap after the panic hook in
-  LLVM C and fault after the second drop in HighC, and LLVM C's `panic=abort`
-  run takes a bus error before the hook. The harness now prints each unit, the
-  link and an lldb backtrace of a run that differs; read them from the next
-  macOS run. Linux arm64 C++ passes here under qemu-user
+  (Mach-O and COFF type_info now take their ABI extent). The three Rust
+  failures (the payload and `extern "C"` fixtures trapped after the panic hook
+  in LLVM C and faulted after the second drop in HighC, LLVM C's `panic=abort`
+  run took a bus error before the hook) reproduced on Linux arm64 and are fixed
+  since, as below. The harness now prints each unit, the link and an lldb
+  backtrace of a run that differs. Linux arm64 C++ passes here under qemu-user
   (`NEVERD_TEST_EH_TARGET=aarch64-linux-gnu`, lld's default layout), which
   found three bugs no runner saw: format arguments lost across calls and
   landing pads (a trap for an X2 only some way set), a pad's exception
   declared a record pointer assigned through `intptr_t`, and the GOT slot of
   `_ZTIi` in RELRO short of a 64 KiB page, which LLVM C read from file bytes
-  (now `neverd.image-data`). The payload and `extern "C"` Rust fixtures fail
-  there as on macOS (`NEVERD_TEST_EH_RUST_TARGET=aarch64-unknown-linux-gnu`
-  with the official 1.93.1 toolchain); the `panic=abort` one fails otherwise
-  (HighC returns `&self->inner.__variants[4]` from a function it declares to
-  return an integer, likely `PanicPayload::get`'s fat pointer, so its second
-  word is lost too). `catch_unwind::cleanup` returns the payload in X0:X1 and
-  `resume_unwind` takes it where it lies, so no explicit read of X1 makes the
-  caller-side record evidence; `resume_unwind`'s entry reads are unknown
-  where a call into a routine the name list says never returns marks the
-  body unknown, and AAPCS64 binds arguments only in MedABIPass, after the
-  record proofs. GCC fixtures need an aarch64 g++. Statically, the whole-image C of the corpus's AArch64 Linux probes
+  (now `neverd.image-data`). The Rust fixtures pass there too
+  (`NEVERD_TEST_EH_RUST_TARGET=aarch64-unknown-linux-gnu` with the official
+  1.93.1 toolchain) since `catch_unwind::cleanup`'s X0:X1, which
+  `resume_unwind` takes where it lies, proposes its record (AArch64 entry
+  reads, a listed no-return routine's summary in an image without Go) and
+  HighC converts `PanicPayload::get`'s returned address; confirm on the macOS
+  runner. GCC fixtures need an aarch64 g++. Statically, the whole-image C of
+  the corpus's AArch64 Linux probes
   (16 C++, 8 Rust, 3 Go) compiles for aarch64 in both views (`clang
   --target=aarch64-linux-gnu --sysroot=<sysroot> -fsyntax-only`), and the
   macOS arm64 C++ probes' against AArch64 Linux headers, as no Apple SDK is
