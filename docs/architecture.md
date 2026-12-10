@@ -13969,7 +13969,7 @@ trapped on every call. A module whose every definition blocks keeps the
 promotion alone. Optimization now folds operands of those shards to
 constants, so LLVM C spells a constant `__builtin_bit_cast` source with its
 own type (`bitCastSourceStr`): a literal `0` is an int, whose size Clang
-compares with the destination's. Missing machine state none of whose
+compares with the destination's, and undef and poison print as `0` too. Missing machine state none of whose
 observed bits it decides is not read: where every bit its readers observe,
 followed through truncations, masks, constant shifts, carries and joins
 (`observedBitsOf`), is known whatever the state held (`computeKnownBits`),

@@ -8885,6 +8885,50 @@ int main(void) {
     compileAndRun(Source, Level, {}, true);
 }
 
+// A bit cast of a constant spells the constant with its own type. A literal
+// 0 is an int, whose size Clang compares with the destination's, and undef
+// prints as 0: Go's `cvtsi2sd` of a register optimization folds to undef
+// printed `__builtin_bit_cast(uint64_t, 0)`.
+TEST(LLVMCValues, ABitCastOfAConstantKeepsTheConstantsWidth) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"IR(
+target triple = "x86_64-unknown-linux-gnu"
+define double @convert_undef(ptr %state) {
+entry:
+  %r = call double asm sideeffect "ldmxcsr ($3)\0A\09cvtsi2sdq $2,$0\0A\09stmxcsr ($3)", "=&x,0,r,r,~{memory}"(double 0.000000e+00, i64 undef, ptr %state), !neverd.x86.fp-state !0
+  ret double %r
+}
+define double @convert_zero(ptr %state) {
+entry:
+  %r = call double asm sideeffect "ldmxcsr ($3)\0A\09cvtsi2sdq $2,$0\0A\09stmxcsr ($3)", "=&x,0,r,r,~{memory}"(double 0.000000e+00, i64 0, ptr %state), !neverd.x86.fp-state !0
+  ret double %r
+}
+!0 = !{}
+)IR",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::X64;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  EXPECT_NE(Source.find("cvtsi2sd"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("__builtin_bit_cast(uint64_t, 0)"), std::string::npos)
+      << Source;
+  Source += R"c(
+int main(void) {
+  uint32_t state = 0x1F80;
+  (void)convert_undef(&state);
+  return convert_zero(&state) == 0.0 ? 0 : 1;
+}
+)c";
+  compileAndRun(Source, "-O0");
+}
+
 // Missing state none of whose observed bits it decides is not read. An MSVC
 // CRT routine joins RAX unset on one path with a call's result and returns
 // AL after `mov al, 1`; Go's runtime.f64equal keeps CL's SETNP byte of an

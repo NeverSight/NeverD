@@ -3787,9 +3787,10 @@ std::string LLVMCWriter::bitCastSourceStr(const llvm::Value *V) {
   // constant spelled as a literal has the literal's C type, an int for 0,
   // whose size __builtin_bit_cast compares with its destination's: an
   // operand optimization folds to a constant (Go's `cvtsi2sd` of a zeroed
-  // register) takes its own type the same way.
+  // register), or to undef or poison, which print as 0, takes its own type
+  // the same way.
   const bool Subscript = !Text.empty() && Text.back() == ']';
-  if ((Subscript || llvm::isa<llvm::ConstantInt, llvm::ConstantFP>(V)) &&
+  if ((Subscript || llvm::isa<llvm::ConstantData>(V)) &&
       !V->getType()->isVectorTy() && !V->getType()->isAggregateType())
     Text = "(" + typeToCLLVM(V->getType()) + ")(" + Text + ")";
   return Text;
