@@ -732,6 +732,13 @@ struct BinaryImage {
   /// The pointer cells (ELF and Mach-O GOT entries) holding such a symbol's
   /// address, by cell address: the symbol's name.
   std::map<va_t, std::string> ObjectExternDataCells;
+  /// The data words of a relocatable object that a relocation starts, with
+  /// no addend, at an undefined function (ObjectExternFunctionEntries), by
+  /// word address: the function's name. As a linked image's external
+  /// function pointers (collectExternalFunctionPointers), each is callable
+  /// storage the program may store another function in: no import storage,
+  /// and no data pointer either.
+  std::map<va_t, std::string> ObjectExternFunctionPointers;
   /// Half-open executable intervals occupied by linker/dynamic-loader import
   /// machinery whose individual entries may not be recoverable (ELF PLT
   /// families, Mach-O symbol stubs and stub helper).

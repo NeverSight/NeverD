@@ -17,6 +17,7 @@
 
 #include "ELFLoaderDetail.h"
 
+#include "neverd/libc/LibCNames.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/object/SectionNames.h"
 
@@ -47,6 +48,28 @@ bool isBranchReference(Arch A, uint32_t Type) {
 #include "ELFObjectRelocations.def"
   return false;
 }
+
+namespace {
+/// An undefined symbol no branch of the object names is still a function
+/// when its type says so, or, as an object's undefined symbols carry no type,
+/// when the C library names it a routine: a table of the system calls a
+/// program may swap, as SQLite's Unix VFS keeps, holds them and calls them
+/// only through itself. The library's data objects (stdout, environ) stay
+/// data.
+template <typename SymT>
+bool namesUndefinedRoutine(const SymT &Sym, llvm::StringRef Name) {
+  using namespace llvm::ELF;
+  switch (Sym.getType()) {
+  case STT_FUNC:
+  case STT_GNU_IFUNC:
+    return true;
+  case STT_NOTYPE:
+    return libc::isKnownFunction(Name) && !libc::headerOfDataObject(Name);
+  default:
+    return false;
+  }
+}
+} // namespace
 
 namespace {
 
@@ -158,7 +181,10 @@ planObjectExterns(const llvm::object::ELFFile<ELFT> &ELF,
         else if (Sym.st_shndx == SHN_UNDEF && Name != kGlobalOffsetTable &&
                  Sym.getBinding() != STB_WEAK)
           Requests.noteUndefined(
-              Name, Rel.InCode && isBranchReference(A, Rel.Type), Rel.Addend);
+              Name,
+              (Rel.InCode && isBranchReference(A, Rel.Type)) ||
+                  namesUndefinedRoutine(Sym, Name),
+              Rel.Addend);
       });
   // A linker allocates every common symbol, named by a relocation or not.
   for (const auto &SH : Sections) {

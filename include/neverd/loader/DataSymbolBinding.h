@@ -73,7 +73,8 @@ collectLinkedDataObjects(const BinaryImage &Image);
 /// variable's initializer (`void (*sink)(int) = exit;`).  The program may
 /// store another function there, so the word holds a callable value without
 /// being the function's import slot.  A word two such relocations name
-/// differently is left out.
+/// differently is left out.  A relocatable object's are the words its loader
+/// starts at an undefined function (ObjectExternFunctionPointers).
 std::map<va_t, std::string>
 collectExternalFunctionPointers(const BinaryImage &Image);
 

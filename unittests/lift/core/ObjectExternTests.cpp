@@ -360,6 +360,87 @@ TEST(ObjectExterns, MachOObjectsOnEveryArchitecture) {
   }
 }
 
+/// True when \p Callee is a value loaded from memory, an integer cast to a
+/// pointer included: a call through it calls what the memory holds.
+bool isLoadedCallee(const llvm::Value *Callee) {
+  Callee = Callee->stripPointerCasts();
+  if (const auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(Callee))
+    Callee = Cast->getOperand(0);
+  return llvm::isa<llvm::LoadInst>(Callee);
+}
+
+// A table of the system calls a program may swap, as SQLite's Unix VFS
+// keeps, starts its entries at routines another module defines. An entry
+// holds its routine as a pointer variable does: the lifted call loads the
+// entry and calls what it holds. It is no import slot, and no pointer into
+// the extern segment's data either, which no call could go through.
+TEST(ObjectExterns, ATableOfLibraryRoutinesIsCalledThroughItsEntries) {
+  for (const char *Object :
+       {"test_extern_table.o", "test_extern_table_i386.o",
+        "test_extern_table_a64.o", "test_extern_table_arm.o"}) {
+    SCOPED_TRACE(Object);
+    const BinaryImage Img = loadFixture(Object);
+    ASSERT_FALSE(Img.Segments.empty());
+
+    // close and access are the C library's routines; write is called
+    // directly as well.
+    std::set<std::string> Pointers;
+    for (const auto &[Word, Name] : Img.ObjectExternFunctionPointers) {
+      Pointers.insert(Name);
+      EXPECT_FALSE(Img.DataPtrRelocSlots.count(Word)) << Name;
+      EXPECT_FALSE(Img.CodePtrRelocSlots.count(Word)) << Name;
+    }
+    EXPECT_EQ(Pointers, (std::set<std::string>{"access", "close", "write"}));
+    std::set<std::string> Imports;
+    for (const Import &Imp : Img.Imports)
+      Imports.insert(Imp.Name);
+    for (const char *Routine : {"close", "access", "write"})
+      EXPECT_TRUE(Imports.count(Routine)) << Routine;
+    // The library's data, and a symbol no library names, stay data.
+    for (const char *Data : {"stdout", "ext_hook"}) {
+      EXPECT_FALSE(Imports.count(Data)) << Data;
+      EXPECT_NE(dataSymbol(Img, Data), nullptr) << Data;
+    }
+
+    constexpr const char *kCallers[] = {"table_close", "table_access",
+                                        "table_write", "table_own"};
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.NoOpt = true;
+    Opts.LiftMode = true;
+    for (const char *Name : kCallers) {
+      const Symbol *Caller = Img.findSymbol(Name);
+      ASSERT_NE(Caller, nullptr) << Name;
+      Opts.OnlyFunctionEntries.insert(Caller->Addr);
+    }
+    const PipelineResult Result = Pipeline().run(Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_NE(Result.LlvmModule, nullptr);
+    for (const char *Name : kCallers) {
+      const llvm::Function *F = Result.LlvmModule->getFunction(Name);
+      ASSERT_TRUE(F && !F->isDeclaration()) << Name;
+      unsigned Through = 0;
+      for (const llvm::Instruction &I : llvm::instructions(*F)) {
+        const auto *Call = llvm::dyn_cast<llvm::CallBase>(&I);
+        if (!Call)
+          continue;
+        if (const llvm::Function *Direct = Call->getCalledFunction()) {
+          // Only write is called by name, and only by table_write.
+          if (!Direct->isIntrinsic())
+            EXPECT_EQ(Direct->getName(),
+                      llvm::StringRef(Name) == "table_write" ? "write" : "")
+                << Name;
+          continue;
+        }
+        if (isLoadedCallee(Call->getCalledOperand()))
+          ++Through;
+      }
+      EXPECT_EQ(Through, 1u) << Name;
+    }
+  }
+}
+
 TEST(ObjectExterns, LiftedModuleStoresOnlyIntoMutableGlobals) {
   // Another module defines what an extern holds and may change it: the
   // lifted module must not fold it into constant data or store into one.

@@ -747,6 +747,11 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
       va_t SymVal = 0;
       va_t SymOwnerVA = InvalidVA;
       bool SymIsFunction = false;
+      // The undefined function a relocation names, which the extern segment
+      // gives a callable identity (ObjectExterns::CalledSymbols), and that
+      // identity's address.
+      const std::string *CalledExtern = nullptr;
+      va_t CalledExternEntry = InvalidVA;
       if (SymSH2 && RSym > 0) {
         auto SymsOr = ELF.symbols(SymSH2);
         if (!SymsOr) {
@@ -768,6 +773,11 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
                 SymVal = It->second;
                 if (!isBranchReference(Img.Arch, RType))
                   SymOwnerVA = Externs.ExternBase;
+                if (Sym.st_shndx == SHN_UNDEF &&
+                    Externs.CalledSymbols.count(It->first)) {
+                  CalledExtern = &It->first;
+                  CalledExternEntry = It->second;
+                }
               }
             } else {
               llvm::consumeError(NameOr.takeError());
@@ -840,6 +850,15 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
       auto RecordAbsoluteField = [&](uint64_t EncodedValue, uint64_t TargetVA,
                                      uint64_t TargetOwnerVA,
                                      size_t FieldWidth) {
+        // A data word a relocation starts at a function another module
+        // defines holds that function, as the dynamic linker leaves a linked
+        // image's: it points into no storage the extern segment keeps.
+        if (CalledExtern && TargetVA == CalledExternEntry &&
+            FieldWidth == Img.getPointerSize() &&
+            !Img.hasExecutableCodeOwnerAt(P)) {
+          Img.ObjectExternFunctionPointers[P] = *CalledExtern;
+          return;
+        }
         if (!Img.relocatedTargetBelongsToOwner(TargetVA, TargetOwnerVA))
           return;
         if (FieldWidth == Img.getPointerSize()) {

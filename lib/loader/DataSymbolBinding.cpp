@@ -192,6 +192,9 @@ collectLinkedDataObjects(const BinaryImage &Image) {
 
 std::map<va_t, std::string>
 collectExternalFunctionPointers(const BinaryImage &Image) {
+  // The loader applies an object's relocations, so it records these words.
+  if (Image.IsRelocatable)
+    return Image.ObjectExternFunctionPointers;
   std::map<va_t, std::string> Pointers;
   const unsigned Width = Image.getPointerSize();
   if (!Image.isELF() || Image.IsRelocatable || Width == 0)
