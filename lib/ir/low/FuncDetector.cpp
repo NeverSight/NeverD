@@ -389,6 +389,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   Entries.clear();
   UnsymbolizedX86Entries.clear();
   RelocatedCandidates.clear();
+  PaddingGuessStarts = Img.boundaryGuessFunctionStarts();
   std::vector<std::pair<va_t, std::string>> Results;
   std::vector<va_t> VerifiedCandidates;
 
@@ -1426,6 +1427,12 @@ bool FuncDetector::verifyFunctionDecode(
   const bool PreviousDetail = Dec.detailEnabled();
   Dec.setDetail(true);
   Dec.resetX86FpuState();
+  // A start only padding suggested proves no other owner: the candidate may
+  // reach its own code there.
+  const auto BelongsElsewhere = [&](va_t Target) {
+    return Img.hasAuthenticatedFunctionEntryAt(Target) &&
+           !PaddingGuessStarts.count(Target);
+  };
   const bool ReachablePathsDecode = [&]() {
     bool SawCallableExit = false;
     constexpr size_t kCFGProbeBudget =
@@ -1448,7 +1455,7 @@ bool FuncDetector::verifyFunctionDecode(
         // An authenticated successor belongs to another function and supplies
         // none of this candidate's exits. It never enters the visited set.
         if (NeedsCallableExit && Cur != Addr && Entries.count(Cur) &&
-            Img.hasAuthenticatedFunctionEntryAt(Cur))
+            BelongsElsewhere(Cur))
           break;
 
         const AddressKey Key{Cur, 0};
@@ -1590,6 +1597,10 @@ bool FuncDetector::verifyFunctionDecode(
             continue;
           }
           if (IsCond) {
+            // A start only padding suggested may lie in this candidate's own
+            // code: follow the branch there as well as the fall-through.
+            if (NeedsCallableExit && !BelongsElsewhere(BranchTarget))
+              Worklist.push_back({BranchTarget, BranchMode});
             Cur += static_cast<va_t>(Sz);
             continue;
           }

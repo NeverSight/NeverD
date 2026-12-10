@@ -224,6 +224,41 @@ TEST(X64FunctionAddresses, RequiresPointerInstructionOwnershipAndCallableExit) {
     }
 }
 
+// MSVC's `__debugbreak()` in a leaf callback leaves one `int3` that a
+// conditional branch jumps over, and the padding scan guesses a function
+// start past it. The callback, whose address a `lea` takes, reaches its own
+// return there: it is an entry, and the guess inside it is none.
+TEST(X64FunctionAddresses, ADebugBreakInACallbackIsNoFunctionBoundary) {
+  const auto PreviousWorkers = workerThreadOverride().load();
+  auto RestoreWorkers =
+      llvm::scope_exit([&] { setWorkerThreadCount(PreviousWorkers); });
+  for (unsigned Workers : {1u, 4u}) {
+    SCOPED_TRACE(Workers);
+    setWorkerThreadCount(Workers);
+    auto Img = peImage();
+    const va_t Target = Img.Base + 0x20;
+    addressInsn(Img, Img.Entry, Target);
+    const uint8_t Body[] = {
+        0x0f, 0xb6, 0x05, 0x40, 0, 0, 0, // movzx eax, byte [rip+0x40]
+        0x85, 0xc0,                      // test eax, eax
+        0x74, 0x01,                      // je +1, over the break
+        0xcc,                            // int3
+        0x48, 0x8b, 0x05, 0x30, 0, 0, 0, // mov rax, [rip+0x30]
+        0x48, 0x6b, 0x00, 0x2b,          // imul rax, [rax], 0x2b
+        0xc3};                           // ret
+    std::copy(std::begin(Body), std::end(Body),
+              Img.Segments[0].Data.begin() + (Target - Img.Base));
+    scanPaddingBoundaries(Img);
+    const va_t PastBreak = Target + 12;
+    ASSERT_TRUE(Img.boundaryGuessFunctionStarts().count(PastBreak));
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto Functions = FuncDetector().detect(Img, Dec);
+    EXPECT_TRUE(hasEntry(Functions, Target));
+    EXPECT_FALSE(hasEntry(Functions, PastBreak));
+  }
+}
+
 TEST(ELFFunctionAddresses, AddressTakenBodyOwnsPaddingAndDataPointerGuesses) {
   const auto PreviousWorkers = workerThreadOverride().load();
   auto RestoreWorkers =

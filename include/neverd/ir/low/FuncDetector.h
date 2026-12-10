@@ -103,6 +103,10 @@ private:
                             const libc::NoReturnTargetIndex *Names = nullptr);
 
   std::set<va_t> MarkedAArch64Entries;
+  /// Function starts only padding suggested (boundaryGuessFunctionStarts),
+  /// found once per detection: a candidate's branch there may stay in its
+  /// own code, as one past a lone `int3` (a `__debugbreak()`) does.
+  std::set<va_t> PaddingGuessStarts;
   std::set<va_t> Entries;
   std::set<va_t> UnsymbolizedX86Entries;
   std::set<va_t> RelocatedCandidates;
