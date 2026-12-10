@@ -2420,6 +2420,19 @@ private:
   mutable const MedFunc *SymbolizedWritableSegsFor = nullptr;
   mutable std::set<uint64_t> SymbolizedWritableSegs;
 
+  /// The aggregate a call returns in several registers, by the flat temporary
+  /// modelCallStructReturn gives it ((Kind, Id, SSAVer)), with the bit offset
+  /// each field starts at: a SUBBYTES of up to 16 bytes of that temporary
+  /// assembles them from the fields that overlap them, so no packed integer
+  /// wider than 128 bits reaches C, where AArch64 compilers spell none.
+  /// Per function.
+  struct AggregateCallResult {
+    llvm::Value *Aggregate = nullptr;
+    std::vector<unsigned> FieldBits;
+  };
+  std::map<std::tuple<unsigned, int, int>, AggregateCallResult>
+      AggregateCallResults;
+
   // Per-function (Kind,Id,SSAVer)->definition indexes, rebuilt lazily when
   // CurMedFunc changes (see ensureDefPhiIndex / lookupDef / lookupPhi).  The
   // key is {(Id<<32)|SSAVer, Kind}: lossless for the 32-bit Id/SSAVer, and the

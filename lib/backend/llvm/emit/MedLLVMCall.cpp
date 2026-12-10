@@ -2523,10 +2523,14 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     auto *WideTy = llvm::Type::getIntNTy(*Ctx, TotalBits);
     llvm::Value *Acc = llvm::ConstantInt::get(WideTy, 0);
     unsigned CumBits = 0;
+    AggregateCallResult &Fields = AggregateCallResults[{
+        static_cast<unsigned>(Op.Output.Kind), Op.Output.Id, Op.Output.SSAVer}];
+    Fields = {Result, {}};
     for (unsigned I = 0; I < ST->getNumElements(); ++I) {
       llvm::Value *F = Builder.CreateExtractValue(Result, I);
       auto *FT = ST->getElementType(I);
       unsigned FBits = FT->getPrimitiveSizeInBits();
+      Fields.FieldBits.push_back(CumBits);
       llvm::Value *Fi =
           FT->isIntegerTy()
               ? F

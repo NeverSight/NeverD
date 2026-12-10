@@ -155,6 +155,7 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   });
   AArch64ReturnProtectionOps.clear();
   AArch64ReturnProtectionPhis.clear();
+  AggregateCallResults.clear();
   AArch64AuthenticatedCalls.clear();
   AArch64CallAuthentications.clear();
   if (TargetArch == Arch::AArch64)

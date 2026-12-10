@@ -8782,6 +8782,85 @@ TEST(MedLLVMReturn, UsesWidestAuthoritativeIntegerReturnPhi) {
       << "a preceding EAX phi must not hide the loop-carried RAX value";
 }
 
+TEST(MedLLVMCall, ARecordResultsBytesComeFromItsFieldsNotAWideInteger) {
+  // modelCallStructReturn packs the three registers a call returns into one
+  // 20-byte temporary. A read of eight bytes at offset 8 spans the 4-byte
+  // second field and half the third. It takes them from the returned
+  // aggregate: no integer wider than 128 bits, which C has on no AArch64
+  // compiler, feeds it.
+  constexpr Arch TheArch = Arch::AArch64;
+  const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
+  MedFunc Func;
+  Func.Entry = 0x1000;
+  Func.Name = "record_result_bytes";
+  Func.ReturnType = NdType::makeInt(8, false);
+  MedBlock Block;
+  Block.Id = 0;
+  Block.StartAddr = Func.Entry;
+  Block.EndAddr = Func.Entry + 8;
+  MedOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.Addr = Func.Entry;
+  Call.CallSiteId = 1;
+  Call.Output = temp(100, 0, 20, TheArch);
+  Call.addInput(MedVar::makeConst(0x2000, TRI.PointerSize));
+  auto Fields = std::make_shared<std::vector<MedReturnReg>>();
+  Fields->push_back({TRI.IntReturnRegs[0], 8, false});
+  Fields->push_back({TRI.IntReturnRegs[1], 4, false});
+  Fields->push_back({TRI.IntParamRegs[2], 8, false});
+  Call.RegisterReturnFields = Fields;
+  Block.Ops.push_back(Call);
+  MedOp Spanning;
+  Spanning.Opcode = NdOp::SUBBYTES;
+  Spanning.Addr = Func.Entry;
+  Spanning.Output = reg(1, 1, 8, TRI.IntReturnReg, TheArch);
+  Spanning.addInput(Call.Output);
+  Spanning.addInput(MedVar::makeConst(8, TRI.PointerSize));
+  Block.Ops.push_back(Spanning);
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = Func.Entry + 4;
+  Return.addInput(Spanning.Output);
+  Block.Ops.push_back(Return);
+  Func.Blocks = {std::move(Block)};
+
+  llvm::LLVMContext Context;
+  auto Module = MedLLVMEmitter().emit({Func}, Context, Func.Name, TheArch);
+  ASSERT_NE(Module, nullptr);
+  llvm::Function *Function = verifiedFunction(*Module, Func.Name);
+  ASSERT_NE(Function, nullptr);
+  const llvm::ReturnInst *ReturnInst = nullptr;
+  for (const llvm::BasicBlock &BB : *Function)
+    for (const llvm::Instruction &Instruction : BB)
+      if (auto *Candidate = llvm::dyn_cast<llvm::ReturnInst>(&Instruction))
+        ReturnInst = Candidate;
+  ASSERT_NE(ReturnInst, nullptr);
+  // Everything the returned value is computed from, through memory the
+  // emitter's slots hold too.
+  std::vector<const llvm::Value *> Work{ReturnInst->getReturnValue()};
+  std::set<const llvm::Value *> Seen;
+  unsigned Widest = 0;
+  bool ReadsAggregate = false;
+  while (!Work.empty()) {
+    const llvm::Value *Value = Work.back();
+    Work.pop_back();
+    if (!Value || !Seen.insert(Value).second)
+      continue;
+    if (Value->getType()->isIntegerTy())
+      Widest = std::max(Widest, Value->getType()->getIntegerBitWidth());
+    ReadsAggregate |= llvm::isa<llvm::ExtractValueInst>(Value);
+    if (const auto *User = llvm::dyn_cast<llvm::User>(Value))
+      for (const llvm::Value *Operand : User->operands())
+        Work.push_back(Operand);
+    if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(Value))
+      for (const llvm::User *Writer : Load->getPointerOperand()->users())
+        if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(Writer))
+          Work.push_back(Store->getValueOperand());
+  }
+  EXPECT_TRUE(ReadsAggregate);
+  EXPECT_LE(Widest, 128u);
+}
+
 TEST(MedLLVMReturn, UsesWidestIntegerReturnPhiOfAnEpiloguePredecessor) {
   // A libzstd routine returns -1 after `mov rax, -1` on one path, a
   // callee's error on another and 0 after `xor eax, eax` on a third, through

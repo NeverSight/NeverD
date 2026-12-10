@@ -858,6 +858,44 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     if (auto *CI = llvm::dyn_cast<llvm::ConstantInt>(OffVal))
       ByteOff = CI->getZExtValue();
 
+    // Bytes of an aggregate a call returns in several registers come from
+    // its fields, each shifted to where the packed flat temporary holds it:
+    // the packed value, wider than any C integer type for a record of three
+    // or more words, need not exist for them.
+    if (const auto Call =
+            AggregateCallResults.find({static_cast<unsigned>(Op.Inputs[0].Kind),
+                                       Op.Inputs[0].Id, Op.Inputs[0].SSAVer});
+        Call != AggregateCallResults.end() &&
+        llvm::isa<llvm::ConstantInt>(OffVal) && Op.Output.Size > 0 &&
+        Op.Output.Size <= 16) {
+      const auto *Aggregate =
+          llvm::cast<llvm::StructType>(Call->second.Aggregate->getType());
+      const uint64_t Low = ByteOff * 8;
+      const uint64_t High = Low + Op.Output.Size * 8u;
+      auto *OutTy = llvm::IntegerType::get(*Ctx, Op.Output.Size * 8);
+      llvm::Value *Bytes = nullptr;
+      for (unsigned I = 0; I < Call->second.FieldBits.size(); ++I) {
+        const uint64_t Start = Call->second.FieldBits[I];
+        const unsigned Width =
+            Aggregate->getElementType(I)->getPrimitiveSizeInBits();
+        if (Start + Width <= Low || Start >= High)
+          continue;
+        llvm::Value *Field =
+            Builder.CreateExtractValue(Call->second.Aggregate, I);
+        if (!Field->getType()->isIntegerTy())
+          Field =
+              Builder.CreateBitCast(Field, llvm::IntegerType::get(*Ctx, Width));
+        if (Start < Low)
+          Field = Builder.CreateLShr(Field, Low - Start);
+        Field = Builder.CreateZExtOrTrunc(Field, OutTy);
+        if (Start > Low)
+          Field = Builder.CreateShl(Field, Start - Low);
+        Bytes = Bytes ? Builder.CreateOr(Bytes, Field) : Field;
+      }
+      Result = Bytes ? Bytes : llvm::ConstantInt::get(OutTy, 0);
+      break;
+    }
+
     // Keep aligned x86 SIMD subpieces in their exact element type.  Expressing
     // the operation as an integer shift and truncate allows combines to widen
     // the extract across adjacent lanes before it reaches instruction
