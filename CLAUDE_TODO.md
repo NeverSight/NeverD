@@ -1160,17 +1160,14 @@ Open, in order:
   (`f64equal`, `c64equal`, `c128equal`, `f32equal`, `aeshashbody` across the
   six Go A/B images), so some whole-image fact differs by shard or order.
 - **MinGW's SEH-based C++** (`__gxx_personality_seh0`, 15 pads in the GCC
-  mingw32 `-O0` probe) keeps its comment form. Its whole-image LLVM C
-  compiles for its own target (`clang --target=x86_64-w64-mingw32
-  --sysroot=<sysroot> -fsyntax-only`; a host target stops at the first
-  missing Windows header and hides the rest) in all four corpus probes,
-  which had 109, 30, 14 and 4 errors. Its HighC does not: 96, 61, 96 and
-  31 errors. An import stub's body calls `__imp_fputs`, declared with
-  integer parameters, with the pointer conversions stdio.h's fputs takes; a
-  call to winpthreads (`pthread_mutex_lock`), `signal` or `localeconv`
-  names a routine the unit neither declares nor includes a header for, as
-  the stub of that name is the unit's own definition; mingw-w64's intrin.h
-  declares no `__ud2`.
+  mingw32 `-O0` probe) keeps its comment form. The whole-image C of all four
+  corpus probes compiles for its own target in both views (`clang
+  --target=x86_64-w64-mingw32 --sysroot=<sysroot> -fsyntax-only`; a host
+  target stops at the first missing Windows header and hides the rest):
+  LLVM C had 109, 30, 14 and 4 errors, HighC 96, 61, 96 and 31. HighC's
+  SEH regions (the CRT startup's) print as `__try`, which Clang compiles for
+  a MinGW target only with `-fms-extensions` and GCC not at all; the unit
+  does not say so.
 - **Rust beyond x86-64 Linux.** The Darwin and AArch64 Linux Rust probes lower
   in both views, and the AArch64 Linux probes' whole-image C compiles for
   aarch64, but none has run translated; Windows MSVC Rust uses the MSVC

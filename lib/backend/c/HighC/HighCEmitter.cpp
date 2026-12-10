@@ -1694,6 +1694,9 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
       if ((Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
           Ex.IntrinsicId == Intrinsic::Cpuid)
         NeedsCpuid = true;
+      if ((Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
+          Opts.Format == BinaryFormat::COFF && Ex.IntrinsicId == Intrinsic::Ud2)
+        NeedsUd2 = true;
       const std::string SourceName = resolvedCallTarget(Ex);
       std::string Name = SourceName;
       if (!Name.empty()) {
@@ -2035,8 +2038,13 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
       Headers.insert("setjmp.h");
 
   for (auto &Name : CallTargets) {
+    // A function of the image the name names steps aside from it where it
+    // copies a header's routine, as an import's stub does
+    // (`signal_140013F70`): a call by the name calls the header's routine,
+    // which its header declares.
     if (DefinedFunctionsByIdentifier.count(Name) ||
-        isOwnFunctionName(Name, Funcs))
+        (isOwnFunctionName(Name, Funcs) &&
+         !copiesHeaderRoutine(Name, Opts.Format)))
       continue;
     // A routine the user declares is declared as the user declares it
     // (writeForwardDecls), not by the header that declares the C library's.
@@ -2088,6 +2096,12 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
   if (NeedsCpuid && Opts.Format == BinaryFormat::COFF)
     OS << "#ifndef __cpuidex\n"
           "extern void __cpuidex(int[4], int, int);\n"
+          "#endif\n";
+  // mingw-w64's <intrin.h> declares no __ud2, which GCC and Clang spell as
+  // the trap they compile to UD2 on x86.
+  if (NeedsUd2)
+    OS << "#if !defined(_MSC_VER) && !defined(__ud2)\n"
+          "#define __ud2() __builtin_trap()\n"
           "#endif\n";
   IncludedHeaders = Headers;
   if (NeedsFEnvAccess)

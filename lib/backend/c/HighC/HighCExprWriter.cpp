@@ -3927,10 +3927,21 @@ llvm::StringRef HighCWriter::headerDeclaredCallee(const HighExpr &E) const {
       ConflictingSourceNativeSignatures.count(Name) ||
       msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI))
     return {};
+  // A call through an import's slot calls the slot (writeForwardDecls). One
+  // whose count of integer arguments the tables know is declared with that
+  // many integer parameters (`__imp_fputs`), which take no pointer the
+  // header's routine would; another, as a variadic routine's, without
+  // parameters, whose arguments convert as the header's routine takes them.
+  if (ImportSlotIdentifiers.count(Name))
+    if (const auto Arity = knownArity(resolvedCallTarget(E), Name);
+        Arity && Arity->FpArgs == 0 && Arity->IntArgs >= 0)
+      return {};
+  // A symbol names the routine of its C name, which Mach-O and i386 COFF
+  // spell with one more underscore and another format as it is: mingw-w64's
+  // `_read` is io.h's routine, not unistd.h's `read`.
   llvm::StringRef Symbol = E.CallTarget;
-  if (!libc::isKnownFunction(Symbol.str()) && Symbol.starts_with("_") &&
-      libc::isKnownFunction(Symbol.drop_front().str()))
-    Symbol = Symbol.drop_front();
+  if (!libc::isKnownFunction(Symbol.str()))
+    Symbol = cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
   return libc::isKnownFunction(Symbol.str()) ? Symbol : llvm::StringRef();
 }
 

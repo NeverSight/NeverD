@@ -1739,6 +1739,8 @@ public:
   bool NeedsGnuX86Intrinsics = false;
   /// A CPUID GCC or Clang compiles, which <cpuid.h> spells.
   bool NeedsCpuid = false;
+  /// A Windows function's UD2, which Microsoft's <intrin.h> spells __ud2.
+  bool NeedsUd2 = false;
   bool NeedsFEnvAccess = false;
   std::set<std::string> CIntrinsicNames;
   bool NeedsObjCRuntime = false;

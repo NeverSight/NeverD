@@ -50689,9 +50689,80 @@ TEST(HighCPointerAddresses, TrapsUseTheBuiltinsTheirHeadersDeclare) {
                   std::string::npos,
               true)
         << Source;
+    // mingw-w64's <intrin.h> declares no __ud2: other compilers than
+    // Microsoft's take the trap they compile to UD2.
+    if (Coff)
+      EXPECT_NE(Source.find("#if !defined(_MSC_VER) && !defined(__ud2)\n"
+                            "#define __ud2() __builtin_trap()\n"),
+                std::string::npos)
+          << Source;
     if (!Coff)
       expectCSyntax(Source);
   }
+}
+
+TEST(HighCPointerAddresses, ACallByAStubsNameIncludesTheRoutinesHeader) {
+  // mingw-w64 links each import's stub as a function of the import's name,
+  // `signal` here. The stub steps aside from the name it copies, so a call
+  // by the name calls the routine signal.h declares: the unit includes it.
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Symbol Stub;
+  Stub.Name = "signal";
+  Stub.Addr = 0x140013F70;
+  Stub.IsFunc = true;
+  Image.Symbols.push_back(Stub);
+  HighFunc Func;
+  Func.Name = "install";
+  Func.Entry = 0x140001000;
+  Func.ReturnType = NdType::makeVoid();
+  Func.Body = {callStmt(
+      "signal", 0, {HighExpr::makeConst(2, 4), HighExpr::makeConst(1, 8)})};
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.Image = &Image;
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+  OS.flush();
+  EXPECT_NE(Source.find("#include <signal.h>"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("signal("), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, AnUnderscoredWindowsRoutineIsNotItsPosixTwin) {
+  // A 64-bit Windows symbol is its C name: mingw-w64's `_read` is io.h's
+  // routine, not unistd.h's `read`, whose pointer parameter a conversion of
+  // the call's argument would follow. The unit declares `_read` as the call
+  // passes its arguments, and passes them so.
+  HighFunc Func;
+  Func.Name = "fill";
+  Func.Entry = 0x140001000;
+  Func.ReturnType = NdType::makeVoid();
+  Func.Params = {{"arg0", NdType::makeInt(8)}, {"arg1", NdType::makeInt(8)}};
+  MedVar Buffer;
+  Buffer.Kind = MedVar::Param;
+  Buffer.Id = 1;
+  Buffer.Size = 8;
+  Buffer.TheArch = Arch::X64;
+  Func.Body = {callStmt("_read", 0,
+                        {HighExpr::makeConst(3, 8),
+                         HighExpr::makeVar(Buffer, NdType::makeInt(8)),
+                         HighExpr::makeConst(16, 8)})};
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+  OS.flush();
+  const size_t Call = Source.find("    _read(");
+  ASSERT_NE(Call, std::string::npos) << Source;
+  EXPECT_EQ(Source.substr(Call, Source.find(';', Call) - Call).find("void *"),
+            std::string::npos)
+      << Source;
 }
 
 TEST(HighCPointerAddresses, PointerLocalsTakeIntegersAsAddresses) {
