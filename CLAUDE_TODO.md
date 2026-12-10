@@ -1039,12 +1039,17 @@ the objects the program links by symbol (type_info, its name, vtables, VTTs,
 copied objects; `collectLinkedDataObjects`) by that symbol in both views.
 Open, in order:
 
-- **Qualify the other required C++ lanes.** macOS arm64 and Linux arm64. The
-  macOS arm64 runner's 11 ItaniumSourceEH failures had two causes, both fixed
-  and awaiting the next run there: a translated throw read `__ZTIi` from its
-  non-lazy pointer slot's file bytes (Mach-O data imports had no data symbol
-  binding), and the Rust fixtures' links lacked `neverd_abi_aarch64.S`, the
-  X8 result storage routine. Linux arm64 has no runner; statically, the
+- **Qualify the other required C++ lanes.** macOS arm64 and Linux arm64. Run
+  48466840086 took the macOS arm64 runner's ItaniumSourceEH failures from 11
+  to 5 (Mach-O data import bindings and `neverd_abi_aarch64.S` in the Rust
+  links). One was HighC's `Base* b` for an AArch64 frame's catch parameter
+  without its record, which x86-64 never names (fixed since: the record
+  declarations visit the locals' debug types). Four fault at run time, which
+  needs arm64 execution to study: AHandlerRethrowsTheObjectItCaught (LLVM C
+  -O0, a segmentation fault), ARustPayloadIsResumedAndDroppedOnce and
+  ARustPanicIntoAnExternCFrameAborts (LLVM C, a trap after the panic hook),
+  ARustPanicWithPanicAbortEndsAsTheOriginalDoes (a bus error before the
+  hook). Linux arm64 has no runner; statically, the
   whole-image C of the corpus's AArch64 Linux probes (16 C++, 8 Rust, 3 Go)
   compiles for aarch64 in both views (`clang --target=aarch64-linux-gnu
   --sysroot=<sysroot> -fsyntax-only`), and the macOS arm64 C++ probes'

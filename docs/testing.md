@@ -29598,8 +29598,8 @@ qualified where both views pass on that operating system's own runner.
 | Linux x86-64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
 | macOS arm64 Mach-O | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | qualified (CI) |
-| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: the runner failed each fixture whose translated code throws (its type_info read from a non-lazy pointer slot's file bytes); awaits CI after the Mach-O data import bindings |
-| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: the runner's links lacked the X8 result storage routine (`neverd_abi_aarch64.S`), which the harness now assembles; awaits CI |
+| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: run 48466840086 passes all but two fixtures: HighC declared an AArch64 frame's catch parameter `Base* b` without its record (fixed since), and the LLVM C of the rethrow fixture faults at -O0 |
+| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: run 48466840086 links and runs each fixture, but three end early in LLVM C: two trap after the panic hook, the `panic=abort` one takes a bus error before it |
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC `cl` /Od /O2; clang FH3 under Wine here | `NeverDMsvcSourceEHTests` | open: run 48408064619 fails every fixture (HighC /Od FH4 fast-fails, LLVM C leaves the /Od FH4 flow unlowered, a /O2 FH3 member call lacks `this`) |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc` | `NeverDMsvcSourceEHTests` | open: as above |
 | Windows x64 PE | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | passes here under Wine; open on a Windows runner, where translated Go fast-fails (0xC0000409) |

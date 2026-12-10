@@ -50765,6 +50765,58 @@ TEST(HighCPointerAddresses, AnUnderscoredWindowsRoutineIsNotItsPosixTwin) {
       << Source;
 }
 
+TEST(HighCPointerAddresses, ALocalsDebugRecordPointerDeclaresTheRecord) {
+  // An AArch64 frame holds a catch clause's `const Base &b`, a local debug
+  // information names and types as a pointer to Base. The unit declares the
+  // record it points to, as it does a signature's: `Base *b` named nothing.
+  class LocalDebug : public NullDebugContext {
+  public:
+    std::optional<VariableSym> resolveVariable(va_t Function,
+                                               int64_t Offset) const override {
+      if (Function != 0x401000 || Offset != -16)
+        return std::nullopt;
+      VariableSym Var;
+      Var.Name = "b";
+      Var.Type = NdType::makePtr(NdType::makeNamedRecord("Base", 16));
+      Var.StackOffset = Offset;
+      return Var;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  HighFunc Func;
+  Func.Name = "keep_caught";
+  Func.Entry = 0x401000;
+  Func.ReturnType = NdType::makeInt(8);
+  Func.Params = {{"arg0", NdType::makeInt(8)}};
+  MedVar Slot;
+  Slot.Kind = MedVar::Stack;
+  Slot.Id = 7;
+  Slot.Size = 8;
+  Slot.TheArch = Arch::AArch64;
+  Slot.StackOff = -16;
+  MedVar Argument;
+  Argument.Kind = MedVar::Param;
+  Argument.Id = 0;
+  Argument.Size = 8;
+  Argument.TheArch = Arch::AArch64;
+  Func.Locals = {{"b", NdType::makeInt(8), -16}};
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = HighExpr::makeVar(Slot, NdType::makeInt(8));
+  Func.Body = {assignTo(Slot, HighExpr::makeVar(Argument, NdType::makeInt(8))),
+               Return};
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Debug));
+  OS.flush();
+  ASSERT_NE(Source.find("Base* b"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("typedef struct Base Base;"), std::string::npos)
+      << Source;
+}
+
 TEST(HighCPointerAddresses, PointerLocalsTakeIntegersAsAddresses) {
   // zlib calls through a function pointer whose cast types the result an
   // integer, into a stream the code held a pointer in before: the local the

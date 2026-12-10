@@ -349,6 +349,22 @@ void HighCWriter::writeSourceRecordDeclarations(
     if (Dbg)
       if (auto Found = debugFunction(Function))
         Signature(*Found);
+    // And the records its locals' debug types point to, as the locals'
+    // declarations name them (a catch clause's `const Base &b`, an AArch64
+    // frame's `Base *b`), by either coordinate the declarations read.
+    if (const auto *Debug = functionDebugContext(Function))
+      for (const HighLocal &Local : Function.Locals) {
+        if (const auto Var =
+                Debug->resolveVariable(Function.Entry, Local.StackOff);
+            Var && Var->Type)
+          Visit(Var->Type);
+        if (Function.FrameSize > 0)
+          if (const auto Var = Debug->resolveStackPointerVariable(
+                  Function.Entry,
+                  Local.StackOff + static_cast<int64_t>(Function.FrameSize));
+              Var && Var->Type)
+            Visit(Var->Type);
+      }
   }
   for (const auto &[Name, Function] : DebugExternSigs)
     if (!CallTargets.count(Name) || isOwnFunctionName(Name, Funcs) ||
