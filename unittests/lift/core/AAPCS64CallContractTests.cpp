@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/pipeline/PipelineLowIRDetail.h"
 #include "SourceCallExecution.h"
 #include "WindowsMixedScalarFixture.h"
 #include "WindowsVariadicFixture.h"
@@ -23,6 +24,7 @@
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -708,6 +710,177 @@ TEST(AAPCS64CallContract, AFormatMustBeImmutableAndSupportedByTheTargetABI) {
     ASSERT_TRUE(Result.Success) << Result.Error;
     EXPECT_EQ(Result.FormattedCalls.count(Text + 16), Variant == 4 ? 1u : 0u)
         << Variant;
+  }
+}
+
+TEST(AAPCS64CallContract, AFormatInASavedRegisterBindsEachCallOfItsLoop) {
+  // clang -O2 keeps a loop's format in X22, which each call preserves: every
+  // printf of the loop passes that format and the one argument it names,
+  // not whatever an earlier call left in X2.
+  constexpr va_t Format = 0x21000;
+  const uint32_t Call = 0x94000000u | ((Plt - (Text + 32)) / 4);
+  const BinaryImage Image = [&] {
+    BinaryImage Built =
+        makeImage({{Text,
+                    {PushFrame,
+                     0xA9BF5BF3u, // stp x19, x22, [sp, #-16]!
+                     SetFrame,
+                     0x2A0003F3u, // mov w19, w0
+                     adrp(22, Text + 16, Format), addX(22, 22, Format),
+                     0xAA1603E0u, // loop: mov x0, x22
+                     0x2A1303E1u, // mov w1, w19
+                     Call,
+                     0x71000673u, // subs w19, w19, #1
+                     0x54FFFF81u, // b.ne loop
+                     0xA8C15BF3u, // ldp x19, x22, [sp], #16
+                     PopFrame,
+                     0x2A1F03E0u, // mov w0, wzr
+                     Ret}},
+                   {Plt, pltEntry(Plt, Got)}},
+                  {{Text, "count_down"}}, {"printf"});
+    Segment Data;
+    Data.Name = ".rodata";
+    Data.VA = Format;
+    const std::string FormatText = "%d\n";
+    Data.Data.assign(FormatText.begin(), FormatText.end());
+    Data.Data.push_back(0);
+    Data.Size = Data.FileSz = Data.Data.size();
+    Data.Flags = SegmentFlags::Readable;
+    Built.Segments.push_back(std::move(Data));
+    return Built;
+  }();
+  llvm::LLVMContext Context;
+  const auto Result = run(Image, Context, {Text});
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Bound = Result.FormattedCalls.find(Text + 32);
+  ASSERT_NE(Bound, Result.FormattedCalls.end());
+  EXPECT_EQ(Bound->second.Arguments.size(), 2u);
+}
+
+TEST(AAPCS64CallContract, ALandingPadKeepsTheSavedRegistersOfTheCallThatThrew) {
+  // The loop's printf at 0x10 takes the format X22 holds on each way to it:
+  // from the entry, around the loop, and through the landing pad the call
+  // at 0x20 unwinds into, which the unwinder enters with the registers the
+  // call preserves, in whatever order the blocks come: one whose only
+  // predecessor comes later waits for it. A pad no one call is known to
+  // unwind from, a block that does not end at its call, and a register calls
+  // do not preserve each leave the format unknown.
+  constexpr va_t Format = 0x21000;
+  for (unsigned Case = 0; Case != 5; ++Case) {
+    SCOPED_TRACE(Case);
+    BinaryImage Image = makeImage({{Text, {Ret}}, {Plt, pltEntry(Plt, Got)}},
+                                  {{Text, "loop_with_pad"}}, {"printf"});
+    Segment Data;
+    Data.Name = ".rodata";
+    Data.VA = Format;
+    const std::string FormatText = "%d\n";
+    Data.Data.assign(FormatText.begin(), FormatText.end());
+    Data.Data.push_back(0);
+    Data.Size = Data.FileSz = Data.Data.size();
+    Data.Flags = SegmentFlags::Readable;
+    Image.Segments.push_back(std::move(Data));
+    const uint64_t Kept = Case == 3 ? a64reg::X0 + 9 * 8 : a64reg::X22;
+    const auto Op = [](NdOp Code, NdVar Output,
+                       std::initializer_list<NdVar> Inputs, va_t Addr = 0) {
+      LowOp O;
+      O.Opcode = Code;
+      O.Output = Output;
+      O.Addr = Addr;
+      for (const NdVar &Input : Inputs)
+        O.addInput(Input);
+      return O;
+    };
+    LowFunc F;
+    F.Entry = Text;
+    F.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = Text + 0x10 * I;
+    }
+    F.Blocks[0].Ops = {
+        Op(NdOp::COPY, NdVar::reg(Kept, 8), {NdVar::cst(Format, 8)})};
+    F.Blocks[0].Succs = {1};
+    F.Blocks[1].Preds = {0, 2, 3};
+    F.Blocks[1].Ops = {
+        Op(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {NdVar::reg(Kept, 8)}),
+        Op(NdOp::CALL, {}, {NdVar::cst(Plt, 8)}, Text + 0x10)};
+    F.Blocks[1].Succs = {2};
+    F.Blocks[2].Preds = {1};
+    F.Blocks[2].Ops = {Op(NdOp::CALL, {}, {NdVar::cst(Plt, 8)}, Text + 0x20)};
+    if (Case == 2)
+      F.Blocks[2].Ops.push_back(Op(NdOp::COPY, NdVar::reg(a64reg::X0, 8),
+                                   {NdVar::cst(0, 8)}, Text + 0x24));
+    F.Blocks[2].Succs = {1};
+    ExceptionalEdge Edge(2, F.Blocks[3].StartAddr,
+                         Case == 1 ? ExceptionalEdgeKind::Unknown
+                                   : ExceptionalEdgeKind::ItaniumCatchPad);
+    F.Blocks[2].ExceptionalSuccs = {Edge};
+    F.Blocks[3].ExceptionalPreds = {Edge};
+    F.Blocks[3].Succs = {1};
+    F.ModuleAnalysisRoots = {F.Entry, F.Blocks[3].StartAddr};
+    if (Case == 4)
+      std::swap(F.Blocks[1], F.Blocks[2]);
+    std::map<va_t, FormattedCall> Calls;
+    pipeline_detail::collectFormattedCalls(Image, F, Calls);
+    EXPECT_EQ(Calls.count(Text + 0x10), Case == 0 || Case == 4 ? 1u : 0u);
+  }
+}
+
+TEST(AAPCS64CallContract, AFormatJoinedWithAnUnreachedCycleStaysUnknown) {
+  // Blocks 2 and 3 loop with no edge into them, and 3 also leads to the
+  // printf at 0x10, which the entry reaches with the format in X22. Nothing
+  // reaches the cycle, so nothing says what it leaves in X22: it may be
+  // entered with anything, and the call binds no format.
+  constexpr va_t Format = 0x21000;
+  BinaryImage Image = makeImage({{Text, {Ret}}, {Plt, pltEntry(Plt, Got)}},
+                                {{Text, "unreached_cycle"}}, {"printf"});
+  Segment Data;
+  Data.Name = ".rodata";
+  Data.VA = Format;
+  const std::string FormatText = "%d\n";
+  Data.Data.assign(FormatText.begin(), FormatText.end());
+  Data.Data.push_back(0);
+  Data.Size = Data.FileSz = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable;
+  Image.Segments.push_back(std::move(Data));
+  for (const bool Reached : {false, true}) {
+    SCOPED_TRACE(Reached);
+    const auto Op = [](NdOp Code, NdVar Output,
+                       std::initializer_list<NdVar> Inputs, va_t Addr = 0) {
+      LowOp O;
+      O.Opcode = Code;
+      O.Output = Output;
+      O.Addr = Addr;
+      for (const NdVar &Input : Inputs)
+        O.addInput(Input);
+      return O;
+    };
+    LowFunc F;
+    F.Entry = Text;
+    F.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = Text + 0x10 * I;
+    }
+    F.Blocks[0].Ops = {
+        Op(NdOp::COPY, NdVar::reg(a64reg::X22, 8), {NdVar::cst(Format, 8)})};
+    F.Blocks[0].Succs = {1};
+    F.Blocks[1].Preds = {0, 3};
+    F.Blocks[1].Ops = {
+        Op(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {NdVar::reg(a64reg::X22, 8)}),
+        Op(NdOp::CALL, {}, {NdVar::cst(Plt, 8)}, Text + 0x10)};
+    F.Blocks[2].Preds = {3};
+    F.Blocks[2].Succs = {3};
+    F.Blocks[3].Preds = {2};
+    F.Blocks[3].Succs = {1, 2};
+    // The control: the entry also leads into the cycle, which keeps X22.
+    if (Reached) {
+      F.Blocks[0].Succs.push_back(2);
+      F.Blocks[2].Preds.push_back(0);
+    }
+    std::map<va_t, FormattedCall> Calls;
+    pipeline_detail::collectFormattedCalls(Image, F, Calls);
+    EXPECT_EQ(Calls.count(Text + 0x10), Reached ? 1u : 0u);
   }
 }
 

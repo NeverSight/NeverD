@@ -203,10 +203,15 @@ WindowsEHContinuationRootTestResult collectWindowsEHContinuationRootsForTesting(
 /// in a register lists them (CallArgumentConvention::FormattedCallArguments).
 void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
                            std::map<va_t, FormattedCall> &Calls);
+/// The same for \p Blocks, which other roots than the first block enter
+/// where \p HasIndependentRoots: where \p Roots gives the addresses they
+/// begin at, a block one begins begins with nothing known, as the first does
+/// (a landing pad); otherwise only a block's own formats bind.
 void collectFormattedCalls(const BinaryImage &Img,
                            llvm::ArrayRef<LowBlock> Blocks,
                            std::map<va_t, FormattedCall> &Calls,
-                           bool HasIndependentRoots = false);
+                           bool HasIndependentRoots = false,
+                           const std::set<va_t> *Roots = nullptr);
 
 /// The index in \p Audits of each entry's first audit, the one a search from
 /// the front finds: each of a whole image's functions looks up its own.

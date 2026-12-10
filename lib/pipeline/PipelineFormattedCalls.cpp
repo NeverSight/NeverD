@@ -15,11 +15,13 @@
 #include "PipelineLowIRDetail.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/CallRegisterContract.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterBody.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/libc/LibCNames.h"
@@ -204,6 +206,17 @@ bool sameCarriers(const FormattedCall &A, const FormattedCall &B) {
 /// lacks may hold anything.
 using FamilyConstants = std::map<unsigned, std::set<uint64_t>>;
 
+/// Whether a call preserves integer register family \p Family under the
+/// convention of \p Img: a format a loop keeps in a callee-saved register
+/// (AArch64's X19-X28, x86-64's RBX) reaches each of its calls. Family N
+/// is the register at byte offset 8N in both numberings (formatRegister,
+/// gprFamilyOf).
+bool familySurvivesCalls(const BinaryImage &Img, unsigned Family) {
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  return TRI.isCallPreserved(uint64_t(Family) * 8, TRI.PointerSize,
+                             Img.abiFormat());
+}
+
 /// Gets each call to a printf-family routine: the call, the routine, the
 /// constants its format may be (null for unknown), and the count AL holds,
 /// if known.
@@ -211,10 +224,11 @@ using PrintfCallVisitor = llvm::function_ref<void(
     const LowOp &, const PrintfCallee &, const std::set<uint64_t> *,
     std::optional<uint8_t>)>;
 
-/// The constants \p Block leaves each family when it begins with
-/// \p Constants, visiting its printf-family calls with \p OnCall, if given.
-FamilyConstants scanBlock(const BinaryImage &Img, const LowBlock &Block,
-                          FamilyConstants Constants,
+/// The constants \p Block of the function at \p Caller leaves each family
+/// when it begins with \p Constants, visiting its printf-family calls with
+/// \p OnCall, if given.
+FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
+                          const LowBlock &Block, FamilyConstants Constants,
                           PrintfCallVisitor OnCall = nullptr) {
   const std::optional<unsigned> VectorCountFamily =
       Img.Arch == Arch::X64 ? gprFamilyOf(Img.Arch, x86reg::RAX) : std::nullopt;
@@ -258,7 +272,20 @@ FamilyConstants scanBlock(const BinaryImage &Img, const LowBlock &Block,
                  Format == Constants.end() ? nullptr : &Format->second,
                  VectorCount);
         }
-      Constants.clear();
+      // The call leaves only what its contract preserves, as MedIR's call
+      // does: the convention's callee-saved registers where it is the
+      // platform's (callRegisterContractOf), none of Go's.
+      const va_t Callee =
+          Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst()
+              ? Op.Inputs[0].Offset
+              : InvalidVA;
+      if (callRegisterContractOf(Img, Caller, Callee) !=
+          CallRegisterContract::Platform)
+        Constants.clear();
+      else
+        std::erase_if(Constants, [&](const auto &Entry) {
+          return !familySurvivesCalls(Img, Entry.first);
+        });
       Temporaries.clear();
       VectorCount.reset();
       continue;
@@ -311,14 +338,29 @@ FamilyConstants scanBlock(const BinaryImage &Img, const LowBlock &Block,
 
 void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
                            std::map<va_t, FormattedCall> &Calls) {
+  // The function's other roots, its landing pads among them: each begins a
+  // block, or their positions say nothing a block view can use.
+  std::set<va_t> Roots;
+  for (const std::set<va_t> *Each :
+       {&F.ModuleAnalysisRoots, &F.OrdinaryModuleAnalysisRoots})
+    for (const va_t Root : *Each)
+      if (Root != F.Entry)
+        Roots.insert(Root);
+  const bool AtBlocks = llvm::all_of(Roots, [&](va_t Root) {
+    return llvm::any_of(F.Blocks, [&](const LowBlock &Block) {
+      return Block.StartAddr == Root;
+    });
+  });
   collectFormattedCalls(Img, F.Blocks, Calls,
-                        CallRegisterBodyView(F).HasIndependentRoots);
+                        CallRegisterBodyView(F).HasIndependentRoots,
+                        AtBlocks ? &Roots : nullptr);
 }
 
 void collectFormattedCalls(const BinaryImage &Img,
                            llvm::ArrayRef<LowBlock> Blocks,
                            std::map<va_t, FormattedCall> &Calls,
-                           bool HasIndependentRoots) {
+                           bool HasIndependentRoots,
+                           const std::set<va_t> *Roots) {
   const CallArgumentConvention *Convention =
       callArgumentConvention(Img.Arch, Img.abiFormat());
   if (!Convention || !Convention->FormattedCallArguments || Blocks.empty())
@@ -345,10 +387,11 @@ void collectFormattedCalls(const BinaryImage &Img,
     if (Bound)
       Calls.emplace(Call.Addr, std::move(*Bound));
   };
+  const va_t Caller = Blocks.front().StartAddr;
   // A format the call's block sets binds there.
   bool Unknown = false;
   for (const LowBlock &Block : Blocks)
-    scanBlock(Img, Block, {},
+    scanBlock(Img, Caller, Block, {},
               [&](const LowOp &Call, const PrintfCallee &Callee,
                   const std::set<uint64_t> *Formats,
                   std::optional<uint8_t> VectorCount) {
@@ -358,22 +401,53 @@ void collectFormattedCalls(const BinaryImage &Img,
               });
   // Block views retain only the presence of extra roots, not each root's
   // position. Keep those bodies block-local until every entry can be seeded.
-  if (!Unknown || HasIndependentRoots)
+  if (!Unknown || (HasIndependentRoots && !Roots))
     return;
   // A format the block begins with is one its predecessors all leave, a few
-  // at most where they leave different ones.  The function's entry and an
-  // exception's landing pad begin with nothing known.
+  // at most where they leave different ones.  The function's entry, an
+  // exception's landing pad and each other root begin with nothing known.
   std::map<int, size_t> IndexOf;
   for (size_t I = 0; I < Blocks.size(); ++I)
     IndexOf.emplace(Blocks[I].Id, I);
   std::vector<std::optional<FamilyConstants>> Out(Blocks.size());
-  const auto In = [&](size_t Index) {
+  // Whether \p Edge unwinds from the call that ends its block, whose
+  // preserved registers the unwinder restores for the pad: the call it
+  // names, or for an Itanium pad, whose exceptions only calls raise, the
+  // call each block of a call-site row ends with (CFGBuilder ends a block
+  // at each call into a pad). A protected range names no one call.
+  const auto UnwindsFromBlockEnd = [&](const ExceptionalEdge &Edge) {
+    const auto It = IndexOf.find(Edge.BlockId);
+    if (It == IndexOf.end())
+      return false;
+    const LowBlock &From = Blocks[It->second];
+    if (From.Ops.empty() || (From.Ops.back().Opcode != NdOp::CALL &&
+                             From.Ops.back().Opcode != NdOp::INDIR_CALL))
+      return false;
+    if (Edge.SourceVA != InvalidVA)
+      return From.Ops.back().Addr == Edge.SourceVA;
+    return Edge.Kind == ExceptionalEdgeKind::ItaniumCleanupPad ||
+           Edge.Kind == ExceptionalEdgeKind::ItaniumCatchPad ||
+           Edge.Kind == ExceptionalEdgeKind::ItaniumSpecPad;
+  };
+  // None for a block no predecessor of which is scanned yet: it joins once
+  // one is, so a loop's header sees what its back edge leaves.
+  const auto In = [&](size_t Index) -> std::optional<FamilyConstants> {
     const LowBlock &Block = Blocks[Index];
     FamilyConstants Joined;
-    if (Index == 0 || Block.Preds.empty() || !Block.ExceptionalPreds.empty())
+    // An exception's landing pad begins with what the calls that unwind
+    // into it leave in the registers the convention preserves, as each of
+    // them ends its block; the function's entry and each other root begin
+    // with nothing known.
+    const bool Pad = !Block.ExceptionalPreds.empty();
+    if (Index == 0 || (Block.Preds.empty() && !Pad) ||
+        (Pad && !llvm::all_of(Block.ExceptionalPreds, UnwindsFromBlockEnd)) ||
+        (!Pad && Roots && Roots->count(Block.StartAddr)))
       return Joined;
+    std::vector<int> From = Block.Preds;
+    for (const ExceptionalEdge &Edge : Block.ExceptionalPreds)
+      From.push_back(Edge.BlockId);
     bool First = true;
-    for (const int Pred : Block.Preds) {
+    for (const int Pred : From) {
       const auto It = IndexOf.find(Pred);
       if (It == IndexOf.end())
         return FamilyConstants{};
@@ -399,6 +473,12 @@ void collectFormattedCalls(const BinaryImage &Img,
           ++J;
       }
     }
+    if (First)
+      return std::nullopt;
+    if (Pad)
+      std::erase_if(Joined, [&](const auto &Entry) {
+        return !familySurvivesCalls(Img, Entry.first);
+      });
     return Joined;
   };
   bool Stable = false;
@@ -409,17 +489,29 @@ void collectFormattedCalls(const BinaryImage &Img,
        ++Round) {
     Stable = true;
     for (size_t I = 0; I < Blocks.size(); ++I) {
-      FamilyConstants Leaves = scanBlock(Img, Blocks[I], In(I));
+      const std::optional<FamilyConstants> Begins = In(I);
+      if (!Begins)
+        continue;
+      FamilyConstants Leaves = scanBlock(Img, Caller, Blocks[I], *Begins);
       if (!Out[I] || *Out[I] != Leaves) {
         Out[I] = std::move(Leaves);
         Stable = false;
       }
     }
+    // A block none of whose predecessors any root reaches, as one only a
+    // cycle no edge enters leads to, may still be entered with anything: it
+    // begins with nothing known, and the join goes on.
+    if (Stable)
+      for (size_t I = 0; I < Blocks.size(); ++I)
+        if (!Out[I]) {
+          Out[I] = scanBlock(Img, Caller, Blocks[I], {});
+          Stable = false;
+        }
   }
   if (!Stable)
     return;
   for (size_t I = 0; I < Blocks.size(); ++I)
-    scanBlock(Img, Blocks[I], In(I),
+    scanBlock(Img, Caller, Blocks[I], In(I).value_or(FamilyConstants{}),
               [&](const LowOp &Call, const PrintfCallee &Callee,
                   const std::set<uint64_t> *Formats,
                   std::optional<uint8_t> VectorCount) {
