@@ -3927,22 +3927,26 @@ llvm::StringRef HighCWriter::headerDeclaredCallee(const HighExpr &E) const {
       ConflictingSourceNativeSignatures.count(Name) ||
       msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI))
     return {};
-  // A call through an import's slot calls the slot (writeForwardDecls). One
-  // whose count of integer arguments the tables know is declared with that
-  // many integer parameters (`__imp_fputs`), which take no pointer the
-  // header's routine would; another, as a variadic routine's, without
-  // parameters, whose arguments convert as the header's routine takes them.
-  if (ImportSlotIdentifiers.count(Name))
-    if (const auto Arity = knownArity(resolvedCallTarget(E), Name);
-        Arity && Arity->FpArgs == 0 && Arity->IntArgs >= 0)
-      return {};
   // A symbol names the routine of its C name, which Mach-O and i386 COFF
   // spell with one more underscore and another format as it is: mingw-w64's
   // `_read` is io.h's routine, not unistd.h's `read`.
   llvm::StringRef Symbol = E.CallTarget;
   if (!libc::isKnownFunction(Symbol.str()))
     Symbol = cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
-  return libc::isKnownFunction(Symbol.str()) ? Symbol : llvm::StringRef();
+  if (!libc::isKnownFunction(Symbol.str()))
+    return {};
+  // A callee the unit declares under another identifier than the routine's,
+  // an import's slot (`__imp_fputs`) or a stub's own copy
+  // (`write_109556C_11626C0`), takes as many integer parameters as the
+  // tables count where they count them (writeForwardDecls), which take no
+  // pointer the header's routine would. One it declares without parameters,
+  // as a variadic routine's slot, converts its arguments as the header's
+  // routine takes them.
+  if (Name != Symbol)
+    if (const auto Arity = knownArity(resolvedCallTarget(E), Name);
+        Arity && Arity->FpArgs == 0 && Arity->IntArgs >= 0)
+      return {};
+  return Symbol;
 }
 
 const libc::LibCPrototype *
@@ -6069,9 +6073,26 @@ bool HighCWriter::printsAsInteger(const HighExpr &E,
   return Integer(E.Type);
 }
 
+std::optional<std::string>
+HighCWriter::recordOfIntegerResult(const TypeRef &Declared,
+                                   const HighExpr &Value,
+                                   llvm::StringRef Text) const {
+  if (Value.Kind != ExprKind::Call || !archLittleEndian(Opts.TheArch) ||
+      !Declared || Declared->Kind != NdTypeKind::Struct || Declared->IsEnum)
+    return std::nullopt;
+  const TypeRef Returned = knownCallReturnType(Value);
+  if (!Returned || Returned->Kind != NdTypeKind::Int || Returned->IsEnum ||
+      Returned->Size != Declared->Size)
+    return std::nullopt;
+  return "__builtin_bit_cast(" + typeToC(Declared) + ", " + Text.str() + ")";
+}
+
 std::string HighCWriter::assignedText(const TypeRef &Declared,
                                       const HighExpr &Value,
                                       std::string Text) const {
+  if (std::optional<std::string> Bits =
+          recordOfIntegerResult(Declared, Value, Text))
+    return std::move(*Bits);
   // A floating or record value converts by its value, not its bits.
   const bool Scalar =
       !Value.Type || Value.Type->Kind == NdTypeKind::Int ||

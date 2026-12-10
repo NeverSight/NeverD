@@ -5333,6 +5333,15 @@ TypeRef HighCWriter::callResultType(const HighExpr &Call) const {
                ? Declared
                : Call.Type;
   }
+  // Any other call the source states converts its result to the
+  // expression's value type (renderSourceCallExpr's sourceValue): a Darwin
+  // SDK call `neverd_darwin_memmove` whose code holds the pointer as an
+  // integer gives that integer, not the header's void *.
+  if (Call.SourceCallHint) {
+    const auto &Declared = Call.SourceCallHint->Signature.ReturnType;
+    return Declared && Declared->Kind == NdTypeKind::Void ? Declared
+                                                          : Call.Type;
+  }
   TypeRef ReturnType;
   // An external prototype rejected by noteDebugExtern cannot supply the
   // printed result type: the fallback declaration returns its ABI carrier.

@@ -4192,12 +4192,18 @@ ImportPrototypeArguments importPrototypeArguments(
       // A variadic routine reads its fixed parameters, integers all, where
       // its variadic arguments follow them in the argument registers
       // (`open(path, flags, ...)`): a caller passing one on untouched passes
-      // it as its own parameter.
+      // it as its own parameter. The tables name it by its C name, which a
+      // Mach-O import spells with one more underscore (`_fcntl`, which Go's
+      // libc trampolines jump to).
+      const std::string CName =
+          importNamesAreCNames(Img.Format)
+              ? Name
+              : cNameOfSymbol(Name, Img.Format, Img.Arch).str();
       if (!Convention || !Convention->VariadicImportArgumentsInRegisters ||
-          !libc::isKnownFunction(Name))
+          !libc::isKnownFunction(CName))
         return std::nullopt;
       const unsigned Fixed =
-          libc::varArgFixedCount(Name, libc::libcVariantOf(Img));
+          libc::varArgFixedCount(CName, libc::libcVariantOf(Img));
       if (!Fixed)
         return std::nullopt;
       Arguments Result;

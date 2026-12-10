@@ -1970,6 +1970,28 @@ TEST(SysVCallContract, AVariadicImportTakesTheParameterPassedThroughToIt) {
   EXPECT_EQ(Source.find("unknown value"), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, AMachOVariadicImportTakesItsFixedParameters) {
+  // Go's darwin libc trampolines jump to the stub of `_fcntl`, which Mach-O
+  // spells with one more underscore than C's `fcntl`. The tables name the
+  // routine by its C name: its two fixed parameters reach it, where the
+  // trampoline called fcntl() with no argument.
+  constexpr va_t Trampoline = Text, Stub = Text + 0x40;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  std::vector<uint8_t> Jump = {0xE9}; // jmp fcntl
+  for (uint8_t B : rel32(Trampoline + 5, Stub))
+    Jump.push_back(B);
+  put(Code, Trampoline, Jump);
+  BinaryImage Img = makeImportImage(Code, {{Trampoline, "_fcntl_trampoline"}},
+                                    {{Stub, "_fcntl"}});
+  Img.Format = BinaryFormat::MachO;
+  const std::string Source = liftEntries(Img, {Trampoline});
+  const std::string Forward = body(Source, "fcntl_trampoline");
+  ASSERT_FALSE(Forward.empty()) << Source;
+  EXPECT_EQ(Forward.find("fcntl()"), std::string::npos) << Forward;
+  EXPECT_TRUE(llvm::Regex("fcntl\\([^,]*arg0[^,]*, [^,]*arg1").match(Forward))
+      << Forward;
+}
+
 TEST(SysVCallContract, AVariadicImportReadsTheParametersPassedOnToIt) {
   // grep opens a file `xor ecx, ecx; xor eax, eax; call openat`, passing
   // its dirfd, path and flags on untouched and reading none of them, and

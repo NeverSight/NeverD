@@ -678,6 +678,10 @@ TEST(HeaderFor, HeadersDeclareWhatProgramsImportFromThem) {
   EXPECT_EQ(libcResult("statx", LibCVariant::GNU), LibCResult::Value);
   EXPECT_TRUE(isObjectPointerParameter("statx", 1, LibCVariant::GNU));
   EXPECT_TRUE(isObjectPointerParameter("statx", 4, LibCVariant::GNU));
+  // Go's darwin runtime calls pthread_kill through libSystem: signal.h
+  // declares it, so the image's stub of the name steps aside from it.
+  EXPECT_STREQ(headerFor("pthread_kill"), "signal.h");
+  EXPECT_EQ(libcArity("pthread_kill", LibCVariant::Darwin)->IntArgs, 2);
 }
 
 TEST(HeaderFor, PasswordAndGroupDatabases) {

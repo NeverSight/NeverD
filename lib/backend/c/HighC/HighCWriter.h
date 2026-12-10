@@ -1279,6 +1279,13 @@ public:
   /// \p Text, which \p Value prints, as the value an object C declares as
   /// \p Declared is assigned: C converts no integer to a pointer, no pointer
   /// to an integer and no pointer to one of another type by assignment.
+  /// The record \p Declared that a call \p Value of a function the unit
+  /// defines fills with the integer its definition returns (Rust's
+  /// Option<u64> in RAX:RDX, an __int128), as \p Text's bytes: low register
+  /// first on a little-endian target. None for any other value.
+  std::optional<std::string> recordOfIntegerResult(const TypeRef &Declared,
+                                                   const HighExpr &Value,
+                                                   llvm::StringRef Text) const;
   std::string assignedText(const TypeRef &Declared, const HighExpr &Value,
                            std::string Text) const;
   /// The type an image object at \p Addr is declared with, where C can assign

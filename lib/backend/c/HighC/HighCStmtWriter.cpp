@@ -13,7 +13,6 @@
 
 #include "HighCWriter.h"
 
-#include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
@@ -1259,24 +1258,13 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                        : std::nullopt)
         OS << *Bits;
       // A function the unit defines returns the integer its definition prints
-      // (Rust's Option<u64> in RAX:RDX, an __int128): the record its caller
-      // models of that width is those bytes, low register first on a
-      // little-endian target.
-      else if (const TypeRef Returned =
-                   Stmt.Val->Kind == ExprKind::Call &&
-                           archLittleEndian(Opts.TheArch) &&
-                           DestinationType != DeclaredCTypes.end() &&
-                           DestinationType->second &&
-                           DestinationType->second->Kind ==
-                               NdTypeKind::Struct &&
-                           !DestinationType->second->IsEnum
-                       ? knownCallReturnType(*Stmt.Val)
-                       : nullptr;
-               Returned && Returned->Kind == NdTypeKind::Int &&
-               !Returned->IsEnum &&
-               Returned->Size == DestinationType->second->Size)
-        OS << "__builtin_bit_cast(" << typeToC(DestinationType->second) << ", "
-           << ValueText << ")";
+      // (recordOfIntegerResult), which a record local takes as its bytes.
+      else if (const std::optional<std::string> Bits =
+                   DestinationType != DeclaredCTypes.end()
+                       ? recordOfIntegerResult(DestinationType->second,
+                                               *Stmt.Val, ValueText)
+                       : std::nullopt)
+        OS << *Bits;
       else
         OS << ValueText;
     } else {

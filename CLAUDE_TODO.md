@@ -1169,9 +1169,18 @@ Open, in order:
   a MinGW target only with `-fms-extensions` and GCC not at all; the unit
   does not say so.
 - **Rust beyond x86-64 Linux.** The Darwin and AArch64 Linux Rust probes lower
-  in both views, and the AArch64 Linux probes' whole-image C compiles for
-  aarch64, but none has run translated; Windows MSVC Rust uses the MSVC
-  tables (see the MSVC bridge above).
+  in both views, and their whole-image C compiles (AArch64 Linux for its
+  target; Darwin against Linux headers of its architecture, as no Apple SDK
+  is here), but none has run translated; Windows MSVC Rust uses the MSVC
+  tables (see the MSVC bridge above). The MSVC probes' whole-image LLVM C
+  still prints `try` and `throw`, the unlowered /Od FH4 flow, which C does
+  not compile; their HighC compiles against MinGW headers.
+- **Go's darwin libc trampolines forward fixed parameters only.** A
+  trampoline that jumps to a variadic routine (`syscall.libc_fcntl_trampoline`
+  to `_fcntl`) takes the routine's fixed parameters as its own; the one
+  variadic argument fcntl, ioctl and open read (LIBC_BOUNDED_VARARGS), which
+  the caller sets in the next register, is not passed on. An ELF stub of such
+  a routine forwards the same way.
 - **SEH local-unwind anchors.** `anchorDispatcherEntries` places a local
   unwind's anchor before the first statement of its block without the check
   landing pads now have, that folding moved no later code ahead of it.
