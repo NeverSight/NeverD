@@ -18,6 +18,7 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/dialect/SourceDialect.h"
+#include "neverd/debug/DebugContext.h"
 #include "neverd/loader/ExceptionInfo.h"
 
 #include "llvm/Support/raw_ostream.h"
@@ -522,6 +523,50 @@ Scope scopeAfter(const std::string &Source, size_t From = 0) {
   if (S.Catch != std::string::npos)
     S.End = Source.find("throw;", S.Catch);
   return S;
+}
+
+TEST(ItaniumHandlerBodies, APadPassingItsExceptionToARecordKeepsThePointer) {
+  // clang -O2 calls an empty class's destructor with whatever X0 holds, in
+  // a pad the exception's pointer: the pad's exception is then declared the
+  // class's pointer, which takes the support routine's void pointer as it
+  // is, not through an integer C converts to no pointer.
+  class Callee : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != kDtor)
+        return std::nullopt;
+      FunctionSym Function;
+      Function.Name = "held_dtor";
+      Function.Addr = kDtor;
+      Function.ReturnType = NdType::makeVoid();
+      Function.Params = {
+          {"this", NdType::makePtr(NdType::makeNamedRecord("Held", 1))}};
+      return Function;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  std::vector<HighStmt> Pad;
+  Pad.push_back(statement(call("held_dtor", kDtor, {exception()}, true)));
+  Pad.push_back(resume(exception()));
+  HighFunc Func = function({clause(1, "_ZTIi")}, std::move(Pad), {0});
+  Func.Body.erase(Func.Body.begin());
+  Func.Body.insert(Func.Body.begin(),
+                   assign(1, callAt("risky", kRisky, kCall), kCall));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.EmitComments = false;
+  Options.StructuredExceptionSyntax = false;
+  Options.Format = BinaryFormat::ELF;
+  ASSERT_TRUE(HighCEmitter().emit({located(Func)}, OS, Options, &Debug));
+  OS.flush();
+  ASSERT_NE(Source.find("Held* eh_exception"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("eh_exception = neverd_eh_exception;"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("(intptr_t)neverd_eh_exception"), std::string::npos)
+      << Source;
 }
 
 TEST(ItaniumHandlerBodies, ACleanupOnlyPadBecomesACatchAllThatRethrows) {

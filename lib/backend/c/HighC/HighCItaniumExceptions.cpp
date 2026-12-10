@@ -538,8 +538,20 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
          << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)) {\n";
       if (ItaniumException) {
         emitIndent(Indent + 2);
-        OS << varName(*ItaniumException)
-           << " = (intptr_t)neverd_eh_exception;\n";
+        // The exception's pointer converts to the variable's type as an
+        // assignment converts it. The code may pass it on as a record's
+        // `this` (an empty class's destructor at -O2 takes whatever X0
+        // holds), which declares the variable that record's pointer: an
+        // object pointer takes the void pointer as it is.
+        const std::string Name = varName(*ItaniumException);
+        const TypeRef Declared = declaredTypeNamed(Name);
+        OS << Name << " = ";
+        if (!Declared || Declared->Kind != NdTypeKind::Ptr)
+          OS << "(intptr_t)";
+        else if (Declared->Pointee &&
+                 Declared->Pointee->Kind == NdTypeKind::Func)
+          OS << "(" << typeToC(Declared) << ")";
+        OS << "neverd_eh_exception;\n";
       }
       if (ItaniumSelector) {
         emitIndent(Indent + 2);

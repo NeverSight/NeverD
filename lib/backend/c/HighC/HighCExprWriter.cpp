@@ -9884,10 +9884,14 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
     if (auto Converted = implicitIntegerConversion(Expr, FuncReturnType))
       return *Converted;
   // A pointer a local, a member or an object holds returns as the address
-  // it is, which the integer result takes.
+  // it is, which the integer result takes, and so does the address of one
+  // (`return &self->inner.__variants[4];`, a Rust payload's data word), as
+  // an assignment converts it.
   std::string Text = exprStr(Expr);
   if (printsPointer(Expr, Text))
     return "(" + typeToC(FuncReturnType) + ")(uintptr_t)" + castOperand(Text);
+  if (!Text.empty() && Text.front() == '&')
+    return "(" + typeToC(FuncReturnType) + ")(uintptr_t)(" + Text + ")";
   return Text;
 }
 

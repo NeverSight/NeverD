@@ -1127,6 +1127,21 @@ TEST(HighCPointerAddresses, PreservesParameterLvaluesAndAddressOf) {
       << AddressSource;
 }
 
+TEST(HighCPointerAddresses, AnIntegerReturnTakesAnAddressAsItsInteger) {
+  // A Rust payload's `get` returns the address of its data, as
+  // `&self->inner.__variants[4]`, where the unit declares the result an
+  // integer: C converts no pointer to one by returning it.
+  auto Func = pointerFunction("data_word", NdType::makeInt(8));
+  auto Addr = std::make_shared<HighExpr>();
+  Addr->Kind = ExprKind::Addr;
+  Addr->Type = NdType::makePtr(Func.Params[0].Type);
+  Addr->Operands.push_back(parameter(0));
+  returnValue(Func, Addr);
+  const std::string Source = emitFunctions({Func});
+  EXPECT_EQ(Source.find("return &arg0;"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("(uintptr_t)(&arg0)"), std::string::npos) << Source;
+}
+
 TEST(HighCPointerAddresses, DoesNotRetypeIntegerParametersOrRenamedLocals) {
   auto Func = pointerFunction("integer_address", NdType::makeInt(8));
   Func.Params[0].Type = NdType::makeInt(8);
