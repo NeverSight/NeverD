@@ -359,7 +359,42 @@ bool MedLLVMEmitter::constantOccurrenceMayRelocate(
 
 MedLLVMEmitter::ConstantProvenanceSummary
 MedLLVMEmitter::summarizeConstantProvenance(const MedVar &V) const {
+  // A summary walks afresh with its own budget, so it is the value's alone
+  // while the edge and reload analyses it reads are published. Inside an
+  // unpublished one, the walk's queries mark that analysis re-entered, so it
+  // runs as it always has and keeps nothing.
+  const auto Published = [&] {
+    return CurMedFunc &&
+           !(FeasibleEdgesFor == CurMedFunc &&
+             FeasibleEdgeState == FeasibleEdgeCacheState::Building) &&
+           FrameReloadSourceState != FrameReloadCacheState::Building;
+  };
+  if (V.isConst() || !Published())
+    return summarizeConstantProvenanceUncached(V);
+  if (ConstantProvenanceSummariesFor != CurMedFunc ||
+      ConstantProvenanceSummariesGeneration != FrameReloadSourceGeneration) {
+    ConstantProvenanceSummariesFor = CurMedFunc;
+    ConstantProvenanceSummariesGeneration = FrameReloadSourceGeneration;
+    ConstantProvenanceSummaries.clear();
+  }
+  const AddressProvenanceVarKey Key = addressProvenanceVarKey(V);
+  if (auto It = ConstantProvenanceSummaries.find(Key);
+      It != ConstantProvenanceSummaries.end())
+    return It->second;
+  const ConstantProvenanceSummary Summary =
+      summarizeConstantProvenanceUncached(V);
+  // The walk can start and publish a reload or edge generation of its own;
+  // keep only what the generation it ends in would compute again.
+  if (Published() && ConstantProvenanceSummariesFor == CurMedFunc &&
+      ConstantProvenanceSummariesGeneration == FrameReloadSourceGeneration)
+    ConstantProvenanceSummaries.emplace(Key, Summary);
+  return Summary;
+}
+
+MedLLVMEmitter::ConstantProvenanceSummary
+MedLLVMEmitter::summarizeConstantProvenanceUncached(const MedVar &V) const {
   using Model = ConstantProvenanceSummary::ValueModel;
+  ++AddressProvenanceWork.ProvenanceSummaries;
   struct Result {
     Model Kind = Model::Unknown;
     bool SawFragment = false;

@@ -240,6 +240,25 @@ public:
     return Emitter.phiIncomingIsRecurrent(Phi, PredId, Arg);
   }
 
+  static MedLLVMEmitter::ConstantProvenanceSummary
+  provenanceSummary(MedLLVMEmitter &Emitter, const MedVar &Value) {
+    return Emitter.summarizeConstantProvenance(Value);
+  }
+
+  static uint64_t provenanceSummaryWalks(const MedLLVMEmitter &Emitter) {
+    return Emitter.AddressProvenanceWork.ProvenanceSummaries;
+  }
+
+  static void startReloadGeneration(MedLLVMEmitter &Emitter) {
+    Emitter.invalidateFrameReloadSourceCache();
+  }
+
+  static void setReloadTransactionOpen(MedLLVMEmitter &Emitter, bool Open) {
+    Emitter.FrameReloadSourceState =
+        Open ? MedLLVMEmitter::FrameReloadCacheState::Building
+             : MedLLVMEmitter::FrameReloadCacheState::Empty;
+  }
+
   static bool authenticatedModelZero(MedLLVMEmitter &Emitter,
                                      const MedFunc &Func,
                                      const BinaryImage &Image,
@@ -14484,6 +14503,44 @@ static MedVar prependSelectTree(std::vector<MedOp> &Ops,
   Choice.addInput(FalseArm);
   Ops.push_back(Choice);
   return Choice.Output;
+}
+
+TEST(MachOLLVMDataPointerBoundary, KeepsEachValuesProvenanceSummary) {
+  for (Arch Target : {Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<unsigned>(Target));
+    BinaryImage Image = makeSpilledConstTableImage(Target);
+    MedFunc Func = makeRecurrentConstTableLookup(Target);
+    const PhiNode &Phi = Func.Blocks[1].Phis.front();
+    const MedVar &Advanced = Phi.Args[1].second;
+    MedLLVMEmitter Emitter;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+        Emitter, Func, Image, Target, BinaryFormat::MachO);
+    // Publish the feasible edges the walk reads through the PHI first.
+    ASSERT_TRUE(MedLLVMProvenanceTestPeer::edgeIsProven(Emitter, Phi, 2));
+    const auto Walks = [&] {
+      return MedLLVMProvenanceTestPeer::provenanceSummaryWalks(Emitter);
+    };
+    const uint64_t Before = Walks();
+    const auto First =
+        MedLLVMProvenanceTestPeer::provenanceSummary(Emitter, Advanced);
+    EXPECT_EQ(Walks(), Before + 1);
+    // Asking again reads the summary the first walk kept.
+    const auto Again =
+        MedLLVMProvenanceTestPeer::provenanceSummary(Emitter, Advanced);
+    EXPECT_EQ(Walks(), Before + 1);
+    EXPECT_EQ(Again.Model, First.Model);
+    EXPECT_EQ(Again.SawAddressFragment, First.SawAddressFragment);
+    // A new generation of frame-reload results walks again.
+    MedLLVMProvenanceTestPeer::startReloadGeneration(Emitter);
+    MedLLVMProvenanceTestPeer::provenanceSummary(Emitter, Advanced);
+    EXPECT_EQ(Walks(), Before + 2);
+    // Inside an unpublished reload transaction nothing is read or kept.
+    MedLLVMProvenanceTestPeer::setReloadTransactionOpen(Emitter, true);
+    MedLLVMProvenanceTestPeer::provenanceSummary(Emitter, Advanced);
+    MedLLVMProvenanceTestPeer::provenanceSummary(Emitter, Advanced);
+    EXPECT_EQ(Walks(), Before + 4);
+    MedLLVMProvenanceTestPeer::setReloadTransactionOpen(Emitter, false);
+  }
 }
 
 TEST(MachOLLVMDataPointerBoundary,

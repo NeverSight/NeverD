@@ -277,6 +277,7 @@ private:
     uint64_t FrameSlotEvaluatedNodes = 0;
     uint64_t FrameSlotCacheHits = 0;
     uint64_t FrameSlotReplays = 0;
+    uint64_t ProvenanceSummaries = 0;
   };
 
   struct FrameReloadSourceWorkCounts {
@@ -670,6 +671,8 @@ private:
   /// numeric until their final use. An incomplete page fragment must never
   /// escape as a frozen VA.
   ConstantProvenanceSummary summarizeConstantProvenance(const MedVar &V) const;
+  ConstantProvenanceSummary
+  summarizeConstantProvenanceUncached(const MedVar &V) const;
   /// Query the exact function-wide address-fragment taint closure built before
   /// body emission. This is the authoritative sink policy; unlike the richer
   /// provenance summary it has no recursion budget and therefore cannot lose
@@ -2303,6 +2306,14 @@ private:
   mutable FrameReloadAnalysis FrameReloadIndex;
   mutable uint64_t FrameReloadAnalysisBuilds = 0;
   mutable uint64_t FrameReloadSourceGeneration = 0;
+  // Completed provenance summaries of the current function's values. Each
+  // summary starts with its own budget, so it depends only on the value, the
+  // published feasible edges and the frame-reload results; a new generation
+  // of either starts this cache afresh.
+  mutable const MedFunc *ConstantProvenanceSummariesFor = nullptr;
+  mutable uint64_t ConstantProvenanceSummariesGeneration = 0;
+  mutable std::map<AddressProvenanceVarKey, ConstantProvenanceSummary>
+      ConstantProvenanceSummaries;
 
   // Exact, cycle-safe propagation of incomplete architectural address
   // fragments for the function currently being emitted. Observable sinks and
