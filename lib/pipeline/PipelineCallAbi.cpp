@@ -2548,8 +2548,9 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         int IntArgs = 0, FpArgs = 0;
         uint16_t FpRetSize = 0; // 0 = callee does not return a scalar FP value
         if (const Import *Imp = Img.findImportAt(Target)) {
-          if (auto Sig = libc::libcArityForSymbol(Imp->Name,
-                                                  libc::libcVariantOf(Img))) {
+          if (auto Sig = libc::libcArityForSymbol(
+                  Imp->Name, libc::libcVariantOf(Img),
+                  getTargetRegInfo(Img.Arch).PointerSize)) {
             if (!Sig->FpRetComplex) {
               IntArgs = Sig->IntArgs;
               FpArgs = Sig->FpArgs;

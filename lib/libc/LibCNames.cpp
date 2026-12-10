@@ -177,7 +177,7 @@ struct Registry {
     registerFunctions(All, ToHeader, kSysUtsnameFunctions, kSysUtsnameHeader);
     registerFunctions(All, ToHeader, kSysWaitFunctions, kSysWaitHeader);
     // A large-file routine is its routine's header's (LibCLargeFile.def).
-#define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE)                                  \
+#define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE, ARGUMENTS)                       \
   if (const auto Base = ToHeader.find(ROUTINE); Base != ToHeader.end()) {      \
     std::string Header = Base->second;                                         \
     All.insert(NAME);                                                          \
@@ -331,11 +331,33 @@ const PrototypeRegistry &getPrototypeRegistry() {
 std::string_view largeFileRoutine(std::string_view Name) {
   static const std::unordered_map<std::string_view, std::string_view> Routines =
       {
-#define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE) {NAME, ROUTINE},
+#define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE, ARGUMENTS) {NAME, ROUTINE},
 #include "neverd/libc/LibCLargeFile.def"
       };
   const auto It = Routines.find(Name);
   return It == Routines.end() ? std::string_view() : It->second;
+}
+
+std::string_view largeFileArgumentsRoutine(std::string_view Name,
+                                           unsigned WordBytes) {
+  struct Row {
+    std::string_view Routine;
+    bool Own;
+  };
+  static const std::unordered_map<std::string_view, Row> Rows = {
+#define NEVERD_LIBC_LARGE_FILE_Routine false
+#define NEVERD_LIBC_LARGE_FILE_Own true
+#define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE, ARGUMENTS)                       \
+  {NAME, {ROUTINE, NEVERD_LIBC_LARGE_FILE_##ARGUMENTS}},
+#include "neverd/libc/LibCLargeFile.def"
+#undef NEVERD_LIBC_LARGE_FILE_Own
+#undef NEVERD_LIBC_LARGE_FILE_Routine
+  };
+  const auto It = Rows.find(Name);
+  // An off64_t fills one word where a word holds a 64-bit integer.
+  if (It == Rows.end() || (It->second.Own && WordBytes < sizeof(int64_t)))
+    return {};
+  return It->second.Routine;
 }
 
 bool isKnownFunction(std::string_view Name) {
@@ -350,8 +372,15 @@ const char *headerFor(std::string_view Name) {
   return It->second.c_str();
 }
 
-std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant) {
+std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant,
+                                   unsigned WordBytes) {
   Name = routineOfSymbol(Name, Variant);
+  // A large-file routine passing its routine's arguments word for word takes
+  // the routine's count of them (LibCLargeFile.def).
+  if (const std::string_view Routine =
+          largeFileArgumentsRoutine(Name, WordBytes);
+      !Routine.empty())
+    Name = Routine;
   if (Variant != LibCVariant::GNU) {
     if (std::optional<LibCArity> Arity = variant_rows::arity(Name, Variant))
       return Arity;
@@ -448,7 +477,8 @@ bool returnsDoubleWord(std::string_view Name, unsigned WordBytes) {
 }
 
 std::optional<LibCArity> libcArityForSymbol(std::string_view Name,
-                                            LibCVariant Variant) {
+                                            LibCVariant Variant,
+                                            unsigned WordBytes) {
   // Mach-O prepends one underscore to the C identifier `__error`, producing
   // `___error`.  Do not normalize it to `error`: GNU error(3) is a distinct
   // variadic function, while Darwin __error(void) takes no arguments.
@@ -456,7 +486,7 @@ std::optional<LibCArity> libcArityForSymbol(std::string_view Name,
     return LibCArity{};
   while (!Name.empty() && Name.front() == '_')
     Name.remove_prefix(1);
-  return libcArity(Name, Variant);
+  return libcArity(Name, Variant, WordBytes);
 }
 
 } // namespace neverd::libc

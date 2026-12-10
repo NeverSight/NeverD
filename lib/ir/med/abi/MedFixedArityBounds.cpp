@@ -106,7 +106,8 @@ fixedArityBounds(llvm::ArrayRef<const MedFunc *> Funcs, Arch TheArch,
             Name == targetName(FuncNames, Target) && !Img.findImportAt(Target);
         if (Summarized || Op.CalleeRegisterArgs >= 0 ||
             Op.CalleeVariadicFrom >= 0 || Op.SourceCallHint ||
-            libc::libcArityForSymbol(Name, LibC)) {
+            libc::libcArityForSymbol(Name, LibC,
+                                     getTargetRegInfo(TheArch).PointerSize)) {
           Described.insert(std::move(Name));
           continue;
         }

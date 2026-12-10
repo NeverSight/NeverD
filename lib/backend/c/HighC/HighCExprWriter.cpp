@@ -1808,7 +1808,8 @@ std::string HighCWriter::computeCallIdentifier(const HighExpr &E) const {
             return Arguments == Layout->Positions ? Routine : Name;
       if (const unsigned Fixed = libc::varArgFixedCount(Routine, Variant))
         return Arguments >= Fixed ? Routine : Name;
-      if (const auto Arity = libc::libcArity(Routine, Variant);
+      if (const auto Arity = libc::libcArity(
+              Routine, Variant, getTargetRegInfo(Opts.TheArch).PointerSize);
           Arity &&
           Arguments == static_cast<size_t>(Arity->IntArgs + Arity->FpArgs))
         return Routine;
@@ -3066,7 +3067,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   const std::optional<libc::LibCArity> Arity =
       !Prototype && !Defined && !E.FloatingCallSignature &&
               E.IntrinsicId == Intrinsic::None
-          ? libc::libcArityForSymbol(Name, Opts.libcVariant())
+          ? libc::libcArityForSymbol(Name, Opts.libcVariant(),
+                                     getTargetRegInfo(Opts.TheArch).PointerSize)
           : std::nullopt;
   const size_t ArityIntegers = Arity ? std::max(0, Arity->IntArgs) : 0;
   const size_t ArityFloats = Arity ? std::max(0, Arity->FpArgs) : 0;
@@ -5482,9 +5484,11 @@ HighCWriter::knownArity(llvm::StringRef Symbol,
       if (const auto Layout = libc::recordCallArguments(
               *Function, Opts.TheArch, Opts.Format, Opts.libcVariant()))
         return libc::LibCArity{static_cast<int>(Layout->Positions)};
-  if (auto Arity = libc::libcArityForSymbol(Symbol, Opts.libcVariant()))
+  const unsigned WordBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
+  if (auto Arity =
+          libc::libcArityForSymbol(Symbol, Opts.libcVariant(), WordBytes))
     return Arity;
-  if (auto Arity = libc::libcArity(Identifier, Opts.libcVariant()))
+  if (auto Arity = libc::libcArity(Identifier, Opts.libcVariant(), WordBytes))
     return Arity;
   // Where the tables know none, as the call analysis takes it: the slots
   // the call pushes, a 64-bit argument's two included.

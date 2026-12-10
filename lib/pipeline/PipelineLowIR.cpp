@@ -4182,8 +4182,9 @@ ImportPrototypeArguments importPrototypeArguments(
     // not POSIX `pipe(fds)`, which stripping its underscore would reach.
     const auto Arity =
         importNamesAreCNames(Img.Format)
-            ? libc::libcArity(Name, libc::libcVariantOf(Img))
-            : libc::libcArityForSymbol(Name, libc::libcVariantOf(Img));
+            ? libc::libcArity(Name, libc::libcVariantOf(Img), TRI.PointerSize)
+            : libc::libcArityForSymbol(Name, libc::libcVariantOf(Img),
+                                       TRI.PointerSize);
     if (!Arity || Arity->IntArgs < 0) {
       if (Function)
         if (std::optional<Arguments> Declared = SignatureArguments(*Function))
@@ -4250,8 +4251,9 @@ ImportPrototypeArguments importPrototypeArguments(
       return libc::floatReturnBytes(*Prototype);
     const auto Arity =
         importNamesAreCNames(Img.Format)
-            ? libc::libcArity(Name, libc::libcVariantOf(Img))
-            : libc::libcArityForSymbol(Name, libc::libcVariantOf(Img));
+            ? libc::libcArity(Name, libc::libcVariantOf(Img), TRI.PointerSize)
+            : libc::libcArityForSymbol(Name, libc::libcVariantOf(Img),
+                                       TRI.PointerSize);
     if (Arity)
       return libc::floatReturnBytes(*Arity);
     if (Function && Function->ReturnType &&

@@ -950,7 +950,8 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                             ? Dbg->resolvePrototype(KnownTarget->getName())
                             : std::nullopt;
     if (It != ImportedSymbolPlaceholders.end() && It->second == KnownTarget &&
-        (libc::libcArityForSymbol(It->first, TargetLibC) ||
+        (libc::libcArityForSymbol(It->first, TargetLibC,
+                                  getTargetRegInfo(TargetArch).PointerSize) ||
          (Header && floatingHeaderCall(*Header, TargetArch, TargetFormat, Op,
                                        *CI, Img)) ||
          (Op.X87ImportArguments && isX87CRTImportName(It->first)) ||
@@ -1478,7 +1479,8 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         PrototypeArgumentCallees && CI &&
         PrototypeArgumentCallees->count(CI->TargetAddr);
     if (!IndirectImportName.empty() && !PrototypeArguments) {
-      const auto Arity = libc::libcArityForSymbol(CalleeName, TargetLibC);
+      const auto Arity = libc::libcArityForSymbol(
+          CalleeName, TargetLibC, getTargetRegInfo(TargetArch).PointerSize);
       const unsigned Required =
           Arity ? Arity->IntArgs + Arity->FpArgs
                 : libc::varArgFixedCount(stripLeadingUnderscores(CalleeName),
@@ -1749,7 +1751,8 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         // The user's prototype of an import is declared from its calls.
         std::optional<libc::LibCArity> Arity;
         if (!PrototypeArguments)
-          Arity = libc::libcArityForSymbol(CalleeName, TargetLibC);
+          Arity = libc::libcArityForSymbol(
+              CalleeName, TargetLibC, getTargetRegInfo(TargetArch).PointerSize);
         // A known libc function whose RESULT is floating-point.  Three shapes
         // are modelled: (a) all-FP-args (sqrt/pow), (b) FP-first mixed int/FP
         // (ldexp/frexp), and (c) integer/pointer args with an FP return

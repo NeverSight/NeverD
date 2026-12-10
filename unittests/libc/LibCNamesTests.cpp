@@ -637,6 +637,26 @@ TEST(HeaderFor, LargeFileRoutinesAreTheirRoutines) {
   EXPECT_EQ(varArgFixedCount("open64", LibCVariant::GNU), 2u);
   EXPECT_EQ(libcResult("fopen64", LibCVariant::GNU), LibCResult::Pointer);
   EXPECT_FALSE(libcArity("pread64", LibCVariant::GNU).has_value());
+  // One that passes its routine's arguments slot for slot takes the routine's
+  // count of them: a call to fstat64 reads no vector register the caller
+  // zeroed to clear the record it passes.
+  EXPECT_EQ(largeFileArgumentsRoutine("fstat64"), "fstat");
+  EXPECT_EQ(largeFileArgumentsRoutine("pread64"), "");
+  EXPECT_EQ(largeFileArgumentsRoutine("ftello64"), "");
+  // Where a word holds a 64-bit integer, an off64_t fills one as an off_t
+  // does: mmap64 takes mmap's six arguments on a 64-bit target, not the
+  // eight argument registers an AArch64 caller happens to have set. A 32-bit
+  // target's, or an unknown one's, stays unknown.
+  EXPECT_EQ(largeFileArgumentsRoutine("pread64", 8), "pread");
+  EXPECT_EQ(largeFileArgumentsRoutine("pread64", 4), "");
+  EXPECT_EQ(libcArity("mmap64", LibCVariant::GNU, 8)->IntArgs, 6);
+  EXPECT_FALSE(libcArity("mmap64", LibCVariant::GNU, 4).has_value());
+  EXPECT_EQ(libcArityForSymbol("lseek64", LibCVariant::GNU, 8)->IntArgs, 3);
+  ASSERT_TRUE(libcArity("fstat64", LibCVariant::GNU).has_value());
+  EXPECT_EQ(libcArity("fstat64", LibCVariant::GNU)->IntArgs, 2);
+  EXPECT_EQ(libcArity("stat64", LibCVariant::GNU)->FpArgs, 0);
+  EXPECT_EQ(libcArity("readdir64", LibCVariant::GNU)->IntArgs, 1);
+  EXPECT_EQ(libcArityForSymbol("_fstat64", LibCVariant::Darwin)->IntArgs, 2);
   // A function it takes names the large-file record, not the routine's.
   EXPECT_EQ(
       functionPointerParameter("scandir64", 2, LibCVariant::GNU).value_or(""),
@@ -644,6 +664,20 @@ TEST(HeaderFor, LargeFileRoutinesAreTheirRoutines) {
   EXPECT_EQ(
       functionPointerParameter("scandir", 2, LibCVariant::GNU).value_or(""),
       "int (*)(const struct dirent *)");
+}
+
+TEST(HeaderFor, HeadersDeclareWhatProgramsImportFromThem) {
+  // Rust's standard library imports pause and, weakly, statx. A unit that
+  // includes unistd.h and sys/stat.h for other routines takes their
+  // declarations there: one of its own, returning a machine word, conflicts
+  // with the header's.
+  EXPECT_STREQ(headerFor("pause"), "unistd.h");
+  EXPECT_STREQ(headerFor("statx"), "sys/stat.h");
+  EXPECT_EQ(libcArity("pause", LibCVariant::GNU)->IntArgs, 0);
+  EXPECT_EQ(libcArity("statx", LibCVariant::GNU)->IntArgs, 5);
+  EXPECT_EQ(libcResult("statx", LibCVariant::GNU), LibCResult::Value);
+  EXPECT_TRUE(isObjectPointerParameter("statx", 1, LibCVariant::GNU));
+  EXPECT_TRUE(isObjectPointerParameter("statx", 4, LibCVariant::GNU));
 }
 
 TEST(HeaderFor, PasswordAndGroupDatabases) {

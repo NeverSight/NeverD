@@ -9,85 +9,88 @@
 // the same header declares: `open64` of `open`, `fopen64` of `fopen`.  A call
 // to one passes what the routine does in the same parameters, objects and
 // strings where it takes them, and returns what it does.  The count of its
-// arguments is its own: an off64_t takes two slots where off_t takes one on a
-// 32-bit target, so the arity tables are not read through this one.  Nor are
-// the function-pointer rows: a function it takes names the large-file records
-// (scandir64's comparison takes struct dirent64), so its rows are its own.
+// arguments is the routine's where Arguments is Routine: each argument has the
+// routine's width on every target, a record's address of either type being
+// one word.  It is its own where Arguments is Own: an off64_t argument or
+// result takes two slots where off_t takes one on a 32-bit target, so the
+// arity tables are not read through such a row.  Nor are the function-pointer
+// rows: a function it takes names the large-file records (scandir64's
+// comparison takes struct dirent64), so its rows are its own.
 //
-// NEVERD_LIBC_LARGE_FILE(Name, Routine)
+// NEVERD_LIBC_LARGE_FILE(Name, Routine, Arguments)
 //
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LIBC_LARGE_FILE
-#error "define NEVERD_LIBC_LARGE_FILE(Name, Routine) first"
+#error "define NEVERD_LIBC_LARGE_FILE(Name, Routine, Arguments) first"
 #endif
 
 // fcntl.h
-NEVERD_LIBC_LARGE_FILE("creat64", "creat")
-NEVERD_LIBC_LARGE_FILE("fcntl64", "fcntl")
-NEVERD_LIBC_LARGE_FILE("open64", "open")
-NEVERD_LIBC_LARGE_FILE("openat64", "openat")
-NEVERD_LIBC_LARGE_FILE("posix_fadvise64", "posix_fadvise")
-NEVERD_LIBC_LARGE_FILE("posix_fallocate64", "posix_fallocate")
-NEVERD_LIBC_LARGE_FILE("fallocate64", "fallocate")
+NEVERD_LIBC_LARGE_FILE("creat64", "creat", Routine)
+NEVERD_LIBC_LARGE_FILE("fcntl64", "fcntl", Routine)
+NEVERD_LIBC_LARGE_FILE("open64", "open", Routine)
+NEVERD_LIBC_LARGE_FILE("openat64", "openat", Routine)
+NEVERD_LIBC_LARGE_FILE("posix_fadvise64", "posix_fadvise", Own)
+NEVERD_LIBC_LARGE_FILE("posix_fallocate64", "posix_fallocate", Own)
+NEVERD_LIBC_LARGE_FILE("fallocate64", "fallocate", Own)
 // stdio.h
-NEVERD_LIBC_LARGE_FILE("fgetpos64", "fgetpos")
-NEVERD_LIBC_LARGE_FILE("fopen64", "fopen")
-NEVERD_LIBC_LARGE_FILE("freopen64", "freopen")
-NEVERD_LIBC_LARGE_FILE("fseeko64", "fseeko")
-NEVERD_LIBC_LARGE_FILE("fsetpos64", "fsetpos")
-NEVERD_LIBC_LARGE_FILE("ftello64", "ftello")
-NEVERD_LIBC_LARGE_FILE("tmpfile64", "tmpfile")
+NEVERD_LIBC_LARGE_FILE("fgetpos64", "fgetpos", Routine)
+NEVERD_LIBC_LARGE_FILE("fopen64", "fopen", Routine)
+NEVERD_LIBC_LARGE_FILE("freopen64", "freopen", Routine)
+NEVERD_LIBC_LARGE_FILE("fseeko64", "fseeko", Own)
+NEVERD_LIBC_LARGE_FILE("fsetpos64", "fsetpos", Routine)
+NEVERD_LIBC_LARGE_FILE("ftello64", "ftello", Own)
+NEVERD_LIBC_LARGE_FILE("tmpfile64", "tmpfile", Routine)
 // stdlib.h
-NEVERD_LIBC_LARGE_FILE("mkostemp64", "mkostemp")
-NEVERD_LIBC_LARGE_FILE("mkostemps64", "mkostemps")
-NEVERD_LIBC_LARGE_FILE("mkstemp64", "mkstemp")
-NEVERD_LIBC_LARGE_FILE("mkstemps64", "mkstemps")
+NEVERD_LIBC_LARGE_FILE("mkostemp64", "mkostemp", Routine)
+NEVERD_LIBC_LARGE_FILE("mkostemps64", "mkostemps", Routine)
+NEVERD_LIBC_LARGE_FILE("mkstemp64", "mkstemp", Routine)
+NEVERD_LIBC_LARGE_FILE("mkstemps64", "mkstemps", Routine)
 // unistd.h
-NEVERD_LIBC_LARGE_FILE("ftruncate64", "ftruncate")
-NEVERD_LIBC_LARGE_FILE("lockf64", "lockf")
-NEVERD_LIBC_LARGE_FILE("lseek64", "lseek")
-NEVERD_LIBC_LARGE_FILE("pread64", "pread")
-NEVERD_LIBC_LARGE_FILE("pwrite64", "pwrite")
-NEVERD_LIBC_LARGE_FILE("truncate64", "truncate")
+NEVERD_LIBC_LARGE_FILE("ftruncate64", "ftruncate", Own)
+NEVERD_LIBC_LARGE_FILE("lockf64", "lockf", Own)
+NEVERD_LIBC_LARGE_FILE("lseek64", "lseek", Own)
+NEVERD_LIBC_LARGE_FILE("pread64", "pread", Own)
+NEVERD_LIBC_LARGE_FILE("pwrite64", "pwrite", Own)
+NEVERD_LIBC_LARGE_FILE("truncate64", "truncate", Own)
 // sys/stat.h
-NEVERD_LIBC_LARGE_FILE("fstat64", "fstat")
-NEVERD_LIBC_LARGE_FILE("fstatat64", "fstatat")
-NEVERD_LIBC_LARGE_FILE("lstat64", "lstat")
-NEVERD_LIBC_LARGE_FILE("stat64", "stat")
+NEVERD_LIBC_LARGE_FILE("fstat64", "fstat", Routine)
+NEVERD_LIBC_LARGE_FILE("fstatat64", "fstatat", Routine)
+NEVERD_LIBC_LARGE_FILE("lstat64", "lstat", Routine)
+NEVERD_LIBC_LARGE_FILE("stat64", "stat", Routine)
 // sys/statfs.h and sys/statvfs.h
-NEVERD_LIBC_LARGE_FILE("fstatfs64", "fstatfs")
-NEVERD_LIBC_LARGE_FILE("fstatvfs64", "fstatvfs")
-NEVERD_LIBC_LARGE_FILE("statfs64", "statfs")
-NEVERD_LIBC_LARGE_FILE("statvfs64", "statvfs")
+NEVERD_LIBC_LARGE_FILE("fstatfs64", "fstatfs", Routine)
+NEVERD_LIBC_LARGE_FILE("fstatvfs64", "fstatvfs", Routine)
+NEVERD_LIBC_LARGE_FILE("statfs64", "statfs", Routine)
+NEVERD_LIBC_LARGE_FILE("statvfs64", "statvfs", Routine)
 // sys/mman.h, sys/resource.h, sys/sendfile.h, sys/uio.h
-NEVERD_LIBC_LARGE_FILE("mmap64", "mmap")
-NEVERD_LIBC_LARGE_FILE("getrlimit64", "getrlimit")
-NEVERD_LIBC_LARGE_FILE("prlimit64", "prlimit")
-NEVERD_LIBC_LARGE_FILE("setrlimit64", "setrlimit")
-NEVERD_LIBC_LARGE_FILE("sendfile64", "sendfile")
-NEVERD_LIBC_LARGE_FILE("preadv64", "preadv")
-NEVERD_LIBC_LARGE_FILE("pwritev64", "pwritev")
+NEVERD_LIBC_LARGE_FILE("mmap64", "mmap", Own)
+NEVERD_LIBC_LARGE_FILE("getrlimit64", "getrlimit", Routine)
+NEVERD_LIBC_LARGE_FILE("prlimit64", "prlimit", Routine)
+NEVERD_LIBC_LARGE_FILE("setrlimit64", "setrlimit", Routine)
+NEVERD_LIBC_LARGE_FILE("sendfile64", "sendfile", Routine)
+NEVERD_LIBC_LARGE_FILE("preadv64", "preadv", Own)
+NEVERD_LIBC_LARGE_FILE("pwritev64", "pwritev", Own)
 // dirent.h
-NEVERD_LIBC_LARGE_FILE("alphasort64", "alphasort")
-NEVERD_LIBC_LARGE_FILE("readdir64", "readdir")
-NEVERD_LIBC_LARGE_FILE("readdir64_r", "readdir_r")
-NEVERD_LIBC_LARGE_FILE("scandir64", "scandir")
-NEVERD_LIBC_LARGE_FILE("scandirat64", "scandirat")
-NEVERD_LIBC_LARGE_FILE("versionsort64", "versionsort")
+NEVERD_LIBC_LARGE_FILE("alphasort64", "alphasort", Routine)
+NEVERD_LIBC_LARGE_FILE("readdir64", "readdir", Routine)
+NEVERD_LIBC_LARGE_FILE("readdir64_r", "readdir_r", Routine)
+NEVERD_LIBC_LARGE_FILE("scandir64", "scandir", Routine)
+NEVERD_LIBC_LARGE_FILE("scandirat64", "scandirat", Routine)
+NEVERD_LIBC_LARGE_FILE("versionsort64", "versionsort", Routine)
 // ftw.h and glob.h
-NEVERD_LIBC_LARGE_FILE("ftw64", "ftw")
-NEVERD_LIBC_LARGE_FILE("nftw64", "nftw")
-NEVERD_LIBC_LARGE_FILE("glob64", "glob")
-NEVERD_LIBC_LARGE_FILE("globfree64", "globfree")
+NEVERD_LIBC_LARGE_FILE("ftw64", "ftw", Routine)
+NEVERD_LIBC_LARGE_FILE("nftw64", "nftw", Routine)
+NEVERD_LIBC_LARGE_FILE("glob64", "glob", Routine)
+NEVERD_LIBC_LARGE_FILE("globfree64", "globfree", Routine)
 // aio.h
-NEVERD_LIBC_LARGE_FILE("aio_cancel64", "aio_cancel")
-NEVERD_LIBC_LARGE_FILE("aio_error64", "aio_error")
-NEVERD_LIBC_LARGE_FILE("aio_fsync64", "aio_fsync")
-NEVERD_LIBC_LARGE_FILE("aio_read64", "aio_read")
-NEVERD_LIBC_LARGE_FILE("aio_return64", "aio_return")
-NEVERD_LIBC_LARGE_FILE("aio_suspend64", "aio_suspend")
-NEVERD_LIBC_LARGE_FILE("aio_write64", "aio_write")
-NEVERD_LIBC_LARGE_FILE("lio_listio64", "lio_listio")
+NEVERD_LIBC_LARGE_FILE("aio_cancel64", "aio_cancel", Routine)
+NEVERD_LIBC_LARGE_FILE("aio_error64", "aio_error", Routine)
+NEVERD_LIBC_LARGE_FILE("aio_fsync64", "aio_fsync", Routine)
+NEVERD_LIBC_LARGE_FILE("aio_read64", "aio_read", Routine)
+NEVERD_LIBC_LARGE_FILE("aio_return64", "aio_return", Routine)
+NEVERD_LIBC_LARGE_FILE("aio_suspend64", "aio_suspend", Routine)
+NEVERD_LIBC_LARGE_FILE("aio_write64", "aio_write", Routine)
+NEVERD_LIBC_LARGE_FILE("lio_listio64", "lio_listio", Routine)
 
 #undef NEVERD_LIBC_LARGE_FILE

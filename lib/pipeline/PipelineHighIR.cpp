@@ -874,7 +874,8 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
               !isSynthesizedFuncName(It->second))
             Name = cNameOfSymbol(It->second, Img.Format, Img.Arch).str();
           NamedCallee Callee;
-          if (const auto Arity = libc::libcArityForSymbol(Name, Variant))
+          if (const auto Arity = libc::libcArityForSymbol(
+                  Name, Variant, getTargetRegInfo(Img.Arch).PointerSize))
             Callee.IntegerParams = static_cast<unsigned>(Arity->IntArgs);
           Callee.VaList = libc::vaListParameter(Name, Variant);
           return Callee;

@@ -12,8 +12,8 @@ namespace neverd::libc {
 inline constexpr std::string_view kSysStatHeader = "sys/stat.h";
 
 inline constexpr std::array kSysStatFunctions = {
-    "chmod", "fchmod",  "fchmodat", "fstat", "fstatat", "futimens",  "lstat",
-    "mkdir", "mkdirat", "mkfifo",   "stat",  "umask",   "utimensat",
+    "chmod", "fchmod",  "fchmodat", "fstat", "fstatat", "futimens", "lstat",
+    "mkdir", "mkdirat", "mkfifo",   "stat",  "statx",   "umask",    "utimensat",
 };
 
 /// Fixed arity of the sys/stat.h functions.  {IntArgs, FpArgs}.
@@ -27,6 +27,7 @@ inline constexpr auto kSysStatArity = std::to_array<LibCArityEntry>({
     {"mkdirat", {3, 0}},
     {"mkfifo", {2, 0}},
     {"stat", {2, 0}},
+    {"statx", {5, 0}},
     {"umask", {1, 0}},
     {"utimensat", {4, 0}},
     {"futimens", {2, 0}},

@@ -217,7 +217,11 @@ bool returnsDoubleWord(std::string_view Name, unsigned WordBytes);
 /// or a function whose arity is intentionally not modelled (mixed int/FP forms
 /// like ldexp/frexp).  Name must have its leading underscores already stripped.
 /// \p Variant is the C library whose declaration is meant (LibCVariants.def).
-std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant);
+/// \p WordBytes, where not zero, is the width of the target's argument words,
+/// which a large-file routine's count of arguments can depend on
+/// (largeFileArgumentsRoutine).
+std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant,
+                                   unsigned WordBytes = 0);
 
 /// A Windows kernel routine's documented parameters
 /// (WindowsKernelRoutines.inc): the bytes the Win64 ABI passes for each, in
@@ -256,7 +260,8 @@ bool isIndirectCallDispatchThunk(std::string_view Name);
 /// This preserves platform-decorated spellings whose leading underscores are
 /// semantically significant before falling back to the canonical registry.
 std::optional<LibCArity> libcArityForSymbol(std::string_view Name,
-                                            LibCVariant Variant);
+                                            LibCVariant Variant,
+                                            unsigned WordBytes = 0);
 
 /// True if Name is a known libc/POSIX library function.
 bool isKnownFunction(std::string_view Name);
@@ -266,6 +271,14 @@ bool isKnownFunction(std::string_view Name);
 /// 64-bit-offset variant of (`open64` of `open`), which takes and returns
 /// alike (LibCLargeFile.def); empty for any other name.
 std::string_view largeFileRoutine(std::string_view Name);
+/// The routine whose arguments the large-file routine \p Name passes, one
+/// word for each word the routine's take, on a target whose argument words
+/// are \p WordBytes wide (zero where unknown): a Routine row of
+/// LibCLargeFile.def on any target (fstat64's of fstat), and an Own row where
+/// a word holds an off64_t as it holds an off_t (pread64's of pread on a
+/// 64-bit target, not a 32-bit one's); empty for any other name.
+std::string_view largeFileArgumentsRoutine(std::string_view Name,
+                                           unsigned WordBytes = 0);
 const char *headerFor(std::string_view Name);
 
 /// If Name is a known variadic C function (printf, fprintf, etc.) of C

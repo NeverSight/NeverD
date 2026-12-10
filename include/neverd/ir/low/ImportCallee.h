@@ -15,6 +15,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/FloatingCallArguments.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/SourceFrameAnalysis.h"
 #include "neverd/libc/LibCNames.h"
@@ -395,7 +396,8 @@ importOwnRoutine(const BinaryImage &Img,
   }
   if (!Imp || !Imp->IATAddr)
     return std::nullopt;
-  if (libc::libcArityForSymbol(Imp->Name, libc::libcVariantOf(Img)) ||
+  if (libc::libcArityForSymbol(Imp->Name, libc::libcVariantOf(Img),
+                               getTargetRegInfo(Img.Arch).PointerSize) ||
       libc::libcPrototype(cNameOfStatedName(Imp->Name, Img.Format, Img.Arch),
                           Img.abiFormat()))
     return std::nullopt;

@@ -1767,11 +1767,13 @@ void recoverCallAbi(
       std::optional<libc::LibCArity> ExternalArity;
       if (!PatchedCallee && !PrototypeArguments &&
           (!CI.IsIndirect || IsIndirectImport))
-        ExternalArity = libc::libcArityForSymbol(CI.TargetName, LibC);
+        ExternalArity = libc::libcArityForSymbol(
+            CI.TargetName, LibC, getTargetRegInfo(TheArch).PointerSize);
       else if (!PatchedCallee && !PrototypeArguments && VariableCallee &&
                !VariableCallee->ImportName.empty())
         ExternalArity =
-            libc::libcArityForSymbol(VariableCallee->ImportName, LibC);
+            libc::libcArityForSymbol(VariableCallee->ImportName, LibC,
+                                     getTargetRegInfo(TheArch).PointerSize);
       // An import the tables do not know, whose prototype the program's types
       // declare, or whose stdcall thunk spells its argument bytes, publishes
       // the integer arguments it takes in its summary

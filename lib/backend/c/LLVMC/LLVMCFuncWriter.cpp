@@ -4121,10 +4121,11 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
                                   *Msvc, Have, UnknownAt, KeepExtra)));
   // The arity tables know symbols; a C++ callee's C name is its stem.
   const auto *Callee = Call.getCalledFunction();
+  const unsigned WordBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
   auto Arity = libc::libcArityForSymbol(Callee ? Callee->getName() : CalleeName,
-                                        libcVariant());
+                                        libcVariant(), WordBytes);
   if (!Arity)
-    Arity = libc::libcArity(CalleeName.str(), libcVariant());
+    Arity = libc::libcArity(CalleeName.str(), libcVariant(), WordBytes);
   if (Arity && Arity->FpArgs == 0 && Arity->IntArgs >= 0)
     return Clamp(static_cast<size_t>(Arity->IntArgs));
   if (!Call.getCalledFunction()) {

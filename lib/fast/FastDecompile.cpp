@@ -1977,12 +1977,14 @@ std::optional<ArgumentShape> declaredArguments(const BinaryImage &Image,
   return Shape;
 }
 
-/// What the C library catalog says a routine of this name takes.
+/// What the C library catalog says a routine of this name takes, on a target
+/// whose argument words are \p WordBytes wide.
 std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
-                                        libc::LibCVariant Variant) {
+                                        libc::LibCVariant Variant,
+                                        unsigned WordBytes) {
   const std::string_view Spelling(Name.data(), Name.size());
   if (const std::optional<libc::LibCArity> Arity =
-          libc::libcArityForSymbol(Spelling, Variant)) {
+          libc::libcArityForSymbol(Spelling, Variant, WordBytes)) {
     if (Arity->IntArgs < 0 || Arity->FpArgs < 0)
       return std::nullopt;
     CalleeFacts Known;
@@ -2405,7 +2407,8 @@ llvm::Error run(const BinaryImage &Image,
       Known.Declared = true;
       return std::optional<CalleeFacts>(Known);
     }
-    std::optional<CalleeFacts> Known = catalogFacts(Name, Variant);
+    std::optional<CalleeFacts> Known =
+        catalogFacts(Name, Variant, Image.getPointerSize());
     // What declarations the route carries for the image say of a routine
     // the catalog does not know. Each argument takes a position of its own,
     // in an integer or a floating register for the first ones and in a word
@@ -2494,7 +2497,8 @@ llvm::Error run(const BinaryImage &Image,
   if (Registers.CatalogReturnsOnStack)
     for (const auto &[Address, Name] : Names.Imports)
       if (const std::optional<libc::LibCArity> Arity = libc::libcArityForSymbol(
-              std::string_view(Name.data(), Name.size()), Variant);
+              std::string_view(Name.data(), Name.size()), Variant,
+              Image.getPointerSize());
           Arity && Registers.CatalogReturnsOnStack(*Arity)) {
         if (!HasEntry(Address) &&
             std::binary_search(Names.ImportStubs.begin(),
