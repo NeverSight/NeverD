@@ -1004,7 +1004,15 @@ Open, in order:
   and awaiting the next run there: a translated throw read `__ZTIi` from its
   non-lazy pointer slot's file bytes (Mach-O data imports had no data symbol
   binding), and the Rust fixtures' links lacked `neverd_abi_aarch64.S`, the
-  X8 result storage routine. Linux arm64 has no runner.
+  X8 result storage routine. Linux arm64 has no runner; statically, the
+  whole-image C of the corpus's AArch64 Linux probes (16 C++, 8 Rust, 3 Go)
+  compiles for aarch64 in both views (`clang --target=aarch64-linux-gnu
+  --sysroot=<sysroot> -fsyntax-only`), and the macOS arm64 C++ probes'
+  against AArch64 Linux headers, as no Apple SDK is here. Without a sysroot
+  the host's headers fail to parse for another target, and every later
+  error is noise. Compare such outputs with temporaries' numbers normalized:
+  one early change renumbers a whole unit. The armv7 Linux C++ probes'
+  output is unchecked: no arm-linux-gnueabihf sysroot is here.
 - **Windows CI lanes.** The first Windows run that reached the exception-flow
   tests (48254568945) failed them for the lanes' own reasons, then fixed: CR
   LF in captured output (Go tests), cl's shared vc140.pdb (C1041), /EHsc
@@ -1122,7 +1130,8 @@ Open, in order:
   arguments; the `-O2` symtab probe's LLVM C has 14, the stripped `-O2` one
   none.
 - **Rust beyond x86-64 Linux.** The Darwin and AArch64 Linux Rust probes lower
-  in both views, but none has run translated; Windows MSVC Rust uses the MSVC
+  in both views, and the AArch64 Linux probes' whole-image C compiles for
+  aarch64, but none has run translated; Windows MSVC Rust uses the MSVC
   tables (see the MSVC bridge above).
 - **SEH local-unwind anchors.** `anchorDispatcherEntries` places a local
   unwind's anchor before the first statement of its block without the check

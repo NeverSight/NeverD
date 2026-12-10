@@ -29603,8 +29603,8 @@ qualified where both views pass on that operating system's own runner.
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC `cl` /Od /O2; clang FH3 under Wine here | `NeverDMsvcSourceEHTests` | open: run 48408064619 fails every fixture (HighC /Od FH4 fast-fails, LLVM C leaves the /Od FH4 flow unlowered, a /O2 FH3 member call lacks `this`) |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc` | `NeverDMsvcSourceEHTests` | open: as above |
 | Windows x64 PE | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | passes here under Wine; open on a Windows runner, where translated Go fast-fails (0xC0000409) |
-| Linux arm64 ELF | C++, Rust, Go | | | open: no runner; Go translates, compiles and links here |
-| macOS x86-64 Mach-O | C++, Rust, Go | | | open: no runner |
+| Linux arm64 ELF | C++, Rust, Go | | | open: no runner; Go translates, compiles and links here, and the corpus probes' whole-image C compiles for aarch64 in both views (`-fsyntax-only` with the target's sysroot) |
+| macOS x86-64 Mach-O | C++, Rust, Go | | | open: no runner; the C++ probes' whole-image C compiles against x86-64 headers (no Apple SDK here) |
 | Windows arm64 PE | Rust, Go | | | open: no fixture or runner |
 | Android ELF (arm64, x86-64) | Rust, Go | | | open: no fixture or runner |
 | iOS Mach-O, device and simulator | Rust, Go | | | open: no fixture or runner |
