@@ -4824,7 +4824,17 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
   auto pointerNode = [](const MedVar &V, bool Direct) {
     return PointerNode{addressProvenanceVarKey(V), Direct && V.isConst()};
   };
+  // A query can link tens of thousands of inputs. Reuse the buffer this
+  // thread's earlier query grew rather than growing one afresh; a nested
+  // query finds the buffer taken and grows its own.
+  thread_local std::vector<std::pair<PointerNode, PointerNode>> EdgeBuffer;
   std::vector<std::pair<PointerNode, PointerNode>> PointerEdges;
+  PointerEdges.swap(EdgeBuffer);
+  PointerEdges.clear();
+  const auto ReturnEdgeBuffer = llvm::scope_exit([&] {
+    PointerEdges.clear();
+    EdgeBuffer.swap(PointerEdges);
+  });
   std::unordered_set<PointerNode, ProofKeyHash> PointerAnchors;
   uint64_t CycleVisits = 0;
   // Backtrack one active path. Copying a tree of all ancestors for every
