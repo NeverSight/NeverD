@@ -53,6 +53,19 @@ bool checkPrologueAtOffset(const Segment &Seg, size_t Off, Arch A);
 /// even when no code in the image calls them.  Their sizes stay unknown.
 void registerLoaderRunFunctions(BinaryImage &Img);
 
+/// Pair each function that is one direct jump, after the marker an indirect
+/// branch lands on, to the stub of an import its C library declares
+/// variadic with that import: Go's darwin libc trampolines
+/// (`syscall.libc_fcntl_trampoline: B _fcntl`), or a routine a compiler made
+/// one tail jump to such a routine. It passes every argument it receives
+/// on, the variadic ones too, as the stub does, so it is that import's stub:
+/// C, which passes no `...` on, writes it as one (variadicImportOfStub), and
+/// its callers pass the import its arguments. Only a function's own first
+/// instruction counts, as a direct jump to a stub also ends many a routine:
+/// every function symbol's, or, where a load selects functions
+/// (LoadOnlyFunctionEntries), theirs. Returns how many it paired.
+size_t pairVariadicImportJumps(BinaryImage &Img);
+
 /// Scan executable segments for import thunk patterns (jmp [rip+disp32]
 /// on x86_64, jmp [abs32] on x86, ADRP/LDR/BR x16 on AArch64), map each
 /// recognized veneer to its Import, and register it as a function symbol.
@@ -194,6 +207,7 @@ inline void runPostLoadDiscovery(BinaryImage &Img,
   if (Img.LoadOnlyFunctionEntries.empty() ||
       (Img.Format == BinaryFormat::COFF && Img.Arch == Arch::AArch64))
     scanImportThunks(Img);
+  pairVariadicImportJumps(Img);
   // x64/ARM PE .pdata is the format-native function table, the same role as
   // Mach-O LC_FUNCTION_STARTS.  Padding and data-pointer scans walk every
   // executable/rodata byte and then linearly probe those ranges; on a

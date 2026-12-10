@@ -155,11 +155,12 @@ Segment codeSegment(const char *Name, va_t VA, size_t Size) {
 BinaryImage
 makeImage(const std::vector<std::pair<va_t, std::vector<uint32_t>>> &Code,
           const std::vector<std::pair<va_t, const char *>> &Functions,
-          const std::vector<const char *> &Imports, bool Defined = false) {
+          const std::vector<const char *> &Imports, bool Defined = false,
+          BinaryFormat Format = BinaryFormat::ELF) {
   BinaryImage Img;
   Img.Arch = Arch::AArch64;
   Img.Bits = Bitness::Bits64;
-  Img.Format = BinaryFormat::ELF;
+  Img.Format = Format;
   Segment TextSeg = codeSegment(".text", Text, Plt - Text);
   Segment PltSeg = codeSegment(".plt", Plt, 0x100);
   for (const auto &[At, Words] : Code)
@@ -185,6 +186,7 @@ makeImage(const std::vector<std::pair<va_t, std::vector<uint32_t>>> &Code,
     Img.Symbols.push_back(std::move(Function));
   }
   scanImportThunks(Img);
+  pairVariadicImportJumps(Img);
   return Img;
 }
 
@@ -4640,6 +4642,111 @@ TEST(AAPCS64CallContract, ARecordItsCallReturnedIsProvenOnceThatCallIs) {
   ASSERT_FALSE(Body.empty()) << Output;
   EXPECT_NE(Body.find("forward_pair("), std::string::npos) << Output;
   EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Output;
+}
+
+TEST(AAPCS64CallContract, AJumpToAVariadicImportsStubIsThatStub) {
+  // Go's darwin libc trampolines are one jump to the stub of the routine
+  // they stand for, `syscall.libc_fcntl_trampoline: B _fcntl`, and pass it
+  // every argument, the one variadic argument fcntl reads too. The
+  // trampoline is fcntl's stub: HighC's definition passes that argument on
+  // (its unit called fcntl() with no argument), LLVM C lifts no stub, and
+  // the caller calls fcntl with the argument it sets, in the stack word
+  // Darwin passes a variadic argument in and in X2 elsewhere. A function
+  // that takes the trampoline's address, as Go's syscall wrappers do, finds
+  // it declared as the stub is defined. A jump to a routine with fixed
+  // parameters stays a function of its own.
+  constexpr va_t Trampoline = Text, Closer = Text + 0x10, Caller = Text + 0x40,
+                 Taker = Text + 0x80;
+  constexpr va_t CloseStub = Plt + 0x10;
+  const auto Adr = [](unsigned Rd, va_t At, va_t Target) {
+    const int64_t Delta =
+        static_cast<int64_t>(Target) - static_cast<int64_t>(At);
+    return 0x10000000u | (static_cast<uint32_t>(Delta & 3) << 29) |
+           ((static_cast<uint32_t>(Delta >> 2) & 0x7FFFF) << 5) | Rd;
+  };
+  for (BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::MachO}) {
+    SCOPED_TRACE(static_cast<int>(Format));
+    const bool Darwin = Format == BinaryFormat::MachO;
+    std::vector<uint32_t> Code = {0xD10083FF, // sub sp, sp, #32
+                                  0xA9017BFD, // stp x29, x30, [sp, #16]
+                                  0x910043FD, // add x29, sp, #16
+                                  0x52800060, // mov w0, #3
+                                  0x52800081, // mov w1, #4
+                                  0xD2810002, // mov x2, #0x800
+                                  0xF90003E2, // str x2, [sp]
+                                  bl(Caller + 0x1C, Trampoline),
+                                  0xA9417BFD,  // ldp x29, x30, [sp, #16]
+                                  0x910083FF,  // add sp, sp, #32
+                                  0xD65F03C0}; // ret
+    const BinaryImage Img =
+        makeImage({{Trampoline, {b(Trampoline, Plt)}},
+                   {Closer, {b(Closer, CloseStub)}},
+                   {Caller, Code},
+                   {Taker, {Adr(0, Taker, Trampoline), 0xD65F03C0}}, // ret
+                   {Plt, pltEntry(Plt, Got)},
+                   {CloseStub, pltEntry(CloseStub, Got + 8)}},
+                  {{Trampoline, "fcntl_trampoline"},
+                   {Closer, "close_trampoline"},
+                   {Caller, "caller"},
+                   {Taker, "trampoline_address"}},
+                  {Darwin ? "_fcntl" : "fcntl", Darwin ? "_close" : "close"},
+                  /*Defined=*/false, Format);
+    const Import *Paired = Img.findImportStubAt(Trampoline);
+    ASSERT_NE(Paired, nullptr);
+    EXPECT_EQ(Paired->Name, Darwin ? "_fcntl" : "fcntl");
+    EXPECT_EQ(Img.findImportStubAt(Closer), nullptr);
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      llvm::LLVMContext Context;
+      std::set<va_t> Selected{Closer, Caller, Taker};
+      if (!LLVM)
+        Selected.insert(Trampoline);
+      auto Result = run(Img, Context, Selected, LLVM);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      std::string Source;
+      llvm::raw_string_ostream Output(Source);
+      CEmitterOptions Options;
+      Options.TheArch = Img.Arch;
+      Options.Format = Img.Format;
+      Options.Image = &Img;
+      ASSERT_TRUE(LLVM
+                      ? LLVMCEmitter().emit(*Result.LlvmModule, Output, Options,
+                                            nullptr, &Img)
+                      : HighCEmitter().emit(Result.HighFuncs, Output, Options));
+      // A definition, not the declaration LLVM C prints first.
+      const auto Definition = [&](const std::string &Name) {
+        for (size_t At = Source.find(" " + Name + "("); At != std::string::npos;
+             At = Source.find(" " + Name + "(", At + 1)) {
+          const size_t End = Source.find('\n', At);
+          if (End != std::string::npos && Source[End - 1] == '{')
+            return Source.substr(At, Source.find("\n}", End) - At);
+        }
+        return std::string();
+      };
+      if (!LLVM) {
+        const std::string Stub = Definition("fcntl_trampoline");
+        ASSERT_FALSE(Stub.empty()) << Source;
+        EXPECT_NE(Stub.find("va_arg(arguments, void *)"), std::string::npos)
+            << Stub;
+        EXPECT_NE(Stub.find("fcntl(arg0, arg1, argument2)"), std::string::npos)
+            << Stub;
+        // Declared before the body that takes its address as it is defined.
+        EXPECT_NE(Source.find("int fcntl_trampoline(int arg0, int arg1, ...);"),
+                  std::string::npos)
+            << Source;
+        EXPECT_EQ(Source.find(" fcntl_trampoline(void)"), std::string::npos)
+            << Source;
+      }
+      const std::string Calls = Definition("caller");
+      ASSERT_FALSE(Calls.empty()) << Source;
+      EXPECT_TRUE(llvm::Regex("fcntl\\([^,]*3[^,]*, [^,]*4[^,]*, [^;]*0x800")
+                      .match(Calls))
+          << Calls;
+      EXPECT_TRUE(llvm::Regex("close\\(arg_?[0-9]\\)")
+                      .match(Definition("close_trampoline")))
+          << Source;
+    }
+  }
 }
 
 } // namespace

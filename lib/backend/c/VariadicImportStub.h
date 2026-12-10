@@ -43,22 +43,8 @@ inline std::string variadicImportOfStub(const BinaryImage &Image, va_t Entry) {
     return {};
   // A PE import entry is the C name; other formats name the symbol.
   const std::string Name =
-      importNamesAreCNames(Image.Format)
-          ? Imp->Name
-          : cNameOfSymbol(Imp->Name, Image.Format, Image.Arch).str();
-  if (const libc::LibCPrototype *Prototype =
-          libc::libcPrototype(Name, Image.Format))
-    return Prototype->Variadic ? Name : std::string();
-  // A routine some C libraries alone declare variadic, as Linux's ptrace,
-  // is variadic in their programs only.
-  if (const libc::LibCVariadicForward *Forward =
-          libc::libcVariadicForward(Name);
-      Forward)
-    return libc::variadicIn(*Forward, libc::libcVariantOf(Image))
-               ? Name
-               : std::string();
-  return libc::isKnownFunction(Name) &&
-                 libc::varArgFixedCount(Name, libc::libcVariantOf(Image)) > 0
+      cNameOfStatedName(Imp->Name, Image.Format, Image.Arch).str();
+  return libc::declaresVariadic(Name, Image.Format, libc::libcVariantOf(Image))
              ? Name
              : std::string();
 }
@@ -101,6 +87,21 @@ inline std::string stubParameterName(const libc::LibCVariadicForward &Forward,
       Index + 1 == Forward.FixedCount)
     return "format";
   return "arg" + std::to_string(Index);
+}
+
+/// `Return Stub(fixed parameters, ...)`: the signature writeVariadicImportStub
+/// defines \p Stub by, which passes on the arguments of \p F's routine, its
+/// fixed parameters of the types the headers of C library \p Variant give
+/// them. A unit that names the stub before its definition declares it so.
+inline std::string variadicStubSignature(llvm::StringRef Stub,
+                                         const libc::LibCVariadicForward &F,
+                                         libc::LibCVariant Variant) {
+  std::string Text = std::string(F.Return) + " " + Stub.str() + "(";
+  for (size_t I = 0; I < F.FixedCount; ++I)
+    Text +=
+        (I ? ", " : "") + stubDeclarator(libc::forwardFixedType(F, I, Variant),
+                                         stubParameterName(F, I));
+  return Text + ", ...)";
 }
 
 /// Writes \p Stub, a stub of the variadic import \p Import that jumps through
@@ -175,15 +176,10 @@ inline void writeVariadicImportStub(llvm::raw_ostream &OS, llvm::StringRef Stub,
   }
 
   std::string Names;
-  OS << F.Return << " " << Stub << "(";
-  for (size_t I = 0; I < F.FixedCount; ++I) {
-    const std::string Name = stubParameterName(F, I);
-    OS << (I ? ", " : "")
-       << stubDeclarator(libc::forwardFixedType(F, I, Variant), Name);
-    Names += (I ? ", " : "") + Name;
-  }
+  for (size_t I = 0; I < F.FixedCount; ++I)
+    Names += (I ? ", " : "") + stubParameterName(F, I);
   const std::string Last = stubParameterName(F, F.FixedCount - 1);
-  OS << ", ...) {\n";
+  OS << variadicStubSignature(Stub, F, Variant) << " {\n";
   OS << "    va_list arguments;\n";
   const bool Returns = F.Return != "void";
   switch (F.TheKind) {

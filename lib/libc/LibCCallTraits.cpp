@@ -879,6 +879,17 @@ std::string_view forwardFixedType(const LibCVariadicForward &Forward,
   return Forward.Fixed[Index];
 }
 
+bool declaresVariadic(std::string_view Name, BinaryFormat Format,
+                      LibCVariant Variant) {
+  if (const LibCPrototype *Prototype = libcPrototype(Name, Format))
+    return Prototype->Variadic;
+  // A routine some C libraries alone declare variadic, as Linux's ptrace,
+  // is variadic in their programs only.
+  if (const LibCVariadicForward *Forward = libcVariadicForward(Name))
+    return variadicIn(*Forward, Variant);
+  return isKnownFunction(Name) && varArgFixedCount(Name, Variant) > 0;
+}
+
 const LibCVariadicForward *libcVariadicForward(std::string_view Name) {
   using Kind = LibCVariadicForward::Kind;
 #define NEVERD_FIXED_PARAMETERS(...)                                           \

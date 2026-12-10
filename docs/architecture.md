@@ -14125,8 +14125,24 @@ through lld's `__ThumbV7PILongThunk_*`, a distant A64 call through
 through the same decoder. Function discovery pairs a thunk with an import
 only when its exact target is a paired stub and only for the
 multi-instruction forms a linker alone writes (`linkerLongBranchThunkAt`); a
-direct jump to a stub ends many a routine. Thunks to the image's own routines
-are not followed into calls yet.
+direct jump to a stub ends many a routine. A function that is one direct
+jump, after an `endbr` or `bti c` marker, to the stub of an import its C
+library declares variadic (`libc::declaresVariadic`) is that import's stub
+(`pairVariadicImportJumps`): Go's darwin libc trampolines
+(`syscall.libc_fcntl_trampoline: B _fcntl`) pass the routine every argument,
+the variadic ones too, which C cannot pass on from a function of its own.
+The function's own first instruction alone counts: every function symbol's
+in a whole load, again once Go's table has named the functions a stripped
+image's symbols leave out (`publishGoSymbols`), and the selected entries' in
+a `--func` load. Both C backends
+then write it as the stub of a variadic import (`variadicImportOfStub`):
+fcntl's passes the one variadic argument fcntl reads on with `va_arg`, which
+reads Darwin's stack word as it reads Linux's register, and its callers call
+fcntl with the argument they set. A HighC unit that names the stub before
+its definition, as Go's syscall wrappers do by taking its address, declares
+it by the same signature (`variadicStubSignature`). A jump to a routine with fixed parameters
+stays a function of its own. Thunks to the image's own routines are not
+followed into calls yet.
 Validated ARM and Thumb instruction relocations can also seed their exact
 instruction addresses. This can recover an otherwise uncalled function when
 its entry instruction has such a relocation, without assuming that an

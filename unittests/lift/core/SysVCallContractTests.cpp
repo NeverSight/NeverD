@@ -24,6 +24,7 @@
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/types/HeaderLibrary.h"
 
@@ -1974,22 +1975,33 @@ TEST(SysVCallContract, AMachOVariadicImportTakesItsFixedParameters) {
   // Go's darwin libc trampolines jump to the stub of `_fcntl`, which Mach-O
   // spells with one more underscore than C's `fcntl`. The tables name the
   // routine by its C name: its two fixed parameters reach it, where the
-  // trampoline called fcntl() with no argument.
+  // trampoline called fcntl() with no argument. Where the loader pairs the
+  // trampoline with the import (pairVariadicImportJumps), it is fcntl's
+  // stub, which passes the one variadic argument fcntl reads on too.
   constexpr va_t Trampoline = Text, Stub = Text + 0x40;
   std::vector<uint8_t> Code(0x50, 0xCC);
   std::vector<uint8_t> Jump = {0xE9}; // jmp fcntl
   for (uint8_t B : rel32(Trampoline + 5, Stub))
     Jump.push_back(B);
   put(Code, Trampoline, Jump);
-  BinaryImage Img = makeImportImage(Code, {{Trampoline, "_fcntl_trampoline"}},
-                                    {{Stub, "_fcntl"}});
-  Img.Format = BinaryFormat::MachO;
-  const std::string Source = liftEntries(Img, {Trampoline});
-  const std::string Forward = body(Source, "fcntl_trampoline");
-  ASSERT_FALSE(Forward.empty()) << Source;
-  EXPECT_EQ(Forward.find("fcntl()"), std::string::npos) << Forward;
-  EXPECT_TRUE(llvm::Regex("fcntl\\([^,]*arg0[^,]*, [^,]*arg1").match(Forward))
-      << Forward;
+  for (bool Paired : {false, true}) {
+    SCOPED_TRACE(Paired);
+    BinaryImage Img = makeImportImage(Code, {{Trampoline, "_fcntl_trampoline"}},
+                                      {{Stub, "_fcntl"}});
+    Img.Format = BinaryFormat::MachO;
+    if (Paired)
+      pairVariadicImportJumps(Img);
+    EXPECT_EQ(Img.findImportStubAt(Trampoline) != nullptr, Paired);
+    const std::string Source = liftEntries(Img, {Trampoline});
+    const std::string Forward = body(Source, "fcntl_trampoline");
+    ASSERT_FALSE(Forward.empty()) << Source;
+    EXPECT_EQ(Forward.find("fcntl()"), std::string::npos) << Forward;
+    EXPECT_TRUE(llvm::Regex("fcntl\\([^,]*arg0[^,]*, [^,]*arg1").match(Forward))
+        << Forward;
+    if (Paired)
+      EXPECT_NE(Forward.find("fcntl(arg0, arg1, argument2)"), std::string::npos)
+          << Forward;
+  }
 }
 
 TEST(SysVCallContract, AVariadicImportReadsTheParametersPassedOnToIt) {

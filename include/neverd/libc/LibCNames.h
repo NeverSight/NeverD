@@ -348,6 +348,13 @@ std::optional<unsigned> vaListParameter(std::string_view Name,
 /// takes its address and datum variadic and FreeBSD's fixed.
 bool variadicIn(const LibCVariadicForward &Forward, LibCVariant Variant);
 
+/// Whether a program of format \p Format and C library \p Variant declares
+/// the routine C name \p Name links to variadic: as its prototype does, else
+/// as variadicIn has it for a routine some C libraries alone declare so, else
+/// by its count of fixed parameters.
+bool declaresVariadic(std::string_view Name, BinaryFormat Format,
+                      LibCVariant Variant);
+
 /// The C type of fixed parameter \p Index of \p Forward's routine as the
 /// headers of C library \p Variant declare it (LibCVariants.def): the GNU C
 /// Library's ptrace takes its request as an enumeration, bionic's and musl's

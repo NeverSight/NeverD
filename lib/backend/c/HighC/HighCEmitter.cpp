@@ -2507,6 +2507,21 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
          !AddressTakenDefinitions.count(Function)) ||
         !Prototyped.insert(Function).second)
       continue;
+    // A stub of a variadic import, as a Go darwin libc trampoline is once
+    // the loader pairs it (pairVariadicImportJumps), is declared as its
+    // definition passes the import's arguments on.
+    if (Opts.Image && Function->Entry)
+      if (const std::string Import =
+              c_stub::variadicImportOfStub(*Opts.Image, Function->Entry);
+          !Import.empty())
+        if (const libc::LibCVariadicForward *Forward =
+                libc::libcVariadicForward(Import)) {
+          OS << c_stub::variadicStubSignature(
+                    c_stub::variadicStubName(Name, Import, Function->Entry),
+                    *Forward, Opts.libcVariant())
+             << ";\n";
+          continue;
+        }
     const auto ReturnType = DeclaredReturnType(*Function);
     if (WriteRecordDeclaration(*Function, ReturnType))
       continue;

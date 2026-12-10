@@ -17164,6 +17164,15 @@ stripped Thumb library whose tail call to `puts` goes through lld's thunk: the
 thunk and the PLT entry must both stand for `puts`, and the decompiled caller
 must call `puts` with its string. `LinkerThunk.*` checks each long-branch
 form's target, state and size, and that a direct jump is never a long branch.
+`AAPCS64CallContract.AJumpToAVariadicImportsStubIsThatStub` links a function
+that is one `B` to fcntl's stub, as Go's darwin libc trampolines are, in an
+ELF and a Mach-O image: the loader pairs it with fcntl, its HighC and LLVM C
+pass the variadic argument on with `va_arg`, its caller calls fcntl with the
+argument it sets (X2 on Linux, the stack word on Darwin), a function that
+takes the trampoline's address finds it declared as the stub is defined, and
+a jump to close's stub stays a function that calls `close(arg0)`.
+`SysVCallContract.AMachOVariadicImportTakesItsFixedParameters` checks the
+x86-64 Mach-O trampoline with and without the pairing.
 `MachOStubRun.*` checks the stubs a Mach-O stub section holds: the header's
 stub size where the indirect symbol table agrees with it, and the size the
 section's own run of symbols gives where the header claims more, as Go's

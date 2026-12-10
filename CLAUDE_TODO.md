@@ -1193,12 +1193,15 @@ Open, in order:
   tables (see the MSVC bridge above). The MSVC probes' whole-image LLVM C
   still prints `try` and `throw`, the unlowered /Od FH4 flow, which C does
   not compile; their HighC compiles against MinGW headers.
-- **Go's darwin libc trampolines forward fixed parameters only.** A
-  trampoline that jumps to a variadic routine (`syscall.libc_fcntl_trampoline`
-  to `_fcntl`) takes the routine's fixed parameters as its own; the one
-  variadic argument fcntl, ioctl and open read (LIBC_BOUNDED_VARARGS), which
-  the caller sets in the next register, is not passed on. An ELF stub of such
-  a routine forwards the same way.
+- **Go's darwin libc trampolines forward fixed parameters only.** Fixed
+  (pairVariadicImportJumps): a function that is one direct jump to the stub
+  of an import its C library declares variadic is that import's stub, which
+  both C backends write as passing the bounded variadic argument on with
+  `va_arg`, and its callers call the import. On darwin-arm64 the trampolines
+  called fcntl() and open() with no argument at all. Open: a stub's own
+  `--func` rendering on Mach-O (`neverd decompile --func` at a `__stubs`
+  entry) still passes nothing and calls its parameters unread, where a whole
+  load writes the stub.
 - **SEH local-unwind anchors.** `anchorDispatcherEntries` places a local
   unwind's anchor before the first statement of its block without the check
   landing pads now have, that folding moved no later code ahead of it.

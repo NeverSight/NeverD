@@ -8,9 +8,12 @@
 
 #include "FunctionDiscoveryDetail.h"
 
+#include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LinkerThunk.h"
 #include "neverd/loader/PointerRelocation.h"
+#include "neverd/loader/SymbolDecoration.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
@@ -263,6 +266,65 @@ pairLinkerThunksWithImports(BinaryImage &Img, std::set<va_t> &Existing,
       }
     }
   }
+  return Added;
+}
+
+/// The bytes of the marker an indirect branch may land on that begins the
+/// function at \p Entry: x86's endbr, A64's `bti c` or `bti jc`.
+static size_t branchTargetMarkerBytes(const BinaryImage &Img, va_t Entry) {
+  if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) {
+    const uint8_t *Bytes = Img.readVA(Entry, x86::kEndbrLen);
+    return Bytes ? x86BranchTargetMarkerLength(Bytes, x86::kEndbrLen) : 0;
+  }
+  if (Img.Arch != Arch::AArch64)
+    return 0;
+  const uint8_t *Bytes = Img.readVA(Entry, aarch64::kInsnSize);
+  if (!Bytes)
+    return 0;
+  const uint32_t Word = readLE<uint32_t>(Bytes);
+  return Word == aarch64::kBTI_C || Word == aarch64::kBTI_JC
+             ? aarch64::kInsnSize
+             : 0;
+}
+
+size_t pairVariadicImportJumps(BinaryImage &Img) {
+  if (Img.ImportStubIndices.empty())
+    return 0;
+  const libc::LibCVariant Variant = libc::libcVariantOf(Img);
+  std::set<va_t> Entries;
+  if (!Img.LoadOnlyFunctionEntries.empty())
+    for (const va_t Selected : Img.LoadOnlyFunctionEntries)
+      Entries.insert(normalizeCodeAddress(Selected, Img.Arch, Img.Mode));
+  else
+    for (const Symbol &Sym : Img.Symbols)
+      if (Sym.IsFunc && !Sym.IsSection)
+        Entries.insert(normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode));
+  std::vector<std::pair<va_t, size_t>> Paired;
+  for (const va_t Entry : Entries) {
+    if (Img.ImportStubIndices.count(Entry))
+      continue;
+    const std::optional<InstructionMode> Mode = Img.instructionModeAt(Entry);
+    const va_t Jump = Entry + branchTargetMarkerBytes(Img, Entry);
+    const std::optional<LinkerThunk> Thunk =
+        linkerThunkAt(Img, Jump, Mode.value_or(InstructionMode::Default));
+    if (!Thunk || !Thunk->DirectJump ||
+        !Img.isCodeRange(Entry, Jump - Entry + Thunk->Size))
+      continue;
+    const auto Stub = Img.ImportStubIndices.find(
+        normalizeCodeAddress(Thunk->Target, Img.Arch, Img.Mode));
+    if (Stub == Img.ImportStubIndices.end() ||
+        Stub->second >= Img.Imports.size())
+      continue;
+    const Import &Imported = Img.Imports[Stub->second];
+    if (!Imported.Name.empty() &&
+        libc::declaresVariadic(
+            cNameOfStatedName(Imported.Name, Img.Format, Img.Arch), Img.Format,
+            Variant))
+      Paired.emplace_back(Entry, Stub->second);
+  }
+  size_t Added = 0;
+  for (const auto &[Entry, Index] : Paired)
+    Added += Img.recordImportStub(Entry, Index);
   return Added;
 }
 

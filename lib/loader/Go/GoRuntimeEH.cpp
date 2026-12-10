@@ -11,6 +11,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/DirectBranch.h"
+#include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/Limits.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -144,6 +145,9 @@ void publishGoSymbols(BinaryImage &Img, llvm::ArrayRef<GoFunction> Funcs) {
     S.Origin = NameOrigin::Stated;
     Img.Symbols.push_back(std::move(S));
   }
+  // A function the table alone names, as a stripped darwin image's libc
+  // trampolines are, pairs with the variadic import it jumps to now.
+  pairVariadicImportJumps(Img);
 }
 
 } // namespace
