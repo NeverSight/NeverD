@@ -63,7 +63,12 @@ struct LinkedDataObject {
 /// (isExternalItaniumIdentitySymbol, and a COFF image's external vftables,
 /// coff_loader::externalVFTables), whose copy would be another object whose
 /// pointers the loader never relocated. Each with the extent its symbol
-/// states, or for a vftable its entries give; one with none is left out.
+/// states, or for a vftable its entries give. Where symbols state none
+/// (Mach-O, COFF), a type_info has the first two words the Itanium C++ ABI
+/// gives every one, its virtual table pointer and its name, and a type's
+/// name its bytes to the terminating NUL: Mach-O's `__ZTI1E` of a type the
+/// program and its translated part both use, which the linker made local,
+/// is one object for both. One with none is left out.
 std::map<va_t, LinkedDataObject>
 collectLinkedDataObjects(const BinaryImage &Image);
 

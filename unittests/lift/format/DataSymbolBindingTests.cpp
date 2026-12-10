@@ -1353,6 +1353,54 @@ TEST(DataSymbolBindings, ExternalFunctionPointersNeedAnExactAbsoluteSymbol) {
 // tells MIPS copy relocations), each with the extent its symbol states.  A
 // local class's and an anonymous namespace's have one of their own in each
 // object that uses them.
+TEST(DataSymbolBindings, MachOAndCOFFIdentitiesTakeTheirABIExtents) {
+  // Mach-O and COFF symbols state no extent. `throw E(1)` takes the address
+  // of __ZTI1E, a type_info the linker made local (weak private external)
+  // that the program's rest defines too: the ABI gives it the virtual table
+  // pointer and the name every type_info begins with, and the type's name
+  // its bytes to the NUL. A virtual table's extent is its class's layout.
+  for (const BinaryFormat Format :
+       {BinaryFormat::MachO, BinaryFormat::COFF, BinaryFormat::ELF}) {
+    SCOPED_TRACE(static_cast<int>(Format));
+    const bool MachO = Format == BinaryFormat::MachO;
+    BinaryImage Image;
+    Image.Format = Format;
+    Image.Arch = MachO ? Arch::AArch64 : Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Segment Const;
+    Const.VA = 0x100004000;
+    Const.Size = 0x40;
+    Const.Flags = SegmentFlags::Readable;
+    Const.Data.assign(Const.Size, 0);
+    Const.Data[0x30] = '1';
+    Const.Data[0x31] = 'E';
+    Image.Segments.push_back(Const);
+    const std::string Prefix = MachO ? "_" : "";
+    const auto Object = [&](const std::string &Name, va_t Addr) {
+      Symbol Sym;
+      Sym.Name = Prefix + Name;
+      Sym.Addr = Addr;
+      Image.Symbols.push_back(Sym);
+    };
+    Object("_ZTI1E", Const.VA);
+    Object("_ZTV1B", Const.VA + 0x10);
+    Object("_ZTIN12_GLOBAL__N_11AE", Const.VA + 0x20);
+    Object("_ZTS1E", Const.VA + 0x30);
+    std::map<va_t, std::pair<std::string, uint64_t>> Linked;
+    for (const auto &[Addr, Linkage] : collectLinkedDataObjects(Image))
+      Linked.emplace(Addr, std::pair{Linkage.Name, Linkage.Bytes});
+    // An ELF symbol states its extent; one that states none is left out.
+    if (Format == BinaryFormat::ELF) {
+      EXPECT_TRUE(Linked.empty());
+      continue;
+    }
+    const std::map<va_t, std::pair<std::string, uint64_t>> Expected{
+        {Const.VA, {Prefix + "_ZTI1E", 16}},
+        {Const.VA + 0x30, {Prefix + "_ZTS1E", 3}}};
+    EXPECT_EQ(Linked, Expected);
+  }
+}
+
 TEST(DataSymbolBindings, PartialUnitsLinkABIIdentitiesAndCopiedObjects) {
   BinaryImage Image;
   Image.Format = BinaryFormat::ELF;

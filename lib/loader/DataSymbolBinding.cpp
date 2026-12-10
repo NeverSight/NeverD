@@ -10,6 +10,7 @@
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
+#include "neverd/loader/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/BinaryFormat/ELF.h"
@@ -33,6 +34,42 @@ bool immutableSlot(const BinaryImage &Image, va_t Slot) {
   const unsigned Width = Image.getPointerSize();
   return Image.readVA(Slot, Width) &&
          Image.readOnlyAfterRelocations(Slot, Width);
+}
+
+/// The words of std::type_info every type_info begins with: its virtual
+/// table pointer and its name (Itanium C++ ABI 2.9.4).
+constexpr unsigned kItaniumTypeInfoWords = 2;
+
+/// The bytes the Itanium C++ ABI gives the identity object \p Sym names, in
+/// an image whose symbols state no extent (Mach-O, COFF) and whose debug
+/// information describes no type_info: a type_info's first two words, where
+/// code takes its address, and a type's name up to its terminating NUL.
+/// None for a virtual table or a VTT, whose extent the class's layout
+/// gives, or for an image whose symbols state one.
+uint64_t itaniumIdentityExtent(const BinaryImage &Image, const Symbol &Sym) {
+  if (!Image.isMachO() && Image.Format != BinaryFormat::COFF)
+    return 0;
+  llvm::StringRef Name = Sym.Name;
+  if (Name.starts_with("__Z"))
+    Name = Name.drop_front();
+  const uint64_t Word = Image.getPointerSize();
+  if (Name.starts_with("_ZTI"))
+    return Word && Image.readVA(Sym.Addr, kItaniumTypeInfoWords * Word)
+               ? kItaniumTypeInfoWords * Word
+               : 0;
+  if (!Name.starts_with("_ZTS"))
+    return 0;
+  for (uint64_t Length = 0;
+       Length < ::neverd::limits::loader::kLSDAMaxTypeNameBytes &&
+       Length < InvalidVA - Sym.Addr;
+       ++Length) {
+    const uint8_t *Byte = Image.readVA(Sym.Addr + Length, 1);
+    if (!Byte)
+      return 0;
+    if (*Byte == 0)
+      return Length + 1;
+  }
+  return 0;
 }
 } // namespace
 
@@ -182,8 +219,12 @@ collectLinkedDataObjects(const BinaryImage &Image) {
   if (Image.IsRelocatable)
     return Objects;
   for (const Symbol &Sym : Image.Symbols)
-    if (!Sym.IsFunc && isExternalItaniumIdentitySymbol(Sym.Name))
-      Add(Sym.Addr, Sym.Name);
+    if (!Sym.IsFunc && isExternalItaniumIdentitySymbol(Sym.Name)) {
+      if (Extents.count(Sym.Addr))
+        Add(Sym.Addr, Sym.Name);
+      else if (const uint64_t Bytes = itaniumIdentityExtent(Image, Sym))
+        Objects.emplace(Sym.Addr, LinkedDataObject{Sym.Name, Bytes});
+    }
   // A COFF symbol states no extent: a vftable's is its entries'.
   for (const auto &[Addr, Table] : coff_loader::externalVFTables(Image))
     Objects.emplace(Addr, LinkedDataObject{Table.first, Table.second});
