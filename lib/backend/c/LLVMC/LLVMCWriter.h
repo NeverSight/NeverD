@@ -1045,6 +1045,13 @@ public:
   std::vector<std::tuple<const llvm::Function *, std::string, std::string>>
       PendingDefinitionDeclarations;
   std::map<const llvm::GlobalVariable *, std::string> ExternalDataIdentifiers;
+  /// The identifier of each symbol the module declares as data that a call
+  /// calls (an import its GOT mirror names), which writeImportCalleeDecls
+  /// declares as a routine: allocated as a function's is, as two imports
+  /// can spell one identifier (Mach-O's `__Znwm` and `__ZnwmSt11align_val_t`,
+  /// `operator_new` each), and the C name of the symbol it links by.
+  std::map<const llvm::GlobalVariable *, std::string> CallableImportIdentifiers;
+  std::map<std::string, std::string> CallableImportSymbols;
   /// Global declarations called as code addresses, never data objects.
   std::set<const llvm::GlobalVariable *> CallableGlobalDeclarations;
   /// The C name each function's symbol spells, for its definition's comment.

@@ -4057,9 +4057,17 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
   if (auto *Insert = llvm::dyn_cast<llvm::InsertValueInst>(&Inst)) {
     emitIndent(Indent);
     OS << Name << " = " << valueStr(Insert->getAggregateOperand()) << ";\n";
+    const llvm::Value *Member = Insert->getInsertedValueOperand();
+    bool PointerSpelling = false;
+    std::string Value = valueStr(Member, &PointerSpelling);
+    // An integer member takes the integer an address converts to, as C
+    // assigns no pointer to it (a frame address an outlined routine returns).
+    if (PointerSpelling && Member->getType()->isIntegerTy())
+      Value =
+          "(" + typeToCLLVM(Member->getType()) + ")(uintptr_t)(" + Value + ")";
     emitIndent(Indent);
     OS << Name << aggregateMemberPath(Insert->getType(), Insert->getIndices())
-       << " = " << valueStr(Insert->getInsertedValueOperand()) << ";\n";
+       << " = " << Value << ";\n";
     return;
   }
 
@@ -8181,11 +8189,12 @@ bool LLVMCWriter::declaredParameterIsInteger(const llvm::CallBase &Call,
                                              llvm::StringRef CalleeName,
                                              unsigned ArgIdx) const {
   // Headers and the MSVC table declare their own prototypes, and a module's
-  // own definition its C one, which keeps the LLVM types where no debug
-  // information types it; others are declared as LLVM types them.  A call
-  // through a pointer casts it to the call's own LLVM type
-  // (indirectCalleeType), and an import named for its slot is declared
-  // without parameters.
+  // own definition its C one: the source pointer definitionSourceTypes gives
+  // a parameter, and the LLVM type of any other, which debug information
+  // types as an integer if at all (the definition's ParamTypeStr). Others are
+  // declared as LLVM types them.  A call through a pointer casts it to the
+  // call's own LLVM type (indirectCalleeType), and an import named for its
+  // slot is declared without parameters.
   if (Opts.PreserveLLVMFunctionTypes)
     return ArgIdx < Call.getFunctionType()->getNumParams() &&
            Call.getFunctionType()->getParamType(ArgIdx)->isIntegerTy();
@@ -8194,12 +8203,13 @@ bool LLVMCWriter::declaredParameterIsInteger(const llvm::CallBase &Call,
     if (llvm::isa<llvm::InlineAsm>(Call.getCalledOperand()) ||
         !resolveImportCalleeName(Call.getCalledOperand()).empty())
       return false;
-  } else if (Callee->isIntrinsic() ||
-             (!Callee->isDeclaration() && !OnlyFunction &&
-              debugFunction(*Callee)) ||
-             libc::isKnownFunction(CalleeName) ||
+  } else if (Callee->isIntrinsic() || libc::isKnownFunction(CalleeName) ||
              msvcCallee(CalleeName, Opts.Format)) {
     return false;
+  } else if (!Callee->isDeclaration() && !OnlyFunction) {
+    const auto &Source = definitionSourceTypes(*Callee).Parameters;
+    if (ArgIdx < Source.size() && Source[ArgIdx].Type)
+      return false;
   }
   const llvm::FunctionType *Type =
       Callee ? Callee->getFunctionType() : Call.getFunctionType();
@@ -9386,9 +9396,13 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
   // A call to a symbol the module declares as data, such as an import its
   // GOT mirror names, calls that import.
   if (const auto *GV = llvm::dyn_cast<llvm::GlobalVariable>(Op);
-      GV && GV->isDeclaration() && !GV->getName().empty())
+      GV && GV->isDeclaration() && !GV->getName().empty()) {
+    if (const auto It = CallableImportIdentifiers.find(GV);
+        It != CallableImportIdentifiers.end())
+      return It->second;
     return canonicalizeCProjectionIdentifier(cNameOfGlobal(GV->getName(), true),
                                              "nd_import");
+  }
   for (unsigned Depth = 0;
        Op && Depth < ::neverd::limits::backend::
                          kLLVMCStmtWriterLLVMCWriterImportCalleeCNameDepthLimit;

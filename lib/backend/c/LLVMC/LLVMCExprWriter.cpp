@@ -2239,13 +2239,26 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     NamedFrameSlot &Slot = FrameSlots[SlotOff];
     Slot.Off = SlotOff;
     Slot.Name = Var.Name;
-    if (Var.Type && (!Slot.Type || Var.Type->FieldDisplayNames.size() >
-                                       Slot.Type->FieldDisplayNames.size())) {
-      Slot.Type = Var.Type;
+    // A whole unit without the program's record definitions declares a
+    // record incomplete, which no object or member access can use: a record,
+    // or an array of them, is its bytes there. One function shown alone
+    // keeps the record's name and members, as the record's definition comes
+    // with the unit it is read beside.
+    TypeRef Type = Var.Type;
+    const NdType *Element = Type.get();
+    while (Element && Element->Kind == NdTypeKind::Array)
+      Element = Element->ElemType.get();
+    if (!Opts.RecordDefinitions && !OnlyFunction && Element &&
+        Element->Kind == NdTypeKind::Struct && !Element->IsEnum && Type->Size)
+      Type =
+          NdType::makeArray(NdType::makeInt(1, false), Type->Size, Type->Size);
+    if (Type && (!Slot.Type || Type->FieldDisplayNames.size() >
+                                   Slot.Type->FieldDisplayNames.size())) {
+      Slot.Type = Type;
       Slot.DebugType = true;
     }
     if (FrameRecord)
-      Slot.MemberType = Var.Type;
+      Slot.MemberType = Type;
     return true;
   };
 
@@ -4084,10 +4097,14 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
 std::string LLVMCWriter::globalNameStr(const llvm::GlobalValue *Global) {
   if (const auto *Function = llvm::dyn_cast<llvm::Function>(Global))
     return functionIdentifier(*Function);
-  if (const auto *Variable = llvm::dyn_cast<llvm::GlobalVariable>(Global))
+  if (const auto *Variable = llvm::dyn_cast<llvm::GlobalVariable>(Global)) {
     if (const auto It = ExternalDataIdentifiers.find(Variable);
         It != ExternalDataIdentifiers.end())
       return It->second;
+    if (const auto It = CallableImportIdentifiers.find(Variable);
+        It != CallableImportIdentifiers.end())
+      return It->second;
+  }
   std::string Name = Global->getName().str();
   if (Name.empty())
     return getName(Global);

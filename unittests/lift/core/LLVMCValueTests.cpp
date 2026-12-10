@@ -17,6 +17,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
+#include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/LLVMSourceUnknownValue.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
@@ -241,6 +242,201 @@ int main(void) {
     for (llvm::StringRef Level : {"-O0", "-O2"})
       compileAndRun(Source, Level, {}, true);
   }
+}
+
+TEST(LLVMCValues, AnAddressPassedToASymbolOnlyDefinitionsIntegerConverts) {
+  // A definition only the symbol table names, as Rust's standard library is
+  // without DWARF types, keeps its LLVM integer parameters in C. A call that
+  // passes a frame buffer's address there converts it to the integer, as C
+  // passes no pointer to an integer parameter. The debug function alone, a
+  // name with no parameters, typed no parameter of the definition.
+  using namespace neverd;
+  constexpr va_t CalleeAddress = 0x401000;
+  class SymbolOnly : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t VA) const override {
+      if (VA != 0x401000)
+        return std::nullopt;
+      FunctionSym Function;
+      Function.Name = "consume_buffer";
+      Function.Addr = VA;
+      Function.Size = 16;
+      return Function;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  llvm::LLVMContext Context;
+  llvm::Module Module("symbol_only_callee", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *CalleeType =
+      llvm::FunctionType::get(B.getInt64Ty(), {B.getInt64Ty()}, false);
+  auto *Callee = llvm::Function::Create(
+      CalleeType, llvm::GlobalValue::ExternalLinkage, "consume_buffer", Module);
+  rewrite_source::setOriginalVA(*Callee, CalleeAddress);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Callee));
+  B.CreateRet(B.CreateLoad(B.getInt64Ty(),
+                           B.CreateIntToPtr(Callee->getArg(0), B.getPtrTy())));
+  auto *Caller = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt64Ty(), {}, false),
+      llvm::GlobalValue::ExternalLinkage, "fill_and_consume", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Caller));
+  auto *Buffer = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 16));
+  B.CreateStore(B.getInt64(0x1234), Buffer);
+  B.CreateRet(B.CreateCall(Callee, {B.CreatePtrToInt(Buffer, B.getInt64Ty())}));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options, &Debug, &Image));
+  EXPECT_NE(Source.find("consume_buffer((uint64_t)(uintptr_t)("),
+            std::string::npos)
+      << Source;
+  Source += R"(
+int main(void) { return fill_and_consume() != 0x1234; }
+)";
+  compileAndRun(Source, "-O0", {}, true);
+}
+
+TEST(LLVMCValues, AnAddressInsertedAsAnIntegerMemberConverts) {
+  // An AArch64 outlined routine returns a frame address in X0, its record's
+  // first integer member. The member takes the integer the address converts
+  // to: C assigns no pointer to an integer.
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::Module Module("address_member", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *Pair = llvm::StructType::get(B.getInt64Ty(), B.getInt64Ty());
+  auto *Function = llvm::Function::Create(
+      llvm::FunctionType::get(Pair, {}, false),
+      llvm::GlobalValue::ExternalLinkage, "frame_pair", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Function));
+  auto *Buffer = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 16));
+  B.CreateStore(B.getInt64(5), Buffer);
+  llvm::Value *Result =
+      B.CreateInsertValue(llvm::ConstantAggregateZero::get(Pair),
+                          B.CreatePtrToInt(Buffer, B.getInt64Ty()), {0});
+  Result = B.CreateInsertValue(Result, B.getInt64(7), {1});
+  B.CreateRet(Result);
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options));
+  EXPECT_NE(Source.find(".field_0 = (uint64_t)(uintptr_t)("), std::string::npos)
+      << Source;
+  Source += R"(
+int main(void) {
+  __typeof__(frame_pair()) pair = frame_pair();
+  return pair.field_0 == 0 || pair.field_1 != 7;
+}
+)";
+  compileAndRun(Source, "-O0", {}, true);
+}
+
+TEST(LLVMCValues, TwoImportsOfOneStemTakeTwoIdentifiers) {
+  // A Mach-O image imports both `operator new` routines. A call proved the
+  // aligned one's routine, and the GOT mirror named the other's symbol
+  // first, which a call then calls. Each import's identifier is its own
+  // and links by its symbol: one `operator_new` called both, and the
+  // mirror's slot held the aligned routine's address.
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::Module Module("two_new", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *Aligned = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt64Ty(), {B.getInt64Ty(), B.getInt64Ty()},
+                              false),
+      llvm::GlobalValue::ExternalLinkage, "_ZnwmSt11align_val_t", Module);
+  auto *Plain = new llvm::GlobalVariable(Module, B.getInt8Ty(), false,
+                                         llvm::GlobalValue::ExternalLinkage,
+                                         nullptr, "_Znwm");
+  data_symbol::markImport(*Plain);
+  auto *Caller = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt64Ty(), {B.getInt64Ty()}, false),
+      llvm::GlobalValue::ExternalLinkage, "allocate_both", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Caller));
+  llvm::Value *First =
+      B.CreateCall(Aligned, {Caller->getArg(0), B.getInt64(16)});
+  llvm::Value *Second = B.CreateCall(
+      llvm::FunctionType::get(B.getInt64Ty(), {B.getInt64Ty()}, false), Plain,
+      {Caller->getArg(0)});
+  B.CreateRet(B.CreateAdd(First, Second));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::MachO;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options));
+  EXPECT_NE(Source.find("operator_new_2() __asm__(\"__Znwm\")"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("operator_new_2(arg0)"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("__asm__(\"__ZnwmSt11align_val_t\")"),
+            std::string::npos)
+      << Source;
+}
+
+TEST(LLVMCValues, AReadOnlyViewAWiderMirrorHoldsIsThatObject) {
+  // The emitter mirrors a Mach-O header whole and also keeps an 8-byte view
+  // of it, both at its address, which C names by one identifier. The unit
+  // defines the object once: the view's bytes begin the mirror's.
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::Module Module("header_views", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  const uint8_t Header[16] = {0xCF, 0xFA, 0xED, 0xFE, 12, 0, 0, 1,
+                              0,    0,    0,    0,    2,  0, 0, 0};
+  auto *View = new llvm::GlobalVariable(
+      Module, llvm::ArrayType::get(B.getInt8Ty(), 8), true,
+      llvm::GlobalValue::LinkOnceODRLinkage,
+      llvm::ConstantDataArray::get(Context, llvm::ArrayRef<uint8_t>(Header, 8)),
+      "__nd_data_100000000.8.rodata");
+  auto *Mirror = new llvm::GlobalVariable(
+      Module, llvm::ArrayType::get(B.getInt8Ty(), 16), true,
+      llvm::GlobalValue::LinkOnceODRLinkage,
+      llvm::ConstantDataArray::get(Context, llvm::ArrayRef<uint8_t>(Header)),
+      "__nd_data_100000000.rodata");
+  auto *Function = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt64Ty(), {}, false),
+      llvm::GlobalValue::ExternalLinkage, "header_words", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Function));
+  llvm::Value *Magic = B.CreateLoad(B.getInt64Ty(), View);
+  llvm::Value *Type = B.CreateLoad(
+      B.getInt64Ty(), B.CreateConstGEP1_64(B.getInt8Ty(), Mirror, 8));
+  B.CreateRet(B.CreateXor(Magic, Type));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::MachO;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options));
+  // Each definition of an image object initializes its bytes.
+  size_t Definitions = 0;
+  for (size_t At = Source.find("] = {"); At != std::string::npos;
+       At = Source.find("] = {", At + 1))
+    ++Definitions;
+  EXPECT_EQ(Definitions, 1u) << Source;
+  Source += R"(
+int main(void) {
+  return header_words() !=
+         (UINT64_C(0x0100000CFEEDFACF) ^ UINT64_C(0x0000000200000000));
+}
+)";
+  compileAndRun(Source, "-O0", {}, true);
 }
 
 TEST(LLVMCValues, PrefetchKeepsComputedAndSegmentedMemoryOperands) {

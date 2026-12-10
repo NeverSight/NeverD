@@ -30,6 +30,7 @@
 #include "LLVMCWriter.h"
 #include "X86/LLVMCRegistrationCallbacks.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
 #include "neverd/backend/GoSupportRoutines.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
@@ -9912,7 +9913,20 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
     if (Slot.Name.empty() || !DeclaredSlots.insert(Slot.Name).second)
       continue;
     emitIndent(1);
-    if (Slot.Type) {
+    // A whole unit without the program's record definitions declares a
+    // record incomplete: a record, or an array of them, is its bytes there,
+    // aligned as the record is, which the body reads through casts.
+    const NdType *Element = Slot.Type.get();
+    while (Element && Element->Kind == NdTypeKind::Array)
+      Element = Element->ElemType.get();
+    if (Slot.Type && !Opts.RecordDefinitions && !OnlyFunction && Element &&
+        Element->Kind == NdTypeKind::Struct && !Element->IsEnum &&
+        Slot.Type->Size) {
+      const uint64_t Alignment =
+          Element->Alignment ? Element->Alignment : kSyntheticStackAlignment;
+      OS << "_Alignas(" << Alignment << ") uint8_t " << Slot.Name << "["
+         << Slot.Type->Size << "];\n";
+    } else if (Slot.Type) {
       noteRecordValue(Slot.Type);
       OS << declarationToC(Slot.Type, Slot.Name) << ";\n";
     } else

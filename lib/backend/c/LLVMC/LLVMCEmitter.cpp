@@ -355,6 +355,8 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
   HelperIntrinsics.clear();
   ExternalDataIdentifiers.clear();
   CallableGlobalDeclarations.clear();
+  CallableImportIdentifiers.clear();
+  CallableImportSymbols.clear();
   const std::set<std::string> ImportCNames =
       Img ? peImportCNames(*Img) : std::set<std::string>{};
   for (llvm::Function &Fn : Mod) {
@@ -546,12 +548,19 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
     if (isImageBaseDeclaration(Global))
       allocateImageBaseIdentifier(Global);
     else if (Global.isDeclaration() && !Global.getName().empty() &&
-             data_symbol::isMarked(Global) &&
-             !CallableGlobalDeclarations.count(&Global) &&
-             !parseNdDataSymbol(Global.getName()) &&
-             !parseNdCodePtrSymbol(Global.getName()) &&
-             !Global.getName().starts_with("__imp_") &&
-             !Global.getName().starts_with("_imp_"))
+             CallableGlobalDeclarations.count(&Global)) {
+      const llvm::StringRef CName = cNameOfGlobal(Global.getName(), true);
+      const std::string Identifier =
+          GlobalIdentifierAllocator.allocate(CName, "nd_import");
+      CallableImportIdentifiers.emplace(&Global, Identifier);
+      CallableImportSymbols.emplace(Identifier, CName.str());
+    } else if (Global.isDeclaration() && !Global.getName().empty() &&
+               data_symbol::isMarked(Global) &&
+               !CallableGlobalDeclarations.count(&Global) &&
+               !parseNdDataSymbol(Global.getName()) &&
+               !parseNdCodePtrSymbol(Global.getName()) &&
+               !Global.getName().starts_with("__imp_") &&
+               !Global.getName().starts_with("_imp_"))
       ExternalDataIdentifiers.emplace(
           &Global, GlobalIdentifierAllocator.allocate(
                        "neverd_data_" + Global.getName().str(), "neverd_data"));
@@ -2269,11 +2278,49 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
           if (auto VA = imageDataVA(Ptr))
             ObservedImageObjects.insert(*VA);
       }
+  // The widest read-only image object the module holds at each address. A
+  // narrower one there, its bytes a prefix of the widest's, is that object:
+  // C names both by the address's one identifier (namedImageObject), so one
+  // definition holds them (the 8-byte view of a Mach-O header the emitter
+  // also mirrors whole).
+  std::map<va_t, const llvm::GlobalVariable *> WidestImageData;
+  const auto ReadOnlyBytes =
+      [](const llvm::GlobalVariable &Global) -> std::optional<llvm::StringRef> {
+    if (!Global.isConstant() || !Global.hasInitializer())
+      return std::nullopt;
+    const auto *Data =
+        llvm::dyn_cast<llvm::ConstantDataSequential>(Global.getInitializer());
+    if (!Data || !Data->getElementType()->isIntegerTy(8))
+      return std::nullopt;
+    return Data->getRawDataValues();
+  };
+  for (const auto &Global : Mod.globals())
+    if (const auto VA = parseNdDataSymbol(Global.getName());
+        VA && ReadOnlyBytes(Global)) {
+      const auto [It, Added] = WidestImageData.try_emplace(*VA, &Global);
+      if (!Added &&
+          ReadOnlyBytes(*It->second)->size() < ReadOnlyBytes(Global)->size())
+        It->second = &Global;
+    }
+  const auto HeldByWider = [&](const llvm::GlobalVariable &Global) {
+    const auto VA = parseNdDataSymbol(Global.getName());
+    const auto Bytes = ReadOnlyBytes(Global);
+    if (!VA || !Bytes)
+      return false;
+    // The wider object is written in this unit, as itself.
+    const auto Widest = WidestImageData.find(*VA);
+    return Widest != WidestImageData.end() && Widest->second != &Global &&
+           (!OnlyFunction || SelectedGlobals.count(Widest->second)) &&
+           !LabelTables.count(Widest->second) &&
+           ReadOnlyBytes(*Widest->second)->starts_with(*Bytes);
+  };
   for (auto &GV : Mod.globals()) {
     if (OnlyFunction && !SelectedGlobals.count(&GV))
       continue;
     std::string RawName = GV.getName().str();
     if (RawName.empty())
+      continue;
+    if (HeldByWider(GV))
       continue;
 
     if (ExternalDataIdentifiers.count(&GV) || LabelTables.count(&GV))
@@ -3173,12 +3220,15 @@ void LLVMCWriter::writeImportCalleeDecls(llvm::Module &Mod) {
     DeclaredCalleeNames.insert(Name);
     // One the user declares under another identifier links by its name.
     std::string Label;
-    if (const auto Link = UserImportLinkNames.find(Name);
-        Link != UserImportLinkNames.end()) {
+    const auto Link = UserImportLinkNames.find(Name);
+    const auto Symbol = CallableImportSymbols.find(Name);
+    if (Link != UserImportLinkNames.end() ||
+        (Symbol != CallableImportSymbols.end() && Symbol->second != Name)) {
       llvm::raw_string_ostream Spelled(Label);
       Spelled << " __asm__(\"";
-      Spelled.write_escaped(
-          symbolOfCName(Link->second, Opts.Format, Opts.TheArch));
+      Spelled.write_escaped(symbolOfCName(
+          Link != UserImportLinkNames.end() ? Link->second : Symbol->second,
+          Opts.Format, Opts.TheArch));
       Spelled << "\")";
     }
     if (const auto Source = SourceImportPrototypes.find(Name);
