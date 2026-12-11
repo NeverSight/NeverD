@@ -51,6 +51,7 @@ class FindInViewDialog;
 class FocusSidebar;
 class LocalTypesView;
 class PathfinderView;
+class ObjectInspectorView;
 class TypeLibrariesView;
 class GraphOverview;
 class HexView;
@@ -445,6 +446,7 @@ private:
   LocalTypesView *localTypes_ = nullptr;
   TypeLibrariesView *typeLibraries_ = nullptr;
   PathfinderView *pathfinder_ = nullptr;
+  ObjectInspectorView *objectInspector_ = nullptr;
   InstanceServer instances_;
   /// A link to open once the program's addresses are known, and what to
   /// tell its sender then.

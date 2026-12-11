@@ -10,15 +10,14 @@
 
 #include "neverd/dalvik/Budget.h"
 
-#include <optional>
-#include <string>
-#include <string_view>
-#include <vector>
-
 #include <compare>
 #include <map>
+#include <optional>
 #include <set>
+#include <string>
+#include <string_view>
 #include <variant>
+#include <vector>
 
 namespace neverd::mobile::dalvik {
 using Access = std::set<std::string>;
@@ -80,6 +79,11 @@ struct TryRegion {
   uint32_t end = 0;
   std::vector<Handler> handlers;
 };
+struct DexCodeSpan {
+  uint64_t Offset;
+  uint64_t Size;
+};
+
 struct Method {
   MethodRef reference;
   Access access;
@@ -92,6 +96,7 @@ struct Method {
   std::optional<std::vector<std::string>> declared_throws;
   bool deprecated = false;
   std::optional<std::vector<std::string>> suppress_lint;
+  std::optional<DexCodeSpan> dex_code_span;
 };
 struct Field {
   FieldRef reference;
@@ -136,6 +141,8 @@ struct Class {
 using ClassMap = std::map<std::string, Class>;
 void validateSourceScopes(const ClassMap &classes, Budget &budget);
 ClassMap linkClasses(std::vector<Class> classes, Budget &budget);
+Class parseSmali(std::string_view text, std::string_view input_id,
+                 Budget &budget);
 std::vector<Class> parseDex(std::string_view bytes, std::string_view input_id,
                             Budget &budget);
 // Class descriptors in class_def order. Checks container integrity and the

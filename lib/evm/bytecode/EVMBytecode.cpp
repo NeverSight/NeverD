@@ -208,7 +208,11 @@ EVMInputMatch matchEVMInput(const std::filesystem::path &Path) {
                                             /*RequiresNullTerminator=*/false);
   if (!Buffer)
     return EVMInputMatch::None;
-  const llvm::StringRef Content = (*Buffer)->getBuffer();
+  return matchEVMInput(Path, (*Buffer)->getBuffer());
+}
+
+EVMInputMatch matchEVMInput(const std::filesystem::path &Path,
+                            llvm::StringRef Content) {
   const EVMFileName *Name = findEVMFileName(Path);
   // Text under an EVM name is bytecode the EVM loader explains when it
   // cannot decode it; without one, only text that decodes is.

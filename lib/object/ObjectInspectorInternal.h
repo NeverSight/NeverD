@@ -1,0 +1,154 @@
+//===- ObjectInspectorInternal.h - Shared artifact query model -*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+//
+// \file
+// Coordinates and page collection shared by the object readers.
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LOADER_OBJECTINSPECTORINTERNAL_H
+#define NEVERD_LOADER_OBJECTINSPECTORINTERNAL_H
+
+#include "neverd/object/ObjectInspector.h"
+
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Object/Binary.h"
+#include "llvm/Support/Error.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace llvm::object {
+class Archive;
+class COFFObjectFile;
+class ELFObjectFileBase;
+class MachOObjectFile;
+class MachOUniversalBinary;
+} // namespace llvm::object
+
+namespace neverd::object {
+
+enum class Coordinate { File, Slice, Member, Decoded, RVA, VA, VM, PC };
+
+struct Span {
+  Coordinate Kind;
+  uint64_t Start;
+  uint64_t Size;
+  std::string Source;
+};
+
+struct Field {
+  std::string ID;
+  std::string Name;
+  std::string Value;
+  std::string Description;
+  std::optional<Span> Encoding;
+  std::vector<Span> Target;
+  llvm::StringRef ByteOrder;
+  std::string Status = "ok";
+  bool Disassembly = false;
+  bool Editable = false;
+  llvm::json::Object Evidence;
+};
+
+struct Query {
+  std::string Table;
+  std::string Search;
+  std::string FieldID;
+  std::string SelectedName;
+  std::string Sort;
+  bool Descending = false;
+  uint64_t Offset = 0;
+  unsigned Limit = 0;
+  std::optional<Span> Range;
+};
+
+struct TableInfo {
+  llvm::StringRef ID;
+  llvm::StringRef Name;
+};
+
+/// File and selected image may be the same view, or the latter a bounded
+/// window into the former. All physical ranges are rooted in File.
+class Report {
+public:
+  Report(llvm::StringRef File, const Query &Request, StopProbe Stop);
+
+  void add(Field Row);
+  void field(llvm::StringRef ID, llvm::StringRef Name, uint64_t Value,
+             const void *Storage, uint64_t Width, llvm::StringRef Order,
+             llvm::StringRef Description = {});
+  std::optional<Span> fileSpan(const void *Start, uint64_t Size) const;
+  std::optional<Span> fileSpan(uint64_t Start, uint64_t Size) const;
+  void target(Field &, Coordinate Kind, uint64_t Start, uint64_t Size) const;
+  void storage(Field &, uint64_t LocalOffset, uint64_t Size) const;
+  void diagnostic(llvm::StringRef Code, llvm::StringRef Message);
+  void tables(std::initializer_list<TableInfo> Entries);
+  void pageTotal(uint64_t Count) { Matches = Count; }
+  llvm::json::Object finish();
+  bool wants(llvm::StringRef Table) const { return Request.Table == Table; }
+  bool stopped() const { return Stop && Stop(); }
+  bool hasTable() const { return HasTable; }
+  llvm::StringRef data() const { return File; }
+
+  llvm::json::Object Summary;
+  std::optional<Span> Selection;
+  bool SBFLayout = false;
+
+private:
+  std::optional<Span> relativeEncoding(const std::optional<Span> &) const;
+  llvm::json::Object encodeField(const Field &) const;
+  bool orderedBefore(const Field &, const Field &) const;
+  llvm::StringRef File;
+  const Query &Request;
+  StopProbe Stop;
+  llvm::json::Array Diagnostics, Tables;
+  uint64_t Matches = 0;
+  std::vector<Field> Rows;
+  bool HasTable = false;
+};
+
+llvm::Expected<Query> readQuery(const llvm::json::Object &Request);
+std::string hex(uint64_t Value);
+llvm::json::Object spanJSON(const Span &);
+llvm::json::Object failure(llvm::StringRef Code, llvm::StringRef Message);
+
+llvm::Error inspectCOFF(const llvm::object::COFFObjectFile &, Report &);
+llvm::Error inspectEVM(llvm::MemoryBufferRef, const llvm::json::Object &,
+                       Report &);
+llvm::Error inspectELF(const llvm::object::ELFObjectFileBase &, Report &);
+llvm::Error inspectSBF(llvm::MemoryBufferRef, const llvm::json::Object &,
+                       Report &);
+llvm::Error inspectELF64LE(llvm::StringRef, Report &);
+llvm::Error inspectMachO(const llvm::object::MachOObjectFile &, Report &);
+llvm::Error inspectUniversal(const llvm::object::MachOUniversalBinary &,
+                             const llvm::json::Object &Request, Report &);
+
+llvm::json::Object inspectNativeBuffer(llvm::MemoryBufferRef Buffer,
+                                       const llvm::json::Object &Request,
+                                       StopProbe Stop);
+llvm::Expected<llvm::MemoryBufferRef>
+selectArchiveMember(const llvm::object::Archive &,
+                    const llvm::json::Value *Member, StopProbe Stop);
+llvm::json::Object extractNative(const std::filesystem::path &Path,
+                                 const llvm::json::Object &, StopProbe Stop);
+llvm::json::Object publishExtracted(llvm::StringRef Bytes,
+                                    llvm::StringRef Destination,
+                                    StopProbe Stop);
+
+llvm::json::Object editNative(const std::filesystem::path &Path,
+                              const llvm::json::Object &Request,
+                              StopProbe Stop);
+
+llvm::json::Object inspectNative(const std::filesystem::path &Path,
+                                 const llvm::json::Object &Request,
+                                 StopProbe Stop);
+
+} // namespace neverd::object
+
+#endif // NEVERD_LOADER_OBJECTINSPECTORINTERNAL_H

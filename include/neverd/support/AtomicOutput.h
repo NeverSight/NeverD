@@ -65,11 +65,14 @@ replaceTemporaryOutputWithoutMoveAside(llvm::StringRef TemporaryPath,
 /// linearization point; cleanup errors after POSIX publication are reported.
 /// Optional permissions are applied after retiring delete-on-close and before
 /// closing the candidate, since Windows refuses path metadata edits while the
-/// file is delete-pending.
+/// file is delete-pending. A caller supplying CleanupWarning accepts a
+/// successful CreateNew publication with an independent post-commit cleanup
+/// warning. Earlier failures still return Error and publish nothing.
 llvm::Error closeAndCommitTemporaryOutput(
     llvm::sys::fs::TempFile &Temporary, llvm::StringRef OutputPath,
     OutputMode Mode = OutputMode::ReplaceExisting,
-    std::optional<std::filesystem::perms> Permissions = std::nullopt);
+    std::optional<std::filesystem::perms> Permissions = std::nullopt,
+    std::error_code *CleanupWarning = nullptr);
 
 /// Close and remove Temporary while preserving useful close/remove context.
 llvm::Error discardTemporaryOutput(llvm::sys::fs::TempFile &Temporary);

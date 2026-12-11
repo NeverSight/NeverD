@@ -303,6 +303,8 @@ open beside the disassembly.
 
 ## Views
 
+Open [Object Inspector](object-inspector.md) from **File → Inspect object file…** or **View → Open subviews**. Its tables use physical, member, and virtual ranges and work before analysis starts. Use its Edit Plan menu to preview and export a copy.
+
 **Disassembly** is the whole image as one address-ordered listing in the classic
 format: segment headers, function headers with their attributes and stack
 variables, unwind frame markers, `proc`/`endp`, `loc_` and `locret_` labels,

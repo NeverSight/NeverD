@@ -1,0 +1,508 @@
+//===- COFFInspector.cpp - PE and COFF field inspection ------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+//
+// \file
+// Preserve PE file offsets, RVAs and VAs through object inspection.
+//
+//===----------------------------------------------------------------------===//
+
+#include "../../object/ObjectInspectorInternal.h"
+
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFLoaderUtils.h"
+#include "neverd/loader/COFF/PEProgramExports.h"
+#include "neverd/object/PELayout.h"
+
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Object/COFF.h"
+#include "llvm/TargetParser/Triple.h"
+
+#include <algorithm>
+
+using namespace llvm;
+using namespace llvm::object;
+namespace neverd::object {
+namespace {
+
+constexpr StringLiteral kOrder("little");
+constexpr StringLiteral kDirectoryNames[] = {
+    "Export table",
+    "Import table",
+    "Resources",
+    "Exception table",
+    "Certificate table",
+    "Base relocations",
+    "Debug",
+    "Architecture",
+    "Global pointer",
+    "TLS",
+    "Load configuration",
+    "Bound imports",
+    "Import address table",
+    "Delay imports",
+    "CLR",
+};
+
+using Mapping = coff_loader::detail::RawBackedSectionRange;
+
+void peAddress(Report &Out, Field &Row, ArrayRef<Mapping> Sections,
+               uint64_t ImageBase, uint32_t RVA, uint32_t Size) {
+  if (!RVA || !Size) {
+    Row.Status = "absent";
+    return;
+  }
+  Out.target(Row, Coordinate::RVA, RVA, Size);
+  auto Physical = coff_loader::detail::resolveUniqueRawBackedFileOffset(
+      Sections, Out.data().size(), RVA, Size);
+  if (!Physical) {
+    auto Reason = toString(Physical.takeError());
+    Row.Status =
+        StringRef(Reason).contains("overlap") ? "ambiguous" : "unmapped";
+    Row.Description += ". " + Reason;
+    return;
+  }
+  Out.storage(Row, *Physical, Size);
+  if (RVA <= UINT64_MAX - ImageBase)
+    Out.target(Row, Coordinate::VA, ImageBase + RVA, Size);
+}
+
+template <typename Header>
+void peHeader(const Header &PE, Report &Out, ArrayRef<Mapping> Sections,
+              const COFFObjectFile &Obj) {
+  Out.Summary["image_base"] = hex(PE.ImageBase);
+  Out.Summary["entry_rva"] = PE.AddressOfEntryPoint
+                                 ? json::Value(hex(PE.AddressOfEntryPoint))
+                                 : json::Value(nullptr);
+  if (!Out.wants("headers"))
+    return;
+#define PE_FIELD(F, Desc)                                                      \
+  Out.field("pe.optional." #F, #F, PE.F, &PE.F, sizeof(PE.F), kOrder, Desc)
+  PE_FIELD(Magic, "PE optional-header kind");
+  PE_FIELD(MajorLinkerVersion, "Linker major version");
+  PE_FIELD(MinorLinkerVersion, "Linker minor version");
+  PE_FIELD(SizeOfCode, "Total code size");
+  PE_FIELD(SizeOfInitializedData, "Total initialized data size");
+  PE_FIELD(SizeOfUninitializedData, "Total uninitialized data size");
+  PE_FIELD(BaseOfCode, "RVA of the code base");
+  if constexpr (requires { PE.BaseOfData; })
+    PE_FIELD(BaseOfData, "RVA of the initialized data base");
+  PE_FIELD(ImageBase, "Preferred image base");
+  PE_FIELD(SectionAlignment, "Section alignment in memory");
+  PE_FIELD(FileAlignment, "Section alignment on disk");
+  PE_FIELD(MajorOperatingSystemVersion, "Required OS major version");
+  PE_FIELD(MinorOperatingSystemVersion, "Required OS minor version");
+  PE_FIELD(MajorImageVersion, "Image major version");
+  PE_FIELD(MinorImageVersion, "Image minor version");
+  PE_FIELD(MajorSubsystemVersion, "Subsystem major version");
+  PE_FIELD(MinorSubsystemVersion, "Subsystem minor version");
+  PE_FIELD(Win32VersionValue, "Reserved Win32 version value");
+  PE_FIELD(SizeOfImage, "Image size in memory");
+  PE_FIELD(SizeOfHeaders, "File extent of the headers");
+  PE_FIELD(CheckSum, "Image checksum");
+  PE_FIELD(Subsystem, "Subsystem identifier");
+  PE_FIELD(DLLCharacteristics, "Image characteristic bits");
+  PE_FIELD(SizeOfStackReserve, "Reserved stack size");
+  PE_FIELD(SizeOfStackCommit, "Committed stack size");
+  PE_FIELD(SizeOfHeapReserve, "Reserved heap size");
+  PE_FIELD(SizeOfHeapCommit, "Committed heap size");
+  PE_FIELD(LoaderFlags, "Reserved loader bits");
+  PE_FIELD(NumberOfRvaAndSize, "Declared directory count");
+#undef PE_FIELD
+  Field Entry{"pe.optional.AddressOfEntryPoint", "AddressOfEntryPoint",
+              hex(PE.AddressOfEntryPoint), "Entry point RVA"};
+  Entry.Encoding =
+      Out.fileSpan(&PE.AddressOfEntryPoint, sizeof(PE.AddressOfEntryPoint));
+  Entry.ByteOrder = kOrder;
+  peAddress(Out, Entry, Sections, PE.ImageBase, PE.AddressOfEntryPoint, 1);
+  if (Entry.Status == "ok") {
+    Entry.Disassembly =
+        llvm::any_of(Obj.sections(), [&](const SectionRef &Ref) {
+          const auto &SH = *Obj.getCOFFSection(Ref);
+          return (SH.Characteristics & COFF::IMAGE_SCN_MEM_EXECUTE) &&
+                 PE.AddressOfEntryPoint >= SH.VirtualAddress &&
+                 PE.AddressOfEntryPoint - SH.VirtualAddress <
+                     getPESectionContentSize(SH.VirtualSize, SH.SizeOfRawData);
+        });
+  }
+  Out.add(std::move(Entry));
+}
+
+template <typename Header> void coffHeader(const Header &COFF, Report &Out) {
+#define COFF_FIELD(F, Desc)                                                    \
+  Out.field("coff.header." #F, #F, COFF.F, &COFF.F, sizeof(COFF.F), kOrder,    \
+            Desc)
+  COFF_FIELD(Machine, "Machine identifier");
+  COFF_FIELD(NumberOfSections, "Declared number of section headers");
+  COFF_FIELD(TimeDateStamp, "COFF timestamp");
+  COFF_FIELD(PointerToSymbolTable, "Physical symbol table offset");
+  COFF_FIELD(NumberOfSymbols,
+             "Number of symbol records, including auxiliary records");
+  if constexpr (requires { COFF.Characteristics; }) {
+    COFF_FIELD(SizeOfOptionalHeader, "File width of the optional header");
+    COFF_FIELD(Characteristics, "COFF characteristic bits");
+  } else {
+    COFF_FIELD(Version, "BigObj version");
+  }
+#undef COFF_FIELD
+}
+
+void peDirectories(const COFFObjectFile &Obj, Report &Out,
+                   ArrayRef<Mapping> Sections) {
+  const auto DirCount =
+      Obj.is64() ? uint32_t(Obj.getPE32PlusHeader()->NumberOfRvaAndSize)
+                 : uint32_t(Obj.getPE32Header()->NumberOfRvaAndSize);
+  const auto Fixed = Obj.is64() ? sizeof(pe32plus_header) : sizeof(pe32_header);
+  const auto Available = Obj.getCOFFHeader()->SizeOfOptionalHeader;
+  const auto Count =
+      Available >= Fixed
+          ? std::min<size_t>(DirCount,
+                             (Available - Fixed) / sizeof(data_directory))
+          : 0;
+  if (Count < DirCount)
+    Out.diagnostic("pe.directory_table_truncated",
+                   "Declared data directory count exceeds the optional header");
+  for (size_t Index = 0; Index < Count && !Out.stopped(); ++Index) {
+    const auto *Dir = Obj.getDataDirectory(Index);
+    if (!Dir)
+      break;
+    const bool Certificate = Index == COFF::CERTIFICATE_TABLE;
+    const auto Label = Index < std::size(kDirectoryNames)
+                           ? kDirectoryNames[Index].str()
+                           : "Directory " + std::to_string(Index);
+    const uint32_t Location = Dir->RelativeVirtualAddress;
+    const uint32_t Size = Dir->Size;
+    const std::string ID = "pe.directory." + std::to_string(Index);
+    Field Row{ID, Label, hex(Location),
+              Certificate ? "Certificate table physical file offset"
+                          : "Data directory relative virtual address"};
+    Row.Encoding = Out.fileSpan(Dir, sizeof(*Dir));
+    Row.ByteOrder = kOrder;
+    if (!Location && !Size) {
+      Row.Status = "absent";
+    } else if (Certificate) {
+      if (!Location || !Size)
+        Row.Status = "malformed";
+      else
+        Out.storage(Row, Location, Size);
+    } else {
+      peAddress(Out, Row, Sections, Obj.getImageBase(), Location, Size);
+    }
+    Out.add(std::move(Row));
+  }
+}
+
+void userMetadata(const COFFObjectFile &Obj, bool PE, Report &Out) {
+  constexpr StringRef Magic("NeverD\1\0", 8);
+  constexpr uint64_t Width = 8;
+  const auto Data = Obj.getData();
+  const auto Size = Magic.size() + Width;
+  const auto Machine = coff_loader::objectArchitecture(Obj);
+  const bool Qualified = Machine == Arch::X86 || Machine == Arch::X64 ||
+                         Machine == Arch::ARM || Machine == Arch::AArch64;
+  const auto add = [&](uint64_t At, llvm::StringRef FieldID) {
+    if (At > Data.size() || Size > Data.size() - At ||
+        !Data.substr(At, Size).starts_with(Magic))
+      return;
+    Field Row{FieldID.str(), "NeverD User Metadata", "",
+              "Eight user-owned bytes in the NeverD metadata record"};
+    Row.Encoding = Out.fileSpan(At + Magic.size(), Width);
+    Row.Value = toHex(Data.substr(At + Magic.size(), Width), true);
+    Row.Editable = Qualified;
+    Out.add(std::move(Row));
+  };
+  if (PE) {
+    // For the linked image profile the opt-in record is a final overlay
+    // trailer. Directories with separately stored bytes and COFF line/symbol
+    // inventories can also own overlay storage and disqualify this profile.
+    if (Data.size() < Size || !Obj.getCOFFHeader() ||
+        Obj.getCOFFHeader()->PointerToSymbolTable)
+      return;
+    const auto *Debug = Obj.getDataDirectory(COFF::DEBUG_DIRECTORY);
+    const auto *Cert = Obj.getDataDirectory(COFF::CERTIFICATE_TABLE);
+    if ((Debug && (Debug->RelativeVirtualAddress || Debug->Size)) ||
+        (Cert && (Cert->RelativeVirtualAddress || Cert->Size)))
+      return;
+    const uint64_t At = Data.size() - Size;
+    const auto Headers = Obj.is64()
+                             ? uint32_t(Obj.getPE32PlusHeader()->SizeOfHeaders)
+                             : uint32_t(Obj.getPE32Header()->SizeOfHeaders);
+    if (At < Headers)
+      return;
+    for (const auto &S : Obj.sections()) {
+      const auto *Header = Obj.getCOFFSection(S);
+      if (Out.stopped() || Header->PointerToRelocations ||
+          Header->PointerToLinenumbers ||
+          uint64_t(Header->PointerToRawData) + Header->SizeOfRawData > At)
+        return;
+    }
+    add(At, "pe.metadata.trailer");
+    return;
+  }
+
+  if (!Obj.getCOFFHeader() || Obj.getCOFFHeader()->PointerToSymbolTable)
+    return;
+  for (const auto &S : Obj.sections()) {
+    if (Out.stopped())
+      return;
+    const auto *Header = Obj.getCOFFSection(S);
+    if (StringRef(Header->Name, sizeof(Header->Name)).split('\0').first !=
+            ".ndmeta" ||
+        !(Header->Characteristics & COFF::IMAGE_SCN_LNK_REMOVE) ||
+        (Header->Characteristics &
+         (COFF::IMAGE_SCN_MEM_EXECUTE | COFF::IMAGE_SCN_CNT_CODE |
+          COFF::IMAGE_SCN_LNK_COMDAT)) ||
+        Header->SizeOfRawData != Size)
+      continue;
+    const uint64_t At = Header->PointerToRawData;
+    bool Unique = true;
+    for (const auto &Other : Obj.sections()) {
+      if (Out.stopped())
+        return;
+      const auto *Range = Obj.getCOFFSection(Other);
+      const auto HeaderSpan = Out.fileSpan(Range, sizeof(*Range));
+      const uint64_t Start = Range->PointerToRawData;
+      const uint64_t End = Start + Range->SizeOfRawData;
+      if (!HeaderSpan || At < HeaderSpan->Start + HeaderSpan->Size ||
+          Range->PointerToRelocations || Range->PointerToLinenumbers ||
+          (Range != Header && Start < At + Size && At < End)) {
+        Unique = false;
+        break;
+      }
+    }
+    if (Unique)
+      add(At, "coff.metadata." + std::to_string(Obj.getSectionID(S)));
+  }
+}
+
+Error peImports(const COFFObjectFile &Obj, Report &Out,
+                ArrayRef<Mapping> Sections) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Obj.is64() ? Bitness::Bits64 : Bitness::Bits32;
+  Image.Base = Obj.getImageBase();
+  switch (Obj.getMachine()) {
+  case COFF::IMAGE_FILE_MACHINE_I386:
+    Image.Arch = Arch::X86;
+    break;
+  case COFF::IMAGE_FILE_MACHINE_AMD64:
+    Image.Arch = Arch::X64;
+    break;
+  case COFF::IMAGE_FILE_MACHINE_ARMNT:
+    Image.Arch = Arch::ARM;
+    break;
+  case COFF::IMAGE_FILE_MACHINE_ARM64:
+    Image.Arch = Arch::AArch64;
+    break;
+  default:
+    break;
+  }
+  coff_loader::parseImports(Obj, Image);
+  for (const auto &Diagnostic : Image.LoadDiagnostics)
+    Out.diagnostic(Diagnostic.Code, Diagnostic.Message);
+  for (const auto &Import : Image.Imports) {
+    if (Out.stopped())
+      break;
+    const uint32_t RVA = Import.IATAddr - Image.Base;
+    Field Row{"pe.import." + hex(RVA), Import.Module + "!" + Import.Name,
+              hex(RVA), "Import address table slot"};
+    peAddress(Out, Row, Sections, Image.Base, RVA, Image.getPointerSize());
+    Out.add(std::move(Row));
+  }
+  return Error::success();
+}
+
+Error peExports(const COFFObjectFile &Obj, Report &Out,
+                ArrayRef<Mapping> Sections) {
+  const auto *Directory = Obj.getDataDirectory(COFF::EXPORT_TABLE);
+  if (!Directory || (!Directory->Size && !Directory->RelativeVirtualAddress))
+    return Error::success();
+  auto Exports = readPEProgramExports(arrayRefFromStringRef(Obj.getData()));
+  if (!Exports) {
+    Out.diagnostic("pe.export_directory_invalid",
+                   toString(Exports.takeError()));
+    return Error::success();
+  }
+  for (const auto &Export : Exports->Entries) {
+    if (Out.stopped())
+      break;
+    std::string Names;
+    for (const auto &Name : Export.Names) {
+      if (!Names.empty())
+        Names += ", ";
+      Names += Name;
+    }
+    Field Row{"pe.export." + std::to_string(Export.Ordinal),
+              Names.empty() ? "Ordinal " + std::to_string(Export.Ordinal)
+                            : std::move(Names),
+              hex(Export.RVA), "Export address table entry"};
+    if (Export.Kind == PEExportKind::Forwarder)
+      Row.Description = "Forwarded to " + Export.Forwarder;
+    else if (Export.Kind == PEExportKind::Hole)
+      Row.Status = "absent";
+    else
+      peAddress(Out, Row, Sections, Obj.getImageBase(), Export.RVA, 1);
+    Out.add(std::move(Row));
+  }
+  return Error::success();
+}
+
+} // namespace
+
+Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
+  const bool PE = Obj.getPE32Header() || Obj.getPE32PlusHeader();
+  Out.Summary["format"] = PE ? "pe" : "coff";
+  Out.Summary["profile"] = Obj.getPE32PlusHeader()     ? "pe32+"
+                           : Obj.getPE32Header()       ? "pe32"
+                           : Obj.getCOFFBigObjHeader() ? "bigobj"
+                                                       : "coff";
+  Out.Summary["file_kind"] = PE ? "image" : "object";
+  const auto Architecture = coff_loader::objectArchitecture(Obj);
+  Out.Summary["architecture"] = Architecture == Arch::RISCV32 ? "riscv32"
+                                : Architecture == Arch::RISCV64
+                                    ? "riscv64"
+                                    : Triple::getArchTypeName(Obj.getArch());
+  if (const auto *Image = Obj.getPE32Header())
+    Out.Summary["subsystem"] = hex(Image->Subsystem);
+  else if (const auto *Image = Obj.getPE32PlusHeader())
+    Out.Summary["subsystem"] = hex(Image->Subsystem);
+  Out.Summary["byte_order"] = kOrder;
+  const auto *Cert =
+      PE ? Obj.getDataDirectory(COFF::CERTIFICATE_TABLE) : nullptr;
+  Out.Summary["signature"] =
+      Cert && (Cert->RelativeVirtualAddress || Cert->Size)
+          ? "present_unverified"
+          : "absent";
+
+  Out.tables({{"headers", "Headers"},
+              {"sections", "Sections"},
+              {"symbols", "Symbols"},
+              {"relocations", "Relocations"},
+              {"metadata", "User Metadata"}});
+  if (PE)
+    Out.tables({{"directories", "Data Directories"},
+                {"imports", "Imports"},
+                {"exports", "Exports"},
+                {"overlay", "File Overlay"}});
+
+  std::vector<Mapping> Sections;
+  if (PE && (Out.wants("headers") || Out.wants("directories") ||
+             Out.wants("imports") || Out.wants("exports"))) {
+    for (const auto &Sec : Obj.sections()) {
+      if (Out.stopped())
+        return Error::success();
+      const auto *Header = Obj.getCOFFSection(Sec);
+      Sections.push_back({Header->VirtualAddress, Header->VirtualSize,
+                          Header->PointerToRawData, Header->SizeOfRawData});
+    }
+  }
+  if (const auto *Optional = Obj.getPE32PlusHeader())
+    peHeader(*Optional, Out, Sections, Obj);
+  else if (const auto *Optional = Obj.getPE32Header())
+    peHeader(*Optional, Out, Sections, Obj);
+
+  if (Out.wants("headers")) {
+    if (auto *DOS = Obj.getDOSHeader()) {
+      Out.field("pe.dos.AddressOfNewExeHeader", "AddressOfNewExeHeader",
+                DOS->AddressOfNewExeHeader, &DOS->AddressOfNewExeHeader,
+                sizeof(DOS->AddressOfNewExeHeader), kOrder, "PE header offset");
+    }
+    if (auto *Header = Obj.getCOFFHeader())
+      coffHeader(*Header, Out);
+    else if (auto *Header = Obj.getCOFFBigObjHeader())
+      coffHeader(*Header, Out);
+  } else if (Out.wants("metadata")) {
+    userMetadata(Obj, PE, Out);
+  } else if (PE && Out.wants("directories")) {
+    peDirectories(Obj, Out, Sections);
+  } else if (PE && Out.wants("imports")) {
+    return peImports(Obj, Out, Sections);
+  } else if (PE && Out.wants("exports")) {
+    return peExports(Obj, Out, Sections);
+  } else if (Out.wants("sections") || Out.wants("relocations") ||
+             Out.wants("overlay")) {
+    uint64_t OverlayStart = 0;
+    if (Out.wants("overlay"))
+      OverlayStart = Obj.is64()
+                         ? uint32_t(Obj.getPE32PlusHeader()->SizeOfHeaders)
+                         : uint32_t(Obj.getPE32Header()->SizeOfHeaders);
+    for (const auto &Sec : Obj.sections()) {
+      if (Out.stopped())
+        return Error::success();
+      const auto *Header = Obj.getCOFFSection(Sec);
+      const auto ID = std::to_string(Obj.getSectionID(Sec));
+      if (Out.wants("overlay")) {
+        OverlayStart =
+            std::max(OverlayStart, uint64_t(Header->PointerToRawData) +
+                                       Header->SizeOfRawData);
+        continue;
+      }
+      if (Out.wants("relocations")) {
+        for (const auto &Rel : Sec.relocations()) {
+          if (Out.stopped())
+            return Error::success();
+          const auto *Record = Obj.getCOFFRelocation(Rel);
+          const auto Encoding = Out.fileSpan(Record, sizeof(*Record));
+          if (!Encoding)
+            return createStringError(inconvertibleErrorCode(),
+                                     "COFF relocation lies outside the file");
+          SmallString<32> Type;
+          Rel.getTypeName(Type);
+          Field Row{"coff.relocation." + hex(Encoding->Start), Type.str().str(),
+                    hex(Rel.getOffset()), "Section-relative relocation offset"};
+          Row.Encoding = Encoding;
+          Row.ByteOrder = kOrder;
+          Out.add(std::move(Row));
+        }
+        continue;
+      }
+      auto Name = Sec.getName();
+      if (!Name)
+        return Name.takeError();
+      const uint64_t MappedSize =
+          getPESectionContentSize(Header->VirtualSize, Header->SizeOfRawData);
+      Field Row{"coff.section." + ID, Name->str(),
+                hex(PE ? MappedSize : Sec.getSize()),
+                "Section size. Flags: " + hex(Header->Characteristics) +
+                    ". Raw size: " + hex(Header->SizeOfRawData)};
+      Row.Encoding = Out.fileSpan(Header, sizeof(*Header));
+      Row.ByteOrder = kOrder;
+      if (Header->PointerToRawData)
+        Out.storage(Row, Header->PointerToRawData, Header->SizeOfRawData);
+      if (PE && MappedSize) {
+        const uint64_t RVA = Header->VirtualAddress;
+        Out.target(Row, Coordinate::RVA, RVA, MappedSize);
+        if (RVA <= UINT64_MAX - Obj.getImageBase())
+          Out.target(Row, Coordinate::VA, Obj.getImageBase() + RVA, MappedSize);
+      }
+      Out.add(std::move(Row));
+    }
+    if (OverlayStart && OverlayStart < Obj.getData().size()) {
+      const uint64_t Size = Obj.getData().size() - OverlayStart;
+      Field Row{"pe.overlay", "Trailing file data", hex(Size),
+                "File bytes after all declared section data"};
+      Out.storage(Row, OverlayStart, Size);
+      Out.add(std::move(Row));
+    }
+  } else if (Out.wants("symbols")) {
+    for (const auto &Symbol : Obj.symbols()) {
+      if (Out.stopped())
+        break;
+      auto Name = Symbol.getName();
+      if (!Name)
+        return Name.takeError();
+      const auto Raw = Obj.getCOFFSymbol(Symbol);
+      Field Row{"coff.symbol." + std::to_string(Obj.getSymbolIndex(Raw)),
+                Name->str(), hex(Raw.getValue()), "COFF symbol value"};
+      Row.Encoding =
+          Out.fileSpan(Raw.getRawPtr(), Obj.getSymbolTableEntrySize());
+      Row.ByteOrder = kOrder;
+      Out.add(std::move(Row));
+    }
+  }
+  return Error::success();
+}
+
+} // namespace neverd::object

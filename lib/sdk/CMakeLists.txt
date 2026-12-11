@@ -7,6 +7,8 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPIBytecode.cpp
     capi/NeverDCAPI.cpp
     capi/NeverDCAPISections.cpp
+    capi/NeverDCAPIObjectInspector.cpp
+    capi/ArtifactInspection.cpp
     capi/NeverDCAPIBytePatch.cpp
     capi/NeverDCAPIBytePatchSource.cpp
     capi/NeverDCAPICPU.cpp
@@ -183,7 +185,7 @@ endif()
 if(NEVERD_ENABLE_WEB_ANALYSIS)
     target_sources(neverd_shared PRIVATE capi/TauriInitializer.cpp)
     target_link_libraries(neverd_shared PRIVATE NeverDWeb)
-    set_source_files_properties(capi/NeverDCAPIWeb.cpp PROPERTIES
+    set_source_files_properties(capi/NeverDCAPIWeb.cpp capi/ArtifactInspection.cpp PROPERTIES
         COMPILE_DEFINITIONS NEVERD_ENABLE_WEB_ANALYSIS=1)
 endif()
 
@@ -223,9 +225,11 @@ target_link_libraries(neverd_shared PRIVATE
     NeverDAArch64UnwindRecovery
     NeverDLift
     NeverDLoader
+    NeverDObjectInspector
     NeverDJVMRecovery
     NeverDModel
     NeverDPythonRecovery
+    NeverDDalvik
     NeverDLuaRecovery
     NeverDSupport
     NeverDPassIR

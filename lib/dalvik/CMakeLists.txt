@@ -18,5 +18,6 @@ add_neverd_component_library(NeverDDalvik
   Model.cpp
   Runtime.cpp
   Signature.cpp
+  Smali.cpp
   LLVM_COMPONENTS Support
   LINK_LIBS ZLIB::ZLIB neverd_sorted_search)

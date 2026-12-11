@@ -50,5 +50,12 @@ std::string scanJSON(const char *Path, const char *Settings,
 /// Create a verified separate file and return its audit report.
 std::string rebuildGGUF(const char *Input, const char *Output,
                         const char *Settings, std::function<bool()> Cancel);
+
+/// A NULL Output asks for an unpublished layout preview. An optional digest
+/// binds both preview and export to a previously selected input. A NULL
+/// Settings copies the original bytes, including unreferenced storage.
+std::string planGGUF(const char *Input, const char *Output,
+                     const char *Settings, const char *ExpectedSHA256,
+                     std::function<bool()> Cancel);
 } // namespace neverd::model
 #endif // NEVERD_MODEL_ARTIFACT_H

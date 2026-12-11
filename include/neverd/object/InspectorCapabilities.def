@@ -1,0 +1,180 @@
+//===- InspectorCapabilities.def - Artifact inspection profiles ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+//
+// NEVERD_OBJECT_PROFILE(InputKind, Container, Profile, Architecture, FileKind,
+//                       Inspect, Extract, EditPreview, Write, Scope)
+//
+//===----------------------------------------------------------------------===//
+
+#ifdef NEVERD_OBJECT_PROFILE
+NEVERD_OBJECT_PROFILE("native", "pe", "pe32", "i386,thumb", "image", true,
+                      false, true, true,
+                      "Unsigned images with a NeverD overlay metadata record")
+NEVERD_OBJECT_PROFILE("native", "pe", "pe32+", "x86_64,aarch64", "image", true,
+                      false, true, true,
+                      "Unsigned images with a NeverD overlay metadata record")
+NEVERD_OBJECT_PROFILE("native", "pe", "pe32,pe32+", "riscv32,riscv64", "image",
+                      true, false, false, false,
+                      "UEFI subsystem with loader-admitted machine type")
+NEVERD_OBJECT_PROFILE("native", "coff", "coff", "x86,x86_64,arm,aarch64",
+                      "object", true, false, true, true,
+                      "Dedicated unreferenced linker-removed user metadata")
+NEVERD_OBJECT_PROFILE("native", "coff", "bigobj", "x86,x86_64,arm,aarch64",
+                      "object", true, false, false, false,
+                      "BigObj structured output is pending")
+NEVERD_OBJECT_PROFILE("native", "elf", "elf32-le", "file-machine",
+                      "object,executable,shared", true, false, true, true,
+                      "Standalone nonallocated NeverD ET_REL notes")
+NEVERD_OBJECT_PROFILE("native", "elf", "elf32-be", "file-machine",
+                      "object,executable,shared", true, false, true, true,
+                      "Standalone nonallocated NeverD ET_REL notes")
+NEVERD_OBJECT_PROFILE("native", "elf", "elf64-le", "file-machine",
+                      "object,executable,shared", true, false, true, true,
+                      "Standalone nonallocated NeverD ET_REL notes")
+NEVERD_OBJECT_PROFILE("native", "elf", "elf64-be", "file-machine",
+                      "object,executable,shared", true, false, true, true,
+                      "Standalone nonallocated NeverD ET_REL notes")
+NEVERD_OBJECT_PROFILE("native", "macho", "thin", "x86_64,arm64", "object,image",
+                      true, false, true, true,
+                      "Unsigned, bounded NeverD LC_NOTE payload")
+NEVERD_OBJECT_PROFILE("native", "macho", "universal", "x86_64,arm64",
+                      "container", true, false, true, true,
+                      "Exact selected slice, unsigned note payload")
+NEVERD_OBJECT_PROFILE("native", "macho", "thin,universal",
+                      "i386,arm64e,x86_64h", "object,image,container", true,
+                      false, false, false,
+                      "Read stored structures for the selected CPU subtype")
+NEVERD_OBJECT_PROFILE("native", "archive", "ar", "member", "container", true,
+                      true, false, false, "Embedded members only")
+NEVERD_OBJECT_PROFILE("native", "archive", "thin-ar", "member", "container",
+                      true, false, false, false, "External member records only")
+NEVERD_OBJECT_PROFILE("native", "raw", "explicit-mapping", "selected", "image",
+                      true, false, false, false,
+                      "Explicit processor and file/VA extent")
+NEVERD_OBJECT_PROFILE("native", "dyld-cache", "shared-cache", "arm64e", "cache",
+                      true, false, false, false,
+                      "Main cache and subcache coordinates")
+NEVERD_OBJECT_PROFILE("native", "firmware", "extracted-members", "selected",
+                      "image", true, false, false, false,
+                      "Select the extracted image or raw mapping")
+NEVERD_OBJECT_PROFILE("native", "firmware", "outer-container", "selected",
+                      "container", false, false, false, false,
+                      "No common outer writer or container reader")
+NEVERD_OBJECT_PROFILE("sbf", "elf", "v0", "sbf", "program", true, false, true,
+                      true,
+                      "Nonloaded NeverD note with matched legacy VM layout")
+NEVERD_OBJECT_PROFILE("sbf", "elf", "v1,v2,v3,v4", "sbf", "program", true,
+                      false, false, false,
+                      "Writer qualification pending for these versions")
+NEVERD_OBJECT_PROFILE("evm", "bytecode", "raw,hex", "evm", "program", true,
+                      false, true, true, "Empty plan copies the original bytes")
+NEVERD_OBJECT_PROFILE("evm", "bytecode", "compiler-json", "evm", "program",
+                      true, false, true, true,
+                      "Allowlisted local annotation field")
+NEVERD_OBJECT_PROFILE("model", "gguf", "standalone", "", "model", true, false,
+                      true, true,
+                      "Exact copy or existing template reconstruction")
+NEVERD_OBJECT_PROFILE("model", "gguf", "split", "", "model", true, false, false,
+                      false, "Split declarations and completeness")
+NEVERD_OBJECT_PROFILE("model", "safetensors", "single,shard,index", "", "model",
+                      true, false, false, false,
+                      "Static tensor and member inventory")
+NEVERD_OBJECT_PROFILE("model", "onnx", "graph,external-data", "", "model", true,
+                      false, false, false,
+                      "Static graph and external data inventory")
+NEVERD_OBJECT_PROFILE("model", "checkpoint",
+                      "static-inventory,companion-metadata", "", "model", true,
+                      false, false, false, "Static package inventory")
+NEVERD_OBJECT_PROFILE("web", "source", "direct-js", "", "source", true, false,
+                      true, true, "Verified local source rewrite receipt")
+NEVERD_OBJECT_PROFILE("web", "source", "html,source-map", "", "source", true,
+                      false, false, false,
+                      "Offline document and mapped coordinates")
+NEVERD_OBJECT_PROFILE("web", "archive", "tar,tgz,zip", "", "container", true,
+                      false, false, false, "Archive member evidence")
+NEVERD_OBJECT_PROFILE("web", "archive", "asar", "", "container", true, false,
+                      false, false, "ASAR packed and declared member evidence")
+NEVERD_OBJECT_PROFILE("web", "desktop", "bun", "x86_64,aarch64", "elf,macho,pe",
+                      true, true, false, false,
+                      "Qualified Bun regions, modules and local export")
+NEVERD_OBJECT_PROFILE("web", "desktop", "node-sea-22.15.0-blob-le64-v1", "",
+                      "blob", true, false, false, false,
+                      "Explicit Node SEA preparation blob")
+NEVERD_OBJECT_PROFILE(
+    "web", "desktop",
+    "node-sea-22.15.0-elf-x64-v1,node-sea-22.15.0-elf-arm64-v1",
+    "x86_64,aarch64", "elf", true, false, false, false, "ELF SEA resource")
+NEVERD_OBJECT_PROFILE(
+    "web", "desktop",
+    "node-sea-22.15.0-macho-x64-v1,node-sea-22.15.0-macho-arm64-v1",
+    "x86_64,aarch64", "macho", true, false, false, false, "Mach-O SEA resource")
+NEVERD_OBJECT_PROFILE("web", "desktop",
+                      "node-sea-22.15.0-pe-x64-v1,node-sea-22.15.0-pe-arm64-v1",
+                      "x86_64,aarch64", "pe", true, false, false, false,
+                      "PE SEA resource")
+NEVERD_OBJECT_PROFILE("web", "desktop", "pkg-5.8.1-uncompressed-vfs-v1",
+                      "x86_64,aarch64", "container", true, false, false, false,
+                      "Static VFS members and stores")
+NEVERD_OBJECT_PROFILE("web", "desktop", "nexe-4.0.0-rc.7-eof-resources-v1",
+                      "x86_64", "container", true, false, false, false,
+                      "End-of-file resource index")
+NEVERD_OBJECT_PROFILE("web", "desktop",
+                      "wails-2.11.0-go-1.25.7-linux-x64-elf-embedfs-v1",
+                      "x86_64", "elf", true, true, false, false,
+                      "Producer-specific Go assets")
+NEVERD_OBJECT_PROFILE("web", "desktop",
+                      "wails-2.11.0-go-1.25.7-windows-x64-pe-embedfs-v1",
+                      "x86_64", "pe", true, true, false, false,
+                      "Producer-specific Go assets")
+NEVERD_OBJECT_PROFILE("web", "desktop",
+                      "tauri-phf-0.10-macho-x64-five-store-brotli-v1", "x86_64",
+                      "macho", true, true, false, false,
+                      "Explicit native initializer and bounded Brotli evidence")
+NEVERD_OBJECT_PROFILE(
+    "web", "desktop",
+    "chromium-datapack-v5-v1,msedge-webview2-datapack-v5-u32-v1", "", "pak",
+    true, true, false, false, "Explicit resource table profile")
+NEVERD_OBJECT_PROFILE(
+    "web", "desktop", "electron-40-package-entry-candidates-v1", "",
+    "directory", false, false, false, false,
+    "Manifest and runtime entry evidence stays in the Web interface")
+NEVERD_OBJECT_PROFILE(
+    "web", "desktop", "cef-webview-local-resource-descriptor-v1", "",
+    "descriptor", false, false, false, false,
+    "Descriptor-linked asset and native selection stays in the Web interface")
+NEVERD_OBJECT_PROFILE("jvm", "class,jar", "class,multi-release", "jvm",
+                      "bytecode", true, false, false, false,
+                      "Static members and code ranges")
+NEVERD_OBJECT_PROFILE("jvm", "source", "java", "jvm", "source", true, true,
+                      false, false, "Original admitted source records")
+NEVERD_OBJECT_PROFILE("python", "pyc,pyinstaller", "static-inventory",
+                      "cpython", "bytecode", true, false, false, false,
+                      "Select Python for embedded executables")
+NEVERD_OBJECT_PROFILE("python", "source", "py", "cpython", "source", true, true,
+                      false, false, "Original admitted source records")
+NEVERD_OBJECT_PROFILE("lua", "lua,luajit,luau", "binary-chunk", "selected",
+                      "bytecode", true, false, false, false,
+                      "Explicit dialect when required")
+NEVERD_OBJECT_PROFILE("lua", "source", "lua,luau", "selected", "source", true,
+                      true, false, false, "Original admitted source records")
+NEVERD_OBJECT_PROFILE("android", "apk", "zip32", "dalvik,file-machine",
+                      "application", true, true, false, false,
+                      "Select a stored member or admitted DEX")
+NEVERD_OBJECT_PROFILE("android", "dex,smali", "standalone", "dalvik",
+                      "bytecode", true, false, false, false,
+                      "Static Dalvik classes and code ranges")
+NEVERD_OBJECT_PROFILE("ios", "ipa,app", "static-inventory", "member",
+                      "application", true, true, false, false,
+                      "Member inventory and selected native image")
+NEVERD_OBJECT_PROFILE("native", "pe,elf,macho", "unwind,debug", "selected",
+                      "table", false, false, false, false,
+                      "Qualified raw tables are available, interpreted unwind "
+                      "and debug projections are pending")
+NEVERD_OBJECT_PROFILE("native", "pe,elf,macho", "layout-changing", "selected",
+                      "edit", false, false, false, false,
+                      "Native section re-layout is unqualified")
+#undef NEVERD_OBJECT_PROFILE
+#endif

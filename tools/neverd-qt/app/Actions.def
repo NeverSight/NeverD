@@ -95,6 +95,14 @@ NEVERD_ACTION(FileNewInstance, QT_TRANSLATE_NOOP("Actions", "&New instance"),
               QT_TRANSLATE_NOOP("Actions", "Open a new instance of NeverD"))
 NEVERD_ACTION(FileOpen, QT_TRANSLATE_NOOP("Actions", "&Open..."), "", "open",
               QT_TRANSLATE_NOOP("Actions", "Open a binary for analysis"))
+NEVERD_ACTION(FileObjectInspector,
+              QT_TRANSLATE_NOOP("Actions", "Inspect object file…"), "", "open",
+              QT_TRANSLATE_NOOP("Actions", "Inspect an artifact on disk"))
+NEVERD_ACTION(FileObjectInspectorDirectory,
+              QT_TRANSLATE_NOOP("Actions", "Inspect artifact folder…"), "",
+              "open",
+              QT_TRANSLATE_NOOP("Actions",
+                                "Inspect a local artifact directory"))
 NEVERD_ACTION(FileJVMRecovery,
               QT_TRANSLATE_NOOP("Actions", "Inspect JVM classes and JARs…"), "",
               "open",
@@ -639,6 +647,10 @@ NEVERD_ACTION(ViewCrossReferences,
               QT_TRANSLATE_NOOP("Actions", "&Cross references"), "", "xrefs",
               QT_TRANSLATE_NOOP("Actions",
                                 "Show references to the current item"))
+NEVERD_ACTION(ViewObjectInspector,
+              QT_TRANSLATE_NOOP("Actions", "Object Inspector"), "",
+              "view_details",
+              QT_TRANSLATE_NOOP("Actions", "Inspect the open file on disk"))
 NEVERD_ACTION(ViewPathfinder, QT_TRANSLATE_NOOP("Actions", "Pathfinder"), "",
               "pathfinder",
               QT_TRANSLATE_NOOP("Actions",

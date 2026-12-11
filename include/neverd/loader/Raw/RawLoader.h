@@ -68,6 +68,16 @@ llvm::StringRef getRawPlatformName(BinaryFormat Format);
 /// "Apple"), empty for none.
 llvm::StringRef getRawPlatformText(BinaryFormat Format);
 
+struct RawMapping {
+  uint64_t Size;
+  va_t Entry;
+  Bitness Bits;
+};
+
+/// Interpret an explicitly selected processor's file and address extents.
+llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
+                                             uint64_t FileSize);
+
 class RawLoader final : public Loader {
 public:
   explicit RawLoader(RawLoadOptions Options) : Options(std::move(Options)) {}

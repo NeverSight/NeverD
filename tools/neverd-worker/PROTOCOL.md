@@ -759,6 +759,25 @@ diagnostic; fixed-image authentication still requires its stricter evidence.
 | `contribution_unregister` | `{namespace}`. Removes that namespace and returns the new listing. The built-in `neverd` namespace is reserved. |
 | `contribution_execute` | `{id,address?:hex}`. Executes that registered, whitelisted read-only query, replacing its exact `${address}` token with the supplied address or image entry. Returns `{contribution_id,operation,result}`. Arbitrary query/payload overrides are not supported. |
 
+## Object Inspector
+
+`object_inspect` takes a UTF-8 local `path` and an `options` object using
+Object Inspector schema v1. An empty path is valid for `action: capabilities`.
+This operation is available when the SDK exports
+`neverd_object_inspector_json_v1`. The worker does not need a loaded project
+and it leaves the existing analysis state unchanged.
+
+Use `action` values `inspect`, `bytes`, `capabilities`, `extract`, `prepare`,
+`preview`, and `apply`. The `inspect` options include `table`, `offset`, `limit`,
+`search`, `sort`, and artifact-specific selection. A page includes `summary`,
+`tables`, `rows`, `total`, and `diagnostics`. Physical byte queries use a
+`range` with `kind`, `start`, and `size`. `preview` and `apply` take a bound
+`plan` and `apply` additionally takes a new `output` path. The request ID can
+be passed to the existing `cancel` operation.
+
+See [Object Inspector](../../docs/object-inspector.md) for plan semantics and
+capabilities.
+
 ## Offline web operations
 
 The shared JSON reader rejects duplicate decoded object keys through a bounded

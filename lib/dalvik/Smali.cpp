@@ -1,7 +1,16 @@
-//===- MobileDalvikSmali.cpp - Bounded native smali reader
-//-----------------===//
-#include "../ResourceLimits.h"
-#include "MobileDalvik.h"
+//===- Smali.cpp - Bounded native smali reader ----------------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+//
+// \file
+// Parse local smali source into the shared Dalvik class and method model.
+//
+//===----------------------------------------------------------------------===//
+
+#include "neverd/dalvik/Limits.h"
+#include "neverd/dalvik/Model.h"
 
 #include "llvm/ADT/APFloat.h"
 #include "llvm/Support/Error.h"
@@ -311,8 +320,7 @@ int64_t integer(const std::string &text, unsigned bits = 64,
                R"(([+-]?)(0[xX][0-9a-fA-F]+|[0-9]+)([tTsSlL]?))"))
       fail("invalid or oversized smali integer literal");
     std::string digits = match_value[2];
-    if (digits.size() >
-        ::neverd::limits::cli::kMobileDalvikSmaliIntegerDigitsSizeLimit)
+    if (digits.size() > ::neverd::limits::dalvik::kSmaliIntegerDigits)
       fail("invalid or oversized smali integer literal");
     bool hex = digits.size() > 1 && digits[0] == '0' &&
                (digits[1] == 'x' || digits[1] == 'X');
@@ -880,8 +888,7 @@ class Reader {
         result.keys.push_back(key);
         result.targets.push_back(label);
       }
-      if (result.keys.size() >
-          ::neverd::limits::cli::kMobileDalvikSmaliPayloadResultKeysSizeLimit)
+      if (result.keys.size() > ::neverd::limits::dalvik::kSmaliPayloadKeys)
         fail("smali switch exceeds its case-count limit");
     }
     take();
@@ -1097,9 +1104,7 @@ class Reader {
                            : opcode.ends_with("/16")          ? 16
                            : opcode.ends_with("/32") || !wide ? 32
                                                               : 64;
-          if (count <
-                  ::neverd::limits::cli::
-                      kMobileDalvikSmaliInstructionConstClassConstStringConstWideConstMethodTypeCountLimit &&
+          if (count < ::neverd::limits::dalvik::kSmaliInstructionOperands &&
               (value < -(int64_t(1) << (count - 1)) ||
                value >= (int64_t(1) << (count - 1))))
             fail("smali constant exceeds its instruction format");

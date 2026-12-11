@@ -17,6 +17,11 @@
 #include <cstdint>
 
 namespace neverd::limits::dalvik {
+// Bounded textual instruction parsing and switch payload inventory.
+inline constexpr int kSmaliIntegerDigits = 32;
+inline constexpr int kSmaliPayloadKeys = 65535;
+inline constexpr int kSmaliInstructionOperands = 64;
+
 // API 28 LOGGER_ENTRY_MAX_PAYLOAD, including the binary event's int32 tag.
 inline constexpr unsigned kAndroidEventLogPayloadBytes = 4068;
 // API 28 signalExceptionForError's strict size heuristic, not a driver limit.

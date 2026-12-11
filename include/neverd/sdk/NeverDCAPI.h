@@ -58,6 +58,7 @@
 #include "neverd/sdk/NeverDCAPILineage.h"
 #include "neverd/sdk/NeverDCAPILocalTypes.h"
 #include "neverd/sdk/NeverDCAPIModules.h"
+#include "neverd/sdk/NeverDCAPIObjectInspector.h"
 #include "neverd/sdk/NeverDCAPIOptimize.h"
 #include "neverd/sdk/NeverDCAPIPatch.h"
 #include "neverd/sdk/NeverDCAPIPersist.h"

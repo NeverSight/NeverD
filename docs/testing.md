@@ -16661,6 +16661,8 @@ text, but the jump does not list it.
 
 ## Test layout
 
+The [Object Inspector suite](object-inspector.md#qualification) covers stored coordinates, plan export, and parity among the CLI, C API, worker, and Qt.
+
 The Objective-C and Swift source-call fixtures compile once and register in
 both `NeverDObjCSourceCallTests` and `NeverDLiftTests`. Either CTest label
 runs its own executable.

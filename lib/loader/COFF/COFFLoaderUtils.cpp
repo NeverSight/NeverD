@@ -85,6 +85,37 @@ std::string ordinalImportName(Arch Architecture, llvm::StringRef Module,
 using namespace llvm::COFF;
 using namespace llvm::object;
 
+static bool isEFILoadableSubsystem(uint16_t Subsystem) {
+  return Subsystem == IMAGE_SUBSYSTEM_EFI_APPLICATION ||
+         Subsystem == IMAGE_SUBSYSTEM_EFI_BOOT_SERVICE_DRIVER ||
+         Subsystem == IMAGE_SUBSYSTEM_EFI_RUNTIME_DRIVER;
+}
+
+Arch objectArchitecture(const COFFObjectFile &Obj) {
+  switch (Obj.getMachine()) {
+  case IMAGE_FILE_MACHINE_AMD64:
+    return Arch::X64;
+  case IMAGE_FILE_MACHINE_I386:
+    return Arch::X86;
+  case IMAGE_FILE_MACHINE_ARM64:
+    return Arch::AArch64;
+  case IMAGE_FILE_MACHINE_ARMNT:
+    return Arch::ARM;
+  case IMAGE_FILE_MACHINE_RISCV32:
+    if (const auto *PE = Obj.getPE32Header();
+        PE && isEFILoadableSubsystem(PE->Subsystem))
+      return Arch::RISCV32;
+    return Arch::Unknown;
+  case IMAGE_FILE_MACHINE_RISCV64:
+    if (const auto *PE = Obj.getPE32PlusHeader();
+        PE && isEFILoadableSubsystem(PE->Subsystem))
+      return Arch::RISCV64;
+    return Arch::Unknown;
+  default:
+    return Arch::Unknown;
+  }
+}
+
 namespace {
 
 enum class DelayAddressMode { RVA, VA };

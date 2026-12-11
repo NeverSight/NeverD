@@ -244,6 +244,8 @@ extern llvm::cl::opt<std::string> AnalysisSectionRemove;
 extern llvm::cl::SubCommand SymbolsCmd;
 extern llvm::cl::SubCommand RelocsCmd;
 extern llvm::cl::SubCommand HeadersCmd;
+extern llvm::cl::SubCommand ObjdumpCmd, ObjeditCmd;
+extern llvm::cl::opt<std::string> ObjectDumpInput;
 extern llvm::cl::SubCommand EntryPointsCmd;
 extern llvm::cl::SubCommand SwitchesCmd;
 extern llvm::cl::SubCommand TypesCmd;
@@ -781,6 +783,8 @@ extern llvm::cl::opt<std::string> UnpackOptions;
 // NeverDCmdInfo.cpp — metadata summaries.
 int runInfo(neverd_session_t Sess);
 int runHeaders(neverd_session_t Sess);
+int runObjdump();
+int runObjedit();
 int runDashboard(neverd_session_t Sess);
 
 // NeverDCmdTables.cpp — flat listings backed by a *_json C-API call.

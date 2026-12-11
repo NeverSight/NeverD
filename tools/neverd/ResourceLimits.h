@@ -94,13 +94,6 @@ inline constexpr int kMobileCommonOutputFileWriteWrittenMinArgument1 = 65536;
 inline constexpr int kMobileDalvikJavaLocalProjectionSeenSizeLimit = 128;
 inline constexpr int kMobileDalvikJavaRecoverJavaSeenSizeLimit = 128;
 
-// tools/neverd/mobile/MobileDalvikSmali.cpp
-inline constexpr int kMobileDalvikSmaliIntegerDigitsSizeLimit = 32;
-inline constexpr int kMobileDalvikSmaliPayloadResultKeysSizeLimit = 65535;
-inline constexpr int
-    kMobileDalvikSmaliInstructionConstClassConstStringConstWideConstMethodTypeCountLimit =
-        64;
-
 // tools/neverd/mobile/MobileIOS.cpp
 inline constexpr int kMobileIOSValidateWorkerReportSignaturesMinArgument2 =
     32 * 1024 * 1024;

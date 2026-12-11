@@ -19,6 +19,7 @@ and `roadmap.md`. Shared images remain in `assets/`.
 | [README (English)](../README.md) | Overview, quick start, build, SDK, CLI |
 | [Contributing](../CONTRIBUTING.md) | Development setup, build profiles, workflow, style, and PR expectations |
 | [Architecture](architecture.md) | IR routes, component boundaries, strict lifting, support depth, and where to edit |
+| [Object Inspector](object-inspector.md) | Shared CLI, workbench and SDK for on-disk fields, physical ranges and validated copies |
 | [Source and native object patches](source-patching.md) | Compiler choice, native objects, bindings, exceptions, transactions and verified profiles |
 | [Offline model security scan](model-scan.md) | GGUF, sharded Safetensors, companion templates, ONNX structure and local baselines |
 | [Offline web analysis](web-analysis.md) | C++ artifact/source/binding/map inspection, metadata policy, SDK and current qualification |
