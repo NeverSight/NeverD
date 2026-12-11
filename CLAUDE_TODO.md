@@ -835,11 +835,13 @@ typed call argument printed.
   return contract takes R1 as the high half of a 64-bit result. Its
   callers keep the low half, so the values hold, but the declaration is
   `int64_t` where the routine returns a pointer.
-- **ARM EABI division helpers have no prototypes.** `__aeabi_uidivmod`
-  (quotient in R0, remainder in R1) and its kin are declared
-  `extern uint64_t __aeabi_uidivmod();` and called with whatever R2 and R3
-  hold, four arguments, which trap where a way leaves them unset (two calls
-  in the clang Thumb Lua).
+- **ARM EABI 64-bit division helpers have no arities.** The 32-bit ones
+  take their two arguments (`LibCCompilerRuntime.h`), but
+  `__aeabi_uldivmod` and `__aeabi_ldivmod` take two 64-bit operands in
+  R1:R0 and R3:R2 and return the remainder in R3:R2, which the C library
+  arity records (one count of word arguments) cannot say: the clang Thumb
+  Lua at -O0 calls `__aeabi_uldivmod` with a fifth argument from the stack
+  (`hashint`).
 - **Thumb function discovery decodes IT blocks with its own handles.**
   `FunctionDiscoveryARM` opens its own Capstone handles and does not use
   `Decoder::decodeThumbPhysical`, which spends and replays IT state by
