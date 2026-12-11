@@ -2689,6 +2689,7 @@ private:
   const MedFunc *CurMedFunc = nullptr;
   llvm::SmallPtrSet<const MedOp *, 8> AArch64ReturnProtectionOps;
   llvm::SmallPtrSet<const PhiNode *, 8> AArch64ReturnProtectionPhis;
+  std::map<const MedOp *, MedVar> AArch64ReturnProtectionAddressReads;
   llvm::DenseMap<const MedOp *, const MedOp *> AArch64AuthenticatedCalls;
   llvm::SmallPtrSet<const MedOp *, 8> AArch64CallAuthentications;
   LLVMSourceMap *SourceMap = nullptr;

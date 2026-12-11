@@ -650,6 +650,15 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
   collectLabelTables(Mod);
   collectImageDataUses(Mod);
   writeIncludes(Mod);
+  NeedsAArch64ShadowStack =
+      Opts.TheArch == Arch::AArch64 &&
+      llvm::any_of(Mod, [&](const llvm::Function &Function) {
+        return SelectedFunctions.contains(Function) &&
+               !Function.isDeclaration() &&
+               Function.hasFnAttribute(llvm::Attribute::ShadowCallStack);
+      });
+  if (NeedsAArch64ShadowStack)
+    OS << kReturnProtectionCShadowStackPrelude;
   const bool WritesMISA =
       isRISCV(Opts.TheArch) && Mod.getModuleFlag(riscv::MISAModuleFlag);
   if (WritesMISA)

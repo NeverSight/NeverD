@@ -34,4 +34,6 @@ NEVERD_A64_RETURN_LLVM_TEXT(
     kReturnSigningArm64eUnwindUnsupported,
     "codegen: arm64e unwind requires an IB return-signing policy\n")
 
+NEVERD_A64_RETURN_LLVM_TEXT(kReturnSigningShadowStackFeature, ",+reserve-x18")
+
 #undef NEVERD_A64_RETURN_LLVM_TEXT

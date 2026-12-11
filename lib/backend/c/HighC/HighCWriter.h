@@ -1623,6 +1623,7 @@ public:
     return sourceBodyOrigin(Function) ? nullptr : Dbg;
   }
   DebugContext *Dbg;
+  bool NeedsAArch64ShadowStack = false;
   bool GuardAnalysisOnlyFunctions;
   /// When false, emit recovered locals and statements without a C wrapper.
   /// Analysis-only functions nest that listing inside `#if 0` of the trap stub.

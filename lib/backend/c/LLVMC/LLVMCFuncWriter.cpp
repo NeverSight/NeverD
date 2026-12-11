@@ -11369,6 +11369,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
              ? "__attribute__((ms_abi)) "
              : "") +
         Signature;
+    if (NeedsAArch64ShadowStack &&
+        !Fn.hasFnAttribute(llvm::Attribute::ShadowCallStack))
+      OS << kReturnProtectionCNoShadowStack;
     if (const auto Protection = getLLVMAArch64ReturnProtection(Fn)) {
       if (Opts.TheArch != Arch::AArch64)
         throw std::invalid_argument(kReturnProtectionCRequiresAArch64);

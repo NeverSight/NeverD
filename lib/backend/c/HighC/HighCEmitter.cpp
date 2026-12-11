@@ -44,6 +44,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
+#include "neverd/backend/c/render/AArch64/AArch64ReturnProtectionC.h"
 #include "neverd/backend/c/render/AArch64/AArch64WritebackMemoryC.h"
 #include "neverd/backend/c/render/CRotateBuiltins.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
@@ -5671,6 +5672,14 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   collectMemoryTypes(Funcs);
   discoverHiddenCxxThrowCtors(Funcs);
   writeIncludes(Funcs);
+  NeedsAArch64ShadowStack = Opts.TheArch == Arch::AArch64 &&
+                            llvm::any_of(Funcs, [](const HighFunc &Func) {
+                              return !Func.Name.empty() &&
+                                     Func.ReturnProtection &&
+                                     Func.ReturnProtection->ShadowCallStack;
+                            });
+  if (NeedsAArch64ShadowStack)
+    OS << kReturnProtectionCShadowStackPrelude;
   if (WritesMISA)
     OS << riscv::MISACBegin;
   // Helpers are separate compiler functions even when spelled inline. Keep

@@ -2006,8 +2006,13 @@ rows. Checked emulation reuses only the unchanged disabled-key HINT subset.
 `AArch64ReturnProtection` proves the compiler-owned return-signing recipe: an
 entry LR signed with entry SP, matching authentication at every normal return,
 and, when saved, a dominating private frame slot with no observable consumers.
-The proof follows conditional prologues, LR copies/PHIs and frame reloads;
-unused transport PHIs do not make the signature observable. Address-taken
+A source signature can attach a data result to RETURN. The signing proof
+then follows the physical LR to the same exit. A second signing episode
+can reuse the slot after authenticating the entry link and restoring SP.
+The proof follows conditional prologues, LR copies, PHIs and frame reloads.
+It can discard an unused W30 view left by register allocation and recover a
+stripped entry link as a source read of the return address. Observable signed
+data keeps its explicit operations. Address-taken
 labels and landing pads retain their invocation's entry frame. Ordinary exits
 must restore SP, unsigned early returns must not cross a signing operation,
 and declared no-return calls retain the signing policy. Native tail-transfer
@@ -2024,8 +2029,16 @@ proof, suppresses only its private operations/PHIs, and gives the new function
 an explicit signing scope, key, PAuth feature and asynchronous unwind table.
 The backend signs its own entry SP and LR and emits the corresponding CFI;
 it does not authenticate a fabricated original LR against a synthetic frame.
-LLVMC retains that policy when projecting LLVM functions to C. A different output
-architecture cannot silently drop it. Both native object and rewrite compilation
+LLVMC retains that policy when projecting LLVM functions to C. A compiler
+frame can also save the signed LR on the x18 shadow call stack. The shared
+proof checks the cursor depth along every path and binds authentication to
+the shadow reload. A leaf can have a shadow frame when the original compiler
+spills LR for scratch space. Both source routes carry the PAC attribute,
+and the generated unit requires Clang's `-fsanitize=shadow-call-stack`
+and `-ffixed-x18` for recompilation. The LLVM function carries
+`shadowcallstack` with x18 reserved. In mixed units, `no_sanitize` scopes
+Clang's instrumentation to the proved functions. This policy requires
+AArch64 source emission. Both native object and rewrite compilation
 refuse an A-key signed-frame policy for an arm64e Mach-O target: its implicit
 IB unwind ABI cannot describe that override. ELF A/B and ordinary ARM64
 Mach-O retain their own target conventions. Native Swift emission rejects this

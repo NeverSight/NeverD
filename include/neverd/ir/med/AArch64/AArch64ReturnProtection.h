@@ -9,6 +9,7 @@
 
 #include "neverd/ir/med/MedIR.h"
 
+#include <map>
 #include <optional>
 #include <set>
 
@@ -19,6 +20,8 @@ namespace neverd {
 struct AArch64ReturnProtection {
   bool BKey = false;
   bool Leaf = false;
+  /// The signed link also crosses a compiler-owned x18 shadow stack.
+  bool ShadowCallStack = false;
 };
 
 struct AArch64ReturnProtectionProjection {
@@ -29,10 +32,13 @@ struct AArch64ReturnProtectionProjection {
   std::set<const MedOp *> Operations;
   /// Private return-address PHIs have no independent source value.
   std::set<const PhiNode *> Phis;
+  /// Stripping the entry signature for a data use reads the return address.
+  std::map<const MedOp *, MedVar> AddressReads;
 };
 
 std::optional<AArch64ReturnProtectionProjection>
-findAArch64ReturnProtection(const MedFunc &Func, BinaryFormat Format);
+findAArch64ReturnProtection(const MedFunc &Func, BinaryFormat Format,
+                            bool LinuxKernel = false);
 
 } // namespace neverd
 

@@ -684,6 +684,7 @@ private:
   std::vector<std::tuple<va_t, va_t, va_t>> ItaniumPadRows;
   const MedFunc *ItaniumPadRowsFor = nullptr;
   std::set<const MedOp *> ReturnProtectionOps;
+  std::map<const MedOp *, MedVar> ReturnProtectionAddressReads;
   llvm::DenseMap<const MedOp *, const MedOp *> AArch64AuthenticatedCalls;
   llvm::SmallPtrSet<const MedOp *, 8> AArch64CallAuthentications;
   /// Entry-relative stack slots CurMed loads anywhere or whose address

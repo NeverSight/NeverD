@@ -1025,6 +1025,7 @@ public:
   DebugContext *Dbg;
   const BinaryImage *Img;
   const llvm::Module *CurMod = nullptr;
+  bool NeedsAArch64ShadowStack = false;
   bool GuardAnalysisOnlyFunctions;
   CSourceRecorder *SourceRecorder = nullptr;
   const LLVMCInstructionAddresses *SourceAddresses = nullptr;

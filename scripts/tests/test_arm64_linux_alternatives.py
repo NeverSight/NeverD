@@ -600,8 +600,10 @@ def check_context_registers(neverd, folder, start, base, *, elf=False):
     path = folder / ("context-vmlinux" if elf else "context-Image")
     common = [] if elf else ["--loader=binary", "--processor=aarch64",
                             f"--load-base={base:#x}"]
-    def write_image(version):
+    def write_image(version, *, combined_return=False):
         data = make_image(start, percpu=bool(base), contexts=True, version=version)
+        if combined_return:
+            struct.pack_into("<II", data, start + 0x4AC, 0xD65F0BFF, NOP)
         path.write_bytes(linked_elf(data, start, base, contexts=True) if elf else data)
 
     write_image("5.10.209-android12-9")
@@ -613,6 +615,13 @@ def check_context_registers(neverd, folder, start, base, *, elf=False):
         proc = subprocess.run(cmd, capture_output=True, text=True)
         assert proc.returncode == 0, (cmd, proc.stdout, proc.stderr)
         return out.read_text()
+
+    def check_typed_return(route):
+        cpu_map = source(0x4A0, route)
+        assert re.search(r"\buint64_t\s+cpu_logical_map\(u?int32_t\s+\w+\)", cpu_map), cpu_map
+        assert 'target("branch-protection=pac-ret+leaf")' in cpu_map, cpu_map
+        assert all(text not in cpu_map for text in
+                   ("pacia", "autia", "retaa", "__builtin_trap")), cpu_map
 
     for route in ([], ["--llvm"]):
         continuation = source(0x340, route)
@@ -647,9 +656,7 @@ def check_context_registers(neverd, folder, start, base, *, elf=False):
         caller = source(0x480, route)
         assert re.search(r"\buint32_t\s+init_kernel_el\(", caller), caller
         assert "return " in caller and "__builtin_unreachable" not in caller, caller
-        cpu_map = source(0x4A0, route)
-        assert re.search(r"\buint64_t\s+cpu_logical_map\(u?int32_t\s+\w+\)", cpu_map), cpu_map
-        assert "pacia" in cpu_map and "autia" in cpu_map and "__builtin_trap" not in cpu_map, cpu_map
+        check_typed_return(route)
         resume = source(0x4C0, route)
         assert f"ldr x8, __neverd_aarch64_addr_{base + start + 0x4D0:x}" in resume, resume
         assert "naked" in resume and "br x8" in resume and "fedcba98" not in resume, resume
@@ -664,6 +671,11 @@ def check_context_registers(neverd, folder, start, base, *, elf=False):
         assert "__builtin_trap" not in status, status
         guarded = source(0x544, route)
         assert "__stack_chk_fail();" in guarded and "after_guarded_caller" not in guarded, guarded
+
+    check_typed_return(["--llvm", "--llvm-opt=O0"])
+    write_image("5.10.209-android12-9", combined_return=True)
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        check_typed_return(route)
 
     write_image("5.10.209")
     for route in ([], ["--llvm"]):
@@ -690,15 +702,19 @@ def check_embedded_address_and_call(neverd, folder, start, base):
     assert "0xAABBCCDD" not in high, high
     llvm = source(0x500, "--llvm")
     assert "original loaded image storage" in llvm, llvm
-    for route in ([], ["--llvm"]):
-        scalar = source(0x510, *route)
-        assert re.search(rf"\breturn\s+0x{start + 0x558:x}\s*;", scalar, re.I), scalar
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
         caller = source(0x520, *route)
-        assert "__builtin_trap" not in caller, caller
+        assert 'target("branch-protection=pac-ret")' in caller, caller
+        assert "__has_feature(shadow_call_stack)" in caller, caller
+        assert all(text not in caller for text in
+                   ("pacia", "autia", "[x18]", "__builtin_trap")), caller
         target = rf"(?:sub_{base + start + 0x54C:x}|callee_without_prologue)"
         assert re.search(rf"\b{target}\([^,;\n]+,\s*[^,;\n]*\barg1\b[^,;\n]*\);",
                          caller, re.I), caller
-        assert "str %0, [x18], #8" in caller, caller
+
+    for route in ([], ["--llvm"]):
+        scalar = source(0x510, *route)
+        assert re.search(rf"\breturn\s+0x{start + 0x558:x}\s*;", scalar, re.I), scalar
         scheduled = source(0x570, *route)
         declared = re.search(r"\bvoid (schedule[\w$]*)\(void\)", scheduled)
         assert declared and f"{declared[1]}();" in scheduled, scheduled
