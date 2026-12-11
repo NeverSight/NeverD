@@ -14311,6 +14311,10 @@ and dictionary: the declaration and the call keep both, and the unit parses.
 HighC function a Go signature of one int result where the lift recovered
 three words, which it returns and its caller reads: the definition, its
 declaration and the caller's local keep the record, and the program runs.
+`LLVMCSourceParameters.AVariadicCalleeTakesItsStorageWhereNothingElseVaries`
+calls a callee the lift declared variadic with AArch64 result storage in X8
+and nothing else past its fixed parameter: the call goes through the support
+routine, and one that also passes a variadic word stays without a C form.
 `FreezeOfAnAddressModeLoadKeepsTheBytesItLoaded` takes an AArch64 address-mode
 load's result as the bytes it loaded under a freeze, and still refuses an
 undefined address. The pointer projection suite

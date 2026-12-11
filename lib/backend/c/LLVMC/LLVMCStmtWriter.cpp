@@ -7035,7 +7035,14 @@ std::string LLVMCWriter::aarch64ResultCallText(const llvm::CallBase &Call) {
         ("AArch64 result storage in X8 has no C form: " + Why).str());
   };
   const unsigned Count = Call.arg_size();
-  if (Call.getFunctionType()->isVarArg() || Call.hasOperandBundles())
+  // The routine passes every argument in a register, where a variadic
+  // callee takes its variadic arguments on Apple's stack. A call that
+  // passes nothing past the callee's fixed parameters but the storage calls
+  // it as a callee of those parameters alone is called, on either
+  // convention.
+  if ((Call.getFunctionType()->isVarArg() &&
+       Count > Call.getFunctionType()->getNumParams() + 1) ||
+      Call.hasOperandBundles())
     Refuse("a call that passes it is variadic or authenticated");
   if (Count == 0 ||
       (!Call.getArgOperand(Count - 1)->getType()->isPointerTy() &&

@@ -512,6 +512,62 @@ define i64 @shape_range(ptr %ht, i64 %dict) {
   }
 }
 
+TEST(LLVMCSourceParameters,
+     AVariadicCalleeTakesItsStorageWhereNothingElseVaries) {
+  // A call that hands its callee result storage in X8 goes through the
+  // support routine, which passes every argument in a register. A callee
+  // the lift declared variadic takes its variadic arguments on Apple's
+  // stack, but one called with nothing past its fixed parameters but the
+  // storage is called as a callee of those parameters alone: its call goes
+  // through the routine, where one that passes a variadic word still has no
+  // C form.
+  for (const bool Varies : {false, true}) {
+    SCOPED_TRACE(Varies);
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(
+        std::string(R"(
+target datalayout = "e-m:o-i64:64-i128:128-n32:64-S128"
+declare void @fill(i64, ...)
+define i64 @caller(i64 %value) {
+  %storage = alloca [24 x i8], align 8
+)") +
+            (Varies ? "  call void (i64, ...) @fill(i64 %value, i64 7, ptr "
+                      "%storage) #0\n"
+                    : "  call void (i64, ...) @fill(i64 %value, ptr %storage) "
+                      "#0\n") +
+            R"(  %word = load i64, ptr %storage, align 8
+  ret i64 %word
+}
+attributes #0 = { "neverd.aarch64.indirect-result-call" }
+)",
+        Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    CEmitterOptions Options;
+    Options.TheArch = Arch::AArch64;
+    Options.Format = BinaryFormat::MachO;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    bool Emitted = false;
+    try {
+      Emitted = LLVMCEmitter().emit(*Module, OS, Options);
+    } catch (const std::exception &Refusal) {
+      Text = Refusal.what();
+    }
+    OS.flush();
+    if (Varies) {
+      EXPECT_FALSE(Emitted && Text.find("neverd_aarch64_call_with_result") !=
+                                  std::string::npos)
+          << Text;
+      continue;
+    }
+    ASSERT_TRUE(Emitted) << Text;
+    EXPECT_NE(Text.find("neverd_aarch64_call_with_result"), std::string::npos)
+        << Text;
+    EXPECT_EQ(Text.find("no C form"), std::string::npos) << Text;
+  }
+}
+
 TEST(LLVMCSourcePointers, AddressBoundZeroArgumentStdcallKeepsItsLinkage) {
   constexpr va_t Entry = 0x2000;
   llvm::LLVMContext Context;
