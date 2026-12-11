@@ -100,3 +100,16 @@ pred_it_skip_select_thumb:
     mov r0, r3
     bx lr
     .size pred_it_skip_select_thumb, .-pred_it_skip_select_thumb
+
+// unsigned aeabi_divmod_thumb(unsigned a, unsigned b) { return a / b + a % b; }
+// The run-time ABI's divmod helper takes a and b alone, whatever R2 and R3
+// hold at the call, and returns the quotient in R0 and the remainder in R1.
+    .globl aeabi_divmod_thumb
+    .type aeabi_divmod_thumb, %function
+    .thumb_func
+aeabi_divmod_thumb:
+    push {r4, lr}
+    bl __aeabi_uidivmod
+    add r0, r0, r1
+    pop {r4, pc}
+    .size aeabi_divmod_thumb, .-aeabi_divmod_thumb

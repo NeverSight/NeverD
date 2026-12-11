@@ -14,6 +14,7 @@
 #include "LibCVariantRows.h"
 
 #include "neverd/libc/LibCAssert.h"
+#include "neverd/libc/LibCCompilerRuntime.h"
 #include "neverd/libc/LibCComplex.h"
 #include "neverd/libc/LibCCtype.h"
 #include "neverd/libc/LibCDirent.h"
@@ -237,6 +238,7 @@ struct ArityRegistry {
       NativeComplex.insert(Entry.Name);
     registerArity(Map, kTimeArity);
     registerArity(Map, kExceptionRuntimeArity);
+    registerArity(Map, kCompilerRuntimeArity);
     registerArity(Map, kSetjmpArity);
     registerArity(Map, kLibintlArity);
     registerArity(Map, kAssertArity);

@@ -214,9 +214,9 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
   ASSERT_TRUE(static_cast<bool>(ImageOrErr))
       << llvm::toString(ImageOrErr.takeError());
   const BinaryImage &Img = *ImageOrErr;
-  const char *Functions[] = {"pred_return_arm", "pred_single_arm",
-                             "pred_return_thumb", "pred_it_split_thumb",
-                             "pred_it_skip_select_thumb"};
+  const char *Functions[] = {"pred_return_arm",           "pred_single_arm",
+                             "pred_return_thumb",         "pred_it_split_thumb",
+                             "pred_it_skip_select_thumb", "aeabi_divmod_thumb"};
   llvm::LLVMContext Ctx;
   PipelineOptions Opts;
   Opts.EmitDumpOutput = false;
@@ -253,6 +253,22 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
     for (const char *Value : Values)
       EXPECT_NE(Body.find(Value), std::string::npos) << Value << Body;
   }
+  // The divmod helper takes its dividend and divisor alone, so the caller
+  // passes on no R2 or R3 of its own, and the remainder in R1 is its
+  // result's high half.
+  const size_t Divmod = Source.find("aeabi_divmod_thumb(");
+  ASSERT_NE(Divmod, std::string::npos) << Source;
+  const std::string Heading =
+      Source.substr(Divmod, Source.find(')', Divmod) - Divmod);
+  EXPECT_EQ(Heading.find("arg2"), std::string::npos) << Heading;
+  const std::string DivmodBody = definitionBody(Source, "aeabi_divmod_thumb");
+  const size_t Call = DivmodBody.find("__aeabi_uidivmod(");
+  ASSERT_NE(Call, std::string::npos) << DivmodBody;
+  EXPECT_EQ(DivmodBody.substr(Call, DivmodBody.find(')', Call) - Call),
+            "__aeabi_uidivmod(arg0, arg1")
+      << DivmodBody;
+  EXPECT_NE(DivmodBody.find(">> 32"), std::string::npos) << DivmodBody;
+  EXPECT_EQ(DivmodBody.find("__builtin_trap"), std::string::npos) << DivmodBody;
   // R3, which only a skipped way would have kept, is never read.
   const std::string Body = definitionBody(Source, "pred_it_skip_select_thumb");
   EXPECT_EQ(Body.find("arg2"), std::string::npos) << Body;
