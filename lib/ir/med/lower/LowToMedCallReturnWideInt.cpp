@@ -322,6 +322,13 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       bool ForcedI64 = callForced(Op);
       if (!(StraightLine || LoopCarried || ForcedI64))
         continue;
+      // With ForceI64Callees this runs past copy propagation, where a read
+      // of the high register can name a value the code read from another
+      // register (`mov esi, edx` kept across a call, read as EDX).  A direct
+      // call was decided before it, from the registers the code reads.
+      if (ForceI64Callees && !ForcedI64 && Op.Opcode == NdOp::CALL &&
+          Op.NumInputs >= 1 && Op.Inputs[0].isConst())
+        continue;
 
       // Remodel: make the call produce a 64-bit temp and SUBBYTES it into the
       // low/high return registers (i386/ARM32 use two disjoint registers, so a

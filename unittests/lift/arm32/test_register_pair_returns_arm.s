@@ -65,3 +65,56 @@ pair_keeps_r1:
         add r0, r0, r1
         pop {r11, pc}
         .size pair_keeps_r1, .-pair_keeps_r1
+
+// An int.
+        .globl pair_int
+        .type pair_int, %function
+pair_int:
+        add r0, r0, r1
+        bx lr
+        .size pair_int, .-pair_int
+
+// pair_wide's high half kept in r6 across pair_int: what r6 holds after
+// the second call is still the first call's high half.
+        .globl pair_kept_high
+        .type pair_kept_high, %function
+pair_kept_high:
+        push {r4, r5, r6, lr}
+        bl pair_wide
+        mov r5, r0
+        mov r6, r1
+        mov r0, #2
+        mov r1, #3
+        bl pair_int
+        mov r4, r0
+        mvn r0, r6
+        add r0, r0, r4
+        add r0, r0, r5
+        pop {r4, r5, r6, pc}
+        .size pair_kept_high, .-pair_kept_high
+
+// An int that leaves a constant in r1 on its way out.
+        .globl pair_junk
+        .type pair_junk, %function
+pair_junk:
+        mov r1, #7
+        add r0, r0, #1
+        bx lr
+        .size pair_junk, .-pair_junk
+
+// pair_wide's high half kept in r6 across pair_junk and read after it.
+        .globl pair_kept_junk
+        .type pair_kept_junk, %function
+pair_kept_junk:
+        push {r4, r5, r6, lr}
+        bl pair_wide
+        mov r5, r0
+        mov r6, r1
+        mov r0, #2
+        bl pair_junk
+        mov r4, r0
+        mvn r0, r6
+        add r0, r0, r4
+        add r0, r0, r5
+        pop {r4, r5, r6, pc}
+        .size pair_kept_junk, .-pair_kept_junk

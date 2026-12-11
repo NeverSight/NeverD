@@ -72,3 +72,69 @@ pair_keeps_edx:
         addl %edx, %eax
         ret
         .size pair_keeps_edx, .-pair_keeps_edx
+
+// An int.
+        .globl pair_int
+        .type pair_int, @function
+pair_int:
+        movl 4(%esp), %eax
+        addl 8(%esp), %eax
+        ret
+        .size pair_int, .-pair_int
+
+// pair_wide's high half kept in esi across pair_int.
+        .globl pair_kept_high
+        .type pair_kept_high, @function
+pair_kept_high:
+        pushl %esi
+        pushl %edi
+        pushl 12(%esp)
+        call pair_wide
+        addl $4, %esp
+        movl %eax, %edi
+        movl %edx, %esi
+        pushl $3
+        pushl $2
+        call pair_int
+        addl $8, %esp
+        movl %esi, %ecx
+        notl %ecx
+        addl %ecx, %eax
+        addl %edi, %eax
+        popl %edi
+        popl %esi
+        ret
+        .size pair_kept_high, .-pair_kept_high
+
+// An int that leaves a constant in edx on its way out.
+        .globl pair_junk
+        .type pair_junk, @function
+pair_junk:
+        movl $7, %edx
+        movl 4(%esp), %eax
+        addl $1, %eax
+        ret
+        .size pair_junk, .-pair_junk
+
+// pair_wide's high half kept in esi across pair_junk and read after it.
+        .globl pair_kept_junk
+        .type pair_kept_junk, @function
+pair_kept_junk:
+        pushl %esi
+        pushl %edi
+        pushl 12(%esp)
+        call pair_wide
+        addl $4, %esp
+        movl %eax, %edi
+        movl %edx, %esi
+        pushl $2
+        call pair_junk
+        addl $4, %esp
+        movl %esi, %ecx
+        notl %ecx
+        addl %ecx, %eax
+        addl %edi, %eax
+        popl %edi
+        popl %esi
+        ret
+        .size pair_kept_junk, .-pair_kept_junk

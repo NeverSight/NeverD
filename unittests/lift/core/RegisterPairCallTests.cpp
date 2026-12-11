@@ -79,3 +79,29 @@ TEST_F(RegisterPairCall, CallersShowTheCalleesPair) {
       EXPECT_FALSE(returnsPair(definition(C, Keeper))) << C;
     }
 }
+
+TEST_F(RegisterPairCall, AHighHalfKeptAcrossACallIsTheFirstCallsOwn) {
+  // pair_kept_high and pair_kept_junk keep pair_wide's high half in a
+  // callee-saved register across a call to an int function and read it
+  // there after.  Copy propagation names that read by the high register,
+  // but past the second call it is no result of that call's: neither
+  // pair_int nor pair_junk, which leaves a constant in the high register
+  // on its way out, returns a pair.
+  for (const char *Fixture : {"test_register_pair_returns_arm.o",
+                              "test_register_pair_returns_i386.o"})
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(std::string(Fixture) + (LLVM ? " LLVM C" : " HighC"));
+      const std::string C = source(fs::path(TEST_OBJ_DIR) / Fixture, LLVM);
+      for (const char *Callee : {"pair_int", "pair_junk"})
+        EXPECT_FALSE(returnsPair(definition(C, Callee))) << Callee << "\n" << C;
+      for (const char *Name : {"pair_kept_high", "pair_kept_junk"}) {
+        const std::string Kept = definition(C, Name);
+        ASSERT_FALSE(Kept.empty()) << Name << "\n" << C;
+        EXPECT_EQ(Kept.find("__builtin_trap"), std::string::npos) << Kept;
+        EXPECT_EQ(Kept.find("(uint32_t)pair_int("), std::string::npos) << Kept;
+        EXPECT_EQ(Kept.find("(uint32_t)pair_junk("), std::string::npos) << Kept;
+        EXPECT_EQ(Kept.find("(uint32_t)(pair_wide("), std::string::npos)
+            << Kept;
+      }
+    }
+}

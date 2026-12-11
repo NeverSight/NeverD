@@ -833,6 +833,19 @@ typed call argument printed.
   IT block as one if/else (its then and else instructions on two paths,
   with no guard and no select) would remove both; otherwise the summary's
   liveness needs the same edge rule.
+- **ARM: a call through the PLT to the image's own routine is opaque.**
+  A clang Thumb Lua calls its own exported `luaL_optinteger` and
+  `lua_pushinteger` through their PLT entries, which get no summary:
+  `byteoffset` reads the high half of `luaL_optinteger`'s 64-bit result
+  and `setallfields` passes `lua_pushinteger` the padding register R1 as
+  an argument, both as traps. Resolving such a stub to the routine it
+  starts would give these calls the routine's own summary and result.
+- **ARM: some calls of a routine that never returns go on.** The same Lua
+  calls `luaG_runerror`, `error_expected`, `lexerror` and `error`, each
+  proved never to return, and at some call sites (18) the CFG still goes
+  on past the call into the literal pool that follows it, which traps
+  ("goes on at ..., where the image maps no code"). Resolving its Thumb
+  table branches adds six more.
 - **ARM: a stack canary left in R1 widens the return.** The same Lua's
   `luaH_getstr` loads its canary into R1 for the check (`ldr r1, [sp,
   #0x14]; ...; popeq {r7, pc}`), so every return leaves it there and the

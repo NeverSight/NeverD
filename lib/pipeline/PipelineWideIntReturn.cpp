@@ -234,7 +234,29 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           return std::nullopt;
         return Op.Inputs[0].ConstVal;
       };
-      for (const auto &MF : Result.MedFuncs)
+      // The addresses of a function's instructions that read the high
+      // register as the code names it.  Copy propagation leaves MedIR reads
+      // of it where the code read another register holding the same value
+      // (`mov esi, edx` kept across a call), which are no reads of a later
+      // call's result.
+      const auto highReadsOf =
+          [&](size_t Index) -> std::optional<std::set<va_t>> {
+        if (Index >= Result.LowFuncs.size() ||
+            Result.LowFuncs[Index].Entry != Result.MedFuncs[Index].Entry)
+          return std::nullopt;
+        std::set<va_t> Reads;
+        const uint64_t High = TRI.IntReturnReg2;
+        for (const LowBlock &Block : Result.LowFuncs[Index].Blocks)
+          for (const LowOp &Op : Block.Ops)
+            for (uint8_t I = 0; I < Op.NumInputs; ++I)
+              if (Op.Inputs[I].isReg() &&
+                  Op.Inputs[I].Offset < High + TRI.PointerSize &&
+                  High < Op.Inputs[I].Offset + Op.Inputs[I].Size)
+                Reads.insert(Op.Addr);
+        return Reads;
+      };
+      for (const auto &[Index, MF] : llvm::enumerate(Result.MedFuncs)) {
+        const std::optional<std::set<va_t>> HighReads = highReadsOf(Index);
         for (const auto &Blk : MF.Blocks)
           for (size_t OI = 0; OI < Blk.Ops.size(); ++OI) {
             const std::optional<va_t> Target = directTarget(Blk.Ops[OI]);
@@ -247,7 +269,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                   llvm::ArrayRef(Next.Inputs.data(), Next.NumInputs),
                   [&](const MedVar &In) {
                     return In.Kind == MedVar::Reg &&
-                           In.RegOff == TRI.IntReturnReg2;
+                           In.RegOff == TRI.IntReturnReg2 &&
+                           (!HighReads || HighReads->count(Next.Addr));
                   });
               if (Next.Opcode == NdOp::CALL ||
                   Next.Opcode == NdOp::INDIR_CALL) {
@@ -266,6 +289,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                 break;
             }
           }
+      }
     }
 
     // When the indirect target itself folds to a known function (notably an
