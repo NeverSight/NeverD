@@ -530,6 +530,14 @@ void LowToMedConverter::fixupSubRegisters(MedFunc &Func) {
         for (int Pred : BlockIt->second->Preds)
           if (Reachable.insert(Pred).second)
             Worklist.push_back(Pred);
+        // A landing pad holds what the call that unwound into it left, the
+        // saved registers' views too: its exceptional predecessors reach
+        // its reads as ordinary ones do. Apple Clang's -O2 pad compares the
+        // W21 view of a parameter X21 saved before the throwing call, which
+        // read a later load's value in HighC and trapped in LLVM C.
+        for (const ExceptionalEdge &Edge : BlockIt->second->ExceptionalPreds)
+          if (Edge.BlockId >= 0 && Reachable.insert(Edge.BlockId).second)
+            Worklist.push_back(Edge.BlockId);
       }
     }
 

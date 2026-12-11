@@ -6574,7 +6574,13 @@ bytes with it. AArch64's `ldrb w7, [x0]` is one, of the byte the load gave,
 and it was skipped with the others, so after a join with a path that set X7
 whole the byte view still held what an earlier write had left: Go's
 `strconv.roundShortest` compared a stale digit, and a function returned a
-constant for the byte it had just loaded.
+constant for the byte it had just loaded. A landing pad, which the call
+that unwound into it enters with the registers that call preserves, takes
+the views those registers held there: the walk that finds which blocks
+reach a narrow read follows a pad's exceptional predecessors too. Apple
+Clang's -O2 pad compared the W21 view of a parameter kept in X21 across the
+throwing call; no projection reached the pad, and the read took a later
+block's load in HighC and trapped in LLVM C.
 
 ## System boundary
 

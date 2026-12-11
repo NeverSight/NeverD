@@ -1252,6 +1252,25 @@ Open, in order:
   tables (see the MSVC bridge above). The MSVC probes' whole-image LLVM C
   still prints `try` and `throw`, the unlowered /Od FH4 flow, which C does
   not compile; their HighC compiles against MinGW headers.
+- **macOS arm64 Rust `panic=abort` (run 48624205045).** LLVM C's second run
+  ends in a bus error: `std::panicking::begin_panic`'s closure calls a code
+  address that points into the image storage copy (`unk_100000000 + 2988`,
+  not executable), a code slot the original-image storage relocated to its
+  copy rather than to the translated function. A HighC unit fails to
+  compile: `cannot apply asm label to function after its first use` (a
+  declaration with the image symbol's label after an earlier use). Linux
+  arm64 passes the fixture under qemu-user.
+- **Go whole-image LLVM C validity (12-10).** The Go 1.26.5 linux-amd64
+  unit compiles with 11 errors (`clang -fsyntax-only`), none from exception
+  flow: generic shape methods call others with fewer arguments than the
+  definitions take (`HashTrieMap.Range` calls `initSlow(arg0)` against
+  `initSlow(void *, void *)`; calls expecting 12 and 7), array frame slots
+  assigned whole, and an address initializing an integer. Each lost
+  argument is wrong code.
+- **LLVM C: a bit cast of undef printed by a name nothing declares.** IR
+  `%bits = bitcast i64 undef to double; ret double %bits` prints
+  `return bits0;` with no declaration or assignment (found with
+  hand-written IR, not seen in corpus output); `bitcast i64 0` is fine.
 - **Go's darwin libc trampolines forward fixed parameters only.** Fixed
   (pairVariadicImportJumps): a function that is one direct jump to the stub
   of an import its C library declares variadic is that import's stub, which

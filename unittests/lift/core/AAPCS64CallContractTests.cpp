@@ -23,6 +23,7 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -889,6 +890,60 @@ TEST(AAPCS64CallContract, ALandingPadKeepsTheSavedRegistersOfTheCallThatThrew) {
     pipeline_detail::collectFormattedCalls(Image, F, Calls);
     EXPECT_EQ(Calls.count(Text + 0x10), Case == 0 || Case == 4 ? 1u : 0u);
   }
+}
+
+TEST(AAPCS64CallContract,
+     ALandingPadReadsTheViewOfARegisterSavedBeforeTheCall) {
+  // Apple Clang -O2: `mov x21, x0` keeps a parameter across the call that
+  // throws, and the landing pad compares its W21 view. The pad has no
+  // ordinary predecessor, only the call's exceptional edge: W21 must be
+  // projected from the X21 written before the call, or the pad reads no
+  // definition (a later block's load in HighC, a trap in LLVM C).
+  const auto Op = [](NdOp Code, NdVar Output,
+                     std::initializer_list<NdVar> Inputs, va_t Addr) {
+    LowOp O;
+    O.Opcode = Code;
+    O.Output = Output;
+    O.Addr = Addr;
+    for (const NdVar &Input : Inputs)
+      O.addInput(Input);
+    return O;
+  };
+  LowFunc F;
+  F.Entry = Text;
+  F.Name = "pad_reads_saved_view";
+  F.Blocks.resize(4);
+  for (int I = 0; I < 4; ++I) {
+    F.Blocks[I].Id = I;
+    F.Blocks[I].StartAddr = Text + 0x10 * I;
+    F.Blocks[I].EndAddr = Text + 0x10 * I + 0x10;
+  }
+  F.Blocks[0].Ops = {Op(NdOp::COPY, NdVar::reg(a64reg::X0 + 21 * 8, 8),
+                        {NdVar::reg(a64reg::X0, 8)}, Text)};
+  F.Blocks[0].Succs = {1};
+  F.Blocks[1].Preds = {0};
+  F.Blocks[1].Ops = {Op(NdOp::CALL, {}, {NdVar::cst(Plt, 8)}, Text + 0x10)};
+  F.Blocks[1].Succs = {3};
+  ExceptionalEdge Edge(1, F.Blocks[2].StartAddr,
+                       ExceptionalEdgeKind::ItaniumCatchPad);
+  Edge.SourceVA = Text + 0x10;
+  F.Blocks[1].ExceptionalSuccs = {Edge};
+  F.Blocks[2].ExceptionalPreds = {Edge};
+  F.Blocks[2].Ops = {Op(NdOp::COPY, NdVar::tmp(0x100, 4),
+                        {NdVar::reg(a64reg::X0 + 21 * 8, 4)}, Text + 0x20),
+                     Op(NdOp::RETURN, {}, {NdVar::tmp(0x100, 4)}, Text + 0x24)};
+  F.Blocks[3].Preds = {1};
+  F.Blocks[3].Ops = {Op(NdOp::RETURN, {}, {NdVar::cst(0, 8)}, Text + 0x30)};
+  F.ModuleAnalysisRoots = {F.Entry, F.Blocks[2].StartAddr};
+  const MedFunc Med = LowToMedConverter().convert(F, Arch::AArch64);
+  bool Projected = false;
+  for (const MedBlock &Block : Med.Blocks)
+    if (Block.StartAddr == Text)
+      for (const MedOp &Written : Block.Ops)
+        Projected |= Written.Output.Kind == MedVar::Reg &&
+                     Written.Output.RegOff == a64reg::X0 + 21 * 8 &&
+                     Written.Output.Size == 4;
+  EXPECT_TRUE(Projected);
 }
 
 TEST(AAPCS64CallContract, AFormatJoinedWithAnUnreachedCycleStaysUnknown) {

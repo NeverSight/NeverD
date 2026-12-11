@@ -23610,6 +23610,10 @@ Mach-O and a COFF type_info, whose symbols state no extent, to be linked with
 the two words the ABI gives each, a type's name with its bytes to the NUL
 and a vtable up to the next symbol, and no anonymous namespace's type_info,
 nor an ELF one with no stated extent.
+`AAPCS64CallContract.ALandingPadReadsTheViewOfARegisterSavedBeforeTheCall`
+converts a function whose landing pad, reached only by the throwing call's
+exceptional edge, reads the W21 view of an X21 written before the call: the
+write must be projected onto W21.
 `AC_FrameCleansUpAsTheOriginalDoes` does the same for a C
 function built with `-fexceptions`, whose `__attribute__((cleanup))` runs while
 a C++ exception passes it on to an original catch.
@@ -29645,8 +29649,8 @@ qualified where both views pass on that operating system's own runner.
 | Linux x86-64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
 | macOS arm64 Mach-O | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | qualified (CI) |
-| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: run 48466840086 fails two fixtures: the rethrow fixture in both views at -O0 and -O2 (its throw named the storage's copy of the type_info Mach-O's linker made local, which no catch matched) and HighC's -O0 `classify` (`Base* b` without its record); both fixed since |
-| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: run 48466840086 failed the payload and `extern "C"` fixtures in both views and LLVM C's `panic=abort` run; the causes reproduced on Linux arm64 and are fixed since (`catch_unwind::cleanup`'s X1 taken in place, `PanicPayload::get`'s returned address); awaits the next run |
+| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: run 48624205045 (46b0ec2a35) passes all but two fixtures: HighC -O0 `CatchesMatchAsTheOriginalDoes` failed to link on duplicate `_Base_vtable` definitions (the single-function units of `Base`'s constructor and destructor each defined the vtable a Mach-O symbol gives no extent), and the rethrow fixture trapped at -O2 in both views (the landing pad's W21 view of a parameter kept in X21 had no definition); both fixed since; awaits the next run |
+| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: run 48624205045 passes the payload and `extern "C"` fixtures (fixed by `catch_unwind::cleanup`'s X1 taken in place) and fails `panic=abort`: LLVM C's second run calls a code address that points into the image storage copy (bus error), and a HighC unit applies an asm label after the function's first use |
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC `cl` /Od /O2; clang FH3 under Wine here | `NeverDMsvcSourceEHTests` | open: run 48408064619 fails every fixture (HighC /Od FH4 fast-fails, LLVM C leaves the /Od FH4 flow unlowered, a /O2 FH3 member call lacks `this`) |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc` | `NeverDMsvcSourceEHTests` | open: as above |
 | Windows x64 PE | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | passes here under Wine; open on a Windows runner, where translated Go fast-fails (0xC0000409) |
