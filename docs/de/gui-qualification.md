@@ -11,7 +11,7 @@ Hier ist die erste lauffähige Implementierung für Issue #108 festgehalten. Sie
 ## Geliefert und lokal erprobt
 
 - Eine optionale Qt-Widgets-Anwendung, ein getrennter, Qt-freier Worker mit C-ABI und eine eigenständig gebaute CLI. Die GUI-Programmdatei hängt weder von der Engine noch von LLVM ab.
-- Der klassische Disassembler-Desktop ab dem ersten Start: Funktionsliste, lineares Disassembly und Graph, Pseudocode und IR, Hex, Importe, Exporte, Namen, Strings, Segmente, Lesezeichen, Querverweise, Ausgabe mit Befehlszeile, Navigationsband und Statusleiste, dazu die klassischen Standardkürzel, die Visual-Studio-Code-Farben Dark+ und Light+ und originale SVG-Symbole.
+- Der klassische Disassembler-Desktop ab dem ersten Start: Funktionsliste, lineares Disassembly und Graph, Pseudocode und IR, Hex, Importe, Exporte, Namen, Strings, Segmente, Lesezeichen, Querverweise, Ausgabe mit Befehlszeile, Navigationsband und Statusleiste, dazu die klassischen Standardkürzel, die Visual-Studio-Code-Farben Dark+ und Light+ und SVG-Symbole, meist Codicons (CC BY 4.0) in je einer Farbe pro Befehlsart.
 - `.nddb`-Projektdatenbanken, die Eingabe, Begleitzustand und Zustand der Arbeitsumgebung enthalten und transaktional mit paralleler Blockkompression geschrieben werden.
 - Atomare Kommentare und Umbenennungen, ein an die Eingabe gebundener Verlauf für Rückgängig und Wiederholen, ein Wiederherstellungsjournal, eine von CLI und Worker gemeinsam genutzte Schreibsperre sowie Speichern, Verwerfen oder Abbrechen bei Sitzungswechseln.
 - Schreibgeschützte deklarative Abfragebeiträge, Headless-MCP, ausdrücklich aktivierte Anbindung an das aktive GUI-Projekt und manuelle stdio- und Streamable-HTTP-Verbindungen mit begrenztem Verlauf und Abbruch.

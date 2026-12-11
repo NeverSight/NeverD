@@ -7,8 +7,10 @@ The desktop workbench is a Qt Widgets application with separate
 in the classic interactive disassembler layout and keeps that layout's window
 names, menus and default shortcuts, so
 existing muscle memory carries over; colors follow the Visual Studio Code Dark+
-(default), Light+ and high contrast themes, and every icon is original NeverD
-artwork. The
+(default), Light+ and high contrast themes, and most icons are Codicons, the
+Visual Studio Code icons (CC BY 4.0, credited in *About NeverD*), each painted
+in one solid color for its kind of command that suits the theme; the rest are
+original NeverD artwork. The
 workers link the same `libneverd` shared library as the CLI through its public C
 ABI: analysis, function discovery and decompilation stay in that library, and Qt
 owns presentation and request coordination. Source and graph requests use a

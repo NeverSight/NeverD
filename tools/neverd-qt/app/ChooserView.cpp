@@ -895,6 +895,14 @@ void ChooserModel::sort(int column, Qt::SortOrder order) {
 }
 
 namespace {
+/// Whether \p widget is a list that theme.qss selects in the menus' neutral
+/// gray, not in the accent: the Functions window's and the focus sidebar's.
+bool selectsInNeutralGray(const QWidget *widget) {
+  const QString name = widget ? widget->objectName() : QString();
+  return name == QLatin1String("functionsList") ||
+         name == QLatin1String("focusFunctionsList");
+}
+
 /// Paints the rows as every list of the workbench does, with the text of the
 /// code columns kept in its order in a right-to-left interface, where a name's
 /// leading dot would otherwise move to its end (".text" would read "text.").
@@ -936,6 +944,18 @@ protected:
     QStyledItemDelegate::initStyleOption(option, index);
     if (leftToRightFormat(model_.column(index.column()).format))
       option->text = leftToRight(option->text);
+    // The icon engine turns a selected icon white, for the rows that the Light
+    // theme fills with its accent.  A list that selects in the menus' neutral
+    // gray, on which an icon's own color reads, shows the unselected icon.
+    if ((option->state & QStyle::State_Selected) &&
+        selectsInNeutralGray(option->widget)) {
+      const QPixmap pixmap = option->icon.pixmap(
+          option->decorationSize, option->widget->devicePixelRatioF(),
+          QIcon::Normal);
+      option->icon = QIcon();
+      option->icon.addPixmap(pixmap, QIcon::Normal);
+      option->icon.addPixmap(pixmap, QIcon::Selected);
+    }
   }
 
 private:

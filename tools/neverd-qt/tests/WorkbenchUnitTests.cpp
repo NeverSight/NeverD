@@ -88,6 +88,7 @@
 #include <QStyleOptionButton>
 #include <QStyleOptionComboBox>
 #include <QStyleOptionSlider>
+#include <QSvgRenderer>
 #include <QTabBar>
 #include <QTableView>
 #include <QTemporaryDir>
@@ -222,6 +223,34 @@ QList<QKeySequence> idaKeys(QLatin1StringView spelling) {
   if (key.isEmpty() || key[0].key() == Qt::Key_unknown)
     return {};
   return {key};
+}
+
+/// Whether an icon recorded with \p source in IconSet.def draws in
+/// `currentColor`, which the icon engine paints in the color of the icon's
+/// group: a Codicon or outlined text, as against the icons NeverD drew.
+bool drawsInCurrentColor(const QString &source) {
+  return source.startsWith(QLatin1String("Codicons: ")) ||
+         source.startsWith(QLatin1String("JetBrains Mono NL: "));
+}
+
+/// The colors of the pixels of \p pixmap that its drawing covers whole.
+QSet<QRgb> solidColors(const QPixmap &pixmap) {
+  QSet<QRgb> colors;
+  const QImage image = pixmap.toImage().convertToFormat(QImage::Format_ARGB32);
+  for (int y = 0; y < image.height(); ++y)
+    for (int x = 0; x < image.width(); ++x)
+      if (qAlpha(image.pixel(x, y)) == 255)
+        colors.insert(image.pixel(x, y));
+  return colors;
+}
+
+/// \p colors as sorted #rrggbb names, to compare and to read in a failure.
+QString describe(const QSet<QRgb> &colors) {
+  QStringList names;
+  for (const QRgb color : colors)
+    names.append(QColor::fromRgba(color).name());
+  names.sort();
+  return names.join(u',');
 }
 } // namespace
 
@@ -1738,15 +1767,18 @@ private slots:
     QVERIFY(icon(QStringLiteral("no-such-icon")).isNull());
   }
 
-  void iconsAreRecordedOriginalArtwork() {
+  void iconsAreRecordedWithTheirSource() {
     QSet<QString> palette;
-    QHash<QString, QString> groups;
+    QHash<QString, QString> groups, sources;
 #define NEVERD_ICON_COLOR(Hex, Use) palette.insert(QStringLiteral(Hex));
-#define NEVERD_ICON(Name, Group, Shows)                                        \
-  groups.insert(QStringLiteral(Name), QStringLiteral(#Group));
+#define NEVERD_ICON(Name, Group, Source)                                       \
+  groups.insert(QStringLiteral(Name), QStringLiteral(#Group));                 \
+  sources.insert(QStringLiteral(Name), QStringLiteral(Source));
 #include "IconSet.def"
-    // Drawn by hand on the grid: no raster image, text, external reference,
-    // script or editor metadata, and colors only from the record.
+    // A Codicon or outlined text draws in currentColor, which the icon engine
+    // paints in its group's color; an icon NeverD drew keeps colors from the
+    // record.  None has a raster image, text, an external reference, a script
+    // or editor metadata.
     static const QRegularExpression Foreign(
         QStringLiteral("<image|<text|<foreignObject|<metadata|<script|href=|"
                        "url\\(|@import|style=|rgb\\(|inkscape:|sodipodi:"),
@@ -1768,29 +1800,202 @@ private slots:
       QFile file(info.filePath());
       QVERIFY(file.open(QIODevice::ReadOnly));
       const auto svg = QString::fromUtf8(file.readAll());
-      // Control chrome takes the size of the part it draws, and line glyphs
-      // the 24 px grid they are drawn on.
+      // Control chrome takes the size of the part it draws, line glyphs the
+      // 24 px grid they are drawn on, and an icon of NeverD's the 16 px grid.
+      // A Codicon is as Microsoft published it, on 16 px or, for a few, on 24.
+      const QSvgRenderer renderer(info.filePath());
+      QVERIFY2(renderer.isValid(), qPrintable(name));
+      const QRectF box = renderer.viewBoxF();
       if (groups.value(name) == QLatin1String("Glyph"))
-        QVERIFY2(svg.contains(QStringLiteral("viewBox=\"0 0 24 24\"")),
-                 qPrintable(name));
+        QVERIFY2(box.width() == 24 && box.height() == 24, qPrintable(name));
       else if (groups.value(name) != QLatin1String("Chrome"))
-        QVERIFY2(svg.contains(QStringLiteral("viewBox=\"0 0 16 16\"")),
-                 qPrintable(name));
+        QVERIFY2(
+            (box.width() == 16 ||
+             (box.width() == 24 &&
+              sources.value(name).startsWith(QLatin1String("Codicons: ")))) &&
+                box.width() == box.height(),
+            qPrintable(name + QStringLiteral(" is not on the 16 px grid")));
       const auto foreign = Foreign.match(svg);
       QVERIFY2(!foreign.hasMatch(),
                qPrintable(name + QStringLiteral(": ") + foreign.captured()));
+      const bool current = drawsInCurrentColor(sources.value(name));
+      QVERIFY2(current == svg.contains(QStringLiteral("currentColor")),
+               qPrintable(name + QStringLiteral(" is recorded as ") +
+                          sources.value(name) +
+                          QStringLiteral(", which does not match the colors "
+                                         "it is drawn in")));
+      // An icon that draws in currentColor needs a group that colors it.
+      if (current)
+        QVERIFY2(groups.value(name) != QLatin1String("Chrome") &&
+                     groups.value(name) != QLatin1String("Glyph"),
+                 qPrintable(name + QStringLiteral(" has no group color")));
       for (auto paints = Paint.globalMatch(svg); paints.hasNext();) {
         const auto paint = paints.next().captured(1);
-        QVERIFY2(paint == QLatin1String("none") ||
-                     (Color.match(paint).captured() == paint &&
-                      palette.contains(paint.toUpper())),
-                 qPrintable(name + QStringLiteral(" paints ") + paint));
+        const bool listed = Color.match(paint).captured() == paint &&
+                            palette.contains(paint.toUpper());
+        QVERIFY2(
+            paint == QLatin1String("none") ||
+                (current ? paint == QLatin1String("currentColor") : listed),
+            qPrintable(name + QStringLiteral(" paints ") + paint));
       }
     }
     for (auto it = groups.cbegin(); it != groups.cend(); ++it)
       QVERIFY2(files.contains(it.key()),
                qPrintable(it.key() + QStringLiteral(" is recorded but has no "
                                                     "file")));
+  }
+
+  void theCodiconsLicenseShipsInTheExecutable() {
+    // CC BY 4.0 asks for the license to travel with the icons, so the build
+    // embeds its text beside them, with the note that names the release.
+    QFile license(QStringLiteral(":/neverd/icons/Codicons-LICENSE.txt"));
+    QVERIFY(license.open(QIODevice::ReadOnly));
+    const QString text = QString::fromUtf8(license.readAll());
+    QVERIFY(text.contains(QStringLiteral("Attribution 4.0 International")));
+    QVERIFY(text.contains(QStringLiteral(
+        "Creative Commons Attribution 4.0 International Public License")));
+    QFile provenance(QStringLiteral(":/neverd/icons/README.md"));
+    QVERIFY(provenance.open(QIODevice::ReadOnly));
+    QVERIFY(QString::fromUtf8(provenance.readAll())
+                .contains(QStringLiteral("@vscode/codicons")));
+  }
+
+  void everyColoredIconHasARoleInEveryTheme() {
+    // Icons.cpp paints an icon in the role of its tone, else of its group.  A
+    // tone that names no icon or no role would leave the icon in the plain
+    // color, unseen, so the record is held to it here.
+    QHash<QString, QString> groups, sources, tones;
+#define NEVERD_ICON(Name, Group, Source)                                       \
+  groups.insert(QStringLiteral(Name), QStringLiteral(#Group));                 \
+  sources.insert(QStringLiteral(Name), QStringLiteral(Source));
+#define NEVERD_ICON_TONE(Name, Tone)                                           \
+  tones.insert(QStringLiteral(Name), QStringLiteral(#Tone));
+#include "IconSet.def"
+    for (auto it = tones.cbegin(); it != tones.cend(); ++it)
+      QVERIFY2(groups.contains(it.key()),
+               qPrintable(it.key() + QStringLiteral(" has a tone but is not "
+                                                    "recorded")));
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    for (const auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
+        if (!drawsInCurrentColor(sources.value(it.key())))
+          continue;
+        const QString role =
+            QStringLiteral("Icon") + tones.value(it.key(), it.value());
+        QVERIFY2(theme.chrome(role).isValid(),
+                 qPrintable(it.key() + QStringLiteral(" takes ") + role +
+                            QStringLiteral(", which ChromeColors.def lacks in "
+                                           "theme %1")
+                                .arg(int(mode))));
+      }
+    }
+  }
+
+  void iconsTakeTheColorOfTheirGroup() {
+    // One solid color per kind of command, the same icon following a change of
+    // theme.  An icon is kept by name, as the workbench keeps it, so a color
+    // left over from the theme before would show here.
+    static const struct {
+      const char *name;
+      const char *role;
+    } cases[] = {{"open", "IconFile"},
+                 {"patch", "IconTransform"},
+                 {"back", "IconNavigation"},
+                 {"bytes", "IconView"},
+                 {"search_text", "IconSearch"},
+                 {"functions", "IconList"},
+                 {"copy", "IconEdit"},
+                 {"analyze", "IconAnalysis"},
+                 {"function_library", "IconLibrary"},
+                 {"options", "IconSettings"},
+                 // Tones that differ from the group's.
+                 {"function_create", "IconEdit"},
+                 {"function_delete", "IconAnalysis"},
+                 {"about", "IconNavigation"},
+                 {"message_warning", "IconWarning"},
+                 {"message_critical", "IconError"}};
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    for (int round = 0; round < 2; ++round) {
+      for (const auto mode :
+           {Theme::Mode::Dark, Theme::Mode::Light,
+            Theme::Mode::HighContrastDark, Theme::Mode::HighContrastLight}) {
+        theme.setMode(mode);
+        for (const auto &icon_ : cases) {
+          const QColor want = theme.chrome(QLatin1String(icon_.role));
+          QVERIFY2(want.isValid(), icon_.role);
+          // Large enough that a thin stroke covers whole pixels.
+          const auto colors = solidColors(
+              icon(QLatin1String(icon_.name)).pixmap(QSize(64, 64)));
+          const QString what = QStringLiteral("%1 under theme %2")
+                                   .arg(QLatin1String(icon_.name))
+                                   .arg(int(mode));
+          QVERIFY2(!colors.isEmpty(), qPrintable(what + " draws nothing"));
+          QVERIFY2(describe(colors) == want.name(),
+                   qPrintable(what + QStringLiteral(" is drawn in ") +
+                              describe(colors) + QStringLiteral(", not ") +
+                              want.name()));
+        }
+      }
+    }
+  }
+
+  void aSelectedIconTurnsWhiteOnlyOnTheLightAccent() {
+    // The Light theme fills a selected row with its accent, where the color of
+    // the group all but vanishes, so the icon takes the text color of the
+    // selection, as Visual Studio Code's list does.  The other themes select
+    // with a fill that the group's color reads on.
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    for (const auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      const QIcon open = icon(QStringLiteral("open"));
+      const QColor plain = theme.chrome(QStringLiteral("IconFile"));
+      const QColor selected = theme.chrome(QStringLiteral("ListSelectionText"));
+      const auto drawn = [&](QIcon::Mode state) {
+        return describe(solidColors(open.pixmap(QSize(64, 64), state)));
+      };
+      QCOMPARE(drawn(QIcon::Selected),
+               (mode == Theme::Mode::Light ? selected : plain).name());
+      // Selecting does not change how the icon looks when it is not selected.
+      QCOMPARE(drawn(QIcon::Normal), plain.name());
+    }
+  }
+
+  void aPluginIconKeepsItsColors() {
+    // Only the workbench's own icons take the color of a group: a plugin's
+    // drawing is shown as it made it, in every theme.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("mark.svg"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" "
+                       "height=\"16\" viewBox=\"0 0 16 16\"><rect width=\"16\" "
+                       "height=\"16\" fill=\"#C03020\"/></svg>") > 0);
+    file.close();
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    const QIcon mark = iconFromFile(path);
+    QVERIFY(!mark.isNull());
+    for (const auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      for (const auto state : {QIcon::Normal, QIcon::Selected})
+        QCOMPARE(describe(solidColors(mark.pixmap(QSize(16, 16), state))),
+                 QColor(0xC0, 0x30, 0x20).name());
+    }
   }
 
   void projectDatabaseRoundTrip() {
@@ -2836,7 +3041,11 @@ private slots:
     const QString text = QStringLiteral(
         "<h3>NeverD 1.0</h3><p>Interactive disassembler and decompiler "
         "workbench.</p><p>Licensed under the GNU Affero General Public "
-        "License v3. Icons are original NeverD artwork.</p>");
+        "License v3. Most icons are <a "
+        "href=\"https://github.com/microsoft/vscode-codicons\">Codicons</a> "
+        "by Microsoft, used under <a "
+        "href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY "
+        "4.0</a>; the rest are original NeverD artwork.</p>");
     QMessageBox plain(QMessageBox::Information, QStringLiteral("About"), text);
     QMessageBox fitted(QMessageBox::Information, QStringLiteral("About"), text);
     WindowFrame::fitTitle(fitted, 240);

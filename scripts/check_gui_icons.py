@@ -29,7 +29,9 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 GUI = REPOSITORY / "tools" / "neverd-qt"
 ICONS = GUI / "resources" / "icons"
 RECORD = GUI / "app" / "IconSet.def"
-SOFT_LINE = re.compile(r'NEVERD_ICON_SOFT_LINE\(\s*"([^"]+)"')
+# An entry starts its line, which leaves out the record's own documentation of
+# the macro in a comment.
+SOFT_LINE = re.compile(r'^NEVERD_ICON_SOFT_LINE\(\s*"([^"]+)"', re.MULTILINE)
 NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 TOKEN = re.compile(rf"([MmLlHhVvZzCcSsQqTtAa])|({NUMBER})")
 SVG_NAMESPACE = "{http://www.w3.org/2000/svg}"

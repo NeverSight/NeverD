@@ -8,6 +8,20 @@ License 1.1. [Source revisions, hashes and original license notices](tools/never
 are kept with the font resources. The notices also ship beside the executable
 under `licenses/fonts` and in installed desktop packages.
 
+## Desktop icons
+
+Most desktop icons are [Codicons](https://github.com/microsoft/vscode-codicons),
+the icons of Visual Studio Code, © Microsoft Corporation, used unmodified under
+the Creative Commons Attribution 4.0 International license (CC BY 4.0). The
+[license text](tools/neverd-qt/resources/icons/Codicons-LICENSE.txt),
+[package version, source revision and hashes](tools/neverd-qt/resources/icons/README.md)
+are kept with the icon resources, and *About NeverD* credits the icons and
+links the license. The notices also ship beside the executable under
+`licenses/icons` and in installed desktop packages. The license grants no rights
+to Microsoft's names, logos or trademarks. The icons for operand formats are
+glyph outlines of the JetBrains Mono NL font above; the control chrome, the
+quick start's glyphs and the logo are NeverD's own.
+
 ## SQLite
 
 The SDK and desktop share a native NDDB reader built with the unchanged SQLite

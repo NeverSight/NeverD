@@ -1,4 +1,4 @@
-//===- IconSet.def - The workbench's original icons -------------*- C++ -*-===//
+//===- IconSet.def - The workbench's icons ----------------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -6,50 +6,60 @@
 ///
 /// \file
 /// The record of every workbench icon (resources/icons/<name>.svg): the group
-/// of commands it serves and what it shows, and the colors the set draws
-/// with.  The icons are original artwork authored for NeverD and licensed
-/// under the project's license; none is derived from another product's icon
-/// set.  The workbench unit tests fail when an icon is missing from this
-/// record or listed without its file, leaves the 16 px grid, draws in a color
-/// not listed here, or embeds a raster image, text, an external reference, a
-/// script or an editor's metadata.  scripts/check_gui_icons.py fails when a
+/// of commands it serves, where it comes from, and the colors of the few that
+/// keep their own.
+///
+/// Most icons are Codicons, the icons of Visual Studio Code, kept byte for byte
+/// as Microsoft publishes them under CC-BY-4.0 (resources/icons/README.md names
+/// the revision; the license ships with the workbench).  They draw in
+/// `currentColor`, which the icon engine (Icons.cpp) paints in the color of the
+/// icon's group under the current theme: an Icon... role of ChromeColors.def.
+/// The operand formats are outlines of JetBrains Mono NL text.  The control
+/// chrome and the quick start's glyphs, which the themes draw, and the logo
+/// are original artwork authored for NeverD and licensed under the project's
+/// license; they keep the colors they are drawn in.
+///
+/// The workbench unit tests fail when an icon is missing from this record or
+/// listed without its file, leaves the 16 px grid, is not drawn in what its
+/// source calls for (`currentColor` for a Codicon or outlined text, a listed
+/// color for the rest), or embeds a raster image, text, an external reference,
+/// a script or an editor's metadata.  scripts/check_gui_icons.py fails when a
 /// straight stroke or an unstroked fill edge falls between two pixels at the
 /// size the icon is drawn on, its viewBox, unless NEVERD_ICON_SOFT_LINE
 /// allows the icon such a line.
 ///
 //===----------------------------------------------------------------------===//
 
-// NEVERD_ICON_COLOR(Hex, Use): a color the set draws with.
-// NEVERD_ICON("Name", Group, Shows): an icon, the group whose accent it takes,
-// and what it shows.  The Brand group keeps the logo's own colors.
+// NEVERD_ICON_COLOR(Hex, Use): a color an icon that keeps its own draws with.
+// NEVERD_ICON("Name", Group, Source): an icon, the group whose color it takes
+// (its Icon<Group> role in ChromeColors.def), and where it comes from:
+// "Codicons: <name>" for the file of that name in @vscode/codicons,
+// "JetBrains Mono NL: <text>" for that text outlined, else what NeverD's own
+// drawing shows.  The Chrome, Glyph and Brand groups have no role: their icons
+// keep their colors.
 #ifndef NEVERD_ICON_COLOR
 #define NEVERD_ICON_COLOR(Hex, Use)
 #endif
 #ifndef NEVERD_ICON
-#define NEVERD_ICON("Name", Group, Shows)
+#define NEVERD_ICON(Name, Group, Source)
 #endif
 // NEVERD_ICON_SOFT_LINE("Name", Why): an icon allowed a straight line between
 // two pixels, and why it cannot have it on whole pixels.
 #ifndef NEVERD_ICON_SOFT_LINE
 #define NEVERD_ICON_SOFT_LINE(Name, Why)
 #endif
+// NEVERD_ICON_TONE("Name", Tone): an icon that takes the color of another
+// group than its own: Tone is the suffix of an Icon... role in
+// ChromeColors.def (Navigation for IconNavigation).  An addition is green, a
+// removal red and a message takes its severity's color; the kinds of type are
+// told apart by hue.  Listed after the icons, so that it overrides.
+#ifndef NEVERD_ICON_TONE
+#define NEVERD_ICON_TONE(Name, Tone)
+#endif
 
-NEVERD_ICON_COLOR("#3B4250", "outline of every icon")
-NEVERD_ICON_COLOR("#FFFFFF", "highlights")
-NEVERD_ICON_COLOR("#D9902F", "file and transformation accent")
-NEVERD_ICON_COLOR("#F2D8B6", "file and transformation tint")
-// One blue, Visual Studio Code's, carries navigation, the code views and
-// settings: no violet or lavender, which read as another product's style.
-NEVERD_ICON_COLOR("#2F7FD9", "navigation, view and settings accent")
-NEVERD_ICON_COLOR("#B6D2F2", "navigation, view and settings tint")
-NEVERD_ICON_COLOR("#C2662D", "search accent")
-NEVERD_ICON_COLOR("#EAC9B6", "search tint")
-NEVERD_ICON_COLOR("#2E9E8F", "list and window accent")
-NEVERD_ICON_COLOR("#B6DDD8", "list and window tint")
-NEVERD_ICON_COLOR("#4F9A3A", "edit accent")
-NEVERD_ICON_COLOR("#C1DCBA", "edit tint")
-NEVERD_ICON_COLOR("#C8455A", "analysis accent, and removal marks")
-NEVERD_ICON_COLOR("#1FA7C9", "library function accent")
+// The colors of the icons that keep their own: marks on a checked control's
+// accent fill, the control chrome of each theme and the quick start's glyphs.
+NEVERD_ICON_COLOR("#FFFFFF", "marks on a checked control's accent fill")
 NEVERD_ICON_COLOR("#737C8E", "tab close mark")
 NEVERD_ICON_COLOR("#C5C5C5", "chrome glyph, dark theme; line glyphs untinted")
 NEVERD_ICON_COLOR("#5C5C5C", "chrome grip, dark theme")
@@ -61,173 +71,168 @@ NEVERD_ICON_COLOR("#6E6E6E", "chrome glyph that cannot act, dark theme")
 NEVERD_ICON_COLOR("#A0A0A0", "chrome glyph that cannot act, light theme")
 
 // File.
-NEVERD_ICON("compare", Navigation,
-            "two instruction columns joined by corresponding rows")
-NEVERD_ICON("new_instance", File, "a window with a plus")
-NEVERD_ICON("open", File, "an open folder")
-NEVERD_ICON("folder", File, "a closed folder")
-NEVERD_ICON("folder_new", File, "a folder with a plus")
-NEVERD_ICON("file", File, "a page with a folded corner")
-NEVERD_ICON("file_load", File, "an arrow into a page")
-NEVERD_ICON("file_produce", File, "an arrow out of a page")
-NEVERD_ICON("symbol_file", File, "a page with a name tag")
-NEVERD_ICON("dwarf_file", File, "a page with a tree of entries")
-NEVERD_ICON("map_file", File, "a page with a table of addresses and names")
-NEVERD_ICON("save", File, "a floppy disk")
-NEVERD_ICON("pack_database", File, "an arrow into a database cylinder")
-NEVERD_ICON("close", File, "a page with a cross")
-NEVERD_ICON("exit", File, "a door with an arrow leaving it")
+NEVERD_ICON("compare", Navigation, "Codicons: diff")
+NEVERD_ICON("new_instance", File, "Codicons: empty-window")
+NEVERD_ICON("open", File, "Codicons: folder-opened")
+NEVERD_ICON("folder", File, "Codicons: folder")
+NEVERD_ICON("folder_new", File, "Codicons: new-folder")
+NEVERD_ICON("file", File, "Codicons: file")
+NEVERD_ICON("file_load", File, "Codicons: go-to-file")
+NEVERD_ICON("file_produce", File, "Codicons: export")
+NEVERD_ICON("symbol_file", File, "Codicons: file-code")
+NEVERD_ICON("dwarf_file", File, "Codicons: list-tree")
+NEVERD_ICON("map_file", File, "Codicons: table")
+NEVERD_ICON("save", File, "Codicons: save")
+NEVERD_ICON("pack_database", File, "Codicons: database")
+NEVERD_ICON("close", File, "Codicons: close")
+NEVERD_ICON("exit", File, "Codicons: sign-out")
 
 // Navigation.
-NEVERD_ICON("back", Navigation, "an arrow to the left")
-NEVERD_ICON("forward", Navigation, "an arrow to the right")
-NEVERD_ICON("up", Navigation, "an arrow up")
-NEVERD_ICON("down", Navigation, "an arrow down")
-NEVERD_ICON("function_next", Navigation, "a function with an arrow down")
-NEVERD_ICON("function_previous", Navigation, "a function with an arrow up")
-NEVERD_ICON("entry", Navigation, "a play mark in a circle")
-NEVERD_ICON("jump", Navigation, "an arrow into a target")
-NEVERD_ICON("jump_entry", Navigation, "an arch with a play mark")
-NEVERD_ICON("jump_function", Navigation, "an f with an arrow")
-NEVERD_ICON("jump_pseudocode", Navigation, "braces with an arrow")
-NEVERD_ICON("jump_disassembly", Navigation, "a listing with an arrow")
-NEVERD_ICON("jump_name", Navigation, "a name tag with an arrow")
-NEVERD_ICON("jump_segment", Navigation, "segment bars with an arrow")
-NEVERD_ICON("link", Navigation, "two links of a chain")
-NEVERD_ICON("sync", Navigation, "two opposed arrows")
+NEVERD_ICON("back", Navigation, "Codicons: arrow-left")
+NEVERD_ICON("forward", Navigation, "Codicons: arrow-right")
+NEVERD_ICON("up", Navigation, "Codicons: arrow-up")
+NEVERD_ICON("down", Navigation, "Codicons: arrow-down")
+NEVERD_ICON("function_next", Navigation, "Codicons: fold-down")
+NEVERD_ICON("function_previous", Navigation, "Codicons: fold-up")
+NEVERD_ICON("entry", Navigation, "Codicons: play-circle")
+NEVERD_ICON("jump", Navigation, "Codicons: target")
+NEVERD_ICON("jump_entry", Navigation, "Codicons: debug-start")
+NEVERD_ICON("jump_function", Navigation, "Codicons: symbol-method")
+NEVERD_ICON("jump_pseudocode", Navigation, "Codicons: json")
+NEVERD_ICON("jump_disassembly", Navigation, "Codicons: list-flat")
+NEVERD_ICON("jump_name", Navigation, "Codicons: tag")
+NEVERD_ICON("jump_segment", Navigation, "Codicons: symbol-ruler")
+NEVERD_ICON("link", Navigation, "Codicons: link")
+NEVERD_ICON("sync", Navigation, "Codicons: sync")
 
 // Search.
-NEVERD_ICON("search_text", Search, "a magnifier over lines")
-NEVERD_ICON("search_bytes", Search, "a magnifier over a byte")
-NEVERD_ICON("search_next", Search, "a magnifier with an arrow down")
-NEVERD_ICON("search_bytes_next", Search, "a byte magnifier with an arrow down")
-NEVERD_ICON("string_references", Search, "quotation marks under a magnifier")
+NEVERD_ICON("search_text", Search, "Codicons: search")
+NEVERD_ICON("search_bytes", Search, "Codicons: search-fuzzy")
+NEVERD_ICON("search_next", Search, "Codicons: go-to-search")
+NEVERD_ICON("search_bytes_next", Search, "Codicons: arrow-circle-down")
+NEVERD_ICON("string_references", Search, "Codicons: quote")
 
 // Views.
-NEVERD_ICON("bytes", View, "stacked byte rows")
-NEVERD_ICON("code_item", View, "a diamond")
-NEVERD_ICON("graph", View, "boxes joined as a tree")
-NEVERD_ICON("graph_overview", View, "a graph in a frame")
-NEVERD_ICON("hex", View, "a grid of cells")
-NEVERD_ICON("ir", View, "three stacked layers")
-NEVERD_ICON("ir_low", View, "stacked layers, the bottom one marked")
-NEVERD_ICON("ir_med", View, "stacked layers, the middle one marked")
-NEVERD_ICON("ir_high", View, "stacked layers, the top one marked")
-NEVERD_ICON("pseudocode", View, "a pair of braces")
-NEVERD_ICON("text_view", View, "lines of text on a page")
-NEVERD_ICON("expand", View, "two chevrons opening from a line")
-NEVERD_ICON("collapse", View, "two chevrons closing on a line")
+NEVERD_ICON("bytes", View, "Codicons: file-binary")
+NEVERD_ICON("code_item", View, "Codicons: debug-breakpoint-log")
+NEVERD_ICON("graph", View, "Codicons: type-hierarchy")
+NEVERD_ICON("graph_overview", View, "Codicons: type-hierarchy-sub")
+NEVERD_ICON("hex", View, "Codicons: symbol-numeric")
+NEVERD_ICON("ir", View, "Codicons: layers")
+NEVERD_ICON("ir_low", View, "Codicons: layers-dot")
+NEVERD_ICON("ir_med", View, "Codicons: layers-active")
+NEVERD_ICON("ir_high", View, "Codicons: layers")
+NEVERD_ICON("pseudocode", View, "Codicons: json")
+NEVERD_ICON("text_view", View, "Codicons: note")
+NEVERD_ICON("expand", View, "Codicons: unfold")
+NEVERD_ICON("collapse", View, "Codicons: fold")
 // How the pseudocode of a function is made.
-NEVERD_ICON("source_symbolic", Transform, "the four arithmetic operators")
-NEVERD_ICON("source_symbolic_every", Transform,
-            "the arithmetic operators with a repeat badge")
-NEVERD_ICON("source_control_flow", Transform, "blocks that branch and join")
-NEVERD_ICON("source_optimize", Transform, "a gauge with its needle")
-NEVERD_ICON("source_fast", Transform, "a lightning bolt")
+NEVERD_ICON("source_symbolic", Transform, "Codicons: variable-group")
+NEVERD_ICON("source_symbolic_every", Transform, "Codicons: run-all")
+NEVERD_ICON("source_control_flow", Transform, "Codicons: git-merge")
+NEVERD_ICON("source_optimize", Transform, "Codicons: dashboard")
+NEVERD_ICON("source_fast", Transform, "Codicons: symbol-event")
 
 // Lists and windows.
-NEVERD_ICON("functions", List, "an f on a tile")
-NEVERD_ICON("function_create", List, "an f with a plus")
-NEVERD_ICON("function_delete", List, "an f with a minus")
-NEVERD_ICON("function_edit", List, "an f with a pencil")
-NEVERD_ICON("names", List, "a name tag")
-NEVERD_ICON("strings", List, "quotation marks")
-NEVERD_ICON("string_item", List, "a quotation mark on a tile")
-NEVERD_ICON("data_item", List, "a database cylinder")
-NEVERD_ICON("exports", List, "an arrow leaving a box")
-NEVERD_ICON("imports", List, "an arrow entering a box")
-NEVERD_ICON("segment", List, "a bar over a ruler")
-NEVERD_ICON("segments", List, "stacked bars")
-NEVERD_ICON("local_types", List, "a record's header over its fields")
-NEVERD_ICON("local_types_add", List, "a record with a plus")
-NEVERD_ICON("local_types_edit", List, "a record with a pencil")
-NEVERD_ICON("local_types_delete", List, "a record with a minus")
-NEVERD_ICON("type_libraries", List, "books standing on a shelf")
-NEVERD_ICON("type_struct", List, "a structure's fields on a blue tile")
-NEVERD_ICON("type_union", List, "overlapping alternatives on a green tile")
-NEVERD_ICON("type_enum", List, "named values on an orange tile")
-NEVERD_ICON("type_typedef", List, "an arrow to another type on a tile")
-NEVERD_ICON("view_list", List, "rows behind square bullets")
-NEVERD_ICON("view_details", List, "a table under a header row")
-NEVERD_ICON("xrefs", List, "two crossing arrows")
-NEVERD_ICON("xrefs_to", List, "an arrow into a node")
-NEVERD_ICON("xrefs_from", List, "an arrow out of a node")
-NEVERD_ICON("pathfinder", List, "a route between two nodes")
-NEVERD_ICON("pathfinder_exclude", List, "a node struck through")
-NEVERD_ICON("output", List, "a console with a prompt")
-NEVERD_ICON("output_clear", List, "a console with a removal mark")
-NEVERD_ICON("operand_number", List, "# on a key")
-NEVERD_ICON("operand_hex", List, "0x on a key")
-NEVERD_ICON("operand_octal", List, "0o on a key")
-NEVERD_ICON("operand_decimal", List, "10 on a key")
-NEVERD_ICON("operand_binary", List, "01 on a key")
-NEVERD_ICON("operand_char", List, "A on a key")
-NEVERD_ICON("operand_offset", List, "an arrow to a bar on a key")
-NEVERD_ICON("operand_struct", List, "an arrow to a record's field on a key")
-NEVERD_ICON("operand_negate", List, "a plus-minus sign on a key")
-NEVERD_ICON("operand_invert", List, "a tilde on a key")
-NEVERD_ICON("window_list", List, "stacked windows")
-NEVERD_ICON("maximize", List, "a window")
-NEVERD_ICON("restore", List, "two overlapping windows")
-NEVERD_ICON("float", List, "a window with an arrow leaving it")
-NEVERD_ICON("tile", List, "four tiles")
-NEVERD_ICON("subviews", List, "a window split into panes")
+NEVERD_ICON("functions", List, "Codicons: symbol-method")
+NEVERD_ICON("function_create", List, "Codicons: add")
+NEVERD_ICON("function_delete", List, "Codicons: trash")
+NEVERD_ICON("function_edit", List, "Codicons: edit")
+NEVERD_ICON("names", List, "Codicons: tag")
+NEVERD_ICON("strings", List, "Codicons: symbol-string")
+NEVERD_ICON("string_item", List, "Codicons: symbol-string")
+NEVERD_ICON("data_item", List, "Codicons: database")
+NEVERD_ICON("exports", List, "Codicons: export")
+NEVERD_ICON("imports", List, "Codicons: sign-in")
+NEVERD_ICON("segment", List, "Codicons: symbol-ruler")
+NEVERD_ICON("segments", List, "Codicons: server")
+NEVERD_ICON("local_types", List, "Codicons: symbol-structure")
+NEVERD_ICON("local_types_add", List, "Codicons: add")
+NEVERD_ICON("local_types_edit", List, "Codicons: edit")
+NEVERD_ICON("local_types_delete", List, "Codicons: trash")
+NEVERD_ICON("type_libraries", List, "Codicons: library")
+NEVERD_ICON("type_struct", List, "Codicons: symbol-structure")
+NEVERD_ICON("type_union", List, "Codicons: symbol-misc")
+NEVERD_ICON("type_enum", List, "Codicons: symbol-enum")
+NEVERD_ICON("type_typedef", List, "Codicons: symbol-parameter")
+NEVERD_ICON("view_list", List, "Codicons: list-unordered")
+NEVERD_ICON("view_details", List, "Codicons: table")
+NEVERD_ICON("xrefs", List, "Codicons: references")
+NEVERD_ICON("xrefs_to", List, "Codicons: call-incoming")
+NEVERD_ICON("xrefs_from", List, "Codicons: call-outgoing")
+NEVERD_ICON("pathfinder", List, "Codicons: milestone")
+NEVERD_ICON("pathfinder_exclude", List, "Codicons: eye-closed")
+NEVERD_ICON("output", List, "Codicons: output")
+NEVERD_ICON("output_clear", List, "Codicons: clear-all")
+NEVERD_ICON("operand_number", List, "JetBrains Mono NL: #")
+NEVERD_ICON("operand_hex", List, "JetBrains Mono NL: 0x")
+NEVERD_ICON("operand_octal", List, "JetBrains Mono NL: 0o")
+NEVERD_ICON("operand_decimal", List, "JetBrains Mono NL: 10")
+NEVERD_ICON("operand_binary", List, "JetBrains Mono NL: 01")
+NEVERD_ICON("operand_char", List, "JetBrains Mono NL: A")
+NEVERD_ICON("operand_offset", List, "Codicons: arrow-right")
+NEVERD_ICON("operand_struct", List, "Codicons: symbol-field")
+NEVERD_ICON("operand_negate", List, "JetBrains Mono NL: ±")
+NEVERD_ICON("operand_invert", List, "JetBrains Mono NL: ~")
+NEVERD_ICON("window_list", List, "Codicons: multiple-windows")
+NEVERD_ICON("maximize", List, "Codicons: window")
+NEVERD_ICON("restore", List, "Codicons: chrome-restore")
+NEVERD_ICON("float", List, "Codicons: link-external")
+NEVERD_ICON("tile", List, "Codicons: layout")
+NEVERD_ICON("subviews", List, "Codicons: split-horizontal")
 NEVERD_ICON("close_small", List, "a small cross")
 
 // Edit.
-NEVERD_ICON("undo", Edit, "an arrow curving back")
-NEVERD_ICON("redo", Edit, "an arrow curving forward")
-NEVERD_ICON("copy", Edit, "two overlapping pages")
-NEVERD_ICON("select_all", Edit, "a dashed frame around lines")
-NEVERD_ICON("rename", Edit, "a pencil")
-NEVERD_ICON("set_type", Edit, "a type tag")
-NEVERD_ICON("comment", Edit, "a speech bubble")
-NEVERD_ICON("comment_repeatable", Edit, "a comment with a repeat badge")
-NEVERD_ICON("bookmark", Edit, "a flag")
-NEVERD_ICON("pin", Edit, "a push pin")
-NEVERD_ICON("lock", Edit, "a padlock")
-NEVERD_ICON("lock_open", Edit, "a padlock with its shackle raised open")
+NEVERD_ICON("undo", Edit, "Codicons: discard")
+NEVERD_ICON("redo", Edit, "Codicons: redo")
+NEVERD_ICON("copy", Edit, "Codicons: copy")
+NEVERD_ICON("select_all", Edit, "Codicons: symbol-snippet")
+NEVERD_ICON("rename", Edit, "Codicons: edit")
+NEVERD_ICON("set_type", Edit, "Codicons: symbol-class")
+NEVERD_ICON("comment", Edit, "Codicons: comment")
+NEVERD_ICON("comment_repeatable", Edit, "Codicons: comment-discussion")
+NEVERD_ICON("bookmark", Edit, "Codicons: bookmark")
+NEVERD_ICON("pin", Edit, "Codicons: pinned")
+NEVERD_ICON("lock", Edit, "Codicons: lock")
+NEVERD_ICON("lock_open", Edit, "Codicons: unlock")
 
 // Analysis.
-NEVERD_ICON("analyze", Analysis, "a gear with a play mark")
-NEVERD_ICON("cancel", Analysis, "a stop square in a circle")
-NEVERD_ICON("refresh", Analysis, "two arrows chasing each other")
-NEVERD_ICON("signatures", Analysis, "a fingerprint")
-NEVERD_ICON_SOFT_LINE("signatures",
-                      "its center ridge lies on the fingerprint's axis, where "
-                      "a 1 px line cannot be both centered and whole")
-NEVERD_ICON("undefine", Analysis, "a form with a cross")
-NEVERD_ICON("function_library", Library, "an f on a library tile")
+NEVERD_ICON("analyze", Analysis, "Codicons: pulse")
+NEVERD_ICON("cancel", Analysis, "Codicons: stop-circle")
+NEVERD_ICON("refresh", Analysis, "Codicons: refresh")
+NEVERD_ICON("signatures", Analysis, "Codicons: verified")
+NEVERD_ICON("undefine", Analysis, "Codicons: circle-slash")
+NEVERD_ICON("function_library", Library, "Codicons: symbol-field")
 
 // Settings.
-NEVERD_ICON("options", Settings, "three sliders")
-NEVERD_ICON("colors", Settings, "a painter's palette")
-NEVERD_ICON("font", Settings, "the letters Aa")
-NEVERD_ICON("language", Settings, "a globe")
-NEVERD_ICON("palette", Settings, "a prompt in a box")
-NEVERD_ICON("palette_repeat", Settings, "a prompt with a repeat badge")
-NEVERD_ICON("keyboard", Settings, "a keyboard")
-NEVERD_ICON("toolbar", Settings, "a bar of buttons with a grip")
-NEVERD_ICON("calculator", Settings, "a calculator")
-NEVERD_ICON("extensions", Settings, "a puzzle piece")
-NEVERD_ICON("extensions_import", Settings, "an arrow into a puzzle piece")
-NEVERD_ICON("extensions_tasks", Settings, "a puzzle piece with a play mark")
-NEVERD_ICON("extensions_menus", Settings, "a pointer opening a menu")
-NEVERD_ICON("mcp", Settings, "a plug")
-NEVERD_ICON("zoom_in", Settings, "a magnifier with a plus")
-NEVERD_ICON("zoom_out", Settings, "a magnifier with a minus")
-NEVERD_ICON("zoom_reset", Settings, "a magnifier at actual size")
-NEVERD_ICON("zoom_fit", Settings, "a square between corner marks")
-NEVERD_ICON("help", Settings, "a question mark in a blue circle")
-NEVERD_ICON("about", Settings, "an i in a blue circle")
-NEVERD_ICON("computer", Settings, "a monitor on a stand")
-NEVERD_ICON("drive", Settings, "a disk drive with a light")
+NEVERD_ICON("options", Settings, "Codicons: settings")
+NEVERD_ICON("colors", Settings, "Codicons: symbol-color")
+NEVERD_ICON("font", Settings, "Codicons: text-size")
+NEVERD_ICON("language", Settings, "Codicons: globe")
+NEVERD_ICON("palette", Settings, "Codicons: terminal")
+NEVERD_ICON("palette_repeat", Settings, "Codicons: history")
+NEVERD_ICON("keyboard", Settings, "Codicons: record-keys")
+NEVERD_ICON("toolbar", Settings, "Codicons: layout-menubar")
+NEVERD_ICON("calculator", Settings, "Codicons: symbol-operator")
+NEVERD_ICON("extensions", Settings, "Codicons: extensions")
+NEVERD_ICON("extensions_import", Settings, "Codicons: cloud-download")
+NEVERD_ICON("extensions_tasks", Settings, "Codicons: tasklist")
+NEVERD_ICON("extensions_menus", Settings, "Codicons: menu")
+NEVERD_ICON("mcp", Settings, "Codicons: plug")
+NEVERD_ICON("zoom_in", Settings, "Codicons: zoom-in")
+NEVERD_ICON("zoom_out", Settings, "Codicons: zoom-out")
+NEVERD_ICON("zoom_reset", Settings, "Codicons: screen-normal")
+NEVERD_ICON("zoom_fit", Settings, "Codicons: screen-full")
+NEVERD_ICON("help", Settings, "Codicons: question")
+NEVERD_ICON("about", Settings, "Codicons: info")
+NEVERD_ICON("computer", Settings, "Codicons: vm")
+NEVERD_ICON("drive", Settings, "Codicons: archive")
 
 // What a message box's text is, as the style's standard icons show it: the
 // question takes the help icon.
-NEVERD_ICON("message_information", Message, "an i in a blue circle")
-NEVERD_ICON("message_warning", Message, "an exclamation mark in a triangle")
-NEVERD_ICON("message_critical", Message, "a cross in a red circle")
+NEVERD_ICON("message_information", Message, "Codicons: info")
+NEVERD_ICON("message_warning", Message, "Codicons: warning")
+NEVERD_ICON("message_critical", Message, "Codicons: error")
 
 // Control chrome the theme style sheet draws: white on a checked control's
 // accent fill, or one variant per theme.
@@ -261,15 +266,94 @@ NEVERD_ICON("start_go", Glyph, "a window with a side pane")
 NEVERD_ICON("start_previous", Glyph, "a clock with an arrow turning back")
 NEVERD_ICON("start_drop", Glyph, "an arrow down into a tray")
 
-NEVERD_ICON("patch", Transform, "two byte tiles and a pencil")
-NEVERD_ICON("patch_nop", Transform, "byte tiles with a pause")
-NEVERD_ICON("patch_assemble", Transform, "code brackets with a pencil")
-NEVERD_ICON("patch_revert", Transform, "an arrow returning to a byte")
-NEVERD_ICON("patched_bytes", Transform, "a list of changed byte tiles")
+NEVERD_ICON("patch", Transform, "Codicons: replace")
+NEVERD_ICON("patch_nop", Transform, "Codicons: debug-pause")
+NEVERD_ICON("patch_assemble", Transform, "Codicons: code")
+NEVERD_ICON("patch_revert", Transform, "Codicons: debug-step-back")
+NEVERD_ICON("patched_bytes", Transform, "Codicons: diff-multiple")
 
 // The NeverD logo (docs/assets/neverd-logo-dark.svg), as the window icon.
 NEVERD_ICON("app", Brand, "the NeverD logo")
 
+// Tones that differ from the group's.
+NEVERD_ICON_TONE("function_create", Edit)
+NEVERD_ICON_TONE("function_edit", Edit)
+NEVERD_ICON_TONE("function_delete", Analysis)
+NEVERD_ICON_TONE("local_types_add", Edit)
+NEVERD_ICON_TONE("local_types_edit", Edit)
+NEVERD_ICON_TONE("local_types_delete", Analysis)
+NEVERD_ICON_TONE("pathfinder_exclude", Analysis)
+NEVERD_ICON_TONE("output_clear", Analysis)
+NEVERD_ICON_TONE("type_struct", Navigation)
+NEVERD_ICON_TONE("type_union", Edit)
+NEVERD_ICON_TONE("type_enum", Search)
+NEVERD_ICON_TONE("help", Navigation)
+NEVERD_ICON_TONE("about", Navigation)
+NEVERD_ICON_TONE("message_information", Navigation)
+NEVERD_ICON_TONE("message_warning", Warning)
+NEVERD_ICON_TONE("message_critical", Error)
+
+// Lines between two pixels that the set keeps because its sources draw them
+// so: Microsoft's drawings, which Visual Studio Code paints the same way,
+// and the outlines of a font.
+NEVERD_ICON_SOFT_LINE("about", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("bytes", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("calculator", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("exit", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("expand", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("extensions", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("font", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("function_library",
+                      "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("functions", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("imports", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("ir", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("ir_high", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("ir_low", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("ir_med", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("jump_entry", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("jump_function", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("jump_name", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("keyboard", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("mcp", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("message_information",
+                      "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("message_warning",
+                      "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("names", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("operand_binary",
+                      "a font's stems do not lie on the pixel grid")
+NEVERD_ICON_SOFT_LINE("operand_char",
+                      "a font's stems do not lie on the pixel grid")
+NEVERD_ICON_SOFT_LINE("operand_decimal",
+                      "a font's stems do not lie on the pixel grid")
+NEVERD_ICON_SOFT_LINE("operand_hex",
+                      "a font's stems do not lie on the pixel grid")
+NEVERD_ICON_SOFT_LINE("operand_negate",
+                      "a font's stems do not lie on the pixel grid")
+NEVERD_ICON_SOFT_LINE("operand_number",
+                      "a font's stems do not lie on the pixel grid")
+NEVERD_ICON_SOFT_LINE("operand_octal",
+                      "a font's stems do not lie on the pixel grid")
+NEVERD_ICON_SOFT_LINE("operand_struct",
+                      "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("output", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("palette", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("patch_nop", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("patch_revert", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("pin", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("redo", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("search_bytes_next",
+                      "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("set_type", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("string_item", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("strings", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("type_typedef", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("undo", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("xrefs", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("xrefs_to", "Microsoft's drawing, kept as published")
+
 #undef NEVERD_ICON_COLOR
 #undef NEVERD_ICON
 #undef NEVERD_ICON_SOFT_LINE
+#undef NEVERD_ICON_TONE
