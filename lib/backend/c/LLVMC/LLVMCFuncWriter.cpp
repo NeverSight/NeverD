@@ -3033,26 +3033,65 @@ void LLVMCWriter::collectDeferredUnknowns(llvm::Function &Fn) {
     InlineCache.clear();
 }
 
+/// Whether the reader \p Use names observes every bit of a \p Width-bit
+/// value in \p Fn as observedBitsOf follows readers: one it does not follow
+/// (a call, a store, a compare, another function's), a selection's
+/// condition, or a shift by an amount that is not a constant below the width.
+static bool observesEveryBit(const llvm::Use &Use, const llvm::Function &Fn,
+                             unsigned Width) {
+  const auto *User = llvm::dyn_cast<llvm::Instruction>(Use.getUser());
+  if (!User || User->getFunction() != &Fn || !User->getType()->isIntegerTy())
+    return true;
+  switch (User->getOpcode()) {
+  case llvm::Instruction::Trunc:
+  case llvm::Instruction::ZExt:
+  case llvm::Instruction::And:
+  case llvm::Instruction::Or:
+  case llvm::Instruction::Xor:
+  case llvm::Instruction::PHI:
+  case llvm::Instruction::Add:
+  case llvm::Instruction::Sub:
+  case llvm::Instruction::Mul:
+    return false;
+  case llvm::Instruction::Select:
+    return Use.getOperandNo() == 0;
+  case llvm::Instruction::Shl:
+  case llvm::Instruction::LShr: {
+    const auto *Amount =
+        Use.getOperandNo() == 0
+            ? llvm::dyn_cast<llvm::ConstantInt>(User->getOperand(1))
+            : nullptr;
+    return !Amount || Amount->getValue().uge(Width);
+  }
+  default:
+    return true;
+  }
+}
+
 /// The bits of \p V its readers in \p Fn observe, by what each keeps of
 /// it: a truncation the low ones, a mask the ones it keeps, a constant shift
 /// the ones it moves into what its own readers observe, a carry those up to
 /// its readers' highest. Every bit where a reader is one this does not
 /// follow (a call, a store, a compare), where a join is reached again, or
-/// past \p Depth readers.
+/// past \p Depth readers. A reader that observes every bit decides the
+/// answer before any other is followed, and so does an answer that already
+/// has every bit.
 static llvm::APInt
 observedBitsOf(const llvm::Value &V, const llvm::Function &Fn,
                llvm::SmallPtrSetImpl<const llvm::Value *> &Walk,
                unsigned Depth) {
   const unsigned Width = V.getType()->getIntegerBitWidth();
   const llvm::APInt Every = llvm::APInt::getAllOnes(Width);
-  if (Depth == 0 || !Walk.insert(&V).second)
+  if (Depth == 0 || Walk.contains(&V) ||
+      llvm::any_of(V.uses(), [&](const llvm::Use &Use) {
+        return observesEveryBit(Use, Fn, Width);
+      }))
     return Every;
+  Walk.insert(&V);
   const auto Done = llvm::make_scope_exit([&] { Walk.erase(&V); });
   llvm::APInt Observed(Width, 0);
   for (const llvm::Use &Use : V.uses()) {
-    const auto *User = llvm::dyn_cast<llvm::Instruction>(Use.getUser());
-    if (!User || User->getFunction() != &Fn || !User->getType()->isIntegerTy())
-      return Every;
+    const auto *User = llvm::cast<llvm::Instruction>(Use.getUser());
     const auto Kept = [&] {
       return observedBitsOf(*User, Fn, Walk, Depth - 1);
     };
@@ -3071,20 +3110,8 @@ observedBitsOf(const llvm::Value &V, const llvm::Function &Fn,
     case llvm::Instruction::And:
       Observed |= Other ? Kept() & Other->getValue() : Kept();
       break;
-    case llvm::Instruction::Or:
-    case llvm::Instruction::Xor:
-    case llvm::Instruction::PHI:
-      Observed |= Kept();
-      break;
-    case llvm::Instruction::Select:
-      if (Operand == 0)
-        return Every;
-      Observed |= Kept();
-      break;
     case llvm::Instruction::Shl:
     case llvm::Instruction::LShr: {
-      if (Operand != 0 || !Other || Other->getValue().uge(Width))
-        return Every;
       const unsigned Shift = Other->getZExtValue();
       Observed |= User->getOpcode() == llvm::Instruction::Shl
                       ? Kept().lshr(Shift)
@@ -3096,9 +3123,12 @@ observedBitsOf(const llvm::Value &V, const llvm::Function &Fn,
     case llvm::Instruction::Mul:
       Observed |= llvm::APInt::getLowBitsSet(Width, Kept().getActiveBits());
       break;
-    default:
-      return Every;
+    default: // Or, Xor, a PHI, a selection's arm.
+      Observed |= Kept();
+      break;
     }
+    if (Observed.isAllOnes())
+      break;
   }
   return Observed;
 }
