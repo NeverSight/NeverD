@@ -702,6 +702,8 @@ public:
   /// or an array of them, in a whole unit given no record definitions,
   /// which declares the record incomplete.
   bool localRecordIsBytes(const TypeRef &Type) const;
+  /// The alignment of such bytes: the record's, else the synthetic stack's.
+  uint64_t localRecordBytesAlignment(const TypeRef &Type) const;
   bool valueFeedsPrintedUse(const llvm::Value *V);
   bool loadOnlyUsedAsCallArgs(const llvm::Value *V) const;
   bool isResultParamValue(const llvm::Value *V) const;

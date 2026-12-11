@@ -337,9 +337,11 @@ int main(void) {
 
 TEST(LLVMCFrameAccess, ACallTypedRecordWithoutDefinitionsIsItsBytes) {
   // A whole unit given no record definitions declares a record a callee's
-  // parameter types a local as (Go's addrRanges.cloneInto) as its bytes. The
-  // stores into the record, whole or not, write those bytes, and none
-  // writes the frame's own bytes in their place.
+  // parameter types a local as (Go's addrRanges.cloneInto) as its bytes,
+  // aligned as the record is. The stores into the record, whole or not,
+  // write those bytes, and none writes the frame's own bytes in their place;
+  // a 16-byte one copies them, as no 16-byte integer views bytes aligned for
+  // eight-byte words.
   class CalleeDebug : public NullDebugContext {
   public:
     std::optional<FunctionSym> resolveFunction(va_t Address) const override {
@@ -351,6 +353,7 @@ TEST(LLVMCFrameAccess, ACallTypedRecordWithoutDefinitionsIsItsBytes) {
       Ranges->FieldDisplayNames = {"array", "len", "cap", "total", "stat"};
       Ranges->FieldDisplayOffsets = {0, 8, 16, 24, 32};
       Ranges->FieldDisplayTypes = {Pointer, Word, Word, Word, Pointer};
+      Ranges->Alignment = 8;
       auto Pair = NdType::makeNamedRecord("Pair", 8);
       Pair->FieldDisplayNames = {"span"};
       Pair->FieldDisplayOffsets = {0};
@@ -410,6 +413,8 @@ TEST(LLVMCFrameAccess, ACallTypedRecordWithoutDefinitionsIsItsBytes) {
   Options.Format = BinaryFormat::ELF;
   ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options, &Debug));
   Stream.flush();
+  EXPECT_NE(Source.find("_Alignas(8) uint8_t"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("__int128 *)&"), std::string::npos) << Source;
   const std::string Program = R"c(
 #include <stdint.h>
 #include <string.h>

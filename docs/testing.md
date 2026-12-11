@@ -17220,8 +17220,8 @@ debug record local with three 16-byte stores and moves two words into a
 the move takes the integer's bits, and the program runs at O0/O2.
 `ACallTypedRecordWithoutDefinitionsIsItsBytes` emits a whole unit given no
 record definitions, whose record locals a callee's parameters type: their
-bytes take every store, whole or inside, and none lands in the frame's own
-bytes. `LLVMCIntrinsicSemantics.LinuxX64SyscallTakesAFrameAddressAsItsWord`
+bytes, aligned as the eight-byte record is, take every store, whole or
+inside, a 16-byte one by a copy, and none lands in the frame's own bytes. `LLVMCIntrinsicSemantics.LinuxX64SyscallTakesAFrameAddressAsItsWord`
 passes time(2) a frame local's address in RDI and runs it on x86-64 Linux.
 
 `LinkedLiteralAddsToTheDataItNames` links an ARM getter whose

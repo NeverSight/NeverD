@@ -2556,6 +2556,12 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       if (AccessSize != 1 && AccessSize != 2 && AccessSize != 4 &&
           AccessSize != 8 && AccessSize != 16)
         return std::nullopt;
+      // A 16-byte view asks the alignment C gives its integer, which the
+      // bytes of a record of eight-byte words do not have: they take a copy
+      // (writeRawMemoryCopy), as an optimized store of the view may need it.
+      if (AccessSize == 16 && localRecordIsBytes(Owner->Type) &&
+          localRecordBytesAlignment(Owner->Type) < AccessSize)
+        return std::nullopt;
       Out.Type = NdType::makeInt(AccessSize, false);
       Out.Text = "*(" + typeToC(Out.Type) + " *)&" + OwnerText;
       return Out;
@@ -2664,6 +2670,14 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
   if (AddressOf)
     Out.Text = "&" + Out.Text;
   return Out;
+}
+
+uint64_t LLVMCWriter::localRecordBytesAlignment(const TypeRef &Type) const {
+  const NdType *Element = Type.get();
+  while (Element && Element->Kind == NdTypeKind::Array)
+    Element = Element->ElemType.get();
+  return Element && Element->Alignment ? Element->Alignment
+                                       : kSyntheticStackAlignment;
 }
 
 bool LLVMCWriter::localRecordIsBytes(const TypeRef &Type) const {

@@ -10053,12 +10053,8 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
     // A whole unit without the program's record definitions declares a
     // record incomplete: a record, or an array of them, is its bytes there,
     // aligned as the record is, which the body reads through casts.
-    const NdType *Element = Slot.Type.get();
-    while (Element && Element->Kind == NdTypeKind::Array)
-      Element = Element->ElemType.get();
     if (localRecordIsBytes(Slot.Type)) {
-      const uint64_t Alignment =
-          Element->Alignment ? Element->Alignment : kSyntheticStackAlignment;
+      const uint64_t Alignment = localRecordBytesAlignment(Slot.Type);
       OS << "_Alignas(" << Alignment << ") uint8_t " << Slot.Name << "["
          << Slot.Type->Size << "];\n";
     } else if (Slot.Type) {
