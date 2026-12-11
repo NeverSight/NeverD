@@ -369,6 +369,14 @@ TypeRef HighCWriter::declaredFunctionReturnType(const HighFunc &Func) const {
       return NdType::makeVoid();
     return {};
   }
+  // A signature not of the platform's C convention locates no result, as it
+  // locates no parameter: Go's DWARF gives OnesCount64 its one int, where
+  // the lift recovered three result words, which its body returns and its
+  // callers read as a record (keptDefinitionResult).
+  if (!DebugFn->PlatformConvention && Func.ReturnType &&
+      Func.ReturnType->Kind == NdTypeKind::Struct && !Func.ReturnType->IsEnum &&
+      Func.ReturnType->Size != DebugFn->ReturnType->Size)
+    return {};
   // Complete record fields describe a C value, not its physical result
   // carriers. MIPS can return equal-sized records through different register
   // banks or a hidden buffer. Only a bound source entry contract may replace
@@ -5320,6 +5328,17 @@ TypeRef HighCWriter::recordCallResultCarrier(const HighExpr &Call,
              : nullptr;
 }
 
+TypeRef HighCWriter::keptDefinitionResult(const HighExpr &Call,
+                                          const FunctionSym &Callee) const {
+  if (Callee.PlatformConvention || !Callee.ReturnType)
+    return {};
+  const HighFunc *Defined = calledDefinition(Call);
+  if (!Defined || Defined->SourceTypeHint ||
+      declaredFunctionReturnType(*Defined))
+    return {};
+  return Defined->ReturnType;
+}
+
 TypeRef HighCWriter::callResultType(const HighExpr &Call) const {
   if (Call.SourceCallHint &&
       Call.SourceCallHint->CallKind == SourceCallTypeHint::Kind::Analyst) {
@@ -5347,6 +5366,8 @@ TypeRef HighCWriter::callResultType(const HighExpr &Call) const {
   // printed result type: the fallback declaration returns its ABI carrier.
   if (const auto FS = debugCallee(Call);
       FS && debugCallReturnIsDeclared(Call, *FS)) {
+    if (TypeRef Kept = keptDefinitionResult(Call, *FS))
+      return Kept;
     if (Dbg)
       Dbg->completeType(FS->ReturnType);
     if (auto Carrier = recordCallResultCarrier(Call, *FS))

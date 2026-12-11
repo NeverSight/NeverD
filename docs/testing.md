@@ -14307,6 +14307,10 @@ two-word record to keep both words on x86-64 and AArch64.
 defined and a declared callee a Go signature (`PlatformConvention` false) of
 one parameter where its calls pass two, as a generic shape method's receiver
 and dictionary: the declaration and the call keep both, and the unit parses.
+`SourceCallReturns.AGoSignatureKeepsTheResultWordsTheLiftRecovered` gives a
+HighC function a Go signature of one int result where the lift recovered
+three words, which it returns and its caller reads: the definition, its
+declaration and the caller's local keep the record, and the program runs.
 `FreezeOfAnAddressModeLoadKeepsTheBytesItLoaded` takes an AArch64 address-mode
 load's result as the bytes it loaded under a freeze, and still refuses an
 undefined address. The pointer projection suite

@@ -1,6 +1,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/debug/DebugContext.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -383,6 +384,127 @@ int main(void) {
           << Error << Source;
     }
   }
+}
+
+TEST(SourceCallReturns, AGoSignatureKeepsTheResultWordsTheLiftRecovered) {
+  // Go's DWARF gives internal/runtime/sys.OnesCount64 its one int, where
+  // the lift recovered three result words, which the function returns and
+  // its callers read as a record. A signature not of the platform's C
+  // convention locates no result: the definition, its declaration and the
+  // local a call's result lands in keep the record.
+#ifdef NEVERD_TEST_CLANG
+  const std::string Compiler = NEVERD_TEST_CLANG;
+#else
+  const auto Program = llvm::sys::findProgramByName("clang");
+  ASSERT_TRUE(bool(Program));
+  const std::string Compiler = *Program;
+#endif
+  class GoDebug : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != 0x1000)
+        return std::nullopt;
+      FunctionSym Function;
+      Function.Addr = Address;
+      Function.Name = "ones";
+      Function.PlatformConvention = false;
+      Function.ReturnType = NdType::makeInt(8, true);
+      Function.Params = {{"x", NdType::makeInt(8, false)}};
+      return Function;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  const auto Word = NdType::makeInt(8, false);
+  const TypeRef Result = NdType::makeStruct({Word, Word, Word});
+  ASSERT_TRUE(Result);
+  const auto Argument = [&] {
+    MedVar Parameter;
+    Parameter.Kind = MedVar::Param;
+    Parameter.Id = 0;
+    Parameter.Size = 8;
+    Parameter.RegOff = getTargetRegInfo(Arch::X64).IntParamRegs[0];
+    Parameter.TheArch = Arch::X64;
+    return HighExpr::makeVar(Parameter, Word);
+  };
+  HighFunc Ones;
+  Ones.Entry = 0x1000;
+  Ones.Name = "ones";
+  Ones.ReturnType = Result;
+  Ones.Params = {{"arg0", Word}};
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal =
+      HighExpr::makeRecord(Result, {Argument(), HighExpr::makeConst(7, 8),
+                                    HighExpr::makeConst(9, 8)});
+  Ones.Body = {Return};
+
+  HighFunc Count;
+  Count.Entry = 0x2000;
+  Count.Name = "count";
+  Count.ReturnType = Word;
+  Count.Params = {{"arg0", Word}};
+  MedVar Words;
+  Words.Kind = MedVar::Temp;
+  Words.Id = 1;
+  Words.Size = 24;
+  Words.TheArch = Arch::X64;
+  auto Call = HighExpr::makeCall("ones", 0x1000, {Argument()});
+  Call->CallSiteAddr = 0x2004;
+  Call->Type = Result;
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  Assign.Dst = HighExpr::makeVar(Words, Result);
+  Assign.Val = Call;
+  auto First = std::make_shared<HighExpr>();
+  First->Kind = ExprKind::Field;
+  First->Type = Word;
+  First->ConstVal = 0;
+  First->Operands = {HighExpr::makeVar(Words, Result)};
+  HighStmt Read;
+  Read.Kind = StmtKind::Return;
+  Read.RetVal = First;
+  Count.Body = {Assign, Read};
+
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit({Ones, Count}, OS, Options, &Debug));
+  OS.flush();
+  EXPECT_EQ(Source.find("int64_t ones("), std::string::npos) << Source;
+  Source += R"(
+int main(void) { return count(5) != 5; }
+)";
+  llvm::SmallString<128> Input, Output, Errors;
+  ASSERT_FALSE(
+      llvm::sys::fs::createTemporaryFile("neverd-go-result", "c", Input));
+  ASSERT_FALSE(
+      llvm::sys::fs::createTemporaryFile("neverd-go-result", "exe", Output));
+  ASSERT_FALSE(
+      llvm::sys::fs::createTemporaryFile("neverd-go-result", "err", Errors));
+  llvm::FileRemover R1(Input), R2(Output), R3(Errors);
+  std::error_code EC;
+  {
+    llvm::raw_fd_ostream File(Input, EC);
+    ASSERT_FALSE(EC);
+    File << Source;
+  }
+  const std::optional<llvm::StringRef> Redirects[] = {
+      std::nullopt, std::nullopt, Errors.str()};
+  const llvm::StringRef Arguments[] = {
+      Compiler, "-std=c11", "-O2", "-Werror=int-conversion",
+      Input,    "-o",       Output};
+  std::string Error;
+  const int Compiled = llvm::sys::ExecuteAndWait(
+      Compiler, Arguments, std::nullopt, Redirects, 30, 0, &Error);
+  const auto Diagnostic = llvm::MemoryBuffer::getFile(Errors);
+  ASSERT_EQ(Compiled, 0) << Error
+                         << (Diagnostic ? (*Diagnostic)->getBuffer().str() : "")
+                         << Source;
+  EXPECT_EQ(llvm::sys::ExecuteAndWait(Output, {Output}, std::nullopt, Redirects,
+                                      30, 0, &Error),
+            0)
+      << Error << Source;
 }
 
 TEST(SourceCallReturns, BareReturnUsesOnlyPredecessorsCarrierDefinition) {

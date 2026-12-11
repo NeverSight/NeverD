@@ -4916,6 +4916,8 @@ TypeRef HighCWriter::knownCallReturnType(const HighExpr &E) const {
       return Return;
   if (const auto Callee = debugCallee(E);
       Callee && debugCallReturnIsDeclared(E, *Callee)) {
+    if (TypeRef Kept = keptDefinitionResult(E, *Callee))
+      return Kept;
     if (auto Carrier = recordCallResultCarrier(E, *Callee))
       return Carrier;
     // A result whose type C cannot spell is the register it arrives in.

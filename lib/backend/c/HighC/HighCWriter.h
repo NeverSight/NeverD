@@ -241,6 +241,12 @@ public:
   /// they declare from the unit's own.
   void prepareRecordDefinitions(const std::vector<HighFunc> &Funcs);
   TypeRef declaredFunctionReturnType(const HighFunc &Func) const;
+  /// The result a call takes from the definition this unit prints of its
+  /// callee, where that definition keeps the result words the lift recovered
+  /// against \p Callee, a signature not of the platform's convention
+  /// (declaredFunctionReturnType); null otherwise.
+  TypeRef keptDefinitionResult(const HighExpr &Call,
+                               const FunctionSym &Callee) const;
   void prepareFunctionReturns(std::vector<HighFunc> &Funcs) const;
   void prepareFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
   std::string functionIdentifier(const HighFunc &Func) const;
