@@ -835,13 +835,19 @@ typed call argument printed.
   return contract takes R1 as the high half of a 64-bit result. Its
   callers keep the low half, so the values hold, but the declaration is
   `int64_t` where the routine returns a pointer.
-- **ARM EABI 64-bit division helpers have no arities.** The 32-bit ones
-  take their two arguments (`LibCCompilerRuntime.h`), but
-  `__aeabi_uldivmod` and `__aeabi_ldivmod` take two 64-bit operands in
-  R1:R0 and R3:R2 and return the remainder in R3:R2, which the C library
-  arity records (one count of word arguments) cannot say: the clang Thumb
-  Lua at -O0 calls `__aeabi_uldivmod` with a fifth argument from the stack
-  (`hashint`).
+- **ARM EABI 64-bit division helpers: wrong code.** The 32-bit ones take
+  their two arguments (`LibCCompilerRuntime.h`), but `__aeabi_uldivmod`
+  and `__aeabi_ldivmod` take two 64-bit operands in R1:R0 and R3:R2 and
+  return the quotient in R1:R0 and the remainder in R3:R2. Nothing says
+  so: after the call R1, R2 and R3 are call clobbers, so a clang Thumb
+  Lua's `luaV_mod` returns `__builtin_trap()` where it reads the
+  remainder, `luaV_idiv` keeps only the quotient's low word, and `hashint`
+  at -O0 passes a fifth argument from the stack. Every 64-bit division on
+  32-bit ARM (Lua 5.4's integers, sqlite) meets this. Lowering the call to
+  division and remainder where a dominating test rules out a zero divisor
+  and INT64_MIN / -1 (Lua's `luaV_mod` tests `n + 1 <= 1` first) would be
+  exact; elsewhere the helper's own zero-divisor path (`__aeabi_ldiv0`)
+  has to stay a call.
 - **Thumb function discovery decodes IT blocks with its own handles.**
   `FunctionDiscoveryARM` opens its own Capstone handles and does not use
   `Decoder::decodeThumbPhysical`, which spends and replays IT state by
