@@ -1,42 +1,96 @@
-These workbench icons are original artwork authored for NeverD and are licensed
-under the project's license (AGPL-3.0-only); they are not derived from any other
-product's icon set. Each icon is a hand-written SVG on a 16 px grid with 1 px
-strokes aligned to pixel centers, so it renders crisply at 16 px and scales
-cleanly to 24 and 32 px. The set is two-tone: a dark neutral outline (`#3B4250`)
-plus one accent color per category (file and pseudocode transformations,
-navigation, search, views, lists/windows, edit, analysis, settings), with a
-light tint of that accent for body areas so every icon stays legible on both
-light and dark toolbars.
+# Bundled workbench icons
 
-Message box icons (`message_information`, `message_warning`,
-`message_critical`) take the accent that reads as their severity, the
-navigation, file and analysis accents in turn; a question takes `help`, which
-with `about` takes the information blue too.
+The SVG icons of the workbench: toolbars, menus, lists, dialogs and the quick
+start. `app/IconSet.def` is the record of the set: every icon, the group of
+commands whose color it takes, and where it comes from.
+
+| Part | Files | Source | License |
+| --- | --- | --- | --- |
+| Codicons | 140 icons, 123 different drawings | [`@vscode/codicons`](https://github.com/microsoft/vscode-codicons) 0.0.36, unmodified | CC BY 4.0, © Microsoft Corporation |
+| Operand formats | 8 `operand_*` icons | glyph outlines of JetBrains Mono NL | SIL OFL 1.1, with the font in `../fonts` |
+| Control chrome, quick start glyphs | 26 files: `check*`, `radio_dot`, `chevron_*`, `grip_*`, `menu_check-*`, `close_small`, `start_*` | authored for NeverD | AGPL-3.0-only |
+| Window icon | `app`, from `docs/assets` | the NeverD logo | AGPL-3.0-only |
+
+## Codicons
+
+[Codicons](https://github.com/microsoft/vscode-codicons) are the icons of
+Visual Studio Code. They are licensed under the
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/)
+license, whose text is `Codicons-LICENSE.txt` here. It ships with the workbench:
+embedded in the executable, in `licenses/icons` beside it and in installed
+packages. *About NeverD* credits Codicons and links the license, as the license
+asks.
+
+| | |
+| --- | --- |
+| Package | [`@vscode/codicons` 0.0.36](https://www.npmjs.com/package/@vscode/codicons/v/0.0.36), license `CC-BY-4.0`, author Microsoft Corporation |
+| Source revision | [microsoft/vscode-codicons@05f8886984a3](https://github.com/microsoft/vscode-codicons/commit/05f8886984a3f6ffa44e283928fae0e3c4cbe6c4), the `gitHead` the registry records for 0.0.36 |
+| Tarball | `https://registry.npmjs.org/@vscode/codicons/-/codicons-0.0.36.tgz`, SHA-256 `ac89ee6ce0608cc3791ad62d0b9b7a4ffb50a37258d8b7de239002c0d0e22fb6` |
+| License text | `Codicons-LICENSE.txt` is the `LICENSE` of the package, SHA-256 `d6239afa918961b465b07bf7411cbe34ff6685854f58553db7966f4881a0211f` as published, without its byte-order mark and with LF line endings, as the repository keeps its text files. `tail -c +4 LICENSE \| tr -d '\r' \| cmp - Codicons-LICENSE.txt` shows no other difference. |
+
+Each file is the `src/icons/<codicon>.svg` of that package, copied byte for
+byte. It is not edited, redrawn or recolored: the file draws in `currentColor`,
+and the workbench paints it in the color of its group (below). The record names
+the Codicon of each icon, `"Codicons: folder-opened"` for `open.svg`. To check
+a copy, unpack the tarball and compare:
+
+```sh
+cmp open.svg package/src/icons/folder-opened.svg
+```
+
+The licenses of the project do not grant rights to any Microsoft names, logos
+or trademarks, and neither does CC BY 4.0 (section 2(b)(2)). NeverD is not made
+or endorsed by Microsoft.
+
+To take a newer release, copy the files of its package again, update this
+table, `Codicons-LICENSE.txt` and `THIRD_PARTY_NOTICES.md`, and review which
+icons changed.
+
+## Colors
+
+An icon that draws in `currentColor` takes the color of its group under the
+current theme: the `Icon<Group>` roles of `app/ChromeColors.def`, which the
+icon engine (`app/Icons.cpp`) applies. A group is a kind of command (file and
+pseudocode transformations, navigation, search, views, lists and windows, edit,
+analysis, library, settings), and each color is one solid color, chosen for the
+Dark, Light and the two high-contrast themes. The message box icons take the
+color of their severity, and `NEVERD_ICON_TONE` in the record lists the few
+other icons that take the color of a group other than their own (an addition is
+green, a removal red). A selected row of a list that the Light theme fills with
+its accent shows its icons in the selection's text color; the lists of
+functions select in a neutral gray and keep them in color.
+
+A plugin's own icons (`iconFromFile`) keep the colors they were drawn in.
+
+The control chrome that the theme style sheets draw (`check`, `check_partial`,
+`radio_dot`, chevrons, toolbar grips and the menu check mark) and the quick
+start's glyphs are single-color line shapes of their own: the white ones sit on
+the accent fill of a checked control, and the others come in `-dark` and
+`-light` variants named after the theme they are drawn in, which the style
+sheet picks with its Mode placeholder.
+
+The operand formats (`#`, `0x`, `0o`, `10`, `01`, `A`, `±`, `~`) are the
+outlines of those characters in `../fonts/JetBrainsMonoNL-Regular.ttf`, set
+on the 16 px grid and drawn in `currentColor` like the Codicons.
 
 A command that varies another keeps its icon and marks the difference, so the
-two stay apart in one menu: a repeat adds the blue repeat badge in the lower
-right (`palette_repeat`, `comment_repeatable`), a move to the next or previous
-item adds an arrow (`function_next`, `search_bytes_next`), and one level of a
-stack marks its layer (`ir_low`, `ir_med`, `ir_high`). A submenu shows the
-icon of what its commands have in common (`NEVERD_MENU_ICON` in
-`app/Menus.def`).
+two stay apart in one menu. A submenu shows the icon of what its commands have
+in common (`NEVERD_MENU_ICON` in `app/Menus.def`).
 
-The chrome glyphs that the theme style sheet draws (`check`, `check_partial`,
-`radio_dot`, chevrons, toolbar grips and the menu check mark) are single-color
-line shapes. The white ones sit on the accent fill of a checked control; the
-others come in `-dark` and `-light` variants named after the theme they are
-drawn in, which the style sheet picks with its Mode placeholder.
+## Checks
 
-`app/IconSet.def` is the record of the set: every icon by the group of
-commands it serves and what it shows, and every color the set draws with. The
-workbench unit tests fail when an icon file is not in the record or a recorded
-icon has no file, when an icon leaves the 16 px grid (a chrome glyph takes the
-size of the control part it draws) or paints a color the record does not list,
-and when one embeds a raster image, text, an external reference, a script or
-an editor's metadata. `scripts/check_gui_icons.py`, run by the GUI workflow,
-fails when a horizontal or vertical stroke or an unstroked fill edge falls
-between two pixels at the icon's viewBox size, where it would draw blurred and
-darker than its color; `NEVERD_ICON_SOFT_LINE` in the record names the icons
-allowed one, with the reason. A new icon is drawn by hand in the same style
-and recorded there with its group. The window icon is the NeverD logo from
-`docs/assets`, which keeps its own colors.
+The workbench unit tests fail when an icon file is not in the record or a
+recorded icon has no file, when an icon leaves the 16 px grid (a chrome glyph
+takes the size of the control part it draws), when it is not drawn in what its
+source calls for (`currentColor` for a Codicon or outlined text, a listed color
+for the rest), when a group has no color in a theme or an icon does not take
+its group's color, and when one embeds a raster image, text, an external
+reference, a script or an editor's metadata.
+
+`scripts/check_gui_icons.py`, run by the GUI workflow, fails when a horizontal
+or vertical stroke or an unstroked fill edge falls between two pixels at the
+icon's viewBox size, where it would draw blurred and darker than its color.
+`NEVERD_ICON_SOFT_LINE` in the record names the icons allowed one, with the
+reason: Microsoft's drawings are kept as published, and a font's stems do not
+lie on the pixel grid. An icon drawn for NeverD is drawn by hand on whole
+pixels instead.

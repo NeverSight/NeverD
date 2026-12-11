@@ -23,7 +23,7 @@ themes; the System theme follows the desktop's light or dark mode, and its
 high contrast setting on Windows and macOS. It is a calm, precise analysis
 tool: a few solid surfaces a step apart, parted by hairlines, with no
 gradients, halos or shadows inside the window. Color is kept for meaning: the
-duotone icons of toolbars and menus, a blue that marks state, and one blue
+solid-color icons of toolbars and menus, a blue that marks state, and one blue
 button in each window. Asked for more polish, the user wanted this style
 unchanged, so refine within it ("Visual direction", "Workbench chrome").
 
@@ -134,16 +134,15 @@ In logical pixels, which Qt scales for the screen.
 - Menus: every command shows an icon, in menus built in code too; a submenu's
   icon shows what its commands share; a tall menu scrolls in one column
   ("Icon family", "Workbench chrome").
-- Icons: original SVGs on a 16-pixel grid, outlined in `#3B4250` with white
-  highlights and an accent for each group of commands, most of them with a
-  lighter tint for body areas: files and transformations `#D9902F`,
-  navigation, views and settings `#2F7FD9` (Visual Studio Code's blue, tint
-  `#B6D2F2`), search `#C2662D`, lists and windows `#2E9E8F`, edit `#4F9A3A`,
-  analysis `#C8455A` (no tint); the library function icon takes `#1FA7C9`.
-  No accent is violet or lavender ("Icon family"). `IconSet.def`
-  records every icon and color. A command that varies another keeps its icon
-  and marks the difference; judge a draft on the dark menu first ("Icon
-  family").
+- Icons: Codicons, the icons of Visual Studio Code (CC BY 4.0), on a 16-pixel
+  grid, with a few drawn for NeverD. Each takes one solid color for its group
+  of commands from the `Icon...` roles of `ChromeColors.def`, set for every
+  theme: amber for files and transformations, blue for navigation and views,
+  orange for search, teal for lists and windows, green for edit, red for
+  analysis, cyan for the library and settings. No color is violet or lavender
+  ("Icon family"). `IconSet.def` records every icon, its group and its source.
+  A command that varies another keeps its icon and marks the difference;
+  judge a draft on the dark menu first ("Icon family").
 - Crisp lines: straight strokes on whole pixels at 100%, and chrome lines on
   whole device pixels from 125% to 200% (`DevicePixels`,
   `scripts/check_gui_icons.py`; "Crisp lines on the pixel grid").
@@ -343,10 +342,11 @@ judge each change in the real window.
   shadow. Each platform's part lives under `app/platform`
   (`WindowFramePlatform.h`). For macOS input and validation details, read
   [macOS Qt rendering and input](macos-qt.md).
-- Keep the signature elements. The toolbar's colored duotone icons stay: the
-  user kept them over a single-accent recolor and an outline variant, and had
-  earlier rejected all-gray icons as lifeless. Refine spacing, weight, and
-  states around them instead of recoloring them.
+- Keep the signature elements. The toolbar's colored icons stay: the user
+  rejected all-gray icons as lifeless, and found Codicons in one neutral color
+  monotonous too, asking for solid colors suited to each theme ("Icon
+  family"). Refine spacing, weight, and states around them instead of
+  recoloring them.
 
 Use Visual Studio Code as a reference for technique, not as a palette to copy
 wholesale. The installed build keeps its themes in
@@ -962,23 +962,49 @@ On 2026-12-02 the user found the violet icons (the views' `#7A55C8` with its
 lavender tint, beginning with the pseudocode window's braces) ugly, out of
 keeping with the Visual Studio Code style and generic, as AI products look,
 and asked for every icon of that style to go. The views and the settings,
-whose indigo `#4E5FD6` showed a periwinkle tint that read the same way on the
-dark menu, now take the navigation blue `#2F7FD9` with `#B6D2F2`, Visual
-Studio Code's own blue; the union tile among the type kinds took the edit
-green `#4F9A3A`, apart from struct's blue, enum's orange and typedef's teal.
-Candidates compared on both menus: the teal of lists and windows folded the
-code views into the lists.
+whose indigo showed a periwinkle tint that read the same way on the dark menu,
+took Visual Studio Code's own blue; the union among the type kinds takes the
+edit green, apart from struct's blue, enum's orange and typedef's teal. Violet
+and lavender stay out of the palette. Candidates compared on both menus: a
+teal for the views folded the code views into the lists, so they share the
+navigation blue.
 
-Use NeverD's original SVGs and the icon registry. Match the icon family across
-both columns: stroke weight, corner treatment, apparent size, and color roles.
-A shared bounding box alone does not guarantee equal visual weight.
+On 2026-12-12 the user asked to try Visual Studio Code's icons in place of
+NeverD's own. They approved Codicons, the icons of Visual Studio Code, and
+found them monotonous in one neutral color: they asked for solid colors,
+designed to suit each theme, Dark or Light. The workbench therefore bundles
+Codicons (Microsoft, CC BY 4.0) and paints each in one color of its group
+under the current theme. The copies are byte for byte upstream's, and
+`resources/icons/README.md` names the release and its hashes. The license
+ships beside the icons and *About NeverD* credits it, as CC BY 4.0 asks.
+
+The colors are the `Icon...` roles of `ChromeColors.def`: one solid color per
+group and theme, one for the groups that share a kind (a warning is the files'
+amber, an error the analysis red), and `NEVERD_ICON_TONE` in `IconSet.def` for
+the few icons that take another group's color (an addition green, a removal
+red, a message its severity's). Each theme's colors are solved in OKLCH to one
+perceived lightness, corrected for the Helmholtz-Kohlrausch effect, so that no
+saturated blue or red outweighs a teal or an amber, and each holds its
+contrast on every surface it rests on: 4:1 on Light, 5.8:1 on Dark and 7:1 on
+the high contrast themes on windows, toolbars, menus, lists and tabs, and 3.1:1,
+4.2:1 and 5.5:1 on hover, selected and checked fills. Judge a change of color on
+all four themes in a capture, the dark menu first, not by its hex value. The
+Light theme fills a selected row with its accent, where a group's color all but
+vanishes, so such a row shows its icons in the selection's text color; the
+lists of functions select in neutral gray and keep them in color.
+
+Use the icon registry. Match the icon family across both columns: stroke
+weight, corner treatment, apparent size, and color roles. A shared bounding box
+alone does not guarantee equal visual weight.
 
 Quick Start uses line glyphs drawn on a 24-pixel grid, without individual rounded
 background tiles, beside outlined file icons. Keep them crisp at normal and
 fractional DPI, as the next section describes. File labels must fit their
 outline, including longer labels such as MACH, NDDB, and WASM. Follow
-`IconSet.def` for asset provenance and palette conventions; do not copy a
-third-party icon set merely to imitate an IDE.
+`IconSet.def` for the source of each icon and its palette. Another third-party
+icon set comes in only when the user asks for it, with its license, notice and
+exact revision recorded as Codicons' are; never copy one merely to imitate an
+IDE.
 
 Every menu command shows an icon. `Actions.def` gives the table's commands
 theirs and the appearance tests check them, so the gap opens where a window
@@ -986,30 +1012,29 @@ makes commands of its own: the Plugins menu showed one icon on four entries
 until the user asked for the other three. When a menu is built in code, give
 each command its icon there and test that menu's own entries the same way.
 
-Drawing a command's icon:
+Choosing a command's icon:
 
-- Start from what the menu is about and mark the difference, as the icons'
-  README says. Import process plugin is an arrow into the puzzle piece,
-  composed like `imports` and `file_load`.
-- Judge drafts on the dark menu first. The outline `#3B4250` nearly vanishes
-  on `#252526`, so an icon reads there through its fills. Carry every mark in
-  the tint, the accent or white, never in the outline alone.
-- Keep the subject whole. A puzzle piece shrunk under a corner badge lost its
-  right tab and read as a house. At full size, with the mark inside it, it
-  stayed a puzzle piece.
-- Choose the mark by what it could be mistaken for. Rows on the piece read as
-  a list of plugins, which is the manager, and three bars as a hamburger
-  menu. A play mark, as on `analyze`, says tasks that run.
-- Give a command that is no variation its own motif in the group's colors, so
-  the entries of one menu stay apart at a glance: the context menu settings
-  show a pointer opening a menu.
-- Compare drafts as Qt draws them: `QSvgRenderer` at 16 pixels on both menu
-  backgrounds, enlarged pixel for pixel, beside the icons they will sit with,
-  then at 24 and 32 pixels for 150% and 200%. The verdict is a capture of the
-  real menu.
-- A pane's tab keeps the icon it had. The Plugin tasks pane shows the plain
-  puzzle piece while the command that opens it shows the piece with the play
-  mark; the request was the menu.
+- Start from what the menu is about and mark the difference. Take the Codicon
+  whose subject it is, unmodified, and record it in `IconSet.def` as
+  `"Codicons: <name>"` with the group whose color it takes. Browse the
+  release's `src/icons`, and draw an icon for NeverD only when none fits: a
+  single path drawn in `currentColor` on the 16-pixel grid, recorded with a
+  description of what it shows.
+- A command that varies another keeps the subject of its icon and marks the
+  difference, so the two stay apart in one menu: a repeat takes the history
+  icon of the settings, and one level of a stack its own mark.
+- Keep the subject whole and read it small. An icon shrunk under a corner
+  badge loses its parts: a puzzle piece under a badge lost its right tab and
+  read as a house.
+- Choose the mark by what it could be mistaken for. Rows on a piece read as a
+  list of plugins, which is the manager, and three bars as a hamburger menu.
+- Give a command that is no variation its own motif in the group's color, so
+  the entries of one menu stay apart at a glance.
+- Compare candidates as Qt draws them: `QSvgRenderer` at 16 pixels in the
+  group's colors on all four themes' menu backgrounds, enlarged pixel for
+  pixel, beside the icons they will sit with, then at 24 and 32 pixels for 150%
+  and 200%. The verdict is a capture of the real menu.
+- A pane's tab keeps the icon it had; the request was the menu.
 
 ## Crisp lines on the pixel grid
 
@@ -1038,9 +1063,11 @@ navigation band's cursor.
   snapped, such as the 40-pixel drop glyph or a 150% scale, only need to stay
   no worse.
 - A symmetric shape with a 1-pixel line on its axis cannot be both centered and
-  crisp. Move it half a pixel off center, as `operand_negate` does, or give the
-  axis line 2 pixels. The `signatures` fingerprint keeps its soft center ridge
-  on purpose.
+  crisp. Move it half a pixel off center, or give the axis line 2 pixels, in an
+  icon drawn for NeverD. Codicons are kept as Microsoft publishes them, and the
+  operand formats are outlines of a font's glyphs, whose stems do not lie on
+  the pixel grid: `IconSet.def` records each such icon with
+  `NEVERD_ICON_SOFT_LINE` and its reason, instead of the file being edited.
 - In paint code, fill axis-aligned lines as whole-pixel `QRect`s, offset
   1-pixel pens by 0.5 in a `QRectF`, and round a computed position before
   drawing a thin line with antialiasing on, as the navigation band rounds its

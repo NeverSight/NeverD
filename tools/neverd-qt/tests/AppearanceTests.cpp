@@ -1100,6 +1100,90 @@ private slots:
                      functions) >= 4.5);
   }
 
+  void aSelectedRowKeepsItsIconOnlyWhereTheListSelectsInGray() {
+    // The Light theme fills a selected row with its accent, where the color of
+    // an icon's group all but vanishes, so the icon turns to the text color of
+    // the selection.  The Functions lists select in the menus' neutral gray,
+    // on which the icon keeps the color of its group.
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] {
+      theme.setChoice(choice);
+      theme.apply();
+    });
+    theme.setMode(Theme::Mode::Light);
+    theme.apply();
+    const QRgb group = theme.chrome(QStringLiteral("IconList")).rgb();
+    const QRgb white = theme.chrome(QStringLiteral("ListSelectionText")).rgb();
+    // Whether \p pixel is \p ink laid over \p fill with at least a quarter of
+    // its strength, as the antialiased edge of a thin stroke is: it lies on the
+    // line from the fill to the ink.
+    const auto isInk = [](QRgb pixel, QRgb fill, QRgb ink) {
+      const double seen[3] = {double(qRed(pixel) - qRed(fill)),
+                              double(qGreen(pixel) - qGreen(fill)),
+                              double(qBlue(pixel) - qBlue(fill))};
+      const double full[3] = {double(qRed(ink) - qRed(fill)),
+                              double(qGreen(ink) - qGreen(fill)),
+                              double(qBlue(ink) - qBlue(fill))};
+      const double length =
+          full[0] * full[0] + full[1] * full[1] + full[2] * full[2];
+      if (length < 1)
+        return false;
+      const double along =
+          (seen[0] * full[0] + seen[1] * full[1] + seen[2] * full[2]) / length;
+      double off = 0;
+      for (int i = 0; i < 3; ++i)
+        off += (seen[i] - along * full[i]) * (seen[i] - along * full[i]);
+      return along >= 0.25 && off <= 36;
+    };
+    // How many pixels of the first, selected row's icon are the color of its
+    // group, and how many the text color of the selection.
+    const auto ink = [&](const QString &objectName,
+                         std::pair<int, int> &counts) {
+      Session session(QStringLiteral("unused-worker"));
+      AddressSpace space;
+      ChooserView list(session, space, ChooserKind::Functions);
+      list.table()->setObjectName(objectName);
+      list.model().setLocalRows(functionRows(3));
+      list.resize(360, 160);
+      list.show();
+      QVERIFY(QTest::qWaitForWindowExposed(&list));
+      const QModelIndex first = list.table()->model()->index(0, 0);
+      list.table()->selectionModel()->select(
+          first, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+      QCoreApplication::processEvents();
+      const QImage image =
+          list.table()->viewport()->grab().toImage().convertToFormat(
+              QImage::Format_RGB32);
+      const qreal dpr = image.devicePixelRatio();
+      const QRect cell = list.table()->visualRect(first);
+      const QRect iconArea(qRound(cell.left() * dpr), qRound(cell.top() * dpr),
+                           qRound(24 * dpr), qRound(cell.height() * dpr));
+      // The corner of the row is its fill.
+      const QRgb fill = image.pixel(iconArea.left(), iconArea.top());
+      counts = {0, 0};
+      for (int y = iconArea.top(); y <= iconArea.bottom(); ++y)
+        for (int x = iconArea.left(); x <= iconArea.right(); ++x) {
+          counts.first += isInk(image.pixel(x, y), fill, group);
+          counts.second += isInk(image.pixel(x, y), fill, white);
+        }
+    };
+    const auto describeCounts = [](const std::pair<int, int> &counts) {
+      return QStringLiteral("%1 pixels in the group's color, %2 in the "
+                            "selection's text color")
+          .arg(counts.first)
+          .arg(counts.second)
+          .toLocal8Bit();
+    };
+    std::pair<int, int> gray, accent;
+    ink(QStringLiteral("functionsList"), gray);
+    QVERIFY2(gray.first > 0 && gray.second == 0,
+             describeCounts(gray).constData());
+    ink(QStringLiteral("importsList"), accent);
+    QVERIFY2(accent.first == 0 && accent.second > 0,
+             describeCounts(accent).constData());
+  }
+
   void deviceBoxesPaintAsStyleSheetsAtWholeScales_data() {
     QTest::addColumn<QString>("rule");
     QTest::addColumn<QSize>("size");

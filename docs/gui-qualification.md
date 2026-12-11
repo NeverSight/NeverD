@@ -16,8 +16,8 @@ results, not qualification of the current Qt 6.12 baseline.
   disassembly and graph, pseudocode and IR, hex, imports, exports, names,
   strings, segments, bookmarks, cross references, output with a command line,
   navigation band and status bar; IDA-default shortcuts; Visual Studio Code
-  Dark+/Light+ colors and original SVG icons; dockable, floating and saved
-  desktops.
+  Dark+/Light+ colors and SVG icons, most of them Codicons (CC BY 4.0) in one
+  color per kind of command; dockable, floating and saved desktops.
 - Classic names for generic functions (import thunks, `start`, `main`,
   `_init_proc`/`_term_proc`) across listing, function list, jumps and code text.
 - `.nddb` project databases holding the input, sidecar state and workbench

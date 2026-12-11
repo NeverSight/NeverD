@@ -106,6 +106,10 @@ else()
 endif()
 file(GLOB NEVERD_GUI_ICONS CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/*.svg")
+# The Codicons license is named, not globbed: a build without it must fail.
+set(NEVERD_GUI_ICON_NOTICES
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/Codicons-LICENSE.txt"
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/README.md")
 file(GLOB NEVERD_GUI_FONTS CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/*.ttf"
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/*.ttc"
@@ -113,7 +117,7 @@ file(GLOB NEVERD_GUI_FONTS CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/README.md")
 qt_add_resources(neverd_gui_app "workbench_assets" PREFIX /neverd
   BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources"
-  FILES ${NEVERD_GUI_ICONS} ${NEVERD_GUI_FONTS}
+  FILES ${NEVERD_GUI_ICONS} ${NEVERD_GUI_ICON_NOTICES} ${NEVERD_GUI_FONTS}
         "${CMAKE_CURRENT_SOURCE_DIR}/resources/theme.qss"
         "${CMAKE_CURRENT_SOURCE_DIR}/resources/theme-high-contrast.qss")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../../docs/assets/neverd-logo-dark.svg"
@@ -154,6 +158,19 @@ elseif(APPLE)
     DESTINATION "$<TARGET_BUNDLE_DIR_NAME:neverd-qt>/Contents/Resources/licenses/fonts")
 else()
   install(FILES ${NEVERD_GUI_FONT_NOTICES} DESTINATION share/neverd/licenses/fonts)
+endif()
+
+add_custom_command(TARGET neverd-qt POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_gui_build_notices}/icons"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NEVERD_GUI_ICON_NOTICES}
+    "${_gui_build_notices}/icons")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  install(FILES ${NEVERD_GUI_ICON_NOTICES} DESTINATION "NeverD.app/Contents/Resources/licenses/icons")
+elseif(APPLE)
+  install(FILES ${NEVERD_GUI_ICON_NOTICES}
+    DESTINATION "$<TARGET_BUNDLE_DIR_NAME:neverd-qt>/Contents/Resources/licenses/icons")
+else()
+  install(FILES ${NEVERD_GUI_ICON_NOTICES} DESTINATION share/neverd/licenses/icons)
 endif()
 
 file(GLOB NEVERD_TRANSLATIONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.ts")

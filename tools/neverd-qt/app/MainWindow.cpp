@@ -4543,7 +4543,11 @@ void MainWindow::showAbout() {
       QMessageBox::NoIcon, tr("About NeverD"),
       tr("<h3>NeverD %1</h3><p>Interactive disassembler and decompiler "
          "workbench.</p><p>Licensed under the GNU Affero General Public "
-         "License v3. Icons are original NeverD artwork.</p>"
+         "License v3. Most icons are <a "
+         "href=\"https://github.com/microsoft/vscode-codicons\">Codicons</a> "
+         "by Microsoft, used under <a "
+         "href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY "
+         "4.0</a>; the rest are original NeverD artwork.</p>"
          "<p><a href=\"https://github.com/NeverSight/NeverD\">"
          "github.com/NeverSight/NeverD</a></p>")
           .arg(QCoreApplication::applicationVersion()),

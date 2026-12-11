@@ -7,9 +7,11 @@ class QAbstractFileIconProvider;
 
 namespace neverd::gui {
 
-/// Original workbench icon \p name (resources/icons/<name>.svg), rendered
-/// from SVG at every requested size and device pixel ratio without relying
-/// on an icon-engine plugin.  Unknown names yield a null icon.
+/// Workbench icon \p name (resources/icons/<name>.svg), rendered from SVG at
+/// every requested size and device pixel ratio without relying on an
+/// icon-engine plugin.  A glyph that is drawn in `currentColor`, as most are,
+/// takes the color of its group (IconSet.def) under the current theme.
+/// Unknown names yield a null icon.
 QIcon icon(const QString &name);
 
 /// Local PNG/ICO or SVG icon. SVG uses the same DPI-aware renderer as built-in

@@ -73,7 +73,13 @@ class CheckGuiIconsTest(unittest.TestCase):
         ridge = '<path d="M8 8.5v4" stroke="#FFFFFF"/>'
         self.assertEqual(len(self.problems(ridge, name="signatures")), 1)
         self.assertEqual(self.problems(ridge, allowed={"signatures"}, name="signatures"), [])
-        self.assertIn("signatures", icons.allowed_icons(icons.RECORD))
+
+    def test_every_soft_line_in_the_record_names_an_icon(self) -> None:
+        # A renamed or removed icon must not leave its exception behind, and the
+        # record's own comment on the macro is no exception.
+        recorded = icons.allowed_icons(icons.RECORD)
+        self.assertTrue(recorded)
+        self.assertEqual(sorted(recorded - {path.stem for path in icons.ICONS.glob("*.svg")}), [])
 
     def test_unreadable_geometry_fails_instead_of_passing(self) -> None:
         self.assertEqual(len(self.problems('<path d="M2 2h4" transform="translate(.5 0)" '

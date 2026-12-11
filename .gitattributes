@@ -39,3 +39,4 @@ LICENSES/node/LICENSE whitespace=-space-before-tab
 LICENSES/nlohmann-json/LICENSE.MIT whitespace=-blank-at-eol
 unittests/web/fixtures/webpack-commonjs-upstream.md whitespace=-blank-at-eol
 unittests/web/fixtures/webpack-commonjs.bundle.txt whitespace=-blank-at-eol
+tools/neverd-qt/resources/icons/Codicons-LICENSE.txt whitespace=-blank-at-eol
