@@ -819,6 +819,32 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
+- **Thumb: a register only the skipped way of an IT block keeps stays a
+  parameter.** `ite ne; ldrne r3, [r5, #0xc]; addeq r3, r0, #0xc` (a clang
+  Thumb Lua's `lua_getlocal`, `lua_setlocal`) guards the load and selects
+  r0 + 12 where the guard skips it. The MedIR body reads nothing of the old
+  R3 (`foldUnobservedPhiArms`), but ARM parameters follow the call-graph
+  register summary, whose liveness still reads R3 on the skipped way: the
+  definition keeps an unused placeholder and its callers pass 0. Lifting an
+  IT block as one if/else (its then and else instructions on two paths,
+  with no guard and no select) would remove both; otherwise the summary's
+  liveness needs the same edge rule.
+- **ARM: a stack canary left in R1 widens the return.** The same Lua's
+  `luaH_getstr` loads its canary into R1 for the check (`ldr r1, [sp,
+  #0x14]; ...; popeq {r7, pc}`), so every return leaves it there and the
+  return contract takes R1 as the high half of a 64-bit result. Its
+  callers keep the low half, so the values hold, but the declaration is
+  `int64_t` where the routine returns a pointer.
+- **ARM EABI division helpers have no prototypes.** `__aeabi_uidivmod`
+  (quotient in R0, remainder in R1) and its kin are declared
+  `extern uint64_t __aeabi_uidivmod();` and called with whatever R2 and R3
+  hold, four arguments, which trap where a way leaves them unset (two calls
+  in the clang Thumb Lua).
+- **Thumb function discovery decodes IT blocks with its own handles.**
+  `FunctionDiscoveryARM` opens its own Capstone handles and does not use
+  `Decoder::decodeThumbPhysical`, which spends and replays IT state by
+  address; a scan that leaves an IT block midway can give the next
+  instructions it classifies a stale condition.
 - **LLVM route: Rust x86_64-apple-darwin functions left after in-code
   switch tables.** Since 092fb45c2b the probes keep four refusals each
   (eight images). `OnceCell::try_init` still
