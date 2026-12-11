@@ -212,6 +212,7 @@ template <class ELFT> class ELFInspector {
         return Strings.takeError();
       const auto Prefix =
           "elf.symbol." + std::to_string(&SH - Headers.data()) + ".";
+      const auto Search = Out.symbolSearch(Prefix);
       for (const auto &Symbol : *Table) {
         if (Out.stopped())
           return Error::success();
@@ -219,7 +220,7 @@ template <class ELFT> class ELFInspector {
         if (!Name)
           return Name.takeError();
         Out.addSymbol(
-            Prefix, &Symbol - Table->data(), *Name, Symbol.st_value,
+            Search, &Symbol - Table->data(), *Name, Symbol.st_value,
             [&](Field &Row) {
               Row.Encoding = Out.fileSpan(&Symbol, sizeof(Symbol));
               Row.ByteOrder = Order;

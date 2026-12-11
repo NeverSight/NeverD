@@ -113,6 +113,7 @@ void segment(const MachOObjectFile &Obj,
 }
 
 Error symbols(const MachOObjectFile &Obj, Report &Out, StringRef Order) {
+  const auto Search = Out.symbolSearch("macho.symbol.");
   const auto SymbolTable = Obj.getSymtabLoadCommand();
   const auto Width =
       Obj.is64Bit() ? sizeof(MachO::nlist_64) : sizeof(MachO::nlist);
@@ -128,7 +129,7 @@ Error symbols(const MachOObjectFile &Obj, Report &Out, StringRef Order) {
                                ? Obj.getSymbol64TableEntry(Ref).n_value
                                : Obj.getSymbolTableEntry(Ref).n_value;
     Out.addSymbol(
-        "macho.symbol.", Index, *Name, Value,
+        Search, Index, *Name, Value,
         [&](Field &Row) {
           const auto At = uint64_t(SymbolTable.symoff) + Width * Index;
           if (At <= Obj.getData().size() && Width <= Obj.getData().size() - At)

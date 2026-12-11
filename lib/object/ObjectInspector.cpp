@@ -538,13 +538,13 @@ bool Report::orderedBefore(FieldKey A, FieldKey B) const {
   return Request.Descending ? Order > 0 : Order < 0;
 }
 
-bool Report::matchesText(FieldKey Key) const {
+bool Report::matchesText(FieldKey Key, bool SearchMatched) const {
   if (!Request.FieldID.empty() && Key.ID != Request.FieldID)
     return false;
   if (!Request.SelectedName.empty() && Key.Name != Request.SelectedName &&
       Key.ID != Request.SelectedName)
     return false;
-  return Request.Search.empty() ||
+  return SearchMatched || Request.Search.empty() ||
          Key.Name.contains_insensitive(Request.Search) ||
          Key.ID.contains_insensitive(Request.Search) ||
          Key.Value.contains_insensitive(Request.Search);
@@ -567,12 +567,34 @@ void Report::add(Field Row) {
     keep(Row.key(), [&] { return std::move(Row); });
 }
 
-void Report::addSymbol(StringRef Prefix, uint64_t Index, StringRef Name,
+SymbolSearch Report::symbolSearch(StringRef IDPrefix) const {
+  const StringRef Search = Request.Search;
+  if (Search.empty())
+    return {IDPrefix, false};
+
+  // A decimal suffix can match a digit-only query or extend a suffix
+  // of the prefix through the last non-digit in the query.
+  const auto LastNonDigit = Search.find_last_not_of("0123456789");
+  const bool MatchID =
+      LastNonDigit == StringRef::npos ||
+      IDPrefix.contains_insensitive(Search) ||
+      IDPrefix.ends_with_insensitive(Search.take_front(LastNonDigit + 1));
+  constexpr size_t HexWidth = 2 + std::numeric_limits<uint64_t>::digits / 4;
+  const bool MatchValue =
+      Search.size() <= HexWidth &&
+      Search.find_first_not_of("0123456789abcdefABCDEFxX") == StringRef::npos;
+  return {IDPrefix, MatchID || MatchValue};
+}
+
+void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
                        uint64_t Value, function_ref<void(Field &)> Locate,
                        function_ref<std::string()> Describe) {
-  if (Request.Sort.empty() && Request.Search.empty() &&
-      Request.FieldID.empty() && Request.SelectedName.empty() &&
-      !Request.Range &&
+  const bool SearchMatched = !Search.MatchIDOrValue;
+  if (SearchMatched && !Request.Search.empty() &&
+      !Name.contains_insensitive(Request.Search))
+    return;
+  if (Request.Sort.empty() && SearchMatched && Request.FieldID.empty() &&
+      Request.SelectedName.empty() && !Request.Range &&
       (Matches < Request.Offset || Rows.size() == Request.Limit)) {
     ++Matches;
     return;
@@ -587,10 +609,10 @@ void Report::addSymbol(StringRef Prefix, uint64_t Index, StringRef Name,
   }
 
   SmallString<32> ID;
-  (Twine(Prefix) + Twine(Index)).toVector(ID);
+  (Twine(Search.IDPrefix) + Twine(Index)).toVector(ID);
   const auto Text = hex(Value);
   const FieldKey Key{ID, Name, Text};
-  if (!matchesText(Key))
+  if (!matchesText(Key, SearchMatched))
     return;
   keep(Key, [&] {
     Field Row = Located ? std::move(*Located) : Field{};

@@ -192,6 +192,11 @@ class ObjectInspector(unittest.TestCase):
         self.assertEqual(row["encoding"], [{"kind": "file", "start": "0x4e", "size": "0x12"}])
         self.assertEqual(row["bytes"], image[78:96].hex())
 
+        for term, expected in [("F.SYMBOL.1", "coff.symbol.1"),
+                               ("0X10", "coff.symbol.3")]:
+            match = self.cli("objdump", source, "--symbols", f"--filter={term}", "--json")
+            self.assertEqual([row["id"] for row in match["rows"]], [expected])
+
         struct.pack_into("<II", image, 60 + 4 * 18, 0, 100)
         source.write_bytes(image)
         bad = self.cli("objdump", source, "--symbols", "--limit=1", "--json", code=2)

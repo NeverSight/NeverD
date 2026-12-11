@@ -64,6 +64,11 @@ struct Field {
   FieldKey key() const { return {ID, Name, Value}; }
 };
 
+struct SymbolSearch {
+  llvm::StringRef IDPrefix;
+  bool MatchIDOrValue;
+};
+
 struct Query {
   std::string Table;
   std::string Search;
@@ -88,9 +93,10 @@ public:
   Report(llvm::StringRef File, const Query &Request, StopProbe Stop);
 
   void add(Field Row);
+  SymbolSearch symbolSearch(llvm::StringRef IDPrefix) const;
   /// The reader still validates every symbol. Build its display fields and
   /// locators only when selection or sorting needs them.
-  void addSymbol(llvm::StringRef Prefix, uint64_t Index, llvm::StringRef Name,
+  void addSymbol(SymbolSearch Search, uint64_t Index, llvm::StringRef Name,
                  uint64_t Value, llvm::function_ref<void(Field &)> Locate,
                  llvm::function_ref<std::string()> Describe);
   void field(llvm::StringRef ID, llvm::StringRef Name, uint64_t Value,
@@ -116,7 +122,7 @@ public:
 private:
   std::optional<Span> relativeEncoding(const std::optional<Span> &) const;
   llvm::json::Object encodeField(const Field &) const;
-  bool matchesText(FieldKey) const;
+  bool matchesText(FieldKey, bool SearchMatched = false) const;
   bool matchesRange(const Field &) const;
   bool orderedBefore(FieldKey, FieldKey) const;
   void keep(FieldKey, llvm::function_ref<Field()> Materialize);

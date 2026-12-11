@@ -487,6 +487,7 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
       Out.add(std::move(Row));
     }
   } else if (Out.wants("symbols")) {
+    const auto Search = Out.symbolSearch("coff.symbol.");
     for (const auto &Symbol : Obj.symbols()) {
       if (Out.stopped())
         break;
@@ -495,7 +496,7 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
         return Name.takeError();
       const auto Raw = Obj.getCOFFSymbol(Symbol);
       Out.addSymbol(
-          "coff.symbol.", Obj.getSymbolIndex(Raw), *Name, Raw.getValue(),
+          Search, Obj.getSymbolIndex(Raw), *Name, Raw.getValue(),
           [&](Field &Row) {
             Row.Encoding =
                 Out.fileSpan(Raw.getRawPtr(), Obj.getSymbolTableEntrySize());
