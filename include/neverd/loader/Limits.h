@@ -145,6 +145,12 @@ inline constexpr size_t kLSDAMaxLSDABytes = 1u << 20;
 /// Largest mangled RTTI name followed out of a `std::type_info`.
 inline constexpr size_t kLSDAMaxTypeNameBytes = 4096;
 
+// lib/loader/DataSymbolBinding.cpp
+/// Largest virtual table or VTT a symbol that states no extent (Mach-O,
+/// COFF) is taken to span, up to the next symbol of its section: 8192
+/// entries of eight bytes. A larger one is no linked object.
+inline constexpr uint64_t kItaniumVTableMaxBytes = 64 * 1024;
+
 // lib/loader/ELF/ARMEHABIDetail.h
 /// Ceiling on index entries read from one image.  A `.ARM.exidx` covers every
 /// function, and the largest shipped ARM32 objects are far below this.

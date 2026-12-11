@@ -10153,7 +10153,11 @@ copied (`collectLinkedDataObjects`); one a C library header declares, as
 type_info has the two words the Itanium C++ ABI gives each, its virtual
 table pointer and its name, and a type's name its bytes to the NUL: Mach-O's
 linker makes a weak private external `__ZTI1E` local, and a throw named its
-storage copy, which a catch of the program's own type_info never matched. A catch compares type_info objects, and a
+storage copy, which a catch of the program's own type_info never matched. A
+virtual table or a VTT spans to the next symbol of its section (its segment
+where the image names no section), at most `kItaniumVTableMaxBytes`: each
+single-function unit of `Base`'s constructor and destructor defined its own
+`Base_vtable`, and Mach-O's linker refused the duplicate symbols. A catch compares type_info objects, and a
 copy of one has none of the vtable pointers the loader relocates; the
 program's own object is the same in the image's process and in a program built
 again from the C. HighC declares each such object it reaches as bytes bound to

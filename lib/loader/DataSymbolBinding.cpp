@@ -13,12 +13,15 @@
 #include "neverd/loader/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 namespace neverd {
 namespace {
@@ -43,10 +46,14 @@ constexpr unsigned kItaniumTypeInfoWords = 2;
 /// The bytes the Itanium C++ ABI gives the identity object \p Sym names, in
 /// an image whose symbols state no extent (Mach-O, COFF) and whose debug
 /// information describes no type_info: a type_info's first two words, where
-/// code takes its address, and a type's name up to its terminating NUL.
-/// None for a virtual table or a VTT, whose extent the class's layout
-/// gives, or for an image whose symbols state one.
-uint64_t itaniumIdentityExtent(const BinaryImage &Image, const Symbol &Sym) {
+/// code takes its address, and a type's name up to its terminating NUL. A
+/// virtual table or a VTT, whose entries the class's layout counts, spans
+/// to the next symbol \p Starts holds, within its section: on Mach-O each
+/// single-function C unit otherwise defined its own copy of `__ZTV4Base`,
+/// and linking them failed on the duplicates. None for an image whose
+/// symbols state an extent.
+uint64_t itaniumIdentityExtent(const BinaryImage &Image, const Symbol &Sym,
+                               llvm::ArrayRef<va_t> Starts) {
   if (!Image.isMachO() && Image.Format != BinaryFormat::COFF)
     return 0;
   llvm::StringRef Name = Sym.Name;
@@ -57,6 +64,31 @@ uint64_t itaniumIdentityExtent(const BinaryImage &Image, const Symbol &Sym) {
     return Word && Image.readVA(Sym.Addr, kItaniumTypeInfoWords * Word)
                ? kItaniumTypeInfoWords * Word
                : 0;
+  if (Name.starts_with("_ZTV") || Name.starts_with("_ZTT")) {
+    // Within its section, or its segment where the image names no section.
+    va_t Begin = 0;
+    uint64_t Size = 0;
+    if (const Section *Owner = Image.getSectionFor(Sym.Addr)) {
+      Begin = Owner->VA;
+      Size = Owner->Size;
+    } else if (const Segment *Mapped = Image.getSegmentFor(Sym.Addr)) {
+      Begin = Mapped->VA;
+      Size = Mapped->Size;
+    }
+    if (!Word || !Size || Size > InvalidVA - Begin)
+      return 0;
+    va_t End = Begin + Size;
+    if (const auto Next =
+            std::upper_bound(Starts.begin(), Starts.end(), Sym.Addr);
+        Next != Starts.end() && *Next < End)
+      End = *Next;
+    const uint64_t Bytes = End - Sym.Addr;
+    return Bytes >= 2 * Word &&
+                   Bytes <= ::neverd::limits::loader::kItaniumVTableMaxBytes &&
+                   Image.readVA(Sym.Addr, Bytes)
+               ? Bytes
+               : 0;
+  }
   if (!Name.starts_with("_ZTS"))
     return 0;
   for (uint64_t Length = 0;
@@ -218,11 +250,18 @@ collectLinkedDataObjects(const BinaryImage &Image) {
     Add(Addr, Name);
   if (Image.IsRelocatable)
     return Objects;
+  // Where the next object of a section begins (itaniumIdentityExtent).
+  std::vector<va_t> Starts;
+  for (const Symbol &Sym : Image.Symbols)
+    if (!Sym.IsSection)
+      Starts.push_back(Sym.Addr);
+  llvm::sort(Starts);
+  Starts.erase(std::unique(Starts.begin(), Starts.end()), Starts.end());
   for (const Symbol &Sym : Image.Symbols)
     if (!Sym.IsFunc && isExternalItaniumIdentitySymbol(Sym.Name)) {
       if (Extents.count(Sym.Addr))
         Add(Sym.Addr, Sym.Name);
-      else if (const uint64_t Bytes = itaniumIdentityExtent(Image, Sym))
+      else if (const uint64_t Bytes = itaniumIdentityExtent(Image, Sym, Starts))
         Objects.emplace(Sym.Addr, LinkedDataObject{Sym.Name, Bytes});
     }
   // A COFF symbol states no extent: a vftable's is its entries'.

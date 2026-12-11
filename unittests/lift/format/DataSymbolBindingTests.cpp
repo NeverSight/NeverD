@@ -1358,7 +1358,9 @@ TEST(DataSymbolBindings, MachOAndCOFFIdentitiesTakeTheirABIExtents) {
   // of __ZTI1E, a type_info the linker made local (weak private external)
   // that the program's rest defines too: the ABI gives it the virtual table
   // pointer and the name every type_info begins with, and the type's name
-  // its bytes to the NUL. A virtual table's extent is its class's layout.
+  // its bytes to the NUL. A virtual table spans to the next symbol of its
+  // section: each single-function C unit defined its own `__ZTV4Base`
+  // before, and Mach-O's linker refused the duplicates.
   for (const BinaryFormat Format :
        {BinaryFormat::MachO, BinaryFormat::COFF, BinaryFormat::ELF}) {
     SCOPED_TRACE(static_cast<int>(Format));
@@ -1396,6 +1398,7 @@ TEST(DataSymbolBindings, MachOAndCOFFIdentitiesTakeTheirABIExtents) {
     }
     const std::map<va_t, std::pair<std::string, uint64_t>> Expected{
         {Const.VA, {Prefix + "_ZTI1E", 16}},
+        {Const.VA + 0x10, {Prefix + "_ZTV1B", 16}},
         {Const.VA + 0x30, {Prefix + "_ZTS1E", 3}}};
     EXPECT_EQ(Linked, Expected);
   }

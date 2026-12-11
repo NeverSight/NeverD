@@ -23607,9 +23607,9 @@ binding for a called import's slot, a slot the pointer table names another
 symbol for, or the personality routine.
 `DataSymbolBindings.MachOAndCOFFIdentitiesTakeTheirABIExtents` requires a
 Mach-O and a COFF type_info, whose symbols state no extent, to be linked with
-the two words the ABI gives each and a type's name with its bytes to the NUL,
-and no vtable or anonymous namespace's type_info, nor an ELF one with no
-stated extent.
+the two words the ABI gives each, a type's name with its bytes to the NUL
+and a vtable up to the next symbol, and no anonymous namespace's type_info,
+nor an ELF one with no stated extent.
 `AC_FrameCleansUpAsTheOriginalDoes` does the same for a C
 function built with `-fexceptions`, whose `__attribute__((cleanup))` runs while
 a C++ exception passes it on to an original catch.
