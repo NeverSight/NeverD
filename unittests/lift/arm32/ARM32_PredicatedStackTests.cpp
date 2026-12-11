@@ -97,6 +97,102 @@ TEST(ARM32PredicatedStack, PredicatedPushTransfersThroughSp) {
   EXPECT_FALSE(writes(Ops, armreg::R4));
 }
 
+/// The condition the Thumb instruction \p Bytes at \p Addr decodes with.
+ARMCC_CondCodes thumbCondition(Decoder &Dec, llvm::ArrayRef<uint8_t> Bytes,
+                               va_t Addr) {
+  DecodedInsn Insn{};
+  EXPECT_EQ(Dec.decodeOne(Bytes.data(), Bytes.size(), Addr, Insn),
+            Bytes.size());
+  return Insn.Raw && Insn.Raw->detail ? Insn.Raw->detail->arm.cc
+                                      : ARMCC_Invalid;
+}
+
+TEST(ARM32PredicatedStack, ThumbITConditionsHoldAcrossOtherDecodes) {
+  // itttt eq; addeq sp, #8; popeq.w {r4, lr}; addeq sp, #8; bxeq lr, as the
+  // image holds them.
+  const uint8_t Block[] = {0x01, 0xbf, 0x02, 0xb0, 0xbd, 0xe8,
+                           0x10, 0x40, 0x02, 0xb0, 0x70, 0x47};
+  const uint8_t AddSp[] = {0x02, 0xb0};
+  const uint8_t Pop[] = {0xbd, 0xe8, 0x10, 0x40};
+  const uint8_t Return[] = {0x70, 0x47};
+  // mov r1, r4, outside the block.
+  const uint8_t Move[] = {0x21, 0x46};
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::ARM, InstructionMode::Thumb));
+  DecodedInsn Insn{};
+  ASSERT_EQ(Dec.decodeOne(Block, sizeof(Block), 0x1000, Insn), 2);
+  EXPECT_EQ(thumbCondition(Dec, AddSp, 0x1002), ARMCC_EQ);
+  EXPECT_EQ(thumbCondition(Dec, Pop, 0x1004), ARMCC_EQ);
+  // A decode elsewhere leaves the block: it takes none of its conditions.
+  EXPECT_EQ(thumbCondition(Dec, Move, 0x2000), ARMCC_AL);
+  // The rest of the block keeps its conditions, decoded in any order.
+  EXPECT_EQ(thumbCondition(Dec, Return, 0x100a), ARMCC_EQ);
+  EXPECT_EQ(thumbCondition(Dec, AddSp, 0x1008), ARMCC_EQ);
+  EXPECT_EQ(thumbCondition(Dec, Return, 0x100a), ARMCC_EQ);
+  EXPECT_EQ(thumbCondition(Dec, Pop, 0x1004), ARMCC_EQ);
+  EXPECT_EQ(thumbCondition(Dec, Move, 0x2000), ARMCC_AL);
+  // Straight after the block's last instruction nothing is governed.
+  ASSERT_EQ(Dec.decodeOne(Block, sizeof(Block), 0x1000, Insn), 2);
+  for (const auto &[Bytes, Addr] :
+       {std::pair<llvm::ArrayRef<uint8_t>, va_t>{AddSp, 0x1002},
+        {Pop, 0x1004},
+        {AddSp, 0x1008},
+        {Return, 0x100a}})
+    EXPECT_EQ(thumbCondition(Dec, Bytes, Addr), ARMCC_EQ);
+  EXPECT_EQ(thumbCondition(Dec, Move, 0x100c), ARMCC_AL);
+}
+
+TEST(ARM32PredicatedStack, AThumbITDecodedInsideAnInstructionGovernsNothing) {
+  // ldr.w r11, [r1, #0xf08], whose second halfword reads as `it eq`, and
+  // mov r1, r4 after it.
+  const uint8_t Load[] = {0xd1, 0xf8, 0x08, 0xbf};
+  const uint8_t Move[] = {0x21, 0x46};
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::ARM, InstructionMode::Thumb));
+  // A decode from inside the load takes its second halfword for an IT...
+  thumbCondition(Dec, llvm::ArrayRef<uint8_t>(Load).drop_front(2), 0x3002);
+  // ...but straight after the load as a whole, the move is governed by none.
+  EXPECT_EQ(thumbCondition(Dec, Load, 0x3000), ARMCC_AL);
+  EXPECT_EQ(thumbCondition(Dec, Move, 0x3004), ARMCC_AL);
+  thumbCondition(Dec, Load, 0x3000);
+  EXPECT_EQ(thumbCondition(Dec, Move, 0x3004), ARMCC_AL);
+}
+
+TEST(ARM32PredicatedStack, AThumbITInDataGovernsNoInstructionItOverlaps) {
+  // Data that reads as `itt eq` and the first halfword of a 32-bit
+  // instruction, then code: ldr.w r4, [r1, #0x621], whose second halfword
+  // reads as mov r1, r4.
+  const uint8_t Bytes[] = {0x04, 0xbf, 0xd1, 0xf8, 0xd1, 0xf8, 0x21, 0x46};
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::ARM, InstructionMode::Thumb));
+  DecodedInsn Insn{};
+  ASSERT_EQ(Dec.decodeOne(Bytes, sizeof(Bytes), 0x6000, Insn), 2);
+  EXPECT_EQ(
+      thumbCondition(Dec, llvm::ArrayRef<uint8_t>(Bytes).drop_front(4), 0x6004),
+      ARMCC_AL);
+  // The data's second instruction would start inside the load.
+  EXPECT_EQ(
+      thumbCondition(Dec, llvm::ArrayRef<uint8_t>(Bytes).drop_front(6), 0x6006),
+      ARMCC_AL);
+}
+
+TEST(ARM32PredicatedStack, AnAddressTwoThumbITsClaimTakesNoCondition) {
+  // itt eq; ldreq.w r11, [r1, #0xf18]; moveq r1, r4.  The load's second
+  // halfword reads as `it ne`, which would govern the move too.  Which IT
+  // governs it is not trusted to the order of the decodes: the move takes
+  // no condition.
+  const uint8_t Bytes[] = {0x04, 0xbf, 0xd1, 0xf8, 0x18, 0xbf, 0x21, 0x46};
+  const uint8_t Move[] = {0x21, 0x46};
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::ARM, InstructionMode::Thumb));
+  DecodedInsn Insn{};
+  ASSERT_EQ(Dec.decodeOne(Bytes, sizeof(Bytes), 0x7000, Insn), 2);
+  EXPECT_EQ(thumbCondition(Dec, Move, 0x2000), ARMCC_AL);
+  ASSERT_EQ(Dec.decodeOne(Bytes + 4, sizeof(Bytes) - 4, 0x7004, Insn), 2);
+  EXPECT_EQ(thumbCondition(Dec, Move, 0x2000), ARMCC_AL);
+  EXPECT_EQ(thumbCondition(Dec, Move, 0x7006), ARMCC_AL);
+}
+
 /// The body of \p Name's definition in \p Source, or empty.
 std::string definitionBody(const std::string &Source, const std::string &Name) {
   for (size_t At = Source.find(" " + Name + "("); At != std::string::npos;
@@ -119,7 +215,8 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
       << llvm::toString(ImageOrErr.takeError());
   const BinaryImage &Img = *ImageOrErr;
   const char *Functions[] = {"pred_return_arm", "pred_single_arm",
-                             "pred_return_thumb"};
+                             "pred_return_thumb", "pred_it_split_thumb",
+                             "pred_it_skip_select_thumb"};
   llvm::LLVMContext Ctx;
   PipelineOptions Opts;
   Opts.EmitDumpOutput = false;
@@ -142,7 +239,9 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
   const std::pair<const char *, std::vector<const char *>> Results[] = {
       {"pred_return_arm", {"7", "+ 1"}},
       {"pred_single_arm", {"5", "9"}},
-      {"pred_return_thumb", {"7", "+ 1"}}};
+      {"pred_return_thumb", {"7", "+ 1"}},
+      {"pred_it_split_thumb", {"5", "9", "+ 3"}},
+      {"pred_it_skip_select_thumb", {"0xC"}}};
   for (const auto &[Name, Values] : Results) {
     SCOPED_TRACE(Name);
     EXPECT_NE(Source.find(std::string("int32_t ") + Name + "("),
@@ -154,6 +253,10 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
     for (const char *Value : Values)
       EXPECT_NE(Body.find(Value), std::string::npos) << Value << Body;
   }
+  // R3, which only a skipped way would have kept, is never read.
+  const std::string Body = definitionBody(Source, "pred_it_skip_select_thumb");
+  EXPECT_EQ(Body.find("arg2"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("arg3"), std::string::npos) << Body;
 }
 
 } // namespace

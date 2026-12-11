@@ -2853,6 +2853,12 @@ MedFunc LowToMedConverter::convertFunction(
     // has ruled out.
     if (foldDominatedSelects(Func))
       debugVerifyMedFunc(Func, "foldDominatedSelects");
+    // A PHI arm that a selection never takes where the arm's edge leaves
+    // reads no register (`ite ne; ldrne r3, [r5]; addeq r3, r0, #12` where
+    // the load's guard skips it), and the merges that only fed that arm go
+    // with it, before ABI discovery invents a parameter for what they read.
+    if (foldUnobservedPhiArms(Func))
+      debugVerifyMedFunc(Func, "foldUnobservedPhiArms");
     // A CPUID whose constant leaf ignores ECX reads no sub-leaf.
     if (TheArch == Arch::X64 || TheArch == Arch::X86)
       if (dropIgnoredCpuidSubleaves(Func))

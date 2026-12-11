@@ -197,6 +197,214 @@ public:
     return Changed;
   }
 
+  /// The definition a read of \p V names.  Every view of a register shares
+  /// its versions (MedDCE keeps the same rule), so a register's value is
+  /// named by its offset and version, any other value by its own identity.
+  using Definition = std::tuple<uint8_t, uint64_t, int>;
+  static Definition definitionKey(const MedVar &V) {
+    if (V.Kind == MedVar::Reg)
+      return {1, V.RegOff, V.SSAVer};
+    return {0, static_cast<uint64_t>(static_cast<uint32_t>(V.Id)), V.SSAVer};
+  }
+
+  /// Replace with zero each PHI arm that no read sees: the PHI's one use is
+  /// a selection later in its block that writes the PHI's own register,
+  /// after nothing that reads registers it does not name, and the branch
+  /// that ends the arm's edge decides the selection for its other arm.
+  /// `ite ne; ldrne r3, [r5, #0xc]; addeq r3, r0, #0xc` skips the load where
+  /// Z is set and selects r0 + 12 there: what R3 held before is never read.
+  bool foldUnobservedArms() {
+    if (!buildDominators())
+      return false;
+    struct Use {
+      unsigned Count = 0;
+      size_t Block = 0, Op = 0;
+    };
+    llvm::DenseMap<Definition, Use> Uses;
+    for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+      const MedBlock &Block = Func.Blocks[I];
+      // A PHI's read is not a selection's.
+      for (const PhiNode &Phi : Block.Phis)
+        for (const auto &[Pred, Arg] : Phi.Args)
+          if (!Arg.isConst())
+            Uses[definitionKey(Arg)].Count += 2;
+      for (size_t K = 0; K < Block.Ops.size(); ++K)
+        for (unsigned N = 0; N < Block.Ops[K].NumInputs; ++N)
+          if (const MedVar &In = Block.Ops[K].Inputs[N]; !In.isConst()) {
+            Use &Read = Uses[definitionKey(In)];
+            ++Read.Count;
+            Read.Block = I;
+            Read.Op = K;
+          }
+    }
+    bool Changed = false;
+    llvm::SmallVector<MedVar, 4> Orphans;
+    for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+      MedBlock &Block = Func.Blocks[I];
+      if (Order[I] < 0 || !Block.ExceptionalSuccs.empty())
+        continue;
+      for (PhiNode &P : Block.Phis) {
+        const auto Read = Uses.find(definitionKey(P.Output));
+        if (P.Output.Kind != MedVar::Reg || Read == Uses.end() ||
+            Read->second.Count != 1 || Read->second.Block != I)
+          continue;
+        const MedOp &Select = Block.Ops[Read->second.Op];
+        const unsigned Arm =
+            Select.Opcode != NdOp::SELECT || Select.NumInputs != 3 ? 0
+            : Select.Inputs[1] == P.Output                         ? 1
+            : Select.Inputs[2] == P.Output                         ? 2
+                                                                   : 0;
+        // Past the selection the register holds another value, so no read
+        // the ABI later gives a call or a return can see the PHI's.
+        if (!Arm || Select.Output.Kind != MedVar::Reg ||
+            Select.Output.RegOff != P.Output.RegOff ||
+            Select.Output.Size != P.Output.Size ||
+            std::any_of(Block.Ops.begin(), Block.Ops.begin() + Read->second.Op,
+                        readsUnnamedState))
+          continue;
+        const Condition Selects = canonical(Select.Inputs[0]);
+        for (auto &[Pred, Arg] : P.Args) {
+          const auto From = IndexOfId.find(Pred);
+          // An edge back into the block may test a value it redefines.
+          if (Arg.isConst() || From == IndexOfId.end() ||
+              Order[From->second] < 0 ||
+              dominates(static_cast<int>(I), static_cast<int>(From->second)))
+            continue;
+          const std::optional<Fact> Edge = edgeFact(From->second, I);
+          if (!Edge || !Selects.sameTest(Edge->Cond))
+            continue;
+          const bool Holds =
+              Edge->Value != (Selects.Negated != Edge->Cond.Negated);
+          if ((Holds ? 1u : 2u) == Arm)
+            continue;
+          Orphans.push_back(Arg);
+          Arg = MedVar::makeConst(0, P.Output.Size);
+          Changed = true;
+        }
+      }
+    }
+    if (Changed)
+      removeUnreadMerges(Orphans);
+    return Changed;
+  }
+
+  /// Remove each PHI of a register, from the values in \p Orphans on, that
+  /// nothing reads any more: no operation or PHI names it, its block reads
+  /// no register a call, a return or an intrinsic names only later, and
+  /// every successor takes another value of the register on its edge or
+  /// writes the whole register before anything could read it so.  What it
+  /// merged loses that read in turn.
+  void removeUnreadMerges(llvm::ArrayRef<MedVar> Orphans) {
+    llvm::DenseMap<Definition, unsigned> Reads;
+    // Each merge by the definition it makes; one that two PHIs make (two
+    // views of a register) is never removed.
+    llvm::DenseMap<Definition, std::pair<size_t, size_t>> Merges;
+    llvm::DenseSet<Definition> Shared;
+    for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+      const MedBlock &Block = Func.Blocks[I];
+      for (size_t K = 0; K < Block.Phis.size(); ++K) {
+        const PhiNode &Phi = Block.Phis[K];
+        if (!Merges.try_emplace(definitionKey(Phi.Output), I, K).second)
+          Shared.insert(definitionKey(Phi.Output));
+        for (const auto &[Pred, Arg] : Phi.Args)
+          if (!Arg.isConst())
+            ++Reads[definitionKey(Arg)];
+      }
+      for (const MedOp &Op : Block.Ops)
+        for (unsigned N = 0; N < Op.NumInputs; ++N)
+          if (!Op.Inputs[N].isConst())
+            ++Reads[definitionKey(Op.Inputs[N])];
+    }
+    llvm::SmallVector<MedVar, 8> Work(Orphans.begin(), Orphans.end());
+    llvm::DenseSet<Definition> Removed;
+    while (!Work.empty()) {
+      const MedVar V = Work.pop_back_val();
+      const Definition Key = definitionKey(V);
+      const auto Merge = Merges.find(Key);
+      if (V.isConst() || V.Kind != MedVar::Reg || Merge == Merges.end() ||
+          Shared.contains(Key) || Removed.contains(Key) ||
+          Reads.lookup(Key) != 0 || !mergeEndsUnread(Merge->second.first, V))
+        continue;
+      Removed.insert(Key);
+      PhiNode &Phi =
+          Func.Blocks[Merge->second.first].Phis[Merge->second.second];
+      for (const auto &[Pred, Arg] : Phi.Args)
+        if (!Arg.isConst()) {
+          --Reads[definitionKey(Arg)];
+          Work.push_back(Arg);
+        }
+    }
+    if (Removed.empty())
+      return;
+    for (MedBlock &Block : Func.Blocks)
+      llvm::erase_if(Block.Phis, [&](const PhiNode &Phi) {
+        return Removed.contains(definitionKey(Phi.Output));
+      });
+  }
+
+  /// Whether no read follows the merge \p V at the top of the block at
+  /// \p At: nothing in the block reads registers its operands do not name,
+  /// no branch leaves the function, and each successor takes another value
+  /// of V's register on its edge or writes the whole register before it
+  /// could.
+  bool mergeEndsUnread(size_t At, const MedVar &V) const {
+    const MedBlock &Block = Func.Blocks[At];
+    if (!Block.ExceptionalSuccs.empty() || Block.Succs.empty() ||
+        llvm::any_of(Block.Ops, readsRegistersImplicitly))
+      return false;
+    // A branch out of the function is a tail call, which reads what the ABI
+    // gives it.
+    for (const MedOp &Op : Block.Ops)
+      if ((Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR) &&
+          Op.NumInputs && Op.Inputs[0].isConst() &&
+          llvm::none_of(Block.Succs, [&](int Id) {
+            const auto Found = IndexOfId.find(Id);
+            return Found != IndexOfId.end() &&
+                   Func.Blocks[Found->second].StartAddr ==
+                       Op.Inputs[0].ConstVal;
+          }))
+        return false;
+    const auto Writes = [&](const MedVar &Out) {
+      return Out.Kind == MedVar::Reg && Out.RegOff == V.RegOff &&
+             Out.Size >= V.Size;
+    };
+    if (llvm::any_of(Block.Ops,
+                     [&](const MedOp &Op) { return Writes(Op.Output); }))
+      return true;
+    for (int Id : Block.Succs) {
+      const auto Found = IndexOfId.find(Id);
+      if (Found == IndexOfId.end())
+        return false;
+      const MedBlock &Succ = Func.Blocks[Found->second];
+      if (!Succ.ExceptionalSuccs.empty())
+        return false;
+      if (llvm::any_of(Succ.Phis,
+                       [&](const PhiNode &Phi) { return Writes(Phi.Output); }))
+        continue;
+      bool Rewritten = false;
+      for (const MedOp &Op : Succ.Ops) {
+        if (readsRegistersImplicitly(Op))
+          return false;
+        if (Writes(Op.Output)) {
+          Rewritten = true;
+          break;
+        }
+      }
+      if (!Rewritten)
+        return false;
+    }
+    return true;
+  }
+
+  /// Whether \p Op reads registers its operands do not name: a call or a
+  /// return reads what the ABI later gives it, and an indirect branch may
+  /// leave for a call.
+  static bool readsRegistersImplicitly(const MedOp &Op) {
+    return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+           Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::INTRINSIC ||
+           Op.Opcode == NdOp::INDIR_BR;
+  }
+
   bool run() {
     if (!buildDominators())
       return false;
@@ -250,6 +458,8 @@ private:
   /// Each reached block's immediate dominator, by index.
   std::vector<int> Idom;
   llvm::DenseMap<int, llvm::SmallVector<Fact, 2>> Facts;
+  /// Whether the dominators were built, once they were asked for.
+  std::optional<bool> Dominators;
 
   const MedOp *definition(const MedVar &V) const {
     if (V.isConst())
@@ -401,10 +611,55 @@ private:
     return Result;
   }
 
+  /// Whether \p Op reads registers its inputs do not name: a call or a
+  /// return reads what the ABI later gives it, a branch leaves the block.
+  static bool readsUnnamedState(const MedOp &Op) {
+    switch (Op.Opcode) {
+    case NdOp::BRANCH:
+    case NdOp::COND_BR:
+    case NdOp::INDIR_BR:
+    case NdOp::CALL:
+    case NdOp::INDIR_CALL:
+    case NdOp::RETURN:
+    case NdOp::INTRINSIC:
+      return true;
+    default:
+      return false;
+    }
+  }
+
+  /// The value the conditional branch that ends the block at \p From gives
+  /// its condition on the edge to the block at \p To.
+  std::optional<Fact> edgeFact(size_t From, size_t To) const {
+    const MedBlock &Block = Func.Blocks[From];
+    if (Block.Ops.empty())
+      return std::nullopt;
+    const MedOp &Branch = Block.Ops.back();
+    if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs < 2 ||
+        !Branch.Inputs[0].isConst() || Branch.Inputs[1].isConst())
+      return std::nullopt;
+    llvm::SmallVector<size_t, 2> Succs;
+    for (int Id : Block.Succs)
+      if (const auto Found = IndexOfId.find(Id);
+          Found != IndexOfId.end() && !llvm::is_contained(Succs, Found->second))
+        Succs.push_back(Found->second);
+    if (Succs.size() != 2 || !llvm::is_contained(Succs, To))
+      return std::nullopt;
+    const va_t Target = Branch.Inputs[0].ConstVal;
+    if ((Func.Blocks[Succs[0]].StartAddr == Target) ==
+        (Func.Blocks[Succs[1]].StartAddr == Target))
+      return std::nullopt;
+    return Fact{canonical(Branch.Inputs[1]),
+                Func.Blocks[To].StartAddr == Target};
+  }
+
   /// Reverse post-order from the first block, and the immediate dominators
   /// of the blocks it reaches (Cooper, Harvey and Kennedy).  An exceptional
   /// edge enters its handler as a normal one does.
   bool buildDominators() {
+    if (Dominators)
+      return *Dominators;
+    Dominators = false;
     const size_t N = Func.Blocks.size();
     if (N < 2)
       return false;
@@ -477,6 +732,7 @@ private:
         }
       }
     }
+    Dominators = true;
     return true;
   }
 
@@ -565,6 +821,29 @@ bool foldDominatedSelects(MedFunc &Func) {
   if (HasBranch)
     Changed |= Fold.run();
   return Changed;
+}
+
+bool foldUnobservedPhiArms(MedFunc &Func) {
+  if (Func.SkippedSSA || Func.Blocks.size() < 3)
+    return false;
+  // Only a selection that reads a PHI of its own block and writes that
+  // PHI's register can leave an arm unread: look for one before indexing
+  // the function.
+  const auto Candidate = [](const MedBlock &Block) {
+    return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+      return Op.Opcode == NdOp::SELECT && Op.NumInputs == 3 &&
+             Op.Output.Kind == MedVar::Reg &&
+             llvm::any_of(Block.Phis, [&](const PhiNode &Phi) {
+               return Phi.Output.Kind == MedVar::Reg &&
+                      Phi.Output.RegOff == Op.Output.RegOff &&
+                      Phi.Output.Size == Op.Output.Size &&
+                      (Op.Inputs[1] == Phi.Output ||
+                       Op.Inputs[2] == Phi.Output);
+             });
+    });
+  };
+  return llvm::any_of(Func.Blocks, Candidate) &&
+         Folder(Func).foldUnobservedArms();
 }
 
 } // namespace neverd

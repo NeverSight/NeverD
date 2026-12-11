@@ -49,3 +49,54 @@ pred_return_thumb:
     adds r0, r4, #1
     pop {r4, r5, pc}
     .size pred_return_thumb, .-pred_return_thumb
+
+// int pred_it_split_thumb(int x, int y)
+// { if (x >= 1) x += 3; return y == x ? 5 : 9; }
+// The predicated pop inside the IT block ends a block; the branch target's
+// block is decoded before the fall-through, and the two instructions the IT
+// governs after the pop are decoded last.
+    .globl pred_it_split_thumb
+    .type pred_it_split_thumb, %function
+    .thumb_func
+pred_it_split_thumb:
+    push {r4, lr}
+    sub sp, #8
+    str r1, [sp, #4]
+    cmp r0, #1
+    blt 1f
+    mov r1, r0
+    adds r1, r1, #3
+    mov r0, r1
+1:
+    ldr r1, [sp, #4]
+    cmp r1, r0
+    itttt eq
+    addeq sp, #8
+    popeq.w {r4, lr}
+    moveq r0, #5
+    bxeq lr
+    movs r0, #9
+    add sp, #8
+    pop {r4, pc}
+    .size pred_it_split_thumb, .-pred_it_split_thumb
+
+// int pred_it_skip_select_thumb(int *p, int x)
+// { return x != 0 ? *p : (int)p + 12; }
+// R3 is 5 on one way into the IT block and what it was on entry on the
+// other.  Where the load's guard skips it, the next instruction selects
+// p + 12: neither is ever read, so R3 is no parameter.
+    .globl pred_it_skip_select_thumb
+    .type pred_it_skip_select_thumb, %function
+    .thumb_func
+pred_it_skip_select_thumb:
+    cmp r1, #1
+    beq 1f
+    movs r3, #5
+1:
+    cmp r1, #0
+    ite ne
+    ldrne r3, [r0]
+    addeq.w r3, r0, #12
+    mov r0, r3
+    bx lr
+    .size pred_it_skip_select_thumb, .-pred_it_skip_select_thumb

@@ -32,7 +32,9 @@
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <bit>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -74,6 +76,25 @@ IntegerControl integerControl(Arch A, const RISCVProfile &RV,
   if (isPowerPC(A))
     return ppc::control(A, I);
   return {};
+}
+
+/// The Thumb NOP a decoder spends the places of an IT block on.
+constexpr std::array<uint8_t, 2> kThumbNop = {0x00, 0xbf};
+/// The most places Capstone's IT state holds: two stacked IT blocks.
+constexpr uint8_t kThumbITStatePlaces = 8;
+
+/// How many instructions the Thumb IT instruction \p IT governs: its mask's
+/// set bit above the trailing zeros ends the block.
+uint8_t thumbITLength(const std::array<uint8_t, 2> &IT) {
+  const unsigned Mask = IT[0] & 0xf;
+  return Mask ? uint8_t(4 - std::countr_zero(Mask)) : 0;
+}
+
+/// The size of the Thumb instruction whose first halfword is \p First: a
+/// halfword with bits [15:11] 0b11101, 0b11110 or 0b11111 starts a 32-bit
+/// instruction, any other is a 16-bit one.
+unsigned thumbInstructionSize(uint16_t First) {
+  return (First >> 11) >= 0b11101 ? 4 : 2;
 }
 
 /// Release a decoder handle using the active architecture's ownership rules.
@@ -119,6 +140,10 @@ void Decoder::reset() {
   Handle = 0;
   TargetArch = Arch::Unknown;
   CurrentMode = InstructionMode::Default;
+  ThumbITPlaces.clear();
+  ThumbITPending = 0;
+  ThumbLastEnd.reset();
+  ThumbIT = false;
   X86.reset();
   ARM.reset();
   AArch64.reset();
@@ -129,6 +154,7 @@ void Decoder::reset() {
 // The parallel phases each build a per-thread Decoder, so a failure here can be
 // reported from several worker threads at once — hence the serialized writes.
 bool Decoder::init(Arch TheArch, InstructionMode Mode) {
+  ThumbITPlaces.clear();
   return initWithMIPSRevision(TheArch, Mode, 2);
 }
 
@@ -278,6 +304,11 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   InsnBuf = NewInsnBuf;
   TargetArch = TheArch;
   CurrentMode = Mode;
+  // A new handle holds no IT block.
+  ThumbIT = TheArch == Arch::ARM && Mode == InstructionMode::Thumb;
+  ThumbITPending = 0;
+  ThumbITNext = 0;
+  ThumbLastEnd.reset();
   MIPSISARevision = Revision;
   MIPSHistoricalISA = Historical;
   MIPSNeedsDecodeGuard =
@@ -334,6 +365,7 @@ void Decoder::configureFor(const BinaryImage &Img) {
 }
 
 bool Decoder::init(const BinaryImage &Img) {
+  ThumbITPlaces.clear();
   if (Img.Mode == InstructionMode::MixedMIPS) {
     if (!isMIPS(Img.Arch) || !Img.MIPS ||
         Img.MIPS->HasMicroMIPS == Img.MIPS->HasMIPS16)
@@ -439,8 +471,117 @@ int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   return Out.Size;
 }
 
+// Capstone keeps a Thumb IT block's conditions in the handle and spends one
+// on each instruction it decodes, at whatever address.  A decode that leaves
+// a block midway and resumes elsewhere would give the instructions there the
+// rest of its conditions, and a governed instruction decoded after that would
+// get none: the CFG builder ends a block at a predicated memory access and
+// takes up the instruction after it later.  So a decode that does not
+// continue the handle's block first spends what is left of it on NOPs, and
+// one at an instruction this decoder saw an IT govern replays that IT up to
+// the instruction's place.  Every instruction a valid block holds spends one
+// place; the ARMv8 forms Capstone decodes without spending one (VSEL, the
+// crypto and v8 NEON forms) are unpredictable inside a block.
+LLVM_ATTRIBUTE_NOINLINE bool
+Decoder::decodeThumbPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
+  const bool Straight = ThumbLastEnd == Addr;
+  if (ThumbITPending && Addr != ThumbITNext)
+    for (; ThumbITPending; --ThumbITPending)
+      stepThumbHandle(kThumbNop);
+  std::optional<ThumbITPlace> Place;
+  if (ThumbITPending) {
+    Place = ThumbITNextPlace;
+  } else if (const auto Found = ThumbITPlaces.find(Addr);
+             Found != ThumbITPlaces.end()) {
+    if (Straight) {
+      // Straight after an instruction that leaves no block open, no IT
+      // governs this address, whatever a decode elsewhere recorded.
+      Found->second.Refuted = true;
+    } else if (!Found->second.Refuted) {
+      Place = Found->second;
+      stepThumbHandle(Place->IT);
+      for (uint8_t Before = 0; Before < Place->Before; ++Before)
+        stepThumbHandle(kThumbNop);
+      ThumbITPending = thumbITLength(Place->IT) - Place->Before;
+    }
+  }
+  InsnBuf->illegal = false;
+  const uint8_t *Code = Bytes;
+  size_t Remaining = Len;
+  uint64_t PC = Addr;
+  if (!cs_disasm_iter(Handle, &Code, &Remaining, &PC, InsnBuf)) {
+    ThumbLastEnd.reset();
+    // Whether a failed decode inside a block spent a place is unknown:
+    // spend every place the handle can hold.
+    if (ThumbITPending) {
+      for (uint8_t Spent = 0; Spent < kThumbITStatePlaces; ++Spent)
+        stepThumbHandle(kThumbNop);
+      ThumbITPending = 0;
+    }
+    return false;
+  }
+  const va_t End = Addr + InsnBuf->size;
+  ThumbLastEnd = End;
+  // No instruction starts inside another.
+  if (InsnBuf->size > 2)
+    if (const auto Inside = ThumbITPlaces.find(Addr + 2);
+        Inside != ThumbITPlaces.end())
+      Inside->second.Refuted = true;
+  if (ThumbITPending)
+    --ThumbITPending;
+  if (InsnBuf->id == ARM_INS_IT) {
+    // An IT inside an IT block is unpredictable, and Capstone stacks the
+    // two: the instructions after it decode with no condition.
+    if (Place) {
+      for (uint8_t Spent = 0; Spent < kThumbITStatePlaces; ++Spent)
+        stepThumbHandle(kThumbNop);
+      ThumbITPending = 0;
+      return true;
+    }
+    Place = ThumbITPlace{Addr, {InsnBuf->bytes[0], InsnBuf->bytes[1]}, 0};
+    ThumbITPending = thumbITLength(Place->IT);
+    // Every instruction the block governs whose bytes follow, so that a
+    // decode of one gets its condition whichever is decoded first.
+    size_t Offset = InsnBuf->size;
+    for (ThumbITPlace Governed = *Place;
+         Governed.Before < ThumbITPending && Offset + 2 <= Len;
+         ++Governed.Before) {
+      noteThumbITPlace(Addr + Offset, Governed);
+      Offset += thumbInstructionSize(
+          readTargetEndian<uint16_t>(Bytes + Offset, /*LittleEndian=*/true));
+    }
+  } else if (ThumbITPending) {
+    ++Place->Before;
+  } else {
+    return true;
+  }
+  ThumbITNext = End;
+  ThumbITNextPlace = *Place;
+  noteThumbITPlace(End, *Place);
+  return true;
+}
+
+void Decoder::noteThumbITPlace(va_t At, const ThumbITPlace &Place) {
+  const auto [Found, Inserted] = ThumbITPlaces.try_emplace(At, Place);
+  if (Inserted || Found->second.Refuted)
+    return;
+  // Two IT instructions claim the address: neither decode is trusted.
+  if (Found->second.ITAddr != Place.ITAddr ||
+      Found->second.Before != Place.Before || Found->second.IT != Place.IT)
+    Found->second.Refuted = true;
+}
+
+void Decoder::stepThumbHandle(const std::array<uint8_t, 2> &Encoded) {
+  const uint8_t *Code = Encoded.data();
+  size_t Remaining = Encoded.size();
+  uint64_t PC = 0;
+  cs_disasm_iter(Handle, &Code, &Remaining, &PC, InsnBuf);
+}
+
 LLVM_ATTRIBUTE_ALWAYS_INLINE bool
 Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
+  if (ThumbIT)
+    return decodeThumbPhysical(Bytes, Len, Addr);
   InsnBuf->illegal = false;
   const uint8_t *Code = Bytes;
   size_t Remaining = Len;

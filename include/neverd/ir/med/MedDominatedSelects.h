@@ -28,6 +28,18 @@ struct MedFunc;
 /// anywhere: `or rax, 1; bsr r8, rax`, as Rust's sort computes a logarithm.
 /// Requires SSA; returns whether any selection was folded.
 bool foldDominatedSelects(MedFunc &Func);
+/// Replace with zero each PHI arm of \p Func that no read sees: the PHI's
+/// one use is a selection later in its block that writes the PHI's own
+/// register, after nothing that reads registers it does not name (a call, a
+/// return, an intrinsic, a branch), and the conditional branch that leaves
+/// on the arm's edge, which does not come back into the block, decides the
+/// selection for its other arm.  `ite ne; ldrne r3, [r5, #0xc]; addeq r3,
+/// r0, #0xc` skips the load where Z is set and then selects r0 + 12: what R3
+/// held before is never read.  A merge of a register that only fed such an
+/// arm goes too, where no call, return or intrinsic after it could read the
+/// register before every way on writes it.  Requires SSA; returns whether
+/// any arm was replaced.
+bool foldUnobservedPhiArms(MedFunc &Func);
 
 /// Replace with zero each PHI arm of \p Func that brings what an earlier
 /// call left in a register, or what a register no parameter arrives in held
