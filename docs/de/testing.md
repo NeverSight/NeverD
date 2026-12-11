@@ -499,6 +499,8 @@ Abbruchtests prüfen virtuelle Fristen ausschließlich für Transfers, Berichtsf
 
 ## Testaufteilung
 
+Die [Tests für den Objektinspektor](object-inspector.md#qualification) prüfen Dateikoordinaten, den Export von Bearbeitungsplänen und die Übereinstimmung von CLI, C-API, Worker und Qt.
+
 `add_neverd_unittest` erzeugt ein GoogleTest-Programm und weist jedem
 gefundenen Fall ein CTest-Label mit dem Namen dieses Executable-Targets zu.
 

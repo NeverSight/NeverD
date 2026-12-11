@@ -385,6 +385,7 @@ void inspect(Package &P, const Names &Files,
     P.gap(P.Id, "conflicting declared architectures");
   std::set<uint64_t> Parts;
   std::optional<uint64_t> Total, TotalTensors;
+  std::optional<GGUFPart> Numbering;
   bool SplitError = false;
   for (const auto &A : P.Artifacts) {
     if (A.at("format") != "gguf")
@@ -405,12 +406,18 @@ void inspect(Package &P, const Names &Files,
       continue;
     }
     auto N = natural(S["split.count"]), I = natural(S["split.no"]);
-    if (Part && (Part->Count != N || !Part->Number || Part->Number - 1 != I))
+    if (Part && (Part->Count != N || !Part->Number || Part->Number - 1 != I)) {
       P.gap(A.at("id"), "GGUF split filename disagrees with declarations",
             {{"filename_part", Part->Number},
              {"filename_count", Part->Count},
              {"split.no", I},
              {"split.count", N}});
+      SplitError = true;
+    } else if (Part) {
+      if (Numbering && Numbering->First != Part->First)
+        SplitError = true;
+      Numbering = *Part;
+    }
     if (!N || I >= N || (Total && *Total != N) || !Parts.insert(I).second)
       SplitError = true;
     Total = N;
@@ -430,6 +437,35 @@ void inspect(Package &P, const Names &Files,
       std::count_if(P.Artifacts.begin(), P.Artifacts.end(), [](const Json &A) {
         return A.value("format", std::string{}) == "gguf";
       });
+  if (!SplitError && Total && Parts.size() < *Total) {
+    Json Missing = Json::array();
+    const auto name = [&](uint64_t Index) {
+      auto Ordinal = std::to_string(Index + 1);
+      auto Name = Numbering->First;
+      Name.replace(Name.size() - 19, 5,
+                   std::string(5 - Ordinal.size(), '0') + Ordinal);
+      return Name;
+    };
+    const auto gap = [&](uint64_t First, uint64_t End) {
+      if (First == End)
+        return;
+      Json Range = {{"first_index", First}, {"last_index", End - 1}};
+      if (Numbering) {
+        Range["first_member"] = name(First);
+        Range["last_member"] = name(End - 1);
+      }
+      Missing.push_back(std::move(Range));
+    };
+    uint64_t Cursor = 0;
+    for (const auto Index : Parts) {
+      P.B.tick();
+      gap(Cursor, Index);
+      Cursor = Index + 1;
+    }
+    gap(Cursor, *Total);
+    P.gap(P.Id, "missing GGUF split members",
+          {{"missing_parts", std::move(Missing)}});
+  }
   if (SplitError || (GGUFCount > 1 && Parts.size() != GGUFCount) ||
       (Total && Parts.size() != *Total) ||
       (TotalTensors && P.Tensors.size() != *TotalTensors))

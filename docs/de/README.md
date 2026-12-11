@@ -1,6 +1,6 @@
 **Sprachen**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 5a80af8799dc800d65c3ba227cdb578e8edce910f296be92b37bf16083b2a22f -->
+<!-- i18n-source: b1f5bce783be882457c7f732548a75901aeb5239f9251bda62de3a15225e68b2 -->
 
 [← NeverD-Projekt](project.md)
 
@@ -17,6 +17,7 @@ Englische Anleitungen liegen direkt unter `docs/`. Übersetzungen sind in `ar/`,
 | [README (Deutsch)](project.md) | Überblick, Schnellstart, Build, SDK, CLI |
 | [Mitwirken](CONTRIBUTING.md) | Entwicklungsumgebung, Build-Profile, Ablauf, Stil und PR-Anforderungen |
 | [Architektur](architecture.md) | IR-Pfade, Komponentengrenzen, striktes Lifting, Supporttiefe und Änderungsorte |
+| [Objektinspektor](object-inspector.md) | Gespeicherte Felder, physische Bereiche und geprüfte Kopien über CLI, Workbench und SDK |
 | [Quellcode- und native Objektpatches](source-patching.md) | Compilerwahl, native Objekte, Bindungen, Ausnahmen, Veröffentlichung und geprüfte Profile |
 | [Offline-Sicherheitsprüfung von Modellen](model-scan.md) | GGUF, Safetensors-Shards, zugehörige Vorlagen, ONNX-Struktur und lokale Referenzmodelle |
 | [Offline-Webanalyse](web-analysis.md) | C++-Prüfung von Artefakten, Quellen, Bindungen und Maps, Metadatenrichtlinie, SDK und aktueller Prüfumfang |

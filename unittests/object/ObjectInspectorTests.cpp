@@ -1,0 +1,571 @@
+//===- ObjectInspectorTests.cpp - Artifact inspection and edit gates -----===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+//
+// \file
+// Pin on-disk coordinates, stale-plan rejection and transactional exports.
+//
+//===----------------------------------------------------------------------===//
+
+#include "../sbf/SBFFixtureBuilder.h"
+#include "ObjectInspectorFixture.h"
+#include "gtest/gtest.h"
+
+#include "neverd/loader/ELF/SBFELFLoader.h"
+#include "neverd/object/ObjectInspector.h"
+#include "neverd/object/PEChecksum.h"
+#include "neverd/support/FilePath.h"
+
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Endian.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/raw_ostream.h"
+
+using namespace llvm;
+
+namespace neverd::object {
+namespace {
+
+class ObjectInspector : public testing::Test {
+protected:
+  SmallString<128> Temp;
+  void SetUp() override {
+    ASSERT_FALSE(sys::fs::createUniqueDirectory("neverd-object", Temp));
+  }
+  void TearDown() override { EXPECT_FALSE(sys::fs::remove_directories(Temp)); }
+  std::string path(StringRef Name) { return (Twine(Temp) + "/" + Name).str(); }
+  void write(StringRef Name, StringRef Bytes) {
+    std::error_code EC;
+    raw_fd_ostream File(path(Name), EC);
+    ASSERT_FALSE(EC);
+    File << Bytes;
+  }
+  json::Object query(
+      StringRef Name, const json::Object &Request,
+      StopProbe Stop = [] { return false; }) {
+    const auto Path = path(Name);
+    return inspect(
+        std::filesystem::path(std::u8string(Path.begin(), Path.end())), Request,
+        Stop);
+  }
+  static const json::Object &row(const json::Object &Document,
+                                 size_t Index = 0) {
+    return *(*Document.getArray("rows"))[Index].getAsObject();
+  }
+  static StringRef code(const json::Object &Document) {
+    if (const auto *Issue = Document.getObject("diagnostic"))
+      return Issue->getString("code").value_or("");
+    return "";
+  }
+};
+
+TEST_F(ObjectInspector, CertificateAndRvaHaveDifferentAddressSpaces) {
+  write("artifact.exe", test::certificatePE());
+  const auto Report =
+      query("artifact.exe", json::Object{{"table", "directories"}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  const auto &Certificate = row(Report, 4);
+  EXPECT_EQ(Certificate.getString("name"), "Certificate table");
+  EXPECT_EQ(Certificate.getString("value"), "0x400");
+  EXPECT_EQ(Certificate.getBoolean("editable"), false);
+  EXPECT_EQ(Certificate.getBoolean("disassembly"), false);
+  const auto &Target = *Certificate.getArray("target");
+  ASSERT_EQ(Target.size(), 1u);
+  EXPECT_EQ(
+      *Target.front().getAsObject(),
+      (json::Object{{"kind", "file"}, {"start", "0x400"}, {"size", "0x10"}}));
+  const auto Bytes = query(
+      "artifact.exe", json::Object{{"action", "bytes"}, {"range", Target[0]}});
+  EXPECT_EQ(Bytes.getString("bytes"), "10000000000202004345525444415441");
+  const auto &Other = row(Report, 7);
+  EXPECT_EQ(Other.getArray("target")->size(), 3u);
+  EXPECT_EQ((*Other.getArray("target"))[0].getAsObject()->getString("kind"),
+            "rva");
+  EXPECT_EQ((*Other.getArray("target"))[1].getAsObject()->getString("start"),
+            "0x202");
+  EXPECT_EQ((*Other.getArray("target"))[2].getAsObject()->getString("start"),
+            "0x140001002");
+}
+
+TEST_F(ObjectInspector, SectionlessElfShowsZeroFillWithoutFileBytes) {
+  write("program", test::elfWithoutSections());
+  const auto Sections = query("program", json::Object{{"table", "sections"}});
+  ASSERT_EQ(Sections.getString("status"), "ok");
+  EXPECT_TRUE(Sections.getArray("rows")->empty());
+  const auto Programs = query("program", json::Object{{"table", "segments"}});
+  ASSERT_EQ(Programs.getString("status"), "ok");
+  ASSERT_EQ(Programs.getArray("rows")->size(), 2u);
+  const auto &Tail = row(Programs, 1);
+  EXPECT_EQ(Tail.getString("status"), "memory_only");
+  EXPECT_TRUE(Tail.getArray("encoding")->empty());
+  ASSERT_EQ(Tail.getArray("target")->size(), 1u);
+  EXPECT_EQ(Tail.getArray("target")->front().getAsObject()->getString("kind"),
+            "va");
+}
+
+TEST_F(ObjectInspector, NativeRangesDoNotPromoteZeroFillOrAmbiguity) {
+  auto PE = test::certificatePE();
+  test::nativePut(PE, 0x86, 2, 2);
+  PE.replace(0x1b0, 40, PE.substr(0x188, 40));
+  write("ambiguous.exe", PE);
+  const auto Directory =
+      query("ambiguous.exe", json::Object{{"table", "directories"},
+                                          {"field", "pe.directory.7"}});
+  ASSERT_EQ(Directory.getString("status"), "ok");
+  ASSERT_EQ(Directory.getArray("rows")->size(), 1u);
+  const auto &Ambiguous = row(Directory);
+  EXPECT_EQ(Ambiguous.getString("status"), "ambiguous");
+  EXPECT_EQ(Ambiguous.getArray("target")->size(), 1u);
+
+  auto ELF = test::elfWithoutSections();
+  ELF.resize(0x300, '\0');
+  test::nativePut(ELF, 40, 0x200, 8);
+  test::nativePut(ELF, 60, 4, 2);
+  test::nativePut(ELF, 62, 1, 2);
+  constexpr char NameBytes[] = "\0.shstrtab\0.text\0.bss\0";
+  const StringRef Names(NameBytes, sizeof(NameBytes) - 1);
+  ELF.replace(0x180, Names.size(), Names.str());
+  const auto WriteSection = [&](size_t At, uint32_t Name, uint32_t Type,
+                                uint64_t Flags, uint64_t VA, uint64_t Offset,
+                                uint64_t Size) {
+    test::nativePut(ELF, At, Name, 4);
+    test::nativePut(ELF, At + 4, Type, 4);
+    test::nativePut(ELF, At + 8, Flags, 8);
+    test::nativePut(ELF, At + 16, VA, 8);
+    test::nativePut(ELF, At + 24, Offset, 8);
+    test::nativePut(ELF, At + 32, Size, 8);
+    test::nativePut(ELF, At + 48, 1, 8);
+  };
+  WriteSection(0x240, 1, ELF::SHT_STRTAB, 0, 0, 0x180, Names.size());
+  WriteSection(0x280, 11, ELF::SHT_PROGBITS,
+               ELF::SHF_ALLOC | ELF::SHF_EXECINSTR, 0x400100, 0x100, 6);
+  WriteSection(0x2c0, 17, ELF::SHT_NOBITS, ELF::SHF_ALLOC | ELF::SHF_WRITE,
+               0x400200, 0x200, 64);
+  write("zero-fill.elf", ELF);
+  const auto Report =
+      query("zero-fill.elf", json::Object{{"table", "sections"}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  const auto &BSS = row(Report, 3);
+  EXPECT_EQ(BSS.getString("name"), ".bss");
+  EXPECT_EQ(BSS.getString("status"), "memory_only");
+  ASSERT_EQ(BSS.getArray("encoding")->size(), 1u);
+  EXPECT_EQ(BSS.getArray("encoding")->front().getAsObject()->getString("start"),
+            "0x2c0");
+  ASSERT_EQ(BSS.getArray("target")->size(), 1u);
+  EXPECT_EQ(BSS.getArray("target")->front().getAsObject()->getString("kind"),
+            "va");
+  const auto Bound =
+      query("zero-fill.elf", json::Object{{"action", "prepare"}});
+  auto Plan = *Bound.getObject("plan");
+  Plan["operations"] = json::Array{json::Object{{"kind", "mapped_bytes"},
+                                                {"va", "0x400200"},
+                                                {"old_bytes", "00"},
+                                                {"new_bytes", "01"}}};
+  const auto Refused =
+      query("zero-fill.elf", json::Object{{"action", "apply"},
+                                          {"plan", std::move(Plan)},
+                                          {"output", path("nocopy.elf")}});
+  EXPECT_EQ(Refused.getString("status"), "error");
+  EXPECT_FALSE(sys::fs::exists(path("nocopy.elf")));
+}
+
+TEST_F(ObjectInspector, FatSliceOffsetsStayDistinct) {
+  write("fat", test::universalMachO());
+  const auto First =
+      query("fat", json::Object{{"table", "sections"}, {"slice", 0}});
+  const auto Second =
+      query("fat", json::Object{{"table", "sections"}, {"slice", 1}});
+  ASSERT_EQ(First.getString("status"), "ok");
+  ASSERT_EQ(Second.getString("status"), "ok");
+  const auto &A = *row(First).getArray("target");
+  const auto &B = *row(Second).getArray("target");
+  EXPECT_EQ(A[0].getAsObject()->getString("start"), "0x1100");
+  EXPECT_EQ(B[0].getAsObject()->getString("start"), "0x2100");
+  EXPECT_EQ(A[1].getAsObject()->getString("start"), "0x100");
+  EXPECT_EQ(B[1].getAsObject()->getString("start"), "0x100");
+}
+
+TEST_F(ObjectInspector, NotePlanReparsesAndPreservesTheRestOfTheFile) {
+  const auto Original = test::elfUserNote();
+  write("note.o", Original);
+  const auto Notes = query("note.o", json::Object{{"table", "notes"}});
+  ASSERT_EQ(Notes.getString("status"), "ok");
+  const auto &Note = row(Notes);
+  ASSERT_EQ(Note.getBoolean("editable"), true);
+  auto Prepared = query("note.o", json::Object{{"action", "prepare"}});
+  ASSERT_EQ(Prepared.getString("status"), "ok");
+  auto Plan = *Prepared.getObject("plan");
+  auto &Operations = *Plan.getArray("operations");
+  Operations.push_back(json::Object{{"field", *Note.get("id")},
+                                    {"old_bytes", "4f726967696e616c"},
+                                    {"new_bytes", "5265766973656421"}});
+  auto Options =
+      json::Object{{"action", "preview"}, {"plan", json::Object(Plan)}};
+  const auto Preview = query("note.o", Options);
+  ASSERT_EQ(Preview.getString("status"), "ok");
+  EXPECT_FALSE(sys::fs::exists(path("copy.o")));
+  auto Overlap = Options;
+  Overlap.getObject("plan")->getArray("operations")->push_back(Operations[0]);
+  EXPECT_EQ(code(query("note.o", Overlap)), "conflicting_edits");
+  Options["action"] = "apply";
+  Options["output"] = path("copy.o");
+  const auto Result = query("note.o", Options);
+  ASSERT_EQ(Result.getString("status"), "ok");
+  EXPECT_EQ(Result.getBoolean("published"), true);
+  EXPECT_EQ(*Preview.getArray("changes"), *Result.getArray("changes"));
+  auto Actual = MemoryBuffer::getFile(path("copy.o"));
+  ASSERT_TRUE(Actual);
+  auto Expected = Original;
+  Expected.replace(0x94, 8, "Revised!");
+  EXPECT_EQ((*Actual)->getBuffer(), Expected);
+  EXPECT_EQ(code(query("note.o", Options)), "destination_exists");
+  Options["output"] = path("note.o");
+  EXPECT_EQ(code(query("note.o", Options)), "destination_exists");
+  Options["action"] = "preview";
+  write("note.o", Expected);
+  EXPECT_EQ(code(query("note.o", Options)), "stale_plan");
+}
+
+TEST_F(ObjectInspector, NativeWritersUseOnlyDeclaredUserFields) {
+  struct Fixture {
+    StringRef Name;
+    std::string Bytes;
+    StringRef Table;
+    int Slice = -1;
+    uint64_t Checksum = 0;
+  };
+  const Fixture Samples[] = {
+      {"unsigned.exe", test::peUserMetadata(), "metadata", -1, 0x98 + 64},
+      {"object.obj", test::coffUserMetadata(), "metadata"},
+      {"thin.macho", test::machoUserNote(), "notes"},
+      {"fat.macho", test::universalMachO(true), "notes", 0}};
+  for (const auto &Sample : Samples) {
+    SCOPED_TRACE(Sample.Name.str());
+    write(Sample.Name, Sample.Bytes);
+    json::Object Options;
+    if (Sample.Slice >= 0)
+      Options["slice"] = Sample.Slice;
+    Options["table"] = Sample.Table;
+    const auto Fields = query(Sample.Name, Options);
+    ASSERT_EQ(Fields.getString("status"), "ok");
+    const json::Object *Editable = nullptr;
+    for (const auto &V : *Fields.getArray("rows"))
+      if (const auto *Row = V.getAsObject();
+          Row && Row->getBoolean("editable") == true)
+        Editable = Row;
+    ASSERT_NE(Editable, nullptr);
+    Options.erase("table");
+    Options["action"] = "prepare";
+    auto Prepared = query(Sample.Name, Options);
+    ASSERT_EQ(Prepared.getString("status"), "ok");
+    auto Plan = *Prepared.getObject("plan");
+    Plan.getArray("operations")
+        ->push_back(json::Object{{"field", *Editable->get("id")},
+                                 {"old_bytes", *Editable->get("bytes")},
+                                 {"new_bytes", "5265766973656421"}});
+    Options["action"] = "preview";
+    Options["plan"] = std::move(Plan);
+    const auto Preview = query(Sample.Name, Options);
+    ASSERT_EQ(Preview.getString("status"), "ok");
+    Options["action"] = "apply";
+    Options["output"] = path((Sample.Name + ".copy").str());
+    const auto Result = query(Sample.Name, Options);
+    ASSERT_EQ(Result.getString("status"), "ok");
+    EXPECT_EQ(*Result.getArray("changes"), *Preview.getArray("changes"));
+    auto File = MemoryBuffer::getFile(*Options.getString("output"));
+    ASSERT_TRUE(File);
+    auto Expected = Sample.Bytes;
+    const auto Raw = Editable->getArray("encoding")->front().getAsObject();
+    uint64_t At = 0;
+    ASSERT_FALSE(Raw->getString("start")->getAsInteger(0, At));
+    Expected.replace(At, 8, "Revised!");
+    if (Sample.Checksum) {
+      const auto Check =
+          computePEChecksum(arrayRefFromStringRef(Expected), Sample.Checksum);
+      ASSERT_TRUE(Check);
+      test::nativePut(Expected, Sample.Checksum, *Check, 4);
+    }
+    EXPECT_EQ((*File)->getBuffer(), Expected);
+  }
+}
+
+TEST_F(ObjectInspector, RawMappingRequiresAnExplicitSupportedAddressSpace) {
+  write("bytes", "raw payload");
+  auto Wrong = query("bytes", json::Object{{"input_kind", "raw"}});
+  EXPECT_EQ(code(Wrong), "invalid_mapping");
+  const auto Report = query(
+      "bytes", json::Object{{"input_kind", "raw"},
+                            {"table", "segments"},
+                            {"mapping", json::Object{{"architecture", "x86_64"},
+                                                     {"base", "0x8000"},
+                                                     {"file_offset", "2"},
+                                                     {"size", "4"}}}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  const auto &Target = *row(Report).getArray("target");
+  EXPECT_EQ(Target[0].getAsObject()->getString("start"), "0x2");
+  EXPECT_EQ(Target[1].getAsObject()->getString("start"), "0x8000");
+}
+
+TEST_F(ObjectInspector, SBFReportsRawRelocationsAndSectionlessStrictImages) {
+  const auto Strict = sbf::test::buildStrictELF();
+  write("strict.so", toStringRef(Strict));
+  const auto StrictMap =
+      query("strict.so", json::Object{{"table", "vm_regions"}});
+  ASSERT_EQ(StrictMap.getString("status"), "ok");
+  EXPECT_EQ(StrictMap.getObject("summary")->getString("layout"),
+            "strict_program_headers");
+  EXPECT_TRUE(
+      StrictMap.getObject("summary")->getString("entry_vm").has_value());
+  const auto StrictSections =
+      query("strict.so", json::Object{{"table", "sections"}});
+  ASSERT_EQ(StrictSections.getString("status"), "ok");
+  EXPECT_TRUE(StrictSections.getArray("rows")->empty());
+
+  sbf::test::LegacyDynamicELFOptions Options;
+  Options.Relocations.push_back({0, sbf::Relocation::Call32,
+                                 sbf::test::kLegacyFixtureDynamicSymbolIndex});
+  const auto Legacy = sbf::test::buildLegacyDynamicELF(Options);
+  BinaryImage Source;
+  Source.Raw = Legacy;
+  auto Admitted = loadSBFELF(Source);
+  ASSERT_TRUE(static_cast<bool>(Admitted)) << toString(Admitted.takeError());
+  ASSERT_TRUE(*Admitted);
+  write("legacy.so", toStringRef(Legacy));
+  const auto Relocations =
+      query("legacy.so", json::Object{{"table", "sbf_relocations"}});
+  ASSERT_EQ(Relocations.getString("status"), "ok")
+      << (Relocations.getObject("diagnostic")
+              ? Relocations.getObject("diagnostic")
+                    ->getString("message")
+                    .value_or("")
+                    .str()
+              : "missing diagnostic");
+  EXPECT_EQ(Relocations.getObject("summary")->getString("layout"),
+            "legacy_sections");
+  ASSERT_FALSE(Relocations.getArray("rows")->empty());
+  const auto &Reloc = row(Relocations);
+  ASSERT_EQ(Reloc.getArray("encoding")->size(), 1u);
+  EXPECT_EQ(
+      Reloc.getArray("encoding")->front().getAsObject()->getString("kind"),
+      "file");
+  EXPECT_EQ(Reloc.getArray("target")->front().getAsObject()->getString("kind"),
+            "vm");
+}
+
+TEST_F(ObjectInspector, RegisteredLoaderRowsHaveAnInspectorDisposition) {
+  constexpr const char *Loaders[] = {
+#define NEVERD_LOAD_ROW(Id, Loader, Text) Loader,
+#include "neverd/loader/LoadRows.def"
+  };
+  const auto Matrix = query("", json::Object{{"action", "capabilities"}});
+  const auto *Rows = Matrix.getArray("capabilities");
+  ASSERT_TRUE(Rows);
+  for (StringRef Loader : Loaders) {
+    EXPECT_TRUE(llvm::any_of(*Rows, [&](const json::Value &Value) {
+      const auto &Row = *Value.getAsObject();
+      if (Loader == "binary")
+        return Row.getString("container") == "raw";
+      if (Loader == "evm")
+        return Row.getString("input_kind") == "evm";
+      return Row.getString("container") == Loader;
+    })) << Loader.str();
+  }
+}
+
+TEST_F(ObjectInspector, SBFProfilesUseTheirLoaderLayouts) {
+  for (const auto Version :
+       {sbf::Version::V0, sbf::Version::V1, sbf::Version::V2, sbf::Version::V3,
+        sbf::Version::V4}) {
+    const auto Profile = sbf::versionName(Version);
+    SCOPED_TRACE(Profile.str());
+    const bool Strict =
+        sbf::versionHasFeature(Version, sbf::VersionFeature::StrictELF);
+    const auto Input = Strict
+                           ? sbf::test::buildStrictELF({.TheVersion = Version})
+                           : sbf::test::buildLegacyELF({.TheVersion = Version});
+    write("profiles.so", toStringRef(Input));
+    const auto Report =
+        query("profiles.so",
+              json::Object{{"profile", Profile}, {"table", "vm_regions"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    EXPECT_EQ(Report.getObject("summary")->getString("profile"), Profile);
+    EXPECT_EQ(Report.getObject("summary")->getString("layout"),
+              Strict ? "strict_program_headers" : "legacy_sections");
+    EXPECT_FALSE(Report.getArray("rows")->empty());
+  }
+}
+
+TEST_F(ObjectInspector, SBFNoteWriterPreservesResolvedLegacyProgram) {
+  using namespace llvm::support::endian;
+  sbf::test::LegacyDynamicELFOptions Options;
+  Options.Relocations.push_back({0, sbf::Relocation::Call32,
+                                 sbf::test::kLegacyFixtureDynamicSymbolIndex});
+  const auto Example = sbf::test::buildLegacyDynamicELF(Options);
+  auto Legacy = toStringRef(Example).str();
+  const auto Table = read64le(Legacy.data() + 40);
+  const auto Count = read16le(Legacy.data() + 60);
+  const auto Str = read16le(Legacy.data() + 62);
+  auto Headers = Legacy.substr(Table, Count * 64);
+  const auto NamesAt = read64le(Headers.data() + Str * 64 + 24);
+  const auto NameSize = read64le(Headers.data() + Str * 64 + 32);
+  auto Names = Legacy.substr(NamesAt, NameSize);
+  Names.append(".note.neverd", 13);
+  const auto NewNamesAt = Legacy.size();
+  Legacy += Names;
+  Legacy.resize(alignTo(Legacy.size(), 4), '\0');
+  const auto NoteAt = Legacy.size();
+  Legacy += test::elfUserNote().substr(0x80, 28);
+  Legacy.resize(alignTo(Legacy.size(), 8), '\0');
+  const auto NewTable = Legacy.size();
+  write64le(Legacy.data() + 40, NewTable);
+  write16le(Legacy.data() + 60, Count + 1);
+  write64le(Headers.data() + Str * 64 + 24, NewNamesAt);
+  write64le(Headers.data() + Str * 64 + 32, Names.size());
+  Headers.resize(Headers.size() + 64, '\0');
+  auto *Header = Headers.data() + Count * 64;
+  write32le(Header, NameSize);
+  write32le(Header + 4, ELF::SHT_NOTE);
+  write64le(Header + 24, NoteAt);
+  write64le(Header + 32, 28);
+  write64le(Header + 48, 4);
+  Legacy += Headers;
+  write("legacy-note.so", Legacy);
+
+  const auto Fields = query("legacy-note.so", json::Object{{"table", "notes"}});
+  ASSERT_EQ(Fields.getString("status"), "ok");
+  ASSERT_EQ(row(Fields).getBoolean("editable"), true);
+  auto Bound = query("legacy-note.so", json::Object{{"action", "prepare"}});
+  ASSERT_EQ(Bound.getString("status"), "ok");
+  auto Plan = *Bound.getObject("plan");
+  Plan["operations"] =
+      json::Array{json::Object{{"field", *row(Fields).get("id")},
+                               {"old_bytes", *row(Fields).get("bytes")},
+                               {"new_bytes", "5265766973656421"}}};
+  const auto Export =
+      query("legacy-note.so", json::Object{{"action", "apply"},
+                                           {"plan", json::Object(Plan)},
+                                           {"output", path("legacy-copy.so")}});
+  ASSERT_EQ(Export.getString("status"), "ok")
+      << (Export.getObject("diagnostic") ? Export.getObject("diagnostic")
+                                               ->getString("message")
+                                               .value_or("")
+                                               .str()
+                                         : "");
+  EXPECT_EQ(Export.getBoolean("published"), true);
+  const auto Reopened =
+      query("legacy-copy.so", json::Object{{"verify_sbf_layout", true}});
+  EXPECT_EQ(*Reopened.getObject("summary")->get("sbf_invariants"),
+            *Export.getObject("summary")->get("sbf_invariants"));
+  auto Copy = MemoryBuffer::getFile(path("legacy-copy.so"));
+  ASSERT_TRUE(Copy);
+  Legacy.replace(NoteAt + 20, 8, "Revised!");
+  EXPECT_EQ((*Copy)->getBuffer(), Legacy);
+}
+
+TEST_F(ObjectInspector, MappedEditUsesTheExistingByteOverlay) {
+  auto Original = test::elfWithoutSections();
+  write("mapped.elf", Original);
+  auto Bound = query("mapped.elf", json::Object{{"action", "prepare"}});
+  ASSERT_EQ(Bound.getString("status"), "ok");
+  auto Plan = *Bound.getObject("plan");
+  Plan["operations"] = json::Array{json::Object{{"kind", "mapped_bytes"},
+                                                {"va", "0x400140"},
+                                                {"old_bytes", "4e"},
+                                                {"new_bytes", "6e"}}};
+  const auto Preview =
+      query("mapped.elf",
+            json::Object{{"action", "preview"}, {"plan", json::Object(Plan)}});
+  ASSERT_EQ(Preview.getString("status"), "ok")
+      << (Preview.getObject("diagnostic") ? Preview.getObject("diagnostic")
+                                                ->getString("message")
+                                                .value_or("")
+                                                .str()
+                                          : "");
+  const auto &Delta = *Preview.getArray("changes")->front().getAsObject();
+  EXPECT_EQ(Delta.getObject("range")->getString("start"), "0x140");
+  const auto Export =
+      query("mapped.elf", json::Object{{"action", "apply"},
+                                       {"plan", json::Object(Plan)},
+                                       {"output", path("mapped-copy.elf")}});
+  ASSERT_EQ(Export.getBoolean("published"), true);
+  auto Copy = MemoryBuffer::getFile(path("mapped-copy.elf"));
+  ASSERT_TRUE(Copy);
+  Original[0x140] = 'n';
+  EXPECT_EQ((*Copy)->getBuffer(), Original);
+  (*Plan.getArray("operations")->front().getAsObject())["va"] = "0x400000";
+  const auto Refused =
+      query("mapped.elf",
+            json::Object{{"action", "preview"}, {"plan", std::move(Plan)}});
+  ASSERT_EQ(Refused.getString("status"), "error");
+  EXPECT_EQ(Refused.getObject("diagnostic")->getString("code"), "read_only");
+}
+
+TEST_F(ObjectInspector, CancelledPlanLeavesDestinationAbsent) {
+  write("note.o", test::elfUserNote());
+  auto Ready = query("note.o", json::Object{{"action", "prepare"}});
+  ASSERT_EQ(Ready.getString("status"), "ok");
+  const auto Request = json::Object{{"action", "apply"},
+                                    {"plan", *Ready.get("plan")},
+                                    {"output", path("cancelled.o")}};
+  unsigned Checks = 0;
+  const auto Cancelled =
+      query("note.o", Request, [&] { return ++Checks >= 4; });
+  EXPECT_EQ(Cancelled.getString("status"), "cancelled");
+  EXPECT_FALSE(sys::fs::exists(path("cancelled.o")));
+}
+
+TEST_F(ObjectInspector,
+       FailedPublicationLeavesTheInputAndDestinationUntouched) {
+  const auto Original = test::elfUserNote();
+  write("note.o", Original);
+  const auto Bound = query("note.o", json::Object{{"action", "prepare"}});
+  ASSERT_EQ(Bound.getString("status"), "ok");
+  const auto Missing = query(
+      "note.o", json::Object{{"action", "apply"},
+                             {"plan", *Bound.get("plan")},
+                             {"output", path("missing/subdirectory/copy.o")}});
+  ASSERT_EQ(Missing.getString("status"), "error");
+  EXPECT_EQ(Missing.getObject("diagnostic")->getString("code"),
+            "export_failed");
+  EXPECT_FALSE(sys::fs::exists(path("missing")));
+  const auto Existing =
+      query("note.o", json::Object{{"action", "apply"},
+                                   {"plan", *Bound.get("plan")},
+                                   {"output", path("note.o")}});
+  ASSERT_EQ(Existing.getString("status"), "error");
+  EXPECT_EQ(Existing.getObject("diagnostic")->getString("code"),
+            "destination_exists");
+  auto File = MemoryBuffer::getFile(path("note.o"));
+  ASSERT_TRUE(File);
+  EXPECT_EQ((*File)->getBuffer(), Original);
+}
+
+TEST_F(ObjectInspector, NoOpExportAndSignedWriteRefusal) {
+  const auto Original = test::certificatePE();
+  write("certificate.exe", Original);
+  auto Ready = query("certificate.exe", json::Object{{"action", "prepare"}});
+  ASSERT_EQ(Ready.getString("status"), "ok");
+  auto Plan = *Ready.getObject("plan");
+  const auto NoOp =
+      query("certificate.exe", json::Object{{"action", "apply"},
+                                            {"plan", json::Object(Plan)},
+                                            {"output", path("copy.exe")}});
+  ASSERT_EQ(NoOp.getString("status"), "ok");
+  auto Copy = MemoryBuffer::getFile(path("copy.exe"));
+  ASSERT_TRUE(Copy);
+  EXPECT_EQ((*Copy)->getBuffer(), Original);
+  Plan.getArray("operations")
+      ->push_back(json::Object{{"field", "pe.directory.4"},
+                               {"old_bytes", "00"},
+                               {"new_bytes", "11"}});
+  const auto Denied =
+      query("certificate.exe",
+            json::Object{{"action", "preview"}, {"plan", std::move(Plan)}});
+  EXPECT_EQ(code(Denied), "input_signed");
+}
+
+} // namespace
+} // namespace neverd::object

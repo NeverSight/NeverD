@@ -1415,6 +1415,30 @@
         <source>Browse what every LowIR and MedIR operation does, with examples</source>
         <translation>Parcourir ce que fait chaque opération LowIR et MedIR, avec des exemples</translation>
     </message>
+    <message>
+        <source>Inspect a local artifact directory</source>
+        <translation>Inspecter un répertoire local d’artefacts</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact on disk</source>
+        <translation>Inspecter un artefact sur le disque</translation>
+    </message>
+    <message>
+        <source>Inspect artifact folder…</source>
+        <translation>Inspecter un dossier d’artefacts…</translation>
+    </message>
+    <message>
+        <source>Inspect object file…</source>
+        <translation>Inspecter un fichier objet…</translation>
+    </message>
+    <message>
+        <source>Inspect the open file on disk</source>
+        <translation>Inspecter sur le disque le fichier ouvert</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>Inspecteur d’objets</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -1912,6 +1936,37 @@
     <message>
         <source>The input filename cannot be stored in a portable project.</source>
         <translation>Ce nom de fichier ne peut pas être enregistré dans un projet portable.</translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>Absent</source>
+        <translation>Absent</translation>
+    </message>
+    <message>
+        <source>Ambiguous mapping</source>
+        <translation>Correspondance ambiguë</translation>
+    </message>
+    <message>
+        <source>Malformed</source>
+        <translation>Format incorrect</translation>
+    </message>
+    <message>
+        <source>Memory only</source>
+        <translation>En mémoire uniquement</translation>
+    </message>
+    <message>
+        <source>Truncated</source>
+        <translation>Tronqué</translation>
+    </message>
+    <message>
+        <source>Unmapped</source>
+        <translation>Sans correspondance</translation>
+    </message>
+    <message>
+        <source>Unsupported encoding</source>
+        <translation>Encodage non pris en charge</translation>
     </message>
 </context>
 <context>
@@ -3741,6 +3796,451 @@ Après :
     <message>
         <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
         <translation>À chaque démarrage de l’espace de travail, les fenêtres de pseudo-code affichent le pseudo-code rapide ; leur bouton Rapide le change jusqu’à la fermeture de l’espace de travail</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact</source>
+        <translation>Inspecter un artefact</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact folder</source>
+        <translation>Inspecter un dossier d’artefacts</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>Inspecteur d’objets</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ObjectInspectorView</name>
+    <message>
+        <source>
+Byte order: %1</source>
+        <translation>
+Ordre des octets : %1</translation>
+    </message>
+    <message>
+        <source>
+Field %1</source>
+        <translation>
+Champ %1</translation>
+    </message>
+    <message>
+        <source>
+Field ID: %1</source>
+        <translation>
+Identifiant du champ : %1</translation>
+    </message>
+    <message>
+        <source>
+Raw bytes: %1</source>
+        <translation>
+Octets bruts : %1</translation>
+    </message>
+    <message>
+        <source>
+Target %1</source>
+        <translation>
+Cible %1</translation>
+    </message>
+    <message>
+        <source>%1–%2 of %3</source>
+        <translation>%1–%2 sur %3</translation>
+    </message>
+    <message>
+        <source>Architecture slice</source>
+        <translation>Tranche d’architecture</translation>
+    </message>
+    <message>
+        <source>Artifact input options</source>
+        <translation>Options d’entrée de l’artefact</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Annulé</translation>
+    </message>
+    <message>
+        <source>Choose a file to inspect from the File menu.</source>
+        <translation>Choisissez un fichier à inspecter dans le menu Fichier.</translation>
+    </message>
+    <message>
+        <source>Clear staged plan</source>
+        <translation>Effacer le plan préparé</translation>
+    </message>
+    <message>
+        <source>Copy original bytes</source>
+        <translation>Copier les octets d’origine</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Détails</translation>
+    </message>
+    <message>
+        <source>Disassembly</source>
+        <translation>Désassemblage</translation>
+    </message>
+    <message>
+        <source>EVM contract</source>
+        <translation>Contrat EVM</translation>
+    </message>
+    <message>
+        <source>EVM hardfork</source>
+        <translation>Hard fork EVM</translation>
+    </message>
+    <message>
+        <source>Edit Plan</source>
+        <translation>Plan de modification</translation>
+    </message>
+    <message>
+        <source>Edit Preview</source>
+        <translation>Aperçu des modifications</translation>
+    </message>
+    <message>
+        <source>Edit plan ready.</source>
+        <translation>Plan de modification prêt.</translation>
+    </message>
+    <message>
+        <source>Editable</source>
+        <translation>Modifiable</translation>
+    </message>
+    <message>
+        <source>Enter %1 hexadecimal byte pairs.</source>
+        <translation>Saisissez %1 paires hexadécimales.</translation>
+    </message>
+    <message>
+        <source>Entry %1</source>
+        <translation>Entrée %1</translation>
+    </message>
+    <message>
+        <source>Expected a version 1 object edit plan.</source>
+        <translation>Un plan de modification d’objet de version 1 est attendu.</translation>
+    </message>
+    <message>
+        <source>Export Artifacts to a New Directory</source>
+        <translation>Exporter les artefacts dans un nouveau répertoire</translation>
+    </message>
+    <message>
+        <source>Export Artifacts…</source>
+        <translation>Exporter les artefacts…</translation>
+    </message>
+    <message>
+        <source>Export Edited Copy</source>
+        <translation>Exporter la copie modifiée</translation>
+    </message>
+    <message>
+        <source>Export copy…</source>
+        <translation>Exporter la copie…</translation>
+    </message>
+    <message>
+        <source>Exported a validated copy.</source>
+        <translation>Copie validée exportée.</translation>
+    </message>
+    <message>
+        <source>Exported validated artifacts.</source>
+        <translation>Artefacts validés exportés.</translation>
+    </message>
+    <message>
+        <source>Extract Member</source>
+        <translation>Extraire le membre</translation>
+    </message>
+    <message>
+        <source>Extract Member…</source>
+        <translation>Extraire le membre…</translation>
+    </message>
+    <message>
+        <source>Extracted a validated member copy.</source>
+        <translation>Copie validée du membre extraite.</translation>
+    </message>
+    <message>
+        <source>Field</source>
+        <translation>Champ</translation>
+    </message>
+    <message>
+        <source>Field Hex</source>
+        <translation>Octets du champ (hex)</translation>
+    </message>
+    <message>
+        <source>File Hex</source>
+        <translation>Octets du fichier (hex)</translation>
+    </message>
+    <message>
+        <source>Filter fields</source>
+        <translation>Filtrer les champs</translation>
+    </message>
+    <message>
+        <source>Filter fields and press Enter</source>
+        <translation>Filtrez les champs, puis appuyez sur Entrée</translation>
+    </message>
+    <message>
+        <source>Filter structure tables</source>
+        <translation>Filtrer les tables de structure</translation>
+    </message>
+    <message>
+        <source>Filter tables</source>
+        <translation>Filtrer les tables</translation>
+    </message>
+    <message>
+        <source>Import Object Edit Plan</source>
+        <translation>Importer un plan de modification d’objet</translation>
+    </message>
+    <message>
+        <source>Import plan…</source>
+        <translation>Importer le plan…</translation>
+    </message>
+    <message>
+        <source>Input %1 bytes · Output %2 bytes</source>
+        <translation>Entrée : %1 octets · Sortie : %2 octets</translation>
+    </message>
+    <message>
+        <source>Input kind</source>
+        <translation>Type d’entrée</translation>
+    </message>
+    <message>
+        <source>Input options…</source>
+        <translation>Options d’entrée…</translation>
+    </message>
+    <message>
+        <source>Input range %1</source>
+        <translation>Plage d’entrée %1</translation>
+    </message>
+    <message>
+        <source>Inspector worker stopped.</source>
+        <translation>Le processus d’inspection s’est arrêté.</translation>
+    </message>
+    <message>
+        <source>JSON files (*.json)</source>
+        <translation>Fichiers JSON (*.json)</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>Emplacement</translation>
+    </message>
+    <message>
+        <source>Member or package</source>
+        <translation>Membre ou paquet</translation>
+    </message>
+    <message>
+        <source>New GGUF edit plan</source>
+        <translation>Nouveau plan de modification GGUF</translation>
+    </message>
+    <message>
+        <source>New Web edit plan</source>
+        <translation>Nouveau plan de modification Web</translation>
+    </message>
+    <message>
+        <source>New edit plan…</source>
+        <translation>Nouveau plan de modification…</translation>
+    </message>
+    <message>
+        <source>New hexadecimal bytes for %1</source>
+        <translation>Nouveaux octets hexadécimaux pour %1</translation>
+    </message>
+    <message>
+        <source>New template text</source>
+        <translation>Nouveau texte du gabarit</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>Suivant</translation>
+    </message>
+    <message>
+        <source>No bytes change.</source>
+        <translation>Aucun octet modifié.</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>Aucun élément</translation>
+    </message>
+    <message>
+        <source>No matching tables</source>
+        <translation>Aucune table correspondante</translation>
+    </message>
+    <message>
+        <source>No results</source>
+        <translation>Aucun résultat</translation>
+    </message>
+    <message>
+        <source>No structure tables</source>
+        <translation>Aucune table de structure</translation>
+    </message>
+    <message>
+        <source>Object Inspector is unavailable in this worker.</source>
+        <translation>L’inspecteur d’objets est indisponible dans ce processus.</translation>
+    </message>
+    <message>
+        <source>Object inspection failed.</source>
+        <translation>Échec de l’inspection de l’objet.</translation>
+    </message>
+    <message>
+        <source>Open the mapped location in Disassembly</source>
+        <translation>Ouvrir l’emplacement correspondant dans le désassemblage</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>Opération</translation>
+    </message>
+    <message>
+        <source>Output range %1</source>
+        <translation>Plage de sortie %1</translation>
+    </message>
+    <message>
+        <source>Output zero padding</source>
+        <translation>Remplissage de zéros en sortie</translation>
+    </message>
+    <message>
+        <source>Preview plan</source>
+        <translation>Afficher l’aperçu du plan</translation>
+    </message>
+    <message>
+        <source>Preview ready.</source>
+        <translation>Aperçu prêt.</translation>
+    </message>
+    <message>
+        <source>Previous</source>
+        <translation>Précédent</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>Profil</translation>
+    </message>
+    <message>
+        <source>Raw architecture</source>
+        <translation>Architecture des données brutes</translation>
+    </message>
+    <message>
+        <source>Raw base address</source>
+        <translation>Adresse de base des données brutes</translation>
+    </message>
+    <message>
+        <source>Raw byte count</source>
+        <translation>Nombre d’octets des données brutes</translation>
+    </message>
+    <message>
+        <source>Raw file offset</source>
+        <translation>Décalage des données brutes dans le fichier</translation>
+    </message>
+    <message>
+        <source>Read-only</source>
+        <translation>Lecture seule</translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation>Lecture…</translation>
+    </message>
+    <message>
+        <source>Reconstruct and keep templates</source>
+        <translation>Reconstruire et conserver les gabarits</translation>
+    </message>
+    <message>
+        <source>Redo staged edit</source>
+        <translation>Rétablir la modification préparée</translation>
+    </message>
+    <message>
+        <source>Remove chat template</source>
+        <translation>Supprimer le gabarit de conversation</translation>
+    </message>
+    <message>
+        <source>Replace chat template</source>
+        <translation>Remplacer le gabarit de conversation</translation>
+    </message>
+    <message>
+        <source>Rewrite pass</source>
+        <translation>Passe de réécriture</translation>
+    </message>
+    <message>
+        <source>Save Object Edit Plan</source>
+        <translation>Enregistrer le plan de modification d’objet</translation>
+    </message>
+    <message>
+        <source>Save plan…</source>
+        <translation>Enregistrer le plan…</translation>
+    </message>
+    <message>
+        <source>Saved edit plan.</source>
+        <translation>Plan de modification enregistré.</translation>
+    </message>
+    <message>
+        <source>Show bytes encoding the field on disk</source>
+        <translation>Afficher les octets qui encodent le champ dans le fichier</translation>
+    </message>
+    <message>
+        <source>Show the physical bytes referenced by the field</source>
+        <translation>Afficher les octets physiques référencés par le champ</translation>
+    </message>
+    <message>
+        <source>Signature impact %1</source>
+        <translation>Incidence sur la signature %1</translation>
+    </message>
+    <message>
+        <source>Signature present, unverified</source>
+        <translation>Signature présente, non vérifiée</translation>
+    </message>
+    <message>
+        <source>Slice %1 (%2)</source>
+        <translation>Tranche %1 (%2)</translation>
+    </message>
+    <message>
+        <source>Stage field edit</source>
+        <translation>Préparer la modification du champ</translation>
+    </message>
+    <message>
+        <source>Stage field edit…</source>
+        <translation>Préparer la modification du champ…</translation>
+    </message>
+    <message>
+        <source>Staged %1 field edit(s).</source>
+        <translation>Modifications de champ préparées : %1.</translation>
+    </message>
+    <message>
+        <source>Starting inspector worker…</source>
+        <translation>Démarrage du processus d’inspection…</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>État</translation>
+    </message>
+    <message>
+        <source>Structure</source>
+        <translation>Structure</translation>
+    </message>
+    <message>
+        <source>Target Hex</source>
+        <translation>Octets de la cible (hex)</translation>
+    </message>
+    <message>
+        <source>Tauri initializer VA</source>
+        <translation>Adresse virtuelle de l’initialiseur Tauri</translation>
+    </message>
+    <message>
+        <source>The plan names a missing slice.</source>
+        <translation>Le plan désigne une tranche absente.</translation>
+    </message>
+    <message>
+        <source>This field exceeds the structured editor's byte limit.</source>
+        <translation>Ce champ dépasse la limite d’octets de l’éditeur structuré.</translation>
+    </message>
+    <message>
+        <source>This field has no mapped instruction destination</source>
+        <translation>Aucune adresse d’instruction n’est associée à ce champ</translation>
+    </message>
+    <message>
+        <source>Undo staged edit</source>
+        <translation>Annuler la modification préparée</translation>
+    </message>
+    <message>
+        <source>Unreferenced input ranges omitted during reconstruction</source>
+        <translation>Plages d’entrée non référencées omises lors de la reconstruction</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>Valeur</translation>
+    </message>
+    <message>
+        <source>Verified tensor payloads %1</source>
+        <translation>Charges utiles de tenseurs vérifiées : %1</translation>
     </message>
 </context>
 <context>

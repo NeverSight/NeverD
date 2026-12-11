@@ -14,7 +14,6 @@ add_library(NeverDMobile STATIC
   mobile/MobileAndroid.cpp
   mobile/MobileAndroidInventory.cpp
   mobile/MobileAndroidReferences.cpp
-  mobile/MobileDalvikSmali.cpp
   mobile/MobileDalvikJava.cpp
   mobile/MobileIOS.cpp
   mobile/MobileIOSMetadata.cpp
@@ -58,6 +57,7 @@ add_neverd_tool(neverd
   cmd/NeverDCmdJavaRecovery.cpp
   cmd/NeverDCmdScriptRecovery.cpp
   cmd/NeverDCmdInfo.cpp
+  cmd/NeverDCmdObjectInspector.cpp
   cmd/NeverDCmdTables.cpp
   cmd/NeverDCmdAnalysisSections.cpp
   cmd/NeverDCmdTypes.cpp
@@ -200,6 +200,10 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
     if(TARGET neverd-worker OR NEVERD_BUILD_WORKER OR NEVERD_BUILD_GUI)
       set(_neverd_sections_worker "$<TARGET_FILE:neverd-worker>")
     endif()
+    add_test(NAME NeverDObjectInspectorCLI
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/object_inspector_test.py"
+              "$<TARGET_FILE:neverd>" "$<TARGET_FILE:neverd_shared>" ${_neverd_sections_worker})
+    set_tests_properties(NeverDObjectInspectorCLI PROPERTIES TIMEOUT 90 LABELS "CLI;ObjectInspector")
     add_test(NAME NeverDModelScanCLI
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/model_scan_test.py"
               "$<TARGET_FILE:neverd>" "${_neverd_sections_worker}" "$<TARGET_FILE:neverd_shared>")

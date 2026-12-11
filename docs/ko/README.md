@@ -1,6 +1,6 @@
 **언어**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 5a80af8799dc800d65c3ba227cdb578e8edce910f296be92b37bf16083b2a22f -->
+<!-- i18n-source: b1f5bce783be882457c7f732548a75901aeb5239f9251bda62de3a15225e68b2 -->
 
 [← NeverD 프로젝트](project.md)
 
@@ -17,6 +17,7 @@
 | [프로젝트 설명（한국어）](project.md) | 개요, 빠른 시작, 빌드, SDK, CLI |
 | [기여 가이드](CONTRIBUTING.md) | 개발 환경, 빌드 프로필, 워크플로, 스타일, PR 요구 사항 |
 | [아키텍처](architecture.md) | IR 경로, 구성 요소 경계, strict lifting, 지원 깊이, 수정 위치 |
+| [오브젝트 검사기](object-inspector.md) | CLI, 워크벤치, SDK에서 디스크 필드와 물리 범위를 확인하고 검증된 복사본을 내보내기 |
 | [소스 및 네이티브 오브젝트 패치](source-patching.md) | 컴파일러 선택, 네이티브 오브젝트, 바인딩, 예외, 출력 및 검증 프로파일 |
 | [오프라인 모델 보안 검사](model-scan.md) | GGUF, 분할 Safetensors, 동봉된 템플릿, ONNX 구조 및 로컬 기준 모델 비교 |
 | [오프라인 Web 분석](web-analysis.md) | C++ 산출물·소스·바인딩·맵 검사, 메타데이터 정책, SDK 및 현재 검증 범위 |

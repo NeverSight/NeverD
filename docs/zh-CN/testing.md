@@ -481,6 +481,8 @@ V9 schema 测试往返验证八种次功能名称，并与生命周期完成共�
 
 ## 测试布局
 
+[对象检查器测试](object-inspector.md#qualification)覆盖磁盘坐标、编辑计划导出和 CLI、C API、工作进程及 Qt 的结果一致性。
+
 `add_neverd_unittest` 创建一个 GoogleTest 可执行文件，并为每个发现的用例分配
 与该可执行目标同名的 CTest 标签。
 

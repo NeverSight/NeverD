@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
+<!-- i18n-source: ac75cc94d473fcf0fcd8a62b90bcab507e09b913288f05fbf4a13750d34b0077 -->
 
 <div align="center">
 
@@ -182,6 +182,8 @@ El [banco de trabajo de escritorio](gui.md) opcional sigue la disposición y los
 <!-- i18n-section: cli -->
 
 ## CLI
+
+Usa el [inspector de objetos](object-inspector.md) para consultar campos en disco con `neverd objdump` o previsualizar cambios y exportar una copia con `neverd objedit`.
 
 ```text
 neverd <command> [options] <binary>

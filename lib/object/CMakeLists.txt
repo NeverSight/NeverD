@@ -1,0 +1,15 @@
+add_neverd_component_library(NeverDObjectInspector
+  ObjectInspector.cpp
+  ObjectEditor.cpp
+  ../loader/COFF/COFFInspector.cpp
+  ../loader/ELF/ELFInspector.cpp
+  ../loader/ELF/SBFInspector.cpp
+  ../loader/EVM/EVMInspector.cpp
+  ../loader/MachO/MachOInspector.cpp
+  LINK_COMPONENTS Loader Patch
+)
+target_compile_definitions(NeverDObjectInspector PRIVATE
+  NEVERD_INSPECTOR_WEB=$<BOOL:${NEVERD_ENABLE_WEB_ANALYSIS}>
+  NEVERD_INSPECTOR_JS=$<BOOL:${NEVERD_ENABLE_WEB_JAVASCRIPT}>
+  NEVERD_INSPECTOR_ASAR=$<BOOL:${NEVERD_ENABLE_WEB_ASAR}>
+)

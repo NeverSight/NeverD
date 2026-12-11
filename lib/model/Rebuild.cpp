@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -84,8 +85,73 @@ struct Payload {
   std::string Hash;
 };
 
-std::string reconstruct(const fs::path &Source, const fs::path &Dest,
-                        const TemplatePolicy &Policy, Options &O) {
+class LayoutCounter final : public llvm::raw_ostream {
+public:
+  void advance(uint64_t Size) {
+    flush();
+    Position += Size;
+  }
+
+private:
+  uint64_t Position = 0;
+  void write_impl(const char *, size_t Size) override { Position += Size; }
+  uint64_t current_pos() const override { return Position; }
+};
+
+class PrivateOutput {
+public:
+  explicit PrivateOutput(const fs::path &Dest)
+      : Root(fs::canonical(fs::absolute(Dest).parent_path())),
+        Output(Root / Dest.filename()) {
+    if (fs::symlink_status(Output).type() != fs::file_type::not_found)
+      throw Error("GGUF output must be a new file");
+    int FD;
+    if (llvm::sys::fs::createUniqueFile(pathToUTF8(Root / ".neverd-%%%%%%.tmp"),
+                                        FD, TempName))
+      throw Error("cannot create private output in destination directory");
+    Stream = std::make_unique<llvm::raw_fd_ostream>(FD, true);
+  }
+
+  ~PrivateOutput() {
+    if (!Closed)
+      Stream->close();
+    Stream->clear_error();
+    llvm::sys::fs::remove(TempName);
+  }
+
+  void close() {
+    Stream->close();
+    Closed = true;
+    if (Stream->has_error())
+      throw Error("GGUF output close failed");
+  }
+
+  std::string member() const {
+    return pathToUTF8(utf8Path(TempName.str().str()).filename());
+  }
+
+  void publish() const {
+    std::error_code EC;
+    fs::create_hard_link(utf8Path(TempName.str().str()), Output, EC);
+    if (EC)
+      throw Error("cannot atomically publish new GGUF without overwriting");
+  }
+
+  const fs::path Root;
+
+private:
+  const fs::path Output;
+  llvm::SmallString<256> TempName;
+  bool Closed = false;
+
+public:
+  std::unique_ptr<llvm::raw_fd_ostream> Stream;
+};
+
+std::string reconstruct(const fs::path &Source,
+                        const std::optional<fs::path> &Dest,
+                        const std::optional<TemplatePolicy> &Edit,
+                        std::string_view Expected, Options &O) {
   Budget B(O);
   const auto Name = pathToUTF8(Source.filename());
   Package Original(fs::canonical(fs::absolute(Source).parent_path()), Name, B);
@@ -97,6 +163,44 @@ std::string reconstruct(const fs::path &Source, const fs::path &Dest,
   if (Original.GapCount || isNumberedGGUF(Name) ||
       !Original.Artifacts.front().at("split").empty())
     throw Error("reconstruction requires a fully inventoried standalone GGUF");
+  const auto InputHash = hashRange(F, 0, F.size(), B);
+  if (!Expected.empty() && InputHash != Expected)
+    throw Error("GGUF input digest changed since the plan was prepared");
+  auto Candidate = Dest ? std::make_unique<PrivateOutput>(*Dest) : nullptr;
+  if (!Edit) {
+    Json Copy{{"schema", "neverd.gguf-rebuild.v1"},
+              {"status", Candidate ? "verified" : "previewed"},
+              {"exit_code", 0},
+              {"input_sha256", InputHash},
+              {"output_sha256", InputHash},
+              {"input_bytes", F.size()},
+              {"output_bytes", F.size()},
+              {"template_policy", nullptr},
+              {"changed_fields", Json::array()},
+              {"input_unreferenced_ranges", Json::array()},
+              {"output_zero_padding", Json::array()},
+              {"tensor_count", Original.Tensors.size()},
+              {"behavior_evaluated", false}};
+    if (Candidate) {
+      copyDirectory(F, 0, F.size(), *Candidate->Stream, B);
+      Candidate->close();
+      const auto Temp = Candidate->member();
+      Package Result(Candidate->Root, Temp, B);
+      readGGUF(Result, Temp);
+      auto &Reopened = Result.file(Temp);
+      if (Reopened.size() != F.size() ||
+          hashRange(Reopened, 0, Reopened.size(), B) != InputHash)
+        throw Error("GGUF copy verification failed");
+      Result.verify();
+    }
+    auto Report = encodeReport(std::move(Copy));
+    B.tick();
+    Original.verify();
+    if (Candidate)
+      Candidate->publish();
+    return Report;
+  }
+  const auto &Policy = *Edit;
   auto Selected =
       std::find_if(Layout.Metadata.begin(), Layout.Metadata.end(),
                    [&](const auto &M) { return M.Key == Policy.Key; });
@@ -116,23 +220,10 @@ std::string reconstruct(const fs::path &Source, const fs::path &Dest,
     Relative.emplace(P.Name, P.Relative);
     Size = sum(P.Relative, *P.Source->Bytes);
   }
-  const auto Root = fs::canonical(fs::absolute(Dest).parent_path());
-  const auto Output = Root / Dest.filename();
-  if (fs::symlink_status(Output).type() != fs::file_type::not_found)
-    throw Error("GGUF output must be a new file");
-  int FD;
-  llvm::SmallString<256> TempName;
-  if (llvm::sys::fs::createUniqueFile(pathToUTF8(Root / ".neverd-%%%%%%.tmp"),
-                                      FD, TempName))
-    throw Error("cannot create private output in destination directory");
-  llvm::scope_exit Cleanup([&] { llvm::sys::fs::remove(TempName); });
-  llvm::raw_fd_ostream Out(FD, true);
-  bool Closed = false;
-  llvm::scope_exit CheckStream([&] {
-    if (!Closed)
-      Out.close();
-    Out.clear_error();
-  });
+  LayoutCounter Counter;
+  llvm::raw_ostream &Out =
+      Candidate ? static_cast<llvm::raw_ostream &>(*Candidate->Stream)
+                : Counter;
   Json Removed = Json::array(), Padding = Json::array(),
        Patches = Json::array(), Rows = Json::array();
   copyDirectory(F, 0, 16, Out, B);
@@ -185,19 +276,47 @@ std::string reconstruct(const fs::path &Source, const fs::path &Dest,
     const auto At = Start + P.Relative;
     region(Removed, Cursor, P.Source->Offset);
     region(Padding, Out.tell(), At);
-    Out.write_zeros(At - Out.tell());
-    P.Hash = hashRange(F, P.Source->Offset, *P.Source->Bytes, B, &Out);
-    if (Out.has_error())
-      throw Error("GGUF output write failed");
+    if (Candidate) {
+      Out.write_zeros(At - Out.tell());
+      P.Hash = hashRange(F, P.Source->Offset, *P.Source->Bytes, B, &Out);
+      if (Candidate->Stream->has_error())
+        throw Error("GGUF output write failed");
+    } else {
+      Counter.advance(At - Out.tell() + *P.Source->Bytes);
+    }
     Cursor = P.Source->Offset + *P.Source->Bytes;
   }
   region(Removed, Cursor, F.size());
-  Out.close();
-  Closed = true;
-  if (Out.has_error())
-    throw Error("GGUF output close failed");
-  const auto Temp = pathToUTF8(utf8Path(TempName.str().str()).filename());
-  Package Result(Root, Temp, B);
+  if (!Candidate) {
+    for (const auto &P : Payloads)
+      Rows.push_back({{"name", P.Name},
+                      {"input_offset", P.Source->Offset},
+                      {"output_offset", Start + P.Relative},
+                      {"length", *P.Source->Bytes},
+                      {"type", P.Source->Type},
+                      {"shape", P.Source->Shape},
+                      {"input_tensor_relative_offset",
+                       P.Source->Offset - Layout.DataStart},
+                      {"output_tensor_relative_offset", P.Relative}});
+    B.tick();
+    Original.verify();
+    return encodeReport({{"schema", "neverd.gguf-rebuild.v1"},
+                         {"status", "previewed"},
+                         {"exit_code", 0},
+                         {"input_sha256", InputHash},
+                         {"input_bytes", F.size()},
+                         {"output_bytes", Out.tell()},
+                         {"template_policy", Policy.Action},
+                         {"changed_fields", std::move(Patches)},
+                         {"input_unreferenced_ranges", std::move(Removed)},
+                         {"output_zero_padding", std::move(Padding)},
+                         {"tensors", std::move(Rows)},
+                         {"tensor_count", Payloads.size()},
+                         {"behavior_evaluated", false}});
+  }
+  Candidate->close();
+  const auto Temp = Candidate->member();
+  Package Result(Candidate->Root, Temp, B);
   GGUFLayout Verified;
   readGGUF(Result, Temp, &Verified);
   if (Result.GapCount || Result.Tensors.size() != Original.Tensors.size() ||
@@ -230,13 +349,17 @@ std::string reconstruct(const fs::path &Source, const fs::path &Dest,
         I->second.Offset != Start + P.Relative ||
         hashRange(Reopened, I->second.Offset, *P.Source->Bytes, B) != P.Hash)
       throw Error("reparsed GGUF tensor verification failed");
-    Rows.push_back({{"name", P.Name},
-                    {"input_offset", P.Source->Offset},
-                    {"output_offset", I->second.Offset},
-                    {"length", *P.Source->Bytes},
-                    {"sha256", P.Hash}});
+    Rows.push_back(
+        {{"name", P.Name},
+         {"input_offset", P.Source->Offset},
+         {"output_offset", I->second.Offset},
+         {"length", *P.Source->Bytes},
+         {"type", P.Source->Type},
+         {"shape", P.Source->Shape},
+         {"input_tensor_relative_offset", P.Source->Offset - Layout.DataStart},
+         {"output_tensor_relative_offset", P.Relative},
+         {"sha256", P.Hash}});
   }
-  auto InputHash = hashRange(F, 0, F.size(), B);
   auto OutputHash = hashRange(Reopened, 0, Reopened.size(), B);
   auto Report = encodeReport({{"schema", "neverd.gguf-rebuild.v1"},
                               {"status", "verified"},
@@ -255,27 +378,29 @@ std::string reconstruct(const fs::path &Source, const fs::path &Dest,
   B.tick();
   Original.verify();
   Result.verify();
-  std::error_code EC;
-  fs::create_hard_link(utf8Path(TempName.str().str()), Output, EC);
-  if (EC)
-    throw Error("cannot atomically publish new GGUF without overwriting");
+  Candidate->publish();
   return Report;
 }
 } // namespace
 
-std::string rebuildGGUF(const char *Input, const char *Output,
-                        const char *Settings, std::function<bool()> Cancel) {
+std::string planGGUF(const char *Input, const char *Output,
+                     const char *Settings, const char *ExpectedSHA256,
+                     std::function<bool()> Cancel) {
   Json Failure = {{"schema", "neverd.gguf-rebuild.v1"},
                   {"exit_code", 1},
                   {"status", "failed"}};
   try {
-    if (!Input || !*Input || !Output || !*Output)
-      throw Error("GGUF input and new output paths are required");
+    if (!Input || !*Input || (Output && !*Output))
+      throw Error(
+          "GGUF requires a valid input and, for export, a new output path");
     Options O;
     O.Cancel = std::move(Cancel);
     Budget Admission(O);
-    return reconstruct(utf8Path(Input), utf8Path(Output),
-                       policy(Settings, Admission), O);
+    return reconstruct(utf8Path(Input),
+                       Output ? std::optional(utf8Path(Output)) : std::nullopt,
+                       Settings ? std::optional(policy(Settings, Admission))
+                                : std::nullopt,
+                       ExpectedSHA256 ? ExpectedSHA256 : "", O);
   } catch (const Stop &E) {
     Failure["status"] =
         std::string_view(E.what()) == "cancelled" ? "cancelled" : "partial";
@@ -288,5 +413,12 @@ std::string rebuildGGUF(const char *Input, const char *Output,
     Failure["error"] = "invalid GGUF template policy options";
   }
   return Failure.dump();
+}
+std::string rebuildGGUF(const char *Input, const char *Output,
+                        const char *Settings, std::function<bool()> Cancel) {
+  if (!Output)
+    Output = "";
+  return planGGUF(Input, Output, Settings ? Settings : "{}", nullptr,
+                  std::move(Cancel));
 }
 } // namespace neverd::model

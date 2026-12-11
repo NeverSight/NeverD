@@ -499,6 +499,8 @@ Las pruebas de cancelación cubren plazos virtuales solo para transferencias y c
 
 ## Distribución de pruebas
 
+Las [pruebas del inspector de objetos](object-inspector.md#qualification) comprueban las coordenadas en disco, la exportación de planes y la coincidencia entre la CLI, la API C, el proceso de trabajo y Qt.
+
 `add_neverd_unittest` crea un ejecutable GoogleTest y asigna a cada caso
 descubierto una etiqueta CTest igual al nombre de ese objetivo ejecutable.
 

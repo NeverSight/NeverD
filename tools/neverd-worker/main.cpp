@@ -8,6 +8,7 @@
 #include "UnwindQuery.h"
 #include "WebEngine.h"
 
+#include "neverd/sdk/NeverDCAPIObjectInspector.h"
 #include "neverd/sdk/NeverDCAPISession.h"
 #include "neverd/support/StackSizeMain.h"
 
@@ -136,6 +137,31 @@ struct Request {
   Request(Json Value, std::size_t Bytes)
       : value(std::move(Value)), bytes(Bytes) {}
 };
+auto objectInspector() {
+  static auto Inspect =
+      engineSymbol<decltype(&neverd_object_inspector_json_v1)>(
+          "neverd_object_inspector_json_v1");
+  return Inspect;
+}
+
+Engine::Reply inspectObject(const Json &Input, std::atomic<bool> &Cancelled) {
+  if (!objectInspector())
+    throw Error("unsupported", "This engine does not provide Object Inspector");
+  const auto Path = Input.value("path", std::string());
+  if (Path.find(char(0)) != Path.npos)
+    throw Error("invalid_request", "Invalid local artifact path");
+  const auto Request = Input.value("options", Json::object()).dump();
+  const auto Stop = [](void *Context) -> int {
+    return static_cast<std::atomic<bool> *>(Context)->load();
+  };
+  std::unique_ptr<const char, decltype(&neverd_free_string)> Report(
+      objectInspector()(Path.c_str(), Request.c_str(), Stop, &Cancelled),
+      neverd_free_string);
+  if (!Report)
+    throw Error("engine_error", "Object Inspector returned no report");
+  return {parseJson(Report.get()), {}};
+}
+
 auto modelScanner() {
   static auto Scan = engineSymbol<decltype(&neverd_model_scan_json_v1)>(
       "neverd_model_scan_json_v1");
@@ -499,6 +525,8 @@ Json hello() {
     result["capabilities"].push_back("model_rebuild_gguf");
   if (modelScanner())
     result["capabilities"].push_back("model_scan");
+  if (objectInspector())
+    result["capabilities"].push_back("object_inspect");
   if (Engine::keepsSourcePatches())
     for (const char *operation : {"source_patch", "source_patch_context"})
       result["capabilities"].push_back(operation);
@@ -767,12 +795,13 @@ void executeLoop(State &state, Transport &transport) {
         if (scriptOperation(op))
           transport.send(response(value, revision(), project(), "progress",
                                   {{"phase", "reading"}}));
-        auto reply = (op == "model_scan" || op == "model_rebuild_gguf")
-                         ? scanModel(op == "model_rebuild_gguf", input,
-                                     request->cancelled)
-                     : scriptOperation(op)
-                         ? recoverScript(op, input, request->cancelled)
-                     : webRequest ? Engine::Reply{web.execute(op, input), {}}
+        auto reply =
+            op == "object_inspect" ? inspectObject(input, request->cancelled)
+            : (op == "model_scan" || op == "model_rebuild_gguf")
+                ? scanModel(op == "model_rebuild_gguf", input,
+                            request->cancelled)
+            : scriptOperation(op) ? recoverScript(op, input, request->cancelled)
+            : webRequest          ? Engine::Reply{web.execute(op, input), {}}
                                   : engine.executeResponse(op, input);
         encodedPayload = std::move(reply.encoded);
         result = response(value, revision(), project(), "ok",
@@ -820,7 +849,7 @@ void executeLoop(State &state, Transport &transport) {
           result["completed_before_cancellation"] =
               !ComparisonStopped && !scanStopped &&
               !((scriptOperation(op) || op == "model_scan" ||
-                 op == "model_rebuild_gguf") &&
+                 op == "model_rebuild_gguf" || op == "object_inspect") &&
                 result["status"] == "ok" &&
                 result["payload"].value("status", std::string()) ==
                     "cancelled");

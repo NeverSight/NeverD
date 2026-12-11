@@ -256,6 +256,10 @@ cl::opt<std::string> AnalysisSectionRemove(
 cl::SubCommand SymbolsCmd("symbols", "List all symbols");
 cl::SubCommand RelocsCmd("relocs", "List relocations");
 cl::SubCommand HeadersCmd("headers", "Show comprehensive binary headers");
+cl::SubCommand ObjdumpCmd("objdump", "Inspect on-disk artifact structures");
+cl::SubCommand ObjeditCmd("objedit", "Preview or apply a structured edit plan");
+cl::opt<std::string> ObjectDumpInput(cl::Positional, cl::desc("[file]"),
+                                     cl::sub(ObjdumpCmd));
 cl::SubCommand EntryPointsCmd("entrypoints", "List binary entry points");
 cl::SubCommand SwitchesCmd("switches",
                            "List the switch jump tables analysis recovers");
@@ -356,22 +360,23 @@ cl::SubCommand TranslateObjectCmd(
 
 cl::opt<std::string> InputFile(
     cl::Positional, cl::desc("<binary>"), cl::Required, cl::sub(PatchBytesCmd),
-    cl::sub(LiftCmd), cl::sub(DecompileCmd), cl::sub(PatchCmd),
-    cl::sub(InfoCmd), cl::sub(LuaCmd), cl::sub(PythonCmd), cl::sub(JavaCmd),
-    cl::sub(IdentifyCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd),
-    cl::sub(PathsCmd), cl::sub(CallTreeCmd), cl::sub(FuncsCmd),
-    cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd),
-    cl::sub(ExportsCmd), cl::sub(SegmentsCmd), cl::sub(ExportCmd),
-    cl::sub(BookmarksCmd), cl::sub(AnnotateCmd), cl::sub(CallGraphCmd),
-    cl::sub(RenameCmd), cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd),
-    cl::sub(OperandsCmd), cl::sub(SearchCmd), cl::sub(SectionsCmd),
-    cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
-    cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd), cl::sub(DashboardCmd),
-    cl::sub(SigsCmd), cl::sub(SymbolicCmd), cl::sub(ScanCmd),
-    cl::sub(MobileCmd), cl::sub(AnalysisSectionsCmd),
+    cl::sub(ObjeditCmd), cl::sub(LiftCmd), cl::sub(DecompileCmd),
+    cl::sub(PatchCmd), cl::sub(InfoCmd), cl::sub(LuaCmd), cl::sub(PythonCmd),
+    cl::sub(JavaCmd), cl::sub(IdentifyCmd), cl::sub(StringsCmd),
+    cl::sub(XrefsCmd), cl::sub(PathsCmd), cl::sub(CallTreeCmd),
+    cl::sub(FuncsCmd), cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd),
+    cl::sub(ImportsCmd), cl::sub(ExportsCmd), cl::sub(SegmentsCmd),
+    cl::sub(ExportCmd), cl::sub(BookmarksCmd), cl::sub(AnnotateCmd),
+    cl::sub(CallGraphCmd), cl::sub(RenameCmd), cl::sub(FunctionEditsCmd),
+    cl::sub(ItemsCmd), cl::sub(OperandsCmd), cl::sub(SearchCmd),
+    cl::sub(SectionsCmd), cl::sub(SymbolsCmd), cl::sub(RelocsCmd),
+    cl::sub(HeadersCmd), cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd),
+    cl::sub(DashboardCmd), cl::sub(SigsCmd), cl::sub(SymbolicCmd),
+    cl::sub(ScanCmd), cl::sub(MobileCmd), cl::sub(AnalysisSectionsCmd),
     cl::sub(FastDecompileCmd));
 
-cl::opt<std::string> OutputFile("o", cl::sub(LuaCmd), cl::sub(PythonCmd),
+cl::opt<std::string> OutputFile("o", cl::sub(ObjdumpCmd), cl::sub(ObjeditCmd),
+                                cl::sub(LuaCmd), cl::sub(PythonCmd),
                                 cl::sub(JavaCmd), cl::desc("Output file"),
                                 cl::init(""), cl::sub(PatchBytesCmd),
                                 cl::sub(LiftCmd), cl::sub(DecompileCmd),
@@ -1610,8 +1615,8 @@ cl::opt<std::string>
                     cl::sub(InfoCmd));
 
 cl::opt<bool> JsonOutput(
-    "json", cl::desc("Output as JSON"), cl::sub(InfoCmd), cl::sub(LuaCmd),
-    cl::sub(PythonCmd), cl::sub(JavaCmd), cl::sub(IdentifyCmd),
+    "json", cl::desc("Output as JSON"), cl::sub(ObjdumpCmd), cl::sub(InfoCmd),
+    cl::sub(LuaCmd), cl::sub(PythonCmd), cl::sub(JavaCmd), cl::sub(IdentifyCmd),
     cl::sub(FuncsCmd), cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd),
     cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
     cl::sub(CallTreeCmd), cl::sub(ImportsCmd), cl::sub(ExportsCmd),

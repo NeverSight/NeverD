@@ -429,6 +429,7 @@ struct Code {
   std::vector<Instruction> instructions;
   std::vector<TryRegion> tries;
   uint32_t size;
+  size_t file_offset;
 };
 struct CodeReference {
   uint32_t pc, index;
@@ -2111,6 +2112,7 @@ class Dex {
             bad("incoming register words disagree with method");
           // The validated input owns these bytes throughout decoding. Load
           // little-endian units directly, including unaligned host addresses.
+          const size_t instruction_offset = reader.pos;
           const CodeUnits words{reader.takeCodeUnits(size)};
           auto [ins, flow, lengths] =
               instructions(words, registers, outgoing, references);
@@ -2175,8 +2177,8 @@ class Dex {
           }
           codeFlow(flow, tries, lengths);
           debugInfo(debug, registers, size, method.reference.parameters.size());
-          return Code{registers, incoming, std::move(ins), std::move(tries),
-                      size};
+          return Code{registers,        incoming, std::move(ins),
+                      std::move(tries), size,     instruction_offset};
         },
         4, !references);
     if (result.incoming != method.incomingWords())
@@ -2286,6 +2288,8 @@ class Dex {
                     method.instructions = std::move(body.instructions);
                     method.tries = std::move(body.tries);
                     method.code_end = body.size;
+                    method.dex_code_span =
+                        DexCodeSpan{body.file_offset, uint64_t(body.size) * 2};
                   }
                   cls.methods.push_back(std::move(method));
                 }

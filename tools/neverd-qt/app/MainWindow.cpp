@@ -41,6 +41,7 @@
 #include "ModelScanDialog.h"
 #include "ModelessDialog.h"
 #include "NavigationBand.h"
+#include "ObjectInspectorView.h"
 #include "OutputWindow.h"
 #include "PathfinderView.h"
 #include "PdbPromptDialog.h"
@@ -205,6 +206,7 @@ constexpr char ExtensionsDock[] = "extensions";
 constexpr char LocalTypesDock[] = "local-types";
 constexpr char TypeLibrariesDock[] = "type-libraries";
 constexpr char PathfinderDock[] = "pathfinder";
+constexpr char ObjectInspectorDock[] = "object-inspector";
 
 QString chooserDockId(ChooserKind kind) {
   return QStringLiteral("chooser-%1").arg(int(kind));
@@ -939,6 +941,19 @@ MainWindow::Dock *MainWindow::dockNamed(const QString &name) {
     typeLibraries_ = new TypeLibrariesView(session_);
     return makeDock(name, QT_TR_NOOP("Type Libraries"),
                     QStringLiteral("type_libraries"), typeLibraries_);
+  }
+  if (name == QLatin1String(ObjectInspectorDock)) {
+    objectInspector_ = new ObjectInspectorView(session_.workerPath());
+    objectInspector_->setDisassemblyInput(session_.filePath());
+    const auto updateInput = [this] {
+      objectInspector_->setDisassemblyInput(session_.filePath());
+    };
+    connect(&session_, &Session::opened, objectInspector_, updateInput);
+    connect(&session_, &Session::unloaded, objectInspector_, updateInput);
+    connect(objectInspector_, &ObjectInspectorView::disassemblyRequested, this,
+            [this](Address address) { navigate(address); });
+    return makeDock(name, QT_TR_NOOP("Object Inspector"),
+                    QStringLiteral("view_details"), objectInspector_);
   }
   if (name == QLatin1String(PathfinderDock)) {
     pathfinder_ = new PathfinderView(session_, space_);
@@ -2226,6 +2241,25 @@ void MainWindow::connectActions() {
       output_->append(tr("Cannot start a new instance: %1").arg(error), 2);
   });
   on(ActionId::FileOpen, [this] { openDialog(); });
+  const auto openObjectInspector = [this](const QString &Path) {
+    auto *dock = dockNamed(QString::fromLatin1(ObjectInspectorDock));
+    objectInspector_->setInput(Path);
+    openDock(dock, true);
+  };
+  on(ActionId::FileObjectInspector, [this, openObjectInspector] {
+    const auto Path =
+        QFileDialog::getOpenFileName(this, tr("Inspect an artifact"));
+    if (!Path.isEmpty())
+      openObjectInspector(Path);
+  });
+  on(ActionId::FileObjectInspectorDirectory, [this, openObjectInspector] {
+    const auto Path = QFileDialog::getExistingDirectory(
+        this, tr("Inspect an artifact folder"));
+    if (!Path.isEmpty())
+      openObjectInspector(Path);
+  });
+  on(ActionId::ViewObjectInspector,
+     [this, openObjectInspector] { openObjectInspector(session_.filePath()); });
   on(ActionId::FileLineage, [this] {
     if (!lineage_)
       lineage_ = new LineageDialog(session_.workerPath(), this);
@@ -2886,6 +2920,8 @@ void MainWindow::updateActions() {
                         name.startsWith(QStringLiteral("Help")) ||
                         name == QLatin1String("FileNewInstance") ||
                         name == QLatin1String("FileOpen") ||
+                        name == QLatin1String("FileObjectInspector") ||
+                        name == QLatin1String("FileObjectInspectorDirectory") ||
                         name == QLatin1String("FilePackageReview") ||
                         name == QLatin1String("FileLuaRecovery") ||
                         name == QLatin1String("FileJVMRecovery") ||

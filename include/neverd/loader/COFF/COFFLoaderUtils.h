@@ -29,6 +29,9 @@
 namespace neverd {
 namespace coff_loader {
 
+/// Loader architecture, including the subsystem constraint for RISC-V PE.
+Arch objectArchitecture(const llvm::object::COFFObjectFile &Obj);
+
 /// Resolve the SDK's exact public ordinal contracts; otherwise keep ord_N.
 /// The Import still retains its original module, ordinal and IAT identity.
 std::string ordinalImportName(Arch Architecture, llvm::StringRef Module,

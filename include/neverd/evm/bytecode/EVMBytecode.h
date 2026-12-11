@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd::evm {
@@ -85,6 +86,28 @@ struct LoadedBytecode {
   [[nodiscard]] ContainerDisposition disposition() const;
 };
 
+struct SerializedBytecodeRegion {
+  std::vector<uint8_t> Code;
+  bool Runtime = false;
+  std::string JSONPointer;
+  /// Start of a contiguous, unescaped hexadecimal spelling, after any 0x.
+  std::optional<uint64_t> FileOffset;
+};
+
+struct BytecodeArtifact {
+  std::string Contract;
+  std::vector<SerializedBytecodeRegion> Regions;
+  std::optional<std::string> CompilerMetadata;
+  std::optional<std::pair<uint64_t, std::string>> Annotation;
+};
+
+/// Read both spellings from the same compiler contract selection. Returned
+/// storage coordinates name exact source bytes when the encoding permits it.
+llvm::Expected<BytecodeArtifact>
+inspectBytecodeArtifact(llvm::StringRef Content,
+                        const BytecodeLoadOptions &Options,
+                        llvm::StringRef SourceName);
+
 /// Normalize raw binary, hexadecimal text, or a compiler artifact into EVM
 /// runtime bytecode. SourceName is used for diagnostics and input hints only.
 llvm::Expected<LoadedBytecode>
@@ -137,6 +160,8 @@ enum class EVMInputMatch : uint8_t {
 
 /// How \p Path's name and contents tie it to EVM bytecode.
 EVMInputMatch matchEVMInput(const std::filesystem::path &Path);
+EVMInputMatch matchEVMInput(const std::filesystem::path &Path,
+                            llvm::StringRef Content);
 
 } // namespace neverd::evm
 

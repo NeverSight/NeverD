@@ -67,15 +67,9 @@ llvm::StringRef getRawPlatformText(BinaryFormat Format) {
   return {};
 }
 
-llvm::Expected<BinaryImage> RawLoader::load(const std::filesystem::path &Path) {
-  if (getRawProcessorName(Options.TheArch, Options.Mode).empty())
-    return rawError("no processor to read the file as");
-  BinaryImage Img;
-  auto Buffer = readFileInto(Path, Img, BinaryFormat::Raw, true, Progress);
-  if (!Buffer)
-    return Buffer.takeError();
+llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
+                                             uint64_t FileSize) {
   // The bytes the options name, all of them, at the address they name.
-  const uint64_t FileSize = Img.Raw.size();
   if (Options.Offset >= FileSize)
     return rawError(llvm::formatv("file offset {0:x} is not before the end of "
                                   "the file ({1} bytes)",
@@ -98,9 +92,24 @@ llvm::Expected<BinaryImage> RawLoader::load(const std::filesystem::path &Path) {
   if (Entry < Options.Base || Entry - Options.Base >= Size)
     return rawError(
         llvm::formatv("entry {0:x} is outside the loaded bytes", Entry));
+  return RawMapping{Size, Entry, Wide ? Bitness::Bits64 : Bitness::Bits32};
+}
+
+llvm::Expected<BinaryImage> RawLoader::load(const std::filesystem::path &Path) {
+  if (getRawProcessorName(Options.TheArch, Options.Mode).empty())
+    return rawError("no processor to read the file as");
+  BinaryImage Img;
+  auto Buffer = readFileInto(Path, Img, BinaryFormat::Raw, true, Progress);
+  if (!Buffer)
+    return Buffer.takeError();
+  auto Mapping = resolveRawMapping(Options, Img.Raw.size());
+  if (!Mapping)
+    return Mapping.takeError();
+  const auto Size = Mapping->Size;
+  const auto Entry = Mapping->Entry;
   Img.Arch = Options.TheArch;
   Img.Mode = Options.Mode;
-  Img.Bits = Wide ? Bitness::Bits64 : Bitness::Bits32;
+  Img.Bits = Mapping->Bits;
   Img.Base = Options.Base;
   Img.Entry = Entry;
   // Unknown until detection reads the platform from the code.

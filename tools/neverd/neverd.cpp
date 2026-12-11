@@ -100,6 +100,12 @@ static int realMain(int Argc, char *Argv[]) {
   // gets its rows.
   if (IdentifyCmd)
     return runIdentify();
+  if (ObjdumpCmd) {
+    InputFile.setValue(ObjectDumpInput.getValue());
+    return runObjdump();
+  }
+  if (ObjeditCmd)
+    return runObjedit();
   if (DiffCmd)
     return runDiff();
   if (LineageCmd)

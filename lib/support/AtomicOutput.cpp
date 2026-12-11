@@ -137,9 +137,13 @@ llvm::Error commitTemporaryOutput(llvm::StringRef TemporaryPath,
   return llvm::Error::success();
 }
 
-llvm::Error closeAndCommitTemporaryOutput(
-    llvm::sys::fs::TempFile &Temporary, llvm::StringRef OutputPath,
-    OutputMode Mode, std::optional<std::filesystem::perms> Permissions) {
+llvm::Error
+closeAndCommitTemporaryOutput(llvm::sys::fs::TempFile &Temporary,
+                              llvm::StringRef OutputPath, OutputMode Mode,
+                              std::optional<std::filesystem::perms> Permissions,
+                              std::error_code *CleanupWarning) {
+  if (CleanupWarning)
+    CleanupWarning->clear();
   const std::string TemporaryPath = Temporary.TmpName;
 #ifdef _WIN32
   llvm::ScopedFileHandle RenameHandle;
@@ -229,7 +233,12 @@ llvm::Error closeAndCommitTemporaryOutput(
     if (Mode == OutputMode::CreateNew) {
       if (auto Error = llvm::sys::fs::create_hard_link(From, To))
         return Error;
-      return llvm::sys::fs::remove(From);
+      auto Cleanup = llvm::sys::fs::remove(From);
+      if (CleanupWarning) {
+        *CleanupWarning = Cleanup;
+        return std::error_code();
+      }
+      return Cleanup;
     }
     return llvm::sys::fs::rename(From, To);
 #endif

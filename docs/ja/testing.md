@@ -481,6 +481,8 @@ V9 の schema テストは 8 種の名前の往復と共有最終状態検証を
 
 ## テスト構成
 
+[オブジェクトインスペクターのテスト](object-inspector.md#qualification)は、ディスク上の座標、プランの書き出し、CLI・C API・ワーカー・Qt の結果の一致を検証します。
+
 `add_neverd_unittest` は GoogleTest 実行ファイルを 1 つ作り、検出した各ケースに
 その実行ターゲット名と同じ CTest ラベルを割り当てます。
 

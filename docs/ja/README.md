@@ -1,6 +1,6 @@
 **Languages**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 5a80af8799dc800d65c3ba227cdb578e8edce910f296be92b37bf16083b2a22f -->
+<!-- i18n-source: b1f5bce783be882457c7f732548a75901aeb5239f9251bda62de3a15225e68b2 -->
 
 [← NeverD プロジェクト](project.md)
 
@@ -17,6 +17,7 @@
 | [プロジェクト説明（日本語）](project.md) | 概要、クイックスタート、ビルド、SDK、CLI |
 | [貢献ガイド](CONTRIBUTING.md) | 開発環境、ビルドプロファイル、ワークフロー、スタイル、PR 要件 |
 | [アーキテクチャ](architecture.md) | IR 経路、コンポーネント境界、strict lifting、サポート深度、変更箇所 |
+| [オブジェクトインスペクター](object-inspector.md) | CLI、ワークベンチ、SDK によるディスク上のフィールドと物理範囲の確認、検証済みコピーの書き出し |
 | [ソースとネイティブオブジェクトのパッチ](source-patching.md) | コンパイラ選択、ネイティブオブジェクト、束縛、例外、公開処理と検証済みプロファイル |
 | [オフラインモデルセキュリティスキャン](model-scan.md) | GGUF、分割 Safetensors、付属テンプレート、ONNX 構造、ローカル基準モデルとの比較 |
 | [オフライン Web 解析](web-analysis.md) | C++ による成果物・ソース・バインディング・マップの検査、メタデータ方針、SDK と現在の検証範囲 |

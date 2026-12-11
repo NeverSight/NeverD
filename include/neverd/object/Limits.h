@@ -1,0 +1,23 @@
+//===- Limits.h - Version 1 object inspection limits -----------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_OBJECT_LIMITS_H
+#define NEVERD_OBJECT_LIMITS_H
+
+#include <cstdint>
+
+namespace neverd::object::limits {
+inline constexpr unsigned kPageSize = 100;
+inline constexpr unsigned kMaxPageRows = 256;
+inline constexpr uint64_t kMaxByteRequest = 4096;
+inline constexpr uint64_t kInlineBytes = 32;
+inline constexpr unsigned kMaxOperations = 64;
+inline constexpr unsigned kMaxAffectedRanges = 256;
+inline constexpr unsigned kMaxFieldBytes = 4096;
+inline constexpr uint64_t kMaxRequestBytes = 2u << 20;
+} // namespace neverd::object::limits
+
+#endif // NEVERD_OBJECT_LIMITS_H

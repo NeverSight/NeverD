@@ -181,6 +181,8 @@ The optional [desktop workbench](docs/gui.md) follows the classic interactive-di
 
 ## CLI
 
+Use [Object Inspector](docs/object-inspector.md) to inspect stored artifact fields with `neverd objdump` or preview and export a structured copy with `neverd objedit`.
+
 ```text
 neverd <command> [options] <binary>
 ```

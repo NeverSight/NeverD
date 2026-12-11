@@ -1415,6 +1415,30 @@
         <source>Browse what every LowIR and MedIR operation does, with examples</source>
         <translation>تصفّح ما تفعله كل عملية من عمليات LowIR وMedIR مع أمثلة</translation>
     </message>
+    <message>
+        <source>Inspect a local artifact directory</source>
+        <translation>فحص دليل مخرجات بناء محلي</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact on disk</source>
+        <translation>فحص مخرج بناء على القرص</translation>
+    </message>
+    <message>
+        <source>Inspect artifact folder…</source>
+        <translation>فحص مجلد مخرجات البناء…</translation>
+    </message>
+    <message>
+        <source>Inspect object file…</source>
+        <translation>فحص ملف كائن…</translation>
+    </message>
+    <message>
+        <source>Inspect the open file on disk</source>
+        <translation>فحص نسخة الملف المفتوح على القرص</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>فاحص الكائنات</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -1912,6 +1936,37 @@
     <message>
         <source>The input filename cannot be stored in a portable project.</source>
         <translation>لا يمكن حفظ اسم ملف الإدخال هذا في مشروع قابل للنقل.</translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>Absent</source>
+        <translation>غير موجود</translation>
+    </message>
+    <message>
+        <source>Ambiguous mapping</source>
+        <translation>تعيين ملتبس</translation>
+    </message>
+    <message>
+        <source>Malformed</source>
+        <translation>تنسيق تالف</translation>
+    </message>
+    <message>
+        <source>Memory only</source>
+        <translation>في الذاكرة فقط</translation>
+    </message>
+    <message>
+        <source>Truncated</source>
+        <translation>مبتور</translation>
+    </message>
+    <message>
+        <source>Unmapped</source>
+        <translation>غير معيّن</translation>
+    </message>
+    <message>
+        <source>Unsupported encoding</source>
+        <translation>ترميز غير مدعوم</translation>
     </message>
 </context>
 <context>
@@ -3765,6 +3820,451 @@ After:
     <message>
         <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
         <translation>تعرض نوافذ الشيفرة الزائفة الشيفرة الزائفة السريعة عند كل بدء لمساحة العمل؛ ويغيّر زر سريع فيها ذلك حتى تُغلق مساحة العمل</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact</source>
+        <translation>فحص مخرج بناء</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact folder</source>
+        <translation>فحص مجلد مخرجات بناء</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>فاحص الكائنات</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ObjectInspectorView</name>
+    <message>
+        <source>
+Byte order: %1</source>
+        <translation>
+ترتيب البايتات: %1</translation>
+    </message>
+    <message>
+        <source>
+Field %1</source>
+        <translation>
+الحقل %1</translation>
+    </message>
+    <message>
+        <source>
+Field ID: %1</source>
+        <translation>
+معرّف الحقل: %1</translation>
+    </message>
+    <message>
+        <source>
+Raw bytes: %1</source>
+        <translation>
+البايتات الخام: %1</translation>
+    </message>
+    <message>
+        <source>
+Target %1</source>
+        <translation>
+الهدف %1</translation>
+    </message>
+    <message>
+        <source>%1–%2 of %3</source>
+        <translation>%1–%2 من %3</translation>
+    </message>
+    <message>
+        <source>Architecture slice</source>
+        <translation>شريحة المعمارية</translation>
+    </message>
+    <message>
+        <source>Artifact input options</source>
+        <translation>خيارات مخرج البناء المدخل</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>أُلغي</translation>
+    </message>
+    <message>
+        <source>Choose a file to inspect from the File menu.</source>
+        <translation>اختر ملفًا لفحصه من قائمة «ملف».</translation>
+    </message>
+    <message>
+        <source>Clear staged plan</source>
+        <translation>مسح الخطة المُعَدّة</translation>
+    </message>
+    <message>
+        <source>Copy original bytes</source>
+        <translation>نسخ البايتات الأصلية</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>التفاصيل</translation>
+    </message>
+    <message>
+        <source>Disassembly</source>
+        <translation>التفكيك</translation>
+    </message>
+    <message>
+        <source>EVM contract</source>
+        <translation>عقد EVM</translation>
+    </message>
+    <message>
+        <source>EVM hardfork</source>
+        <translation>التفرّع الصلب لـ EVM</translation>
+    </message>
+    <message>
+        <source>Edit Plan</source>
+        <translation>خطة التعديل</translation>
+    </message>
+    <message>
+        <source>Edit Preview</source>
+        <translation>معاينة التعديل</translation>
+    </message>
+    <message>
+        <source>Edit plan ready.</source>
+        <translation>خطة التعديل جاهزة.</translation>
+    </message>
+    <message>
+        <source>Editable</source>
+        <translation>قابل للتعديل</translation>
+    </message>
+    <message>
+        <source>Enter %1 hexadecimal byte pairs.</source>
+        <translation>أدخل %1 من أزواج الأرقام السداسية عشرية.</translation>
+    </message>
+    <message>
+        <source>Entry %1</source>
+        <translation>السجل %1</translation>
+    </message>
+    <message>
+        <source>Expected a version 1 object edit plan.</source>
+        <translation>كان المتوقع خطة تعديل كائن بالإصدار 1.</translation>
+    </message>
+    <message>
+        <source>Export Artifacts to a New Directory</source>
+        <translation>تصدير مخرجات البناء إلى دليل جديد</translation>
+    </message>
+    <message>
+        <source>Export Artifacts…</source>
+        <translation>تصدير مخرجات البناء…</translation>
+    </message>
+    <message>
+        <source>Export Edited Copy</source>
+        <translation>تصدير النسخة المعدّلة</translation>
+    </message>
+    <message>
+        <source>Export copy…</source>
+        <translation>تصدير نسخة…</translation>
+    </message>
+    <message>
+        <source>Exported a validated copy.</source>
+        <translation>صُدّرت نسخة متحقَّق منها.</translation>
+    </message>
+    <message>
+        <source>Exported validated artifacts.</source>
+        <translation>صُدّرت مخرجات بناء متحقَّق منها.</translation>
+    </message>
+    <message>
+        <source>Extract Member</source>
+        <translation>استخراج العضو</translation>
+    </message>
+    <message>
+        <source>Extract Member…</source>
+        <translation>استخراج العضو…</translation>
+    </message>
+    <message>
+        <source>Extracted a validated member copy.</source>
+        <translation>استُخرجت نسخة من العضو متحقَّق منها.</translation>
+    </message>
+    <message>
+        <source>Field</source>
+        <translation>الحقل</translation>
+    </message>
+    <message>
+        <source>Field Hex</source>
+        <translation>بايتات الحقل (سداسي عشري)</translation>
+    </message>
+    <message>
+        <source>File Hex</source>
+        <translation>بايتات الملف (سداسي عشري)</translation>
+    </message>
+    <message>
+        <source>Filter fields</source>
+        <translation>تصفية الحقول</translation>
+    </message>
+    <message>
+        <source>Filter fields and press Enter</source>
+        <translation>أدخل مرشّح الحقول واضغط Enter</translation>
+    </message>
+    <message>
+        <source>Filter structure tables</source>
+        <translation>تصفية جداول البنية</translation>
+    </message>
+    <message>
+        <source>Filter tables</source>
+        <translation>تصفية الجداول</translation>
+    </message>
+    <message>
+        <source>Import Object Edit Plan</source>
+        <translation>استيراد خطة تعديل كائن</translation>
+    </message>
+    <message>
+        <source>Import plan…</source>
+        <translation>استيراد خطة…</translation>
+    </message>
+    <message>
+        <source>Input %1 bytes · Output %2 bytes</source>
+        <translation>المدخل: %1 بايت · المخرج: %2 بايت</translation>
+    </message>
+    <message>
+        <source>Input kind</source>
+        <translation>نوع المدخل</translation>
+    </message>
+    <message>
+        <source>Input options…</source>
+        <translation>خيارات المدخل…</translation>
+    </message>
+    <message>
+        <source>Input range %1</source>
+        <translation>نطاق المدخل %1</translation>
+    </message>
+    <message>
+        <source>Inspector worker stopped.</source>
+        <translation>توقفت عملية الفحص.</translation>
+    </message>
+    <message>
+        <source>JSON files (*.json)</source>
+        <translation>ملفات JSON (*.json)</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>الموقع</translation>
+    </message>
+    <message>
+        <source>Member or package</source>
+        <translation>عضو أو حزمة</translation>
+    </message>
+    <message>
+        <source>New GGUF edit plan</source>
+        <translation>خطة تعديل GGUF جديدة</translation>
+    </message>
+    <message>
+        <source>New Web edit plan</source>
+        <translation>خطة تعديل ويب جديدة</translation>
+    </message>
+    <message>
+        <source>New edit plan…</source>
+        <translation>خطة تعديل جديدة…</translation>
+    </message>
+    <message>
+        <source>New hexadecimal bytes for %1</source>
+        <translation>بايتات سداسية عشرية جديدة لـ %1</translation>
+    </message>
+    <message>
+        <source>New template text</source>
+        <translation>النص الجديد للقالب</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>التالي</translation>
+    </message>
+    <message>
+        <source>No bytes change.</source>
+        <translation>لم يتغير أي بايت.</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>لا توجد عناصر</translation>
+    </message>
+    <message>
+        <source>No matching tables</source>
+        <translation>لا جداول مطابقة</translation>
+    </message>
+    <message>
+        <source>No results</source>
+        <translation>لا توجد نتائج</translation>
+    </message>
+    <message>
+        <source>No structure tables</source>
+        <translation>لا توجد جداول للبنية</translation>
+    </message>
+    <message>
+        <source>Object Inspector is unavailable in this worker.</source>
+        <translation>فاحص الكائنات غير متاح في هذه العملية.</translation>
+    </message>
+    <message>
+        <source>Object inspection failed.</source>
+        <translation>تعذّر فحص الكائن.</translation>
+    </message>
+    <message>
+        <source>Open the mapped location in Disassembly</source>
+        <translation>فتح الموضع المعيّن في نافذة التفكيك</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>العملية</translation>
+    </message>
+    <message>
+        <source>Output range %1</source>
+        <translation>نطاق المخرج %1</translation>
+    </message>
+    <message>
+        <source>Output zero padding</source>
+        <translation>حشو المخرج بأصفار</translation>
+    </message>
+    <message>
+        <source>Preview plan</source>
+        <translation>معاينة الخطة</translation>
+    </message>
+    <message>
+        <source>Preview ready.</source>
+        <translation>المعاينة جاهزة.</translation>
+    </message>
+    <message>
+        <source>Previous</source>
+        <translation>السابق</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>الملف</translation>
+    </message>
+    <message>
+        <source>Raw architecture</source>
+        <translation>معمارية البيانات الخام</translation>
+    </message>
+    <message>
+        <source>Raw base address</source>
+        <translation>عنوان أساس البيانات الخام</translation>
+    </message>
+    <message>
+        <source>Raw byte count</source>
+        <translation>عدد بايتات البيانات الخام</translation>
+    </message>
+    <message>
+        <source>Raw file offset</source>
+        <translation>إزاحة البيانات الخام في الملف</translation>
+    </message>
+    <message>
+        <source>Read-only</source>
+        <translation>للقراءة فقط</translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation>جارٍ القراءة…</translation>
+    </message>
+    <message>
+        <source>Reconstruct and keep templates</source>
+        <translation>إعادة البناء مع إبقاء القوالب</translation>
+    </message>
+    <message>
+        <source>Redo staged edit</source>
+        <translation>إعادة التعديل المُعَدّ</translation>
+    </message>
+    <message>
+        <source>Remove chat template</source>
+        <translation>إزالة قالب المحادثة</translation>
+    </message>
+    <message>
+        <source>Replace chat template</source>
+        <translation>استبدال قالب المحادثة</translation>
+    </message>
+    <message>
+        <source>Rewrite pass</source>
+        <translation>تمريرة إعادة الكتابة</translation>
+    </message>
+    <message>
+        <source>Save Object Edit Plan</source>
+        <translation>حفظ خطة تعديل الكائن</translation>
+    </message>
+    <message>
+        <source>Save plan…</source>
+        <translation>حفظ الخطة…</translation>
+    </message>
+    <message>
+        <source>Saved edit plan.</source>
+        <translation>حُفظت خطة التعديل.</translation>
+    </message>
+    <message>
+        <source>Show bytes encoding the field on disk</source>
+        <translation>عرض البايتات التي ترمّز الحقل في الملف</translation>
+    </message>
+    <message>
+        <source>Show the physical bytes referenced by the field</source>
+        <translation>عرض البايتات الفعلية التي يشير إليها الحقل</translation>
+    </message>
+    <message>
+        <source>Signature impact %1</source>
+        <translation>الأثر على التوقيع %1</translation>
+    </message>
+    <message>
+        <source>Signature present, unverified</source>
+        <translation>التوقيع موجود ولم يُتحقّق منه</translation>
+    </message>
+    <message>
+        <source>Slice %1 (%2)</source>
+        <translation>الشريحة %1 (%2)</translation>
+    </message>
+    <message>
+        <source>Stage field edit</source>
+        <translation>إعداد تعديل الحقل</translation>
+    </message>
+    <message>
+        <source>Stage field edit…</source>
+        <translation>إعداد تعديل الحقل…</translation>
+    </message>
+    <message>
+        <source>Staged %1 field edit(s).</source>
+        <translation>عدد تعديلات الحقول المُعَدّة: %1.</translation>
+    </message>
+    <message>
+        <source>Starting inspector worker…</source>
+        <translation>جارٍ بدء عملية الفحص…</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>الحالة</translation>
+    </message>
+    <message>
+        <source>Structure</source>
+        <translation>البنية</translation>
+    </message>
+    <message>
+        <source>Target Hex</source>
+        <translation>بايتات الهدف (سداسي عشري)</translation>
+    </message>
+    <message>
+        <source>Tauri initializer VA</source>
+        <translation>العنوان الافتراضي لمهيّئ Tauri</translation>
+    </message>
+    <message>
+        <source>The plan names a missing slice.</source>
+        <translation>تشير الخطة إلى شريحة مفقودة.</translation>
+    </message>
+    <message>
+        <source>This field exceeds the structured editor's byte limit.</source>
+        <translation>يتجاوز هذا الحقل حد البايتات الذي يدعمه محرر البنية.</translation>
+    </message>
+    <message>
+        <source>This field has no mapped instruction destination</source>
+        <translation>لا يقابل هذا الحقل أي موضع لتعليمة</translation>
+    </message>
+    <message>
+        <source>Undo staged edit</source>
+        <translation>التراجع عن التعديل المُعَدّ</translation>
+    </message>
+    <message>
+        <source>Unreferenced input ranges omitted during reconstruction</source>
+        <translation>نطاقات المدخل غير المُشار إليها التي جرى تجاوزها عند إعادة البناء</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>القيمة</translation>
+    </message>
+    <message>
+        <source>Verified tensor payloads %1</source>
+        <translation>عدد حمولات الموترات المتحقَّق منها: %1</translation>
     </message>
 </context>
 <context>
