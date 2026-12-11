@@ -210,26 +210,31 @@ template <class ELFT> class ELFInspector {
       auto Strings = Obj.getStringTableForSymtab(SH, Headers);
       if (!Strings)
         return Strings.takeError();
-      auto Section = std::to_string(&SH - Headers.data());
+      const auto Prefix =
+          "elf.symbol." + std::to_string(&SH - Headers.data()) + ".";
       for (const auto &Symbol : *Table) {
         if (Out.stopped())
           return Error::success();
         auto Name = Symbol.getName(*Strings);
         if (!Name)
           return Name.takeError();
-        Field Row{"elf.symbol." + Section + "." +
-                      std::to_string(&Symbol - Table->data()),
-                  Name->str(), hex(Symbol.st_value),
-                  "Symbol value. Type: " + hex(Symbol.getType()) +
-                      ". Binding: " + hex(Symbol.getBinding()) +
-                      ". Section index: " + hex(Symbol.st_shndx)};
-        Row.Encoding = Out.fileSpan(&Symbol, sizeof(Symbol));
-        Row.ByteOrder = Order;
-        if (Header.e_type != ELF::ET_REL && Symbol.st_shndx != ELF::SHN_UNDEF &&
-            Symbol.st_shndx < ELF::SHN_LORESERVE &&
-            Symbol.getType() != ELF::STT_TLS && Symbol.st_size)
-          Out.target(Row, Coordinate::VA, Symbol.st_value, Symbol.st_size);
-        Out.add(std::move(Row));
+        Out.addSymbol(
+            Prefix, &Symbol - Table->data(), *Name, Symbol.st_value,
+            [&](Field &Row) {
+              Row.Encoding = Out.fileSpan(&Symbol, sizeof(Symbol));
+              Row.ByteOrder = Order;
+              if (Header.e_type != ELF::ET_REL &&
+                  Symbol.st_shndx != ELF::SHN_UNDEF &&
+                  Symbol.st_shndx < ELF::SHN_LORESERVE &&
+                  Symbol.getType() != ELF::STT_TLS && Symbol.st_size)
+                Out.target(Row, Coordinate::VA, Symbol.st_value,
+                           Symbol.st_size);
+            },
+            [&] {
+              return "Symbol value. Type: " + hex(Symbol.getType()) +
+                     ". Binding: " + hex(Symbol.getBinding()) +
+                     ". Section index: " + hex(Symbol.st_shndx);
+            });
       }
     }
     return Error::success();

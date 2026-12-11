@@ -21,6 +21,7 @@
 #include "neverd/support/NumericInput.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/Magic.h"
 #include "llvm/Object/Archive.h"
@@ -516,10 +517,10 @@ void Report::field(StringRef ID, StringRef Name, uint64_t Value,
   add(std::move(Row));
 }
 
-bool Report::orderedBefore(const Field &A, const Field &B) const {
+bool Report::orderedBefore(FieldKey A, FieldKey B) const {
   int Order = 0;
   if (Request.Sort == "name")
-    Order = StringRef(A.Name).compare_insensitive(B.Name);
+    Order = A.Name.compare_insensitive(B.Name);
   else if (Request.Sort == "value") {
     const auto First = parseUnsignedDecimalOrHex(A.Value);
     const auto Second = parseUnsignedDecimalOrHex(B.Value);
@@ -537,46 +538,91 @@ bool Report::orderedBefore(const Field &A, const Field &B) const {
   return Request.Descending ? Order > 0 : Order < 0;
 }
 
+bool Report::matchesText(FieldKey Key) const {
+  if (!Request.FieldID.empty() && Key.ID != Request.FieldID)
+    return false;
+  if (!Request.SelectedName.empty() && Key.Name != Request.SelectedName &&
+      Key.ID != Request.SelectedName)
+    return false;
+  return Request.Search.empty() ||
+         Key.Name.contains_insensitive(Request.Search) ||
+         Key.ID.contains_insensitive(Request.Search) ||
+         Key.Value.contains_insensitive(Request.Search);
+}
+
+bool Report::matchesRange(const Field &Row) const {
+  if (!Request.Range)
+    return true;
+  const auto MatchesRange = [&](const Span &Location) {
+    return intersects(*Request.Range, Location);
+  };
+  const auto Relative = relativeEncoding(Row.Encoding);
+  return (Row.Encoding && MatchesRange(*Row.Encoding)) ||
+         (Relative && MatchesRange(*Relative)) ||
+         llvm::any_of(Row.Target, MatchesRange);
+}
+
 void Report::add(Field Row) {
-  if (!Request.FieldID.empty() && Row.ID != Request.FieldID)
+  if (matchesText(Row.key()) && matchesRange(Row))
+    keep(Row.key(), [&] { return std::move(Row); });
+}
+
+void Report::addSymbol(StringRef Prefix, uint64_t Index, StringRef Name,
+                       uint64_t Value, function_ref<void(Field &)> Locate,
+                       function_ref<std::string()> Describe) {
+  if (Request.Sort.empty() && Request.Search.empty() &&
+      Request.FieldID.empty() && Request.SelectedName.empty() &&
+      !Request.Range &&
+      (Matches < Request.Offset || Rows.size() == Request.Limit)) {
+    ++Matches;
     return;
-  if (!Request.SelectedName.empty() && Row.Name != Request.SelectedName &&
-      Row.ID != Request.SelectedName)
-    return;
+  }
+
+  std::optional<Field> Located;
   if (Request.Range) {
-    const auto Matches = [&](const Span &Loc) {
-      return intersects(*Request.Range, Loc);
-    };
-    const auto Relative = relativeEncoding(Row.Encoding);
-    if (!(Row.Encoding && Matches(*Row.Encoding)) &&
-        !(Relative && Matches(*Relative)) && !llvm::any_of(Row.Target, Matches))
+    Located.emplace();
+    Locate(*Located);
+    if (!matchesRange(*Located))
       return;
   }
 
-  if (!Request.Search.empty() &&
-      !StringRef(Row.ID).contains_insensitive(Request.Search) &&
-      !StringRef(Row.Name).contains_insensitive(Request.Search) &&
-      !StringRef(Row.Value).contains_insensitive(Request.Search))
+  SmallString<32> ID;
+  (Twine(Prefix) + Twine(Index)).toVector(ID);
+  const auto Text = hex(Value);
+  const FieldKey Key{ID, Name, Text};
+  if (!matchesText(Key))
     return;
+  keep(Key, [&] {
+    Field Row = Located ? std::move(*Located) : Field{};
+    if (!Located)
+      Locate(Row);
+    Row.ID = Key.ID.str();
+    Row.Name = Key.Name.str();
+    Row.Value = Key.Value.str();
+    Row.Description = Describe();
+    return Row;
+  });
+}
 
+void Report::keep(FieldKey Key, function_ref<Field()> Materialize) {
   const auto Index = Matches++;
   if (Request.Sort.empty()) {
     if (Index >= Request.Offset && Rows.size() < Request.Limit)
-      Rows.push_back(std::move(Row));
+      Rows.push_back(Materialize());
     return;
   }
   // A sorted page only retains the prefix needed to select that page.
   const auto Needed = Request.Offset + Request.Limit;
   const auto Before = [this](const Field &A, const Field &B) {
-    return orderedBefore(A, B);
+    return orderedBefore(A.key(), B.key());
   };
   if (Rows.size() == Needed) {
-    if (!Before(Row, Rows.front()))
+    if (!orderedBefore(Key, Rows.front().key()))
       return;
     std::pop_heap(Rows.begin(), Rows.end(), Before);
-    Rows.back() = std::move(Row);
+    Rows.back() = Materialize();
   } else {
-    Rows.push_back(std::move(Row));
+    Rows.push_back(Materialize());
   }
   std::push_heap(Rows.begin(), Rows.end(), Before);
 }
@@ -650,9 +696,10 @@ json::Object Report::finish() {
     return failure("unsupported_table", Request.Table);
   json::Array Page;
   if (!Request.Sort.empty()) {
-    std::sort_heap(
-        Rows.begin(), Rows.end(),
-        [this](const Field &A, const Field &B) { return orderedBefore(A, B); });
+    std::sort_heap(Rows.begin(), Rows.end(),
+                   [this](const Field &A, const Field &B) {
+                     return orderedBefore(A.key(), B.key());
+                   });
   }
   const size_t First = Request.Sort.empty()
                            ? 0

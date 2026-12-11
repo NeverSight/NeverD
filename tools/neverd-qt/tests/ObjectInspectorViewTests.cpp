@@ -97,7 +97,9 @@ private slots:
     };
     QElapsedTimer Timer;
     Timer.start();
-    ObjectInspectorView View(TEST_OBJECT_WORKER);
+    const auto Worker =
+        qEnvironmentVariable("NEVERD_OBJECT_BENCH_WORKER", TEST_OBJECT_WORKER);
+    ObjectInspectorView View(Worker);
     View.setInput(Path);
     View.show();
     auto *Table = View.findChild<QTableWidget *>("objectFields");

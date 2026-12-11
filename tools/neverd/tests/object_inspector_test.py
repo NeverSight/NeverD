@@ -167,6 +167,36 @@ class ObjectInspector(unittest.TestCase):
                          [{"kind": "file", "start": "0x94", "size": "0x8"}])
         self.assertEqual(cli["rows"][0]["bytes"], b"Original".hex())
 
+    def test_native_symbol_pages_keep_sort_ties_and_validate_off_page_names(self):
+        source = self.root / "symbols.obj"
+        symbols = [(b"probe0", 0x400), (b"probe1", 0xf), (b"probe2", 0xf),
+                   (b"probe3", 0x100), (b"other", 0x200)]
+        image = bytearray(struct.pack("<HHIIIHH", 0x8664, 1, 0, 60, len(symbols), 0, 0))
+        image += b".text\0\0\0" + bytes(32)
+        for name, value in symbols:
+            image += struct.pack("<8sIhHBB", name, value, 1, 0, 2, 0)
+        image += struct.pack("<I", 4)
+        source.write_bytes(image)
+
+        page = self.cli("objdump", source, "--symbols", "--limit=1", "--offset=2", "--json")
+        self.assertEqual(page["total"], len(symbols))
+        self.assertEqual([row["id"] for row in page["rows"]], ["coff.symbol.2"])
+
+        sorted_page = self.cli(
+            "objdump", source, "--symbols", "--filter=PROBE", "--range=file:0x4e:0x48",
+            "--sort=value", "--descending", "--limit=1", "--offset=1", "--json",
+        )
+        self.assertEqual(sorted_page["total"], 3)
+        row, = sorted_page["rows"]
+        self.assertEqual(row["id"], "coff.symbol.1")
+        self.assertEqual(row["encoding"], [{"kind": "file", "start": "0x4e", "size": "0x12"}])
+        self.assertEqual(row["bytes"], image[78:96].hex())
+
+        struct.pack_into("<II", image, 60 + 4 * 18, 0, 100)
+        source.write_bytes(image)
+        bad = self.cli("objdump", source, "--symbols", "--limit=1", "--json", code=2)
+        self.assertEqual(bad["diagnostic"]["code"], "malformed")
+
     def test_plan_is_bound_and_exports_a_new_copy(self):
         source = self.root / "note.o"
         original = object_file()

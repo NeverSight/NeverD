@@ -42,6 +42,12 @@ struct Span {
   std::string Source;
 };
 
+struct FieldKey {
+  llvm::StringRef ID;
+  llvm::StringRef Name;
+  llvm::StringRef Value;
+};
+
 struct Field {
   std::string ID;
   std::string Name;
@@ -54,6 +60,8 @@ struct Field {
   bool Disassembly = false;
   bool Editable = false;
   llvm::json::Object Evidence;
+
+  FieldKey key() const { return {ID, Name, Value}; }
 };
 
 struct Query {
@@ -80,6 +88,11 @@ public:
   Report(llvm::StringRef File, const Query &Request, StopProbe Stop);
 
   void add(Field Row);
+  /// The reader still validates every symbol. Build its display fields and
+  /// locators only when selection or sorting needs them.
+  void addSymbol(llvm::StringRef Prefix, uint64_t Index, llvm::StringRef Name,
+                 uint64_t Value, llvm::function_ref<void(Field &)> Locate,
+                 llvm::function_ref<std::string()> Describe);
   void field(llvm::StringRef ID, llvm::StringRef Name, uint64_t Value,
              const void *Storage, uint64_t Width, llvm::StringRef Order,
              llvm::StringRef Description = {});
@@ -103,7 +116,10 @@ public:
 private:
   std::optional<Span> relativeEncoding(const std::optional<Span> &) const;
   llvm::json::Object encodeField(const Field &) const;
-  bool orderedBefore(const Field &, const Field &) const;
+  bool matchesText(FieldKey) const;
+  bool matchesRange(const Field &) const;
+  bool orderedBefore(FieldKey, FieldKey) const;
+  void keep(FieldKey, llvm::function_ref<Field()> Materialize);
   llvm::StringRef File;
   const Query &Request;
   StopProbe Stop;

@@ -494,12 +494,14 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
       if (!Name)
         return Name.takeError();
       const auto Raw = Obj.getCOFFSymbol(Symbol);
-      Field Row{"coff.symbol." + std::to_string(Obj.getSymbolIndex(Raw)),
-                Name->str(), hex(Raw.getValue()), "COFF symbol value"};
-      Row.Encoding =
-          Out.fileSpan(Raw.getRawPtr(), Obj.getSymbolTableEntrySize());
-      Row.ByteOrder = kOrder;
-      Out.add(std::move(Row));
+      Out.addSymbol(
+          "coff.symbol.", Obj.getSymbolIndex(Raw), *Name, Raw.getValue(),
+          [&](Field &Row) {
+            Row.Encoding =
+                Out.fileSpan(Raw.getRawPtr(), Obj.getSymbolTableEntrySize());
+            Row.ByteOrder = kOrder;
+          },
+          [] { return "COFF symbol value"; });
     }
   }
   return Error::success();

@@ -127,13 +127,15 @@ Error symbols(const MachOObjectFile &Obj, Report &Out, StringRef Order) {
     const uint64_t Value = Obj.is64Bit()
                                ? Obj.getSymbol64TableEntry(Ref).n_value
                                : Obj.getSymbolTableEntry(Ref).n_value;
-    Field Row{"macho.symbol." + std::to_string(Index), Name->str(), hex(Value),
-              "Mach-O symbol value"};
-    const auto At = uint64_t(SymbolTable.symoff) + Width * Index;
-    if (At <= Obj.getData().size() && Width <= Obj.getData().size() - At)
-      Row.Encoding = Out.fileSpan(Obj.getData().data() + At, Width);
-    Row.ByteOrder = Order;
-    Out.add(std::move(Row));
+    Out.addSymbol(
+        "macho.symbol.", Index, *Name, Value,
+        [&](Field &Row) {
+          const auto At = uint64_t(SymbolTable.symoff) + Width * Index;
+          if (At <= Obj.getData().size() && Width <= Obj.getData().size() - At)
+            Row.Encoding = Out.fileSpan(Obj.getData().data() + At, Width);
+          Row.ByteOrder = Order;
+        },
+        [] { return "Mach-O symbol value"; });
   }
   return Error::success();
 }
