@@ -1287,13 +1287,24 @@ Open, in order:
   does not define and no stated symbol names (`the unwind action at ... is
   no function of the unit and has no symbol`); HighC names it `sub_...`.
   Seen in the windows-eh corpus's MSVC probes, which have no PDB.
-- **Go whole-image LLVM C validity (12-10).** The Go 1.26.5 linux-amd64
-  unit compiles with 11 errors (`clang -fsyntax-only`), none from exception
-  flow: generic shape methods call others with fewer arguments than the
-  definitions take (`HashTrieMap.Range` calls `initSlow(arg0)` against
-  `initSlow(void *, void *)`; calls expecting 12 and 7), array frame slots
-  assigned whole, and an address initializing an integer. Each lost
-  argument is wrong code.
+- **Go whole-image C validity (12-11).** Fixed: the Go 1.26.5 linux-amd64,
+  linux-arm64 and windows-amd64 units the CLI writes compile in both views
+  (`clang -fsyntax-only`; LLVM C had 11 errors, HighC 31 plus one). LLVM C
+  counts no call's arguments by a Go signature (a shape method's dictionary
+  was dropped), converts an address a syscall register takes, copies a
+  partial wide record store's bytes and bit-casts a whole one; HighC converts
+  pointer-printed values for integer destinations and hands a wrapper's
+  claim on only at machine calls. Open: (1) `reflect.funcLayout` and
+  `runtime.(*Frames).Next` take 12 parameters in both views where their
+  callers set two, whose others pass as unknown-state traps (an arity the
+  Go call contract leaves wide where it reads no growth-path spills);
+  (2) `neverd_decompile_all` on a session that has not loaded the image has
+  no local types: Go records print by their Go names (`internal/abi.Type*`)
+  in HighC, 1500 errors; (3) HighC of a go1.27.2 fixture has 16 errors
+  where a function its debug information gives one result
+  (`internal/runtime/sys.OnesCount64`, `runtime.extractHeapBitsSmall`)
+  returns a three-word record its declaration does not, and callers take
+  `.field_0` of the scalar. The darwin units need a macOS SDK to check.
 - **LLVM C: a bit cast of undef printed by a name nothing declares.** IR
   `%bits = bitcast i64 undef to double; ret double %bits` prints
   `return bits0;` with no declaration or assignment (found with

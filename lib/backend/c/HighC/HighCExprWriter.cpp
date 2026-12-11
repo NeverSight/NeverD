@@ -3708,10 +3708,11 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         if (const auto Pointer = declaredPointerName(*Op, Arg))
           Arg = *Pointer;
       // A string or another pointer the machine passes as an integer still
-      // converts to an integer parameter.
-      const bool ArgPtr =
-          Op->Type->Kind == NdTypeKind::Ptr ||
-          (!ParamPtr && (printsAsPointer(Arg) || printsPointer(*Op, Arg)));
+      // converts to an integer parameter, as an element of a typed array of
+      // pointers does.
+      const bool ArgPtr = Op->Type->Kind == NdTypeKind::Ptr ||
+                          (!ParamPtr && (printsPointerValue(*Op, Arg) ||
+                                         printsPointerElement(*Op, Arg)));
       if (ParamPtr != ArgPtr && (ParamPtr ? Op->Type->Kind == NdTypeKind::Int
                                           : Param->Kind == NdTypeKind::Int))
         Arg = "(" + typeToC(Param) + ")(uintptr_t)(" + Arg + ")";
@@ -5806,10 +5807,15 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
   std::string Text = typedArgumentText(E, Expected, Spelled);
   // The type a conversion names, as the declaration spells the parameter.
   auto Parameter = [&] { return Spelled ? *Spelled : typeToC(Expected); };
-  // A pointer converts to an integer parameter, which C does not do itself.
+  // A pointer converts to an integer parameter, which C does not do itself:
+  // an address, or a value printed as a pointer, as Go's removefinalizer
+  // takes an eface's data word.
   if (Expected && Expected->Kind == NdTypeKind::Int && !Expected->IsEnum &&
-      printsAsPointer(Text))
-    return "(" + Parameter() + ")(uintptr_t)" + castOperand(Text);
+      (printsPointerValue(E, Text) || printsPointerElement(E, Text)))
+    return "(" + Parameter() + ")" +
+           (llvm::StringRef(Text).starts_with("(uintptr_t)")
+                ? Text
+                : "(uintptr_t)" + castOperand(Text));
   // Machine pointer types omit source qualifiers. C can add const to the
   // immediate pointee, but cannot implicitly pass T ** as const T **.
   // Use the selected declaration's type at this call boundary.
@@ -6105,15 +6111,7 @@ std::string HighCWriter::assignedText(const TypeRef &Declared,
       (Value.Type->Kind == NdTypeKind::Struct && Value.Type->IsEnum);
   if (!Declared || !Scalar)
     return Text;
-  // Through the address's integer, which the text may print already; a
-  // cast takes the whole text as its operand (`(uintptr_t)p | bits`).
-  auto Converted = [&] {
-    const std::string Operand = castOperand(Text);
-    return "(" + typeToC(Declared) + ")" +
-           (llvm::StringRef(Operand).starts_with("(uintptr_t)")
-                ? Operand
-                : "(uintptr_t)" + Operand);
-  };
+  auto Converted = [&] { return throughAddressInteger(Declared, Text); };
   if (Declared->Kind == NdTypeKind::Ptr) {
     if (printsAsInteger(Value, Text))
       return Converted();
@@ -6131,13 +6129,49 @@ std::string HighCWriter::assignedText(const TypeRef &Declared,
   }
   if (Declared->Kind != NdTypeKind::Int || Declared->IsEnum)
     return Text;
-  const TypeRef Called =
-      Value.Kind == ExprKind::Call ? callResultType(Value) : nullptr;
-  if (isStringLiteralText(Text) || printsAsPointer(Text) ||
-      printsPointer(Value, Text) || printedPointerType(Value) ||
-      (Called && Called->Kind == NdTypeKind::Ptr))
+  if (printsPointerValue(Value, Text))
     return Converted();
   return Text;
+}
+
+bool HighCWriter::printsPointerValue(const HighExpr &Value,
+                                     llvm::StringRef Text) const {
+  const TypeRef Called =
+      Value.Kind == ExprKind::Call ? callResultType(Value) : nullptr;
+  // A pointer object's value a text reads through an integer view, as
+  // `*(int64_t *)&object`, is that integer already.
+  return isStringLiteralText(Text) || printsAsPointer(Text) ||
+         printsPointer(Value, Text) ||
+         (printedPointerType(Value) && !printsAsInteger(Value, Text)) ||
+         (Called && Called->Kind == NdTypeKind::Ptr);
+}
+
+bool HighCWriter::printsPointerElement(const HighExpr &Value,
+                                       llvm::StringRef Text) {
+  std::string Storage;
+  Text = plainText(Text, Storage);
+  if (!Text.ends_with("]") && !Text.contains("]."))
+    return false;
+  const HighExpr *Shown = forwardedExpr(&Value);
+  if (!Shown || Shown->Kind != ExprKind::Load || Shown->Operands.size() != 1 ||
+      !Shown->Operands[0] || !Shown->Type ||
+      Shown->MemoryOrdering != NdMemoryOrdering::None ||
+      Shown->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const auto Index = typedIndexAccess(*Shown->Operands[0], Shown->Type->Size,
+                                      accessClassOf(Shown));
+  return Index && Index->ElemType && Index->ElemType->Kind == NdTypeKind::Ptr &&
+         Text == Index->text();
+}
+
+std::string HighCWriter::throughAddressInteger(const TypeRef &Type,
+                                               llvm::StringRef Text) const {
+  // A cast takes the whole text as its operand (`(uintptr_t)p | bits`).
+  const std::string Operand = castOperand(Text.str());
+  return "(" + typeToC(Type) + ")" +
+         (llvm::StringRef(Operand).starts_with("(uintptr_t)")
+              ? Operand
+              : "(uintptr_t)" + Operand);
 }
 
 TypeRef HighCWriter::assignedImageObjectType(va_t Addr) const {
@@ -9642,6 +9676,12 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         if (!Value)
           llvm::report_fatal_error("HighC source pointer field is invalid");
         Result += *Value;
+      } else if (Field->Kind == NdTypeKind::Int && !Field->IsEnum &&
+                 (printsPointerValue(*Operand, Text) ||
+                  printsPointerElement(*Operand, Text))) {
+        // So does an integer field a value printed as a pointer fills, as
+        // a Go result word an m's address is.
+        Result += throughAddressInteger(Field, Text);
       } else {
         Result += Text;
       }

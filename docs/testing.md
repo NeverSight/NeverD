@@ -9201,10 +9201,13 @@ the host compiler's symbol prefix, while foreign raw callback labels are bound
 explicitly for both direct calls and address comparisons.
 
 `HighCPointerAddresses.RecordsNamedLikeFunctionsAreSpelledByTheirTags`,
-`CallResultsTakeNoFileScopeName`, `IntegerOperatorsTakePointerLocalsAsIntegers`
-and `IntegersTakeForwardedPointerMembersAsIntegers` check that HighC writes such
+`CallResultsTakeNoFileScopeName`, `IntegerOperatorsTakePointerLocalsAsIntegers`,
+`IntegersTakeForwardedPointerMembersAsIntegers` and
+`IntegerDestinationsTakePointerMembersAsIntegers` check that HighC writes such
 a record, a call's result, a pointer operand and a pointer an integer receives
-as C a compiler accepts. `CSymbolNames.CopiesOfHeaderRoutinesStepAsideFromTheirNames`
+as C a compiler accepts; the last stores a typed pointer member into an
+integer member, passes it and an element of a typed array of pointers to a
+defined function's integer parameter, and returns it in an integer field. `CSymbolNames.CopiesOfHeaderRoutinesStepAsideFromTheirNames`
 renames a stub and a C++ function named like C library routines and calls the
 stub's routine by its name, `HighCPointerAddresses.TrapsUseTheBuiltinsTheirHeadersDeclare`
 spells x86 traps for ELF and COFF, and

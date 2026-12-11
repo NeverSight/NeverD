@@ -1288,6 +1288,19 @@ public:
                                                    llvm::StringRef Text) const;
   std::string assignedText(const TypeRef &Declared, const HighExpr &Value,
                            std::string Text) const;
+  /// Whether \p Text, which \p Value prints as, is a pointer an integer
+  /// destination takes only by a cast: a string or another address, a
+  /// local, an object or a typed record's member declared as a pointer, or
+  /// the result of a call returning one.
+  bool printsPointerValue(const HighExpr &Value, llvm::StringRef Text) const;
+  /// Whether \p Text, which \p Value prints as, is an element of a typed
+  /// array of pointers, or a pointer member at an element's start, which the
+  /// load of a word prints as it is: `((T **)(uintptr_t)p)[i]`.
+  bool printsPointerElement(const HighExpr &Value, llvm::StringRef Text);
+  /// \p Text, a pointer, as a value of the integer or pointer type \p Type:
+  /// through the address's integer, which the text may print already.
+  std::string throughAddressInteger(const TypeRef &Type,
+                                    llvm::StringRef Text) const;
   /// The type an image object at \p Addr is declared with, where C can assign
   /// it: its header's for a C library object, otherwise its own.
   TypeRef assignedImageObjectType(va_t Addr) const;

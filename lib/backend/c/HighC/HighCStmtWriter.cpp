@@ -1451,6 +1451,14 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
             }
           if (!(ObjectMember && Untyped))
             Value = "(__typeof__(" + *Member + "))(" + Value + ")";
+        } else if (!Overlayed && MemberType &&
+                   MemberType->Kind == NdTypeKind::Int && !MemberType->IsEnum &&
+                   (printsPointerValue(*Stmt.StoreVal, Value) ||
+                    printsPointerElement(*Stmt.StoreVal, Value))) {
+          // An integer member takes a value printed as a pointer only by a
+          // cast, as Go's `g->lockedm = g->m` stores an m's address to a
+          // muintptr.
+          Value = throughAddressInteger(MemberType, Value);
         }
         OS << Value;
         OS << ";\n";
@@ -1490,9 +1498,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
              << ValueText << ")";
         else if (ProjectedDestType &&
                  ProjectedDestType->Kind == NdTypeKind::Int &&
-                 (isStringLiteralText(ValueText) ||
-                  printedPointerType(*Stmt.StoreVal) ||
-                  printsPointer(*Stmt.StoreVal, ValueText)))
+                 (printsPointerValue(*Stmt.StoreVal, ValueText) ||
+                  printsPointerElement(*Stmt.StoreVal, ValueText)))
           OS << "(" << typeToC(ProjectedDestType) << ")(uintptr_t)("
              << ValueText << ")";
         else if (const auto Bits = reinterpretedBits(

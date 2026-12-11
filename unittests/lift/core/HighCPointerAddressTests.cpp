@@ -50847,6 +50847,108 @@ struct FILEFUNC_LIKE {
   expectCSyntax("#include <stdint.h>\n" + Source);
 }
 
+TEST(HighCPointerAddresses, IntegerDestinationsTakePointerMembersAsIntegers) {
+  // Go's runtime keeps an m's address in g.lockedm, a muintptr, passes an
+  // eface's data word to a function whose recovered parameter is an
+  // integer, and returns an address in a result word. A typed record's
+  // pointer member, or an element of a typed array of pointers, prints as
+  // the pointer it is, and an integer member, an integer argument and an
+  // integer field of a returned record each take it only by a cast.
+  auto Record = NdType::makeNamedRecord("G_LIKE", 24);
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  const auto Word = NdType::makeInt(8, false);
+  Record->FieldDisplayNames = {"m", "lockedm", "slots"};
+  Record->FieldDisplayOffsets = {0, 8, 16};
+  Record->FieldDisplayTypes = {Pointer, Word, NdType::makePtr(Pointer)};
+  const auto Result = NdType::makeStruct({Word, Word});
+  ASSERT_TRUE(Result);
+  class GDbg : public NullDebugContext {
+  public:
+    GDbg(TypeRef Record, TypeRef Result)
+        : Record(std::move(Record)), Result(std::move(Result)) {}
+    std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
+      if (Addr != 0x401000)
+        return std::nullopt;
+      FunctionSym FS;
+      FS.Name = "relink";
+      FS.Addr = Addr;
+      FS.ReturnType = Result;
+      FS.Params = {{"gp", NdType::makePtr(Record)},
+                   {"i", NdType::makeInt(8, false)}};
+      return FS;
+    }
+    bool hasInfo() const override { return true; }
+
+  private:
+    TypeRef Record, Result;
+  } Dbg(Record, Result);
+
+  HighFunc Take;
+  Take.Name = "take";
+  Take.Entry = 0x402000;
+  Take.ReturnType = NdType::makeVoid();
+  Take.Params = {{"arg0", Word}};
+  HighStmt Done;
+  Done.Kind = StmtKind::Return;
+  Take.Body = {Done};
+
+  HighFunc Relink;
+  Relink.Name = "relink";
+  Relink.Entry = 0x401000;
+  Relink.ReturnType = Result;
+  Relink.Params = {{"arg0", Word}, {"arg1", Word}};
+  const auto At = [&](uint64_t Offset) {
+    return HighExpr::makeBinop(NdOp::INT_ADD, parameter(0, Word),
+                               HighExpr::makeConst(Offset, 8));
+  };
+  const auto M = [&] { return HighExpr::makeLoad(At(0), Word); };
+  HighStmt Lock;
+  Lock.Kind = StmtKind::Store;
+  Lock.StoreAddr = At(8);
+  Lock.StoreVal = M();
+  auto Element = HighExpr::makeLoad(
+      HighExpr::makeBinop(NdOp::INT_ADD, HighExpr::makeLoad(At(16), Word),
+                          HighExpr::makeBinop(NdOp::INT_MULT,
+                                              parameter(1, Word),
+                                              HighExpr::makeConst(8, 8))),
+      Word);
+  Relink.Body = {Lock, callStmt("take", 0x402000, {M()}),
+                 callStmt("take", 0x402000, {Element})};
+  returnValue(Relink, HighExpr::makeRecord(Result, {M(), parameter(1, Word)}));
+
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = R"c(
+struct G_LIKE {
+  void *m;
+  uint64_t lockedm;
+  void **slots;
+};
+)c";
+    Definitions.Records = {{"G_LIKE", false}};
+    Definitions.Tags = {{"G_LIKE", false}};
+    return Definitions;
+  };
+  ASSERT_TRUE(HighCEmitter().emit({Take, Relink}, OS, Options, &Dbg));
+  OS.flush();
+  EXPECT_NE(Source.find("gp->lockedm = (uint64_t)(uintptr_t)gp->m;"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("take((uint64_t)(uintptr_t)(gp->m));"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("take((uint64_t)(uintptr_t)(gp->slots[i]));"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("{(uint64_t)(uintptr_t)gp->m, i}"), std::string::npos)
+      << Source;
+  expectCSyntax("#include <stdint.h>\n" + Source);
+}
+
 TEST(HighCPointerAddresses, OnlyAHelperThatCallsMemcpyIncludesItsHeader) {
   // An access at a machine address is spelled in place, through a pointer
   // cast or __builtin_memcpy, so it takes no C library header: the unit
