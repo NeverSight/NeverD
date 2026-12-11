@@ -279,6 +279,19 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
 void MedToHighConverter::lowerIntrinsic(HighFunc &Func,
                                         const MedBlock &CurBlock,
                                         const MedOp &CurOp, size_t OpIdx) {
+  if (ReturnProtectionAddressReads.contains(&CurOp)) {
+    MedOp Read;
+    Read.Opcode = NdOp::LOAD;
+    Read.Output = CurOp.Output;
+    Read.ReturnAddressRead = true;
+    HighStmt S;
+    S.Kind = StmtKind::Assign;
+    S.Addr = CurOp.Addr;
+    S.Dst = HighExpr::makeVar(CurOp.Output);
+    S.Val = medOpToExprImpl(Read);
+    Func.Body.push_back(std::move(S));
+    return;
+  }
   Intrinsic IID = Intrinsic::None;
   if (CurOp.NumInputs >= 1 && CurOp.Inputs[0].isConst())
     IID = static_cast<Intrinsic>(CurOp.Inputs[0].ConstVal);

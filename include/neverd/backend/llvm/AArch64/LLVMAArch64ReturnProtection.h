@@ -40,6 +40,10 @@ setLLVMAArch64ReturnProtection(llvm::Function &Function,
   if (!Features.empty())
     Features += ',';
   Features += kReturnSigningFeature;
+  if (Protection.ShadowCallStack) {
+    Function.addFnAttr(llvm::Attribute::ShadowCallStack);
+    Features += kReturnSigningShadowStackFeature;
+  }
   Function.addFnAttr(kReturnSigningFeaturesAttribute, Features);
   Function.setUWTableKind(llvm::UWTableKind::Async);
 }
@@ -52,6 +56,8 @@ getLLVMAArch64ReturnProtection(const llvm::Function &Function) {
       (!Scope.isValid() || Scope.getValueAsString() == kReturnSigningNone))
     return std::nullopt;
   AArch64ReturnProtection Protection;
+  Protection.ShadowCallStack =
+      Function.hasFnAttribute(llvm::Attribute::ShadowCallStack);
   if (Arm64e) {
     Protection.BKey = true;
   } else {

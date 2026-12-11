@@ -13,6 +13,10 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
+
 #include <algorithm>
 #include <map>
 #include <tuple>
@@ -30,30 +34,42 @@ Intrinsic intrinsic(const MedOp &Op) {
              : Intrinsic::None;
 }
 
-bool transport(const MedVar &V) {
+bool linkCarrier(const MedVar &V) {
   // Other architectural registers can be implicit call/return operands even
   // when no MedOp reads them. In particular, do not absorb a COPY to X0.
-  return V.Size == 8 && (V.Kind == MedVar::Temp ||
-                         (V.Kind == MedVar::Reg && V.RegOff == a64reg::X30));
+  return V.Kind == MedVar::Temp ||
+         (V.Kind == MedVar::Reg && V.RegOff == a64reg::X30);
+}
+
+bool transport(const MedVar &V) { return V.Size == 8 && linkCarrier(V); }
+
+bool linkView(const MedOp &Op) {
+  if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
+    return Op.Output.Size == Op.Inputs[0].Size &&
+           (Op.Output.Size == 4 || Op.Output.Size == 8);
+  // SSA materializes W30 when a function uses the link register as scratch.
+  // Its low view of a signed LR is private only if all its consumers are.
+  return Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+         Op.Output.Kind == MedVar::Reg && Op.Output.Size == 4 &&
+         Op.Inputs[0].Size == 8 && Op.Inputs[1].isConst() &&
+         Op.Inputs[1].ConstVal == 0;
 }
 
 class ReturnProtectionProof {
   const MedFunc &Func;
   BinaryFormat Format;
+  bool LinuxKernel;
   std::map<int, const MedBlock *> Blocks;
   std::map<Key, const MedOp *> Definitions;
   std::map<Key, std::pair<const PhiNode *, int>> Phis;
-  std::map<const MedOp *, Position> Positions;
-  std::map<Key, int64_t> Offsets;
+  llvm::DenseMap<const MedOp *, Position> Positions;
+  mutable EntryStackOffsetProof StackOffsets;
   std::set<const MedOp *> Signs, Auths;
-  std::map<int64_t, const MedOp *> Saves;
+  std::map<int64_t, llvm::SmallVector<const MedOp *, 1>> Saves;
   AArch64ReturnProtectionProjection Result;
 
   std::optional<int64_t> offset(const MedVar &V) const {
-    const auto It = Offsets.find(key(V));
-    return !V.isConst() && It != Offsets.end()
-               ? std::optional<int64_t>(It->second)
-               : std::nullopt;
+    return V.isConst() ? std::nullopt : StackOffsets.offset(V);
   }
 
   std::vector<int> predecessors(const MedBlock &Block) const {
@@ -90,12 +106,12 @@ class ReturnProtectionProof {
 
   bool signedBefore(Position At) const {
     return std::any_of(Signs.begin(), Signs.end(), [&](const MedOp *Sign) {
-      return reaches(Positions.at(Sign), At);
+      return reaches(Positions.lookup(Sign), At);
     });
   }
 
   bool saveDominates(const MedOp &Save, const MedOp &Load) const {
-    const auto S = Positions.at(&Save), L = Positions.at(&Load);
+    const auto S = Positions.lookup(&Save), L = Positions.lookup(&Load);
     if (S.first == L.first)
       return S.second < L.second;
     // The save precedes every transfer in its block, including any call that
@@ -128,6 +144,87 @@ class ReturnProtectionProof {
       Pending.insert(Pending.end(), Next.begin(), Next.end());
     }
     return true;
+  }
+
+  /// Forward the x18 depth along every edge of the proved C frame. The
+  /// shadow intrinsics already authenticate the original indexed transfers.
+  /// A mixed-depth join or a caller-visible cursor excludes the frame.
+  bool provesShadowFrame(const std::set<Key> &SignedValues,
+                         size_t ShadowTransfers) const {
+    if ((!LinuxKernel && Format != BinaryFormat::ELF) ||
+        llvm::any_of(Func.ModuleAnalysisRoots,
+                     [&](va_t Root) { return Root != Func.Entry; }))
+      return false;
+    llvm::SmallVector<std::pair<int, bool>, 8> Pending{
+        {Func.Blocks.front().Id, false}};
+    llvm::SmallDenseMap<int, bool, 8> Incoming;
+    size_t Transfers = 0;
+    const auto IsCursor = [](const MedVar &V) {
+      return V.Kind == MedVar::Reg && V.Size && V.RegOff - a64reg::X18 < 8;
+    };
+    for (const auto &Call : Func.CallInfos)
+      if (std::any_of(Call.Args.begin(), Call.Args.end(), IsCursor))
+        return false;
+    while (!Pending.empty()) {
+      auto [Id, Saved] = Pending.pop_back_val();
+      auto [Seen, Inserted] = Incoming.try_emplace(Id, Saved);
+      if (!Inserted) {
+        if (Seen->second != Saved)
+          return false;
+        continue;
+      }
+      auto At = Blocks.find(Id);
+      if (At == Blocks.end())
+        return false;
+      const auto &Block = *At->second;
+      if (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+        return false;
+      for (const auto &Phi : Block.Phis)
+        if (IsCursor(Phi.Output) ||
+            (Phi.ExceptionalEntry && IsCursor(*Phi.ExceptionalEntry)) ||
+            std::any_of(Phi.Args.begin(), Phi.Args.end(),
+                        [&](const auto &Arg) { return IsCursor(Arg.second); }))
+          return false;
+
+      bool Terminal = false;
+      for (const auto &Op : Block.Ops) {
+        if (IsCursor(Op.Output) ||
+            std::any_of(Op.Inputs.begin(), Op.Inputs.begin() + Op.NumInputs,
+                        IsCursor) ||
+            std::any_of(Op.IntrinsicOutputs.begin(), Op.IntrinsicOutputs.end(),
+                        IsCursor))
+          return false;
+        if (intrinsic(Op) == Intrinsic::A64_ShadowCallStackPush) {
+          if (Saved || Op.NumInputs != 2 || Op.Output.Size ||
+              Op.Inputs[1].Size != 8 || !SignedValues.count(key(Op.Inputs[1])))
+            return false;
+          Saved = true;
+          ++Transfers;
+        } else if (intrinsic(Op) == Intrinsic::A64_ShadowCallStackPop) {
+          if (!Saved || Op.NumInputs != 1 || !transport(Op.Output))
+            return false;
+          Saved = false;
+          ++Transfers;
+        } else if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+          if (Op.IsTailCall ? Saved && !Op.DoesNotReturn : !Saved)
+            return false;
+          Terminal = Op.IsTailCall || Op.DoesNotReturn;
+        } else if (Op.Opcode == NdOp::RETURN ||
+                   (Op.Opcode == NdOp::INDIR_BR && Block.Succs.empty())) {
+          if (Saved)
+            return false;
+          Terminal = true;
+        } else if (isArchitecturalNoReturn(Op)) {
+          Terminal = true;
+        }
+        if (Terminal)
+          break;
+      }
+      if (!Terminal)
+        for (int Succ : Block.Succs)
+          Pending.emplace_back(Succ, Saved);
+    }
+    return Transfers == ShadowTransfers;
   }
 
   bool returnedLink(const MedVar &Value, Position At) const {
@@ -166,8 +263,8 @@ class ReturnProtectionProof {
       // A PHI selects along its incoming edges. A later signing operation
       // cannot be evaded by following an old unsigned input back past it.
       for (const MedOp *Sign : Signs)
-        if (reaches({Phi->second.second, 0}, Positions.at(Sign)) &&
-            reaches(Positions.at(Sign), Use))
+        if (reaches({Phi->second.second, 0}, Positions.lookup(Sign)) &&
+            reaches(Positions.lookup(Sign), Use))
           return false;
       for (const auto &[Pred, Arg] : Phi->second.first->Args) {
         if (!Blocks.count(Pred))
@@ -195,14 +292,16 @@ class ReturnProtectionProof {
         if (Register == a64reg::X30 &&
             (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL))
           return false;
-        if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == Register) {
+        if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == Register &&
+            Op.Output.Size == 8) {
           Value = &Op.Output;
           break;
         }
       }
       if (!Value)
         for (const auto &Phi : Block.Phis)
-          if (Phi.Output.Kind == MedVar::Reg && Phi.Output.RegOff == Register) {
+          if (Phi.Output.Kind == MedVar::Reg && Phi.Output.RegOff == Register &&
+              Phi.Output.Size == 8) {
             Value = &Phi.Output;
             break;
           }
@@ -224,19 +323,38 @@ class ReturnProtectionProof {
     return Anchored;
   }
 
+  bool stackRestored(Position At) const {
+    return registerBefore(a64reg::SP, At, [&](const MedVar &V, Position) {
+      return offset(V) == 0;
+    });
+  }
+
   bool restoredBefore(const MedOp &Op) const {
-    const auto At = Positions.at(&Op);
-    return registerBefore(
-               a64reg::SP, At,
-               [&](const MedVar &V, Position) { return offset(V) == 0; }) &&
+    const auto At = Positions.lookup(&Op);
+    return stackRestored(At) &&
            registerBefore(a64reg::X30, At, [&](const MedVar &V, Position Use) {
              return returnedLink(V, Use);
            });
   }
 
+  bool validReturn(const MedOp &Op) const {
+    const auto At = Positions.lookup(&Op);
+    if (!Func.SourceTypeHint)
+      return Op.NumInputs == 1 && returnedLink(Op.Inputs[0], At) &&
+             stackRestored(At);
+    // The source signature has replaced the RETURN operands with data.
+    // A fused RETAA/RETAB still authenticates its target at this instruction.
+    const auto &Ops = Blocks.at(At.first)->Ops;
+    for (size_t I = At.second; I-- > 0 && Ops[I].Addr == Op.Addr;)
+      if (intrinsic(Ops[I]) == Intrinsic::A64_AuthBranch)
+        return Auths.count(&Ops[I]) && stackRestored(At);
+    return restoredBefore(Op);
+  }
+
 public:
-  ReturnProtectionProof(const MedFunc &F, BinaryFormat Fmt)
-      : Func(F), Format(Fmt) {}
+  ReturnProtectionProof(const MedFunc &F, BinaryFormat Fmt, bool LinuxKernel)
+      : Func(F), Format(Fmt), LinuxKernel(LinuxKernel),
+        StackOffsets(F, Arch::AArch64, Fmt) {}
 
   std::optional<AArch64ReturnProtectionProjection> run() {
     if (Func.Blocks.empty() || !Func.Blocks.front().Preds.empty() ||
@@ -249,35 +367,25 @@ public:
           });
         }))
       return std::nullopt;
-    std::vector<MedVar> Values;
+    llvm::SmallVector<const MedOp *, 4> ShadowTransfers;
     bool Calls = false;
     for (const auto &Block : Func.Blocks) {
       Blocks.emplace(Block.Id, &Block);
-      for (const auto &Phi : Block.Phis) {
+      for (const auto &Phi : Block.Phis)
         Phis.emplace(key(Phi.Output), std::make_pair(&Phi, Block.Id));
-        Values.push_back(Phi.Output);
-        for (const auto &[Pred, V] : Phi.Args)
-          Values.push_back(V);
-      }
       for (size_t I = 0; I < Block.Ops.size(); ++I) {
         const auto &Op = Block.Ops[I];
-        Positions.emplace(&Op, Position{Block.Id, I});
-        if (Op.Output.Size && !Op.Output.isConst()) {
+        Positions.try_emplace(&Op, Position{Block.Id, I});
+        const auto Kind = intrinsic(Op);
+        if (Kind == Intrinsic::A64_ShadowCallStackPush ||
+            Kind == Intrinsic::A64_ShadowCallStackPop)
+          ShadowTransfers.push_back(&Op);
+        if (Op.Output.Size && !Op.Output.isConst())
           Definitions.emplace(key(Op.Output), &Op);
-          Values.push_back(Op.Output);
-        }
-        for (unsigned J = 0; J < Op.NumInputs; ++J)
-          Values.push_back(Op.Inputs[J]);
         Calls |= (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
                  !Op.IsTailCall;
       }
     }
-    for (const auto &Call : Func.CallInfos)
-      Values.insert(Values.end(), Call.Args.begin(), Call.Args.end());
-    const auto Stack = entryStackOffsets(Func, Values, Arch::AArch64, Format);
-    for (size_t I = 0; I < Values.size(); ++I)
-      if (!Values[I].isConst() && Stack[I])
-        Offsets.emplace(key(Values[I]), *Stack[I]);
 
     std::set<Key> SignedValues;
     for (const auto &Block : Func.Blocks)
@@ -297,27 +405,63 @@ public:
         }
     if (Signs.empty())
       return std::nullopt;
+    const auto &EntryLink = (*Signs.begin())->Inputs[1];
     Result.Protection.Leaf = !Calls;
+    // A pop supplies the shadow copy once its matching push is proved.
+    std::set<Key> ShadowLinks;
+    for (const auto *Op : ShadowTransfers)
+      if (intrinsic(*Op) == Intrinsic::A64_ShadowCallStackPop) {
+        ShadowLinks.insert(key(Op->Output));
+        SignedValues.insert(key(Op->Output));
+      }
 
     // Follow the saved word, rather than requiring the save in block zero.
     // Each reload must have a dominating private store, including through a
     // conditional prologue; a missing initialization arm cannot supply it.
+    std::set<Key> RestoredValues;
+    const auto SignKind =
+        Result.Protection.BKey ? Intrinsic::Pacib : Intrinsic::Pacia;
+    const auto AuthKind =
+        Result.Protection.BKey ? Intrinsic::Autib : Intrinsic::Autia;
     bool Changed = true;
     while (Changed) {
       Changed = false;
       for (const auto &Block : Func.Blocks) {
-        for (const auto &Phi : Block.Phis)
-          if (transport(Phi.Output) && !Phi.Args.empty() &&
-              !Phi.ExceptionalEntry &&
-              std::all_of(Phi.Args.begin(), Phi.Args.end(), [&](const auto &A) {
-                return SignedValues.count(key(A.second));
-              }))
+        for (const auto &Phi : Block.Phis) {
+          if (!transport(Phi.Output) || Phi.Args.empty() ||
+              Phi.ExceptionalEntry)
+            continue;
+          const auto AllFrom = [&](const std::set<Key> &Links) {
+            return std::all_of(
+                Phi.Args.begin(), Phi.Args.end(),
+                [&](const auto &Arg) { return Links.count(key(Arg.second)); });
+          };
+          if (AllFrom(SignedValues))
             Changed |= SignedValues.insert(key(Phi.Output)).second;
+          if (!ShadowLinks.empty() && AllFrom(ShadowLinks))
+            Changed |= ShadowLinks.insert(key(Phi.Output)).second;
+        }
         for (const auto &Op : Block.Ops) {
-          bool Signed = false;
+          const auto Kind = intrinsic(Op);
+          bool Signed = Kind == SignKind && aarch64PAuthMedShapeIsValid(Op) &&
+                        transport(Op.Output) && offset(Op.Inputs[2]) == 0 &&
+                        RestoredValues.count(key(Op.Inputs[1]));
+          if (Signed)
+            Signs.insert(&Op);
+          if (Kind == AuthKind && aarch64PAuthMedShapeIsValid(Op) &&
+              transport(Op.Output) && offset(Op.Inputs[2]) == 0 &&
+              SignedValues.count(key(Op.Inputs[1]))) {
+            Changed |= RestoredValues.insert(key(Op.Output)).second;
+            Auths.insert(&Op);
+            Result.Operations.insert(&Op);
+          }
           if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
-              Op.Inputs[0].Size == 8 && transport(Op.Output))
-            Signed = SignedValues.count(key(Op.Inputs[0]));
+              Op.Inputs[0].Size == 8 && transport(Op.Output)) {
+            const auto Input = key(Op.Inputs[0]);
+            Signed = SignedValues.count(Input);
+            if (!ShadowLinks.empty() && ShadowLinks.count(Input))
+              Changed |= ShadowLinks.insert(key(Op.Output)).second;
+          }
           if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
               Op.Inputs[1].Size == 8 && SignedValues.count(key(Op.Inputs[1])) &&
               Op.MemoryOrdering == NdMemoryOrdering::None &&
@@ -325,19 +469,22 @@ public:
             const auto Slot = offset(Op.Inputs[0]);
             if (!Slot || *Slot < -Func.FrameSize || *Slot > -8)
               return std::nullopt;
-            const auto [It, Inserted] = Saves.emplace(*Slot, &Op);
-            if (!Inserted && It->second != &Op)
-              return std::nullopt;
-            Changed |= Inserted;
-            Result.Operations.insert(&Op);
+            if (Result.Operations.insert(&Op).second) {
+              Saves[*Slot].push_back(&Op);
+              Changed = true;
+            }
           }
-          if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+          if (!Saves.empty() && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
               transport(Op.Output) &&
               Op.MemoryOrdering == NdMemoryOrdering::None &&
               Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
             const auto Slot = offset(Op.Inputs[0]);
             const auto Save = Slot ? Saves.find(*Slot) : Saves.end();
-            Signed = Save != Saves.end() && saveDominates(*Save->second, Op);
+            Signed = Save != Saves.end() &&
+                     std::any_of(Save->second.begin(), Save->second.end(),
+                                 [&](const auto *Store) {
+                                   return saveDominates(*Store, Op);
+                                 });
           }
           if (Signed) {
             Changed |= SignedValues.insert(key(Op.Output)).second;
@@ -348,22 +495,43 @@ public:
     }
     for (const auto &Block : Func.Blocks)
       for (const auto &Op : Block.Ops) {
-        const auto Id = intrinsic(Op);
-        const bool Branch = Id == Intrinsic::A64_AuthBranch;
-        const auto Expected =
-            Result.Protection.BKey ? Intrinsic::Autib : Intrinsic::Autia;
-        if ((Id != Expected && !Branch) || !aarch64PAuthMedShapeIsValid(Op) ||
-            (Branch && Op.Inputs[2].ConstVal != (Result.Protection.BKey
-                                                     ? kAArch64PAuthKeyIB
-                                                     : kAArch64PAuthKeyIA)) ||
-            offset(Op.Inputs[Branch ? 3 : 2]) != 0 ||
+        const auto Kind = intrinsic(Op);
+        if (Kind == Intrinsic::Xpaci && transport(Op.Output) &&
+            aarch64PAuthMedShapeIsValid(Op)) {
+          const auto Input = key(Op.Inputs[1]);
+          const auto Def = Definitions.find(Input);
+          // The original signature can also reach XPACI through a proved
+          // private frame spill. Shadow transfers use a separate memory ABI.
+          if ((Def != Definitions.end() && Signs.count(Def->second)) ||
+              (ShadowTransfers.empty() && SignedValues.count(Input)))
+            Result.AddressReads.emplace(&Op, EntryLink);
+          continue;
+        }
+        if (Kind != Intrinsic::A64_AuthBranch ||
+            !aarch64PAuthMedShapeIsValid(Op) ||
+            Op.Inputs[2].ConstVal != (Result.Protection.BKey
+                                          ? kAArch64PAuthKeyIB
+                                          : kAArch64PAuthKeyIA) ||
+            offset(Op.Inputs[3]) != 0 ||
             !SignedValues.count(key(Op.Inputs[1])) || !transport(Op.Output))
           continue;
         Auths.insert(&Op);
         Result.Operations.insert(&Op);
       }
+    if (!ShadowTransfers.empty()) {
+      // A compiled SCS epilogue authenticates the shadow copy of LR.
+      if (std::any_of(Auths.begin(), Auths.end(),
+                      [&](const auto *Auth) {
+                        return !ShadowLinks.count(key(Auth->Inputs[1]));
+                      }) ||
+          !provesShadowFrame(SignedValues, ShadowTransfers.size()))
+        return std::nullopt;
+      Result.Protection.ShadowCallStack = true;
+      Result.Operations.insert(ShadowTransfers.begin(), ShadowTransfers.end());
+    }
 
     bool Exit = false;
+    llvm::SmallVector<Position, 4> NormalExits;
     for (const auto &Block : Func.Blocks) {
       bool Terminated = false;
       for (const auto &Op : Block.Ops) {
@@ -371,22 +539,24 @@ public:
             Op.IsTailCall && !Op.DoesNotReturn) {
           if (!restoredBefore(Op))
             return std::nullopt;
+          NormalExits.push_back(Positions.lookup(&Op));
           Exit = Terminated = true;
         } else if (Op.Opcode == NdOp::RETURN) {
-          if (!Terminated && (Op.NumInputs != 1 ||
-                              !returnedLink(Op.Inputs[0], Positions.at(&Op)) ||
-                              !registerBefore(a64reg::SP, Positions.at(&Op),
-                                              [&](const MedVar &V, Position) {
-                                                return offset(V) == 0;
-                                              })))
+          if (!Terminated && !validReturn(Op))
             return std::nullopt;
+          if (!Terminated)
+            NormalExits.push_back(Positions.lookup(&Op));
           Exit = Terminated = true;
         } else if (Op.Opcode == NdOp::INDIR_BR && Block.Succs.empty()) {
           // This proves only removal of the LR recipe. An unresolved branch
           // stays unresolved: source projection cannot classify a tail call.
           if (!restoredBefore(Op))
             return std::nullopt;
+          NormalExits.push_back(Positions.lookup(&Op));
           Exit = Terminated = true;
+        } else if (intrinsic(Op) == Intrinsic::Eret) {
+          // Exception return restores a separate architectural context.
+          return std::nullopt;
         } else if (((Op.Opcode == NdOp::CALL ||
                      Op.Opcode == NdOp::INDIR_CALL) &&
                     Op.DoesNotReturn) ||
@@ -397,13 +567,37 @@ public:
       if (!Terminated && Block.Succs.empty())
         return std::nullopt;
     }
-    if (!Exit)
+    if (!Exit && !hasProvenNoReturnExit(Func, Arch::AArch64))
       return std::nullopt;
 
-    // LR PHIs often outlive their last actual consumer. Propagate through
-    // transports to find the real readers; merely appearing on a PHI edge is
-    // not an observable use. The entire machine IR remains unchanged.
+    // LR PHIs and W30 views can outlive their last actual consumer.
+    // Follow them to an observable use before deciding whether to project.
+    llvm::SmallDenseSet<uint64_t, 16> SavedScratch;
+    if (!Result.AddressReads.empty() && Func.CC == CallingConv::ARM_AAPCS &&
+        llvm::none_of(Func.ModuleAnalysisRoots,
+                      [&](va_t Root) { return Root != Func.Entry; }) &&
+        llvm::none_of(Func.Blocks, [](const MedBlock &Block) {
+          return !Block.ExceptionalPreds.empty() ||
+                 !Block.ExceptionalSuccs.empty();
+        }))
+      for (const auto &Op : Func.Blocks.front().Ops)
+        if (Op.Opcode == NdOp::STORE && Op.PrologueSave && Op.NumInputs == 2) {
+          const auto &Saved = Op.Inputs[1];
+          if (Saved.Kind == MedVar::Reg && Saved.Size == 8 &&
+              Saved.RegOff >= a64reg::X19 && Saved.RegOff <= a64reg::X28 &&
+              isEntryLiveInValue(Func, Saved, Saved.RegOff))
+            SavedScratch.insert(Saved.RegOff);
+        }
+    const auto IsScratch = [&](const MedVar &V) {
+      return V.Kind == MedVar::Reg && SavedScratch.contains(V.RegOff);
+    };
     std::set<Key> Removed;
+    llvm::SmallDenseSet<uint64_t, 4> RemovedScratch;
+    const auto RemoveValue = [&](const MedVar &V) {
+      if (IsScratch(V))
+        RemovedScratch.insert(V.RegOff);
+      return Removed.insert(key(V)).second;
+    };
     for (const auto *Op : Result.Operations)
       if (Op->Output.Size)
         Removed.insert(key(Op->Output));
@@ -412,21 +606,23 @@ public:
       Changed = false;
       for (const auto &Block : Func.Blocks) {
         for (const auto &Phi : Block.Phis)
-          if (transport(Phi.Output) && !Phi.ExceptionalEntry &&
+          if ((linkCarrier(Phi.Output) || IsScratch(Phi.Output)) &&
+              !Phi.ExceptionalEntry &&
               std::any_of(Phi.Args.begin(), Phi.Args.end(), [&](const auto &A) {
                 return Removed.count(key(A.second));
               }))
-            Changed |= Removed.insert(key(Phi.Output)).second;
+            Changed |= RemoveValue(Phi.Output);
         for (const auto &Op : Block.Ops)
-          if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
-              transport(Op.Output) && Op.Inputs[0].Size == 8 &&
-              Removed.count(key(Op.Inputs[0]))) {
-            Changed |= Removed.insert(key(Op.Output)).second;
+          if ((linkCarrier(Op.Output) || IsScratch(Op.Output)) &&
+              linkView(Op) && Removed.count(key(Op.Inputs[0]))) {
+            Changed |= RemoveValue(Op.Output);
             Result.Operations.insert(&Op);
           }
       }
     }
     const auto EscapesSlot = [&](const MedVar &V) {
+      if (Saves.empty())
+        return false;
       const auto At = offset(V);
       return At && std::any_of(Saves.begin(), Saves.end(), [&](const auto &S) {
                return *At >= S.first && *At < S.first + 8;
@@ -467,13 +663,14 @@ public:
               (EscapesSlot(V) && Observed.count(key(Phi.Output))))
             return std::nullopt;
       for (const auto &Op : Block.Ops) {
-        if (Result.Operations.count(&Op))
+        if (Result.Operations.count(&Op) || Result.AddressReads.count(&Op))
           continue;
-        if (Op.Opcode != NdOp::RETURN)
+        if (Op.Opcode != NdOp::RETURN || Func.SourceTypeHint)
           for (unsigned I = 0; I < Op.NumInputs; ++I)
             if (Removed.count(key(Op.Inputs[I])))
               return std::nullopt;
-        if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
+        if (!Saves.empty() &&
+            (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
             Op.NumInputs) {
           const auto At = offset(Op.Inputs[0]);
           const unsigned Bytes =
@@ -492,6 +689,14 @@ public:
       for (const auto &Arg : Call.Args)
         if (Removed.count(key(Arg)) || EscapesSlot(Arg))
           return std::nullopt;
+    // These scratch registers have an ordinary prologue save. A projected
+    // copy must also be dead at the ABI boundary, including at tail calls.
+    for (uint64_t Reg : RemovedScratch)
+      for (const auto At : NormalExits)
+        if (!registerBefore(Reg, At, [&](const MedVar &V, Position) {
+              return !Removed.count(key(V));
+            }))
+          return std::nullopt;
     for (const auto &Block : Func.Blocks)
       for (const auto &Phi : Block.Phis)
         if (Removed.count(key(Phi.Output)))
@@ -502,7 +707,8 @@ public:
 } // namespace
 
 std::optional<AArch64ReturnProtectionProjection>
-findAArch64ReturnProtection(const MedFunc &Func, BinaryFormat Format) {
-  return ReturnProtectionProof(Func, Format).run();
+findAArch64ReturnProtection(const MedFunc &Func, BinaryFormat Format,
+                            bool LinuxKernel) {
+  return ReturnProtectionProof(Func, Format, LinuxKernel).run();
 }
 } // namespace neverd

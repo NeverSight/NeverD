@@ -108,8 +108,36 @@ path and after the slow path reload.
 Use the declared result width when a wrapper returns after a typed call.
 Check the low W0 value on both routes when the other bytes of X0 are
 unavailable. Trace a void call's clobber through the exit before treating
-it as a result. A frameless pointer authentication pair still needs the
-same entry stack base at the signing and authentication sites.
+it as a result.
+
+## Compiler-owned arm64 return protection
+
+Use the kernel's `arch/arm64/Makefile`, its build configuration and the
+actual function instructions to check the return signing and shadow stack
+policy. Align named functions with `System.map` or the ELF symbol table
+before comparing the Image with `vmlinux`. Get the GKI profiles from
+`runtime/android/kernel/arm64/gki-local-evidence.json` in the NeverC SDK.
+Through 6.18, cover both Android branches for 5.10 and 5.15, then 6.1,
+6.6, 6.12 and 6.18. Check dynamic shadow stack builds using their on-disk
+PAC instructions and unwind information.
+
+Follow the signed LR through copies, private frame saves, shadow pushes
+and the matching reload. The signing and authentication need the same
+entry SP. A typed RETURN may name the data result, so inspect the physical
+LR separately. Check an unsigned early return, a new signing episode
+after a restored frame, a W30 scratch view, and a saved LR that becomes
+visible to a caller. Link-register spills can create an x18 shadow frame
+in a leaf. Compare the C return-address builtin to any instruction that
+strips the entry signature for a profiling or tracing data use.
+
+Both C routes use the function's `branch-protection` attribute for the
+proved PAC frame. For a compiler-owned x18 shadow frame, recompile with
+Clang's `-fsanitize=shadow-call-stack -ffixed-x18`. Check PAC and shadow
+push/pop order in the new object at O0 and O2. A separately rendered x18
+use or an unproved return path needs its explicit instruction semantics.
+[Clang ShadowCallStack](https://clang.llvm.org/docs/ShadowCallStack.html)
+
+## Call contracts and return registers
 
 For the Linux SMCCC wrappers, check the first four result registers and the
 post-call x6 used by the Qualcomm quirk path. A regenerated store of the

@@ -2072,11 +2072,14 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       AArch64CallAuthentications.insert(Call.Authentication);
     }
   ReturnProtectionOps.clear();
+  ReturnProtectionAddressReads.clear();
   if (TheArch == Arch::AArch64)
     if (auto Projection = findAArch64ReturnProtection(
-            Med, Image ? Image->abiFormat() : BinaryFormat::Unknown)) {
+            Med, Image ? Image->abiFormat() : BinaryFormat::Unknown,
+            Image && Image->AArch64LinuxKernel)) {
       Func.ReturnProtection = Projection->Protection;
       ReturnProtectionOps = std::move(Projection->Operations);
+      ReturnProtectionAddressReads = std::move(Projection->AddressReads);
     }
   Func.Entry = Med.Entry;
   Func.AArch64SVEContextRestore = Med.AArch64SVEContextRestore;

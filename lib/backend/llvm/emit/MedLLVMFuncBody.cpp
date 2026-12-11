@@ -155,6 +155,7 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   });
   AArch64ReturnProtectionOps.clear();
   AArch64ReturnProtectionPhis.clear();
+  AArch64ReturnProtectionAddressReads.clear();
   AggregateCallResults.clear();
   AArch64AuthenticatedCalls.clear();
   AArch64CallAuthentications.clear();
@@ -163,11 +164,14 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       AArch64AuthenticatedCalls.try_emplace(Call.Call, Call.Authentication);
       AArch64CallAuthentications.insert(Call.Authentication);
     }
-  const auto ReturnProtection =
+  auto ReturnProtection =
       TargetArch == Arch::AArch64
-          ? findAArch64ReturnProtection(Func, TargetFormat)
+          ? findAArch64ReturnProtection(Func, TargetFormat,
+                                        Img && Img->AArch64LinuxKernel)
           : std::nullopt;
   if (ReturnProtection) {
+    AArch64ReturnProtectionAddressReads =
+        std::move(ReturnProtection->AddressReads);
     AArch64ReturnProtectionOps.insert(ReturnProtection->Operations.begin(),
                                       ReturnProtection->Operations.end());
     AArch64ReturnProtectionPhis.insert(ReturnProtection->Phis.begin(),

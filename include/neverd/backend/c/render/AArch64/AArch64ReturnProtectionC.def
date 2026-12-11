@@ -20,4 +20,15 @@ NEVERD_A64_RETURN_C_TEXT(
     kReturnProtectionCRequiresAArch64,
     "AArch64 return protection requires AArch64 source emission")
 
+NEVERD_A64_RETURN_C_TEXT(
+    kReturnProtectionCShadowStackPrelude,
+    "#ifndef __has_feature\n"
+    "#define __has_feature(x) 0\n"
+    "#endif\n"
+    "#if !__has_feature(shadow_call_stack)\n"
+    "#error \"Compile with Clang -fsanitize=shadow-call-stack -ffixed-x18.\"\n"
+    "#endif\n\n")
+NEVERD_A64_RETURN_C_TEXT(kReturnProtectionCNoShadowStack,
+                         "__attribute__((no_sanitize(\"shadow-call-stack\")))\n")
+
 #undef NEVERD_A64_RETURN_C_TEXT

@@ -7008,6 +7008,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         : Opts.TheArch == Arch::ARM || Opts.TheArch == Arch::AArch64
             ? armCIntrinsicTargetFeatures(Func)
             : std::string();
+    if (NeedsAArch64ShadowStack &&
+        (!Func.ReturnProtection || !Func.ReturnProtection->ShadowCallStack))
+      OS << kReturnProtectionCNoShadowStack;
     if (Opts.TheArch == Arch::AArch64 && Func.ReturnProtection) {
       if (!TargetFeatures.empty())
         TargetFeatures += ",";

@@ -12,6 +12,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
@@ -20,10 +21,12 @@
 #include "neverd/loader/DWARF/EHFrame.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <initializer_list>
 #include <set>
 #include <stdexcept>
@@ -38,7 +41,7 @@ using namespace neverd;
 #include "AArch64ReturnABIFixtures.def"
 
 MedFunc decodedFunction(std::initializer_list<uint32_t> Words,
-                        BinaryFormat Format) {
+                        BinaryFormat Format, bool ProjectSource = false) {
   BinaryImage Image;
   Image.Arch = Arch::AArch64;
   Image.Format = Format;
@@ -70,6 +73,7 @@ MedFunc decodedFunction(std::initializer_list<uint32_t> Words,
   auto Low = Builder.build(Image, Dec, 0x1000, "protected_return");
   LowToMedConverter Converter;
   Converter.setBinaryImage(&Image);
+  Converter.setSourceReturnProjectionEnabled(ProjectSource);
   auto Med = Converter.convert(Low, Image.Arch, Format);
   markSourceStackAccesses(Med, Image.Arch, Format);
   return Med;
@@ -387,6 +391,174 @@ TEST(AArch64ReturnProtection, LLVMNonLeafOwnsThePrivateSavedReturnAddress) {
               BKey ? kSigningBKey : kSigningAKey);
     EXPECT_TRUE(Native->hasUWTable());
     EXPECT_EQ(Module->getFunction(kRawAuthenticatedReturn), nullptr);
+  }
+}
+
+TEST(AArch64ReturnProtection, LLVMOwnsTheSignedShadowCallFrame) {
+  constexpr uint32_t Push = 0xf800865e; // str x30,[x18],#8
+  constexpr uint32_t Pop = 0xf85f8e5e;  // ldr x30,[x18,#-8]!
+  for (bool BKey : {false, true}) {
+    const uint32_t Sign = BKey ? kReturnSignB : kReturnSignA;
+    const auto Function =
+        decodedFunction({Sign, Push, kReturnFrameSave, kReturnFramePointer,
+                         0x9400003c, kReturnSeven, kReturnFrameRestore, Pop,
+                         BKey ? 0xd50323ffu : 0xd50323bfu, kUnsignedReturn},
+                        BinaryFormat::ELF, /*ProjectSource=*/true);
+    const auto Recipe =
+        findAArch64ReturnProtection(Function, BinaryFormat::ELF);
+    ASSERT_TRUE(Recipe);
+    EXPECT_TRUE(Recipe->Protection.ShadowCallStack);
+    EXPECT_EQ(Recipe->Protection.BKey, BKey);
+    EXPECT_FALSE(Recipe->Protection.Leaf);
+
+    // A pop whose result does not authenticate the return cannot provide
+    // the C compiler's shadow-frame return contract.
+    auto OrdinaryReload = Function;
+    const MedVar *Reload = nullptr;
+    for (auto &Block : OrdinaryReload.Blocks)
+      for (auto &Op : Block.Ops) {
+        if (Op.Opcode == NdOp::COPY && Op.Output.Kind == MedVar::Reg &&
+            Op.Output.RegOff == a64reg::X30 &&
+            Op.Inputs[0].Kind == MedVar::Temp)
+          Reload = &Op.Output;
+        if (Op.Opcode == NdOp::INTRINSIC &&
+            Op.Inputs[0].ConstVal ==
+                static_cast<unsigned>(BKey ? Intrinsic::Autib
+                                           : Intrinsic::Autia)) {
+          ASSERT_NE(Reload, nullptr);
+          Op.Inputs[1] = *Reload;
+        }
+      }
+    EXPECT_FALSE(
+        findAArch64ReturnProtection(OrdinaryReload, BinaryFormat::ELF));
+
+    llvm::LLVMContext Context;
+    auto Module = MedLLVMEmitter().emit({Function}, Context, kReturnModule,
+                                        Arch::AArch64);
+    ASSERT_TRUE(Module);
+    ASSERT_FALSE(llvm::verifyModule(*Module));
+    const auto *Native = Module->getFunction(kProtectedFunction);
+    ASSERT_NE(Native, nullptr);
+    EXPECT_TRUE(Native->hasFnAttribute(llvm::Attribute::ShadowCallStack));
+    EXPECT_TRUE(Native->getFnAttribute("target-features")
+                    .getValueAsString()
+                    .contains("+reserve-x18"));
+    auto Object = Codegen().compile(*Module, Arch::AArch64, BinaryFormat::ELF);
+    ASSERT_TRUE(Object.Success);
+    auto Parsed = llvm::object::ObjectFile::createObjectFile(
+        llvm::MemoryBufferRef(llvm::StringRef(reinterpret_cast<const char *>(
+                                                  Object.ObjectData.data()),
+                                              Object.ObjectData.size()),
+                              kObjectName));
+    ASSERT_TRUE(bool(Parsed)) << llvm::toString(Parsed.takeError());
+    llvm::SmallVector<uint32_t, 16> Words;
+    for (const auto &Section : (*Parsed)->sections()) {
+      if (!Section.isText())
+        continue;
+      auto Bytes = Section.getContents();
+      ASSERT_TRUE(bool(Bytes)) << llvm::toString(Bytes.takeError());
+      for (size_t I = 0; I + 4 <= Bytes->size(); I += 4)
+        Words.push_back(readLE<uint32_t>(
+            reinterpret_cast<const uint8_t *>(Bytes->data() + I)));
+    }
+    const auto Signing = std::find(Words.begin(), Words.end(), Sign);
+    const auto Saving = std::find(Words.begin(), Words.end(), Push);
+    const auto Restoring = std::find(Words.begin(), Words.end(), Pop);
+    ASSERT_NE(Signing, Words.end());
+    ASSERT_NE(Saving, Words.end());
+    ASSERT_NE(Restoring, Words.end());
+    EXPECT_TRUE(Signing < Saving && Saving < Restoring);
+    EXPECT_EQ(std::count(Words.begin(), Words.end(), Push), 1);
+    EXPECT_EQ(std::count(Words.begin(), Words.end(), Pop), 1);
+  }
+}
+
+TEST(AArch64ReturnProtection, ReSigningTheRestoredLinkReusesItsFrameSlot) {
+  // Authenticate the first frame before the branch. Only the slow arm signs
+  // and saves the same entry link again, at the same entry-relative slot.
+  const auto Function = decodedFunction(
+      {0xd503233f, 0xa9bf7bfd, 0xb4000040, 0x9400003d, 0xa8c17bfd, 0xd50323bf,
+       0xb40000c0, 0xd503233f, 0xa9bf7bfd, 0x94000037, 0xa8c17bfd, 0xd50323bf,
+       0xd28000e0, 0xd65f03c0},
+      BinaryFormat::ELF);
+  ASSERT_TRUE(findAArch64ReturnProtection(Function, BinaryFormat::ELF));
+  const auto Text = source(Function, BinaryFormat::ELF);
+  EXPECT_NE(Text.find("branch-protection=pac-ret"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__pointer"), std::string::npos) << Text;
+}
+
+TEST(AArch64ReturnProtection, DeadW30ViewsDoNotExposeTheSignedLink) {
+  constexpr uint32_t SetScratch = 0x2a0003fe;  // mov w30,w0
+  constexpr uint32_t ReadScratch = 0x110007c0; // add w0,w30,#1
+  const auto Function =
+      decodedFunction({kReturnSignA, kReturnFrameSave, SetScratch, ReadScratch,
+                       kReturnFrameRestore, kAuthenticatedReturnA},
+                      BinaryFormat::ELF);
+  ASSERT_TRUE(findAArch64ReturnProtection(Function, BinaryFormat::ELF));
+  const auto Text = source(Function, BinaryFormat::ELF);
+  EXPECT_NE(Text.find(kSourceAKey), std::string::npos) << Text;
+
+  // The same view is a real input to the C result on this path.
+  const auto Exposed =
+      decodedFunction({kReturnSignA, kReturnFrameSave, ReadScratch, SetScratch,
+                       kReturnFrameRestore, kAuthenticatedReturnA},
+                      BinaryFormat::ELF);
+  EXPECT_FALSE(findAArch64ReturnProtection(Exposed, BinaryFormat::ELF));
+}
+
+TEST(AArch64ReturnProtection, ShadowStackAlsoProtectsALeafUsingLRAsScratch) {
+  constexpr uint32_t Push = 0xf800865e; // str x30,[x18],#8
+  constexpr uint32_t Pop = 0xf85f8e5e;  // ldr x30,[x18,#-8]!
+  constexpr uint32_t SetScratch = 0x2a0003fe; // mov w30,w0
+  constexpr uint32_t ReadScratch = 0x110007c0; // add w0,w30,#1
+  const auto Function = decodedFunction(
+      {kReturnSignA, Push, kReturnFrameSave, SetScratch, ReadScratch,
+       kReturnFrameRestore, Pop, kAuthenticatedReturnA},
+      BinaryFormat::ELF, /*ProjectSource=*/true);
+  const auto Recipe = findAArch64ReturnProtection(Function, BinaryFormat::ELF);
+  ASSERT_TRUE(Recipe);
+  EXPECT_TRUE(Recipe->Protection.Leaf);
+  EXPECT_TRUE(Recipe->Protection.ShadowCallStack);
+}
+
+TEST(AArch64ReturnProtection, StrippedEntryLinkRemainsADataResult) {
+  constexpr uint32_t SaveScratch = 0xa9bf53f3;    // stp x19,x20,[sp,#-16]!
+  constexpr uint32_t RestoreScratch = 0xa8c153f3; // ldp x19,x20,[sp],#16
+  constexpr uint32_t CopySignedLink = 0xaa1e03f3; // mov x19,x30
+  constexpr uint32_t StripLink = 0xd50320ff;      // xpaclri
+  constexpr uint32_t ReadLink = 0xaa1e03e0;       // mov x0,x30
+  constexpr uint32_t SkipRestore = 0x910043ff;    // add sp,sp,#16
+  constexpr uint32_t ReloadLink = 0xf9400ffe;     // ldr x30,[sp,#24]
+  const auto Fixture = [&](uint32_t Restore) {
+    return decodedFunction({kReturnSignA, kReturnFrameSave, SaveScratch,
+                            CopySignedLink, ReloadLink, StripLink, ReadLink,
+                            Restore, kReturnFrameRestore,
+                            kAuthenticatedReturnA},
+                           BinaryFormat::ELF);
+  };
+  const auto Function = Fixture(RestoreScratch);
+  const auto Recipe = findAArch64ReturnProtection(Function, BinaryFormat::ELF);
+  ASSERT_TRUE(Recipe);
+  ASSERT_EQ(Recipe->AddressReads.size(), 1u);
+  EXPECT_FALSE(
+      findAArch64ReturnProtection(Fixture(SkipRestore), BinaryFormat::ELF));
+
+  llvm::LLVMContext Context;
+  auto Module =
+      MedLLVMEmitter().emit({Function}, Context, kReturnModule, Arch::AArch64);
+  ASSERT_TRUE(Module);
+  ASSERT_FALSE(llvm::verifyModule(*Module));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  std::string LLVMSource;
+  llvm::raw_string_ostream Stream(LLVMSource);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
+  for (const auto &Text : {source(Function, BinaryFormat::ELF), LLVMSource}) {
+    EXPECT_NE(Text.find(kSourceAKey), std::string::npos) << Text;
+    EXPECT_NE(Text.find("__builtin_return_address(0)"), std::string::npos)
+        << Text;
+    EXPECT_EQ(Text.find("xpaci"), std::string::npos) << Text;
   }
 }
 

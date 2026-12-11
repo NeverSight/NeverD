@@ -137,6 +137,12 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       AArch64CallAuthentications.contains(&Op))
     return;
 
+  if (auto Read = AArch64ReturnProtectionAddressReads.find(&Op);
+      Read != AArch64ReturnProtectionAddressReads.end()) {
+    setVar(Op.Output, getVar(Read->second, Builder), Builder);
+    return;
+  }
+
   const bool IsSyntheticX87StatusRead =
       Op.Opcode == NdOp::INTRINSIC && Op.NumInputs > 0 &&
       Op.Inputs[0].isConst() &&
