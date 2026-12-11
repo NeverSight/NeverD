@@ -46,6 +46,7 @@ struct FieldKey {
   llvm::StringRef ID;
   llvm::StringRef Name;
   llvm::StringRef Value;
+  std::optional<uint64_t> NumericValue;
 };
 
 struct Field {
@@ -60,8 +61,9 @@ struct Field {
   bool Disassembly = false;
   bool Editable = false;
   llvm::json::Object Evidence;
+  std::optional<uint64_t> NumericValue;
 
-  FieldKey key() const { return {ID, Name, Value}; }
+  FieldKey key() const { return {ID, Name, Value, NumericValue}; }
 };
 
 struct SymbolSearch {

@@ -522,8 +522,8 @@ bool Report::orderedBefore(FieldKey A, FieldKey B) const {
   if (Request.Sort == "name")
     Order = A.Name.compare_insensitive(B.Name);
   else if (Request.Sort == "value") {
-    const auto First = parseUnsignedDecimalOrHex(A.Value);
-    const auto Second = parseUnsignedDecimalOrHex(B.Value);
+    const auto First = A.NumericValue;
+    const auto Second = B.NumericValue;
     if (First && Second)
       Order = *First < *Second ? -1 : (*First > *Second ? 1 : 0);
     else if (First || Second)
@@ -563,8 +563,11 @@ bool Report::matchesRange(const Field &Row) const {
 }
 
 void Report::add(Field Row) {
-  if (matchesText(Row.key()) && matchesRange(Row))
-    keep(Row.key(), [&] { return std::move(Row); });
+  if (!matchesText(Row.key()) || !matchesRange(Row))
+    return;
+  if (Request.Sort == "value")
+    Row.NumericValue = parseUnsignedDecimalOrHex(Row.Value);
+  keep(Row.key(), [&] { return std::move(Row); });
 }
 
 SymbolSearch Report::symbolSearch(StringRef IDPrefix) const {
@@ -611,7 +614,7 @@ void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
   SmallString<32> ID;
   (Twine(Search.IDPrefix) + Twine(Index)).toVector(ID);
   const auto Text = hex(Value);
-  const FieldKey Key{ID, Name, Text};
+  const FieldKey Key{ID, Name, Text, Value};
   if (!matchesText(Key, SearchMatched))
     return;
   keep(Key, [&] {
@@ -622,6 +625,7 @@ void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
     Row.Name = Key.Name.str();
     Row.Value = Key.Value.str();
     Row.Description = Describe();
+    Row.NumericValue = Value;
     return Row;
   });
 }
@@ -717,15 +721,16 @@ json::Object Report::finish() {
   if (!Request.Table.empty() && !hasTable())
     return failure("unsupported_table", Request.Table);
   json::Array Page;
+  size_t First = 0;
   if (!Request.Sort.empty()) {
-    std::sort_heap(Rows.begin(), Rows.end(),
-                   [this](const Field &A, const Field &B) {
-                     return orderedBefore(A.key(), B.key());
-                   });
+    First = std::min<uint64_t>(Request.Offset, Rows.size());
+    const auto Before = [this](const Field &A, const Field &B) {
+      return orderedBefore(A.key(), B.key());
+    };
+    // The heap holds the requested prefix. Order its last page in place.
+    for (size_t End = Rows.size(); End > First; --End)
+      std::pop_heap(Rows.begin(), Rows.begin() + End, Before);
   }
-  const size_t First = Request.Sort.empty()
-                           ? 0
-                           : std::min<uint64_t>(Request.Offset, Rows.size());
   for (size_t Index = First; Index < Rows.size(); ++Index) {
     if (stopped())
       return failure("cancelled", "Object inspection cancelled");
