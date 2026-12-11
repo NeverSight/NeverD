@@ -145,17 +145,25 @@ def edit(cli, original, output, selected_table, root, *selection, qt_test=None):
     assert original.read_bytes() == original_bytes
     if qt_test:
         replayed = output.with_name("qt-" + output.name)
-        replay(qt_test, original, specification, replayed)
-        assert replayed.read_bytes() == actual
+        saved = replay(qt_test, original, specification, replayed)
+        reopened = output.with_name("cli-replay-" + output.name)
+        run(cli, "objedit", original, "--plan", saved, "--apply", "-o", reopened)
+        assert replayed.read_bytes() == actual == reopened.read_bytes()
     return row
 
 
 def replay(qt, source, plan, output):
+    saved = plan.with_name("qt-" + output.name + ".json")
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
                NEVERD_OBJECT_REPLAY_INPUT=str(source),
                NEVERD_OBJECT_REPLAY_PLAN=str(plan),
-               NEVERD_OBJECT_REPLAY_OUTPUT=str(output))
+               NEVERD_OBJECT_REPLAY_OUTPUT=str(output),
+               NEVERD_OBJECT_REPLAY_SAVED_PLAN=str(saved))
     run(qt.resolve(), "replayPreparedPlan", env=env)
+    expected = json.loads(plan.read_text())
+    observed = json.loads(saved.read_text())
+    assert observed == expected, (observed, expected)
+    return saved
 
 
 def macho_note(cpu, sub):
@@ -273,12 +281,15 @@ def verify_domain_plans(cli, qt, root):
         export_qt = root / f"qt-{kind}"
         report = json.loads(run(cli, "objedit", source, "--plan", plan, "--apply", "-o", export_cli))
         assert report["published"]
-        replay(qt, source, plan, export_qt)
+        saved = replay(qt, source, plan, export_qt)
+        replayed = root / f"cli-replay-{kind}"
+        run(cli, "objedit", source, "--plan", saved, "--apply", "-o", replayed)
         if kind == "gguf":
-            assert export_cli.read_bytes() == export_qt.read_bytes()
+            assert export_cli.read_bytes() == export_qt.read_bytes() == replayed.read_bytes()
         else:
             for name in ("candidate.js", "original.js"):
                 assert (export_cli / name).read_bytes() == (export_qt / name).read_bytes()
+                assert (export_cli / name).read_bytes() == (replayed / name).read_bytes()
 
 
 def main():

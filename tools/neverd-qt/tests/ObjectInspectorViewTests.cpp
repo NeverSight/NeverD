@@ -131,17 +131,32 @@ private slots:
       QSKIP("Set NEVERD_OBJECT_REPLAY_INPUT and the plan/output paths");
     const auto Plan = qEnvironmentVariable("NEVERD_OBJECT_REPLAY_PLAN");
     const auto Output = qEnvironmentVariable("NEVERD_OBJECT_REPLAY_OUTPUT");
+    const auto Saved = qEnvironmentVariable("NEVERD_OBJECT_REPLAY_SAVED_PLAN");
     ObjectInspectorView View(TEST_OBJECT_WORKER);
     View.setInput(Input);
     View.show();
     auto *Import = View.findChild<QAction *>("objectImportPlan");
     auto *Export = View.findChild<QAction *>("objectExportCopy");
+    auto *Save = View.findChild<QAction *>("objectSavePlan");
     auto *Status = View.findChild<QLabel *>("objectStatus");
-    QVERIFY(Import && Export && Status);
+    auto *Preview = View.findChild<QPlainTextEdit *>("objectEditPreview");
+    QVERIFY(Import && Export && Save && Status && Preview);
     QTRY_VERIFY_WITH_TIMEOUT(Import->isEnabled(), 15000);
     chooseFile(View, Plan);
     Import->trigger();
     QTRY_VERIFY_WITH_TIMEOUT(Export->isEnabled(), 15000);
+    const auto Mode =
+        QJsonDocument::fromJson(read(Plan)).object().value("mode").toString();
+    if (Mode == "gguf_reconstruction" || Mode == "web_rewrite")
+      QVERIFY(Preview->toPlainText().contains("Output range"));
+    if (Mode == "gguf_reconstruction")
+      QVERIFY(Preview->toPlainText().contains("Unreferenced input ranges"));
+    if (!Saved.isEmpty()) {
+      QVERIFY(Save->isEnabled());
+      chooseFile(View, Saved);
+      Save->trigger();
+      QVERIFY(!read(Saved).isEmpty());
+    }
     chooseFile(View, Output);
     Export->trigger();
     QTRY_VERIFY_WITH_TIMEOUT(

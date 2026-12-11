@@ -692,7 +692,7 @@ void ObjectInspectorView::invalidatePreview() {
 void ObjectInspectorView::resetPlan(QJsonObject Value) {
   Plan = std::move(Value);
   PlanInput = Plan.isEmpty() ? QString() : Input;
-  History = {Plan["operations"].toArray()};
+  History = {Plan.value("operations").toArray()};
   HistoryIndex = 0;
   invalidatePreview();
 }
@@ -870,7 +870,7 @@ void ObjectInspectorView::changeOptions() {
 }
 
 void ObjectInspectorView::recordEdit(const QJsonObject &Edit) {
-  auto Edits = Plan["operations"].toArray();
+  auto Edits = Plan.value("operations").toArray();
   for (qsizetype I = Edits.size(); I > 0; --I) {
     if (Edits.at(I - 1).toObject()["field"] == Edit["field"])
       Edits.removeAt(I - 1);
@@ -896,16 +896,17 @@ void ObjectInspectorView::importPlan() {
     return;
   }
   auto Parsed = QJsonDocument::fromJson(File.readAll()).object();
-  if (Parsed["status"] == "ok" && Parsed["schema_version"].toInt() == 1 &&
-      !Parsed.contains("mode") && Parsed["plan"].isObject())
+  if (Parsed.value("status") == "ok" &&
+      Parsed.value("schema_version").toInt() == 1 && !Parsed.contains("mode") &&
+      Parsed.value("plan").isObject())
     Parsed = Parsed.value("plan").toObject();
-  if (Parsed["schema_version"].toInt() != 1 ||
-      !Parsed["operations"].isArray()) {
+  if (Parsed.value("schema_version").toInt() != 1 ||
+      !Parsed.value("operations").isArray()) {
     Status->setText(tr("Expected a version 1 object edit plan."));
     return;
   }
   if (Parsed.contains("slice")) {
-    const int Index = Slices->findData(Parsed["slice"].toInt(-1));
+    const int Index = Slices->findData(Parsed.value("slice").toInt(-1));
     if (Index < 0) {
       Status->setText(tr("The plan names a missing slice."));
       return;
@@ -961,15 +962,48 @@ void ObjectInspectorView::showPreview(const QJsonObject &Report) {
   QStringList Lines;
   for (const auto &V : Report["changes"].toArray()) {
     const auto Edit = V.toObject();
-    Lines << QStringLiteral("%1 · %2\n%3 → %4")
-                 .arg(Edit["field"].toString(),
-                      formatLocation(Edit["range"].toObject()),
-                      Edit["before"].toString(), Edit["after"].toString());
+    QStringList Change{Edit["field"].toString()};
+    const auto Original = Edit["range"].toObject();
+    const auto Revised = Edit["output_range"].toObject();
+    if (!Original.isEmpty())
+      Change << tr("Input range %1").arg(formatLocation(Original));
+    if (!Revised.isEmpty())
+      Change << tr("Output range %1").arg(formatLocation(Revised));
+    const auto Before = Edit["before"].toString();
+    const auto After = Edit["after"].toString();
+    if (!Before.isEmpty() || !After.isEmpty())
+      Change << QStringLiteral("%1 → %2").arg(Before, After);
+    Lines << Change.join(QLatin1Char('\n'));
   }
+  const auto Audit = Report["audit"].toObject();
+  if (Audit.contains("input_bytes") && Audit.contains("output_bytes"))
+    Lines << tr("Input %1 bytes · Output %2 bytes")
+                 .arg(Audit["input_bytes"].toVariant().toString(),
+                      Audit["output_bytes"].toVariant().toString());
+  const auto AddRegions = [&](const QJsonArray &Ranges, const QString &Title) {
+    if (Ranges.isEmpty())
+      return;
+    QStringList Group{Title};
+    for (const auto &Value : Ranges) {
+      const auto Range = Value.toObject();
+      const auto At = Range["offset"].toVariant().toULongLong();
+      const auto Width = Range["length"].toVariant().toULongLong();
+      Group << QStringLiteral("file 0x%1 (+0x%2)")
+                   .arg(QString::number(At, 16), QString::number(Width, 16));
+    }
+    Lines << Group.join(QLatin1Char('\n'));
+  };
+  AddRegions(Audit["input_unreferenced_ranges"].toArray(),
+             tr("Unreferenced input ranges omitted during reconstruction"));
+  AddRegions(Audit["output_zero_padding"].toArray(), tr("Output zero padding"));
+  if (Audit.contains("tensor_count") && Report["published"].toBool())
+    Lines << tr("Verified tensor payloads %1")
+                 .arg(Audit["tensor_count"].toVariant().toString());
   if (Lines.isEmpty())
     Lines << tr("No bytes change.");
-  Lines
-      << tr("Signature impact: %1").arg(Report["signature_impact"].toString());
+  if (const auto Impact = Report["signature_impact"].toString();
+      !Impact.isEmpty())
+    Lines << tr("Signature impact %1").arg(Impact);
   if (const auto Warning = Report["cleanup_warning"].toString();
       !Warning.isEmpty())
     Lines << Warning;
