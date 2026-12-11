@@ -2699,7 +2699,7 @@ static const HighStmt *lastLeafStatement(const std::vector<HighStmt> &Body) {
 
 bool moveSwitchTailsToTheirExit(std::vector<HighStmt> &Body) {
   const std::set<va_t> Targets = collectEntryTargets(Body);
-  auto lastStatement = [](std::vector<HighStmt> &L) -> HighStmt * {
+  auto lastStatement = [](llvm::ArrayRef<HighStmt> L) -> const HighStmt * {
     for (auto It = L.rbegin(); It != L.rend(); ++It)
       if (!isEmptyAnchor(*It) || (It->Addr != 0 && It->Addr != InvalidVA))
         return &*It;
@@ -2713,11 +2713,10 @@ bool moveSwitchTailsToTheirExit(std::vector<HighStmt> &Body) {
       // Without a default, an unmatched selector leaves the switch too.
       if (Switch.Kind != StmtKind::Switch || Switch.DefaultBody.empty())
         continue;
-      std::vector<HighStmt> Tail(L.begin() + K + 1, L.end());
-      HighStmt *TailLast = lastStatement(Tail);
-      if (!TailLast || !endsItsBlock(*TailLast) ||
-          hasLooseBreakOrContinue(Tail))
-        continue;
+      // The statements after the switch, examined where they are: they
+      // move only once every test passes.
+      const llvm::ArrayRef<HighStmt> Tail =
+          llvm::ArrayRef<HighStmt>(L).drop_front(K + 1);
       // Only straight-line code moves.  A tail that jumps on is
       // busiestExitFollowsTheSwitch's to place: moved into a case, its
       // jump would only join the switch's others.  Nested control flow
@@ -2731,6 +2730,10 @@ bool moveSwitchTailsToTheirExit(std::vector<HighStmt> &Body) {
                     T.Body.empty() && T.ElseBody.empty());
           });
       if (!StraightLine)
+        continue;
+      const HighStmt *TailLast = lastStatement(Tail);
+      if (!TailLast || !endsItsBlock(*TailLast) ||
+          hasLooseBreakOrContinue(Tail))
         continue;
       bool Entered = false;
       for (const HighStmt &T : Tail)
@@ -2758,21 +2761,22 @@ bool moveSwitchTailsToTheirExit(std::vector<HighStmt> &Body) {
         if (!C.FallsThrough)
           Scan(C.Body);
       Scan(Switch.DefaultBody);
-      if (Exits != 1)
+      if (Exits != 1 || (!Break && !OpenBody))
         continue;
+      std::vector<HighStmt> Moving(std::make_move_iterator(L.begin() + K + 1),
+                                   std::make_move_iterator(L.end()));
+      L.erase(L.begin() + K + 1, L.end());
       if (Break) {
         HighStmt Moved;
         Moved.Kind = StmtKind::Block;
         Moved.Addr = Break->Addr;
-        Moved.Body = std::move(Tail);
+        Moved.Body = std::move(Moving);
         *Break = std::move(Moved);
-      } else if (OpenBody) {
-        OpenBody->insert(OpenBody->end(), std::make_move_iterator(Tail.begin()),
-                         std::make_move_iterator(Tail.end()));
       } else {
-        continue;
+        OpenBody->insert(OpenBody->end(),
+                         std::make_move_iterator(Moving.begin()),
+                         std::make_move_iterator(Moving.end()));
       }
-      L.erase(L.begin() + K + 1, L.end());
       Changed = true;
       break;
     }
