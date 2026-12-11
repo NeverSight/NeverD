@@ -18,6 +18,7 @@
 #include "neverd/Common.h"
 #include "neverd/loader/ExceptionFunction.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -40,6 +41,10 @@ inline constexpr uint32_t MsvcCatchAllAdjective = 0x40;
 /// with adjectives other than the qualifiers, a reference and catch-all.
 std::string msvcCxxTablesRefusal(const ExceptionFunction &EH,
                                  const BinaryImage &Image);
+
+/// The continuations an FH4 handler lists at most: its header's two-bit
+/// count, whose fourth value is reserved.
+inline constexpr size_t kMsvcFH4Continuations = 2;
 
 /// What a function is to the tables it shares with its funclets.
 enum class MsvcCxxRole : uint8_t {

@@ -10260,7 +10260,14 @@ give (`coff_loader::externalVFTables`), as the address of a class's vftable is
 its identity. A catch matches a type descriptor by its name, as the runtime
 does, MSVC's decorated names and Rust's `rust_panic` alike; a catch block
 returns the continuations the analysis found, the FH4 tables give, or the
-unit's catch funclet returns as constants. An FH4 catch funclet with a
+unit's catch funclet returns as constants. An FH4 handler that lists its
+continuations (MSVC /O2's) has its catch block return the index of the one
+it takes, which `__CxxFrameHandler4` reads as an index wherever it is below
+the count: the handler record states them
+(`neverd_eh_msvc_handler.continuations`), `neverd_eh_msvc_catch` takes the one
+the index gives, and the index is no continuation of the parent's dispatch.
+The returned 0 had read as a continuation that is no code of the function,
+and each such function kept its readable form. An FH4 catch funclet with a
 FuncInfo of its own lowers as a catch funclet of its own states. Tables with
 no executable C form, as with an exception specification, a frame aligned at
 run time, a catch adjective other than the qualifiers, a reference and

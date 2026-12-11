@@ -86,6 +86,11 @@ typedef struct neverd_eh_msvc_handler {
   intptr_t object;
   /* The catch block: runs with the frame and returns its continuation. */
   uintptr_t (*block)(uintptr_t unused, uintptr_t frame);
+  /* An FH4 handler's continuations, which its block returns the index of
+     (__CxxFrameHandler4 takes a return below the count as one); none for a
+     handler whose block returns the continuation itself. */
+  uintptr_t continuations[2];
+  intptr_t continuation_count;
 } neverd_eh_msvc_handler;
 
 typedef struct neverd_eh_msvc_try {

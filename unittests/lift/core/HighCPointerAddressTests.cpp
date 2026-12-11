@@ -39384,6 +39384,74 @@ TEST(HighCPointerAddresses, AnX64CookieCheckKeepsWhatItsCallerReturns) {
   EXPECT_NE(Caller.find("return ", Called), std::string::npos) << Caller;
 }
 
+TEST(HighCPointerAddresses, AnFH4HandlerListingItsContinuationsTakesAnIndex) {
+  // MSVC /O2's FH4 handler lists the continuation of its catch, and the
+  // catch block returns the index of the one it takes (`xor eax, eax;
+  // ret`), as __CxxFrameHandler4 reads it. That index is no continuation:
+  // both views keep the function's executable form, its handler record
+  // names the continuations, and the support library takes the one the
+  // index gives (neverd_eh_msvc_catch).
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    GTEST_SKIP() << "windows-eh corpus root is not configured";
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019/x86_64/fh4/no-gs/o2/"
+                    "abi-probe/cxx_eh_probe-msvc-x86_64-fh4-no-gs-o2.exe";
+  if (!std::filesystem::exists(Path))
+    GTEST_SKIP() << Path.string() << " is missing";
+  auto Img = loadBinary(Path, BinaryLoadOptions());
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  // The function at 0x1400010F0 catches ProbeError and continues at
+  // 0x140001149, which its handler lists.
+  for (const bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
+    llvm::LLVMContext Ctx;
+    PipelineOptions Pipe;
+    Pipe.EmitDumpOutput = false;
+    Pipe.LiftMode = LLVMC;
+    Pipe.NoOpt = false;
+    Pipe.SourceProjection = LLVMC;
+    const auto Result = Pipeline().run(*Img, Ctx, Pipe);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions Options;
+    Options.EmitIncludes = false;
+    Options.StructuredExceptionSyntax = false;
+    Options.TheArch = Img->Arch;
+    Options.Format = Img->Format;
+    Options.Image = &*Img;
+    if (LLVMC) {
+      ASSERT_TRUE(Result.LlvmModule);
+      ASSERT_TRUE(
+          LLVMCEmitter().emit(*Result.LlvmModule, OS, Options, nullptr, &*Img));
+    } else {
+      ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Options));
+    }
+    OS.flush();
+    EXPECT_EQ(Source.find("continuation at 0x0 "), std::string::npos) << Source;
+    // The notes that introduce the definition, after the function before.
+    std::smatch Definition;
+    ASSERT_TRUE(std::regex_search(
+        Source, Definition,
+        std::regex(R"(\n[^\n]* sub_1400010F0\([^\n]*\) \{\n)")))
+        << Source;
+    const size_t Defined = Definition.position(0);
+    const size_t Before = Source.rfind("\n}\n", Defined);
+    const size_t From = Before == std::string::npos ? 0 : Before;
+    const std::string Notes = Source.substr(From, Defined - From);
+    EXPECT_EQ(Notes.find("neverd.analysis-only"), std::string::npos) << Notes;
+    const size_t Table = Source.find(LLVMC ? "sub_1400010F0_eh_try_0[1] = {"
+                                           : "sub_1400010F0_eh_try_0[] = {");
+    ASSERT_NE(Table, std::string::npos) << Source;
+    const std::string Record =
+        Source.substr(Table, Source.find(";\n", Table) - Table);
+    EXPECT_NE(
+        Record.find(LLVMC ? "{{0x140001149, 0}}, 1}" : "{0x140001149, 0}, 1}"),
+        std::string::npos)
+        << Record;
+  }
+}
+
 TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {
   // clang-cl's AArch64 filter is `mov w0, wzr; b count`, which hands back
   // EXCEPTION_CONTINUE_SEARCH through a tail-called body that never writes

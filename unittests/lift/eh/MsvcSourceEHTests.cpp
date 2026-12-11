@@ -388,8 +388,14 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
         Named += "\n" + File + ":\n" + Text;
     ASSERT_EQ(Linked, 0) << Printed << Named;
     std::string Actual;
-    EXPECT_EQ(Steps.Run(Program, Actual), 0) << Actual;
-    EXPECT_EQ(Actual, Want);
+    const int Status = Steps.Run(Program, Actual);
+    // The C of each translated object, for a program that ends otherwise.
+    std::string All;
+    if (Status != 0 || Actual != Want)
+      for (const auto &[File, Text] : Units)
+        All += "\n" + File + ":\n" + Text;
+    EXPECT_EQ(Status, 0) << Actual << All;
+    EXPECT_EQ(Actual, Want) << (Status == 0 ? All : std::string());
   }
 }
 

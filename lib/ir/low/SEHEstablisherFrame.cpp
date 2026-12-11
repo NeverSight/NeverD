@@ -16,12 +16,14 @@
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Errc.h"
 
 #include <algorithm>
 #include <limits>
 #include <optional>
 #include <set>
+#include <string>
 
 namespace neverd {
 namespace {
@@ -271,8 +273,17 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
       HandlerPosition == CachedCFG->Starts.end() ? -1 : HandlerPosition->second;
   if (!Preds[0].empty())
     return Fail("ordinary control flow re-enters the prologue");
-  if (HandlerId <= 0 || (!OrdinaryEntry && !Preds[HandlerId].empty()))
+  if (HandlerId <= 0)
     return Fail("handler also has an ordinary entry role");
+  if (!OrdinaryEntry && !Preds[HandlerId].empty()) {
+    // Which decoded blocks enter it, where the converted function has none.
+    std::string From;
+    for (int Pred : Preds[HandlerId])
+      From += (From.empty() ? " from 0x" : ", 0x") +
+              llvm::utohexstr(Low.Blocks[Pred].StartAddr);
+    return Fail("handler also has an ordinary entry role (0x" +
+                llvm::utohexstr(Handler) + " is entered" + From + ")");
+  }
 
   std::map<int, std::vector<std::pair<int, int64_t>>> LocalUnwindSources;
   std::vector<std::vector<int>> LocalUnwindSuccessors(N);

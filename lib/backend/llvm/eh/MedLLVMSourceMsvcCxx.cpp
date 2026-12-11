@@ -207,7 +207,11 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
           if (!Returns)
             refuse("the catch block at " + hex(Handler.HandlerVA) +
                    " returns a continuation its code computes");
-          Continuations.insert(Returns->begin(), Returns->end());
+          // Below the count of the continuations its handler lists, what the
+          // block returns is the index of one (neverd_eh_msvc_catch).
+          for (va_t Value : *Returns)
+            if (Value >= Handler.ContinuationVAs.size())
+              Continuations.insert(Value);
           if (Continuations.size() == Before && Continuations.empty())
             refuse("the catch at " + hex(Handler.HandlerVA) +
                    " of the call at " + hex(Call) +
@@ -444,7 +448,10 @@ MedLLVMEmitter::sourceMsvcFunctionTable(const MedFunc &Func,
       llvm::GlobalValue::PrivateLinkage,
       llvm::ConstantArray::get(UnwindArrayTy, Unwind), Base + "_unwind");
   // neverd_eh_msvc_handler and neverd_eh_msvc_try.
-  auto *HandlerTy = llvm::StructType::get(*Ctx, {I64, Ptr, I64, Ptr});
+  auto *ContinuationsTy =
+      llvm::ArrayType::get(I64, coff_loader::kMsvcFH4Continuations);
+  auto *HandlerTy =
+      llvm::StructType::get(*Ctx, {I64, Ptr, I64, Ptr, ContinuationsTy, I64});
   auto *TryTy = llvm::StructType::get(*Ctx, {I64, I64, I64, Ptr, I64});
   std::vector<llvm::Constant *> Tries;
   for (size_t I = 0; I < Cxx.TryBlocks.size(); ++I) {
@@ -455,12 +462,19 @@ MedLLVMEmitter::sourceMsvcFunctionTable(const MedFunc &Func,
       if (Handler.TypeDescriptorVA)
         Type = stringConstant(*Mod, *coff_loader::readTypeDescriptorName(
                                         *Img, Handler.TypeDescriptorVA));
+      std::vector<llvm::Constant *> Continuations;
+      for (size_t K = 0; K < coff_loader::kMsvcFH4Continuations; ++K)
+        Continuations.push_back(llvm::ConstantInt::get(
+            I64, K < Handler.ContinuationVAs.size() ? Handler.ContinuationVAs[K]
+                                                    : 0));
       Handlers.push_back(llvm::ConstantStruct::get(
           HandlerTy,
           {llvm::ConstantInt::get(I64, Handler.Adjectives &
                                            coff_loader::MsvcHandlerQualifiers),
            Type, Int(Handler.CatchObjectOffset),
-           sourceMsvcFunction(Handler.HandlerVA)}));
+           sourceMsvcFunction(Handler.HandlerVA),
+           llvm::ConstantArray::get(ContinuationsTy, Continuations),
+           Int(Handler.ContinuationVAs.size())}));
     }
     auto *HandlersTy = llvm::ArrayType::get(HandlerTy, Handlers.size());
     auto *HandlersGlobal =

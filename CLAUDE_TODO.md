@@ -1269,11 +1269,25 @@ Open, in order:
 - **macOS arm64 Rust `panic=abort` (run 48624205045).** LLVM C's second run
   ends in a bus error: `std::panicking::begin_panic`'s closure calls a code
   address that points into the image storage copy (`unk_100000000 + 2988`,
-  not executable), a code slot the original-image storage relocated to its
-  copy rather than to the translated function. A HighC unit fails to
-  compile: `cannot apply asm label to function after its first use` (a
-  declaration with the image symbol's label after an earlier use). Linux
-  arm64 passes the fixture under qemu-user.
+  not executable). resolveLiftedCodeAddress takes a code address that is no
+  authenticated function entry as storage data (tryResolveGlobalData), so
+  0x100000BAC was likely no known entry of the Mach-O (no symbol, no
+  LC_FUNCTION_STARTS entry the loader trusts); Linux arm64 passes the
+  fixture under qemu-user. Needs the macOS binary. The HighC unit's `cannot
+  apply asm label to function after its first use` is fixed (the unit's own
+  prototype carries the image symbol's label).
+- **Windows MSVC lane, after run 48624205045's fixes.** Open until the next
+  run shows them, with the C the test now prints: HighC /Od programs that
+  crash with 0xC0000005 (TranslatedThrows FH3 and FH4, CleanupsAndARethrow,
+  ClassCatches), the /O2 FH4 ladder's `handler also has an ordinary entry
+  role` (the message now names the decoded blocks that enter it), and the
+  Rust fixture's HighC reference to `core::ptr::drop_in_place<...>` by the
+  PDB's name, which no object defines.
+- **LLVM C: an unwind action no symbol names.** In a single function's unit
+  LLVM C refuses an FH4 destructor-object action whose function the unit
+  does not define and no stated symbol names (`the unwind action at ... is
+  no function of the unit and has no symbol`); HighC names it `sub_...`.
+  Seen in the windows-eh corpus's MSVC probes, which have no PDB.
 - **Go whole-image LLVM C validity (12-10).** The Go 1.26.5 linux-amd64
   unit compiles with 11 errors (`clang -fsyntax-only`), none from exception
   flow: generic shape methods call others with fewer arguments than the

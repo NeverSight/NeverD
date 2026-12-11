@@ -23621,6 +23621,14 @@ continuation as the number the parent's dispatch compares.
 `LLVMCValues.AnMsvcDestructorCallPassesTheThisItsPrototypeTakes` call a
 destructor with no argument, declared by its synthetic prototype: the call
 passes zero for its `this`.
+`HighCPointerAddresses.AnFH4HandlerListingItsContinuationsTakesAnIndex`
+lowers the vs2019 MSVC FH4 /O2 probe in both views: the function whose
+handler lists its continuation keeps its executable form, and its handler
+record states that continuation and its count.
+`MsvcSourceEH` prints the C of every translated object when a translated
+program ends otherwise than the original, and of each object the linker
+names when it fails to link, so a failure on the Windows runner shows the C
+it built.
 `COFFExceptionModel.FindsTheX64CookieCheckByItsBytes` finds an x64
 `__security_check_cookie` from the load configuration's cookie and its bytes,
 and no check where the compare reads another word or the success path

@@ -63,6 +63,8 @@ typedef struct neverd_eh_msvc_handler {
     const char *type;
     intptr_t object;
     uintptr_t (*block)(uintptr_t unused, uintptr_t frame);
+    uintptr_t continuations[2];
+    intptr_t continuation_count;
 } neverd_eh_msvc_handler;
 typedef struct neverd_eh_msvc_try {
     intptr_t low, high, catch_high;
@@ -408,8 +410,11 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
           if (!Returns)
             refuse("the catch block at " + hex(Handler.HandlerVA) +
                    " returns a continuation its code computes");
+          // Below the count of the continuations its handler lists, what the
+          // block returns is the index of one (neverd_eh_msvc_catch).
           for (va_t Continuation : *Returns)
-            Note(Continuation);
+            if (Continuation >= Handler.ContinuationVAs.size())
+              Note(Continuation);
         }
         if (Continuations.empty())
           refuse("the catch at " + hex(Handler.HandlerVA) + " of the call at " +
@@ -615,7 +620,13 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
                             coff_loader::MsvcHandlerQualifiers)
          << ", " << Type << ", " << Handler.CatchObjectOffset
          << ", (uintptr_t (*)(uintptr_t, uintptr_t))"
-         << FunctionNamed(Handler.HandlerVA, "catch block") << "}";
+         << FunctionNamed(Handler.HandlerVA, "catch block") << ", {";
+      for (size_t K = 0; K < coff_loader::kMsvcFH4Continuations; ++K)
+        OS << (K ? ", " : "")
+           << (K < Handler.ContinuationVAs.size()
+                   ? hex(Handler.ContinuationVAs[K])
+                   : std::string("0"));
+      OS << "}, " << Handler.ContinuationVAs.size() << "}";
     }
     OS << "};\n";
   }

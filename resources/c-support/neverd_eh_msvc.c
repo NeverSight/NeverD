@@ -351,8 +351,12 @@ uint64_t neverd_eh_msvc_catch(uint64_t Unused, uint64_t Frame) {
       &Try->handlers[NEVERD_SLOT(Frame, SlotHandler)];
   const intptr_t Outer = NEVERD_SLOT(Frame, SlotActiveTry);
   NEVERD_SLOT(Frame, SlotActiveTry) = NEVERD_SLOT(Frame, SlotTry) + 1;
-  const uintptr_t Continuation =
+  uintptr_t Continuation =
       Handler->block(0, (uintptr_t)parentOf((void *)Frame));
+  /* A handler that lists its continuations takes the one whose index the
+     block returned, as __CxxFrameHandler4 does. */
+  if (Continuation < (uintptr_t)Handler->continuation_count)
+    Continuation = Handler->continuations[Continuation];
   NEVERD_SLOT(Frame, SlotActiveTry) = Outer;
   *(uintptr_t *)NEVERD_SLOT(Frame, SlotContinuation) = Continuation;
   return (uint64_t)&neverd_eh_msvc_caught;
