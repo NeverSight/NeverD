@@ -843,11 +843,17 @@ typed call argument printed.
   Lua's `luaV_mod` returns `__builtin_trap()` where it reads the
   remainder, `luaV_idiv` keeps only the quotient's low word, and `hashint`
   at -O0 passes a fifth argument from the stack. Every 64-bit division on
-  32-bit ARM (Lua 5.4's integers, sqlite) meets this. Lowering the call to
-  division and remainder where a dominating test rules out a zero divisor
-  and INT64_MIN / -1 (Lua's `luaV_mod` tests `n + 1 <= 1` first) would be
-  exact; elsewhere the helper's own zero-divisor path (`__aeabi_ldiv0`)
-  has to stay a call.
+  32-bit ARM (Lua 5.4's integers, sqlite) meets this. An exact model keeps
+  the call, so the quotient and the zero-divisor path (`__aeabi_ldiv0`,
+  SIGFPE on Linux) stay the runtime's: arity 4 words
+  (`LibCCompilerRuntime.h`); the quotient pair as a double-word result
+  (`CompilerRuntimeDoubleWord.def`), which for an import today also needs
+  a caller that reads R1 (`PipelineWideIntReturn.cpp`, `TailReturnsPair`)
+  and `luaV_mod` reads only the remainder; and the remainder as
+  `n - q * d` in R3:R2 after the call (wrapping arithmetic makes it exact
+  for every nonzero divisor, INT64_MIN / -1 included), next to
+  `modelKnownWideCallReturns`, which already splits the quotient into
+  R1:R0 before SSA.
 - **Thumb function discovery decodes IT blocks with its own handles.**
   `FunctionDiscoveryARM` opens its own Capstone handles and does not use
   `Decoder::decodeThumbPhysical`, which spends and replays IT state by
