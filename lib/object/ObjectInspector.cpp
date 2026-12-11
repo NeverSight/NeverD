@@ -34,12 +34,22 @@
 #include "llvm/Support/MemoryBuffer.h"
 
 #include <algorithm>
+#include <charconv>
 #include <limits>
 
 using namespace llvm;
 using namespace llvm::object;
 namespace neverd::object {
 namespace {
+
+constexpr size_t kHexWidth = 2 + std::numeric_limits<uint64_t>::digits / 4;
+
+StringRef hexText(uint64_t Value, char (&Text)[kHexWidth]) {
+  Text[0] = '0';
+  Text[1] = 'x';
+  const auto End = std::to_chars(Text + 2, Text + kHexWidth, Value, 16).ptr;
+  return {Text, static_cast<size_t>(End - Text)};
+}
 
 StringRef coordinateName(Coordinate Kind) {
   switch (Kind) {
@@ -449,7 +459,10 @@ Expected<MemoryBufferRef> selectArchiveMember(const Archive &Library,
   return *Selected;
 }
 
-std::string hex(uint64_t Value) { return "0x" + utohexstr(Value, true); }
+std::string hex(uint64_t Value) {
+  char Text[kHexWidth];
+  return hexText(Value, Text).str();
+}
 
 json::Object spanJSON(const Span &Loc) {
   json::Object Result{{"kind", coordinateName(Loc.Kind)},
@@ -582,9 +595,8 @@ SymbolSearch Report::symbolSearch(StringRef IDPrefix) const {
       LastNonDigit == StringRef::npos ||
       IDPrefix.contains_insensitive(Search) ||
       IDPrefix.ends_with_insensitive(Search.take_front(LastNonDigit + 1));
-  constexpr size_t HexWidth = 2 + std::numeric_limits<uint64_t>::digits / 4;
   const bool MatchValue =
-      Search.size() <= HexWidth &&
+      Search.size() <= kHexWidth &&
       Search.find_first_not_of("0123456789abcdefABCDEFxX") == StringRef::npos;
   return {IDPrefix, MatchID || MatchValue};
 }
@@ -611,10 +623,13 @@ void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
       return;
   }
 
-  SmallString<32> ID;
-  (Twine(Search.IDPrefix) + Twine(Index)).toVector(ID);
-  const auto Text = hex(Value);
-  const FieldKey Key{ID, Name, Text, Value};
+  SmallString<32> ID(Search.IDPrefix);
+  char IndexText[std::numeric_limits<uint64_t>::digits10 + 1];
+  const auto IndexEnd =
+      std::to_chars(IndexText, IndexText + sizeof(IndexText), Index).ptr;
+  ID += StringRef(IndexText, static_cast<size_t>(IndexEnd - IndexText));
+  char ValueText[kHexWidth];
+  const FieldKey Key{ID, Name, hexText(Value, ValueText), Value};
   if (!matchesText(Key, SearchMatched))
     return;
   keep(Key, [&] {
