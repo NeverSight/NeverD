@@ -119,8 +119,72 @@ requires a capability that is unavailable.
 - [Solidity metadata commitments](https://docs.soliditylang.org/en/latest/metadata.html#encoding-of-the-metadata-hash-in-the-bytecode)
 - [Offline Web support](web-support-matrix.md) and [model scan](model-scan.md)
 
+### Release matrix v1
+
+This snapshot comes from the Release SDK with offline Web and JavaScript
+enabled. The executable reports availability for its own build.
+
+| Family | Container and profile | Architecture | File kind | Inspect | Extract | Preview | Write | Scope |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| native | pe / pe32 | i386,thumb | image | Yes | — | Yes | Yes | Unsigned images with a NeverD overlay metadata record |
+| native | pe / pe32+ | x86_64,aarch64 | image | Yes | — | Yes | Yes | Unsigned images with a NeverD overlay metadata record |
+| native | pe / pe32,pe32+ | riscv32,riscv64 | image | Yes | — | — | — | UEFI subsystem with loader-admitted machine type |
+| native | coff / coff | x86,x86_64,arm,aarch64 | object | Yes | — | Yes | Yes | Dedicated unreferenced linker-removed user metadata |
+| native | coff / bigobj | x86,x86_64,arm,aarch64 | object | Yes | — | — | — | BigObj structured output is pending |
+| native | elf / elf32-le | file-machine | object,executable,shared | Yes | — | Yes | Yes | Standalone nonallocated NeverD ET_REL notes |
+| native | elf / elf32-be | file-machine | object,executable,shared | Yes | — | Yes | Yes | Standalone nonallocated NeverD ET_REL notes |
+| native | elf / elf64-le | file-machine | object,executable,shared | Yes | — | Yes | Yes | Standalone nonallocated NeverD ET_REL notes |
+| native | elf / elf64-be | file-machine | object,executable,shared | Yes | — | Yes | Yes | Standalone nonallocated NeverD ET_REL notes |
+| native | macho / thin | x86_64,arm64 | object,image | Yes | — | Yes | Yes | Unsigned, bounded NeverD LC_NOTE payload |
+| native | macho / universal | x86_64,arm64 | container | Yes | — | Yes | Yes | Exact selected slice, unsigned note payload |
+| native | macho / thin,universal | i386,arm64e,x86_64h | object,image,container | Yes | — | — | — | Read stored structures for the selected CPU subtype |
+| native | archive / ar | member | container | Yes | Yes | — | — | Embedded members only |
+| native | archive / thin-ar | member | container | Yes | — | — | — | External member records only |
+| native | raw / explicit-mapping | selected | image | Yes | — | — | — | Explicit processor and file/VA extent |
+| native | dyld-cache / shared-cache | arm64e | cache | Yes | — | — | — | Main cache and subcache coordinates |
+| native | firmware / extracted-members | selected | image | Yes | — | — | — | Select the extracted image or raw mapping |
+| native | firmware / outer-container | selected | container | — | — | — | — | No common outer writer or container reader |
+| sbf | elf / v0 | sbf | program | Yes | — | Yes | Yes | Nonloaded NeverD note with matched legacy VM layout |
+| sbf | elf / v1,v2,v3,v4 | sbf | program | Yes | — | — | — | Writer qualification pending for these versions |
+| evm | bytecode / raw,hex | evm | program | Yes | — | Yes | Yes | Empty plan copies the original bytes |
+| evm | bytecode / compiler-json | evm | program | Yes | — | Yes | Yes | Allowlisted local annotation field |
+| model | gguf / standalone | — | model | Yes | — | Yes | Yes | Exact copy or existing template reconstruction |
+| model | gguf / split | — | model | Yes | — | — | — | Split declarations and completeness |
+| model | safetensors / single,shard,index | — | model | Yes | — | — | — | Static tensor and member inventory |
+| model | onnx / graph,external-data | — | model | Yes | — | — | — | Static graph and external data inventory |
+| model | checkpoint / static-inventory,companion-metadata | — | model | Yes | — | — | — | Static package inventory |
+| web | source / direct-js | — | source | Yes | — | Yes | Yes | Verified local source rewrite receipt |
+| web | source / html,source-map | — | source | Yes | — | — | — | Offline document and mapped coordinates |
+| web | archive / tar,tgz,zip | — | container | Yes | — | — | — | Archive member evidence |
+| web | archive / asar | — | container | Yes | — | — | — | ASAR packed and declared member evidence |
+| web | desktop / bun | x86_64,aarch64 | elf,macho,pe | Yes | Yes | — | — | Qualified Bun regions, modules and local export |
+| web | desktop / node-sea-22.15.0-blob-le64-v1 | — | blob | Yes | — | — | — | Explicit Node SEA preparation blob |
+| web | desktop / node-sea-22.15.0-elf-x64-v1,node-sea-22.15.0-elf-arm64-v1 | x86_64,aarch64 | elf | Yes | — | — | — | ELF SEA resource |
+| web | desktop / node-sea-22.15.0-macho-x64-v1,node-sea-22.15.0-macho-arm64-v1 | x86_64,aarch64 | macho | Yes | — | — | — | Mach-O SEA resource |
+| web | desktop / node-sea-22.15.0-pe-x64-v1,node-sea-22.15.0-pe-arm64-v1 | x86_64,aarch64 | pe | Yes | — | — | — | PE SEA resource |
+| web | desktop / pkg-5.8.1-uncompressed-vfs-v1 | x86_64,aarch64 | container | Yes | — | — | — | Static VFS members and stores |
+| web | desktop / nexe-4.0.0-rc.7-eof-resources-v1 | x86_64 | container | Yes | — | — | — | End-of-file resource index |
+| web | desktop / wails-2.11.0-go-1.25.7-linux-x64-elf-embedfs-v1 | x86_64 | elf | Yes | Yes | — | — | Producer-specific Go assets |
+| web | desktop / wails-2.11.0-go-1.25.7-windows-x64-pe-embedfs-v1 | x86_64 | pe | Yes | Yes | — | — | Producer-specific Go assets |
+| web | desktop / tauri-phf-0.10-macho-x64-five-store-brotli-v1 | x86_64 | macho | Yes | Yes | — | — | Explicit native initializer and bounded Brotli evidence |
+| web | desktop / chromium-datapack-v5-v1,msedge-webview2-datapack-v5-u32-v1 | — | pak | Yes | Yes | — | — | Explicit resource table profile |
+| web | desktop / electron-40-package-entry-candidates-v1 | — | directory | — | — | — | — | Manifest and runtime entry evidence stays in the Web interface |
+| web | desktop / cef-webview-local-resource-descriptor-v1 | — | descriptor | — | — | — | — | Descriptor-linked asset and native selection stays in the Web interface |
+| jvm | class,jar / class,multi-release | jvm | bytecode | Yes | — | — | — | Static members and code ranges |
+| jvm | source / java | jvm | source | Yes | Yes | — | — | Original admitted source records |
+| python | pyc,pyinstaller / static-inventory | cpython | bytecode | Yes | — | — | — | Select Python for embedded executables |
+| python | source / py | cpython | source | Yes | Yes | — | — | Original admitted source records |
+| lua | lua,luajit,luau / binary-chunk | selected | bytecode | Yes | — | — | — | Explicit dialect when required |
+| lua | source / lua,luau | selected | source | Yes | Yes | — | — | Original admitted source records |
+| android | apk / zip32 | dalvik,file-machine | application | Yes | Yes | — | — | Select a stored member or admitted DEX |
+| android | dex,smali / standalone | dalvik | bytecode | Yes | — | — | — | Static Dalvik classes and code ranges |
+| ios | ipa,app / static-inventory | member | application | Yes | Yes | — | — | Member inventory and selected native image |
+| native | pe,elf,macho / unwind,debug | selected | table | — | — | — | — | Qualified raw tables are available, interpreted unwind and debug projections are pending |
+| native | pe,elf,macho / layout-changing | selected | edit | — | — | — | — | Native section re-layout is unqualified |
+
 ## Qualification
 
+The qualified implementation revision is `c074912d1f87daf935a9a9c3fc0a25f5c612bc06`.
 The Release test build exercises the actual workbench worker. Run the core
 coordinate, transaction, CLI, GUI, and affected loader checks with this label
 set.
@@ -138,11 +202,17 @@ The native reference harness compares stored fields and byte spans with
 `llvm-readobj` and `llvm-objdump`. It uses ELF JSON for the ELF comparison and
 format-specific text for PE and Mach-O. Go's `debug/elf`, `debug/pe`, and
 `debug/macho` reopen the changed artifacts. The harness compares the observed
-byte differences with the previewed spans and runs the same CLI plans through
-the workbench. It checks PE32 and PE32+ on the qualified x86 and ARM profiles,
+byte differences with the previewed spans, imports the CLI plans in the workbench,
+and replays the plans saved by Qt in the CLI. It checks PE32 and PE32+ on the qualified x86 and ARM profiles,
 COFF on x86/x64/ARM/ARM64, all four ELF class and byte-order combinations,
 and unsigned x64 and ARM64 Mach-O. The universal Mach-O test changes one
 slice and checks that the outer headers and the other slice remain identical.
+
+The macOS ARM64 Release run passed all 125 selected tests. The independent
+harness completed 18 bidirectional plan replays, including EVM annotations,
+GGUF reconstruction, and local JavaScript rewriting. The core SBF tests
+also verified all five admitted ELF version layouts and compared the resolved
+legacy VM image before and after the v0 note edit.
 
 ## Responsiveness baseline
 
@@ -167,8 +237,15 @@ linking, Qt 6.12.0, CMake 3.31.4, Go 1.23.6, and Python 3.14.5.
 
 The regression budget on this host and corpus is 1,000 ms to the first
 table, 25 ms at p95 for filtering, and 80 MiB peak RSS. This budget covers
-the measured fixture sizes and toolchain. The input SHA-256 values are listed
-below.
+the measured fixture sizes and toolchain. The qualified implementation met the budget in a repeat run.
+
+| Image | Qt first table | Filter p50 / p95 | Peak RSS |
+| --- | ---: | ---: | ---: |
+| PE32+ x64 | 225 ms | 3.2 / 3.4 ms | 52.5 MiB |
+| ELF64 x64 | 243 ms | 6.2 / 7.7 ms | 54.6 MiB |
+| Mach-O ARM64 | 240 ms | 3.3 / 3.4 ms | 53.2 MiB |
+
+The input SHA-256 values are listed below.
 
 - PE32+ x64 `0a5769339a140638b526fc6cc9d223dc13b5ab436415bc8272191a39d04ac0c6`
 - ELF64 x64 `d0b3afe9f06d8471df859c2c54ad38b4c61bf4a5241d6603ba912ddab9b27b96`
