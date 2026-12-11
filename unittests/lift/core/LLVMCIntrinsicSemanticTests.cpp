@@ -3165,6 +3165,50 @@ TEST(LLVMCIntrinsicSemantics, LinuxX64SyscallUsesRegisterABI) {
 #endif
 }
 
+TEST(LLVMCIntrinsicSemantics, LinuxX64SyscallTakesAFrameAddressAsItsWord) {
+  // Go's runtime.usleep passes nanosleep its request, a frame local's
+  // address, in RDI: the register takes the address as the word it is, not
+  // as the pointer C spells it. time(2) writes its result through it.
+  llvm::LLVMContext C;
+  llvm::Module M("linux-x64-syscall-frame", C);
+  M.setDataLayout("e-p:64:64");
+  M.setTargetTriple(llvm::Triple("x86_64-unknown-linux-gnu"));
+  llvm::IRBuilder<> B(C);
+  auto *I8 = B.getInt8Ty();
+  auto *I64 = B.getInt64Ty();
+  auto *Pair = llvm::StructType::create(C, "neverd.x64.syscall_result");
+  Pair->setBody({I64, I64});
+  auto *Fn = llvm::Function::Create(llvm::FunctionType::get(I64, {}, false),
+                                    llvm::GlobalValue::ExternalLinkage,
+                                    "neverd_test_time", M);
+  B.SetInsertPoint(llvm::BasicBlock::Create(C, "entry", Fn));
+  auto *Frame = B.CreateAlloca(llvm::ArrayType::get(I8, 64), nullptr, "frame");
+  auto *Rsp = B.CreatePtrToInt(B.CreateInBoundsGEP(I8, Frame, B.getInt64(40)),
+                               I64, "rsp_init");
+  auto *Address = B.CreateAdd(Rsp, llvm::ConstantInt::getSigned(I64, -24));
+  auto *Slot = B.CreateIntToPtr(Address, B.getPtrTy());
+  B.CreateStore(B.getInt64(0), Slot);
+  auto *Syscall = llvm::InlineAsm::get(
+      llvm::FunctionType::get(Pair, {I64, I64, I64, I64, I64, I64, I64}, false),
+      "syscall",
+      "={ax},={r11},0,{di},{si},{dx},{r10},{r8},{r9},~{rcx},~{memory},"
+      "~{dirflag},~{fpsr},~{flags}",
+      true);
+  auto *Result = B.CreateCall(Syscall, {B.getInt64(201), Address, B.getInt64(0),
+                                        B.getInt64(0), B.getInt64(0),
+                                        B.getInt64(0), B.getInt64(0)});
+  auto *Stored = B.CreateLoad(I64, Slot);
+  B.CreateRet(B.CreateSub(B.CreateExtractValue(Result, 0), Stored));
+
+  const std::string Text = emit(M);
+  EXPECT_NE(Text.find("__asm__ volatile(\"syscall\""), std::string::npos)
+      << Text;
+#if defined(__x86_64__) && defined(__linux__)
+  compileAndCheck("#include <stdint.h>\n" + Text +
+                  "int main(void) { return neverd_test_time() != 0; }\n");
+#endif
+}
+
 TEST(LLVMCIntrinsicSemantics, WindowsX64SyscallUsesTheServiceConvention) {
   llvm::LLVMContext C;
   llvm::Module M("windows-x64-syscall", C);

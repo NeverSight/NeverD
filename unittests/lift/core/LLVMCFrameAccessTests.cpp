@@ -212,3 +212,225 @@ int main(void) { return read_frame() != 11; }
         Program, {Level, "-Werror=int-conversion",
                   "-Werror=incompatible-pointer-types"});
 }
+
+TEST(LLVMCFrameAccess, AWideStoreToARecordIsItsBytesOrItsBits) {
+  // Go clears a 40-byte addrRanges local with three 16-byte stores, at its
+  // start, its third word and its fourth, and moves a 16-byte funcInfo in
+  // one: the first is no assignment of the whole record, and no 16-byte
+  // scalar of the record's alignment views it, so its bytes are copied; the
+  // last writes the record whole, from the integer's bits.
+  class WideDebug : public NullDebugContext {
+  public:
+    std::optional<VariableSym> resolveVariable(va_t Function,
+                                               int64_t Offset) const override {
+      if (Function != 0x140001000 || (Offset != -48 && Offset != -64))
+        return std::nullopt;
+      const TypeRef Word = NdType::makeInt(8, false);
+      const TypeRef Pointer = NdType::makePtr(NdType::makeVoid());
+      VariableSym Variable;
+      Variable.StackOffset = Offset;
+      if (Offset == -48) {
+        auto Record = NdType::makeNamedRecord("Ranges", 40);
+        Record->FieldDisplayNames = {"array", "len", "cap", "total", "stat"};
+        Record->FieldDisplayOffsets = {0, 8, 16, 24, 32};
+        Record->FieldDisplayTypes = {Pointer, Word, Word, Word, Pointer};
+        Variable.Name = "ranges";
+        Variable.Type = Record;
+      } else {
+        auto Record = NdType::makeNamedRecord("Pair", 16);
+        Record->FieldDisplayNames = {"fn", "datap"};
+        Record->FieldDisplayOffsets = {0, 8};
+        Record->FieldDisplayTypes = {Pointer, Pointer};
+        Variable.Name = "pair";
+        Variable.Type = Record;
+      }
+      return Variable;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  llvm::LLVMContext Context;
+  llvm::Module Module("frame-record-wide-stores", Context);
+  auto *I8 = llvm::Type::getInt8Ty(Context);
+  auto *I64 = llvm::Type::getInt64Ty(Context);
+  auto *I128 = llvm::Type::getInt128Ty(Context);
+  auto *Pointer = llvm::PointerType::getUnqual(Context);
+  auto *Observe = llvm::Function::Create(
+      llvm::FunctionType::get(llvm::Type::getVoidTy(Context),
+                              {Pointer, Pointer}, false),
+      llvm::GlobalValue::ExternalLinkage, "observe", Module);
+  auto *Function = llvm::Function::Create(
+      llvm::FunctionType::get(llvm::Type::getVoidTy(Context), {I64, I64},
+                              false),
+      llvm::GlobalValue::ExternalLinkage, "clear_and_move", Module);
+  rewrite_source::setOriginalVA(*Function, 0x140001000);
+  llvm::IRBuilder<> Builder(
+      llvm::BasicBlock::Create(Context, "entry", Function));
+  auto *Frame =
+      Builder.CreateAlloca(llvm::ArrayType::get(I8, 128), nullptr, "frame");
+  auto *End = Builder.CreateInBoundsGEP(
+      I8, Frame, llvm::ConstantInt::get(I64, 96), "frame_end");
+  auto *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
+  const auto At = [&](int64_t Offset) {
+    return Builder.CreateIntToPtr(
+        Builder.CreateAdd(Rsp, llvm::ConstantInt::getSigned(I64, Offset)),
+        Pointer);
+  };
+  for (const int64_t Offset : {-48, -32, -24})
+    Builder.CreateAlignedStore(llvm::ConstantInt::get(I128, 0), At(Offset),
+                               llvm::Align(1));
+  auto *Arguments = Function->arg_begin();
+  llvm::Value *Low = Builder.CreateZExt(&Arguments[0], I128);
+  llvm::Value *High =
+      Builder.CreateShl(Builder.CreateZExt(&Arguments[1], I128), 64);
+  Builder.CreateAlignedStore(Builder.CreateOr(Low, High), At(-64),
+                             llvm::Align(1));
+  Builder.CreateCall(Observe, {At(-48), At(-64)});
+  Builder.CreateRetVoid();
+
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text =
+        "struct Ranges { void *array; uint64_t len; uint64_t cap; "
+        "uint64_t total; void *stat; };\n"
+        "struct Pair { void *fn; void *datap; };\n";
+    Definitions.Records = {{"Ranges", false}, {"Pair", false}};
+    Definitions.Tags = {{"Ranges", false}, {"Pair", false}};
+    return Definitions;
+  };
+  ASSERT_TRUE(
+      LLVMCEmitter().emit(Module, Stream, Options, &Debug, nullptr, Function));
+  Stream.flush();
+  EXPECT_NE(Source.find("&ranges"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("ranges = "), std::string::npos) << Source;
+  EXPECT_NE(Source.find("__builtin_bit_cast("), std::string::npos) << Source;
+  const std::string Program = R"c(
+#include <stdint.h>
+typedef struct Ranges { void *array; uint64_t len; uint64_t cap;
+                        uint64_t total; void *stat; } Ranges;
+typedef struct Pair { void *fn; void *datap; } Pair;
+void observe(void *, void *);
+)c" + Source + R"c(
+static int seen;
+void observe(void *r, void *p) {
+  const struct Ranges *ranges = r;
+  const struct Pair *pair = p;
+  seen = !ranges->array && !ranges->len && !ranges->cap && !ranges->total &&
+         !ranges->stat && (uintptr_t)pair->fn == 0x1234 &&
+         (uintptr_t)pair->datap == 0x5678;
+}
+int main(void) {
+  clear_and_move(0x1234, 0x5678);
+  return !seen;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program, {Level, "-Werror=int-conversion",
+                  "-Werror=incompatible-pointer-types"});
+}
+
+TEST(LLVMCFrameAccess, ACallTypedRecordWithoutDefinitionsIsItsBytes) {
+  // A whole unit given no record definitions declares a record a callee's
+  // parameter types a local as (Go's addrRanges.cloneInto) as its bytes. The
+  // stores into the record, whole or not, write those bytes, and none
+  // writes the frame's own bytes in their place.
+  class CalleeDebug : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != 0x140002000)
+        return std::nullopt;
+      const TypeRef Word = NdType::makeInt(8, false);
+      const TypeRef Pointer = NdType::makePtr(NdType::makeVoid());
+      auto Ranges = NdType::makeNamedRecord("Ranges", 40);
+      Ranges->FieldDisplayNames = {"array", "len", "cap", "total", "stat"};
+      Ranges->FieldDisplayOffsets = {0, 8, 16, 24, 32};
+      Ranges->FieldDisplayTypes = {Pointer, Word, Word, Word, Pointer};
+      auto Pair = NdType::makeNamedRecord("Pair", 8);
+      Pair->FieldDisplayNames = {"span"};
+      Pair->FieldDisplayOffsets = {0};
+      Pair->FieldDisplayTypes = {Pointer};
+      FunctionSym Function;
+      Function.Addr = Address;
+      Function.Name = "observe";
+      Function.ReturnType = NdType::makeVoid();
+      Function.Params = {{"ranges", NdType::makePtr(Ranges)},
+                         {"pair", NdType::makePtr(Pair)}};
+      return Function;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  llvm::LLVMContext Context;
+  llvm::Module Module("call-typed-record-bytes", Context);
+  auto *I8 = llvm::Type::getInt8Ty(Context);
+  auto *I64 = llvm::Type::getInt64Ty(Context);
+  auto *I128 = llvm::Type::getInt128Ty(Context);
+  auto *Pointer = llvm::PointerType::getUnqual(Context);
+  auto *Observe = llvm::Function::Create(
+      llvm::FunctionType::get(llvm::Type::getVoidTy(Context),
+                              {Pointer, Pointer}, false),
+      llvm::GlobalValue::ExternalLinkage, "observe", Module);
+  rewrite_source::setOriginalVA(*Observe, 0x140002000);
+  auto *Function = llvm::Function::Create(
+      llvm::FunctionType::get(llvm::Type::getVoidTy(Context), {I64, I64},
+                              false),
+      llvm::GlobalValue::ExternalLinkage, "clear_and_keep", Module);
+  rewrite_source::setOriginalVA(*Function, 0x140001000);
+  llvm::IRBuilder<> Builder(
+      llvm::BasicBlock::Create(Context, "entry", Function));
+  auto *Frame =
+      Builder.CreateAlloca(llvm::ArrayType::get(I8, 128), nullptr, "frame");
+  auto *End = Builder.CreateInBoundsGEP(
+      I8, Frame, llvm::ConstantInt::get(I64, 96), "frame_end");
+  auto *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
+  const auto At = [&](int64_t Offset) {
+    return Builder.CreateIntToPtr(
+        Builder.CreateAdd(Rsp, llvm::ConstantInt::getSigned(I64, Offset)),
+        Pointer);
+  };
+  auto *Arguments = Function->arg_begin();
+  for (const int64_t Offset : {-48, -32, -24})
+    Builder.CreateAlignedStore(llvm::ConstantInt::get(I128, 0), At(Offset),
+                               llvm::Align(1));
+  Builder.CreateAlignedStore(&Arguments[1], At(-16), llvm::Align(8));
+  Builder.CreateAlignedStore(&Arguments[0], At(-64), llvm::Align(8));
+  Builder.CreateCall(Observe, {At(-48), At(-64)});
+  Builder.CreateRetVoid();
+
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options, &Debug));
+  Stream.flush();
+  const std::string Program = R"c(
+#include <stdint.h>
+#include <string.h>
+typedef struct Ranges Ranges;
+typedef struct Pair Pair;
+)c" + Source + R"c(
+static int seen;
+void observe(void *r, void *p) {
+  uint64_t words[5], span;
+  memcpy(words, r, sizeof words);
+  memcpy(&span, p, sizeof span);
+  seen = !words[0] && !words[1] && !words[2] && !words[3] &&
+         words[4] == 0x5678 && span == 0x1234;
+}
+int main(void) {
+  clear_and_keep(0x1234, 0x5678);
+  return !seen;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program, {Level, "-Werror=int-conversion",
+                  "-Werror=incompatible-pointer-types"});
+}

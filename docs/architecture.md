@@ -7041,7 +7041,11 @@ LLVM C ends the activation before each return (`neverd_go_leave`), HighC as
 the function returns by any return, by the cleanup of the variable that holds
 it (`__attribute__((cleanup(neverd_go_end)))`). A function that calls
 recover() claims the deferred call it is on entry (`neverd_go_claim`), and a
-wrapper hands its claim to the function it calls (`neverd_go_wrap`). Go 1.25
+wrapper hands its claim to the function it calls (`neverd_go_wrap`), before
+each call its machine code makes: runtime.deferreturn has the wrapper FuncID
+only to stay out of tracebacks, and its read of the return address
+(getcallerpc), which HighC names `__builtin_return_address`, calls nothing.
+Go 1.25
 and earlier decide the same through a running panic's argument pointer:
 runtime.gorecover takes its caller's, which C passes no more
 (`goSupportCallPasses`), and a compiler wrapper's prologue moves the pointer

@@ -464,6 +464,54 @@ define i64 @relay(i64 %data, i64 %vtable) {
   }
 }
 
+TEST(LLVMCSourceParameters, AGoSignatureCountsNoArgumentItsCallsPass) {
+  // Go's DWARF lists a generic shape method's receiver and parameters but
+  // not the dictionary its calls pass after the receiver:
+  // `HashTrieMap[go.shape...].initSlow(ht)` reads it in RBX. A signature not
+  // of the platform's C convention locates no argument, so the declaration
+  // and the calls keep the dictionary, whether the unit defines the callee
+  // or declares it.
+  for (const bool Defined : {false, true}) {
+    SCOPED_TRACE(Defined);
+    constexpr va_t Entry = 0x2000;
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    const std::string Callee = Defined ? R"(
+define i64 @shape_init(ptr %ht, i64 %dict) {
+  %bits = ptrtoint ptr %ht to i64
+  %sum = add i64 %bits, %dict
+  ret i64 %sum
+}
+)"
+                                       : "declare i64 @shape_init(ptr, i64)\n";
+    auto Module = llvm::parseAssemblyString(Callee + R"(
+define i64 @shape_range(ptr %ht, i64 %dict) {
+  %result = call i64 @shape_init(ptr %ht, i64 %dict)
+  ret i64 %result
+}
+)",
+                                            Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    rewrite_source::setOriginalVA(*Module->getFunction("shape_init"), Entry);
+    PointerContext Debug;
+    auto &Source = Debug.Functions[Entry];
+    Source.Addr = Entry;
+    Source.Name = "shape_init";
+    Source.PlatformConvention = false;
+    Source.Params = {{"ht", NdType::makePtr(NdType::makeVoid())}};
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+    OS.flush();
+    EXPECT_NE(Text.find("shape_init(ht, dict)"), std::string::npos) << Text;
+    source_call_execution_test::checkSyntax("#include <stdint.h>\n" + Text,
+                                            {"-std=c11"});
+  }
+}
+
 TEST(LLVMCSourcePointers, AddressBoundZeroArgumentStdcallKeepsItsLinkage) {
   constexpr va_t Entry = 0x2000;
   llvm::LLVMContext Context;

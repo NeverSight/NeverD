@@ -3843,7 +3843,7 @@ LLVMCWriter::prototypedParamCount(const llvm::Function &Callee) const {
   // than a prototype declares make it, still takes what its calls pass: no
   // fewer than its fixed parameters.
   const std::optional<FunctionSym> FS = debugFunction(Callee);
-  if (!FS || FS->Params.empty())
+  if (!FS || FS->Params.empty() || !FS->PlatformConvention)
     return std::nullopt;
   if (!oneValuePerParameter(*FS, Opts.TheArch, Opts.Format))
     return std::nullopt;
@@ -4191,7 +4191,13 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
       Library.Prototype && !Library.Prototype->Variadic)
     return Clamp(Library.Prototype->ParamCount);
   if (auto FS = debugCallee(Call)) {
-    if (FS->IsVariadic)
+    // A signature not of the platform's C convention does not locate the
+    // arguments, as HighC's positionalDebugSignature holds: Go's DWARF lists
+    // a generic shape instance's receiver and parameters but not the
+    // dictionary its calls pass after the receiver
+    // (`HashTrieMap[go.shape...].initSlow(ht)`, which reads it in RBX).
+    // Microsoft members keep the arity their synthetic prototype gives.
+    if (FS->IsVariadic || (!FS->PlatformConvention && !Msvc))
       return Have;
     if (const auto Library = libraryCallee(Call);
         Library && Library.Name == FS->Name)
@@ -10050,9 +10056,7 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
     const NdType *Element = Slot.Type.get();
     while (Element && Element->Kind == NdTypeKind::Array)
       Element = Element->ElemType.get();
-    if (Slot.Type && !Opts.RecordDefinitions && !OnlyFunction && Element &&
-        Element->Kind == NdTypeKind::Struct && !Element->IsEnum &&
-        Slot.Type->Size) {
+    if (localRecordIsBytes(Slot.Type)) {
       const uint64_t Alignment =
           Element->Alignment ? Element->Alignment : kSyntheticStackAlignment;
       OS << "_Alignas(" << Alignment << ") uint8_t " << Slot.Name << "["

@@ -2052,6 +2052,63 @@ int main(void) {
   }
 }
 
+TEST(GoInternalABI, AWrapperHandsOnNoReadOfItsReturnAddress) {
+  // Go's linker gives runtime.deferreturn the wrapper FuncID only to hide it
+  // from tracebacks (cmd/internal/objabi, funcIDs), and it reads its
+  // caller's pc (getcallerpc). C names that read __builtin_return_address,
+  // which is no call a wrapper hands recover() on to, nor a function C can
+  // take the address of:
+  //   main.w: push rbp; mov rbp, rsp; sub rsp, 0x10
+  //     mov rbx, [rsp+0x18]; mov rax, [rdx+8]; call main.store
+  //     add rsp, 0x10; pop rbp; ret
+  //   main.store: mov [rax], rbx; ret
+  constexpr va_t W = kTextVA + 0x100;
+  constexpr va_t Store = W + 0x40;
+  GoTestImage T(Arch::X64);
+  T.writeText(W, {0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x10, 0x48, 0x8B,
+                  0x5C, 0x24, 0x18, 0x48, 0x8B, 0x42, 0x08, 0xE8, 0x2A, 0x00,
+                  0x00, 0x00, 0x48, 0x83, 0xC4, 0x10, 0x5D, 0xC3});
+  T.writeText(Store, {0x48, 0x89, 0x18, 0xC3});
+  for (const auto &[Entry, Name] :
+       {std::pair{W, "main.w"}, std::pair{Store, "main.store"}}) {
+    Symbol Function = Symbol::makeFunc(Entry);
+    Function.Name = Name;
+    T.Img.Symbols.push_back(std::move(Function));
+  }
+  GoModuleInfo Module;
+  Module.PclnTabMagic = 0xFFFFFFF1u;
+  Module.RegisterArguments = true;
+  Module.GoCode = {{kTextVA, kTextVA + 0x400}};
+  Module.FrameArguments = {{W, 0, 0}, {Store, 16, 2}};
+  Module.WrapperEntries = {W};
+  T.Img.ExceptionMetadata.GoModule = std::move(Module);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Source = sourceUnit(T.Img, LLVM);
+    const std::string Body = definitionBody(Source, "main_w");
+    ASSERT_FALSE(Body.empty()) << Source;
+    const size_t Wrap = Body.find("neverd_go_wrap(");
+    ASSERT_NE(Wrap, std::string::npos) << Body;
+    EXPECT_EQ(Body.find("neverd_go_wrap(", Wrap + 1), std::string::npos)
+        << Body;
+    EXPECT_NE(Body.find("__builtin_return_address(0)"), std::string::npos)
+        << Body;
+    EXPECT_EQ(Body.find("&__builtin_return_address"), std::string::npos)
+        << Body;
+    EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+    runTranslatedGo(Arch::X64, Source + R"C(
+void neverd_go_set_context(void *context);
+int main(void) {
+  int64_t cell = 0;
+  struct { void *code; int64_t *p; } closure = {0, &cell};
+  neverd_go_set_context(&closure);
+  main_w();
+  return cell == 0;
+}
+)C");
+  }
+}
+
 TEST(GoInternalABI, AThrowNoPathReachesIsNoMismatch) {
   // runtime.makeAddrRange on darwin-arm64, whose arena base offset is zero,
   // tests `base - 0 >= base` and throws where it fails:

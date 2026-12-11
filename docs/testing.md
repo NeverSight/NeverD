@@ -14299,6 +14299,10 @@ bytes, where that store wrote, not in a separate local.
 `LLVMCSourceParameters.ATwoWordRecordParameterTakesBothWordsItsCallsPass`
 requires the declaration and the call of a callee whose debug parameter is a
 two-word record to keep both words on x86-64 and AArch64.
+`LLVMCSourceParameters.AGoSignatureCountsNoArgumentItsCallsPass` gives a
+defined and a declared callee a Go signature (`PlatformConvention` false) of
+one parameter where its calls pass two, as a generic shape method's receiver
+and dictionary: the declaration and the call keep both, and the unit parses.
 `FreezeOfAnAddressModeLoadKeepsTheBytesItLoaded` takes an AArch64 address-mode
 load's result as the bytes it loaded under a freeze, and still refuses an
 undefined address. The pointer projection suite
@@ -17198,6 +17202,15 @@ declared pointer fields through integer LLVM loads and integer fields
 through pointer loads. For ELF, COFF and Mach-O output it executes at O0/O2,
 checking both the value captured before an external mutation and the later
 read composed at its use. Pointer/integer conversion diagnostics are errors.
+`LLVMCFrameAccess.AWideStoreToARecordIsItsBytesOrItsBits` clears a 40-byte
+debug record local with three 16-byte stores and moves two words into a
+16-byte one, as Go's addrRanges and funcInfo: the first store copies bytes,
+the move takes the integer's bits, and the program runs at O0/O2.
+`ACallTypedRecordWithoutDefinitionsIsItsBytes` emits a whole unit given no
+record definitions, whose record locals a callee's parameters type: their
+bytes take every store, whole or inside, and none lands in the frame's own
+bytes. `LLVMCIntrinsicSemantics.LinuxX64SyscallTakesAFrameAddressAsItsWord`
+passes time(2) a frame local's address in RDI and runs it on x86-64 Linux.
 
 `LinkedLiteralAddsToTheDataItNames` links an ARM getter whose
 `ldr r0, [pc, r0]` reads its literal right after `bx lr`. It requires the
@@ -22908,6 +22921,10 @@ two words of its context. Both source views hand the call's claim on with
 `neverd_go_wrap`, read no register for the goroutine and trap nowhere, and run
 the wrapper with the support library, the call storing its second word through
 its first; a lift for the machine keeps the goroutine's read.
+`GoInternalABI.AWrapperHandsOnNoReadOfItsReturnAddress` lifts a wrapper that
+reads its return address, as runtime.deferreturn's getcallerpc does, before
+its one call: both views hand the claim on once, to that call, take no address
+of `__builtin_return_address`, and run.
 `GoInternalABI.RecoverOfGo125TakesItsCallersArgumentPointer` lifts a function
 that calls `runtime.gorecover` with its argument pointer in RAX, as Go 1.25 and
 earlier do: both views call `neverd_go_recover`, mark nothing analysis-only,

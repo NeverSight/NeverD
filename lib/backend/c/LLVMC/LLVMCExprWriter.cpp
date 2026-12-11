@@ -2297,11 +2297,7 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     // keeps the record's name and members, as the record's definition comes
     // with the unit it is read beside.
     TypeRef Type = Var.Type;
-    const NdType *Element = Type.get();
-    while (Element && Element->Kind == NdTypeKind::Array)
-      Element = Element->ElemType.get();
-    if (!Opts.RecordDefinitions && !OnlyFunction && Element &&
-        Element->Kind == NdTypeKind::Struct && !Element->IsEnum && Type->Size)
+    if (localRecordIsBytes(Type))
       Type =
           NdType::makeArray(NdType::makeInt(1, false), Type->Size, Type->Size);
     if (Type && (!Slot.Type || Type->FieldDisplayNames.size() >
@@ -2411,6 +2407,14 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       Rel = Candidate;
       break;
     }
+  }
+  // A record this unit declares as its bytes, as a callee's parameter types
+  // a local (applyCallSlotType), names no member: an access inside it is a
+  // view of its bytes, as one no member names is.
+  if (Owner && Rel != 0 && !FrameRecord && localRecordIsBytes(Owner->Type)) {
+    Container = Owner;
+    ContainerRel = Rel;
+    Owner = nullptr;
   }
   if (!Owner && Container) {
     // A frame record keeps such bytes raw; a separate local holds them.
@@ -2545,8 +2549,10 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       Out.Type = Owner->Type ? NdType::makePtr(Owner->Type) : nullptr;
       return Out;
     }
-    // A value access to an array reads its leading bytes.
-    if (Owner->Type && Owner->Type->Kind == NdTypeKind::Array) {
+    // A value access to an array, or to a record this unit declares as its
+    // bytes, reads its leading bytes.
+    if (Owner->Type && (Owner->Type->Kind == NdTypeKind::Array ||
+                        localRecordIsBytes(Owner->Type))) {
       if (AccessSize != 1 && AccessSize != 2 && AccessSize != 4 &&
           AccessSize != 8 && AccessSize != 16)
         return std::nullopt;
@@ -2600,13 +2606,18 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     // an assignment of the scalar to the whole record. Keep its exact width
     // when debug info does not identify a field of that width.
     if (Owner->Type && Owner->Type->Kind == NdTypeKind::Struct &&
-        !Owner->Type->IsEnum && Owner->Type->Size > AccessSize &&
-        (AccessSize == 1 || AccessSize == 2 || AccessSize == 4 ||
-         AccessSize == 8)) {
-      Out.Text =
-          "*(uint" + std::to_string(AccessSize * 8) + "_t *)&" + OwnerText;
-      Out.Type = NdType::makeInt(AccessSize, false);
-      return Out;
+        !Owner->Type->IsEnum && AccessSize && Owner->Type->Size > AccessSize) {
+      if (AccessSize == 1 || AccessSize == 2 || AccessSize == 4 ||
+          AccessSize == 8) {
+        Out.Text =
+            "*(uint" + std::to_string(AccessSize * 8) + "_t *)&" + OwnerText;
+        Out.Type = NdType::makeInt(AccessSize, false);
+        return Out;
+      }
+      // A wider one, as a 16-byte store clearing the first two words of
+      // Go's addrRanges, has no scalar of the record's alignment to view
+      // it: its bytes are copied (writeRawMemoryCopy).
+      return std::nullopt;
     }
     Out.Text = OwnerText;
     Out.Type = Owner->Type;
@@ -2653,6 +2664,14 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
   if (AddressOf)
     Out.Text = "&" + Out.Text;
   return Out;
+}
+
+bool LLVMCWriter::localRecordIsBytes(const TypeRef &Type) const {
+  const NdType *Element = Type.get();
+  while (Element && Element->Kind == NdTypeKind::Array)
+    Element = Element->ElemType.get();
+  return Type && !Opts.RecordDefinitions && !OnlyFunction && Element &&
+         Element->Kind == NdTypeKind::Struct && !Element->IsEnum && Type->Size;
 }
 
 std::optional<std::pair<const llvm::Value *, uint64_t>>

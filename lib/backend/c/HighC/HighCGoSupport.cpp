@@ -226,6 +226,14 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
                        Named->Name, Opts.Image->Format, Opts.Image->Arch))
                  : std::nullopt;
   };
+  // A call the machine code makes, which has a call site: no intrinsic, nor
+  // the read of the return address C names as __builtin_return_address, as
+  // runtime.deferreturn's getcallerpc, a wrapper only in the traceback's
+  // FuncID, reads it. The LLVM route sees no call there either.
+  const auto MachineCall = [](const HighExpr &E) {
+    return E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::None &&
+           E.CallSiteAddr;
+  };
   // Each call of a runtime entry, and each a wrapper makes, is the value of
   // its own statement, which writeGoStatement prints.
   std::function<void(const HighExpr &, const HighExpr *)> Nested =
@@ -233,7 +241,7 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
         if (&E != Statement && E.Kind == ExprKind::Call &&
             E.IntrinsicId == Intrinsic::None &&
             ((E.CallSiteAddr && Flow.Calls.count(E.CallSiteAddr)) ||
-             EntryCalled(E) || Flow.Wrapper))
+             EntryCalled(E) || (Flow.Wrapper && MachineCall(E))))
           refuse("the call at " + hex(E.CallSiteAddr) +
                  " is part of an expression");
         E.forEachChildExpr([&](const ExprPtr &Child) {
@@ -259,7 +267,7 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
       if (EntryCalled(*Call))
         refuse("the call at " + hex(Call->CallSiteAddr) +
                " names a runtime entry its MedIR calls nowhere");
-      if (Flow.Wrapper)
+      if (Flow.Wrapper && MachineCall(*Call))
         Plan.Wrapped.insert(&S);
       return;
     }

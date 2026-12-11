@@ -14663,10 +14663,16 @@ TEST(LLVMCPointerAddresses, ZeroPastEightByteCallArgumentIsOmitted) {
   ASSERT_NE(KeptAt, std::string::npos) << Source;
   const std::string ZeroFn = Source.substr(BodyAt, KeptAt - BodyAt);
   const std::string KeptFn = Source.substr(KeptAt);
-  EXPECT_NE(ZeroFn.find("values_ = 0"), std::string::npos) << Source;
+  // A whole unit given no record definitions declares the ArgList as its
+  // bytes: the zero its values_ word takes is stored into those bytes, as a
+  // member of an array of bytes would not compile.
+  EXPECT_NE(ZeroFn.find("*(uint64_t *)((char *)&var_m40 + 8) = 0;"),
+            std::string::npos)
+      << Source;
   EXPECT_NE(ZeroFn.find("fill_string("), std::string::npos) << Source;
   EXPECT_EQ(ZeroFn.find("+ 0x38"), std::string::npos) << Source;
   EXPECT_NE(KeptFn.find("= 9"), std::string::npos) << Source;
+  expectCSyntax("#include <stdint.h>\n" + Source);
 }
 
 TEST(LLVMCPointerAddresses, DropsDeclarationWithNoPrintedUse) {

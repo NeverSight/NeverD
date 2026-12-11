@@ -698,6 +698,10 @@ public:
   unsigned printedCallArgLimit(const llvm::CallBase &Call,
                                llvm::StringRef CalleeName) const;
   bool isTrailingLiveInCopy(const llvm::Value *V) const;
+  /// Whether this unit declares a local of \p Type as its bytes: a record,
+  /// or an array of them, in a whole unit given no record definitions,
+  /// which declares the record incomplete.
+  bool localRecordIsBytes(const TypeRef &Type) const;
   bool valueFeedsPrintedUse(const llvm::Value *V);
   bool loadOnlyUsedAsCallArgs(const llvm::Value *V) const;
   bool isResultParamValue(const llvm::Value *V) const;

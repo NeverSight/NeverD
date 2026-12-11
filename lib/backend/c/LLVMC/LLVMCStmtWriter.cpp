@@ -2569,6 +2569,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         std::string StoredText = integerCallStoredText(
             Stored, FrameRecord || (Member->Type &&
                                     Member->Type->Kind == NdTypeKind::Int));
+        const std::string IntegerText = StoredText;
+        const TypeRef StoredPrinted = typeOfValue(Stored);
         if (Size >= 16 && Member->Type &&
             Member->Type->Kind == NdTypeKind::Struct &&
             !Member->Type->SourceName.empty()) {
@@ -2703,6 +2705,21 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           else if (Member->Type->Kind == NdTypeKind::Int &&
                    Stored->getType()->isPointerTy())
             StoredText = "(uintptr_t)(" + StoredText + ")";
+          // A record the store writes whole from an integer, as the two
+          // words a 16-byte move carries into Go's funcInfo, takes its bits;
+          // a value printed as a record already, as a copy of another local
+          // of the record, is itself.
+          else if (Member->Type->Kind == NdTypeKind::Struct &&
+                   !Member->Type->IsEnum && !Member->Type->SourceName.empty() &&
+                   Stored->getType()->isIntegerTy() &&
+                   StoredText == IntegerText &&
+                   !(StoredPrinted &&
+                     StoredPrinted->Kind == NdTypeKind::Struct &&
+                     !StoredPrinted->IsEnum))
+            StoredText = "__builtin_bit_cast(" +
+                         cNamedTypeSpelling(Member->Type->SourceName) + ", (" +
+                         typeToCLLVM(Stored->getType()) + ")(" + StoredText +
+                         "))";
         }
         emitIndent(Indent);
         if (std::string Up = inplaceIntegerUpdate(*SI, Member->Text, Stored);
@@ -5910,7 +5927,7 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
         OS << "register " << Type << " " << Names[Index] << " __asm__(\""
            << Prefix << Index << "\")";
         if (Index < Arguments)
-          OS << " = " << valueStr(Call.getArgOperand(Index));
+          OS << " = " << integerPointerOperandStr(Call.getArgOperand(Index));
         OS << ";\n";
       }
       emitIndent(Indent + 1);
@@ -5965,11 +5982,13 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
           "#endif\n";
     emitIndent(Indent);
     OS << "{\n";
+    // A register takes an address the code computed as the word it is:
+    // `&frame.slot` is converted, as nanosleep's request in usleep.
     const std::string ScalarNames[] = {Rax, Rdi, Rsi, Rdx};
     for (unsigned Index = 0; Index < 4; ++Index) {
       emitIndent(Indent + 1);
       OS << "uint64_t " << ScalarNames[Index] << " = "
-         << valueStr(Call.getArgOperand(Index)) << ";\n";
+         << integerPointerOperandStr(Call.getArgOperand(Index)) << ";\n";
     }
     const std::pair<llvm::StringRef, std::string> FixedInputs[] = {
         {"r10", R10}, {"r8", R8}, {"r9", R9}};
@@ -5977,7 +5996,8 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
       emitIndent(Indent + 1);
       OS << "register uint64_t " << FixedInputs[Index].second << " __asm__(\""
          << FixedInputs[Index].first
-         << "\") = " << valueStr(Call.getArgOperand(Index + 4)) << ";\n";
+         << "\") = " << integerPointerOperandStr(Call.getArgOperand(Index + 4))
+         << ";\n";
     }
     emitIndent(Indent + 1);
     OS << "register uint64_t " << R11 << " __asm__(\"r11\");\n";
@@ -6023,18 +6043,19 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
     emitIndent(Indent);
     OS << "{\n";
     emitIndent(Indent + 1);
-    OS << "uint64_t " << Rax << " = " << valueStr(Call.getArgOperand(0))
-       << ";\n";
+    OS << "uint64_t " << Rax << " = "
+       << integerPointerOperandStr(Call.getArgOperand(0)) << ";\n";
     emitIndent(Indent + 1);
-    OS << "uint64_t " << Rdx << " = " << valueStr(Call.getArgOperand(1))
-       << ";\n";
+    OS << "uint64_t " << Rdx << " = "
+       << integerPointerOperandStr(Call.getArgOperand(1)) << ";\n";
     const std::pair<llvm::StringRef, std::string> FixedInputs[] = {
         {"r8", R8}, {"r9", R9}, {"r10", R10}};
     for (unsigned Index = 0; Index < 3; ++Index) {
       emitIndent(Indent + 1);
       OS << "register uint64_t " << FixedInputs[Index].second << " __asm__(\""
          << FixedInputs[Index].first
-         << "\") = " << valueStr(Call.getArgOperand(Index + 2)) << ";\n";
+         << "\") = " << integerPointerOperandStr(Call.getArgOperand(Index + 2))
+         << ";\n";
     }
     emitIndent(Indent + 1);
     OS << "register uint64_t " << R11 << " __asm__(\"r11\");\n";
