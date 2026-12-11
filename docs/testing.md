@@ -9191,7 +9191,8 @@ diagnosed, and C token round trips retain the GNU attributes and literals.
 `CxxAnonymousRecordsCompileAndKeepTheirBits` compiles the C++ projection and
 executes it, checking the union's bits and a single initializer side effect.
 `SourceAggregate.SourceNamesAreSpelledAsC` checks the C spelling of C++ record
-names and of records that share a C library function's name;
+names, of a Go record name a package path qualifies where no record
+definitions map it, and of records that share a C library function's name;
 Native x64 instruction oracles in `HighCPointerAddresses` and
 `CallExitRegisters.PureRegisterLeafKeepsDynamicExtraResults` require an x64
 host. The typed x87 oracles also require an 80-bit `long double`; glibc

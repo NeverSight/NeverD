@@ -1298,9 +1298,9 @@ Open, in order:
   `runtime.(*Frames).Next` take 12 parameters in both views where their
   callers set two, whose others pass as unknown-state traps (an arity the
   Go call contract leaves wide where it reads no growth-path spills);
-  (2) `neverd_decompile_all` on a session that has not loaded the image has
-  no local types: Go records print by their Go names (`internal/abi.Type*`)
-  in HighC, 1500 errors; (3) HighC of a go1.27.2 fixture has 16 errors
+  (2) fixed: `neverd_decompile_all` on a session that has not loaded the
+  image has no local types, and HighC printed Go records by their Go names
+  (`internal/abi.Type*`), 1522 errors, now 0; (3) HighC of a go1.27.2 fixture has 16 errors
   where a function its debug information gives one result
   (`internal/runtime/sys.OnesCount64`, `runtime.extractHeapBitsSmall`)
   returns a three-word record its declaration does not, and callers take

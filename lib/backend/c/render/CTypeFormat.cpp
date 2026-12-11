@@ -860,14 +860,18 @@ thread_local llvm::function_ref<std::string(llvm::StringRef)> RecordNames;
 /// The C spelling of source name \p Name: a scoped or template C++ name is
 /// the identifier the unit declares its record or typedef under, as
 /// cNamedTypeSpelling projects it (`std::__ndk1::__sp_mut` is `__sp_mut`,
-/// `(anonymous namespace)::Node` is `Node`), which the C++ view names back.
-/// Any other name is C's own spelling (`size_t`, `unsigned int`,
+/// `(anonymous namespace)::Node` is `Node`), which the C++ view names back,
+/// and so is a name a package path qualifies (Go's `internal/abi.Type` is
+/// `internal_abi_Type`), which no C spelling is. Any other name is C's own
+/// spelling (`size_t`, `unsigned int`,
 /// `uint8_t __attribute__((vector_size(16)))`).
 std::string sourceNameToC(llvm::StringRef Name) {
   if (std::string Mapped = mappedCRecordName(Name); !Mapped.empty())
     return Mapped;
-  return Name.contains("::") || Name.contains('<') ? cNamedTypeSpelling(Name)
-                                                   : Name.str();
+  return Name.contains("::") || Name.contains('<') || Name.contains('/') ||
+                 Name.contains('.')
+             ? cNamedTypeSpelling(Name)
+             : Name.str();
 }
 
 } // namespace

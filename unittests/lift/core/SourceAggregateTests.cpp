@@ -161,7 +161,8 @@ TEST(SourceAggregate, IndirectRecordSpellingDoesNotGrantDirectValueABI) {
 
 TEST(SourceAggregate, SourceNamesAreSpelledAsC) {
   // A debug record's C++ name is the identifier its unit declares it under,
-  // which the C++ view names back; a record that shares a C library
+  // which the C++ view names back, as is a Go name a package path qualifies,
+  // where no record definitions map it; a record that shares a C library
   // function's name has no typedef beside it, so C spells its tag.
   auto Named = [](llvm::StringRef Name) {
     auto Type = std::make_shared<NdType>();
@@ -173,6 +174,7 @@ TEST(SourceAggregate, SourceNamesAreSpelledAsC) {
   EXPECT_EQ(typeToC(Named("(anonymous namespace)::Node")), "Node*");
   EXPECT_EQ(typeToC(Named("__cxxabiv1::__cxa_eh_globals")),
             "__cxa_eh_globals*");
+  EXPECT_EQ(typeToC(Named("internal/abi.Type")), "internal_abi_Type*");
   EXPECT_EQ(typeToC(Named("stat")), "struct stat*");
   EXPECT_EQ(typeToC(Named("sigaction")), "struct sigaction*");
   EXPECT_EQ(typeToC(Named("z_stream_s")), "z_stream_s*");
