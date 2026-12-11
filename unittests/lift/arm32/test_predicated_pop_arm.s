@@ -113,3 +113,34 @@ aeabi_divmod_thumb:
     add r0, r0, r1
     pop {r4, pc}
     .size aeabi_divmod_thumb, .-aeabi_divmod_thumb
+
+// unsigned long long aeabi_ulmod_thumb(unsigned long long a,
+//                                      unsigned long long b) { return a % b; }
+// The 64-bit divmod helper returns the quotient in R1:R0 and the remainder
+// in R3:R2.
+    .globl aeabi_ulmod_thumb
+    .type aeabi_ulmod_thumb, %function
+    .thumb_func
+aeabi_ulmod_thumb:
+    push {r4, lr}
+    bl __aeabi_uldivmod
+    mov r0, r2
+    mov r1, r3
+    pop {r4, pc}
+    .size aeabi_ulmod_thumb, .-aeabi_ulmod_thumb
+
+// The same remainder after a store to the first outgoing stack slot, which
+// takes no part in the call: the helper reads its four argument words alone.
+    .globl aeabi_ulmod_stack_thumb
+    .type aeabi_ulmod_stack_thumb, %function
+    .thumb_func
+aeabi_ulmod_stack_thumb:
+    push {r4, lr}
+    sub sp, #8
+    str r0, [sp]
+    bl __aeabi_uldivmod
+    mov r0, r2
+    mov r1, r3
+    add sp, #8
+    pop {r4, pc}
+    .size aeabi_ulmod_stack_thumb, .-aeabi_ulmod_stack_thumb

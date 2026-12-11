@@ -158,6 +158,99 @@ void LowToMedConverter::liftRuntimeRoutineCalls(MedFunc &Func) {
     }
 }
 
+void LowToMedConverter::modelLongDivModCalls(MedFunc &Func) {
+  if (!Image || TargetArch != Arch::ARM)
+    return;
+  if (!LongDivModCalls) {
+    LongDivModCalls.emplace();
+    const auto Helper = [](llvm::StringRef Name) {
+      return Name == "__aeabi_ldivmod" || Name == "__aeabi_uldivmod";
+    };
+    for (const auto &[Addr, Name] : Image->getImportAddressNames())
+      if (Helper(Name))
+        LongDivModCalls->insert(Addr);
+    for (const Symbol &Sym : Image->Symbols)
+      if (Sym.IsFunc && !Sym.IsSection && Helper(Sym.Name))
+        LongDivModCalls->insert(Sym.Addr);
+  }
+  if (LongDivModCalls->empty())
+    return;
+  const auto &TRI = getTargetRegInfo(TargetArch);
+  const auto Word = static_cast<uint16_t>(TRI.PointerSize);
+  const auto Register = [&](uint64_t Offset) {
+    MedVar V;
+    V.Kind = MedVar::Reg;
+    V.TheArch = TargetArch;
+    V.RegOff = Offset;
+    V.Size = Word;
+    const auto Key = std::make_pair(Offset, Word);
+    const auto Found = RegVarMap.find(Key);
+    V.Id = Found != RegVarMap.end() ? Found->second
+                                    : (RegVarMap[Key] = allocVarId());
+    return V;
+  };
+  const auto Temp = [&]() {
+    MedVar V;
+    V.Kind = MedVar::Temp;
+    V.TheArch = TargetArch;
+    V.Id = allocVarId();
+    V.Size = static_cast<uint16_t>(2 * Word);
+    return V;
+  };
+  const auto Operation = [](NdOp Opcode, va_t Addr, const MedVar &Output,
+                            std::initializer_list<MedVar> Inputs) {
+    MedOp Op;
+    Op.Opcode = Opcode;
+    Op.Addr = Addr;
+    Op.Output = Output;
+    for (const MedVar &Input : Inputs)
+      Op.addInput(Input);
+    return Op;
+  };
+  // A double word's low word is in the first register of its pair on a
+  // little-endian target, its high word there on a big-endian one.
+  const bool LowFirst = TRI.integerReturnWordOffset(0) == 0;
+  const auto Pair = [&](va_t Addr, const MedVar &Output, const MedVar &First,
+                        const MedVar &Second) {
+    return LowFirst ? Operation(NdOp::CONCAT, Addr, Output, {Second, First})
+                    : Operation(NdOp::CONCAT, Addr, Output, {First, Second});
+  };
+  for (MedBlock &Block : Func.Blocks)
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      MedOp &Call = Block.Ops[I];
+      if (Call.Opcode != NdOp::CALL || Call.NumInputs < 1 ||
+          !Call.Inputs[0].isConst() ||
+          !LongDivModCalls->count(Call.Inputs[0].ConstVal) ||
+          Call.Output.Kind != MedVar::Reg ||
+          Call.Output.RegOff != TRI.IntReturnReg)
+        continue;
+      const va_t Addr = Call.Addr;
+      const MedVar R0 = Register(TRI.IntParamRegs[0]),
+                   R1 = Register(TRI.IntParamRegs[1]),
+                   R2 = Register(TRI.IntParamRegs[2]),
+                   R3 = Register(TRI.IntParamRegs[3]);
+      const MedVar Dividend = Temp(), Divisor = Temp(), Quotient = Temp(),
+                   Product = Temp(), Remainder = Temp();
+      const MedOp Before[] = {Pair(Addr, Dividend, R0, R1),
+                              Pair(Addr, Divisor, R2, R3)};
+      Call.Output = Quotient;
+      const auto Word0 = MedVar::makeConst(TRI.integerReturnWordOffset(0), 4);
+      const auto Word1 = MedVar::makeConst(TRI.integerReturnWordOffset(1), 4);
+      const MedOp After[] = {
+          Operation(NdOp::SUBBYTES, Addr, R0, {Quotient, Word0}),
+          Operation(NdOp::SUBBYTES, Addr, R1, {Quotient, Word1}),
+          Operation(NdOp::INT_MULT, Addr, Product, {Quotient, Divisor}),
+          Operation(NdOp::INT_SUB, Addr, Remainder, {Dividend, Product}),
+          Operation(NdOp::SUBBYTES, Addr, R2, {Remainder, Word0}),
+          Operation(NdOp::SUBBYTES, Addr, R3, {Remainder, Word1})};
+      Block.Ops.insert(Block.Ops.begin() + I + 1, std::begin(After),
+                       std::end(After));
+      Block.Ops.insert(Block.Ops.begin() + I, std::begin(Before),
+                       std::end(Before));
+      I += std::size(Before) + std::size(After);
+    }
+}
+
 //===----------------------------------------------------------------------===//
 // Stack-probe (chkstk) call neutralization
 //===----------------------------------------------------------------------===//
@@ -2604,6 +2697,8 @@ MedFunc LowToMedConverter::convertFunction(
     debugVerifyMedFunc(Func, "neutralizeStackProbeCalls");
     liftRuntimeRoutineCalls(Func);
     debugVerifyMedFunc(Func, "liftRuntimeRoutineCalls");
+    modelLongDivModCalls(Func);
+    debugVerifyMedFunc(Func, "modelLongDivModCalls");
 
     splitEntryLoopHeader(Func);
     debugVerifyMedFunc(Func, "splitEntryLoopHeader");

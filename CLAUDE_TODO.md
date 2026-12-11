@@ -134,6 +134,10 @@ pcre2.
   (`v_known ? v : trap`); sqlite `parse.o` gained 371 such markers when its
   parser was decoded. gimli `FileEntry::clone` now shows the same guard where
   it stores an unused payload from `%r15` and `%r11`.
+  ARM's 64-bit divmod helpers leave their remainder in R3:R2
+  (`modelLongDivModCalls`), so a clang Thumb Lua's `str_rep` passes R3:R2,
+  set on one way into its error path and not on the other, to the
+  variadic `luaL_error` as guarded arguments, which trap on that path.
   The fixed-arity some-way rule (a call that loads no vector count stops at
   the first register some way leaves holding a call's leftover) covers
   integer registers only. The same rule for vector registers is unsafe as
@@ -835,25 +839,20 @@ typed call argument printed.
   return contract takes R1 as the high half of a 64-bit result. Its
   callers keep the low half, so the values hold, but the declaration is
   `int64_t` where the routine returns a pointer.
-- **ARM EABI 64-bit division helpers: wrong code.** The 32-bit ones take
-  their two arguments (`LibCCompilerRuntime.h`), but `__aeabi_uldivmod`
-  and `__aeabi_ldivmod` take two 64-bit operands in R1:R0 and R3:R2 and
-  return the quotient in R1:R0 and the remainder in R3:R2. Nothing says
-  so: after the call R1, R2 and R3 are call clobbers, so a clang Thumb
-  Lua's `luaV_mod` returns `__builtin_trap()` where it reads the
-  remainder, `luaV_idiv` keeps only the quotient's low word, and `hashint`
-  at -O0 passes a fifth argument from the stack. Every 64-bit division on
-  32-bit ARM (Lua 5.4's integers, sqlite) meets this. An exact model keeps
-  the call, so the quotient and the zero-divisor path (`__aeabi_ldiv0`,
-  SIGFPE on Linux) stay the runtime's: arity 4 words
-  (`LibCCompilerRuntime.h`); the quotient pair as a double-word result
-  (`CompilerRuntimeDoubleWord.def`), which for an import today also needs
-  a caller that reads R1 (`PipelineWideIntReturn.cpp`, `TailReturnsPair`)
-  and `luaV_mod` reads only the remainder; and the remainder as
-  `n - q * d` in R3:R2 after the call (wrapping arithmetic makes it exact
-  for every nonzero divisor, INT64_MIN / -1 included), next to
-  `modelKnownWideCallReturns`, which already splits the quotient into
-  R1:R0 before SSA.
+- **ARM: a routine returning a 64-bit integer keeps 32 bits.** With the
+  64-bit divmod helpers modelled (`modelLongDivModCalls`), a clang Thumb
+  Lua's `luaV_mod` and `luaV_idiv` compute their results without traps,
+  but they are declared `int32_t` where `lua_Integer` is 64 bits, though
+  every return of `luaV_mod` sets R1 (`adc`/`movpl r1, r3` after the
+  division, `movs r1, #0` for a divisor of 0 or -1). Nothing calls
+  `luaV_mod`: `intarith` reaches it by a tail call (`b.w luaV_mod`), and
+  `intarith` itself is `int32_t intarith(void *)` for `lua_Integer
+  intarith(lua_State *, int, lua_Integer, lua_Integer)`, its TBB dispatch
+  unresolved: `tryARMTableBranch` wants a code owner at the instruction's
+  PC, which is the table, and ELF's `$d` mapping symbol marks it as data.
+  The register-pair promotion (`modelWideIntReturns`) starts from a caller
+  that reads R1 after a call, so a result that only tail calls pass on is
+  never proposed.
 - **Thumb function discovery decodes IT blocks with its own handles.**
   `FunctionDiscoveryARM` opens its own Capstone handles and does not use
   `Decoder::decodeThumbPhysical`, which spends and replays IT state by

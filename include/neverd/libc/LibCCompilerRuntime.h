@@ -20,16 +20,21 @@
 
 namespace neverd::libc {
 
-/// The Arm run-time ABI's 32-bit integer division helpers, each of a
-/// dividend and a divisor.  A compiler calls them with whatever it last left
-/// in R2 and R3, which they never read.  (The divmod forms return the
-/// quotient in R0 and the remainder in R1, which their callers' reads of R1
-/// show.)  Names are canonical, without their leading underscores.
+/// The Arm run-time ABI's integer division helpers, each of a dividend and
+/// a divisor.  Names are canonical, without their leading underscores.
 inline constexpr auto kCompilerRuntimeArity = std::to_array<LibCArityEntry>({
+    // Two words.  A compiler calls them with whatever it last left in R2 and
+    // R3, which they never read.  The divmod forms return the quotient in R0
+    // and the remainder in R1, which their callers' reads of R1 show.
     {"aeabi_idiv", {2, 0}},
     {"aeabi_uidiv", {2, 0}},
     {"aeabi_idivmod", {2, 0}},
     {"aeabi_uidivmod", {2, 0}},
+    // Two double words, each in a register pair: four words.  Their results
+    // are a quotient and a remainder in two pairs, which
+    // LowToMedConverter::modelLongDivModCalls models.
+    {"aeabi_ldivmod", {4, 0}},
+    {"aeabi_uldivmod", {4, 0}},
 });
 
 } // namespace neverd::libc

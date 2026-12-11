@@ -26,6 +26,7 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -214,9 +215,10 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
   ASSERT_TRUE(static_cast<bool>(ImageOrErr))
       << llvm::toString(ImageOrErr.takeError());
   const BinaryImage &Img = *ImageOrErr;
-  const char *Functions[] = {"pred_return_arm",           "pred_single_arm",
-                             "pred_return_thumb",         "pred_it_split_thumb",
-                             "pred_it_skip_select_thumb", "aeabi_divmod_thumb"};
+  const char *Functions[] = {
+      "pred_return_arm",     "pred_single_arm",           "pred_return_thumb",
+      "pred_it_split_thumb", "pred_it_skip_select_thumb", "aeabi_divmod_thumb",
+      "aeabi_ulmod_thumb",   "aeabi_ulmod_stack_thumb"};
   llvm::LLVMContext Ctx;
   PipelineOptions Opts;
   Opts.EmitDumpOutput = false;
@@ -269,6 +271,22 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
       << DivmodBody;
   EXPECT_NE(DivmodBody.find(">> 32"), std::string::npos) << DivmodBody;
   EXPECT_EQ(DivmodBody.find("__builtin_trap"), std::string::npos) << DivmodBody;
+  // The 64-bit divmod helper takes four words, whatever the caller stored
+  // on its stack, and leaves the remainder in R3:R2: the dividend less the
+  // quotient times the divisor.
+  for (const char *Name : {"aeabi_ulmod_thumb", "aeabi_ulmod_stack_thumb"}) {
+    SCOPED_TRACE(Name);
+    const std::string UlmodBody = definitionBody(Source, Name);
+    ASSERT_FALSE(UlmodBody.empty()) << Source;
+    EXPECT_EQ(UlmodBody.find("__builtin_trap"), std::string::npos) << UlmodBody;
+    const size_t UlCall = UlmodBody.find("__aeabi_uldivmod(");
+    ASSERT_NE(UlCall, std::string::npos) << UlmodBody;
+    const std::string UlArgs =
+        UlmodBody.substr(UlCall, UlmodBody.find(')', UlCall) - UlCall);
+    EXPECT_EQ(std::count(UlArgs.begin(), UlArgs.end(), ','), 3) << UlmodBody;
+    EXPECT_NE(UlmodBody.find(" * "), std::string::npos) << UlmodBody;
+    EXPECT_NE(UlmodBody.find(" - "), std::string::npos) << UlmodBody;
+  }
   // R3, which only a skipped way would have kept, is never read.
   const std::string Body = definitionBody(Source, "pred_it_skip_select_thumb");
   EXPECT_EQ(Body.find("arg2"), std::string::npos) << Body;

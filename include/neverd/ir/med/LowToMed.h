@@ -62,6 +62,7 @@ public:
     // What the converter read from another image does not describe this one.
     if (I != Image) {
       RuntimeRoutineCalls.reset();
+      LongDivModCalls.reset();
       CodePointerTargets.reset();
     }
     Image = I;
@@ -447,6 +448,13 @@ private:
   /// into that intrinsic: it takes no argument and clobbers no register but
   /// its result.  Runs before buildSsa.
   void liftRuntimeRoutineCalls(MedFunc &Func);
+  /// Model each direct call to the Arm run-time ABI's 64-bit divmod helpers
+  /// (`__aeabi_ldivmod`, `__aeabi_uldivmod`) whole.  The call returns its
+  /// quotient in R1:R0 and leaves the remainder in R3:R2, the dividend less
+  /// the quotient times the divisor, which wrapping arithmetic makes exact
+  /// for every nonzero divisor.  The call itself stays, so a zero divisor
+  /// still reaches the runtime's `__aeabi_ldiv0`.  Runs before buildSsa.
+  void modelLongDivModCalls(MedFunc &Func);
   /// Record which GPRs a direct call's callee never writes.
   void bindScalarCall(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
                       const FloatingCallArguments &Signature, bool TailCall);
@@ -611,6 +619,10 @@ private:
   /// use.  See liftRuntimeRoutineCalls.
   const std::map<va_t, Intrinsic> *SharedRuntimeRoutineCalls = nullptr;
   std::optional<std::map<va_t, Intrinsic>> RuntimeRoutineCalls;
+  /// The addresses that name a 64-bit divmod helper (its imports' stubs and
+  /// slots, and its symbols), built from Image on first use.  See
+  /// modelLongDivModCalls.
+  std::optional<std::set<va_t>> LongDivModCalls;
 
   /// The code addresses the image's relocated code pointers hold: those the
   /// run gave (setCodePointerTargets), else built from Image on first use.
