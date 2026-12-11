@@ -395,7 +395,11 @@ static const char *truth(uint32_t value) {
 
 int main(int argc, char **argv) {
   (void)argv;
-  setvbuf(stdout, NULL, _IOLBF, 0);
+  /* Unbuffered, so what main printed is out before a panic ends the
+     program. The Microsoft C runtime takes _IOLBF as _IOFBF and refuses a
+     size below 2 through the invalid parameter handler, which ends the
+     program at once. */
+  setvbuf(stdout, NULL, _IONBF, 0);
   if (argc > 1)
     main_crash(1);
   printf("recoverInPlace(true) = %lld\n", word(main_recoverInPlace(1)));

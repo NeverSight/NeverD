@@ -275,6 +275,9 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
     std::vector<std::string> Objects;
     std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
     std::set<std::string> Asked;
+    // Each object's C, by the object's file name, which a linker names in
+    // what it reports.
+    std::map<std::string, std::string> Units;
     auto Translate = [&](const std::string &Function) {
       SCOPED_TRACE(Function);
       const std::string Stem = Route + "f" + std::to_string(Asked.size());
@@ -310,6 +313,7 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       const std::string Code = Dir.file(Stem + "_code.c");
       ASSERT_TRUE(writeFile(Code, withoutComments(Translated)));
       const std::string Object = Dir.file(Stem + ".obj");
+      Units[Stem + ".obj"] = Translated;
       std::vector<std::string> Options = Steps.COptions;
       Options.insert(Options.end(), {"-O1", "-I", Support, "-Wno-everything"});
       ASSERT_EQ(Steps.CompileC(Options, Code, Object), 0) << Translated;
@@ -377,7 +381,12 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       if (!Added)
         break;
     }
-    ASSERT_EQ(Linked, 0) << Printed;
+    // The C of each object the linker names, for the reference it left.
+    std::string Named;
+    for (const auto &[File, Text] : Units)
+      if (llvm::StringRef(Printed).contains(File))
+        Named += "\n" + File + ":\n" + Text;
+    ASSERT_EQ(Linked, 0) << Printed << Named;
     std::string Actual;
     EXPECT_EQ(Steps.Run(Program, Actual), 0) << Actual;
     EXPECT_EQ(Actual, Want);
