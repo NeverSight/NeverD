@@ -592,12 +592,12 @@ SymbolSearch Report::symbolSearch(StringRef IDPrefix) const {
 void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
                        uint64_t Value, function_ref<void(Field &)> Locate,
                        function_ref<std::string()> Describe) {
-  const bool SearchMatched = !Search.MatchIDOrValue;
+  const bool SearchMatched = !Request.Range && !Search.MatchIDOrValue;
   if (SearchMatched && !Request.Search.empty() &&
       !Name.contains_insensitive(Request.Search))
     return;
   if (Request.Sort.empty() && SearchMatched && Request.FieldID.empty() &&
-      Request.SelectedName.empty() && !Request.Range &&
+      Request.SelectedName.empty() &&
       (Matches < Request.Offset || Rows.size() == Request.Limit)) {
     ++Matches;
     return;
