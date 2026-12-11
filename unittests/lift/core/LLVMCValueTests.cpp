@@ -8889,6 +8889,36 @@ int main(void) {
 // 0 is an int, whose size Clang compares with the destination's, and undef
 // prints as 0: Go's `cvtsi2sd` of a register optimization folds to undef
 // printed `__builtin_bit_cast(uint64_t, 0)`.
+TEST(LLVMCValues, AnMsvcDestructorCallPassesTheThisItsPrototypeTakes) {
+  // A destructor whose code reads no `this` (`~Cleanup() { puts("cleanup");
+  // }`) is called with no argument, and the unit declares it by its
+  // synthetic prototype, `this` first: the call passes zero for it, as
+  // HighC's does, or C rejects the call.
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"IR(
+target triple = "x86_64-pc-windows-msvc"
+declare void @"??1Cleanup@@QEAA@XZ"()
+define void @release() {
+entry:
+  call void @"??1Cleanup@@QEAA@XZ"()
+  ret void
+}
+)IR",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::X64;
+  Options.Format = neverd::BinaryFormat::COFF;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  EXPECT_NE(Source.find("Cleanup_dtor(Cleanup* this)"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("Cleanup_dtor(0);"), std::string::npos) << Source;
+}
+
 TEST(LLVMCValues, ABitCastOfAConstantKeepsTheConstantsWidth) {
   using namespace llvm;
   LLVMContext Context;

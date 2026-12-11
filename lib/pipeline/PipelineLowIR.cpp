@@ -2680,13 +2680,52 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     }
     return Match;
   };
+  // An FH4 catch funclet that handles no exception itself has no handler
+  // data of its own, so no FuncInfo of its own says that it is one: the try
+  // that names it as a handler with no continuation of its own does, in its
+  // parent's FuncInfo or in that of the funclet it is nested in. MSVC /Od
+  // gives most catch blocks no data, and each returns where its parent
+  // continues.
+  std::map<va_t, const ExceptionFunction *> FH4NamedCatches;
+  for (const ExceptionFunction &F : Img.ExceptionMetadata.Functions) {
+    if (F.Kind != RuntimeFunctionKind::Primary ||
+        F.ParseStatus != ExceptionParseStatus::Complete || !F.Cxx ||
+        F.Cxx->NativeEncoding != CxxExceptionInfo::Encoding::FH4)
+      continue;
+    for (const CxxTryBlock &Try : F.Cxx->TryBlocks)
+      for (const CxxCatchHandler &Handler : Try.Handlers)
+        if (Handler.HandlerVA && Handler.ContinuationVAs.empty())
+          FH4NamedCatches.emplace(
+              normalizeCodeAddress(Handler.HandlerVA, Img.Arch, Img.Mode), &F);
+  }
+  auto dataLessRecordAt = [&](va_t Entry) {
+    size_t Count = 0;
+    for (const ExceptionFunction *F :
+         exceptionRecordsStartingAt(Img.ExceptionMetadata, Entry)) {
+      if (F->Kind != RuntimeFunctionKind::Primary ||
+          F->ParseStatus != ExceptionParseStatus::Complete || F->Cxx || F->SEH)
+        return false;
+      ++Count;
+    }
+    return Count == 1;
+  };
   std::vector<const ExceptionFunction *> CatchSources(Funcs.size(), nullptr);
   bool HasCatchSource = false;
   for (size_t FuncIndex = 0; FuncIndex < Funcs.size(); ++FuncIndex) {
     const ExceptionFunction *Source = exactCatchRecord(Funcs[FuncIndex].Entry);
+    if (!Source) {
+      // The record of the try that names it stands for its FuncInfo.
+      const auto Named = FH4NamedCatches.find(Funcs[FuncIndex].Entry);
+      if (Named != FH4NamedCatches.end() &&
+          dataLessRecordAt(Funcs[FuncIndex].Entry)) {
+        CatchSources[FuncIndex] = Named->second;
+        HasCatchSource = true;
+      }
+      continue;
+    }
     // An FH3 catch funclet is a function of its parent's separated FuncInfo
     // group; an FH4 one's own FuncInfo says that it is one.
-    if (!Source || !Source->Cxx->IsCatchFunclet ||
+    if (!Source->Cxx->IsCatchFunclet ||
         (Source->Cxx->NativeEncoding == CxxExceptionInfo::Encoding::FH3 &&
          !Source->Cxx->IsSeparated))
       continue;

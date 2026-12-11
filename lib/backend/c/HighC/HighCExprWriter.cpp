@@ -5431,12 +5431,17 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
       if (const auto Layout = libc::recordCallArguments(
               *Callee, Opts.TheArch, Opts.Format, Opts.libcVariant()))
         return Layout->Positions;
-    // The call passes the machine arguments of another signature, whatever
-    // their count.
-    if (Callee->IsVariadic || !positionalDebugSignature(*Callee, &E))
-      return Have;
     const bool Indirect =
         isMsvcIndirectReturn(Callee->ReturnType, Opts.TheArch, Opts.Format);
+    // The call passes the machine arguments of another signature, whatever
+    // their count; at least the fixed parameters of the synthetic prototype
+    // a Microsoft member's signature without parameters is declared by
+    // (debugExternDeclaration). MSVC /O2's PDB places a destructor's `this`
+    // in its register, and a call to one that reads no `this` passes none.
+    if (Callee->IsVariadic || !positionalDebugSignature(*Callee, &E))
+      return Msvc && Callee->Params.empty() && !Callee->IsVariadic && !Indirect
+                 ? std::max(Have, msvcSyntheticFixedParameters(*Msvc))
+                 : Have;
     const bool Member = Indirect && isWin64MemberIndirectReturn(*Callee);
     size_t Limit = 0;
     if (Member)

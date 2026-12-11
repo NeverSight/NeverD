@@ -23610,6 +23610,23 @@ Mach-O and a COFF type_info, whose symbols state no extent, to be linked with
 the two words the ABI gives each, a type's name with its bytes to the NUL
 and a vtable up to the next symbol, and no anonymous namespace's type_info,
 nor an ELF one with no stated extent.
+`CFGBuilderCoverage.AnFH4CatchWithNoDataOfItsOwnReturnsAContinuation` runs
+the pipeline over an FH4 parent whose catch funclet has no handler data of
+its own: the address the funclet returns begins a block of the parent where
+the parent's try names the funclet, and does not where no try names it.
+`LLVMCPointerAddresses.ADataLessFH4CatchReturnsTheNumberItsParentCompares`
+requires such a funclet of the MSVC FH4 /Od probe to return its parent's
+continuation as the number the parent's dispatch compares.
+`HighCPointerAddresses.AnMsvcDestructorCallPassesTheThisItsPrototypeTakes` and
+`LLVMCValues.AnMsvcDestructorCallPassesTheThisItsPrototypeTakes` call a
+destructor with no argument, declared by its synthetic prototype: the call
+passes zero for its `this`.
+`COFFExceptionModel.FindsTheX64CookieCheckByItsBytes` finds an x64
+`__security_check_cookie` from the load configuration's cookie and its bytes,
+and no check where the compare reads another word or the success path
+rotates by another count; `HighCPointerAddresses.AnX64CookieCheckKeepsWhatItsCallerReturns`
+requires the check of the MSVC FH4 GS /Od probe to be void and its GS caller
+to return the result it loaded.
 `AAPCS64CallContract.ALandingPadReadsTheViewOfARegisterSavedBeforeTheCall`
 converts a function whose landing pad, reached only by the throwing call's
 exceptional edge, reads the W21 view of an X21 written before the call: the

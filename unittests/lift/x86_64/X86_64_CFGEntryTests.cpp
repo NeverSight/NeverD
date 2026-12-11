@@ -164,7 +164,13 @@ LowFunc continuationBindingLowFunc() {
   return Low;
 }
 
-BinaryImage continuationPipelineImage(bool ReturnAddress = true) {
+/// \p DataLessFH4 makes the owner's tables FH4 and leaves the catch funclet
+/// no handler data of its own, as MSVC /Od builds a catch block that handles
+/// no exception itself; \p Named = false leaves the owner's try no handler
+/// that names it.
+BinaryImage continuationPipelineImage(bool ReturnAddress = true,
+                                      bool DataLessFH4 = false,
+                                      bool Named = true) {
   constexpr va_t EntryVA = 0x140001000;
   constexpr va_t OwnerVA = EntryVA + 0x100;
   constexpr va_t TargetVA = OwnerVA + 0x20;
@@ -212,12 +218,14 @@ BinaryImage continuationPipelineImage(bool ReturnAddress = true) {
   Catch.Encoding = ExceptionEncoding::X64UnwindV1;
   Catch.UnwindVersion = 1;
   Catch.ParseStatus = ExceptionParseStatus::Complete;
-  Catch.Personality = ExceptionPersonality::CxxFrameHandler3;
-  Catch.Cxx.emplace();
-  Catch.Cxx->NativeEncoding = CxxExceptionInfo::Encoding::FH3;
-  Catch.Cxx->NativeFuncInfoVA = NativeFuncInfoVA;
-  Catch.Cxx->IsSeparated = true;
-  Catch.Cxx->IsCatchFunclet = true;
+  if (!DataLessFH4) {
+    Catch.Personality = ExceptionPersonality::CxxFrameHandler3;
+    Catch.Cxx.emplace();
+    Catch.Cxx->NativeEncoding = CxxExceptionInfo::Encoding::FH3;
+    Catch.Cxx->NativeFuncInfoVA = NativeFuncInfoVA;
+    Catch.Cxx->IsSeparated = true;
+    Catch.Cxx->IsCatchFunclet = true;
+  }
   Img.ExceptionMetadata.Functions.push_back(std::move(Catch));
 
   ExceptionFunction Owner;
@@ -226,11 +234,13 @@ BinaryImage continuationPipelineImage(bool ReturnAddress = true) {
   Owner.Encoding = ExceptionEncoding::X64UnwindV1;
   Owner.UnwindVersion = 1;
   Owner.ParseStatus = ExceptionParseStatus::Complete;
-  Owner.Personality = ExceptionPersonality::CxxFrameHandler3;
+  Owner.Personality = DataLessFH4 ? ExceptionPersonality::CxxFrameHandler4
+                                  : ExceptionPersonality::CxxFrameHandler3;
   Owner.Cxx.emplace();
-  Owner.Cxx->NativeEncoding = CxxExceptionInfo::Encoding::FH3;
+  Owner.Cxx->NativeEncoding = DataLessFH4 ? CxxExceptionInfo::Encoding::FH4
+                                          : CxxExceptionInfo::Encoding::FH3;
   Owner.Cxx->NativeFuncInfoVA = NativeFuncInfoVA;
-  Owner.Cxx->IsSeparated = true;
+  Owner.Cxx->IsSeparated = !DataLessFH4;
   Owner.Cxx->MaxState = 2;
   // This zero-frame owner still needs a complete protected-state interval for
   // the continuation's frame certificate, just like loader-produced metadata.
@@ -247,7 +257,8 @@ BinaryImage continuationPipelineImage(bool ReturnAddress = true) {
   Try.CatchHigh = 1;
   CxxCatchHandler Handler;
   Handler.HandlerVA = EntryVA;
-  Try.Handlers.push_back(std::move(Handler));
+  if (Named)
+    Try.Handlers.push_back(std::move(Handler));
   Owner.Cxx->TryBlocks.push_back(std::move(Try));
   Img.ExceptionMetadata.Functions.push_back(std::move(Owner));
   return Img;
@@ -1281,6 +1292,38 @@ TEST(CFGBuilderCoverage,
       LowToMedConverter().convert(InvalidTarget, Arch::X64, BinaryFormat::COFF);
   EXPECT_FALSE(InvalidTargetMed.CxxContinuationExitAnalysisComplete);
   EXPECT_TRUE(InvalidTargetMed.CxxContinuationExits.empty());
+}
+
+TEST(CFGBuilderCoverage, AnFH4CatchWithNoDataOfItsOwnReturnsAContinuation) {
+  // MSVC /Od gives a catch block that handles no exception itself no
+  // handler data, so no FuncInfo of its own says that it is a catch funclet:
+  // the owner's try names it, and it returns where the owner continues
+  // (`lea rax, cont; ret`). That address begins a block of the owner, or the
+  // C has nowhere to resume the owner after the catch. A funclet no try
+  // names is no catch, and what it returns says nothing.
+  constexpr va_t CatchVA = 0x140001000;
+  constexpr va_t OwnerVA = CatchVA + 0x100;
+  constexpr va_t TargetVA = OwnerVA + 0x20;
+  for (const bool Named : {true, false}) {
+    SCOPED_TRACE(Named);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.DumpLow = true;
+    Options.EmitDumpOutput = false;
+    const PipelineResult Result = Pipeline().run(
+        continuationPipelineImage(true, /*DataLessFH4=*/true, Named), Context,
+        Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Owner = std::find_if(
+        Result.LowFuncs.begin(), Result.LowFuncs.end(),
+        [&](const LowFunc &Function) { return Function.Entry == OwnerVA; });
+    ASSERT_NE(Owner, Result.LowFuncs.end());
+    EXPECT_EQ(std::any_of(Owner->Blocks.begin(), Owner->Blocks.end(),
+                          [&](const LowBlock &Block) {
+                            return Block.StartAddr == TargetVA;
+                          }),
+              Named);
+  }
 }
 
 TEST(CFGBuilderCoverage,

@@ -284,6 +284,45 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
         RefusedGroups.emplace(Into.NativeFuncInfoVA, Into.Refusal);
     }
   }
+  // An FH4 catch block that handles no exception itself has no handler data
+  // of its own (MSVC /Od gives most of them none): the FH4 tables whose try
+  // names it say that it is one. It makes no call in a state of its own,
+  // and returns the continuation its parent's switch compares, a number as
+  // a planned catch block's (isSourceMsvcContinuation).
+  for (const auto &[Entry, Func] : Bodies) {
+    if (SourceMsvcPlans.count(Entry) ||
+        (Func->ExceptionMetadata &&
+         (Func->ExceptionMetadata->Cxx || Func->ExceptionMetadata->SEH)))
+      continue;
+    for (const auto &[Owner, OwnerFunc] : Bodies) {
+      if (!OwnerFunc->ExceptionMetadata || !OwnerFunc->ExceptionMetadata->Cxx ||
+          OwnerFunc->ExceptionMetadata->Cxx->NativeEncoding !=
+              CxxExceptionInfo::Encoding::FH4 ||
+          !SourceMsvcPlans.count(Owner))
+        continue;
+      const CxxExceptionInfo &Cxx = *OwnerFunc->ExceptionMetadata->Cxx;
+      if (!llvm::any_of(Cxx.TryBlocks, [&](const CxxTryBlock &Try) {
+            return llvm::any_of(Try.Handlers, [&](const CxxCatchHandler &H) {
+              return H.HandlerVA == Entry && H.ContinuationVAs.empty();
+            });
+          }))
+        continue;
+      SourceMsvcPlan &Into = SourceMsvcPlans[Entry];
+      Into.NativeFuncInfoVA = Cxx.NativeFuncInfoVA;
+      Into.Part = coff_loader::msvcCxxPart(Cxx, Entry);
+      if (const std::optional<std::vector<va_t>> Returns =
+              catchFuncletReturns(*Func))
+        Into.CatchReturns.insert(Returns->begin(), Returns->end());
+      else
+        Into.Refusal = "the catch block at " + hex(Entry) +
+                       " returns a continuation its code computes";
+      if (Into.Refusal.empty())
+        Into.Refusal = SourceMsvcPlans.at(Owner).Refusal;
+      if (!Into.Refusal.empty() && Into.NativeFuncInfoVA)
+        RefusedGroups.emplace(Into.NativeFuncInfoVA, Into.Refusal);
+      break;
+    }
+  }
   // A function and its funclets share one FuncInfo and its states: they are
   // lowered together or not at all.
   for (auto &[Entry, Into] : SourceMsvcPlans)

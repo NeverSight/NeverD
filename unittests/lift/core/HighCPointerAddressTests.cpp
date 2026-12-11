@@ -6211,6 +6211,47 @@ TEST(HighCPointerAddresses, MsvcNonTemplateDtorKeepsDtorStem) {
   EXPECT_EQ(Source.find("_x3F_"), std::string::npos) << Source;
 }
 
+TEST(HighCPointerAddresses,
+     AnMsvcDestructorCallPassesTheThisItsPrototypeTakes) {
+  // MSVC /O2's PDB places a destructor's `this` in RCX, which makes its
+  // signature no positional one, and a call to a destructor whose code
+  // reads no `this` (`~Cleanup() { puts("cleanup"); }`) passes none. The
+  // unit declares it by its synthetic prototype, `this` first: the call
+  // passes zero for it, or C rejects the call.
+  HighFunc Func;
+  Func.Name = "release";
+  Func.ReturnType = NdType::makeVoid();
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall("??1Cleanup@@QEAA@XZ", 0x140001000, {});
+  Func.Body.push_back(std::move(Call));
+  HighStmt Ret;
+  Ret.Kind = StmtKind::Return;
+  Func.Body.push_back(std::move(Ret));
+  class PlacedThis final : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != 0x140001000)
+        return std::nullopt;
+      FunctionSym F;
+      F.Addr = Address;
+      F.Name = "Cleanup::~Cleanup";
+      F.ReturnType = NdType::makeVoid();
+      F.PlatformConvention = false;
+      return F;
+    }
+  } Debug;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Debug));
+  EXPECT_NE(Source.find("Cleanup_dtor(Cleanup* this)"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("Cleanup_dtor(0);"), std::string::npos) << Source;
+}
+
 TEST(HighCPointerAddresses, DemangledTemplateDtorKeepsDtorStem) {
   HighFunc Func;
   Func.Name = "caller";
@@ -38144,7 +38185,14 @@ TEST(HighCPointerAddresses, CorpusFuncLoadCxxEhProbePrintsThrow) {
   EXPECT_EQ(Source.find("__debugbreak"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("throw 0"), std::string::npos) << Source;
   EXPECT_NE(Source.find("catch (...)"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("return -300;"), std::string::npos) << Source;
+  // The catch-all's block, which no handler data of its own describes,
+  // stores -300 and continues where it returns: the continuation loads the
+  // result and returns it.
+  EXPECT_TRUE(std::regex_search(
+      Source, std::regex(R"(stack_storage\.(\w+) = 0xFFFFFED4;\s*)"
+                         R"(goto L_1400012CE;[\s\S]*L_1400012CE:\s*;\s*)"
+                         R"(\w+ = stack_storage\.\1;)")))
+      << Source;
   const auto InnerUnwind = std::string("unwind cleanup(state=3");
   EXPECT_EQ(Source.find(InnerUnwind), Source.rfind(InnerUnwind)) << Source;
 }
@@ -39297,6 +39345,45 @@ TEST(HighCPointerAddresses, AnX86CookieCheckKeepsWhatItsCallerReturns) {
       << Thunk;
 }
 
+TEST(HighCPointerAddresses, AnX64CookieCheckKeepsWhatItsCallerReturns) {
+  // MSVC's x64 `__security_check_cookie` compares RCX with the image's
+  // cookie, rotates RCX and tests its low 16 bits, and returns touching no
+  // other register; on a mismatch it jumps to `__report_gsfailure`, which
+  // never returns. Named neither, the check read as returning what that
+  // jump's target returned, and once a catch's continuation reached the
+  // cookie check of a function that loads its result first, the check
+  // returned a value: its success path, which sets none, trapped. Found
+  // from the load configuration's cookie and the check's own bytes, the
+  // check returns nothing, its failure path ends, and the caller keeps RAX.
+  const auto FunctionAt = [](const std::string &Unit, const char *Entry) {
+    const size_t Start = Unit.find(Entry);
+    return Start == std::string::npos
+               ? std::string()
+               : Unit.substr(Start,
+                             Unit.find("/* neverd.entry:", Start + 1) - Start);
+  };
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/x86_64/fh4/gs/o0/abi-probe/"
+                          "cxx_eh_probe-msvc-x86_64-fh4-gs-o0.exe");
+  if (Unit.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  const std::string Check = FunctionAt(Unit, "/* neverd.entry: 0x1400015C0 */");
+  ASSERT_FALSE(Check.empty());
+  EXPECT_NE(Check.find("void sub_1400015C0(int64_t arg0) {"), std::string::npos)
+      << Check;
+  EXPECT_EQ(Check.find("no recovered result"), std::string::npos) << Check;
+  EXPECT_EQ(Check.find("return sub_1400019EC"), std::string::npos) << Check;
+  // The function's catch continues at 0x1400013AA, which loads the result
+  // and checks the frame's cookie before it returns.
+  const std::string Caller =
+      FunctionAt(Unit, "/* neverd.entry: 0x140001320 */");
+  ASSERT_FALSE(Caller.empty());
+  EXPECT_EQ(Caller.find("return sub_1400015C0("), std::string::npos) << Caller;
+  const size_t Called = Caller.find("    sub_1400015C0(");
+  ASSERT_NE(Called, std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("return ", Called), std::string::npos) << Caller;
+}
+
 TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {
   // clang-cl's AArch64 filter is `mov w0, wzr; b count`, which hands back
   // EXCEPTION_CONTINUE_SEARCH through a tail-called body that never writes
@@ -39454,7 +39541,13 @@ TEST(HighCPointerAddresses, CorpusFuncLoadCxxEhProbeCatchReturnsValue) {
   EXPECT_EQ(Source.find("return v0"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("return v1"), std::string::npos) << Source;
   EXPECT_NE(Source.find("throw;"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("return e.Value"), std::string::npos) << Source;
+  // The outer catch stores the caught value and continues where its block
+  // returns, which returns it.
+  EXPECT_TRUE(std::regex_search(
+      Source, std::regex(R"(stack_storage\.(\w+) = e\.Value;\s*)"
+                         R"(goto (L_\w+);[\s\S]*\2:\s*;\s*)"
+                         R"(return stack_storage\.\1;)")))
+      << Source;
   EXPECT_EQ(Source.find("\n    return;\n"), std::string::npos) << Source;
 }
 
@@ -44807,6 +44900,40 @@ TEST(LLVMCPointerAddresses, CorpusFuncLoadCxxEhProbeCatchContinuationEmits) {
   EXPECT_EQ(Source.find("native LLVM emission failed"), std::string::npos)
       << Source;
   EXPECT_NE(Source.find("sub_"), std::string::npos) << Source;
+}
+
+TEST(LLVMCPointerAddresses,
+     ADataLessFH4CatchReturnsTheNumberItsParentCompares) {
+  // MSVC /Od gives a catch block that handles no exception itself no handler
+  // data. Its parent's FH4 tables name it, and it returns where the parent
+  // continues (`lea rax, cont; ret`): the number the parent's dispatch
+  // compares, not the address of those bytes in the image's storage, which
+  // no case of the dispatch matches.
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    GTEST_SKIP() << "windows-eh corpus root is not configured";
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/x86_64/fh4/no-gs/o0/abi-probe/"
+                    "cxx_eh_probe-msvc-x86_64-fh4-no-gs-o0.exe";
+  if (!std::filesystem::exists(Path))
+    GTEST_SKIP() << Path.string() << " is missing";
+  constexpr va_t Parent = 0x140001220;
+  BinaryLoadOptions FuncOpts;
+  FuncOpts.OnlyFunctionEntries.insert(Parent);
+  auto Img = loadBinary(Path, FuncOpts);
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  const std::string Source =
+      llvmcOnlyFunction(std::move(*Img), Parent, /*NoOpt=*/false,
+                        /*Dbg=*/nullptr, /*SourceProjection=*/true);
+  // The catch-all's block at 0x140002872 continues its parent at
+  // 0x1400012CE.
+  const size_t Funclet =
+      Source.find("sub_140002872(uint64_t arg0, void* arg1) {");
+  ASSERT_NE(Funclet, std::string::npos) << Source;
+  const std::string Body =
+      Source.substr(Funclet, Source.find("\n}\n", Funclet) - Funclet);
+  EXPECT_NE(Body.find("return 0x1400012CE;"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("unk_140001000"), std::string::npos) << Body;
+  EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
 }
 
 TEST(LLVMCPointerAddresses, CorpusFuncLoadCxxEhProbeLlvmOptIsVerifierClean) {

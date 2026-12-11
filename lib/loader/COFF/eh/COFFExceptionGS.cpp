@@ -8,13 +8,17 @@
 
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/ARM/ARMTrap.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include <algorithm>
 #include <capstone/capstone.h>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -865,3 +869,93 @@ inferGSPersonality(const ExceptionFunction &F, const BinaryImage &Img,
 }
 
 } // namespace neverd::coff_loader::detail
+
+namespace neverd::coff_loader {
+
+X64SecurityCookieChecks getX64SecurityCookieChecks(const BinaryImage &Img) {
+  X64SecurityCookieChecks Found;
+  if (Img.Arch != Arch::X64 || Img.Format != BinaryFormat::COFF ||
+      Img.Bits != Bitness::Bits64 || !Img.DynInfo.SecurityCookieRVA)
+    return Found;
+  const va_t Cookie = Img.Base + Img.DynInfo.SecurityCookieRVA;
+  if (!Img.readVA(Cookie, 8))
+    return Found;
+  // The branch at \p At (`jne rel8` or `jne rel32`): its target and size.
+  auto JumpIfNotEqual =
+      [&](va_t At) -> std::optional<std::pair<va_t, uint32_t>> {
+    if (const auto Short = readImmutableCodeBytes(Img, At, 2);
+        Short && (*Short)[0] == 0x75)
+      return std::make_pair(va_t(int64_t(At) + 2 + int8_t((*Short)[1])), 2u);
+    if (const auto Near = readImmutableCodeBytes(Img, At, 6);
+        Near && (*Near)[0] == 0x0f && (*Near)[1] == 0x85)
+      return std::make_pair(
+          va_t(int64_t(At) + 6 + readLE<int32_t>(Near->data() + 2)), 6u);
+    return std::nullopt;
+  };
+  // The routine the `jmp` at \p At goes to.
+  auto JumpTarget = [&](va_t At) -> std::optional<va_t> {
+    if (const auto Near = readImmutableCodeBytes(Img, At, 5);
+        Near && (*Near)[0] == 0xe9)
+      return va_t(int64_t(At) + 5 + readLE<int32_t>(Near->data() + 1));
+    if (const auto Short = readImmutableCodeBytes(Img, At, 2);
+        Short && (*Short)[0] == 0xeb)
+      return va_t(int64_t(At) + 2 + int8_t((*Short)[1]));
+    return std::nullopt;
+  };
+  auto Matches = [&](va_t At, std::initializer_list<uint8_t> Bytes) {
+    const auto Code =
+        readImmutableCodeBytes(Img, At, static_cast<uint32_t>(Bytes.size()));
+    return Code && std::equal(Bytes.begin(), Bytes.end(), Code->begin());
+  };
+  // `cmp rcx, [rip + __security_cookie]`, where each check starts.
+  const uint8_t Compare[] = {0x48, 0x3b, 0x0d};
+  for (const Segment &Seg : Img.Segments) {
+    if (!Seg.isExecutable() || Seg.Data.size() < 7)
+      continue;
+    const uint8_t *Begin = Seg.Data.data();
+    const uint8_t *End = Begin + Seg.Data.size() - 6;
+    for (const uint8_t *At =
+             std::search(Begin, End, std::begin(Compare), std::end(Compare));
+         At != End; At = std::search(At + 1, End, std::begin(Compare),
+                                     std::end(Compare))) {
+      const va_t Check = Seg.VA + (At - Begin);
+      if (va_t(int64_t(Check) + 7 + readLE<int32_t>(At + 3)) != Cookie)
+        continue;
+      // jne Failure; rol rcx, 16; test cx, 0xffff; jne Restore; ret;
+      // Restore: ror rcx, 16; Failure: jmp __report_gsfailure.
+      const auto Mismatch = JumpIfNotEqual(Check + 7);
+      if (!Mismatch)
+        continue;
+      const va_t Rotate = Check + 7 + Mismatch->second;
+      if (!Matches(Rotate, {0x48, 0xc1, 0xc1, 0x10}) ||
+          !Matches(Rotate + 4, {0x66, 0xf7, 0xc1, 0xff, 0xff}))
+        continue;
+      const auto Nonzero = JumpIfNotEqual(Rotate + 9);
+      if (!Nonzero)
+        continue;
+      va_t Return = Rotate + 9 + Nonzero->second;
+      if (Matches(Return, {0xf3, 0xc3}))
+        ++Return;
+      else if (!Matches(Return, {0xc3}))
+        continue;
+      const va_t Restore = Nonzero->first;
+      if (!Matches(Restore, {0x48, 0xc1, 0xc9, 0x10}) ||
+          Restore + 4 != Mismatch->first)
+        continue;
+      const std::optional<va_t> Failure = JumpTarget(Mismatch->first);
+      if (!Failure || !Img.isCodeAddress(*Failure) ||
+          (*Failure >= Check && *Failure <= Mismatch->first) ||
+          !Img.hasExecutableCodeOwnerRange(Check, Return + 1 - Check))
+        continue;
+      Found.Checks.push_back(Check);
+      Found.Failures.push_back(*Failure);
+    }
+  }
+  for (std::vector<va_t> *List : {&Found.Checks, &Found.Failures}) {
+    std::sort(List->begin(), List->end());
+    List->erase(std::unique(List->begin(), List->end()), List->end());
+  }
+  return Found;
+}
+
+} // namespace neverd::coff_loader

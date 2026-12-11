@@ -26,6 +26,76 @@ namespace {
 using namespace neverd;
 using namespace neverd::coff_eh_test;
 
+TEST(COFFExceptionModel, FindsTheX64CookieCheckByItsBytes) {
+  // MSVC's x64 `__security_check_cookie`, named or not: `cmp rcx, [rip +
+  // cookie]; jne fail; rol rcx, 16; test cx, 0xffff; jne restore; ret;
+  // restore: ror rcx, 16; fail: jmp __report_gsfailure`. The check is found
+  // where it compares the load configuration's cookie, and the routine its
+  // failure code jumps to never returns. A compare of another word, or a
+  // success path that rotates by another count, is no check.
+  constexpr va_t Base = 0x140000000;
+  constexpr va_t Check = 0x140001010;
+  constexpr va_t Failure = 0x140001080;
+  enum class Variant { Check, OtherWord, OtherRotation };
+  for (const Variant Kind :
+       {Variant::Check, Variant::OtherWord, Variant::OtherRotation}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::COFF;
+    Img.Base = Base;
+    Img.DynInfo.SecurityCookieRVA = 0x3000;
+    Segment Text;
+    Text.Name = ".text";
+    Text.VA = Base + 0x1000;
+    Text.Size = Text.FileSz = 0x100;
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Text.Data.assign(Text.Size, 0xcc);
+    const int32_t Cookie = static_cast<int32_t>(
+        Base + 0x3000 + (Kind == Variant::OtherWord ? 8 : 0) - (Check + 7));
+    const int32_t Report = static_cast<int32_t>(Failure - (Check + 0x19 + 5));
+    std::vector<uint8_t> Bytes{0x48, 0x3b, 0x0d};
+    for (unsigned I = 0; I < 4; ++I)
+      Bytes.push_back(uint8_t(uint32_t(Cookie) >> (8 * I)));
+    Bytes.insert(Bytes.end(),
+                 {0x75, 0x10, 0x48, 0xc1, 0xc1,
+                  uint8_t(Kind == Variant::OtherRotation ? 0x08 : 0x10), 0x66,
+                  0xf7, 0xc1, 0xff, 0xff, 0x75, 0x01, 0xc3, 0x48, 0xc1, 0xc9,
+                  0x10, 0xe9});
+    for (unsigned I = 0; I < 4; ++I)
+      Bytes.push_back(uint8_t(uint32_t(Report) >> (8 * I)));
+    std::copy(Bytes.begin(), Bytes.end(),
+              Text.Data.begin() + (Check - Text.VA));
+    Text.Data[Failure - Text.VA] = 0xc3;
+    Section TextSection;
+    TextSection.Name = ".text";
+    TextSection.VA = Text.VA;
+    TextSection.Size = TextSection.FileSz = Text.Size;
+    TextSection.Flags = Text.Flags;
+    Img.Segments.push_back(std::move(Text));
+    Img.Sections.push_back(std::move(TextSection));
+    Segment Data;
+    Data.Name = ".data";
+    Data.VA = Base + 0x3000;
+    Data.Size = Data.FileSz = 0x10;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Data.assign(Data.Size, 0);
+    Img.Segments.push_back(std::move(Data));
+    Img.KnownCodeRanges.emplace_back(Check, Check + Bytes.size());
+    Img.KnownCodeRanges.emplace_back(Failure, Failure + 1);
+    const coff_loader::X64SecurityCookieChecks Found =
+        coff_loader::getX64SecurityCookieChecks(Img);
+    if (Kind == Variant::Check) {
+      EXPECT_EQ(Found.Checks, std::vector<va_t>{Check});
+      EXPECT_EQ(Found.Failures, std::vector<va_t>{Failure});
+    } else {
+      EXPECT_TRUE(Found.Checks.empty());
+      EXPECT_TRUE(Found.Failures.empty());
+    }
+  }
+}
+
 TEST(COFFExceptionModel, BuildsCheckedHalfOpenRanges) {
   auto R = ExceptionAddressRange::fromStartAndSize(0x1000, 0x40);
   ASSERT_TRUE(R.has_value());

@@ -7639,6 +7639,16 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
     Expr += PointerArgument ? imagePointerArgument(Operand, std::move(Argument))
                             : std::move(Argument);
   }
+  // A Microsoft member the unit declares by its synthetic prototype takes
+  // the fixed parameters the prototype declares, `this` first, where the
+  // call passes fewer: the call passes what its callee reads, so the code
+  // reads none of the others, and each takes zero, as HighC passes it. A
+  // destructor whose code reads no `this` is called with none.
+  if (!RecordCall && DirectCallee && DirectCallee->isDeclaration() && !Library)
+    if (const MsvcCallee *Msvc =
+            msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI))
+      for (size_t I = Printed; I < msvcSyntheticFixedParameters(*Msvc); ++I)
+        Expr += I ? ", 0" : "0";
   Expr += ")";
   RenderingCalls.pop_back();
   if (RecordCall && RecordCall->FloatingResult) {

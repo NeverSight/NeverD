@@ -5991,7 +5991,15 @@ to `__report_gsfailure`, which never returns. The COFF loader finds each such
 check from that cookie and the check's exact bytes
 (`getX86SecurityCookieChecks` over `getCheckedX86CookieCheckSuccessPath`), so
 the image holds the checks and the targets of their failure jumps even where a
-static CRT names neither (`SecurityCookieCheckVAs`, `SecurityFailureVAs`). The
+static CRT names neither (`SecurityCookieCheckVAs`, `SecurityFailureVAs`). An
+x64 image's check compares RCX with the cookie, rotates RCX by 16 and tests
+its low 16 bits, and returns touching no register but RCX and the flags, or
+restores RCX and jumps to `__report_gsfailure`; the loader finds it the same
+way (`getX64SecurityCookieChecks`), and the target of that jump never returns
+either. Unnamed, the check's failure path returned what its target returned:
+once a catch's continuation reached the cookie check of a GS function that
+loads its result first, the check read as returning a value and its success
+path trapped (`no recovered result`); the caller returned the check's. The
 live lookup and `NoReturnTargetIndex` read those targets as they read the
 `report_gsfailure` name, and a tail call into one ends its path at the call
 (`rewriteAsTailCall`). Other tail calls into routines that never return keep
@@ -17892,7 +17900,19 @@ entry (`CxxContinuationEntries`): the continuation runs in the frame the
 funclet was entered with, the parent's, whose proof restores it there, so the
 parent's frame reads at the continuation are no incoming arguments. An FH3
 funclet is a function of its parent's FuncInfo group; an FH4 one has a
-FuncInfo of its own and is named by its parent's handler. A RETURN no
+FuncInfo of its own and is named by its parent's handler. MSVC /Od gives an
+FH4 catch block that handles no exception itself no handler data at all: its
+unwind record names no handler, so no FuncInfo of its own says that it is a
+catch funclet, and the FH4 try that names it as a handler with no
+continuation of its own does (in its parent's FuncInfo, or in that of the
+catch funclet it is nested in). Without it no such funclet's continuation
+began a block of its parent, and each function with one kept its readable
+form (`the continuation at ... begins no block of the function`), which a
+nested catch's continuation inside its catch funclet reached too. LLVM C
+plans such a funclet as the catch block its parent's tables make it
+(`planSourceMsvcCxx`), so the continuation it returns prints as the number
+its parent's dispatch compares, not as the address of those bytes in the
+image's storage, which no case matched. A RETURN no
 instruction owns (in the block CFG recovery adds for a conditional jump to
 another function's entry, as MSVC's CRT jumps to its import thunks) leaves
 only its own function's returned code and exits incomplete; it does not
@@ -26278,7 +26298,13 @@ incomplete. One the unit defines takes the parameters its definition
 declares: HighC neither casts an argument to the synthetic `this` nor types
 the local passed to it as one. GCC's MinGW C++ probes define such members
 with the integer parameter their lift recovers, and the casts named a record
-nothing declared, so the output did not compile. On an identified Linux image, a known `syscall`
+nothing declared, so the output did not compile. A call passes at least the
+fixed parameters the synthetic prototype declares, zero for each the call
+does not set: it passes what its callee reads, and a destructor whose code
+reads no `this` (`~Cleanup() { puts("cleanup"); }`) is called with none. MSVC
+/O2's PDB places such a `this` in RCX, which makes the debug signature no
+positional one; HighC then printed the call with no argument against a
+declaration with one, as LLVM C always did, and C rejected it. On an identified Linux image, a known `syscall`
 selector refines the bound through the same architecture-specific argument
 table as direct supervisor-call lowering. Complete finite selector sets use
 their largest bound; unknown selectors and other operating systems retain

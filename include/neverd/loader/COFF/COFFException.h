@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <set>
+#include <vector>
 
 namespace neverd::coff_loader {
 
@@ -87,6 +88,17 @@ inline bool exceptionHandlersSettled(const BinaryImage &Img) {
 /// Materialize the x64 RUNTIME_FUNCTION covering \p Address from
 /// BinaryImage::COFFPDataRecords when `--func` skipped it at load.
 bool ensureX64RuntimeFunction(BinaryImage &Img, va_t Address);
+
+/// An x64 image's cookie checks, MSVC's `__security_check_cookie` named or
+/// not, and the routines their failure code jumps to: the CRT's
+/// `__report_gsfailure`, which ends the process. A check compares RCX with
+/// the image's cookie, rotates RCX and tests its low 16 bits, and returns
+/// on its success path touching no register but RCX and the flags.
+struct X64SecurityCookieChecks {
+  std::vector<va_t> Checks;
+  std::vector<va_t> Failures;
+};
+X64SecurityCookieChecks getX64SecurityCookieChecks(const BinaryImage &Img);
 
 } // namespace neverd::coff_loader
 

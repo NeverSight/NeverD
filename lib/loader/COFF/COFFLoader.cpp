@@ -1206,6 +1206,14 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   auto CookieChecks = coff_loader::getX86SecurityCookieChecks(Img);
   Img.DynInfo.SecurityCookieCheckVAs = std::move(CookieChecks.Checks);
   Img.DynInfo.SecurityFailureVAs = std::move(CookieChecks.Failures);
+  // An x64 image's `__report_gsfailure` never returns either: a check's
+  // success path then leaves RAX as its caller set it, which the caller
+  // returns.
+  if (Img.Arch == Arch::X64) {
+    auto X64CookieChecks = coff_loader::getX64SecurityCookieChecks(Img);
+    Img.DynInfo.SecurityCookieCheckVAs = std::move(X64CookieChecks.Checks);
+    Img.DynInfo.SecurityFailureVAs = std::move(X64CookieChecks.Failures);
+  }
 
   if (!IsRelocatable && Img.Entry != 0)
     Img.recordRuntimeFunction(Img.Entry);
