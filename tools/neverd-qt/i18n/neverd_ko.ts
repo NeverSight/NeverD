@@ -1415,6 +1415,30 @@
         <source>Browse what every LowIR and MedIR operation does, with examples</source>
         <translation>모든 LowIR 및 MedIR 연산의 동작을 예제와 함께 살펴봅니다</translation>
     </message>
+    <message>
+        <source>Inspect a local artifact directory</source>
+        <translation>로컬 산출물 디렉터리 검사</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact on disk</source>
+        <translation>디스크의 산출물 검사</translation>
+    </message>
+    <message>
+        <source>Inspect artifact folder…</source>
+        <translation>산출물 폴더 검사…</translation>
+    </message>
+    <message>
+        <source>Inspect object file…</source>
+        <translation>오브젝트 파일 검사…</translation>
+    </message>
+    <message>
+        <source>Inspect the open file on disk</source>
+        <translation>열려 있는 파일의 디스크 내용 검사</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>오브젝트 검사기</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -1912,6 +1936,37 @@
     <message>
         <source>The input filename cannot be stored in a portable project.</source>
         <translation>이 입력 파일명은 다른 환경에서도 사용할 수 있는 프로젝트에 저장할 수 없습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>Absent</source>
+        <translation>없음</translation>
+    </message>
+    <message>
+        <source>Ambiguous mapping</source>
+        <translation>모호한 매핑</translation>
+    </message>
+    <message>
+        <source>Malformed</source>
+        <translation>잘못된 형식</translation>
+    </message>
+    <message>
+        <source>Memory only</source>
+        <translation>메모리에만 있음</translation>
+    </message>
+    <message>
+        <source>Truncated</source>
+        <translation>잘림</translation>
+    </message>
+    <message>
+        <source>Unmapped</source>
+        <translation>매핑되지 않음</translation>
+    </message>
+    <message>
+        <source>Unsupported encoding</source>
+        <translation>지원하지 않는 인코딩</translation>
     </message>
 </context>
 <context>
@@ -3735,6 +3790,451 @@ After:
     <message>
         <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
         <translation>작업 공간을 시작할 때마다 의사 코드 창에 빠른 의사 코드를 표시합니다. 창의 고속 단추로 작업 공간을 닫을 때까지 바꿀 수 있습니다</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact</source>
+        <translation>산출물 검사</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact folder</source>
+        <translation>산출물 폴더 검사</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>오브젝트 검사기</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ObjectInspectorView</name>
+    <message>
+        <source>
+Byte order: %1</source>
+        <translation>
+바이트 순서 %1</translation>
+    </message>
+    <message>
+        <source>
+Field %1</source>
+        <translation>
+필드 %1</translation>
+    </message>
+    <message>
+        <source>
+Field ID: %1</source>
+        <translation>
+필드 ID %1</translation>
+    </message>
+    <message>
+        <source>
+Raw bytes: %1</source>
+        <translation>
+원시 바이트 %1</translation>
+    </message>
+    <message>
+        <source>
+Target %1</source>
+        <translation>
+대상 %1</translation>
+    </message>
+    <message>
+        <source>%1–%2 of %3</source>
+        <translation>전체 %3개 중 %1–%2</translation>
+    </message>
+    <message>
+        <source>Architecture slice</source>
+        <translation>아키텍처 슬라이스</translation>
+    </message>
+    <message>
+        <source>Artifact input options</source>
+        <translation>산출물 입력 옵션</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>취소됨</translation>
+    </message>
+    <message>
+        <source>Choose a file to inspect from the File menu.</source>
+        <translation>파일 메뉴에서 검사할 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Clear staged plan</source>
+        <translation>스테이징된 계획 지우기</translation>
+    </message>
+    <message>
+        <source>Copy original bytes</source>
+        <translation>원본 바이트 복사</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>세부 정보</translation>
+    </message>
+    <message>
+        <source>Disassembly</source>
+        <translation>디스어셈블리</translation>
+    </message>
+    <message>
+        <source>EVM contract</source>
+        <translation>EVM 계약</translation>
+    </message>
+    <message>
+        <source>EVM hardfork</source>
+        <translation>EVM 하드포크</translation>
+    </message>
+    <message>
+        <source>Edit Plan</source>
+        <translation>편집 계획</translation>
+    </message>
+    <message>
+        <source>Edit Preview</source>
+        <translation>편집 미리 보기</translation>
+    </message>
+    <message>
+        <source>Edit plan ready.</source>
+        <translation>편집 계획이 준비되었습니다.</translation>
+    </message>
+    <message>
+        <source>Editable</source>
+        <translation>편집 가능</translation>
+    </message>
+    <message>
+        <source>Enter %1 hexadecimal byte pairs.</source>
+        <translation>16진수 두 자리씩 %1쌍을 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Entry %1</source>
+        <translation>진입점 %1</translation>
+    </message>
+    <message>
+        <source>Expected a version 1 object edit plan.</source>
+        <translation>버전 1 오브젝트 편집 계획이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Export Artifacts to a New Directory</source>
+        <translation>새 디렉터리로 산출물 내보내기</translation>
+    </message>
+    <message>
+        <source>Export Artifacts…</source>
+        <translation>산출물 내보내기…</translation>
+    </message>
+    <message>
+        <source>Export Edited Copy</source>
+        <translation>편집한 복사본 내보내기</translation>
+    </message>
+    <message>
+        <source>Export copy…</source>
+        <translation>복사본 내보내기…</translation>
+    </message>
+    <message>
+        <source>Exported a validated copy.</source>
+        <translation>검증된 복사본을 내보냈습니다.</translation>
+    </message>
+    <message>
+        <source>Exported validated artifacts.</source>
+        <translation>검증된 산출물을 내보냈습니다.</translation>
+    </message>
+    <message>
+        <source>Extract Member</source>
+        <translation>멤버 추출</translation>
+    </message>
+    <message>
+        <source>Extract Member…</source>
+        <translation>멤버 추출…</translation>
+    </message>
+    <message>
+        <source>Extracted a validated member copy.</source>
+        <translation>검증된 멤버 복사본을 추출했습니다.</translation>
+    </message>
+    <message>
+        <source>Field</source>
+        <translation>필드</translation>
+    </message>
+    <message>
+        <source>Field Hex</source>
+        <translation>필드 16진수</translation>
+    </message>
+    <message>
+        <source>File Hex</source>
+        <translation>파일 16진수</translation>
+    </message>
+    <message>
+        <source>Filter fields</source>
+        <translation>필드 필터링</translation>
+    </message>
+    <message>
+        <source>Filter fields and press Enter</source>
+        <translation>필드 필터를 입력하고 Enter 키를 누르세요</translation>
+    </message>
+    <message>
+        <source>Filter structure tables</source>
+        <translation>구조 표 필터링</translation>
+    </message>
+    <message>
+        <source>Filter tables</source>
+        <translation>표 필터링</translation>
+    </message>
+    <message>
+        <source>Import Object Edit Plan</source>
+        <translation>오브젝트 편집 계획 가져오기</translation>
+    </message>
+    <message>
+        <source>Import plan…</source>
+        <translation>계획 가져오기…</translation>
+    </message>
+    <message>
+        <source>Input %1 bytes · Output %2 bytes</source>
+        <translation>입력 %1바이트 · 출력 %2바이트</translation>
+    </message>
+    <message>
+        <source>Input kind</source>
+        <translation>입력 유형</translation>
+    </message>
+    <message>
+        <source>Input options…</source>
+        <translation>입력 옵션…</translation>
+    </message>
+    <message>
+        <source>Input range %1</source>
+        <translation>입력 범위 %1</translation>
+    </message>
+    <message>
+        <source>Inspector worker stopped.</source>
+        <translation>검사기 워커가 중지되었습니다.</translation>
+    </message>
+    <message>
+        <source>JSON files (*.json)</source>
+        <translation>JSON 파일 (*.json)</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>위치</translation>
+    </message>
+    <message>
+        <source>Member or package</source>
+        <translation>멤버 또는 패키지</translation>
+    </message>
+    <message>
+        <source>New GGUF edit plan</source>
+        <translation>새 GGUF 편집 계획</translation>
+    </message>
+    <message>
+        <source>New Web edit plan</source>
+        <translation>새 Web 편집 계획</translation>
+    </message>
+    <message>
+        <source>New edit plan…</source>
+        <translation>새 편집 계획…</translation>
+    </message>
+    <message>
+        <source>New hexadecimal bytes for %1</source>
+        <translation>%1의 새 16진수 바이트</translation>
+    </message>
+    <message>
+        <source>New template text</source>
+        <translation>새 템플릿 텍스트</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>다음</translation>
+    </message>
+    <message>
+        <source>No bytes change.</source>
+        <translation>바이트가 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>항목 없음</translation>
+    </message>
+    <message>
+        <source>No matching tables</source>
+        <translation>일치하는 표가 없습니다</translation>
+    </message>
+    <message>
+        <source>No results</source>
+        <translation>결과 없음</translation>
+    </message>
+    <message>
+        <source>No structure tables</source>
+        <translation>구조 표가 없습니다</translation>
+    </message>
+    <message>
+        <source>Object Inspector is unavailable in this worker.</source>
+        <translation>이 워커에서는 오브젝트 검사기를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Object inspection failed.</source>
+        <translation>오브젝트 검사에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>Open the mapped location in Disassembly</source>
+        <translation>디스어셈블리에서 매핑된 위치 열기</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>연산</translation>
+    </message>
+    <message>
+        <source>Output range %1</source>
+        <translation>출력 범위 %1</translation>
+    </message>
+    <message>
+        <source>Output zero padding</source>
+        <translation>출력 0 패딩</translation>
+    </message>
+    <message>
+        <source>Preview plan</source>
+        <translation>계획 미리 보기</translation>
+    </message>
+    <message>
+        <source>Preview ready.</source>
+        <translation>미리 보기가 준비되었습니다.</translation>
+    </message>
+    <message>
+        <source>Previous</source>
+        <translation>이전</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>프로필</translation>
+    </message>
+    <message>
+        <source>Raw architecture</source>
+        <translation>원시 입력 아키텍처</translation>
+    </message>
+    <message>
+        <source>Raw base address</source>
+        <translation>원시 입력 기준 주소</translation>
+    </message>
+    <message>
+        <source>Raw byte count</source>
+        <translation>원시 입력 바이트 수</translation>
+    </message>
+    <message>
+        <source>Raw file offset</source>
+        <translation>원시 입력 파일 오프셋</translation>
+    </message>
+    <message>
+        <source>Read-only</source>
+        <translation>읽기 전용</translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation>읽는 중…</translation>
+    </message>
+    <message>
+        <source>Reconstruct and keep templates</source>
+        <translation>템플릿을 유지하며 재구성</translation>
+    </message>
+    <message>
+        <source>Redo staged edit</source>
+        <translation>스테이징된 편집 다시 실행</translation>
+    </message>
+    <message>
+        <source>Remove chat template</source>
+        <translation>채팅 템플릿 제거</translation>
+    </message>
+    <message>
+        <source>Replace chat template</source>
+        <translation>채팅 템플릿 교체</translation>
+    </message>
+    <message>
+        <source>Rewrite pass</source>
+        <translation>재작성 패스</translation>
+    </message>
+    <message>
+        <source>Save Object Edit Plan</source>
+        <translation>오브젝트 편집 계획 저장</translation>
+    </message>
+    <message>
+        <source>Save plan…</source>
+        <translation>계획 저장…</translation>
+    </message>
+    <message>
+        <source>Saved edit plan.</source>
+        <translation>편집 계획을 저장했습니다.</translation>
+    </message>
+    <message>
+        <source>Show bytes encoding the field on disk</source>
+        <translation>디스크에서 필드를 인코딩하는 바이트 표시</translation>
+    </message>
+    <message>
+        <source>Show the physical bytes referenced by the field</source>
+        <translation>필드가 참조하는 물리 바이트 표시</translation>
+    </message>
+    <message>
+        <source>Signature impact %1</source>
+        <translation>서명에 미치는 영향 %1</translation>
+    </message>
+    <message>
+        <source>Signature present, unverified</source>
+        <translation>서명 있음, 미검증</translation>
+    </message>
+    <message>
+        <source>Slice %1 (%2)</source>
+        <translation>슬라이스 %1 (%2)</translation>
+    </message>
+    <message>
+        <source>Stage field edit</source>
+        <translation>필드 편집 스테이징</translation>
+    </message>
+    <message>
+        <source>Stage field edit…</source>
+        <translation>필드 편집 스테이징…</translation>
+    </message>
+    <message>
+        <source>Staged %1 field edit(s).</source>
+        <translation>필드 편집 %1건을 스테이징했습니다.</translation>
+    </message>
+    <message>
+        <source>Starting inspector worker…</source>
+        <translation>검사기 워커를 시작하는 중…</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>상태</translation>
+    </message>
+    <message>
+        <source>Structure</source>
+        <translation>구조</translation>
+    </message>
+    <message>
+        <source>Target Hex</source>
+        <translation>대상 16진수</translation>
+    </message>
+    <message>
+        <source>Tauri initializer VA</source>
+        <translation>Tauri 초기화 함수 VA</translation>
+    </message>
+    <message>
+        <source>The plan names a missing slice.</source>
+        <translation>계획에서 지정한 슬라이스가 없습니다.</translation>
+    </message>
+    <message>
+        <source>This field exceeds the structured editor's byte limit.</source>
+        <translation>이 필드가 구조 편집기의 바이트 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>This field has no mapped instruction destination</source>
+        <translation>이 필드에 매핑된 명령어 위치가 없습니다</translation>
+    </message>
+    <message>
+        <source>Undo staged edit</source>
+        <translation>스테이징된 편집 실행 취소</translation>
+    </message>
+    <message>
+        <source>Unreferenced input ranges omitted during reconstruction</source>
+        <translation>재구성에서 생략한 참조되지 않은 입력 범위</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>값</translation>
+    </message>
+    <message>
+        <source>Verified tensor payloads %1</source>
+        <translation>검증된 텐서 페이로드 %1개</translation>
     </message>
 </context>
 <context>

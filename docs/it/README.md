@@ -1,6 +1,6 @@
 **Lingue**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 5a80af8799dc800d65c3ba227cdb578e8edce910f296be92b37bf16083b2a22f -->
+<!-- i18n-source: b1f5bce783be882457c7f732548a75901aeb5239f9251bda62de3a15225e68b2 -->
 
 [← Progetto NeverD](project.md)
 
@@ -17,6 +17,7 @@ Le guide inglesi sono direttamente in `docs/`. Le traduzioni sono raggruppate in
 | [README (italiano)](project.md) | Panoramica, avvio rapido, build, SDK, CLI |
 | [Contribuire](CONTRIBUTING.md) | Ambiente, profili di build, workflow, stile e requisiti PR |
 | [Architettura](architecture.md) | Percorsi IR, confini dei componenti, lifting strict, profondità del supporto e punti di modifica |
+| [Ispettore oggetti](object-inspector.md) | Campi su disco, intervalli fisici e copie verificate tramite CLI, ambiente di lavoro e SDK |
 | [Patch da sorgenti e oggetti nativi](source-patching.md) | Compilatori, oggetti nativi, associazioni, eccezioni, transazioni e profili verificati |
 | [Analisi di sicurezza dei modelli offline](model-scan.md) | GGUF, frammenti Safetensors, template associati, struttura ONNX e modelli locali di riferimento |
 | [Analisi Web offline](web-analysis.md) | Ispezione C++ di artefatti, sorgenti, associazioni e mappe, criteri dei metadati, SDK e verifica attuale |

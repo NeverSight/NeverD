@@ -1,6 +1,6 @@
 **語言**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 5a80af8799dc800d65c3ba227cdb578e8edce910f296be92b37bf16083b2a22f -->
+<!-- i18n-source: b1f5bce783be882457c7f732548a75901aeb5239f9251bda62de3a15225e68b2 -->
 
 [← NeverD 專案](project.md)
 
@@ -17,6 +17,7 @@
 | [專案說明（繁體中文）](project.md) | 概覽、快速開始、建置、SDK、CLI |
 | [貢獻指南](CONTRIBUTING.md) | 開發環境、建置設定、工作流程、風格與 PR 要求 |
 | [架構](architecture.md) | IR 路徑、元件邊界、嚴格提升、支援深度與修改位置 |
+| [物件檢查器](object-inspector.md) | 透過 CLI、工作臺與 SDK 檢視磁碟欄位、實體範圍並匯出經驗證的副本 |
 | [原始碼與原生物件 patch](source-patching.md) | 編譯器選擇、原生物件、位址繫結、例外、發佈交易與已驗證設定 |
 | [離線模型安全掃描](model-scan.md) | GGUF、分片 Safetensors、配套範本、ONNX 結構與本機基準比對 |
 | [離線 Web 分析](web-analysis.md) | C++ 製品、原始碼、繫結與映射檢查，中繼資料策略、SDK 與目前驗證範圍 |

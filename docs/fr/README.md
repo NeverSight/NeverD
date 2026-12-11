@@ -1,6 +1,6 @@
 **Langues**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 5a80af8799dc800d65c3ba227cdb578e8edce910f296be92b37bf16083b2a22f -->
+<!-- i18n-source: b1f5bce783be882457c7f732548a75901aeb5239f9251bda62de3a15225e68b2 -->
 
 [← Projet NeverD](project.md)
 
@@ -17,6 +17,7 @@ Les guides anglais se trouvent directement dans `docs/`. Les traductions sont re
 | [README (français)](project.md) | Aperçu, démarrage rapide, compilation, SDK, CLI |
 | [Contribution](CONTRIBUTING.md) | Environnement, profils de compilation, workflow, style et exigences de PR |
 | [Architecture](architecture.md) | Parcours IR, frontières, lifting strict, profondeur de support et points de modification |
+| [Inspecteur d’objets](object-inspector.md) | Champs sur disque, plages physiques et copies vérifiées dans la CLI, l’atelier et le SDK |
 | [Correctifs de source et objets natifs](source-patching.md) | Compilateurs, objets natifs, liaisons, exceptions, transactions et profils vérifiés |
 | [Analyse de sécurité des modèles hors ligne](model-scan.md) | GGUF, fragments Safetensors, gabarits associés, structure ONNX et modèles de référence locaux |
 | [Analyse Web hors ligne](web-analysis.md) | Inspection C++ des artefacts, sources, liaisons et cartes, politique des métadonnées, SDK et validation actuelle |

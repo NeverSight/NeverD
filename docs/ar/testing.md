@@ -485,6 +485,8 @@ ctest --test-dir build-release -L '^NeverDDriverEmulation' --output-on-failure
 
 ## توزيع الاختبارات
 
+تتحقق [اختبارات فاحص الكائنات](object-inspector.md#qualification) من إحداثيات القرص وتصدير الخطط وتطابق نتائج CLI وواجهة C وعملية العمل وQt.
+
 ينشئ `add_neverd_unittest` ملف GoogleTest تنفيذيًا واحدًا، ويمنح كل حالة مكتشفة
 وسم CTest يساوي اسم ذلك الهدف التنفيذي.
 

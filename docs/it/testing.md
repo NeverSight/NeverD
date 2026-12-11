@@ -499,6 +499,8 @@ I test di annullamento coprono scadenze virtuali riservate ai trasferimenti e ca
 
 ## Organizzazione dei test
 
+I [test dell’ispettore oggetti](object-inspector.md#qualification) verificano le coordinate su disco, l’esportazione dei piani e la corrispondenza fra CLI, API C, processo di lavoro e Qt.
+
 `add_neverd_unittest` crea un eseguibile GoogleTest e assegna a ogni caso
 scoperto una label CTest uguale al nome del target eseguibile.
 

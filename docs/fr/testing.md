@@ -501,6 +501,8 @@ Les tests d’annulation couvrent les échéances virtuelles réservées aux tra
 
 ## Organisation des tests
 
+Les [tests de l’inspecteur d’objets](object-inspector.md#qualification) vérifient les coordonnées sur disque, l’exportation des plans et la concordance entre la CLI, l’API C, le processus de travail et Qt.
+
 `add_neverd_unittest` crée un exécutable GoogleTest et attribue à chaque cas
 découvert un label CTest identique au nom de cette cible.
 

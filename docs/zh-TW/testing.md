@@ -478,6 +478,8 @@ V9 schema 測試往返驗證八種次要功能名稱，並與生命週期完成�
 
 ## 測試配置
 
+[物件檢查器測試](object-inspector.md#qualification)涵蓋磁碟座標、編輯計畫匯出，以及 CLI、C API、工作程序與 Qt 的結果一致性。
+
 `add_neverd_unittest` 建立一個 GoogleTest 可執行檔，並為每個發現的案例指定
 與該可執行目標同名的 CTest 標籤。
 

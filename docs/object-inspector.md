@@ -1,7 +1,11 @@
+**Languages**: [English](object-inspector.md) | [简体中文](zh-CN/object-inspector.md) | [繁體中文](zh-TW/object-inspector.md) | [日本語](ja/object-inspector.md) | [한국어](ko/object-inspector.md) | [Français](fr/object-inspector.md) | [Deutsch](de/object-inspector.md) | [Español](es/object-inspector.md) | [Italiano](it/object-inspector.md) | [Русский](ru/object-inspector.md) | [العربية](ar/object-inspector.md)
+
+[← Documentation index](README.md)
+
 # Object Inspector
 
 Object Inspector reads the stored structure of a local artifact before NeverD
-starts program analysis. The CLI, the version 1 C API, and the workbench use
+starts program analysis. The CLI, the version 1 C API (`neverd_object_inspector_json_v1`), and the workbench use
 the same queries, field IDs, coordinates, diagnostics, and edit plans.
 
 ## Inspect an artifact
@@ -98,9 +102,10 @@ remain available for their specialized operations.
 
 Raw inputs require an explicit map. Archive member selection requires an
 unambiguous embedded member. Thin archive entries describe external inputs.
-Object Inspector can inspect selected Mach-O members of a local app bundle or
-of an admitted IPA, and selected DEX files of an admitted APK. Member extraction is an explicit operation with a new output path. Use an exact
-local Web producer profile for a packaged native file. For example, select
+Object Inspector can inspect selected Mach-O members of a local `.app` bundle or
+of an admitted IPA, and selected DEX files of an admitted APK. Member extraction
+is an explicit operation with a new output path. Use an exact local Web producer
+profile for a packaged native file. For example, select
 `--input-kind=web --profile=node-sea-22.15.0-elf-x64-v1` and request the
 `records` table. The Bun, Wails, Tauri, and DataPack profiles use their
 registered export operations and require a fresh output directory.

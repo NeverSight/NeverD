@@ -1415,6 +1415,30 @@
         <source>Browse what every LowIR and MedIR operation does, with examples</source>
         <translation>瀏覽每個 LowIR 與 MedIR 操作的作用，並提供範例</translation>
     </message>
+    <message>
+        <source>Inspect a local artifact directory</source>
+        <translation>檢查本機成品目錄</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact on disk</source>
+        <translation>檢查磁碟上的成品</translation>
+    </message>
+    <message>
+        <source>Inspect artifact folder…</source>
+        <translation>檢查成品資料夾…</translation>
+    </message>
+    <message>
+        <source>Inspect object file…</source>
+        <translation>檢查物件檔案…</translation>
+    </message>
+    <message>
+        <source>Inspect the open file on disk</source>
+        <translation>檢查已開啟檔案的磁碟內容</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>物件檢查器</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -1912,6 +1936,37 @@
     <message>
         <source>The input filename cannot be stored in a portable project.</source>
         <translation>此輸入檔名無法儲存在跨平台專案中。</translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>Absent</source>
+        <translation>不存在</translation>
+    </message>
+    <message>
+        <source>Ambiguous mapping</source>
+        <translation>對應有歧義</translation>
+    </message>
+    <message>
+        <source>Malformed</source>
+        <translation>格式錯誤</translation>
+    </message>
+    <message>
+        <source>Memory only</source>
+        <translation>僅在記憶體中</translation>
+    </message>
+    <message>
+        <source>Truncated</source>
+        <translation>已截斷</translation>
+    </message>
+    <message>
+        <source>Unmapped</source>
+        <translation>未對應</translation>
+    </message>
+    <message>
+        <source>Unsupported encoding</source>
+        <translation>不支援的編碼</translation>
     </message>
 </context>
 <context>
@@ -3735,6 +3790,451 @@ After:
     <message>
         <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
         <translation>每次啟動工作區時，虛擬碼視窗顯示快速虛擬碼；視窗中的「快速」按鈕可在工作區關閉前變更此設定</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact</source>
+        <translation>檢查成品</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact folder</source>
+        <translation>檢查成品資料夾</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>物件檢查器</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ObjectInspectorView</name>
+    <message>
+        <source>
+Byte order: %1</source>
+        <translation>
+位元組順序 %1</translation>
+    </message>
+    <message>
+        <source>
+Field %1</source>
+        <translation>
+欄位 %1</translation>
+    </message>
+    <message>
+        <source>
+Field ID: %1</source>
+        <translation>
+欄位 ID %1</translation>
+    </message>
+    <message>
+        <source>
+Raw bytes: %1</source>
+        <translation>
+原始位元組 %1</translation>
+    </message>
+    <message>
+        <source>
+Target %1</source>
+        <translation>
+目標 %1</translation>
+    </message>
+    <message>
+        <source>%1–%2 of %3</source>
+        <translation>第 %1–%2 項，共 %3 項</translation>
+    </message>
+    <message>
+        <source>Architecture slice</source>
+        <translation>架構切片</translation>
+    </message>
+    <message>
+        <source>Artifact input options</source>
+        <translation>成品輸入選項</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>已取消</translation>
+    </message>
+    <message>
+        <source>Choose a file to inspect from the File menu.</source>
+        <translation>從「檔案」選單選取要檢查的檔案。</translation>
+    </message>
+    <message>
+        <source>Clear staged plan</source>
+        <translation>清除暫存計畫</translation>
+    </message>
+    <message>
+        <source>Copy original bytes</source>
+        <translation>複製原始位元組</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>詳細資料</translation>
+    </message>
+    <message>
+        <source>Disassembly</source>
+        <translation>反組譯</translation>
+    </message>
+    <message>
+        <source>EVM contract</source>
+        <translation>EVM 合約</translation>
+    </message>
+    <message>
+        <source>EVM hardfork</source>
+        <translation>EVM 硬分叉</translation>
+    </message>
+    <message>
+        <source>Edit Plan</source>
+        <translation>編輯計畫</translation>
+    </message>
+    <message>
+        <source>Edit Preview</source>
+        <translation>編輯預覽</translation>
+    </message>
+    <message>
+        <source>Edit plan ready.</source>
+        <translation>編輯計畫已就緒。</translation>
+    </message>
+    <message>
+        <source>Editable</source>
+        <translation>可編輯</translation>
+    </message>
+    <message>
+        <source>Enter %1 hexadecimal byte pairs.</source>
+        <translation>請輸入 %1 對十六進位數字。</translation>
+    </message>
+    <message>
+        <source>Entry %1</source>
+        <translation>入口 %1</translation>
+    </message>
+    <message>
+        <source>Expected a version 1 object edit plan.</source>
+        <translation>需要版本 1 的物件編輯計畫。</translation>
+    </message>
+    <message>
+        <source>Export Artifacts to a New Directory</source>
+        <translation>將成品匯出到新目錄</translation>
+    </message>
+    <message>
+        <source>Export Artifacts…</source>
+        <translation>匯出成品…</translation>
+    </message>
+    <message>
+        <source>Export Edited Copy</source>
+        <translation>匯出編輯後的副本</translation>
+    </message>
+    <message>
+        <source>Export copy…</source>
+        <translation>匯出副本…</translation>
+    </message>
+    <message>
+        <source>Exported a validated copy.</source>
+        <translation>已匯出經驗證的副本。</translation>
+    </message>
+    <message>
+        <source>Exported validated artifacts.</source>
+        <translation>已匯出經驗證的成品。</translation>
+    </message>
+    <message>
+        <source>Extract Member</source>
+        <translation>擷取成員</translation>
+    </message>
+    <message>
+        <source>Extract Member…</source>
+        <translation>擷取成員…</translation>
+    </message>
+    <message>
+        <source>Extracted a validated member copy.</source>
+        <translation>已擷取經驗證的成員副本。</translation>
+    </message>
+    <message>
+        <source>Field</source>
+        <translation>欄位</translation>
+    </message>
+    <message>
+        <source>Field Hex</source>
+        <translation>欄位十六進位</translation>
+    </message>
+    <message>
+        <source>File Hex</source>
+        <translation>檔案十六進位</translation>
+    </message>
+    <message>
+        <source>Filter fields</source>
+        <translation>篩選欄位</translation>
+    </message>
+    <message>
+        <source>Filter fields and press Enter</source>
+        <translation>篩選欄位，按 Enter 查詢</translation>
+    </message>
+    <message>
+        <source>Filter structure tables</source>
+        <translation>篩選結構表</translation>
+    </message>
+    <message>
+        <source>Filter tables</source>
+        <translation>篩選表格</translation>
+    </message>
+    <message>
+        <source>Import Object Edit Plan</source>
+        <translation>匯入物件編輯計畫</translation>
+    </message>
+    <message>
+        <source>Import plan…</source>
+        <translation>匯入計畫…</translation>
+    </message>
+    <message>
+        <source>Input %1 bytes · Output %2 bytes</source>
+        <translation>輸入 %1 位元組 · 輸出 %2 位元組</translation>
+    </message>
+    <message>
+        <source>Input kind</source>
+        <translation>輸入類型</translation>
+    </message>
+    <message>
+        <source>Input options…</source>
+        <translation>輸入選項…</translation>
+    </message>
+    <message>
+        <source>Input range %1</source>
+        <translation>輸入範圍 %1</translation>
+    </message>
+    <message>
+        <source>Inspector worker stopped.</source>
+        <translation>檢查器工作程序已停止。</translation>
+    </message>
+    <message>
+        <source>JSON files (*.json)</source>
+        <translation>JSON 檔案 (*.json)</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>位置</translation>
+    </message>
+    <message>
+        <source>Member or package</source>
+        <translation>成員或套件</translation>
+    </message>
+    <message>
+        <source>New GGUF edit plan</source>
+        <translation>新增 GGUF 編輯計畫</translation>
+    </message>
+    <message>
+        <source>New Web edit plan</source>
+        <translation>新增 Web 編輯計畫</translation>
+    </message>
+    <message>
+        <source>New edit plan…</source>
+        <translation>新增編輯計畫…</translation>
+    </message>
+    <message>
+        <source>New hexadecimal bytes for %1</source>
+        <translation>%1 的新十六進位位元組</translation>
+    </message>
+    <message>
+        <source>New template text</source>
+        <translation>新範本文字</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>下一個</translation>
+    </message>
+    <message>
+        <source>No bytes change.</source>
+        <translation>位元組未變更。</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>無項目</translation>
+    </message>
+    <message>
+        <source>No matching tables</source>
+        <translation>沒有相符的表格</translation>
+    </message>
+    <message>
+        <source>No results</source>
+        <translation>無結果</translation>
+    </message>
+    <message>
+        <source>No structure tables</source>
+        <translation>沒有結構表</translation>
+    </message>
+    <message>
+        <source>Object Inspector is unavailable in this worker.</source>
+        <translation>此工作程序不支援物件檢查器。</translation>
+    </message>
+    <message>
+        <source>Object inspection failed.</source>
+        <translation>物件檢查失敗。</translation>
+    </message>
+    <message>
+        <source>Open the mapped location in Disassembly</source>
+        <translation>在反組譯中開啟對應位置</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>操作</translation>
+    </message>
+    <message>
+        <source>Output range %1</source>
+        <translation>輸出範圍 %1</translation>
+    </message>
+    <message>
+        <source>Output zero padding</source>
+        <translation>輸出零填充</translation>
+    </message>
+    <message>
+        <source>Preview plan</source>
+        <translation>預覽計畫</translation>
+    </message>
+    <message>
+        <source>Preview ready.</source>
+        <translation>預覽已就緒。</translation>
+    </message>
+    <message>
+        <source>Previous</source>
+        <translation>上一個</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>設定</translation>
+    </message>
+    <message>
+        <source>Raw architecture</source>
+        <translation>原始輸入架構</translation>
+    </message>
+    <message>
+        <source>Raw base address</source>
+        <translation>原始輸入基底位址</translation>
+    </message>
+    <message>
+        <source>Raw byte count</source>
+        <translation>原始輸入位元組數</translation>
+    </message>
+    <message>
+        <source>Raw file offset</source>
+        <translation>原始輸入檔案位移</translation>
+    </message>
+    <message>
+        <source>Read-only</source>
+        <translation>唯讀</translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation>正在讀取…</translation>
+    </message>
+    <message>
+        <source>Reconstruct and keep templates</source>
+        <translation>重建並保留範本</translation>
+    </message>
+    <message>
+        <source>Redo staged edit</source>
+        <translation>重做暫存的編輯</translation>
+    </message>
+    <message>
+        <source>Remove chat template</source>
+        <translation>移除聊天範本</translation>
+    </message>
+    <message>
+        <source>Replace chat template</source>
+        <translation>取代聊天範本</translation>
+    </message>
+    <message>
+        <source>Rewrite pass</source>
+        <translation>重寫步驟</translation>
+    </message>
+    <message>
+        <source>Save Object Edit Plan</source>
+        <translation>儲存物件編輯計畫</translation>
+    </message>
+    <message>
+        <source>Save plan…</source>
+        <translation>儲存計畫…</translation>
+    </message>
+    <message>
+        <source>Saved edit plan.</source>
+        <translation>編輯計畫已儲存。</translation>
+    </message>
+    <message>
+        <source>Show bytes encoding the field on disk</source>
+        <translation>顯示欄位在磁碟上的編碼位元組</translation>
+    </message>
+    <message>
+        <source>Show the physical bytes referenced by the field</source>
+        <translation>顯示欄位引用的實體位元組</translation>
+    </message>
+    <message>
+        <source>Signature impact %1</source>
+        <translation>簽署影響 %1</translation>
+    </message>
+    <message>
+        <source>Signature present, unverified</source>
+        <translation>存在簽章，尚未驗證</translation>
+    </message>
+    <message>
+        <source>Slice %1 (%2)</source>
+        <translation>切片 %1（%2）</translation>
+    </message>
+    <message>
+        <source>Stage field edit</source>
+        <translation>暫存欄位編輯</translation>
+    </message>
+    <message>
+        <source>Stage field edit…</source>
+        <translation>暫存欄位編輯…</translation>
+    </message>
+    <message>
+        <source>Staged %1 field edit(s).</source>
+        <translation>已暫存 %1 項欄位編輯。</translation>
+    </message>
+    <message>
+        <source>Starting inspector worker…</source>
+        <translation>正在啟動檢查器工作程序…</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>狀態</translation>
+    </message>
+    <message>
+        <source>Structure</source>
+        <translation>結構</translation>
+    </message>
+    <message>
+        <source>Target Hex</source>
+        <translation>目標十六進位</translation>
+    </message>
+    <message>
+        <source>Tauri initializer VA</source>
+        <translation>Tauri 初始化函式 VA</translation>
+    </message>
+    <message>
+        <source>The plan names a missing slice.</source>
+        <translation>計畫選定的切片不存在。</translation>
+    </message>
+    <message>
+        <source>This field exceeds the structured editor's byte limit.</source>
+        <translation>此欄位超出結構編輯器的位元組限制。</translation>
+    </message>
+    <message>
+        <source>This field has no mapped instruction destination</source>
+        <translation>此欄位未對應任何指令位置</translation>
+    </message>
+    <message>
+        <source>Undo staged edit</source>
+        <translation>復原暫存的編輯</translation>
+    </message>
+    <message>
+        <source>Unreferenced input ranges omitted during reconstruction</source>
+        <translation>重建時略過的未參照輸入範圍</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>值</translation>
+    </message>
+    <message>
+        <source>Verified tensor payloads %1</source>
+        <translation>已驗證 %1 個張量的有效負載</translation>
     </message>
 </context>
 <context>

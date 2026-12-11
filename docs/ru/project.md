@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1effa37f788f29b5ca36e8f78116e3c7eaa8cf1ed21e92d63c82a2bd59a20393 -->
+<!-- i18n-source: ac75cc94d473fcf0fcd8a62b90bcab507e09b913288f05fbf4a13750d34b0077 -->
 
 <div align="center">
 
@@ -182,6 +182,8 @@ cmake --build build --target check-neverd
 <!-- i18n-section: cli -->
 
 ## CLI
+
+В [инспекторе объектов](object-inspector.md) команда `neverd objdump` показывает сохранённые поля, а `neverd objedit` позволяет просмотреть правки и экспортировать копию.
 
 ```text
 neverd <command> [options] <binary>

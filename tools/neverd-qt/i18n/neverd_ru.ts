@@ -1415,6 +1415,30 @@
         <source>Browse what every LowIR and MedIR operation does, with examples</source>
         <translation>Просмотр того, что делает каждая операция LowIR и MedIR, с примерами</translation>
     </message>
+    <message>
+        <source>Inspect a local artifact directory</source>
+        <translation>Исследовать локальный каталог артефактов</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact on disk</source>
+        <translation>Исследовать артефакт на диске</translation>
+    </message>
+    <message>
+        <source>Inspect artifact folder…</source>
+        <translation>Исследовать папку артефактов…</translation>
+    </message>
+    <message>
+        <source>Inspect object file…</source>
+        <translation>Исследовать объектный файл…</translation>
+    </message>
+    <message>
+        <source>Inspect the open file on disk</source>
+        <translation>Исследовать открытый файл на диске</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>Инспектор объектов</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -1912,6 +1936,37 @@
     <message>
         <source>The input filename cannot be stored in a portable project.</source>
         <translation>Это имя входного файла нельзя сохранить в переносимом проекте.</translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>Absent</source>
+        <translation>Отсутствует</translation>
+    </message>
+    <message>
+        <source>Ambiguous mapping</source>
+        <translation>Неоднозначное отображение</translation>
+    </message>
+    <message>
+        <source>Malformed</source>
+        <translation>Некорректный формат</translation>
+    </message>
+    <message>
+        <source>Memory only</source>
+        <translation>Только в памяти</translation>
+    </message>
+    <message>
+        <source>Truncated</source>
+        <translation>Усечено</translation>
+    </message>
+    <message>
+        <source>Unmapped</source>
+        <translation>Не отображено</translation>
+    </message>
+    <message>
+        <source>Unsupported encoding</source>
+        <translation>Неподдерживаемое кодирование</translation>
     </message>
 </context>
 <context>
@@ -3747,6 +3802,451 @@ After:
     <message>
         <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
         <translation>При каждом запуске рабочей области окна псевдокода показывают быстрый псевдокод; их кнопка «Быстро» меняет это до закрытия рабочей области</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact</source>
+        <translation>Исследовать артефакт</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact folder</source>
+        <translation>Исследовать папку артефактов</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>Инспектор объектов</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ObjectInspectorView</name>
+    <message>
+        <source>
+Byte order: %1</source>
+        <translation>
+Порядок байтов: %1</translation>
+    </message>
+    <message>
+        <source>
+Field %1</source>
+        <translation>
+Поле %1</translation>
+    </message>
+    <message>
+        <source>
+Field ID: %1</source>
+        <translation>
+Идентификатор поля: %1</translation>
+    </message>
+    <message>
+        <source>
+Raw bytes: %1</source>
+        <translation>
+Необработанные байты: %1</translation>
+    </message>
+    <message>
+        <source>
+Target %1</source>
+        <translation>
+Цель %1</translation>
+    </message>
+    <message>
+        <source>%1–%2 of %3</source>
+        <translation>%1–%2 из %3</translation>
+    </message>
+    <message>
+        <source>Architecture slice</source>
+        <translation>Срез архитектуры</translation>
+    </message>
+    <message>
+        <source>Artifact input options</source>
+        <translation>Параметры входного артефакта</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Отменено</translation>
+    </message>
+    <message>
+        <source>Choose a file to inspect from the File menu.</source>
+        <translation>Выберите файл для исследования в меню «Файл».</translation>
+    </message>
+    <message>
+        <source>Clear staged plan</source>
+        <translation>Очистить подготовленный план</translation>
+    </message>
+    <message>
+        <source>Copy original bytes</source>
+        <translation>Скопировать исходные байты</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Подробности</translation>
+    </message>
+    <message>
+        <source>Disassembly</source>
+        <translation>Дизассемблированный код</translation>
+    </message>
+    <message>
+        <source>EVM contract</source>
+        <translation>Контракт EVM</translation>
+    </message>
+    <message>
+        <source>EVM hardfork</source>
+        <translation>Хардфорк EVM</translation>
+    </message>
+    <message>
+        <source>Edit Plan</source>
+        <translation>План изменений</translation>
+    </message>
+    <message>
+        <source>Edit Preview</source>
+        <translation>Предпросмотр изменений</translation>
+    </message>
+    <message>
+        <source>Edit plan ready.</source>
+        <translation>План изменений готов.</translation>
+    </message>
+    <message>
+        <source>Editable</source>
+        <translation>Доступно для правки</translation>
+    </message>
+    <message>
+        <source>Enter %1 hexadecimal byte pairs.</source>
+        <translation>Введите шестнадцатеричные пары. Количество: %1.</translation>
+    </message>
+    <message>
+        <source>Entry %1</source>
+        <translation>Запись %1</translation>
+    </message>
+    <message>
+        <source>Expected a version 1 object edit plan.</source>
+        <translation>Ожидался план изменений объекта версии 1.</translation>
+    </message>
+    <message>
+        <source>Export Artifacts to a New Directory</source>
+        <translation>Экспортировать артефакты в новый каталог</translation>
+    </message>
+    <message>
+        <source>Export Artifacts…</source>
+        <translation>Экспортировать артефакты…</translation>
+    </message>
+    <message>
+        <source>Export Edited Copy</source>
+        <translation>Экспортировать изменённую копию</translation>
+    </message>
+    <message>
+        <source>Export copy…</source>
+        <translation>Экспортировать копию…</translation>
+    </message>
+    <message>
+        <source>Exported a validated copy.</source>
+        <translation>Проверенная копия экспортирована.</translation>
+    </message>
+    <message>
+        <source>Exported validated artifacts.</source>
+        <translation>Проверенные артефакты экспортированы.</translation>
+    </message>
+    <message>
+        <source>Extract Member</source>
+        <translation>Извлечь элемент</translation>
+    </message>
+    <message>
+        <source>Extract Member…</source>
+        <translation>Извлечь элемент…</translation>
+    </message>
+    <message>
+        <source>Extracted a validated member copy.</source>
+        <translation>Проверенная копия элемента извлечена.</translation>
+    </message>
+    <message>
+        <source>Field</source>
+        <translation>Поле</translation>
+    </message>
+    <message>
+        <source>Field Hex</source>
+        <translation>Байты поля (hex)</translation>
+    </message>
+    <message>
+        <source>File Hex</source>
+        <translation>Байты файла (hex)</translation>
+    </message>
+    <message>
+        <source>Filter fields</source>
+        <translation>Фильтровать поля</translation>
+    </message>
+    <message>
+        <source>Filter fields and press Enter</source>
+        <translation>Введите фильтр полей и нажмите Enter</translation>
+    </message>
+    <message>
+        <source>Filter structure tables</source>
+        <translation>Фильтровать таблицы структур</translation>
+    </message>
+    <message>
+        <source>Filter tables</source>
+        <translation>Фильтровать таблицы</translation>
+    </message>
+    <message>
+        <source>Import Object Edit Plan</source>
+        <translation>Импортировать план изменений объекта</translation>
+    </message>
+    <message>
+        <source>Import plan…</source>
+        <translation>Импортировать план…</translation>
+    </message>
+    <message>
+        <source>Input %1 bytes · Output %2 bytes</source>
+        <translation>Вход: %1 байт · Выход: %2 байт</translation>
+    </message>
+    <message>
+        <source>Input kind</source>
+        <translation>Тип входных данных</translation>
+    </message>
+    <message>
+        <source>Input options…</source>
+        <translation>Параметры ввода…</translation>
+    </message>
+    <message>
+        <source>Input range %1</source>
+        <translation>Диапазон входных данных %1</translation>
+    </message>
+    <message>
+        <source>Inspector worker stopped.</source>
+        <translation>Процесс инспектора остановлен.</translation>
+    </message>
+    <message>
+        <source>JSON files (*.json)</source>
+        <translation>Файлы JSON (*.json)</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>Расположение</translation>
+    </message>
+    <message>
+        <source>Member or package</source>
+        <translation>Элемент или пакет</translation>
+    </message>
+    <message>
+        <source>New GGUF edit plan</source>
+        <translation>Новый план изменений GGUF</translation>
+    </message>
+    <message>
+        <source>New Web edit plan</source>
+        <translation>Новый план изменений Web</translation>
+    </message>
+    <message>
+        <source>New edit plan…</source>
+        <translation>Новый план изменений…</translation>
+    </message>
+    <message>
+        <source>New hexadecimal bytes for %1</source>
+        <translation>Новые шестнадцатеричные байты для %1</translation>
+    </message>
+    <message>
+        <source>New template text</source>
+        <translation>Новый текст шаблона</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>Далее</translation>
+    </message>
+    <message>
+        <source>No bytes change.</source>
+        <translation>Байты остаются без изменений.</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>Нет элементов</translation>
+    </message>
+    <message>
+        <source>No matching tables</source>
+        <translation>Нет подходящих таблиц</translation>
+    </message>
+    <message>
+        <source>No results</source>
+        <translation>Нет результатов</translation>
+    </message>
+    <message>
+        <source>No structure tables</source>
+        <translation>Нет таблиц структур</translation>
+    </message>
+    <message>
+        <source>Object Inspector is unavailable in this worker.</source>
+        <translation>Инспектор объектов недоступен в этом процессе.</translation>
+    </message>
+    <message>
+        <source>Object inspection failed.</source>
+        <translation>Не удалось исследовать объект.</translation>
+    </message>
+    <message>
+        <source>Open the mapped location in Disassembly</source>
+        <translation>Открыть соответствующую позицию в дизассемблере</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>Операция</translation>
+    </message>
+    <message>
+        <source>Output range %1</source>
+        <translation>Диапазон выходных данных %1</translation>
+    </message>
+    <message>
+        <source>Output zero padding</source>
+        <translation>Заполнение выхода нулями</translation>
+    </message>
+    <message>
+        <source>Preview plan</source>
+        <translation>Показать предпросмотр плана</translation>
+    </message>
+    <message>
+        <source>Preview ready.</source>
+        <translation>Предпросмотр готов.</translation>
+    </message>
+    <message>
+        <source>Previous</source>
+        <translation>Назад</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>Профиль</translation>
+    </message>
+    <message>
+        <source>Raw architecture</source>
+        <translation>Архитектура необработанных данных</translation>
+    </message>
+    <message>
+        <source>Raw base address</source>
+        <translation>Базовый адрес необработанных данных</translation>
+    </message>
+    <message>
+        <source>Raw byte count</source>
+        <translation>Число байтов необработанных данных</translation>
+    </message>
+    <message>
+        <source>Raw file offset</source>
+        <translation>Смещение необработанных данных в файле</translation>
+    </message>
+    <message>
+        <source>Read-only</source>
+        <translation>Только чтение</translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation>Чтение…</translation>
+    </message>
+    <message>
+        <source>Reconstruct and keep templates</source>
+        <translation>Пересобрать с сохранением шаблонов</translation>
+    </message>
+    <message>
+        <source>Redo staged edit</source>
+        <translation>Повторить подготовленное изменение</translation>
+    </message>
+    <message>
+        <source>Remove chat template</source>
+        <translation>Удалить шаблон чата</translation>
+    </message>
+    <message>
+        <source>Replace chat template</source>
+        <translation>Заменить шаблон чата</translation>
+    </message>
+    <message>
+        <source>Rewrite pass</source>
+        <translation>Проход перезаписи</translation>
+    </message>
+    <message>
+        <source>Save Object Edit Plan</source>
+        <translation>Сохранить план изменений объекта</translation>
+    </message>
+    <message>
+        <source>Save plan…</source>
+        <translation>Сохранить план…</translation>
+    </message>
+    <message>
+        <source>Saved edit plan.</source>
+        <translation>План изменений сохранён.</translation>
+    </message>
+    <message>
+        <source>Show bytes encoding the field on disk</source>
+        <translation>Показать байты, кодирующие поле в файле</translation>
+    </message>
+    <message>
+        <source>Show the physical bytes referenced by the field</source>
+        <translation>Показать физические байты, на которые ссылается поле</translation>
+    </message>
+    <message>
+        <source>Signature impact %1</source>
+        <translation>Влияние на подпись %1</translation>
+    </message>
+    <message>
+        <source>Signature present, unverified</source>
+        <translation>Подпись есть, проверка не выполнена</translation>
+    </message>
+    <message>
+        <source>Slice %1 (%2)</source>
+        <translation>Срез %1 (%2)</translation>
+    </message>
+    <message>
+        <source>Stage field edit</source>
+        <translation>Подготовить изменение поля</translation>
+    </message>
+    <message>
+        <source>Stage field edit…</source>
+        <translation>Подготовить изменение поля…</translation>
+    </message>
+    <message>
+        <source>Staged %1 field edit(s).</source>
+        <translation>Подготовлено изменений полей: %1.</translation>
+    </message>
+    <message>
+        <source>Starting inspector worker…</source>
+        <translation>Запуск процесса инспектора…</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>Состояние</translation>
+    </message>
+    <message>
+        <source>Structure</source>
+        <translation>Структура</translation>
+    </message>
+    <message>
+        <source>Target Hex</source>
+        <translation>Целевые байты (hex)</translation>
+    </message>
+    <message>
+        <source>Tauri initializer VA</source>
+        <translation>Виртуальный адрес инициализатора Tauri</translation>
+    </message>
+    <message>
+        <source>The plan names a missing slice.</source>
+        <translation>В плане указан отсутствующий срез.</translation>
+    </message>
+    <message>
+        <source>This field exceeds the structured editor's byte limit.</source>
+        <translation>Поле превышает ограничение редактора структур на размер в байтах.</translation>
+    </message>
+    <message>
+        <source>This field has no mapped instruction destination</source>
+        <translation>У этого поля нет соответствующей позиции инструкции</translation>
+    </message>
+    <message>
+        <source>Undo staged edit</source>
+        <translation>Отменить подготовленное изменение</translation>
+    </message>
+    <message>
+        <source>Unreferenced input ranges omitted during reconstruction</source>
+        <translation>Диапазоны входных данных без ссылок, пропущенные при пересборке</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>Значение</translation>
+    </message>
+    <message>
+        <source>Verified tensor payloads %1</source>
+        <translation>Проверено наборов данных тензоров: %1</translation>
     </message>
 </context>
 <context>

@@ -1415,6 +1415,30 @@
         <source>Browse what every LowIR and MedIR operation does, with examples</source>
         <translation>すべての LowIR と MedIR の操作の動作を例付きで調べます</translation>
     </message>
+    <message>
+        <source>Inspect a local artifact directory</source>
+        <translation>ローカル成果物のディレクトリを検査</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact on disk</source>
+        <translation>ディスク上の成果物を検査</translation>
+    </message>
+    <message>
+        <source>Inspect artifact folder…</source>
+        <translation>成果物フォルダーを検査…</translation>
+    </message>
+    <message>
+        <source>Inspect object file…</source>
+        <translation>オブジェクトファイルを検査…</translation>
+    </message>
+    <message>
+        <source>Inspect the open file on disk</source>
+        <translation>開いているファイルのディスク上の内容を検査</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>オブジェクトインスペクター</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -1912,6 +1936,37 @@
     <message>
         <source>The input filename cannot be stored in a portable project.</source>
         <translation>この入力ファイル名は、他の環境でも使用できるプロジェクトには保存できません。</translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>Absent</source>
+        <translation>なし</translation>
+    </message>
+    <message>
+        <source>Ambiguous mapping</source>
+        <translation>マッピングが一意でない</translation>
+    </message>
+    <message>
+        <source>Malformed</source>
+        <translation>形式不正</translation>
+    </message>
+    <message>
+        <source>Memory only</source>
+        <translation>メモリー上のみ</translation>
+    </message>
+    <message>
+        <source>Truncated</source>
+        <translation>途中で切れている</translation>
+    </message>
+    <message>
+        <source>Unmapped</source>
+        <translation>マッピングなし</translation>
+    </message>
+    <message>
+        <source>Unsupported encoding</source>
+        <translation>未対応のエンコード</translation>
     </message>
 </context>
 <context>
@@ -3735,6 +3790,451 @@ After:
     <message>
         <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
         <translation>ワークベンチを起動するたびに、疑似コードウィンドウに高速疑似コードを表示します。ウィンドウの「高速」ボタンで、ワークベンチを閉じるまで切り替えられます</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact</source>
+        <translation>成果物を検査</translation>
+    </message>
+    <message>
+        <source>Inspect an artifact folder</source>
+        <translation>成果物フォルダーを検査</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>オブジェクトインスペクター</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ObjectInspectorView</name>
+    <message>
+        <source>
+Byte order: %1</source>
+        <translation>
+バイト順 %1</translation>
+    </message>
+    <message>
+        <source>
+Field %1</source>
+        <translation>
+フィールド %1</translation>
+    </message>
+    <message>
+        <source>
+Field ID: %1</source>
+        <translation>
+フィールド ID %1</translation>
+    </message>
+    <message>
+        <source>
+Raw bytes: %1</source>
+        <translation>
+生バイト %1</translation>
+    </message>
+    <message>
+        <source>
+Target %1</source>
+        <translation>
+参照先 %1</translation>
+    </message>
+    <message>
+        <source>%1–%2 of %3</source>
+        <translation>%3 件中 %1–%2 件</translation>
+    </message>
+    <message>
+        <source>Architecture slice</source>
+        <translation>アーキテクチャのスライス</translation>
+    </message>
+    <message>
+        <source>Artifact input options</source>
+        <translation>成果物の入力オプション</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>キャンセル済み</translation>
+    </message>
+    <message>
+        <source>Choose a file to inspect from the File menu.</source>
+        <translation>ファイルメニューで検査するファイルを選択します。</translation>
+    </message>
+    <message>
+        <source>Clear staged plan</source>
+        <translation>ステージ済みプランを消去</translation>
+    </message>
+    <message>
+        <source>Copy original bytes</source>
+        <translation>元のバイトをコピー</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>詳細</translation>
+    </message>
+    <message>
+        <source>Disassembly</source>
+        <translation>逆アセンブル</translation>
+    </message>
+    <message>
+        <source>EVM contract</source>
+        <translation>EVM コントラクト</translation>
+    </message>
+    <message>
+        <source>EVM hardfork</source>
+        <translation>EVM ハードフォーク</translation>
+    </message>
+    <message>
+        <source>Edit Plan</source>
+        <translation>編集プラン</translation>
+    </message>
+    <message>
+        <source>Edit Preview</source>
+        <translation>編集内容のプレビュー</translation>
+    </message>
+    <message>
+        <source>Edit plan ready.</source>
+        <translation>編集プランの準備ができました。</translation>
+    </message>
+    <message>
+        <source>Editable</source>
+        <translation>編集可能</translation>
+    </message>
+    <message>
+        <source>Enter %1 hexadecimal byte pairs.</source>
+        <translation>十六進数の桁を 2 桁ずつ %1 組入力してください。</translation>
+    </message>
+    <message>
+        <source>Entry %1</source>
+        <translation>エントリ %1</translation>
+    </message>
+    <message>
+        <source>Expected a version 1 object edit plan.</source>
+        <translation>バージョン 1 のオブジェクト編集プランが必要です。</translation>
+    </message>
+    <message>
+        <source>Export Artifacts to a New Directory</source>
+        <translation>成果物を新規ディレクトリへ書き出す</translation>
+    </message>
+    <message>
+        <source>Export Artifacts…</source>
+        <translation>成果物を書き出す…</translation>
+    </message>
+    <message>
+        <source>Export Edited Copy</source>
+        <translation>編集済みコピーを書き出す</translation>
+    </message>
+    <message>
+        <source>Export copy…</source>
+        <translation>コピーを書き出す…</translation>
+    </message>
+    <message>
+        <source>Exported a validated copy.</source>
+        <translation>検証済みのコピーを書き出しました。</translation>
+    </message>
+    <message>
+        <source>Exported validated artifacts.</source>
+        <translation>検証済みの成果物を書き出しました。</translation>
+    </message>
+    <message>
+        <source>Extract Member</source>
+        <translation>メンバーを抽出</translation>
+    </message>
+    <message>
+        <source>Extract Member…</source>
+        <translation>メンバーを抽出…</translation>
+    </message>
+    <message>
+        <source>Extracted a validated member copy.</source>
+        <translation>検証済みのメンバーコピーを抽出しました。</translation>
+    </message>
+    <message>
+        <source>Field</source>
+        <translation>フィールド</translation>
+    </message>
+    <message>
+        <source>Field Hex</source>
+        <translation>フィールドの16進表示</translation>
+    </message>
+    <message>
+        <source>File Hex</source>
+        <translation>ファイルの16進表示</translation>
+    </message>
+    <message>
+        <source>Filter fields</source>
+        <translation>フィールドを絞り込む</translation>
+    </message>
+    <message>
+        <source>Filter fields and press Enter</source>
+        <translation>フィールドの検索語を入力して Enter キーを押す</translation>
+    </message>
+    <message>
+        <source>Filter structure tables</source>
+        <translation>構造テーブルを絞り込む</translation>
+    </message>
+    <message>
+        <source>Filter tables</source>
+        <translation>テーブルを絞り込む</translation>
+    </message>
+    <message>
+        <source>Import Object Edit Plan</source>
+        <translation>オブジェクト編集プランをインポート</translation>
+    </message>
+    <message>
+        <source>Import plan…</source>
+        <translation>プランをインポート…</translation>
+    </message>
+    <message>
+        <source>Input %1 bytes · Output %2 bytes</source>
+        <translation>入力 %1 バイト · 出力 %2 バイト</translation>
+    </message>
+    <message>
+        <source>Input kind</source>
+        <translation>入力の種類</translation>
+    </message>
+    <message>
+        <source>Input options…</source>
+        <translation>入力オプション…</translation>
+    </message>
+    <message>
+        <source>Input range %1</source>
+        <translation>入力範囲 %1</translation>
+    </message>
+    <message>
+        <source>Inspector worker stopped.</source>
+        <translation>インスペクターのワーカーが停止しました。</translation>
+    </message>
+    <message>
+        <source>JSON files (*.json)</source>
+        <translation>JSON ファイル (*.json)</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>位置</translation>
+    </message>
+    <message>
+        <source>Member or package</source>
+        <translation>メンバーまたはパッケージ</translation>
+    </message>
+    <message>
+        <source>New GGUF edit plan</source>
+        <translation>新しい GGUF 編集プラン</translation>
+    </message>
+    <message>
+        <source>New Web edit plan</source>
+        <translation>新しい Web 編集プラン</translation>
+    </message>
+    <message>
+        <source>New edit plan…</source>
+        <translation>新しい編集プラン…</translation>
+    </message>
+    <message>
+        <source>New hexadecimal bytes for %1</source>
+        <translation>%1 の新しい十六進バイト</translation>
+    </message>
+    <message>
+        <source>New template text</source>
+        <translation>新しいテンプレートテキスト</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>次へ</translation>
+    </message>
+    <message>
+        <source>No bytes change.</source>
+        <translation>変更されるバイトはありません。</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>項目なし</translation>
+    </message>
+    <message>
+        <source>No matching tables</source>
+        <translation>一致するテーブルがありません</translation>
+    </message>
+    <message>
+        <source>No results</source>
+        <translation>結果なし</translation>
+    </message>
+    <message>
+        <source>No structure tables</source>
+        <translation>構造テーブルがありません</translation>
+    </message>
+    <message>
+        <source>Object Inspector is unavailable in this worker.</source>
+        <translation>このワーカーではオブジェクトインスペクターを利用できません。</translation>
+    </message>
+    <message>
+        <source>Object inspection failed.</source>
+        <translation>オブジェクトの検査に失敗しました。</translation>
+    </message>
+    <message>
+        <source>Open the mapped location in Disassembly</source>
+        <translation>逆アセンブルでマッピング先を開く</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>操作</translation>
+    </message>
+    <message>
+        <source>Output range %1</source>
+        <translation>出力範囲 %1</translation>
+    </message>
+    <message>
+        <source>Output zero padding</source>
+        <translation>出力のゼロパディング</translation>
+    </message>
+    <message>
+        <source>Preview plan</source>
+        <translation>プランをプレビュー</translation>
+    </message>
+    <message>
+        <source>Preview ready.</source>
+        <translation>プレビューの準備ができました。</translation>
+    </message>
+    <message>
+        <source>Previous</source>
+        <translation>前へ</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>プロファイル</translation>
+    </message>
+    <message>
+        <source>Raw architecture</source>
+        <translation>raw 入力のアーキテクチャ</translation>
+    </message>
+    <message>
+        <source>Raw base address</source>
+        <translation>raw 入力のベースアドレス</translation>
+    </message>
+    <message>
+        <source>Raw byte count</source>
+        <translation>raw 入力のバイト数</translation>
+    </message>
+    <message>
+        <source>Raw file offset</source>
+        <translation>raw 入力のファイルオフセット</translation>
+    </message>
+    <message>
+        <source>Read-only</source>
+        <translation>読み取り専用</translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation>読み込み中…</translation>
+    </message>
+    <message>
+        <source>Reconstruct and keep templates</source>
+        <translation>テンプレートを保持して再構築</translation>
+    </message>
+    <message>
+        <source>Redo staged edit</source>
+        <translation>ステージ済みの編集をやり直す</translation>
+    </message>
+    <message>
+        <source>Remove chat template</source>
+        <translation>チャットテンプレートを削除</translation>
+    </message>
+    <message>
+        <source>Replace chat template</source>
+        <translation>チャットテンプレートを置換</translation>
+    </message>
+    <message>
+        <source>Rewrite pass</source>
+        <translation>書き換えパス</translation>
+    </message>
+    <message>
+        <source>Save Object Edit Plan</source>
+        <translation>オブジェクト編集プランを保存</translation>
+    </message>
+    <message>
+        <source>Save plan…</source>
+        <translation>プランを保存…</translation>
+    </message>
+    <message>
+        <source>Saved edit plan.</source>
+        <translation>編集プランを保存しました。</translation>
+    </message>
+    <message>
+        <source>Show bytes encoding the field on disk</source>
+        <translation>ディスク上のフィールドを格納するバイトを表示</translation>
+    </message>
+    <message>
+        <source>Show the physical bytes referenced by the field</source>
+        <translation>フィールドが参照する物理バイトを表示</translation>
+    </message>
+    <message>
+        <source>Signature impact %1</source>
+        <translation>署名への影響 %1</translation>
+    </message>
+    <message>
+        <source>Signature present, unverified</source>
+        <translation>署名あり、未検証</translation>
+    </message>
+    <message>
+        <source>Slice %1 (%2)</source>
+        <translation>スライス %1（%2）</translation>
+    </message>
+    <message>
+        <source>Stage field edit</source>
+        <translation>フィールドの編集をステージ</translation>
+    </message>
+    <message>
+        <source>Stage field edit…</source>
+        <translation>フィールドの編集をステージ…</translation>
+    </message>
+    <message>
+        <source>Staged %1 field edit(s).</source>
+        <translation>%1 件のフィールド編集をステージしました。</translation>
+    </message>
+    <message>
+        <source>Starting inspector worker…</source>
+        <translation>インスペクターのワーカーを起動中…</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>状態</translation>
+    </message>
+    <message>
+        <source>Structure</source>
+        <translation>構造</translation>
+    </message>
+    <message>
+        <source>Target Hex</source>
+        <translation>参照先の16進表示</translation>
+    </message>
+    <message>
+        <source>Tauri initializer VA</source>
+        <translation>Tauri 初期化関数の VA</translation>
+    </message>
+    <message>
+        <source>The plan names a missing slice.</source>
+        <translation>プランに指定されたスライスがありません。</translation>
+    </message>
+    <message>
+        <source>This field exceeds the structured editor's byte limit.</source>
+        <translation>このフィールドは構造エディターのバイト数制限を超えています。</translation>
+    </message>
+    <message>
+        <source>This field has no mapped instruction destination</source>
+        <translation>このフィールドに対応する命令位置がありません</translation>
+    </message>
+    <message>
+        <source>Undo staged edit</source>
+        <translation>ステージ済みの編集を元に戻す</translation>
+    </message>
+    <message>
+        <source>Unreferenced input ranges omitted during reconstruction</source>
+        <translation>再構築で省略した未参照の入力範囲</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>値</translation>
+    </message>
+    <message>
+        <source>Verified tensor payloads %1</source>
+        <translation>%1 個のテンソルのペイロードを検証済み</translation>
     </message>
 </context>
 <context>

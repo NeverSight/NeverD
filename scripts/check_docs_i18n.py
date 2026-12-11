@@ -69,7 +69,7 @@ CONDENSED_GUIDE_STEMS = (
     "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "analysis-sections",
     "library-recognition", "web-source-rewrite-profile", "web-asar-profile",
     "web-electron-profile", "web-html-profile", "web-bun-profile", "web-analysis",
-    "runtime-modules", "gui",
+    "runtime-modules", "gui", "object-inspector",
 )
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
@@ -760,8 +760,18 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "web-analysis": ("README.md",),
     "runtime-modules": ("README.md",),
     "gui": ("README.md", "project.md"),
+    "object-inspector": ("README.md", "project.md"),
 }
 CONDENSED_GUIDE_CODE_TOKENS = {
+    "object-inspector": (
+        "neverd objdump", "neverd objedit", "neverd_object_inspector_json_v1",
+        "--headers", "--symbols", "--slice=", "--member=", "--range=KIND:START:SIZE",
+        "--bytes=START:SIZE", "--raw-map=", "--new-plan", "--plan", "--apply",
+        "field", "old_bytes", "new_bytes", "mapped_bytes", "va", "changes",
+        "gguf_reconstruction", "keep", "remove", "replace", "--capabilities",
+        "NeverDObjectInspectorTests", "neverd-qt-object-inspector-tests",
+        "object_inspector_bench.py", "object_inspector_reference_test.py",
+    ),
     "mips": (
         "neverd patch --relink", "EF_MIPS_ABI2", ".MIPS.abiflags", "R_MIPS16_PC16_S1",
         "-save-temps=obj", "addPassesToEmitBinaryRewrite", '"emitRelocs": true',
