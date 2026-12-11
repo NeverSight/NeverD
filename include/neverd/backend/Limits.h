@@ -347,6 +347,11 @@ inline constexpr int
 /// them every bit counts as observed.
 inline constexpr unsigned kLLVMCObservedMissingStateReaderDepth = 8;
 
+/// The words of an image object no debug information sizes that LLVM C names
+/// the code slots of, from the address a unit hands out up to the next
+/// symbol of its section (imageCodeSlotsNote).
+inline constexpr unsigned kLLVMCImageObjectCodeSlotWords = 256;
+
 // lib/backend/c/LLVMC/LLVMCScalarExpressions.cpp
 inline constexpr int
     kLLVMCScalarExpressionsLLVMCWriterScalarExpressionTextRenderDepthLimit = 32;

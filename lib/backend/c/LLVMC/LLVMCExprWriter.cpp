@@ -746,19 +746,41 @@ std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
                                             va_t Base) const {
   // Go code calls through its own closure words, never a slot of the image's
   // data (sourceGoFuncValue).
-  if (!Img || !Dbg || !CurMod || Img->ExceptionMetadata.GoModule)
+  if (!Img || !CurMod || Img->ExceptionMetadata.GoModule)
     return {};
   std::string Pairs;
   const unsigned Word = CurMod->getDataLayout().getPointerSize();
+  // Where the image's symbols start, in order, found once.
+  std::vector<va_t> SymbolStarts;
   for (const va_t Address : storageAddressesTaken(Storage, Base)) {
-    // An object the debug information sizes, starting there.
-    const auto Object = Dbg->resolveDataObject(Address);
-    if (!Object || Object->Addr != Address || !Object->Size)
-      continue;
+    // An object the debug information sizes, starting there. An object it
+    // does not size reaches the next symbol of its section, at most
+    // kLLVMCImageObjectCodeSlotWords words: Rust's vtables are anonymous
+    // constants, which Mach-O names by no symbol (`l_anon`), and a payload's
+    // vtable that `panic_with_hook` calls through held the storage's copy of
+    // each method. A slot of what follows holds its own function too.
+    va_t End = 0;
+    if (const auto Object =
+            Dbg ? Dbg->resolveDataObject(Address) : std::nullopt;
+        Object && Object->Addr == Address && Object->Size)
+      End = Address + Object->Size;
+    else if (const Section *Holder = Img->getSectionFor(Address)) {
+      End = std::min<va_t>(
+          Holder->VA + Holder->Size,
+          Address +
+              va_t{Word} * limits::backend::kLLVMCImageObjectCodeSlotWords);
+      if (SymbolStarts.empty()) {
+        for (const Symbol &Sym : Img->Symbols)
+          SymbolStarts.push_back(Sym.Addr);
+        llvm::sort(SymbolStarts);
+      }
+      if (const auto Next = std::upper_bound(SymbolStarts.begin(),
+                                             SymbolStarts.end(), Address);
+          Next != SymbolStarts.end() && *Next < End)
+        End = *Next;
+    }
     for (auto Slot = Img->CodePtrRelocSlots.lower_bound(Address);
-         Slot != Img->CodePtrRelocSlots.end() &&
-         *Slot + Word <= Address + Object->Size;
-         ++Slot) {
+         Slot != Img->CodePtrRelocSlots.end() && *Slot + Word <= End; ++Slot) {
       const auto Target = normalizedRelocatedCodeTarget(*Img, *Slot);
       const Symbol *Function = Target ? Img->findSymbolAt(*Target) : nullptr;
       if (!Function || !Function->IsFunc || Function->Name.empty() ||

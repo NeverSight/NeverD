@@ -32,6 +32,8 @@
 #include "llvm/IR/Module.h"
 #include "llvm/Support/SourceMgr.h"
 
+#include <initializer_list>
+
 using namespace neverd;
 
 TEST(CSourcePresentation, CatalogCNamesDoNotChangeSourceTypes) {
@@ -651,6 +653,101 @@ TEST(CSourcePresentation, GlobalTypesFollowLoadsFromSharedImageStorage) {
         EXPECT_FALSE(Global->second.Ambiguous);
       }
     }
+}
+
+TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
+  // A unit hands the runtime an object of the original image storage, a
+  // Rust payload's vtable that `panic_with_hook` calls through: its unit
+  // names the functions the object's code slots hold, for the storage's
+  // provider to store. Mach-O names Rust's anonymous constants by no
+  // symbol, and no debug information sizes them, so the object reaches the
+  // next symbol of its section; a slot past that symbol is another's.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(
+      "target datalayout = \"e-m:o-i64:64-i128:128-n32:64-S128\"\n"
+      "@__nd_data_100000000 = external global [12288 x i8]\n"
+      "declare void @hook(ptr)\n"
+      "define void @raise() {\n"
+      "  call void @hook(ptr getelementptr (i8, ptr @__nd_data_100000000, "
+      "i64 8256))\n"
+      "  ret void\n}\n",
+      Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  llvm_original_image::mark(*Module->getGlobalVariable("__nd_data_100000000"));
+  rewrite_source::setOriginalVA(*Module->getFunction("raise"), 0x100000a00);
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::MachO;
+  Img.Base = 0x100000000;
+  Segment Text;
+  Text.Name = "__TEXT";
+  Text.VA = 0x100000000;
+  Text.Size = Text.FileSz = 0x2000;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0);
+  Img.Segments.push_back(std::move(Text));
+  Section Code;
+  Code.Name = "__text";
+  Code.VA = 0x100000800;
+  Code.Size = Code.FileSz = 0x400;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Img.Sections.push_back(std::move(Code));
+  Segment Data;
+  Data.Name = "__DATA_CONST";
+  Data.VA = 0x100002000;
+  Data.Size = Data.FileSz = 0x1000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.assign(Data.Size, 0);
+  const auto Store = [&](va_t Slot, uint64_t Value) {
+    for (unsigned I = 0; I < 8; ++I)
+      Data.Data[Slot - Data.VA + I] = uint8_t(Value >> (8 * I));
+  };
+  // drop_in_place, size, align, take_box, get; then another object.
+  Store(0x100002040, 0x100000800);
+  Store(0x100002048, 0x10);
+  Store(0x100002050, 0x8);
+  Store(0x100002058, 0x100000900);
+  Store(0x100002060, 0x100000980);
+  Store(0x100002080, 0x100000800);
+  Img.Segments.push_back(std::move(Data));
+  Section Const;
+  Const.Name = "__const";
+  Const.VA = 0x100002000;
+  Const.Size = Const.FileSz = 0x100;
+  Const.Flags = SegmentFlags::Readable;
+  Img.Sections.push_back(std::move(Const));
+  Img.CodePtrRelocSlots = {0x100002040, 0x100002058, 0x100002060, 0x100002080};
+  for (const auto &[Address, Name] :
+       std::initializer_list<std::pair<va_t, const char *>>{
+           {0x100000800, "_drop_in_place"},
+           {0x100000900, "_take_box"},
+           {0x100000980, "_get"}}) {
+    Symbol Function = Symbol::makeFunc(Address, 0x10);
+    Function.Name = Name;
+    Function.Origin = NameOrigin::Stated;
+    Img.Symbols.push_back(std::move(Function));
+  }
+  Symbol Next;
+  Next.Addr = 0x100002070;
+  Next.Size = 0x10;
+  Next.Name = "_next_object";
+  Next.Origin = NameOrigin::Stated;
+  Img.Symbols.push_back(std::move(Next));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::MachO;
+  Options.Image = &Img;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options, nullptr, &Img));
+  Stream.flush();
+  EXPECT_NE(Source.find("/* neverd.image-code: 0x100002040=_drop_in_place "
+                        "0x100002058=_take_box 0x100002060=_get */"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("0x100002080="), std::string::npos) << Source;
 }
 
 TEST(CSourcePresentation, DebugGlobalPointerKeepsItsRecordMembers) {

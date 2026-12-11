@@ -23621,6 +23621,9 @@ continuation as the number the parent's dispatch compares.
 `LLVMCValues.AnMsvcDestructorCallPassesTheThisItsPrototypeTakes` call a
 destructor with no argument, declared by its synthetic prototype: the call
 passes zero for its `this`.
+`CSourcePresentation.AnUnsizedImageObjectNamesItsCodeSlots` hands out a
+Mach-O object of the storage that no symbol or debug information sizes: its
+unit names the functions its code slots hold, up to the next symbol.
 `CSymbolNames.AUseBeforeTheDefinitionSeesItsSymbol` requires the prototype
 of a unit's one function that a use names before the definition to carry the
 image symbol's label the definition links by.

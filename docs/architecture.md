@@ -831,7 +831,11 @@ fixups, or by placing an ELF executable's storage at its address). A code
 address in the array relocated so would address the array's copy of the
 code, which does not run: LLVM C names, after the storage's declaration, the
 function each code slot of an image object its code takes the address of
-holds, for an object its debug information sizes
+holds, for an object its debug information sizes, and for one it does not
+up to the next symbol of its section, at most
+`kLLVMCImageObjectCodeSlotWords` words (Mach-O names Rust's anonymous
+constants, its vtables among them, by no symbol: the macOS panic=abort
+fixture's payload vtable held the storage's copy of each method)
 (`/* neverd.image-code: 0x<slot>=<symbol> ... */`, `imageCodeSlotsNote`),
 and the provider stores that function there, as the tests' provider does,
 whose harness translates the local ones, so a Rust payload's vtable a
