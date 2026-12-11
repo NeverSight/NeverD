@@ -239,15 +239,20 @@ struct LaneSteps {
 /// The functions a failed link of a translated program names as undefined,
 /// as link.exe (`unresolved external symbol sym referenced in`, a decorated
 /// name in parentheses after its undecorated one) and lld-link (`undefined
-/// symbol: sym`) report them.
+/// symbol: sym`) report them. link.exe spells a symbol the PDB names alone
+/// as that name, spaces and all: Rust's local drop glue
+/// `core::ptr::drop_in_place<alloc::boxed::Box<dyn$<...>,...> >`, which no
+/// object of the rest of the program defines and only its own C supplies.
 std::vector<std::string> undefinedSymbols(const std::string &LinkOutput) {
   static const std::regex Undefined(
-      R"re(unresolved external symbol (?:"[^"]*" \()?([^\s()"]+)\)? referenced|undefined symbol: ([^\s]+))re");
+      R"re(unresolved external symbol (?:"[^"]*" \(([^\s()"]+)\)|(\S(?:[^\r\n]*?\S)?)) referenced|undefined symbol: ([^\s]+))re");
   std::vector<std::string> Symbols;
   for (std::sregex_iterator It(LinkOutput.begin(), LinkOutput.end(), Undefined),
        End;
        It != End; ++It)
-    Symbols.push_back((*It)[1].matched ? (*It)[1].str() : (*It)[2].str());
+    Symbols.push_back((*It)[1].matched   ? (*It)[1].str()
+                      : (*It)[2].matched ? (*It)[2].str()
+                                         : (*It)[3].str());
   return Symbols;
 }
 
