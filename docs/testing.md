@@ -23621,6 +23621,9 @@ continuation as the number the parent's dispatch compares.
 `LLVMCValues.AnMsvcDestructorCallPassesTheThisItsPrototypeTakes` call a
 destructor with no argument, declared by its synthetic prototype: the call
 passes zero for its `this`.
+`CSymbolNames.AUseBeforeTheDefinitionSeesItsSymbol` requires the prototype
+of a unit's one function that a use names before the definition to carry the
+image symbol's label the definition links by.
 `HighCPointerAddresses.AnFH4HandlerListingItsContinuationsTakesAnIndex`
 lowers the vs2019 MSVC FH4 /O2 probe in both views: the function whose
 handler lists its continuation keeps its executable form, and its handler

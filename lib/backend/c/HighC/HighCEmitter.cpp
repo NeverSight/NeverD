@@ -2497,6 +2497,33 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   CurrentFunc = nullptr;
   Analysis = {};
 
+  // A unit of one function links its definition back by the image's symbol
+  // for it where its identifier is another (writeFunction). An earlier use,
+  // as an image object's initializer taking its address (a Rust vtable),
+  // must see that label first: C takes none after a function's first use.
+  const auto ImageSymbolLabel = [&](const HighFunc &Function,
+                                    llvm::StringRef Name) {
+    std::string Label;
+    if (!Opts.LinkDefinitionsByImageSymbol ||
+        DefinedFunctionsByAddress.size() != 1 || !Opts.Image ||
+        !Function.Entry || isMIPS(Opts.TheArch) ||
+        (Opts.PrecallMemory != Win64PrecallMemory::None &&
+         Function.Entry == Opts.PrecallEntry) ||
+        HeaderRoutineCopies.count(&Function))
+      return Label;
+    const std::string &Symbol = imageFunctionNameAt(Function.Entry);
+    if (Symbol.empty() || isSynthesizedFuncName(Symbol))
+      return Label;
+    const llvm::StringRef CName =
+        cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
+    if (CName == Name)
+      return Label;
+    llvm::raw_string_ostream Spelled(Label);
+    Spelled << " __asm__(\"";
+    Spelled.write_escaped(symbolOfCName(CName, Opts.Format, Opts.TheArch));
+    Spelled << "\")";
+    return Label;
+  };
   // Direct calls can precede the callee's body in address order. Declare the
   // recovered internal signature before any body so C does not infer an
   // obsolete implicit int/no-parameter declaration at that call site.  A
@@ -2546,7 +2573,8 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       Declarator += ", ...";
     if (ParamCount == 0)
       Declarator += "void";
-    OS << declaredAs(ReturnType, Declarator + ")") << ";\n";
+    OS << declaredAs(ReturnType, Declarator + ")")
+       << ImageSymbolLabel(*Function, Name) << ";\n";
     DeclareResultBody(*Function, ReturnType, Declarator);
   }
   CurrentFunc = nullptr;

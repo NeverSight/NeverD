@@ -1867,6 +1867,30 @@ TEST(CSymbolNames, ARustCalleeTheDebugInformationNamesShortLinksByItsSymbol) {
   EXPECT_EQ(Source.find(" cleanup("), NotFound) << Source;
 }
 
+TEST(CSymbolNames, AUseBeforeTheDefinitionSeesItsSymbol) {
+  // The definition of a unit of one function links back by the image's
+  // symbol for it, and a use before the definition sees that label first:
+  // C takes no label after a function's first use. A Rust vtable among the
+  // image's objects takes the address of `write_all_vectored` there, above
+  // its definition, and Apple clang rejected the macOS panic=abort fixture's
+  // C. Here a call of itself names it before its body.
+  constexpr const char *Mangled =
+      "_ZN3std2io5Write18write_all_vectored17h489d2ea4db2a469eE";
+  const BinaryImage Img = imageWith(Mangled);
+  const std::string Source = emitFor(
+      {returnsCall(Mangled, 0x1100, HighExpr::makeCall(Mangled, 0x1100, {}))},
+      BinaryFormat::ELF, Arch::X64, &Img);
+  const std::string Label = "__asm__(\"" + std::string(Mangled) + "\");\n";
+  const size_t Defined =
+      Source.find(" std_io_Write_write_all_vectored(void) {");
+  ASSERT_NE(Defined, NotFound) << Source;
+  const size_t First = Source.find(" std_io_Write_write_all_vectored(void)");
+  ASSERT_LT(First, Defined) << Source;
+  EXPECT_EQ(Source.find(" std_io_Write_write_all_vectored(void) " + Label),
+            First)
+      << Source;
+}
+
 TEST(CSymbolNames, AUnitThatNamesItsDefinitionsKeepsTheirNames) {
   // The Objective-C source projection names each method's C after its
   // implementation's address, the name its callers link by: the image's

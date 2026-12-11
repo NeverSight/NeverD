@@ -10038,7 +10038,10 @@ its last path segment (`cleanup`), by the image's symbol for it, as it calls a
 C++ method. The C of one function declares it by the image's symbol ahead of
 its definition where its identifier is another, so the rest of the program
 reaches it; a crate's own instance of generic drop glue is a local symbol that
-only that C can supply. A caller that names its definitions itself, as the
+only that C can supply. HighC's prototype of it before the bodies carries the
+same label: C takes no label after a function's first use, and a Rust vtable
+among the image's objects takes the function's address above its definition
+(`write_all_vectored` in the macOS panic=abort fixture). A caller that names its definitions itself, as the
 Objective-C source projection names each method's C after its
 implementation's address (`neverd_objc_imp_<address>`), the name its callers
 link by, turns that off (`CEmitterOptions::LinkDefinitionsByImageSymbol`).
