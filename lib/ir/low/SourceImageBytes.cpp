@@ -199,6 +199,51 @@ struct Observation {
     return true;
   }
 
+  /// The blocks that store, and those a straight-line walk from which
+  /// reaches a store along the continuations: only a store gives an
+  /// initializer, an observation or an entry candidate.
+  llvm::DenseSet<int> Stores, StoresAlongContinuations;
+
+  void indexStores(const LowFunc &Function) {
+    for (const auto &Block : Function.Blocks)
+      if (llvm::any_of(Block.Ops, [](const LowOp &Op) {
+            return Op.Opcode == NdOp::STORE && Op.NumInputs == 2;
+          }))
+        Stores.insert(Block.Id);
+    // Each block is decided once.  A walk stops at a store, at the end of
+    // its continuations, at a block already decided, whose answer every
+    // block it passed shares, or back at a block it passed, a cycle with no
+    // store.
+    enum : uint8_t { Walking = 1, Meets, Misses };
+    llvm::DenseMap<int, uint8_t> State;
+    llvm::SmallVector<int, 16> Path;
+    for (const auto &Block : Function.Blocks) {
+      Path.clear();
+      uint8_t Answer = Misses;
+      for (const LowBlock *Walk = &Block; Walk;
+           Walk = Continuations.lookup(Walk->Id)) {
+        uint8_t &Seen = State[Walk->Id];
+        if (Seen == Meets || Seen == Misses) {
+          Answer = Seen;
+          break;
+        }
+        if (Seen == Walking)
+          break;
+        Seen = Walking;
+        Path.push_back(Walk->Id);
+        if (Stores.contains(Walk->Id)) {
+          Answer = Meets;
+          break;
+        }
+      }
+      for (const int Id : Path) {
+        State[Id] = Answer;
+        if (Answer == Meets)
+          StoresAlongContinuations.insert(Id);
+      }
+    }
+  }
+
   void indexTemporaries(const LowFunc &Function) {
     for (const auto &Range : Function.FunctionTemporaries)
       temporaryWords(Range.Offset, Range.Bytes,
@@ -408,6 +453,10 @@ struct Observation {
       const bool Seeded = UseEntryRegisters && EntryRegisters.contains(&Start);
       if (UseEntryRegisters && !Seeded && Initializing)
         continue;
+      // A walk that meets no store changes nothing the analysis keeps.
+      if (!(FollowContinuations ? StoresAlongContinuations : Stores)
+               .contains(Start.Id))
+        continue;
       if (Initializing && FollowContinuations &&
           !Continuations.contains(Start.Id))
         continue;
@@ -517,6 +566,7 @@ observeSourceImageBytes(const LowFunc &Function, const BinaryImage &Image,
     return {};
   Observation Analysis{Image};
   Analysis.indexContinuations(Function);
+  Analysis.indexStores(Function);
   Analysis.indexTemporaries(Function);
   Analysis.collect(Function, true, false);
   if (!Analysis.Initializers.empty())
