@@ -503,6 +503,11 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
   std::vector<llvm::StringRef> Environment(Variables.begin(), Variables.end());
   std::vector<std::string> Build = {"build", "-C", Dir.Path.str().str(),
                                     "-trimpath"};
+#if defined(__linux__) && defined(__aarch64__)
+  // The linked C executable needs one 64 KiB ELF header page below the
+  // fixed-address image copy. Keep that page above Linux's low-address guard.
+  Build.push_back("-ldflags=-T=0x21000");
+#endif
   if (!GoFlags.empty())
     Build.insert(Build.end(), {"-gcflags", GoFlags.str()});
   Build.insert(Build.end(), {"-o", Original, "."});
