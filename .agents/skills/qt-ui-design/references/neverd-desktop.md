@@ -95,7 +95,7 @@ In logical pixels, which Qt scales for the screen.
 | Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; icon 4 in from the start, check mark 16 in the trailing slot; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 70% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
 | Tab | Padding 10 by 5; active mark 3 above the bottom | `kWorkbenchStyleTabPadding`, `kWorkbenchStyleTabMarkBottomInset` |
 | List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; a quick filter 4 below its list | `theme.qss`; `kChooserViewFilterMargins` |
-| Scroll bar, status bar, progress | 12 wide without arrow buttons; at least 22 high; a bar 4 high in `Accent` | `theme.qss` |
+| Scroll bar, status bar, progress | 12 wide without arrows, thumb paints 8 at rest and 12 on hover, drag or in high contrast; at least 22 high; a bar 4 high in `Accent` | `theme.qss` |
 | Icons | 16, drawn on a 16-pixel grid; Quick Start's line glyphs 24 | `kWorkbenchStyleSmallIconSize`, `kQuickStartDialogGlyphSize` |
 | Qt's file and font dialogs | At least 860 by 540 and 600 by 460 | `kWorkbenchStyleFileDialogSize`, `kWorkbenchStyleFontDialogSize` |
 
@@ -214,9 +214,9 @@ judge each change in the real window.
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
   while Alt is held or a menu opened from the keyboard is showing
   (`WorkbenchStyle`), as on Windows and GNOME.
-- Every list shows each row's icon in the first column (`rowIconName` in
+- Every list shows each row's icon in the first column (`itemIcon` in
   `ChooserView.cpp`, else the list's own icon from `Choosers.def`):
-  Functions and Names by kind (`function_row` or `functions`,
+  Functions and Names by kind (`functions`,
   `function_library`, `imports` for an import or thunk, `data_item`,
   `string_item`), Segments `segment`,
   Strings and Computed strings `string_item`, Imports `imports`, Exports
@@ -227,9 +227,13 @@ judge each change in the real window.
   Segments, Names and Strings looked poor without the icons Functions has,
   then named Type libraries, String references and Computed strings in turn;
   the lists left after those took the same rule.
-- Only the repeated ordinary cube in Functions takes `IconFunctionRow`,
-  a muted teal. It shares the tab's SVG, not its pixmap cache key. In high
-  contrast keep the original tone. The tab and special rows stay distinct.
+- Use `rowIcon()` for repeated glyphs in lists, type pickers, jump results
+  and waypoints. It shares the command's SVG, not its pixmap cache key.
+  Keep the group's hue (`RowIconList`, `RowIconNavigation`, `RowIconSearch`,
+  `RowIconEdit` or `RowIconTransform`) and restore its full tone in high
+  contrast. Use `icon()` for commands, tabs, library functions, thunks and
+  entry points. Let `ChooserMetadata` put addresses, segment labels, lengths
+  and ordinals behind names in emphasis, without dimming selected text.
 - The code views fold the includes and declarations (`PreludeRegion`) and an
   LLVM view's attributes and metadata (`EpilogueRegion`) from the gutter's
   triangle on their first line, as brace blocks fold (`CodeText::rebuildLines`

@@ -770,41 +770,46 @@ QString ChooserModel::display(const QJsonObject &row,
 }
 
 namespace {
-/// The icon of what a row is, which it shows in its first column, as a
-/// function's row shows its library or thunk; empty where the row has none
-/// of its own and shows its list's icon instead (string references, cross
-/// references, search results, bookmarks and patched bytes).
-QString rowIconName(ChooserKind kind, const QJsonObject &row) {
-  switch (kind) {
+/// A recurring icon is quiet; a library function, thunk or entry point
+/// keeps its full tone among the ordinary rows.
+QIcon itemIcon(const ChooserModel &list, const QJsonObject &row) {
+  switch (list.kind()) {
   case ChooserKind::Functions:
-    return isLibrary(row)                ? QStringLiteral("function_library")
-           : row.value("thunk").toBool() ? QStringLiteral("imports")
-                                         : QStringLiteral("function_row");
+    if (isLibrary(row))
+      return icon(QStringLiteral("function_library"));
+    if (row.value("thunk").toBool())
+      return icon(QStringLiteral("imports"));
+    return rowIcon(QStringLiteral("functions"));
   case ChooserKind::Names: {
     const QString what = row.value("kind").toString();
-    return what == QLatin1String("library") ? QStringLiteral("function_library")
-           : what == QLatin1String("thunk") || what == QLatin1String("import")
-               ? QStringLiteral("imports")
-           : what == QLatin1String("function") ? QStringLiteral("functions")
-           : what == QLatin1String("string")   ? QStringLiteral("string_item")
-           : what == QLatin1String("data")     ? QStringLiteral("data_item")
-                                               : QStringLiteral("names");
+    if (what == QLatin1String("library"))
+      return icon(QStringLiteral("function_library"));
+    if (what == QLatin1String("thunk"))
+      return icon(QStringLiteral("imports"));
+    if (what == QLatin1String("import"))
+      return rowIcon(QStringLiteral("imports"));
+    if (what == QLatin1String("function"))
+      return rowIcon(QStringLiteral("functions"));
+    if (what == QLatin1String("string"))
+      return rowIcon(QStringLiteral("string_item"));
+    if (what == QLatin1String("data"))
+      return rowIcon(QStringLiteral("data_item"));
+    break;
   }
   case ChooserKind::Segments:
-    return QStringLiteral("segment");
+    return rowIcon(QStringLiteral("segment"));
   case ChooserKind::Strings:
   case ChooserKind::ComputedStrings:
-    return QStringLiteral("string_item");
-  case ChooserKind::Imports:
-    return QStringLiteral("imports");
+    return rowIcon(QStringLiteral("string_item"));
   case ChooserKind::Exports:
     // An entry the loader names, such as the program's own, is no export.
-    return row.value("kind").toString() == QLatin1String("export")
-               ? QStringLiteral("exports")
-               : QStringLiteral("entry");
+    if (row.value("kind").toString() != QLatin1String("export"))
+      return icon(QStringLiteral("entry"));
+    break;
   default:
-    return {};
+    break;
   }
+  return rowIcon(list.iconName());
 }
 } // namespace
 
@@ -843,14 +848,15 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
     return {};
   case Qt::DecorationRole:
     // Every list shows each row's icon in its first column.
-    if (index.column() == 0) {
-      const QString name = rowIconName(kind_, object);
-      return icon(name.isEmpty() ? iconName() : name);
-    }
+    if (index.column() == 0)
+      return itemIcon(*this, object);
     return {};
   case Qt::ForegroundRole:
     if (kind_ == ChooserKind::Functions && isLibrary(object))
       return Theme::instance().color(ColorRole::ListingLibraryName);
+    if (codeFormat(column.format) || column.format == Format::Decimal ||
+        column.format == Format::SegmentOf)
+      return Theme::instance().color(ColorRole::ChooserMetadata);
     return {};
   case Qt::BackgroundRole:
     // Import thunks and library code stand out, as in classic function lists.

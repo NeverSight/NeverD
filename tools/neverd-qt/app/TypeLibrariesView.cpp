@@ -196,7 +196,7 @@ void TypeLibrariesView::listed(const QJsonObject &payload) {
       auto *item = new QTreeWidgetItem(table_);
       // Each library shows its icon before its name, as the lists of the
       // program's objects show theirs.
-      item->setIcon(LibraryColumn, icon(QStringLiteral("type_libraries")));
+      item->setIcon(LibraryColumn, rowIcon(QStringLiteral("type_libraries")));
       item->setText(LibraryColumn, name);
       item->setText(OriginColumn, image ? tr("The program") : tr("Added"));
       item->setText(DataModelColumn,
@@ -292,7 +292,7 @@ void TypeLibrariesView::addLibrary() {
         row.value(QStringLiteral("joined")).toBool())
       continue;
     auto *item = new QTreeWidgetItem(choices);
-    item->setIcon(0, icon(QStringLiteral("type_libraries")));
+    item->setIcon(0, rowIcon(QStringLiteral("type_libraries")));
     item->setText(0, row.value(QStringLiteral("name")).toString());
     item->setText(1, row.value(QStringLiteral("dataModel")).toString());
     item->setText(2, row.value(QStringLiteral("recordABI")).toString());

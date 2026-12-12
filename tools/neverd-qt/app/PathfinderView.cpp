@@ -683,9 +683,9 @@ void PathfinderView::showWaypoints() {
     item->setData(0, IndexRole, index);
     item->setText(NameColumn, label(node));
     item->setText(AddressColumn, displayAddress(node));
-    item->setIcon(NameColumn, icon(nodes_.value(node).import
-                                       ? QStringLiteral("imports")
-                                       : QStringLiteral("functions")));
+    item->setIcon(NameColumn, nodes_.value(node).import
+                                  ? icon(QStringLiteral("imports"))
+                                  : rowIcon(QStringLiteral("functions")));
     QFont bold = item->font(NameColumn);
     bold.setBold(true);
     item->setFont(NameColumn, bold);

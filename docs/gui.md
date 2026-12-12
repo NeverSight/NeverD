@@ -255,12 +255,16 @@ The workbench opens with the default desktop:
   icon, Segments, Imports, Exports (an export, or an entry point the loader
   names) and Type libraries theirs, and a list whose rows have no icon of
   their own, such as String references, Cross references, Search results,
-  Bookmarks and Patched bytes, its own icon on each row. Selected Functions
-  rows use the neutral menu highlight in the pane and focus-mode sidebar.
+  Bookmarks and Patched bytes, its own icon on each row. In the standard
+  themes, repeated icons, addresses and lengths are quieter than names.
+  Library functions, thunks and entry points keep their distinctive icons.
+  Selected Functions rows use the neutral menu highlight in the pane and
+  focus-mode sidebar.
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and
-  workbench commands;
+  workbench commands. A fresh layout gives it about 16% of the window
+  height, within its size limits. Saved layouts keep their pane sizes;
 - the status bar with the analysis indicator (`AU: idle`, or a slim bar beside
   the current step and its progress), the search direction and free disk
   space. It shares the windows' surface below a hairline, as in Visual Studio
@@ -352,8 +356,9 @@ A named object is as large as its symbol says (`stderr dq ?`), and data the
 code reads or writes is laid out as wide as those accesses, under the name its
 operands and the pseudocode use (`qword_A410 dq ?`, or `unk_` where the widths
 differ); other unwritten bytes run as `db N dup(?)` up to the next item. Only a window of lines around the viewport is held; the scroll bar
-maps to the linear address space. The arrow gutter draws branches, and clicking
-an identifier highlights every occurrence; a register brings the registers that
+maps to the linear address space. The arrow gutter draws branches, with the
+current branch emphasized. Clicking an identifier highlights every
+occurrence; a register brings the registers that
 share it along, `eax` and `al` with `rax` or `w0` with `x0`, as in IDA.
 Dragging the scroll bar replaces obsolete viewport requests and loads the new
 visible rows before prefetching their context. A loading label shows the target
@@ -1188,9 +1193,11 @@ How the rest of the frame is drawn depends on the system:
 - On macOS the window keeps its frame and traffic lights, and its title bar
   turns transparent with the workbench's own drawn under it.
 
-Scrollbars retain their full clickable width even when they touch the window's
-inner resize band. Clicking the track or dragging the thumb scrolls the view;
-the surrounding frame and outer shadow still resize the window.
+In the standard themes a scrollbar thumb looks narrower at rest and expands
+on hover or drag. Scrollbars retain their full clickable width even when they
+touch the window's inner resize band. Clicking the track or dragging the
+thumb scrolls the view; the surrounding frame and outer shadow still resize
+the window.
 
 To keep the system's whole frame instead, set `nativeTitleBar=true` in the
 `[ui]` group of the NeverD settings (`~/.config/NeverSight/NeverD.conf` on

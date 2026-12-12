@@ -95,8 +95,8 @@ NEVERD_THEME_COLOR(HighlightLock7, "#F4C3C0", "#6E2623", "#F4C3C0", "#6E2623")
 NEVERD_THEME_COLOR(HighlightLock8, "#C9D6DF", "#3A4B57", "#C9D6DF", "#3A4B57")
 NEVERD_THEME_COLOR(ListingCursor, "#000000", "#AEAFAD", "#0F4A85", "#FFFFFF")
 NEVERD_THEME_COLOR(ArrowsBackground, "#F7F7F7", "#1E1E1E", "#FFFFFF", "#000000")
-NEVERD_THEME_COLOR(ArrowJump, "#6E6E6E", "#808080", "#292929", "#FFFFFF")
-NEVERD_THEME_COLOR(ArrowConditional, "#0070C1", "#569CD6", "#0F4A85", "#569CD6")
+NEVERD_THEME_COLOR(ArrowJump, "#818488", "#696F75", "#292929", "#FFFFFF")
+NEVERD_THEME_COLOR(ArrowConditional, "#497599", "#5985A7", "#0F4A85", "#569CD6")
 NEVERD_THEME_COLOR(ArrowCurrent, "#E51400", "#F48771", "#B5200D", "#F48771")
 NEVERD_THEME_COLOR(ArrowMarker, "#007ACC", "#007ACC", "#006BBD", "#F38518")
 
@@ -125,6 +125,8 @@ NEVERD_THEME_COLOR(NavExternal, "#C586C0", "#B17EAD", "#C586C0", "#B17EAD")
 NEVERD_THEME_COLOR(NavCursor, "#FFCC00", "#FFD700", "#FFCC00", "#FFD700")
 NEVERD_THEME_COLOR(NavCursorOutline, "#3B3B3B", "#000000", "#292929", "#000000")
 
+// Addresses and numeric columns support the row's name, not compete with it.
+NEVERD_THEME_COLOR(ChooserMetadata, "#626970", "#9BA3AC", "#292929", "#FFFFFF")
 // Choosers: row tints for import thunks and recognized library functions.
 NEVERD_THEME_COLOR(ChooserThunkRow, "#F8ECF7", "#312630", "#F8ECF7", "#312630")
 NEVERD_THEME_COLOR(ChooserLibraryRow, "#E7F6F3", "#1F2D2B", "#E7F6F3",

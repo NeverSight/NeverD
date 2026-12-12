@@ -1218,6 +1218,86 @@ private slots:
     }
   }
 
+  void addressesSupportTheNameWithoutLosingContrast() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserModel model(session, space, ChooserKind::Functions);
+    QJsonArray rows = functionRows(2);
+    auto library = rows.at(1).toObject();
+    library.insert("library", true);
+    rows[1] = library;
+    model.setLocalRows(rows);
+    for (auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      const auto page = theme.chrome("Base");
+      const auto address =
+          model.index(0, 2).data(Qt::ForegroundRole).value<QColor>();
+      QCOMPARE(address, theme.color(ColorRole::ChooserMetadata));
+      QVERIFY(contrast(address, page) >= 4.5);
+      QVERIFY(!model.index(0, 0).data(Qt::ForegroundRole).isValid());
+      QCOMPARE(model.index(1, 2).data(Qt::ForegroundRole).value<QColor>(),
+               theme.color(ColorRole::ListingLibraryName));
+      if (theme.highContrast())
+        QCOMPARE(address, theme.chrome("Text"));
+      else
+        QVERIFY(contrast(address, page) < contrast(theme.chrome("Text"), page));
+      const auto gutter = theme.color(ColorRole::ArrowsBackground);
+      for (auto role : {ColorRole::ArrowJump, ColorRole::ArrowConditional})
+        QVERIFY(contrast(theme.color(role), gutter) >= 3.0);
+    }
+  }
+
+  void restingScrollThumbKeepsBothEdgesDraggable() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    struct Bar : QScrollBar {
+      using QScrollBar::initStyleOption;
+      using QScrollBar::QScrollBar;
+    };
+    for (auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      for (auto orientation : {Qt::Horizontal, Qt::Vertical}) {
+        Bar bar(orientation);
+        const bool vertical = orientation == Qt::Vertical;
+        bar.resize(vertical ? QSize(12, 240) : QSize(240, 12));
+        bar.setRange(0, 100);
+        bar.setPageStep(25);
+        bar.setValue(50);
+        bar.ensurePolished();
+        QStyleOptionSlider opt;
+        bar.initStyleOption(&opt);
+        const auto thumb = bar.style()->subControlRect(
+            QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &bar);
+        const auto across = [&](int i) {
+          return vertical ? QPoint(i, thumb.center().y())
+                          : QPoint(thumb.center().x(), i);
+        };
+        for (int edge : {0, 11})
+          QCOMPARE(bar.style()->hitTestComplexControl(QStyle::CC_ScrollBar,
+                                                      &opt, across(edge), &bar),
+                   QStyle::SC_ScrollBarSlider);
+        const auto image = bar.grab().toImage();
+        const qreal dpr = image.devicePixelRatio();
+        const QColor ink = image.pixelColor(thumb.center() * dpr);
+        const int margin = theme.highContrast() ? 0 : 2;
+        for (int i = 0; i < 12; ++i) {
+          const QPointF center = (QPointF(across(i)) + QPointF(0.5, 0.5)) * dpr;
+          const QPoint pixel(qFloor(center.x()), qFloor(center.y()));
+          QCOMPARE(image.pixelColor(pixel) == ink,
+                   i >= margin && i < 12 - margin);
+        }
+      }
+    }
+  }
+
   void aSelectedRowKeepsItsIconOnlyWhereTheListSelectsInGray() {
     // The Light theme fills a selected row with its accent, where the color of
     // an icon's group all but vanishes, so the icon turns to the text color of
@@ -1231,7 +1311,7 @@ private slots:
     });
     theme.setMode(Theme::Mode::Light);
     theme.apply();
-    const QRgb group = theme.chrome(QStringLiteral("IconFunctionRow")).rgb();
+    const QRgb group = theme.chrome(QStringLiteral("RowIconList")).rgb();
     const QRgb white = theme.chrome(QStringLiteral("ListSelectionText")).rgb();
     // Whether \p pixel is \p ink laid over \p fill with at least a quarter of
     // its strength, as the antialiased edge of a thin stroke is: it lies on the

@@ -18,8 +18,6 @@
 namespace neverd::gui {
 namespace {
 constexpr char IconPrefix[] = ":/neverd/icons/";
-// A second use of functions.svg with its own tone and pixmap cache key.
-constexpr QLatin1String FunctionRow("function_row");
 constexpr qreal DisabledOpacity = 0.35;
 
 /// The name of the ChromeColors.def role that colors the bundled icon \p name:
@@ -35,21 +33,20 @@ QString toneRole(const QString &name) {
 #define NEVERD_ICON_TONE(Name, Tone)                                           \
   map.insert(QStringLiteral(Name), QStringLiteral("Icon" #Tone));
 #include "IconSet.def"
-    map.insert(FunctionRow, QStringLiteral("IconFunctionRow"));
     return map;
   }();
   return roles.value(name);
 }
 
-/// The color the bundled icon \p name is drawn in under the current theme: its
+/// The color a bundled icon is drawn in under the current theme: its
 /// role's, else the plain icon color, or the text color of selected rows when
 /// \p onAccent, for a row that the theme fills with its accent, where a
 /// group's color would all but vanish.
-QColor iconColor(const QString &name, bool onAccent) {
+QColor iconColor(const QString &role, bool onAccent) {
   const Theme &theme = Theme::instance();
   if (onAccent)
     return theme.chrome(QStringLiteral("ListSelectionText"));
-  const QColor tone = theme.chrome(toneRole(name));
+  const QColor tone = theme.chrome(role);
   return tone.isValid() ? tone : theme.chrome(QStringLiteral("IconForeground"));
 }
 
@@ -69,8 +66,9 @@ class SvgIconEngine final : public QIconEngine {
 public:
   SvgIconEngine(QString name, std::shared_ptr<QSvgRenderer> renderer)
       : name_(std::move(name)), renderer_(std::move(renderer)) {}
-  SvgIconEngine(QString name, QString resourcePath)
-      : name_(std::move(name)), resourcePath_(std::move(resourcePath)) {}
+  SvgIconEngine(QString name, QString resourcePath, QString role)
+      : name_(std::move(name)), resourcePath_(std::move(resourcePath)),
+        role_(std::move(role)) {}
 
   void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode,
              QIcon::State) override {
@@ -87,7 +85,7 @@ public:
           mode == QIcon::Selected && theme == Theme::Mode::Light;
       auto &themed = themed_[int(theme) * 2 + (onAccent ? 1 : 0)];
       if (!themed)
-        themed = themedRenderer(resourcePath_, iconColor(name_, onAccent));
+        themed = themedRenderer(resourcePath_, iconColor(role_, onAccent));
       renderer = themed;
     }
     painter->save();
@@ -133,6 +131,7 @@ public:
 private:
   QString name_;
   QString resourcePath_;
+  QString role_;
   std::shared_ptr<QSvgRenderer> renderer_;
   /// A bundled icon's renderer for each Theme::Mode, plain (2n) and selected
   /// on the accent (2n + 1), made when first painted.
@@ -175,22 +174,34 @@ QAbstractFileIconProvider *fileIcons() {
   return &provider;
 }
 
-QIcon icon(const QString &name) {
-  static QHash<QString, QIcon> cache;
+namespace {
+/// Keep both the QIcon and the pixmap cached by its engine distinct for a
+/// command and a repeated row, even when they share an SVG.
+QIcon bundledIcon(const QString &name, bool row) {
+  static QHash<QString, QIcon> commands, rows;
+  auto &cache = row ? rows : commands;
   if (auto it = cache.constFind(name); it != cache.cend())
     return *it;
   QIcon result;
-  const auto glyph = name == FunctionRow ? QStringLiteral("functions") : name;
-  const QString path = IconPrefix + glyph + QStringLiteral(".svg");
+  const QString path = IconPrefix + name + QStringLiteral(".svg");
   // Bundled resources are validated with the UI assets. Parse a menu's SVG
   // only when it is painted, rather than decoding every hidden command while
   // constructing the workbench. Imported files still validate at their
   // boundary.
-  if (QFile::exists(path))
-    result = QIcon(new SvgIconEngine(name, path));
+  if (QFile::exists(path)) {
+    const QString role = toneRole(name);
+    result = QIcon(
+        new SvgIconEngine(row ? QStringLiteral("row:") + name : name, path,
+                          row ? QStringLiteral("Row") + role : role));
+  }
   cache.insert(name, result);
   return result;
 }
+} // namespace
+
+QIcon icon(const QString &name) { return bundledIcon(name, false); }
+
+QIcon rowIcon(const QString &name) { return bundledIcon(name, true); }
 
 QIcon iconFromFile(const QString &path) {
   QFile file(path);

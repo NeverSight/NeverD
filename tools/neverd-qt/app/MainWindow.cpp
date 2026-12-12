@@ -187,7 +187,7 @@ constexpr int
         ::neverd::limits::gui_config::kMainWindowMinimumFunctionsWidth,
     MaximumFunctionsWidth =
         ::neverd::limits::gui_config::kMainWindowMaximumFunctionsWidth;
-constexpr double OutputShare = 0.19;
+constexpr double OutputShare = 0.16;
 constexpr int MinimumOutputHeight =
                   ::neverd::limits::gui_config::kMainWindowMinimumOutputHeight,
               MaximumOutputHeight =

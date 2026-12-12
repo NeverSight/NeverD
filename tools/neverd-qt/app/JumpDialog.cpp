@@ -106,7 +106,7 @@ void JumpDialog::showRecent() {
   // Recent jumps while nothing is typed.
   for (const auto &text : QSettings().value(HistoryKey).toStringList()) {
     auto *item =
-        new QListWidgetItem(icon(QStringLiteral("back")), text, matches_);
+        new QListWidgetItem(rowIcon(QStringLiteral("back")), text, matches_);
     item->setData(AddressRole, text);
   }
   hint_->setText(tr("Enter jumps to the expression; arrows choose a match."));
@@ -141,7 +141,7 @@ void JumpDialog::search() {
                                        ? "data_item"
                                        : "functions";
           auto *item = new QListWidgetItem(
-              icon(iconName), row.value("name").toString(), matches_);
+              rowIcon(iconName), row.value("name").toString(), matches_);
           item->setData(SecondaryTextDelegate::SecondaryTextRole,
                         displayAddress(*address, digits));
           item->setData(AddressRole, hexAddress(*address));

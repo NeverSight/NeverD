@@ -15616,7 +15616,7 @@ private slots:
             offered.push_back(choices->topLevelItem(row)->text(0));
             // A library on offer shows the same icon as a library joined.
             if (choices->topLevelItem(row)->icon(0).cacheKey() !=
-                icon(QStringLiteral("type_libraries")).cacheKey())
+                rowIcon(QStringLiteral("type_libraries")).cacheKey())
               offered.push_back(QStringLiteral("without its icon"));
           }
         dialog->reject();
@@ -15669,7 +15669,7 @@ private slots:
     // none.
     for (int row = 0; row < table->topLevelItemCount(); ++row) {
       QCOMPARE(table->topLevelItem(row)->icon(0).cacheKey(),
-               icon(QStringLiteral("type_libraries")).cacheKey());
+               rowIcon(QStringLiteral("type_libraries")).cacheKey());
       QVERIFY(table->topLevelItem(row)->icon(1).isNull());
     }
     auto *status =
@@ -19454,10 +19454,10 @@ private slots:
       }
       return keys;
     };
-    const auto keysOf = [](std::initializer_list<const char *> names) {
+    const auto keysOf = [](std::initializer_list<QIcon> icons) {
       QStringList keys;
-      for (const char *name : names)
-        keys.append(QString::number(icon(QLatin1String(name)).cacheKey()));
+      for (const auto &image : icons)
+        keys.append(QString::number(image.cacheKey()));
       return keys;
     };
     const auto named = [](const char *kind) {
@@ -19468,29 +19468,30 @@ private slots:
     QCOMPARE(shown(ChooserKind::Names,
                    {named("function"), named("library"), named("thunk"),
                     named("import"), named("data"), named("string")}),
-             keysOf({"functions", "function_library", "imports", "imports",
-                     "data_item", "string_item"}));
+             keysOf({rowIcon("functions"), icon("function_library"),
+                     icon("imports"), rowIcon("imports"), rowIcon("data_item"),
+                     rowIcon("string_item")}));
     QCOMPARE(shown(ChooserKind::Segments, {QJsonObject{{"name", ".text"}}}),
-             keysOf({"segment"}));
+             keysOf({rowIcon("segment")}));
     QCOMPARE(shown(ChooserKind::Strings, {QJsonObject{{"text", "s"}}}),
-             keysOf({"string_item"}));
+             keysOf({rowIcon("string_item")}));
     QCOMPARE(shown(ChooserKind::Imports, {QJsonObject{{"name", "puts"}}}),
-             keysOf({"imports"}));
+             keysOf({rowIcon("imports")}));
     QCOMPARE(shown(ChooserKind::Exports, {named("export"), named("entry")}),
-             keysOf({"exports", "entry"}));
+             keysOf({rowIcon("exports"), icon("entry")}));
     QCOMPARE(shown(ChooserKind::ComputedStrings, {QJsonObject{{"text", "s"}}}),
-             keysOf({"string_item"}));
+             keysOf({rowIcon("string_item")}));
     // A row with no icon of its own shows its list's.
     QCOMPARE(shown(ChooserKind::StringReferences, {QJsonObject{{"text", "s"}}}),
-             keysOf({"string_references"}));
+             keysOf({rowIcon("string_references")}));
     QCOMPARE(shown(ChooserKind::CrossReferences, {QJsonObject{{"text", "x"}}}),
-             keysOf({"xrefs"}));
+             keysOf({rowIcon("xrefs")}));
     QCOMPARE(shown(ChooserKind::SearchResults, {QJsonObject{{"context", "x"}}}),
-             keysOf({"search_text"}));
+             keysOf({rowIcon("search_text")}));
     QCOMPARE(shown(ChooserKind::Bookmarks, {QJsonObject{{"text", "b"}}}),
-             keysOf({"bookmark"}));
+             keysOf({rowIcon("bookmark")}));
     QCOMPARE(shown(ChooserKind::PatchedBytes, {QJsonObject{{"kind", "bytes"}}}),
-             keysOf({"patched_bytes"}));
+             keysOf({rowIcon("patched_bytes")}));
   }
 
   void jumpMatchesRetireWhenTheExpressionChanges() {

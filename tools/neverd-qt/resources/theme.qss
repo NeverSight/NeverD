@@ -155,10 +155,12 @@ QGroupBox[untitled="true"] { margin-top: 0; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
 QScrollBar:vertical { background: transparent; width: 12px; margin: 0; border: none; }
 QScrollBar:horizontal { background: transparent; height: 12px; margin: 0; border: none; }
-QScrollBar::handle:vertical { background: ${ScrollbarSlider}; min-height: 24px; }
-QScrollBar::handle:horizontal { background: ${ScrollbarSlider}; min-width: 24px; }
-QScrollBar::handle:hover { background: ${ScrollbarSliderHover}; }
-QScrollBar::handle:pressed { background: ${ScrollbarSliderActive}; }
+/* Inset the resting thumb across the track, never along the drag axis.
+   The whole 12px track remains interactive, including its outer edges. */
+QScrollBar::handle:vertical { background: ${ScrollbarSlider}; min-height: 24px; margin: 0 2px; }
+QScrollBar::handle:horizontal { background: ${ScrollbarSlider}; min-width: 24px; margin: 2px 0; }
+QScrollBar::handle:hover { background: ${ScrollbarSliderHover}; margin: 0; }
+QScrollBar::handle:pressed { background: ${ScrollbarSliderActive}; margin: 0; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 /* Where two scroll bars meet, the view shows through as it does along them. */

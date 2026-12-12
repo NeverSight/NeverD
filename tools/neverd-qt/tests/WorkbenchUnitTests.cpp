@@ -1954,6 +1954,39 @@ private slots:
     }
   }
 
+  void rowIconsShareOnlyTheDrawingWithCommands() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    for (const auto &[name, role] :
+         {std::pair{"imports", "RowIconList"},
+          std::pair{"type_struct", "RowIconNavigation"},
+          std::pair{"bookmark", "RowIconEdit"},
+          std::pair{"search_text", "RowIconSearch"},
+          std::pair{"patched_bytes", "RowIconTransform"}}) {
+      const auto command = icon(QLatin1String(name));
+      const auto row = rowIcon(QLatin1String(name));
+      for (auto mode :
+           {Theme::Mode::Dark, Theme::Mode::Light,
+            Theme::Mode::HighContrastDark, Theme::Mode::HighContrastLight}) {
+        theme.setMode(mode);
+        const auto full = command.pixmap(64, 64);
+        const auto repeated = row.pixmap(64, 64);
+        const auto tone = theme.chrome(QLatin1String(role));
+        QVERIFY(tone.isValid());
+        QCOMPARE(describe(solidColors(repeated)), tone.name());
+        QCOMPARE(full.toImage().createAlphaMask(),
+                 repeated.toImage().createAlphaMask());
+        QCOMPARE(full.toImage() == repeated.toImage(), theme.highContrast());
+        const QColor selected = mode == Theme::Mode::Light
+                                    ? theme.chrome("ListSelectionText")
+                                    : tone;
+        QCOMPARE(describe(solidColors(row.pixmap(64, 64, QIcon::Selected))),
+                 selected.name());
+      }
+    }
+  }
+
   void aSelectedIconTurnsWhiteOnlyOnTheLightAccent() {
     // The Light theme fills a selected row with its accent, where the color of
     // the group all but vanishes, so the icon takes the text color of the

@@ -67,14 +67,22 @@ NEVERD_CHROME_COLOR(IconNavigation, "#0C6ABB", "#74B6FF", "#004E8F", "#BCDBFF")
 NEVERD_CHROME_COLOR(IconView, "#0C6ABB", "#74B6FF", "#004E8F", "#BCDBFF")
 NEVERD_CHROME_COLOR(IconSearch, "#AA5200", "#FC9B56", "#803C00", "#FFD0B3")
 NEVERD_CHROME_COLOR(IconList, "#008270", "#43CEB4", "#006052", "#73EAD1")
-// The repeated cube in Functions, not the tab, toolbar or special rows.
-NEVERD_CHROME_COLOR(IconFunctionRow, "#49786F", "#7BA9A0", "#006052", "#73EAD1")
 NEVERD_CHROME_COLOR(IconEdit, "#278031", "#7DCB80", "#005F15", "#9FE7A0")
 NEVERD_CHROME_COLOR(IconAnalysis, "#B53839", "#FF948B", "#8F091A", "#FFCFC9")
 NEVERD_CHROME_COLOR(IconLibrary, "#007B9A", "#24C6E7", "#005B73", "#6DE2FF")
 NEVERD_CHROME_COLOR(IconSettings, "#007B9A", "#24C6E7", "#005B73", "#6DE2FF")
 NEVERD_CHROME_COLOR(IconWarning, "#936D00", "#DEB64D", "#6D5000", "#F8D375")
 NEVERD_CHROME_COLOR(IconError, "#B53839", "#FF948B", "#8F091A", "#FFCFC9")
+
+// The same groups in repeating rows. Keep their hue, the full high-contrast
+// palette, and the selected text color on Light's accent.
+NEVERD_CHROME_COLOR(RowIconList, "#49786F", "#7BA9A0", "#006052", "#73EAD1")
+NEVERD_CHROME_COLOR(RowIconNavigation, "#4A6F91", "#88A4C2", "#004E8F",
+                    "#BCDBFF")
+NEVERD_CHROME_COLOR(RowIconSearch, "#8C5F3F", "#C69B76", "#803C00", "#FFD0B3")
+NEVERD_CHROME_COLOR(RowIconEdit, "#52764D", "#90AA85", "#005F15", "#9FE7A0")
+NEVERD_CHROME_COLOR(RowIconTransform, "#826729", "#B7A16B", "#6D5000",
+                    "#F8D375")
 
 // Workbench surfaces.
 NEVERD_CHROME_COLOR(Accent, "#007ACC", "#007ACC", "#0F4A85", "#6FC3DF")

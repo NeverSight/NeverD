@@ -879,7 +879,7 @@ void LocalTypesView::listed(const QJsonObject &payload) {
     const QString kind = type.value("kind").toString();
     const KindEntry *entry = kindEntry(kind);
     if (entry)
-      row[NameColumn]->setIcon(icon(QString::fromLatin1(entry->icon)));
+      row[NameColumn]->setIcon(rowIcon(QString::fromLatin1(entry->icon)));
     cell(kind, kind);
     // What hovering the type shows, here and in the source: what it is,
     // how big, and where it comes from.
