@@ -1254,6 +1254,114 @@ caller pass_words, word_reader
   }
 }
 
+TEST_F(ELFARM32ModeTest, OwnPLTPairNeedsAReaderAndAProvider) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
+  auto Image = loadStrippedSharedAssembly("observed_pair", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl pair_value
+.type pair_value,%function
+.thumb_func
+pair_value:
+  adds r0, #1
+  lsrs r1, r0, #28
+  bx lr
+.size pair_value, .-pair_value
+.globl scalar_result
+.type scalar_result,%function
+.thumb_func
+scalar_result:
+  adds r0, #2
+  bx lr
+.size scalar_result, .-scalar_result
+.macro read name, target
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4,lr}
+  bl \target
+  eors r0, r1
+  pop {r4,pc}
+.size \name, .-\name
+.endm
+read use_pair, pair_value
+read use_scalar, scalar_result
+.globl use_branch
+.type use_branch,%function
+.thumb_func
+use_branch:
+  push {r4,lr}
+  bl pair_value
+  cmp r1, #6
+  bls .Lminus
+  adds r0, r1
+  pop {r4,pc}
+.Lminus:
+  subs r0, r1
+  pop {r4,pc}
+.size use_branch, .-use_branch
+
+.globl unused_word
+.type unused_word,%function
+.thumb_func
+unused_word:
+  adds r0, #3
+  movs r1, #5
+  bx lr
+.size unused_word, .-unused_word
+
+.globl discard_loop
+.type discard_loop,%function
+.thumb_func
+discard_loop:
+  push {r4, lr}
+  mov r4, r0
+  movs r1, #1
+  b .Lcheck
+.Lcall:
+  mov r0, r4
+  bl unused_word
+.Lcheck:
+  subs r4, #1
+  bhi .Lcall
+  movs r1, #0
+  pop {r4, pc}
+.size discard_loop, .-discard_loop
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("observed_pair.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    const std::string Prefix = LLVM ? "uint" : "int";
+    EXPECT_NE(C.out.find(Prefix + "64_t pair_value("), std::string::npos)
+        << C.out;
+    // An explicit reader of an unwritten R1 and a loop that discards a
+    // defined R1 both fail to justify a pair.
+    EXPECT_NE(C.out.find(Prefix + "32_t scalar_result("), std::string::npos)
+        << C.out;
+    EXPECT_NE(C.out.find(Prefix + "32_t unused_word("), std::string::npos)
+        << C.out;
+    for (const auto *Name : {"use_pair", "use_branch"}) {
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      EXPECT_NE(Body.find("= pair_value("), std::string::npos) << Body;
+      EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+    }
+  }
+}
+
 TEST_F(ELFARM32ModeTest, OnlyAFrameGuardComparisonLeavesNoIntegerResult) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross-assembler and ELF linker required";

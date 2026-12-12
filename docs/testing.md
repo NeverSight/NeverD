@@ -13055,6 +13055,10 @@ exceptional path, including restricted runs. The stripped ARM ELF pair
 in `ELFARM32ModeTest.OwnPLTBindingProvesOnlyUnreadArgumentGaps` has
 one definition that overwrites R1 and another that reads it. Both C
 routes must retain the unknown value diagnostic for the reader only.
+`ELFARM32ModeTest.OwnPLTPairNeedsAReaderAndAProvider` checks a full
+pair read and a high-word test before a branch. It also checks that a
+definition leaving R1 untouched and one whose loop caller discards R1
+both retain single-word returns.
 
 `ELFARM32ModeTest.OnlyAFrameGuardComparisonLeavesNoIntegerResult`
 checks the Thumb return contract on a stripped shared image. Both writers

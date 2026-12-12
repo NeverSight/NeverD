@@ -15621,6 +15621,15 @@ The call still has to match the original transfer and a determined later
 argument must follow. A missing body or an actual R1 reader cannot supply
 the proof.
 
+A linked ARM32 PLT entry can also identify the local definition whose
+integer result an instruction reads. Demand crosses this binding only
+when the straight-line continuation reads both original register words.
+A loop merge or arguments implicit at a later call cannot establish it.
+Every return of the definition still has to satisfy the pair proof. At
+another call to the same stub the high word may be tested before a branch
+whose successors read the halves. A matching physical read lets that
+caller model the pair before SSA. Other callers keep their own evidence.
+
 The high register is caller-saved, so nothing else of the caller's can be
 there, and the callee's body must still confirm the pair: a callee that
 leaves r1 alone, as `__aeabi_read_tp` does, fails. A function that returns

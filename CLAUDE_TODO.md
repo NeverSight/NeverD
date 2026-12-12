@@ -823,13 +823,11 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
-- **ARM: a call through the PLT to the image's own routine is opaque.**
-  A clang Thumb Lua calls its own exported `luaL_optinteger` and
-  `lua_pushinteger` through their PLT entries, which get no summary:
-  `byteoffset` reads the high half of `luaL_optinteger`'s 64-bit result
-  and `setallfields` passes `lua_pushinteger` the padding register R1 as
-  an argument, both as traps. Resolving such a stub to the routine it
-  starts would give these calls the routine's own summary and result.
+- **ARM32 remaining return in Lua's `byteoffset`.** The local PLT
+  binding now gives `luaL_optinteger` a 64-bit result and proves that
+  `lua_pushinteger` ignores R1 in `setallfields`. The optimized Thumb
+  HighC output still has a guarded return in `byteoffset`. Check the
+  reaching definitions on the error paths before changing that guard.
 - **ARM32 pointer return types in the Lua table lookup routines.** In
   the optimized Thumb image, `luaH_get` and `luaH_getstr` each return
   one word. Their declarations still use `int32_t` for the returned
