@@ -17,13 +17,14 @@
 #include <filesystem>
 
 namespace neverd::sbf {
-/// Read one register and the surviving, previously observed words at an exact
-/// row. Requested words must lie entirely in scratch memory. Unobserved words
-/// stay unknown. Consume Facts only after the whole trace passes verification.
+/// Read selected registers and the surviving, previously observed words at an
+/// exact row. Requested words must lie entirely in scratch memory. Unobserved
+/// words stay unknown. Consume Facts only after the whole trace passes
+/// verification.
 struct RegisterTraceOrigin {
   size_t Step;
   size_t Slot;
-  unsigned Register;
+  llvm::ArrayRef<unsigned> Registers;
   llvm::ArrayRef<uint64_t> WordAddresses;
   MachineState Facts{};
 };
