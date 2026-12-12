@@ -23,7 +23,7 @@ struct Encoding {
 constexpr Encoding Encodings[] = {
 #define NEVERD_AARCH64_EXCLUSIVE(Name, Mask, Value, Kind, Width, Count)        \
   {AARCH64_INS_##Name, Mask, Value, Operation::Kind, Width, Count},
-#include "AArch64ExclusiveInstructions.def"
+#include "neverd/decode/AArch64/AArch64ExclusiveInstructions.def"
 #undef NEVERD_AARCH64_EXCLUSIVE
 };
 } // namespace

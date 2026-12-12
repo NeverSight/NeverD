@@ -24,26 +24,86 @@ TEST_F(A64NativeParity, OrderedGprTransfers) {
         const uint32_t Word = Base | (Size << 30) | Regs;
         const bool Accepted =
             a64native::tryDecode(Word, kParityOutcomeAddress, Native, Detail);
-        ASSERT_EQ(Accepted, Size >= 2) << std::hex << Word;
-        if (Accepted) {
-          EXPECT_FALSE(Detail.writeback);
-          ASSERT_EQ(
-              checkOneReuse(O, Native, Detail, Word, kParityOutcomeAddress),
-              "");
-        }
+        ASSERT_TRUE(Accepted) << std::hex << Word;
+        EXPECT_FALSE(Detail.writeback);
+        ASSERT_EQ(checkOneReuse(O, Native, Detail, Word, kParityOutcomeAddress),
+                  "");
       }
+}
 
-  // An exclusive store or atomic RMW needs different operands and effects.
-  for (uint32_t Word : {0x8800fc41u, 0xb8a10042u, 0xf83fc000u})
+TEST_F(A64NativeParity, ExclusiveAndLSEOperands) {
+  for (unsigned Size = 0; Size < 4; ++Size) {
+    const uint32_t Width = Size << 30;
+    for (uint32_t Base : {0x085f7c00u, 0x08047c00u})
+      for (uint32_t Order : {0u, 0x8000u})
+        expectNative(Width | Base | Order | 0x3e1u);
+    for (unsigned Order = 0; Order < 4; ++Order) {
+      // Cross all ordering suffixes with Rt=ZR: acquire operations and
+      // SWP retain their result operand, unlike the ST* aliases.
+      for (unsigned Op = 0; Op <= 8; ++Op)
+        for (uint32_t Regs : {0x10021u, 0x203ffu})
+          expectNative(0x38200000u | Width | (Op << 12) | (Order << 22) | Regs);
+      const uint32_t AR = ((Order >> 1) << 22) | ((Order & 1) << 15);
+      expectNative(0x08a27fe1u | Width | AR); // CAS
+      if (Size < 2)
+        expectNative(0x083e7fe2u | Width | AR); // CASP, ending in ZR
+    }
+  }
+  for (uint32_t Word : {0x887f0be1u, 0xc87f8be1u, 0x88240be1u, 0xc8248be1u,
+                        0xd503305fu, 0xd5033f5fu})
+    expectNative(Word);
+
+  cs_insn Native{};
+  cs_detail Detail{};
+  // Noncanonical LDAPR, odd CASP pairs, and overlapping LDXP results.
+  for (uint32_t Word : {0xf83fc000u, 0x48217c82u, 0x48207c83u, 0xc87f0020u})
     EXPECT_FALSE(
         a64native::tryDecode(Word, kParityOutcomeAddress, Native, Detail));
 }
 
+TEST_F(A64NativeParity, MemoryOperationPhasesAndOverlap) {
+  // All valid copy and set phases, with distinct pointer/count registers.
+  for (uint32_t Phase = 0; Phase < 3; ++Phase) {
+    for (uint32_t Options = 0; Options < 16; ++Options)
+      for (uint32_t Base : {0x19010440u, 0x1d010440u})
+        expectNative(Base | (Phase << 22) | (Options << 12));
+    for (uint32_t Options = 0; Options < 4; ++Options)
+      expectNative(0x19df0420u | (Phase << 14) | (Options << 12));
+  }
+  cs_insn Native{};
+  cs_detail Detail{};
+  for (uint32_t Word : {0x1d010441u, 0x1d010420u, 0x19c00420u, 0x19df07e0u})
+    EXPECT_FALSE(
+        a64native::tryDecode(Word, kParityOutcomeAddress, Native, Detail));
+  // LDTR with the same Rn/Rt has a decoder soft failure for L=1 but
+  // no base writeback. Compare both the flag and the actual load.
+  for (uint32_t Word : {0x38400821u, 0x38800821u, 0x38c00821u, 0x78400821u,
+                        0xb8400821u, 0xf8400821u, 0xf8400bffu, 0xd91f1fffu,
+                        0xf89ff0e0u, 0xf8a16840u, 0xf8a1f840u})
+    expectNative(Word);
+}
+
+TEST_F(A64NativeParity, LiteralUnprivilegedAndTagTransfers) {
+  for (uint32_t Base : {0x18000000u, 0x58000000u, 0x98000000u, 0xd8000000u})
+    for (uint32_t Imm : {1u, 0x3ffffu, 0x40000u, 0x7ffffu})
+      expectNative(Base | (Imm << 5) | 17u, 0xffffffc010000000ULL);
+  for (unsigned Hint = 0; Hint < 32; ++Hint)
+    for (uint32_t Base : {0xf98003e0u, 0xf9bfffe0u})
+      expectNative(Base | Hint);
+  for (uint32_t Base :
+       {0x38000841u, 0x38400841u, 0x38800841u, 0x78c00841u, 0xb8800841u,
+        0xf8400841u, 0xd9201441u, 0xd9600041u, 0xd9600c41u, 0xd9e00441u})
+    for (unsigned Imm : {0u, 255u, 256u, 511u})
+      expectNative(Base | (Imm << 12));
+  for (uint32_t Word :
+       {0x283f0be1u, 0xa8400be1u, 0x697f0be1u, 0xd9a0003fu, 0xd9e00021u})
+    expectNative(Word);
+}
+
 // Load/store register (unsigned immediate offset): all size x opc combinations
 // (covering the byte/half/word/dword widths, the sign-extending loads, and the
-// declined PRFM/UNALLOCATED slots), crossed with base/transfer register and
-// scaled-displacement samples.  V==1 (FP/SIMD) is not generated here since it
-// must be declined; the random sweep exercises that path.
+// PRFM and unallocated slots), crossed with base/transfer register and
+// scaled-displacement samples.  V==1 (FP/SIMD) has a separate sweep.
 TEST_F(A64NativeParity, LoadStoreUImmSweep) {
   const va_t A = 0x700000;
   const uint32_t Imm12Samples[] = {0u, 1u, 2u, 8u, 0x555u, 0xFFFu};
@@ -58,13 +118,13 @@ TEST_F(A64NativeParity, LoadStoreUImmSweep) {
             EXPECT_TRUE(D.empty()) << D;
           }
 }
-// Load/store pair: opc (32/64/declined) x mode (post/offset/pre/declined) x
+// Load/store pair: opc (32/64/LDPSW/reserved) x addressing mode x
 // load-store x register x signed imm7 samples.
 TEST_F(A64NativeParity, LoadStorePairSweep) {
   const va_t A = 0x900000;
   const uint32_t Imm7[] = {0u, 1u, 2u, 0x3Fu, 0x40u, 0x7Eu, 0x7Fu};
   for (uint32_t Opc = 0; Opc < 4; ++Opc)
-    for (uint32_t Mode = 0; Mode < 4; ++Mode) // 0=STNP(declined),1,2,3
+    for (uint32_t Mode = 0; Mode < 4; ++Mode) // 0=STNP/LDNP,1,2,3
       for (uint32_t L = 0; L < 2; ++L)
         for (uint32_t Rt : {0u, 1u, 31u})
           for (uint32_t Rt2 : {2u, 30u})

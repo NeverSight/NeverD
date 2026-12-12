@@ -7,19 +7,14 @@
 #define NEVERD_EMULATION_AARCH64_ATOMIC_H
 #include "AArch64AtomicMemory.h"
 
+#include "neverd/decode/AArch64/AArch64AtomicEncoding.h"
+
 #include <capstone/capstone.h>
 
 namespace neverd::emulation {
 struct AArch64AtomicInstruction {
-  enum class Operation {
-#define NEVERD_AARCH64_ATOMIC_RMW(Name, Kind, Mask, Value) Kind,
-#define NEVERD_AARCH64_ATOMIC_COMPARE NEVERD_AARCH64_ATOMIC_RMW
-#define NEVERD_AARCH64_ATOMIC_PAIR NEVERD_AARCH64_ATOMIC_RMW
-#include "AArch64AtomicInstructions.def"
-#undef NEVERD_AARCH64_ATOMIC_RMW
-#undef NEVERD_AARCH64_ATOMIC_COMPARE
-#undef NEVERD_AARCH64_ATOMIC_PAIR
-  } Kind;
+  using Operation = a64atomic::Operation;
+  Operation Kind;
   unsigned Width, Count, Source, Target;
   uint64_t Address;
   unsigned size() const { return Width * Count; }

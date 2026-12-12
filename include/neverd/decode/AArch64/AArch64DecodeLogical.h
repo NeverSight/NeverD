@@ -244,13 +244,23 @@ inline bool decodeBitfield(uint32_t Word, va_t Addr, cs_insn &Insn,
       fieldAlias(AARCH64_INS_SBFM, "sbfiz", DataSize - Immr, Imms + 1);
     return true;
   }
-  // Opc == 1: BFM (Rn!=31 only).  When Rn==31 Capstone chooses between BFC
-  // and BFXIL-with-zr by a heuristic that is not the clean architectural
-  // rule, so that rare sub-case (bitfield clears) is declined to Capstone.
-  // BFI (imms<immr) / BFXIL (imms>=immr) with a real source are unambiguous.
-  // All BFM forms read-modify-write Rd -> writeback=true (matches Capstone).
-  if (Rn == 31)
-    return false;
+  // A zero source with an insert (or a zero rotation) is BFC.
+  // Leave the overlapping extract aliases to the full decoder.
+  if (Rn == 31) {
+    if (Immr && Immr <= Imms)
+      return false;
+    auto &A = begin(Insn, Detail, Word, Addr, AARCH64_INS_BFM);
+    setAlias(Insn, AARCH64_INS_ALIAS_BFC);
+    setMnem(Insn, "bfc");
+    Detail.writeback = true;
+    A.op_count = 3;
+    setReg(A.operands[0], gpr(Rd, Sf));
+    A.operands[0].access = CS_AC_READ_WRITE;
+    setImm(A.operands[1], Immr ? DataSize - Immr : 0);
+    setImm(A.operands[2], Imms + 1);
+    A.operands[1].access = A.operands[2].access = CS_AC_READ;
+    return true;
+  }
   if (Imms >= Immr)
     fieldAlias(AARCH64_INS_BFM, "bfxil", Immr, Imms - Immr + 1);
   else

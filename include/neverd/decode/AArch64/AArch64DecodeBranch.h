@@ -6,12 +6,9 @@
 ///
 /// \file
 /// Operand decode of the AArch64 control-flow and system classes: selected
-/// HINT aliases, the PC-relative and register branches
-/// (B/BL/B.cond/CBZ/CBNZ/TBZ/TBNZ/RET/BR/BLR) and BRK.  Reached from tryDecode
-/// in neverd/decode/AArch64/AArch64DecodeDispatch.h; decodeHint assumes its
-/// class mask has already matched, while decodeControlFlow is the final
-/// dispatch step and carries its own per-form masks, returning false when the
-/// word belongs to no covered class at all. Include
+/// HINT aliases, PC-relative and register branches, ERET, UDF and the
+/// exception-generation instructions. The caller dispatches the HINT
+/// class before the rest of the system instructions. Include
 /// neverd/decode/AArch64/AArch64NativeDecode.h instead of this header.
 ///
 //===----------------------------------------------------------------------===//
@@ -38,6 +35,45 @@ inline bool decodeHint(uint32_t Word, va_t Addr, cs_insn &Insn,
   case 0xd503201fu:
     Alias = AARCH64_INS_ALIAS_NOP;
     break;
+  case 0xd503203fu:
+    Alias = AARCH64_INS_ALIAS_YIELD;
+    break;
+  case 0xd503205fu:
+    Alias = AARCH64_INS_ALIAS_WFE;
+    break;
+  case 0xd503207fu:
+    Alias = AARCH64_INS_ALIAS_WFI;
+    break;
+  case 0xd503209fu:
+    Alias = AARCH64_INS_ALIAS_SEV;
+    break;
+  case 0xd50320bfu:
+    Alias = AARCH64_INS_ALIAS_SEVL;
+    break;
+  case 0xd50320dfu:
+    Alias = AARCH64_INS_ALIAS_DGH;
+    break;
+  case 0xd503227fu:
+    Alias = AARCH64_INS_ALIAS_GCSB;
+    break;
+  case 0xd503221fu:
+    Alias = AARCH64_INS_ALIAS_ESB;
+    break;
+  case 0xd503223fu:
+    Alias = AARCH64_INS_ALIAS_PSB;
+    break;
+  case 0xd503225fu: {
+    auto &A = begin(Insn, Detail, Word, Addr, AARCH64_INS_TSB);
+    A.op_count = 1;
+    setSysAlias(A.operands[0], AARCH64_OP_TSB, AARCH64_TSB_CSYNC);
+    return true;
+  }
+  case 0xd503229fu:
+    Alias = AARCH64_INS_ALIAS_CSDB;
+    break;
+  case 0xd50322dfu:
+    Alias = AARCH64_INS_ALIAS_CLRBHB;
+    break;
 #define NEVERD_A64_PAUTH_HINT(Name, Encoding, Id, Pointer, Modifier)           \
   case Encoding:                                                               \
     Alias = AARCH64_INS_ALIAS_##Name;                                          \
@@ -54,15 +90,13 @@ inline bool decodeHint(uint32_t Word, va_t Addr, cs_insn &Insn,
   }
 
   cs_aarch64 &A = begin(Insn, Detail, Word, Addr, AARCH64_INS_HINT);
-  Insn.is_alias = true;
-  Insn.alias_id = Alias;
+  setAlias(Insn, Alias);
   if (Alias == AARCH64_INS_ALIAS_BTI && (Word & 0xc0u)) {
     A.op_count = 1;
-    auto &Op = A.operands[0];
-    clearOp(Op);
-    Op.type = AARCH64_OP_SYSALIAS;
-    Op.sysop.sub_type = AARCH64_OP_BTI;
-    Op.sysop.alias.bti = static_cast<aarch64_bti>((Word >> 5) & 6u);
+    setSysAlias(A.operands[0], AARCH64_OP_BTI, (Word >> 5) & 6u);
+  } else if (Alias == AARCH64_INS_ALIAS_PSB) {
+    A.op_count = 1;
+    setSysAlias(A.operands[0], AARCH64_OP_PSB, AARCH64_PSB_CSYNC);
   }
   return true;
 }
@@ -74,9 +108,6 @@ inline bool decodeHint(uint32_t Word, va_t Addr, cs_insn &Insn,
 /// (the PAC-authenticated RETAA/BRAA/... forms have distinct ids and are
 /// excluded by the reserved-bit portion of the mask, so Capstone handles
 /// them).
-///
-/// This is the last class tryDecode tries, so falling through every form here
-/// means the word is not covered by the native path at all.
 inline bool decodeControlFlow(uint32_t Word, va_t Addr, cs_insn &Insn,
                               cs_detail &Detail) {
   auto sext = [](uint32_t V, unsigned Bits) -> int64_t {
@@ -176,18 +207,38 @@ inline bool decodeControlFlow(uint32_t Word, va_t Addr, cs_insn &Insn,
     A.operands[0].access = CS_AC_READ;
     return true;
   }
-  // BRK #imm16: 0xD4200000 | (imm16<<5).  Exception-generation opc=001,
-  // op2=000, LL=00; the lifter emits the Brk intrinsic and reads no operand,
-  // but the single imm operand is surfaced to match Capstone's detail.
-  if ((Word & 0xFFE0001Fu) == 0xD4200000u) {
-    cs_aarch64 &A = begin(Insn, Detail, Word, Addr, AARCH64_INS_BRK);
-    A.op_count = 1;
-    setImm(A.operands[0], static_cast<int64_t>((Word >> 5) & 0xFFFFu));
-    A.operands[0].access = CS_AC_READ;
+  if (Word == 0xd69f03e0u) {
+    begin(Insn, Detail, Word, Addr, AARCH64_INS_ERET);
     return true;
   }
-
-  return false;
+  // UDF encodes its immediate in bits [15:0], unlike exception generation.
+  unsigned Id;
+  unsigned Imm = (Word >> 5) & 0xffffu;
+  switch (Word & 0xffe0001fu) {
+  case 0xd4200000u:
+    Id = AARCH64_INS_BRK;
+    break;
+  case 0xd4000001u:
+    Id = AARCH64_INS_SVC;
+    break;
+  case 0xd4000002u:
+    Id = AARCH64_INS_HVC;
+    break;
+  case 0xd4000003u:
+    Id = AARCH64_INS_SMC;
+    break;
+  default:
+    if (Word > 0xffffu)
+      return false;
+    Id = AARCH64_INS_UDF;
+    Imm = Word;
+    break;
+  }
+  auto &A = begin(Insn, Detail, Word, Addr, Id);
+  A.op_count = 1;
+  setImm(A.operands[0], Imm);
+  A.operands[0].access = CS_AC_READ;
+  return true;
 }
 
 } // namespace a64native

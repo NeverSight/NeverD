@@ -11,52 +11,11 @@
 namespace neverd::emulation {
 namespace {
 #define NEVERD_AARCH64_FIELD(Name, Value) constexpr unsigned Name = Value;
-#define NEVERD_AARCH64_ATOMIC_FIELD NEVERD_AARCH64_FIELD
-#include "AArch64AtomicInstructions.def"
 #include "CheckedAArch64Instructions.def"
 #undef NEVERD_AARCH64_FIELD
-#undef NEVERD_AARCH64_ATOMIC_FIELD
-using Operation = AArch64AtomicInstruction::Operation;
-struct Encoding {
-  uint32_t Mask, Value;
-  Operation Kind;
-  unsigned IDs[4][3];
-  bool pair() const { return Kind == Operation::ComparePair; }
-  unsigned sizeIndex(uint32_t Word) const { return Word >> SizeShift; }
-  unsigned id(uint32_t Word) const {
-    const bool Compare = Kind == Operation::Compare || pair();
-    const unsigned Acquire =
-        (Word >> (Compare ? CompareAcquireShift : RMWAcquireShift)) & 1;
-    const unsigned Release =
-        (Word >> (Compare ? CompareReleaseShift : RMWReleaseShift)) & 1;
-    const unsigned Width = pair() ? 0 : std::min(sizeIndex(Word), 2u);
-    return IDs[Acquire + 2 * Release][Width];
-  }
-};
-#define ATOMIC_IDS(Name)                                                       \
-  {AARCH64_INS_##Name##B, AARCH64_INS_##Name##H, AARCH64_INS_##Name}
-constexpr Encoding Encodings[] = {
-#define NEVERD_AARCH64_ATOMIC_RMW(Name, Kind, Mask, Value)                     \
-  {Mask,                                                                       \
-   Value,                                                                      \
-   Operation::Kind,                                                            \
-   {ATOMIC_IDS(Name), ATOMIC_IDS(Name##A), ATOMIC_IDS(Name##L),                \
-    ATOMIC_IDS(Name##AL)}},
-#define NEVERD_AARCH64_ATOMIC_COMPARE NEVERD_AARCH64_ATOMIC_RMW
-#define NEVERD_AARCH64_ATOMIC_PAIR(Name, Kind, Mask, Value)                    \
-  {Mask,                                                                       \
-   Value,                                                                      \
-   Operation::Kind,                                                            \
-   {{AARCH64_INS_##Name},                                                      \
-    {AARCH64_INS_##Name##A},                                                   \
-    {AARCH64_INS_##Name##L},                                                   \
-    {AARCH64_INS_##Name##AL}}},
-#include "AArch64AtomicInstructions.def"
-#undef NEVERD_AARCH64_ATOMIC_RMW
-#undef NEVERD_AARCH64_ATOMIC_COMPARE
-#undef NEVERD_AARCH64_ATOMIC_PAIR
-};
-#undef ATOMIC_IDS
+using a64atomic::Encodings;
+using a64atomic::PairFirstWidth;
+using a64atomic::PairRegisterAlignment;
 } // namespace
 bool isAArch64Atomic(uint32_t Word) {
   return llvm::any_of(
@@ -68,7 +27,7 @@ decodeAArch64Atomic(const cs_insn &I, const AArch64MachineState &CPU) {
     return llvm::make_error<UnsupportedExecutionError>();
   const uint32_t Word = llvm::support::endian::read32le(I.bytes);
   for (const auto &E : Encodings)
-    if ((Word & E.Mask) == E.Value && I.id == E.id(Word))
+    if ((Word & E.Mask) == E.Value && I.id == E.opcode(Word).Id)
       return decodeAArch64Atomic(Word, CPU);
   return std::nullopt;
 }

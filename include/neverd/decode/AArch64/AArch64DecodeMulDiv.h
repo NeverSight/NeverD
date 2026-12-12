@@ -119,13 +119,58 @@ inline bool decodeDataProc3Src(uint32_t Word, va_t Addr, cs_insn &Insn,
 /// Data-processing (2 source): bits[30:21]==0b0011010110.  Integer divides
 /// (SDIV opcode 000011, UDIV 000010) and the variable shifts LSLV/LSRV/ASRV/
 /// RORV (opcodes 001000..001011, which Capstone renders as LSL/LSR/ASR/ROR
-/// with a register shift); CRC/PACGA and the rest are left to Capstone.
+/// with a register shift), CRC32, IRG and PACGA.
 inline bool decodeDataProc2Src(uint32_t Word, va_t Addr, cs_insn &Insn,
                                cs_detail &Detail) {
   const unsigned Op2 = (Word >> 10) & 0x3Fu;
   const bool Is64 = (Word >> 31) & 1u;
   const unsigned Rm = (Word >> 16) & 0x1Fu;
   const unsigned Rn = (Word >> 5) & 0x1Fu;
+  if (Op2 == 12 && Is64) {
+    auto &A = begin(Insn, Detail, Word, Addr, AARCH64_INS_PACGA);
+    A.op_count = 3;
+    setReg(A.operands[0], gpr(Word & 31u, true));
+    setReg(A.operands[1], gpr(Rn, true));
+    setReg(A.operands[2], gprSP(Rm, true));
+    A.operands[0].access = CS_AC_WRITE;
+    A.operands[1].access = A.operands[2].access = CS_AC_READ;
+    return true;
+  }
+  if (Op2 == 4 && Is64) {
+    auto &A = begin(Insn, Detail, Word, Addr, AARCH64_INS_IRG);
+    A.op_count = 2;
+    setReg(A.operands[0], gprSP(Word & 31u, true));
+    A.operands[0].access = CS_AC_WRITE;
+    setReg(A.operands[1], gprSP(Rn, true));
+    A.operands[1].access = CS_AC_READ;
+    if (Rm == 31)
+      setAlias(Insn, AARCH64_INS_ALIAS_IRG);
+    else {
+      setReg(A.operands[2], gpr(Rm, true));
+      A.operands[2].access = CS_AC_READ;
+      ++A.op_count;
+    }
+    return true;
+  }
+  if (Op2 >= 16 && Op2 < 24) {
+    // Only the doubleword source sets sf. The accumulator and result
+    // always use the W view, including CRC32X and CRC32CX.
+    if (Is64 != ((Op2 & 3u) == 3))
+      return false;
+    static constexpr unsigned Ids[] = {
+        AARCH64_INS_CRC32B,  AARCH64_INS_CRC32H,  AARCH64_INS_CRC32W,
+        AARCH64_INS_CRC32X,  AARCH64_INS_CRC32CB, AARCH64_INS_CRC32CH,
+        AARCH64_INS_CRC32CW, AARCH64_INS_CRC32CX};
+    auto &A = begin(Insn, Detail, Word, Addr, Ids[Op2 - 16]);
+    A.op_count = 3;
+    setReg(A.operands[0], gpr(Word & 31u, false));
+    A.operands[0].access = CS_AC_WRITE;
+    setReg(A.operands[1], gpr(Rn, false));
+    A.operands[1].access = CS_AC_READ;
+    setReg(A.operands[2], gpr(Rm, Is64));
+    A.operands[2].access = CS_AC_READ;
+    return true;
+  }
   if (Op2 == 2 || Op2 == 3) {
     cs_aarch64 &A = begin(Insn, Detail, Word, Addr,
                           Op2 == 3 ? AARCH64_INS_SDIV : AARCH64_INS_UDIV);
