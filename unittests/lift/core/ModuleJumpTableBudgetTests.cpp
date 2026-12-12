@@ -18,7 +18,9 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/pipeline/Limits.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/Parallel.h"
 
@@ -595,13 +597,13 @@ TEST_F(ModuleJumpTableBudget, UnrelatedAbsoluteFieldsUseTheScanAccount) {
   }
 }
 
-TEST_F(ModuleJumpTableBudget, UnrelatedLoaderInputsRemainBounded) {
+TEST_F(ModuleJumpTableBudget, LargeRelevantPointerAndFieldScansRemainBounded) {
   for (bool Pointers : {false, true}) {
     SCOPED_TRACE(Pointers);
     auto I = fixture(
         0, false,
         Pointers ? "\n.section .data.unexplored_inventory,\"aw\",@progbits\n"
-                   ".rept 65537\n.quad .Lmodule_owner_unrelated_data+8\n.endr\n"
+                   ".rept 65537\n.quad .Lmodule_owner_safe_table\n.endr\n"
                  : "\n.section .text.unexplored_inventory,\"ax\",@progbits\n"
                    ".rept 65537\n"
                    "movabsq $.Lmodule_owner_unrelated_data+8, %rax\n.endr\n");
@@ -659,42 +661,108 @@ TEST_F(ModuleJumpTableBudget, DisjointOwnerGapsDoNotSpendSourceScanWork) {
 }
 
 TEST_F(ModuleJumpTableBudget, UnrelatedDataPointersDoNotRetainEvidence) {
-  const std::string Inventory =
-      "\n.section .data.unexplored_inventory,\"aw\",@progbits\n"
-      ".rept 5000\n"
-      ".quad .Lmodule_owner_unrelated_data+8\n"
-      ".endr\n";
-  for (bool ExposesTable : {false, true}) {
-    SCOPED_TRACE(ExposesTable);
-    auto I = fixture(
-        0, false,
-        Inventory + (ExposesTable ? ".quad .Lmodule_owner_safe_table\n" : ""));
-    ASSERT_TRUE(I);
-    ASSERT_GE(I->Image.DataPtrRelocSlots.size(), 5000u);
-    ASSERT_EQ(I->Functions.front().JumpTables.size(), 1u);
-    const auto &Table = I->Functions.front().JumpTables.front();
-    const auto Branch = Table.InsnAddr;
-    const auto Slots = Table.SuppressibleRelocationSlots;
-    ASSERT_FALSE(Slots.empty());
-    for (bool Reverse : {false, true}) {
-      SCOPED_TRACE(Reverse);
-      if (Reverse)
-        std::reverse(I->Functions.begin(), I->Functions.end());
-      const auto Result = pipeline_detail::arbitrateModuleJumpTablesForTesting(
-          I->Image, I->Functions);
-      ASSERT_TRUE(Result.AnalysisComplete);
-      for (va_t Slot : Slots)
-        EXPECT_EQ(Result.ProtectedRelocationSlots.count(Slot),
-                  ExposesTable ? 1u : 0u);
-      EXPECT_EQ(Result.UnsafeBranches.count(Branch), ExposesTable ? 1u : 0u);
-      if (Reverse)
-        std::reverse(I->Functions.begin(), I->Functions.end());
+  // Cover both the direct walk and an inventory larger than its scan budget.
+  for (unsigned Count : {5000u, 65537u}) {
+    SCOPED_TRACE(Count);
+    const std::string Inventory =
+        "\n.section .data.unexplored_inventory,\"aw\",@progbits\n"
+        ".rept " +
+        std::to_string(Count) +
+        "\n"
+        ".quad .Lmodule_owner_unrelated_data+8\n"
+        ".endr\n";
+    for (bool ExposesTable : {false, true}) {
+      SCOPED_TRACE(ExposesTable);
+      auto I = fixture(0, false,
+                       Inventory + (ExposesTable
+                                        ? ".quad .Lmodule_owner_safe_table\n"
+                                        : ""));
+      ASSERT_TRUE(I);
+      ASSERT_GE(I->Image.DataPtrRelocSlots.size(), Count);
+      ASSERT_EQ(I->Functions.front().JumpTables.size(), 1u);
+      const auto &Table = I->Functions.front().JumpTables.front();
+      const auto Branch = Table.InsnAddr;
+      const auto Slots = Table.SuppressibleRelocationSlots;
+      ASSERT_FALSE(Slots.empty());
+      for (bool Reverse : {false, true}) {
+        SCOPED_TRACE(Reverse);
+        if (Reverse)
+          std::reverse(I->Functions.begin(), I->Functions.end());
+        const auto Result =
+            pipeline_detail::arbitrateModuleJumpTablesForTesting(I->Image,
+                                                                 I->Functions);
+        ASSERT_TRUE(Result.AnalysisComplete);
+        for (va_t Slot : Slots)
+          EXPECT_EQ(Result.ProtectedRelocationSlots.count(Slot),
+                    ExposesTable ? 1u : 0u);
+        EXPECT_EQ(Result.UnsafeBranches.count(Branch), ExposesTable ? 1u : 0u);
+        if (Reverse)
+          std::reverse(I->Functions.begin(), I->Functions.end());
+      }
+      // Even an unrelated inventory must be read completely. A malformed last
+      // field cannot be discarded merely because earlier pointers were
+      // disjoint.
+      I->Image.DataPtrRelocSlots.insert(InvalidVA - 8);
+      expectAbandoned(*I);
     }
-    // Even an unrelated inventory must be read completely. A malformed last
-    // field cannot be discarded merely because earlier pointers were disjoint.
-    I->Image.DataPtrRelocSlots.insert(InvalidVA - 8);
-    expectAbandoned(*I);
   }
+}
+
+TEST_F(ModuleJumpTableBudget, TraceSystemPointerMustNameTheAdjacentObject) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  constexpr va_t Table = 0x1000, String = Table + 16, Class = 0x1040;
+  constexpr va_t Probe = 0x2000;
+  Img.addSegment("text", Probe, 4,
+                 SegmentFlags::Readable | SegmentFlags::Executable);
+  auto &Data = Img.addSegment("data", Table, 128,
+                              SegmentFlags::Readable | SegmentFlags::Writable)
+                   .Data;
+  Data.resize(128);
+  Data[String - Table] = 'x';
+  writeLE<uint64_t>(&Data[Class - Table], String);
+  writeLE<uint64_t>(&Data[Class + 8 - Table], Probe);
+  Img.addSymbol("str__x__trace_system_name", String, 2);
+  Img.addSymbol("event_class_sample", Class, 64);
+  Img.addSymbol("trace_event_raw_event_sample", Probe, 4, true);
+  Img.DataPtrRelocSlots.insert(Class);
+  Img.CodePtrRelocSlots.insert(Class + 8);
+  auto F = ordinaryPadding(1);
+  auto &JT = F.JumpTables.emplace_back();
+  JT.InsnAddr = F.Entry;
+  JT.StorageRanges.push_back({Table, 4, 4, 4});
+  auto Unsafe = [&] {
+    const auto R =
+        pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {F});
+    EXPECT_TRUE(R.AnalysisComplete);
+    return R.UnsafeBranches.contains(F.Entry);
+  };
+  EXPECT_FALSE(Unsafe());
+  // Signed relative tables can describe each physical byte range separately.
+  JT.StorageRanges.clear();
+  for (va_t Slot = Table; Slot < String; Slot += 4)
+    JT.StorageRanges.push_back({Slot, 4, 4, 1});
+  EXPECT_FALSE(Unsafe());
+  JT.StorageRanges.push_back({String, 4, 4, 1});
+  EXPECT_TRUE(Unsafe());
+  JT.StorageRanges.clear();
+  JT.StorageRanges.push_back({Table, 4, 4, 4});
+  Img.Symbols.back().Name = "trace_event_raw_event_other";
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.back().Name = "trace_event_raw_event_sample";
+  Data[String - Table] = 'y';
+  EXPECT_TRUE(Unsafe());
+  Data[String - Table] = 'x';
+  JT.StorageRanges.front().PhysicalSlotCount = 5;
+  EXPECT_TRUE(Unsafe());
+  JT.StorageRanges.front().PhysicalSlotCount = 4;
+  // An independent pointer with the very same bits is still unclassified.
+  writeLE<uint64_t>(&Data[Class + 16 - Table], String);
+  Img.DataPtrRelocSlots.insert(Class + 16);
+  EXPECT_TRUE(Unsafe());
 }
 
 TEST_F(ModuleJumpTableBudget, SharedFieldKeepsEveryIndependentSource) {

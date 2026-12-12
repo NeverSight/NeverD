@@ -124,6 +124,9 @@ ConnectionsDialog::ConnectionsDialog(Session &session,
   tabs_ = new QTabBar(left);
   for (int tab = ToolsTab; tab <= HistoryTab; ++tab)
     tabs_->addTab(QString());
+  tabs_->setTabIcon(ToolsTab, icon("options"));
+  tabs_->setTabIcon(ResourcesTab, icon("folder"));
+  tabs_->setTabIcon(HistoryTab, icon("palette_repeat"));
   catalog_ = new QListWidget(left);
   leftLayout->addWidget(tabs_);
   leftLayout->addWidget(catalog_, 1);
@@ -152,7 +155,6 @@ ConnectionsDialog::ConnectionsDialog(Session &session,
   result_->setFont(Theme::instance().codeFont());
   rightLayout->addWidget(result_, 1);
   splitter->setStretchFactor(1, 1);
-  splitter->setSizes({300, 680});
   layout->addWidget(splitter, 1);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -212,6 +214,9 @@ ConnectionsDialog::ConnectionsDialog(Session &session,
     refreshCatalog();
     refresh();
   });
+  // Size the catalog once, after translation. Leave later splitter moves
+  // to the user.
+  splitter->setSizes({qMax(300, tabs_->sizeHint().width()), 680});
 }
 
 void ConnectionsDialog::refresh() {

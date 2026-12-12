@@ -1243,10 +1243,20 @@ private slots:
     QVERIFY2(fill.hsvSaturationF() < 0.20, qPrintable(fill.name()));
     QVERIFY(contrast(fill, base) > contrast(theme.chrome("Hover"), base));
     QVERIFY(contrast(text, fill) >= 7.0);
+    const QColor cube = theme.chrome("RowIconList");
+    QVERIFY(contrast(cube, fill) >= 3.0);
+    QVERIFY(contrast(theme.chrome("IconNavigation"), fill) >= 3.0);
+    // Adjacent subviews must stand out from the quiet Functions column
+    // without competing with the names in their own rows.
     for (const auto *role :
-         {"RowIconList", "RowIconNavigation", "RowIconSearch", "RowIconEdit",
-          "RowIconTransform", "IconNavigation"})
-      QVERIFY2(contrast(theme.chrome(QLatin1String(role)), fill) >= 3.0, role);
+         {"RowIconNavigation", "RowIconLibrary", "RowIconSearch", "RowIconEdit",
+          "RowIconTransform"}) {
+      const QColor ink = theme.chrome(QLatin1String(role));
+      QVERIFY2(contrast(ink, fill) >= 3.0, role);
+      QVERIFY2(contrast(ink, base) > contrast(cube, base), role);
+      QVERIFY2(contrast(ink, base) < contrast(theme.chrome("Text"), base),
+               role);
+    }
 
     QStandardItemModel model;
     auto *parent = new QStandardItem(QStringLiteral("start"));
@@ -1283,6 +1293,37 @@ private slots:
     check(table);
   }
 
+  void recentFileBadgesStayDistinctOnSelection() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    QHash<QString, QString> roles;
+#define NEVERD_RECENT_FORMAT(Magic, Label, Badge)                              \
+  roles.insert(QStringLiteral(Label), QStringLiteral(#Badge));
+#define NEVERD_RECENT_DATABASE(Label, Badge)                                   \
+  NEVERD_RECENT_FORMAT(, Label, Badge)
+#define NEVERD_RECENT_BINARY(Label, Badge) NEVERD_RECENT_FORMAT(, Label, Badge)
+#include "RecentFormats.def"
+    for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
+      theme.setMode(mode);
+      const auto selected = theme.chrome("QuickStartSelection");
+      QCOMPARE(selected, theme.chrome("ListSelection"));
+      QSet<QRgb> formats;
+      for (const auto *label : {"ELF", "PE", "MACH", "NDDB", "BIN"}) {
+        const auto ink = theme.chrome(roles.value(QLatin1String(label)));
+        QVERIFY2(ink.isValid(), label);
+        formats.insert(ink.rgb());
+      }
+      QCOMPARE(formats.size(), 5);
+      for (const auto &role : roles) {
+        const auto ink = theme.chrome(role);
+        for (const auto &surface :
+             {theme.chrome("Base"), theme.chrome("Hover"), selected})
+          QVERIFY2(contrast(ink, surface) >= 4.5, qPrintable(role));
+      }
+    }
+  }
+
   void repeatedFunctionIconsLeaveTheTabAndSpecialRowsAlone() {
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
@@ -1314,7 +1355,7 @@ private slots:
       QCOMPARE(cube.createAlphaMask(), header.createAlphaMask());
       QCOMPARE(cube == header, theme.highContrast());
       QCOMPARE(glyph(1).cacheKey(), icon("function_library").cacheKey());
-      QCOMPARE(glyph(2).cacheKey(), icon("imports").cacheKey());
+      QCOMPARE(glyph(2).cacheKey(), icon("function_thunk").cacheKey());
     }
   }
 
@@ -1441,7 +1482,6 @@ private slots:
     });
     theme.setMode(Theme::Mode::Light);
     theme.apply();
-    const QRgb group = theme.chrome(QStringLiteral("RowIconList")).rgb();
     // Whether \p pixel is \p ink laid over \p fill with at least a quarter of
     // its strength, as the antialiased edge of a thin stroke is: it lies on the
     // line from the fill to the ink.
@@ -1463,12 +1503,19 @@ private slots:
         off += (seen[i] - along * full[i]) * (seen[i] - along * full[i]);
       return along >= 0.25 && off <= 36;
     };
-    for (const auto *name : {"functionsList", "importsList"}) {
+    for (auto kind : {ChooserKind::Functions, ChooserKind::Imports}) {
+      const bool functions = kind == ChooserKind::Functions;
+      const auto *name = functions ? "functionsList" : "importsList";
+      const QRgb group =
+          theme.chrome(functions ? "RowIconList" : "RowIconNavigation").rgb();
       Session session(QStringLiteral("unused-worker"));
       AddressSpace space;
-      ChooserView list(session, space, ChooserKind::Functions);
+      ChooserView list(session, space, kind);
       list.table()->setObjectName(QLatin1String(name));
-      list.model().setLocalRows(functionRows(3));
+      list.model().setLocalRows(
+          functions ? functionRows(3)
+                    : QJsonArray{QJsonObject{{"name", "puts"},
+                                             {"address", "0x1000"}}});
       list.resize(360, 160);
       list.show();
       QVERIFY(QTest::qWaitForWindowExposed(&list));

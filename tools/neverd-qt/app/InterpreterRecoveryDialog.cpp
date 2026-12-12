@@ -10,6 +10,7 @@
 #include "InterpreterRecoveryDialog.h"
 
 #include "../ResourceLimits.h"
+#include "Icons.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -57,18 +58,18 @@ InterpreterRecoveryDialog::InterpreterRecoveryDialog(const QJsonObject &Current,
   Layout->addWidget(Note);
   auto *Tabs = new QTabWidget(this);
   Layout->addWidget(Tabs, 1);
-  const auto Page = [&](const QString &Title) {
+  const auto Page = [&](const QString &Title, const QIcon &glyph) {
     auto *Scroll = new QScrollArea(Tabs);
     Scroll->setWidgetResizable(true);
     auto *Body = new QWidget(Scroll);
     auto *Form = new QFormLayout(Body);
     Form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     Scroll->setWidget(Body);
-    Tabs->addTab(Scroll, Title);
+    Tabs->addTab(Scroll, glyph, Title);
     return Form;
   };
-  auto *State = Page(tr("State and memory"));
-  auto *Work = Page(tr("Work limits"));
+  auto *State = Page(tr("State and memory"), icon("data_item"));
+  auto *Work = Page(tr("Work limits"), icon("source_fast"));
   auto *ABI = new QComboBox(this);
   ABI->setObjectName(QStringLiteral("recoverySourceABI"));
   ABI->addItem(tr("General registers"), "scalar");

@@ -1054,57 +1054,53 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
   // transfer lists as well: the block's last store of each word before
   // the transfer, of the value listed. The text passes the value there.
   const unsigned Word = Registers.AddressBytes;
-  struct Stored {
-    int64_t Offset;
-    uint32_t Statement;
-  };
-  llvm::SmallVector<Stored, 16> Latest;
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
-    Latest.clear();
+    uint32_t SinceCall = B.FirstStatement;
     for (uint32_t I = B.FirstStatement;
          I != B.FirstStatement + B.StatementCount; ++I) {
       const Statement &S = Body.Statements[I];
       if (S.StackArguments != 0) {
         const llvm::ArrayRef<Value> Operands = Body.operands(S);
-        const unsigned First = Operands.size() - S.StackArguments;
-        // The words start at the stack pointer, or past the address the
-        // function's own caller is returned to where the transfer leaves.
-        if (const Value Top = Operands[First - 1]; Values.isStack(Top)) {
+        const unsigned Start = Operands.size() - S.StackArguments;
+        if (const Value Top = Operands[Start - 1]; Values.isStack(Top)) {
           const int64_t Base =
               Values.stackOffset(Top) + (S.Kind == StatementKind::Call
                                              ? Registers.StackArgumentsFrom
                                              : Registers.StackArgumentsAtEntry);
-          for (unsigned K = 0; K < S.StackArguments; ++K)
-            for (const Stored &Slot : Latest)
-              if (Slot.Offset == Base + int64_t(K) * Word &&
-                  Body.Statements[Slot.Statement].B == Operands[First + K])
-                Candidates.push_back(
-                    {Slot.Offset, Body.Statements[Slot.Statement].Size,
-                     Slot.Statement,
-                     K < S.StackArgumentsTaken ? Holds::TakenWord
-                                               : Holds::ShownWord});
+          // Only the words actually passed need a reaching store. Search
+          // back to the last call. The first write touching any byte of a
+          // word decides it, even if it cannot supply that argument.
+          for (unsigned K = 0; K < S.StackArguments; ++K) {
+            const int64_t At = Base + int64_t(K) * Word;
+            for (uint32_t J = I; J-- > SinceCall;) {
+              const Statement &Write = Body.Statements[J];
+              if (Write.Kind != StatementKind::Store || Write.Space != 0 ||
+                  !Values.isStack(Write.A))
+                continue;
+              const int64_t Offset = Values.stackOffset(Write.A);
+              if (!frameSlotsOverlap(At, Word, Offset, Write.Size))
+                continue;
+              // In a reserved argument area the move can be narrower
+              // than a word. A pushed argument occupies a whole word.
+              if (Offset == At && Write.B == Operands[Start + K] &&
+                  (Write.Size == Word ||
+                   (!Registers.ArgumentsOnStack && Write.Size < Word)))
+                Candidates.push_back({At, Write.Size, J,
+                                      K < S.StackArgumentsTaken
+                                          ? Holds::TakenWord
+                                          : Holds::ShownWord});
+              break;
+            }
+          }
         }
       }
-      if (S.Kind != StatementKind::Store) {
-        // Past a call the words are the callee's to change.
-        if (S.Kind == StatementKind::Call)
-          Latest.clear();
-        continue;
-      }
-      if (S.Space != 0 || !Values.isStack(S.A))
+      if (S.Kind == StatementKind::Call)
+        SinceCall = I + 1;
+      if (S.Kind != StatementKind::Store || S.Space != 0 ||
+          !Values.isStack(S.A))
         continue;
       const int64_t At = Values.stackOffset(S.A);
-      if (Registers.ListsStackArguments) {
-        llvm::erase_if(Latest, [&](const Stored &Slot) {
-          return Slot.Offset < At + int64_t(S.Size) &&
-                 At < Slot.Offset + int64_t(Word);
-        });
-        // Where the words lie in room the frame keeps for them, a word may
-        // pass a narrower argument, stored by a narrower move.
-        if (S.Size == Word || (!Registers.ArgumentsOnStack && S.Size < Word))
-          Latest.push_back({At, I});
-      }
       // The address a call of the next instruction pushes for the code
       // there to take: the text has the address where that code uses it.
       if (S.PushesNextAddress)

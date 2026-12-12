@@ -16,6 +16,7 @@
 #include "AArch64LinuxKallsyms.h"
 
 #include "neverd/Limits.h"
+#include "neverd/loader/AArch64LinuxTrace.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/object/PELayout.h"
 #include "neverd/object/SectionNames.h"
@@ -27,6 +28,7 @@
 #include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -35,7 +37,6 @@
 #include <algorithm>
 #include <iterator>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <set>
 
@@ -788,45 +789,63 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
   Metadata.TableStart = Start;
   Metadata.TableSize = Size;
   auto &Storage = Metadata.ReplacementRanges;
+  const auto [Callback, Extent] = Metadata.NopCallback;
+  const bool HasNopCallback =
+      Extent >= 4 && fileBytes(Image, Callback, Extent, true);
   unsigned Unsupported = 0;
   for (size_t I = 0; I < Size; I += RecordSize) {
     const uint8_t *Record = Records + I;
-    const uint16_t Cap = readLE<uint16_t>(Record + 8);
+    uint16_t Cap = readLE<uint16_t>(Record + 8);
     const uint8_t Bytes = Record[10];
-    if (!Bytes || (Bytes & 3) || Record[11] != Bytes ||
-        !isAArch64LinuxAlternativeCapability(Cap))
+    const bool PatchNop = Cap & kAArch64LinuxAlternativeCallback;
+    if (PatchNop) {
+      if (!HasNopCallback || Bytes != 4 || Record[11] != 0)
+        continue;
+      Cap &= ~kAArch64LinuxAlternativeCallback;
+    } else if (!Bytes || (Bytes & 3) || Record[11] != Bytes) {
       continue;
+    }
     const auto Site = relativeAddress(Start + I, readLE<int32_t>(Record));
     const auto Replacement =
         relativeAddress(Start + I + 4, readLE<int32_t>(Record + 4));
     if (!Site || !Replacement || ((*Site | *Replacement) & 3) ||
         Bytes > InvalidVA - std::max(*Site, *Replacement))
       continue;
+    if (PatchNop && *Replacement != Callback)
+      continue;
     const uint8_t *Old = fileBytes(Image, *Site, Bytes, true);
-    const uint8_t *New = fileBytes(Image, *Replacement, Bytes);
-    if (!Old || !New)
+    if (!Old || (*Site < *Replacement + Bytes && *Replacement < *Site + Bytes))
       continue;
-    // The table establishes where the replacement is stored even if the
-    // instructions have no control transfer and need no CFG selector.
-    if (*Site < *Replacement + Bytes && *Replacement < *Site + Bytes)
-      continue;
-    Storage.emplace_back(*Replacement, *Replacement + Bytes);
-    bool Controls = false, Nops = true;
-    for (unsigned At = 0; At < Bytes; At += 4) {
-      const uint32_t Installed = readLE<uint32_t>(New + At);
-      Nops &= Installed == aarch64::kNop;
-      Controls |= hasControlTransfer(readLE<uint32_t>(Old + At)) ||
-                  hasControlTransfer(Installed);
+    const uint32_t Original = readLE<uint32_t>(Old);
+    const uint8_t *New = nullptr;
+    bool Nops = true;
+    if (PatchNop) {
+      // cpus_have_cap() uses B -> NOP. The second displacement names
+      // executable callback code, not bytes to copy into the patch site.
+      if (!branch::A64Branch.matches(Original))
+        continue;
+    } else {
+      New = fileBytes(Image, *Replacement, Bytes);
+      if (!New)
+        continue;
+      // Storage is reserved even when neither arm changes control flow.
+      Storage.emplace_back(*Replacement, *Replacement + Bytes);
+      bool Controls = false;
+      for (unsigned At = 0; At < Bytes; At += 4) {
+        const uint32_t Installed = readLE<uint32_t>(New + At);
+        Nops &= Installed == aarch64::kNop;
+        Controls |= hasControlTransfer(readLE<uint32_t>(Old + At)) ||
+                    hasControlTransfer(Installed);
+      }
+      if (!Controls)
+        continue;
     }
-    if (!Controls)
-      continue;
     AArch64LinuxAlternative Alt{.Site = *Site,
                                 .Replacement = *Replacement,
                                 .Capability = Cap,
                                 .Size = Bytes,
                                 .ReplacementNops = Nops};
-    const uint32_t Original = readLE<uint32_t>(Old);
-    const uint32_t Patched = readLE<uint32_t>(New);
+    const uint32_t Patched = Nops ? aarch64::kNop : readLE<uint32_t>(New);
     if (Bytes == 4 &&
         ((Original == aarch64::kNop && branch::A64Branch.matches(Patched)) ||
          (Nops && branch::A64Branch.matches(Original)))) {
@@ -923,11 +942,12 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
   llvm::erase_if(Alternatives, [&](const auto &) { return Owners[I++] != 1; });
   // Distinct runtime copies cannot share one CFG address in replacement
   // storage. Single-word NOP selectors never decode storage as a CFG block.
-  const auto DecodesStorage = [](const AArch64LinuxAlternative &Alt) {
-    return Alt.DirectTarget == InvalidVA && !Alt.ReplacementNops;
-  };
-  std::vector<size_t> ByStorage(Alternatives.size());
-  std::iota(ByStorage.begin(), ByStorage.end(), size_t{0});
+  std::vector<size_t> ByStorage;
+  for (size_t Index = 0; Index < Alternatives.size(); ++Index) {
+    const auto &Alt = Alternatives[Index];
+    if (Alt.DirectTarget == InvalidVA && !Alt.ReplacementNops)
+      ByStorage.push_back(Index);
+  }
   llvm::sort(ByStorage, [&](size_t L, size_t R) {
     return Alternatives[L].Replacement < Alternatives[R].Replacement;
   });
@@ -935,8 +955,6 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
   std::optional<size_t> Farthest;
   for (size_t Index : ByStorage) {
     const auto &Alt = Alternatives[Index];
-    if (!DecodesStorage(Alt))
-      continue;
     if (Farthest && Alt.Replacement < Alternatives[*Farthest].Replacement +
                                           Alternatives[*Farthest].Size) {
       SharedStorage[Index] = true;
@@ -949,7 +967,7 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
   }
   for (size_t Index : ByStorage) {
     const auto &Alt = Alternatives[Index];
-    if (!SharedStorage[Index] && DecodesStorage(Alt))
+    if (!SharedStorage[Index])
       Metadata.ReplacementContinuations.try_emplace(Alt.Replacement + Alt.Size,
                                                     Alt.continuation());
   }
@@ -1406,6 +1424,56 @@ linux_arm64::flatBootEntry(llvm::ArrayRef<uint8_t> Bytes) {
   return Target;
 }
 
+std::vector<std::pair<va_t, va_t>>
+aarch64LinuxTraceSystemPointers(const BinaryImage &Image) {
+  if (!Image.AArch64LinuxKernel || !Image.isELF() || Image.IsRelocatable ||
+      !Image.BytePatchRanges.empty())
+    return {};
+  // include/trace/stages/init.h emits the system string. trace_events.h
+  // initializes the first two fields of each event class to its address
+  // and the probe for that class. Require the whole relation, not a string
+  // looking like a subsystem name at the next byte after a table.
+  llvm::DenseSet<va_t> Systems;
+  llvm::DenseMap<va_t, llvm::StringRef> Probes;
+  llvm::SmallVector<std::pair<va_t, llvm::StringRef>> Classes;
+  for (const Symbol &S : Image.Symbols) {
+    if (S.Origin != NameOrigin::Stated || S.IsSection || !S.Size)
+      continue;
+    llvm::StringRef Name = S.Name;
+    if (S.IsFunc) {
+      if (Name.consume_front("trace_event_raw_event_") && !Name.empty())
+        Probes.try_emplace(S.Addr, Name);
+    } else if (Name.consume_front("event_class_") && !Name.empty() &&
+               S.Size >= 16 && S.Addr % 8 == 0) {
+      Classes.emplace_back(S.Addr, Name);
+    } else if (Name.consume_front("str__") &&
+               Name.consume_back("__trace_system_name") && !Name.empty() &&
+               S.Size == Name.size() + 1) {
+      const auto *Bytes = Image.readVA(S.Addr, S.Size);
+      if (Bytes && !Bytes[Name.size()] &&
+          llvm::StringRef(reinterpret_cast<const char *>(Bytes), Name.size()) ==
+              Name)
+        Systems.insert(S.Addr);
+    }
+  }
+  std::vector<std::pair<va_t, va_t>> Fields;
+  for (const auto &[Slot, Event] : Classes) {
+    if (!Image.DataPtrRelocSlots.count(Slot) ||
+        !Image.CodePtrRelocSlots.count(Slot + 8))
+      continue;
+    const uint8_t *Data = Image.readVA(Slot, 16);
+    if (!Data)
+      continue;
+    const va_t System = readLE<uint64_t>(Data);
+    const auto Probe = Probes.find(readLE<uint64_t>(Data + 8));
+    if (Probe != Probes.end() && Probe->second == Event &&
+        Systems.contains(System))
+      Fields.emplace_back(Slot, System);
+  }
+  llvm::sort(Fields);
+  return Fields;
+}
+
 bool isAArch64LinuxKernelImage(const BinaryImage &Image) {
   return Image.Arch == Arch::AArch64 &&
          (Image.Format == BinaryFormat::Raw ||
@@ -1544,9 +1612,16 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
   std::optional<Symbol> UserReturn, UserReturnFinish;
   llvm::SmallVector<Symbol, 2> UserReturnWork;
   const auto registerRoutine = [&](llvm::StringRef Name, va_t Entry,
-                                   uint64_t Size, AArch64LinuxRoutineABI ABI) {
-    if (!knownABI(ABI) || !fileBytes(Image, Entry, 4, true) ||
+                                   uint64_t Size,
+                                   std::optional<AArch64LinuxRoutineABI>
+                                       Signature) {
+    if (!fileBytes(Image, Entry, 4, true) ||
         Metadata.isReplacementStorage(Entry))
+      return false;
+    if (!Signature)
+      return true;
+    const auto ABI = *Signature;
+    if (!knownABI(ABI))
       return false;
     if (ABI == AArch64LinuxRoutineABI::UserReturnWork) {
       UserReturnWork.push_back({Name.str(), Entry, Size});
@@ -1610,6 +1685,7 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
     std::optional<va_t> Start, End, BugStart, BugEnd;
     std::optional<va_t> JumpStart, JumpEnd, ReadOnlyStart, ReadOnlyEnd;
     const Symbol *HostCalls = nullptr;
+    const Symbol *NopCallback = nullptr;
     llvm::DenseMap<llvm::StringRef, ColdFragment> ColdParts;
     for (const Symbol &Sym : Image.Symbols) {
       if (Sym.Origin != NameOrigin::Stated)
@@ -1620,6 +1696,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
         Start = Sym.Addr;
       else if (Sym.Name == "__alt_instructions_end")
         End = Sym.Addr;
+      else if (Sym.IsFunc && Sym.Name == "alt_cb_patch_nops")
+        NopCallback = &Sym;
       else if (Sym.Name == "__start___bug_table")
         BugStart = Sym.Addr;
       else if (Sym.Name == "__stop___bug_table")
@@ -1643,6 +1721,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
           It->second.Part = nullptr;
       }
     }
+    if (BootImage && NopCallback)
+      Metadata.NopCallback = {NopCallback->Addr, NopCallback->Size};
     if (BootImage && Start && End && *Start <= *End) {
       if (*Start != *End)
         readAlternatives(Image, *Start, *End - *Start, Metadata);
@@ -1744,6 +1824,7 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
     if (Symbols->KVMHostTable)
       readKVMHostCalls(Image, *Symbols->KVMHostTable, Symbols->KVMHostHandlers,
                        Metadata, &*Symbols);
+    Metadata.NopCallback = Symbols->NopCallback;
     if (Symbols->Alternatives && Symbols->AlternativesEnd &&
         *Symbols->Alternatives < *Symbols->AlternativesEnd)
       readAlternatives(Image, *Symbols->Alternatives,

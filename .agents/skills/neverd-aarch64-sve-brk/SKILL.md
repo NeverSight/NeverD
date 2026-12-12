@@ -54,6 +54,38 @@ ctest --test-dir "$build_dir" -C Release --no-tests=error --output-on-failure \
   -R 'CompleteRegisterFileRestore|PartialRegisterTransfers|UpperVectorClears|CountsObserveLocalPredicates|SharedStateAdmissionRejectsCalls'
 ```
 
+## SME array-vector and lookup-table state
+
+Trace ZA and ZT0 separately. A save/restore loop can use RDSVL, a W12-W15
+selector and a backward branch. A second input can guard a single ZT0
+transfer at the final pointer. Check the original instructions, not the
+helper name or a particular ABI register. The ZA immediate contributes to
+both the selected row and the scaled address. ZT0 has no row selector.
+Neither instruction writes back its own base.
+
+Keep the original transfer word and the register live-ins in LowIR.
+Verify physical leaf admission in both projections; do not clear the
+general rejection of unknown SME operands. Compile HighC and LLVMC
+(including O0) and compare the complete text against the ELF function
+size, not the gap to the next label, which may include CFI data. Exercise
+the load/save pair with several streaming vector lengths, distinguishable
+row contents, and a canary at the buffer end. Test the table path both
+taken and skipped on an emulator with SME2 support. A working ZA path alone
+does not demonstrate ZT0 support.
+
+For inlined matrix transfers around calls, check the kernel's declared
+`void (void)` entry, all decoded boundaries, both paths of each alternative
+and the last branch (which can jump back into the body). Reject static keys,
+byte patches and unowned gaps. Relink the physical frame at its original VA
+and compare the full ELF extent plus each normalized alternatives record.
+Count this as physical replay, not as a recovered portable C matrix ABI.
+
+```sh
+python3 scripts/build.py "$build_dir" --target NeverDAArch64DecodeValidityTests NeverDAArch64SVEPredicateTests
+ctest --test-dir "$build_dir" -C Release --no-tests=error --output-on-failure \
+  -R 'MatrixTransfersRetainTheirOperandClass|MatrixStateTransfersPreserveSelectorsAndTable|ZAOperandsRefuseSemantics'
+```
+
 ## BRK payload and continuation
 
 Track the unsigned imm16 and the control-flow edge separately. Linux uses

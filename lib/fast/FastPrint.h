@@ -425,6 +425,8 @@ private:
     uint8_t Bytes = 0;
     /// The bytes of the widest one.
     uint8_t Widest = 0;
+    /// A read or write at a different offset touches some of its bytes.
+    bool Overlaps = false;
     /// The text names it.
     bool Named = false;
     /// It lies inside a wider slot that starts lower, at Container, and is

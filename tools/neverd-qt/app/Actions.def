@@ -96,32 +96,33 @@ NEVERD_ACTION(FileNewInstance, QT_TRANSLATE_NOOP("Actions", "&New instance"),
 NEVERD_ACTION(FileOpen, QT_TRANSLATE_NOOP("Actions", "&Open..."), "", "open",
               QT_TRANSLATE_NOOP("Actions", "Open a binary for analysis"))
 NEVERD_ACTION(FileObjectInspector,
-              QT_TRANSLATE_NOOP("Actions", "Inspect object file…"), "", "open",
+              QT_TRANSLATE_NOOP("Actions", "Inspect object file…"), "",
+              "view_details",
               QT_TRANSLATE_NOOP("Actions", "Inspect an artifact on disk"))
 NEVERD_ACTION(FileObjectInspectorDirectory,
               QT_TRANSLATE_NOOP("Actions", "Inspect artifact folder…"), "",
-              "open",
+              "folder",
               QT_TRANSLATE_NOOP("Actions",
                                 "Inspect a local artifact directory"))
 NEVERD_ACTION(FileJVMRecovery,
               QT_TRANSLATE_NOOP("Actions", "Inspect JVM classes and JARs…"), "",
-              "open",
+              "bytes",
               QT_TRANSLATE_NOOP(
                   "Actions",
                   "Inspect Java bytecode, typed IR and reconstructed methods"))
 NEVERD_ACTION(FilePythonRecovery,
               QT_TRANSLATE_NOOP("Actions", "Recover Python source…"), "",
-              "open",
+              "symbol_file",
               QT_TRANSLATE_NOOP("Actions",
                                 "Inspect Python code and package components"))
 NEVERD_ACTION(
     FileLuaRecovery, QT_TRANSLATE_NOOP("Actions", "Recover Lua source…"), "",
-    "open",
+    "symbol_file",
     QT_TRANSLATE_NOOP("Actions",
                       "Recover a Lua artifact and inspect its prototypes"))
 NEVERD_ACTION(
     FilePackageReview,
-    QT_TRANSLATE_NOOP("Actions", "Offline package &review..."), "", "open",
+    QT_TRANSLATE_NOOP("Actions", "Offline package &review..."), "", "package",
     QT_TRANSLATE_NOOP("Actions",
                       "Inspect local package evidence and analyst reviews"))
 NEVERD_ACTION(FileCompare, QT_TRANSLATE_NOOP("Actions", "Compare &binaries…"),
@@ -131,7 +132,7 @@ NEVERD_ACTION(FileCompare, QT_TRANSLATE_NOOP("Actions", "Compare &binaries…"),
                                 "review function correspondence"))
 NEVERD_ACTION(FileLineage,
               QT_TRANSLATE_NOOP("Actions", "Version comparison &graph…"), "",
-              "compare",
+              "lineage",
               QT_TRANSLATE_NOOP("Actions",
                                 "Trace functions and inspect conflicting "
                                 "evidence across saved comparisons"))
@@ -657,13 +658,13 @@ NEVERD_ACTION(ViewPathfinder, QT_TRANSLATE_NOOP("Actions", "Pathfinder"), "",
                                 "Find the call paths between functions"))
 NEVERD_ACTION(PathfinderNewPath,
               QT_TRANSLATE_NOOP("Actions", "Create a new &path"), "Shift+F9",
-              "pathfinder",
+              "graph",
               QT_TRANSLATE_NOOP("Actions",
                                 "Start a new call path at the function under "
                                 "the cursor"))
 NEVERD_ACTION(PathfinderAddWaypoint,
               QT_TRANSLATE_NOOP("Actions", "&Add to the path"), "Ctrl+Shift+F9",
-              "pathfinder",
+              "function_create",
               QT_TRANSLATE_NOOP("Actions",
                                 "Add the function under the cursor to the "
                                 "call path as its last waypoint"))
@@ -740,12 +741,12 @@ NEVERD_ACTION(
                       "Run the last command chosen in the palette again"))
 NEVERD_ACTION(OptionsModelScan,
               QT_TRANSLATE_NOOP("Actions", "Model Security Scan..."), "",
-              "analyze",
+              "package",
               QT_TRANSLATE_NOOP(
                   "Actions", "Inspect local model files and package templates"))
 NEVERD_ACTION(OptionsMemorySafetyScan,
               QT_TRANSLATE_NOOP("Actions", "Memory Safety Scan..."), "",
-              "analyze",
+              "search_text",
               QT_TRANSLATE_NOOP(
                   "Actions",
                   "Check object lifetimes, initialization, bounds and formats"))
@@ -821,18 +822,19 @@ NEVERD_ACTION(WindowsFocusCommand,
 
 // Help.
 NEVERD_ACTION(HelpX87Capabilities,
-              QT_TRANSLATE_NOOP("Actions", "x87 &support…"), "", "help",
+              QT_TRANSLATE_NOOP("Actions", "x87 &support…"), "", "calculator",
               QT_TRANSLATE_NOOP("Actions",
                                 "Inspect x87 support and requirements"))
 NEVERD_ACTION(HelpContents, QT_TRANSLATE_NOOP("Actions", "&Help"), "F1", "help",
               QT_TRANSLATE_NOOP("Actions", "Open the NeverD documentation"))
 NEVERD_ACTION(HelpInstruction,
-              QT_TRANSLATE_NOOP("Actions", "Explain &instruction…"), "", "help",
+              QT_TRANSLATE_NOOP("Actions", "Explain &instruction…"), "",
+              "ir_low",
               QT_TRANSLATE_NOOP("Actions",
                                 "Explain what the instruction under the "
                                 "cursor does, with examples"))
 NEVERD_ACTION(HelpIRReference, QT_TRANSLATE_NOOP("Actions", "IR &reference…"),
-              "", "help",
+              "", "ir",
               QT_TRANSLATE_NOOP("Actions",
                                 "Browse what every LowIR and MedIR operation "
                                 "does, with examples"))

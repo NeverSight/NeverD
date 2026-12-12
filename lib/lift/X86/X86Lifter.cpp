@@ -964,11 +964,12 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
   bool ConflictingDisplacementOwners = false;
   bool ConflictingImmediateOwners = false;
   const cs_x86_op *ImmediateOperand = nullptr;
-  for (uint8_t I = 0; I < X86.op_count; ++I)
-    if (X86.operands[I].type == X86_OP_IMM) {
-      ImmediateOperand = &X86.operands[I];
-      break;
-    }
+  if (!Relocs.empty() || !ScalarRelocs.empty())
+    for (uint8_t I = 0; I < X86.op_count; ++I)
+      if (X86.operands[I].type == X86_OP_IMM) {
+        ImmediateOperand = &X86.operands[I];
+        break;
+      }
   for (const RelocatedAddressOperand &Reloc : Relocs) {
     if (Reloc.Width == 0)
       continue;
@@ -1122,9 +1123,19 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
     return Var.Space == VnodeSpace::REG &&
            (Var.Offset == UINT64_C(0xffff) || Var.Size == 0);
   };
+  // Collect candidates for the architectural zero extensions below while
+  // validating the emitted registers. None of those extensions produces a
+  // narrow destination of its own.
+  uint64_t HighestRegister = 0;
+  bool WritesDword = false;
   bool HasUnmappedRegister = false;
   for (size_t I = S.OpsStart; I < Ops.size() && !HasUnmappedRegister; ++I) {
-    HasUnmappedRegister = IsUnmappedRegister(Ops[I].Output);
+    const NdVar &Out = Ops[I].Output;
+    if (Out.Space == VnodeSpace::REG) {
+      HighestRegister = std::max(HighestRegister, Out.Offset);
+      WritesDword |= Out.Size == 4;
+      HasUnmappedRegister = IsUnmappedRegister(Out);
+    }
     for (uint8_t Input = 0; Input < Ops[I].NumInputs && !HasUnmappedRegister;
          ++Input)
       HasUnmappedRegister = IsUnmappedRegister(Ops[I].Inputs[Input]);
@@ -1196,7 +1207,8 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
   // such as VUCOMISS/VTEST, and remains correct for handlers with implicit or
   // unusual operand layouts. Legacy SSE reaches the same XMM offsets without a
   // VEX/EVEX prefix and therefore keeps the prior high half.
-  if (hasVexOrEvexEncoding(Insn, TargetArch == Arch::X64)) {
+  if (HighestRegister >= x86reg::XMM0 &&
+      hasVexOrEvexEncoding(Insn, TargetArch == Arch::X64)) {
     uint16_t ClearUpper[x86reg::VectorRegCount] = {};
     const size_t End = Ops.size();
     for (size_t I = S.OpsStart; I < End; ++I) {
@@ -1223,7 +1235,7 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
   // KANDB/W/D and the other narrow opmask forms clear every bit above their
   // encoded width.  Keep K registers as 64-bit state containers while letting
   // each handler operate at its instruction-defined width.
-  {
+  if (HighestRegister >= x86reg::OpmaskBase) {
     uint16_t ClearUpper[x86reg::OpmaskRegCount] = {};
     const size_t End = Ops.size();
     for (size_t I = S.OpsStart; I < End; ++I) {
@@ -1268,7 +1280,7 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
   }
 
   // x86-64: writing to a 32-bit register implicitly zero-extends to 64 bits.
-  if (TargetArch == Arch::X64) {
+  if (TargetArch == Arch::X64 && WritesDword) {
     size_t End = Ops.size();
     for (size_t I = S.OpsStart; I < End; ++I) {
       auto &Op = Ops[I];

@@ -15,6 +15,7 @@
 #include "AnalysisProgress.h"
 #include "AnalysisService.h"
 #include "ChooserView.h"
+#include "CodeView.h"
 #include "ComparisonFlowDialog.h"
 #include "ComparisonImpactDialog.h"
 #include "ComparisonRegionsDialog.h"
@@ -1904,6 +1905,30 @@ private slots:
     }
   }
 
+  void commandsShareIconsWithTheirDestinations() {
+    ActionRegistry actions;
+    const auto key = [&](ActionId id) {
+      return actions.action(id)->icon().cacheKey();
+    };
+    const auto tab = [](const char *name) {
+      return icon(CodeView::iconNameOf(QLatin1String(name))).cacheKey();
+    };
+    QCOMPARE(key(ActionId::ViewLowIR), tab("low"));
+    QCOMPARE(key(ActionId::ViewMedIR), tab("med"));
+    QCOMPARE(key(ActionId::ViewHighIR), tab("high"));
+    QCOMPARE(key(ActionId::ViewLLVMIR), tab("llvm"));
+    QCOMPARE(key(ActionId::ViewLLVMC), tab("llvmc"));
+    QCOMPARE(tab("source"), tab("fast"));
+    QCOMPARE(key(ActionId::FileObjectInspector),
+             key(ActionId::ViewObjectInspector));
+    QVERIFY(key(ActionId::FileLineage) != key(ActionId::FileCompare));
+    QVERIFY(key(ActionId::FilePythonRecovery) != key(ActionId::FileOpen));
+    QVERIFY(key(ActionId::FilePackageReview) != key(ActionId::FileOpen));
+    QVERIFY(key(ActionId::HelpIRReference) != key(ActionId::HelpContents));
+    QVERIFY(key(ActionId::HelpX87Capabilities) !=
+            key(ActionId::HelpInstruction));
+  }
+
   void iconsTakeTheColorOfTheirGroup() {
     // One solid color per kind of command, the same icon following a change of
     // theme.  An icon is kept by name, as the workbench keeps it, so a color
@@ -1917,6 +1942,14 @@ private slots:
                  {"bytes", "IconView"},
                  {"search_text", "IconSearch"},
                  {"functions", "IconList"},
+                 {"function_thunk", "IconList"},
+                 {"segments", "IconLibrary"},
+                 {"patch_nop", "IconSearch"},
+                 {"patch_assemble", "IconNavigation"},
+                 {"patch_revert", "IconEdit"},
+                 {"ir_low", "IconLibrary"},
+                 {"ir_med", "IconList"},
+                 {"ir_high", "IconTransform"},
                  {"copy", "IconEdit"},
                  {"analyze", "IconAnalysis"},
                  {"function_library", "IconLibrary"},
@@ -1958,12 +1991,28 @@ private slots:
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
-    for (const auto &[name, role] :
-         {std::pair{"imports", "RowIconList"},
-          std::pair{"type_struct", "RowIconNavigation"},
-          std::pair{"bookmark", "RowIconEdit"},
-          std::pair{"search_text", "RowIconSearch"},
-          std::pair{"patched_bytes", "RowIconTransform"}}) {
+    static const struct {
+      const char *name;
+      const char *commandTone;
+      const char *rowTone;
+    } cases[] = {{"functions", "List", "List"},
+                 {"imports", "Navigation", "Navigation"},
+                 {"exports", "Transform", "Transform"},
+                 {"segment", "List", "Library"},
+                 {"data_item", "Library", "Library"},
+                 {"strings", "Search", "Search"},
+                 {"string_item", "List", "Search"},
+                 {"names", "Transform", "Transform"},
+                 {"xrefs", "Navigation", "Navigation"},
+                 {"local_types", "Navigation", "Navigation"},
+                 {"type_libraries", "Library", "Library"},
+                 {"type_struct", "Navigation", "Navigation"},
+                 {"type_typedef", "List", "Library"},
+                 {"extensions", "Settings", "Library"},
+                 {"bookmark", "Edit", "Edit"},
+                 {"search_text", "Search", "Search"},
+                 {"patched_bytes", "Transform", "Transform"}};
+    for (const auto &[name, commandTone, rowTone] : cases) {
       const auto command = icon(QLatin1String(name));
       const auto row = rowIcon(QLatin1String(name));
       for (auto mode :
@@ -1972,12 +2021,20 @@ private slots:
         theme.setMode(mode);
         const auto full = command.pixmap(64, 64);
         const auto repeated = row.pixmap(64, 64);
-        const auto tone = theme.chrome(QLatin1String(role));
+        const auto tone =
+            theme.chrome(QStringLiteral("RowIcon") + QLatin1String(rowTone));
         QVERIFY(tone.isValid());
+        QCOMPARE(
+            describe(solidColors(full)),
+            theme.chrome(QStringLiteral("Icon") + QLatin1String(commandTone))
+                .name());
         QCOMPARE(describe(solidColors(repeated)), tone.name());
         QCOMPARE(full.toImage().createAlphaMask(),
                  repeated.toImage().createAlphaMask());
-        QCOMPARE(full.toImage() == repeated.toImage(), theme.highContrast());
+        // High contrast uses the full tone of the row's own group.
+        QCOMPARE(tone == theme.chrome(QStringLiteral("Icon") +
+                                      QLatin1String(rowTone)),
+                 theme.highContrast());
         QCOMPARE(describe(solidColors(row.pixmap(64, 64, QIcon::Selected))),
                  tone.name());
       }

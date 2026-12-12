@@ -1,5 +1,6 @@
 // Interface languages: bundled catalogs, the first-launch default and live
 // switching of the production window.
+#include "ConnectionsDialog.h"
 #include "Docking.h"
 #include "Language.h"
 #include "MainWindow.h"
@@ -9,7 +10,9 @@
 
 #include <QApplication>
 #include <QMenuBar>
+#include <QScopeGuard>
 #include <QSettings>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTranslator>
@@ -76,6 +79,28 @@ private slots:
   void firstLaunchDefaultsToEnglish() {
     QSettings().remove(QStringLiteral("ui/language"));
     QCOMPARE(currentLanguage(), QStringLiteral("en"));
+  }
+
+  void connectionTabsFitTheirTranslatedTitlesOnOpen() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    for (const auto &language : languages()) {
+      applyLanguage(language.code);
+      ConnectionsDialog dialog(session, mcp, broker);
+      dialog.show();
+      auto *tabs = dialog.findChild<QTabBar *>();
+      QVERIFY(tabs);
+      for (int i = 0; i < tabs->count(); ++i)
+        QVERIFY(!tabs->tabIcon(i).isNull());
+      QVERIFY2(tabs->width() >= tabs->sizeHint().width(),
+               qPrintable(QStringLiteral("%1: %2 available, %3 needed")
+                              .arg(language.code)
+                              .arg(tabs->width())
+                              .arg(tabs->sizeHint().width())));
+    }
   }
 
   void liveSwitchRetranslatesTheWindowAndPersists() {

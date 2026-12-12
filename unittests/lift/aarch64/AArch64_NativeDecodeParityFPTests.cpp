@@ -4,9 +4,15 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "AArch64_NativeDecodeParityTestsDetail.h"
 #include "gtest/gtest.h"
 
-#include "AArch64_NativeDecodeParityTestsDetail.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/NdOpEmulator.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/support/BinaryEncoding.h"
+
+#include <bit>
 
 namespace {
 
@@ -35,25 +41,70 @@ TEST_F(A64NativeParity, ScalableStateTransfers) {
 }
 
 TEST_F(A64NativeParity, MatrixTransfersRetainTheirOperandClass) {
-  for (uint32_t Base : {0xe1000000u, 0xe1200000u}) {
-    for (uint32_t Slice = 0; Slice < 4; ++Slice)
-      for (uint32_t Offset : {0u, 1u, 15u}) {
-        const uint32_t Word = Base | (Slice << 13) | 0x3e0u | Offset;
-        expectNative(Word);
-        cs_insn Insn{};
-        cs_detail Detail{};
-        ASSERT_TRUE(
-            a64native::tryDecode(Word, kParityOutcomeAddress, Insn, Detail));
-        ASSERT_EQ(Detail.aarch64.operands[0].type, AARCH64_OP_SME);
-        // ZA is not an SVE register. Do not turn a decoding improvement
-        // into a successful but incorrect load or store.
-        std::vector<LowOp> Ops;
-        EXPECT_THROW(nativeLift(Word, kParityOutcomeAddress, Insn, Ops),
-                     UnliftedInstruction);
-        EXPECT_TRUE(Ops.empty());
-      }
-    expectNative(Base | 0x1f83e0u); // ZT0
-  }
+  const auto Check = [&](uint32_t Word, unsigned Rn, unsigned Selector) {
+    SCOPED_TRACE(Word);
+    expectNative(Word);
+    cs_insn Insn{};
+    cs_detail Detail{};
+    ASSERT_TRUE(
+        a64native::tryDecode(Word, kParityOutcomeAddress, Insn, Detail));
+    const bool Table = Selector == 0;
+    ASSERT_EQ(Detail.aarch64.operands[0].type,
+              Table ? AARCH64_OP_REG : AARCH64_OP_SME);
+    std::vector<LowOp> Ops;
+    ASSERT_NO_THROW(nativeLift(Word, kParityOutcomeAddress, Insn, Ops));
+    ASSERT_EQ(Ops.size(), 1u);
+    const auto &Op = Ops.front();
+    ASSERT_EQ(Op.Opcode, NdOp::INTRINSIC);
+    ASSERT_EQ(Op.NumInputs, Table ? 3u : 4u);
+    EXPECT_EQ(Op.Inputs[0].Offset,
+              static_cast<unsigned>(Intrinsic::A64_SmeStateTransfer));
+    EXPECT_EQ(Op.Inputs[1], NdVar::scalar(Word, 4));
+    EXPECT_EQ(Op.Inputs[2], NdVar::reg(Rn == 31 ? a64reg::SP : Rn * 8, 8));
+    if (!Table)
+      EXPECT_EQ(Op.Inputs[3], NdVar::reg(Selector * 8, 4));
+  };
+  for (uint32_t Base : {0xe1000000u, 0xe1200000u})
+    for (unsigned Rn = 0; Rn < 32; ++Rn) {
+      Check(Base | 0x1f8000u | (Rn << 5), Rn, 0); // ZT0
+      for (unsigned Slice = 0; Slice < 4; ++Slice)
+        for (unsigned Offset = 0; Offset < 16; ++Offset)
+          Check(Base | (Slice << 13) | (Rn << 5) | Offset, Rn, 12 + Slice);
+    }
+}
+
+TEST_F(A64NativeParity, SHA3UsesEveryInputAndRotatesWithinLanes) {
+  constexpr uint64_t A[] = {0x8000000000000001ULL, 0x3436353029305832ULL};
+  constexpr uint64_t B[] = {0x7312041939072279ULL, 0x8000000000000002ULL};
+  constexpr uint64_t C[] = {0xf5f6f7f8f9fafbfcULL, 0xc2c4c6c8caccced0ULL};
+  const auto Check = [&](uint32_t Word, uint64_t Lo, uint64_t Hi) {
+    SCOPED_TRACE(Word);
+    expectNative(Word);
+    std::vector<LowOp> Ops;
+    ASSERT_TRUE(O.lift(Word, kParityOutcomeAddress, Ops));
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    NdOpEmulator Emu(Img);
+    unsigned Register = 1;
+    for (auto *Lanes : {A, B, C}) {
+      uint8_t Bytes[16];
+      writeLE<uint64_t>(Bytes, Lanes[0]);
+      writeLE<uint64_t>(Bytes + 8, Lanes[1]);
+      Emu.setRegisterBytes(a64reg::V(Register++), Bytes);
+    }
+    for (const LowOp &Op : Ops)
+      ASSERT_TRUE(Emu.step(Op));
+    const auto Output = Emu.getRegisterBytes(a64reg::V(Word & 31));
+    ASSERT_TRUE(Output && Output->size() == 16);
+    EXPECT_EQ(readLE<uint64_t>(Output->data()), Lo);
+    EXPECT_EQ(readLE<uint64_t>(Output->data() + 8), Hi);
+  };
+  // Overlap each destination with a different input.
+  Check(0xce020c23u, A[0] ^ B[0] ^ C[0], A[1] ^ B[1] ^ C[1]);
+  Check(0xce628c22u, A[0] ^ std::rotl(B[0], 1), A[1] ^ std::rotl(B[1], 1));
+  for (unsigned N = 0; N != 64; ++N)
+    Check(0xce820021u | (N << 10), std::rotr(A[0] ^ B[0], N),
+          std::rotr(A[1] ^ B[1], N));
 }
 
 TEST_F(A64NativeParity, VectorCryptoAndPermutations) {
@@ -63,6 +114,23 @@ TEST_F(A64NativeParity, VectorCryptoAndPermutations) {
         0x0e20e0c6u, 0x4ee0e0c0u, 0x4ed02801u, 0x4ed06802u, 0x4e200842u,
         0x6e2058c6u, 0x6e288cc6u, 0x6eeb1cc5u, 0x4e31a8c0u, 0x0e012c00u})
     expectNative(Word);
+}
+
+TEST_F(A64NativeParity, ReplicateListsAndDestructiveImmediates) {
+  for (uint32_t Q : {0u, 1u << 30}) {
+    for (unsigned Size = 0; Size != 4; ++Size) {
+      for (uint32_t Base : {0x0d40c01fu, 0x0d60c01fu, 0x0d40e01fu, 0x0d60e01fu})
+        for (uint32_t Post : {0u, 0x00820000u, 0x009f0000u})
+          expectNative(Base | Q | (Size << 10) | Post);
+      if (Q || Size != 3)
+        expectNative(0x2e228420u | Q | (Size << 22)); // SUB
+    }
+    for (unsigned Mode = 1; Mode < 12; Mode += 2)
+      expectNative(0x0f000420u | (Mode << 12) | Q); // ORR (immediate)
+    for (uint32_t Base : {0x2e229c20u, 0x2e621c20u, 0x2ea21c20u})
+      expectNative(Base | Q); // PMUL, BSL, BIT
+  }
+  expectNative(0xce3623f4u); // BCAX
 }
 
 TEST_F(A64NativeParity, VectorOperandsAndWriteback) {

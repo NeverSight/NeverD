@@ -209,10 +209,11 @@ available space. Its side pane holds the ways to start: **New** (N) asks for a
 file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
 file; the one Enter takes has a subtle row background, and keyboard focus has a
-thin neutral outline. The actions use matching line icons without individual
-tiles. Each recent file shows its format in an outlined file icon (ELF, PE,
-Mach-O, a NeverD database or a plain binary file), its name above the folder
-and last-opened time. Long names retain both ends; hovering shows the full path
+thin neutral outline. The line icons distinguish **New** (green), **Go**
+(blue) and **Previous** (amber). Each recent file shows its format in an
+outlined file icon, its name above the folder and last-opened time. The
+format stays readable by its label as well as its color, for example orange
+for ELF and blue for PE. Long names retain both ends; hovering shows the full path
 and time. Delete or its context menu forgets it. A file dragged over the dialog
 shows that a drop opens it. **Display at startup** decides whether the next
 start shows it again; **File → Quick start** shows it any time, over the
@@ -220,6 +221,11 @@ workbench, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
 remains available while it is minimized. Reopening Quick Start over an already
 visible workbench preserves the workbench's size and window state.
+Before a file opens, the primary listing offers **Open**, **Quick start**,
+the command palette, **Shortcuts** and **Help**. These are the menu commands,
+not another startup dialog. They disappear when loading starts. The File
+menu shortens long recent paths from the left; hover for the full path.
+
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;
 restarting returns to the normal or maximized state from before F11, with the
@@ -255,8 +261,13 @@ The workbench opens with the default desktop:
   icon, Segments, Imports, Exports (an export, or an entry point the loader
   names) and Type libraries theirs, and a list whose rows have no icon of
   their own, such as String references, Cross references, Search results,
-  Bookmarks and Patched bytes, its own icon on each row. In the standard
-  themes, repeated icons, addresses and lengths are quieter than names.
+  Bookmarks and Patched bytes, its own icon on each row. Next to the teal
+  function cubes, imports are blue, exports amber, segments and data cyan,
+  and strings orange. The same symbols keep their colors in Names and jump
+  results. The menu, toolbar and tab for a subview use the same color as
+  one another. LowIR, MedIR and HighIR tabs use their commands' layer icons.
+  In the standard themes, repeated icons, addresses and lengths
+  are quieter than names.
   Library functions, thunks and entry points keep their distinctive icons.
   A selected row in a list or table has a cool gray background, stronger
   than hover. The highlight runs through the tree indentation and across
@@ -860,7 +871,11 @@ on a row's address goes to the row and selects the address, which Ctrl+C or
 **Edit → Copy** then copies as shown; a click on a byte or a move with the
 keys makes Copy take bytes again.
 **Imports**, **Exports**, **Names**, **Strings**, **Segments** and
-**Bookmarks** are choosers with a quick filter and sortable columns. **Jump
+**Bookmarks** are lists with sortable columns. In lists that support quick
+filtering, click the funnel at the end of the status line, press Ctrl+F or
+start typing. Click the funnel again or press Escape in the field to clear
+the filter and return to the list. The same control appears in the function,
+name and entry-point jump dialogs. **Jump
 anywhere** (G) takes an address, a name or an expression such as `main+0x10`
 and suggests names as you type. Beside the suggestions a disassembly preview
 shows where Enter goes, the chosen suggestion or else the typed expression, as
@@ -951,9 +966,15 @@ source reload, source-pane close or project close retires it.
 The output window's command line evaluates expressions in hexadecimal by
 default (`#10` is decimal) and runs `g`, `x`, `n`, `c`, `d`, `f`, `graph`,
 `hex`, `strref`, `analyze` and `save`; `help` lists them. **Options → Show command palette**
-(Ctrl+Shift+P) searches every command. The current result uses the same
-highlight as a selected list row. Its shortcut matches the command text
-and its icon keeps its color.
+(Ctrl+Shift+P) lists the commands available in the current view. Search by
+translated or English command name, or by shortcut (for example,
+`Ctrl+Shift+P` or its native spelling). Multi-word queries also search
+command descriptions, so `view hex` finds **Hex dump**. Up and
+Down move through matches while you keep typing. The footer describes the
+selected command and shows its position in the results. Enter runs that
+command; with no match it leaves the search open. Escape dismisses it.
+The current result uses the same highlight as a selected list row. Its
+shortcut matches the command text and its icon keeps its color.
 
 ## Links
 
@@ -1095,6 +1116,12 @@ segment. Deliberate differences are the unified comment command above and
 Ctrl+F: in a disassembly, pseudocode or IR window it finds text, where IDA's
 disassembly goes to the next error.
 
+For Linux kernels, **From BTF** selects types read from the loaded arm64
+Image or the linked arm64 or x86 kernel ELF. **From system headers** shows
+the common kernel declarations. Without BTF or matching DWARF, do not
+expect build-dependent records such as `task_struct`. For a compressed
+x86 boot kernel, load its uncompressed vmlinux to read BTF.
+
 Local Types displays up to 256 rows at a time. When the results span
 several pages, Previous, the page number and Next appear below the list.
 The first row stays in place as you filter. Search, origin filters and
@@ -1112,7 +1139,8 @@ tooltips still show the key. The main toolbars use icons only, with shortcuts
 in their tooltips.
 The title-bar command center shows only the filename; Ctrl+Shift+P still opens
 the command palette. Context menus show the same keys. **Options → Shortcuts**
-searches by action, key or scope, includes commands with no assigned key, and distinguishes
+matches words across action, key and scope (for example, `Functions Ctrl+E`),
+includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
 list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.

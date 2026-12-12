@@ -722,6 +722,8 @@ public:
   bool locked() const;
   /// Window title of a representation, such as "Pseudocode".
   static QString titleOf(const QString &representation);
+  /// The tab uses the same drawing as the command that opens it.
+  static QString iconNameOf(const QString &representation);
   /// The representation that shows a function in its own language, which
   /// F5 and Tab open.
   static QString pseudocodeRepresentation() { return QStringLiteral("source"); }

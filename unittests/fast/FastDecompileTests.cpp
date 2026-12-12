@@ -513,6 +513,33 @@ TEST(FastDecompile, AWin64CallOfADeclaredRoutineListsItsStackWords) {
   EXPECT_EQ(Opens.find("local_"), std::string::npos) << Out;
 }
 
+// A Win64 caller stores two separate dwords into the fifth argument's
+// word. The call takes the low one. Its store also forms part of the
+// larger object, so the text must still show it.
+TEST(FastDecompile, KeepsAStoreWhenAnotherWriteTouchesTheArgumentWord) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x48,                   // sub rsp, 0x48
+      0x48, 0xc7, 0x44, 0x24, 0x30, 0, 0, 0, 0, // mov qword [rsp+0x30], 0
+      0xc7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0,    // mov dword [rsp+0x28], 0x80
+      0xc7, 0x44, 0x24, 0x20, 3,    0, 0, 0,    // mov dword [rsp+0x20], 3
+      0xc7, 0x44, 0x24, 0x24, 7,    0, 0, 0,    // mov dword [rsp+0x24], 7
+      0x45, 0x31, 0xc9,                         // xor r9d, r9d
+      0x41, 0xb8, 1,    0,    0,    0,          // mov r8d, 1
+      0xba, 0,    0,    0,    0x80,             // mov edx, 0x80000000
+      0xff, 0x15, 0xc7, 0x1f, 0,    0,          // call [0x403000]
+      0x48, 0x83, 0xc4, 0x48,                   // add rsp, 0x48
+      0xc3,                                     // ret
+  };
+  const auto Image = win64Caller(Code, 3, "KERNEL32.dll", "CreateFileW");
+  const auto Text = fasttest::decompile(Image, {{0x401000, "opens"}});
+  EXPECT_NE(Text.find("CreateFileW(rcx, 0x80000000, 1, 0, 3, 0x80, 0)"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("local_28 = 3;"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("local_24 = 7;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("local_20 ="), std::string::npos) << Text;
+}
+
 // A stub that only jumps through an import's slot takes what the import
 // takes, words on the stack too, and passes them on.
 TEST(FastDecompile, AWin64StubOfADeclaredRoutinePassesItsStackWordsOn) {
@@ -1860,6 +1887,91 @@ TEST(FastDecompile, AWin64DriverCallOfAKernelRoutineListsItsStackWords) {
       << Out;
 }
 
+// This small implementation uses no arguments. The kernel declaration
+// still defines what a caller passes, including an unused byte on the stack.
+TEST(FastDecompile, KernelHeadingsUseDeclaredArgumentPositions) {
+  constexpr uint8_t Code[] = {0x31, 0xc0, 0xc3}; // xor eax, eax; ret
+  const auto Heading = [&](const char *Name, uint16_t Subsystem = 1) {
+    const auto Image = win64Caller(Code, Subsystem, "unused.dll", "unused");
+    return fasttest::decompile(Image, {{0x401000, Name}});
+  };
+  EXPECT_NE(Heading("KeSetPriorityThread")
+                .find("KeSetPriorityThread(uint64_t rcx, uint64_t rdx)"),
+            std::string::npos);
+  EXPECT_NE(Heading("HalFreeCommonBuffer").find("uint8_t stack_28)"),
+            std::string::npos);
+  for (const char *Name : {"NtQueryTimer", "ZwQueryTimer"})
+    EXPECT_NE(Heading(Name).find("uint64_t r9, uint64_t stack_28)"),
+              std::string::npos)
+        << Name;
+  // The native declarations disagree, are variadic, or do not exist.
+  for (const char *Name :
+       {"ZwFlushInstructionCache", "NtFlushInstructionCache",
+        "ZwWaitForWorkViaWorkerFactory", "NtWaitForWorkViaWorkerFactory",
+        "DbgPrint", "ZwQueryTimerSuffix"})
+    EXPECT_NE(Heading(Name).find(std::string(Name) + "()"), std::string::npos)
+        << Name;
+  EXPECT_NE(Heading("KeSetPriorityThread", /*Console=*/3)
+                .find("KeSetPriorityThread()"),
+            std::string::npos);
+}
+
+TEST(FastDecompile, KernelCallsPassOnlyTheDeclaredStackPrefix) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x38,                   // sub rsp, 0x38
+      0x48, 0xc7, 0x44, 0x24, 0x28, 7, 0, 0, 0, // mov qword [rsp+0x28], 7
+      0x48, 0x89, 0x54, 0x24, 0x20,             // mov [rsp+0x20], rdx
+      0x45, 0x31, 0xc9,                         // xor r9d, r9d
+      0x45, 0x31, 0xc0,                         // xor r8d, r8d
+      0xba, 1,    0,    0,    0,                // mov edx, 1
+      0xff, 0x15, 0xdd, 0x1f, 0,    0,          // call [0x403000]
+      0x48, 0x83, 0xc4, 0x38,                   // add rsp, 0x38
+      0xc3,                                     // ret
+  };
+  const auto Image =
+      win64Caller(Code, /*Native=*/1, "ntoskrnl.exe", "ZwQueryTimer");
+  const auto Text = fasttest::decompile(Image, {{0x401000, "query"}});
+  EXPECT_NE(Text.find("ZwQueryTimer(rcx, 1, 0, 0, rdx)"), std::string::npos)
+      << Text;
+}
+
+TEST(FastDecompile, KernelCallsReadOnlyTheDeclaredPartOfARegister) {
+  constexpr uint8_t Code[] = {
+      0x41, 0xb0, 1,                // mov r8b, 1
+      0xba, 1,    0,    0,    0,    // mov edx, 1
+      0xff, 0x15, 0xf2, 0x1f, 0, 0, // call [0x403000]
+      0xc3,                         // ret
+  };
+  const auto Call = [&](const char *Name) {
+    const auto Image = win64Caller(Code, /*Native=*/1, "ntoskrnl.exe", Name);
+    return fasttest::decompile(Image, {{0x401000, "caller"}});
+  };
+  const auto Narrow = Call("KeSetEvent");
+  EXPECT_NE(Narrow.find("KeSetEvent(rcx, 1, 1)"), std::string::npos) << Narrow;
+  EXPECT_EQ(Narrow.find("r8"), std::string::npos) << Narrow;
+  // A pointer consumes the entire third register, including its old bits.
+  const auto Wide = Call("ObReferenceObjectByHandle");
+  EXPECT_NE(Wide.find("r8 & 0xffffffffffffff00"), std::string::npos) << Wide;
+}
+
+// A declaration describes the call even if the first pass cannot read
+// the callee. The truncated instruction must still be reported.
+TEST(FastDecompile, KernelCallsKeepDeclarationsForUnreadBodies) {
+  constexpr uint8_t Code[] = {
+      0xe8, 1, 0, 0, 0, // call 0x401006
+      0xc3,             // ret
+      0x0f,             // incomplete instruction
+  };
+  const auto Image = win64Caller(Code, /*Native=*/1, "unused.dll", "unused");
+  const auto Text = fasttest::decompile(
+      Image, {{0x401000, "caller"}, {0x401006, "KeSetPriorityThread"}});
+  EXPECT_NE(Text.find("KeSetPriorityThread at 0x401006 is left out"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("KeSetPriorityThread(rcx, rdx)"), std::string::npos)
+      << Text;
+}
+
 TEST(FastDecompile, WritesALoopWithoutGotos) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "sum_list");
@@ -2340,6 +2452,39 @@ TEST(FastDecompile, CountsEachOperationOnceAcrossChunksAndFunctions) {
       << Text;
 }
 
+TEST(FastDecompile, KeepsValueIdentitiesAcrossIndexGrowth) {
+  fast::ValueGraph Values;
+  constexpr uint64_t Base = 0x18000000;
+  constexpr uint64_t Stride = 0x1000;
+  constexpr size_t Count = fast::limits::kInitialValueIndexSlots + 1;
+  Values.watch(Base, Base + (Count - 1) * Stride);
+  std::vector<fast::Value> Addresses;
+  for (size_t I = 0; I < Count; ++I) {
+    const uint64_t Bits = Base + I * Stride;
+    Addresses.push_back(Values.constant(Bits, 8, fast::ValueGraph::IsAddress));
+  }
+  ASSERT_EQ(Values.size(), Count + 1);
+  for (size_t I = Count; I-- > 0;) {
+    const uint64_t Bits = Base + I * Stride;
+    EXPECT_EQ(Values.constant(Bits, 8, fast::ValueGraph::IsAddress),
+              Addresses[I]);
+    EXPECT_EQ(Values.constantBits(Addresses[I]), Bits);
+  }
+  EXPECT_EQ(Values.watched(), llvm::ArrayRef<fast::Value>(Addresses));
+  EXPECT_NE(Values.constant(Base, 8), Addresses.front());
+  EXPECT_NE(Values.constant(Base, 4, fast::ValueGraph::IsAddress),
+            Addresses.front());
+  EXPECT_NE(Values.stack(-8, 8, 1), Values.stack(-8, 8, 2));
+
+  Values.clear();
+  EXPECT_TRUE(Values.watched().empty());
+  EXPECT_EQ(Values.size(), 1u);
+  const auto First = Values.constant(Base, 8, fast::ValueGraph::IsAddress);
+  EXPECT_NE(First, fast::NoValue);
+  EXPECT_EQ(Values.size(), 2u);
+  EXPECT_EQ(Values.watched().size(), 1u);
+}
+
 // Each trip reads cell 2 and passes the incoming 0 and 1 on in 1 and 2.
 // The back edge makes both writes reach the entry. Liveness needs two
 // more trips to reach cell 0, then one more to see it live on exit.
@@ -2486,6 +2631,41 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   EXPECT_EQ(Ops.size(), 1u);
   EXPECT_EQ(Ops.offset(Reused), 0u);
   EXPECT_EQ(Ops[Reused].front().expand(), Atomic);
+}
+
+// A store straddling two saved values invalidates both, including the one
+// that starts before it. The next slot is still known. Cross the boundary
+// between a short frame and the ordered index in the same block.
+TEST(FastDecompile, ForgetsBothOverlappingValuesInALargeFrame) {
+  constexpr uint32_t Count = fast::limits::kMaxLinearFrameSlots + 1;
+  std::vector<uint8_t> Code;
+  const auto Immediate = [&](uint32_t N) {
+    Code.resize(Code.size() + 4);
+    writeLE<uint32_t>(Code.data() + Code.size() - 4, N);
+  };
+  Code.insert(Code.end(), {0x48, 0x81, 0xec}); // sub rsp, 8 * Count
+  Immediate(8 * Count);
+  for (uint32_t I = 0; I < Count; ++I) {
+    Code.insert(Code.end(), {0x48, 0x89, 0xbc, 0x24}); // mov [rsp+8*I], rdi
+    Immediate(8 * I);
+  }
+  Code.insert(Code.end(), {0x48, 0x89, 0x74, 0x24, 4,   // mov [rsp+4], rsi
+                           0x48, 0x8b, 0x44, 0x24, 0}); // mov rax, [rsp+off]
+  const size_t Displacement = Code.size() - 1;
+  Code.insert(Code.end(), {0x48, 0x81, 0xc4}); // add rsp, 8 * Count
+  Immediate(8 * Count);
+  Code.push_back(0xc3);
+  const auto Read = [&](uint8_t At) {
+    Code[Displacement] = At;
+    const auto Text = fasttest::decompile(sysvCaller(Code, "puts"),
+                                          {{0x401000, "read_slot"}});
+    EXPECT_NE(Text.find("1 functions, 0 left out"), std::string::npos) << Text;
+    return functionText(Text, "read_slot");
+  };
+  EXPECT_NE(Read(0).find("return *(uint64_t *)"), std::string::npos);
+  EXPECT_NE(Read(8).find("return *(uint64_t *)"), std::string::npos);
+  EXPECT_NE(Read(4).find("return rsi;"), std::string::npos);
+  EXPECT_NE(Read(16).find("return rdi;"), std::string::npos);
 }
 
 // A single instruction can lift to more operations than the chunk target.
@@ -3511,6 +3691,43 @@ TEST(FastDecompile, KeepsASaveWhoseSlotsOwnAddressIsAValue) {
       Framed.find("g((uint64_t)&local_8 + (uint64_t)(int32_t)rdi * 8 - 0x10)"),
       std::string::npos)
       << Text;
+}
+
+// The slot of a pushed register is hidden only if no access overlaps it,
+// other than its own restore. Test both ends and a shorter read at the
+// same offset, as well as adjacent reads and an ordinary restore.
+TEST(FastDecompile, DistinguishesAdjacentAndOverlappingRegisterSaves) {
+  const auto ShowsSave = [&](uint8_t Displacement, bool Narrow) {
+    std::vector<uint8_t> Code{0x53}; // push rbx
+    if (!Narrow)
+      Code.push_back(0x48);
+    Code.insert(Code.end(),
+                {0x8b, 0x44, 0x24, Displacement, // mov (e)ax, [rsp+off]
+                 0x5b, 0xc3});                   // pop rbx; ret
+    const auto Text = fasttest::decompile(sysvCaller(Code, "puts"),
+                                          {{0x401000, "read_frame"}});
+    EXPECT_NE(Text.find("1 functions, 0 left out"), std::string::npos) << Text;
+    return Text.find("= rbx;") != std::string::npos;
+  };
+  EXPECT_FALSE(ShowsSave(0xf8, false));
+  EXPECT_TRUE(ShowsSave(0xf9, false));
+  EXPECT_TRUE(ShowsSave(0, true));
+  EXPECT_TRUE(ShowsSave(7, false));
+  EXPECT_FALSE(ShowsSave(8, false));
+}
+
+// A slot below the entry stack pointer can extend into bytes above it,
+// though the text only groups slots below the pointer into local arrays.
+TEST(FastDecompile, SeesAnOverlapAcrossTheEntryStackPointer) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x89, 0x5c, 0x24, 0xf9, // mov [rsp-7], rbx
+      0x8b, 0x04, 0x24,             // mov eax, [rsp]
+      0xc3,                         // ret
+  };
+  const auto Text =
+      fasttest::decompile(sysvCaller(Code, "puts"), {{0x401000, "f"}});
+  EXPECT_NE(Text.find("local_7 = rbx;"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return return_address;"), std::string::npos) << Text;
 }
 
 std::string decompileBoundSlot() {

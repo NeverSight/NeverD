@@ -1356,10 +1356,9 @@ void recoverCallAbi(
   // processed.
   std::set<int> PromoteStackParams;
 
-  // Deferred SUBBYTES ops that split one wide outgoing store into a separate
-  // argument per stack slot (i386 -O2 forwards N adjacent arguments with a
-  // single movaps/movups).  Inserted into the block — and the recorded call
-  // indices fixed up — after every call is processed, so the in-progress scan
+  // Deferred operations split outgoing stores into stack slots or join
+  // register words into scalar arguments. Inserted into the block and the call
+  // indices fixed up after every call is processed, so the in-progress scan
   // indices stay valid.  Their fresh output ids start past every existing id.
   struct LaneInsert {
     int BlockId;
@@ -1478,9 +1477,14 @@ void recoverCallAbi(
       IntegerLayout = DefaultIntegerLayout;
       IntParamRegs = IntegerLayout.Registers;
 
-      // SUBBYTES lane-extraction ops for any wide outgoing store at this call,
-      // recorded for deferred insertion before the call.
+      // Carrier projections recorded for deferred insertion before the call.
       std::vector<MedOp> CallLaneOps;
+      auto RecordCall = [&] {
+        Func.CallInfos.push_back(std::move(CI));
+        if (!CallLaneOps.empty())
+          Pending.push_back(
+              {Blk.Id, static_cast<int>(OI), std::move(CallLaneOps)});
+      };
 
       if (Op.NumInputs >= 1 && Op.Inputs[0].isConst())
         CI.TargetAddr = Op.Inputs[0].ConstVal;
@@ -1946,16 +1950,19 @@ void recoverCallAbi(
                 : std::min<int>(Op.CalleeVariadicFrom, IntParamRegs.size());
         CalleeArgs = Op.CalleeVariadicFrom;
       }
-      // An external routine whose floats the base AAPCS passes in the
-      // integer registers takes each float in the next one (doubles, which
-      // take an even-odd pair, keep the floating-point model below).
-      const bool CoreRegisterFloats =
-          UseExternalArity && ExternalArity->FpArgs > 0 &&
-          ExternalArity->FpIsFloat && Img && Convention &&
-          Convention->ExternalFloatsInCoreRegisters &&
-          Convention->ExternalFloatsInCoreRegisters(*Img);
+      // A base AAPCS scalar libm signature starts with its FP operands.
+      // Count physical words, not scalars, for the register and stack scans.
+      const bool ExternalRoutine =
+          (IsDirectImport || IsRelocExtern || IsIndirectImport) &&
+          (!VariableCallee || VariableCallee->LocalEntry == InvalidVA);
+      int CoreFPWords = 0;
+      if (UseExternalArity && (ExternalArity->FpIsFloat || ExternalRoutine) &&
+          Img && Convention && Convention->ExternalFloatsInCoreRegisters &&
+          Convention->ExternalFloatsInCoreRegisters(*Img))
+        CoreFPWords = libc::aapcs32FloatingArgumentWords(*ExternalArity);
+      const bool CoreRegisterFloats = CoreFPWords != 0;
       if (CoreRegisterFloats) {
-        CalleeArgs = ExternalArity->IntArgs + ExternalArity->FpArgs;
+        CalleeArgs = ExternalArity->IntArgs + CoreFPWords;
         CalleeRegArgs =
             std::min(CalleeArgs, static_cast<int>(IntParamRegs.size()));
       }
@@ -4059,8 +4066,7 @@ void recoverCallAbi(
       // arity is otherwise unknown, so an intra-module function that happens
       // to share a registered name keeps its recovered signature.
       if (UseExternalArity && !HeaderVariadic) {
-        const int Integers = ExternalArity->IntArgs +
-                             (CoreRegisterFloats ? ExternalArity->FpArgs : 0);
+        const int Integers = ExternalArity->IntArgs + CoreFPWords;
         for (int K = std::max(0, Integers); K < MaxArgs; ++K) {
           FoundMask[K] = false;
           Found[K] = MedVar();
@@ -4251,6 +4257,50 @@ void recoverCallAbi(
           }
         }
       }
+      // The emitters expect the integer bank first, then the logical FP
+      // arguments. Never fill a missing half with alignment padding.
+      if (CoreRegisterFloats && !Op.ExactArguments &&
+          (!ExternalArity->FpIsFloat || ExternalArity->FpFirst)) {
+        const auto Word = IntegerLayout.SlotBytes;
+        auto ReadWord = [&](int Index) -> MedVar {
+          if (Index >= MaxArgs || !FoundMask[Index] ||
+              Found[Index].Size != Word ||
+              FromStackScan[Index] != (Index >= NumIntParamRegs))
+            return MedVar::makeUnspecified(Word, TheArch);
+          return Found[Index];
+        };
+        for (int I = 0; I < ExternalArity->IntArgs; ++I)
+          CI.Args.push_back(ReadWord(CoreFPWords + I));
+        for (int I = 0; I < CoreFPWords;) {
+          const MedVar Low = ReadWord(I++);
+          if (ExternalArity->FpIsFloat) {
+            CI.Args.push_back(Low);
+            continue;
+          }
+          const MedVar High = ReadWord(I++);
+          if (Low.Kind == MedVar::Unspecified ||
+              High.Kind == MedVar::Unspecified) {
+            CI.Args.push_back(MedVar::makeUnspecified(sizeof(double), TheArch));
+            continue;
+          }
+          MedOp Join;
+          Join.Opcode = NdOp::CONCAT;
+          Join.Addr = Op.Addr;
+          Join.OriginSeq = Op.OriginSeq;
+          Join.Output.Kind = MedVar::Temp;
+          Join.Output.Id = FreshId++;
+          Join.Output.SSAVer = 0;
+          Join.Output.Size = sizeof(double);
+          Join.Output.TheArch = TheArch;
+          Join.addInput(High);
+          Join.addInput(Low);
+          CI.Args.push_back(Join.Output);
+          CallLaneOps.push_back(std::move(Join));
+        }
+        RecordCall();
+        continue;
+      }
+
       // Assemble up to the highest recovered lane so interior gaps are filled
       // but no trailing argument is invented.  A reliable callee arity (>0; a
       // not-yet-promoted forwarder still reports 0 at this point) additionally
@@ -4951,10 +5001,7 @@ void recoverCallAbi(
         CI.StackArgumentOffsets.clear();
         CI.StackArgumentSlotBytes = 0;
       }
-      Func.CallInfos.push_back(std::move(CI));
-      if (!CallLaneOps.empty())
-        Pending.push_back(
-            {Blk.Id, static_cast<int>(OI), std::move(CallLaneOps)});
+      RecordCall();
     }
   }
 

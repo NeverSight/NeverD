@@ -32,6 +32,7 @@
 #include <QStyle>
 #include <QStyledItemDelegate>
 #include <QTextBrowser>
+#include <QToolButton>
 #include <QToolTip>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -778,14 +779,14 @@ QIcon itemIcon(const ChooserModel &list, const QJsonObject &row) {
     if (isLibrary(row))
       return icon(QStringLiteral("function_library"));
     if (row.value("thunk").toBool())
-      return icon(QStringLiteral("imports"));
+      return icon(QStringLiteral("function_thunk"));
     return rowIcon(QStringLiteral("functions"));
   case ChooserKind::Names: {
     const QString what = row.value("kind").toString();
     if (what == QLatin1String("library"))
       return icon(QStringLiteral("function_library"));
     if (what == QLatin1String("thunk"))
-      return icon(QStringLiteral("imports"));
+      return icon(QStringLiteral("function_thunk"));
     if (what == QLatin1String("import"))
       return rowIcon(QStringLiteral("imports"));
     if (what == QLatin1String("function"))
@@ -1090,6 +1091,27 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   statusLine->setSpacing(
       ::neverd::limits::gui_config::kChooserViewCommandGroupSpacing);
   statusLine->addWidget(status_, 1);
+  // Share the end of the status line with Cancel and Retry. A quick filter
+  // should be discoverable without reserving a toolbar above every table.
+  if (model_->filterable()) {
+    filterToggle_ = new QToolButton(this);
+    filterToggle_->setObjectName(QStringLiteral("chooserFilterToggle"));
+    filterToggle_->setAutoRaise(true);
+    filterToggle_->setCheckable(true);
+    // Let the status text set the line height. A platform tool button can
+    // otherwise be taller than Cancel, moving the rows on every keystroke.
+    filterToggle_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Ignored);
+    filterToggle_->setIconSize(table_->iconSize());
+    filterToggle_->setIcon(rowIcon(QStringLiteral("filter")));
+    filterToggle_->setCursor(Qt::PointingHandCursor);
+    statusLine->addWidget(filterToggle_);
+    connect(filterToggle_, &QToolButton::clicked, this, [this](bool checked) {
+      if (checked)
+        focusFilter();
+      else
+        closeFilter();
+    });
+  }
   cancel_->setObjectName(QStringLiteral("chooserCancel"));
   cancel_->setProperty("statusAction", true);
   statusLine->addWidget(cancel_);
@@ -1203,6 +1225,13 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   }
   keepTranslated(*this, [this] {
     filter_->setPlaceholderText(tr("Quick filter"));
+    if (filterToggle_) {
+      filterToggle_->setAccessibleName(filter_->placeholderText());
+      filterToggle_->setToolTip(
+          filter_->placeholderText() + QStringLiteral(" (") +
+          QKeySequence(QKeySequence::Find).toString(QKeySequence::NativeText) +
+          QLatin1Char(')'));
+    }
     updateStatus();
   });
 }
@@ -1398,13 +1427,27 @@ void ChooserView::fitColumns() {
 }
 
 void ChooserView::focusFilter() {
-  filterRow_->setVisible(true);
+  showFilter();
   filter_->setFocus(Qt::ShortcutFocusReason);
   filter_->selectAll();
 }
 
+void ChooserView::closeFilter() {
+  filter_->clear();
+  filterRow_->hide();
+  if (filterToggle_)
+    filterToggle_->setChecked(false);
+  table_->setFocus();
+}
+
+void ChooserView::showFilter() {
+  filterRow_->show();
+  if (filterToggle_)
+    filterToggle_->setChecked(true);
+}
+
 void ChooserView::setFilterText(const QString &text) {
-  filterRow_->setVisible(true);
+  showFilter();
   filter_->setText(text);
 }
 
@@ -1462,6 +1505,10 @@ void ChooserView::updateStatus() {
   updateEmptyState(busy);
   progress_->setVisible(busy);
   cancel_->setVisible(busy || model_->cancelled());
+  if (filterToggle_)
+    filterToggle_->setVisible(!busy && !model_->cancelled() &&
+                              error_.isEmpty() &&
+                              (model_->total() || !filterRow_->isHidden()));
   cancel_->setText(model_->cancelled() ? tr("Retry") : tr("Cancel"));
   if (busy) {
     const auto total = progressPayload_.value("total").toInteger();
@@ -1593,9 +1640,7 @@ bool ChooserView::eventFilter(QObject *object, QEvent *event) {
     return QWidget::eventFilter(object, event);
   auto *key = static_cast<QKeyEvent *>(event);
   if (object == filter_ && key->key() == Qt::Key_Escape) {
-    filter_->clear();
-    filterRow_->setVisible(false);
-    table_->setFocus();
+    closeFilter();
     return true;
   }
   if (object == filter_ &&

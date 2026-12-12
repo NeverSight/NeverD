@@ -70,6 +70,9 @@ MedLLVMEmitter::atomicIntrinsicAddressInput(const MedOp &Op) const {
   if (TargetArch != Arch::AArch64)
     return std::nullopt;
   switch (IC) {
+  case I::A64_LsuiAtomic:
+    return aarch64LSUIMedShapeIsValid(Op) ? std::optional<uint8_t>(2)
+                                          : std::nullopt;
   case I::A64_AtomicAnd:
   case I::A64_AtomicOr:
   case I::A64_AtomicXor:

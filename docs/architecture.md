@@ -2006,6 +2006,16 @@ reject a different requested architecture before accessing the record. Raw
 classification remains available without detail; direct BL targets use the shared encoding
 decoder. MOVPRFX follower evidence belongs to the same occurrence.
 
+The native operand decoder remains a strict subset of Capstone. Newer
+FEAT_LSUI unprivileged atomics (CAST, LDTADD, LDTCLR, LDTSET and SWPT)
+use a separate encoding check on native misses and on full decoder
+rejections. Both paths share operand roles, including store aliases.
+The single LowIR effect keeps the original word and effective ordering:
+discarding the old value suppresses acquire, not the memory access.
+HighC and LLVM/LLVMC use the unprivileged instruction and a memory clobber,
+not an ordinary privileged atomic. Reassembly requires an LSUI-capable
+assembler. An SP base cannot be rebound as an ordinary pointer.
+
 Function discovery's bounded AArch64 reachability probe uses the same lift
 admission and instruction handlers. It retains the control transfers and their
 operands. Value operations and implicit register extensions are unnecessary
@@ -3105,6 +3115,18 @@ Unknown inputs, opaque calls, scalable ABI escape and overlapping V/Z use
 remain rejected. Standalone HighIR retains its own representation checks;
 LLVM-to-C rejects scalable carriers explicitly. These local value proofs do
 not establish a scalable calling convention or physical register aliasing.
+
+The physical register-context proof also covers SME ZA array-vector and
+SME2 ZT0 loads and stores. `A64_SmeStateTransfer` keeps the instruction
+word, the base and, for ZA, the W selector. Its side effect includes the
+physical matrix or table and memory. Neither is a Z register or a scalar.
+Only a proven movable context can project these effects as one body; the
+ordinary call ABI cannot carry them. A kernel `void (void)` context that
+transfers matrix state around calls keeps its physical frame, labels and
+alternatives together. Require complete contiguous instruction boundaries
+inside the symbol and a terminal exit. A byte patch, static key or unknown
+entry contract prevents this projection. Other ZA tile forms remain unsupported.
+
 Serial and sharded LLVM pipelines both return semantic refusals through the
 pipeline result without publishing a partial module or source map.
 
@@ -4665,6 +4687,24 @@ before nesting. It reports a record whose nesting does not flatten back to the
 stream's member list, or whose members cannot sit where they say
 (`layoutProblem`).
 
+Local Types uses the kernel's own metadata before any header library.
+For a recognized arm64 Linux Image, including GKI, search the loaded bytes
+once on demand for a unique bounded BTF stream. For linked arm64, x86-64
+and i386 kernels read the allocated .BTF section. A version string or an
+ELF section named .BTF alone does not identify a kernel. Modules can use
+split IDs and must not be interpreted as a standalone base table.
+
+`importBTFTypes` indexes the type stream by ID and resolves tags before
+typedefs. Named recursion stays a reference, anonymous definitions stay
+inline. Sizes and member bit offsets come from BTF, not from the host ABI.
+Keep distinct layouts with colliding names separate and report conflicts.
+The API's `btf` origin distinguishes these records from header defaults.
+Kernel headers follow the target's data model and never imply user-space
+libc prototypes. A kernel without native type data still has common list,
+tree, time and reference-count types. Do not fill configuration-dependent
+records such as task_struct from another release. Compressed x86 boot
+images require the corresponding uncompressed ELF for native type data.
+
 `importDWARFTypes` reads every named structure, union, class, enumeration
 and typedef of a program's DWARF units, C's, C++'s, Rust's and Go's, which
 a session with DWARF reads as its local types (`DWARFDebugContext::
@@ -5480,6 +5520,11 @@ once, as an ordered set would. Section, segment and file-backed checks are
 answered once per piece of the image between section and segment boundaries.
 Skipped bytes remain gaps, repeated starts are accepted, overlapping
 instructions reject publication, and work is still charged per visit.
+For a large image the parallel precheck can prove that the walk will
+exhaust its budget. Workers mark instruction starts atomically and count
+only successful decodes they marked first. Each worker publishes complete
+batches and its final partial batch. Only a count strictly greater than
+the remaining budget permits skipping the ordered walk.
 A two-level switch reads a byte index table laid among the code
 (`movzx r, byte [sel + table]`) before the pointer-wide jump table it
 indexes. The byte table's displacement lands in an executable segment, so a
@@ -14091,7 +14136,50 @@ virtual function pair backed by class RTTI, or a GOT word passed as
 A second address taken beside an indexed callback needs a matching prologue
 immediately after its decoded return. Function discovery still verifies
 such candidates and literal branch veneers before accepting them as callable.
-Unreached gaps remain unknown even when all reached instructions use one mode.
+After following landing pads, the loader can establish Thumb at an
+unreferenced compact EHABI entry. One straight-line body must match the
+complete unwind recipe, including the saved register list, any r7-based
+stack adjustment and the return. Direct calls must reach previously decoded
+Thumb code. The entry must exclude ARM by alignment or a failed ARM decode
+on the fallthrough path. A trailing alignment NOP stays outside the decoded
+span. Unresolved gaps keep their unknown mode.
+
+When recovering AAPCS32 arguments, an unread NZCV result of a Thumb frame
+adjustment does not expose the stack address. A byte saved from an incoming
+register still counts as an input if a load reads it or the frame escapes.
+An extraction for `STRB` or `STRH` disappears only when all its uses are
+discarded stores. To fill a missing first word with zero, the source
+pipeline must also prove that the callee never reads the incoming `r0`
+and overwrites the whole register in the entry block. Later arguments
+keep their positions.
+
+For the numeric helpers in `LibCCompilerRuntime.h`, both C routes count
+the input words of the base procedure call standard even in a VFP build.
+For example, `__aeabi_i2d` takes one word and `__aeabi_dadd` takes four.
+The helpers listed in `CompilerRuntimeDoubleWord.def` return two words
+in `r0` and `r1`. An exact, unmodified import stub can establish this
+contract before SSA construction even if the next call consumes both
+words without an intervening instruction. A binding to a local definition
+still requires proof from its body.
+
+For ordinary scalar math imports the image selects the calling convention.
+The base AAPCS32 convention passes a leading double in two consecutive words.
+`aapcs32FloatingArgumentWords` supplies the same physical count to the
+prototype and call recovery passes. A call reads its outgoing stack slots
+even when the caller never reloads them. This keeps the third argument of
+`fma` live. Both halves must be available before MedIR can form a double.
+The VFP variant retains its floating registers. Each mixed call restores
+source order even when LLVM reuses an existing declaration. For example,
+`ldexp` takes its integer exponent in `r2` under the base convention and
+in `r0` with VFP. A floating result such as `atof` also follows the image
+convention even though its only argument is a pointer.
+
+When a GNU large-file declaration returns an `off64_t`, LLVM C preserves
+the scalar's bits in a two-word LLVM result with a single bit cast.
+`LibCLargeFile.def` distinguishes `ftello64` and `lseek64` from functions
+that only take an offset as input. The conversion requires two adjacent
+32-bit integer fields in an eight-byte record on a supported 32-bit ABI.
+An explicit user declaration or a local definition keeps its own type.
 
 ELF section and in-place rewriting
 compile each authenticated source function in its own mode, encode Thumb code
@@ -15711,12 +15799,28 @@ the proof.
 
 A linked ARM32 PLT entry can also identify the local definition whose
 integer result an instruction reads. Demand crosses this binding only
-when the straight-line continuation reads both original register words.
-A loop merge or arguments implicit at a later call cannot establish it.
+when the caller reads both original register words. Once it reads `r0`,
+it may read `r1` after a conditional branch on the physical fallthrough
+edge if that block has a single predecessor and the high word survives.
+A loop merge or arguments implicit at a later call cannot establish demand.
 Every return of the definition still has to satisfy the pair proof. At
 another call to the same stub the high word may be tested before a branch
 whose successors read the halves. A matching physical read lets that
-caller model the pair before SSA. Other callers keep their own evidence.
+caller model the pair before SSA.
+
+A wrapper can preserve the result of an independently verified local PLT
+call across an error check. A caller must read both original words. If
+one path saves them around a call, both phis at the join must agree with
+the direct path. The original call must dominate the restore and each
+copy must restore the same SSA value to the same register. A join can
+consume an independently established pair on its fallthrough edge, but
+cannot establish its width. A verified wrapper also supplies both words
+to a caller that immediately passes them to another function.
+
+For ARM32 ELF, the LLVM emitter tracks each word back through the single
+predecessors of a guarded epilogue. The two definitions can lie on
+opposite sides of the check. A local call can define the result but
+blocks the search for a missing word in earlier blocks.
 
 The high register is caller-saved, so nothing else of the caller's can be
 there, and the callee's body must still confirm the pair: a callee that
@@ -16827,6 +16931,20 @@ caller's saved link register where the first word would be, N32's words are
 wider than its addresses, and on a 64-bit machine that keeps the high byte
 first a narrower argument lies at the high end of its word: those images
 list none.
+
+For Win64 kernel images, FAST supplements the fixed kernel catalog with
+the configured kernel headers. A native service absent from those headers
+requires both `Nt` and `Zw` declarations in the user headers. The available
+declarations must agree on integer argument positions and widths.
+`FastWin64Arguments.h` excludes variadic functions, unresolved widths,
+floating arguments and indirect results. Native builds index the layouts
+at build time. Cross builds use the same rules directly.
+
+Definitions and calls share these layouts. A call that passes a byte in
+a partially written register takes just that byte, leaving the register
+itself intact. A declared signature remains available to callers even
+when the first pass cannot read the body. The declaration supplies no
+register write information and cannot suppress a decoding error.
 
 An Itanium landing pad that no path of its function reaches starts as the
 unwinder enters it (`BlockEvaluator::enterLandingPad`). The registers
@@ -18463,8 +18581,12 @@ where a block the optimizer removes leaves no address at all.
 `freeze` prints as its operand when the operand has one bit pattern in C
 whatever LLVM says of it (`freezeHasDefinedCProjection`): the wrapping integer
 operations, bounded shifts, funnel shifts and byte or bit reversals, loads, a
-call's result or one member of it, the result of assembly, and an address
-constant. A division or remainder asks nothing of its divisor, which LLVM
+call's result or one member of it, and an address constant. A compare-exchange
+pair or either field reuses the single captured exchange after checking the
+expected and replacement values. An AArch64 system-register read needs the
+exact side-effecting MRS template and output constraints; arbitrary inline
+assembly is not evidence of a defined result. A division or remainder asks
+nothing of its divisor, which LLVM
 makes immediate undefined behavior when poison or zero, as C does: only the
 dividend can be the poison a freeze defines. A signed one also needs the
 dividend to be LLVM's own value or the divisor known not to be -1, since the
@@ -23363,6 +23485,25 @@ of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
 aliases in the padding before the names.
 
+For a one-word direct branch, a callback record naming the exact executable
+entry of `alt_cb_patch_nops` with zero replacement length supplies the NOP
+arm. Strip the callback flag, not the capability. The callback itself is
+code, not replacement storage. Keep both successors even when the unchanged
+branch exits the function. Where the paths rejoin before a switch guard,
+earlier edge filters can leave a merge in the index and a single live-in
+in the comparison. Match only when every arm carries that same live-in.
+
+A large linked image can have more data pointers than one module ownership
+scan can visit. If the table bounds are complete, index the image's pointer
+targets once on demand and query the closed interval including one-past.
+Retain the originating slot for every alias. The same owner, write and escape
+checks apply; unreadable fields or exhausted work still block publication.
+No section name substitutes for read-only mapping evidence. A relocated
+trace event class system pointer can identify a separate object immediately
+after the complete table envelope, even for individually described slots.
+Require the named object, its exact NUL-terminated system string, the class
+and the matching relocated probe. This does not exempt any other alias.
+
 For non-EFI files, the little-endian arm64 Image header, reserved fields,
 allocation and in-file boot branch take precedence over a COFF machine-zero
 guess. File identification, automatic loading and native buffers use the
@@ -23453,6 +23594,12 @@ callee ABI proof, including a leaf with no prologue. An embedded text start
 with a call-entry instruction also bounds a speculative trap continuation.
 Both C routes stop a trap's linear continuation at alternative storage,
 including when the replacement contains only a system or memory operation.
+A kernel `panic` call has no return edge. Require an established kernel
+and exact defined functions for kernel-only termination names; they are not
+general C library names. Flat images expose those global text names and
+the Rust runtime functions recognized by the shared no-return catalog. This stops a terminal call before a following type word, without
+assigning a C prototype to a Rust function or treating every final BL as
+non-returning.
 
 The kernel bug table distinguishes terminal BUG entries from resumable WARN
 entries using a flag even though both encode BRK with the same immediate.

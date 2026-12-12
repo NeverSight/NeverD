@@ -12,6 +12,7 @@
 #include "FunctionEditDialog.h"
 
 #include "../Config.h"
+#include "Icons.h"
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -99,17 +100,18 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
       !stated.isEmpty())
     chosen_ = QColor::fromString(stated);
   auto *colors = new QMenu(color_);
-  colors->addAction(tr("&Choose…"), this, [this] {
-    const QColor picked = QColorDialog::getColor(
-        chosen_.value_or(Qt::white), this, tr("Function color"),
-        QColorDialog::DontUseNativeDialog);
-    if (!picked.isValid())
-      return;
-    chosen_ = picked;
-    colorChanged_ = true;
-    showColor();
-  });
-  colors->addAction(tr("&Default"), this, [this] {
+  colors->addAction(
+      icon(QStringLiteral("colors")), tr("&Choose…"), this, [this] {
+        const QColor picked = QColorDialog::getColor(
+            chosen_.value_or(Qt::white), this, tr("Function color"),
+            QColorDialog::DontUseNativeDialog);
+        if (!picked.isValid())
+          return;
+        chosen_ = picked;
+        colorChanged_ = true;
+        showColor();
+      });
+  colors->addAction(icon(QStringLiteral("undo")), tr("&Default"), this, [this] {
     colorChanged_ = colorChanged_ || chosen_.has_value();
     chosen_.reset();
     showColor();

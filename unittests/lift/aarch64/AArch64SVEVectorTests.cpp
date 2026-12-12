@@ -1179,6 +1179,36 @@ TEST(AArch64SVEVector,
   }
 }
 
+TEST(AArch64SVEVector, MatrixStateTransfersPreserveSelectorsAndTable) {
+  // RDSVL; clear W12; advance base by SVL and selector by 1; loop.
+  // The optional ZT0 transfer is guarded by an independent live-in.
+  for (unsigned Store : {0u, 1u << 21}) {
+    const uint32_t ZA = 0xe1000000 | Store;
+    const uint32_t ZT = 0xe11f8000 | Store;
+    for (const auto &Words : std::vector<std::vector<uint32_t>>{
+             {ZA | 0x63efu, kCPAReturn}, // W15 + 15, [SP, #15, mul vl]
+             {ZT | 0x120u, kCPAReturn},  // [X9]
+             {0xd503245f, 0x04bf5822, 0x5280000c, ZA, 0x8b020000, 0x9100058c,
+              0xeb0c005f, 0x54ffff81, 0xb4000041, ZT, kCPAReturn}}) {
+      const auto F = liftSVELeaf(sveLeafImage(Words));
+      ASSERT_TRUE(F.AArch64SVEContextRestore);
+      for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)}) {
+        EXPECT_NE(Source.find("__attribute__((naked))"), std::string::npos);
+        compileSource(Source, Words, /*ExactText=*/true);
+      }
+    }
+
+    // Never substitute a normal C call ABI for an unproven matrix context.
+    for (uint32_t Word : {ZA, ZT}) {
+      auto Image = sveLeafImage({Word, kCPAReturn});
+      Image.BaseRelocations.push_back({kEntry, 0});
+      expectStateRejected(liftSVELeaf(Image));
+      expectStateRejected(
+          liftSVELeaf(sveLeafImage({Word, 0x94000002u, kCPAReturn})));
+    }
+  }
+}
+
 TEST(AArch64SVEVector, PartialRegisterTransfersPreservePhysicalOutputs) {
   const std::vector<std::vector<uint32_t>> Cases{
       {0x4ea81d08, kCPAReturn}, // mov v8.16b,v8.16b clears upper Z8
@@ -1354,6 +1384,38 @@ TEST(AArch64PhysicalContext, ReservedRegisterLoadKeepsBothLinuxPatchArms) {
        {highSource(PatchedReturn), llvmLeafSource(PatchedReturn)}) {
     EXPECT_NE(Source.find("b __neverd_aarch64_code_"), std::string::npos);
     compileSource(Source);
+  }
+}
+
+TEST(AArch64PhysicalContext, KernelMatrixFrameKeepsCallsAndBackwardExit) {
+  constexpr unsigned Word = sizeof(uint32_t);
+  for (uint32_t Transfer :
+       {0xe1000000u, 0xe1200000u, 0xe11f8000u, 0xe13f8000u}) {
+    // The first RET is not the end, nor does the following type hash belong
+    // to this frame. The machine call must not acquire a C matrix ABI.
+    const uint32_t Text[]{0xa9bf7bfd, 0xb4000080, 0x94000006,
+                          0xa8c17bfd, kCPAReturn, Transfer,
+                          0x17fffffc, 0xdeadbeef, kCPAReturn};
+    auto Image = sveLeafImage(Text);
+    Image.addSymbol("matrix_context", kEntry, 8 * Word, true);
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Image.AArch64LinuxKernel = Kernel;
+    EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
+    Kernel->RoutineABIs.emplace(kEntry, AArch64LinuxRoutineABI::VoidFunction);
+    const auto F = liftSVELeaf(Image);
+    ASSERT_TRUE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F)}) {
+      EXPECT_NE(Source.find("bl __neverd_aarch64_code_"), std::string::npos);
+      EXPECT_NE(Source.find("b .-16"), std::string::npos);
+      EXPECT_EQ(Source.find("deadbeef"), std::string::npos);
+      compileSource(Source);
+    }
+    Kernel->JumpLabels.push_back(
+        {kEntry + Word, kEntry + 5 * Word, 0, 0, false});
+    EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
+    Kernel->JumpLabels.clear();
+    Image.BaseRelocations.push_back({kEntry + 5 * Word, 0});
+    EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
   }
 }
 

@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../HostCompiler.h"
 #include "CSourceText.h"
 #include "NeverDLiftFixture.h"
 
@@ -1191,6 +1192,446 @@ callee:
   EXPECT_EQ(Image->Mode, InstructionMode::MixedARMThumb);
 }
 
+// Runtime helpers use base PCS words even in a hard-float caller. Make
+// all four core registers available so every unused lane is observable.
+TEST_F(ELFARM32ModeTest, RuntimeHelperCallsRespectCoreWordCounts) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("runtime_words", R"(
+.syntax unified
+.arch armv7-a
+.eabi_attribute 28, 1  @ Tag_ABI_VFP_args
+.text
+.macro probe name, target
+.globl \name
+.type \name,%function
+\name:
+  push {r4, lr}
+  movs r0, #1
+  movs r1, #2
+  movs r2, #3
+  movs r3, #4
+  bl \target
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+.thumb
+probe from_long, __aeabi_l2d
+probe to_long, __aeabi_d2lz
+probe from_int, __aeabi_i2d
+probe from_single, __aeabi_f2d
+probe compare_single, __aeabi_fcmplt
+.arm
+probe shift_pair, __aeabi_llsl
+probe add_pair, __aeabi_dadd
+probe other, __aeabi_l2d_extra
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("runtime_words.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (const char *Call :
+         {"__aeabi_l2d(1, 2)", "__aeabi_d2lz(1, 2)", "__aeabi_i2d(1)",
+          "__aeabi_f2d(1)", "__aeabi_fcmplt(1, 2)", "__aeabi_llsl(1, 2, 3)",
+          "__aeabi_dadd(1, 2, 3, 4)", "__aeabi_l2d_extra(1, 2, 3, 4)"})
+      EXPECT_NE(C.out.find(Call), std::string::npos) << Call << "\n" << C.out;
+  }
+}
+
+// No instruction reads the high word between the two imports. Both
+// words still feed the addition, whose high word alone reaches the caller.
+// A local body that writes only r0 cannot promise a second word by name.
+TEST_F(ELFARM32ModeTest, RuntimePairReachesTheNextCallThroughThePLT) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("runtime_pair", R"(
+.syntax unified
+.arch armv7-a
+.eabi_attribute 28, 1  @ Tag_ABI_VFP_args
+.text
+.thumb
+.macro chain name, source
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  movs r0, #7
+  bl \source
+  movs r2, #0
+  movs r3, #0
+  bl __aeabi_dadd
+  mov r0, r1
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+chain chain_ok, __aeabi_i2d
+chain chain_other, __aeabi_i2d_extra
+chain chain_single, __aeabi_i2f
+.globl __aeabi_ui2d
+.type __aeabi_ui2d,%function
+.thumb_func
+__aeabi_ui2d:
+  movs r0,#9
+  bx lr
+.size __aeabi_ui2d, .-__aeabi_ui2d
+chain chain_local, __aeabi_ui2d
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->ELFMetadata);
+  ASSERT_TRUE(Image->ELFMetadata->Flags & llvm::ELF::EF_ARM_ABI_FLOAT_HARD);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("runtime_pair.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (std::string_view Name :
+         {"chain_ok", "chain_other", "chain_single", "chain_local"}) {
+      SCOPED_TRACE(Name);
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      EXPECT_NE(Body.find("__aeabi_dadd("), std::string::npos) << Body;
+      EXPECT_EQ(Body.find("__builtin_trap") == std::string::npos,
+                Name == "chain_ok")
+          << Body;
+      if (Name == "chain_ok") {
+        EXPECT_NE(Body.find("__aeabi_i2d(7)"), std::string::npos) << Body;
+        const std::string_view High = LLVM ? ".field_1" : ">> 32";
+        const auto First = Body.find(High);
+        ASSERT_NE(First, std::string::npos) << Body;
+        EXPECT_NE(Body.find(High, First + High.size()), std::string::npos)
+            << Body;
+      }
+    }
+  }
+}
+
+// Use both result words, including mantissa bits that an integer conversion
+// would lose. The base PCS passes ldexp's exponent after a pair of words.
+// AAPCS-VFP gives the exponent r0 and takes the double from d0.
+TEST_F(ELFARM32ModeTest, ExternalDoubleWordsFollowTheImagePCS) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  for (bool VFP : {false, true}) {
+    SCOPED_TRACE(VFP ? "VFP" : "base");
+    const std::string Name = VFP ? "vfp_double" : "base_double";
+    const std::string Source = R"(
+.syntax unified
+.arch armv7-a
+.fpu vfpv3
+.eabi_attribute 28, )" + std::to_string(VFP) +
+                               R"(
+.text
+.thumb
+.macro probe name
+.globl check_\name
+.type check_\name,%function
+.thumb_func
+check_\name:
+  push {r4, lr}
+  bl \name
+)" + (VFP ? "  vmov r0, r1, d0\n" : "") +
+                               R"(
+  eors r0, r1
+  pop {r4, pc}
+.size check_\name, .-check_\name
+.endm
+probe ldexp
+probe copysign
+probe atof
+.globl scale_floor
+.type scale_floor,%function
+.thumb_func
+scale_floor:
+  push {r4, lr}
+  bl floor
+)" + (VFP ? "  movs r0, #3\n" : "  movs r2, #3\n") +
+                               R"(
+  bl ldexp
+)" + (VFP ? "  vmov r0, r1, d0\n" : "") +
+                               R"(
+  eors r0, r1
+  pop {r4, pc}
+.size scale_floor, .-scale_floor
+)";
+    auto Image = loadStrippedSharedAssembly(Name, Source);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+      const auto Output = tmpFile("double-output.c");
+      std::vector<std::string> Args{"decompile", "-o", Output.string(),
+                                    tmpFile(Name + ".so").string()};
+      if (LLVM)
+        Args.push_back("--llvm");
+      const auto C = exec(ndBin(), Args);
+      ASSERT_TRUE(C.ok()) << C.err;
+      std::ifstream Input(Output);
+      const std::string Code(std::istreambuf_iterator<char>(Input), {});
+      ASSERT_EQ(Code.find("__builtin_trap"), std::string::npos) << Code;
+      const auto Harness = tmpFile("double-words.c");
+      // Avoid passing a host pointer through a 32-bit guest register.
+      std::ofstream(Harness) << R"(
+#define _GNU_SOURCE 1
+#include <stdlib.h>
+#undef atof
+#define atof(s) (0x1.2345681234567p0)
+)" << Code << "\n#define VFP "
+                             << VFP << R"(
+int main(void) {
+#if VFP
+  uint32_t chained = scale_floor(0x1.2345681234567p0);
+  uint32_t scaled = check_ldexp(3, 0x1.2345681234567p0);
+  uint32_t signed_bits = check_copysign(0x1.2345681234567p0, -0.0);
+#else
+  uint32_t chained = scale_floor(0x81234567u, 0x3ff23456u);
+  uint32_t scaled = check_ldexp(0x81234567u, 0x3ff23456u, 3);
+  uint32_t signed_bits = check_copysign(0x81234567u, 0x3ff23456u, 0, 0x80000000u);
+#endif
+  return (uint32_t)check_atof(0) != (0x81234567u ^ 0x3ff23456u) ||
+         chained != 0x40200000u || scaled != (0x81234567u ^ 0x40223456u) ||
+         signed_bits != (0x81234567u ^ 0xbff23456u);
+}
+)";
+      const auto Program = tmpExecutable("double-words");
+      std::vector<std::string> Link{"-std=gnu11", "-O2", Harness.string(), "-o",
+                                    Program.string()};
+      neverd::test::appendHostCLinkFlags(Link, /*LinkMath=*/true);
+      const auto Build = exec(NEVERD_TEST_CLANG, Link);
+      ASSERT_TRUE(Build.ok()) << Build.err << "\n" << Code;
+      const auto Run = exec(Program.string(), {});
+      EXPECT_TRUE(Run.ok()) << Run.err << "\n" << Code;
+    }
+  }
+}
+
+// The third double follows two register pairs. A missing stack word
+// cannot be supplied by the alignment-gap rule for integer calls.
+TEST_F(ELFARM32ModeTest, BasePCSDoubleNeedsBothStackWords) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("stack_double", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.macro probe name, complete
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  sub sp, #8
+  str r2, [sp]
+  .if \complete
+    str r3, [sp, #4]
+  .endif
+  bl fma
+  eors r0, r1
+  add sp, #8
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+probe both_words, 1
+probe low_only, 0
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("stack_double.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (std::string_view Name : {"both_words", "low_only"}) {
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      EXPECT_NE(Body.find("fma("), std::string::npos) << Body;
+      EXPECT_EQ(Body.find("__builtin_trap") == std::string::npos,
+                Name == "both_words")
+          << Body;
+    }
+  }
+}
+
+// The C header returns one signed off64_t. An LLVM caller can use both
+// register words or extract only the low word from the same declaration.
+TEST_F(ELFARM32ModeTest, LargeFileOffsetReachesBothLLVMWords) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("offset_pair", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl file_offset
+.type file_offset,%function
+.thumb_func
+file_offset:
+  push {r4, lr}
+  bl ftello64
+  eors r0, r1
+  pop {r4, pc}
+.size file_offset, .-file_offset
+.globl low_offset
+.type low_offset,%function
+.thumb_func
+low_offset:
+  push {r4, lr}
+  bl ftello64
+  pop {r4, pc}
+.size low_offset, .-low_offset
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const auto Output = tmpFile("offset-output.c");
+  const auto C = exec(ndBin(), {"decompile", "--llvm", "-o", Output.string(),
+                                tmpFile("offset_pair.so").string()});
+  ASSERT_TRUE(C.ok()) << C.err;
+  std::ifstream Input(Output);
+  const std::string Source(std::istreambuf_iterator<char>(Input), {});
+  ASSERT_NE(Source.find("ftello64("), std::string::npos) << Source;
+  // Supply a scalar result on hosts whose stdio.h has no GNU large-file API.
+  const auto Harness = tmpFile("offset-pair.c");
+  std::ofstream(Harness) << R"(
+#define _GNU_SOURCE 1
+#include <stdint.h>
+#include <stdio.h>
+static int64_t offset;
+static int64_t read_offset(FILE *stream) { return offset; }
+#undef ftello64
+#define ftello64 read_offset
+)" << Source << R"(
+int main(void) {
+  offset = INT64_C(0x123456789abcdef0);
+  if (file_offset(0) != 0x88888888u || low_offset(0) != 0x9abcdef0u)
+    return 1;
+  offset = -1;
+  return file_offset(0) != 0 || low_offset(0) != UINT32_MAX;
+}
+)";
+  const auto Executable = tmpExecutable("offset-pair");
+  const auto Compiled =
+      exec(NEVERD_TEST_CLANG,
+           {"-std=c11", "-O2", Harness.string(), "-o", Executable.string()});
+  ASSERT_TRUE(Compiled.ok()) << Compiled.err << "\n" << Source;
+  const auto Ran = exec(Executable.string(), {});
+  EXPECT_TRUE(Ran.ok()) << Ran.err << "\n" << Source;
+}
+
+// An unknown r4 is passed in r0 ahead of two actual arguments. A callee
+// can ignore it only if no byte is observed and its return cannot carry
+// the incoming r0 back to the caller.
+TEST_F(ELFARM32ModeTest, UnreadFirstWordNeedsADefiniteResultOverwrite) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("first_word", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.macro probe caller, callee
+.globl \caller
+.type \caller,%function
+.thumb_func
+\caller:
+  push {r4, lr}
+  movs r1, #3
+  movs r2, #5
+  mov r0, r4
+  bl .L\callee
+  pop {r4, pc}
+.size \caller, .-\caller
+.globl \callee
+.type \callee,%function
+.thumb_func
+\callee:
+.L\callee:
+.endm
+.macro spill caller, callee, store, read
+probe \caller, \callee
+  push {r7, lr}
+  sub sp, #8
+  add r7, sp, #0
+  \store r0, [r7, #4]
+.if \read == 2  @ reuse the register
+  uxtb r3, r0
+.endif
+  adds r0, r1, r2
+.if \read == 1  @ read the saved byte
+  ldrb r3, [r7, #4]
+.endif
+.if \read
+  adds r0, r3
+.endif
+  adds r7, #8
+  mov sp, r7
+  pop {r7, pc}
+.endm
+spill discard, sink_drop, strb, 0
+spill half, sink_half, strh, 0
+spill observed, sink_read, strb, 1
+spill reused, sink_reuse, strb, 2
+probe clean, sink_clean
+  adds r0, r1, r2
+  bx lr
+probe passback, sink_return
+  cmp r1, r2
+  beq 1f
+  movs r0, #7
+1:
+  bx lr
+probe narrow, sink_narrow
+  movt r0, #7
+  adds r0, r0, r1
+  adds r0, r0, r2
+  bx lr
+probe forward, sink_forward
+  push {r4, lr}
+  adds r4, r1, r2
+  bl .Lsink_narrow
+  adds r0, r4
+  pop {r4, pc}
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("first_word.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (std::string Name : {"discard", "half", "clean", "observed", "reused",
+                             "passback", "narrow", "forward"}) {
+      SCOPED_TRACE(Name);
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      const bool Unread =
+          Name == "discard" || Name == "half" || Name == "clean";
+      EXPECT_EQ(Body.find("__builtin_trap") == std::string::npos, Unread)
+          << Body;
+      if (Unread)
+        EXPECT_NE(Body.find("(0, 3, 5)"), std::string::npos) << Body;
+    }
+  }
+}
+
 TEST_F(ELFARM32ModeTest, OwnPLTBindingProvesOnlyUnreadArgumentGaps) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
@@ -1298,6 +1739,35 @@ scalar_result:
 .endm
 read use_pair, pair_value
 read use_scalar, scalar_result
+
+.macro checked_pair name, high_first
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  .if \high_first
+    lsrs r1, r0, #28
+  .else
+    adds r0, #1
+  .endif
+  cmp r0, #7
+  beq 1f
+  .if \high_first
+    adds r0, #1
+  .else
+    lsrs r1, r0, #28
+  .endif
+  pop {r4, pc}
+1:
+  bl abort
+.size \name, .-\name
+.endm
+checked_pair high_first, 1
+checked_pair low_first, 0
+read use_high_first, high_first
+read use_low_first, low_first
+
 .globl use_branch
 .type use_branch,%function
 .thumb_func
@@ -1312,6 +1782,99 @@ use_branch:
   subs r0, r1
   pop {r4,pc}
 .size use_branch, .-use_branch
+
+.globl use_split
+.type use_split,%function
+.thumb_func
+use_split:
+  push {r4, r5, r6, lr}
+  mov r4, r1
+  bl pair_value
+  mov r5, r0
+  mov r0, r4
+  cmp r0, #1
+  bne .Lskip
+  mov r0, r5
+  mov r6, r1
+  eors r0, r6
+.Lskip:
+  pop {r4, r5, r6, pc}
+.size use_split, .-use_split
+
+.macro wrapper name, replace
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  mov r4, r1
+  bl pair_value
+  cmp r4, #7
+  beq 2f
+  cmp r4, #13
+  bne 1f
+2:
+  bl abort
+1:
+  .if \replace
+    movs r0, #17
+  .endif
+  pop {r4, pc}
+.size \name, .-\name
+.globl save_\name
+.type save_\name,%function
+.thumb_func
+save_\name:
+  push {r4, lr}
+  sub sp, #8
+  bl \name
+  strd r0, r1, [sp]
+  eors r0, r1
+  add sp, #8
+  pop {r4, pc}
+.size save_\name, .-save_\name
+.endm
+wrapper forward_pair, 0
+wrapper change_low, 1
+
+.globl restored_pair
+.type restored_pair,%function
+.thumb_func
+restored_pair:
+  push {r4, r5, r6, lr}
+  mov r4, r1
+  bl pair_value
+  cmp r4, #7
+  beq .Lsave
+.Lresult:
+  pop {r4, r5, r6, pc}
+.Lsave:
+  mov r5, r0
+  mov r6, r1
+  movs r0, #11
+  movs r1, #12
+  bl scalar_result
+  mov r0, r5
+  mov r1, r6
+  b .Lresult
+.size restored_pair, .-restored_pair
+read use_restored, restored_pair
+
+.globl select_pair
+.type select_pair,%function
+.thumb_func
+select_pair:
+  push {r4, lr}
+  cmp r1, #0
+  beq .Lplain
+  bl restored_pair
+  b .Lread
+.Lplain:
+  bl pair_value
+.Lread:
+  eors r0, r1
+  pop {r4, pc}
+.size select_pair, .-select_pair
 
 .globl unused_word
 .type unused_word,%function
@@ -1343,30 +1906,70 @@ discard_loop:
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
-    std::vector<std::string> Args{"decompile",
+    const auto Output = tmpFile("observed-pair.c");
+    std::vector<std::string> Args{"decompile", "-o", Output.string(),
                                   tmpFile("observed_pair.so").string()};
     if (LLVM)
       Args.push_back("--llvm");
     const auto C = exec(ndBin(), Args);
     ASSERT_TRUE(C.ok()) << C.err;
+    std::ifstream Input(Output);
+    const std::string Source(std::istreambuf_iterator<char>(Input), {});
     const std::string Prefix = LLVM ? "uint" : "int";
-    EXPECT_NE(C.out.find(Prefix + "64_t pair_value("), std::string::npos)
-        << C.out;
+    EXPECT_NE(Source.find(Prefix + "64_t pair_value("), std::string::npos)
+        << Source;
     // An explicit reader of an unwritten R1 and a loop that discards a
     // defined R1 both fail to justify a pair.
-    EXPECT_NE(C.out.find(Prefix + "32_t scalar_result("), std::string::npos)
-        << C.out;
-    EXPECT_NE(C.out.find(Prefix + "32_t unused_word("), std::string::npos)
-        << C.out;
-    for (const auto *Name : {"use_pair", "use_branch"}) {
-      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
-      ASSERT_NE(Start, std::string::npos) << C.out;
-      const auto End = C.out.find("\n}", Start);
-      ASSERT_NE(End, std::string::npos) << C.out;
-      const auto Body = C.out.substr(Start, End - Start);
+    EXPECT_NE(Source.find(Prefix + "32_t scalar_result("), std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find(Prefix + "32_t unused_word("), std::string::npos)
+        << Source;
+    // A saved pair at the caller cannot prove that a wrapper preserved
+    // both words. The call and every path to a return must agree.
+    EXPECT_NE(Source.find(Prefix + "64_t forward_pair("), std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find(Prefix + "32_t change_low("), std::string::npos)
+        << Source;
+    for (const auto *Name : {"use_pair", "use_branch", "use_split"}) {
+      const auto Start = neverd::test::cDefinitionAt(Source, Name);
+      ASSERT_NE(Start, std::string::npos) << Source;
+      const auto End = Source.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << Source;
+      const auto Body = Source.substr(Start, End - Start);
       EXPECT_NE(Body.find("= pair_value("), std::string::npos) << Body;
       EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
     }
+
+    // The high word of a pair forwarded through a conditional epilogue
+    // must reach both the wrapper's caller and the caller's XOR.
+    const auto Harness = tmpFile("observed-pair-run.c");
+    std::ofstream(Harness) << Source << R"(
+int main(void) {
+  if (forward_pair(0x71234567, 1) != INT64_C(0x771234568))
+    return 1;
+  if (save_forward_pair(0x71234567, 1) != (0x71234568 ^ 7))
+    return 2;
+  if (use_split(0x71234567, 1) != (0x71234568 ^ 7) ||
+      use_split(0x71234567, 2) != 2)
+    return 3;
+  // The increment changes the top nibble between the two definitions.
+  if (use_high_first(0x6fffffff) != (0x70000000 ^ 6))
+    return 4;
+  if (use_low_first(0x6fffffff) != (0x70000000 ^ 7))
+    return 5;
+  if (use_restored(0x71234567, 7) != (0x71234568 ^ 7))
+    return 6;
+  return select_pair(0x71234567, 0) != (0x71234568 ^ 7) ||
+         select_pair(0x71234567, 7) != (0x71234568 ^ 7);
+}
+)";
+    const auto Executable = tmpExecutable("observed-pair");
+    const auto Compiled =
+        exec(NEVERD_TEST_CLANG, {"-std=gnu11", "-O2", Harness.string(), "-o",
+                                 Executable.string()});
+    ASSERT_TRUE(Compiled.ok()) << Compiled.err << "\n" << Source;
+    const auto Ran = exec(Executable.string(), {});
+    EXPECT_TRUE(Ran.ok()) << Ran.err << "\n" << Source;
   }
 }
 
@@ -1671,6 +2274,129 @@ caller:
   EXPECT_EQ(Image->instructionModeAt(Body), InstructionMode::ARM);
   EXPECT_TRUE(Image->ARMVeneerTargets.count(Body));
   EXPECT_FALSE(Image->ARMVeneerTargets.count(Body + 8));
+}
+
+TEST_F(ELFARM32ModeTest, ThumbUnwindLeafNeedsMatchingSaveAndRestore) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  const auto Check = [&](std::string Name, std::string Save, std::string Body,
+                         bool Match, std::string Load = "ldr r2, [r2, #-12]") {
+    SCOPED_TRACE(Name);
+    auto Image = loadStrippedSharedAssembly(Name, R"(
+.syntax unified
+.text
+.thumb
+.p2align 2
+.globl anchor
+.type anchor,%function
+.thumb_func
+anchor:
+  movs r0, #1
+  bx lr
+.type hidden,%function
+.thumb_func
+hidden:
+  .fnstart
+)" + Save + R"(
+  ldr r2, [r1]
+  push {r4}
+  str r2, [r0]
+)" + Load + "\n" + Body + R"(
+  str r2, [r0]
+  bx lr
+  nop
+  .fnend
+)");
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    va_t Entry = InvalidVA;
+    for (const auto &Exp : Image->Exports)
+      if (Exp.Name == "anchor")
+        Entry = Exp.Addr + sizeof(uint32_t);
+    ASSERT_NE(Entry, InvalidVA);
+    const auto *Fn = Image->ExceptionMetadata.findFunction(Entry);
+    ASSERT_NE(Fn, nullptr);
+    ASSERT_EQ(Fn->CodeRange.Begin, Entry);
+    if (Match) {
+      EXPECT_EQ(Image->instructionModeAt(Entry), InstructionMode::Thumb);
+      EXPECT_EQ(Image->instructionModeAt(Fn->CodeRange.End - 4),
+                InstructionMode::Thumb);
+    } else {
+      EXPECT_FALSE(Image->instructionModeAt(Entry));
+    }
+    EXPECT_FALSE(Image->instructionModeAt(Fn->CodeRange.End - 2));
+  };
+  Check("saved_leaf", ".save {r4}", "ldr.w r4, [sp], #4", true);
+  // The ARM interpretation also decodes through the whole range.
+  Check("both_modes", ".save {r4}", "pop {r4}\n movs r0, #0\n movs r2, #1",
+        false, "movs r2, #0");
+  Check("extra_tail", ".save {r4}", "ldr.w r4, [sp], #4\n mov r0, r2", false);
+  Check("wrong_save", ".save {r5}", "ldr.w r4, [sp], #4", false);
+  Check("wrong_restore", ".save {r4}", "ldr.w r5, [sp], #4", false);
+  Check("early_exit", ".save {r4}", "bx lr\n pop {r4}", false);
+  Check("clobbered", ".save {r4}", "pop {r4}\n movs r4, #1", false);
+  Check("no_unwind", ".cantunwind", "ldr.w r4, [sp], #4", false);
+}
+
+TEST_F(ELFARM32ModeTest, ThumbUnwindFrameNeedsMatchingStackAndReturn) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  const auto Check = [&](std::string Name, std::string Body, bool Match) {
+    SCOPED_TRACE(Name);
+    auto Image = loadStrippedSharedAssembly(Name, R"(
+.syntax unified
+.text
+.thumb
+.p2align 2
+.globl anchor
+.type anchor,%function
+.thumb_func
+anchor:
+.Lcall:
+  movs r0, #1
+  bx lr
+.type hidden,%function
+.thumb_func
+hidden:
+  .fnstart
+  .save {r7, lr}
+  push {r7, lr}
+  .pad #8
+  sub sp, #8
+  .setfp r7, sp
+  add r7, sp, #0
+  mov r3, r0
+  str r2, [r0]
+  ldr r2, [r2, #-12]
+)" + Body + R"(
+  mov sp, r7
+  pop {r7, pc}
+  .fnend
+)");
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    va_t Entry = InvalidVA;
+    for (const auto &Exp : Image->Exports)
+      if (Exp.Name == "anchor")
+        Entry = Exp.Addr + sizeof(uint32_t);
+    ASSERT_NE(Entry, InvalidVA);
+    const auto *Fn = Image->ExceptionMetadata.findFunction(Entry);
+    ASSERT_NE(Fn, nullptr);
+    ASSERT_EQ(Fn->CodeRange.Begin, Entry);
+    if (Match) {
+      EXPECT_EQ(Image->instructionModeAt(Entry), InstructionMode::Thumb);
+      EXPECT_EQ(Image->instructionModeAt(Fn->CodeRange.End - 2),
+                InstructionMode::Thumb);
+    } else {
+      EXPECT_FALSE(Image->instructionModeAt(Entry));
+    }
+  };
+  Check("frame", "bl .Lcall\n adds r7, #8", true);
+  Check("wrong_slot", "str r4, [sp, #-4]!\n adds r7, #8", false);
+  Check("wrong_size", "bl .Lcall\n adds r7, #4", false);
+  Check("lost_frame", "mov r7, r1\n adds r7, #8", false);
+  Check("it_restore", "cmp r0, #0\n it eq\n addeq r7, #8", false);
+  Check("indirect", "blx r1\n adds r7, #8", false);
 }
 
 TEST_F(ELFARM32ModeTest, GuardedARMCallsRequireTheSameSpilledIndex) {

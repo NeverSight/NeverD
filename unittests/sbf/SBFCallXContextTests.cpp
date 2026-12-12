@@ -16814,6 +16814,46 @@ TEST(SBFCallXContexts, ReplayedStoredReturnsKeepTheirCallSiteIdentity) {
   RecordProperty("raw_executions", static_cast<int>(RawExecutions));
 }
 
+TEST(SBFStoredRegisterMemory, ModularWritesCoverEveryPossibleByte) {
+  const RegisterValue Target{RegisterValue::Kind::Constant, 42, 0};
+  const RegisterValue Base{RegisterValue::Kind::SymbolicAddress, 0, 0};
+  const RegisterValue Cell{RegisterValue::Kind::SymbolicAddress, 1, 0};
+
+  // Invalidate in the writer's coordinates, even without absolute bounds.
+  // A very long write can overlap even a word starting before the write.
+  StoredRegisterMemory Initial;
+  Initial.refineCapturedDifference(Cell, Base, {UINT64_MAX, UINT64_MAX});
+  Initial.writeValues(Cell, Target);
+  ASSERT_EQ(Initial.readValues(Cell).singleton(), Target);
+  for (uint64_t Length : std::array<uint64_t, 3>{0, 1, UINT64_MAX}) {
+    auto Memory = Initial;
+    Memory.invalidate(Base, Length);
+    EXPECT_EQ(Memory.readValues(Cell).unknown(), Length != 0) << Length;
+  }
+
+  // Cross-check the translated footprint at each possible byte. The start
+  // interval or its final byte may wrap past the origin.
+  for (uint64_t Start :
+       std::array<uint64_t, 4>{UINT64_MAX - 6, UINT64_MAX, 0, 8}) {
+    for (unsigned Width : {1U, 2U, 4U, 8U}) {
+      for (uint64_t Position = 0; Position < 18; ++Position) {
+        StoredRegisterMemory Memory;
+        const uint64_t First = Position - Start - 3;
+        Memory.refineCapturedDifference(Cell, Base, {First, First + 3});
+        Memory.writeValues(Cell, Target);
+        Memory.invalidate(Base, Width);
+        bool Overlap = false;
+        for (unsigned I = 0; I < 4; ++I)
+          for (unsigned J = 0; J < Width; ++J)
+            Overlap |= Start + I + J - Position < sizeof(uint64_t);
+        EXPECT_EQ(Memory.readValues(Cell).singleton(),
+                  Overlap ? RegisterValue{} : Target)
+            << Start << " " << Width << " " << Position;
+      }
+    }
+  }
+}
+
 TEST(SBFStoredRegisterMemory, CapturedDifferencesRequirePathAndIdentityProofs) {
   auto Space = std::make_shared<SymbolicAddressSpace>(
       5, UnsignedValueRange{kHeapStart + 8, kHeapStart + 4096});

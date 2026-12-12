@@ -6,7 +6,7 @@ commands whose color it takes, and where it comes from.
 
 | Part | Files | Source | License |
 | --- | --- | --- | --- |
-| Codicons | 140 icons, 123 different drawings | [`@vscode/codicons`](https://github.com/microsoft/vscode-codicons) 0.0.36, unmodified | CC BY 4.0, © Microsoft Corporation |
+| Codicons | 144 icons, 126 different drawings | [`@vscode/codicons`](https://github.com/microsoft/vscode-codicons) 0.0.36, unmodified | CC BY 4.0, © Microsoft Corporation |
 | Operand formats | 8 `operand_*` icons | glyph outlines of JetBrains Mono NL | SIL OFL 1.1, with the font in `../fonts` |
 | Control chrome, quick start glyphs | 26 files: `check*`, `radio_dot`, `chevron_*`, `grip_*`, `menu_check-*`, `close_small`, `start_*` | NeverD | AGPL-3.0-only |
 | Window icon | `app`, from `docs/assets` | NeverD (the logo) | AGPL-3.0-only |
@@ -54,17 +54,21 @@ icon engine (`app/Icons.cpp`) applies. A group is a kind of command (file and
 pseudocode transformations, navigation, search, views, lists and windows, edit,
 analysis, library, settings), and each color is one solid color, chosen for the
 Dark, Light and the two high-contrast themes. The message box icons take the
-color of their severity, and `NEVERD_ICON_TONE` in the record lists the few
-other icons that take the color of a group other than their own (an addition is
-green, a removal red). A selected row of a list that the Light theme fills with
-its accent shows its icons in the selection's text color; the lists of
-functions select in a neutral gray and keep them in color.
+color of their severity. `NEVERD_ICON_TONE` assigns another group's color
+when the destination or action matters more: Imports is blue in the menu,
+toolbar and tab, and a removal is red. Thunks use the same drawing as
+Imports but have their own name to keep their teal in a list of functions.
+
+`rowIcon()` uses the matching `RowIcon<Group>` role unless the record
+specifies a `NEVERD_ICON_ROW_TONE`. Repeated rows are quieter than commands
+in standard themes. Selection changes the background, not the icon color.
 
 A plugin's own icons (`iconFromFile`) keep the colors they were drawn in.
 
-The control chrome that the theme style sheets draw (`check`, `check_partial`,
-`radio_dot`, chevrons, toolbar grips and the menu check mark) and the quick
-start's glyphs are single-color line shapes of their own: the white ones sit on
+Quick Start paints its own line glyphs in the actions' colors. The control
+chrome that the theme style sheets draw (`check`, `check_partial`,
+`radio_dot`, chevrons, toolbar grips and the menu check mark) uses single-color
+line shapes of its own: the white ones sit on
 the accent fill of a checked control, and the others come in `-dark` and
 `-light` variants named after the theme they are drawn in, which the style
 sheet picks with its Mode placeholder.

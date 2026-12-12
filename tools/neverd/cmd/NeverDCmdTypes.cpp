@@ -175,6 +175,8 @@ int list(neverd_session_t Sess, raw_ostream &Out) {
           Stats ? Stats->getObject("origins") : nullptr) {
     for (const auto &[Key, Label] :
          {std::pair<StringRef, StringRef>{"pdb", "from the PDB"},
+          {"dwarf", "from DWARF"},
+          {"btf", "from BTF"},
           {"header", "from system headers"},
           {"user", "declared"}})
       if (const std::optional<int64_t> Count = Origins->getInteger(Key))
@@ -185,7 +187,7 @@ int list(neverd_session_t Sess, raw_ostream &Out) {
     From = Source == "pdb" ? "from the PDB" : "none read";
   Out << "\nLocal types (" << (Types ? Types->size() : 0) << " listed; " << From
       << "; " << Result.getString("dataModel").value_or("") << "):\n";
-  if (Stats && Source == "pdb")
+  if (Stats && (Source == "pdb" || Source == "btf" || Source == "dwarf"))
     Out << format(
         "  %lld structures, %lld unions, %lld enumerations, %lld "
         "declared only\n",

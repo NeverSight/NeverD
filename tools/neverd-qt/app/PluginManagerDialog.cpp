@@ -190,6 +190,7 @@ void PluginManagerDialog::refresh() {
         Plugins, {Installation.Name, Installation.Version,
                   Installation.Enabled ? tr("Yes") : tr("No"), State});
     Item->setData(0, Qt::UserRole, Installation.Id);
+    Item->setIcon(0, rowIcon(QStringLiteral("extensions")));
     Item->setData(0, Qt::UserRole + 1, Installation.Path);
     Item->setToolTip(0,
                      Installation.Id + QLatin1Char('\n') + Installation.Path);

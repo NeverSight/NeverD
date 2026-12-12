@@ -7524,6 +7524,98 @@ TEST_F(SessionCAPITest, NamedPDBWithoutPEIdentityLoadsOnlyByChoice) {
   EXPECT_EQ(neverd_session_load(Session, Stripped.c_str()), 0);
 }
 
+TEST_F(SessionCAPITest, LinuxKernelLocalTypesFollowTheLoadedImage) {
+  using llvm::support::endian::write32le;
+  std::string Image(0x400, '\0');
+  write32le(Image.data(), 0x14000010); // b +64
+  write32le(Image.data() + 16, Image.size());
+  write32le(Image.data() + 56, 0x644d5241);
+  Image.replace(128, 14, "Linux version ");
+  auto Open = [&](const char *File) {
+    const auto Path = write(File, Image);
+    ASSERT_EQ(
+        neverd_session_set_load_options(
+            Session,
+            R"({"loader":"binary","processor":"aarch64","platform":"sysv"})"),
+        0);
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1)
+        << takeString(neverd_last_error(Session));
+  };
+  auto Detail = [&](const char *Name) {
+    return takeString(neverd_local_type_json(Session, Name, nullptr));
+  };
+  Open("bare.Image");
+  auto Headers = llvm::json::parse(Detail("list_head"));
+  ASSERT_TRUE(static_cast<bool>(Headers))
+      << llvm::toString(Headers.takeError());
+  EXPECT_EQ(Headers->getAsObject()->getInteger("size"), 16);
+  EXPECT_EQ(Headers->getAsObject()->getString("origin"), "header");
+  EXPECT_TRUE(Detail("task_struct").empty());
+  EXPECT_TRUE(Detail("_IO_FILE").empty());
+
+  // A real definition wins over the fallback, even for the same spelling.
+  const char Names[] = "\0int\0list_head\0cookie";
+  unsigned At = 0x178;
+  for (uint32_t W :
+       {0x1eb9fu, 24u, 0u, 40u, 40u, uint32_t(sizeof(Names)), 1u, 0x01000000u,
+        4u, 0x01000020u, 5u, 0x04000001u, 4u, 15u, 1u, 0u}) {
+    write32le(Image.data() + At, W);
+    At += 4;
+  }
+  Image.replace(At, sizeof(Names), Names, sizeof(Names));
+  Open("with-types.Image");
+  auto Page = llvm::json::parse(takeString(neverd_local_types_json(
+      Session, R"({"origin":"btf","limit":1,"locate":"list_head"})")));
+  ASSERT_TRUE(static_cast<bool>(Page)) << llvm::toString(Page.takeError());
+  EXPECT_EQ(Page->getAsObject()->getInteger("total"), 1);
+  EXPECT_EQ(Page->getAsObject()->getString("source"), "btf");
+  auto Native = llvm::json::parse(Detail("list_head"));
+  ASSERT_TRUE(static_cast<bool>(Native)) << llvm::toString(Native.takeError());
+  EXPECT_EQ(Native->getAsObject()->getInteger("size"), 4);
+  EXPECT_EQ(Native->getAsObject()->getString("origin"), "btf");
+  EXPECT_NE(Detail("list_head").find("cookie"), std::string::npos);
+
+  // Do not scan a non-kernel firmware image for a coincidental BTF blob.
+  write32le(Image.data() + 56, 0);
+  Open("not-linux.bin");
+  EXPECT_TRUE(Detail("list_head").empty());
+}
+
+TEST_F(SessionCAPITest, X86BootTypesRequireTheMatchingSetupHeader) {
+  using llvm::support::endian::write16le;
+  using llvm::support::endian::write32le;
+  std::string Image(4096, '\0');
+  Image[0x1f1] = 4;
+  write32le(Image.data() + 0x1f4, (Image.size() - 5 * 512) / 16);
+  write16le(Image.data() + 0x1fe, 0xaa55);
+  Image.replace(0x202, 4, "HdrS");
+  write16le(Image.data() + 0x206, 0x20f);
+  Image[0x211] = 1;
+  for (bool Wide : {false, true}) {
+    SCOPED_TRACE(Wide);
+    Image[0x236] = Wide;
+    const auto Path = write(Wide ? "kernel64.bin" : "kernel32.bin", Image);
+    for (bool Mode : {false, true}) {
+      const char *Load =
+          Mode ? R"({"loader":"binary","processor":"x86_64","platform":"sysv"})"
+               : R"({"loader":"binary","processor":"x86","platform":"sysv"})";
+      ASSERT_EQ(neverd_session_set_load_options(Session, Load), 0);
+      ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1)
+          << takeString(neverd_last_error(Session));
+      const auto Raw =
+          takeString(neverd_local_type_json(Session, "rb_node", nullptr));
+      if (Mode != Wide) {
+        EXPECT_TRUE(Raw.empty());
+        continue;
+      }
+      auto T = llvm::json::parse(Raw);
+      ASSERT_TRUE(static_cast<bool>(T)) << llvm::toString(T.takeError());
+      EXPECT_EQ(T->getAsObject()->getInteger("size"), Wide ? 24 : 12);
+      EXPECT_EQ(T->getAsObject()->getString("origin"), "header");
+    }
+  }
+}
+
 TEST_F(SessionCAPITest, LocalTypesComeFromThePDB) {
   const auto Fixtures =
       std::filesystem::path(__FILE__).parent_path() / "types" / "fixtures";

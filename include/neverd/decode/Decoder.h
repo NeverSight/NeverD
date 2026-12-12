@@ -408,6 +408,9 @@ private:
                                       va_t Addr);
   bool decodeMIPSASE(const uint8_t *Bytes, size_t Len, va_t Addr);
 
+  /// Decode the unprivileged atomic forms missing from Capstone.
+  bool decodeAArch64LSUI(const uint8_t *Bytes, size_t Len, va_t Addr);
+
   /// Decode AArch64 with its native path and full Capstone fallback.
   int decodeAArch64ForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
                            DecodedInsn &Out);

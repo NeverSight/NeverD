@@ -84,7 +84,7 @@ inline bool decodeMemory(uint32_t Word, va_t Addr, cs_insn &Insn,
     return decodeLdStImm9OrRegFP(Word, Addr, Insn, Detail);
   if ((Word & 0x3e000000u) == 0x2c000000u)
     return decodeLdStPairFP(Word, Addr, Insn, Detail);
-  if ((Word & 0x3f000000u) == 0x18000000u)
+  if ((Word & 0x3b000000u) == 0x18000000u)
     return decodeLiteral(Word, Addr, Insn, Detail);
   if ((Word & 0xfb200c00u) == 0x19000400u)
     return decodeMOPS(Word, Addr, Insn, Detail);

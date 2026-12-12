@@ -10,11 +10,13 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SMETransfer.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -384,7 +386,8 @@ struct PhysicalLeaf {
   bool Transfer = false, LocalWrite = false, WritesFFR = false;
 
   bool accepts(const DecodedInsn &I, uint32_t Word) {
-    if (isAArch64SveRegisterTransferWord(Word)) {
+    const AArch64SMETransfer SME{Word};
+    if (isAArch64SveRegisterTransferWord(Word) || SME.array() || SME.table()) {
       Transfer = true;
       return true;
     }
@@ -481,7 +484,9 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
   Decoder Decode;
   if (!Decode.init(Arch::AArch64))
     return {};
-  std::string Assembly = ".arch_extension sve";
+  bool NeedsSME = false, NeedsSME2 = false;
+  constexpr llvm::StringLiteral Prefix = ".arch_extension sve";
+  std::string Assembly = Prefix.str();
   for (va_t A = Low.Entry; A < End; A += Width) {
     const auto *At = Bytes + (A - Low.Entry);
     const auto Word = readLE<uint32_t>(At);
@@ -492,15 +497,17 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
     DecodedInsn I{};
     if (Decode.decodeOne(At, Width, A, I) != Width || !I.Raw)
       return {};
-    if (I.Id == AARCH64_INS_RDSVL || I.Id == AARCH64_INS_ADDSVL ||
-        I.Id == AARCH64_INS_ADDSPL)
-      Assembly += "\n.arch_extension sme";
-    if (I.Id == AARCH64_INS_PTRUE && aarch64_sve::isPtrueCounter(Word))
-      Assembly += "\n.arch_extension sme2";
+    const AArch64SMETransfer SME{Word};
+    if (SME.array() || I.Id == AARCH64_INS_RDSVL ||
+        I.Id == AARCH64_INS_ADDSVL || I.Id == AARCH64_INS_ADDSPL)
+      NeedsSME = true;
+    if (SME.table() ||
+        (I.Id == AARCH64_INS_PTRUE && aarch64_sve::isPtrueCounter(Word)))
+      NeedsSME2 = true;
     if (I.Id == AARCH64_INS_CNTP) {
       const auto Count = aarch64_sve::decodeCount(Word);
       if (Count && Count->Form == aarch64_sve::CountForm::CounterPopulation)
-        Assembly += "\n.arch_extension sme2";
+        NeedsSME2 = true;
     }
     const llvm::StringRef Mnemonic(I.Raw->mnemonic);
     llvm::StringRef Operands(I.Raw->op_str);
@@ -540,6 +547,9 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
   if ((CheckLeaf && !Leaf.Transfer && (!Leaf.LocalWrite || Leaf.WritesFFR)) ||
       hasRelocationProvenanceIn(Image, Low.Entry, End))
     return {};
+  if (NeedsSME2 || NeedsSME)
+    Assembly.insert(Prefix.size(), NeedsSME2 ? "\n.arch_extension sme2"
+                                             : "\n.arch_extension sme");
   return std::make_shared<const std::string>(std::move(Assembly));
 }
 
@@ -626,7 +636,11 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     return {};
   llvm::SmallVector<va_t, 32> Locations;
   va_t End;
-  if (EntryABI) {
+  // A kernel void(void) helper may inline ZA/ZT0 transfers around calls.
+  // Keep the whole machine frame, not a C call assumed to preserve matrix
+  // state. Kallsyms can include the next entry's CFI word in its bound.
+  const bool Matrix = EntryABI == AArch64LinuxRoutineABI::VoidFunction;
+  if (EntryABI && !Matrix) {
     const auto Exit = kernelPhysicalEntryEnd(Image, Low.Entry, *EntryABI);
     if (!Exit)
       return {};
@@ -673,6 +687,16 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     if (Count != Low.DecodedInstructionCount)
       return {};
     End = Next;
+    if (Matrix) {
+      const auto *Symbol = Image.functionNameSymbolAt(Low.Entry);
+      if (!Symbol || End - Low.Entry > Symbol->Size || !Locations.empty() ||
+          Image.functionHasBytePatch(Low.Entry))
+        return {};
+      // The physical writer reproduces alternatives, not static key records.
+      const auto Jumps = aarch64LinuxJumpLabelsFrom(Image, Low.Entry);
+      if (!Jumps.empty() && Jumps.front().Site < End)
+        return {};
+    }
   }
   const size_t Size = End - Low.Entry;
   const auto *Body = Image.readVA(Low.Entry, Size);
@@ -714,7 +738,7 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
       OS << I.Raw->mnemonic;
       const bool Call = I.Id == AARCH64_INS_BL;
       if (!writeContextBranch(OS, I, A, Low.Entry, End, Image,
-                              Call || EntryABI.has_value(), {}, Locations))
+                              Call || (EntryABI && !Matrix), {}, Locations))
         return {};
       HasCall |= Call;
       HasBranch |= !Call;
@@ -750,7 +774,10 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
       }
       // The assembler gates names of system registers on target extensions.
       // Keep the encoding alongside its decoded spelling.
-      if (!ReplayMnemonic || I.Id == AARCH64_INS_MRS || I.Id == AARCH64_INS_MSR)
+      const AArch64SMETransfer SME{Word};
+      if (!ReplayMnemonic || I.Id == AARCH64_INS_MRS ||
+          I.Id == AARCH64_INS_MSR || isAArch64SveRegisterTransferWord(Word) ||
+          SME.array() || SME.table())
         OS << ".inst " << llvm::format_hex(Word, 10) << " // ";
       OS << I.Raw->mnemonic;
       if (!Operands.empty())
@@ -769,6 +796,8 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     if (A + Width != End)
       OS << '\n';
   }
+  if (Matrix && FallsThrough)
+    return {};
   const bool Platform = Context.TransfersPlatform && Context.SystemContext &&
                         !HasCall &&
                         (Image.AArch64LinuxKernel ||

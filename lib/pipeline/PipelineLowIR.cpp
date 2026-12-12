@@ -49,6 +49,7 @@
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/AArch64LinuxTrace.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
@@ -3119,10 +3120,63 @@ struct ModuleJumpTableArbitration {
   bool AnalysisComplete = true;
 };
 
-ModuleJumpTableArbitration
-collectModuleJumpTableArbitration(const BinaryImage &Img,
-                                  const std::vector<LowFunc> &Funcs,
-                                  std::optional<size_t> TestBudget) {
+static std::optional<va_t> dataPointerValue(const BinaryImage &Img, va_t Slot) {
+  const uint8_t *P = Img.readVA(Slot, Img.getPointerSize());
+  if (!P)
+    return std::nullopt;
+  return readPtr(P, Img.is64Bit(), archLittleEndian(Img.Arch));
+}
+
+// One immutable image, not one scan per selected function. Only build the
+// reverse index when the live inventory alone would exhaust the pair scan.
+// Preserve every source slot: equal targets can have distinct one-past owners.
+class ModuleDataPointerIndex {
+  using Entry = std::pair<va_t, va_t>;
+  mutable std::once_flag Once;
+  mutable std::optional<std::vector<Entry>> Entries;
+  mutable std::once_flag TraceOnce;
+  mutable std::vector<Entry> TraceFields;
+
+public:
+  bool namesTraceSystem(const BinaryImage &Img, va_t Slot, va_t Target) const {
+    if (!Img.AArch64LinuxKernel)
+      return false;
+    std::call_once(TraceOnce,
+                   [&] { TraceFields = aarch64LinuxTraceSystemPointers(Img); });
+    return llvm::binary_search(TraceFields, Entry{Slot, Target});
+  }
+
+  std::optional<llvm::ArrayRef<Entry>> get(const BinaryImage &Img) const {
+    std::call_once(Once, [&] {
+      const size_t N = Img.DataPtrRelocSlots.size();
+      if (!N || N > limits::pipeline::kPipelineLowIRMaxDataPointerIndexEntries)
+        return;
+      // Prepay the worst-case segment walk for every readVA and the sort
+      // before retaining any input. An unreadable slot invalidates the index.
+      const size_t PerSlot = limits::kMaxJumpTableCandidateEvidenceWork / N;
+      const size_t Sort = 2 * detail::orderedContainerLookupWork(N);
+      if (Sort > PerSlot || Img.Segments.size() > PerSlot - Sort)
+        return;
+      std::vector<Entry> Sorted;
+      Sorted.reserve(N);
+      for (va_t Slot : Img.DataPtrRelocSlots) {
+        const auto Target = dataPointerValue(Img, Slot);
+        if (!Target)
+          return;
+        Sorted.emplace_back(*Target, Slot);
+      }
+      llvm::sort(Sorted);
+      Entries.emplace(std::move(Sorted));
+    });
+    if (!Entries)
+      return std::nullopt;
+    return llvm::ArrayRef<Entry>(*Entries);
+  }
+};
+
+ModuleJumpTableArbitration collectModuleJumpTableArbitration(
+    const BinaryImage &Img, const std::vector<LowFunc> &Funcs,
+    std::optional<size_t> TestBudget, const ModuleDataPointerIndex &Pointers) {
   ModuleJumpTableArbitration Result;
   ModuleEvidenceBudget Budget(TestBudget);
   size_t PairScanRemaining = size_t{limits::kMaxJumpTableEvidenceWork} *
@@ -3639,26 +3693,20 @@ collectModuleJumpTableArbitration(const BinaryImage &Img,
   for (const auto &[FieldVA, Field] : Img.CodeAddressRelocOperands)
     if (!protectRelocationUse(FieldVA, Field))
       return abandonAnalysis();
-  for (va_t PointerSlot : Img.DataPtrRelocSlots) {
-    if (!scanPair())
-      return abandonAnalysis();
-    const uint8_t *P = Img.readVA(PointerSlot, Img.getPointerSize());
-    if (!P)
-      return abandonAnalysis();
-    const va_t Target = static_cast<va_t>(
-        readPtr(P, Img.is64Bit(), archLittleEndian(Img.Arch)));
+  auto protectDataPointer = [&](va_t PointerSlot, va_t Target) {
     const auto Outside = outsideAllPhysicalStorage(Target);
     if (!Outside)
-      return abandonAnalysis();
+      return false;
     if (*Outside)
-      continue;
+      return true;
     va_t TargetOwnerVA = InvalidVA;
     if (auto It = Img.DataPtrRelocTargetOwners.find(PointerSlot);
         It != Img.DataPtrRelocTargetOwners.end())
       TargetOwnerVA = It->second;
-    for (const ModuleJumpTableOwner &Owner : Owners) {
+    for (size_t I = 0; I < Owners.size(); ++I) {
       if (!scanPair())
-        return abandonAnalysis();
+        return false;
+      const auto &Owner = Owners[I];
       if (storageEnvelopeContainsOrOnePast(
               Img, Owner,
               ModuleAddressAnchor{Target, TargetOwnerVA,
@@ -3666,8 +3714,14 @@ collectModuleJumpTableArbitration(const BinaryImage &Img,
                                       ? ModuleAddressOwnerKind::Unknown
                                       : ModuleAddressOwnerKind::Container},
               &OccurrenceRelativeTableAnchors)) {
+        // Only an exact pointer to a separate object at the exclusive end
+        // can be disjoint. Interior pointers and untyped aliases still veto.
+        const auto &Envelope = PhysicalEnvelopes[I];
+        if (Envelope.Complete && Envelope.End == Target &&
+            Pointers.namesTraceSystem(Img, PointerSlot, Target))
+          continue;
         if (!Budget.consume())
-          return abandonAnalysis();
+          return false;
         protectWholeOwner(Owner);
         // A relocation-backed global pointer exposes the complete writable
         // table to code outside this occurrence-level LowIR analysis.  A later
@@ -3677,6 +3731,31 @@ collectModuleJumpTableArbitration(const BinaryImage &Img,
         if (storageMayBeWritable(Img, Owner))
           Result.UnsafeBranches.insert(Owner.BranchAddr);
       }
+    }
+    return true;
+  };
+  if (Img.DataPtrRelocSlots.size() > PairScanRemaining) {
+    if (!AllPhysicalStorage.Complete ||
+        !scanPair(
+            detail::orderedContainerLookupWork(Img.DataPtrRelocSlots.size())))
+      return abandonAnalysis();
+    const auto Index = Pointers.get(Img);
+    if (!Index)
+      return abandonAnalysis();
+    // The end is inclusive: a one-past pointer still needs the owner check.
+    auto It =
+        llvm::lower_bound(*Index, AllPhysicalStorage.Begin,
+                          [](const auto &E, va_t A) { return E.first < A; });
+    for (; It != Index->end() && It->first <= AllPhysicalStorage.End; ++It)
+      if (!scanPair() || !protectDataPointer(It->second, It->first))
+        return abandonAnalysis();
+  } else {
+    for (va_t Slot : Img.DataPtrRelocSlots) {
+      if (!scanPair())
+        return abandonAnalysis();
+      const auto Target = dataPointerValue(Img, Slot);
+      if (!Target || !protectDataPointer(Slot, *Target))
+        return abandonAnalysis();
     }
   }
 
@@ -3747,8 +3826,8 @@ ModuleJumpTableArbitrationTestResult
 arbitrateModuleJumpTablesForTesting(const BinaryImage &Img,
                                     const std::vector<LowFunc> &Funcs,
                                     std::optional<size_t> TestBudget) {
-  ModuleJumpTableArbitration Result =
-      collectModuleJumpTableArbitration(Img, Funcs, TestBudget);
+  ModuleJumpTableArbitration Result = collectModuleJumpTableArbitration(
+      Img, Funcs, TestBudget, ModuleDataPointerIndex{});
   return {std::move(Result.UnsafeBranches), Result.AnalysisComplete,
           std::move(Result.ProtectedRelocationSlots)};
 }
@@ -4368,6 +4447,15 @@ ImportPrototypeArguments importPrototypeArguments(
     }
     Arguments Result;
     Result.Integers = Arity->IntArgs;
+    // Publish physical positions before the incoming-register save pass.
+    // A stack word passed to fma may be an untouched incoming register.
+    if (const int Words = libc::aapcs32FloatingArgumentWords(*Arity);
+        Words && Convention && Convention->ExternalFloatsInCoreRegisters &&
+        Convention->ExternalFloatsInCoreRegisters(Img)) {
+      Result.Integers += Words;
+      Result.Order.assign(Result.Integers, 0);
+      return Result;
+    }
     Result.Floats.assign(Arity->FpArgs,
                          Arity->FpIsFloat ? sizeof(float) : sizeof(double));
     // The tables list the integer arguments first unless FpFirst.
@@ -5733,6 +5821,7 @@ struct PipelineAnalysisCache::Impl {
     const std::map<std::string, uint16_t> X87FloatingImports;
     detail::AbsoluteRelocationRootIndex Roots;
     ExecutableCodeOwnerIndex Owners;
+    ModuleDataPointerIndex DataPointers;
     /// The image's writable ranges that each run's SEH runtime catalog reads
     /// (PipelineResult::SEHWritableImageRanges).
     const std::shared_ptr<const LowSEHWritableImageRanges> SEHWritable;
@@ -6578,7 +6667,8 @@ void Pipeline::buildLowIR(
       [&]() -> const ModuleJumpTableArbitration & {
     if (!CachedArbitration)
       CachedArbitration = collectModuleJumpTableArbitration(
-          Img, AllLow, Opts.JumpTableEvidenceBudgetForTesting);
+          Img, AllLow, Opts.JumpTableEvidenceBudgetForTesting,
+          Inputs.DataPointers);
     return *CachedArbitration;
   };
   // Rebuilt owners build under this run's protected relocation slots, and

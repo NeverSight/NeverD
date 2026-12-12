@@ -468,13 +468,13 @@ bool handlerFrameReads(const MedFunc &Parent, const BinaryImage &Img,
 } // namespace
 
 namespace {
-/// The argument registers \p Func only saves, with the stores that save
-/// them in \p Saves.
+/// The argument registers \p Func only saves. Collect their stores and
+/// any extractions and entry copies used only by those stores in \p Dropped.
 std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
                              BinaryFormat Format, llvm::ArrayRef<uint64_t> Regs,
                              const BinaryImage *Image,
                              const std::map<va_t, const LowFunc *> *Bodies,
-                             std::vector<const MedOp *> &SavesOut) {
+                             llvm::DenseSet<const MedOp *> &Dropped) {
   std::set<uint64_t> Result;
   if (Func.Blocks.empty() || Regs.empty())
     return Result;
@@ -524,10 +524,13 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   };
   llvm::DenseMap<ValueKey, llvm::SmallVector<Read, 2>> Reads;
   for (const MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
+    for (const PhiNode &Phi : Block.Phis) {
       for (const auto &[Pred, Arg] : Phi.Args)
         if (!Arg.isConst())
           Reads[valueKey(Arg)].push_back({nullptr, 0, &Phi});
+      if (Phi.ExceptionalEntry && !Phi.ExceptionalEntry->isConst())
+        Reads[valueKey(*Phi.ExceptionalEntry)].push_back({nullptr, 0, &Phi});
+    }
     for (const MedOp &Op : Block.Ops)
       for (unsigned I = 0; I < Op.NumInputs; ++I)
         if (!Op.Inputs[I].isConst())
@@ -542,6 +545,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
     std::vector<const MedOp *> Saves;
   };
   std::vector<Saved> Stored;
+  llvm::SmallVector<const MedOp *, 4> Extracts;
   for (const uint64_t Register : Regs) {
     llvm::SmallVector<MedVar, 4> Work;
     for (const MedOp &Op : Func.Blocks.front().Ops) {
@@ -571,6 +575,9 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
         }
         const MedOp &Op = *R.Op;
         if (carries(Op)) {
+          if (Op.Opcode == NdOp::SUBBYTES && Op.Output.Kind == MedVar::Temp &&
+              !Func.SkippedSSA)
+            Extracts.push_back(&Op);
           Work.push_back(Op.Output);
           continue;
         }
@@ -658,6 +665,14 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
           continue;
         if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && I == 0)
           continue;
+        // Thumb ADDS updates NZCV while adjusting the frame pointer.
+        // An unread flag carries no address out of the frame. Check
+        // every use of the pointer itself as usual.
+        if (Op.Output.Kind == MedVar::Flag &&
+            (Op.Opcode == NdOp::INT_SLESS || Op.Opcode == NdOp::INT_EQUAL ||
+             Op.Opcode == NdOp::INT_CARRY || Op.Opcode == NdOp::INT_SOVF) &&
+            !Reads.contains(valueKey(Op.Output)))
+          continue;
         if ((Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ADD ||
              Op.Opcode == NdOp::INT_SUB) &&
             FrameOffset(Op.Output) &&
@@ -706,9 +721,27 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   };
   llvm::DenseMap<const MedOp *, size_t> LoadIndex;
   std::vector<FrameLoad> Loads;
-  for (const MedBlock &Block : Func.Blocks)
+  const auto Layout = TRI.integerArgumentLayout(Format);
+  for (const MedBlock &Block : Func.Blocks) {
+    const MedVar *SP = nullptr;
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Op = Block.Ops[I];
+      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == TRI.StackPointer)
+        SP = &Op.Output;
+      // A fixed call reads its outgoing stack slots before call recovery
+      // has attached the operands. Storing r2/r3 there can forward both
+      // words to fma, even when the caller never loads the slots itself.
+      if (isCall(Op) && !Op.IntegerCallSignature && !Op.ScalarCallSignature &&
+          Op.CalleeStackArgs > static_cast<int>(Layout.Registers.size())) {
+        const auto Offset = SP ? FrameOffset(*SP) : std::nullopt;
+        if (!Offset || *Offset > 0)
+          return Result;
+        const int64_t Begin = *Offset + Layout.CallStackBase;
+        const int64_t Count =
+            Op.CalleeStackArgs - static_cast<int>(Layout.Registers.size());
+        LoadIndex[&Op] = Loads.size();
+        Loads.push_back({Begin, Begin + Count * Layout.SlotBytes, false});
+      }
       if (Op.Opcode != NdOp::LOAD || Op.NumInputs < 1)
         continue;
       const auto Offset = FrameOffset(Op.Inputs[0]);
@@ -721,6 +754,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       LoadIndex[&Op] = Loads.size();
       Loads.push_back({*Offset, *Offset + Op.Output.Size, Unread});
     }
+  }
 
   // Whether a return may hand back \p Register as the function was entered
   // with it: some way from the entry to a return writes no byte of it, nor
@@ -806,7 +840,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
         if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2)
           if (const auto Offset = FrameOffset(Op.Inputs[0]))
             Mask |= BytesOf(*Offset, *Offset + Op.Inputs[1].Size);
-        if (Check && Op.Opcode == NdOp::LOAD)
+        if (Check && (Op.Opcode == NdOp::LOAD || isCall(Op)))
           if (const auto Found = LoadIndex.find(&Op);
               Found != LoadIndex.end()) {
             const FrameLoad &Load = Loads[Found->second];
@@ -881,8 +915,37 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
          OverwrittenBeforeRead(S.Saves.front(), S.Slots.front().first,
                                S.Slots.front().second))) {
       Result.insert(S.Register);
-      SavesOut.insert(SavesOut.end(), S.Saves.begin(), S.Saves.end());
+      Dropped.insert(S.Saves.begin(), S.Saves.end());
     }
+  }
+  if (Dropped.empty())
+    return Result;
+  // STRB and STRH first extract the bytes they store. Leaving the
+  // extraction behind would report a read of the incoming register even
+  // when its only users are the stores we just proved unobservable.
+  for (const MedOp *Op : Extracts) {
+    const auto Found = Reads.find(valueKey(Op->Output));
+    if (Found != Reads.end() && llvm::all_of(Found->second, [&](const Read &R) {
+          return R.Op && R.Input == 1 && R.Op->Opcode == NdOp::STORE &&
+                 Dropped.contains(R.Op);
+        }))
+      Dropped.insert(Op);
+  }
+  // A renamed live-in and its original value can have separate users.
+  // Check both against the same index before erasing any instructions.
+  for (const MedOp &Op : Func.Blocks.front().Ops) {
+    if (!isEntryLiveInCopy(Op, Op.Output.RegOff) ||
+        !Result.count(Op.Output.RegOff))
+      continue;
+    const auto StillRead = [&](const MedVar &V) {
+      const auto Found = Reads.find(valueKey(V));
+      return Found != Reads.end() &&
+             llvm::any_of(Found->second, [&](const Read &R) {
+               return R.Phi || (R.Op != &Op && !Dropped.contains(R.Op));
+             });
+    };
+    if (!StillRead(Op.Output) && !StillRead(Op.Inputs[0]))
+      Dropped.insert(&Op);
   }
   return Result;
 }
@@ -892,39 +955,16 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
     MedFunc &Func, Arch TargetArch, BinaryFormat Format,
     llvm::ArrayRef<uint64_t> Regs, const BinaryImage *Image,
     const std::map<va_t, const LowFunc *> *Bodies) {
-  std::vector<const MedOp *> Saves;
+  llvm::DenseSet<const MedOp *> Dropped;
   std::set<uint64_t> Registers =
-      onlySaved(Func, TargetArch, Format, Regs, Image, Bodies, Saves);
-  if (Saves.empty())
+      onlySaved(Func, TargetArch, Format, Regs, Image, Bodies, Dropped);
+  if (Dropped.empty())
     return Registers;
   // What the saves store is no value the function or anything after it
   // sees: neither C route writes it.
-  const llvm::DenseSet<const MedOp *> Dropped(Saves.begin(), Saves.end());
   for (MedBlock &Block : Func.Blocks)
     llvm::erase_if(Block.Ops,
                    [&](const MedOp &Op) { return Dropped.contains(&Op); });
-  // Nor is the value the register came in with, once nothing reads it.
-  llvm::DenseSet<ValueKey> Read;
-  for (const MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
-      for (const auto &[Pred, Arg] : Phi.Args)
-        if (!Arg.isConst())
-          Read.insert(valueKey(Arg));
-    for (const MedOp &Op : Block.Ops)
-      for (unsigned I = 0; I < Op.NumInputs; ++I)
-        if (!Op.Inputs[I].isConst() &&
-            !(Op.Opcode == NdOp::COPY && Op.Inputs[I].Kind == Op.Output.Kind &&
-              Op.Inputs[I].Id == Op.Output.Id))
-          Read.insert(valueKey(Op.Inputs[I]));
-  }
-  auto &Entry = Func.Blocks.front().Ops;
-  llvm::erase_if(Entry, [&](const MedOp &Op) {
-    return Op.Opcode == NdOp::COPY &&
-           llvm::any_of(Registers,
-                        [&](uint64_t R) { return isEntryLiveInCopy(Op, R); }) &&
-           !Read.contains(valueKey(Op.Output)) &&
-           !Read.contains(valueKey(Op.Inputs[0]));
-  });
   return Registers;
 }
 

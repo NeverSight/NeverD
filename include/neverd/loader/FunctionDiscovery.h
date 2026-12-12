@@ -144,12 +144,13 @@ public:
 
   /// After the exception tables are read, follow the landing pads of the call
   /// sites decoding reached, in the mode of that code: the unwinder resumes a
-  /// frame in the instruction set of its PC.  The last phase: it releases
-  /// what the discovery kept.
+  /// frame in the instruction set of its PC. Then check unreferenced
+  /// compact EHABI frames against both decoders before releasing the
+  /// discovery state.
   llvm::Error followLandingPads();
 
   /// How many instructions the discovery disassembled: each address once in
-  /// each mode a path reached it in, however many passes walk it.
+  /// each mode checked, however many passes walk it.
   size_t disassembledInstructions() const { return Disassembled; }
 
 private:

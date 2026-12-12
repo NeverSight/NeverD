@@ -278,11 +278,11 @@ protected:
 /// The way Enter takes has a subtle background across the row.
 class StartButton final : public QPushButton {
 public:
-  StartButton(QString glyphName, const QString &title,
+  StartButton(QString glyphName, const char *glyphTone, const QString &title,
               const QString &description, QString key, QWidget *parent)
       : QPushButton(title, parent), glyph_(std::move(glyphName)),
-        key_(std::move(key)), title_(withoutMnemonic(title)),
-        description_(description) {
+        glyphTone_(glyphTone), key_(std::move(key)),
+        title_(withoutMnemonic(title)), description_(description) {
     setObjectName(QStringLiteral("quickStartAction"));
     setCursor(Qt::PointingHandCursor);
     setAttribute(Qt::WA_Hover);
@@ -364,9 +364,7 @@ protected:
              ::neverd::limits::gui_config::kQuickStartDialogGlyphSize) /
                 2,
         glyph(glyph_, ::neverd::limits::gui_config::kQuickStartDialogGlyphSize,
-              chrome(defaultAction ? "QuickStartDefaultGlyph"
-                                   : "QuickStartGlyph"),
-              devicePixelRatioF()));
+              chrome(glyphTone_), devicePixelRatioF()));
 
     const QFont keyFont = sized(font(), KeyPixels, QFont::Medium);
     const QRect cap(
@@ -405,7 +403,9 @@ private:
     return std::max(20, QFontMetrics(keyFont).horizontalAdvance(key_) + 12);
   }
 
-  QString glyph_, key_, title_, description_;
+  QString glyph_;
+  const char *glyphTone_;
+  QString key_, title_, description_;
 };
 
 /// A recent file: its format badge, its name over its folder, and when it
@@ -453,10 +453,12 @@ public:
         middle - ::neverd::limits::gui_config::kQuickStartDialogBadgeSize / 2,
         ::neverd::limits::gui_config::kQuickStartDialogBadgeSize,
         ::neverd::limits::gui_config::kQuickStartDialogBadgeSize);
+    // Only the solid high-contrast selection needs reversed badge text.
+    const auto &theme = Theme::instance();
     const QColor badgeColor =
-        selected && !missing
-            ? chrome("RecentBadgeSelectedText")
-            : Theme::instance().chrome(index.data(BadgeRole).toString());
+        selected && !missing && theme.highContrast()
+            ? chrome("QuickStartSelectionText")
+            : theme.chrome(index.data(BadgeRole).toString());
     drawFileBadge(*painter, badge, index.data(LabelRole).toString(), badgeColor,
                   option.font);
 
@@ -673,13 +675,15 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   const QString newKey = accessKey(newTitle, u'N'),
                 goKey = accessKey(goTitle, u'G'),
                 previousKey = accessKey(previousTitle, u'P');
-  auto *newButton = new StartButton(QStringLiteral("start_new"), newTitle,
-                                    tr("Disassemble a new file"), newKey, side);
-  auto *goButton = new StartButton(QStringLiteral("start_go"), goTitle,
-                                   tr("Work on your own"), goKey, side);
-  previous_ =
-      new StartButton(QStringLiteral("start_previous"), previousTitle,
-                      tr("Load the selected recent file"), previousKey, side);
+  auto *newButton =
+      new StartButton(QStringLiteral("start_new"), "IconEdit", newTitle,
+                      tr("Disassemble a new file"), newKey, side);
+  auto *goButton =
+      new StartButton(QStringLiteral("start_go"), "IconNavigation", goTitle,
+                      tr("Work on your own"), goKey, side);
+  previous_ = new StartButton(
+      QStringLiteral("start_previous"), "IconFile", previousTitle,
+      tr("Load the selected recent file"), previousKey, side);
   sideLayout->addWidget(newButton);
   sideLayout->addSpacing(4);
   sideLayout->addWidget(goButton);
@@ -862,13 +866,15 @@ void QuickStartDialog::showRecentMenu(const QPoint &position) {
     return;
   recent_->setCurrentItem(item);
   QMenu menu(this);
-  menu.addAction(tr("&Load"), this, &QuickStartDialog::loadSelected);
-  menu.addAction(tr("&Copy path"), this, [item] {
+  menu.addAction(icon(QStringLiteral("open")), tr("&Load"), this,
+                 &QuickStartDialog::loadSelected);
+  menu.addAction(icon(QStringLiteral("copy")), tr("&Copy path"), this, [item] {
     QApplication::clipboard()->setText(
         QDir::toNativeSeparators(item->data(PathRole).toString()));
   });
   menu.addSeparator();
-  menu.addAction(tr("&Remove from list"), this,
+  menu.addAction(icon(QStringLiteral("function_delete")),
+                 tr("&Remove from list"), this,
                  &QuickStartDialog::removeSelected);
   menu.exec(recent_->viewport()->mapToGlobal(position));
 }

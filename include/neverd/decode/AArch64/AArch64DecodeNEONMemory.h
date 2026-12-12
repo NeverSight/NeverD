@@ -18,7 +18,7 @@
 
 namespace neverd::a64native {
 
-/// LD1/ST1 multiple structures, LD4R replication, and ST1..4 lanes.
+/// LD1/ST1 multiple structures, LD1R..LD4R replication, and ST1..4 lanes.
 /// Lists wrap at V31. With writeback, Rm=31 means the natural increment;
 /// other Rm values are explicit register operands, not displacements.
 inline bool decodeStructure(uint32_t Word, va_t Addr, cs_insn &Insn,
@@ -56,11 +56,17 @@ inline bool decodeStructure(uint32_t Word, va_t Addr, cs_insn &Insn,
     Alias = Load ? AARCH64_INS_ALIAS_LD1 : AARCH64_INS_ALIAS_ST1;
     Bytes = Count * (Q ? 16 : 8);
   } else if (Load) {
-    if (!(Word & (1u << 21)) || Opcode != 14)
+    if (Opcode != 12 && Opcode != 14)
       return false;
-    Count = 4;
-    Id = AARCH64_INS_LD4R;
-    Alias = AARCH64_INS_ALIAS_LD4R;
+    // The increment counts loaded elements, not the replicated vectors.
+    Count = 1 + (Opcode & 2) + ((Word >> 21) & 1u);
+    static constexpr unsigned Ids[] = {AARCH64_INS_LD1R, AARCH64_INS_LD2R,
+                                       AARCH64_INS_LD3R, AARCH64_INS_LD4R};
+    static constexpr unsigned Aliases[] = {
+        AARCH64_INS_ALIAS_LD1R, AARCH64_INS_ALIAS_LD2R, AARCH64_INS_ALIAS_LD3R,
+        AARCH64_INS_ALIAS_LD4R};
+    Id = Ids[Count - 1];
+    Alias = Aliases[Count - 1];
     Bytes = Count << Size;
   } else {
     // Q:S:size is the byte index. The element type fixes the low

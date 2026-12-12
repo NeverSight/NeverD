@@ -795,6 +795,52 @@ TEST(ARM32_SavedRegisters, AnAlignmentPushOfR3TakesNoArgument) {
   EXPECT_NE(Signature("h2").find("arg2"), std::string::npos) << C;
 }
 
+// The caller puts an unknown incoming r4 in r2.  The callee homes one
+// byte of r2 and restores its frame with ADDS r7, #8. Unread flags do
+// not make the frame escape. A read of the byte, an actual escape or a
+// use of the flags still prevents the proof.
+TEST(ARM32_SavedRegisters, UnreadFrameAdjustmentFlagsDoNotExposeASpill) {
+  const auto Check = [](uint16_t Observer, bool NeedsByte,
+                        bool TestFlags = false) {
+    SCOPED_TRACE(Observer);
+    SCOPED_TRACE(TestFlags);
+    std::vector<uint8_t> Code{
+        0x10, 0xb5, 0x22, 0x46, // push {r4,lr}; mov r2,r4
+        0x00, 0xf0, 0x01, 0xf8,
+        0x10, 0xbd, // bl use; pop {r4,pc}
+        0x80, 0xb5, 0x82, 0xb0,
+        0x00, 0xaf,             // push {r7,lr}; sub sp,#8; add r7,sp,#0
+        0x3a, 0x71, 0x40, 0x18, // strb r2,[r7,#4]; adds r0,r0,r1
+    };
+    Code.push_back(static_cast<uint8_t>(Observer));
+    Code.push_back(static_cast<uint8_t>(Observer >> 8));
+    Code.insert(Code.end(), {0x08, 0x37}); // adds r7,#8
+    if (TestFlags)
+      Code.insert(Code.end(), {0x00, 0xd1, 0x00, 0x20}); // bne +0; movs r0,#0
+    Code.insert(Code.end(), {0xbd, 0x46, 0x80, 0xbd}); // mov sp,r7; pop {r7,pc}
+    const BinaryImage Img =
+        thumbImage(std::move(Code), {{0x401000, "caller"}, {0x40100a, "use"}});
+    NullDebugContext Debug;
+    const std::string C = thumbHighC(Img, Debug);
+    const std::string Caller = definitionOf(C, "caller");
+    const std::string Use = definitionOf(C, "use");
+    ASSERT_NE(Caller.find("use("), std::string::npos) << C;
+    ASSERT_NE(Use.find("arg1"), std::string::npos) << C;
+    EXPECT_EQ(Use.substr(0, Use.find('{')).find("arg2") != std::string::npos,
+              NeedsByte || TestFlags)
+        << C;
+    if (!TestFlags)
+      EXPECT_EQ(Caller.find("__builtin_trap") != std::string::npos, NeedsByte)
+          << C;
+    if (!NeedsByte && !TestFlags)
+      EXPECT_NE(Caller.find("use(arg0, arg1)"), std::string::npos) << C;
+  };
+  Check(0xbf00, false); // nop
+  Check(0x7938, true);  // ldrb r0,[r7,#4]
+  Check(0x600f, true);  // str r7,[r1]
+  Check(0xbf00, false, true);
+}
+
 // A filter or a termination handler the runtime runs out of line reads its
 // parent's frame through the frame register the unwinder restores: a home
 // one reads keeps its argument, `__except (q == 3)` reading the q /Od homed,

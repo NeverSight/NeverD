@@ -47,6 +47,8 @@ inline constexpr uint32_t kLanguageEHGoMaxTotalBytes = 1u << 20;
 /// Whole-image instruction/slot visits for indexed pointer-table evidence.
 /// Exhaustion publishes none of the partial scan's table classifications.
 inline constexpr size_t kCOFFIndexedTableEvidenceWork = 1u << 20;
+/// Successful decodes per shared counter update in the parallel precheck.
+inline constexpr size_t kCOFFIndexedTableCountBatch = 64;
 
 // lib/loader/COFF/eh/COFFDelphiEH.cpp
 /// Bound on one `except on` arm table.  Delphi allows any number of arms, but

@@ -26,12 +26,14 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <array>
 #include <capstone/arm.h>
@@ -632,6 +634,7 @@ struct InstructionFacts {
     LoadsWord = 1u << 10,
     AddsPC = 1u << 11,
     PopsPC = 1u << 12,
+    UnknownWrites = 1u << 13,
   };
   /// The first non-negative immediate of a call or jump: its target.
   va_t Target = InvalidVA;
@@ -998,6 +1001,46 @@ InstructionMode decodedMode(uint8_t Bits) {
 va_t decodedEnd(va_t Address, uint8_t Bits) {
   return Address + ((Bits & HalfwordMap::Wide) ? 4 : 2);
 }
+
+/// A compact EHABI recipe describes the frame in either instruction set.
+/// Match a single low-register push, optionally below an r7-based frame.
+/// An opaque operation or a partial recipe cannot establish an entry.
+struct ThumbFrame {
+  uint16_t Saved;
+  uint32_t Locals;
+
+  static std::optional<ThumbFrame> from(const ExceptionFunction &Fn) {
+    if (!Fn.ARMEHABI || (Fn.Itanium && !Fn.Itanium->CallSites.empty()) ||
+        Fn.Kind != RuntimeFunctionKind::Primary ||
+        Fn.ParseStatus != ExceptionParseStatus::Complete ||
+        (Fn.ARMEHABI->Kind != ARMEHABIEntryKind::InlineCompact &&
+         Fn.ARMEHABI->Kind != ARMEHABIEntryKind::Compact))
+      return std::nullopt;
+    using Kind = UnwindOperationKind;
+    llvm::ArrayRef<UnwindOperation> Ops(Fn.UnwindOperations);
+    uint32_t Locals = 0;
+    if (Ops.size() == 4 && Ops[0].Kind == Kind::SetStackPointerFromRegister &&
+        Ops[0].RegisterMask == gprBit(ARM_REG_R7) &&
+        Ops[1].Kind == Kind::AllocateStack && Ops[1].StackOffset > 0 &&
+        llvm::isUInt<8>(Ops[1].StackOffset)) {
+      Locals = Ops[1].StackOffset;
+      Ops = Ops.drop_front(2);
+    }
+    if (Ops.size() != 2 || Ops[1].Kind != Kind::End ||
+        (Ops[0].Kind != Kind::SaveRegisterPreIndexed &&
+         Ops[0].Kind != Kind::SaveRegisterPairPreIndexed) ||
+        Ops[0].RegisterClass != UnwindRegisterClass::GeneralPurpose)
+      return std::nullopt;
+    const uint32_t Mask = Ops[0].RegisterMask;
+    const uint16_t LowSaved = gprBit(ARM_REG_R4) | gprBit(ARM_REG_R5) |
+                              gprBit(ARM_REG_R6) | gprBit(ARM_REG_R7);
+    if (!(Mask & LowSaved) || (Mask & ~(LowSaved | gprBit(ARM_REG_LR))) ||
+        (Locals && !(Mask & gprBit(ARM_REG_R7))))
+      return std::nullopt;
+    return ThumbFrame{static_cast<uint16_t>(Mask), Locals};
+  }
+};
+
 } // namespace
 
 struct ARMModeDiscovery::State {
@@ -1182,6 +1225,9 @@ struct ARMModeDiscovery::State {
         F.has(InstructionFacts::Trap) || (Bits & HalfwordMap::Exits) != 0;
     return Step;
   }
+
+  bool matchesThumbFrame(const ExceptionFunction &Fn, ThumbFrame Frame);
+  llvm::Error followThumbFrames();
 
   bool fixedBytes(va_t Source, size_t Size) {
     if (!Img.readOnlyAfterRelocations(Source, Size))
@@ -1385,8 +1431,10 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
       CS_ERR_OK) {
     for (uint8_t Index = 0; Index < WriteCount; ++Index)
       F.Written |= gprBit(Written[Index]);
-  } else if (Cur == Startup.Next) {
-    Startup.Next = InvalidVA;
+  } else {
+    F.Flags |= InstructionFacts::UnknownWrites;
+    if (Cur == Startup.Next)
+      Startup.Next = InvalidVA;
   }
   if (Mode == InstructionMode::ARM &&
       (Insn->id == ARM_INS_POP || Insn->alias_id == ARM_INS_ALIAS_POP) &&
@@ -1432,6 +1480,163 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
       !Img.IsRelocatable && Dispatch.observe(*Insn, F, Mode))
     Dispatches.try_emplace(Cur, Dispatch);
   return F;
+}
+
+/// An unreferenced exidx interval may cover several routines. Require one
+/// straight-line Thumb body that saves and restores the declared frame and
+/// returns at the end of the interval. Only a word-alignment NOP may follow.
+bool ARMModeDiscovery::State::matchesThumbFrame(const ExceptionFunction &Fn,
+                                                ThumbFrame Frame) {
+  const va_t Begin = Fn.CodeRange.Begin, End = Fn.CodeRange.End;
+  if (Begin >= End || ((Begin | End) & 1) ||
+      End - Begin > limits::kMaxVerifyInsns * arm::kInsnSize ||
+      Img.instructionModeAt(Begin) || !Img.isCodeRange(Begin, End - Begin) ||
+      Literals.overlaps(Begin, End) || !fixedBytes(Begin, End - Begin))
+    return false;
+  const Segment *Seg = Img.getSegmentFor(Begin);
+  if (!Seg || Begin < Seg->VA || End - Seg->VA > Seg->Data.size())
+    return false;
+  const auto Entry = Img.ARMCodeModeEntries.lower_bound(Begin);
+  if (Entry != Img.ARMCodeModeEntries.end() && Entry->first < End)
+    return false;
+  for (va_t At = Begin; At < End; At += arm::kThumbInsnSize)
+    if (Img.armMappingRegionAt(At) || Halfwords.decoded(At))
+      return false;
+  const auto Half = [&](va_t At) {
+    return readLE<uint16_t>(Seg->Data.data() + (At - Seg->VA));
+  };
+  const bool SavesLR = Frame.Saved & gprBit(ARM_REG_LR);
+  // T1 PUSH and POP share their low register list. Bit eight names LR
+  // on entry and PC on return.
+  const uint16_t List = (Frame.Saved & 0xff) | (SavesLR ? 0x100 : 0);
+  va_t Stop = End;
+  if (End % arm::kInsnSize == 0 && Half(Stop - 2) == arm::kThumbNop)
+    Stop -= 2;
+  if (Stop - Begin < 2 ||
+      Half(Stop - 2) != (SavesLR ? (0xbc00 | List) : 0x4770))
+    return false;
+
+  // Only ordinary, unpredicated work may be scheduled ahead of the push
+  // or between the restore and BX LR. In the body a call must return to
+  // this frame and its target must already be known independently.
+  va_t At = Begin;
+  unsigned Count = 0;
+  const auto Consume = [&](uint16_t Opcode,
+                           std::optional<uint16_t> Second = {}) {
+    const auto Size =
+        Second ? branch::ThumbWideInstructionBytes : arm::kThumbInsnSize;
+    if (Stop - At < Size || Half(At) != Opcode ||
+        (Second && Half(At + arm::kThumbInsnSize) != *Second))
+      return false;
+    const auto F = factsAt(At, InstructionMode::Thumb, *Seg);
+    if (F.Size != Size || F.has(InstructionFacts::Conditional))
+      return false;
+    At += Size;
+    ++Count;
+    return true;
+  };
+  const auto Advance = [&](bool InBody) {
+    if (At >= Stop || ++Count > limits::kMaxVerifyInsns)
+      return false;
+    // Reject SVC and IT before decoding. An IT block here must not govern
+    // a later independent path if this candidate fails.
+    const uint16_t HW = Half(At);
+    if (((HW & 0xff00) == 0xbf00 && (HW & 15)) || (HW & 0xff00) == 0xdf00)
+      return false;
+    const auto F = factsAt(At, InstructionMode::Thumb, *Seg);
+    if (!F.Size || F.Size > Stop - At ||
+        F.has(InstructionFacts::Conditional | InstructionFacts::Trap |
+              InstructionFacts::SwitchesMode | InstructionFacts::ReadsLiteral |
+              InstructionFacts::AddsPC | InstructionFacts::UnknownWrites))
+      return false;
+    if (F.has(InstructionFacts::Call)) {
+      if (!InBody || !SavesLR || F.Target == InvalidVA ||
+          !stepAt({F.Target, InstructionMode::Thumb}) || isNoReturn(F.Target))
+        return false;
+    } else {
+      uint16_t Allowed = gprBit(ARM_REG_R0) | gprBit(ARM_REG_R1) |
+                         gprBit(ARM_REG_R2) | gprBit(ARM_REG_R3) |
+                         gprBit(ARM_REG_R12);
+      if (InBody)
+        Allowed |= Frame.Saved & ~(gprBit(ARM_REG_LR) |
+                                   (Frame.Locals ? gprBit(ARM_REG_R7) : 0));
+      if (F.has(InstructionFacts::Jump) || (F.Written & ~Allowed))
+        return false;
+    }
+    At += F.Size;
+    return true;
+  };
+
+  while (!Consume(0xb400 | List))
+    if (!Advance(false))
+      return false;
+  if (Frame.Locals) {
+    // sub sp, #n; add r7, sp, #0 ... adds r7, #n; mov sp, r7
+    if (!Consume(0xb080 | (Frame.Locals / sizeof(uint32_t))) ||
+        !Consume(0xaf00))
+      return false;
+    while (!Consume(0x3700 | Frame.Locals))
+      if (!Advance(true))
+        return false;
+    if (!Consume(0x46bd))
+      return false;
+  }
+  while (!Consume(0xbc00 | List)) {
+    // A single register can also be restored by LDR.W Rt, [sp], #4.
+    if (llvm::has_single_bit(Frame.Saved) &&
+        Consume(0xf85d, 0x0b04 | (llvm::countr_zero(Frame.Saved) << 12)))
+      break;
+    if (Frame.Locals || !Advance(true))
+      return false;
+  }
+  if (!SavesLR)
+    while (!Consume(0x4770)) // bx lr
+      if (!Advance(false))
+        return false;
+  if (At != Stop || Count > limits::kMaxVerifyInsns)
+    return false;
+
+  // A word-aligned entry also admits ARM. Require that decoding to fail
+  // along the fallthrough path before any transfer that could end it.
+  if (Begin % arm::kInsnSize)
+    return true;
+  for (va_t PC = Begin; PC + arm::kInsnSize <= End; PC += arm::kInsnSize) {
+    const auto F = factsAt(PC, InstructionMode::ARM, *Seg);
+    if (!F.Size)
+      return true;
+    if (F.has(InstructionFacts::Call) && F.has(InstructionFacts::Conditional) &&
+        F.Target != InvalidVA && !Img.isCodeAddress(F.Target))
+      continue;
+    if (F.has(InstructionFacts::Call | InstructionFacts::Jump |
+              InstructionFacts::Trap | InstructionFacts::SupervisorCall) ||
+        (F.Written & gprBit(ARM_REG_PC)))
+      break;
+  }
+  return false;
+}
+
+/// Give landing pads and explicit paths priority. Check all candidates
+/// against that same decode before publishing any new Thumb entry.
+llvm::Error ARMModeDiscovery::State::followThumbFrames() {
+  std::deque<ModeAt> Pending;
+  for (const auto &Fn : Img.ExceptionMetadata.Functions) {
+    if (Disassembled >= kMaxDiscoveredInstructions)
+      break;
+    if (auto Frame = ThumbFrame::from(Fn);
+        Frame && matchesThumbFrame(Fn, *Frame))
+      Pending.emplace_back(Fn.CodeRange.Begin, InstructionMode::Thumb);
+  }
+  if (Pending.empty())
+    return llvm::Error::success();
+  for (const auto &[Address, Mode] : Pending)
+    Img.ARMCodeModeEntries.try_emplace(Address, Mode);
+  if (llvm::Error E = decodePaths(Pending))
+    return E;
+  if (Conflict)
+    return llvm::make_error<llvm::StringError>(*Conflict,
+                                               llvm::inconvertibleErrorCode());
+  publish();
+  return llvm::Error::success();
 }
 
 llvm::Error
@@ -1842,14 +2047,14 @@ llvm::Error ARMModeDiscovery::followLandingPads() {
         return true;
     return false;
   };
-  // Nothing to follow when every pad of a call site the passes decoded is
-  // decoded already.
+  // Once every reachable landing pad has a mode, only unreferenced
+  // unwind frames remain to be checked.
   if (llvm::none_of(Pads.Sites, [&](const CallSitePads::Site &Site) {
         bool Guarded = false;
         GuardedModes(Site, [&](va_t, InstructionMode) { Guarded = true; });
         return Guarded && !Covered(Site.Pad);
       }))
-    return llvm::Error::success();
+    return D.followThumbFrames();
   // `_Unwind_SetIP` keeps the Thumb bit of the PC it replaces, so a landing
   // pad runs in the mode of the code its call site guards.  The pads of the
   // call sites the passes decoded start paths of their own, which add to what
@@ -1881,7 +2086,7 @@ llvm::Error ARMModeDiscovery::followLandingPads() {
     if (llvm::Error E = D.run())
       return E;
   D.publish();
-  return llvm::Error::success();
+  return D.followThumbFrames();
 }
 
 llvm::Error discoverARMReachableModes(BinaryImage &Img) {

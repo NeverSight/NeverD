@@ -5975,12 +5975,24 @@ Target %1</source>
         <source>From DWARF</source>
         <translation>Из DWARF</translation>
     </message>
+    <message>
+        <source>From BTF</source>
+        <translation>Из BTF</translation>
+    </message>
     <message numerus="yes">
         <source>%n from DWARF</source>
         <translation>
             <numerusform>%n из DWARF</numerusform>
             <numerusform>%n из DWARF</numerusform>
             <numerusform>%n из DWARF</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n from BTF</source>
+        <translation>
+            <numerusform>%n из BTF</numerusform>
+            <numerusform>%n из BTF</numerusform>
+            <numerusform>%n из BTF</numerusform>
         </translation>
     </message>
     <message>

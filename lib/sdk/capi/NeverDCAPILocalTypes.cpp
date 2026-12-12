@@ -5,8 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The program's named types, read from its PDB the first time a frontend
-/// asks, as a list, as one type laid out, and as source in a language.
+/// The program's named types, read from its type sources the first time a
+/// frontend asks, as a list, as one type laid out, and as source in a language.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -20,11 +20,13 @@
 #include "neverd/debug/PDBLoader.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/ImageProfile.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/MachO/DarwinOperatingSystem.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectFiles.h"
 #include "neverd/support/ProjectWriteLock.h"
+#include "neverd/types/BTFTypeImport.h"
 #include "neverd/types/DWARFTypeImport.h"
 #include "neverd/types/TypeImport.h"
 #include "neverd/types/TypeJSON.h"
@@ -198,8 +200,9 @@ namespace {
 types::DataModel dataModelOf(const BinaryImage &Img) {
   if (Img.Bits == Bitness::Bits32)
     return types::DataModel::ILP32;
-  return Img.abiFormat() == BinaryFormat::COFF ? types::DataModel::LLP64
-                                               : types::DataModel::LP64;
+  return Img.abiFormat() == BinaryFormat::COFF && !isLinuxKernelTypeImage(Img)
+             ? types::DataModel::LLP64
+             : types::DataModel::LP64;
 }
 
 /// The DWARF a Windows program's own sections hold, which MinGW's GCC and
@@ -225,7 +228,7 @@ windowsDWARF(const BinaryImage &Img) {
 /// clang-cl's is; one that names no long double is taken as MinGW's.
 types::RecordABI recordABIOf(const BinaryImage &Img,
                              llvm::DWARFContext *ImageDWARF = nullptr) {
-  if (Img.abiFormat() == BinaryFormat::COFF) {
+  if (Img.abiFormat() == BinaryFormat::COFF && !isLinuxKernelTypeImage(Img)) {
     if (!ImageDWARF || types::dwarfLongDoubleBytes(*ImageDWARF) == 8u)
       return types::RecordABI::Microsoft;
     switch (Img.Arch) {
@@ -292,6 +295,10 @@ using types::HeaderImageKind;
 /// The kind of the session's image, as its headers tell it; none for an
 /// image no header library describes.
 std::optional<HeaderImageKind> headerImageKind(const Session &S) {
+  // A Linux EFI stub is not a UEFI application. A vmlinux GNU ABI tag
+  // does not identify the user-space C library either.
+  if (isLinuxKernelTypeImage(S.Img))
+    return HeaderImageKind::LinuxKernel;
   if (const std::optional<uint16_t> Subsystem = peSubsystem(S))
     if (const std::optional<HeaderImageKind> Kind =
             types::peHeaderImageKind(*Subsystem))
@@ -609,7 +616,28 @@ llvm::Error adoptDWARFTypes(Session &S, llvm::DWARFContext &Context,
   return llvm::Error::success();
 }
 
-/// The session's local types, read from its PDB the first time; null with
+llvm::Error readKernelTypes(Session &S, types::TypeLibrary &Library) {
+  auto Data = linuxKernelTypeBytes(S.Img);
+  if (!Data)
+    return Data.takeError();
+  if (Data->empty())
+    return llvm::Error::success();
+  auto Read = types::importBTFTypes(*Data, Library, !S.Img.isELF());
+  if (!Read)
+    return Read.takeError();
+  if (Library.size()) {
+    S.LocalTypesSource = "btf";
+    S.LocalTypeStats.Structs = Read->Structs;
+    S.LocalTypeStats.Unions = Read->Unions;
+    S.LocalTypeStats.Enums = Read->Enums;
+    S.LocalTypeStats.DeclaredOnly = Read->DeclaredOnly;
+    S.LocalTypeSkipped = std::move(Read->Skipped);
+    S.LocalTypeConflicts = std::move(Read->Conflicts);
+  }
+  return llvm::Error::success();
+}
+
+/// The session's local types, read once on demand; null with
 /// the session's error when they cannot be read.
 types::TypeLibrary *localTypes(Session &S) {
   if (S.LocalTypes)
@@ -648,10 +676,17 @@ types::TypeLibrary *localTypes(Session &S) {
         return nullptr;
       }
     } else {
-      S.LocalTypes = libraryFor(S.Img);
+      auto Library = libraryFor(S.Img);
       S.LocalTypesSource = "none";
+      if (isLinuxKernelTypeImage(S.Img))
+        if (llvm::Error Err = readKernelTypes(S, *Library)) {
+          S.setError("cannot read kernel BTF: " +
+                     llvm::toString(std::move(Err)));
+          return nullptr;
+        }
+      S.LocalTypes = std::move(Library);
     }
-    joinHeaders(S, /*FreshLibrary=*/!*Object);
+    joinHeaders(S, /*FreshLibrary=*/S.LocalTypesSource == "none");
     redeclare(S);
     return S.LocalTypes.get();
   }
@@ -1183,11 +1218,12 @@ const char *neverd_local_types_json(neverd_session_t Sess,
     std::optional<llvm::StringRef> Text = Value->getAsString();
     constexpr types::TypeOrigin Origins[] = {
         types::TypeOrigin::PDB, types::TypeOrigin::DWARF,
-        types::TypeOrigin::Header, types::TypeOrigin::User};
+        types::TypeOrigin::BTF, types::TypeOrigin::Header,
+        types::TypeOrigin::User};
     if (!Text || llvm::none_of(Origins, [&](types::TypeOrigin Each) {
           return *Text == types::originName(Each);
         })) {
-      S->setError("\"origin\" must be pdb, dwarf, header or user");
+      S->setError("\"origin\" must be pdb, dwarf, btf, header or user");
       return nullptr;
     }
     Origin = Text->str();

@@ -119,9 +119,11 @@ struct Representation {
   const char *name;
   const char *title;
   Dialect dialect;
+  const char *iconName;
 };
 constexpr Representation Representations[] = {
-#define NEVERD_REPRESENTATION(Name, Title, Kind) {Name, Title, Dialect::Kind},
+#define NEVERD_REPRESENTATION(Name, Title, Kind, Icon)                         \
+  {Name, Title, Dialect::Kind, Icon},
 #include "Representations.def"
 };
 
@@ -3818,6 +3820,12 @@ QString CodeView::titleOf(const QString &representation) {
   return representation;
 }
 
+QString CodeView::iconNameOf(const QString &representation) {
+  if (const auto *entry = representationOf(representation))
+    return QString::fromLatin1(entry->iconName);
+  return QStringLiteral("ir");
+}
+
 bool CodeView::isSource(const QString &representation) {
   // Fast pseudocode reads as C but carries none of the source's names,
   // types or edits.
@@ -4014,7 +4022,8 @@ void CodeView::addSourceActions(QMenu &menu) {
                 ? InterpreterRecoveryDialog::defaults()
                 : text_->recoveryOptions());
     });
-    auto *Configure = menu.addAction(tr("Interpreter recovery options…"));
+    auto *Configure = menu.addAction(icon(QStringLiteral("options")),
+                                     tr("Interpreter recovery options…"));
     Configure->setObjectName(
         QStringLiteral("sourceInterpreterRecoveryOptions"));
     connect(Configure, &QAction::triggered, this, [this, Start] {
@@ -4022,14 +4031,16 @@ void CodeView::addSourceActions(QMenu &menu) {
       if (Dialog.exec() == QDialog::Accepted)
         Start(Dialog.options());
     });
-    auto *Report = menu.addAction(tr("Interpreter recovery report…"));
+    auto *Report = menu.addAction(icon(QStringLiteral("extensions_tasks")),
+                                  tr("Interpreter recovery report…"));
     Report->setObjectName(QStringLiteral("sourceInterpreterRecoveryReport"));
     Report->setEnabled(!text_->recoveryReport().isEmpty());
     connect(Report, &QAction::triggered, this, [this] {
       InterpreterRecoveryDialog::showReport(text_->recoveryReport(), this);
     });
     if (text_->sourceOptions().contains("interpreter_recovery")) {
-      auto *Ordinary = menu.addAction(tr("Return to ordinary source"));
+      auto *Ordinary = menu.addAction(icon(QStringLiteral("pseudocode")),
+                                      tr("Return to ordinary source"));
       Ordinary->setObjectName(QStringLiteral("sourceInterpreterOrdinary"));
       connect(Ordinary, &QAction::triggered, this, [this] {
         text_->setSourceOptions(text_->defaultSourceOptions());

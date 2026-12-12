@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 /// The program's local types in brief:
-/// {"source":"pdb"|"dwarf"|"none","dataModel":"LLP64"|"LP64"|"ILP32",
+/// {"source":"pdb"|"dwarf"|"btf"|"none","dataModel":"LLP64"|"LP64"|"ILP32",
 /// "recordABI":"microsoft"|"mingw-x64"|"mingw-x86"|"itanium"|"apple-arm64"|
 /// "i386-sysv"|
 /// "android-i386"|"aapcs32","stats":{"structs","unions","enums","declaredOnly","nestingMismatches":
@@ -48,19 +48,19 @@ extern "C" {
 /// "size" is absent for a type without one, and "members" counts a record's
 /// named members, anonymous records' included, or an enumeration's values.
 /// "stats" adds "origins", how many types each origin gave: "pdb", "dwarf",
-/// "header" for a header library NeverD ships, "user" for the user's
+/// "btf", "header" for a header library NeverD ships, "user" for the user's
 /// declarations; "headers" lists the libraries joined as
 /// [{"name","types","prototypes","conflicts":[name,...]} | {"name","error"}].
 /// "unsupportedFunctionTypes" counts PDB function types left opaque because
 /// their source calling convention is unsupported.
-/// "skipped" lists the types of the DWARF left out, with why
+/// "skipped" lists the types of DWARF or BTF left out, with why
 /// (["name: reason",...]), and "conflicts" the names two of its different
 /// types share, of which the first stays; a PDB leaves both empty.  An image
-/// with neither a PDB nor DWARF has none.  When a declaration of the user's
+/// with no PDB, DWARF or BTF has none.  When a declaration of the user's
 /// no longer reads over the program's types, "declarationProblems" lists
 /// what it met: [{"declaration" (its index in
 /// neverd_type_declarations_json), "line","column","message"},...].
-/// OptionsJson may be NULL or {"filter":"text","origin":"pdb"|"dwarf"|
+/// OptionsJson may be NULL or {"filter":"text","origin":"pdb"|"dwarf"|"btf"|
 /// "header"|"user","language":"c"|"cpp"|"rust"|"go"}: "filter" keeps the
 /// types whose name holds the text, ignoring the case of ASCII letters,
 /// "origin" those of one origin, and "language" adds

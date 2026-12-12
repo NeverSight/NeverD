@@ -43,16 +43,18 @@ inline bool decodeVectorModifiedImm(uint32_t Word, va_t Addr, cs_insn &Insn,
     A.operands[1].access = CS_AC_READ;
     return true;
   }
-  // MOVI and BIC with LSL by a whole number of bytes. Other modes
-  // include floating-point and shifting-ones immediates.
-  if (Mode >= 12 || Op != bool(Mode & 1))
+  // Odd modes modify the old destination, including ORR with op=0.
+  const bool Modify = Mode & 1;
+  if (Mode >= 12 || (Op && !Modify))
     return false;
-  auto &A =
-      begin(Insn, Detail, Word, Addr, Op ? AARCH64_INS_BIC : AARCH64_INS_MOVI);
-  Detail.writeback = Op;
+  auto &A = begin(Insn, Detail, Word, Addr,
+                  !Modify ? AARCH64_INS_MOVI
+                  : Op    ? AARCH64_INS_BIC
+                          : AARCH64_INS_ORR);
+  Detail.writeback = Modify;
   A.op_count = 2;
   setFullVector(A.operands[0], Rd, Mode < 8 ? 2 : 1, Q,
-                Op ? CS_AC_READ_WRITE : CS_AC_WRITE);
+                Modify ? CS_AC_READ_WRITE : CS_AC_WRITE);
   setImm(A.operands[1], Imm);
   A.operands[1].shift.type = AARCH64_SFT_LSL;
   A.operands[1].shift.value = ((Mode >> 1) & 3u) * 8;

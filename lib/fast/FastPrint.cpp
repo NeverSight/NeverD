@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -3612,7 +3613,6 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
     int64_t Offset;
   };
   llvm::SmallVector<Resave, 8> Resaves;
-  unsigned Widest = Registers.AddressBytes;
   // And the slots the module's address is stored in, as wide as the cell
   // the convention keeps it in: with a slot nothing reads, every such
   // store only keeps the module register for a load the values already
@@ -3743,7 +3743,6 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
           else
             Save.Statement = NoStatement;
         }
-        Widest = std::max<unsigned>(Widest, S.Size);
         // The address is read as a slot; the value, when it is no save.
         if (!Incoming && !Again)
           Used[S.B] = 1;
@@ -3761,6 +3760,13 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
       });
     }
   }
+  // Only a save or an intrinsic with an unused result can disappear here.
+  if (!Registers.OnlyGivesValue && ModuleSlot.empty() &&
+      llvm::none_of(Slot, [](const auto &S) {
+        return S.second.Statement != NoStatement;
+      }))
+    return;
+  llvm::sort(Escaping);
   // What the statements read: each round below adds what the blocks leave
   // live.
   std::vector<uint8_t> ReadByStatements;
@@ -4003,20 +4009,7 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
     return S.Kind == StatementKind::Intrinsic &&
            Registers.OnlyGivesValue(S.Target);
   };
-  // A slot that is read for anything, or overlaps another slot written or
-  // read, holds more than a saved register. Exact names an access of the
-  // slot's own bytes, all of them, that is no such use: the save itself, or
-  // a load of it nothing reads, as a restore whose value the registers
-  // already give back.
   const unsigned Whole = Registers.AddressBytes;
-  auto Spoil = [&](int64_t Offset, unsigned Size, bool Exact) {
-    for (int64_t At = Offset - int64_t(Widest - 1); At < Offset + int64_t(Size);
-         ++At)
-      if (const auto Known = Slot.find(At);
-          Known != Slot.end() && At + int64_t(Known->second.Size) > Offset &&
-          !(Exact && At == Offset && Known->second.Size == Size))
-        Known->second.Statement = NoStatement;
-  };
   // Any read of such a slot, and any other store that reaches into it,
   // shows the stores to it.
   auto Shows = [&](int64_t Offset, unsigned Size) {
@@ -4049,6 +4042,15 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
       const ValueNode &N = Values.node(V);
       switch (N.Kind) {
       case ValueKind::Load:
+        // A live load uses the saved bytes. A restore whose value no one
+        // reads is harmless when it reads exactly the saved slot.
+        if (N.Aux == 0 && Values.isStack(N.A)) {
+          const int64_t Offset = Values.stackOffset(N.A);
+          if (const auto Known = Slot.find(Offset); Known != Slot.end())
+            Known->second.Statement = NoStatement;
+          if (!ModuleSlot.empty())
+            Shows(Offset, N.Size);
+        }
         Used[N.A] = 1;
         break;
       case ValueKind::Operation:
@@ -4072,28 +4074,24 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
             N.A < Body->Statements.size() && GivesOnlyValue(N.A))
           Saves[N.A] = 0;
     }
-    for (Value V = 1; V < Nodes; ++V) {
-      const ValueNode &N = Values.node(V);
-      if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A)) {
-        const int64_t Offset = Values.stackOffset(N.A);
-        Spoil(Offset, N.Size, !(Used[V] & 1));
-        if (!ModuleSlot.empty() && (Used[V] & 1))
-          Shows(Offset, N.Size);
-      }
+    if (!ModuleSlot.empty())
+      for (const Statement &S : Body->Statements)
+        if (S.Kind == StatementKind::Store && S.Space == 0 &&
+            Values.isStack(S.A) && !KeepsModule(S))
+          Shows(Values.stackOffset(S.A), S.Size);
+    // The frame layout already includes every load and store, even an
+    // unread restore. A save must be the only use of exactly these bytes,
+    // and no address inside the slot may escape.
+    for (auto &[Offset, Save] : Slot) {
+      if (Save.Statement == NoStatement)
+        continue;
+      const SlotUse &Use = SlotBytes.find(Offset)->second;
+      const auto At = llvm::lower_bound(Escaping, Offset);
+      if (Use.Overlaps || Use.Bytes != Save.Size ||
+          (At != Escaping.end() &&
+           uint64_t(*At) - uint64_t(Offset) < Save.Size))
+        Save.Statement = NoStatement;
     }
-    for (const Statement &S : Body->Statements)
-      if (S.Kind == StatementKind::Store && S.Space == 0 &&
-          Values.isStack(S.A)) {
-        const int64_t Offset = Values.stackOffset(S.A);
-        Spoil(Offset, S.Size, true);
-        if (!ModuleSlot.empty() && !KeepsModule(S))
-          Shows(Offset, S.Size);
-      }
-    // A slot whose own address is a value saves no register.
-    for (auto &[Offset, Save] : Slot)
-      for (const int64_t At : Escaping)
-        if (At >= Offset && At < Offset + int64_t(Save.Size))
-          Save.Statement = NoStatement;
     if (Resaves.empty() || llvm::all_of(Relied, [&](int64_t Offset) {
           return Slot.find(Offset)->second.Statement != NoStatement;
         }))
@@ -4334,31 +4332,49 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // that overlap otherwise, as a frame's words used for one call's
   // arguments and another's, are bytes of one array.
   {
-    llvm::SmallVector<int64_t, 32> Offsets;
-    for (const auto &[Offset, Use] : SlotBytes)
-      if (Offset < 0)
-        Offsets.push_back(Offset);
-    llvm::sort(Offsets);
+    llvm::SmallVector<std::pair<int64_t, SlotUse *>, 32> Offsets;
+    for (auto &[Offset, Use] : SlotBytes)
+      Offsets.emplace_back(Offset, &Use);
+    llvm::sort(Offsets, llvm::less_first());
+    // A save can overlap an incoming argument, even across offset zero.
+    // Carry the furthest reach of all earlier accesses, so a wide slot
+    // covers every narrower one inside it. Adjacent slots stay separate.
+    unsigned Reach = 0;
+    for (size_t K = 1; K < Offsets.size(); ++K) {
+      const auto [Previous, Before] = Offsets[K - 1];
+      const auto [Offset, Use] = Offsets[K];
+      const uint64_t Gap = uint64_t(Offset) - uint64_t(Previous);
+      Reach = std::max<unsigned>(Reach, Before->Widest);
+      if (Gap < Reach) {
+        Use->Overlaps = Before->Overlaps = true;
+        Reach -= static_cast<unsigned>(Gap);
+      } else {
+        Reach = 0;
+      }
+    }
+    // Only locals share names in the text.
+    while (!Offsets.empty() && Offsets.back().first >= 0)
+      Offsets.pop_back();
     size_t First = 0;
     int64_t End = INT64_MIN;
     const auto Close = [&](size_t Last) {
       if (Last - First < 2)
         return;
-      const int64_t Start = Offsets[First];
-      SlotUse &Head = SlotBytes.find(Start)->second;
+      const int64_t Start = Offsets[First].first;
+      SlotUse &Head = *Offsets[First].second;
       const bool Holds = Start + Head.Widest == End;
       if (!Holds)
         Head.Span = static_cast<uint32_t>(End - Start);
       for (size_t K = First; K != Last; ++K) {
-        SlotUse &Use = SlotBytes.find(Offsets[K])->second;
+        SlotUse &Use = *Offsets[K].second;
         Use.Container = Start;
         Use.Inside = Holds && K != First;
         Use.Array = !Holds;
       }
     };
     for (size_t K = 0; K != Offsets.size(); ++K) {
-      const int64_t Offset = Offsets[K];
-      const int64_t Ends = Offset + SlotBytes.find(Offset)->second.Widest;
+      const int64_t Offset = Offsets[K].first;
+      const int64_t Ends = Offset + Offsets[K].second->Widest;
       if (Offset >= End) {
         Close(K);
         First = K;

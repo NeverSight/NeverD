@@ -155,6 +155,10 @@ inline constexpr size_t
     kPipelineLibraryRecognitionPipelineRecognizeLibrariesWork = 250000;
 
 // lib/pipeline/PipelineLowIR.cpp
+// A selected kernel function can share a linked image with hundreds of
+// thousands of unrelated data relocations. Bound their lazy target/slot
+// index to 16 MiB; per-query owner and evidence limits remain independent.
+inline constexpr size_t kPipelineLowIRMaxDataPointerIndexEntries = 1u << 20;
 // Keep finite exact alternatives for slot-precise LOAD/STORE decisions.
 // Larger joins widen to the durable owner-summary lattice above.
 inline constexpr size_t kPipelineLowIRMaxExactAddressAlternatives = 16;

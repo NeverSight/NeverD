@@ -12,6 +12,7 @@
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/libc/MinGWHeaderFunctions.h"
 #include "neverd/libc/WindowsCRT.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include <gtest/gtest.h>
@@ -654,6 +655,11 @@ TEST(HeaderFor, LargeFileRoutinesAreTheirRoutines) {
   EXPECT_EQ(largeFileArgumentsRoutine("fstat64"), "fstat");
   EXPECT_EQ(largeFileArgumentsRoutine("pread64"), "");
   EXPECT_EQ(largeFileArgumentsRoutine("ftello64"), "");
+  EXPECT_TRUE(returnsLargeFileOffset("ftello64"));
+  EXPECT_TRUE(returnsLargeFileOffset("lseek64"));
+  EXPECT_FALSE(returnsLargeFileOffset("ftello"));
+  EXPECT_FALSE(returnsLargeFileOffset("fseeko64"));
+  EXPECT_FALSE(returnsLargeFileOffset("ftello64_extra"));
   // Where a word holds a 64-bit integer, an off64_t fills one as an off_t
   // does: mmap64 takes mmap's six arguments on a 64-bit target, not the
   // eight argument registers an AArch64 caller happens to have set. A 32-bit
@@ -1164,6 +1170,10 @@ TEST(IsNoReturnFunction, RustRoutinesDeclaredToReturnNever) {
         "__RINvNtCsbAqs9W1eE8G_4core9panicking13assert_failedyyEB4_",
         "__RNvNtNtCsbAqs9W1eE8G_4core9panicking11panic_const"
         "24panic_const_add_overflow",
+        "_RNvNtNtCs123_4core3num9int_log1030panic_for_nonpositive_argument",
+        "_RNvNtCs123_4core3num23from_str_radix_panic_ct",
+        "_RNvNtCs123_4core3num23from_str_radix_panic_rt",
+        "_RNvNtCs123_4core3num22from_ascii_radix_panic",
         "__RNvNtNtCsbAqs9W1eE8G_4core5slice5index16slice_index_fail",
         "__RNvNtCsl2jJwwz0T1e_5alloc7raw_vec12handle_error",
         "__RNvCs9wFQrvczXsK_7___rustc17rust_begin_unwind",
@@ -1175,7 +1185,8 @@ TEST(IsNoReturnFunction, RustRoutinesDeclaredToReturnNever) {
   // std::process::id return; __rust_start_panic returns when no unwinder
   // takes the panic; a crate's own `panicking::panic` is not core's.
   for (const char *Name :
-       {"_RNvNtCsgejaSCmAoRz_3std6thread9panicking",
+       {"_RNvNtCs123_4core3num20from_str_radix_panic",
+        "_RNvNtCsgejaSCmAoRz_3std6thread9panicking",
         "__RNvNtNtCsgejaSCmAoRz_3std9panicking11panic_count8increase",
         "_RNvNtCsgejaSCmAoRz_3std7process2id",
         "__RNvCs9wFQrvczXsK_7___rustc18___rust_start_panic",
@@ -1354,6 +1365,23 @@ TEST(IsNoReturnTarget, ACookieCheckReportsAMismatchThroughNoReturn) {
   const NoReturnTargetIndex Index(Img);
   EXPECT_TRUE(Index.contains(Img, FailureVA));
   EXPECT_FALSE(Index.contains(Img, FailureVA + 0x10));
+}
+
+TEST(IsNoReturnTarget, KernelExitNeedsAStatedKernelDefinition) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.addSymbol("do_exit", 0x1000, 4, true);
+  Img.addSymbol("do_exit_helper", 0x1004, 4, true);
+  Img.addSymbol("kthread_exit", 0x1008, 4, false);
+  Img.addSymbol("vpanic", 0x100c, 4, true).Origin = NameOrigin::Synthesized;
+  EXPECT_FALSE(isNoReturnTarget(Img, 0x1000));
+  EXPECT_FALSE(NoReturnTargetIndex(Img).contains(Img, 0x1000));
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const NoReturnTargetIndex Index(Img);
+  for (va_t Addr : {0x1000, 0x1004, 0x1008, 0x100c}) {
+    EXPECT_EQ(isNoReturnTarget(Img, Addr), Addr == 0x1000);
+    EXPECT_EQ(Index.contains(Img, Addr), Addr == 0x1000);
+  }
 }
 
 TEST(IsNoReturnTarget, IndexPreservesFirstNamesAndImportPrecedence) {
@@ -1685,4 +1713,17 @@ TEST(ReturnsDoubleWord, TakesTheTargetWord) {
   EXPECT_FALSE(returnsDoubleWord("__clzti2", 8));
   EXPECT_FALSE(returnsDoubleWord("__popcountti2", 8));
   EXPECT_FALSE(returnsDoubleWord("strcmp", 8));
+}
+
+TEST(ReturnsDoubleWord, ArmRuntimeDoubleResultsUseTheCorePair) {
+  for (const char *Name :
+       {"__aeabi_i2d", "__aeabi_ui2d", "__aeabi_l2d", "__aeabi_ul2d",
+        "__aeabi_f2d", "__aeabi_dadd", "__aeabi_dsub", "__aeabi_drsub",
+        "__aeabi_dmul", "__aeabi_ddiv"}) {
+    EXPECT_TRUE(returnsDoubleWord(Name, 4)) << Name;
+    EXPECT_FALSE(returnsDoubleWord(Name, 8)) << Name;
+  }
+  EXPECT_FALSE(returnsDoubleWord("__aeabi_d2f", 4));
+  EXPECT_FALSE(returnsDoubleWord("__aeabi_dcmpeq", 4));
+  EXPECT_FALSE(returnsDoubleWord("__aeabi_l2d_extra", 4));
 }

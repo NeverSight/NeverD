@@ -243,11 +243,18 @@ judge each change in the real window.
   the lists left after those took the same rule.
 - Use `rowIcon()` for repeated glyphs in lists, type pickers, jump results
   and waypoints. It shares the command's SVG, not its pixmap cache key.
-  Keep the group's hue (`RowIconList`, `RowIconNavigation`, `RowIconSearch`,
-  `RowIconEdit` or `RowIconTransform`) and restore its full tone in high
-  contrast. Use `icon()` for commands, tabs, library functions, thunks and
-  entry points. Let `ChooserMetadata` put addresses, segment labels, lengths
-  and ordinals behind names in emphasis, without dimming selected text.
+  Judge the first screen beside Functions: two columns of quiet teal read
+  as one. Keep that teal for ordinary function cubes. Use blue for imports
+  and cross references, amber for exports, cyan for segments and data, and
+  peach for strings. Keep a symbol's hue in Names and jump results. Pick the
+  `RowIcon...` group with `NEVERD_ICON_ROW_TONE` in `IconSet.def` only when
+  it differs from the command. A command tone also supplies the default
+  row family. In standard themes give these strokes more
+  contrast than the function cubes and less than names; in high contrast
+  use the row group's full tone. Check both resting and selected rows.
+  Use `icon()` for commands, tabs, library functions, thunks and entry
+  points. Let `ChooserMetadata` put addresses, segment labels, lengths and
+  ordinals behind names in emphasis, without dimming selected text.
 - The code views fold the includes and declarations (`PreludeRegion`) and an
   LLVM view's attributes and metadata (`EpilogueRegion`) from the gutter's
   triangle on their first line, as brace blocks fold (`CodeText::rebuildLines`
@@ -434,7 +441,11 @@ The command palette is a searchable list, not a menu. Let it inherit
 `ListSelection` from the view style. The selected shortcut takes the same
 `ListSelectionText` as its command. Check both the initial result and
 the next row after pressing Down in the list. Quick Start's recent files
-use `QuickStartSelection`.
+use `QuickStartSelection`, the same cool gray in standard themes. Keep
+the file format legible by its label, not just its color. Check each
+`RecentFormats.def` badge as small text (4.5:1) against both backgrounds;
+reverse its text on a solid high-contrast selection. Use the action
+colors for New, Go and Previous, not to indicate which one Enter will take.
 
 For combo boxes, use `ComboBoxSelection` in both the view palette and the
 selected row. The cool gray sits between a menu hover and the pressed tool
@@ -966,6 +977,31 @@ Set aside as designs, not defects: Output's command line spans its pane as
 IDA's does, a scrolled form's last field is clipped by its scroll area, and
 the pseudocode window's bar keeps the spacing the user settled on 12-01.
 
+### Make existing actions discoverable (2026-12-13)
+
+- A listing without a project is a useful place for **Open**, **Quick
+  start**, the palette, shortcuts and help. Reuse the registry actions and
+  native key hints. Keep the group in the primary listing's viewport, with
+  no minimum size imposed on its dock, and hide it before loading begins.
+  A list with no **matches** is different: keep the query editable and show
+  the empty message outside the model. Return must not activate it.
+- A quick filter belongs in a **filterable** chooser's existing status line.
+  Its funnel and keyboard path operate on the same field. Leave the trailing
+  slot to Cancel or Retry during a read. Check both a dock and a nested
+  jump dialog, including clearing a zero-match filter. Size Jump to segment
+  from its eight sections, not the width of the function list.
+- In the command palette, let Up and Down move the selection without taking
+  focus from the query. Use the selected action's own status tip and a quiet
+  position count. Search translated and source names and both native and
+  portable keys. Do not change shortcut routing or command ownership.
+- Bound the File menu by eliding **display** paths on the left, escaping
+  mnemonics after elision and keeping the full path available on hover.
+  The original path belongs in action data, never reconstructed from text.
+- Audit menus created in code as well as Actions.def. The source toolbar,
+  object inspector, comparison, lineage, function colors, Hex View and
+  Quick Start menus reuse the same glyphs as the commands they represent.
+  A check mark at the trailing edge conveys state without recoloring the icon.
+
 ### Seen and left alone
 
 Each of these needs the user's word, a change to every window, or new
@@ -977,28 +1013,16 @@ strings in eleven languages:
 - Form labels end in a colon in some dialogs and not in others, and the
   comparison's review windows carry "— NeverD" in their titles where other
   windows do not.
-- The File menu grows as wide as its longest recent path and carries its
-  shortcuts away from their commands.
 - "1 bytes" in the structure offset picker.
 - x87 support's rows are 30 pixels high and the tree lists' 22.
 - Region hypotheses' two tables start 6 pixels apart, and Type Libraries'
   last column ends at the last heading.
-- Jump to function is 720 pixels wide and cuts the last digit of its
-  Length column.
-- At least sixteen commands of pop-up menus made in code show no icon: the
-  code view's three for interpreter recovery, the comparison source view's
-  four allowances, Edit function's two color choices, the lineage page's two
-  copies, Patch's restore and its waiting line, and the three of Quick
-  Start's recent-file menu. A search for `addAction(tr(` found these; other
-  ways of adding a command were not searched.
 - The pseudocode view's context menu has 39 entries and is taller than a
   1080-pixel screen, where it scrolls.
-- The Windows menu lists the open panes in the order of a `QHash`
-  (`MainWindow::docks_`), so the list, and the pane each of Alt+1 to Alt+9
-  reaches, changes with every launch. Which order it should keep is the
-  user's to say. Two captures of one build differ in that menu, in the
-  status bar's free disk space and in the times of recent files; count
-  those three as the noise floor of a comparison, and nothing else.
+
+The Windows menu now follows creation order. Check the Alt+digit targets
+when comparing layouts; disk space and recent-file times can legitimately
+change between captures.
 
 ## Hierarchy and proportion
 
@@ -1051,7 +1075,7 @@ ships beside the icons and *About NeverD* credits it, as CC BY 4.0 asks.
 The colors are the `Icon...` roles of `ChromeColors.def`: one solid color per
 group and theme, one for the groups that share a kind (a warning is the files'
 amber, an error the analysis red), and `NEVERD_ICON_TONE` in `IconSet.def` for
-the few icons that take another group's color (an addition green, a removal
+icons that take another group's color (an addition green, a removal
 red, a message its severity's). Each theme's colors are solved in OKLCH to one
 perceived lightness, corrected for the Helmholtz-Kohlrausch effect, so that no
 saturated blue or red outweighs a teal or an amber, and each holds its
@@ -1063,6 +1087,15 @@ Keep both repeated and special icons in their own colors on selected rows.
 In Light+ check the entry point in Exports and the selected command in the
 palette: a white glyph vanishes on the pale selection. Leave plugin art
 in its original colors.
+
+Check adjacent destinations together, from the menu or command palette
+through the toolbar to the open tabs. Reuse a destination's drawing and
+hue in each place. Use `Representations.def` for the tab when a code view
+changes representation. A run of folders for unrelated actions needs
+different drawings, not a row of differently colored folders. Keep close
+variants together (numeric bases, for example). On a crowded dialog, give
+the main sections landmarks and leave the nested tabs and captions quiet.
+Check the narrowest translated tab strip for newly hidden choices.
 
 Use the icon registry. Match the icon family across both columns: stroke
 weight, corner treatment, apparent size, and color roles. A shared bounding box

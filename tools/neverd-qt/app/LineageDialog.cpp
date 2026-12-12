@@ -81,7 +81,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
     : QDialog(Parent), Session(Worker, this) {
   setObjectName("versionComparisonGraph");
   setWindowTitle(tr("Version comparison graph"));
-  setWindowIcon(icon("compare"));
+  setWindowIcon(icon("lineage"));
   setWindowFlags((windowFlags() | Qt::WindowMinMaxButtonsHint) &
                  ~Qt::WindowContextHelpButtonHint);
   setAttribute(Qt::WA_DeleteOnClose);
@@ -161,7 +161,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   FL->addWidget(Functions, 1);
   Trace = button(tr("&Trace selected function"), "lineageTrace", FunctionPane);
   FL->addWidget(Trace);
-  Tabs->addTab(FunctionPane, tr("Functions"));
+  Tabs->addTab(FunctionPane, icon("functions"), tr("Functions"));
   auto *TracePane = new QWidget(Tabs);
   auto *TL = new QVBoxLayout(TracePane);
   TraceTitle = new ElidedLabel(TracePane);
@@ -198,7 +198,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
             TracePane);
   makeStatusLine(*TraceHelp);
   TL->addWidget(TraceHelp);
-  Tabs->addTab(TracePane, tr("Trace"));
+  Tabs->addTab(TracePane, icon("xrefs"), tr("Trace"));
   auto *SourcesPane = new QWidget(Tabs);
   auto *SL = new QVBoxLayout(SourcesPane);
   SL->addWidget(label(tr("Diagram of the current source-report page; "
@@ -236,7 +236,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   SourceActions->addWidget(Inspect);
   SourceActions->addWidget(Export);
   SL->addLayout(SourceActions);
-  Tabs->addTab(SourcesPane, tr("Graph / sources"));
+  Tabs->addTab(SourcesPane, icon("graph"), tr("Graph / sources"));
   auto *ConflictPane = new QWidget(Tabs);
   auto *CL = new QVBoxLayout(ConflictPane);
   CL->addWidget(label(tr("Multiple functions from one snapshot, or an "
@@ -252,7 +252,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Members = button(tr("Inspect conflict &members…"), "lineageConflictMembers",
                    ConflictPane);
   CL->addWidget(Members);
-  Tabs->addTab(ConflictPane, tr("Conflicts"));
+  Tabs->addTab(ConflictPane, icon("message_warning"), tr("Conflicts"));
   auto *ReviewPane = new QWidget(Tabs);
   auto *RL = new QVBoxLayout(ReviewPane);
   RL->addWidget(label(tr("Latest manual assessments stay attached to their "
@@ -270,9 +270,9 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Details->setAccessibleName(tr("Original assessment note and reference"));
   Details->setMaximumHeight(Details->fontMetrics().height() * 7);
   RL->addWidget(Details);
-  Tabs->addTab(ReviewPane, tr("Assessments"));
+  Tabs->addTab(ReviewPane, icon("extensions_tasks"), tr("Assessments"));
   Releases = new LineageReleaseView(Session, Tabs);
-  Tabs->addTab(Releases, tr("Releases"));
+  Tabs->addTab(Releases, icon("lineage"), tr("Releases"));
   connect(Releases, &LineageReleaseView::snapshotRequested, this,
           &LineageDialog::navigateToVersion);
   Split->setStretchFactor(0, 1);

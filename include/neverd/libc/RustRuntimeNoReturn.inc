@@ -30,6 +30,13 @@ RUST_NO_RETURN_PATH("core::panicking::assert_failed_inner")
 // Overflow, division and shift checks since Rust 1.79.
 RUST_NO_RETURN_PATH_PREFIX("core::panicking::panic_const::panic_const_")
 
+// Numeric checks declared to return never. The older from_str_radix_panic
+// wrapper itself returns (), unlike the two implementations it selects.
+RUST_NO_RETURN_PATH("core::num::int_log10::panic_for_nonpositive_argument")
+RUST_NO_RETURN_PATH("core::num::from_str_radix_panic_ct")
+RUST_NO_RETURN_PATH("core::num::from_str_radix_panic_rt")
+RUST_NO_RETURN_PATH("core::num::from_ascii_radix_panic")
+
 // `unwrap`, `expect`, slicing and `RefCell` failures.
 RUST_NO_RETURN_PATH("core::option::unwrap_failed")
 RUST_NO_RETURN_PATH("core::option::expect_failed")

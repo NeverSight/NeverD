@@ -40,8 +40,8 @@ add_neverd_component_library(NeverDFast
   Types
 )
 
-# Use the configured header libraries themselves to derive i386 import
-# adjustments. Cross builds cannot necessarily run a target executable.
+# Derive i386 import adjustments and Win64 kernel arguments from the
+# configured headers. Cross builds cannot necessarily run a target executable.
 if(NOT CMAKE_CROSSCOMPILING)
   add_executable(NeverDFastImportGenerator EXCLUDE_FROM_ALL
     X86/GenerateX86ImportPops.cpp)
@@ -57,7 +57,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     COMMAND NeverDFastImportGenerator "${ImportIndex}.tmp"
     COMMAND "${CMAKE_COMMAND}" -E rename "${ImportIndex}.tmp" "${ImportIndex}"
     DEPENDS NeverDFastImportGenerator
-    COMMENT "Indexing i386 import declarations for FAST"
+    COMMENT "Indexing Windows declarations for FAST"
     VERBATIM)
   target_sources(NeverDFast PRIVATE "${ImportIndex}")
   set_source_files_properties(X86/FastX86WindowsImports.cpp PROPERTIES

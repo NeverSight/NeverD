@@ -273,13 +273,20 @@ class SbfCorpusTests(unittest.TestCase):
                          {"measured_queries": 2, "sites": 14, "with_target": 6,
                           "with_singleton": 4, "with_target_set": 4})
         report, missing = make_contract_report(before, after, "default.json", "conditional.json")
-        self.assertIn("| 默认 | 2 | 6/14 | 1 | 3/7 |", report)
+        self.assertIn("| 默认 | 2 | 6/14 | 1 | 3/7 | 6/26 |", report)
         self.assertIn("| zero_initial_heap_word + catalogued_never_syscalls_do_not_return | 2 | 6/14 | 1 | 3/7 |", report)
         self.assertIn("已核实 4/4 个样本的静态清单，共 26 个待分析位点", report)
         self.assertIn("已证明 5 个位点从程序入口不可达", report)
         self.assertIn("8 个尚无目标证据，已核实清单中另有 12 个位点缺少查询结果", report)
         self.assertEqual([(row[0], row[3]) for row in missing],
                          [("a", "timeout"), ("b", "missing_site_counts"), ("d", "timeout"), ("d", "timeout")])
+        self.assertNotIn("独立入口查询", report)
+        partial = copy.deepcopy(before)
+        partial["artifacts"][-1]["requests"]["callx-contexts"]["stages"] = {}
+        other = copy.deepcopy(partial)
+        other["identity"]["callx_heap_precondition"] = "zero_initial_heap_word"
+        incomplete, _ = make_contract_report(partial, other, "before", "after")
+        self.assertIn("| 默认 | 2 | 6/14 | 2 | 6/14 | 清单不全 |", incomplete)
         mismatched = copy.deepcopy(after)
         coverage = mismatched["artifacts"][0]["requests"]["callx-contexts"]["stages"]["cfg_medir"]["details"]["coverage"]
         coverage["unresolved_indirect_calls"] = 6
@@ -298,6 +305,51 @@ class SbfCorpusTests(unittest.TestCase):
         after["identity"]["worker_sha256"] = "other"
         with self.assertRaisesRegex(ValueError, "same worker"):
             make_contract_report(before, after, "default.json", "conditional.json")
+
+    def test_contract_report_separates_entry_closure_from_context_and_medir(self):
+        budgets = {"jobs": 2, "timeout_seconds_per_request": 60,
+                   "sampled_rss_bytes_per_request": 8 << 30, "output_bytes": 512 << 20}
+        context = {"process_state": "passed", "stages": {
+            "cfg_medir": {"state": "passed", "details": {"coverage": {
+                "unresolved_indirect_calls": 7, "callx_sites_proven_unreachable_from_program_entry": 1}}},
+            "callx-contexts": {"state": "passed", "details": {
+                "site_coverage": {"sites": 7, "with_target": 2}}}}}
+        entry = {"process_state": "passed", "stages": {"callx-entry-closure": {
+            "state": "passed", "details": {"closed": True, "proven_unreachable": 4}}}}
+        rows = [{"name": name, "file": name + ".so", "sha256": name, "profile": {},
+                 "integrity": "passed", "requests": {"callx-contexts": copy.deepcopy(context),
+                                                    "callx-entry-closure": copy.deepcopy(entry)}}
+                for name in ("a", "b")]
+        before = {"identity": {"manifest_sha256": "manifest", "worker_sha256": "worker",
+                               "expected_artifacts": 2, "budgets": budgets}, "artifacts": rows}
+        after = copy.deepcopy(before)
+        after["identity"]["callx_heap_precondition"] = "zero_initial_heap_word"
+        after["identity"]["callx_runtime_precondition"] = "catalogued_never_syscalls_do_not_return"
+        after["artifacts"][0]["requests"]["callx-contexts"]["process_state"] = "timeout"
+        after["artifacts"][0]["requests"]["callx-entry-closure"]["stages"][
+            "callx-entry-closure"]["details"] = {"closed": False, "proven_unreachable": 0}
+        # A successful stage does not override a later process failure.
+        after["artifacts"][1]["requests"]["callx-entry-closure"]["process_state"] = "timeout"
+        report, missing = make_contract_report(before, after, "before", "after")
+        self.assertIn("已证明 2 个位点从程序入口不可达", report)
+        self.assertIn("| 默认 | 2 | 4/14 | 1 | 2/7 | 4/14 |", report)
+        self.assertIn("| 1 | 默认 | 2 | 2 | 0 | 8 |", report)
+        self.assertIn("| 2 | catalogued_never_syscalls_do_not_return | 1 | 0 | 1 | 0 |", report)
+        self.assertEqual([(r[0], r[2], r[3]) for r in missing],
+                         [("a", "callx-contexts", "timeout"), ("b", "callx-entry-closure", "timeout")])
+        # Only the entry request completed MedIR for a; neither context query did.
+        before["artifacts"][0]["requests"]["callx-contexts"] = {"process_state": "timeout", "stages": {}}
+        requests = after["artifacts"][0]["requests"]
+        requests["callx-entry-closure"]["stages"]["cfg_medir"] = requests["callx-contexts"]["stages"].pop("cfg_medir")
+        report, _ = make_contract_report(before, after, "before", "after")
+        self.assertIn("| 默认 | 1 | 2/7 | 1 | 2/7 | 2/14 |", report)
+        after["artifacts"][1]["requests"]["callx-contexts"]["process_state"] = "timeout"
+        report, _ = make_contract_report(before, after, "before", "after")
+        self.assertIn("| 0 | 缺少测量 | 0 | 缺少测量 | 缺少测量 |", report)
+        after["artifacts"][0]["requests"]["callx-entry-closure"]["stages"][
+            "callx-entry-closure"]["details"]["proven_unreachable"] = 1
+        with self.assertRaisesRegex(ValueError, "invalid CALLX entry"):
+            make_contract_report(before, after, "before", "after")
 
 
 if __name__ == "__main__":

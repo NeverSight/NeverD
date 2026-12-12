@@ -4,15 +4,15 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The compiler runtime routines that return a double-word integer.  On a
+// Runtime routines returning a double word in core registers.  On a
 // 32-bit target GCC's libgcc, LLVM's compiler-rt and the Microsoft C runtime
 // implement 64-bit arithmetic and conversions with them, and each returns its
 // result in a register pair: EDX:EAX on x86, R1:R0 on ARM.  On a 64-bit
 // target libgcc and compiler-rt implement 128-bit (TI mode) arithmetic and
 // conversions the same way, returning RDX:RAX on x86-64 and X1:X0 on AArch64.
 // The routines that return more than the pair (__aeabi_uldivmod's remainder
-// in R3:R2, MSVC's _aulldvrm in ECX:EBX) and those returning an int or a
-// float are not here.
+// in R3:R2, MSVC's _aulldvrm in ECX:EBX) and those returning an int or
+// a single-precision float are not here.
 //
 // NEVERD_DOUBLE_WORD_RESULT(Name, WordBytes): the C name of one routine, and
 // the bytes of the word of the targets whose double word it returns: 4 for
@@ -69,6 +69,18 @@ NEVERD_DOUBLE_WORD_RESULT("__aeabi_lasr", 4)
 NEVERD_DOUBLE_WORD_RESULT("__aeabi_llsl", 4)
 NEVERD_DOUBLE_WORD_RESULT("__aeabi_llsr", 4)
 NEVERD_DOUBLE_WORD_RESULT("__aeabi_lmul", 4)
+// Even when ordinary floating-point calls use VFP, these base PCS
+// helpers return the two words of a double in the integer register pair.
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_i2d", 4)
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_ui2d", 4)
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_l2d", 4)
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_ul2d", 4)
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_f2d", 4)
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_dadd", 4)
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_dsub", 4)
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_drsub", 4)
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_dmul", 4)
+NEVERD_DOUBLE_WORD_RESULT("__aeabi_ddiv", 4)
 // The Microsoft C runtime's 32-bit x86 helpers.
 NEVERD_DOUBLE_WORD_RESULT("_alldiv", 4)
 NEVERD_DOUBLE_WORD_RESULT("_allmul", 4)

@@ -1828,23 +1828,6 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                                            : llvm::Type::getFloatTy(*Ctx);
             RetTy2 = llvm::StructType::get(*Ctx, {ElemTy, ElemTy});
           }
-          // Mixed FP-first libm (ldexp/frexp/modf/scalbn): the recovered
-          // arguments are in the int-then-FP model order, but the real
-          // signature is the FP arg(s) first.  Reorder by count (the leading
-          // NInt are the int/pointer args, the next NFp are the FP args) so
-          // they line up with the declared FP-first signature.
-          if (Arity->FpFirst && NInt > 0 &&
-              static_cast<int>(Args.size()) >= NInt + NFp) {
-            std::vector<llvm::Value *> Reordered;
-            for (int I = 0; I < NFp; ++I)
-              Reordered.push_back(Args[NInt + I]);
-            for (int I = 0; I < NInt; ++I)
-              Reordered.push_back(Args[I]);
-            for (size_t I = static_cast<size_t>(NInt + NFp); I < Args.size();
-                 ++I)
-              Reordered.push_back(Args[I]);
-            Args = std::move(Reordered);
-          }
           Callee = Mod->getFunction(CalleeName);
           if (!Callee) {
             // FP params first, then int/pointer params (modelled as i64; the
@@ -1906,6 +1889,24 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
               StubTy, llvm::GlobalValue::ExternalLinkage, StubName, Mod);
           Callee->addFnAttr(llvm::Attribute::NullPointerIsValid);
         }
+      }
+
+      // Mixed libm calls without a bound signature carry integers before
+      // FP values. Restore source order at every call, including those that
+      // reuse a declaration created earlier in the module.
+      if (Callee && Callee->isDeclaration() && !Callee->isVarArg() &&
+          !PrototypeArguments && !Op.IntegerCallSignature &&
+          !Op.ScalarCallSignature && !Op.SourceCallHint && !Op.ExactArguments &&
+          Callee->getReturnType()->isFloatingPointTy() &&
+          Callee->arg_size() >= 2 && Args.size() == Callee->arg_size()) {
+        if (const auto Arity = libc::libcArityForSymbol(
+                CalleeName, TargetLibC,
+                getTargetRegInfo(TargetArch).PointerSize);
+            Arity && Arity->FpFirst && Arity->IntArgs > 0 &&
+            Arity->FpArgs > 0 &&
+            Arity->IntArgs + Arity->FpArgs == static_cast<int>(Args.size()) &&
+            Callee->getFunctionType()->getParamType(0)->isFloatingPointTy())
+          std::rotate(Args.begin(), Args.begin() + Arity->IntArgs, Args.end());
       }
 
       if (ImportedPlaceholder) {

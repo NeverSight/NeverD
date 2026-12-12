@@ -163,7 +163,9 @@ void MainWindow::preparePatchMenu(QMenu *menu) {
     binding->fill(actions_, base);
     return;
   }
-  menu->addAction(tr("Checking available patches…"))->setEnabled(false);
+  menu->addAction(icon(QStringLiteral("patched_bytes")),
+                  tr("Checking available patches…"))
+      ->setEnabled(false);
   const auto revision = session_.revision();
   const auto epoch = session_.epoch();
   const auto origin = patchOrigin();
@@ -453,7 +455,8 @@ void MainWindow::connectPatchedBytes(ChooserView *view) {
           [this, view, revert](const QPoint &at) {
             QMenu menu(view);
             auto *action =
-                menu.addAction(tr("Restore selected original bytes"));
+                menu.addAction(icon(QStringLiteral("undo")),
+                               tr("Restore selected original bytes"));
             action->setEnabled(!session_.readOnly());
             connect(action, &QAction::triggered, view, revert);
             menu.exec(view->table()->viewport()->mapToGlobal(at));

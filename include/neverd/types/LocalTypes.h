@@ -136,6 +136,7 @@ enum class TypeOrigin : uint8_t {
   DWARF,  ///< DWARF type entries.
   Header, ///< A type library NeverD ships, read from headers.
   User,   ///< Declared or edited by the user.
+  BTF,    ///< A Linux kernel image's BTF type records.
 };
 
 struct RecordDef;

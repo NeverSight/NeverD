@@ -83,6 +83,16 @@ constexpr uint16_t floatReturnBytes(const LibCArity &Arity) {
   return Arity.FpIsFloat ? sizeof(float) : sizeof(double);
 }
 
+/// Core and stack words occupied by the leading floating scalars of a
+/// fixed base AAPCS32 routine. A mixed signature without FP-first order
+/// needs a placement proof for alignment gaps, which arity cannot give.
+constexpr int aapcs32FloatingArgumentWords(const LibCArity &Arity) {
+  if (Arity.FpArgs <= 0 || (Arity.IntArgs != 0 && !Arity.FpFirst))
+    return 0;
+  const int Words = floatReturnBytes(Arity) / sizeof(uint32_t);
+  return Arity.FpArgs * Words;
+}
+
 /// A single (name, arity) row of a per-header arity table (kStdioArity,
 /// kStringArity, ...).  These tables live beside the function-name lists in the
 /// libc_*.h headers; libcArity assembles them into one lookup map.
@@ -205,7 +215,7 @@ const char *headerOfDataObject(std::string_view Name);
 const char *typeOfDataObject(std::string_view Name);
 
 /// Whether the compiler runtime routine C name \p Name returns a double-word
-/// integer in a register pair on a target of \p WordBytes registers
+/// result in core registers on a target of \p WordBytes registers
 /// (CompilerRuntimeDoubleWord.def): `__udivdi3` on a 32-bit target, and
 /// `__udivti3` on a 64-bit one.
 bool returnsDoubleWord(std::string_view Name, unsigned WordBytes);
@@ -271,10 +281,12 @@ bool isKnownFunction(std::string_view Name);
 /// 64-bit-offset variant of (`open64` of `open`), which takes and returns
 /// alike (LibCLargeFile.def); empty for any other name.
 std::string_view largeFileRoutine(std::string_view Name);
+/// Whether the large-file routine \p Name returns a scalar off64_t.
+bool returnsLargeFileOffset(std::string_view Name);
 /// The routine whose arguments the large-file routine \p Name passes, one
 /// word for each word the routine's take, on a target whose argument words
 /// are \p WordBytes wide (zero where unknown): a Routine row of
-/// LibCLargeFile.def on any target (fstat64's of fstat), and an Own row where
+/// LibCLargeFile.def on any target (fstat64's of fstat), and other rows where
 /// a word holds an off64_t as it holds an off_t (pread64's of pread on a
 /// 64-bit target, not a 32-bit one's); empty for any other name.
 std::string_view largeFileArgumentsRoutine(std::string_view Name,

@@ -1114,7 +1114,7 @@ bool indexedTableWalkRunsOut(const BinaryImage &Img,
              Bit);
   };
   std::atomic<size_t> Counted{0};
-  std::atomic<bool> RunsOut{false};
+  constexpr size_t Batch = limits::loader::kCOFFIndexedTableCountBatch;
   std::atomic<bool> Undecided{false};
   parallelForEach(Starts.size(), [&](auto Claim, size_t Total) {
     Decoder Dec;
@@ -1123,23 +1123,31 @@ bool indexedTableWalkRunsOut(const BinaryImage &Img,
       return;
     }
     LayoutPieces Layout(Img);
+    // Publish in small batches so neighbouring instructions do not contend
+    // on a shared counter. Only successful decodes with distinct marks count.
+    size_t Pending = 0;
     for (size_t I = Claim();
-         I < Total && !RunsOut.load(std::memory_order_relaxed); I = Claim())
+         I < Total && Counted.load(std::memory_order_relaxed) <= Remaining;
+         I = Claim())
       for (va_t Cur = Starts[I]; MarkFirst(Cur);) {
         DecodedInsn Insn{};
         const int Len = decodeWalkInstruction(Img, Dec, Layout, Cur, Insn);
         if (Len <= 0)
           break;
-        if (Counted.fetch_add(1, std::memory_order_relaxed) >= Remaining) {
-          RunsOut = true;
-          break;
+        if (++Pending == Batch) {
+          if (Counted.fetch_add(Batch, std::memory_order_relaxed) + Batch >
+              Remaining)
+            return;
+          Pending = 0;
         }
         if (Dec.isFunctionTerminator(Insn))
           break;
         Cur += static_cast<va_t>(Len);
       }
+    if (Pending)
+      Counted.fetch_add(Pending, std::memory_order_relaxed);
   });
-  return RunsOut && !Undecided;
+  return Counted > Remaining && !Undecided;
 }
 } // namespace
 

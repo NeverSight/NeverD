@@ -51,6 +51,11 @@ source_placement::placeAAPCS32(const TargetRegInfo &TRI, BinaryFormat F,
       Layout.SlotBytes != kWordBytes)
     return std::nullopt;
   const bool VFP = F == BinaryFormat::COFF;
+  // An integer-only parameter list does not establish a VFP result.
+  // Leave atof and similar declarations to the image's PCS, just as for
+  // a floating parameter below.
+  if (!VFP && isFloatingScalar(ReturnType))
+    return std::nullopt;
   const bool Little = archLittleEndian(TRI.TheArch);
   const unsigned CoreRegisters = static_cast<unsigned>(Layout.Registers.size());
   SourceParameterPlacement Placement;

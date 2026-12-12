@@ -42,6 +42,20 @@ patch range. Check that storage bytes never claim an independent entry or
 contribute to the function's contiguous extent. A callback record requires
 its callback's patch behavior. [Linux patch application](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/alternative.c)
 
+Check `alt_cb_patch_nops` by exact executable entry, callback bit, zero
+replacement length and a one-word B at the site. Do not follow callback code
+as a patch body. Check both successor addresses, an interior callback
+address, an unknown callback and overlapping records. For a switch after a
+join, verify the bound on every incoming lane and retain a bypass negative.
+Compare the actual dispatch in all three C outputs for Image and vmlinux;
+a successful export can still contain an unproved indirect-branch trap.
+When the ELF places a table in a writable segment, verify the relocation
+inventory including the last pointer, aliases and one-past, never assume
+read-only storage from a section name. If a trace system string starts at
+the exclusive end, require its bytes, the event class and matching relocated
+probe. Test independent pointers to the same address, a string inside the
+table, and both contiguous and split storage ranges.
+
 Use the kernel declaration to decide what a cache helper returns. A data-cache
 loop leaves a cursor in x0. Keep the void wrappers and the error-returning
 entries distinct, including a signed int result for invalidate_icache_range
@@ -138,6 +152,26 @@ Use the declared result width when a wrapper returns after a typed call.
 Check the low W0 value on both routes when the other bytes of X0 are
 unavailable. Trace a void call's clobber through the exit before treating
 it as a result.
+
+## Kernel type evidence
+
+In Local Types, separate the program's own records from system headers.
+Open the Image with the real load options, then issue a paged
+`local_types` request locating a record and a `local_type` request for
+its layout. Check `stats.origins`; a source of `none` does not mean the
+header library is empty. Check the same input with `neverd types --origin=btf`.
+For GKI and ordinary arm64 kernels, validate the Image's BTF and the linked
+vmlinux section independently. Repacking can renumber type IDs, even with
+the same build and the same record layouts. Compare each table by its own
+IDs, then compare sizes, member bit offsets and name collisions across the
+pair. Distinguish unions, typedefs, anonymous fields and bitfields.
+
+For a kernel with no BTF, check the embedded configuration when present and
+verify header-only types such as list_head, not a guessed task_struct. Do
+not select glibc based on an ELF note, or UEFI solely on the PE stub.
+Check x86 boot headers with both word sizes and the opposite-mode negative.
+A compressed boot payload is not directly readable BTF: use the extracted
+ELF. Retain a negative with BTF bytes in unrelated firmware.
 
 ## Paired boot image addresses
 
@@ -329,6 +363,12 @@ through a PHI, compare a low mask and a mask observing an unknown upper
 bit. Test each in HighC, LLVMC and LLVMC O0. A version-zero register
 definition in a later block can dominate an earlier read of its W view.
 Keep the incoming parameter path distinct from that local definition.
+
+For a decode error just past an ELF function, check whether its last BL
+targets kernel `panic` or a Rust runtime declaration returning `!`. Confirm
+that flat kallsyms and ELF supply the same identity. Check a returning
+near-name, and replay without the termination fact before accepting a
+shorter CFG. Neither a final BL nor a following type word proves no return.
 
 In `schedule_tail`, compare `preempt_schedule` and its `_notrace` variant.
 Both take no arguments and return void. Check the conditional path after

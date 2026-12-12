@@ -456,9 +456,23 @@ TEST(HeaderLibrary, EveryLibraryReadsLaidOutForItsDataModel) {
     ASSERT_NE(Types, nullptr) << Error;
     EXPECT_EQ(Types->dataModel(), headerLibraryModel(Library));
     EXPECT_EQ(Types->recordABI(), headerLibraryRecordABI(Library));
+    const bool Wide = headerLibraryModel(Library) != DataModel::ILP32;
+    if (Library == HeaderLibrary::LinuxKernelARM64 ||
+        Library == HeaderLibrary::LinuxKernelX64 ||
+        Library == HeaderLibrary::LinuxKernelX86) {
+      // A small set of common layouts, not a user-space C runtime.
+      EXPECT_GE(Types->size(), 38u);
+      EXPECT_TRUE(Types->prototypes().empty());
+      EXPECT_EQ(sizeOf(*Types, "list_head"), Wide ? 16u : 8u);
+      EXPECT_EQ(sizeOf(*Types, "rb_node"), Wide ? 24u : 12u);
+      EXPECT_EQ(sizeOf(*Types, "timespec64"), Wide ? 16u : 12u);
+      EXPECT_EQ(sizeOf(*Types, "kref"), 4u);
+      EXPECT_EQ(Types->find("task_struct"), nullptr);
+      EXPECT_EQ(Types->find("_IO_FILE"), nullptr);
+      continue;
+    }
     EXPECT_GT(Types->size(), 300u);
     EXPECT_GT(Types->prototypes().size(), 1000u);
-    const bool Wide = headerLibraryModel(Library) != DataModel::ILP32;
     if (headerLibrarySpelling(Library) == BuiltinSpelling::Windows) {
       EXPECT_EQ(sizeOf(*Types, "HANDLE"), Wide ? 8u : 4u);
       EXPECT_EQ(sizeOf(*Types, "SIZE_T"), Wide ? 8u : 4u);

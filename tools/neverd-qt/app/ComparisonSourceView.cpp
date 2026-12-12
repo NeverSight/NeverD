@@ -12,6 +12,7 @@
 #include "../ResourceLimits.h"
 #include "ComparisonSession.h"
 #include "ElidedLabel.h"
+#include "Icons.h"
 #include "Theme.h"
 #include "TypeSourceHighlighter.h"
 
@@ -185,13 +186,17 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   Options->setText(tr("Options"));
   Options->setPopupMode(QToolButton::InstantPopup);
   auto *Menu = new QMenu(Options);
-  Unlimited = Menu->addAction(tr("Remove instruction allowance"));
+  Unlimited = Menu->addAction(icon(QStringLiteral("text_view")),
+                              tr("Remove instruction allowance"));
   Unlimited->setCheckable(true);
-  UnlimitedWork = Menu->addAction(tr("Remove alignment work allowance"));
+  UnlimitedWork = Menu->addAction(icon(QStringLiteral("compare")),
+                                  tr("Remove alignment work allowance"));
   UnlimitedWork->setCheckable(true);
-  UnlimitedBytes = Menu->addAction(tr("Remove source evidence byte allowance"));
+  UnlimitedBytes = Menu->addAction(icon(QStringLiteral("hex")),
+                                   tr("Remove source evidence byte allowance"));
   UnlimitedBytes->setCheckable(true);
-  IncludePrelude = Menu->addAction(tr("Include declarations in alignment"));
+  IncludePrelude = Menu->addAction(icon(QStringLiteral("local_types")),
+                                   tr("Include declarations in alignment"));
   IncludePrelude->setCheckable(true);
   Options->setMenu(Menu);
   Toolbar->addWidget(ViewLabel);

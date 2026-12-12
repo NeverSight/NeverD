@@ -188,6 +188,19 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       return false;
     if (!Seen.insert(Value).second)
       continue;
+    // A projected cmpxchg captures both fields with one builtin. LLVM can
+    // freeze the pair before extraction, or either individual result.
+    if (const auto *Exchange = llvm::dyn_cast<llvm::AtomicCmpXchgInst>(Value)) {
+      if (Exchange->getPointerAddressSpace() != 0)
+        return false;
+      Anchors.push_back(Value);
+      for (const auto *Input :
+           {Exchange->getCompareOperand(), Exchange->getNewValOperand()}) {
+        Users[Input].push_back(Value);
+        Work.push_back(Input);
+      }
+      continue;
+    }
     auto *Type = llvm::dyn_cast<llvm::IntegerType>(Value->getType());
     if ((!Type && !Value->getType()->isPointerTy()) ||
         (Type && Type->getBitWidth() > 128) ||
@@ -264,8 +277,8 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       const bool AddressLoad =
           !Call->getType()->isVoidTy() &&
           validateAArch64AddressMemoryCall(Architecture, *Call);
-      if (llvm::isa<llvm::InlineAsm>(Call->getCalledOperand()) && !Supervisor &&
-          !AddressLoad)
+      if (Call->isInlineAsm() && !Supervisor && !AddressLoad &&
+          !isAArch64SystemRegisterRead(Architecture, *Call))
         return false;
       if (Callee && Callee->isIntrinsic()) {
         // These integer intrinsics have total scalar C projections. Their
@@ -337,6 +350,14 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
     const auto *Inst = llvm::dyn_cast<llvm::Instruction>(Value);
     if (!Inst)
       return false;
+    if (const auto *Extract = llvm::dyn_cast<llvm::ExtractValueInst>(Inst);
+        Extract &&
+        llvm::isa<llvm::AtomicCmpXchgInst>(Extract->getAggregateOperand())) {
+      const auto *Pair = Extract->getAggregateOperand();
+      Users[Pair].push_back(Value);
+      Work.push_back(Pair);
+      continue;
+    }
     // One member of a call's result is part of the bit pattern the call
     // returned. As for a scalar result, the arguments need their own proof.
     if (llvm::isa<llvm::ExtractValueInst, llvm::ExtractElementInst>(Inst)) {
@@ -1863,7 +1884,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     const auto Name = getName(Freeze);
     auto *Value = Freeze->getOperand(0);
     auto *Ty = Value->getType();
-    if (Ty->isIntegerTy() || Ty->isPointerTy() || Ty->isFloatingPointTy()) {
+    if (Ty->isIntegerTy() || Ty->isPointerTy() || Ty->isFloatingPointTy() ||
+        llvm::isa<llvm::AtomicCmpXchgInst>(Value)) {
       // Explicit undef/poison permits an arbitrary stable choice. Copying a
       // possibly-poison expression into C could instead introduce undefined
       // behavior before freeze has a chance to define its result.
@@ -6815,18 +6837,26 @@ bool LLVMCWriter::returnsIntegerRegisterPair(const llvm::CallBase &Call) const {
   if (Opts.TheArch != Arch::ARM && Opts.TheArch != Arch::X86 &&
       Opts.TheArch != Arch::MIPS32 && Opts.TheArch != Arch::MIPS32EL)
     return false;
-  // An analyst's signature states the callee's own result type, and so
-  // does the declaration of an import the call prints by name.
-  if (!Call.isIndirectCall() || Call.isInlineAsm() ||
-      Call.getCallingConv() != llvm::CallingConv::C || analystCallHint(Call) ||
-      (!Opts.PreserveLLVMFunctionTypes &&
-       !resolveImportCalleeName(Call.getCalledOperand()).empty()))
+  if (Call.isInlineAsm() || Call.getCallingConv() != llvm::CallingConv::C ||
+      analystCallHint(Call))
     return false;
   const auto *Pair = llvm::dyn_cast<llvm::StructType>(Call.getType());
   if (!Pair || Pair->getNumElements() != 2 ||
       !Pair->getElementType(0)->isIntegerTy(32) ||
       !Pair->getElementType(1)->isIntegerTy(32))
     return false;
+  // An indirect call through our integer cast already has a scalar
+  // result. For a named call the declaration must establish that fact:
+  // a large-file offset is an off64_t even when LLVM split it into words.
+  if (!Call.isIndirectCall() ||
+      (!Opts.PreserveLLVMFunctionTypes &&
+       !resolveImportCalleeName(Call.getCalledOperand()).empty())) {
+    const LibraryCallee Library = libraryCallee(Call);
+    if (!Library || Library.Prototype ||
+        !libc::headersReadWithGnuSource(libcVariant()) ||
+        !libc::returnsLargeFileOffset(Library.Name))
+      return false;
+  }
   // The record the pair prints as has exactly the integer's eight bytes.
   const auto &Layout = Call.getModule()->getDataLayout();
   const auto *Shape =

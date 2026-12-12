@@ -6985,8 +6985,16 @@ well as lift equivalence for system, carry, literal, unprivileged, atomic,
 memory-tag, SVE state and Advanced SIMD operands. They cross RMW order and
 width with a discarded result, check odd CASP pairs and overlapping loads,
 and distinguish vector list increments from register post-index operands.
-They also check MOPS phases and pointer overlap, and verify that native
-decoding of a ZA slice does not turn an unsupported lift into a Z transfer.
+They also check MOPS phases and pointer overlap. The SME transfer sweep
+covers every ZA selector, offset and base, both directions, and the
+separate ZT0 forms. `NeverDAArch64SVEPredicateTests` checks the actual
+loop and optional table tail through both source projections and native
+code generation. Calls and relocations must invalidate the leaf proof.
+For the SHA-3 vector operations, check both 64-bit lanes against independent
+rotates, not just native/full agreement. The LSUI extension is outside the
+Capstone subset. Verify full, light and lift-only decoding, discarded
+registers, ordering, aliases and invalid encodings. Check the tied compare
+input and memory clobber in HighC and in LLVMC before and after optimization.
 Use `NEVERD_PARITY_BIN` with a raw arm64 image for a whole-buffer differential
 walk. This includes embedded data and rejected words; report fast-path
 coverage separately on a fixed set of instruction positions. A fallback is
@@ -9315,6 +9323,15 @@ separately from decompilation. Report algorithmic and parallel gains separately;
 thread count alone does not establish faster loading on every input.
 
 ## Local types
+
+`BTFTypeImport.*` checks type-ID edges, anonymous members, bit offsets,
+wide enumerators, conflicting names and invalid input. Run
+`SessionCAPITest.LinuxKernelLocalTypesFollowTheLoadedImage` to verify the
+paged list and detail API on a bare kernel, a kernel with BTF and unrelated
+firmware in the same session. For real kernels compare the named record
+sizes and direct member bit offsets in Image and vmlinux against the same
+build, with debug sidecars disabled to isolate the BTF route. A fallback
+header declaration is not a recovered build-specific structure.
 
 `NeverDTypesTests` covers the local type library: builtin sizes per data
 model, how anonymous unions and structures are rebuilt from MSVC's flat member
@@ -16537,6 +16554,12 @@ the function saved and calls a routine nothing is known of, read with the
 frame the runtime enters it with, and its filter read as a function of its
 own; and a call whose caller releases the word it pushed for it right
 after, read as leaving its arguments.
+The Win64 cases in `FastX86WindowsTests.cpp` compare every configured
+kernel and user declaration against direct header lookup. They cover
+conflicting native service signatures, missing types and indirect results.
+`FastDecompile.Kernel*` checks the headings and calls that use those
+declarations, including unused stack arguments, partial register writes,
+an adjacent local and a callee with a truncated instruction.
 `FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add read as C's operations, and a conversion that rounds toward
@@ -24204,7 +24227,9 @@ when code overlaps or metadata vetoes a table. A synthetic linked PE exercises
 the loader through function discovery. Backward-edge cases reach code between
 previously visited ranges, retain table storage in skipped gaps, and reject an
 overlapping instruction whether its start or its operand was visited first
-on both x86 and x64. LLVM cases require runtime indices in
+on both x86 and x64. Overlapping parallel walks of a long instruction
+sequence count distinct starts once, both below and above the budget.
+LLVM cases require runtime indices in
 escaped table addresses, including code segments beyond the embedding limit,
 and reject unrelated code identities and unresolved pointers across formats.
 The focused target also runs `PointerRelocationBatch` to check the existing
