@@ -1118,9 +1118,10 @@ Open, in order:
 
 - **Qualify the remaining C++ lanes.** Apple Clang's macOS arm64 C++
   fixtures passed on the native runner in run 48715108557. On Linux arm64
-  hardware, run 48927914089 (job 150482885681) matched the C++ rethrow
-  fixture and all four Rust fixtures across 18 traces. The full GNU and
-  Clang C++ suite has passed under QEMU. Earlier run 48466840086 took the
+  hardware, run 48937701578 matched all 48 C++ and 14 Rust traces.
+  On Intel macOS, run 48939203490 matched all 48 C++ traces after
+  format recovery began using Mach-O section attributes inside `__TEXT`.
+  The full GNU and Clang C++ suite has passed under QEMU. Earlier run 48466840086 took the
   macOS arm64 runner's ItaniumSourceEH failures from 11
   to 5 (Mach-O data import bindings and `neverd_abi_aarch64.S` in the Rust
   links). Two are fixed since: HighC's `Base* b` for an AArch64 frame's catch
@@ -1326,16 +1327,19 @@ Open, in order:
 - **Go's darwin libc trampolines forward fixed parameters only.** Fixed
   (pairVariadicImportJumps): a function that is one direct jump to the stub
   of an import its C library declares variadic is that import's stub, which
-  both C backends write as passing the bounded variadic argument on with
-  `va_arg`, and its callers call the import. On darwin-arm64 the trampolines
+  both C backends forward to the import. On darwin-arm64 the trampolines
   called fcntl() and open() with no argument at all. Selected direct-jump
   trampolines now pass both arguments and the optional operand in both C
-  views on Intel and arm64 macOS (run 48928306720). The underlying raw
-  `__stubs` entry is a separate selection.
+  views on Intel and arm64 macOS (run 48928306720). In these binaries
+  the underlying import entries are in `__TEXT,__symbol_stub1`. Selecting
+  the trampoline or the stub directly preserves the tail transfer in
+  both C views.
 - **SEH local-unwind anchors.** Fixed. Both parent and handler targets
   reject a landing past folded work. The negative case in
   `LocalUnwindNeverEntersPastFoldedWork` checks that the search cannot
-  substitute a later statement for the rejected anchor.
+  substitute a later statement for the rejected anchor. The x64 optimized
+  `xcpt4` regression also checks that the handler re-enters before the
+  count reload when the last ordinary goto disappears.
 - **Debug names of frame locals.** DWARF's `resolveVariable` takes offsets
   from the CFA, while LLVM C (`debugFrameVariable`) and HighC pass
   displacements from the entry stack pointer, 8 bytes apart on x86-64; PDB's

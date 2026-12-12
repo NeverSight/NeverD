@@ -29742,12 +29742,12 @@ original EXE and PDB for any failing MSVC comparison.
 | Linux x86-64 ELF | C++, Itanium, libstdc++ | Clang 18, GCC 13 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
-| macOS arm64 Mach-O | C++, Rust and Go | Apple Clang, rustc 1.93.1, Go 1.26.5 | `NeverDItaniumSourceEHTests`, `NeverDGoSourceEHTests` | In [run 48928499325](https://github.com/NeverSight/NeverD/actions/runs/48928499325), all 24 selected C++ and Rust tests and both Go tests passed. Both C views matched the panic hook and SIGABRT on the Rust abort paths. |
+| macOS arm64 Mach-O | C++, Rust and Go | Apple Clang, rustc 1.93.1, Go 1.26.5 | `NeverDItaniumSourceEHTests`, `NeverDGoSourceEHTests` | In [run 48936353473](https://github.com/NeverSight/NeverD/actions/runs/48936353473), all 24 selected C++ and Rust tests and both Go tests in that revision passed. Both C views matched the panic hook and SIGABRT on the Rust abort paths. |
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC 14.52.37025 at /Od and /O2, Clang C | `NeverDMsvcSourceEHTests` | Six fixtures, four compiler profiles and two C routes matched the original exit status and output in 48 Windows 10 executions with Microsoft VC runtime 14.44.35211. The replay used the EXE/PDB pairs from [run 48924124207](https://github.com/NeverSight/NeverD/actions/runs/48924124207) and Clang-compiled fixture dependencies. |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc`, opt-level 2 | `NeverDMsvcSourceEHTests` | The original and both C routes exited successfully and printed the same 88 bytes on Windows 10 with the Microsoft VC runtime. |
 | Windows x64 PE | Go | Go 1.26.5, Microsoft static UCRT | `NeverDGoSourceEHTests` | Twelve profiles ran on Windows 10. The normal output matched after newline normalization. An unrecovered panic produced the original first diagnostic line and exit code 2 in every profile. |
-| Linux arm64 ELF | C++, Rust and Go | Clang 23, rustc 1.93.1, Go 1.26.5, glibc | Native fixture replay | [run 48927914089](https://github.com/NeverSight/NeverD/actions/runs/48927914089) matched the C++ rethrow and four Rust fixtures on arm64 hardware. Ten Go profiles matched normal and unrecovered panic outcomes. |
-| macOS x86-64 Mach-O | C++, Rust and Go | macOS 15.8.3, Apple Clang, rustc 1.93.1, Go 1.26.5 | Native fixture replay | All 18 comparisons of C++ rethrow and Rust unwind and abort passed in [run 48932384468](https://github.com/NeverSight/NeverD/actions/runs/48932384468). Ten Go profiles matched both paths in [run 48927914089](https://github.com/NeverSight/NeverD/actions/runs/48927914089). |
+| Linux arm64 ELF | C++, Rust and Go | Clang 23, rustc 1.93.1, Go 1.26.5, glibc 2.39 | Native fixture replay | On Ubuntu 24.04 arm64, [run 48937701578](https://github.com/NeverSight/NeverD/actions/runs/48937701578) matched status and both output streams in 48 C++ and 14 Rust comparisons. Ten Go profiles matched normal and unrecovered panic outcomes in [run 48927914089](https://github.com/NeverSight/NeverD/actions/runs/48927914089). |
+| macOS x86-64 Mach-O | C++, Rust and Go | macOS 15, Apple Clang 17, rustc 1.93.1, Go 1.26.5 | Native fixture replay | Both C views matched all 48 C++ executions at `-O0` and `-O2` in [run 48939203490](https://github.com/NeverSight/NeverD/actions/runs/48939203490). Rust unwind and abort matched in all 14 comparisons in [run 48932384468](https://github.com/NeverSight/NeverD/actions/runs/48932384468). Ten Go profiles matched both paths in [run 48927914089](https://github.com/NeverSight/NeverD/actions/runs/48927914089). |
 | Windows arm64 PE | Go and Rust | Windows 11 build 26200, Microsoft CRT, Go 1.26.5, rustc 1.93.1 | Native fixture replay | All 20 Go comparisons and 12 CRT controls matched in [run 48932062390](https://github.com/NeverSight/NeverD/actions/runs/48932062390). All 16 Rust abort comparisons matched in [run 48934102950](https://github.com/NeverSight/NeverD/actions/runs/48934102950). C++ and Rust unwind remain open. |
 | Android x86-64 ELF | C++, Go and Rust | API 35 emulator, NDK r30, Go 1.26.5, rustc 1.93.1 | Emulator replay | [run 48933475192](https://github.com/NeverSight/NeverD/actions/runs/48933475192) matched 18 comparisons after Android RELR rebasing. |
 | Android arm64 ELF | C++, Go and Rust | NDK r30, API 29 | Cross-link | Ten translated programs linked across [run 48928231876](https://github.com/NeverSight/NeverD/actions/runs/48928231876) and [run 48932636874](https://github.com/NeverSight/NeverD/actions/runs/48932636874). Execution remains open. |
@@ -29761,6 +29761,15 @@ drop order, payload and process status. The first Android x86-64 attempt in
 run 48928231876 lost four Go diagnostics. Only the later Android replay
 counts toward the result. These observations cover the listed fixtures.
 They do not establish support for all desktop cases on mobile targets.
+
+The extended Go replay builds the same defer fixture with the default
+optimizer and with `-gcflags='all=-N -l'`. Both generated C views compile
+without comments at `-O0` and `-O2`. The normal trace must match in full.
+An unrecovered panic must match the first diagnostic line and exit 2.
+All 16 comparisons passed on the [iOS 18.5 Simulator](https://github.com/NeverSight/NeverD/actions/runs/48940398175/job/150523696488)
+and all 16 on the [Android API 35 emulator](https://github.com/NeverSight/NeverD/actions/runs/48941032866).
+The first run's Android emulator could not locate its virtual device.
+Its Android arm64 and iOS device jobs each linked eight programs.
 
 For MSVC whole-image coverage, translate the scalar FH3 and FH4 `/Od`
 images and the FH4 `/O2` catch ladder in both views. Compile the six C

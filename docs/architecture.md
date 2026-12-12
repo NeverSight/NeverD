@@ -10111,7 +10111,11 @@ function out unless the pad heads a loop. The same check applies to an SEH
 local-unwind target in either the parent or its handler. An instruction
 folded across the target prevents an anchor there. The search distinguishes
 that refusal from an absent target so a later statement cannot stand in for
-the lost entry. HighC prints a call that may unwind
+the lost entry. When several effects of one instruction share a block,
+the block owns their only address. Flattening keeps that address ahead of
+all the effects if the dispatcher enters there, even after the last ordinary
+jump disappears. This keeps a finally's local unwind ahead of the load
+that supplies its next comparison. HighC prints a call that may unwind
 into a pad as its own statement where both arms of a conditional return calls,
 too. When a freeze reads it, LLVM C takes an AArch64 address-mode load's result
 as the bytes it loaded, as it takes a load instruction's. LLVM C declares and
@@ -10329,7 +10333,10 @@ the single-function view follows destructor entries in the unwind map and
 callback RVAs in the checked ThrowInfo passed to `_CxxThrowException`.
 The view includes completely lifted callbacks as local C definitions. An
 independently selected callback has external linkage. A missing type record or
-callback produces a source refusal identifying the original address. The
+callback produces a source refusal identifying the original address. A
+partial LLVM C selection can still show a proven catch return as the
+number its parent compares. The missing callback prevents executable
+dispatch for its group and does not authorize a cross-function label. The
 return contracts give a C++ unwind funclet a void return because the runtime
 discards its result. A single
 function's C names a COFF vftable by its symbol, with the extent its entries
@@ -14267,11 +14274,12 @@ the variadic ones too, which C cannot pass on from a function of its own.
 The function's own first instruction alone counts: every function symbol's
 in a whole load, again once Go's table has named the functions a stripped
 image's symbols leave out (`publishGoSymbols`), and the selected entries' in
-a `--func` load. Both C backends
-then write it as the stub of a variadic import (`variadicImportOfStub`):
-fcntl's passes the one variadic argument fcntl reads on with `va_arg`, which
-reads Darwin's stack word as it reads Linux's register, and its callers call
-fcntl with the argument they set. A HighC unit that names the stub before
+a `--func` load. Both C backends write the paired entry as a variadic
+stub (`variadicImportOfStub`). For Darwin's `fcntl` and `open`, a verified
+x86-64 or arm64 veneer jumps directly to the import. The jump preserves
+the optional operand in its register or stack slot and avoids reading past
+the fixed parameters when the caller supplied no extra argument.
+A HighC unit that names the stub before
 its definition, as Go's syscall wrappers do by taking its address, declares
 it by the same signature (`variadicStubSignature`). A jump to a routine with fixed parameters
 stays a function of its own. Thunks to the image's own routines are not
@@ -15775,6 +15783,13 @@ Writable or unsupported formats supply no contract. Darwin and Windows retain
 their distinct variadic policies. Register-only argument searches cross checked
 indexed memory operations without relaxing stack-slot alias barriers, and DCE
 keeps their reaching definitions through multiple predecessor blocks.
+
+On x86-64 Mach-O, the loader's `sectionHoldsInstructions` distinguishes
+read-only data from instructions inside the executable `__TEXT` segment.
+The format and its terminator must fit in the same segment and, when
+present, the same data section. This lets `printf` use just the operands
+named by an immutable format even when later registers hold unrelated
+temporaries.
 
 A formatted call's MedIR inputs are every argument its format names, in the
 source's order, a floating one as the scalar in its vector register's low lane
