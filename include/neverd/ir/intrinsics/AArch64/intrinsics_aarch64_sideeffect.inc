@@ -36,6 +36,7 @@ SIDEEFFECT(Intrinsic::Stg);
 // cache / TLB
 SIDEEFFECT(Intrinsic::Dc);
 SIDEEFFECT(Intrinsic::A64_SveRegisterTransfer);
+SIDEEFFECT(Intrinsic::A64_SmeStateTransfer);
 SIDEEFFECT(Intrinsic::A64_SveVectorCount);
 SIDEEFFECT(Intrinsic::A64_ShadowCallStackPush);
 SIDEEFFECT(Intrinsic::A64_ShadowCallStackPop);

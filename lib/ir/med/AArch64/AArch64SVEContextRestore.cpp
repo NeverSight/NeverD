@@ -10,6 +10,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SMETransfer.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
@@ -384,7 +385,8 @@ struct PhysicalLeaf {
   bool Transfer = false, LocalWrite = false, WritesFFR = false;
 
   bool accepts(const DecodedInsn &I, uint32_t Word) {
-    if (isAArch64SveRegisterTransferWord(Word)) {
+    const AArch64SMETransfer SME{Word};
+    if (isAArch64SveRegisterTransferWord(Word) || SME.array() || SME.table()) {
       Transfer = true;
       return true;
     }
@@ -481,7 +483,9 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
   Decoder Decode;
   if (!Decode.init(Arch::AArch64))
     return {};
-  std::string Assembly = ".arch_extension sve";
+  bool NeedsSME = false, NeedsSME2 = false;
+  constexpr llvm::StringLiteral Prefix = ".arch_extension sve";
+  std::string Assembly = Prefix.str();
   for (va_t A = Low.Entry; A < End; A += Width) {
     const auto *At = Bytes + (A - Low.Entry);
     const auto Word = readLE<uint32_t>(At);
@@ -492,15 +496,17 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
     DecodedInsn I{};
     if (Decode.decodeOne(At, Width, A, I) != Width || !I.Raw)
       return {};
-    if (I.Id == AARCH64_INS_RDSVL || I.Id == AARCH64_INS_ADDSVL ||
-        I.Id == AARCH64_INS_ADDSPL)
-      Assembly += "\n.arch_extension sme";
-    if (I.Id == AARCH64_INS_PTRUE && aarch64_sve::isPtrueCounter(Word))
-      Assembly += "\n.arch_extension sme2";
+    const AArch64SMETransfer SME{Word};
+    if (SME.array() || I.Id == AARCH64_INS_RDSVL ||
+        I.Id == AARCH64_INS_ADDSVL || I.Id == AARCH64_INS_ADDSPL)
+      NeedsSME = true;
+    if (SME.table() ||
+        (I.Id == AARCH64_INS_PTRUE && aarch64_sve::isPtrueCounter(Word)))
+      NeedsSME2 = true;
     if (I.Id == AARCH64_INS_CNTP) {
       const auto Count = aarch64_sve::decodeCount(Word);
       if (Count && Count->Form == aarch64_sve::CountForm::CounterPopulation)
-        Assembly += "\n.arch_extension sme2";
+        NeedsSME2 = true;
     }
     const llvm::StringRef Mnemonic(I.Raw->mnemonic);
     llvm::StringRef Operands(I.Raw->op_str);
@@ -540,6 +546,9 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
   if ((CheckLeaf && !Leaf.Transfer && (!Leaf.LocalWrite || Leaf.WritesFFR)) ||
       hasRelocationProvenanceIn(Image, Low.Entry, End))
     return {};
+  if (NeedsSME2 || NeedsSME)
+    Assembly.insert(Prefix.size(), NeedsSME2 ? "\n.arch_extension sme2"
+                                             : "\n.arch_extension sme");
   return std::make_shared<const std::string>(std::move(Assembly));
 }
 

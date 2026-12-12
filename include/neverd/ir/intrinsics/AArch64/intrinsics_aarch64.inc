@@ -219,3 +219,8 @@ A64_LinuxAlternativeApplied,
 // Source projections of the physical x18 shadow-stack memory transfers.
 A64_ShadowCallStackPush,
 A64_ShadowCallStackPop,
+
+// Physical SME array-vector or table transfer: word, base, [W selector].
+// Direction, the shared slice/address multiple and the register bank are
+// part of the instruction word, not a fixed-width scalar load or store.
+A64_SmeStateTransfer,

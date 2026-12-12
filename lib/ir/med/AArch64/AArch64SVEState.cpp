@@ -257,6 +257,8 @@ const char *validateAArch64SVEState(const MedFunc &Func, Arch Architecture) {
       if (HasState)
         break;
       const auto Id = intrinsic(Op);
+      if (Id == Intrinsic::A64_SmeStateTransfer)
+        return kStatePhysicalSME;
       if (Id && Architecture == Arch::AArch64 && writesCalleeSavedZ(Op, *Id))
         return kStatePhysicalReturn;
       HasState |=

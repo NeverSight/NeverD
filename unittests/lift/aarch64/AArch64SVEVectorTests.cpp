@@ -1179,6 +1179,36 @@ TEST(AArch64SVEVector,
   }
 }
 
+TEST(AArch64SVEVector, MatrixStateTransfersPreserveSelectorsAndTable) {
+  // RDSVL; clear W12; advance base by SVL and selector by 1; loop.
+  // The optional ZT0 transfer is guarded by an independent live-in.
+  for (unsigned Store : {0u, 1u << 21}) {
+    const uint32_t ZA = 0xe1000000 | Store;
+    const uint32_t ZT = 0xe11f8000 | Store;
+    for (const auto &Words : std::vector<std::vector<uint32_t>>{
+             {ZA | 0x63efu, kCPAReturn}, // W15 + 15, [SP, #15, mul vl]
+             {ZT | 0x120u, kCPAReturn},  // [X9]
+             {0xd503245f, 0x04bf5822, 0x5280000c, ZA, 0x8b020000, 0x9100058c,
+              0xeb0c005f, 0x54ffff81, 0xb4000041, ZT, kCPAReturn}}) {
+      const auto F = liftSVELeaf(sveLeafImage(Words));
+      ASSERT_TRUE(F.AArch64SVEContextRestore);
+      for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)}) {
+        EXPECT_NE(Source.find("__attribute__((naked))"), std::string::npos);
+        compileSource(Source, Words, /*ExactText=*/true);
+      }
+    }
+
+    // Never substitute a normal C call ABI for an unproven matrix context.
+    for (uint32_t Word : {ZA, ZT}) {
+      auto Image = sveLeafImage({Word, kCPAReturn});
+      Image.BaseRelocations.push_back({kEntry, 0});
+      expectStateRejected(liftSVELeaf(Image));
+      expectStateRejected(
+          liftSVELeaf(sveLeafImage({Word, 0x94000002u, kCPAReturn})));
+    }
+  }
+}
+
 TEST(AArch64SVEVector, PartialRegisterTransfersPreservePhysicalOutputs) {
   const std::vector<std::vector<uint32_t>> Cases{
       {0x4ea81d08, kCPAReturn}, // mov v8.16b,v8.16b clears upper Z8
