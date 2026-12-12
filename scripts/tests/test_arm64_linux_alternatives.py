@@ -1006,18 +1006,23 @@ def check_efi_sections(neverd, folder):
     """A raw project still uses the flat Image's verified EFI protections."""
     path = folder / "efi.Image"
     base = 0x960000
-    data = bytearray(0x2800)
-    struct.pack_into("<II8xQ32xII", data, 0, 0x91005A4D, branch(4, 0x1000),
-                     0x4000, 0x644D5241, 64)
-    struct.pack_into("<4sHH12xHH", data, 64, b"PE\0\0", 0xAA64, 2, 160, 0x206)
-    opt = 64 + 24
-    struct.pack_into("<H14xI12xII16xII4xH", data, opt, 0x20B, 0x1000, 0x1000,
-                     0x200, 0x4000, 0x1000, 10)
+    pe, opt = 0x100, 0x118
     text, writable = opt + 160, opt + 200
-    struct.pack_into("<8sIIII12xI", data, text, b".text", 0x1000, 0x1000, 0x1000,
-                     0x1000, 0x60000020)
-    struct.pack_into("<8sIIII12xI", data, writable, b".data", 0x2000, 0x2000, 0x800,
-                     0x2000, 0xC0000040)
+
+    def add_stub(image, split, extent, boot):
+        struct.pack_into("<II8xQ32xII", image, 0, 0x91005A4D, branch(4, boot),
+                         extent, 0x644D5241, pe)
+        struct.pack_into("<4sHH12xHH", image, pe, b"PE\0\0", 0xAA64, 2, 160, 0x206)
+        struct.pack_into("<H14xI12xII16xII4xH", image, opt, 0x20B, 0x1000, 0x1000,
+                         0x200, extent, 0x1000, 10)
+        size = split - 0x1000
+        struct.pack_into("<8sIIII12xI", image, text, b".text", size, 0x1000, size,
+                         0x1000, 0x60000020)
+        struct.pack_into("<8sIIII12xI", image, writable, b".data", extent - split,
+                         split, len(image) - split, split, 0xC0000040)
+
+    data = bytearray(0x2800)
+    add_stub(data, 0x2000, 0x4000, 0x1000)
     # Read a zero-filled word at RVA 0x3028.
     struct.pack_into("<III", data, 0x1000, 0xD0000008, 0xB9402900, RET)
     opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
@@ -1059,11 +1064,27 @@ def check_efi_sections(neverd, folder):
                          (padded, ["--load-size=0x2800"]), (data, ["--load-offset=4"]),
                          (data, [f"--load-entry={base + 0x2000:#x}"])):
         assert segments(image, *extra)[0][0] == "seg000", extra
-    for at in (0, 16, 56, 68, opt + 56, opt + 68, text + 8, text + 20, text + 39,
+    for at in (0, 16, 56, pe + 4, opt + 56, opt + 68, text + 8, text + 20, text + 39,
                writable, writable + 12, writable + 20, writable + 39):
         broken = bytearray(data)
         broken[at] ^= 0x20
         assert segments(broken)[0][0] == "seg000", at
+
+    # A per-CPU access escapes through a large EFI data section. Text-only
+    # kallsyms has no object extent for the address used with TPIDR_EL1.
+    entry = 0x1100
+    large = make_image(0x1000, text_only=True, extra_symbols=[(entry, "Ttake_address")])
+    large.extend(bytes(0x4000 - len(large)))
+    add_stub(large, 0x3000, 0x203000, 0x2100)
+    struct.pack_into("<6I", large, entry, 0xD0000000, 0x91002000, 0xD538D082,
+                     0xB8626802, 0xB9000022, RET)
+    path.write_bytes(large)
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        subprocess.run([neverd, "decompile", *opts, *route, f"--func={base + entry:#x}",
+                        "-o", str(output)], check=True)
+        source = output.read_text()
+        assert "tpidr_el1" in source and "__builtin_trap" not in source, source
+        assert ("0x3008" if route else f"&unk_{base + 0x3008:X}") in source, source
 
 
 def check_startup_bss(neverd, folder):
