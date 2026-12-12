@@ -236,7 +236,8 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
   const char *Functions[] = {
       "pred_return_arm",     "pred_single_arm",           "pred_return_thumb",
       "pred_it_split_thumb", "pred_it_skip_select_thumb", "aeabi_divmod_thumb",
-      "aeabi_ulmod_thumb",   "aeabi_ulmod_stack_thumb"};
+      "aeabi_ulmod_thumb",   "aeabi_ulmod_stack_thumb",   "joined_srem_thumb",
+      "joined_urem_thumb",   "joined_no_rem_thumb"};
   llvm::LLVMContext Ctx;
   PipelineOptions Opts;
   Opts.EmitDumpOutput = false;
@@ -289,6 +290,18 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
       << DivmodBody;
   EXPECT_NE(DivmodBody.find(">> 32"), std::string::npos) << DivmodBody;
   EXPECT_EQ(DivmodBody.find("__builtin_trap"), std::string::npos) << DivmodBody;
+  for (const char *Name : {"joined_srem_thumb", "joined_urem_thumb"}) {
+    SCOPED_TRACE(Name);
+    const std::string Joined = definitionBody(Source, Name);
+    ASSERT_FALSE(Joined.empty());
+    EXPECT_NE(Joined.find(">> 32"), std::string::npos) << Joined;
+    EXPECT_NE(Joined.find("7"), std::string::npos) << Joined;
+    EXPECT_EQ(Joined.find("__builtin_trap"), std::string::npos) << Joined;
+  }
+  // The quotient-only helper supplies no R1 on the call edge.
+  const std::string Missing = definitionBody(Source, "joined_no_rem_thumb");
+  ASSERT_FALSE(Missing.empty());
+  EXPECT_NE(Missing.find("__builtin_trap"), std::string::npos) << Missing;
   // The 64-bit divmod helper takes four words, whatever the caller stored
   // on its stack, and leaves the remainder in R3:R2: the dividend less the
   // quotient times the divisor.

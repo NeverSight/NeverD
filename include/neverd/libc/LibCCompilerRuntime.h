@@ -25,14 +25,14 @@ namespace neverd::libc {
 inline constexpr auto kCompilerRuntimeArity = std::to_array<LibCArityEntry>({
     // Two words.  A compiler calls them with whatever it last left in R2 and
     // R3, which they never read.  The divmod forms return the quotient in R0
-    // and the remainder in R1, which their callers' reads of R1 show.
+    // and the remainder in R1, whether a caller reads one or both results.
     {"aeabi_idiv", {2, 0}},
     {"aeabi_uidiv", {2, 0}},
     {"aeabi_idivmod", {2, 0}},
     {"aeabi_uidivmod", {2, 0}},
     // Two double words, each in a register pair: four words.  Their results
     // are a quotient and a remainder in two pairs, which
-    // LowToMedConverter::modelLongDivModCalls models.
+    // LowToMedConverter::modelArmDivModCalls models.
     {"aeabi_ldivmod", {4, 0}},
     {"aeabi_uldivmod", {4, 0}},
 });

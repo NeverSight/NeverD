@@ -135,7 +135,7 @@ pcre2.
   parser was decoded. gimli `FileEntry::clone` now shows the same guard where
   it stores an unused payload from `%r15` and `%r11`.
   ARM's 64-bit divmod helpers leave their remainder in R3:R2
-  (`modelLongDivModCalls`), so a clang Thumb Lua's `str_rep` passes R3:R2,
+  (`modelArmDivModCalls`), so a clang Thumb Lua's `str_rep` passes R3:R2,
   set on one way into its error path and not on the other, to the
   variadic `luaL_error` as guarded arguments, which trap on that path.
   The fixed-arity some-way rule (a call that loads no vector count stops at
@@ -842,7 +842,7 @@ typed call argument printed.
   callers keep the low half, so the values hold, but the declaration is
   `int64_t` where the routine returns a pointer.
 - **ARM: a routine returning a 64-bit integer keeps 32 bits.** With the
-  64-bit divmod helpers modelled (`modelLongDivModCalls`), a clang Thumb
+  64-bit divmod helpers modelled (`modelArmDivModCalls`), a clang Thumb
   Lua's `luaV_mod` and `luaV_idiv` compute their results without traps,
   but they are declared `int32_t` where `lua_Integer` is 64 bits, though
   every return of `luaV_mod` sets R1 (`adc`/`movpl r1, r3` after the

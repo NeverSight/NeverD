@@ -242,3 +242,22 @@ it_skip_keeps_r3_thumb:
     mov r0, r3
     bx lr
     .size it_skip_keeps_r3_thumb, .-it_skip_keeps_r3_thumb
+
+.macro join_mod name, helper
+.global \name
+.type \name, %function
+.thumb_func
+\name:
+  push {r4, lr}
+  cmp r2, #0
+  beq 1f
+  bl \helper
+  b 2f
+1: movs r1, #7
+2: mov r0, r1
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+join_mod joined_srem_thumb, __aeabi_idivmod
+join_mod joined_urem_thumb, __aeabi_uidivmod
+join_mod joined_no_rem_thumb, __aeabi_uidiv
