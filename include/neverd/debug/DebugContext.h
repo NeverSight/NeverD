@@ -415,7 +415,7 @@ public:
 
   /// The Go register ABI placement of a source function at this exact entry,
   /// where authenticated type information describes one large stack result
-  /// alongside scalar register results.
+  /// and any accompanying scalar register results.
   virtual std::optional<GoMixedResultLayout>
   resolveGoMixedResultLayout(va_t) const {
     return std::nullopt;

@@ -1361,6 +1361,7 @@ std::vector<uint8_t> makeELFDWARFGoFixture(bool RegisterABI) {
   declare(7, DW_TAG_array_type, true,
           {{DW_AT_byte_size, DW_FORM_data1}, {DW_AT_type, DW_FORM_ref4}});
   declare(8, DW_TAG_subrange_type, false, {{DW_AT_count, DW_FORM_data1}});
+  declare(9, DW_TAG_pointer_type, false, {{DW_AT_type, DW_FORM_ref4}});
   appendULEB(Abbrev, 0);
 
   std::vector<uint8_t> Info;
@@ -1383,6 +1384,9 @@ std::vector<uint8_t> makeELFDWARFGoFixture(bool RegisterABI) {
   text("int");
   Info.push_back(8);
   Info.push_back(DW_ATE_signed);
+  const uint32_t Pointer = here();
+  appendULEB(Info, 9);
+  appendU32LE(Info, Int);
   const uint32_t String = here();
   appendULEB(Info, 3);
   text("string");
@@ -1414,11 +1418,12 @@ std::vector<uint8_t> makeELFDWARFGoFixture(bool RegisterABI) {
     Next += 2;
   };
   const auto input = [&](llvm::StringRef Name,
-                         std::initializer_list<uint8_t> Location) {
+                         std::initializer_list<uint8_t> Location,
+                         uint32_t Type = 0) {
     appendULEB(Info, 5);
     text(Name);
     Info.push_back(0);
-    appendU32LE(Info, Int);
+    appendU32LE(Info, Type ? Type : Int);
     appendULEB(Info, Location.size());
     Info.insert(Info.end(), Location);
   };
@@ -1442,19 +1447,19 @@ std::vector<uint8_t> makeELFDWARFGoFixture(bool RegisterABI) {
   result("~r0", Int);
   result("~r1", Int);
   Info.push_back(0);
-  const auto mixed = [&](llvm::StringRef Name, bool Two, uint32_t Stack) {
+  const auto mixed = [&](llvm::StringRef Name, unsigned Words, uint32_t Stack) {
     function(Name, 1);
     input("a", {DW_OP_reg0});
-    input("b", {DW_OP_reg3});
-    result("~r0", Int);
-    if (Two)
-      result("~r1", Int);
-    result(Two ? "~r2" : "~r1", Stack);
+    input("b", {DW_OP_reg3}, Pointer);
+    for (unsigned I = 0; I < Words; ++I)
+      result("~r" + std::to_string(I), Int);
+    result("~r" + std::to_string(Words), Stack);
     Info.push_back(0);
   };
-  mixed("main.mixedOne", false, IntegerArray);
-  mixed("main.mixedTwo", true, IntegerArray);
-  mixed("main.floatAggregate", true, FloatArray);
+  mixed("main.onlyStack", 0, IntegerArray);
+  mixed("main.mixedOne", 1, IntegerArray);
+  mixed("main.mixedTwo", 2, IntegerArray);
+  mixed("main.floatAggregate", 2, FloatArray);
   function("runtime.asm", 2);
   Info.push_back(0);
   function("type:.eq.main.T", 3);
@@ -2396,12 +2401,14 @@ TEST(DWARFGoSignatures, EqualInputAndFrameSizesHaveDistinctResultRegisters) {
   const GoDWARFFunctions Go = loadGoDWARFFixture(/*RegisterABI=*/true);
   ASSERT_NE(Go.Context, nullptr);
   for (const auto &[Name, Results] :
-       {std::pair{"main.mixedOne", 1u}, std::pair{"main.mixedTwo", 2u}}) {
+       {std::pair{"main.onlyStack", 0u}, std::pair{"main.mixedOne", 1u},
+        std::pair{"main.mixedTwo", 2u}}) {
     SCOPED_TRACE(Name);
     const va_t Entry = Go.ByName.at(Name).Addr;
     const auto Layout = Go.Context->resolveGoMixedResultLayout(Entry);
     ASSERT_TRUE(Layout);
     EXPECT_EQ(Layout->RegisterInputs, (std::vector<uint16_t>{8, 8}));
+    EXPECT_EQ(Layout->PointerInputs, (std::vector<bool>{false, true}));
     EXPECT_EQ(Layout->RegisterResults, (std::vector<uint16_t>(Results, 8)));
     EXPECT_EQ(Layout->StackResultOffset, 0u);
     EXPECT_EQ(Layout->StackResultBytes, 184u);

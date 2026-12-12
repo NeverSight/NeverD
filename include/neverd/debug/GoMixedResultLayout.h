@@ -21,6 +21,8 @@ struct GoMixedResultLayout {
   /// Byte width by ordinal in Go's integer input and result register banks.
   std::vector<uint16_t> RegisterInputs;
   std::vector<uint16_t> RegisterResults;
+  /// Whether each register input has a pointer type in the declaration.
+  std::vector<bool> PointerInputs;
   /// The aggregate in the caller's argument frame, and the entire frame
   /// including the register inputs' spill slots.
   uint32_t StackResultOffset = 0;

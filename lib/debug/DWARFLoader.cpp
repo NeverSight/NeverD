@@ -2073,6 +2073,9 @@ DWARFDebugContext::Impl::goMixedResultLayout(llvm::DWARFDie Die) const {
       if (Bank.size() == BankSize)
         return std::nullopt;
       Bank.push_back(Scalar.Size);
+      if (!AtResults)
+        Layout.PointerInputs.push_back(Scalar.Kind ==
+                                       AuthenticatedReturnKind::Pointer);
       continue;
     }
     if (!AtResults || Layout.StackResultBytes ||
@@ -2097,7 +2100,7 @@ DWARFDebugContext::Impl::goMixedResultLayout(llvm::DWARFDie Die) const {
     }
     Layout.StackResultBytes = static_cast<uint32_t>(Shape->Bytes);
   }
-  if (!Layout.StackResultBytes || Layout.RegisterResults.empty())
+  if (!Layout.StackResultBytes)
     return std::nullopt;
   uint64_t FrameBytes = Layout.StackResultBytes;
   for (const uint16_t Width : Layout.RegisterInputs)
