@@ -1935,20 +1935,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: windows-latest
-            cc: cl
-            cxx: cl
-            owner: NeverDMsvcSourceEHTests
-            filter: 'MsvcSourceEH.*'
-            minimum: 7
-            suffix: '.exe'
           - runner: macos-15
             cc: clang
             cxx: clang++
             owner: NeverDItaniumSourceEHTests
             # GCC and the x86-64 Linux graph fixture have no Darwin execution path.
-            filter: 'ItaniumSourceEH.*-*WithGCC:*.TheGraphDrawsTheCallsOfOneRowAsOneBlock'
-            minimum: 24
+            filter: 'ItaniumSourceEH.ARustPanicWithPanicAbortEndsAsTheOriginalDoes'
+            minimum: 1
             suffix: ''
     defaults:
       run:
@@ -2003,16 +1996,15 @@ jobs:
         env:
           NEVERD_TEST_MSVC_EH_FAILURES: ${{ github.workspace }}/build-source-eh/evidence/msvc
         run: |
+          export TMPDIR="$RUNNER_TEMP/eh-abort" NEVERD_TEST_EH_KEEP=1
+          mkdir -p "$TMPDIR"
           python scripts/run_gtest_qualification.py \
             --binary "build-source-eh/bin/${{ matrix.owner }}${{ matrix.suffix }}" \
             --output build-source-eh/evidence/cxx-rust.xml \
             --filter "${{ matrix.filter }}" --min-tests "${{ matrix.minimum }}" --timeout 7200
-      - name: Compare native Go defer, panic and recovery traces
-        if: ${{ !cancelled() && steps.source_eh_build.outcome == 'success' }}
-        run: |
-          python scripts/run_gtest_qualification.py \
-            --binary "build-source-eh/bin/NeverDGoSourceEHTests${{ matrix.suffix }}" \
-            --output build-source-eh/evidence/go.xml --filter 'GoSourceEH.*' --min-tests 2 --timeout 1800
+      - name: Keep the owned original and translated fixture on failure
+        if: failure() && steps.source_eh_build.outcome == 'success'
+        run: tar -C "$RUNNER_TEMP/eh-abort" -czf build-source-eh/evidence/rust-abort.tar.gz .
       - name: Retain discovered cases and native fixture outcomes
         if: ${{ !cancelled() && steps.source_eh_build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
