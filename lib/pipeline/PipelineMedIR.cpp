@@ -829,8 +829,11 @@ std::set<unsigned> unreadArgumentPositions(const MedFunc &Func,
         llvm::any_of(Func.MultiReturn, [&](const MedReturnReg &Field) {
           return overlaps(Field.RegOff, Field.Size, Register, Width);
         });
-    if (RegistersOpen || Register == TRI.IntReturnReg ||
-        (Result && !NarrowResult && !writtenAtEntry(Register)))
+    // A narrow return still exposes its primary register. A full write
+    // in the entry block kills that incoming value on every return path.
+    if (RegistersOpen ||
+        (Result && (Register == TRI.IntReturnReg || !NarrowResult) &&
+         !writtenAtEntry(Register)))
       Unread.erase(static_cast<unsigned>(I));
   }
 

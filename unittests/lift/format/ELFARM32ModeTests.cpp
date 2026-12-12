@@ -1191,6 +1191,107 @@ callee:
   EXPECT_EQ(Image->Mode, InstructionMode::MixedARMThumb);
 }
 
+// An unknown r4 is passed in r0 ahead of two actual arguments. A callee
+// can ignore it only if no byte is observed and its return cannot carry
+// the incoming r0 back to the caller.
+TEST_F(ELFARM32ModeTest, UnreadFirstWordNeedsADefiniteResultOverwrite) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("first_word", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.macro probe caller, callee
+.globl \caller
+.type \caller,%function
+.thumb_func
+\caller:
+  push {r4, lr}
+  movs r1, #3
+  movs r2, #5
+  mov r0, r4
+  bl .L\callee
+  pop {r4, pc}
+.size \caller, .-\caller
+.globl \callee
+.type \callee,%function
+.thumb_func
+\callee:
+.L\callee:
+.endm
+.macro spill caller, callee, store, read
+probe \caller, \callee
+  push {r7, lr}
+  sub sp, #8
+  add r7, sp, #0
+  \store r0, [r7, #4]
+.if \read == 2  @ reuse the register
+  uxtb r3, r0
+.endif
+  adds r0, r1, r2
+.if \read == 1  @ read the saved byte
+  ldrb r3, [r7, #4]
+.endif
+.if \read
+  adds r0, r3
+.endif
+  adds r7, #8
+  mov sp, r7
+  pop {r7, pc}
+.endm
+spill discard, sink_drop, strb, 0
+spill half, sink_half, strh, 0
+spill observed, sink_read, strb, 1
+spill reused, sink_reuse, strb, 2
+probe clean, sink_clean
+  adds r0, r1, r2
+  bx lr
+probe passback, sink_return
+  cmp r1, r2
+  beq 1f
+  movs r0, #7
+1:
+  bx lr
+probe narrow, sink_narrow
+  movt r0, #7
+  adds r0, r0, r1
+  adds r0, r0, r2
+  bx lr
+probe forward, sink_forward
+  push {r4, lr}
+  adds r4, r1, r2
+  bl .Lsink_narrow
+  adds r0, r4
+  pop {r4, pc}
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("first_word.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (std::string Name : {"discard", "half", "clean", "observed", "reused",
+                             "passback", "narrow", "forward"}) {
+      SCOPED_TRACE(Name);
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      const bool Unread =
+          Name == "discard" || Name == "half" || Name == "clean";
+      EXPECT_EQ(Body.find("__builtin_trap") == std::string::npos, Unread)
+          << Body;
+      if (Unread)
+        EXPECT_NE(Body.find("(0, 3, 5)"), std::string::npos) << Body;
+    }
+  }
+}
+
 TEST_F(ELFARM32ModeTest, OwnPLTBindingProvesOnlyUnreadArgumentGaps) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
