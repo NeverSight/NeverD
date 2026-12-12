@@ -433,6 +433,7 @@ set(NEVERD_SDK_HEADERS
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIPersist.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPISigs.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIPlugin.h
+    ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIObjectInspector.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIOptimize.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPISimplify.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPISynth.h
