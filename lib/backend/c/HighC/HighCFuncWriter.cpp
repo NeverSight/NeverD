@@ -7153,8 +7153,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         ResultRegister ? ResultEntryName + Declarator.substr(FName.size())
                        : std::string();
     llvm::raw_string_ostream EntryOS(ResultEntry);
-    if (Opts.LinkDefinitionsByImageSymbol &&
-        DefinedFunctionsByAddress.size() == 1 && Opts.Image && Func.Entry &&
+    if (linksSelectedDefinition(Func.Entry) && Opts.Image && Func.Entry &&
         !PrecallEntry && !RecordEntry && !HeaderRoutineCopies.count(&Func))
       if (const std::string &Symbol = imageFunctionNameAt(Func.Entry);
           !Symbol.empty() && !isSynthesizedFuncName(Symbol)) {

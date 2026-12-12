@@ -719,6 +719,14 @@ public:
   /// does not change while a unit is written, and each lookup scans every
   /// export and symbol it holds.
   const std::string &imageFunctionNameAt(va_t Addr) const;
+  /// Whether this definition supplies the image symbol requested by the
+  /// caller. A standalone one-body unit can also infer its own entry.
+  bool linksSelectedDefinition(va_t Entry) const {
+    return Opts.LinkDefinitionsByImageSymbol &&
+           (!Opts.WholeProgram && Opts.PrecallEntry != InvalidVA
+                ? Entry == Opts.PrecallEntry
+                : DefinedFunctionsByAddress.size() == 1);
+  }
   /// BinaryImage::findSymbolAt(\p Addr), from the emitter's index of the
   /// image where it prepared one.
   const Symbol *imageSymbolAt(va_t Addr) const;

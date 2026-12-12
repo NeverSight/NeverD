@@ -114,6 +114,9 @@ struct CRecordDefinitions {
 struct CEmitterOptions {
   /// Borrow one original Win64 CALL observation in a single ordinary C view.
   Win64PrecallMemory PrecallMemory = Win64PrecallMemory::None;
+  /// Entry selected for a single-function source view. It identifies the
+  /// body using PrecallMemory and the definition linked by its image symbol
+  /// when the view also includes that function's EH funclets.
   va_t PrecallEntry = InvalidVA;
   bool EmitIncludes = true;
   /// The unit is a whole program, which a C compiler takes as one: its main

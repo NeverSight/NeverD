@@ -1915,6 +1915,32 @@ TEST(CSymbolNames, AUnitThatNamesItsDefinitionsKeepsTheirNames) {
   EXPECT_NE(Linked.find("__asm__(\""), NotFound) << Linked;
 }
 
+TEST(CSymbolNames, ASelectedDefinitionKeepsItsSymbolBesideItsCleanup) {
+  constexpr char Drop[] = "core::ptr::drop_in_place<Box<dyn Any> >";
+  const BinaryImage Img = imageWith(Drop);
+  const std::vector<HighFunc> Unit = {function(Drop, 0x1100, {}),
+                                      function("cleanup", 0x1200, {})};
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.Image = &Img;
+  const std::string Label = "__asm__(\"" + std::string(Drop) + "\")";
+  for (const auto &[Selected, Whole] :
+       {std::pair{va_t(0x1100), false}, std::pair{va_t(0x1200), false},
+        std::pair{InvalidVA, false}, std::pair{va_t(0x1100), true}}) {
+    SCOPED_TRACE(Selected);
+    SCOPED_TRACE(Whole);
+    Options.PrecallEntry = Selected;
+    Options.WholeProgram = Whole;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    ASSERT_TRUE(HighCEmitter().emit(Unit, OS, Options));
+    OS.flush();
+    EXPECT_EQ(Text.find(Label) != NotFound, Selected == 0x1100 && !Whole)
+        << Text;
+  }
+}
+
 TEST(CSymbolNames, TheCOfOneFunctionDefinesItsSymbol) {
   // A translated function links back into the program by the image's symbol
   // for it where its identifier is another: Rust's drop glue for a crate's

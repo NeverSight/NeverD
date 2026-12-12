@@ -2505,8 +2505,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   const auto ImageSymbolLabel = [&](const HighFunc &Function,
                                     llvm::StringRef Name) {
     std::string Label;
-    if (!Opts.LinkDefinitionsByImageSymbol ||
-        DefinedFunctionsByAddress.size() != 1 || !Opts.Image ||
+    if (!linksSelectedDefinition(Function.Entry) || !Opts.Image ||
         !Function.Entry || isMIPS(Opts.TheArch) ||
         (Opts.PrecallMemory != Win64PrecallMemory::None &&
          Function.Entry == Opts.PrecallEntry) ||
