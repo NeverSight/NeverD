@@ -5,38 +5,40 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The record of every workbench icon (resources/icons/<name>.svg): the group
-/// of commands it serves, where it comes from, and the colors of the few that
-/// keep their own.
+/// The record of every workbench icon (resources/icons/<name>.svg): whose it
+/// is, the group of commands it serves, and the colors of the few that keep
+/// their own.
 ///
-/// Most icons are Codicons, the icons of Visual Studio Code, kept byte for byte
-/// as Microsoft publishes them under CC-BY-4.0 (resources/icons/README.md names
-/// the revision; the license ships with the workbench).  They draw in
-/// `currentColor`, which the icon engine (Icons.cpp) paints in the color of the
-/// icon's group under the current theme: an Icon... role of ChromeColors.def.
-/// The operand formats are outlines of JetBrains Mono NL text.  The control
-/// chrome and the quick start's glyphs, which the themes draw, and the logo
-/// are original artwork authored for NeverD and licensed under the project's
-/// license; they keep the colors they are drawn in.
+/// An icon is whoever's it is, and its record says so first: Microsoft's,
+/// JetBrains' or NeverD's.  None is called original.  Most icons are Codicons,
+/// the icons of Visual Studio Code, kept byte for byte as Microsoft publishes
+/// them under CC-BY-4.0 (resources/icons/README.md names the revision; the
+/// license ships with the workbench).  They draw in `currentColor`, which the
+/// icon engine (Icons.cpp) paints in the color of the icon's group under the
+/// current theme: an Icon... role of ChromeColors.def.  The operand formats
+/// are outlines of JetBrains Mono NL text, under the SIL Open Font License.
+/// The control chrome and the quick start's glyphs, which the themes draw, and
+/// the logo are NeverD's, under the project's license; they keep the colors
+/// they are drawn in.
 ///
 /// The workbench unit tests fail when an icon is missing from this record or
-/// listed without its file, leaves the 16 px grid, is not drawn in what its
-/// source calls for (`currentColor` for a Codicon or outlined text, a listed
-/// color for the rest), or embeds a raster image, text, an external reference,
-/// a script or an editor's metadata.  scripts/check_gui_icons.py fails when a
-/// straight stroke or an unstroked fill edge falls between two pixels at the
-/// size the icon is drawn on, its viewBox, unless NEVERD_ICON_SOFT_LINE
-/// allows the icon such a line.
+/// listed without its file, is recorded without whose it is, leaves the 16 px
+/// grid, is not drawn in what its owner calls for (`currentColor` for a
+/// Codicon or outlined text, a listed color for NeverD's), or embeds a raster
+/// image, text, an external reference, a script or an editor's metadata.
+/// scripts/check_gui_icons.py fails when a straight stroke or an unstroked
+/// fill edge falls between two pixels at the size the icon is drawn on, its
+/// viewBox, unless NEVERD_ICON_SOFT_LINE allows the icon such a line.
 ///
 //===----------------------------------------------------------------------===//
 
 // NEVERD_ICON_COLOR(Hex, Use): a color an icon that keeps its own draws with.
 // NEVERD_ICON("Name", Group, Source): an icon, the group whose color it takes
-// (its Icon<Group> role in ChromeColors.def), and where it comes from:
+// (its Icon<Group> role in ChromeColors.def), and whose it is, named first:
 // "Codicons: <name>" for the file of that name in @vscode/codicons,
-// "JetBrains Mono NL: <text>" for that text outlined, else what NeverD's own
-// drawing shows.  The Chrome, Glyph and Brand groups have no role: their icons
-// keep their colors.
+// "JetBrains Mono NL: <text>" for that text outlined, "NeverD: <what it
+// shows>" for what NeverD draws itself.  The Chrome, Glyph and Brand groups
+// have no role: their icons keep their colors.
 #ifndef NEVERD_ICON_COLOR
 #define NEVERD_ICON_COLOR(Hex, Use)
 #endif
@@ -180,7 +182,7 @@ NEVERD_ICON("restore", List, "Codicons: chrome-restore")
 NEVERD_ICON("float", List, "Codicons: link-external")
 NEVERD_ICON("tile", List, "Codicons: layout")
 NEVERD_ICON("subviews", List, "Codicons: split-horizontal")
-NEVERD_ICON("close_small", List, "a small cross")
+NEVERD_ICON("close_small", List, "NeverD: a small cross")
 
 // Edit.
 NEVERD_ICON("undo", Edit, "Codicons: discard")
@@ -236,35 +238,38 @@ NEVERD_ICON("message_critical", Message, "Codicons: error")
 
 // Control chrome the theme style sheet draws: white on a checked control's
 // accent fill, or one variant per theme.
-NEVERD_ICON("check", Chrome, "a check mark")
-NEVERD_ICON("check_partial", Chrome, "a dash for a partly checked box")
-NEVERD_ICON("radio_dot", Chrome, "a dot")
-NEVERD_ICON("chevron_down-dark", Chrome, "a chevron down")
-NEVERD_ICON("chevron_down-light", Chrome, "a chevron down")
-NEVERD_ICON("chevron_up-dark", Chrome, "a chevron up")
-NEVERD_ICON("chevron_up-light", Chrome, "a chevron up")
-NEVERD_ICON("chevron_down_disabled-dark", Chrome, "a dimmed chevron down")
-NEVERD_ICON("chevron_down_disabled-light", Chrome, "a dimmed chevron down")
-NEVERD_ICON("chevron_up_disabled-dark", Chrome, "a dimmed chevron up")
-NEVERD_ICON("chevron_up_disabled-light", Chrome, "a dimmed chevron up")
-NEVERD_ICON("chevron_left-dark", Chrome, "a chevron left")
-NEVERD_ICON("chevron_left-light", Chrome, "a chevron left")
-NEVERD_ICON("chevron_right-dark", Chrome, "a chevron right")
-NEVERD_ICON("chevron_right-light", Chrome, "a chevron right")
-NEVERD_ICON("grip_horizontal-dark", Chrome, "three dots in a row")
-NEVERD_ICON("grip_horizontal-light", Chrome, "three dots in a row")
-NEVERD_ICON("grip_vertical-dark", Chrome, "three dots in a column")
-NEVERD_ICON("grip_vertical-light", Chrome, "three dots in a column")
-NEVERD_ICON("menu_check-dark", Chrome, "a check mark")
-NEVERD_ICON("menu_check-light", Chrome, "a check mark")
+NEVERD_ICON("check", Chrome, "NeverD: a check mark")
+NEVERD_ICON("check_partial", Chrome, "NeverD: a dash for a partly checked box")
+NEVERD_ICON("radio_dot", Chrome, "NeverD: a dot")
+NEVERD_ICON("chevron_down-dark", Chrome, "NeverD: a chevron down")
+NEVERD_ICON("chevron_down-light", Chrome, "NeverD: a chevron down")
+NEVERD_ICON("chevron_up-dark", Chrome, "NeverD: a chevron up")
+NEVERD_ICON("chevron_up-light", Chrome, "NeverD: a chevron up")
+NEVERD_ICON("chevron_down_disabled-dark", Chrome,
+            "NeverD: a dimmed chevron down")
+NEVERD_ICON("chevron_down_disabled-light", Chrome,
+            "NeverD: a dimmed chevron down")
+NEVERD_ICON("chevron_up_disabled-dark", Chrome, "NeverD: a dimmed chevron up")
+NEVERD_ICON("chevron_up_disabled-light", Chrome, "NeverD: a dimmed chevron up")
+NEVERD_ICON("chevron_left-dark", Chrome, "NeverD: a chevron left")
+NEVERD_ICON("chevron_left-light", Chrome, "NeverD: a chevron left")
+NEVERD_ICON("chevron_right-dark", Chrome, "NeverD: a chevron right")
+NEVERD_ICON("chevron_right-light", Chrome, "NeverD: a chevron right")
+NEVERD_ICON("grip_horizontal-dark", Chrome, "NeverD: three dots in a row")
+NEVERD_ICON("grip_horizontal-light", Chrome, "NeverD: three dots in a row")
+NEVERD_ICON("grip_vertical-dark", Chrome, "NeverD: three dots in a column")
+NEVERD_ICON("grip_vertical-light", Chrome, "NeverD: three dots in a column")
+NEVERD_ICON("menu_check-dark", Chrome, "NeverD: a check mark")
+NEVERD_ICON("menu_check-light", Chrome, "NeverD: a check mark")
 
 // Line glyphs of the quick start, drawn on a 24 px grid and tinted where they
 // are painted.  Straight strokes run along pixel centers, so the 24 px glyphs
 // keep their full color instead of blurring across two pixels.
-NEVERD_ICON("start_new", Glyph, "a page with a plus")
-NEVERD_ICON("start_go", Glyph, "a window with a side pane")
-NEVERD_ICON("start_previous", Glyph, "a clock with an arrow turning back")
-NEVERD_ICON("start_drop", Glyph, "an arrow down into a tray")
+NEVERD_ICON("start_new", Glyph, "NeverD: a page with a plus")
+NEVERD_ICON("start_go", Glyph, "NeverD: a window with a side pane")
+NEVERD_ICON("start_previous", Glyph,
+            "NeverD: a clock with an arrow turning back")
+NEVERD_ICON("start_drop", Glyph, "NeverD: an arrow down into a tray")
 
 NEVERD_ICON("patch", Transform, "Codicons: replace")
 NEVERD_ICON("patch_nop", Transform, "Codicons: debug-pause")
@@ -273,7 +278,7 @@ NEVERD_ICON("patch_revert", Transform, "Codicons: debug-step-back")
 NEVERD_ICON("patched_bytes", Transform, "Codicons: diff-multiple")
 
 // The NeverD logo (docs/assets/neverd-logo-dark.svg), as the window icon.
-NEVERD_ICON("app", Brand, "the NeverD logo")
+NEVERD_ICON("app", Brand, "NeverD: the NeverD logo")
 
 // Tones that differ from the group's.
 NEVERD_ICON_TONE("function_create", Edit)

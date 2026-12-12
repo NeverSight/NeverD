@@ -1843,6 +1843,14 @@ private slots:
       QVERIFY2(files.contains(it.key()),
                qPrintable(it.key() + QStringLiteral(" is recorded but has no "
                                                     "file")));
+    // Whose it is comes first: Microsoft's, JetBrains' or NeverD's.  None is
+    // called original.
+    for (auto it = sources.cbegin(); it != sources.cend(); ++it)
+      QVERIFY2(drawsInCurrentColor(it.value()) ||
+                   it.value().startsWith(QLatin1String("NeverD: ")),
+               qPrintable(it.key() + QStringLiteral(" is recorded as ") +
+                          it.value() +
+                          QStringLiteral(", which names no owner")));
   }
 
   void theCodiconsLicenseShipsInTheExecutable() {
@@ -3045,7 +3053,9 @@ private slots:
         "href=\"https://github.com/microsoft/vscode-codicons\">Codicons</a> "
         "by Microsoft, used under <a "
         "href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY "
-        "4.0</a>; the rest are original NeverD artwork.</p>");
+        "4.0</a>; operand formats are outlines of JetBrains Mono NL; "
+        "the control chrome, quick start glyphs and the logo are "
+        "NeverD's.</p>");
     QMessageBox plain(QMessageBox::Information, QStringLiteral("About"), text);
     QMessageBox fitted(QMessageBox::Information, QStringLiteral("About"), text);
     WindowFrame::fitTitle(fitted, 240);

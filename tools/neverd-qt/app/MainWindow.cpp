@@ -4583,7 +4583,9 @@ void MainWindow::showAbout() {
          "href=\"https://github.com/microsoft/vscode-codicons\">Codicons</a> "
          "by Microsoft, used under <a "
          "href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY "
-         "4.0</a>; the rest are original NeverD artwork.</p>"
+         "4.0</a>; operand formats are outlines of JetBrains Mono NL; "
+         "the control chrome, quick start glyphs and the logo are "
+         "NeverD's.</p>"
          "<p><a href=\"https://github.com/NeverSight/NeverD\">"
          "github.com/NeverSight/NeverD</a></p>")
           .arg(QCoreApplication::applicationVersion()),
