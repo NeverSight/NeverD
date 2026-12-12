@@ -11,8 +11,12 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/fast/FastEvaluate.h"
 #include "../../lib/fast/FastExplore.h"
+#include "../../lib/fast/FastFlow.h"
 #include "../../lib/fast/FastGraph.h"
+#include "../../lib/fast/FastRegisters.h"
+#include "../../lib/fast/FastValue.h"
 #include "FastTestImage.h"
 
 #include "neverd/fast/Limits.h"
@@ -2259,6 +2263,50 @@ TEST(FastDecompile, CountsEachOperationOnceAcrossChunksAndFunctions) {
       << Text;
   EXPECT_NE(functionText(Text, "nine").find("return 9;"), std::string::npos)
       << Text;
+}
+
+// Each trip reads cell 2 and passes the incoming 0 and 1 on in 1 and 2.
+// The back edge makes both writes reach the entry. Liveness needs two
+// more trips to reach cell 0, then one more to see it live on exit.
+TEST(FastDecompile, PropagatesWritesAndReadsAroundASelfLoop) {
+  fast::ExploredFunction Function;
+  Function.Entry = 0x1000;
+  Function.Instructions.resize(2);
+  auto &Loop = Function.Instructions[0];
+  Loop.Address = Function.Entry;
+  Loop.Size = 4;
+  Loop.Leaves = fast::Transfer::ConditionalJump;
+  Loop.Target = Function.Entry;
+  Function.Instructions[1].Address = Function.Entry + Loop.Size;
+  Function.Instructions[1].Size = 4;
+  Function.Instructions[1].Leaves = fast::Transfer::Return;
+  fast::FunctionGraph Graph;
+  Graph.build(Function, {});
+  ASSERT_EQ(Graph.Blocks.size(), 2u);
+
+  fast::RegisterModel Registers;
+  Registers.CellCount = 3;
+  fast::ValueGraph Values;
+  fast::FunctionBody Body;
+  Body.Blocks.resize(Graph.Blocks.size());
+  Body.Outs = {{1, Values.entry(0, 0, 8)}, {2, Values.entry(1, 0, 8)}};
+  Body.Blocks[0].OutCount = 2;
+  Body.Blocks[0].StatementCount = 1;
+  auto &Branch = Body.Statements.emplace_back();
+  Branch.Kind = fast::StatementKind::Branch;
+  Branch.Block = 0;
+  Branch.A = Values.entry(2, 0, 8);
+
+  fast::FunctionFlow Flow(Registers, Values);
+  Flow.analyze(Graph, Body, nullptr);
+  EXPECT_FALSE(Flow.writtenOnEntry(0, 0));
+  EXPECT_TRUE(Flow.writtenOnEntry(0, 1));
+  EXPECT_TRUE(Flow.writtenOnEntry(0, 2));
+  for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell) {
+    EXPECT_TRUE(Flow.liveIn(0, Cell));
+    EXPECT_TRUE(Flow.liveOut(0, Cell));
+    EXPECT_FALSE(Flow.liveIn(1, Cell));
+  }
 }
 
 // The entry and the two direct jumps name instruction indices 2, 4 and

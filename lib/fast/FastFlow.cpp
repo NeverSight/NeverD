@@ -14,6 +14,7 @@
 #include "neverd/fast/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <array>
@@ -1200,40 +1201,73 @@ void FunctionFlow::computeLiveness(const FunctionGraph &Graph,
   solveLiveness(Graph, Body);
 }
 
+// Visit every reachable block once in flow order. A changed output
+// invalidates only the blocks that use it. Repeat only for edges back
+// to a block already visited, including a block's edge to itself.
+template <bool Forward, typename Transfer>
+static void propagate(const FunctionGraph &Graph, Transfer Update) {
+  llvm::SmallVector<uint8_t> Pending(Graph.Blocks.size(), 1);
+  for (bool Again = true; Again;) {
+    Again = false;
+    auto Visit = [&](uint32_t Id) {
+      if (!Pending[Id])
+        return;
+      Pending[Id] = 0;
+      if (!Update(Id))
+        return;
+      const Block &B = Graph.Blocks[Id];
+      auto Schedule = [&](uint32_t Other) {
+        Pending[Other] = 1;
+        const uint32_t At = Graph.Blocks[Other].OrderIndex;
+        Again |= At != NoBlock &&
+                 (Forward ? At <= B.OrderIndex : At >= B.OrderIndex);
+      };
+      if constexpr (Forward)
+        Graph.forEachSuccessor(B, Schedule);
+      else
+        for (uint32_t Pred : Graph.preds(B))
+          Schedule(Pred);
+    };
+    if constexpr (Forward) {
+      for (uint32_t Id : Graph.Order)
+        Visit(Id);
+    } else {
+      for (uint32_t Id : llvm::reverse(Graph.Order))
+        Visit(Id);
+    }
+  }
+}
+
 void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
                                  const FunctionBody &Body) {
   const size_t Blocks = Graph.Blocks.size();
   LiveOut.assign(Blocks, 0);
   LiveIn.assign(Blocks, 0);
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (uint32_t Id : llvm::reverse(Graph.Order)) {
-      const Block &G = Graph.Blocks[Id];
-      const BlockBody &B = Body.Blocks[Id];
-      uint64_t Out = 0;
-      Graph.forEachSuccessor(G, [&](uint32_t S) { Out |= LiveIn[S]; });
-      // A computed jump whose destinations are unknown may go to code
-      // that reads anything.
-      const llvm::ArrayRef<Statement> Statements = Body.statements(B);
-      if (!Statements.empty() &&
-          Statements.back().Kind == StatementKind::ComputedJump &&
-          Statements.back().Jump == JumpKind::Unresolved)
-        Out = ~uint64_t(0);
-      uint64_t In = Reads[Id];
-      uint64_t Defined = Writes[Id];
-      for (const CellValue &Value : Body.outs(B))
-        if (const unsigned Index = CellIndex[Value.Cell];
-            Index < 64 && ((Out >> Index) & 1))
-          In |= Leaves[Value.V];
-      Defined |= CallWrites[Id];
-      In |= Out & ~Defined;
-      if (Out != LiveOut[Id] || In != LiveIn[Id]) {
-        LiveOut[Id] = Out;
-        LiveIn[Id] = In;
-        Changed = true;
-      }
-    }
-  }
+  propagate</*Forward=*/false>(Graph, [&](uint32_t Id) {
+    const Block &G = Graph.Blocks[Id];
+    const BlockBody &B = Body.Blocks[Id];
+    uint64_t Out = 0;
+    Graph.forEachSuccessor(G, [&](uint32_t S) { Out |= LiveIn[S]; });
+    // A computed jump whose destinations are unknown may go to code
+    // that reads anything.
+    const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+    if (!Statements.empty() &&
+        Statements.back().Kind == StatementKind::ComputedJump &&
+        Statements.back().Jump == JumpKind::Unresolved)
+      Out = ~uint64_t(0);
+    uint64_t In = Reads[Id];
+    uint64_t Defined = Writes[Id];
+    for (const CellValue &Value : Body.outs(B))
+      if (const unsigned Index = CellIndex[Value.Cell];
+          Index < 64 && ((Out >> Index) & 1))
+        In |= Leaves[Value.V];
+    Defined |= CallWrites[Id];
+    In |= Out & ~Defined;
+    LiveOut[Id] = Out;
+    const bool Changed = In != LiveIn[Id];
+    LiveIn[Id] = In;
+    return Changed;
+  });
 }
 
 void FunctionFlow::reviseLiveness(const FunctionGraph &Graph,
@@ -1379,36 +1413,9 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   const bool Later = Facts && Facts->Later;
   ChangedIn.assign(Later ? Blocks : 0, 0);
   ChangedOut.assign(Later ? Blocks : 0, 0);
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (uint32_t Id : Graph.Order) {
-      uint64_t In = 0, Lost = 0;
-      for (uint32_t Pred : Graph.preds(Graph.Blocks[Id])) {
-        In |= WrittenOut[Pred];
-        if (Later)
-          Lost |= ChangedOut[Pred];
-      }
-      WrittenIn[Id] = In;
-      const uint64_t Out = In | Writes[Id] | (CallWrites[Id] & Results);
-      if (Out != WrittenOut[Id]) {
-        WrittenOut[Id] = Out;
-        Changed = true;
-      }
-      if (Later) {
-        ChangedIn[Id] = Lost;
-        const uint64_t Gone = Lost | Writes[Id] | CallWrites[Id];
-        if (Gone != ChangedOut[Id]) {
-          ChangedOut[Id] = Gone;
-          Changed = true;
-        }
-      }
-    }
-  }
-
-  // What the result cells hold where a block ends: what an instruction
-  // wrote and nothing read since. For the integer one on some path, from
-  // nowhere; for the floating one on every path, from everywhere but where
-  // the function starts and where unwinding enters it.
+  // Each forward fact depends only on predecessor outputs. Propagate
+  // them together. The integer result may be unread on some path, but
+  // the floating result and the call arguments must agree on every path.
   auto StillUnread = [](uint8_t Use, bool In) {
     if (Use & ResultWritten)
       return !(Use & ResultReadSince);
@@ -1416,70 +1423,53 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   };
   IntegerUnread.assign(Blocks, 0);
   FloatUnread.assign(Blocks, 1);
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (uint32_t Id : Graph.Order) {
-      const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
-      bool Integer = false;
-      bool Float = Id != Graph.Entry && !Preds.empty();
-      for (uint32_t Pred : Preds) {
-        Integer |= IntegerUnread[Pred] != 0;
-        Float &= FloatUnread[Pred] != 0;
-      }
-      const BlockBody &B = Body.Blocks[Id];
-      const uint8_t IntegerOut = StillUnread(B.ResultUses[0], Integer);
-      const uint8_t FloatOut = StillUnread(B.ResultUses[1], Float);
-      if (IntegerOut != IntegerUnread[Id] || FloatOut != FloatUnread[Id]) {
-        IntegerUnread[Id] = IntegerOut;
-        FloatUnread[Id] = FloatOut;
-        Changed = true;
-      }
-    }
-  }
-
-  // Set for a call on every path: forward, to a fixed point, from all
-  // set everywhere but where the function starts and where unwinding
-  // enters it.
   SetIn.assign(Blocks, 0xffff);
   SetOut.assign(Blocks, 0xffff);
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (uint32_t Id : Graph.Order) {
-      const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
-      uint16_t In = Id == Graph.Entry || Preds.empty() ? 0 : 0xffff;
-      for (uint32_t Pred : Preds)
-        In &= SetOut[Pred];
-      const BlockBody &B = Body.Blocks[Id];
-      const uint16_t Out = (In & ~B.ArgumentsLost) | B.ArgumentsSet;
-      if (In != SetIn[Id] || Out != SetOut[Id]) {
-        SetIn[Id] = In;
-        SetOut[Id] = Out;
-        Changed = true;
-      }
-    }
-  }
-
-  // Of those, read by nothing since on every path: a value put in an
-  // argument cell for a call further on, since no value of the function's
-  // own lasts in such a cell past a call.
   UnreadIn.assign(Blocks, 0xffff);
   UnreadOut.assign(Blocks, 0xffff);
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (uint32_t Id : Graph.Order) {
-      const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
-      uint16_t In = Id == Graph.Entry || Preds.empty() ? 0 : 0xffff;
-      for (uint32_t Pred : Preds)
-        In &= UnreadOut[Pred];
-      const BlockBody &B = Body.Blocks[Id];
-      const uint16_t Out = (In & B.ArgumentsUntouched) | B.ArgumentsUnreadOut;
-      if (In != UnreadIn[Id] || Out != UnreadOut[Id]) {
-        UnreadIn[Id] = In;
-        UnreadOut[Id] = Out;
-        Changed = true;
-      }
+  propagate</*Forward=*/true>(Graph, [&](uint32_t Id) {
+    const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
+    const bool Root = Id == Graph.Entry || Preds.empty();
+    uint64_t In = 0, Lost = 0;
+    bool Integer = false, Float = !Root;
+    uint16_t Set = Root ? 0 : 0xffff, Untouched = Set;
+    for (uint32_t Pred : Preds) {
+      In |= WrittenOut[Pred];
+      if (Later)
+        Lost |= ChangedOut[Pred];
+      Integer |= IntegerUnread[Pred] != 0;
+      Float &= FloatUnread[Pred] != 0;
+      Set &= SetOut[Pred];
+      Untouched &= UnreadOut[Pred];
     }
-  }
+    WrittenIn[Id] = In;
+    SetIn[Id] = Set;
+    UnreadIn[Id] = Untouched;
+
+    // Only the outputs can affect a successor.
+    const BlockBody &B = Body.Blocks[Id];
+    const uint64_t Out = In | Writes[Id] | (CallWrites[Id] & Results);
+    const uint8_t IntResult = StillUnread(B.ResultUses[0], Integer);
+    const uint8_t FloatResult = StillUnread(B.ResultUses[1], Float);
+    const uint16_t Assigned = (Set & ~B.ArgumentsLost) | B.ArgumentsSet;
+    const uint16_t Fresh =
+        (Untouched & B.ArgumentsUntouched) | B.ArgumentsUnreadOut;
+    bool Changed = Out != WrittenOut[Id] || IntResult != IntegerUnread[Id] ||
+                   FloatResult != FloatUnread[Id] || Assigned != SetOut[Id] ||
+                   Fresh != UnreadOut[Id];
+    WrittenOut[Id] = Out;
+    IntegerUnread[Id] = IntResult;
+    FloatUnread[Id] = FloatResult;
+    SetOut[Id] = Assigned;
+    UnreadOut[Id] = Fresh;
+    if (Later) {
+      ChangedIn[Id] = Lost;
+      const uint64_t Gone = Lost | Writes[Id] | CallWrites[Id];
+      Changed |= Gone != ChangedOut[Id];
+      ChangedOut[Id] = Gone;
+    }
+    return Changed;
+  });
 
   UnreadStore.clear();
   Revised = false;
