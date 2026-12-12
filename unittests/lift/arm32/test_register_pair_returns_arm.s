@@ -118,3 +118,109 @@ pair_kept_junk:
         add r0, r0, r5
         pop {r4, r5, r6, pc}
         .size pair_kept_junk, .-pair_kept_junk
+
+        .thumb
+        .globl scalar_loop_step
+        .type scalar_loop_step, %function
+        .thumb_func
+scalar_loop_step:
+        adds r0, r0, r1
+        movs r1, #7
+        bx lr
+        .size scalar_loop_step, .-scalar_loop_step
+
+// Neither exit from the call reads the scratch high word.
+        .globl scalar_loop
+        .type scalar_loop, %function
+        .thumb_func
+scalar_loop:
+        push {r4, lr}
+        mov r4, r0
+.Lscalar_loop:
+        mov r0, r4
+        movs r1, #5
+        bl scalar_loop_step
+        subs r4, r4, #1
+        bne .Lscalar_loop
+        movs r1, #0
+        pop {r4, pc}
+        .size scalar_loop, .-scalar_loop
+
+        .globl unused_loop_step
+        .type unused_loop_step, %function
+        .thumb_func
+unused_loop_step:
+        movs r0, #3
+        movs r1, #7
+        bx lr
+        .size unused_loop_step, .-unused_loop_step
+
+// A loop header merges both result registers, then overwrites them.
+        .globl unused_loop
+        .type unused_loop, %function
+        .thumb_func
+unused_loop:
+        push {r4, lr}
+        mov r4, r0
+        b .Lunused_check
+.Lunused_call:
+        mov r0, r4
+        bl unused_loop_step
+.Lunused_check:
+        ldr r0, [r4]
+        subs r1, r0, #1
+        cmp r1, #3
+        bhi .Lunused_call
+        pop {r4, pc}
+        .size unused_loop, .-unused_loop
+
+        .globl pair_loop_step
+        .type pair_loop_step, %function
+        .thumb_func
+pair_loop_step:
+        adds r0, r0, #1
+        adc r1, r1, #0
+        bx lr
+        .size pair_loop_step, .-pair_loop_step
+
+// The next call consumes both result words implicitly on the back edge.
+        .globl pair_loop
+        .type pair_loop, %function
+        .thumb_func
+pair_loop:
+        push {r4, lr}
+        mov r4, r2
+.Lpair_call:
+        bl pair_loop_step
+        subs r4, r4, #1
+        bne .Lpair_call
+        pop {r4, pc}
+        .size pair_loop, .-pair_loop
+
+// A caller can discard R0 and consume only the high result in a loop.
+        .globl pair_upper_step
+        .type pair_upper_step, %function
+        .thumb_func
+pair_upper_step:
+        lsls r1, r0, #1
+        movs r0, #0
+        bx lr
+        .size pair_upper_step, .-pair_upper_step
+
+        .globl pair_upper_loop
+        .type pair_upper_loop, %function
+        .thumb_func
+pair_upper_loop:
+        push {r4, r5, r6, lr}
+        mov r4, r0
+        movs r5, #0
+.Lupper_call:
+        mov r0, r4
+        bl pair_upper_step
+        movs r0, #0
+        adds r5, r5, r1
+        subs r4, r4, #1
+        bne .Lupper_call
+        mov r0, r5
+        pop {r4, r5, r6, pc}
+        .size pair_upper_loop, .-pair_upper_loop

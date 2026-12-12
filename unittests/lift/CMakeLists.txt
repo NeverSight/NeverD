@@ -3856,6 +3856,7 @@ set(ARM32_TEST_SOURCES
   arm32/test_coprocessor_arm.s
   arm32/test_status_registers_arm.s
   arm32/test_register_pair_returns_arm.s
+  arm32/test_register_pair_callback_arm.s
   arm32/test_thread_pointer_import_arm.s
   arm32/test_thread_pointer_defined_arm.s
   arm32/test_thumb_pc_reads.s

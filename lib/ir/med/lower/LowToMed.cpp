@@ -2861,7 +2861,7 @@ MedFunc LowToMedConverter::convertFunction(
     // Model a call's 64-bit integer return on 32-bit targets (i386 EDX:EAX,
     // ARM32 R1:R0): the lifter did not model the call as defining the high-half
     // register, so reconnect post-call reads of it to the call's high result.
-    modelCallWideIntReturn(Func, TargetArch);
+    modelCallWideIntReturn(Func, TargetArch, nullptr, &SourceLow);
     debugVerifyMedFunc(Func, "modelCallWideIntReturn");
 
     // Post-SSA pass: fix sub-register reads that should reference a loop PHI.

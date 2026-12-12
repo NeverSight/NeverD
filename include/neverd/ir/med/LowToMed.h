@@ -653,6 +653,13 @@ private:
 /// low->med conversion.
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const std::set<va_t> *ForceI64Callees = nullptr);
+void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
+                            const std::set<va_t> *ForceI64Callees,
+                            const LowFunc *SourceLow);
+
+/// ARM direct calls whose continuation overwrites R1 before any observed or
+/// implicit use. A loop merge alone cannot prove a pair at these sites.
+std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func);
 
 /// Take each bit of a status image (an x86 PUSHF, an ARM MRS of APSR) whose
 /// modelled flag no instruction defined since its root was entered, or since
