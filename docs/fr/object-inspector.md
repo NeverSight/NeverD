@@ -25,6 +25,8 @@ Le résumé recense les tables disponibles. Utilisez `--section` ou `--segment` 
 
 Dans l’atelier, sélectionnez **Fichier → Inspecter un fichier objet…** ou **Affichage → Ouvrir les sous-vues → Inspecteur d’objets**. Filtrez les tables, puis saisissez un filtre de champs et appuyez sur Entrée, ou cliquez sur un en-tête pour trier. À nom égal sans distinction de casse ou à valeur numérique égale, les lignes sont départagées par ordre lexicographique croissant des identifiants de champ, même si le tri principal est décroissant. **Octets du champ (hex)** affiche son encodage et **Octets de la cible (hex)** affiche les données référencées. La vue **Désassemblage** requiert un emplacement d’instruction associé sans ambiguïté à l’entrée chargée.
 
+Lorsque vous appliquez un filtre de champs, l’inspecteur efface les lignes et les détails précédents. Si vous lancez une autre recherche en cours de traitement, seuls les derniers résultats s’affichent. Le volet des détails présente le premier champ trouvé et reste vide si aucun champ ne correspond.
+
 | Emplacement | Signification |
 | --- | --- |
 | Fichier | Octets physiques de l’entrée ou d’un membre nommé et stocké séparément |

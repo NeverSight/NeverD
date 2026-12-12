@@ -218,6 +218,19 @@ class ObjectInspector(unittest.TestCase):
         bad = self.cli("objdump", source, "--symbols", "--limit=1", "--json", code=2)
         self.assertEqual(bad["diagnostic"]["code"], "malformed")
 
+    def test_numbered_symbol_filter_still_matches_a_full_substring(self):
+        source = self.root / "symbols.obj"
+        symbols = [(b"xxPgrP9a", 1), (b"Grp9", 2), (b"gr", 3), (b"grp8", 4),
+                   (b"xxx9", 5), (b"9999grP9", 6)]
+        source.write_bytes(coff_symbol_table(symbols))
+        for term, indices in [("gRp", [0, 1, 3, 5]), ("GRP9", [0, 1, 5]),
+                              ("grP90", []), ("longer-than-any-name9", [])]:
+            with self.subTest(term=term):
+                report = self.sdk(source, {"table": "symbols", "search": term})
+                self.assertEqual(report["total"], len(indices))
+                self.assertEqual([row["id"] for row in report["rows"]],
+                                 [f"coff.symbol.{i}" for i in indices])
+
     def test_sorted_symbol_pages_preserve_lexical_ids_across_ties(self):
         symbols = [(b"zulu", 255), (b"echo", 16), (b"eChO", 16), (b"delta", 1),
                    (b"DELTA", 256), (b"bravo", 9), (b"Bravo", 256), (b"alpha", 9),

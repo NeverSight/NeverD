@@ -165,6 +165,45 @@ private slots:
         Status->text().contains("Exported a validated copy"), 15000);
   }
 
+  void filteringReplacesMachOFieldDetails() {
+    QTemporaryDir Root;
+    const auto Path = Root.filePath("fixture.macho");
+    QVERIFY(write(Path, QByteArray::fromStdString(fixture::machoUserNote())));
+    ObjectInspectorView View(TEST_OBJECT_WORKER);
+    View.setInput(Path);
+    View.show();
+    auto *Filter = View.findChild<QLineEdit *>("objectFilter");
+    auto *Fields = View.findChild<QTableWidget *>("objectFields");
+    auto *Details = View.findChild<QPlainTextEdit *>("objectDetails");
+    auto *Status = View.findChild<QLabel *>("objectStatus");
+    QVERIFY(Filter && Fields && Details && Status);
+    QTRY_VERIFY_WITH_TIMEOUT(Fields->rowCount() > 1, 15000);
+    const auto First = Details->toPlainText();
+    QVERIFY(First.contains("macho.header.magic"));
+    Details->selectAll();
+
+    const auto Search = [&](const QString &Text) {
+      Filter->setText(Text);
+      QTest::keyClick(Filter, Qt::Key_Return);
+    };
+    Search("filetype");
+    Search("FLAGS");
+    QTRY_COMPARE_WITH_TIMEOUT(Fields->rowCount(), 1, 15000);
+    QCOMPARE(Fields->item(0, 0)->text(), "flags");
+    QVERIFY(Details->toPlainText().contains("macho.header.flags"));
+    QVERIFY(!Details->toPlainText().contains("macho.header.magic"));
+    QCOMPARE(Details->textCursor().position(), 0);
+    QVERIFY(!Details->textCursor().hasSelection());
+    QVERIFY(!Details->document()->isUndoAvailable());
+
+    Search("nonexistent-field");
+    QTRY_COMPARE_WITH_TIMEOUT(Status->text(), "No results", 15000);
+    QCOMPARE(Fields->rowCount(), 0);
+    QVERIFY(Details->toPlainText().isEmpty());
+    Search("magic");
+    QTRY_COMPARE_WITH_TIMEOUT(Details->toPlainText(), First, 15000);
+  }
+
   void certificateOpensAtPhysicalOffset() {
     QTemporaryDir Root;
     const auto Path = Root.filePath("fixture.exe");

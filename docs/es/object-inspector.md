@@ -25,6 +25,8 @@ El resumen enumera las tablas disponibles. Usa `--section` o `--segment` para ac
 
 Selecciona **Archivo → Inspeccionar archivo objeto…** o **Ver → Abrir subvistas → Inspector de objetos**. Filtra las tablas, escribe un filtro de campos y pulsa Intro, o haz clic en un encabezado para ordenar. Si coinciden los nombres sin distinguir mayúsculas de minúsculas o los valores numéricos son iguales, el desempate sigue el orden lexicográfico ascendente de los identificadores de campo, incluso si el orden principal es descendente. **Bytes del campo (hex)** muestra la codificación y **Bytes de destino (hex)** los datos del archivo referenciados. **Desensamblado** requiere una ubicación de instrucción asociada de forma inequívoca a la entrada cargada.
 
+Al aplicar un filtro de campos, el inspector borra las filas y los detalles anteriores. Si aplicas otro filtro antes de que termine la búsqueda, solo verás los resultados del último. El panel de detalles muestra el primer campo que coincide y queda vacío si no hay coincidencias.
+
 | Ubicación | Significado |
 | --- | --- |
 | Archivo | Bytes físicos de la entrada o del miembro identificado y almacenado por separado |
