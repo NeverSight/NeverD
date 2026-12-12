@@ -105,7 +105,8 @@ bool HighCWriter::readsRustOriginalImageStorage() const {
   return Opts.Image && !Opts.StructuredExceptionSyntax &&
          Opts.LinkDefinitionsByImageSymbol && !Opts.WholeProgram &&
          !Opts.Image->IsRelocatable && Opts.Format == BinaryFormat::MachO &&
-         Opts.TheArch == Arch::AArch64 && !Opts.Image->isArm64e() &&
+         (Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::AArch64) &&
+         !Opts.Image->isArm64e() &&
          Opts.Image->ExceptionMetadata.Runtime.Runtime ==
              SourceLanguageRuntime::Rust;
 }
