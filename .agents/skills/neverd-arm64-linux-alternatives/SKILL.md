@@ -207,7 +207,11 @@ selector. Check declarations and callers of `cpu_idle_poll` for no
 parameters. Select `do_idle` alone and compare the call's return contract
 against the poll body. Follow x0 after the final trace and IRQ operations.
 
-Trace the following calls through both the main loop and split cold blocks.
+In `schedule_tail`, compare `preempt_schedule` and its `_notrace` variant.
+Both take no arguments and return void. Check the conditional path after
+the context switch with x0 undefined, including the flattened Image.
+
+Trace the idle calls through both the main loop and split cold blocks.
 The idle tick and deferred RCU wakeup helpers, `cpuhp_report_idle_dead`
 and `default_idle_call` take no arguments and return void. Check
 `kernel/smp.c` for the signature of `flush_smp_call_function_queue`. Its

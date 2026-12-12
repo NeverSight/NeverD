@@ -23214,7 +23214,9 @@ define the link register. Kernel ABI hints use verified symbol names for
 source declarations whose arity cannot be determined from the instruction
 bytes alone. In particular, scheduler calls to `hrtimer_cancel` and
 `rcu_note_context_switch` consume one argument each. `finish_task_switch`
-takes the previous task and returns the run queue. The one-argument
+takes the previous task and returns the run queue. Both `preempt_schedule`
+and `preempt_schedule_notrace` have the signature `void (void)`, including
+on the conditional call from `schedule_tail`. The one-argument
 `fortify_panic` ends its block. LLVM C uses a typed declaration's pointee
 in its argument conversion when the operand names stack or image storage.
 When a wrapper forwards a proved narrow result, its source return exposes

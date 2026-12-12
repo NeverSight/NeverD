@@ -138,7 +138,7 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
               "mem_cgroup_handle_over_high", "blkcg_maybe_throttle_current",
               "mte_suspend_enter", "rcu_idle_enter", "rcu_idle_exit",
               "kvm_arm_init_debug", "kvm_vgic_init_cpu_hardware",
-              "preempt_schedule_notrace"},
+              "preempt_schedule", "preempt_schedule_notrace"},
              ABI::VoidFunction)
       .Case("flush_smp_call_function_queue", ABI::FlushSMPCallQueue)
       .Cases({"arch_local_irq_enable", "arch_cpu_idle_enter",
@@ -412,7 +412,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 'p':
           if (!matches("psci_0_2_get_version") &&
               !matches("psci_cpu_suspend_enter") &&
-              !matches("preempt_schedule_notrace"))
+              !matches("preempt_schedule"))
             continue;
           break;
         case 't':

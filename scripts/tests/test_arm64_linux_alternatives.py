@@ -1168,7 +1168,7 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
 def check_idle_calls(neverd, folder, start, base, *, elf=False):
     caller = start + 0xC0
     names = ("arch_cpu_idle_enter", "tick_nohz_idle_enter",
-             "cpuhp_report_idle_dead", "default_idle_call",
+             "cpuhp_report_idle_dead", "default_idle_call", "preempt_schedule",
              "tick_nohz_idle_restart_tick", "tick_nohz_idle_retain_tick",
              "arch_cpu_idle_exit", "rcu_nocb_flush_deferred_wakeup",
              "flush_smp_call_function_queue")
@@ -1207,6 +1207,7 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                           extra_symbols=[(at, "T" + name) for at, name, _ in symbols],
                           symbol_prefixes=("Tarch_cpu_idle_", "Ttick_nohz_idle_",
                                            "Tcpuhp_report_", "Tdefault_idle_", "Tcpuidle_",
+                                           "Tpreempt_schedule",
                                            "Trcu_nocb_", "Tflush_smp_call_function_"))
         for at, _, body in symbols:
             struct.pack_into("<" + "I" * len(body), data, at, *body)
