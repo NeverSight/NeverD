@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/backend/c/VariadicImportStub.h"
 #include "../../../lib/pipeline/PipelineLowIRDetail.h"
 #include "SourceCallExecution.h"
 #include "WindowsMixedScalarFixture.h"
@@ -4697,6 +4698,18 @@ TEST(AAPCS64CallContract, ARecordItsCallReturnedIsProvenOnceThatCallIs) {
   ASSERT_FALSE(Body.empty()) << Output;
   EXPECT_NE(Body.find("forward_pair("), std::string::npos) << Output;
   EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Output;
+}
+
+TEST(AAPCS64CallContract, AMachOVariadicImportCanNameItsExecutableStub) {
+  BinaryImage Img = makeImage({{Plt, pltEntry(Plt, Got)}}, {}, {"_open"},
+                              /*Defined=*/false, BinaryFormat::MachO);
+  // __stubs records the executable address as the import's native address.
+  Img.Imports.front().IATAddr = Plt;
+  Img.recordImportStub(Plt, 0);
+  Img.Imports.push_back({"libSystem", "_fcntl", 0, Got});
+  EXPECT_EQ(c_stub::variadicImportOfStub(Img, Plt), "open");
+  ASSERT_NE(Img.findImportAt(Got), nullptr);
+  EXPECT_TRUE(c_stub::variadicImportOfStub(Img, Got).empty());
 }
 
 TEST(AAPCS64CallContract, AJumpToAVariadicImportsStubIsThatStub) {

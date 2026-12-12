@@ -38,8 +38,10 @@ namespace neverd::c_stub {
 /// The C name of the variadic import the function at \p Entry of \p Image is
 /// a stub of, or empty.
 inline std::string variadicImportOfStub(const BinaryImage &Image, va_t Entry) {
-  const Import *Imp = Entry ? Image.findImportAt(Entry) : nullptr;
-  if (!Imp || Imp->IATAddr == Entry || Imp->Name.empty())
+  // Mach-O records the executable stub itself as the import address. Use
+  // its stub identity to distinguish it from an import's data slot.
+  const Import *Imp = Entry ? Image.findImportStubAt(Entry) : nullptr;
+  if (!Imp || Imp->Name.empty())
     return {};
   // A PE import entry is the C name; other formats name the symbol.
   const std::string Name =
