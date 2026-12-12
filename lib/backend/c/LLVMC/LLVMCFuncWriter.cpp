@@ -10522,10 +10522,10 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
 }
 
 void LLVMCWriter::writeAnalysisOnlyFunction(llvm::Function &Fn) {
-  if (const auto Cookie =
-          Fn.getFnAttribute(windows_eh_md::MsvcSourceCookieRefusal);
-      Cookie.isValid())
-    OS << "#error \"" << Cookie.getValueAsString() << "\"\n";
+  if (const auto Bridge =
+          Fn.getFnAttribute(windows_eh_md::MsvcSourceBridgeRefusal);
+      Bridge.isValid())
+    OS << "#error \"" << Bridge.getValueAsString() << "\"\n";
   if (Opts.EmitComments) {
     if (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute))
       OS << "/* neverd.analysis-only: tentative control flow or deferred "

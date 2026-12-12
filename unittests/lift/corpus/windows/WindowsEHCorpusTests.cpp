@@ -401,6 +401,25 @@ TEST(WindowsEHCorpus, ASelectedGSWrappedCatchRequiresItsCookieCheck) {
     }
 }
 
+TEST(WindowsEHCorpus, AnArm64CxxFrameRequiresAnArm64Bridge) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs/o0/"
+                     "abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Probe.string(), "0x140001208", LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_TRUE(C.contains("encoding=arm64-unpacked"));
+    EXPECT_TRUE(C.contains("cxx.format=fh3, states=8, try_blocks=3"));
+    EXPECT_TRUE(C.contains("neverd.analysis-only"));
+    EXPECT_TRUE(C.contains("#error \"Microsoft C++ exception dispatch requires "
+                           "an ARM64 funclet bridge\""));
+    EXPECT_FALSE(C.contains("neverd_eh_msvc_invoke"));
+  }
+}
+
 TEST(WindowsEHCorpus, AThrowTableCannotUseTheInteriorOfAnotherFunction) {
   const auto Input = strippedCxxProbe().string();
   auto Reader = Loader::create(Input);

@@ -515,16 +515,22 @@ MedLLVMEmitter::sourceMsvcFunctionTable(const MedFunc &Func,
 bool MedLLVMEmitter::emitSourceMsvcCxx(
     const MedFunc &Func, llvm::Function &LLVMFunc,
     const std::map<int, llvm::BasicBlock *> &BlockMap) {
+  // The x64 planner has no entry for a frame that needs a different ABI.
+  // Keep its native EH projection for analysis and mark the C boundary.
+  if (AnalysisRecoveryForSource && TargetFormat == BinaryFormat::COFF &&
+      Func.ExceptionMetadata)
+    if (auto Why = coff_loader::msvcCxxBridgeRefusal(
+            TargetArch, Func.ExceptionMetadata->Personality);
+        !Why.empty()) {
+      LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceBridgeRefusal, Why);
+      LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceRefusal, Why);
+      return false;
+    }
   const auto Planned = SourceMsvcPlans.find(Func.Entry);
   const auto Throws = SourceMsvcThrows.find(Func.Entry);
   if (Planned == SourceMsvcPlans.end() && Throws == SourceMsvcThrows.end())
     return false;
   if (Planned != SourceMsvcPlans.end() && !Planned->second.Refusal.empty()) {
-    if (Func.ExceptionMetadata)
-      if (auto Why = coff_loader::msvcCxxCookieRefusal(
-              Func.ExceptionMetadata->Personality);
-          !Why.empty())
-        LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceCookieRefusal, Why);
     LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceRefusal,
                        Planned->second.Refusal);
     return false;

@@ -43,9 +43,9 @@ inline bool msvcSourceCxxPersonality(ExceptionPersonality Personality) {
          Personality != ExceptionPersonality::CxxFrameHandlerX86;
 }
 
-/// Why the C bridge cannot execute this guarded frame, or empty for a
-/// personality that carries no Microsoft C++ GS check.
-std::string msvcCxxCookieRefusal(ExceptionPersonality Personality);
+/// A missing dispatch or frame-protection requirement that must still
+/// prevent compiling the plain-C projection after stripping its comments.
+std::string msvcCxxBridgeRefusal(Arch Target, ExceptionPersonality Personality);
 
 /// Why translated C cannot state the tables of \p EH, or empty when it can:
 /// tables the loader did not read whole, states that form no one unwind

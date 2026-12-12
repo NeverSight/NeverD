@@ -1478,10 +1478,10 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
 }
 
 void HighCWriter::writeAnalysisOnlyFunction(const HighFunc &Func) {
-  if (Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF &&
-      !Opts.StructuredExceptionSyntax && Func.ExceptionMetadata)
-    if (auto Why = coff_loader::msvcCxxCookieRefusal(
-            Func.ExceptionMetadata->Personality);
+  if (Opts.Format == BinaryFormat::COFF && !Opts.StructuredExceptionSyntax &&
+      Func.ExceptionMetadata)
+    if (auto Why = coff_loader::msvcCxxBridgeRefusal(
+            Opts.TheArch, Func.ExceptionMetadata->Personality);
         !Why.empty())
       OS << "#error \"" << Why << "\"\n";
   if (Opts.EmitComments) {

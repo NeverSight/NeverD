@@ -35,9 +35,13 @@ coff_loader::msvcThrowInfoRefusal(va_t Address,
 }
 
 std::string
-coff_loader::msvcCxxCookieRefusal(ExceptionPersonality Personality) {
-  if (!msvcSourceCxxPersonality(Personality) ||
-      !isGSWrappedPersonality(Personality))
+coff_loader::msvcCxxBridgeRefusal(Arch Target,
+                                  ExceptionPersonality Personality) {
+  if (!msvcSourceCxxPersonality(Personality))
+    return {};
+  if (Target == Arch::AArch64)
+    return "Microsoft C++ exception dispatch requires an ARM64 funclet bridge";
+  if (Target != Arch::X64 || !isGSWrappedPersonality(Personality))
     return {};
   return std::string(getExceptionPersonalityName(Personality)) +
          " requires GS cookie validation before C++ exception dispatch";
@@ -45,7 +49,7 @@ coff_loader::msvcCxxCookieRefusal(ExceptionPersonality Personality) {
 
 std::string coff_loader::msvcCxxTablesRefusal(const ExceptionFunction &EH,
                                               const BinaryImage &Image) {
-  if (auto Why = msvcCxxCookieRefusal(EH.Personality); !Why.empty())
+  if (auto Why = msvcCxxBridgeRefusal(Image.Arch, EH.Personality); !Why.empty())
     return Why;
   if (!EH.Cxx)
     return "it has no C++ tables";
