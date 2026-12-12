@@ -343,6 +343,68 @@ TEST(FuncDetectorCoverage, SweepsInPiecesExactlyAsInOnePiece) {
     EXPECT_EQ(DetectWith(Workers), OnePiece);
 }
 
+// The second piece starts in a displacement. Its apparent call is real
+// only for an independent range starting there. A second, shorter range
+// can also expose a call by truncating the last instruction it covers.
+TEST(FuncDetectorCoverage, RepairsCrossingInstructionsBeforeNestedRanges) {
+  const unsigned Previous = workerThreadOverride().load();
+  auto Restore = llvm::scope_exit([&] { setWorkerThreadCount(Previous); });
+  constexpr va_t Base = 0x401003;
+  constexpr size_t Split = limits::kMinFuncScanPiece;
+  constexpr size_t Crossing = Split - 2, Partial = Split + 64;
+  constexpr size_t Real = Split + 256, Inside = Split + 320, Tail = Split + 384;
+  std::vector<uint8_t> Code(2 * Split + 1, 0x90);
+  const auto Call = [&](size_t At, size_t Target) {
+    Code[At] = 0xe8;
+    writeLE<int32_t>(Code.data() + At + 1,
+                     static_cast<int32_t>(Target - (At + 5)));
+    Code[Target] = 0xc3;
+  };
+  // movl $imm32, disp32 then a call. At Split, the independent sweep
+  // decodes a call and a mov that consumes the first bytes of the real call.
+  Code[Crossing] = 0xc7;
+  Code[Crossing + 1] = 0x05;
+  Call(Split, Inside);
+  Code[Split + 5] = 0xb8;
+  Call(Split + 8, Real);
+  // movl $imm32, disp32(%rsp). Without the last two bytes, the sweep
+  // skips the undecodable prefix and reads a test, then the call.
+  Code[Partial] = 0xc7;
+  Code[Partial + 1] = 0x84;
+  Code[Partial + 2] = 0x24;
+  Code[Partial + 3] = 0;
+  Call(Partial + 4, Tail);
+
+  for (Arch Architecture : {Arch::X86, Arch::X64})
+    for (bool Nested : {false, true}) {
+      SCOPED_TRACE(testing::Message()
+                   << unsigned(Architecture) << ' ' << Nested);
+      BinaryImage Img;
+      Img.Arch = Architecture;
+      Img.Bits = Architecture == Arch::X86 ? Bitness::Bits32 : Bitness::Bits64;
+      Img.Format = BinaryFormat::ELF;
+      Img.Entry = Base;
+      Img.Segments.push_back(executableSegment(Base, Code));
+      if (Nested)
+        Img.KnownCodeRanges = {{Base + Split, Base + Split + 5},
+                               {Base + Partial, Base + Partial + 9}};
+      for (unsigned Workers : {1u, 2u}) {
+        setWorkerThreadCount(Workers);
+        Decoder Dec;
+        ASSERT_TRUE(Dec.init(Img));
+        const auto Entries = FuncDetector().detect(Img, Dec);
+        const auto Has = [&](size_t At) {
+          return llvm::any_of(Entries, [&](const auto &Function) {
+            return Function.first == Base + At;
+          });
+        };
+        EXPECT_TRUE(Has(Real));
+        EXPECT_EQ(Has(Inside), Nested);
+        EXPECT_EQ(Has(Tail), Nested);
+      }
+    }
+}
+
 TEST(FunctionDiscoveryAlignment, LongCalleesNeedReachableCallableExits) {
   enum class Shape {
     PrefixBoundary,

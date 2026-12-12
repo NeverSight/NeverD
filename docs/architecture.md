@@ -1872,12 +1872,14 @@ evidence; overlapping paths, data and section boundaries invalidate it.
 Independent symbols, exports, direct calls and relocated pointers retain their
 separate authority.
 
-Parallel x86 call sweeps retain contiguous instruction ends and sparse direct
-call targets. A piece's start is implicit in its first boundary, and later
-starts are the preceding ends. Joining still redecodes a misaligned prefix
-until it reaches the canonical sweep; nested ranges retain their independent
-end-boundary checks. Joined pieces release their storage immediately instead
-of retaining two complete instruction logs through discovery.
+Parallel x86 call sweeps mark the start of each decode step in a bitmap
+relative to the scanned range. Each piece owns whole words of that bitmap
+and records its final position, calls and code references. Joining continues
+from the preceding piece's actual end. It removes starts inside instructions
+and decodes again until both sweeps share a boundary. Only the matching
+suffix contributes the piece's recorded targets. A nested range starting
+inside a step gets its own sweep. If only its end cuts through a step, the
+detector repeats that step with the shorter decode bound.
 
 The COFF CFG reader also requires unique, complete file-backed storage for the
 target's minimum instruction unit. The table must be immutable, while target

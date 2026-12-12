@@ -7294,6 +7294,12 @@ close an active job. SDK and real-worker comparison checks retain the discovery
 stop phase and incomplete coverage; stopped snapshots never authorize scalar
 validation. Run the image-boundary, session-discovery and comparison suites when
 changing these shared cancellation boundaries. No input instructions execute.
+`FuncDetectorCoverage.RepairsCrossingInstructionsBeforeNestedRanges` checks
+an unaligned x86 and x86-64 mapping whose second piece starts inside a
+displacement. Only the real call survives the join. Separate nested ranges
+expose a call starting inside that displacement and another visible only
+with a shorter decode bound. `SweepsInPiecesExactlyAsInOnePiece` compares
+the resulting inventory across worker counts on overlapping ranges.
 `FunctionDiscoveryAlignment.RestoredUnwindAdaptersDiscoverLeafTailEntries`
 checks x64 PE leaf tail entry discovery from complete restored-frame adapters,
 including forward/backward targets, small/large frames, v1/v2 unwind records,
