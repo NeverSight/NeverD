@@ -392,7 +392,10 @@ class BytecodeIntegrationTests(unittest.TestCase):
         self.assertEqual(static, dynamic)
         self.assertEqual((static.reconstructed_calls, static.unresolved_contract_calls), (1, 0))
         self.assertIn("example_release(", static.source)
-        self.assertRegex(static.source, r"1311768467463790320|0x123456789abcdef0")
+        self.assertRegex(
+            static.source,
+            r"(?i)\b(?:1311768467463790320|0x123456789abcdef0)(?:u(?:ll?)?|ll?u?)?\b",
+        )
         for invalid in ({"void_result_argument": v} for v in (None, -1, 1, 16, 0.5, True, "0")):
             bad = copy.deepcopy(contract)
             bad["gateways"][0]["imports"][0].update(invalid)
