@@ -513,6 +513,33 @@ TEST(FastDecompile, AWin64CallOfADeclaredRoutineListsItsStackWords) {
   EXPECT_EQ(Opens.find("local_"), std::string::npos) << Out;
 }
 
+// A Win64 caller stores two separate dwords into the fifth argument's
+// word. The call takes the low one. Its store also forms part of the
+// larger object, so the text must still show it.
+TEST(FastDecompile, KeepsAStoreWhenAnotherWriteTouchesTheArgumentWord) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x48,                   // sub rsp, 0x48
+      0x48, 0xc7, 0x44, 0x24, 0x30, 0, 0, 0, 0, // mov qword [rsp+0x30], 0
+      0xc7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0,    // mov dword [rsp+0x28], 0x80
+      0xc7, 0x44, 0x24, 0x20, 3,    0, 0, 0,    // mov dword [rsp+0x20], 3
+      0xc7, 0x44, 0x24, 0x24, 7,    0, 0, 0,    // mov dword [rsp+0x24], 7
+      0x45, 0x31, 0xc9,                         // xor r9d, r9d
+      0x41, 0xb8, 1,    0,    0,    0,          // mov r8d, 1
+      0xba, 0,    0,    0,    0x80,             // mov edx, 0x80000000
+      0xff, 0x15, 0xc7, 0x1f, 0,    0,          // call [0x403000]
+      0x48, 0x83, 0xc4, 0x48,                   // add rsp, 0x48
+      0xc3,                                     // ret
+  };
+  const auto Image = win64Caller(Code, 3, "KERNEL32.dll", "CreateFileW");
+  const auto Text = fasttest::decompile(Image, {{0x401000, "opens"}});
+  EXPECT_NE(Text.find("CreateFileW(rcx, 0x80000000, 1, 0, 3, 0x80, 0)"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("local_28 = 3;"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("local_24 = 7;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("local_20 ="), std::string::npos) << Text;
+}
+
 // A stub that only jumps through an import's slot takes what the import
 // takes, words on the stack too, and passes them on.
 TEST(FastDecompile, AWin64StubOfADeclaredRoutinePassesItsStackWordsOn) {

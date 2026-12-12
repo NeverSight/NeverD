@@ -40,6 +40,14 @@ namespace neverd::fast {
 
 struct ImageNames;
 
+/// Whether two accesses to the frame share a byte. Compare the distance
+/// between the starts so the end need not fit in a signed offset.
+inline bool frameSlotsOverlap(int64_t A, unsigned ASize, int64_t B,
+                              unsigned BSize) {
+  return A < B ? uint64_t(B) - uint64_t(A) < ASize
+               : uint64_t(A) - uint64_t(B) < BSize;
+}
+
 inline constexpr uint32_t NoStatement = UINT32_MAX;
 
 enum class StatementKind : uint8_t {
