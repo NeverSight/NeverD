@@ -23,7 +23,7 @@ neverd objdump --capabilities
 
 Il riepilogo elenca le tabelle disponibili. Usa `--section` o `--segment` per limitare la struttura, `--range=KIND:START:SIZE` per cercare intervalli di memorizzazione o di destinazione e `--bytes=START:SIZE` per leggere un intervallo fisico limitato. In JSON le coordinate sono stringhe esadecimali a precisione intera.
 
-Seleziona **File → Ispeziona file oggetto…** o **Visualizza → Apri sottoviste → Ispettore oggetti**. Filtra le tabelle, inserisci un filtro per i campi e premi Invio, oppure fai clic sull’intestazione di una colonna per ordinare. **Byte del campo (hex)** mostra la codifica del campo e **Byte di destinazione (hex)** i dati referenziati. La vista **Disassemblato** richiede una posizione di istruzione associata in modo univoco all’input aperto nell’ambiente.
+Seleziona **File → Ispeziona file oggetto…** o **Visualizza → Apri sottoviste → Ispettore oggetti**. Filtra le tabelle, inserisci un filtro per i campi e premi Invio, oppure fai clic sull’intestazione di una colonna per ordinare. A parità di nome, senza distinzione tra maiuscole e minuscole, o di valore numerico, le righe seguono l’ordine lessicografico crescente degli identificatori di campo anche quando l’ordinamento principale è decrescente. **Byte del campo (hex)** mostra la codifica del campo e **Byte di destinazione (hex)** i dati referenziati. La vista **Disassemblato** richiede una posizione di istruzione associata in modo univoco all’input aperto nell’ambiente.
 
 | Posizione | Significato |
 | --- | --- |

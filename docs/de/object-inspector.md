@@ -23,7 +23,7 @@ neverd objdump --capabilities
 
 Die Übersicht listet die verfügbaren Tabellen. `--section` und `--segment` schränken Strukturen ein. `--range=KIND:START:SIZE` sucht nach Speicher- oder Zielbereichen, `--bytes=START:SIZE` liest einen begrenzten physischen Dateibereich. JSON stellt Koordinaten als Hexadezimalzeichenketten mit voller Genauigkeit dar.
 
-In der Workbench **Datei → Objektdatei untersuchen…** oder **Ansicht → Unteransichten öffnen → Objektinspektor** wählen. Die Tabellen lassen sich filtern, die ausgewählte Tabelle nach Feldern durchsuchen und durch Anklicken einer Spaltenüberschrift sortieren. **Feldbytes (Hex)** zeigt das gespeicherte Feld und **Zielbytes (Hex)** dessen referenzierte Dateidaten. **Disassemblierung** setzt eine eindeutig zugeordnete Instruktionsposition in der geladenen Eingabe voraus.
+In der Workbench **Datei → Objektdatei untersuchen…** oder **Ansicht → Unteransichten öffnen → Objektinspektor** wählen. Die Tabellen lassen sich filtern, die ausgewählte Tabelle nach Feldern durchsuchen und durch Anklicken einer Spaltenüberschrift sortieren. Bei gleichen Namen ohne Berücksichtigung der Groß- und Kleinschreibung oder gleichen Zahlenwerten werden die betreffenden Zeilen lexikografisch aufsteigend nach Feldkennung geordnet, auch bei absteigender Hauptsortierung. **Feldbytes (Hex)** zeigt das gespeicherte Feld und **Zielbytes (Hex)** dessen referenzierte Dateidaten. **Disassemblierung** setzt eine eindeutig zugeordnete Instruktionsposition in der geladenen Eingabe voraus.
 
 | Position | Bedeutung |
 | --- | --- |

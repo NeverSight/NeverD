@@ -23,7 +23,7 @@ neverd objdump --capabilities
 
 El resumen enumera las tablas disponibles. Usa `--section` o `--segment` para acotar la estructura, `--range=KIND:START:SIZE` para buscar rangos de almacenamiento o destino y `--bytes=START:SIZE` para leer bytes físicos acotados. JSON usa cadenas hexadecimales para conservar toda la precisión de las coordenadas.
 
-Selecciona **Archivo → Inspeccionar archivo objeto…** o **Ver → Abrir subvistas → Inspector de objetos**. Filtra las tablas, escribe un filtro de campos y pulsa Intro, o haz clic en un encabezado para ordenar. **Bytes del campo (hex)** muestra la codificación y **Bytes de destino (hex)** los datos del archivo referenciados. **Desensamblado** requiere una ubicación de instrucción asociada de forma inequívoca a la entrada cargada.
+Selecciona **Archivo → Inspeccionar archivo objeto…** o **Ver → Abrir subvistas → Inspector de objetos**. Filtra las tablas, escribe un filtro de campos y pulsa Intro, o haz clic en un encabezado para ordenar. Si coinciden los nombres sin distinguir mayúsculas de minúsculas o los valores numéricos son iguales, el desempate sigue el orden lexicográfico ascendente de los identificadores de campo, incluso si el orden principal es descendente. **Bytes del campo (hex)** muestra la codificación y **Bytes de destino (hex)** los datos del archivo referenciados. **Desensamblado** requiere una ubicación de instrucción asociada de forma inequívoca a la entrada cargada.
 
 | Ubicación | Significado |
 | --- | --- |
