@@ -824,6 +824,25 @@ void StoredRegisterMemory::invalidate(va_t Address, uint64_t Size,
   invalidate(coordinateAddress(Address, Coordinate), Size);
 }
 
+namespace {
+// Inclusive intervals on the 64-bit address ring. Wrapping the endpoint is
+// fine; wrapping the span instead covers the entire ring and cannot prove
+// separation. Both the store and the typed cell have nonzero width.
+std::optional<UnsignedValueRange> byteFootprint(UnsignedValueRange Starts,
+                                                uint64_t Bytes) {
+  if (Starts.Upper - Starts.Lower > UINT64_MAX - (Bytes - 1))
+    return std::nullopt;
+  Starts.Upper += Bytes - 1;
+  return Starts;
+}
+
+bool disjointFootprints(UnsignedValueRange A, UnsignedValueRange B) {
+  // Two nonempty arcs overlap iff either arc contains the other's start.
+  return B.Lower - A.Lower > A.Upper - A.Lower &&
+         A.Lower - B.Lower > B.Upper - B.Lower;
+}
+} // namespace
+
 void StoredRegisterMemory::invalidate(
     const RegisterValue &Address, uint64_t Size,
     llvm::function_ref<bool(const StoredRegisterMemory &, const RegisterValue &,
@@ -832,24 +851,15 @@ void StoredRegisterMemory::invalidate(
   if (Size == 0)
     return;
   const auto Key = memoryAddress(Address);
-  const auto Footprint =
-      [&](const RegisterValue &Start,
-          uint64_t Bytes) -> std::optional<llvm::ConstantRange> {
-    auto Range = valueRange(Start, true);
+  const auto Footprint = [&](const RegisterValue &Start, uint64_t Bytes) {
     if (Start.ValueKind == RegisterValue::Kind::StackAddress) {
       const auto Translation = frameTranslationBound();
       if (!Translation)
-        return std::nullopt;
-      Range = UnsignedValueRange{Start.Value, Start.Value + *Translation};
+        return std::optional<UnsignedValueRange>{};
+      return byteFootprint({Start.Value, Start.Value + *Translation}, Bytes);
     }
-    if (!Range)
-      return std::nullopt;
-    auto Result = llvm::ConstantRange::getNonEmpty(
-        llvm::APInt(64, Range->Lower), llvm::APInt(64, Range->Upper + 1));
-    if (Bytes > 1)
-      Result = Result.add(
-          llvm::ConstantRange(llvm::APInt(64, 0), llvm::APInt(64, Bytes)));
-    return Result;
+    const auto Range = valueRange(Start, true);
+    return Range ? byteFootprint(*Range, Bytes) : std::nullopt;
   };
   const auto Written = Footprint(Key.value_or(Address), Size);
   for (auto It = Values.begin(); It != Values.end();) {
@@ -876,15 +886,15 @@ void StoredRegisterMemory::invalidate(
       Disjoint =
           Start - Write >= Size && Write - Start >= std::get<2>(It->first);
     } else {
+      const unsigned Width = std::get<2>(It->first);
       if (const auto Difference = capturedDifference(Other, Address)) {
-        const auto Overlap =
-            modularRange({uint64_t{1} - std::get<2>(It->first), Size - 1});
-        Disjoint =
-            modularRange(*Difference).intersectWith(Overlap).isEmptySet();
+        // Express both footprints relative to the first written byte.
+        const auto Relative = byteFootprint(*Difference, Width);
+        Disjoint = Relative && disjointFootprints(*Relative, {0, Size - 1});
       }
       if (!Disjoint && Written) {
-        const auto Existing = Footprint(Other, std::get<2>(It->first));
-        Disjoint = Existing && Existing->intersectWith(*Written).isEmptySet();
+        const auto Existing = Footprint(Other, Width);
+        Disjoint = Existing && disjointFootprints(*Existing, *Written);
       }
     }
     if (Disjoint)
