@@ -310,6 +310,25 @@ TEST_F(SBFRegisterTraceTest, ProjectedWordsRequireEveryByteInOneLifetime) {
   llvm::consumeError(Bad.takeError());
 }
 
+TEST_F(SBFRegisterTraceTest, OverlappingSnapshotWordsCoexist) {
+  load(Version::V0, {0x7a, 4, 0, 0, 1, 2, 3, 4, // [r4] = 0x04030201
+                     0x72, 4, 8, 0, 9, 0, 0, 0, // [r4 + 8] = 9
+                     0x95, 0, 0, 0, 0, 0, 0, 0});
+  capture({0, 1, 2}, 4, kHeapStart);
+  const uint64_t Words[] = {kHeapStart + 1, kHeapStart};
+  const unsigned Selected[] = {4};
+  RegisterTraceOrigin Origin{2, 2, Selected, Words};
+  (void)llvm::cantFail(
+      checkRegisterTrace(Program, ELF, Regs, ProgramID, 4096, &Origin));
+  auto Word = [&](uint64_t Address) {
+    return Origin.Facts.Scratch.Values
+        .loadValues({RegisterValue::Kind::Constant, Address, 0}, 8)
+        .singleton();
+  };
+  EXPECT_EQ(Word(kHeapStart).Value, 0x04030201U);
+  EXPECT_EQ(Word(kHeapStart + 1).Value, 0x0900000000040302ULL);
+}
+
 TEST_F(SBFRegisterTraceTest, DiscardsObservedBytesFromReturnedFrame) {
   load(Version::V3, {0x85, 0x10, 0,    0,    2, 0, 0, 0, // 0: call 3
                      0x95, 0,    0,    0,    0, 0, 0, 0, // 1: entry exit

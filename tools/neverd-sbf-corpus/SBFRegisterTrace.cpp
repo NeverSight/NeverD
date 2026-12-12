@@ -16,6 +16,9 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
 
+#include <algorithm>
+#include <array>
+#include <bitset>
 #include <fstream>
 #include <map>
 #include <vector>
@@ -56,6 +59,8 @@ public:
   explicit ObservedScratchWords(llvm::ArrayRef<uint64_t> Addresses)
       : Requested(Addresses.begin(), Addresses.end()) {
     llvm::sort(Requested);
+    Requested.erase(std::unique(Requested.begin(), Requested.end()),
+                    Requested.end());
   }
 
   void observe(const LowInstruction &I, const SBFProgram &Program,
@@ -85,36 +90,65 @@ public:
       // A new or popped frame has no certified lifetime across the boundary.
       const auto Top = I.Info->isExit() ? Before(kFramePointerRegister)
                                         : After(kFramePointerRegister);
-      Known.invalidate(Top - Program.Config.StackFrameSize,
-                       Program.Config.StackFrameSize);
+      invalidate(Top - Program.Config.StackFrameSize,
+                 Program.Config.StackFrameSize);
     }
   }
 
   void bind(MachineState &State) const {
-    for (uint64_t Address : Requested)
-      if (auto Value = Known.readWord(Address))
-        State.Scratch.Values.write(Address,
-                                   {RegisterValue::Kind::Constant, *Value, 0});
+    for (const auto &[Address, Word] : Known) {
+      if (!Word.Seen.all())
+        continue;
+      // These are simultaneous facts. Writing to State directly would
+      // invalidate a previously projected overlapping word.
+      StoredRegisterMemory Snapshot;
+      Snapshot.write(Address,
+                     {RegisterValue::Kind::Constant,
+                      llvm::support::endian::read64le(Word.Bytes.data()), 0});
+      State.Scratch.Values.includeCells(
+          Snapshot, [](const RegisterValue &) { return true; });
+    }
   }
 
 private:
+  static constexpr size_t WordSize = sizeof(uint64_t);
+  struct Observation {
+    std::array<uint8_t, WordSize> Bytes{};
+    std::bitset<WordSize> Seen;
+  };
+
   void observeBytes(uint64_t Address, unsigned Width, uint64_t Value) {
-    // A completed access can straddle two requested words. Retain only
-    // accesses that overlap the projection, including unaligned ones.
     if (!isScratchRange(Address, Width)) {
-      Known.invalidate(Address, Width);
+      invalidate(Address, Width);
       return;
     }
-    auto It = llvm::lower_bound(Requested, Address - (sizeof(uint64_t) - 1));
-    if (It == Requested.end() || *It >= Address + Width)
+    // A completed access can straddle multiple requested words. Keep
+    // only the intersection with each one, including unaligned bytes.
+    auto It = llvm::lower_bound(Requested, Address - (WordSize - 1));
+    const uint64_t End = Address + Width;
+    for (; It != Requested.end() && *It < End; ++It) {
+      auto &Word = Known[*It];
+      const uint64_t Limit = std::min<uint64_t>(End, *It + WordSize);
+      for (uint64_t Byte = std::max(Address, *It); Byte < Limit; ++Byte) {
+        Word.Bytes[Byte - *It] =
+            static_cast<uint8_t>(Value >> ((Byte - Address) * kBitsPerByte));
+        Word.Seen.set(Byte - *It);
+      }
+    }
+  }
+
+  void invalidate(uint64_t Address, uint64_t Width) {
+    if (Address > UINT64_MAX - Width) {
+      Known.clear();
       return;
-    uint8_t Bytes[sizeof(uint64_t)];
-    llvm::support::endian::write64le(Bytes, Value);
-    Known.write(Address, llvm::ArrayRef(Bytes).take_front(Width));
+    }
+    constexpr auto LastByte = WordSize - 1;
+    Known.erase(Known.lower_bound(Address < LastByte ? 0 : Address - LastByte),
+                Known.lower_bound(Address + Width));
   }
 
   std::vector<uint64_t> Requested;
-  MemoryModel Known;
+  std::map<uint64_t, Observation> Known;
 };
 } // namespace
 

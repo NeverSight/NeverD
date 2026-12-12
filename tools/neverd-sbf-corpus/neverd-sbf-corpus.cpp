@@ -140,7 +140,8 @@ int run() {
     return 1;
   }
   const bool WithOrigin = OriginStep.getNumOccurrences();
-  if ((WithOrigin && !Route) || (WithOrigin != !OriginRegisters.empty()) ||
+  const bool HasRegisters = !OriginRegisters.empty();
+  if ((WithOrigin && !Route) || (WithOrigin != HasRegisters) ||
       (!WithOrigin && OriginWords.getNumOccurrences())) {
     llvm::errs() << "trace origins require callx-route, --origin-step and "
                     "--origin-register\n";
